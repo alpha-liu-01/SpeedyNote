@@ -1,4 +1,5 @@
 #include "PenSubToolbar.h"
+#include <cmath>
 #include "../PenBox.h"
 #include "../widgets/ColorPresetButton.h"
 #include "../widgets/ThicknessPresetButton.h"
@@ -302,8 +303,18 @@ void PenSubToolbar::loadFromSettings()
     m_selectedColorIndex = settings.value(KEY_SELECTED_COLOR, defaultColorIdx).toInt();
     m_selectedThicknessIndex = settings.value(KEY_SELECTED_THICKNESS, 0).toInt();
     
+    m_boxColor.reset();
+    const QColor recalledColor = settings.value(QStringLiteral("recalledColor")).value<QColor>();
+    if (recalledColor.isValid()) m_boxColor = recalledColor;
+    m_boxWidths.reset();
+    const qreal recalledWidth = settings.value(QStringLiteral("recalledWidth")).toReal();
+    const qreal recalledMin = settings.value(QStringLiteral("recalledMinWidth")).toReal();
+    if (std::isfinite(recalledWidth) && recalledWidth >= 0.5 && recalledWidth <= 50.0
+        && std::isfinite(recalledMin)) {
+        m_boxWidths = qMakePair(recalledWidth, qBound(0.0, recalledMin, recalledWidth));
+    }
     settings.endGroup();
-    
+
     // Apply selections
     selectColorPreset(m_selectedColorIndex);
     selectThicknessPreset(m_selectedThicknessIndex);
@@ -364,6 +375,11 @@ void PenSubToolbar::applyBoxPreset(const PenBoxPreset& preset)
     selectColorPreset(m_selectedColorIndex);
     selectThicknessPreset(m_selectedThicknessIndex);
     setPressureSensitivity(preset.pressure);
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue(QStringLiteral("recalledColor"), *m_boxColor);
+    settings.setValue(QStringLiteral("recalledWidth"), m_boxWidths->first);
+    settings.setValue(QStringLiteral("recalledMinWidth"), m_boxWidths->second);
     emit penColorChanged(currentColor());
     emit penThicknessChanged(currentThickness());
     emit penMinStrokeWidthChanged(currentMinStrokeWidth());
@@ -407,69 +423,6 @@ qreal PenSubToolbar::currentMinStrokeWidth() const
     return DEFAULT_MIN_WIDTH;
 }
 
-void PenSubToolbar::restoreTabState(int tabIndex)
-{
-    if (!m_tabStates.contains(tabIndex) || !m_tabStates[tabIndex].initialized) {
-        // No saved state for this tab - use current (global) values
-        return;
-    }
-    
-    const TabState& state = m_tabStates[tabIndex];
-    
-    // Restore colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_colorButtons[i]->setColor(state.colors[i]);
-    }
-    
-    // Restore thicknesses
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_thicknessButtons[i]->setThickness(state.thicknesses[i]);
-    }
-
-    // Restore per-preset min widths
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_minWidths[i] = qBound(0.0, state.minWidths[i], state.thicknesses[i]);
-    }
-
-    // Restore selections, including transient presets recalled from the box.
-    m_boxColor = state.boxColor;
-    m_boxWidths = state.boxWidths;
-    selectColorPreset(state.selectedColorIndex);
-    selectThicknessPreset(state.selectedThicknessIndex);
-}
-
-void PenSubToolbar::saveTabState(int tabIndex)
-{
-    TabState& state = m_tabStates[tabIndex];
-    
-    // Save colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.colors[i] = m_colorButtons[i]->color();
-    }
-    
-    // Save thicknesses
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.thicknesses[i] = m_thicknessButtons[i]->thickness();
-    }
-
-    // Save per-preset min widths
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.minWidths[i] = m_minWidths[i];
-    }
-
-    // Save selections
-    state.boxColor = m_boxColor;
-    state.boxWidths = m_boxWidths;
-    state.selectedColorIndex = m_selectedColorIndex;
-    state.selectedThicknessIndex = m_selectedThicknessIndex;
-    state.initialized = true;
-}
-
-void PenSubToolbar::clearTabState(int tabIndex)
-{
-    m_tabStates.remove(tabIndex);
-}
-
 void PenSubToolbar::cycleColor()
 {
     int start = qMax(0, m_selectedColorIndex);
@@ -489,7 +442,10 @@ void PenSubToolbar::onColorPresetClicked(int index)
     // Always apply the color when clicked - the preset might show as "selected"
     // but the actual current color could be different (changed via other means)
     const bool indexChanged = (m_selectedColorIndex != index);
-    m_boxColor.reset();
+    if (m_boxColor) {
+        m_boxColor.reset();
+        QSettings().remove(QStringLiteral("pen/recalledColor"));
+    }
     selectColorPreset(index);
 
     // Emit color change
@@ -513,7 +469,7 @@ void PenSubToolbar::onColorEditRequested(int index)
         saveToSettings();  // Persist change
         
         // If this is the selected preset, emit change
-        if (m_selectedColorIndex == index) {
+        if (!m_boxColor && m_selectedColorIndex == index) {
             emit penColorChanged(newColor);
         }
         
@@ -528,7 +484,13 @@ void PenSubToolbar::onThicknessPresetClicked(int index)
 
     // Always apply the thickness when clicked
     const bool indexChanged = (m_selectedThicknessIndex != index);
-    m_boxWidths.reset();
+    if (m_boxWidths) {
+        m_boxWidths.reset();
+        QSettings settings;
+        settings.beginGroup(SETTINGS_GROUP);
+        settings.remove(QStringLiteral("recalledWidth"));
+        settings.remove(QStringLiteral("recalledMinWidth"));
+    }
     selectThicknessPreset(index);
 
     // Emit thickness change (paired with the preset's min width so the
@@ -573,7 +535,7 @@ void PenSubToolbar::onThicknessEditRequested(int index)
         }
 
         // Only fire signals when the edited preset is the active one.
-        if (m_selectedThicknessIndex == index) {
+        if (!m_boxWidths && m_selectedThicknessIndex == index) {
             if (thicknessChanged) {
                 emit penThicknessChanged(newThickness);
             }

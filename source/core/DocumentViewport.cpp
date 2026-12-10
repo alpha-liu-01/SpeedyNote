@@ -440,9 +440,10 @@ void DocumentViewport::setDocument(Document* doc)
     
     clearPagePreviews();
     m_document = doc;
-    if ((!doc || doc->isEdgeless()) && horizontalPageTurning()) {
-        m_layoutMode = LayoutMode::SingleColumn;
-    }
+    const bool paged = doc && !doc->isEdgeless();
+    m_autoLayoutEnabled = paged && doc->viewState.autoColumns;
+    m_layoutMode = paged && doc->viewState.horizontal ? LayoutMode::Horizontal
+                                                     : LayoutMode::SingleColumn;
     
     // Emit selection changed signal after document change
     if (hadSelection) {
@@ -475,69 +476,13 @@ void DocumentViewport::setDocument(Document* doc)
     m_zoomLevel = 1.0;
     m_panOffset = QPointF(0, 0);
     m_currentPageIndex = 0;
-    m_needsPositionRestore = false;  // Reset deferred restore flag for new document
-    m_edgelessPositionHistory.clear();  // Clear old position history for new document
-    
-    // Track if we need to defer update for edgeless position restore
-    bool deferUpdateForEdgeless = false;
-    
-    // If document exists, restore last accessed page/position or set initial view
-    if (m_document) {
-        if (m_document->isEdgeless()) {
-            // Phase 4: Restore edgeless position from document
-            QPointF lastPos = m_document->edgelessLastPosition();
-            
-            // If there's a saved position, defer update and restore in showEvent
-            // This ensures the first paint uses the correct pan offset
-            if (!lastPos.isNull()) {
-                deferUpdateForEdgeless = true;
-                // NOTE: We can't calculate the correct pan offset here because
-                // width() and height() may not be valid yet. Just set the flag
-                // and let showEvent do the proper restore.
-            }
-            
-            // If widget is already visible with valid dimensions, restore now
-            // Otherwise mark for restore in showEvent/resizeEvent
-            if (isVisible() && width() > 0 && height() > 0) {
-                // Widget is visible with valid dimensions - restore now
-                applyRestoredEdgelessPosition();
-                // Don't set flag - we already restored
-            } else {
-                // Widget not yet visible - restore in showEvent/resizeEvent
-                m_needsPositionRestore = true;
-            }
-        } else if (m_document->lastAccessedPage > 0) {
-            m_currentPageIndex = qMin(m_document->lastAccessedPage, 
-                                       m_document->pageCount() - 1);
-            
-            // Defer scrollToPage to next event loop iteration
-            // This ensures the widget has correct dimensions before calculating scroll position
-            if (m_currentPageIndex > 0) {
-                QTimer::singleShot(0, this, [this, pageToRestore = m_currentPageIndex]() {
-                    if (m_document && pageToRestore < m_document->pageCount()) {
-                        scrollToPage(pageToRestore);
-#ifdef SPEEDYNOTE_DEBUG
-                        qDebug() << "Restored last accessed page:" << pageToRestore;
-#endif
-                    }
-                });
-            }
-        } else {
-            // New paged document: zoom to fit page width
-            // Deferred to ensure widget has correct dimensions
-            QTimer::singleShot(0, this, [this]() {
-                if (m_document && !m_document->isEdgeless()) {
-                    zoomToWidth();
-                }
-            });
-        }
-    }
-    
-    // Trigger repaint (skip for edgeless with saved position - restore will trigger it)
-    if (!deferUpdateForEdgeless) {
-        update();
-    }
-    
+    m_edgelessPositionHistory.clear();
+    m_needsPositionRestore = m_document != nullptr;
+    // Hidden tabs have no final viewport size yet. Restore on their first show,
+    // not from a queued callback that could run after a jump or a document swap.
+    if (isVisible()) restoreDocumentView();
+    update();
+
     // Emit signals
     emit zoomChanged(m_zoomLevel);
     emit panChanged(m_panOffset);
@@ -1215,6 +1160,7 @@ void DocumentViewport::setEraserMode(EraserMode mode)
 
 void DocumentViewport::setZoomLevel(qreal zoom)
 {
+    m_needsPositionRestore = false;
     // Apply mode-specific minimum zoom
     qreal minZ = (m_document && m_document->isEdgeless()) 
                  ? minZoomForEdgeless() 
@@ -1265,6 +1211,7 @@ void DocumentViewport::setZoomLevel(qreal zoom)
 
 void DocumentViewport::setPanOffset(QPointF offset, bool steppedScroll)
 {
+    m_needsPositionRestore = false;
     // Pan in flight: suspend the focus cache (see setZoomLevel for rationale).
     if (m_focusRebuildTimer) {
         m_focusCacheSuspended = true;
@@ -1330,6 +1277,7 @@ void DocumentViewport::onScrollSettled()
 
 void DocumentViewport::scrollToPage(int pageIndex)
 {
+    m_needsPositionRestore = false;
     if (!m_document || m_document->pageCount() == 0) return;
     
     pageIndex = qBound(0, pageIndex, m_document->pageCount() - 1);
@@ -1659,69 +1607,81 @@ bool DocumentViewport::hasPositionHistory() const
 
 bool DocumentViewport::syncPositionToDocument()
 {
-    // Only applies to edgeless mode
-    if (!m_document || !m_document->isEdgeless()) {
+    if (!m_document || m_needsPositionRestore || width() <= 0 || height() <= 0)
+        return false;
+
+    const QPointF center = currentCenterPosition();
+    if (!std::isfinite(center.x()) || !std::isfinite(center.y())) return false;
+    const auto positionsMatch = [](const QPointF& a, const QPointF& b) {
+        return (a - b).manhattanLength() < 1e-6;
+    };
+    auto& state = m_document->viewState;
+    const bool zoomChanged = !qFuzzyCompare(state.zoom, m_zoomLevel);
+    if (m_document->isEdgeless()) {
+        const QVector<QPointF> history(m_edgelessPositionHistory.cbegin(),
+                                       m_edgelessPositionHistory.cend());
+        const bool changed = zoomChanged || !positionsMatch(m_document->edgelessLastPosition(), center)
+                            || m_document->edgelessPositionHistory() != history;
+        if (!changed) return false;
+        state.zoom = m_zoomLevel;
+        m_document->setEdgelessLastPosition(center);
+        m_document->setEdgelessPositionHistory(history);
+        return true;
+    }
+    if (m_document->pageCount() == 0) return false;
+
+    const int page = qBound(0, m_currentPageIndex, m_document->pageCount() - 1);
+    const QString uuid = m_document->pageUuidAt(page);
+    const QPointF offset = center - pagePosition(page);
+    if (!zoomChanged && state.horizontal == horizontalPageTurning()
+        && state.autoColumns == m_autoLayoutEnabled && state.pageUuid == uuid
+        && m_document->lastAccessedPage == page && positionsMatch(state.pageCenterOffset, offset)) {
         return false;
     }
-
-    // currentCenterPosition() is deterministic w.r.t. m_panOffset/m_zoomLevel,
-    // and applyRestoredEdgelessPosition() initialises m_panOffset from
-    // lastPosition with the inverse math, so an untouched doc compares byte-
-    // for-byte equal here. That lets close-time autosave skip a full bundle
-    // rewrite when the user opens and closes without panning.
-    const QPointF currentPos = currentCenterPosition();
-    QVector<QPointF> historyVec(m_edgelessPositionHistory.cbegin(),
-                                m_edgelessPositionHistory.cend());
-
-    bool changed = false;
-    if (m_document->edgelessLastPosition() != currentPos) {
-        m_document->setEdgelessLastPosition(currentPos);
-        changed = true;
-    }
-    if (m_document->edgelessPositionHistory() != historyVec) {
-        m_document->setEdgelessPositionHistory(historyVec);
-        changed = true;
-    }
-
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[PositionHistory] Synced to document: lastPos =" << currentPos
-             << "| history size =" << historyVec.size()
-             << "| changed =" << changed;
-#endif
-
-    return changed;
+    state = {m_zoomLevel, horizontalPageTurning(), m_autoLayoutEnabled, uuid, offset};
+    m_document->lastAccessedPage = page;
+    return true;
 }
 
-bool DocumentViewport::applyRestoredEdgelessPosition()
+bool DocumentViewport::restoreDocumentView()
 {
-    // Only applies to edgeless mode with valid dimensions
-    if (!m_document || !m_document->isEdgeless()) {
+    if (!m_needsPositionRestore || !m_document || width() <= 0 || height() <= 0)
         return false;
+    m_needsPositionRestore = false;
+    const auto& state = m_document->viewState;
+    const QPointF halfView(width() / 2.0, height() / 2.0);
+    if (m_document->isEdgeless()) {
+        const auto& history = m_document->edgelessPositionHistory();
+        m_edgelessPositionHistory = QList<QPointF>(history.cbegin(), history.cend());
+        const QPointF center = m_document->edgelessLastPosition();
+        if (state.zoom > 0.0)
+            setZoomLevel(state.zoom);
+        // In the new format the origin is a valid saved center as well.
+        if (state.zoom > 0.0 || !center.isNull())
+            setPanOffset(center - halfView / m_zoomLevel);
+        return true;
     }
-    
-    if (width() <= 0 || height() <= 0) {
-        return false;  // Can't calculate pan offset without valid dimensions
+    if (m_document->pageCount() == 0) return false;
+
+    const int savedPage = state.pageUuid.isEmpty() ? -1 : m_document->pageIndexByUuid(state.pageUuid);
+    const int page = savedPage >= 0 ? savedPage
+        : qBound(0, m_document->lastAccessedPage, m_document->pageCount() - 1);
+    m_currentPageIndex = page;
+    if (state.zoom > 0.0) {
+        setZoomLevel(state.zoom);
+        checkAutoLayout();
+        if (savedPage >= 0 || state.pageUuid.isEmpty()) {
+            setPanOffset(pagePosition(page) + state.pageCenterOffset - halfView / m_zoomLevel);
+        } else {
+            scrollToPage(page);  // The anchor page no longer exists.
+        }
+    } else if (page > 0) {
+        scrollToPage(page);      // Older notebook: only the last page was saved.
+    } else {
+        zoomToWidth();
+        updateCurrentPageIndex();
+        emitScrollFractions();
     }
-    
-    // Restore position history from Document (already in oldest-to-newest order)
-    const QVector<QPointF>& savedHistory = m_document->edgelessPositionHistory();
-    m_edgelessPositionHistory = QList<QPointF>(savedHistory.cbegin(), savedHistory.cend());
-    
-    // Calculate pan offset to center the saved position
-    QPointF lastPos = m_document->edgelessLastPosition();
-    if (lastPos.isNull()) {
-        return false;  // No saved position
-    }
-    
-    QPointF viewportCenter(width() / 2.0, height() / 2.0);
-    m_panOffset = lastPos - viewportCenter / m_zoomLevel;
-    
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[PositionHistory] Applied restored position: lastPos =" << lastPos
-             << "| panOffset =" << m_panOffset
-             << "| history size =" << m_edgelessPositionHistory.size();
-#endif
-    
     return true;
 }
 
@@ -3620,17 +3580,7 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     // Keep the same document point at viewport center after resize
     // This ensures content doesn't jump around during window resize or rotation
     
-    if (!m_document || event->oldSize().isEmpty()) {
-        // No document or first resize
-        
-        // BUG FIX: If edgeless position restore is pending (showEvent couldn't do it
-        // because widget had zero dimensions), do it now that we have valid size
-        if (m_document && m_document->isEdgeless() && m_needsPositionRestore) {
-            if (applyRestoredEdgelessPosition()) {
-                m_needsPositionRestore = false;
-            }
-        }
-        
+    if ((isVisible() && restoreDocumentView()) || !m_document || event->oldSize().isEmpty()) {
         clampPanOffset();
         updateInlineTextEditorGeometry();
         updateTextBoxFormatBarGeometry();
@@ -3656,17 +3606,9 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     // Clamp to valid bounds (content may now be smaller/larger relative to viewport)
     clampPanOffset();
     
-    // Re-center horizontally if content is narrower than viewport
-    // This fixes the issue where sidebar toggle causes page shift:
-    // - Sidebar opens → viewport shrinks → page switch centers for narrow viewport
-    // - Sidebar closes → viewport expands → we need to recenter for wider viewport
-    // Only recenter when content is narrower than viewport (not when user has zoomed in)
-    QSizeF contentSize = totalContentSize();
-    qreal viewportWidth = width() / m_zoomLevel;
-    if (contentSize.width() < viewportWidth) {
-        recenterHorizontally();
-    }
-    
+    // Keep the same document point under the center when the sidebar or
+    // window size changes. A narrow page may still be intentionally panned.
+
     // Update current page index (visible area changed)
     updateCurrentPageIndex();
     
@@ -4467,16 +4409,8 @@ void DocumentViewport::showEvent(QShowEvent* event)
         m_touchHandler->reset();
     }
     
-    // BUG FIX: For edgeless documents with saved position, set pan offset NOW
-    // BEFORE the base class processes showEvent (which may trigger a paint).
-    // This ensures the first paint uses the correct pan offset.
-    if (m_document && m_document->isEdgeless() && m_needsPositionRestore) {
-        if (applyRestoredEdgelessPosition()) {
-            m_needsPositionRestore = false;
-        }
-        // If restore failed (invalid dimensions), resizeEvent will handle it
-    }
-    
+    restoreDocumentView();
+
     QWidget::showEvent(event);
     syncTextBoxFormatBar();
     syncLinkObjectBar();

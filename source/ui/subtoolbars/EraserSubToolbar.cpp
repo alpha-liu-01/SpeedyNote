@@ -1,4 +1,5 @@
 #include "EraserSubToolbar.h"
+#include <cmath>
 #include "../widgets/ThicknessPresetButton.h"
 #include "../widgets/IconPresetButton.h"
 
@@ -192,6 +193,9 @@ void EraserSubToolbar::loadFromSettings()
         m_eraserModeIndex = qBound(0, storedMode, NUM_MODES - 1);
     }
 
+    const qreal recalledSize = settings.value(QStringLiteral("recalledSize")).toReal();
+    if (activeSizeSlot() >= 0 && std::isfinite(recalledSize) && recalledSize >= MIN_SIZE
+        && recalledSize <= MAX_SIZE) m_boxSize = recalledSize;
     settings.endGroup();
 
     // The buttons always carry a disc-based set, even when the saved mode is
@@ -223,6 +227,8 @@ void EraserSubToolbar::saveToSettings()
 
     settings.setValue(KEY_ERASER_MODE, m_eraserModeIndex);
     settings.setValue(KEY_MODE_VERSION, 3);
+    if (m_boxSize) settings.setValue(QStringLiteral("recalledSize"), *m_boxSize);
+    else settings.remove(QStringLiteral("recalledSize"));
 
     settings.endGroup();
 }
@@ -280,6 +286,7 @@ void EraserSubToolbar::applyBoxPreset(int mode, qreal size)
     setModeState(mode);
     if (activeSizeSlot() >= 0) m_boxSize = qBound(MIN_SIZE, size, MAX_SIZE);
     selectSizePreset(m_selectedSizeIndex);
+    saveToSettings();
     emitCurrentValues();
 }
 
@@ -318,45 +325,6 @@ qreal EraserSubToolbar::currentSize() const
     return DEFAULT_SIZES[0][1];  // Fallback to medium default
 }
 
-void EraserSubToolbar::restoreTabState(int tabIndex)
-{
-    if (!m_tabStates.contains(tabIndex) || !m_tabStates[tabIndex].initialized) {
-        // No saved state for this tab - use current (global) values
-        return;
-    }
-    
-    const TabState& state = m_tabStates[tabIndex];
-    m_boxSize = state.boxMode == m_eraserModeIndex ? state.boxSize : std::nullopt;
-    
-    // Both modes' presets travel with the tab, not just the visible one.
-    for (int slot = 0; slot < NUM_SIZE_SETS; ++slot) {
-        m_sizeSets[slot] = state.sets[slot];
-    }
-
-    const int slot = activeSizeSlot();
-    loadSizeSet(slot >= 0 ? slot : 0);
-    applyModePresentation();
-}
-
-void EraserSubToolbar::saveTabState(int tabIndex)
-{
-    flushButtonsToActiveSlot();
-
-    TabState& state = m_tabStates[tabIndex];
-    
-    for (int slot = 0; slot < NUM_SIZE_SETS; ++slot) {
-        state.sets[slot] = m_sizeSets[slot];
-    }
-    state.boxSize = m_boxSize;
-    state.boxMode = m_eraserModeIndex;
-    state.initialized = true;
-}
-
-void EraserSubToolbar::clearTabState(int tabIndex)
-{
-    m_tabStates.remove(tabIndex);
-}
-
 void EraserSubToolbar::cycleSize()
 {
     // Lasso has no size to cycle through.
@@ -373,7 +341,12 @@ void EraserSubToolbar::onSizePresetClicked(int index)
 
     // Always apply the size when clicked - the preset might show as "selected"
     // but the actual current size could be different (changed via other means)
-    m_boxSize.reset();
+    if (m_boxSize) {
+        m_boxSize.reset();
+        QSettings settings;
+        settings.beginGroup(SETTINGS_GROUP);
+        settings.remove(QStringLiteral("recalledSize"));
+    }
     const bool indexChanged = (m_selectedSizeIndex != index);
     selectSizePreset(index);
 

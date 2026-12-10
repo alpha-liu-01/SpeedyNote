@@ -15,8 +15,6 @@ class QFrame;
  *
  * Subclasses must implement:
  * - refreshFromSettings(): Load preset values from QSettings
- * - restoreTabState(int): Restore per-tab state when switching tabs
- * - saveTabState(int): Save per-tab state before switching away
  */
 class SubToolbar : public QWidget {
     Q_OBJECT
@@ -29,24 +27,6 @@ public:
      * @brief Refresh button values from QSettings.
      */
     virtual void refreshFromSettings() = 0;
-
-    /**
-     * @brief Restore per-tab state when switching to a tab.
-     * @param tabId Unique tab identifier (from TabManager::tabIdAt()).
-     */
-    virtual void restoreTabState(int tabId) = 0;
-
-    /**
-     * @brief Save per-tab state before switching away from a tab.
-     * @param tabId Unique tab identifier (from TabManager::tabIdAt()).
-     */
-    virtual void saveTabState(int tabId) = 0;
-
-    /**
-     * @brief Clear per-tab state when a tab is closed.
-     * @param tabId Unique tab identifier (from TabManager::tabIdAt()).
-     */
-    virtual void clearTabState(int tabId) { Q_UNUSED(tabId); }
 
     /**
      * @brief Sync shared state from QSettings.

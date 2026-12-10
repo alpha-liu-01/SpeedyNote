@@ -2500,33 +2500,9 @@ public slots:
      */
     QPointF currentCenterPosition() const;
     
-    /**
-     * @brief Sync position history to the document for persistence.
-     * 
-     * Call before saving the document. Copies the viewport's current position
-     * and history stack to the Document for JSON serialization.
-     */
-    /**
-     * @brief Push viewport's current center position and history into the Document.
-     * @return true if either lastPosition or positionHistory actually changed,
-     *         false if the document already held identical values (no-op).
-     *
-     * Returning false lets callers (e.g. close-time autosave) skip a full
-     * bundle rewrite for documents the user opened and closed without
-     * touching. Caller is still responsible for triggering any save it wants.
-     */
+    /// Capture zoom and the current viewing position without marking the notebook dirty.
     bool syncPositionToDocument();
-    
-    /**
-     * @brief Restore position and history from the document.
-     * 
-     * Called during initial viewport setup. Sets pan offset directly without
-     * triggering an update() - the caller is responsible for triggering repaint.
-     * 
-     * @return true if position was restored, false if no saved position
-     */
-    bool applyRestoredEdgelessPosition();
-    
+
     /**
      * @brief Scroll by a delta amount.
      * @param delta Scroll delta in document coordinates.
@@ -3068,7 +3044,8 @@ private:
     qreal m_zoomLevel = 1.0;
     QPointF m_panOffset;
     int m_currentPageIndex = 0;
-    bool m_needsPositionRestore = false;  ///< BUG FIX: Edgeless position needs restore in showEvent
+    bool m_needsPositionRestore = false;
+    bool restoreDocumentView();
 
     // ===== Focus-cache pan/zoom debounce =====
     /// True while pan or zoom is in flight: chooseRenderTier returns Direct

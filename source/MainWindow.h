@@ -398,7 +398,6 @@ private slots:
     /// LinkObjects exist, how many slots each has filled, and their colour and
     /// description, so all three link signals have to land here.
     void updateActiveScrollBarMap();
-    void centerViewportContent(int tabIndex);  // Phase 3.3: One-time horizontal centering
     void updateLayerPanelForViewport(DocumentViewport* viewport);  // Phase 5.1: Update LayerPanel
     void updateOutlinePanelForDocument(Document* doc);  // Phase E.2: Update OutlinePanel for document
     QSet<QString> computeUnavailableOutlinePages(Document* doc) const;  // OUT1: keyFor(sourceId, originalPage) of absent outline targets
@@ -470,7 +469,7 @@ private slots:
 
     // MAC.6 review fix: Push this window's OcrSubToolbar button states onto
     // the 3 checkable OCR QActions. Called from connectViewportScrollSignals
-    // after a tab switch (toolbar's restoreTabState uses blockSignals so the
+    // after a tab switch (the document's toggles are set with signals blocked, so the
     // user-driven sync edge in setupConnections doesn't fire) and from
     // changeEvent's ActivationChange branch (multi-window: the QActions are
     // app-global, so switching focus between two MainWindows whose toolbars
@@ -513,32 +512,9 @@ private:
 
     // Note: returnToLauncher() removed - obsolete, replaced by toggleLauncher()
     
-    /**
-     * @brief Sync a document's viewport position to the document model.
-     * @param doc The document to sync.
-     * @param vp The viewport showing the document.
-     * @return true if the document's stored position/history actually changed,
-     *         false if it was already in sync (no-op).
-     *
-     * For paged documents: updates lastAccessedPage from viewport's current page.
-     * For edgeless documents: defers to DocumentViewport::syncPositionToDocument,
-     * which compares against the doc's stored values to report an honest result.
-     *
-     * NOTE: This does NOT mark the document as modified. Callers decide:
-     * - Save operations: don't mark (the save itself persists the position).
-     * - Desktop close (tab/app): use autosavePositionOnlyChange, which silently
-     *   saves on a true return without ever flipping doc->modified.
-     * - Mobile suspend: use syncAllDocumentPositions, which markModifies on
-     *   true so autoSaveModifiedDocuments picks the doc up.
-     */
-    bool syncDocumentPosition(Document* doc, DocumentViewport* vp);
-    
-    /**
-     * @brief Sync positions for all open documents AND mark them modified.
-     * 
-     * Iterates all tabs, syncs position, and marks modified if position changed.
-     * Used before auto-save (Android) and before closeEvent checks.
-     */
+    void captureSidebarPanel(Document* doc);
+    void restoreSidebarPanel(const Document* doc);
+    void syncDocumentPosition(Document* doc, DocumentViewport* vp);
     void syncAllDocumentPositions();
 
     /**
@@ -550,21 +526,8 @@ private:
      */
     void commitAllInlineTextEdits();
 
-    /**
-     * @brief Sync position and silently auto-save if the only change is the position.
-     *
-     * Used by both tab-close and app-close to persist ephemeral view state
-     * (edgeless last_position / paged lastAccessedPage) without flipping
-     * doc->modified. After this call, doc->modified reflects only real edits,
-     * so callers can use it directly to decide whether to prompt the user.
-     *
-     * Auto-saves only when: position actually changed, the doc is NOT a temp
-     * bundle, the doc was not already modified, and a permanent path exists.
-     * Mobile autosave continues to use syncAllDocumentPositions() above
-     * because it relies on markModified to drive autoSaveModifiedDocuments.
-     */
     void autosavePositionOnlyChange(Document* doc, DocumentViewport* vp);
-    
+
     /**
      * @brief Save a new document with dialog prompt (Android-aware).
      * @param doc The document to save.
@@ -681,8 +644,6 @@ private:
     
     QWidget *m_canvasContainer = nullptr;
     int m_previousTabId = -1;  // Track previous tab ID for per-tab state management
-    int m_previousPaneId = 0;  // Track previous active pane (0=Left, 1=Right)
-    QHash<int, int> m_sidebarTabStates;  // Per-tab sidebar tab index, keyed by unique tab ID
     
     // Action Bar system
     ActionBarContainer *m_actionBarContainer = nullptr;
@@ -785,6 +746,12 @@ private:
     void setupUi();
 
     void loadUserSettings();
+    void loadTouchGesturePreference();
+    void updateTabBarVisibility();
+    void applyTouchGesturePreference(TouchGestureMode mode);
+    void applyTouchGestureModeToViewports();
+    void rememberToolSelection(DocumentViewport* viewport);
+    void applyRememberedTools(DocumentViewport* viewport, bool keepTemporaryTool = false);
 
     QPointer<DocumentViewport> m_connectedViewport;  // QPointer for safe dangling check
     

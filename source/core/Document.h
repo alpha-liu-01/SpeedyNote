@@ -255,7 +255,21 @@ public:
 
     // ===== State =====
     bool modified = false;              ///< True if document has unsaved changes
-    int lastAccessedPage = 0;           ///< Last viewed page index (for restoring position)
+    int lastAccessedPage = 0;           ///< Fallback if no saved page UUID is available
+
+    struct ViewState {
+        qreal zoom = 0.0;               ///< Zero means no saved zoom (legacy/new notebook)
+        bool horizontal = false;
+        bool autoColumns = false;
+        QString pageUuid;
+        QPointF pageCenterOffset;        ///< Viewport center relative to the anchor page origin
+    };
+    ViewState viewState;
+    QString preferredSidebarPanel;      ///< Stable panel identifier, not its tab index
+    bool ocrConfidencePreferred = false; ///< View choice, independent of OCR engine capability
+
+    /// Update only reading-state keys on disk, without saving pending notebook edits.
+    bool saveViewStateToBundle() const;
     
     // ===== Constructors & Rule of Five =====
     
@@ -1932,6 +1946,7 @@ public:
     static Mode stringToMode(const QString& str);
     
 private:
+    void writeViewState(QJsonObject& manifest) const;
     struct PendingImageWrite {
         QString objectId;
         QString fullPath;

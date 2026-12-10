@@ -38,9 +38,6 @@ public:
     
     // SubToolbar interface
     void refreshFromSettings() override;
-    void restoreTabState(int tabIndex) override;
-    void saveTabState(int tabIndex) override;
-    void clearTabState(int tabIndex) override;
     void setDarkMode(bool darkMode) override;
     
     /**
@@ -159,18 +156,6 @@ private:
     std::optional<QColor> m_boxColor;
     std::optional<QPair<qreal, qreal>> m_boxWidths; // thickness, minimum width
 
-    // Per-tab state storage
-    struct TabState {
-        QColor colors[3];
-        qreal thicknesses[3];
-        qreal minWidths[3];
-        std::optional<QColor> boxColor;
-        std::optional<QPair<qreal, qreal>> boxWidths;
-        int selectedColorIndex;
-        int selectedThicknessIndex;
-        bool initialized = false;
-    };
-    QHash<int, TabState> m_tabStates;
 
     // Default values
     static constexpr int NUM_PRESETS = 3;

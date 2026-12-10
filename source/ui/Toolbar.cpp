@@ -506,36 +506,6 @@ void Toolbar::setStraightLineMode(bool enabled)
     m_straightLineButton->blockSignals(false);
 }
 
-void Toolbar::onTabChanged(int newTabId, int oldTabId)
-{
-    // Save state for old tab across all subtoolbars
-    if (oldTabId >= 0) {
-        m_penSubToolbar->saveTabState(oldTabId);
-        m_markerSubToolbar->saveTabState(oldTabId);
-        m_highlighterSubToolbar->saveTabState(oldTabId);
-        m_eraserSubToolbar->saveTabState(oldTabId);
-        m_ocrSubToolbar->saveTabState(oldTabId);
-    }
-
-    // Restore state for new tab across all subtoolbars
-    if (newTabId >= 0) {
-        m_penSubToolbar->restoreTabState(newTabId);
-        m_markerSubToolbar->restoreTabState(newTabId);
-        m_highlighterSubToolbar->restoreTabState(newTabId);
-        m_eraserSubToolbar->restoreTabState(newTabId);
-        m_ocrSubToolbar->restoreTabState(newTabId);
-    }
-}
-
-void Toolbar::clearTabState(int tabId)
-{
-    m_penSubToolbar->clearTabState(tabId);
-    m_markerSubToolbar->clearTabState(tabId);
-    m_highlighterSubToolbar->clearTabState(tabId);
-    m_eraserSubToolbar->clearTabState(tabId);
-    m_ocrSubToolbar->clearTabState(tabId);
-}
-
 void Toolbar::setOcrAvailable(bool available)
 {
     // Always keep the expandable trigger enabled so users can access cached

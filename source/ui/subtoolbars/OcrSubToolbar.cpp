@@ -1,4 +1,5 @@
 #include "OcrSubToolbar.h"
+#include <QSignalBlocker>
 
 #include <QPushButton>
 #include <QLabel>
@@ -145,43 +146,6 @@ void OcrSubToolbar::refreshFromSettings()
 {
 }
 
-void OcrSubToolbar::restoreTabState(int tabId)
-{
-    if (!m_tabStates.contains(tabId))
-        return;
-
-    const TabState& state = m_tabStates[tabId];
-    if (!state.initialized)
-        return;
-
-    if (m_confidenceSupported) {
-        m_confidenceButton->blockSignals(true);
-        m_confidenceButton->setChecked(state.confidenceEnabled);
-        m_confidenceButton->blockSignals(false);
-    }
-
-    // Auto-OCR, show-text and snap-to-grid are NOT restored here. They live on
-    // the Document and are synced by
-    // MainWindow::connectViewportScrollSignals() on every viewport switch.
-}
-
-void OcrSubToolbar::saveTabState(int tabId)
-{
-    TabState state;
-    // Never cache the flag while the toggle is hidden: restoring it later would
-    // switch the marking back on with no control to switch it off again.
-    state.confidenceEnabled = m_confidenceSupported && m_confidenceButton->isChecked();
-    // The three document-backed toggles are intentionally not saved; see the
-    // TabState comment.
-    state.initialized = true;
-    m_tabStates[tabId] = state;
-}
-
-void OcrSubToolbar::clearTabState(int tabId)
-{
-    m_tabStates.remove(tabId);
-}
-
 void OcrSubToolbar::setOcrAvailable(bool available)
 {
     // Engine-dependent controls: hidden when no engine is available
@@ -211,11 +175,13 @@ void OcrSubToolbar::setConfidenceSupported(bool supported)
     m_confidenceSupported = supported;
     m_confidenceButton->setVisible(supported);
 
-    // Signals stay live on the way down so MainWindow clears showConfidence on
-    // the OCR objects. Hiding a checked button would otherwise leave the
-    // marking painted with no way to turn it off.
-    if (!supported && m_confidenceButton->isChecked())
-        m_confidenceButton->setChecked(false);
+    if (!supported) setConfidenceChecked(false);
+}
+
+void OcrSubToolbar::setConfidenceChecked(bool checked)
+{
+    const QSignalBlocker blocker(m_confidenceButton);
+    m_confidenceButton->setChecked(m_confidenceSupported && checked);
 }
 
 void OcrSubToolbar::setStatusText(const QString& text)

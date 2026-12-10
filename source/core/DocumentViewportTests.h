@@ -7007,6 +7007,96 @@ public:
         return true;
     }
 
+    static bool testNotebookViewPersistence() {
+        const auto fail = [](const char* reason) {
+            printf("  testNotebookViewPersistence: %s\n", reason);
+            return false;
+        };
+        const auto near = [](QPointF a, QPointF b) { return (a - b).manhattanLength() < 1e-6; };
+        QTemporaryDir temp;
+        if (!temp.isValid()) return fail("temporary folder failed");
+        const auto save = [&](const QString& name, bool horizontal, bool autoColumns,
+                              qreal zoom, QPointF offset) {
+            auto doc = Document::createNew(name);
+            doc->addPage();
+            doc->addPage();
+            for (int i = 0; i < 3; ++i) doc->setPageSize(i, QSizeF(800, 1000));
+            const QString path = temp.filePath(name + ".snb");
+            if (!doc->saveBundle(path)) return false;
+            DocumentViewport view;
+            view.resize(570, 440);
+            view.setDocument(doc.get());
+            view.show();
+            view.setZoomLevel(zoom);
+            view.setAutoLayoutEnabled(autoColumns);
+            view.setHorizontalPageTurning(horizontal);
+            view.setPanOffset(view.pagePosition(1) + offset - QPointF(285, 220) / zoom);
+            if (!view.syncPositionToDocument() || doc->modified || view.syncPositionToDocument()) return false;
+
+            doc->ocrConfidencePreferred = horizontal;
+            doc->preferredSidebarPanel = horizontal ? "pages" : "layers";
+            doc->name = "Unsaved change";
+            doc->markModified();
+            return doc->saveViewStateToBundle() && doc->modified;
+        };
+        if (!save("Horizontal", true, false, 1.75, {350, 420})
+            || !save("Vertical", false, true, 2.1, {220, 510})) return fail("saving view state failed");
+        auto a = Document::loadBundle(temp.filePath("Horizontal.snb"));
+        auto b = Document::loadBundle(temp.filePath("Vertical.snb"));
+        if (!a || !b || a->name != "Horizontal" || a->modified || !a->ocrConfidencePreferred
+            || b->name != "Vertical" || b->ocrConfidencePreferred || b->preferredSidebarPanel != "layers"
+            || a->preferredSidebarPanel != "pages") return fail("view-only save changed content or lost preferences");
+
+        DocumentViewport view;
+        view.resize(630, 480);  // A different-sized window must retain the same paper point.
+        view.setDocument(b.get());
+        view.setDocument(a.get());  // Replace a pending restore before the widget is shown.
+        view.show();
+        QCoreApplication::processEvents();
+        if (!view.horizontalPageTurning() || view.autoLayoutEnabled() || view.currentPageIndex() != 1
+            || !qFuzzyCompare(view.zoomLevel(), 1.75)
+            || !near(view.currentCenterPosition() - view.pagePosition(1), {350, 420}))
+            return fail("horizontal notebook did not reopen at the saved page and zoom");
+        view.setDocument(b.get());
+        if (view.horizontalPageTurning() || !view.autoLayoutEnabled() || view.currentPageIndex() != 1
+            || !qFuzzyCompare(view.zoomLevel(), 2.1)
+            || !near(view.currentCenterPosition() - view.pagePosition(1), {220, 510}))
+            return fail("vertical notebook inherited the horizontal notebook's view");
+        view.scrollToPage(2);
+        QCoreApplication::processEvents();
+        if (view.currentPageIndex() != 2) return fail("stale view restore overrode a page jump");
+        view.setDocument(nullptr);
+        if (!a->movePage(1, 2)) return fail("could not move the saved anchor page");
+        view.setDocument(a.get());
+        if (view.currentPageIndex() != 2 || !near(view.currentCenterPosition() - view.pagePosition(2), {350, 420}))
+            return fail("the saved position did not follow the page UUID");
+
+        auto edge = Document::createNew("Edgeless", Document::Mode::Edgeless);
+        view.setDocument(edge.get());
+        const qreal zoom = 2.4;
+        view.setZoomLevel(zoom);
+        view.setPanOffset(-QPointF(view.width() / 2.0, view.height() / 2.0) / zoom);
+        const QString edgePath = temp.filePath("Edgeless.snb");
+        if (!view.syncPositionToDocument() || !edge->saveBundle(edgePath)) return fail("could not save canvas");
+        view.setDocument(nullptr);
+        edge = Document::loadBundle(edgePath);
+        if (!edge) return fail("could not reopen canvas");
+        view.setDocument(edge.get());
+        if (view.horizontalPageTurning() || !qFuzzyCompare(view.zoomLevel(), zoom)
+            || !near(view.currentCenterPosition(), {})) return fail("canvas zoom or origin was not restored");
+
+        auto legacy = Document::createNew("Legacy");
+        legacy->addPage();
+        legacy->addPage();
+        legacy->lastAccessedPage = 2;
+        view.setDocument(legacy.get());
+        if (view.horizontalPageTurning() || view.currentPageIndex() != 2)
+            return fail("older notebook lost its legacy last-page field");
+        view.setDocument(nullptr);
+        printf("  Notebook view persistence: horizontal, vertical, legacy and edgeless passed\n");
+        return true;
+    }
+
     static bool testHorizontalPagingAndPenPressure() {
         auto fail = [](const char* reason) {
             printf("  testHorizontalPagingAndPenPressure: %s\n", reason);
@@ -7623,6 +7713,7 @@ public:
         runTest(testViewportCreation, "testViewportCreation");
         runTest(testZoomBounds, "testZoomBounds");
         runTest(testLayoutEngine, "testLayoutEngine");
+        runTest(testNotebookViewPersistence, "testNotebookViewPersistence");
         runTest(testHorizontalPagingAndPenPressure, "testHorizontalPagingAndPenPressure");
         runTest(testUnevenPenStrokeTipOutline, "testUnevenPenStrokeTipOutline");
         runTest(testRetracedPenStrokeTipCoverage, "testRetracedPenStrokeTipCoverage");
