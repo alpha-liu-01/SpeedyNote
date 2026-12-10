@@ -45,7 +45,6 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QScreen>
-#include <QScopedValueRollback>
 #include <QApplication>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -84,7 +83,6 @@
 #include <QDebug>
 #include <QInputMethod>
 #include <QPropertyAnimation>  // Phase P.4.5: Smooth window transitions
-#include <QWindow>             // For windowHandle()->setWindowState() in transitions
 #include <QInputMethodEvent>
 #include <QLocale>
 #include <QSet>
@@ -219,27 +217,10 @@ void setupLinuxSignalHandlers() {
 MainWindow::MainWindow(QWidget *parent) 
     : QMainWindow(parent), localServer(nullptr) {
 
-    // Initial fallback before widgets are wired; the canonical title comes
-    // from updateWindowTitle() at the end of the ctor and on every active-
-    // viewport / current-tab change thereafter.
+    // Keep the native Windows caption above the in-app toolbar. Qt hides
+    // the entire window frame during fullscreen.
 #ifdef Q_OS_WIN
-    setWindowTitle(QStringLiteral(" [*]"));
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    if (QGuiApplication::platformName() == QLatin1String("windows")) {
-        // Let the title band occupy the native caption area, while Qt/Windows
-        // keep drawing and handling the frame and system buttons.
-        // Keep the three system buttons (and the taskbar icon), but don't
-        // paint an app icon or text in the custom title band.
-        // This is before native window creation: setWindowFlags() would
-        // automatically re-add WindowTitleHint when caption buttons are set.
-        overrideWindowFlags((windowFlags() & ~Qt::WindowTitleHint)
-                            | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint
-                            | Qt::CustomizeWindowHint | Qt::WindowSystemMenuHint
-                            | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint
-                            | Qt::WindowCloseButtonHint);
-        setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
-    }
-#endif
+    setWindowTitle(QStringLiteral("SpeedyNote+[*]"));
 #else
     setWindowTitle(QStringLiteral("SpeedyNote"));
 #endif
@@ -1226,8 +1207,7 @@ void MainWindow::setupUi() {
     // =========================================================================
     m_toolbar = new Toolbar(m_navigationBar);
     m_navigationBar->setToolbar(m_toolbar);
-    updateCaptionInsets();
-    
+
     // Connect Toolbar signals
     connect(m_toolbar, &Toolbar::toolSelected, this, [this](ToolType tool) {
         if (m_panHoldActive) m_panHoldActive = false;
@@ -5113,26 +5093,8 @@ void MainWindow::changeEvent(QEvent *event) {
     // internally, so this won't recurse into toggleFullscreen().
     if (event->type() == QEvent::WindowStateChange && m_navigationBar) {
         m_navigationBar->setFullscreenChecked(isFullScreen());
-        // Don't mutate the native caption flags re-entrantly from a platform
-        // window-state notification.
-        QTimer::singleShot(0, this, &MainWindow::updateCaptionInsets);
     }
     QMainWindow::changeEvent(event);
-}
-
-void MainWindow::updateCaptionInsets()
-{
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    if (!m_navigationBar || !windowFlags().testFlag(Qt::ExpandedClientAreaHint)) return;
-    bool caption = !isFullScreen() && !m_enteringFullscreen;
-    auto* native = windowHandle();
-    const bool nativeCaption = native && native->flags().testFlag(Qt::ExpandedClientAreaHint);
-    // Reserve space before a restored title bar is painted. Keep reserving it
-    // if an external fullscreen transition hasn't removed the native layer.
-    const bool reserve = caption || nativeCaption;
-    m_navigationBar->setSystemCaptionInsets(reserve ? 12 : 0, reserve ? 154 : 0, reserve ? 5 : 0);
-    if (caption && native && !nativeCaption) native->setFlag(Qt::ExpandedClientAreaHint, true);
-#endif
 }
 
 int MainWindow::tabCount() const {
@@ -5151,26 +5113,16 @@ void MainWindow::switchToTabIndex(int index) {
 
 void MainWindow::enterFullscreen()
 {
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    if (!isFullScreen() && windowFlags().testFlag(Qt::ExpandedClientAreaHint)) {
+#ifdef Q_OS_WIN
+    if (!isFullScreen()) {
         m_restoreMaximizedAfterFullscreen = isMaximized();
-        const QScopedValueRollback<bool> transition(m_enteringFullscreen, true);
-        const bool wasVisible = isVisible();
-        const auto hwnd = reinterpret_cast<HWND>(winId());
         m_normalFrameBeforeFullscreen = QRect();
         WINDOWPLACEMENT placement{};
         placement.length = sizeof(placement);
-        if (wasVisible && GetWindowPlacement(hwnd, &placement)) {
+        if (isVisible() && GetWindowPlacement(reinterpret_cast<HWND>(winId()), &placement)) {
             const RECT& r = placement.rcNormalPosition;
             m_normalFrameBeforeFullscreen = QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
         }
-        // The Qt caption-button layer can survive the WS_POPUP transition
-        // unless extended client mode is turned off before entering fullscreen.
-        if (auto* native = windowHandle())
-            native->setFlag(Qt::ExpandedClientAreaHint, false);
-        QMainWindow::showFullScreen();
-        updateCaptionInsets();
-        return;
     }
 #endif
     QMainWindow::showFullScreen();
@@ -5181,12 +5133,9 @@ void MainWindow::toggleFullscreen() {
         enterFullscreen();
     } else {
         showNormal();
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-        // Restore the caption in a normal window first. Applying its flags
-        // after maximizing can force a native frame change that unmaximizes it.
-        updateCaptionInsets();
-        // The frame change can overwrite Windows' restore bounds. Put back
-        // the original frame in native workspace coordinates before maximizing.
+#ifdef Q_OS_WIN
+        // Preserve the original Windows restore bounds before re-maximizing,
+        // so a later Restore returns to the small window instead of a screen-sized one.
         const QRect frame = std::exchange(m_normalFrameBeforeFullscreen, QRect());
         if (frame.isValid()) {
             const auto hwnd = reinterpret_cast<HWND>(winId());
@@ -9345,8 +9294,7 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *r
                 const qreal scale = devicePixelRatioF();
                 const QPoint local(qRound(point.x / scale), qRound(point.y / scale));
                 const QPoint global = mapToGlobal(local);
-                if ((m_penBox && m_penBox->hasPresetAt(global))
-                    || (m_navigationBar && m_navigationBar->isWindowTouchDragArea(global))) {
+                if (m_penBox && m_penBox->hasPresetAt(global)) {
                     *result |= TABLET_DISABLE_PRESSANDHOLD;
                 }
             }

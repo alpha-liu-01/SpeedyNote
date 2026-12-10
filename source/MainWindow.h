@@ -497,7 +497,6 @@ private slots:
      * markTabModified flips on the current tab).
      */
     void updateWindowTitle();
-    void updateCaptionInsets();
 
 private:
 
@@ -632,8 +631,7 @@ private:
     // Toolbar extraction: NavigationBar (Phase A)
     void enterFullscreen();
     NavigationBar *m_navigationBar = nullptr;
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    bool m_enteringFullscreen = false;
+#ifdef Q_OS_WIN
     bool m_restoreMaximizedAfterFullscreen = false;
     QRect m_normalFrameBeforeFullscreen; // Win32 restore bounds in native pixels
 #endif

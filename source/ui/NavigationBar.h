@@ -4,16 +4,12 @@
 #include <QWidget>
 #include <QColor>
 #include <QPushButton>
-#ifdef Q_OS_WIN
-#include <QPointer>
-class QTouchEvent;
-#endif
 #include "ToolbarButtons.h"
 
 class QGridLayout;
 class Toolbar;
 
-/// The in-app title band: window actions surrounding the drawing toolbar.
+/// In-app window actions surrounding the drawing toolbar.
 class NavigationBar : public QWidget {
     Q_OBJECT
 
@@ -21,11 +17,7 @@ public:
     explicit NavigationBar(QWidget *parent = nullptr);
     
     void setToolbar(Toolbar* toolbar);
-    void setSystemCaptionInsets(int left, int right, int top);
     QSize minimumSizeHint() const override;
-#ifdef Q_OS_WIN
-    bool isWindowTouchDragArea(const QPoint& global) const;
-#endif
 
     /**
      * Update theme colors.
@@ -79,23 +71,11 @@ private:
     void connectSignals();
     void reflowToolbar();
 
-#ifdef Q_OS_WIN
-    bool handleWindowTouch(QTouchEvent* event);
-    void clearWindowTouch();
-    QPointer<QWidget> m_touchTarget;
-    QPointF m_touchStart;
-    QPointF m_touchWindowOffset;
-    int m_windowTouchId = -1;
-    bool m_windowTouchDragging = false;
-    bool m_windowTouchCancelled = false;
-#endif
-
     QGridLayout* m_layout = nullptr;
     QWidget* m_leftControls = nullptr;
     QWidget* m_rightControls = nullptr;
     Toolbar* m_toolbar = nullptr;
     bool m_stacked = false;
-    int m_captionTop = 0;
     
     // Left buttons
     ActionButton *m_launcherButton;
