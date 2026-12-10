@@ -3095,6 +3095,10 @@ This action cannot be undone.</source>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Horizontal Page Turning</source>
+        <translation>横向翻页</translation>
+    </message>
+    <message>
         <location filename="../../source/MainWindow.cpp" line="7520"/>
         <source>Untitled</source>
         <translation type="unfinished">无标题</translation>
@@ -4586,6 +4590,18 @@ Double-click or double-tap to jump to a page</source>
 </context>
 <context>
     <name>PenSubToolbar</name>
+    <message>
+        <source>Pressure</source>
+        <translation>压感</translation>
+    </message>
+    <message>
+        <source>Pen Pressure Sensitivity</source>
+        <translation>压感灵敏度</translation>
+    </message>
+    <message>
+        <source>Sensitivity (%) — 100 is standard. Higher values make light strokes thicker.</source>
+        <translation>灵敏度（%）：100 为默认值。数值越高，轻按时笔迹越粗。</translation>
+    </message>
     <message>
         <location filename="../../source/ui/subtoolbars/PenSubToolbar.cpp" line="44"/>
         <source>Color preset %1 (click to select, click again to edit)</source>

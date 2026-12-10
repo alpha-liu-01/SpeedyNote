@@ -4,6 +4,7 @@
 // Part of the new SpeedyNote document architecture (Phase 1.3.1)
 // ============================================================================
 
+#include "AdjacentPageRender.h"
 #include "DocumentViewport.h"
 #include "DarkModeUtils.h"
 #include "ObjectConstraints.h"      // Page containment for inserted objects
@@ -239,8 +240,27 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     connect(this, &DocumentViewport::linkSlotsChanged,
             this, &DocumentViewport::syncLinkObjectBar);
 
-    // Scroll-settle timer (SP1) - defers heavy housekeeping (preload/evict) until
-    // the immediate-pan route (wheel/touchpad/scroll-bar) stops for a beat.
+    m_pagePreviewTimer = new QTimer(this);
+    m_pagePreviewTimer->setSingleShot(true);
+    m_pagePreviewTimer->setInterval(250);
+    connect(m_pagePreviewTimer, &QTimer::timeout, this, &DocumentViewport::preparePagePreviews);
+    connect(this, &DocumentViewport::panChanged, this, [this](QPointF pan) {
+        const QPointF delta = pan - m_lastPreviewPan;
+        const qreal step = horizontalPageTurning() ? delta.x() : delta.y();
+        if (qAbs(step) > 0.5) m_previewDirection = step > 0 ? 1 : -1;
+        m_lastPreviewPan = pan;
+        schedulePagePreviews();
+    });
+    connect(this, &DocumentViewport::zoomChanged, this, [this] {
+        // Zoom can recenter the view without a page-turn direction. It does
+        // not change the resolution of a fit-page image.
+        m_lastPreviewPan = m_panOffset;
+        schedulePagePreviews();
+    });
+    connect(this, &DocumentViewport::currentPageChanged, this, &DocumentViewport::schedulePagePreviews);
+    connect(this, &DocumentViewport::documentModified, this, &DocumentViewport::schedulePagePreviews);
+    connect(this, &DocumentViewport::pageModified, this, &DocumentViewport::schedulePagePreviews);
+
     m_scrollSettleTimer = new QTimer(this);
     m_scrollSettleTimer->setSingleShot(true);
     m_scrollSettleTimer->setInterval(SCROLL_SETTLE_MS);
@@ -378,8 +398,8 @@ DocumentViewport::~DocumentViewport()
     m_redoStack.clear();
     
     // Clear page layout cache
-    m_pageYCache.clear();
-    m_pageYCache.squeeze();
+    m_pageAxisCache.clear();
+    m_pageAxisCache.squeeze();
     
     // Clear document pointer to prevent any dangling access
     m_document = nullptr;
@@ -428,7 +448,13 @@ void DocumentViewport::setDocument(Document* doc)
     m_undoStack.clear();
     m_redoStack.clear();
     
+    clearPagePreviews();
+    m_previewDirection = 1;
+    m_lastPreviewPan = {};
     m_document = doc;
+    if ((!doc || doc->isEdgeless()) && horizontalPageTurning()) {
+        m_layoutMode = LayoutMode::SingleColumn;
+    }
     
     // Emit selection changed signal after document change
     if (hadSelection) {
@@ -620,6 +646,8 @@ void DocumentViewport::setDarkMode(bool dark)
     // PDF dark mode depends on overall dark mode — invalidate cache so pages
     // are re-rendered with or without lightness inversion.
     if (m_pdfDarkModeEnabled) {
+        clearPagePreviews();
+        schedulePagePreviews();
         invalidatePdfCache();
     }
 
@@ -647,6 +675,8 @@ void DocumentViewport::setPdfDarkModeEnabled(bool enabled)
     m_pdfDarkModeEnabled = enabled;
 
     // Re-render cached PDF pages with/without inversion
+    clearPagePreviews();
+    schedulePagePreviews();
     invalidatePdfCache();
     update();
 }
@@ -659,6 +689,8 @@ void DocumentViewport::setSkipImageMasking(bool skip)
     m_skipImageMasking = skip;
 
     if (m_isDarkMode && m_pdfDarkModeEnabled) {
+        clearPagePreviews();
+        schedulePagePreviews();
         invalidatePdfCache();
         update();
     }
@@ -668,52 +700,52 @@ void DocumentViewport::setSkipImageMasking(bool skip)
 
 void DocumentViewport::setLayoutMode(LayoutMode mode)
 {
-    if (m_layoutMode == mode) {
-        return;
+    if (m_layoutMode == mode) return;
+
+    m_previewDirection = 1;
+    const bool axisChanged = horizontalPageTurning() || mode == LayoutMode::Horizontal;
+    if (axisChanged) {
+        if (isPanGestureActive()) endPanGesture();
+        if (isZoomGestureActive()) endZoomGesture();
     }
-    
-    // Before switching: get the page currently at viewport center
-    int currentPage = m_currentPageIndex;
-    qreal oldPageY = 0;
-    if (m_document && !m_document->isEdgeless() && currentPage >= 0) {
-        oldPageY = pagePosition(currentPage).y();
-    }
-    
-    LayoutMode oldMode = m_layoutMode;
+    const int page = m_currentPageIndex;
+    const qreal oldY = pagePosition(page).y();
     m_layoutMode = mode;
-    
-    // Invalidate layout cache for new layout mode
     invalidatePageLayoutCache();
-    
-    // After switching: adjust vertical offset to keep same page visible
-    if (m_document && !m_document->isEdgeless() && currentPage >= 0) {
-        qreal newPageY = pagePosition(currentPage).y();
-        
-        // Adjust pan offset to compensate for page position change
-        // Keep the same relative position within the viewport
-        qreal yDelta = newPageY - oldPageY;
-        m_panOffset.setY(m_panOffset.y() + yDelta);
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Layout switch:" << (oldMode == LayoutMode::SingleColumn ? "1-col" : "2-col")
-                 << "->" << (mode == LayoutMode::SingleColumn ? "1-col" : "2-col")
-                 << "page" << currentPage << "yDelta" << yDelta;
-#endif
+    schedulePagePreviews();
+
+    if (axisChanged && m_document && !m_document->isEdgeless() && m_document->pageCount() > 0) {
+        if (!horizontalPageTurning()) m_panOffset.setX(0);
+        scrollToPage(page);
+    } else {
+        m_panOffset.ry() += pagePosition(page).y() - oldY;
+        recenterHorizontally();
+        clampPanOffset();
+        emitScrollFractions();
     }
-    
-    // Update PDF cache capacity for new layout (Task 1.3.6)
     updatePdfCacheCapacity();
-    
-    // Recenter content horizontally for new layout width
-    recenterHorizontally();
-    
-    // Recalculate layout and repaint
-    clampPanOffset();
-    // The button anchors to the last row, which is a different shape and place
-    // in the other layout mode.
+    updateInlineTextEditorGeometry();
+    updateTextBoxFormatBarGeometry();
+    updateLinkObjectBarGeometry();
     updateAddPageButtonGeometry();
     update();
-    emitScrollFractions();
+}
+
+void DocumentViewport::setHorizontalPageTurning(bool enabled)
+{
+    if (!m_document || m_document->isEdgeless()) return;
+    setLayoutMode(enabled ? LayoutMode::Horizontal : preferredVerticalLayout());
+}
+
+void DocumentViewport::turnHorizontalPage(int direction)
+{
+    // Don't move the page underneath a pen or mouse operation in progress.
+    if (!horizontalPageTurning() || !m_document || m_document->isEdgeless()
+        || m_pointerActive || m_inlineEditSession.active) return;
+    if (isPanGestureActive()) endPanGesture();
+    if (isZoomGestureActive()) endZoomGesture();
+    const int next = m_currentPageIndex + direction;
+    if (next >= 0 && next < m_document->pageCount()) scrollToPage(next);
 }
 
 void DocumentViewport::setPageGap(int gap)
@@ -723,6 +755,7 @@ void DocumentViewport::setPageGap(int gap)
     }
     
     m_pageGap = qMax(0, gap);
+    invalidatePageLayoutCache();
     
     // Recalculate layout and repaint
     clampPanOffset();
@@ -732,64 +765,32 @@ void DocumentViewport::setPageGap(int gap)
 
 void DocumentViewport::setAutoLayoutEnabled(bool enabled)
 {
-    if (m_autoLayoutEnabled == enabled) {
-        return;
-    }
-    
+    if (m_autoLayoutEnabled == enabled && !horizontalPageTurning()) return;
     m_autoLayoutEnabled = enabled;
-    
-    if (enabled) {
-        // Immediately check if layout should change
-        checkAutoLayout();
-    } else {
-        // When disabling auto mode, revert to single column
-        setLayoutMode(LayoutMode::SingleColumn);
-    }
+    setLayoutMode(preferredVerticalLayout());
+}
+
+LayoutMode DocumentViewport::preferredVerticalLayout() const
+{
+    if (!m_autoLayoutEnabled || !m_document || m_document->isEdgeless()
+        || m_document->pageCount() == 0) return LayoutMode::SingleColumn;
+
+    const qreal pageWidth = m_document->pageSizeAt(0).width();
+    const qreal requiredWidth = (2 * pageWidth + m_pageGap) * m_zoomLevel;
+    return pageWidth > 0 && width() >= requiredWidth ? LayoutMode::TwoColumn : LayoutMode::SingleColumn;
 }
 
 void DocumentViewport::checkAutoLayout()
 {
-    // Only check if auto mode is enabled
-    if (!m_autoLayoutEnabled) {
-        return;
-    }
-    
-    // Skip for edgeless documents (no pages)
-    if (!m_document || m_document->isEdgeless()) {
-        return;
-    }
-    
-    // Skip if no pages
-    if (m_document->pageCount() == 0) {
-        return;
-    }
-    
-    // Get typical page width from first page
-    const Page* page = m_document->page(0);
-    if (!page) {
-        return;
-    }
-    
-    // Calculate required width for 2-column layout (in viewport pixels)
-    qreal pageWidth = page->size.width() * m_zoomLevel;
-    qreal gapWidth = m_pageGap * m_zoomLevel;
-    qreal requiredWidth = 2 * pageWidth + gapWidth;
-    
-    // Determine target layout mode
-    LayoutMode targetMode = (width() >= requiredWidth) 
-        ? LayoutMode::TwoColumn 
-        : LayoutMode::SingleColumn;
-    
-    // Only switch if different (avoids redundant invalidation)
-    if (targetMode != m_layoutMode) {
-        setLayoutMode(targetMode);
+    if (m_autoLayoutEnabled && !horizontalPageTurning()) {
+        setLayoutMode(preferredVerticalLayout());
     }
 }
 
 void DocumentViewport::recenterHorizontally()
 {
-    // Skip for edgeless documents
-    if (!m_document || m_document->isEdgeless()) {
+    // A horizontal notebook centers on a page, not the entire row.
+    if (!m_document || m_document->isEdgeless() || horizontalPageTurning()) {
         return;
     }
     
@@ -834,6 +835,8 @@ void DocumentViewport::recenterHorizontally()
 
 void DocumentViewport::notifyDocumentStructureChanged()
 {
+    clearPagePreviews();
+    schedulePagePreviews();
     // Invalidate layout cache - page count or sizes changed
     invalidatePageLayoutCache();
     
@@ -850,6 +853,9 @@ void DocumentViewport::notifyDocumentStructureChanged()
 
 void DocumentViewport::notifyPdfChanged()
 {
+    if (m_document) m_document->invalidatePageRenders();
+    clearPagePreviews();
+    schedulePagePreviews();
     invalidatePdfCache();
     update();
 }
@@ -984,7 +990,7 @@ void DocumentViewport::setPenMinStrokeWidth(qreal minWidth)
     // point.  Existing strokes already have their pressure values baked in.
 }
 
-qreal DocumentViewport::applyPenPressureFloor(qreal rawPressure) const
+qreal DocumentViewport::pressureForCurrentStroke(qreal rawPressure) const
 {
     // Marker uses a fixed pressure of 1.0; no floor needed and no division
     // concerns.  Callers still wrap marker handling with useFixedPressure,
@@ -997,7 +1003,11 @@ qreal DocumentViewport::applyPenPressureFloor(qreal rawPressure) const
     const qreal minP = (base > 0.0)
         ? qBound(0.1, m_penMinStrokeWidth / base, 1.0)
         : 0.1;
-    return qBound(minP, rawPressure, 1.0);
+    qreal pressure = qBound(0.0, rawPressure, 1.0);
+    if (m_penPressureSensitivity != 100) {
+        pressure = qPow(pressure, 100.0 / m_penPressureSensitivity);
+    }
+    return qMax(minP, pressure);
 }
 
 void DocumentViewport::setEraserSize(qreal size)
@@ -1283,7 +1293,7 @@ void DocumentViewport::setPanOffset(QPointF offset, bool steppedScroll)
     emit panChanged(m_panOffset);
     emitScrollFractions();
     
-    // SP1: defer the heavy housekeeping (PDF preload, stroke-cache preload, tile
+    // SP1: defer the heavy housekeeping (PDF warmup, page/tile
     // eviction) to onScrollSettled() so it runs once ~SCROLL_SETTLE_MS after the
     // user stops scrolling instead of on every wheel/touchpad event.
     onScrollActivity(steppedScroll);
@@ -1320,10 +1330,10 @@ void DocumentViewport::onScrollSettled()
     }
 
     // Visible pages may have changed while scrolling: resize the cache first,
-    // then preload adjacent pages (async, debounced) and reclaim memory.
+    // then warm the visible PDF cache (if needed) and reclaim memory.
     updatePdfCacheCapacity();
     preloadPdfCache();
-    preloadStrokeCaches();
+    evictDistantPageCaches();
     evictDistantTiles();
 
     // Final clean repaint (matters in SP2, where painting draws cache-only
@@ -1337,6 +1347,16 @@ void DocumentViewport::scrollToPage(int pageIndex)
     
     pageIndex = qBound(0, pageIndex, m_document->pageCount() - 1);
     
+    if (horizontalPageTurning() && !m_document->isEdgeless()) {
+        const QRectF page = pageRect(pageIndex);
+        const QSizeF view = visibleRect().size();
+        const qreal y = page.height() <= view.height()
+            ? page.center().y() - view.height() / 2 : page.top() - 10;
+        // Center the target even if other pages also fit in the viewport.
+        setPanOffset(QPointF(page.center().x() - view.width() / 2, y), true);
+        return;
+    }
+
     // Get page position and scroll to show it at top of viewport
     QPointF pos = pagePosition(pageIndex);
     
@@ -1355,7 +1375,7 @@ void DocumentViewport::scrollToPage(int pageIndex)
     
     m_currentPageIndex = pageIndex;
     emit currentPageChanged(m_currentPageIndex);
-    
+    emitScrollFractions();
     update();
 }
 
@@ -1389,6 +1409,16 @@ void DocumentViewport::scrollToPositionOnPage(int pageIndex, QPointF normalizedP
         targetY -= 20;  // 20px margin from top
     }
     
+    if (horizontalPageTurning() && !m_document->isEdgeless()) {
+        const QSizeF view = visibleRect().size();
+        const qreal x = pagePos.x() + (normalizedPosition.x() < 0 ? 0.5
+            : qBound(0.0, normalizedPosition.x(), 1.0)) * pageSz.width();
+        const qreal y = pageSz.height() < view.height()
+            ? pagePos.y() + (pageSz.height() - view.height()) / 2 : targetY;
+        setPanOffset(QPointF(x - view.width() / 2, y));
+        return;
+    }
+
     // Set pan to show target Y position near top of viewport
     // For Y: we want targetY to be near the top of the viewport, not centered
     QPointF newPan(
@@ -1485,11 +1515,8 @@ void DocumentViewport::navigateToPosition(QString pageUuid, QPointF position)
     QPointF targetDocPos = pageToDocument(targetPageIndex, position);
     
     // Calculate pan offset to center this position in viewport
-    QPointF viewportCenter(width() / 2.0, height() / 2.0);
-    QPointF targetViewportPos = documentToViewport(targetDocPos);
-    QPointF panDelta = viewportCenter - targetViewportPos;
-    
-    setPanOffset(m_panOffset + panDelta);
+    const QPointF viewCenter(width() / (2 * m_zoomLevel), height() / (2 * m_zoomLevel));
+    setPanOffset(targetDocPos - viewCenter);
     
     // Re-center horizontally to ensure proper alignment
     recenterHorizontally();
@@ -1871,6 +1898,10 @@ void DocumentViewport::setHorizontalScrollFraction(qreal fraction)
     
     // Set pan offset based on fraction
     qreal newX = fraction * scrollableWidth;
+    if (horizontalPageTurning()) {
+        if (!qFuzzyCompare(m_panOffset.x(), newX)) setPanOffset(QPointF(newX, m_panOffset.y()));
+        return;
+    }
     if (!qFuzzyCompare(m_panOffset.x(), newX)) {
         m_panOffset.setX(newX);
         clampPanOffset();
@@ -1930,12 +1961,16 @@ QPointF DocumentViewport::pagePosition(int pageIndex) const
     ensurePageLayoutCache();
     
     // O(1) lookup from cache
-    qreal y = (pageIndex < m_pageYCache.size()) ? m_pageYCache[pageIndex] : 0;
+    const qreal offset = m_pageAxisCache.value(pageIndex);
     
     switch (m_layoutMode) {
+        case LayoutMode::Horizontal: {
+            const qreal pageHeight = m_document->pageSizeAt(pageIndex).height();
+            return QPointF(offset, (m_cachedContentSize.height() - pageHeight) / 2);
+        }
         case LayoutMode::SingleColumn:
             // X is always 0 for single column
-            return QPointF(0, y);
+            return QPointF(0, offset);
         
         case LayoutMode::TwoColumn: {
             // Y comes from cache, just need to calculate X for right column
@@ -1952,7 +1987,7 @@ QPointF DocumentViewport::pagePosition(int pageIndex) const
                 }
             }
             
-            return QPointF(x, y);
+            return QPointF(x, offset);
         }
     }
     
@@ -1977,7 +2012,7 @@ QRectF DocumentViewport::pageRect(int pageIndex) const
     return QRectF(pos, pageSize);
 }
 
-qreal DocumentViewport::addPageBandHeight() const
+qreal DocumentViewport::addPageBandSize() const
 {
     // Returning zero when there is no affordance keeps the reserved space and
     // the button itself from ever disagreeing about whether they exist:
@@ -2007,7 +2042,7 @@ QSizeF DocumentViewport::totalContentSize() const
     }
     
     // PERF FIX: Use cached content size computed during layout pass.
-    // ensurePageLayoutCache() computes both page Y positions AND total content size
+    // ensurePageLayoutCache() computes both page positions AND total content size
     // in a single O(n) pass, avoiding repeated O(n) iterations on every scroll.
     ensurePageLayoutCache();
     QSizeF size = m_cachedContentSize;
@@ -2015,14 +2050,15 @@ QSizeF DocumentViewport::totalContentSize() const
     // cache is also pageTrackFraction()'s denominator, which places the scroll
     // bar's PDF accents and link markers, and it has to stay zoom-independent
     // because only document and layout changes invalidate it.
-    size.setHeight(size.height() + addPageBandHeight());
+    if (horizontalPageTurning()) size.rwidth() += addPageBandSize();
+    else size.rheight() += addPageBandSize();
     return size;
 }
 
 qreal DocumentViewport::pageTrackFraction(int pageIndex) const
 {
-    // SB2: normalized top-of-page position in the scroll bar's track space.
-    if (!m_document || m_document->isEdgeless()) {
+    // SB2: normalized top-of-page position in the vertical track.
+    if (!m_document || m_document->isEdgeless() || horizontalPageTurning()) {
         return -1.0;
     }
     const int count = m_document->pageCount();
@@ -2042,10 +2078,10 @@ qreal DocumentViewport::pageTrackFraction(int pageIndex) const
     if (pageIndex >= count) {
         return 1.0;  // bottom of the last page
     }
-    if (pageIndex >= m_pageYCache.size()) {
+    if (pageIndex >= m_pageAxisCache.size()) {
         return 1.0;  // defensive: cache smaller than expected
     }
-    return qBound(0.0, m_pageYCache[pageIndex] / contentHeight, 1.0);
+    return qBound(0.0, m_pageAxisCache[pageIndex] / contentHeight, 1.0);
 }
 
 int DocumentViewport::pageAtPoint(QPointF documentPt) const
@@ -2066,42 +2102,15 @@ int DocumentViewport::pageAtPoint(QPointF documentPt) const
     // Ensure cache is valid for O(1) page position lookup
     ensurePageLayoutCache();
     
-    int pageCount = m_document->pageCount();
-    qreal y = documentPt.y();
-    
-    // For single column: use binary search on Y positions (O(log n))
-    if (m_layoutMode == LayoutMode::SingleColumn && !m_pageYCache.isEmpty()) {
-        // Binary search to find the page containing this Y coordinate
-        int low = 0;
-        int high = pageCount - 1;
-        int candidate = -1;
-        
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            qreal pageY = m_pageYCache[mid];
-            
-            if (y < pageY) {
-                high = mid - 1;
-            } else {
-                candidate = mid;  // This page starts at or before our Y
-                low = mid + 1;
-            }
-        }
-        
-        // Check if the point is actually within the candidate page
-        if (candidate >= 0) {
-            QRectF rect = pageRect(candidate);  // Now O(1)
-            if (rect.contains(documentPt)) {
-                return candidate;
-            }
-        }
-        
-        return -1;
+    const int pageCount = m_document->pageCount();
+    if (m_layoutMode != LayoutMode::TwoColumn) {
+        const int candidate = pageStartingAtOrBefore(horizontalPageTurning() ? documentPt.x() : documentPt.y());
+        return candidate >= 0 && pageRect(candidate).contains(documentPt) ? candidate : -1;
     }
-    
+
     // PERF FIX: For two-column, use binary search on Y cache to find the row
     // Then only check the two pages in that row instead of all 3600+ pages
-    if (!m_pageYCache.isEmpty()) {
+    if (!m_pageAxisCache.isEmpty()) {
         qreal targetY = documentPt.y();
         int numRows = (pageCount + 1) / 2;
         
@@ -2113,7 +2122,7 @@ int DocumentViewport::pageAtPoint(QPointF documentPt) const
         while (low <= high) {
             int mid = (low + high) / 2;
             int pageIdx = mid * 2;  // First page of row
-            qreal rowY = m_pageYCache[pageIdx];
+            qreal rowY = m_pageAxisCache[pageIdx];
             
             if (targetY < rowY) {
                 high = mid - 1;
@@ -2187,22 +2196,11 @@ int DocumentViewport::nearestPageToPoint(QPointF documentPt) const
     int windowEnd = pageCount - 1;
     
     ensurePageLayoutCache();
-    if (!m_pageYCache.isEmpty() && m_pageYCache.size() == pageCount) {
-        int low = 0;
-        int high = pageCount - 1;
-        int candidate = 0;
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            if (documentPt.y() < m_pageYCache[mid]) {
-                high = mid - 1;
-            } else {
-                candidate = mid;
-                low = mid + 1;
-            }
-        }
-        // Two-column layout puts two pages per row, so widen the window enough
-        // to cover the rows on either side of the candidate.
-        const int margin = (m_layoutMode == LayoutMode::SingleColumn) ? 1 : 3;
+    if (!m_pageAxisCache.isEmpty() && m_pageAxisCache.size() == pageCount) {
+        const qreal axis = horizontalPageTurning() ? documentPt.x() : documentPt.y();
+        const int candidate = qMax(0, pageStartingAtOrBefore(axis));
+        // Two-column layout puts two pages per row: include neighboring rows.
+        const int margin = (m_layoutMode == LayoutMode::TwoColumn) ? 3 : 1;
         windowStart = qMax(0, candidate - margin);
         windowEnd = qMin(pageCount - 1, candidate + margin);
     }
@@ -2418,7 +2416,7 @@ void DocumentViewport::syncAddPageButton()
 {
     // Same predicate as the reserved band, so the button never appears without
     // room to scroll to it and the band is never reserved for nothing.
-    if (addPageBandHeight() <= 0.0) {
+    if (addPageBandSize() <= 0.0) {
         if (m_addPageButton)
             m_addPageButton->hide();
         return;
@@ -2444,8 +2442,14 @@ void DocumentViewport::updateAddPageButtonGeometry()
     // Deliberately not clamped into the viewport the way placeFloatingBar()
     // clamps the object bars: this button belongs to the document's end and
     // should scroll away with it. Qt clips it to the viewport on its own.
-    const QPointF anchor = documentToViewport(QPointF(row.center().x(), row.bottom()));
     const int size = ActionBarButton::BUTTON_SIZE;
+    if (horizontalPageTurning()) {
+        const QPointF anchor = documentToViewport(QPointF(row.right(), row.center().y()));
+        m_addPageButton->setGeometry(qRound(anchor.x()) + ADD_PAGE_BUTTON_GAP,
+                                     qRound(anchor.y()) - size / 2, size, size);
+        return;
+    }
+    const QPointF anchor = documentToViewport(QPointF(row.center().x(), row.bottom()));
     m_addPageButton->setGeometry(qRound(anchor.x()) - size / 2,
                                  qRound(anchor.y()) + ADD_PAGE_BUTTON_GAP,
                                  size, size);
@@ -2937,53 +2941,22 @@ QVector<int> DocumentViewport::visiblePages() const
     QRectF viewRect = visibleRect();
     int pageCount = m_document->pageCount();
     
-    // For single column: use binary search to find visible range (O(log n))
-    if (m_layoutMode == LayoutMode::SingleColumn && !m_pageYCache.isEmpty()) {
-        qreal viewTop = viewRect.top();
-        qreal viewBottom = viewRect.bottom();
-        
-        // Binary search for first page that might be visible
-        int low = 0;
-        int high = pageCount - 1;
-        int firstCandidate = pageCount;  // Beyond last page
-        
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            qreal pageY = m_pageYCache[mid];
-            // PERF FIX: Use pageSizeAt() to avoid triggering lazy loading in binary search
-            QSizeF pageSize = m_document->pageSizeAt(mid);
-            qreal pageBottom = pageY + pageSize.height();
-            
-            if (pageBottom < viewTop) {
-                // Page is entirely above viewport
-                low = mid + 1;
-            } else {
-                // Page might be visible
-                firstCandidate = mid;
-                high = mid - 1;
-            }
+    if (m_layoutMode != LayoutMode::TwoColumn) {
+        const bool horizontal = horizontalPageTurning();
+        const qreal start = horizontal ? viewRect.left() : viewRect.top();
+        const qreal end = horizontal ? viewRect.right() : viewRect.bottom();
+        // The page starting at/before the leading edge is the first that can
+        // intersect; every earlier page ends at or before its origin.
+        const int first = qMax(0, pageStartingAtOrBefore(start));
+        for (int i = first; i < pageCount && m_pageAxisCache[i] <= end; ++i) {
+            if (pageRect(i).intersects(viewRect)) result.append(i);
         }
-        
-        // Now iterate from first candidate until pages are below viewport
-        for (int i = firstCandidate; i < pageCount; ++i) {
-            qreal pageY = m_pageYCache[i];
-            if (pageY > viewBottom) {
-                // This and all subsequent pages are below viewport
-                break;
-            }
-            
-            QRectF rect = pageRect(i);  // O(1) now
-            if (rect.intersects(viewRect)) {
-                result.append(i);
-            }
-        }
-        
         return result;
     }
-    
+
     // PERF FIX: For two-column, use binary search on Y cache to find visible rows
     // Then only check pages in those rows instead of all 3600+ pages
-    if (!m_pageYCache.isEmpty()) {
+    if (!m_pageAxisCache.isEmpty()) {
         qreal viewTop = viewRect.top();
         qreal viewBottom = viewRect.bottom();
         
@@ -2997,7 +2970,7 @@ QVector<int> DocumentViewport::visiblePages() const
         while (low <= high) {
             int mid = (low + high) / 2;
             int pageIdx = mid * 2;  // First page of row
-            qreal rowY = m_pageYCache[pageIdx];
+            qreal rowY = m_pageAxisCache[pageIdx];
             
             // Get row height (max of both pages in row)
             QSizeF leftSize = m_document->pageSizeAt(pageIdx);
@@ -3018,7 +2991,7 @@ QVector<int> DocumentViewport::visiblePages() const
         // Now iterate from first visible row until rows are below viewport
         for (int row = firstRow; row < numRows; ++row) {
             int leftIdx = row * 2;
-            qreal rowY = m_pageYCache[leftIdx];
+            qreal rowY = m_pageAxisCache[leftIdx];
             
             if (rowY > viewBottom) {
                 // This and all subsequent rows are below viewport
@@ -3075,10 +3048,8 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
     if (m_gesture.isActive() && !m_gesture.cachedFrame.isNull() 
         && m_gesture.startZoom > 0) {  // Guard against division by zero
         
-        // Background is filled per branch below, not here: the pan path only
-        // needs the strip its shifted frame leaves exposed, whereas a scaled
-        // frame can leave a border of any shape. Nothing pre-clears for us,
-        // since WA_OpaquePaintEvent is set.
+        // Clear only the strips the shifted/scaled frame won't cover.
+        // Nothing pre-clears for us, since WA_OpaquePaintEvent is set.
         
         // Calculate frame size in LOGICAL pixels (not physical)
         // grab() returns a pixmap at device pixel ratio, so we must divide by DPR
@@ -3092,8 +3063,6 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
         
         if (m_gesture.activeType == ViewportGestureState::Zoom) {
             perfSample.setPath(ViewportPerfMonitor::FramePath::GestureZoom);
-            // A scaled frame can expose a border on any side, so clear it all.
-            painter.fillRect(rect(), m_backgroundColor);
             // ZOOM + PAN: Scale the cached frame around zoom center, with pan offset
             qreal relativeScale = m_gesture.targetZoom / m_gesture.startZoom;
             QSizeF scaledSize = logicalSize * relativeScale;
@@ -3115,8 +3084,11 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
                 scaledOrigin += panDeltaPixels * relativeScale;
             }
             
-            painter.drawPixmap(QRectF(scaledOrigin, scaledSize), m_gesture.cachedFrame, 
-                              m_gesture.cachedFrame.rect());
+            const QRectF frame(scaledOrigin, scaledSize);
+            const QRect covered = fillBackgroundAround(painter, frame);
+            drawExposedPreviews(painter, covered, frame.topLeft(), m_gesture.startPan,
+                                    m_gesture.startZoom * relativeScale);
+            painter.drawPixmap(frame, m_gesture.cachedFrame, m_gesture.cachedFrame.rect());
         } else if (m_gesture.activeType == ViewportGestureState::Pan) {
             perfSample.setPath(ViewportPerfMonitor::FramePath::GesturePan);
             // PAN: Shift the cached frame by pan delta
@@ -3131,7 +3103,10 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
             // come out identical at both DPR 1 and DPR 2.
             
             // Clear only what the shifted frame won't cover.
-            fillBackgroundAround(painter, QRectF(panDeltaPixels, logicalSize));
+            const QRectF frame(panDeltaPixels, logicalSize);
+            const QRect covered = fillBackgroundAround(painter, frame);
+            drawExposedPreviews(painter, covered, frame.topLeft(), m_gesture.startPan,
+                                    m_gesture.startZoom);
             
             painter.drawPixmap(panDeltaPixels, m_gesture.cachedFrame);
         } else {
@@ -3219,10 +3194,18 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
         return;
     }
     
+    const bool usePreviews = isScrolling() && !m_pointerActive && !m_inlineEditSession.active
+        && !m_lassoSelection.isValid() && m_selectedObjects.isEmpty();
+
     // ========== EDGELESS MODE ==========
-    // Edgeless uses tiled rendering instead of page-based rendering
     if (m_document->isEdgeless()) {
-        renderEdgelessMode(painter, dirtyRect);
+        // For immediate scroll input there is no translated frame. Only use
+        // the overview if it covers the whole view, otherwise render as usual.
+        if (!usePreviews || m_showTileBoundaries || m_canvasPreviewRevision != m_document->contentRevision()
+            || !m_canvasPreviewBounds.contains(visibleRect())
+            || !drawCanvasPreview(painter, QPointF(), m_panOffset, m_zoomLevel)) {
+            renderEdgelessMode(painter, dirtyRect);
+        }
         
         // Draw eraser cursor
         if (!m_isDrawing || !isPartialUpdate) {
@@ -3247,6 +3230,12 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
     // Render each visible page
     // For partial updates, only render pages that intersect the dirty region
     for (int pageIdx : visible) {
+        if (const QImage* image = usePreviews ? pagePreview(pageIdx) : nullptr) {
+            // Wheel/scrollbar motion has no shifted frame. Use the backing
+            // image until the existing scroll-settle path paints it precisely.
+            painter.drawImage(pageRect(pageIdx), *image, image->rect());
+            continue;
+        }
         Page* page = m_document->page(pageIdx);
         if (!page) continue;
         
@@ -3473,45 +3462,25 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
         return QLineF(a, b);
     };
 
-    if (m_layoutMode == LayoutMode::SingleColumn) {
-        // Binary search (O(log n)) for the last page whose top Y is at or above
-        // docPt.y(), mirroring pageAtPoint()'s approach for large PDFs. The
-        // insertion point is before that page if the point is in its upper half,
-        // otherwise after it.
-        int cand = -1;
-        if (!m_pageYCache.isEmpty()) {
-            int lo = 0, hi = pageCount - 1;
-            const qreal y = docPt.y();
-            while (lo <= hi) {
-                const int mid = (lo + hi) / 2;
-                if (m_pageYCache[mid] <= y) {
-                    cand = mid;
-                    lo = mid + 1;
-                } else {
-                    hi = mid - 1;
-                }
-            }
+    if (m_layoutMode != LayoutMode::TwoColumn) {
+        const bool horizontal = horizontalPageTurning();
+        const qreal axis = horizontal ? docPt.x() : docPt.y();
+        const int candidate = pageStartingAtOrBefore(axis);
+        const auto startEdge = [horizontal](const QRectF& rect) { return horizontal ? rect.left() : rect.top(); };
+        const auto endEdge = [horizontal](const QRectF& rect) { return horizontal ? rect.right() : rect.bottom(); };
+        int index = 0;
+        if (candidate >= 0) {
+            const QRectF rect = pageRect(candidate);
+            index = candidate + (axis > (startEdge(rect) + endEdge(rect)) / 2 ? 1 : 0);
         }
 
-        int index;
-        if (cand < 0) {
-            index = 0;
-        } else if (docPt.y() <= pageRect(cand).center().y()) {
-            index = cand;
-        } else {
-            index = cand + 1;
-        }
-        index = qBound(0, index, pageCount);
+        qreal boundary;
+        if (index == 0) boundary = startEdge(pageRect(0));
+        else if (index == pageCount) boundary = endEdge(pageRect(pageCount - 1));
+        else boundary = (endEdge(pageRect(index - 1)) + startEdge(pageRect(index))) / 2;
 
-        qreal boundaryY;
-        if (index == 0) {
-            boundaryY = pageRect(0).top();
-        } else if (index >= pageCount) {
-            boundaryY = pageRect(pageCount - 1).bottom();
-        } else {
-            boundaryY = (pageRect(index - 1).bottom() + pageRect(index).top()) / 2.0;
-        }
-        outLineViewport = horizontalLine(boundaryY);
+        outLineViewport = horizontal ? QLineF(documentToViewport(QPointF(boundary, 0)),
+            documentToViewport(QPointF(boundary, m_cachedContentSize.height()))) : horizontalLine(boundary);
         return index;
     }
 
@@ -3590,6 +3559,7 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
 void DocumentViewport::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    schedulePagePreviews();
     
     // End any gesture if active (cached frame size no longer matches)
     if (m_gesture.isActive()) {
@@ -3656,7 +3626,8 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     // Check if auto-layout should switch modes based on new viewport width
     checkAutoLayout();
     
-    // Emit signals and repaint
+    // Resizing recenters the canvas; it is not a turn in the opposite direction.
+    m_lastPreviewPan = m_panOffset;
     emit panChanged(m_panOffset);
     emitScrollFractions();
     update();
@@ -4224,6 +4195,14 @@ void DocumentViewport::wheelEvent(QWheelEvent* event)
         return;
     }
     
+    if (horizontalPageTurning() && event->modifiers() == Qt::NoModifier && !m_backtickHeld
+        && event->phase() == Qt::NoScrollPhase && pixelDelta.isNull()
+        && angleDelta.x() == 0 && angleDelta.y() != 0) {
+        turnHorizontalPage(angleDelta.y() < 0 ? 1 : -1);
+        event->accept();
+        return;
+    }
+
     // Scroll with deferred rendering for Shift/backtick modifiers
     QPointF scrollDelta;
     
@@ -4276,6 +4255,14 @@ void DocumentViewport::wheelEvent(QWheelEvent* event)
 
 void DocumentViewport::keyPressEvent(QKeyEvent* event)
 {
+    if (horizontalPageTurning() && m_document && !m_document->isEdgeless()
+        && !m_inlineEditSession.active && event->modifiers() == Qt::NoModifier
+        && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+        turnHorizontalPage(event->key() == Qt::Key_Right ? 1 : -1);
+        event->accept();
+        return;
+    }
+
     // Track backtick key for deferred vertical pan
     if (event->key() == Qt::Key_QuoteLeft) {
         // Only set flag on initial press, ignore auto-repeat events
@@ -4371,6 +4358,7 @@ void DocumentViewport::focusOutEvent(QFocusEvent* event)
 
 void DocumentViewport::hideEvent(QHideEvent* event)
 {
+    clearPagePreviews();
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[DocumentViewport] hideEvent - clearing gesture state"
              << "wasActive:" << m_gesture.isActive();
@@ -4417,6 +4405,7 @@ void DocumentViewport::hideEvent(QHideEvent* event)
 
 void DocumentViewport::showEvent(QShowEvent* event)
 {
+    schedulePagePreviews();
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[DocumentViewport] showEvent - starting touch cooldown";
 #endif
@@ -5055,6 +5044,14 @@ static qreal zoomScaleFactorFromNativeGestureValue(qreal value)
 
 bool DocumentViewport::event(QEvent* event)
 {
+    if (event->type() == QEvent::ScreenChangeInternal
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        || event->type() == QEvent::DevicePixelRatioChange
+#endif
+    ) {
+        schedulePagePreviews();
+    }
+
     // ===== Tablet Proximity Events =====
     // These are sent when the stylus enters or leaves the detection range of the tablet.
     // Used to hide eraser cursor when pen is lifted away from the tablet surface.
@@ -5294,6 +5291,210 @@ QPixmap DocumentViewport::getCachedPdfPage(const QString& sourceId, int pageInde
     return pixmap;
 }
 
+void DocumentViewport::schedulePagePreviews()
+{
+    if (m_pagePreviewTimer && isVisible() && m_document)
+        m_pagePreviewTimer->start();
+}
+
+void DocumentViewport::clearPagePreviews()
+{
+    m_pagePreviewTimer->stop();
+    if (m_pagePreviewCancel) m_pagePreviewCancel->store(true, std::memory_order_relaxed);
+    m_pagePreviews = {};
+    m_canvasPreview = {};
+    m_canvasPreviewBounds = {};
+    m_canvasAttemptView = {};
+    m_canvasAttemptPixels = {};
+}
+
+QSize DocumentViewport::pagePreviewSize(int index) const
+{
+    return AdjacentPageRender::fitRasterSize(m_document->storedPageSize(index),
+                                           QSizeF(size()) * devicePixelRatioF());
+}
+
+void DocumentViewport::preparePagePreviews()
+{
+    if (!isVisible() || !m_document) return;
+    if (m_pagePreviewJob || m_gesture.isActive() || isScrolling() || m_pointerActive || m_inlineEditSession.active
+        || m_isDraggingObjects || m_isResizingObject) {
+        // Don't capture or queue new work during input. The existing images
+        // remain available, independent of the current zoom.
+        schedulePagePreviews();
+        return;
+    }
+    if (m_document->isEdgeless()) {
+        prepareCanvasPreview();
+        return;
+    }
+    const int count = m_document->pageCount();
+    if (count == 0) return;
+
+    // A direct zoom can recenter without updating the published page index.
+    const int centered = pageAtPoint(visibleRect().center());
+    const int current = centered >= 0 ? centered : qBound(0, m_currentPageIndex, count - 1);
+    int neighbor = current + m_previewDirection;
+    if (neighbor < 0 || neighbor >= count) neighbor = current - m_previewDirection;
+    if (neighbor < 0 || neighbor >= count) neighbor = -1;
+    const std::array<int, 2> wanted{current, neighbor};
+
+    // Keep the prefetched image when it becomes the current page, including
+    // when the two candidates trade places at the end of the document.
+    if (m_pagePreviews[1].index == current || m_pagePreviews[0].index == neighbor)
+        std::swap(m_pagePreviews[0], m_pagePreviews[1]);
+    for (size_t i = 0; i < wanted.size(); ++i) {
+        PagePreview& slot = m_pagePreviews[i];
+        const int index = wanted[i];
+        const QString uuid = m_document->pageUuidAt(index);
+        const QSize pixels = uuid.isEmpty() ? QSize() : pagePreviewSize(index);
+        if (slot.index == index && slot.uuid == uuid && slot.pixels == pixels) continue;
+        slot = {};
+        slot.index = index;
+        slot.uuid = uuid;
+        slot.pixels = pixels;
+    }
+
+    for (PagePreview& slot : m_pagePreviews) {
+        if (slot.pixels.isEmpty()) continue;
+        const quint64 revision = m_document->pageRenderRevision(slot.uuid);
+        if (slot.attemptedRevision == revision) continue;
+        // A failed capture/composite is not a drawable image. Don't retry
+        // unsupported pages on every pan; a revision or size change can retry.
+        slot.attemptedRevision = revision;
+        AdjacentPageRender::Request request;
+        request.pixels = slot.pixels;
+        if (!AdjacentPageRender::capture(*m_document, slot.index, request)) continue;
+
+        request.pdfDark = m_isDarkMode && m_pdfDarkModeEnabled;
+        request.invertImages = m_skipImageMasking;
+        const auto token = std::make_shared<std::atomic_bool>(false);
+        request.cancelled = token;
+        startPreviewJob(token, [request = std::move(request)]() mutable {
+            return AdjacentPageRender::render(std::move(request));
+        }, [this, uuid = slot.uuid, index = slot.index, pixels = slot.pixels, revision](const QImage& image) {
+            if (m_document->pageUuidAt(index) != uuid || m_document->pageRenderRevision(uuid) != revision
+                || pagePreviewSize(index) != pixels) return;
+            for (PagePreview& slot : m_pagePreviews) {
+                if (slot.index == index && slot.uuid == uuid && slot.pixels == pixels) {
+                    slot.image = image;
+                    slot.imageRevision = revision;
+                    break;
+                }
+            }
+        });
+        return; // At most one outstanding worker request per viewport.
+    }
+}
+
+void DocumentViewport::startPreviewJob(const std::shared_ptr<std::atomic_bool>& token,
+                                       std::function<QImage()> work,
+                                       std::function<void(const QImage&)> accept)
+{
+    m_pagePreviewCancel = token;
+    auto* job = new QFutureWatcher<QImage>(this);
+    m_pagePreviewJob = job;
+    connect(job, &QFutureWatcher<QImage>::finished, this, [this, job, token, accept = std::move(accept)] {
+        m_pagePreviewJob = nullptr;
+        m_pagePreviewCancel.reset();
+        if (!token->load(std::memory_order_relaxed) && m_document) {
+            const QImage image = job->result();
+            if (!image.isNull()) accept(image);
+            // Continue queued work while idle without forcing a repaint.
+            if (!m_pagePreviewTimer->isActive()) preparePagePreviews();
+        }
+        job->deleteLater();
+    });
+    job->setFuture(QtConcurrent::run(AdjacentPageRender::pool(), [work = std::move(work)] { return work(); }));
+}
+
+void DocumentViewport::prepareCanvasPreview()
+{
+    const QRectF view = visibleRect();
+    const QSize pixels = AdjacentPageRender::fitRasterSize(view.size(), QSizeF(size()) * devicePixelRatioF());
+    if (pixels.isEmpty()) return;
+    const quint64 revision = m_document->contentRevision();
+    const QPointF shift = view.center() - m_canvasAttemptView.center();
+    if (revision == m_canvasAttemptRevision && pixels == m_canvasAttemptPixels
+        && view.size() == m_canvasAttemptView.size() && qAbs(shift.x()) <= view.width() / 8
+        && qAbs(shift.y()) <= view.height() / 8) return;
+    m_canvasAttemptView = view;
+    m_canvasAttemptPixels = pixels;
+    m_canvasAttemptRevision = revision;
+
+    AdjacentPageRender::CanvasRequest request;
+    // Leave 75% of a viewport on each side. Sample the overview at the
+    // physical screen size, not at 2.5× the pixel count along each axis.
+    const QPointF margin(view.width() * 0.75, view.height() * 0.75);
+    request.bounds = QRectF(view.topLeft() - margin, view.bottomRight() + margin);
+    request.pixels = pixels;
+    const auto token = std::make_shared<std::atomic_bool>(false);
+    request.defaults.cancelled = token;
+    if (!AdjacentPageRender::captureCanvas(*m_document, request)) return;
+    const QRectF bounds = request.bounds;
+    startPreviewJob(token, [request = std::move(request)]() mutable {
+        return AdjacentPageRender::renderCanvas(std::move(request));
+    }, [this, revision, bounds](const QImage& image) {
+        if (m_document->contentRevision() != revision) return;
+        m_canvasPreview = image;
+        m_canvasPreviewBounds = bounds;
+        m_canvasPreviewRevision = revision;
+    });
+}
+
+bool DocumentViewport::drawCanvasPreview(QPainter& painter, QPointF frameOrigin, QPointF startPan, qreal zoom)
+{
+    if (m_canvasPreview.isNull()) return false;
+    const QRectF target(frameOrigin + (m_canvasPreviewBounds.topLeft() - startPan) * zoom,
+                        m_canvasPreviewBounds.size() * zoom);
+    if (!target.intersects(rect())) return false;
+    painter.drawImage(target, m_canvasPreview, m_canvasPreview.rect());
+    return true;
+}
+
+const QImage* DocumentViewport::pagePreview(int index, bool allowOlder) const
+{
+    if (!m_document || index < 0) return nullptr;
+    for (const PagePreview& slot : m_pagePreviews) {
+        if (slot.index == index && !slot.image.isNull() && m_document->pageUuidAt(index) == slot.uuid
+            && pagePreviewSize(index) == slot.pixels
+            && (allowOlder || m_document->pageRenderRevision(slot.uuid) == slot.imageRevision)) {
+            return &slot.image;
+        }
+    }
+    return nullptr;
+}
+
+void DocumentViewport::drawExposedPreviews(QPainter& painter, const QRect& covered,
+                                               QPointF frameOrigin, QPointF startPan, qreal zoom)
+{
+    const bool edgeless = m_document && m_document->isEdgeless();
+    if (edgeless ? m_canvasPreview.isNull() : (m_pagePreviews[0].image.isNull() && m_pagePreviews[1].image.isNull()))
+        return;
+    const QRegion exposed = QRegion(rect()).subtracted(QRegion(covered));
+    if (exposed.isEmpty()) return;
+    painter.save();
+    painter.setClipRegion(exposed, Qt::IntersectClip);
+    if (edgeless) {
+        drawCanvasPreview(painter, frameOrigin, startPan, zoom);
+        painter.restore();
+        return;
+    }
+    // Same map as the cached frame. Draw only the newly exposed strips, with
+    // cheap sampling; the original crisp frame remains authoritative inside.
+    for (const PagePreview& slot : m_pagePreviews) {
+        // After writing, keep the last completed image as backing until the
+        // idle refresh. Just-written ink in the shifted frame stays sharp.
+        const QImage* image = pagePreview(slot.index, true);
+        if (!image) continue;
+        const QRectF page = pageRect(slot.index);
+        const QRectF target(frameOrigin + (page.topLeft() - startPan) * zoom, page.size() * zoom);
+        if (exposed.intersects(target.toAlignedRect())) painter.drawImage(target, *image, image->rect());
+    }
+    painter.restore();
+}
+
+
 void DocumentViewport::preloadPdfCache()
 {
     // Debounce: restart timer on each call
@@ -5314,17 +5515,7 @@ void DocumentViewport::doAsyncPdfPreload()
         return;
     }
     
-    int first = visible.first();
-    int last = visible.last();
-    
-    // Pre-load buffer depends on layout mode:
-    // - Single column: ±1 page (above and below)
-    // - Two column: ±2 pages (1 row above + 1 row below = 4 pages)
-    int preloadBuffer = (m_layoutMode == LayoutMode::TwoColumn) ? 2 : 1;
-    
-    int preloadStart = qMax(0, first - preloadBuffer);
-    int preloadEnd = qMin(m_document->pageCount() - 1, last + preloadBuffer);
-    
+    // Off-screen pages are handled only by the one-page idle renderer.
     qreal dpi = effectivePdfDpi();
     
     // Collect (sourceId, pdfPageNum) pairs that need preloading, resolving each page
@@ -5335,7 +5526,7 @@ void DocumentViewport::doAsyncPdfPreload()
     QList<PreloadItem> pagesToPreload;
     {
         QMutexLocker locker(&m_pdfCacheMutex);
-        for (int i = preloadStart; i <= preloadEnd; ++i) {
+        for (int i : std::as_const(visible)) {
             Page* page = m_document->page(i);
             if (!page || page->backgroundType != Page::BackgroundType::PDF) {
                 continue;
@@ -5490,6 +5681,7 @@ void DocumentViewport::doAsyncPdfPreload()
 
 void DocumentViewport::cancelAndWaitForBackgroundThreads()
 {
+    clearPagePreviews();
     if (m_pdfPreloadTimer)
         m_pdfPreloadTimer->stop();
     for (QFutureWatcher<QImage>* watcher : m_activePdfWatchers) {
@@ -5527,6 +5719,8 @@ void DocumentViewport::invalidatePdfCache()
 
 void DocumentViewport::invalidatePdfCachePage(const QString& sourceId, int pageIndex)
 {
+    clearPagePreviews();
+    schedulePagePreviews();
     // Thread-safe page removal
     QMutexLocker locker(&m_pdfCacheMutex);
     m_pdfCache.erase(
@@ -5601,7 +5795,7 @@ void DocumentViewport::ensurePageLayoutCache() const
     }
     
     int pageCount = m_document->pageCount();
-    m_pageYCache.resize(pageCount);
+    m_pageAxisCache.resize(pageCount);
     
     if (m_document->isEdgeless() || pageCount == 0) {
         m_cachedContentSize = QSizeF(0, 0);
@@ -5617,10 +5811,19 @@ void DocumentViewport::ensurePageLayoutCache() const
     qreal totalHeight = 0;
     
     switch (m_layoutMode) {
+        case LayoutMode::Horizontal:
+            for (int i = 0; i < pageCount; ++i) {
+                const QSizeF size = m_document->pageSizeAt(i);
+                m_pageAxisCache[i] = i > 0 ? totalWidth + m_pageGap : 0;
+                totalWidth = m_pageAxisCache[i] + qMax(0.0, size.width());
+                totalHeight = qMax(totalHeight, size.height());
+            }
+            break;
+
         case LayoutMode::SingleColumn: {
             qreal y = 0;
             for (int i = 0; i < pageCount; ++i) {
-                m_pageYCache[i] = y;
+                m_pageAxisCache[i] = y;
                 QSizeF pageSize = m_document->pageSizeAt(i);
                 if (!pageSize.isEmpty()) {
                     totalWidth = qMax(totalWidth, pageSize.width());
@@ -5640,10 +5843,10 @@ void DocumentViewport::ensurePageLayoutCache() const
                 
                 if (i % 2 == 0) {
                     // First page of row - calculate and store Y
-                    m_pageYCache[i] = y;
+                    m_pageAxisCache[i] = y;
                 } else {
                     // Second page of row - same Y as first
-                    m_pageYCache[i] = m_pageYCache[i - 1];
+                    m_pageAxisCache[i] = m_pageAxisCache[i - 1];
                     
                     // After second page, advance Y using metadata sizes
                     qreal rowHeight = 0;
@@ -5667,7 +5870,7 @@ void DocumentViewport::ensurePageLayoutCache() const
                 QSizeF lastSize = m_document->pageSizeAt(pageCount - 1);
                 if (!lastSize.isEmpty()) {
                     totalWidth = qMax(totalWidth, lastSize.width());
-                    totalHeight = m_pageYCache[pageCount - 1] + lastSize.height();
+                    totalHeight = m_pageAxisCache[pageCount - 1] + lastSize.height();
                 }
             }
             break;
@@ -5678,9 +5881,15 @@ void DocumentViewport::ensurePageLayoutCache() const
     m_pageLayoutDirty = false;
 }
 
+int DocumentViewport::pageStartingAtOrBefore(qreal axisPosition) const
+{
+    const auto end = std::upper_bound(m_pageAxisCache.cbegin(), m_pageAxisCache.cend(), axisPosition);
+    return static_cast<int>(end - m_pageAxisCache.cbegin()) - 1;
+}
+
 // ===== Stroke Cache Helpers (Task 1.3.7) =====
 
-void DocumentViewport::preloadStrokeCaches()
+void DocumentViewport::evictDistantPageCaches()
 {
     if (!m_document) {
         return;
@@ -5700,10 +5909,6 @@ void DocumentViewport::preloadStrokeCaches()
     int last = visible.last();
     int pageCount = m_document->pageCount();
     
-    // Pre-load ±1 pages beyond visible
-    int preloadStart = qMax(0, first - 1);
-    int preloadEnd = qMin(pageCount - 1, last + 1);
-    
     // MEMORY OPTIMIZATION: Keep caches/pages for visible ± buffer pages, evict the rest.
     // At high zoom * dpr each page cache is large (capped at MAX_STROKE_CACHE_DIM),
     // so the buffer shrinks to limit total memory while remaining safe for panning.
@@ -5718,13 +5923,6 @@ void DocumentViewport::preloadStrokeCaches()
     int keepStart = qMax(0, first - pageBuffer);
     int keepEnd = qMin(pageCount - 1, last + pageBuffer);
 
-    // Never preload beyond the eviction keep window, otherwise the next
-    // preload/scroll evicts these pages and we reload (and re-decode every
-    // image asset) on the following stroke. At high zoom pageBuffer == 0, so
-    // this clamps preload to the visible pages only.
-    preloadStart = qMax(preloadStart, keepStart);
-    preloadEnd   = qMin(preloadEnd, keepEnd);
-    
     // Phase O1.7.5: Evict pages far from visible area (lazy loading mode)
     // Only evict if lazy loading is enabled (bundle format)
     bool lazyLoadingEnabled = m_document->isLazyLoadEnabled();
@@ -5775,39 +5973,7 @@ void DocumentViewport::preloadStrokeCaches()
         }
     }
     
-    // Get device pixel ratio for cache
-    qreal dpr = devicePixelRatioF();
-    const qreal effScale = m_zoomLevel * dpr;
 
-    // Phase O1.7.5: Preload nearby pages (triggers lazy loading if needed)
-    // page() will automatically load from disk if not already in memory
-    for (int i = preloadStart; i <= preloadEnd; ++i) {
-        Page* page = m_document->page(i);  // This triggers lazy load
-        if (!page) continue;
-
-        // Skip building the capped cache when this page would switch to
-        // Focus tier on the next paint. The capped pixmap (~67 MB at high
-        // zoom) would be allocated here only to be `releaseStrokeCache()`'d
-        // immediately by `dispatchTileLayer` / `renderPage`. Off-screen-but-
-        // nearby pages keep using Capped (chooseRenderTier returns Capped
-        // when the tile doesn't intersect the viewport), so they still get
-        // the smooth-pan benefit of preload.
-        const qreal pageMaxDim = qMax(page->size.width(), page->size.height());
-        const bool wouldBeBlurred =
-            effScale * pageMaxDim > VectorLayer::MAX_STROKE_CACHE_DIM;
-        if (wouldBeBlurred && i >= first && i <= last) {
-            continue;
-        }
-
-        // Pre-generate zoom-aware stroke cache for all layers on this page
-        for (int layerIdx = 0; layerIdx < page->layerCount(); ++layerIdx) {
-            VectorLayer* layer = page->layer(layerIdx);
-            if (layer && layer->visible && !layer->isEmpty()) {
-                // Build cache at current zoom level for sharp rendering
-                layer->ensureStrokeCacheValid(page->size, m_zoomLevel, dpr);
-            }
-        }
-    }
 }
 
 void DocumentViewport::evictDistantTiles()
@@ -6367,7 +6533,7 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
         m_hardwareEraserActive = false;
         
         update();
-        preloadStrokeCaches();
+        evictDistantPageCaches();
         return;
     }
     
@@ -6399,7 +6565,7 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
         m_hardwareEraserActive = false;
         
         update();
-        preloadStrokeCaches();
+        evictDistantPageCaches();
         return;
     }
     
@@ -6446,7 +6612,7 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
     
     // Pre-load stroke caches after interaction (but NOT PDF cache - it causes thrashing during rapid strokes)
     // PDF cache is preloaded during scroll/zoom, not during drawing
-    preloadStrokeCaches();
+    evictDistantPageCaches();
     
     update();
 }
@@ -6505,7 +6671,7 @@ void DocumentViewport::startStroke(const PointerEvent& pe)
         // Pen applies the preset's min-width floor at capture time.
         StrokePoint pt;
         pt.pos = docPt;
-        pt.pressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
+        pt.pressure = useFixedPressure ? 1.0 : pressureForCurrentStroke(pe.pressure);
         pt.timestamp = pe.timestamp;
         m_currentStroke.points.append(pt);
         return;
@@ -6536,13 +6702,12 @@ void DocumentViewport::continueStroke(const PointerEvent& pe)
 {
     if (!m_isDrawing || !m_document) return;
     
-    // Task 2.8: Marker uses fixed pressure (1.0) for consistent thickness.
-    // Pen applies the active preset's min-width floor (baked into pressure).
-    bool useFixedPressure = (m_currentTool == ToolType::Marker);
-    qreal effectivePressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
+    const bool useFixedPressure = (m_currentTool == ToolType::Marker);
+    const qreal rawPressure = useFixedPressure ? 1.0 : pe.pressure;
 
     // For edgeless mode, use document coordinates directly
     if (m_document->isEdgeless()) {
+        const qreal effectivePressure = pressureForCurrentStroke(rawPressure);
         QPointF docPt = viewportToDocument(pe.viewportPos);
 
         // Point decimation (same logic as addPointToStroke but for document coords)
@@ -6560,6 +6725,9 @@ void DocumentViewport::continueStroke(const PointerEvent& pe)
                 // so the stored pressure can never slip below the min-width floor.
                 if (!useFixedPressure && effectivePressure > m_currentStroke.points.last().pressure) {
                     m_currentStroke.points.last().pressure = effectivePressure;
+                    m_lastRenderedPointIndex = qMin(m_lastRenderedPointIndex,
+                        static_cast<int>(m_currentStroke.points.size()) - 1);
+                    updateStrokeTailDamage();
                 }
                 return;
             }
@@ -6571,20 +6739,7 @@ void DocumentViewport::continueStroke(const PointerEvent& pe)
         pt.timestamp = pe.timestamp;
         m_currentStroke.points.append(pt);
         
-        // Dirty region update for edgeless (document coords → viewport coords)
-        // Use current stroke thickness (may be pen or marker)
-        qreal padding = m_currentStroke.baseThickness * 2 * m_zoomLevel;
-        QPointF vpPos = documentToViewport(docPt);
-        QRectF dirtyRect(vpPos.x() - padding, vpPos.y() - padding, padding * 2, padding * 2);
-        
-        if (m_currentStroke.points.size() > 1) {
-            const auto& prevPt = m_currentStroke.points[m_currentStroke.points.size() - 2];
-            QPointF prevVpPos = documentToViewport(prevPt.pos);
-            dirtyRect = dirtyRect.united(QRectF(prevVpPos.x() - padding, prevVpPos.y() - padding, 
-                                                 padding * 2, padding * 2));
-        }
-        
-        update(dirtyRect.toAlignedRect());
+        updateStrokeTailDamage();
         return;
     }
     
@@ -6604,8 +6759,9 @@ void DocumentViewport::continueStroke(const PointerEvent& pe)
         pagePos = docPos - pageOrigin;
     }
     
-    // Use effective pressure (fixed 1.0 for marker, actual pressure for pen)
-    addPointToStroke(pagePos, effectivePressure, pe.timestamp);
+    // Map pressure once, at capture. The stored stroke will not change when
+    // the user adjusts sensitivity later.
+    addPointToStroke(pagePos, rawPressure, pe.timestamp);
 }
 
 void DocumentViewport::finishStroke()
@@ -16696,11 +16852,9 @@ void DocumentViewport::addPointToStroke(const QPointF& pagePos, qreal pressure, 
     // The threshold is zoom-aware: MIN_SCREEN_DISTANCE screen pixels mapped to
     // document space, so decimation granularity stays constant on screen.
     
-    // Apply the pen preset's min-width floor here as well so callers that
-    // forward raw pressure (e.g. paged-mode startStroke) inherit the floor
-    // without every call site having to remember.  For markers this is a
-    // no-op since useFixedPressure already clamps pressure to 1.0 upstream.
-    const qreal flooredPressure = applyPenPressureFloor(pressure);
+    // Convert raw pressure once for both press and move. Marker points
+    // arrive with fixed pressure 1.0.
+    const qreal flooredPressure = pressureForCurrentStroke(pressure);
 
     if (!m_currentStroke.points.isEmpty()) {
         const QPointF& lastPos = m_currentStroke.points.last().pos;
@@ -16715,6 +16869,9 @@ void DocumentViewport::addPointToStroke(const QPointF& pagePos, qreal pressure, 
             // below the preset's min-width floor.
             if (flooredPressure > m_currentStroke.points.last().pressure) {
                 m_currentStroke.points.last().pressure = flooredPressure;
+                m_lastRenderedPointIndex = qMin(m_lastRenderedPointIndex,
+                    static_cast<int>(m_currentStroke.points.size()) - 1);
+                updateStrokeTailDamage();
             }
             return;  // Skip this point
         }
@@ -16726,30 +16883,27 @@ void DocumentViewport::addPointToStroke(const QPointF& pagePos, qreal pressure, 
     pt.timestamp = timestamp;
     m_currentStroke.points.append(pt);
     
-    // ========== OPTIMIZATION: Dirty Region Update ==========
-    // Only repaint the small region around the new point instead of the entire widget.
-    // This significantly improves performance, especially on lower-end hardware.
-    
-    // Use current stroke's thickness (may be pen or marker - marker is typically larger)
-    qreal padding = m_currentStroke.baseThickness * 2 * m_zoomLevel;  // Extra padding for stroke width
-    
-    // Convert page position to viewport coordinates
-    QPointF vpPos = pageToViewport(m_activeDrawingPage, pagePos);
-    QRectF dirtyRect(vpPos.x() - padding, vpPos.y() - padding, padding * 2, padding * 2);
-    
-    // Include line from previous point if exists
-    if (m_currentStroke.points.size() > 1) {
-        const auto& prevPt = m_currentStroke.points[m_currentStroke.points.size() - 2];
-        QPointF prevVpPos = pageToViewport(m_activeDrawingPage, prevPt.pos);
-        QRectF prevRect(prevVpPos.x() - padding, prevVpPos.y() - padding, padding * 2, padding * 2);
-        dirtyRect = dirtyRect.united(prevRect);
-    }
-    
-    // Update only the dirty region (much faster than full widget repaint)
-    update(dirtyRect.toRect().adjusted(-2, -2, 2, 2));
+    updateStrokeTailDamage();
 }
 
-// ===== Incremental Stroke Rendering (Task 2.3) =====
+void DocumentViewport::updateStrokeTailDamage()
+{
+    const auto& points = m_currentStroke.points;
+    auto toViewport = [this](QPointF p) {
+        return m_document && m_document->isEdgeless() ? documentToViewport(p) : pageToViewport(m_activeDrawingPage, p);
+    };
+    const QPointF last = toViewport(points.last().pos);
+    // Smoothing and pressure changes affect the most recent spans, not just the tip.
+    QPointF lo = last, hi = last;
+    const int count = static_cast<int>(points.size());
+    for (int i = qMax(0, count - 3); i + 1 < count; ++i) {
+        const QPointF p = toViewport(points[i].pos);
+        lo = QPointF(qMin(lo.x(), p.x()), qMin(lo.y(), p.y()));
+        hi = QPointF(qMax(hi.x(), p.x()), qMax(hi.y(), p.y()));
+    }
+    const qreal pad = m_currentStroke.baseThickness * 2 * m_zoomLevel + 2;
+    update(QRectF(lo, hi).adjusted(-pad, -pad, pad, pad).toAlignedRect());
+}
 
 void DocumentViewport::resetCurrentStrokeCache()
 {
@@ -16929,7 +17083,7 @@ void DocumentViewport::renderCurrentStrokeIncremental(QPainter& painter)
     // shape can still change and leaving the settled prefix in place. Redrawing
     // the whole stroke per point costs O(n) each frame and O(n^2) across the
     // stroke, which is what drags a long stroke below 1 fps on slower tablets.
-    if (n > m_lastRenderedPointIndex && n >= 2) {
+    if (n > m_lastRenderedPointIndex) {
         // Same mapping the cache was rasterized with, kept as a QTransform so the
         // tail bounds can be carried into cache pixels by exactly that mapping.
         QTransform toCache;
@@ -17009,29 +17163,8 @@ void DocumentViewport::renderCurrentStrokeIncremental(QPainter& painter)
         painter.setOpacity(1.0);  // Restore full opacity
     }
     
-    // Draw end cap at current position (always needs updating as it moves)
-    if (n >= 1) {
-        painter.save();
-        
-        // Apply same sub-pixel snap so the end cap aligns with the cached stroke body
-        painter.translate(snapTxLogical, snapTyLogical);
-        
-        painter.translate(-m_panOffset.x() * m_zoomLevel, -m_panOffset.y() * m_zoomLevel);
-        painter.scale(m_zoomLevel, m_zoomLevel);
-        
-        // For paged mode, translate to page position
-        // For edgeless, stroke points are already in document coords
-        if (!isEdgeless) {
-            painter.translate(snapOrigin);
-        }
-        
-        qreal endRadius = qMax(m_currentStroke.baseThickness * m_currentStroke.points[n - 1].pressure, 1.0) / 2.0;
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(m_currentStroke.color);
-        painter.drawEllipse(m_currentStroke.points[n - 1].pos, endRadius, endRadius);
-        
-        painter.restore();
-    }
+    // The cache already includes the rounded tip. Painting it again here
+    // would make the preview darker at the tip than the finalized stroke.
 }
 
 // ===== Eraser Tool (Task 2.4) =====
@@ -17510,9 +17643,11 @@ QPixmap DocumentViewport::grabOpaqueViewport()
     return snapshot;
 }
 
-void DocumentViewport::fillBackgroundAround(QPainter& painter, const QRectF& coveredLogical)
+QRect DocumentViewport::fillBackgroundAround(QPainter& painter, const QRectF& coveredLogical)
 {
     const QRect vp = rect();
+    const QColor background = (m_document && m_document->isEdgeless())
+        ? m_document->defaultBackgroundColor : m_backgroundColor;
     
     // Round inward: only pixels certain to be overdrawn may be skipped, so a
     // fractional edge ends up in a band instead of becoming an unfilled seam.
@@ -17525,8 +17660,8 @@ void DocumentViewport::fillBackgroundAround(QPainter& painter, const QRectF& cov
     
     if (covered.isEmpty()) {
         // Panned further than a full viewport: nothing survives, clear it all.
-        painter.fillRect(vp, m_backgroundColor);
-        return;
+        painter.fillRect(vp, background);
+        return {};
     }
     
     // Top and bottom bands span the full width; the side bands cover only the
@@ -17534,23 +17669,24 @@ void DocumentViewport::fillBackgroundAround(QPainter& painter, const QRectF& cov
     // viewport exactly - no overlap, no gap.
     if (covered.top() > vp.top()) {
         painter.fillRect(QRect(vp.left(), vp.top(), vp.width(), covered.top() - vp.top()),
-                         m_backgroundColor);
+                         background);
     }
     if (covered.bottom() < vp.bottom()) {
         painter.fillRect(QRect(vp.left(), covered.bottom() + 1, vp.width(),
                                vp.bottom() - covered.bottom()),
-                         m_backgroundColor);
+                         background);
     }
     if (covered.left() > vp.left()) {
         painter.fillRect(QRect(vp.left(), covered.top(), covered.left() - vp.left(),
                                covered.height()),
-                         m_backgroundColor);
+                         background);
     }
     if (covered.right() < vp.right()) {
         painter.fillRect(QRect(covered.right() + 1, covered.top(),
                                vp.right() - covered.right(), covered.height()),
-                         m_backgroundColor);
+                         background);
     }
+    return covered;
 }
 
 void DocumentViewport::drawEraserCursor(QPainter& painter)
@@ -20527,7 +20663,14 @@ void DocumentViewport::updateCurrentPageIndex()
     
     // First, try to find which page contains the viewport center
     int centerPage = pageAtPoint(viewCenter);
-    if (centerPage >= 0) {
+    if (horizontalPageTurning()) {
+        // Even when vertically panned off the paper, choose by X alone. If the
+        // center is in the gutter, choose the closest page edge.
+        const int last = m_document->pageCount() - 1;
+        int page = qBound(0, pageStartingAtOrBefore(viewCenter.x()), last);
+        if (page < last && viewCenter.x() > (pageRect(page).right() + pageRect(page + 1).left()) / 2) ++page;
+        m_currentPageIndex = page;
+    } else if (centerPage >= 0) {
         m_currentPageIndex = centerPage;
     } else {
         // No page at center (likely in a gap) - find the closest page
@@ -20560,7 +20703,7 @@ void DocumentViewport::updateCurrentPageIndex()
             ensurePageLayoutCache();
             int pageCount = m_document->pageCount();
             
-            if (m_layoutMode == LayoutMode::SingleColumn && !m_pageYCache.isEmpty()) {
+            if (m_layoutMode == LayoutMode::SingleColumn && !m_pageAxisCache.isEmpty()) {
                 // Binary search to find page closest to viewport center Y
                 qreal targetY = viewCenter.y();
                 int low = 0;
@@ -20569,7 +20712,7 @@ void DocumentViewport::updateCurrentPageIndex()
             
                 while (low <= high) {
                     int mid = (low + high) / 2;
-                    qreal pageY = m_pageYCache[mid];
+                    qreal pageY = m_pageAxisCache[mid];
                     QSizeF pageSize = m_document->pageSizeAt(mid);
                     qreal pageCenterY = pageY + pageSize.height() / 2.0;
                     

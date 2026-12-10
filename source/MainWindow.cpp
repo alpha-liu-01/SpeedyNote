@@ -1036,6 +1036,23 @@ void MainWindow::setupUi() {
         dlg.exec();
     });
 
+    auto* horizontalPaging = overflowMenu->addAction(tr("Horizontal Page Turning"));
+    horizontalPaging->setObjectName(QStringLiteral("horizontalPageTurningAction"));
+    horizontalPaging->setCheckable(true);
+    connect(overflowMenu, &QMenu::aboutToShow, this, [this, horizontalPaging]() {
+        const auto* vp = currentViewport();
+        horizontalPaging->setEnabled(vp && vp->document() && !vp->document()->isEdgeless());
+        horizontalPaging->setChecked(vp && vp->horizontalPageTurning());
+    });
+    connect(horizontalPaging, &QAction::triggered, this, [this](bool checked) {
+        if (auto* vp = currentViewport()) {
+            vp->setHorizontalPageTurning(checked);
+            m_splitViewManager->updateScrollBarDocumentMap(vp);
+            refreshSearchMarkers();
+            vp->setFocus(Qt::OtherFocusReason);
+        }
+    });
+
     // MAC.6: body extracted to MainWindow::lockAllOcrText() so the macOS OCR
     // menu (which can't access this private inline lambda) shares one
     // implementation with the overflow menu via QMetaObject::invokeMethod.
@@ -3142,6 +3159,7 @@ void MainWindow::applyAllSubToolbarValuesToViewport(DocumentViewport* viewport)
         viewport->setPenColor(m_toolbar->penSubToolbar()->currentColor());
         viewport->setPenThickness(m_toolbar->penSubToolbar()->currentThickness());
         viewport->setPenMinStrokeWidth(m_toolbar->penSubToolbar()->currentMinStrokeWidth());
+        viewport->setPenPressureSensitivity(m_toolbar->penSubToolbar()->pressureSensitivity());
     }
     
     // Apply marker settings
@@ -5477,9 +5495,10 @@ void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor
         }
     }
     
-    // Mark document as modified and trigger redraw
+    // Mark document as modified and refresh any speculative page images.
     doc->markModified();
-    viewport->update();
+    doc->invalidatePageRenders();
+    viewport->notifyDocumentStructureChanged();
 
     // Refresh page panel thumbnails so they reflect the new colours
     if (m_pagePanel) {
@@ -5783,6 +5802,10 @@ void MainWindow::connectSubToolbarSignals()
     });
     connect(penST, &PenSubToolbar::penMinStrokeWidthChanged, this, [this](qreal minWidth) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenMinStrokeWidth(minWidth);
+    });
+
+    connect(penST, &PenSubToolbar::penPressureSensitivityChanged, this, [this](int percent) {
+        if (DocumentViewport* vp = currentViewport()) vp->setPenPressureSensitivity(percent);
     });
 
     // Marker
@@ -8751,8 +8774,13 @@ void MainWindow::toggleAutoLayout() {
         return;
     }
     
+    const bool wasHorizontal = viewport->horizontalPageTurning();
     bool newState = !viewport->autoLayoutEnabled();
     viewport->setAutoLayoutEnabled(newState);
+    if (wasHorizontal) {
+        m_splitViewManager->updateScrollBarDocumentMap(viewport);
+        refreshSearchMarkers();
+    }
     
     // Show status feedback via debug console
 #ifdef SPEEDYNOTE_DEBUG

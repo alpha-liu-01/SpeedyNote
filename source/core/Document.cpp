@@ -256,6 +256,28 @@ void Document::clearCachedPdfProvider(const QString& registryId) const
 
 Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSource& source) const
 {
+    auto result = openBestPdfSourceCandidate(source, m_bundlePath, [&] {
+        return maxReferencedOriginalPage(normalizedPdfSourceId(source));
+    });
+    if (result.provider && !result.bundled && !result.drifted) {
+        rememberSourcePageCount(source.id, result.provider->pageCount());
+    }
+    return result;
+}
+
+std::unique_ptr<PdfProvider> Document::openPdfForAdjacentRender(
+    const PdfSource& source, const QString& bundlePath, bool& bundled)
+{
+    // In the rare legacy/changed-file case, only the live document knows all
+    // referenced page numbers. Skip the speculative fallback, not validation.
+    auto result = openBestPdfSourceCandidate(source, bundlePath, [] { return std::numeric_limits<int>::max(); });
+    bundled = result.bundled;
+    return std::move(result.provider);
+}
+
+Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSource& source, const QString& bundlePath,
+    const std::function<int()>& maxOriginalPage)
+{
     PdfSourceOpenResult result;
     if (!PdfProvider::isAvailable()) {
         result.failureStatus = PdfSourceHealthStatus::Unreadable;
@@ -279,11 +301,11 @@ Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSour
     };
 
     appendCandidate(source.path, false, false);
-    if (!source.relativePath.isEmpty() && !m_bundlePath.isEmpty()) {
-        appendCandidate(QDir(m_bundlePath).absoluteFilePath(source.relativePath), false, true);
+    if (!source.relativePath.isEmpty() && !bundlePath.isEmpty()) {
+        appendCandidate(QDir(bundlePath).absoluteFilePath(source.relativePath), false, true);
     }
-    if (source.bundled && !source.bundledFile.isEmpty() && !m_bundlePath.isEmpty()) {
-        appendCandidate(QDir(m_bundlePath).absoluteFilePath(source.bundledFile), true, false);
+    if (source.bundled && !source.bundledFile.isEmpty() && !bundlePath.isEmpty()) {
+        appendCandidate(QDir(bundlePath).absoluteFilePath(source.bundledFile), true, false);
     }
 
     bool foundExisting = false;
@@ -319,9 +341,6 @@ Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSour
             continue;
         }
 
-        if (!candidate.bundled) {
-            rememberSourcePageCount(source.id, provider->pageCount());
-        }
         result.provider = std::move(provider);
         result.path = candidate.path;
         result.bundled = candidate.bundled;
@@ -347,7 +366,7 @@ Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSour
             ? candidatePages == source.pageCount
             // Unknown original count (pre-"pages" document): settle for every
             // page the notebook actually references still existing.
-            : maxReferencedOriginalPage(normalizedPdfSourceId(source)) < candidatePages;
+            : maxOriginalPage() < candidatePages;
         if (!compatible) {
             continue;
         }
@@ -1557,6 +1576,33 @@ bool Document::isPageLoaded(int index) const
     return m_loadedPages.find(uuid) != m_loadedPages.end();
 }
 
+quint64 Document::pageRenderRevision(const QString& uuid) const
+{
+    return qMax(m_allPageRenderRevision, m_pageRenderRevisions.value(uuid));
+}
+
+QSizeF Document::storedPageSize(int index) const
+{
+    if (const Page* p = loadedPage(index)) return p->size;
+    const auto it = m_pageMetadata.find(pageUuidAt(index));
+    return it == m_pageMetadata.end() ? QSizeF() : it->second;
+}
+
+const Page* Document::loadedPage(int index) const
+{
+    const auto it = m_loadedPages.find(pageUuidAt(index));
+    return it == m_loadedPages.end() ? nullptr : it->second.get();
+}
+
+QPair<QString, int> Document::storedPdfPage(int index) const
+{
+    const QString uuid = pageUuidAt(index);
+    const auto page = m_pagePdfIndex.find(uuid);
+    if (page == m_pagePdfIndex.end()) return {QString(), -1};
+    const auto source = m_pagePdfSource.find(uuid);
+    return {source == m_pagePdfSource.end() ? QString() : source->second, page->second};
+}
+
 QVector<int> Document::loadedPageIndices() const
 {
     QVector<int> result;
@@ -1614,6 +1660,7 @@ void Document::setPageSize(int index, const QSizeF& size)
     Page* p = page(index);
     if (p) {
         p->size = size;
+        m_pageRenderRevisions.insert(uuid, ++m_nextPageRenderRevision);
         m_dirtyPages.insert(uuid);
     }
     
@@ -1831,6 +1878,7 @@ void Document::markPageDirty(int index)
         return;
     }
     QString uuid = m_pageOrder[index];
+    m_pageRenderRevisions.insert(uuid, ++m_nextPageRenderRevision);
     m_dirtyPages.insert(uuid);
     markModified();
 }
@@ -2015,6 +2063,8 @@ bool Document::removePage(int index)
     
     // Remove from dirty tracking
     m_dirtyPages.erase(uuid);
+    m_pageRenderRevisions.remove(uuid);
+    invalidatePageRenders();
     
     // Remove metadata
     m_pageMetadata.erase(uuid);
@@ -2601,6 +2651,8 @@ void Document::createPagesForPdf()
     m_pagePdfSource.clear();
     m_loadedPages.clear();
     m_dirtyPages.clear();
+    m_pageRenderRevisions.clear();
+    invalidatePageRenders();
     invalidateUuidCache();
 
     // Outline cache is keyed by page index; wiping the order invalidates
@@ -2682,6 +2734,12 @@ Document::TileCoord Document::tileCoordForPoint(QPointF docPt) const
     int tx = static_cast<int>(std::floor(docPt.x() / EDGELESS_TILE_SIZE));
     int ty = static_cast<int>(std::floor(docPt.y() / EDGELESS_TILE_SIZE));
     return {tx, ty};
+}
+
+const Page* Document::loadedTile(TileCoord coord) const
+{
+    const auto it = m_tiles.find(coord);
+    return it == m_tiles.end() ? nullptr : it->second.get();
 }
 
 Page* Document::getTile(int tx, int ty) const
@@ -3307,6 +3365,8 @@ int Document::loadPagesFromJson(const QJsonArray& pagesArray)
     m_pagePdfSource.clear();
     m_loadedPages.clear();
     m_dirtyPages.clear();
+    m_pageRenderRevisions.clear();
+    invalidatePageRenders();
     invalidateUuidCache();
 
     // Outline cache is keyed by page index; the incoming pages array

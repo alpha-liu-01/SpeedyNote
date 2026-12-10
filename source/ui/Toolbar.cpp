@@ -200,8 +200,10 @@ QWidget* Toolbar::createGapWidget(int width)
 void Toolbar::connectSignals()
 {
     connect(m_penExpandable->toolButton(), &QPushButton::clicked, this, [this]() {
+        const bool alreadySelected = m_currentTool == ToolType::Pen;
         expandToolButton(ToolType::Pen);
         emit toolSelected(ToolType::Pen);
+        if (alreadySelected) m_penSubToolbar->editPressureSensitivity();
     });
     connect(m_markerExpandable->toolButton(), &QPushButton::clicked, this, [this]() {
         expandToolButton(ToolType::Marker);

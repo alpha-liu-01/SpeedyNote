@@ -64,6 +64,9 @@ public:
      */
     qreal currentMinStrokeWidth() const;
 
+    int pressureSensitivity() const { return m_pressureSensitivity; }
+    void editPressureSensitivity();
+
     /**
      * @brief Advance to the next color preset (wraps), applying and persisting it.
      * Reuses the click-handler path so behaviour matches a manual preset click.
@@ -96,6 +99,7 @@ signals:
      * @param minWidth The new minimum stroke width in pt.
      */
     void penMinStrokeWidthChanged(qreal minWidth);
+    void penPressureSensitivityChanged(int percent);
 
 private slots:
     void onColorPresetClicked(int index);
@@ -121,6 +125,8 @@ private:
     ColorPresetButton* m_colorButtons[3] = {nullptr, nullptr, nullptr};
     ThicknessPresetButton* m_thicknessButtons[3] = {nullptr, nullptr, nullptr};
     
+    int m_pressureSensitivity = 100; // Shared across tabs/presets.
+
     // Current state
     int m_selectedColorIndex = 2;      // Default: black (index 2)
     int m_selectedThicknessIndex = 0;  // Default: thin (index 0)

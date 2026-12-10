@@ -5,6 +5,8 @@
 #include <QPalette>
 #include <QSettings>
 #include <QColorDialog>
+#include <QInputDialog>
+#include <QPushButton>
 
 // Static member definitions
 const QColor PenSubToolbar::DEFAULT_COLORS[NUM_PRESETS] = {
@@ -56,6 +58,13 @@ void PenSubToolbar::createWidgets()
         addWidget(m_thicknessButtons[i]);
     }
     
+    addSeparator();
+    auto* pressure = new QPushButton(tr("Pressure"), this);
+    pressure->setObjectName(QStringLiteral("penPressureButton"));
+    pressure->setToolTip(tr("Pen Pressure Sensitivity"));
+    addWidget(pressure);
+    connect(pressure, &QPushButton::clicked, this, &PenSubToolbar::editPressureSensitivity);
+
     // Update thickness preview colors to match selected color
     updateThicknessPreviewColors();
 }
@@ -83,11 +92,25 @@ void PenSubToolbar::setupConnections()
     }
 }
 
+void PenSubToolbar::editPressureSensitivity()
+{
+    bool accepted = false;
+    const int value = QInputDialog::getInt(window(), tr("Pen Pressure Sensitivity"),
+        tr("Sensitivity (%) — 100 is standard. Higher values make light strokes thicker."),
+        m_pressureSensitivity, 50, 200, 5, &accepted);
+    if (!accepted || value == m_pressureSensitivity) return;
+    m_pressureSensitivity = value;
+    QSettings().setValue(QStringLiteral("pen/pressureSensitivity"), value);
+    emit penPressureSensitivityChanged(value);
+}
+
 void PenSubToolbar::loadFromSettings()
 {
     QSettings settings;
     settings.beginGroup(SETTINGS_GROUP);
     
+    m_pressureSensitivity = qBound(50, settings.value(QStringLiteral("pressureSensitivity"), 100).toInt(), 200);
+
     // Choose defaults based on dark mode
     bool darkMode = palette().color(QPalette::Window).lightness() < 128;
     const QColor* defaults = darkMode ? DEFAULT_COLORS_DARK : DEFAULT_COLORS;
@@ -192,6 +215,7 @@ void PenSubToolbar::refreshFromSettings()
 
 void PenSubToolbar::emitCurrentValues()
 {
+    emit penPressureSensitivityChanged(m_pressureSensitivity);
     // Emit the currently selected preset values to sync with viewport
     if (m_selectedColorIndex >= 0 && m_selectedColorIndex < NUM_PRESETS) {
         emit penColorChanged(m_colorButtons[m_selectedColorIndex]->color());

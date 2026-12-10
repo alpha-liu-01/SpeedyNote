@@ -35,6 +35,8 @@ enum class TouchGestureMode {
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfSearchEngine.h"
 #include <functional>
+#include <array>
+#include <optional>
 #include <QStack>
 #include <QMap>
 #include <QSet>
@@ -235,6 +237,7 @@ struct UndoAction {
 #include <QElapsedTimer>
 #include <QTimer>
 #include <QMutex>
+#include <atomic>
 #include <QFutureWatcher>
 // Forward declarations
 class QPaintEvent;
@@ -255,8 +258,8 @@ struct LinkSlot;
  */
 enum class LayoutMode {
     SingleColumn,   ///< Vertical scroll, 1 page wide (default)
-    TwoColumn       ///< Vertical scroll, 2 pages side-by-side
-    // Future: Grid, Horizontal, etc.
+    TwoColumn,      ///< Vertical scroll, 2 pages side-by-side
+    Horizontal     ///< Horizontal scroll, one row in page order
 };
 
 /**
@@ -612,6 +615,10 @@ public:
      * @param mode New layout mode.
      */
     void setLayoutMode(LayoutMode mode);
+
+    /// Override vertical layout for this viewport without changing the document.
+    void setHorizontalPageTurning(bool enabled);
+    bool horizontalPageTurning() const { return m_layoutMode == LayoutMode::Horizontal; }
     
     /**
      * @brief Get the gap between pages in pixels.
@@ -694,6 +701,9 @@ public:
      * @brief Get the current pen minimum stroke width.
      */
     qreal penMinStrokeWidth() const { return m_penMinStrokeWidth; }
+
+    /// Relative response for new pen strokes (100 = linear).
+    void setPenPressureSensitivity(int percent) { m_penPressureSensitivity = qBound(50, percent, 200); }
     
     /**
      * @brief Set the eraser size.
@@ -1143,22 +1153,22 @@ public:
     /**
      * @brief Get the scrollable extent of the document.
      *
-     * The bounding box of all pages plus @ref addPageBandHeight, so scrolling
-     * to the bottom reveals the add-page button instead of leaving it in
+     * The bounding box of all pages plus @ref addPageBandSize, so scrolling
+     * to the end reveals the add-page button instead of leaving it in
      * overscroll. Not the same as the pure page bounding box that
      * @ref pageTrackFraction measures against.
      */
     QSizeF totalContentSize() const;
 
     /**
-     * @brief Height reserved below the last page for the add-page button.
-     * @return Document-space height, or 0 when there is no button to reserve
+     * @brief Space reserved after the last page along the page axis.
+     * @return Document-space distance, or 0 when there is no button to reserve
      *         for (no document, edgeless, or no pages).
      *
      * Zoom-dependent: the band is the button's fixed on-screen footprint
      * converted to document units, so the button always fits inside it.
      */
-    qreal addPageBandHeight() const;
+    qreal addPageBandSize() const;
 
     /**
      * @brief Normalized track position (0.0-1.0) of a page's top edge.
@@ -1173,7 +1183,7 @@ public:
      * @param pageIndex 0-based page index. Values <= 0 return 0.0; values >=
      *        pageCount return 1.0 (bottom of the last page).
      * @return Track fraction in [0.0, 1.0], or -1.0 when there is no layout
-     *         (edgeless mode or zero content height).
+     *         (horizontal mode, edgeless mode, or zero content height).
      */
     qreal pageTrackFraction(int pageIndex) const;
     
@@ -3138,6 +3148,7 @@ private:
     ToolType m_currentTool = ToolType::Pen;
     QColor m_penColor = Qt::black;    ///< CUSTOMIZABLE: Default pen color (user preference)
     qreal m_penThickness = 5.0;       ///< CUSTOMIZABLE: Default pen thickness (range: 1-50 document units)
+    int m_penPressureSensitivity = 100;
     qreal m_penMinStrokeWidth = 0.3;  ///< Per-preset minimum stroke width (pt) for the active Pen preset.
                                       ///< Floored into per-point pressure at stroke capture.  0 = full
                                       ///< pressure sensitivity; equal to m_penThickness = uniform stroke.
@@ -3756,6 +3767,42 @@ private:
     qreal m_cachedDpi = 0;       ///< DPI at which cache was rendered
     mutable QMutex m_pdfCacheMutex;  ///< Mutex for thread-safe cache access
     
+    // ===== Fit-page backing images (current page + one neighbor) =====
+    struct PagePreview {
+        int index = -1;
+        QString uuid;
+        QSize pixels;
+        std::optional<quint64> attemptedRevision;
+        quint64 imageRevision = 0;
+        QImage image;
+    };
+    std::array<PagePreview, 2> m_pagePreviews;
+    QTimer* m_pagePreviewTimer = nullptr;
+    QFutureWatcher<QImage>* m_pagePreviewJob = nullptr;
+    std::shared_ptr<std::atomic_bool> m_pagePreviewCancel;
+    QPointF m_lastPreviewPan;
+    int m_previewDirection = 1;
+
+    // Edgeless: one overview covering 2.5× the viewport in both dimensions.
+    QImage m_canvasPreview;
+    QRectF m_canvasPreviewBounds;
+    quint64 m_canvasPreviewRevision = 0;
+    QRectF m_canvasAttemptView;
+    QSize m_canvasAttemptPixels;
+    quint64 m_canvasAttemptRevision = 0;
+
+    void startPreviewJob(const std::shared_ptr<std::atomic_bool>& token,
+                         std::function<QImage()> work, std::function<void(const QImage&)> accept);
+    void prepareCanvasPreview();
+    bool drawCanvasPreview(QPainter& painter, QPointF frameOrigin, QPointF startPan, qreal zoom);
+    void schedulePagePreviews();
+    void preparePagePreviews();
+    void clearPagePreviews();
+    QSize pagePreviewSize(int index) const;
+    const QImage* pagePreview(int index, bool allowOlder = false) const;
+    void drawExposedPreviews(QPainter& painter, const QRect& covered,
+                                QPointF frameOrigin, QPointF startPan, qreal zoom);
+
     // ===== Async PDF Preloading =====
     QTimer* m_pdfPreloadTimer = nullptr;  ///< Debounce timer for preload requests
     QList<QFutureWatcher<QImage>*> m_activePdfWatchers;  ///< Active async render operations (returns QImage for thread safety)
@@ -3770,7 +3817,7 @@ private:
     static constexpr int SCROLL_SETTLE_MS = 120;  ///< Idle delay (ms) before deferred housekeeping runs
     
     // ===== Page Layout Cache (Performance: O(1) page position lookup) =====
-    mutable QVector<qreal> m_pageYCache;  ///< Cached Y position for each page (single column)
+    mutable QVector<qreal> m_pageAxisCache;  ///< Cached page-axis origin (X for horizontal, Y otherwise)
     mutable QSizeF m_cachedContentSize;   ///< Cached total content size (computed during layout)
     mutable bool m_pageLayoutDirty = true; ///< True if cache needs rebuild
     
@@ -4149,6 +4196,8 @@ private:
      * and TwoColumn based on viewport width vs 2 * page_width + gap.
      */
     void checkAutoLayout();
+    LayoutMode preferredVerticalLayout() const;
+    void turnHorizontalPage(int direction);
     
     /**
      * @brief Recenter content horizontally in viewport.
@@ -4164,6 +4213,7 @@ private:
      * Makes pagePosition() O(1) instead of O(n).
      */
     void ensurePageLayoutCache() const;
+    int pageStartingAtOrBefore(qreal axisPosition) const;
     
     // ===== Stroke Cache Helpers (Task 1.3.7) =====
     
@@ -4171,7 +4221,7 @@ private:
      * @brief Pre-load stroke caches for nearby pages.
      * Call after scroll settles for smooth scrolling.
      */
-    void preloadStrokeCaches();
+    void evictDistantPageCaches();
     
     /**
      * @brief Evict tiles that are far from the visible area.
@@ -4802,6 +4852,7 @@ private:
      * @param pressure Pressure value (0.0 to 1.0).
      */
     void addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp = 0);
+    void updateStrokeTailDamage();
 
     /**
      * @brief Apply the active pen preset's minimum-width floor to a raw
@@ -4816,7 +4867,7 @@ private:
      * @return Pressure value clamped to `[minP, 1.0]` where `minP` reflects
      *         the current preset's minimum width, or `rawPressure` for markers.
      */
-    qreal applyPenPressureFloor(qreal rawPressure) const;
+    qreal pressureForCurrentStroke(qreal rawPressure) const;
     
     // ===== Incremental Stroke Rendering (Task 2.3) =====
     
@@ -5068,9 +5119,9 @@ private:
      * except an L-shaped strip is about to be overdrawn. Clearing only that
      * strip removes a full-surface write per frame. Fills at most four bands
      * and allocates nothing. Rounds @p coveredLogical inward, so a fractional
-     * edge is filled rather than left as a seam.
+     * edge is filled rather than left as a seam. Returns the rounded coverage.
      */
-    void fillBackgroundAround(QPainter& painter, const QRectF& coveredLogical);
+    QRect fillBackgroundAround(QPainter& painter, const QRectF& coveredLogical);
 
     /**
      * @brief Finalize the eraser lasso gesture: delete all strokes inside the
