@@ -1019,7 +1019,7 @@ public:
         DocumentViewport noDocumentViewport;
         ImageObject unplaceableImage;
         unplaceableImage.setPixmap(QPixmap(100, 100));
-        if (noDocumentViewport.prepareFreshImageForInsertion(unplaceableImage)) {
+        if (noDocumentViewport.prepareFreshImageForInsertion(unplaceableImage, 0, QPointF())) {
             printf("FAILED: image preparation should reject missing insertion bounds\n");
             return false;
         }
@@ -7263,10 +7263,10 @@ public:
         };
         const auto ready = [&](int a, int b) { return view.pagePreview(a) && view.pagePreview(b); };
         const auto idle = [&] { return !view.m_pagePreviewTimer->isActive() && !view.m_pagePreviewJob; };
-        if (!waitUntil([&] { return ready(3, 4); })) return fail("current or forward neighbor missing");
+        if (!waitUntil([&] { return ready(3, 4) && view.pagePreview(2); })) return fail("current or one of the neighbors is missing");
         if (doc->isPageLoaded(4) || doc->isPageLoaded(2) || doc->isPageLoaded(5))
             return fail("worker touched live off-screen pages");
-        if (view.pagePreview(2) || view.pagePreview(5)) return fail("more than two prepared pages");
+        if (view.pagePreview(1) || view.pagePreview(5)) return fail("prefetched beyond the adjacent pages");
         const QImage preview = *view.pagePreview(4);
         const qreal fit = 280.0 / 380;
         const qreal dpr = view.devicePixelRatioF();
@@ -7285,8 +7285,8 @@ public:
             || moved.pixelColor(px(neighbor + QPointF(130, 120))) != paper)
             return fail("pan did not draw the prepared neighboring page");
         view.endPanGesture();
-        if (!waitUntil([&] { return ready(4, 5); }) || view.pagePreview(3)
-            || view.m_pagePreviews[0].index != 4 || view.pagePreview(4)->cacheKey() != preview.cacheKey())
+        if (!waitUntil([&] { return ready(4, 5) && view.pagePreview(3); }) || view.pagePreview(2)
+            || view.pagePreview(4)->cacheKey() != preview.cacheKey())
             return fail("neighbor was not promoted and next page prefetched");
 
         const auto nextKey = view.pagePreview(5)->cacheKey();
@@ -7314,7 +7314,7 @@ public:
         doc->page(4)->backgroundColor = updatedPaper;
         doc->markPageDirty(4);
         emit view.documentModified();
-        if (view.pagePreview(4) || !view.pagePreview(4, true))
+        if (view.pagePreview(4) || !view.pagePreview(4, DocumentViewport::PagePreviewUse::ExposedStrip))
             return fail("was not preserving the last completed image only for exposed strips");
         view.beginPanGesture();
         view.updatePanGesture(QPointF(0, 20));
@@ -7337,23 +7337,189 @@ public:
             return fail("resize did not update fit resolution");
         view.setZoomLevel(1.0);
         view.scrollToPage(2);
-        if (!waitUntil([&] { return ready(2, 1); })) return fail("did not follow reversing direction");
+        if (!waitUntil([&] { return ready(2, 1) && view.pagePreview(3); })) return fail("missing preview after reversing direction");
         view.scrollToPage(0);
-        if (!waitUntil([&] { return ready(0, 1); })) return fail("did not handle first page boundary");
+        if (!waitUntil([&] { return ready(0, 1); }) || view.m_pagePreviews.size() != 2) return fail("did not handle first page boundary");
 
         view.setHorizontalPageTurning(true);
         view.scrollToPage(2);
-        if (!waitUntil([&] { return ready(2, 3); })) return fail("horizontal neighbor was not prepared");
+        if (!waitUntil([&] { return ready(2, 3) && view.pagePreview(1); })) return fail("horizontal neighbors were not prepared");
         view.scrollToPage(5);
         view.preparePagePreviews();
         view.setDocument(nullptr);
         if (!waitUntil([&] { return !view.m_pagePreviewJob; })
-            || !view.m_pagePreviews[0].image.isNull() || !view.m_pagePreviews[1].image.isNull())
+            || !view.m_pagePreviews.isEmpty())
             return fail("old document rendered after switch");
-        printf("  Fit page previews: two pages, 800%% pan/zoom, preserved frame, exact on settle\n");
+        printf("  Fit page previews: both neighbors, 800%% pan/zoom, preserved frame, exact on settle\n");
         return true;
     }
 
+
+    static bool testVisibleRangePagePreviews() {
+        auto fail = [](const char* reason) {
+            printf("  testVisibleRangePagePreviews: %s\n", reason);
+            return false;
+        };
+        for (bool horizontal : {false, true}) {
+            auto doc = Document::createNew("Visible range previews");
+            for (int i = 1; i < 8; ++i) doc->addPage();
+            for (int i = 0; i < doc->pageCount(); ++i) {
+                doc->setPageSize(i, QSizeF(230, 250));
+                doc->page(i)->backgroundType = Page::BackgroundType::None;
+                doc->page(i)->backgroundColor = QColor(30 + i * 15, 110, 160);
+            }
+            DocumentViewport view;
+            view.resize(horizontal ? QSize(600, 240) : QSize(400, 600));
+            view.setAutoLayoutEnabled(false);
+            view.setDocument(doc.get());
+            view.setHorizontalPageTurning(horizontal);
+            view.show();
+            QCoreApplication::processEvents();
+            view.setZoomLevel(1.0);
+            const auto place = [&](int first) {
+                const QPointF p = view.pagePosition(first);
+                view.setPanOffset(horizontal ? p + QPointF(30, 5)
+                                             : QPointF(view.panOffset().x(), p.y() + 30));
+            };
+            const auto waitForRange = [&](int first, int last) {
+                QElapsedTimer time;
+                time.start();
+                while (time.elapsed() < 3500) {
+                    QCoreApplication::processEvents();
+                    if (!view.m_pagePreviewTimer->isActive() && !view.m_pagePreviewJob) {
+                        if (view.m_pagePreviews.size() != last - first + 1) return false;
+                        for (int index = first; index <= last; ++index) {
+                            if (!view.pagePreview(index)) return false;
+                        }
+                        return true;
+                    }
+                    QThread::msleep(3);
+                }
+                return false;
+            };
+            place(2);
+            if (view.visiblePages() != QVector<int>{2, 3, 4}
+                || view.visibleRect().contains(view.pageRect(2))
+                || view.visibleRect().contains(view.pageRect(4))) {
+                return fail("fixture did not show three pages with partial pages at both ends");
+            }
+            if (!waitForRange(1, 5)) return fail("previews did not surround the visible range");
+            const qreal dpr = view.devicePixelRatioF();
+            const QSizeF displayed = view.pageRect(2).size() * (view.zoomLevel() * dpr);
+            const QSize compact = view.pagePreview(2)->size();
+            for (int index = 1; index <= 5; ++index) {
+                const QSize raster = view.pagePreview(index)->size();
+                if (raster.width() > std::ceil(0.7 * displayed.width())
+                    || raster.height() > std::ceil(0.7 * displayed.height())) {
+                    return fail("three visible pages did not lower previews below displayed pixel size");
+                }
+            }
+
+            // Move one page backwards before releasing: the previous page
+            // should already be drawn from its backing raster.
+            view.beginPanGesture();
+            const QPointF movement = view.pagePosition(1) - view.pagePosition(2);
+            view.updatePanGesture(movement);
+            const auto frame = view.grab().toImage();
+            const auto sample = (view.pageRect(1).center() - view.m_gesture.targetPan) * view.devicePixelRatioF();
+            if (!frame.rect().contains(sample.toPoint())
+                || frame.pixelColor(sample.toPoint()) != doc->page(1)->backgroundColor) {
+                return fail("backward drag did not draw the previous page's preview");
+            }
+            const auto reused = view.pagePreview(1)->cacheKey();
+            view.endPanGesture();
+            if (!waitForRange(0, 4) || view.pagePreview(1)->cacheKey() != reused)
+                return fail("moving the visible range discarded a usable preview or kept a distant page");
+
+            view.setZoomLevel(2.0);
+            place(2);
+            if (view.visiblePages() != QVector<int>{2, 3} || !waitForRange(1, 4))
+                return fail("fixture did not reach the two-page preview tier");
+            const QSize normal = view.pagePreview(2)->size();
+            if (normal.width() <= compact.width() || normal.height() <= compact.height())
+                return fail("fewer than three visible pages did not restore normal fit resolution");
+        }
+        printf("  Visible range previews: both edges of a multi-page viewport, horizontal and vertical\n");
+        return true;
+    }
+
+    static bool testHorizontalGutterPreviews() {
+        auto fail = [](const char* reason) {
+            printf("  testHorizontalGutterPreviews: %s\n", reason);
+            return false;
+        };
+        auto doc = Document::createNew("Horizontal gutter");
+        for (int i = 1; i < 7; ++i) doc->addPage();
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            doc->setPageSize(i, QSizeF(430, 380));
+            doc->page(i)->backgroundType = Page::BackgroundType::None;
+            doc->page(i)->backgroundColor = QColor(55 + i * 20, 110, 160);
+        }
+        DocumentViewport view;
+        view.resize(360, 280);
+        view.setAutoLayoutEnabled(false);
+        view.setDocument(doc.get());
+        view.setHorizontalPageTurning(true);
+        view.show();
+        QCoreApplication::processEvents();
+        const QPointF gutter((view.pageRect(2).right() + view.pageRect(3).left()) / 2,
+                             view.pageRect(2).center().y());
+        const auto centerAtGap = [&] { view.setPanOffset(gutter - QPointF(view.visibleRect().width() / 2,
+                                                                          view.visibleRect().height() / 2)); };
+        const auto waitForReady = [&] {
+            QElapsedTimer time;
+            time.start();
+            while (time.elapsed() < 3500) {
+                QCoreApplication::processEvents();
+                if (!view.m_pagePreviewTimer->isActive() && !view.m_pagePreviewJob
+                    && view.pagePreview(2) && view.pagePreview(3)) return true;
+                QThread::msleep(3);
+            }
+            return false;
+        };
+        view.setZoomLevel(0.37);
+        centerAtGap();
+        if (view.visiblePages().size() < 3 || !waitForReady()) return fail("compact backing not ready");
+        const auto leftKey = view.pagePreview(2)->cacheKey();
+        const auto rightKey = view.pagePreview(3)->cacheKey();
+
+        view.setZoomLevel(1.0);
+        centerAtGap();
+        if (view.visiblePages() != QVector<int>{2, 3}
+            || view.visibleRect().contains(view.pageRect(2)) || view.visibleRect().contains(view.pageRect(3))) {
+            return fail("fixture was not centered on two partially visible pages");
+        }
+        view.m_scrollSettleTimer->stop();
+        view.onScrollSettled();
+        view.m_pagePreviewTimer->stop();
+        view.preparePagePreviews();
+        if (!view.m_pagePreviews.value(2).attemptedRevision || view.m_pagePreviews.value(1).attemptedRevision
+            || view.m_pagePreviews.value(4).attemptedRevision) {
+            return fail("the clipped pages were not prioritized over off-screen neighbors");
+        }
+        const auto left = view.pagePreview(2, DocumentViewport::PagePreviewUse::Scrolling);
+        const auto right = view.pagePreview(3, DocumentViewport::PagePreviewUse::Scrolling);
+        if (!left || !right || left->cacheKey() != leftKey || right->cacheKey() != rightKey
+            || view.pagePreview(2) || view.pagePreview(3)) {
+            return fail("changing preview tiers discarded a clipped page's backing image");
+        }
+        // Don't let the replacement job deliver its result between the two
+        // drags. The already available backing must fill both exposed strips.
+        view.beginPanGesture();
+        view.updatePanGesture(QPointF(-100, 0));
+        const qreal dpr = view.devicePixelRatioF();
+        const auto sample = [&](int x) {
+            return view.grab().toImage().pixelColor((QPointF(x, view.height() / 2) * dpr).toPoint());
+        };
+        if (sample(40) != doc->page(2)->backgroundColor)
+            return fail("hidden part of the left page was blank during the drag");
+        view.updatePanGesture(QPointF(200, 0));
+        if (sample(view.width() - 40) != doc->page(3)->backgroundColor)
+            return fail("hidden part of the right page was blank during the drag");
+        view.endPanGesture();
+        printf("  Horizontal gutter: both clipped pages keep backing images across a preview tier change\n");
+        return true;
+    }
 
     static bool testEdgelessCanvasPreview() {
         const auto fail = [](const char* reason) {
@@ -7462,6 +7628,8 @@ public:
         runTest(testRetracedPenStrokeTipCoverage, "testRetracedPenStrokeTipCoverage");
         runTest(testFoldedTipKeepsCompactRibbon, "testFoldedTipKeepsCompactRibbon");
         runTest(testFitPagePreviews, "testFitPagePreviews");
+        runTest(testVisibleRangePagePreviews, "testVisibleRangePagePreviews");
+        runTest(testHorizontalGutterPreviews, "testHorizontalGutterPreviews");
         runTest(testEdgelessCanvasPreview, "testEdgelessCanvasPreview");
         runTest(testAddPageButton, "testAddPageButton");
         runTest(testCoordinateTransforms, "testCoordinateTransforms");

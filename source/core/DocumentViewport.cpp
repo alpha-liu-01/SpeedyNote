@@ -245,19 +245,8 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_pagePreviewTimer->setSingleShot(true);
     m_pagePreviewTimer->setInterval(250);
     connect(m_pagePreviewTimer, &QTimer::timeout, this, &DocumentViewport::preparePagePreviews);
-    connect(this, &DocumentViewport::panChanged, this, [this](QPointF pan) {
-        const QPointF delta = pan - m_lastPreviewPan;
-        const qreal step = horizontalPageTurning() ? delta.x() : delta.y();
-        if (qAbs(step) > 0.5) m_previewDirection = step > 0 ? 1 : -1;
-        m_lastPreviewPan = pan;
-        schedulePagePreviews();
-    });
-    connect(this, &DocumentViewport::zoomChanged, this, [this] {
-        // Zoom can recenter the view without a page-turn direction. It does
-        // not change the resolution of a fit-page image.
-        m_lastPreviewPan = m_panOffset;
-        schedulePagePreviews();
-    });
+    connect(this, &DocumentViewport::panChanged, this, &DocumentViewport::schedulePagePreviews);
+    connect(this, &DocumentViewport::zoomChanged, this, &DocumentViewport::schedulePagePreviews);
     connect(this, &DocumentViewport::currentPageChanged, this, &DocumentViewport::schedulePagePreviews);
     connect(this, &DocumentViewport::documentModified, this, &DocumentViewport::schedulePagePreviews);
     connect(this, &DocumentViewport::pageModified, this, &DocumentViewport::schedulePagePreviews);
@@ -450,8 +439,6 @@ void DocumentViewport::setDocument(Document* doc)
     m_redoStack.clear();
     
     clearPagePreviews();
-    m_previewDirection = 1;
-    m_lastPreviewPan = {};
     m_document = doc;
     if ((!doc || doc->isEdgeless()) && horizontalPageTurning()) {
         m_layoutMode = LayoutMode::SingleColumn;
@@ -703,7 +690,6 @@ void DocumentViewport::setLayoutMode(LayoutMode mode)
 {
     if (m_layoutMode == mode) return;
 
-    m_previewDirection = 1;
     const bool axisChanged = horizontalPageTurning() || mode == LayoutMode::Horizontal;
     if (axisChanged) {
         if (isPanGestureActive()) endPanGesture();
@@ -3231,7 +3217,7 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
     // Render each visible page
     // For partial updates, only render pages that intersect the dirty region
     for (int pageIdx : visible) {
-        if (const QImage* image = usePreviews ? pagePreview(pageIdx) : nullptr) {
+        if (const QImage* image = usePreviews ? pagePreview(pageIdx, PagePreviewUse::Scrolling) : nullptr) {
             // Wheel/scrollbar motion has no shifted frame. Use the backing
             // image until the existing scroll-settle path paints it precisely.
             painter.drawImage(pageRect(pageIdx), *image, image->rect());
@@ -3687,8 +3673,6 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     // Check if auto-layout should switch modes based on new viewport width
     checkAutoLayout();
     
-    // Resizing recenters the canvas; it is not a turn in the opposite direction.
-    m_lastPreviewPan = m_panOffset;
     emit panChanged(m_panOffset);
     emitScrollFractions();
     update();
@@ -5362,7 +5346,8 @@ void DocumentViewport::clearPagePreviews()
 {
     m_pagePreviewTimer->stop();
     if (m_pagePreviewCancel) m_pagePreviewCancel->store(true, std::memory_order_relaxed);
-    m_pagePreviews = {};
+    m_pagePreviews.clear();
+    m_compactPreviewZoom = 0;
     m_canvasPreview = {};
     m_canvasPreviewBounds = {};
     m_canvasAttemptView = {};
@@ -5371,8 +5356,18 @@ void DocumentViewport::clearPagePreviews()
 
 QSize DocumentViewport::pagePreviewSize(int index) const
 {
-    return AdjacentPageRender::fitRasterSize(m_document->storedPageSize(index),
-                                           QSizeF(size()) * devicePixelRatioF());
+    const QSizeF page = m_document->storedPageSize(index);
+    const qreal dpr = devicePixelRatioF();
+    const QSize fit = AdjacentPageRender::fitRasterSize(page, QSizeF(size()) * dpr);
+    if (m_compactPreviewZoom <= 0 || fit.isEmpty()) return fit;
+
+    // Under the multi-page tier, fit-page alone can exceed the size at
+    // which each page is displayed. Limit both dimensions against the full
+    // on-screen page size, not the clipped sliver of a partially visible page.
+    const QSizeF displayed = page * (m_compactPreviewZoom * dpr);
+    const qreal scale = 0.7 * qMin<qreal>(1, qMin(displayed.width() / fit.width(),
+                                                displayed.height() / fit.height()));
+    return QSize(qMax(1, qFloor(fit.width() * scale)), qMax(1, qFloor(fit.height() * scale)));
 }
 
 void DocumentViewport::preparePagePreviews()
@@ -5390,60 +5385,121 @@ void DocumentViewport::preparePagePreviews()
         return;
     }
     const int count = m_document->pageCount();
-    if (count == 0) return;
-
-    // A direct zoom can recenter without updating the published page index.
-    const int centered = pageAtPoint(visibleRect().center());
-    const int current = centered >= 0 ? centered : qBound(0, m_currentPageIndex, count - 1);
-    int neighbor = current + m_previewDirection;
-    if (neighbor < 0 || neighbor >= count) neighbor = current - m_previewDirection;
-    if (neighbor < 0 || neighbor >= count) neighbor = -1;
-    const std::array<int, 2> wanted{current, neighbor};
-
-    // Keep the prefetched image when it becomes the current page, including
-    // when the two candidates trade places at the end of the document.
-    if (m_pagePreviews[1].index == current || m_pagePreviews[0].index == neighbor)
-        std::swap(m_pagePreviews[0], m_pagePreviews[1]);
-    for (size_t i = 0; i < wanted.size(); ++i) {
-        PagePreview& slot = m_pagePreviews[i];
-        const int index = wanted[i];
-        const QString uuid = m_document->pageUuidAt(index);
-        const QSize pixels = uuid.isEmpty() ? QSize() : pagePreviewSize(index);
-        if (slot.index == index && slot.uuid == uuid && slot.pixels == pixels) continue;
-        slot = {};
-        slot.index = index;
-        slot.uuid = uuid;
-        slot.pixels = pixels;
+    if (count == 0) {
+        m_pagePreviews.clear();
+        return;
     }
 
-    for (PagePreview& slot : m_pagePreviews) {
-        if (slot.pixels.isEmpty()) continue;
+    // visiblePages() is ordered by index and includes partially visible pages.
+    // Use the ends of that range, not the page at the center of the screen.
+    QVector<int> visible = visiblePages();
+    // Use slightly coarser zoom buckets, rounded down, so small zoom changes
+    // don't keep rebuilding the compact previews. This stays fixed in motion.
+    m_compactPreviewZoom = visible.size() >= 3
+        ? std::exp2(std::floor(8 * std::log2(m_zoomLevel)) / 8) : 0;
+    if (visible.isEmpty()) {
+        // A viewport entirely in a gutter still needs a usable backing image.
+        visible.append(qBound(0, m_currentPageIndex, count - 1));
+    }
+
+    // Keep both off-screen neighbors at the chosen resolution. A zoomed-out or
+    // unusually large viewport must not generate an unbounded set of images;
+    // prioritize the two off-screen pages, then visible pages near the center.
+    constexpr int maxPreviews = 12;
+    qint64 bytesRemaining = 100 * 1024 * 1024;
+    QHash<int, PagePreview> next;
+    QVector<int> order;
+    const QRectF view = visibleRect();
+    int clippedCount = 0;
+    const auto keep = [&](int index, bool isOnScreen) {
+        if (index < 0 || index >= count) return;
+        const QString uuid = m_document->pageUuidAt(index);
+        const QSize pixels = uuid.isEmpty() ? QSize() : pagePreviewSize(index);
+        const qint64 bytes = qint64(pixels.width()) * pixels.height() * 4; // Format_RGB32
+        if (pixels.isEmpty() || bytes > bytesRemaining) return;
+        bytesRemaining -= bytes;
+        PagePreview entry = m_pagePreviews.take(index);
+        if (entry.uuid != uuid) {
+            entry = {};
+            entry.uuid = uuid;
+        }
+        if (entry.pixels != pixels) {
+            entry.pixels = pixels;
+            entry.attemptedRevision.reset();
+        }
+        next.insert(index, std::move(entry));
+
+        // Both clipped on-screen pages can need backing in the very next
+        // drag. Allocate the off-screen neighbors first, but render the
+        // missing portions of the visible pages before those neighbors.
+        const QRectF page = isOnScreen && horizontalPageTurning() ? pageRect(index) : QRectF();
+        if (!page.isEmpty() && (page.left() < view.left() || page.right() > view.right())) {
+            order.insert(clippedCount++, index);
+        } else {
+            order.append(index);
+        }
+    };
+    keep(visible.first() - 1, false);
+    keep(visible.last() + 1, false);
+    int visibleSlots = maxPreviews - order.size();
+    for (int left = (visible.size() - 1) / 2, right = left + 1;
+         visibleSlots > 0 && (left >= 0 || right < visible.size());) {
+        if (left >= 0) {
+            keep(visible[left--], true);
+            --visibleSlots;
+        }
+        if (right < visible.size() && visibleSlots > 0) {
+            keep(visible[right++], true);
+            --visibleSlots;
+        }
+    }
+    // Reserve the target sizes first. Any larger fallback rasters can use
+    // the leftover budget in priority order until the new tier is ready.
+    for (int index : std::as_const(order)) {
+        PagePreview& slot = next[index];
+        const qint64 extra = qint64(slot.image.bytesPerLine()) * slot.image.height()
+            - qint64(slot.pixels.width()) * slot.pixels.height() * 4;
+        if (extra > bytesRemaining) slot.image = {};
+        else if (extra > 0) bytesRemaining -= extra;
+    }
+    m_pagePreviews.swap(next);
+    next.clear(); // Free pages outside the range before capturing any new ones.
+
+    for (int index : std::as_const(order)) {
+        PagePreview& slot = m_pagePreviews[index];
         const quint64 revision = m_document->pageRenderRevision(slot.uuid);
         if (slot.attemptedRevision == revision) continue;
         // A failed capture/composite is not a drawable image. Don't retry
         // unsupported pages on every pan; a revision or size change can retry.
         slot.attemptedRevision = revision;
-        AdjacentPageRender::Request request;
-        request.pixels = slot.pixels;
-        if (!AdjacentPageRender::capture(*m_document, slot.index, request)) continue;
-
-        request.pdfDark = m_isDarkMode && m_pdfDarkModeEnabled;
-        request.invertImages = m_skipImageMasking;
-        const auto token = std::make_shared<std::atomic_bool>(false);
-        request.cancelled = token;
-        startPreviewJob(token, [request = std::move(request)]() mutable {
-            return AdjacentPageRender::render(std::move(request));
-        }, [this, uuid = slot.uuid, index = slot.index, pixels = slot.pixels, revision](const QImage& image) {
+        auto accept = [this, uuid = slot.uuid, index, pixels = slot.pixels, revision](const QImage& image) {
             if (m_document->pageUuidAt(index) != uuid || m_document->pageRenderRevision(uuid) != revision
                 || pagePreviewSize(index) != pixels) return;
-            for (PagePreview& slot : m_pagePreviews) {
-                if (slot.index == index && slot.uuid == uuid && slot.pixels == pixels) {
-                    slot.image = image;
-                    slot.imageRevision = revision;
-                    break;
-                }
+            auto slot = m_pagePreviews.find(index);
+            if (slot != m_pagePreviews.end() && slot->uuid == uuid && slot->pixels == pixels) {
+                slot->image = image;
+                slot->imageRevision = revision;
             }
-        });
+        };
+        const auto token = std::make_shared<std::atomic_bool>(false);
+        if (!slot.image.isNull() && slot.imageRevision == revision
+            && slot.image.width() >= slot.pixels.width() && slot.image.height() >= slot.pixels.height()) {
+            // A lower tier can reuse the previous render without reopening the PDF.
+            startPreviewJob(token, [image = slot.image, pixels = slot.pixels, token] {
+                if (token->load(std::memory_order_relaxed)) return QImage();
+                return image.scaled(pixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }, std::move(accept));
+        } else {
+            AdjacentPageRender::Request request;
+            request.pixels = slot.pixels;
+            if (!AdjacentPageRender::capture(*m_document, index, request)) continue;
+            request.pdfDark = m_isDarkMode && m_pdfDarkModeEnabled;
+            request.invertImages = m_skipImageMasking;
+            request.cancelled = token;
+            startPreviewJob(token, [request = std::move(request)]() mutable {
+                return AdjacentPageRender::render(std::move(request));
+            }, std::move(accept));
+        }
         return; // At most one outstanding worker request per viewport.
     }
 }
@@ -5513,15 +5569,14 @@ bool DocumentViewport::drawCanvasPreview(QPainter& painter, QPointF frameOrigin,
     return true;
 }
 
-const QImage* DocumentViewport::pagePreview(int index, bool allowOlder) const
+const QImage* DocumentViewport::pagePreview(int index, PagePreviewUse use) const
 {
-    if (!m_document || index < 0) return nullptr;
-    for (const PagePreview& slot : m_pagePreviews) {
-        if (slot.index == index && !slot.image.isNull() && m_document->pageUuidAt(index) == slot.uuid
-            && pagePreviewSize(index) == slot.pixels
-            && (allowOlder || m_document->pageRenderRevision(slot.uuid) == slot.imageRevision)) {
-            return &slot.image;
-        }
+    if (!m_document) return nullptr;
+    const auto slot = m_pagePreviews.constFind(index);
+    if (slot != m_pagePreviews.cend() && !slot->image.isNull() && m_document->pageUuidAt(index) == slot->uuid
+        && (use != PagePreviewUse::Ready || (slot->image.size() == slot->pixels && pagePreviewSize(index) == slot->pixels))
+        && (use == PagePreviewUse::ExposedStrip || m_document->pageRenderRevision(slot->uuid) == slot->imageRevision)) {
+        return &slot->image;
     }
     return nullptr;
 }
@@ -5530,7 +5585,7 @@ void DocumentViewport::drawExposedPreviews(QPainter& painter, const QRect& cover
                                                QPointF frameOrigin, QPointF startPan, qreal zoom)
 {
     const bool edgeless = m_document && m_document->isEdgeless();
-    if (edgeless ? m_canvasPreview.isNull() : (m_pagePreviews[0].image.isNull() && m_pagePreviews[1].image.isNull()))
+    if (edgeless ? m_canvasPreview.isNull() : m_pagePreviews.isEmpty())
         return;
     const QRegion exposed = QRegion(rect()).subtracted(QRegion(covered));
     if (exposed.isEmpty()) return;
@@ -5543,14 +5598,15 @@ void DocumentViewport::drawExposedPreviews(QPainter& painter, const QRect& cover
     }
     // Same map as the cached frame. Draw only the newly exposed strips, with
     // cheap sampling; the original crisp frame remains authoritative inside.
-    for (const PagePreview& slot : m_pagePreviews) {
-        // After writing, keep the last completed image as backing until the
-        // idle refresh. Just-written ink in the shifted frame stays sharp.
-        const QImage* image = pagePreview(slot.index, true);
-        if (!image) continue;
-        const QRectF page = pageRect(slot.index);
+    for (auto slot = m_pagePreviews.cbegin(); slot != m_pagePreviews.cend(); ++slot) {
+        if (slot->image.isNull()) continue;
+        const QRectF page = pageRect(slot.key());
         const QRectF target(frameOrigin + (page.topLeft() - startPan) * zoom, page.size() * zoom);
-        if (exposed.intersects(target.toAlignedRect())) painter.drawImage(target, *image, image->rect());
+        if (!exposed.intersects(target.toAlignedRect())) continue;
+        // Last completed images can fill exposed strips after edits, but
+        // never replace just-written ink in the retained frame.
+        if (const QImage* image = pagePreview(slot.key(), PagePreviewUse::ExposedStrip))
+            painter.drawImage(target, *image, image->rect());
     }
     painter.restore();
 }
@@ -5572,11 +5628,15 @@ void DocumentViewport::doAsyncPdfPreload()
     }
     
     QVector<int> visible = visiblePages();
+    // Use slightly coarser zoom buckets, rounded down, so small zoom changes
+    // don't keep rebuilding the compact previews. This stays fixed in motion.
+    m_compactPreviewZoom = visible.size() >= 3
+        ? std::exp2(std::floor(8 * std::log2(m_zoomLevel)) / 8) : 0;
     if (visible.isEmpty()) {
         return;
     }
     
-    // Off-screen pages are handled only by the one-page idle renderer.
+    // Off-screen pages are handled only by the fit-page idle renderer.
     qreal dpi = effectivePdfDpi();
     
     // Collect (sourceId, pdfPageNum) pairs that need preloading, resolving each page
@@ -5962,6 +6022,10 @@ void DocumentViewport::evictDistantPageCaches()
     }
     
     QVector<int> visible = visiblePages();
+    // Use slightly coarser zoom buckets, rounded down, so small zoom changes
+    // don't keep rebuilding the compact previews. This stays fixed in motion.
+    m_compactPreviewZoom = visible.size() >= 3
+        ? std::exp2(std::floor(8 * std::log2(m_zoomLevel)) / 8) : 0;
     if (visible.isEmpty()) {
         return;
     }

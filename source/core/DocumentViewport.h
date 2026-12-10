@@ -35,7 +35,7 @@ enum class TouchGestureMode {
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfSearchEngine.h"
 #include <functional>
-#include <array>
+#include <QHash>
 #include <optional>
 #include <QStack>
 #include <QMap>
@@ -3767,21 +3767,19 @@ private:
     qreal m_cachedDpi = 0;       ///< DPI at which cache was rendered
     mutable QMutex m_pdfCacheMutex;  ///< Mutex for thread-safe cache access
     
-    // ===== Fit-page backing images (current page + one neighbor) =====
+    // ===== Fit-page backing images (visible pages + one neighbor at each end) =====
     struct PagePreview {
-        int index = -1;
         QString uuid;
         QSize pixels;
         std::optional<quint64> attemptedRevision;
         quint64 imageRevision = 0;
         QImage image;
     };
-    std::array<PagePreview, 2> m_pagePreviews;
+    QHash<int, PagePreview> m_pagePreviews;
+    qreal m_compactPreviewZoom = 0; // Zero keeps the normal fit-page resolution.
     QTimer* m_pagePreviewTimer = nullptr;
     QFutureWatcher<QImage>* m_pagePreviewJob = nullptr;
     std::shared_ptr<std::atomic_bool> m_pagePreviewCancel;
-    QPointF m_lastPreviewPan;
-    int m_previewDirection = 1;
 
     // Edgeless: one overview covering 2.5× the viewport in both dimensions.
     QImage m_canvasPreview;
@@ -3799,7 +3797,8 @@ private:
     void preparePagePreviews();
     void clearPagePreviews();
     QSize pagePreviewSize(int index) const;
-    const QImage* pagePreview(int index, bool allowOlder = false) const;
+    enum class PagePreviewUse { Ready, Scrolling, ExposedStrip };
+    const QImage* pagePreview(int index, PagePreviewUse use = PagePreviewUse::Ready) const;
     void drawExposedPreviews(QPainter& painter, const QRect& covered,
                                 QPointF frameOrigin, QPointF startPan, qreal zoom);
 
