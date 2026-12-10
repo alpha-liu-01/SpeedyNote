@@ -1,10 +1,26 @@
 #include "PenSubToolbar.h"
+#include <cmath>
+#include "../PenBox.h"
 #include "../widgets/ColorPresetButton.h"
 #include "../widgets/ThicknessPresetButton.h"
 
 #include <QPalette>
 #include <QSettings>
 #include <QColorDialog>
+#include <QLabel>
+#include <QFrame>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QSpinBox>
+
+namespace {
+constexpr int kMinPressure = 50;
+constexpr int kMaxPressure = 200;
+}
 
 // Static member definitions
 const QColor PenSubToolbar::DEFAULT_COLORS[NUM_PRESETS] = {
@@ -35,6 +51,13 @@ PenSubToolbar::PenSubToolbar(QWidget* parent)
     loadFromSettings();
 }
 
+PenSubToolbar::~PenSubToolbar()
+{
+    hidePressureSettings();
+    // Once shown, the panel is reparented to the editor to avoid toolbar clipping.
+    delete m_pressurePopup.data();
+}
+
 void PenSubToolbar::createWidgets()
 {
     // Create color preset buttons
@@ -56,12 +79,56 @@ void PenSubToolbar::createWidgets()
         addWidget(m_thicknessButtons[i]);
     }
     
+    // Aside from the inline color and width shortcuts, the pressure controls
+    // live in a separate popup that is only opened by clicking the pen icon.
+    m_pressurePopup = new QFrame(this);
+    m_pressurePopup->setObjectName(QStringLiteral("penPressurePopup"));
+    m_pressurePopup->setFrameShape(QFrame::StyledPanel);
+    m_pressurePopup->setAutoFillBackground(true);
+    auto* popupLayout = new QVBoxLayout(m_pressurePopup);
+    popupLayout->setContentsMargins(12, 9, 12, 9);
+    popupLayout->setSpacing(5);
+    const QString pressureName = tr("Pen Pressure Sensitivity");
+    const QString pressureHelp = pressureName + QStringLiteral("\n")
+        + tr("Sensitivity (%) — 100 is standard. Higher values make light strokes thicker.");
+    auto* caption = new QLabel(pressureName, m_pressurePopup);
+    caption->setToolTip(pressureHelp);
+    popupLayout->addWidget(caption);
+    auto* row = new QHBoxLayout;
+    popupLayout->addLayout(row);
+
+    m_pressureSlider = new QSlider(Qt::Horizontal, m_pressurePopup);
+    m_pressureSlider->setObjectName(QStringLiteral("penPressureSlider"));
+    m_pressureSlider->setRange(kMinPressure, kMaxPressure);
+    m_pressureSlider->setSingleStep(5);
+    m_pressureSlider->setMinimumWidth(140);
+    m_pressureSlider->setAccessibleName(pressureName);
+    m_pressureSlider->setToolTip(pressureHelp);
+    row->addWidget(m_pressureSlider, 1);
+
+    m_pressureValue = new QSpinBox(m_pressurePopup);
+    m_pressureValue->setObjectName(QStringLiteral("penPressureValue"));
+    m_pressureValue->setRange(kMinPressure, kMaxPressure);
+    m_pressureValue->setSingleStep(5);
+    m_pressureValue->setSuffix(QStringLiteral("%"));
+    m_pressureValue->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_pressureValue->setKeyboardTracking(false);
+    m_pressureValue->setAccessibleName(pressureName);
+    m_pressureValue->setToolTip(pressureHelp);
+    row->addWidget(m_pressureValue);
+    m_pressurePopup->hide();
+    setDarkMode(isDarkMode());
+
     // Update thickness preview colors to match selected color
     updateThicknessPreviewColors();
 }
 
 void PenSubToolbar::setupConnections()
 {
+    connect(m_pressureSlider, &QSlider::valueChanged, this, &PenSubToolbar::setPressureSensitivity);
+    connect(m_pressureValue, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, &PenSubToolbar::setPressureSensitivity);
+
     // Color button connections
     for (int i = 0; i < NUM_PRESETS; ++i) {
         connect(m_colorButtons[i], &ColorPresetButton::clicked, this, [this, i]() {
@@ -83,11 +150,111 @@ void PenSubToolbar::setupConnections()
     }
 }
 
+void PenSubToolbar::setDarkMode(bool darkMode)
+{
+    SubToolbar::setDarkMode(darkMode);
+    auto colors = palette();
+    colors.setColor(QPalette::Window, darkMode ? QColor("#252830") : QColor("#f8faff"));
+    colors.setColor(QPalette::WindowText, darkMode ? QColor("#f1f3f7") : QColor("#22262d"));
+    m_pressurePopup->setPalette(colors);
+}
+
+void PenSubToolbar::showPressureSettings(QWidget* anchor)
+{
+    if (!anchor->isVisible()) return;
+    QWidget* host = anchor->window();
+    if (m_pressurePopup->parentWidget() != host) m_pressurePopup->setParent(host);
+    m_pressurePopup->ensurePolished();
+    m_pressurePopup->adjustSize();
+    const QRect button(anchor->mapTo(host, QPoint()), anchor->size());
+    const QSize size = m_pressurePopup->size();
+    QPoint pos = button.bottomLeft() + QPoint(0, 3);
+    pos.setX(qBound(0, pos.x(), qMax(0, host->width() - size.width())));
+    if (pos.y() + size.height() > host->height())
+        pos.setY(qMax(0, button.top() - size.height() - 2));
+    m_pressurePopup->move(pos);
+    m_pressurePopup->raise();
+    m_pressurePopup->show();
+    m_pressureSlider->setFocus(Qt::PopupFocusReason);
+    qApp->installEventFilter(this);
+}
+
+void PenSubToolbar::hidePressureSettings()
+{
+    if (qApp) qApp->removeEventFilter(this);
+    if (m_pressurePopup) m_pressurePopup->hide();
+}
+
+void PenSubToolbar::hideEvent(QHideEvent* event)
+{
+    hidePressureSettings();
+    SubToolbar::hideEvent(event);
+}
+
+bool PenSubToolbar::eventFilter(QObject* watched, QEvent* event)
+{
+    if (!m_pressurePopup) return false;
+    if (event->type() == QEvent::Hide && watched == m_pressurePopup) {
+        qApp->removeEventFilter(this);
+        return false;
+    }
+    if (!m_pressurePopup->isVisible()) return false;
+    auto* target = qobject_cast<QWidget*>(watched);
+    if (!target) return false;
+
+    switch (event->type()) {
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseButtonPress:
+    case QEvent::TabletPress:
+    case QEvent::TouchBegin:
+        if (target != m_pressurePopup && !m_pressurePopup->isAncestorOf(target)) {
+            // Do not use Qt::Popup or consume the outside press: the first pen
+            // contact on the canvas needs its original tablet event and pressure.
+            hidePressureSettings();
+        }
+        break;
+    case QEvent::KeyPress:
+        if (target->window() == m_pressurePopup->parentWidget()
+            && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            hidePressureSettings();
+            event->accept();
+            return true;
+        }
+        break;
+    case QEvent::Resize:
+    case QEvent::WindowDeactivate:
+        if (target == m_pressurePopup->parentWidget()) hidePressureSettings();
+        break;
+    default:
+        break;
+    }
+    return false;
+}
+
+void PenSubToolbar::setPressureSensitivity(int percent)
+{
+    percent = qBound(kMinPressure, percent, kMaxPressure);
+    {
+        const QSignalBlocker sliderBlocker(m_pressureSlider);
+        const QSignalBlocker valueBlocker(m_pressureValue);
+        m_pressureSlider->setValue(percent);
+        m_pressureValue->setValue(percent);
+    }
+    if (percent == m_pressureSensitivity) return;
+    m_pressureSensitivity = percent;
+    QSettings().setValue(QStringLiteral("pen/pressureSensitivity"), percent);
+    emit penPressureSensitivityChanged(percent);
+}
+
 void PenSubToolbar::loadFromSettings()
 {
     QSettings settings;
     settings.beginGroup(SETTINGS_GROUP);
     
+    m_pressureSensitivity = qBound(kMinPressure,
+        settings.value(QStringLiteral("pressureSensitivity"), 100).toInt(), kMaxPressure);
+    setPressureSensitivity(m_pressureSensitivity);
+
     // Choose defaults based on dark mode
     bool darkMode = palette().color(QPalette::Window).lightness() < 128;
     const QColor* defaults = darkMode ? DEFAULT_COLORS_DARK : DEFAULT_COLORS;
@@ -136,8 +303,18 @@ void PenSubToolbar::loadFromSettings()
     m_selectedColorIndex = settings.value(KEY_SELECTED_COLOR, defaultColorIdx).toInt();
     m_selectedThicknessIndex = settings.value(KEY_SELECTED_THICKNESS, 0).toInt();
     
+    m_boxColor.reset();
+    const QColor recalledColor = settings.value(QStringLiteral("recalledColor")).value<QColor>();
+    if (recalledColor.isValid()) m_boxColor = recalledColor;
+    m_boxWidths.reset();
+    const qreal recalledWidth = settings.value(QStringLiteral("recalledWidth")).toReal();
+    const qreal recalledMin = settings.value(QStringLiteral("recalledMinWidth")).toReal();
+    if (std::isfinite(recalledWidth) && recalledWidth >= 0.5 && recalledWidth <= 50.0
+        && std::isfinite(recalledMin)) {
+        m_boxWidths = qMakePair(recalledWidth, qBound(0.0, recalledMin, recalledWidth));
+    }
     settings.endGroup();
-    
+
     // Apply selections
     selectColorPreset(m_selectedColorIndex);
     selectThicknessPreset(m_selectedThicknessIndex);
@@ -190,20 +367,38 @@ void PenSubToolbar::refreshFromSettings()
     loadFromSettings();
 }
 
+void PenSubToolbar::applyBoxPreset(const PenBoxPreset& preset)
+{
+    const qreal thickness = qBound(0.5, preset.thickness, 50.0);
+    m_boxColor = preset.color;
+    m_boxWidths = qMakePair(thickness, qBound(0.0, preset.minimumWidth, thickness));
+    selectColorPreset(m_selectedColorIndex);
+    selectThicknessPreset(m_selectedThicknessIndex);
+    setPressureSensitivity(preset.pressure);
+    QSettings settings;
+    settings.beginGroup(SETTINGS_GROUP);
+    settings.setValue(QStringLiteral("recalledColor"), *m_boxColor);
+    settings.setValue(QStringLiteral("recalledWidth"), m_boxWidths->first);
+    settings.setValue(QStringLiteral("recalledMinWidth"), m_boxWidths->second);
+    emit penColorChanged(currentColor());
+    emit penThicknessChanged(currentThickness());
+    emit penMinStrokeWidthChanged(currentMinStrokeWidth());
+}
+
 void PenSubToolbar::emitCurrentValues()
 {
-    // Emit the currently selected preset values to sync with viewport
-    if (m_selectedColorIndex >= 0 && m_selectedColorIndex < NUM_PRESETS) {
-        emit penColorChanged(m_colorButtons[m_selectedColorIndex]->color());
-    }
-    if (m_selectedThicknessIndex >= 0 && m_selectedThicknessIndex < NUM_PRESETS) {
-        emit penThicknessChanged(m_thicknessButtons[m_selectedThicknessIndex]->thickness());
-        emit penMinStrokeWidthChanged(m_minWidths[m_selectedThicknessIndex]);
+    emit penPressureSensitivityChanged(m_pressureSensitivity);
+    if (m_boxColor || m_selectedColorIndex >= 0)
+        emit penColorChanged(currentColor());
+    if (m_boxWidths || m_selectedThicknessIndex >= 0) {
+        emit penThicknessChanged(currentThickness());
+        emit penMinStrokeWidthChanged(currentMinStrokeWidth());
     }
 }
 
 QColor PenSubToolbar::currentColor() const
 {
+    if (m_boxColor) return *m_boxColor;
     if (m_selectedColorIndex >= 0 && m_selectedColorIndex < NUM_PRESETS && m_colorButtons[m_selectedColorIndex]) {
         return m_colorButtons[m_selectedColorIndex]->color();
     }
@@ -212,6 +407,7 @@ QColor PenSubToolbar::currentColor() const
 
 qreal PenSubToolbar::currentThickness() const
 {
+    if (m_boxWidths) return m_boxWidths->first;
     if (m_selectedThicknessIndex >= 0 && m_selectedThicknessIndex < NUM_PRESETS && m_thicknessButtons[m_selectedThicknessIndex]) {
         return m_thicknessButtons[m_selectedThicknessIndex]->thickness();
     }
@@ -220,69 +416,11 @@ qreal PenSubToolbar::currentThickness() const
 
 qreal PenSubToolbar::currentMinStrokeWidth() const
 {
+    if (m_boxWidths) return m_boxWidths->second;
     if (m_selectedThicknessIndex >= 0 && m_selectedThicknessIndex < NUM_PRESETS) {
         return m_minWidths[m_selectedThicknessIndex];
     }
     return DEFAULT_MIN_WIDTH;
-}
-
-void PenSubToolbar::restoreTabState(int tabIndex)
-{
-    if (!m_tabStates.contains(tabIndex) || !m_tabStates[tabIndex].initialized) {
-        // No saved state for this tab - use current (global) values
-        return;
-    }
-    
-    const TabState& state = m_tabStates[tabIndex];
-    
-    // Restore colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_colorButtons[i]->setColor(state.colors[i]);
-    }
-    
-    // Restore thicknesses
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_thicknessButtons[i]->setThickness(state.thicknesses[i]);
-    }
-
-    // Restore per-preset min widths
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_minWidths[i] = qBound(0.0, state.minWidths[i], state.thicknesses[i]);
-    }
-
-    // Restore selections
-    selectColorPreset(state.selectedColorIndex);
-    selectThicknessPreset(state.selectedThicknessIndex);
-}
-
-void PenSubToolbar::saveTabState(int tabIndex)
-{
-    TabState& state = m_tabStates[tabIndex];
-    
-    // Save colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.colors[i] = m_colorButtons[i]->color();
-    }
-    
-    // Save thicknesses
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.thicknesses[i] = m_thicknessButtons[i]->thickness();
-    }
-
-    // Save per-preset min widths
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.minWidths[i] = m_minWidths[i];
-    }
-
-    // Save selections
-    state.selectedColorIndex = m_selectedColorIndex;
-    state.selectedThicknessIndex = m_selectedThicknessIndex;
-    state.initialized = true;
-}
-
-void PenSubToolbar::clearTabState(int tabIndex)
-{
-    m_tabStates.remove(tabIndex);
 }
 
 void PenSubToolbar::cycleColor()
@@ -304,6 +442,10 @@ void PenSubToolbar::onColorPresetClicked(int index)
     // Always apply the color when clicked - the preset might show as "selected"
     // but the actual current color could be different (changed via other means)
     const bool indexChanged = (m_selectedColorIndex != index);
+    if (m_boxColor) {
+        m_boxColor.reset();
+        QSettings().remove(QStringLiteral("pen/recalledColor"));
+    }
     selectColorPreset(index);
 
     // Emit color change
@@ -327,7 +469,7 @@ void PenSubToolbar::onColorEditRequested(int index)
         saveToSettings();  // Persist change
         
         // If this is the selected preset, emit change
-        if (m_selectedColorIndex == index) {
+        if (!m_boxColor && m_selectedColorIndex == index) {
             emit penColorChanged(newColor);
         }
         
@@ -342,6 +484,13 @@ void PenSubToolbar::onThicknessPresetClicked(int index)
 
     // Always apply the thickness when clicked
     const bool indexChanged = (m_selectedThicknessIndex != index);
+    if (m_boxWidths) {
+        m_boxWidths.reset();
+        QSettings settings;
+        settings.beginGroup(SETTINGS_GROUP);
+        settings.remove(QStringLiteral("recalledWidth"));
+        settings.remove(QStringLiteral("recalledMinWidth"));
+    }
     selectThicknessPreset(index);
 
     // Emit thickness change (paired with the preset's min width so the
@@ -386,7 +535,7 @@ void PenSubToolbar::onThicknessEditRequested(int index)
         }
 
         // Only fire signals when the edited preset is the active one.
-        if (m_selectedThicknessIndex == index) {
+        if (!m_boxWidths && m_selectedThicknessIndex == index) {
             if (thicknessChanged) {
                 emit penThicknessChanged(newThickness);
             }
@@ -404,7 +553,7 @@ void PenSubToolbar::selectColorPreset(int index)
     
     // Update selection state
     for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_colorButtons[i]->setSelected(i == index);
+        m_colorButtons[i]->setSelected(!m_boxColor && i == index);
     }
     
     m_selectedColorIndex = index;
@@ -420,7 +569,7 @@ void PenSubToolbar::selectThicknessPreset(int index)
     
     // Update selection state
     for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_thicknessButtons[i]->setSelected(i == index);
+        m_thicknessButtons[i]->setSelected(!m_boxWidths && i == index);
     }
     
     m_selectedThicknessIndex = index;
@@ -428,10 +577,7 @@ void PenSubToolbar::selectThicknessPreset(int index)
 
 void PenSubToolbar::updateThicknessPreviewColors()
 {
-    // Set thickness preview line color to match selected pen color
-    // If no color is selected (index = -1), use the first preset's color as fallback
-    int colorIndex = (m_selectedColorIndex >= 0) ? m_selectedColorIndex : 0;
-    QColor previewColor = m_colorButtons[colorIndex]->color();
+    const QColor previewColor = currentColor();
     for (int i = 0; i < NUM_PRESETS; ++i) {
         m_thicknessButtons[i]->setLineColor(previewColor);
     }

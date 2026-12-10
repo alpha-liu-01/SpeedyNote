@@ -1942,39 +1942,44 @@ static inline void transformPoint(float& x, float& y, qreal pageHeightSn)
     y = static_cast<float>(pageHeightSn - y) * SN_TO_PDF_SCALE;
 }
 
-/**
- * @brief Append a polygon subpath to the content stream buffer.
- * 
- * Writes PDF path operators: m (moveto), l (lineto), h (closepath).
- * Does NOT emit f (fill) -- the caller is responsible for emitting a single
- * f after all subpaths are written, so that overlapping shapes (e.g. polygon
- * body + round cap circles) are filled as one composite area without
- * double-compositing semi-transparent alpha.
- */
-static void appendPolygonToBuffer(fz_context* ctx, fz_buffer* buf, 
-                                   const QPolygonF& polygon, qreal pageHeightSn)
+// Preserve the stroke outline's winding, including curved brush tips. The
+// coordinate conversion flips Y for every subpath, so their relative winding
+// remains intact. The caller uses one nonzero-winding fill for the whole path.
+static void appendStrokeOutlineToBuffer(fz_context* ctx, fz_buffer* buf,
+                                        const QPainterPath& outline, qreal pageHeightSn)
 {
-    if (polygon.isEmpty()) return;
-    
-    char cmd[64];
-    
-    // Move to first point
-    float x = static_cast<float>(polygon[0].x());
-    float y = static_cast<float>(polygon[0].y());
-    transformPoint(x, y, pageHeightSn);
-    snprintf(cmd, sizeof(cmd), "%.4f %.4f m\n", x, y);
-    fz_append_string(ctx, buf, cmd);
-    
-    // Line to remaining points
-    for (int i = 1; i < polygon.size(); ++i) {
-        x = static_cast<float>(polygon[i].x());
-        y = static_cast<float>(polygon[i].y());
+    char cmd[160];
+    auto pdfPoint = [&](int index) {
+        const auto element = outline.elementAt(index);
+        float x = static_cast<float>(element.x), y = static_cast<float>(element.y);
         transformPoint(x, y, pageHeightSn);
-        snprintf(cmd, sizeof(cmd), "%.4f %.4f l\n", x, y);
+        return QPointF(x, y);
+    };
+    for (int i = 0; i < outline.elementCount(); ++i) {
+        switch (outline.elementAt(i).type) {
+        case QPainterPath::MoveToElement: {
+            if (i != 0) fz_append_string(ctx, buf, "h\n");
+            const QPointF point = pdfPoint(i);
+            snprintf(cmd, sizeof(cmd), "%.4f %.4f m\n", point.x(), point.y());
+            break;
+        }
+        case QPainterPath::LineToElement: {
+            const QPointF point = pdfPoint(i);
+            snprintf(cmd, sizeof(cmd), "%.4f %.4f l\n", point.x(), point.y());
+            break;
+        }
+        case QPainterPath::CurveToElement: {
+            const QPointF c1 = pdfPoint(i), c2 = pdfPoint(i + 1), end = pdfPoint(i + 2);
+            snprintf(cmd, sizeof(cmd), "%.4f %.4f %.4f %.4f %.4f %.4f c\n",
+                     c1.x(), c1.y(), c2.x(), c2.y(), end.x(), end.y());
+            i += 2;
+            break;
+        }
+        case QPainterPath::CurveToDataElement:
+            continue;
+        }
         fz_append_string(ctx, buf, cmd);
     }
-    
-    // Close subpath (caller emits a single 'f' after all subpaths are written)
     fz_append_string(ctx, buf, "h\n");
 }
 
@@ -1983,7 +1988,7 @@ static void appendPolygonToBuffer(fz_context* ctx, fz_buffer* buf,
  * 
  * Approximates a circle using 4 cubic Bezier curves (standard PDF technique).
  * Uses operators: m (moveto), c (curveto), h (closepath).
- * Does NOT emit f (fill) -- see appendPolygonToBuffer for rationale.
+ * Does NOT emit f (fill) -- callers fill the completed subpath.
  */
 static void appendCircleToBuffer(fz_context* ctx, fz_buffer* buf,
                                   const QPointF& center, qreal radius, qreal pageHeightSn)
@@ -2038,7 +2043,7 @@ static void appendCircleToBuffer(fz_context* ctx, fz_buffer* buf,
 }
 
 // NOTE: This function is currently unused. The implementation uses content stream operators
-// (via appendPolygonToBuffer) instead of fz_path objects. Kept for potential future use
+// (via appendStrokeOutlineToBuffer) instead of fz_path objects. Kept for potential future use
 // with fz_fill_path() on a drawing device if needed for advanced rendering scenarios.
 fz_path* MuPdfExporter::polygonToPath(const QPolygonF& polygon, qreal pageHeightSn)
 {
@@ -2180,8 +2185,8 @@ static void appendLayerStrokesToBuffer(fz_context* ctx, pdf_document* outputDoc,
     float layerOpacity = static_cast<float>(layer->opacity);
     
     for (const VectorStroke& stroke : layer->strokes()) {
-        // Build the stroke polygon using existing VectorLayer logic
-        VectorLayer::StrokePolygonResult polyResult = VectorLayer::buildStrokePolygon(stroke);
+        const QPainterPath outline = VectorLayer::buildStrokeOutline(stroke);
+        if (outline.isEmpty()) continue;
         
         // Calculate effective alpha (stroke alpha × layer opacity)
         float strokeAlpha = static_cast<float>(stroke.color.alphaF());
@@ -2214,23 +2219,8 @@ static void appendLayerStrokesToBuffer(fz_context* ctx, pdf_document* outputDoc,
         snprintf(colorCmd, sizeof(colorCmd), "%.4f %.4f %.4f rg\n", r, g, b);
         fz_append_string(ctx, buf, colorCmd);
         
-        if (polyResult.isSinglePoint) {
-            appendCircleToBuffer(ctx, buf, polyResult.startCapCenter, 
-                                polyResult.startCapRadius, pageHeightSn);
-            fz_append_string(ctx, buf, "f\n");
-        } else if (!polyResult.polygon.isEmpty()) {
-            appendPolygonToBuffer(ctx, buf, polyResult.polygon, pageHeightSn);
-            
-            if (polyResult.hasRoundCaps) {
-                appendCircleToBuffer(ctx, buf, polyResult.startCapCenter,
-                                    polyResult.startCapRadius, pageHeightSn);
-                appendCircleToBuffer(ctx, buf, polyResult.endCapCenter,
-                                    polyResult.endCapRadius, pageHeightSn);
-            }
-            // Single fill for all subpaths (polygon + caps) to prevent
-            // double-opacity at cap/body overlap for semi-transparent strokes
-            fz_append_string(ctx, buf, "f\n");
-        }
+        appendStrokeOutlineToBuffer(ctx, buf, outline, pageHeightSn);
+        fz_append_string(ctx, buf, "f\n");
         
         // Restore graphics state if we saved it for transparency
         if (needsTransparency) {

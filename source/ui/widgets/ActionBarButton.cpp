@@ -18,6 +18,7 @@ void ActionBarButton::setIcon(const QIcon& icon)
 {
     m_icon = icon;
     m_iconBaseName.clear();  // Clear base name since we're using a direct icon
+    m_checkedIconBaseName.clear();
     update();
 }
 
@@ -28,7 +29,13 @@ QIcon ActionBarButton::icon() const
 
 void ActionBarButton::setIconName(const QString& baseName)
 {
-    m_iconBaseName = baseName;
+    setToggleIconNames(baseName, QString());
+}
+
+void ActionBarButton::setToggleIconNames(const QString& uncheckedBaseName, const QString& checkedBaseName)
+{
+    m_iconBaseName = uncheckedBaseName;
+    m_checkedIconBaseName = checkedBaseName;
     m_text.clear();  // Clear text when setting icon
     updateIcon();
 }
@@ -40,6 +47,7 @@ void ActionBarButton::setText(const QString& text)
     if (!text.isEmpty()) {
         m_icon = QIcon();
         m_iconBaseName.clear();
+        m_checkedIconBaseName.clear();
     }
     update();
 }
@@ -66,7 +74,11 @@ void ActionBarButton::setChecked(bool checked)
 {
     if (m_checked != checked) {
         m_checked = checked;
-        update();
+        if (m_checkedIconBaseName.isEmpty()) {
+            update();
+        } else {
+            updateIcon();
+        }
     }
 }
 
@@ -279,13 +291,15 @@ QColor ActionBarButton::backgroundColor() const
 
 void ActionBarButton::updateIcon()
 {
-    if (m_iconBaseName.isEmpty()) {
+    const QString& baseName = m_checked && !m_checkedIconBaseName.isEmpty()
+        ? m_checkedIconBaseName : m_iconBaseName;
+    if (baseName.isEmpty()) {
         return;
     }
-    
-    QString path = m_darkMode
-        ? QString(":/resources/icons/%1_reversed.png").arg(m_iconBaseName)
-        : QString(":/resources/icons/%1.png").arg(m_iconBaseName);
+
+    const QString path = m_darkMode
+        ? QStringLiteral(":/resources/icons/%1_reversed.png").arg(baseName)
+        : QStringLiteral(":/resources/icons/%1.png").arg(baseName);
     
     m_icon = QIcon(path);
     update();

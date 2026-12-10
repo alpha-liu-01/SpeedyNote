@@ -553,6 +553,7 @@ bool SplitViewManager::eventFilter(QObject* watched, QEvent* event)
     case QEvent::MouseButtonPress:
     case QEvent::TabletPress:
     case QEvent::TouchBegin:
+    case QEvent::Drop:
         if (isSplit()) {
             if (QWidget* target = qobject_cast<QWidget*>(watched)) {
                 // Walk up the parent chain to find the owning pane.
@@ -1046,9 +1047,12 @@ void SplitViewManager::updateScrollBarDocumentMap(DocumentViewport* vp)
     // import (MainWindow calls this on page-structure changes).
     if (b.wheel) b.wheel->setPageCount(doc ? qMax(1, doc->pageCount()) : 1);
 
-    if (!doc) {
+    // These annotations encode vertical page positions. They don't apply
+    // to the vertical scrollbar while it only pans within the horizontal row.
+    if (!doc || vp->horizontalPageTurning()) {
         b.vBar->setAccentRegions({});
         b.vBar->setMarkers({});
+        b.vBar->clearSearchMarkers();
         return;
     }
 
@@ -1129,7 +1133,7 @@ void SplitViewManager::updateScrollBarSearchMarkers(
     if (!b.vBar) return;
 
     Document* doc = vp->document();
-    if (!doc || doc->isEdgeless() || resultsByPage.isEmpty()) {
+    if (!doc || doc->isEdgeless() || vp->horizontalPageTurning() || resultsByPage.isEmpty()) {
         b.vBar->clearSearchMarkers();
         return;
     }

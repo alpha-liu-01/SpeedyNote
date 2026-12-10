@@ -47,9 +47,8 @@ ThicknessEditDialog::ThicknessEditDialog(qreal currentThickness,
     auto* controlLayout = new QHBoxLayout();
 
     m_slider = new QSlider(Qt::Horizontal, this);
-    m_slider->setRange(static_cast<int>(minThickness * 10),
-                       static_cast<int>(maxThickness * 10));
-    m_slider->setValue(static_cast<int>(currentThickness * 10));
+    m_slider->setRange(qRound(minThickness * 10), qRound(maxThickness * 10));
+    m_slider->setValue(qRound(currentThickness * 10));
     controlLayout->addWidget(m_slider, 1);
 
     m_spinBox = new QDoubleSpinBox(this);
@@ -74,19 +73,33 @@ ThicknessEditDialog::ThicknessEditDialog(qreal currentThickness,
         minLabel->setWordWrap(true);
         layout->addWidget(minLabel);
 
-        m_minWidthSpinBox = new QDoubleSpinBox(this);
-        m_minWidthSpinBox->setRange(0.0, currentThickness);
-        m_minWidthSpinBox->setSingleStep(0.1);
-        m_minWidthSpinBox->setDecimals(1);
-        m_minWidthSpinBox->setSuffix(" pt");
-        m_minWidthSpinBox->setValue(qBound(0.0, currentMinWidth, currentThickness));
-        layout->addWidget(m_minWidthSpinBox);
+        auto* minControls = new QHBoxLayout();
+        m_minWidthSlider = new QSlider(Qt::Horizontal, this);
+        m_minWidthSlider->setObjectName(QStringLiteral("minStrokeWidthSlider"));
+        m_minWidthSlider->setAccessibleName(minLabel->text());
+        minControls->addWidget(m_minWidthSlider, 1);
 
-        // Re-clamping is driven by onSliderChanged / onSpinBoxChanged calling
-        // clampMinWidthToThickness() directly.  We can't connect the clamp to
-        // m_spinBox::valueChanged here because onSliderChanged blocks the
-        // spinbox signals while syncing the two controls — that would swallow
-        // any lambda we hook up to valueChanged.
+        m_minWidthSpinBox = new QDoubleSpinBox(this);
+        m_minWidthSpinBox->setObjectName(QStringLiteral("minStrokeWidthValue"));
+        m_minWidthSpinBox->setDecimals(1);
+        m_minWidthSpinBox->setSingleStep(0.1);
+        m_minWidthSpinBox->setSuffix(" pt");
+        minLabel->setBuddy(m_minWidthSpinBox);
+        clampMinWidthToThickness(thickness());
+        m_minWidthSpinBox->setValue(qBound(0.0, currentMinWidth, thickness()));
+        m_minWidthSlider->setValue(qRound(m_minWidthSpinBox->value() * 10));
+        minControls->addWidget(m_minWidthSpinBox);
+        layout->addLayout(minControls);
+
+        connect(m_minWidthSlider, &QSlider::valueChanged, this, [this](int value) {
+            const QSignalBlocker blocker(m_minWidthSpinBox);
+            m_minWidthSpinBox->setValue(value / 10.0);
+        });
+        connect(m_minWidthSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, [this](double value) {
+            const QSignalBlocker blocker(m_minWidthSlider);
+            m_minWidthSlider->setValue(qRound(value * 10));
+        });
     }
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -126,7 +139,7 @@ void ThicknessEditDialog::onSpinBoxChanged(double value)
     // Block signals to prevent feedback loop with onSliderChanged
     {
         QSignalBlocker blocker(m_slider);
-        m_slider->setValue(static_cast<int>(value * 10));
+        m_slider->setValue(qRound(value * 10));
     }
 
     clampMinWidthToThickness(value);
@@ -136,10 +149,11 @@ void ThicknessEditDialog::clampMinWidthToThickness(qreal newThickness)
 {
     if (!m_minWidthSpinBox) return;
 
-    m_minWidthSpinBox->setMaximum(newThickness);
-    if (m_minWidthSpinBox->value() > newThickness) {
-        m_minWidthSpinBox->setValue(newThickness);
-    }
+    const QSignalBlocker spinBlocker(m_minWidthSpinBox);
+    const QSignalBlocker sliderBlocker(m_minWidthSlider);
+    m_minWidthSpinBox->setRange(0.0, newThickness);
+    m_minWidthSlider->setRange(0, qRound(newThickness * 10));
+    m_minWidthSlider->setValue(qRound(m_minWidthSpinBox->value() * 10));
 }
 
 void ThicknessEditDialog::done(int result)

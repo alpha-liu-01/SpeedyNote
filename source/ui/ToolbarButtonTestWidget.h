@@ -112,7 +112,7 @@ public:
         auto *threeStateLayout = new QHBoxLayout(threeStateGroup);
         
         m_touchGestureBtn = new ThreeStateButton(this);
-        m_touchGestureBtn->setThemedIcon("hand");
+        m_touchGestureBtn->setStateIcons("gesture_off", "gesture_vertical", "gesture_full");
         m_touchGestureBtn->setToolTip("Touch Gestures (Off/Y-Axis/Full)");
         threeStateLayout->addWidget(m_touchGestureBtn);
         

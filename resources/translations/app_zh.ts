@@ -259,6 +259,17 @@
         <source>Select Output Folder</source>
         <translation type="unfinished">选择输出文件夹</translation>
     </message>
+    <message><source>File name (without extension):</source><translation>文件名（不含扩展名）：</translation></message>
+    <message><source>Change export names…</source><translation>修改导出名称…</translation></message>
+    <message><source>PDF / Images</source><translation>PDF / 图片</translation></message>
+    <message><source>Format:</source><translation>格式：</translation></message>
+    <message><source>PNG images</source><translation>PNG 图片</translation></message>
+    <message><source>JPG images</source><translation>JPG 图片</translation></message>
+    <message><source>Each selected page becomes an image in a new subfolder.</source><translation>每个选中的页面生成一张图片，保存到新的子文件夹中。</translation></message>
+    <message><source>1 edgeless notebook will be skipped because it has no pages to export.</source><translation>将跳过 1 本无边笔记，因为它没有可导出的页面。</translation></message>
+    <message><source>%1 edgeless notebooks will be skipped because they have no pages to export.</source><translation>将跳过 %1 本无边笔记，因为它们没有可导出的页面。</translation></message>
+    <message><source>Notebook</source><translation>笔记本</translation></message>
+    <message><source>Enter a valid export file name.</source><translation>请输入有效的导出文件名。</translation></message>
 </context>
 <context>
     <name>BatchImportDialog</name>
@@ -2050,6 +2061,9 @@ This helps prevent accidental palm touches while writing. Only affects Y-Axis On
         <source>Failed to create note file. Check disk space and permissions.</source>
         <translation type="unfinished">创建笔记文件失败：请先检查磁盘空间和权限。</translation>
     </message>
+    <message><source>Could not import these images:
+%1</source><translation>无法导入以下图片：
+%1</translation></message>
 </context>
 <context>
     <name>EraserSubToolbar</name>
@@ -3095,6 +3109,10 @@ This action cannot be undone.</source>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>Horizontal Page Turning</source>
+        <translation>横向翻页</translation>
+    </message>
+    <message>
         <location filename="../../source/MainWindow.cpp" line="7520"/>
         <source>Untitled</source>
         <translation type="unfinished">无标题</translation>
@@ -3744,6 +3762,9 @@ The recognized block is removed and its ink is excluded from future scans.</sour
         <source>At least one tab must remain open.</source>
         <translation type="unfinished">至少保留一个选项卡。</translation>
     </message>
+    <message><source>Exported %1 image(s) to:
+%2</source><translation>已导出 %1 张图片至：
+%2</translation></message>
 </context>
 <context>
     <name>MarkdownNote</name>
@@ -4587,6 +4608,18 @@ Double-click or double-tap to jump to a page</source>
 <context>
     <name>PenSubToolbar</name>
     <message>
+        <source>Pressure</source>
+        <translation>压感</translation>
+    </message>
+    <message>
+        <source>Pen Pressure Sensitivity</source>
+        <translation>压感灵敏度</translation>
+    </message>
+    <message>
+        <source>Sensitivity (%) — 100 is standard. Higher values make light strokes thicker.</source>
+        <translation>灵敏度（%）：100 为默认值。数值越高，轻按时笔迹越粗。</translation>
+    </message>
+    <message>
         <location filename="../../source/ui/subtoolbars/PenSubToolbar.cpp" line="44"/>
         <source>Color preset %1 (click to select, click again to edit)</source>
         <translation type="unfinished">颜色预设 %1 （点击选中，再次点击编辑）</translation>
@@ -4815,6 +4848,16 @@ Double-click or double-tap to jump to a page</source>
         <source>OCR model download failed</source>
         <translation type="unfinished">OCR模型下载失败</translation>
     </message>
+    <message><source>Image export requires a paged notebook, a valid name, and a PNG or JPG format.</source><translation>图片导出需要分页笔记、有效名称以及 PNG 或 JPG 格式。</translation></message>
+    <message><source>Invalid page range.</source><translation>页码范围无效。</translation></message>
+    <message><source>Could not create temporary files for image export.</source><translation>无法为图片导出创建临时文件。</translation></message>
+    <message><source>Could not read the rendered pages for image export.</source><translation>无法读取已渲染的页面以导出图片。</translation></message>
+    <message><source>Could not render page %1 as an image.</source><translation>无法将第 %1 页渲染为图片。</translation></message>
+    <message><source>Could not write %1: %2</source><translation>无法写入 %1：%2</translation></message>
+    <message><source>Could not create the image output folder in %1.</source><translation>无法在 %1 中创建图片输出文件夹。</translation></message>
+    <message><source>Image export is not available in this build.</source><translation>当前版本不支持导出图片。</translation></message>
+    <message><source>Exporting images...</source><translation>正在导出图片…</translation></message>
+    <message><source>Could not find a unique export filename.</source><translation>找不到可用的导出文件名。</translation></message>
 </context>
 <context>
     <name>SaveDocumentDialog</name>
@@ -5892,6 +5935,43 @@ and select &quot;Star&quot; to add it here.</source>
         <translation type="unfinished">
             <numerusform>%n个对应的</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>PenBox</name>
+    <message><source>Lasso</source><translation>套索</translation></message>
+    <message><source>Straight line</source><translation>直线</translation></message>
+    <message><source>Whole-stroke eraser</source><translation>整笔橡皮</translation></message>
+    <message><source>Partial eraser</source><translation>局部橡皮</translation></message>
+    <message><source>Lasso eraser</source><translation>套索橡皮</translation></message>
+    <message><source>Partial lasso eraser</source><translation>局部套索橡皮</translation></message>
+    <message><source>Image tool</source><translation>图片工具</translation></message>
+    <message><source>Link tool</source><translation>链接工具</translation></message>
+    <message><source>Text tool</source><translation>文本工具</translation></message>
+    <message><source>Hold to reorder</source><translation>按住后移动可排序；按住 1 秒打开菜单</translation></message>
+    <message>
+        <source>Save current tool to Pen Box</source>
+        <translation>把当前工具存入笔盒</translation>
+    </message>
+    <message>
+        <source>%1 • Minimum width: %2 • Pressure: %3%</source>
+        <translation>%1 · 最小笔画宽度：%2 · 压感：%3%</translation>
+    </message>
+    <message>
+        <source>Remove saved tool</source>
+        <translation>删除此工具预设</translation>
+    </message>
+    <message>
+        <source>Pen Box</source>
+        <translation>笔盒</translation>
+    </message>
+    <message>
+        <source>Drag to move; click to collapse</source>
+        <translation>拖动移动，点击收起</translation>
+    </message>
+    <message>
+        <source>Drag to move; click to open Pen Box</source>
+        <translation>拖动移动，点击展开笔盒</translation>
     </message>
 </context>
 </TS>

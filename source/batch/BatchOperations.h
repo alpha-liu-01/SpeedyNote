@@ -19,9 +19,14 @@
 
 #include <QString>
 #include <QStringList>
+#include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <functional>
 #include <atomic>
+
+class Document;
+struct PdfExportOptions;
 
 namespace BatchOps {
 
@@ -116,6 +121,7 @@ using ResultCallback = std::function<bool(int current, int total,
  */
 struct ExportSnbxOptions {
     QString outputPath;             ///< Output file (single) or directory (batch)
+    QHash<QString, QString> outputNames; ///< Optional filename stem by input bundle
     bool includePdf = true;         ///< Embed source PDF in package
     bool overwrite = false;         ///< Overwrite existing output files
     bool dryRun = false;            ///< Preview only, don't create files
@@ -126,6 +132,8 @@ struct ExportSnbxOptions {
  */
 struct ExportPdfOptions {
     QString outputPath;             ///< Output file (single) or directory (batch)
+    QHash<QString, QString> outputNames; ///< Optional filename stem by input bundle
+    QByteArray imageFormat;         ///< Empty for PDF; "png" or "jpg" for one image per page
     int dpi = 150;                  ///< Export resolution (DPI)
     QString pageRange;              ///< Page range (e.g., "1-10,15") or empty for all
     bool preserveMetadata = true;   ///< Preserve PDF metadata from source
@@ -218,6 +226,16 @@ BatchResult importSnbxBatch(const QStringList& snbxPaths,
 // Utility Functions
 // =============================================================================
 
+bool isValidExportName(const QString& name);
+QString defaultExportName(const QString& name);
+QString namedExportPath(const QString& outputDir, const QString& name,
+                        const QString& extension, bool autoRename = true);
+
+/// Export the selected pages into a new named subfolder of outputDir.
+FileResult exportNotebookImages(Document* doc, const PdfExportOptions& options,
+                                const QString& outputDir, const QString& name,
+                                const QByteArray& format, std::atomic<bool>* cancelled = nullptr);
+
 /**
  * @brief Generate output file path for export.
  * 
@@ -233,7 +251,7 @@ BatchResult importSnbxBatch(const QStringList& snbxPaths,
  */
 QString generateOutputPath(const QString& inputPath,
                            const QString& outputDir,
-                           const QString& extension);
+                           const QString& extension, bool autoRename = true);
 
 /**
  * @brief Determine if output path represents a single file or directory.

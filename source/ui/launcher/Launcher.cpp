@@ -311,14 +311,14 @@ void Launcher::setupNavigation()
     
     // Timeline button
     m_timelineBtn = new LauncherNavButton(m_navSidebar);
-    m_timelineBtn->setIconName("layer_uparrow");  // TODO: Replace with actual icon name
+    m_timelineBtn->setIconName("recent");
     m_timelineBtn->setText(tr("Timeline"));
     m_timelineBtn->setCheckable(true);
     navLayout->addWidget(m_timelineBtn);
     
     // Starred button
     m_starredBtn = new LauncherNavButton(m_navSidebar);
-    m_starredBtn->setIconName("star");  // TODO: Replace with actual icon name
+    m_starredBtn->setIconName("star");
     m_starredBtn->setText(tr("Starred"));
     m_starredBtn->setCheckable(true);
     navLayout->addWidget(m_starredBtn);
@@ -1711,6 +1711,7 @@ void Launcher::showExportDialog(const QStringList& bundlePaths, bool preferSnbx)
         BatchOps::ExportSnbxOptions options;
         options.outputPath = dialog.outputDirectory();
         options.includePdf = dialog.includePdf();
+        options.outputNames = dialog.outputNames();
         ExportQueueManager::instance()->enqueueSnbxExport(bundlePaths, options);
         return;
     }
@@ -1721,6 +1722,8 @@ void Launcher::showExportDialog(const QStringList& bundlePaths, bool preferSnbx)
     BatchOps::ExportPdfOptions options;
     options.outputPath = dialog.outputDirectory();
     options.dpi = dialog.dpi();
+    options.outputNames = dialog.outputNames();
+    if (dialog.selectedFormat() == BatchExportDialog::Images) options.imageFormat = dialog.imageFormat();
     options.pageRange = dialog.pageRange();
     options.annotationsOnly = dialog.annotationsOnly();
     options.darkModeBackground = dialog.darkModeBackground();

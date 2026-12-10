@@ -56,7 +56,7 @@ private slots:
     void onSpinBoxChanged(double value);
 
 private:
-    // Re-clamp the min-width spinbox against a new thickness value.
+    // Re-clamp both minimum-width controls against a new thickness value.
     // No-op when the min-width row is hidden (m_minWidthSpinBox == nullptr).
     // Called from both onSliderChanged and onSpinBoxChanged so dragging either
     // control keeps `minWidth <= thickness` invariant in the UI.
@@ -64,6 +64,7 @@ private:
 
     QSlider* m_slider = nullptr;
     QDoubleSpinBox* m_spinBox = nullptr;
+    QSlider* m_minWidthSlider = nullptr;
     QDoubleSpinBox* m_minWidthSpinBox = nullptr;  // nullptr when min-width row hidden
     qreal m_minThickness;
     qreal m_maxThickness;

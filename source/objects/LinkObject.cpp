@@ -131,6 +131,21 @@ void LinkObject::render(QPainter& painter, qreal zoom) const
     painter.drawPixmap(drawPos.toPoint(), icon);
 }
 
+void LinkObject::renderPreview(QPainter& painter) const
+{
+    if (!visible) return;
+    if (!region.isEmpty()) renderRegion(painter, 1.0);
+    if (!shouldShowIcon()) return;
+    static const QImage source(QStringLiteral(":/resources/icons/link_quote.png"));
+    if (source.isNull()) return;
+    QImage tinted = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter tint(&tinted);
+    tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    tint.fillRect(tinted.rect(), iconColor);
+    tint.end();
+    painter.drawImage(iconRect(), tinted, tinted.rect());
+}
+
 void LinkObject::renderRegion(QPainter& painter, qreal zoom) const
 {
     if (region.style == HighlightRegion::Style::None || !region.color.isValid()) {

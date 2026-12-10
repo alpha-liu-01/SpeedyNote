@@ -75,9 +75,6 @@ public:
     
     // SubToolbar interface
     void refreshFromSettings() override;
-    void restoreTabState(int tabIndex) override;
-    void saveTabState(int tabIndex) override;
-    void clearTabState(int tabIndex) override;
     void setDarkMode(bool darkMode) override;
     
     /**
@@ -263,16 +260,6 @@ private:
     bool m_highlightOnRelease = true;
     SelectionSource m_selectionSource = SelectionSource::Pdf;
     
-    // Per-tab state storage
-    // NOTE: autoHighlightStyle, highlightOnRelease and selectionSource are NOT
-    // stored here - they are global tool settings in QSettings, and MainWindow
-    // pushes them into every viewport.
-    struct TabState {
-        QColor colors[3];
-        int selectedColorIndex;
-        bool initialized = false;
-    };
-    QHash<int, TabState> m_tabStates;
     
     // Default values
     static constexpr int NUM_PRESETS = 3;

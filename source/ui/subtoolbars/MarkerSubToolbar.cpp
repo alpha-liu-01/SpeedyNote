@@ -220,55 +220,6 @@ qreal MarkerSubToolbar::currentThickness() const
     return DEFAULT_THICKNESSES[0];  // Fallback to first default
 }
 
-void MarkerSubToolbar::restoreTabState(int tabIndex)
-{
-    if (!m_tabStates.contains(tabIndex) || !m_tabStates[tabIndex].initialized) {
-        // No saved state for this tab - use current (global) values
-        return;
-    }
-    
-    const TabState& state = m_tabStates[tabIndex];
-    
-    // Restore colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_colorButtons[i]->setColor(state.colors[i]);
-    }
-    
-    // Restore thicknesses
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_thicknessButtons[i]->setThickness(state.thicknesses[i]);
-    }
-    
-    // Restore selections
-    selectColorPreset(state.selectedColorIndex);
-    selectThicknessPreset(state.selectedThicknessIndex);
-}
-
-void MarkerSubToolbar::saveTabState(int tabIndex)
-{
-    TabState& state = m_tabStates[tabIndex];
-    
-    // Save colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.colors[i] = m_colorButtons[i]->color();
-    }
-    
-    // Save thicknesses
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.thicknesses[i] = m_thicknessButtons[i]->thickness();
-    }
-    
-    // Save selections
-    state.selectedColorIndex = m_selectedColorIndex;
-    state.selectedThicknessIndex = m_selectedThicknessIndex;
-    state.initialized = true;
-}
-
-void MarkerSubToolbar::clearTabState(int tabIndex)
-{
-    m_tabStates.remove(tabIndex);
-}
-
 void MarkerSubToolbar::cycleColor()
 {
     int start = qMax(0, m_selectedColorIndex);

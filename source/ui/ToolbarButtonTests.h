@@ -3,7 +3,11 @@
 
 #include <QObject>
 #include <QCoreApplication>
-#include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScroller>
+#include <QWheelEvent>
+#include <QWindow>
 #include <QTest>
 #include <QSignalSpy>
 #include <QButtonGroup>
@@ -167,84 +171,104 @@ private slots:
         QVERIFY(lightStyle != darkStyle);
     }
 
-    // Overflow paging: the trailing button group moves to a second page when
-    // the row no longer fits, and comes back when it does.
-    void testToolbarPagination() {
-        // Parented, as MainWindow hosts it. A parentless Toolbar would be a
-        // window, and QLayout pins a window's minimum size to the full row
-        // width, so it could never be resized narrow enough to page.
+    void testToolbarContinuousScroll() {
         QWidget host;
         Toolbar toolbar(&host);
-        QVERIFY(!toolbar.m_page1Widgets.isEmpty());
-        QVERIFY(!toolbar.m_page2Widgets.isEmpty());
+        host.resize(1000, 70);
+        toolbar.resize(1000, 44);
+        host.show();
+        QCoreApplication::processEvents();
 
-        const int natural = toolbar.naturalContentWidth();
-        QVERIFY(natural > 0);
+        auto* area = toolbar.m_scrollArea;
+        auto* bar = area->horizontalScrollBar();
+        auto* viewport = area->viewport();
+        auto* vertical = area->verticalScrollBar();
+        QCOMPARE(bar->maximum(), 0);
+        QVERIFY(!toolbar.m_dragScrollEnabled);
+        QVERIFY(!bar->isVisible());
+        const int naturalWidth = area->widget()->minimumWidth();
+        QVERIFY(naturalWidth > toolbar.minimumSizeHint().width());
 
-        // A widget that has never been shown is not created yet, so resize()
-        // only assigns the geometry and never generates an event. Deliver one
-        // so the real resizeEvent path still gets exercised.
-        auto resizeTo = [&toolbar](int width) {
-            const QSize before = toolbar.size();
-            toolbar.resize(width, 44);
-            QResizeEvent event(toolbar.size(), before);
-            QCoreApplication::sendEvent(&toolbar, &event);
+        toolbar.resize(300, 44);
+        QCoreApplication::processEvents();
+        QVERIFY(bar->maximum() > 140);
+        QVERIFY(toolbar.m_dragScrollEnabled);
+        QVERIFY(QScroller::grabbedGesture(viewport) > Qt::CustomGesture);
+        QCOMPARE(toolbar.m_panButton->width(), 36);
+        QVERIFY(!bar->isVisible());
+
+        for (bool dark : {false, true}) {
+            toolbar.updateTheme(dark);
+            for (int mode = 0; mode <= 2; ++mode) {
+                toolbar.setTouchGestureMode(mode);
+                QCoreApplication::processEvents();
+                QCOMPARE(vertical->maximum(), 0);
+                QCOMPARE(area->widget()->height(), viewport->height());
+                auto* gesture = toolbar.m_touchGestureButton;
+                QCOMPARE(gesture->size(), QSize(36, 36));
+                const int top = gesture->mapTo(viewport, QPoint()).y();
+                QCOMPARE(top, (viewport->height() - gesture->height()) / 2);
+            }
+        }
+        toolbar.updateTheme(false);
+        toolbar.setTouchGestureMode(0);
+
+        const auto wheel = [](QWidget* target, QPoint pixels, QPoint angle) {
+            const QPoint local(3, 3);
+            QWheelEvent event(local, target->mapToGlobal(local), pixels, angle,
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(target, &event);
         };
+        wheel(viewport, QPoint(), QPoint(0, -120));
+        QCOMPARE(bar->value(), 48);
+        wheel(toolbar.m_markerExpandable->toolButton(), QPoint(-13, 0), QPoint());
+        QCOMPARE(bar->value(), 61);
+        wheel(viewport, QPoint(19, 0), QPoint());
+        QCOMPARE(bar->value(), 42);
 
-        // The toolbar must not report the whole row as its floor, or the
-        // window could never shrink far enough to page in the first place.
-        QVERIFY(toolbar.minimumSizeHint().width() < natural);
+        bar->setValue(0);
+        auto* marker = toolbar.m_markerExpandable->toolButton();
+        const QPoint start = marker->mapTo(&host, marker->rect().center());
+        QSignalSpy activations(&toolbar, &Toolbar::toolSelected);
+        const int markerY = marker->mapTo(viewport, QPoint()).y();
+        QTest::mousePress(host.windowHandle(), Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(host.windowHandle(), start + QPoint(0, 38), 50);
+        QTest::qWait(60);
+        QCOMPARE(vertical->value(), 0);
+        QCOMPARE(marker->mapTo(viewport, QPoint()).y(), markerY);
+        QCOMPARE(bar->value(), 0);
+        QTest::mouseRelease(host.windowHandle(), Qt::LeftButton, Qt::NoModifier, start + QPoint(0, 38));
+        QScroller::scroller(viewport)->stop();
+        QCOMPARE(activations.count(), 0);
 
-        resizeTo(natural + 200);
-        QVERIFY(!toolbar.m_paged);
-        QVERIFY(!toolbar.m_pagerNextButton->isVisibleTo(&toolbar));
-        QVERIFY(!toolbar.m_pagerBackButton->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page2Widgets)
-            QVERIFY(widget->isVisibleTo(&toolbar));
+        QTest::mousePress(host.windowHandle(), Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(host.windowHandle(), start + QPoint(-36, 12), 50);
+        QTest::mouseMove(host.windowHandle(), start + QPoint(-106, 32), 50);
+        QTest::qWait(60);
+        QCOMPARE(marker->mapTo(viewport, QPoint()).y(), markerY);
+        QCOMPARE(vertical->value(), 0);
+        const int whileDragging = bar->value();
+        QVERIFY(whileDragging > 30 && whileDragging < bar->maximum());
+        QTest::mouseRelease(host.windowHandle(), Qt::LeftButton, Qt::NoModifier, start + QPoint(-106, 32));
+        QCOMPARE(activations.count(), 0);
+        QVERIFY(!marker->isDown());
+        QScroller::scroller(viewport)->stop();
+        bar->setValue(0);
+        QTest::mouseClick(host.windowHandle(), Qt::LeftButton, Qt::NoModifier, start);
+        QTRY_COMPARE(activations.count(), 1);
 
-        resizeTo(natural / 2);
-        QVERIFY(toolbar.m_paged);
-        QCOMPARE(toolbar.m_currentPage, 0);
-        QVERIFY(toolbar.m_pagerNextButton->isVisibleTo(&toolbar));
-        QVERIFY(!toolbar.m_pagerBackButton->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page1Widgets)
-            QVERIFY(widget->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page2Widgets)
-            QVERIFY(!widget->isVisibleTo(&toolbar));
-
-        // Forward on the right, back on the left.
-        toolbar.m_pagerNextButton->click();
-        QCOMPARE(toolbar.m_currentPage, 1);
-        QVERIFY(toolbar.m_pagerBackButton->isVisibleTo(&toolbar));
-        QVERIFY(!toolbar.m_pagerNextButton->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page1Widgets)
-            QVERIFY(!widget->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page2Widgets)
-            QVERIFY(widget->isVisibleTo(&toolbar));
-
-        // Pan lives on page 2, so selecting it from page 1 has to follow it
-        // over rather than check a button nobody can see.
-        toolbar.m_pagerBackButton->click();
-        QCOMPARE(toolbar.m_currentPage, 0);
         toolbar.setCurrentTool(ToolType::Pan);
-        QCOMPARE(toolbar.m_currentPage, 1);
-        QVERIFY(toolbar.m_panButton->isVisibleTo(&toolbar));
-
-        // Widening restores the single row and drops both pagers.
-        resizeTo(natural + 200);
-        QVERIFY(!toolbar.m_paged);
-        QCOMPARE(toolbar.m_currentPage, 0);
-        QVERIFY(!toolbar.m_pagerNextButton->isVisibleTo(&toolbar));
-        QVERIFY(!toolbar.m_pagerBackButton->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page1Widgets)
-            QVERIFY(widget->isVisibleTo(&toolbar));
-        for (QWidget* widget : toolbar.m_page2Widgets)
-            QVERIFY(widget->isVisibleTo(&toolbar));
+        const QRect pan(toolbar.m_panButton->mapTo(viewport, QPoint()), toolbar.m_panButton->size());
+        QVERIFY(viewport->rect().contains(pan));
+        QVERIFY(bar->value() > 0);
+        toolbar.resize(1000, 44);
+        QCoreApplication::processEvents();
+        QCOMPARE(bar->maximum(), 0);
+        QCOMPARE(bar->value(), 0);
+        QVERIFY(!toolbar.m_dragScrollEnabled);
     }
 
-    // An expanded subtoolbar must keep its width while its page is hidden,
-    // otherwise the measurement driving paging collapses and the strip comes
-    // back a sliver wide.
+    // Window visibility must not change the expanded width of a subtoolbar.
     void testExpandedWidthSurvivesHiding() {
         QWidget host;
         Toolbar toolbar(&host);

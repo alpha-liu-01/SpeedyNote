@@ -6,31 +6,19 @@
 #include <QPushButton>
 #include "ToolbarButtons.h"
 
-/**
- * NavigationBar - Top bar for global/app-wide actions.
- * 
- * Layout:
- * ┌──────────────────────────────────────────────────────────────────────────┐
- * │ [←][📁][💾][+]          document_name.snb          [⛶][📤][📝][⋮]      │
- * └──────────────────────────────────────────────────────────────────────────┘
- *   Left side              Center (clickable)           Right side
- * 
- * Left: Launcher, Left Sidebar Toggle, Save, Add
- * Center: Filename (click to toggle tab bar)
- * Right: Fullscreen, Share, Right Sidebar Toggle, Menu
- */
+class QGridLayout;
+class Toolbar;
+
+/// In-app window actions surrounding the drawing toolbar.
 class NavigationBar : public QWidget {
     Q_OBJECT
 
 public:
     explicit NavigationBar(QWidget *parent = nullptr);
     
-    /**
-     * Set the displayed filename.
-     * Long names are elided with "..." in the middle.
-     */
-    void setFilename(const QString &filename);
-    
+    void setToolbar(Toolbar* toolbar);
+    QSize minimumSizeHint() const override;
+
     /**
      * Update theme colors.
      * @param darkMode True for dark theme icons
@@ -67,7 +55,7 @@ signals:
     void addClicked();  // Stubbed - will show menu in future
     
     // Center
-    void filenameClicked();  // Toggle tab container visibility
+    void tabsClicked();
     
     // Right side
     void fullscreenToggled(bool checked);
@@ -75,10 +63,19 @@ signals:
     void rightSidebarToggled(bool checked);  // Markdown notes
     void menuRequested();
 
+protected:
+    bool event(QEvent* event) override;
+
 private:
     void setupUi();
     void connectSignals();
-    QString elideFilename(const QString &filename, int maxWidth);
+    void reflowToolbar();
+
+    QGridLayout* m_layout = nullptr;
+    QWidget* m_leftControls = nullptr;
+    QWidget* m_rightControls = nullptr;
+    Toolbar* m_toolbar = nullptr;
+    bool m_stacked = false;
     
     // Left buttons
     ActionButton *m_launcherButton;
@@ -86,9 +83,7 @@ private:
     ActionButton *m_saveButton;
     ActionButton *m_addButton;
     
-    // Center
-    QPushButton *m_filenameButton;
-    QString m_fullFilename;  // Store full name for tooltip
+    ActionButton *m_tabsButton;
     
     // Right buttons
     ToggleButton *m_fullscreenButton;

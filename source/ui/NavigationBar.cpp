@@ -1,8 +1,9 @@
 #include "NavigationBar.h"
 #include <QHBoxLayout>
-#include <QFontMetrics>
+#include <QEvent>
+#include <QGridLayout>
 #include <QPalette>
-#include <QDebug>
+#include "Toolbar.h"
 
 NavigationBar::NavigationBar(QWidget *parent)
     : QWidget(parent)
@@ -15,52 +16,54 @@ NavigationBar::NavigationBar(QWidget *parent)
 
 void NavigationBar::setupUi()
 {
-    // Fixed height for navigation bar
     setFixedHeight(44);
-    
-    auto *mainLayout = new QHBoxLayout(this);
-    mainLayout->setContentsMargins(4, 4, 4, 4);
-    mainLayout->setSpacing(4);
-    
+    m_layout = new QGridLayout(this);
+    m_layout->setContentsMargins(4, 0, 4, 0);
+    m_layout->setSpacing(0);
+    m_layout->setColumnStretch(1, 1);
+
+    m_leftControls = new QWidget(this);
+    m_rightControls = new QWidget(this);
+    auto* left = new QHBoxLayout(m_leftControls);
+    auto* right = new QHBoxLayout(m_rightControls);
+    for (auto* buttons : {left, right}) {
+        buttons->setContentsMargins(0, 0, 0, 0);
+        buttons->setSpacing(4);
+    }
+    m_layout->addWidget(m_leftControls, 0, 0, Qt::AlignVCenter);
+    m_layout->addWidget(m_rightControls, 0, 2, Qt::AlignVCenter);
+
     // === Left side buttons ===
     m_launcherButton = new ActionButton(this);
     m_launcherButton->setThemedIcon("left_arrow");  // Back to launcher/recent
     m_launcherButton->setToolTip(tr("Back to Launcher"));
-    mainLayout->addWidget(m_launcherButton);
+    left->addWidget(m_launcherButton);
     
     m_leftSidebarButton = new ToggleButton(this);
     m_leftSidebarButton->setThemedIcon("leftsidebar");
     m_leftSidebarButton->setToolTip(tr("Toggle Left Sidebar"));
-    mainLayout->addWidget(m_leftSidebarButton);
+    left->addWidget(m_leftSidebarButton);
     
     m_saveButton = new ActionButton(this);
     m_saveButton->setThemedIcon("save");
     m_saveButton->setToolTip(tr("Save (Ctrl+S)"));
-    mainLayout->addWidget(m_saveButton);
+    left->addWidget(m_saveButton);
     
     m_addButton = new ActionButton(this);
-    m_addButton->setThemedIcon("addtab");
+    m_addButton->setThemedIcon("plus");
     m_addButton->setToolTip(tr("New Document"));
-    mainLayout->addWidget(m_addButton);
+    left->addWidget(m_addButton);
     
-    // === Center - Filename (with stretch on both sides) ===
-    mainLayout->addStretch(1);
-    
-    m_filenameButton = new QPushButton(this);
-    m_filenameButton->setText(tr("Untitled"));
-    m_filenameButton->setFlat(true);
-    m_filenameButton->setCursor(Qt::PointingHandCursor);
-    m_filenameButton->setToolTip(tr("Click to toggle tab bar"));
-    // Style will be set in updateTheme()
-    mainLayout->addWidget(m_filenameButton);
-    
-    mainLayout->addStretch(1);
-    
+    m_tabsButton = new ActionButton(this);
+    m_tabsButton->setThemedIcon("tabs");
+    m_tabsButton->setToolTip(tr("Click to toggle tab bar"));
+    left->addWidget(m_tabsButton);
+
     // === Right side buttons ===
     m_fullscreenButton = new ToggleButton(this);
     m_fullscreenButton->setThemedIcon("fullscreen");
     m_fullscreenButton->setToolTip(tr("Toggle Fullscreen"));
-    mainLayout->addWidget(m_fullscreenButton);
+    right->addWidget(m_fullscreenButton);
     
     m_shareButton = new ActionButton(this);
     m_shareButton->setThemedIcon("export");
@@ -69,17 +72,17 @@ void NavigationBar::setupUi()
 #else
     m_shareButton->setToolTip(tr("Export Notebook"));
 #endif
-    mainLayout->addWidget(m_shareButton);
+    right->addWidget(m_shareButton);
     
     m_rightSidebarButton = new ToggleButton(this);
     m_rightSidebarButton->setThemedIcon("rightsidebar");
     m_rightSidebarButton->setToolTip(tr("Toggle Markdown Notes"));
-    mainLayout->addWidget(m_rightSidebarButton);
+    right->addWidget(m_rightSidebarButton);
     
     m_menuButton = new ActionButton(this);
     m_menuButton->setThemedIcon("menu");
     m_menuButton->setToolTip(tr("Menu"));
-    mainLayout->addWidget(m_menuButton);
+    right->addWidget(m_menuButton);
 }
 
 void NavigationBar::connectSignals()
@@ -95,8 +98,8 @@ void NavigationBar::connectSignals()
             this, &NavigationBar::addClicked);
     
     // Center
-    connect(m_filenameButton, &QPushButton::clicked,
-            this, &NavigationBar::filenameClicked);
+    connect(m_tabsButton, &QPushButton::clicked,
+            this, &NavigationBar::tabsClicked);
     
     // Right side
     connect(m_fullscreenButton, &QPushButton::toggled,
@@ -109,32 +112,47 @@ void NavigationBar::connectSignals()
             this, &NavigationBar::menuRequested);
 }
 
-void NavigationBar::setFilename(const QString &filename)
+void NavigationBar::setToolbar(Toolbar* toolbar)
 {
-    m_fullFilename = filename;
-    
-    // Elide if too long (max ~200px for filename area)
-    QString displayName = elideFilename(filename, 250);
-    m_filenameButton->setText(displayName);
-    
-    // Show full name in tooltip if elided
-    if (displayName != filename) {
-        m_filenameButton->setToolTip(filename + "\n" + tr("Click to toggle tab bar"));
-    } else {
-        m_filenameButton->setToolTip(tr("Click to toggle tab bar"));
-    }
+    if (m_toolbar == toolbar || !toolbar) return;
+    if (m_toolbar) m_layout->removeWidget(m_toolbar);
+    m_toolbar = toolbar;
+    // The grid can use a second row on a narrow window. Don't let the
+    // minimum width of its current arrangement prevent that resize.
+    m_toolbar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_layout->addWidget(m_toolbar, 0, 1);
+    m_stacked = false;
+    setFixedHeight(44);
+    reflowToolbar();
 }
 
-QString NavigationBar::elideFilename(const QString &filename, int maxWidth)
+QSize NavigationBar::minimumSizeHint() const
 {
-    QFontMetrics fm(m_filenameButton->font());
-    
-    if (fm.horizontalAdvance(filename) <= maxWidth) {
-        return filename;
-    }
-    
-    // Elide in the middle to preserve extension
-    return fm.elidedText(filename, Qt::ElideMiddle, maxWidth);
+    const int buttons = m_leftControls && m_rightControls
+        ? m_leftControls->minimumSizeHint().width() + m_rightControls->minimumSizeHint().width() : 0;
+    const int tools = m_toolbar ? m_toolbar->minimumSizeHint().width() : 0;
+    return QSize(qMax(buttons, tools) + 8, height());
+}
+
+bool NavigationBar::event(QEvent* event)
+{
+    const bool handled = QWidget::event(event);
+    if (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest)
+        reflowToolbar();
+    return handled;
+}
+
+void NavigationBar::reflowToolbar()
+{
+    if (!m_toolbar) return;
+    const int buttons = m_leftControls->sizeHint().width() + m_rightControls->sizeHint().width();
+    const bool stacked = width() - 8 < buttons + m_toolbar->minimumSizeHint().width();
+    if (stacked == m_stacked) return;
+    m_stacked = stacked;
+    m_layout->removeWidget(m_toolbar);
+    if (m_stacked) m_layout->addWidget(m_toolbar, 1, 0, 1, 3);
+    else m_layout->addWidget(m_toolbar, 0, 1);
+    setFixedHeight(m_stacked ? 88 : 44);
 }
 
 void NavigationBar::updateTheme(bool darkMode, const QColor &accentColor)
@@ -164,22 +182,7 @@ void NavigationBar::updateTheme(bool darkMode, const QColor &accentColor)
     m_rightSidebarButton->setDarkMode(darkMode);
     m_menuButton->setDarkMode(darkMode);
     
-    // Style filename button to match theme
-    QString textColor = darkMode ? "#ffffff" : "#000000";
-    m_filenameButton->setStyleSheet(QString(
-        "QPushButton { "
-        "   color: %1; "
-        "   background: transparent; "
-        "   border: none; "
-        "   padding: 4px 12px; "
-        "   font-weight: normal; "
-        "   font-size: 18px; "
-        "} "
-        "QPushButton:hover { "
-        "   background: rgba(%2, 30); "
-        "}"
-    ).arg(textColor)
-     .arg(darkMode ? "255, 255, 255" : "0, 0, 0"));
+    m_tabsButton->setDarkMode(darkMode);
 }
 
 void NavigationBar::setLeftSidebarChecked(bool checked)

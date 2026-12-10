@@ -7,10 +7,16 @@
 #include "../sharing/NotebookExporter.h"
 #include "../sharing/NotebookImporter.h"
 #include "../pdf/MuPdfExporter.h"
+#ifdef SPEEDYNOTE_MUPDF_EXPORT
+#include "../pdf/MuPdfProvider.h"
+#endif
 
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QImageWriter>
+#include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QDebug>
 #include <QStandardPaths>
@@ -28,49 +34,146 @@ namespace BatchOps {
 // Utility Functions
 // =============================================================================
 
-QString generateOutputPath(const QString& inputPath,
-                           const QString& outputDir,
-                           const QString& extension,
-                           bool autoRename = true)
+namespace {
+const QRegularExpression invalidExportCharacters(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f])"));
+const QRegularExpression reservedExportName(QStringLiteral(R"(^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$))"),
+                                          QRegularExpression::CaseInsensitiveOption);
+}
+
+bool isValidExportName(const QString& name)
 {
-    // Extract bundle name from input path
-    QFileInfo inputInfo(inputPath);
-    QString bundleName = inputInfo.fileName();
-    
-    // Remove .snb extension if present
-    if (bundleName.endsWith(".snb", Qt::CaseInsensitive)) {
-        bundleName = bundleName.left(bundleName.length() - 4);
+    return !name.trimmed().isEmpty() && !name.endsWith('.') && name.size() <= 160
+        && !invalidExportCharacters.match(name).hasMatch() && !reservedExportName.match(name).hasMatch();
+}
+
+QString defaultExportName(const QString& name)
+{
+    QString result = name.trimmed().left(150);
+    result.replace(invalidExportCharacters, QStringLiteral("_"));
+    while (result.endsWith('.')) result.chop(1);
+    result = result.trimmed();
+    if (reservedExportName.match(result).hasMatch()) result.prepend('_');
+    return isValidExportName(result) ? result : QStringLiteral("Notebook");
+}
+
+QString namedExportPath(const QString& outputDir, const QString& name,
+                        const QString& extension, bool autoRename)
+{
+    if (!isValidExportName(name) || outputDir.isEmpty()) return {};
+    const QDir folder(outputDir);
+    for (int i = 0; i <= 1000; ++i) {
+        const QString suffix = i ? QStringLiteral(" (%1)").arg(i) : QString();
+        const QString path = folder.absoluteFilePath(name + suffix + extension);
+        const QFileInfo existing(path);
+        if (!autoRename || (!existing.exists() && !existing.isSymLink())) return path;
     }
-    
-    // Ensure output directory path ends properly
-    QString outDir = outputDir;
-    if (!outDir.endsWith('/') && !outDir.endsWith('\\')) {
-        outDir += '/';
+    return {};
+}
+
+QString generateOutputPath(const QString& inputPath, const QString& outputDir,
+                           const QString& extension, bool autoRename)
+{
+    QString name = QFileInfo(inputPath).fileName();
+    if (name.endsWith(QStringLiteral(".snb"), Qt::CaseInsensitive)) name.chop(4);
+    return namedExportPath(outputDir, defaultExportName(name), extension, autoRename);
+}
+
+FileResult exportNotebookImages(Document* doc, const PdfExportOptions& options,
+                                const QString& outputDir, const QString& name,
+                                const QByteArray& format, std::atomic<bool>* cancelled)
+{
+    FileResult result;
+    result.status = FileStatus::Error;
+#ifdef SPEEDYNOTE_MUPDF_EXPORT
+    if (!doc || doc->isEdgeless() || !isValidExportName(name)
+        || (format != "png" && format != "jpg") || outputDir.isEmpty()) {
+        result.message = QObject::tr("Image export requires a paged notebook, a valid name, and a PNG or JPG format.");
+        return result;
     }
-    
-    // Ensure extension starts with dot
-    QString ext = extension;
-    if (!ext.startsWith('.')) {
-        ext = '.' + ext;
+    const auto pages = MuPdfExporter::parsePageRange(options.pageRange, doc->pageCount());
+    if (pages.isEmpty()) {
+        result.message = QObject::tr("Invalid page range.");
+        return result;
     }
-    
-    // Generate base path
-    QString basePath = outDir + bundleName + ext;
-    
-    // If not auto-renaming or file doesn't exist, return the base path
-    if (!autoRename || !QFile::exists(basePath)) {
-        return basePath;
+    if (!QDir().mkpath(outputDir)) {
+        result.message = QObject::tr("Cannot create output directory: %1").arg(outputDir);
+        return result;
     }
-    
-    // File exists and auto-rename enabled - find a unique name by appending (1), (2), etc.
-    int counter = 1;
-    QString uniquePath;
-    do {
-        uniquePath = outDir + bundleName + QString(" (%1)").arg(counter) + ext;
-        counter++;
-    } while (QFile::exists(uniquePath));
-    
-    return uniquePath;
+    // Render the normal PDF export into a temporary PDF so page backgrounds,
+    // imported PDFs, handwritten strokes, text, and objects use the same renderer.
+    // Publish the image folder only when every image has been saved successfully.
+    QTemporaryDir pdfTemp;
+    QDir destination(outputDir);
+    QTemporaryDir imageTemp(destination.absoluteFilePath(QStringLiteral(".speedynote-export-XXXXXX")));
+    if (!pdfTemp.isValid() || !imageTemp.isValid()) {
+        result.message = QObject::tr("Could not create temporary files for image export.");
+        return result;
+    }
+    PdfExportOptions pdfOptions = options;
+    pdfOptions.outputPath = QDir(pdfTemp.path()).filePath(QStringLiteral("pages.pdf"));
+    pdfOptions.preserveMetadata = false;
+    pdfOptions.preserveOutline = false;
+    MuPdfExporter exporter;
+    exporter.setDocument(doc);
+    QObject::connect(&exporter, &MuPdfExporter::progressUpdated, &exporter, [&](int, int) {
+        if (cancelled && cancelled->load()) exporter.cancel();
+    });
+    const auto pdf = exporter.exportPdf(pdfOptions);
+    if (cancelled && cancelled->load()) {
+        result.status = FileStatus::Skipped;
+        result.message = QObject::tr("Cancelled");
+        return result;
+    }
+    if (!pdf.success) {
+        result.message = pdf.errorMessage;
+        return result;
+    }
+    MuPdfProvider rendered(pdfOptions.outputPath);
+    if (!rendered.isValid() || rendered.pageCount() != pages.size()) {
+        result.message = QObject::tr("Could not read the rendered pages for image export.");
+        return result;
+    }
+    // Only one raster is kept in memory at any time. The renderer also rejects
+    // excessively large pages before allocating their image buffer.
+    qint64 bytes = 0;
+    for (int i = 0; i < pages.size(); ++i) {
+        if (cancelled && cancelled->load()) {
+            result.status = FileStatus::Skipped;
+            result.message = QObject::tr("Cancelled");
+            return result;
+        }
+        const int pageNumber = pages.at(i) + 1;
+        const auto image = rendered.renderPageToImage(i, options.dpi);
+        if (image.isNull()) {
+            result.message = QObject::tr("Could not render page %1 as an image.").arg(pageNumber);
+            return result;
+        }
+        const QString filename = QStringLiteral("%1-%2.%3").arg(name)
+            .arg(pageNumber, 3, 10, QLatin1Char('0')).arg(QString::fromLatin1(format));
+        const QString path = QDir(imageTemp.path()).filePath(filename);
+        QImageWriter writer(path, format == "jpg" ? QByteArray("jpeg") : format);
+        if (format == "jpg") writer.setQuality(92);
+        if (!writer.write(image)) {
+            result.message = QObject::tr("Could not write %1: %2").arg(filename, writer.errorString());
+            return result;
+        }
+        bytes += QFileInfo(path).size();
+    }
+    const QString output = namedExportPath(outputDir, name, QString());
+    if (output.isEmpty() || !destination.rename(imageTemp.path(), output)) {
+        result.message = QObject::tr("Could not create the image output folder in %1.").arg(outputDir);
+        return result;
+    }
+    imageTemp.setAutoRemove(false);
+    result.status = FileStatus::Success;
+    result.outputPath = output;
+    result.outputSize = bytes;
+    result.pagesProcessed = pages.size();
+#else
+    Q_UNUSED(doc); Q_UNUSED(options); Q_UNUSED(outputDir); Q_UNUSED(name); Q_UNUSED(format); Q_UNUSED(cancelled);
+    result.message = QObject::tr("Image export is not available in this build.");
+#endif
+    return result;
 }
 
 bool isSingleFileOutput(const QString& outputPath, const QString& extension)
@@ -137,7 +240,7 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
     
     // Determine single-file vs batch mode
     bool singleFileMode = (bundlePaths.size() == 1) && 
-                          isSingleFileOutput(options.outputPath, ".snbx");
+                          options.outputNames.isEmpty() && isSingleFileOutput(options.outputPath, ".snbx");
     
     // For batch mode, ensure output directory exists
     QString outputDir;
@@ -200,9 +303,18 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         if (singleFileMode) {
             outputPath = options.outputPath;
         } else {
-            outputPath = generateOutputPath(bundlePath, outputDir, ".snbx", !options.overwrite);
+            outputPath = options.outputNames.contains(bundlePath)
+                ? namedExportPath(outputDir, options.outputNames.value(bundlePath), QStringLiteral(".snbx"), !options.overwrite)
+                : generateOutputPath(bundlePath, outputDir, ".snbx", !options.overwrite);
         }
         fr.outputPath = outputPath;
+        if (outputPath.isEmpty()) {
+            fr.status = FileStatus::Error;
+            fr.message = QObject::tr("Could not find a unique export filename.");
+            result.errorCount++;
+            emitResult(i, fr);
+            continue;
+        }
         
         // Dry run - just report what would happen
         if (options.dryRun) {
@@ -319,7 +431,7 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
     }
     
     // Determine single-file vs batch mode
-    bool singleFileMode = (bundlePaths.size() == 1) && 
+    bool singleFileMode = options.imageFormat.isEmpty() && (bundlePaths.size() == 1) &&
                           isSingleFileOutput(options.outputPath, ".pdf");
     
     // For batch mode, ensure output directory exists
@@ -373,7 +485,8 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         
         // Report progress
         if (progress) {
-            progress(i + 1, total, bundlePath, QObject::tr("Exporting to PDF..."));
+            progress(i + 1, total, bundlePath, options.imageFormat.isEmpty()
+                ? QObject::tr("Exporting to PDF...") : QObject::tr("Exporting images..."));
         }
         
         // Determine output path
@@ -383,9 +496,19 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         if (singleFileMode) {
             outputPath = options.outputPath;
         } else {
-            outputPath = generateOutputPath(bundlePath, outputDir, ".pdf", !options.overwrite);
+            outputPath = options.outputNames.contains(bundlePath)
+                ? namedExportPath(outputDir, options.outputNames.value(bundlePath),
+                                  options.imageFormat.isEmpty() ? QStringLiteral(".pdf") : QString(), !options.overwrite)
+                : generateOutputPath(bundlePath, outputDir, options.imageFormat.isEmpty() ? QStringLiteral(".pdf") : QString(), !options.overwrite);
         }
         fr.outputPath = outputPath;
+        if (outputPath.isEmpty()) {
+            fr.status = FileStatus::Error;
+            fr.message = QObject::tr("Could not find a unique export filename.");
+            result.errorCount++;
+            emitResult(i, fr);
+            continue;
+        }
         
         // Validate bundle before loading
         if (!isValidBundle(bundlePath)) {
@@ -447,6 +570,22 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         pdfOpts.darkenStrokes = options.darkenStrokes;
         pdfOpts.skipImageMasking = options.skipImageMasking;
         
+        if (!options.imageFormat.isEmpty()) {
+            fr = exportNotebookImages(doc.get(), pdfOpts, outputDir,
+                options.outputNames.value(bundlePath, defaultExportName(doc->name)), options.imageFormat, cancelled);
+            fr.inputPath = bundlePath;
+            if (fr.status == FileStatus::Success) {
+                result.successCount++;
+                result.totalOutputSize += fr.outputSize;
+            } else if (fr.status == FileStatus::Skipped) {
+                result.skippedCount++;
+            } else {
+                result.errorCount++;
+            }
+            emitResult(i, fr);
+            continue;
+        }
+
         // Perform export
         PdfExportResult exportResult = exporter.exportPdf(pdfOpts);
         

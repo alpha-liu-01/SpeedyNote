@@ -84,10 +84,8 @@ void ExpandableToolButton::setDarkMode(bool darkMode)
 QSize ExpandableToolButton::sizeHint() const
 {
     int w = 36;
-    // Deliberately not m_contentWidget->isVisible(): while this button sits on
-    // the toolbar's off-screen page every ancestor is hidden, and reporting an
-    // expanded button as collapsed would make the width that drives paging
-    // oscillate. m_expanded already tracks the state on its own.
+    // Parent visibility does not affect the width of this control. The
+    // toolbar's scroll range depends on its true expanded width.
     if (m_expanded && m_contentWidget) {
         w += CONTENT_SPACING + m_contentWidget->sizeHint().width();
     }

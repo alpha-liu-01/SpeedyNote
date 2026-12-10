@@ -42,6 +42,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <functional>
 
 class ImageObject;
 
@@ -254,7 +255,21 @@ public:
 
     // ===== State =====
     bool modified = false;              ///< True if document has unsaved changes
-    int lastAccessedPage = 0;           ///< Last viewed page index (for restoring position)
+    int lastAccessedPage = 0;           ///< Fallback if no saved page UUID is available
+
+    struct ViewState {
+        qreal zoom = 0.0;               ///< Zero means no saved zoom (legacy/new notebook)
+        bool horizontal = false;
+        bool autoColumns = false;
+        QString pageUuid;
+        QPointF pageCenterOffset;        ///< Viewport center relative to the anchor page origin
+    };
+    ViewState viewState;
+    QString preferredSidebarPanel;      ///< Stable panel identifier, not its tab index
+    bool ocrConfidencePreferred = false; ///< View choice, independent of OCR engine capability
+
+    /// Update only reading-state keys on disk, without saving pending notebook edits.
+    bool saveViewStateToBundle() const;
     
     // ===== Constructors & Rule of Five =====
     
@@ -306,7 +321,8 @@ public:
     /**
      * @brief Mark the document as modified.
      */
-    void markModified() { modified = true; lastModified = QDateTime::currentDateTime(); }
+    void markModified() { modified = true; lastModified = QDateTime::currentDateTime(); ++m_contentRevision; }
+    quint64 contentRevision() const { return m_contentRevision; }
     
     /**
      * @brief Clear the modified flag.
@@ -358,6 +374,7 @@ public:
      * @return Pointer to tile, or nullptr if tile doesn't exist.
      */
     Page* getTile(int tx, int ty) const;
+    const Page* loadedTile(TileCoord coord) const; ///< Lookup without loading tile JSON.
     
     /**
      * @brief Get or create a tile at the given coordinate.
@@ -1536,6 +1553,17 @@ public:
      * @return True if page is loaded, false if on disk or invalid index.
      */
     bool isPageLoaded(int index) const;
+
+    // Metadata-only preview access. Neither accessor can load a page or open a PDF.
+    // A shared-document split view can invalidate a speculative image made by
+    // another viewport, including after the affected page is saved/evicted.
+    quint64 pageRenderRevision(const QString& uuid) const;
+    void invalidatePageRenders() { m_allPageRenderRevision = ++m_nextPageRenderRevision; }
+    QSizeF storedPageSize(int index) const;
+    const Page* loadedPage(int index) const;
+    QPair<QString, int> storedPdfPage(int index) const;
+    static std::unique_ptr<PdfProvider> openPdfForAdjacentRender(
+        const PdfSource& source, const QString& bundlePath, bool& bundled);
     
     /**
      * @brief Get indices of all currently loaded pages.
@@ -1918,6 +1946,7 @@ public:
     static Mode stringToMode(const QString& str);
     
 private:
+    void writeViewState(QJsonObject& manifest) const;
     struct PendingImageWrite {
         QString objectId;
         QString fullPath;
@@ -1972,6 +2001,9 @@ private:
         bool drifted = false;  ///< Accepted despite failing identity verification
     };
     PdfSourceOpenResult openBestPdfSourceCandidate(const PdfSource& source) const;
+    static PdfSourceOpenResult openBestPdfSourceCandidate(
+        const PdfSource& source, const QString& bundlePath,
+        const std::function<int()>& maxOriginalPage);
     /// Record a source's original page count once it is known. A refinement of
     /// cached knowledge rather than a user edit, so it does not mark the
     /// document modified; it persists only if the document is saved anyway.
@@ -2050,6 +2082,9 @@ private:
     
     /// Currently loaded pages. Key: page UUID, Value: Page object.
     /// Mutable for lazy loading in const methods like page().
+    quint64 m_nextPageRenderRevision = 0;
+    quint64 m_allPageRenderRevision = 0;
+    QHash<QString, quint64> m_pageRenderRevisions;
     mutable std::map<QString, std::unique_ptr<Page>> m_loadedPages;
     
     /// Pages that have been modified since last save.
@@ -2070,6 +2105,7 @@ private:
     
     // ===== Tile Persistence (Phase E5) =====
     QString m_bundlePath;                           ///< Path to .snb bundle directory
+    quint64 m_contentRevision = 0; ///< Invalidates transient edgeless backing images.
     mutable std::set<TileCoord> m_tileIndex;        ///< All tile coords that exist on disk (mutable for lazy-load failure cleanup)
     mutable std::set<TileCoord> m_dirtyTiles;       ///< Tiles modified since last save
     std::set<TileCoord> m_deletedTiles;             ///< Tiles to delete from disk on next save

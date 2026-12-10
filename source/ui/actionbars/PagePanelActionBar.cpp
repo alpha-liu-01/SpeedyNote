@@ -15,7 +15,7 @@ void PagePanelActionBar::setupUI()
 {
     // === Lock Button ===
     m_lockButton = new ActionBarButton(this);
-    m_lockButton->setIconName("lock");
+    m_lockButton->setToggleIconNames("unlock", "lock");
     m_lockButton->setToolTip(tr("Lock/Unlock Page Panel Action Bar"));
     m_lockButton->setCheckable(true);
     addButton(m_lockButton);
@@ -66,13 +66,13 @@ void PagePanelActionBar::setupUI()
     
     // Add Page button
     m_addPageButton = new ActionBarButton(this);
-    m_addPageButton->setIconName("addtab");
+    m_addPageButton->setIconName("page_append");
     m_addPageButton->setToolTip(tr("Add Page at End"));
     addButton(m_addPageButton);
     
     // Insert Page button
     m_insertPageButton = new ActionBarButton(this);
-    m_insertPageButton->setIconName("import");
+    m_insertPageButton->setIconName("page_insert_after");
     m_insertPageButton->setToolTip(tr("Insert Page After Current"));
     addButton(m_insertPageButton);
 

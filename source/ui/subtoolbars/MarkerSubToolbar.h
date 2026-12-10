@@ -34,9 +34,6 @@ public:
     
     // SubToolbar interface
     void refreshFromSettings() override;
-    void restoreTabState(int tabIndex) override;
-    void saveTabState(int tabIndex) override;
-    void clearTabState(int tabIndex) override;
     
     /**
      * @brief Sync shared state from QSettings (overrides SubToolbar::syncSharedState).
@@ -126,15 +123,6 @@ private:
     int m_selectedColorIndex = 0;      // Default: first color
     int m_selectedThicknessIndex = 0;  // Default: thin
     
-    // Per-tab state storage
-    struct TabState {
-        QColor colors[3];
-        qreal thicknesses[3];
-        int selectedColorIndex;
-        int selectedThicknessIndex;
-        bool initialized = false;
-    };
-    QHash<int, TabState> m_tabStates;
     
     // Default values
     static constexpr int NUM_PRESETS = 3;

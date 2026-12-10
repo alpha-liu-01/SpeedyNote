@@ -51,7 +51,7 @@ void HighlighterSubToolbar::createWidgets()
     // inside the style dropdown, which made a whole tool mode look like one
     // more appearance option.
     m_highlightModeToggle = new ModeToggleButton(this);
-    m_highlightModeToggle->setModeIconNames("highlight_none", "marker");
+    m_highlightModeToggle->setModeIconNames("text_select", "marker");
     m_highlightModeToggle->setDarkMode(isDarkMode());
     m_highlightModeToggle->setModeToolTips(
         tr("Select text only (click to highlight on release)"),
@@ -262,50 +262,6 @@ void HighlighterSubToolbar::syncSharedColorsFromSettings()
     settings.endGroup();
 }
 
-void HighlighterSubToolbar::restoreTabState(int tabIndex)
-{
-    if (!m_tabStates.contains(tabIndex) || !m_tabStates[tabIndex].initialized) {
-        // No saved state for this tab - use current (global) values
-        return;
-    }
-    
-    const TabState& state = m_tabStates[tabIndex];
-    
-    // Restore colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        m_colorButtons[i]->setColor(state.colors[i]);
-    }
-    
-    // Restore selection
-    selectColorPreset(state.selectedColorIndex);
-    
-    // NOTE: Auto-highlight style, highlight-on-release and selection source are
-    // NOT per-tab. They are global tool settings backed by QSettings, like the
-    // highlighter colour, and MainWindow pushes them into each viewport.
-}
-
-void HighlighterSubToolbar::saveTabState(int tabIndex)
-{
-    TabState& state = m_tabStates[tabIndex];
-    
-    // Save colors
-    for (int i = 0; i < NUM_PRESETS; ++i) {
-        state.colors[i] = m_colorButtons[i]->color();
-    }
-    
-    // Save selection
-    state.selectedColorIndex = m_selectedColorIndex;
-    
-    // NOTE: Auto-highlight state is NOT saved here - it is global, not per-tab,
-    // and lives in QSettings.
-    state.initialized = true;
-}
-
-void HighlighterSubToolbar::clearTabState(int tabIndex)
-{
-    m_tabStates.remove(tabIndex);
-}
-
 void HighlighterSubToolbar::cycleColor()
 {
     int start = qMax(0, m_selectedColorIndex);
@@ -416,7 +372,7 @@ void HighlighterSubToolbar::setHighlightOnReleaseFromShortcut(bool enabled)
 namespace {
 constexpr const char* kHighlightStyleIconBases[] = {
     "highlight_none",       // HighlightStyle::None
-    "preset",               // HighlightStyle::Cover (reuses existing paint bucket icon)
+    "highlight_cover",     // HighlightStyle::Cover
     "highlight_underline",  // HighlightStyle::Underline
     "highlight_dotted",     // HighlightStyle::DottedUnderline
 };

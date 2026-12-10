@@ -4,9 +4,16 @@
 #include "SubToolbar.h"
 #include <QColor>
 #include <QHash>
+#include <QPair>
+#include <QPointer>
+#include <optional>
 
+struct PenBoxPreset;
 class ColorPresetButton;
 class ThicknessPresetButton;
+class QFrame;
+class QSlider;
+class QSpinBox;
 
 /**
  * @brief Subtoolbar for the Pen tool.
@@ -27,12 +34,11 @@ class PenSubToolbar : public SubToolbar {
 
 public:
     explicit PenSubToolbar(QWidget* parent = nullptr);
+    ~PenSubToolbar() override;
     
     // SubToolbar interface
     void refreshFromSettings() override;
-    void restoreTabState(int tabIndex) override;
-    void saveTabState(int tabIndex) override;
-    void clearTabState(int tabIndex) override;
+    void setDarkMode(bool darkMode) override;
     
     /**
      * @brief Emit the currently selected preset values.
@@ -63,6 +69,10 @@ public:
      * @return Minimum stroke width in pt for the selected preset.
      */
     qreal currentMinStrokeWidth() const;
+
+    int pressureSensitivity() const { return m_pressureSensitivity; }
+    void applyBoxPreset(const PenBoxPreset& preset);
+    void showPressureSettings(QWidget* anchor);
 
     /**
      * @brief Advance to the next color preset (wraps), applying and persisting it.
@@ -96,6 +106,11 @@ signals:
      * @param minWidth The new minimum stroke width in pt.
      */
     void penMinStrokeWidthChanged(qreal minWidth);
+    void penPressureSensitivityChanged(int percent);
+
+protected:
+    void hideEvent(QHideEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void onColorPresetClicked(int index);
@@ -105,6 +120,8 @@ private slots:
 
 private:
     void createWidgets();
+    void hidePressureSettings();
+    void setPressureSensitivity(int percent);
     void setupConnections();
     void loadFromSettings();
     void saveToSettings();
@@ -121,6 +138,11 @@ private:
     ColorPresetButton* m_colorButtons[3] = {nullptr, nullptr, nullptr};
     ThicknessPresetButton* m_thicknessButtons[3] = {nullptr, nullptr, nullptr};
     
+    QPointer<QFrame> m_pressurePopup;
+    QSlider* m_pressureSlider = nullptr;
+    QSpinBox* m_pressureValue = nullptr;
+    int m_pressureSensitivity = 100; // Shared across tabs/presets.
+
     // Current state
     int m_selectedColorIndex = 2;      // Default: black (index 2)
     int m_selectedThicknessIndex = 0;  // Default: thin (index 0)
@@ -130,16 +152,10 @@ private:
     // we don't store this on the button widget.
     qreal m_minWidths[3] = {0.3, 0.3, 0.3};
 
-    // Per-tab state storage
-    struct TabState {
-        QColor colors[3];
-        qreal thicknesses[3];
-        qreal minWidths[3];
-        int selectedColorIndex;
-        int selectedThicknessIndex;
-        bool initialized = false;
-    };
-    QHash<int, TabState> m_tabStates;
+    // Applied global presets don't overwrite the user's regular quick slots.
+    std::optional<QColor> m_boxColor;
+    std::optional<QPair<qreal, qreal>> m_boxWidths; // thickness, minimum width
+
 
     // Default values
     static constexpr int NUM_PRESETS = 3;

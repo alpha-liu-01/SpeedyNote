@@ -256,6 +256,28 @@ void Document::clearCachedPdfProvider(const QString& registryId) const
 
 Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSource& source) const
 {
+    auto result = openBestPdfSourceCandidate(source, m_bundlePath, [&] {
+        return maxReferencedOriginalPage(normalizedPdfSourceId(source));
+    });
+    if (result.provider && !result.bundled && !result.drifted) {
+        rememberSourcePageCount(source.id, result.provider->pageCount());
+    }
+    return result;
+}
+
+std::unique_ptr<PdfProvider> Document::openPdfForAdjacentRender(
+    const PdfSource& source, const QString& bundlePath, bool& bundled)
+{
+    // In the rare legacy/changed-file case, only the live document knows all
+    // referenced page numbers. Skip the speculative fallback, not validation.
+    auto result = openBestPdfSourceCandidate(source, bundlePath, [] { return std::numeric_limits<int>::max(); });
+    bundled = result.bundled;
+    return std::move(result.provider);
+}
+
+Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSource& source, const QString& bundlePath,
+    const std::function<int()>& maxOriginalPage)
+{
     PdfSourceOpenResult result;
     if (!PdfProvider::isAvailable()) {
         result.failureStatus = PdfSourceHealthStatus::Unreadable;
@@ -279,11 +301,11 @@ Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSour
     };
 
     appendCandidate(source.path, false, false);
-    if (!source.relativePath.isEmpty() && !m_bundlePath.isEmpty()) {
-        appendCandidate(QDir(m_bundlePath).absoluteFilePath(source.relativePath), false, true);
+    if (!source.relativePath.isEmpty() && !bundlePath.isEmpty()) {
+        appendCandidate(QDir(bundlePath).absoluteFilePath(source.relativePath), false, true);
     }
-    if (source.bundled && !source.bundledFile.isEmpty() && !m_bundlePath.isEmpty()) {
-        appendCandidate(QDir(m_bundlePath).absoluteFilePath(source.bundledFile), true, false);
+    if (source.bundled && !source.bundledFile.isEmpty() && !bundlePath.isEmpty()) {
+        appendCandidate(QDir(bundlePath).absoluteFilePath(source.bundledFile), true, false);
     }
 
     bool foundExisting = false;
@@ -319,9 +341,6 @@ Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSour
             continue;
         }
 
-        if (!candidate.bundled) {
-            rememberSourcePageCount(source.id, provider->pageCount());
-        }
         result.provider = std::move(provider);
         result.path = candidate.path;
         result.bundled = candidate.bundled;
@@ -347,7 +366,7 @@ Document::PdfSourceOpenResult Document::openBestPdfSourceCandidate(const PdfSour
             ? candidatePages == source.pageCount
             // Unknown original count (pre-"pages" document): settle for every
             // page the notebook actually references still existing.
-            : maxReferencedOriginalPage(normalizedPdfSourceId(source)) < candidatePages;
+            : maxOriginalPage() < candidatePages;
         if (!compatible) {
             continue;
         }
@@ -1557,6 +1576,33 @@ bool Document::isPageLoaded(int index) const
     return m_loadedPages.find(uuid) != m_loadedPages.end();
 }
 
+quint64 Document::pageRenderRevision(const QString& uuid) const
+{
+    return qMax(m_allPageRenderRevision, m_pageRenderRevisions.value(uuid));
+}
+
+QSizeF Document::storedPageSize(int index) const
+{
+    if (const Page* p = loadedPage(index)) return p->size;
+    const auto it = m_pageMetadata.find(pageUuidAt(index));
+    return it == m_pageMetadata.end() ? QSizeF() : it->second;
+}
+
+const Page* Document::loadedPage(int index) const
+{
+    const auto it = m_loadedPages.find(pageUuidAt(index));
+    return it == m_loadedPages.end() ? nullptr : it->second.get();
+}
+
+QPair<QString, int> Document::storedPdfPage(int index) const
+{
+    const QString uuid = pageUuidAt(index);
+    const auto page = m_pagePdfIndex.find(uuid);
+    if (page == m_pagePdfIndex.end()) return {QString(), -1};
+    const auto source = m_pagePdfSource.find(uuid);
+    return {source == m_pagePdfSource.end() ? QString() : source->second, page->second};
+}
+
 QVector<int> Document::loadedPageIndices() const
 {
     QVector<int> result;
@@ -1614,6 +1660,7 @@ void Document::setPageSize(int index, const QSizeF& size)
     Page* p = page(index);
     if (p) {
         p->size = size;
+        m_pageRenderRevisions.insert(uuid, ++m_nextPageRenderRevision);
         m_dirtyPages.insert(uuid);
     }
     
@@ -1831,6 +1878,7 @@ void Document::markPageDirty(int index)
         return;
     }
     QString uuid = m_pageOrder[index];
+    m_pageRenderRevisions.insert(uuid, ++m_nextPageRenderRevision);
     m_dirtyPages.insert(uuid);
     markModified();
 }
@@ -2015,6 +2063,8 @@ bool Document::removePage(int index)
     
     // Remove from dirty tracking
     m_dirtyPages.erase(uuid);
+    m_pageRenderRevisions.remove(uuid);
+    invalidatePageRenders();
     
     // Remove metadata
     m_pageMetadata.erase(uuid);
@@ -2601,6 +2651,8 @@ void Document::createPagesForPdf()
     m_pagePdfSource.clear();
     m_loadedPages.clear();
     m_dirtyPages.clear();
+    m_pageRenderRevisions.clear();
+    invalidatePageRenders();
     invalidateUuidCache();
 
     // Outline cache is keyed by page index; wiping the order invalidates
@@ -2682,6 +2734,12 @@ Document::TileCoord Document::tileCoordForPoint(QPointF docPt) const
     int tx = static_cast<int>(std::floor(docPt.x() / EDGELESS_TILE_SIZE));
     int ty = static_cast<int>(std::floor(docPt.y() / EDGELESS_TILE_SIZE));
     return {tx, ty};
+}
+
+const Page* Document::loadedTile(TileCoord coord) const
+{
+    const auto it = m_tiles.find(coord);
+    return it == m_tiles.end() ? nullptr : it->second.get();
 }
 
 Page* Document::getTile(int tx, int ty) const
@@ -3100,11 +3158,8 @@ QJsonObject Document::toJson() const
     }
     
     // State
-    obj["last_accessed_page"] = lastAccessedPage;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Document::toJson: lastAccessedPage =" << lastAccessedPage;
-#endif
-    
+    writeViewState(obj);
+
     // Default background settings
     obj["default_background"] = defaultBackgroundToJson();
 
@@ -3130,6 +3185,61 @@ QJsonObject Document::toJson() const
     obj["page_count"] = pageCount();
     
     return obj;
+}
+
+void Document::writeViewState(QJsonObject& manifest) const
+{
+    manifest["last_accessed_page"] = lastAccessedPage;
+    if (!preferredSidebarPanel.isEmpty()) manifest["sidebar_panel"] = preferredSidebarPanel;
+    if (ocrConfidencePreferred) manifest["ocr_mark_low_confidence"] = true;
+    else manifest.remove(QStringLiteral("ocr_mark_low_confidence"));
+    if (viewState.zoom > 0.0) {
+        QJsonObject view{{"zoom", viewState.zoom}};
+        if (!isEdgeless()) {
+            view["horizontal"] = viewState.horizontal;
+            view["auto_columns"] = viewState.autoColumns;
+            view["page_uuid"] = viewState.pageUuid;
+            view["center_x"] = viewState.pageCenterOffset.x();
+            view["center_y"] = viewState.pageCenterOffset.y();
+        }
+        manifest["view_state"] = view;
+    }
+    if (isEdgeless()) {
+        manifest["last_position"] = QJsonObject{{"x", m_edgelessLastPosition.x()},
+                                                {"y", m_edgelessLastPosition.y()}};
+        QJsonArray history;
+        for (const auto& pos : m_edgelessPositionHistory) {
+            history.append(QJsonObject{{"x", pos.x()}, {"y", pos.y()}});
+        }
+        manifest["position_history"] = history;
+    }
+}
+
+bool Document::saveViewStateToBundle() const
+{
+    if (m_bundlePath.isEmpty()) return false;
+    const QString path = QDir(m_bundlePath).filePath(QStringLiteral("document.json"));
+    QFile source(path);
+    if (!source.open(QIODevice::ReadOnly)) return false;
+    QJsonObject manifest = QJsonDocument::fromJson(source.readAll()).object();
+    source.close();
+    if (manifest.isEmpty()) return false;
+    const QString storedId = manifest["notebook_id"].toString();
+    if (!storedId.isEmpty() && storedId != id) return false;
+
+    // Keep the on-disk page order, layers, timestamps, etc., even when the
+    // user closes the notebook and chooses to discard unsaved edits.
+    const auto previous = manifest;
+    writeViewState(manifest);
+    if (manifest == previous) return true;
+    BundleFile target(path);
+    if (!target.open(QIODevice::WriteOnly)) return false;
+    const QByteArray data = QJsonDocument(manifest).toJson();
+    if (target.write(data) != data.size()) {
+        target.cancelWriting();
+        return false;
+    }
+    return target.commit();
 }
 
 std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
@@ -3232,7 +3342,34 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     
     // State
     doc->lastAccessedPage = obj["last_accessed_page"].toInt(0);
-    
+    doc->preferredSidebarPanel = obj["sidebar_panel"].toString();
+    doc->ocrConfidencePreferred = obj["ocr_mark_low_confidence"].toBool();
+    const QJsonObject view = obj["view_state"].toObject();
+    const qreal zoom = view["zoom"].toDouble();
+    if (std::isfinite(zoom) && zoom > 0.0) doc->viewState.zoom = zoom;
+    if (!doc->isEdgeless()) {
+        doc->viewState.horizontal = view["horizontal"].toBool();
+        doc->viewState.autoColumns = view["auto_columns"].toBool();
+        doc->viewState.pageUuid = view["page_uuid"].toString();
+        const QPointF center(view["center_x"].toDouble(), view["center_y"].toDouble());
+        if (std::isfinite(center.x()) && std::isfinite(center.y())) {
+            doc->viewState.pageCenterOffset = center;
+        }
+    }
+
+    if (doc->isEdgeless()) {
+        const auto readPosition = [](const QJsonObject& point) {
+            // Leave ample room for tile arithmetic on a restored canvas.
+            constexpr qreal limit = qreal(EDGELESS_TILE_SIZE) * 100000000;
+            return QPointF(qBound(-limit, point["x"].toDouble(), limit),
+                           qBound(-limit, point["y"].toDouble(), limit));
+        };
+        doc->m_edgelessLastPosition = readPosition(obj["last_position"].toObject());
+        for (const auto& point : obj["position_history"].toArray()) {
+            doc->m_edgelessPositionHistory.append(readPosition(point.toObject()));
+        }
+    }
+
     // Default background settings
     if (obj.contains("default_background")) {
         doc->loadDefaultBackgroundFromJson(obj["default_background"].toObject());
@@ -3307,6 +3444,8 @@ int Document::loadPagesFromJson(const QJsonArray& pagesArray)
     m_pagePdfSource.clear();
     m_loadedPages.clear();
     m_dirtyPages.clear();
+    m_pageRenderRevisions.clear();
+    invalidatePageRenders();
     invalidateUuidCache();
 
     // Outline cache is keyed by page index; the incoming pages array
@@ -4812,25 +4951,6 @@ bool Document::saveBundle(const QString& path, bool finalize)
         manifest["layers"] = layersArray;
         manifest["active_layer_index"] = m_edgelessActiveLayerIndex;
         
-        // Phase 4: Write position history to manifest
-        QJsonObject lastPosObj;
-        lastPosObj["x"] = m_edgelessLastPosition.x();
-        lastPosObj["y"] = m_edgelessLastPosition.y();
-        manifest["last_position"] = lastPosObj;
-        
-        QJsonArray posHistoryArray;
-        for (const QPointF& pos : m_edgelessPositionHistory) {
-            QJsonObject posObj;
-            posObj["x"] = pos.x();
-            posObj["y"] = pos.y();
-            posHistoryArray.append(posObj);
-        }
-        manifest["position_history"] = posHistoryArray;
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "saveToBundle: Saved edgeless position" << m_edgelessLastPosition
-                 << "with" << m_edgelessPositionHistory.size() << "history entries";
-#endif
     } else {
         // ========== PAGED MODE SAVE (Phase O1.7.4) ==========
         if (!QDir().mkpath(path + "/pages")) {
@@ -5183,27 +5303,7 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path)
             doc->m_edgelessLayers.push_back(defaultLayer);
         }
         
-        // Phase 4: Parse position history from manifest
-        if (obj.contains("last_position")) {
-            QJsonObject lastPosObj = obj["last_position"].toObject();
-            doc->m_edgelessLastPosition = QPointF(
-                lastPosObj["x"].toDouble(0.0),
-                lastPosObj["y"].toDouble(0.0)
-            );
-        }
-        
-        if (obj.contains("position_history")) {
-            QJsonArray posHistoryArray = obj["position_history"].toArray();
-            doc->m_edgelessPositionHistory.clear();
-            for (const auto& val : posHistoryArray) {
-                QJsonObject posObj = val.toObject();
-                doc->m_edgelessPositionHistory.append(QPointF(
-                    posObj["x"].toDouble(0.0),
-                    posObj["y"].toDouble(0.0)
-                ));
-            }
-        }
-        
+
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "Loaded edgeless bundle from" << path << "with" << doc->m_tileIndex.size() 
                  << "tiles indexed," << doc->m_edgelessLayers.size() << "layers"

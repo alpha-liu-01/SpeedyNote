@@ -27,7 +27,7 @@ void ObjectSelectActionBar::setupButtons()
 
     // === Aspect ratio lock (image-only, placed at top) ===
     m_aspectLockButton = new ActionBarButton(this);
-    m_aspectLockButton->setIconName("lock");
+    m_aspectLockButton->setToggleIconNames("unlock", "lock");
     m_aspectLockButton->setToolTip(tr("Lock/Unlock Aspect Ratio"));
     m_aspectLockButton->setCheckable(true);
     addButton(m_aspectLockButton);
@@ -38,7 +38,7 @@ void ObjectSelectActionBar::setupButtons()
     
     // === OCR lock (ocr-text-only, placed after aspect lock) ===
     m_ocrLockButton = new ActionBarButton(this);
-    m_ocrLockButton->setIconName("lock");
+    m_ocrLockButton->setToggleIconNames("unlock", "lock");
     m_ocrLockButton->setToolTip(tr("Lock/Unlock OCR Text"));
     m_ocrLockButton->setCheckable(true);
     addButton(m_ocrLockButton);

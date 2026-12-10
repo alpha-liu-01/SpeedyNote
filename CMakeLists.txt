@@ -882,6 +882,7 @@ set(CORE_SOURCES
     source/core/Page.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
+    source/core/AdjacentPageRender.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp
@@ -954,6 +955,7 @@ set(UI_SOURCES
     source/ui/DebugOverlay.cpp
     source/ui/ToolbarButtons.cpp
     source/ui/NavigationBar.cpp
+    source/ui/PenBox.cpp
     source/ui/Toolbar.cpp
     source/ui/StyleLoader.cpp
     source/ui/MenuPopup.cpp

@@ -44,9 +44,13 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QSignalSpy>
+#include <QElapsedTimer>
 #include <QSlider>
 #include <QTabletEvent>
+#include <QKeyEvent>
+#include <QWheelEvent>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -1015,7 +1019,7 @@ public:
         DocumentViewport noDocumentViewport;
         ImageObject unplaceableImage;
         unplaceableImage.setPixmap(QPixmap(100, 100));
-        if (noDocumentViewport.prepareFreshImageForInsertion(unplaceableImage)) {
+        if (noDocumentViewport.prepareFreshImageForInsertion(unplaceableImage, 0, QPointF())) {
             printf("FAILED: image preparation should reject missing insertion bounds\n");
             return false;
         }
@@ -5206,7 +5210,7 @@ public:
         viewport.setDocument(edgeless.get());
         if (!viewport.m_addPageButton->isHidden())
             return fail("an edgeless document showed the add-page button");
-        if (viewport.addPageBandHeight() != 0.0)
+        if (viewport.addPageBandSize() != 0.0)
             return fail("an edgeless document reserved a band");
 
         Document pageless;
@@ -7003,6 +7007,694 @@ public:
         return true;
     }
 
+    static bool testNotebookViewPersistence() {
+        const auto fail = [](const char* reason) {
+            printf("  testNotebookViewPersistence: %s\n", reason);
+            return false;
+        };
+        const auto near = [](QPointF a, QPointF b) { return (a - b).manhattanLength() < 1e-6; };
+        QTemporaryDir temp;
+        if (!temp.isValid()) return fail("temporary folder failed");
+        const auto save = [&](const QString& name, bool horizontal, bool autoColumns,
+                              qreal zoom, QPointF offset) {
+            auto doc = Document::createNew(name);
+            doc->addPage();
+            doc->addPage();
+            for (int i = 0; i < 3; ++i) doc->setPageSize(i, QSizeF(800, 1000));
+            const QString path = temp.filePath(name + ".snb");
+            if (!doc->saveBundle(path)) return false;
+            DocumentViewport view;
+            view.resize(570, 440);
+            view.setDocument(doc.get());
+            view.show();
+            view.setZoomLevel(zoom);
+            view.setAutoLayoutEnabled(autoColumns);
+            view.setHorizontalPageTurning(horizontal);
+            view.setPanOffset(view.pagePosition(1) + offset - QPointF(285, 220) / zoom);
+            if (!view.syncPositionToDocument() || doc->modified || view.syncPositionToDocument()) return false;
+
+            doc->ocrConfidencePreferred = horizontal;
+            doc->preferredSidebarPanel = horizontal ? "pages" : "layers";
+            doc->name = "Unsaved change";
+            doc->markModified();
+            return doc->saveViewStateToBundle() && doc->modified;
+        };
+        if (!save("Horizontal", true, false, 1.75, {350, 420})
+            || !save("Vertical", false, true, 2.1, {220, 510})) return fail("saving view state failed");
+        auto a = Document::loadBundle(temp.filePath("Horizontal.snb"));
+        auto b = Document::loadBundle(temp.filePath("Vertical.snb"));
+        if (!a || !b || a->name != "Horizontal" || a->modified || !a->ocrConfidencePreferred
+            || b->name != "Vertical" || b->ocrConfidencePreferred || b->preferredSidebarPanel != "layers"
+            || a->preferredSidebarPanel != "pages") return fail("view-only save changed content or lost preferences");
+
+        DocumentViewport view;
+        view.resize(630, 480);  // A different-sized window must retain the same paper point.
+        view.setDocument(b.get());
+        view.setDocument(a.get());  // Replace a pending restore before the widget is shown.
+        view.show();
+        QCoreApplication::processEvents();
+        if (!view.horizontalPageTurning() || view.autoLayoutEnabled() || view.currentPageIndex() != 1
+            || !qFuzzyCompare(view.zoomLevel(), 1.75)
+            || !near(view.currentCenterPosition() - view.pagePosition(1), {350, 420}))
+            return fail("horizontal notebook did not reopen at the saved page and zoom");
+        view.setDocument(b.get());
+        if (view.horizontalPageTurning() || !view.autoLayoutEnabled() || view.currentPageIndex() != 1
+            || !qFuzzyCompare(view.zoomLevel(), 2.1)
+            || !near(view.currentCenterPosition() - view.pagePosition(1), {220, 510}))
+            return fail("vertical notebook inherited the horizontal notebook's view");
+        view.scrollToPage(2);
+        QCoreApplication::processEvents();
+        if (view.currentPageIndex() != 2) return fail("stale view restore overrode a page jump");
+        view.setDocument(nullptr);
+        if (!a->movePage(1, 2)) return fail("could not move the saved anchor page");
+        view.setDocument(a.get());
+        if (view.currentPageIndex() != 2 || !near(view.currentCenterPosition() - view.pagePosition(2), {350, 420}))
+            return fail("the saved position did not follow the page UUID");
+
+        auto edge = Document::createNew("Edgeless", Document::Mode::Edgeless);
+        view.setDocument(edge.get());
+        const qreal zoom = 2.4;
+        view.setZoomLevel(zoom);
+        view.setPanOffset(-QPointF(view.width() / 2.0, view.height() / 2.0) / zoom);
+        const QString edgePath = temp.filePath("Edgeless.snb");
+        if (!view.syncPositionToDocument() || !edge->saveBundle(edgePath)) return fail("could not save canvas");
+        view.setDocument(nullptr);
+        edge = Document::loadBundle(edgePath);
+        if (!edge) return fail("could not reopen canvas");
+        view.setDocument(edge.get());
+        if (view.horizontalPageTurning() || !qFuzzyCompare(view.zoomLevel(), zoom)
+            || !near(view.currentCenterPosition(), {})) return fail("canvas zoom or origin was not restored");
+
+        auto legacy = Document::createNew("Legacy");
+        legacy->addPage();
+        legacy->addPage();
+        legacy->lastAccessedPage = 2;
+        view.setDocument(legacy.get());
+        if (view.horizontalPageTurning() || view.currentPageIndex() != 2)
+            return fail("older notebook lost its legacy last-page field");
+        view.setDocument(nullptr);
+        printf("  Notebook view persistence: horizontal, vertical, legacy and edgeless passed\n");
+        return true;
+    }
+
+    static bool testHorizontalPagingAndPenPressure() {
+        auto fail = [](const char* reason) {
+            printf("  testHorizontalPagingAndPenPressure: %s\n", reason);
+            return false;
+        };
+        auto doc = Document::createNew("Horizontal paging test");
+        doc->addPage();
+        doc->addPage();
+        const QSizeF paper[] = {{480, 600}, {600, 420}, {510, 700}};
+        for (int i = 0; i < 3; ++i) doc->setPageSize(i, paper[i]);
+        DocumentViewport viewport;
+        viewport.resize(400, 450);
+        viewport.setDocument(doc.get());
+        viewport.setZoomLevel(1.0);
+        viewport.setAutoLayoutEnabled(true);
+        viewport.scrollToPage(1);
+        const qreal verticalY = viewport.pagePosition(1).y();
+        viewport.setHorizontalPageTurning(true);
+        const QRectF first = viewport.pageRect(0);
+        const QRectF second = viewport.pageRect(1);
+        const QRectF third = viewport.pageRect(2);
+        if (!viewport.horizontalPageTurning() || verticalY <= 0 || viewport.currentPageIndex() != 1
+            || second.left() != first.right() + viewport.pageGap()
+            || third.left() != second.right() + viewport.pageGap()
+            || first.center().y() != second.center().y() || second.center().y() != third.center().y()
+            || viewport.visiblePages() != QVector<int>{1}
+            || viewport.pageAtPoint(second.center()) != 1
+            || viewport.pageAtPoint(QPointF(second.center().x(), second.top() - 1)) != -1
+            || viewport.pageAtPoint(QPointF(first.right() + viewport.pageGap() / 2.0, first.center().y())) != -1) {
+            return fail("horizontal geometry, visibility, or page hit was incorrect");
+        }
+
+        QLineF indicator;
+        if (viewport.dropInsertIndexAt(viewport.documentToViewport(QPointF(second.right() - 5,
+                second.center().y())), indicator) != 2 || indicator.dx() != 0) {
+            return fail("horizontal insertion target was incorrect");
+        }
+        QKeyEvent next(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        QApplication::sendEvent(&viewport, &next);
+        if (viewport.currentPageIndex() != 2) return fail("right arrow did not turn page");
+        QApplication::sendEvent(&viewport, &next);
+        if (viewport.currentPageIndex() != 2) return fail("right arrow wrapped at last page");
+        const QPointF cursor(200, 200);
+        QWheelEvent prev(cursor, cursor, QPoint(), QPoint(0, 120), Qt::NoButton,
+                         Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&viewport, &prev);
+        if (viewport.currentPageIndex() != 1) return fail("mouse wheel did not turn page");
+        viewport.setHorizontalScrollFraction(1.0);
+        if (viewport.currentPageIndex() != 2) return fail("horizontal scrollbar did not navigate");
+        viewport.scrollToPositionOnPage(1, QPointF(-1, 0.5));
+        if (viewport.currentPageIndex() != 1) return fail("page-position link did not navigate");
+        viewport.navigateToPosition(doc->page(2)->uuid, QPointF(255, 500));
+        if (viewport.currentPageIndex() != 2 || !viewport.visibleRect().contains(third.topLeft() + QPointF(255, 500))) {
+            return fail("position navigation did not show the requested page and position");
+        }
+
+        viewport.scrollToPage(2);
+        viewport.setCurrentTool(ToolType::Pen);
+        viewport.setPenThickness(8);
+        viewport.setPenMinStrokeWidth(0.3);
+        auto writeStroke = [&](int percent, const QPointF& start) {
+            viewport.setPenPressureSensitivity(percent);
+            QPointF pagePoint = start;
+            for (auto type : {PointerEvent::Press, PointerEvent::Move, PointerEvent::Release}) {
+                PointerEvent event;
+                event.type = type;
+                event.source = PointerEvent::Stylus;
+                event.button = Qt::LeftButton;
+                event.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+                event.pressure = type == PointerEvent::Release ? 0.0 : 0.25;
+                event.viewportPos = viewport.documentToViewport(third.topLeft() + pagePoint);
+                event.pageHit = viewport.viewportToPage(event.viewportPos);
+                viewport.handlePointerEvent(event);
+                pagePoint.rx() += 40;
+            }
+        };
+        writeStroke(100, QPointF(160, 120));
+        writeStroke(200, QPointF(160, 150));
+        auto* layer = doc->page(2)->activeLayer();
+        if (layer->strokeCount() != 2 || doc->page(0)->activeLayer()->strokeCount() != 0
+            || doc->page(1)->activeLayer()->strokeCount() != 0) return fail("ink landed on the wrong page");
+        const auto& strokes = layer->strokes();
+        for (int i = 0; i < 2; ++i) {
+            const qreal expected = i == 0 ? 0.25 : 0.5;
+            const auto& points = strokes[i].points;
+            if (points.size() != 2 || points.first().pos.x() != 160 || points.last().pos.x() != 200
+                || !qFuzzyCompare(points.first().pressure, expected) || !qFuzzyCompare(points.last().pressure, expected)) {
+                return fail("pressure was not applied exactly once, or release was recorded as a point");
+            }
+        }
+        viewport.undo();
+        if (layer->strokeCount() != 1) return fail("could not undo stroke in horizontal mode");
+        viewport.redo();
+        if (layer->strokeCount() != 2) return fail("could not redo stroke in horizontal mode");
+
+        viewport.resize(1100, 500);
+        viewport.checkAutoLayout();
+        if (!viewport.horizontalPageTurning()) return fail("automatic columns overrode horizontal mode");
+        viewport.scrollToPage(2);
+        viewport.setHorizontalPageTurning(false);
+        if (viewport.layoutMode() != LayoutMode::TwoColumn || viewport.currentPageIndex() != 2
+            || viewport.pagePosition(2).y() <= 0) return fail("vertical restore lost page or auto layout");
+        for (int i = 0; i < 3; ++i) {
+            if (doc->pageSizeAt(i) != paper[i]) return fail("switching mutated paper size");
+        }
+        QTemporaryDir bundle;
+        if (!bundle.isValid() || !doc->saveBundle(bundle.path())) return fail("could not save the test notebook");
+        auto reopened = Document::loadBundle(bundle.path());
+        if (!reopened || reopened->pageSizeAt(2) != paper[2] || reopened->page(2)->activeLayer()->strokeCount() != 2) {
+            return fail("saved notebook lost page dimensions or ink");
+        }
+        auto edgeless = Document::createNew("Edgeless", Document::Mode::Edgeless);
+        viewport.setDocument(edgeless.get());
+        viewport.setHorizontalPageTurning(true);
+        if (viewport.horizontalPageTurning()) return fail("edgeless canvas accepted paged layout");
+        viewport.setDocument(nullptr);
+        return true;
+    }
+
+    static bool testUnevenPenStrokeTipOutline() {
+        // Typical abrupt slowdown before lift: a long span then two points
+        // close together. The old uniform spline passed x=108 on this data
+        // then doubled back to x=101, crossing the outline at the tip.
+        VectorStroke stroke;
+        stroke.baseThickness = 8;
+        const qreal x[] = {12, 100, 101};
+        const qreal pressure[] = {0.65, 0.55, 0.15};
+        for (int i = 0; i < 3; ++i) {
+            StrokePoint pt;
+            pt.pos = QPointF(x[i], 30);
+            pt.pressure = pressure[i];
+            stroke.points.append(pt);
+        }
+        const QPainterPath outline = VectorLayer::buildStrokeOutline(stroke);
+        return !outline.isEmpty() && outline.boundingRect().right() <= 101.601
+            && outline.contains(QPointF(101.4, 30));
+    }
+
+
+    static bool testRetracedPenStrokeTipCoverage() {
+        // A real pen can move back over its own line just before lift. With
+        // the old global ribbon, this sequence left an angular tip with bare
+        // pixels inside the swept brush (even after fixing spline overshoot).
+        VectorStroke stroke;
+        stroke.baseThickness = 16;
+        for (const QPointF point : {QPointF(30, 10), QPointF(30, 37), QPointF(30, 68),
+                                   QPointF(30, 64), QPointF(31, 61)}) {
+            StrokePoint sample;
+            sample.pos = point;
+            sample.pressure = 1;
+            stroke.points.append(sample);
+        }
+        stroke.updateBoundingBox();
+        auto render = [&](int opacity) {
+            stroke.color = QColor(0, 0, 0, opacity);
+            QImage image(64, 84, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            VectorLayer::renderStroke(painter, stroke);
+            painter.end();
+            return image;
+        };
+        for (int opacity : {128, 255}) {
+            const QImage image = render(opacity);
+            for (int y = 54; y <= 73; ++y) {
+                for (int x = 27; x <= 33; ++x) {
+                    if (qAlpha(image.pixel(x, y)) != opacity) return false;
+                }
+            }
+            if (qAlpha(image.pixel(30, 75)) < opacity / 2 || qAlpha(image.pixel(30, 77)) != 0) return false;
+        }
+        return true;
+    }
+
+    static bool testFoldedTipKeepsCompactRibbon() {
+        // A fold at the very end must not make hundreds of otherwise smooth
+        // samples into separate brush circles. Test geometry size, not wall
+        // time, so this regression also runs reliably on slower devices.
+        VectorStroke stroke;
+        stroke.baseThickness = 10;
+        for (int i = 0; i < 192; ++i) {
+            const qreal x = 12.0 + i * 2.0;
+            stroke.points.append({QPointF(x, 20 + 0.001 * i * i), 0.75, 0});
+        }
+        const QPointF end = stroke.points.last().pos;
+        stroke.points.append({end + QPointF(7.0, 1.2), 0.75, 0});
+        stroke.points.append({end + QPointF(4.0, 1.0), 0.74, 0});
+        stroke.points.append({end + QPointF(1.0, 0.2), 0.70, 0});
+        const QPainterPath outline = VectorLayer::buildStrokeOutline(stroke);
+        const bool compact = outline.elementCount() < 14 * stroke.points.size();
+        const bool covered = outline.contains(stroke.points[80].pos)
+            && outline.contains(end + QPointF(9.0, 1.0))
+            && !outline.contains(end + QPointF(12.0, 1.0));
+        if (!compact || !covered) {
+            printf("  Folded tip lost brush coverage or expanded the whole stroke (%d elements)\n",
+                   outline.elementCount());
+        }
+        return compact && covered;
+    }
+
+    static bool testFitPagePreviews() {
+        const auto fail = [](const char* reason) {
+            printf("  testFitPagePreviews: %s\n", reason);
+            return false;
+        };
+        QTemporaryDir temp;
+        auto doc = Document::createNew("Fit page previews");
+        for (int i = 1; i < 8; ++i) doc->addPage();
+        const QColor paper(70, 190, 105);
+        const QColor updatedPaper(230, 160, 70);
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            doc->setPageSize(i, QSizeF(410, 380));
+            doc->page(i)->backgroundType = Page::BackgroundType::None;
+            doc->page(i)->backgroundColor = i == 4 ? paper : QColor(Qt::white);
+        }
+        const auto addInk = [&](std::initializer_list<qreal> xs, qreal y, qreal thickness) {
+            VectorStroke ink;
+            ink.color = Qt::black;
+            ink.baseThickness = thickness;
+            for (qreal x : xs) {
+                StrokePoint point;
+                point.pos = QPointF(x, y);
+                point.pressure = 1;
+                ink.points.append(point);
+            }
+            ink.updateBoundingBox();
+            doc->page(4)->activeLayer()->addStroke(ink);
+        };
+        addInk({90, 130, 170}, 70, 14);
+        addInk({122, 130, 138}, 82, 4); // Off-screen at the start of the high-zoom drag.
+        const auto path = temp.filePath(QStringLiteral("fit.snb"));
+        if (!doc->saveBundle(path)) return fail("could not save fixture");
+        doc = Document::loadBundle(path);
+        if (!doc || doc->isPageLoaded(4)) return fail("fixture was not lazy-loaded");
+
+        DocumentViewport view;
+        view.resize(340, 280);
+        view.setDocument(doc.get());
+        view.setAutoLayoutEnabled(false);
+        view.show();
+        QCoreApplication::processEvents();
+        view.setZoomLevel(1.0);
+        view.scrollToPage(3);
+        const auto waitUntil = [&](auto predicate) {
+            QElapsedTimer time;
+            time.start();
+            while (time.elapsed() < 3500) {
+                QCoreApplication::processEvents();
+                if (predicate()) return true;
+                QThread::msleep(3);
+            }
+            return false;
+        };
+        const auto ready = [&](int a, int b) { return view.pagePreview(a) && view.pagePreview(b); };
+        const auto idle = [&] { return !view.m_pagePreviewTimer->isActive() && !view.m_pagePreviewJob; };
+        if (!waitUntil([&] { return ready(3, 4) && view.pagePreview(2); })) return fail("current or one of the neighbors is missing");
+        if (doc->isPageLoaded(4) || doc->isPageLoaded(2) || doc->isPageLoaded(5))
+            return fail("worker touched live off-screen pages");
+        if (view.pagePreview(1) || view.pagePreview(5)) return fail("prefetched beyond the adjacent pages");
+        const QImage preview = *view.pagePreview(4);
+        const qreal fit = 280.0 / 380;
+        const qreal dpr = view.devicePixelRatioF();
+        const auto px = [=](QPointF point) { return (point * dpr).toPoint(); };
+        if (preview.size() != (QSizeF(410, 380) * (fit * dpr)).toSize()
+            || preview.size() != view.pagePreview(3)->size()) return fail("wrong fit-page device pixel size");
+        if (preview.pixelColor(px(QPointF(130, 70) * fit)).red() > 10
+            || preview.pixelColor(px(QPointF(130, 120) * fit)) != paper)
+            return fail("backing image missed page color or ink");
+
+        view.beginPanGesture();
+        view.updatePanGesture(QPointF(0, view.pagePosition(4).y() - view.panOffset().y()));
+        const QImage moved = view.grab().toImage();
+        const QPointF neighbor = view.pagePosition(4) - view.m_gesture.targetPan;
+        if (moved.pixelColor(px(neighbor + QPointF(130, 70))).red() > 10
+            || moved.pixelColor(px(neighbor + QPointF(130, 120))) != paper)
+            return fail("pan did not draw the prepared neighboring page");
+        view.endPanGesture();
+        if (!waitUntil([&] { return ready(4, 5) && view.pagePreview(3); }) || view.pagePreview(2)
+            || view.pagePreview(4)->cacheKey() != preview.cacheKey())
+            return fail("neighbor was not promoted and next page prefetched");
+
+        const auto nextKey = view.pagePreview(5)->cacheKey();
+        const auto pageOrigin = view.pagePosition(4);
+        const auto start = pageOrigin + QPointF(110, 35);
+        view.setZoomLevel(8.0);
+        view.setPanOffset(start);
+        if (!waitUntil(idle) || !ready(4, 5) || view.pagePreview(5)->cacheKey() != nextKey
+            || view.pagePreview(4)->cacheKey() != preview.cacheKey())
+            return fail("800% zoom changed or disabled the fit-page backing images");
+
+        const QPointF pivot(170, 140);
+        view.beginZoomGesture(pivot);
+        view.updateZoomGesture(0.5, pivot);
+        const QImage shrunk = view.grab().toImage();
+        if (shrunk.pixelColor(px(pivot * 0.5 + QPointF(20, 47) * 4)).red() > 10)
+            return fail("zoom exposed strip did not use the same transform as the cached frame");
+        view.endZoomGesture();
+        view.setZoomLevel(8.0);
+        view.setPanOffset(start);
+        if (!waitUntil(idle) || !view.pagePreview(4)) return fail("cache missing before high-zoom pan");
+
+        // Simulate a just-edited page. Its old preview can safely fill only
+        // the exposed strip until an idle refresh; the retained frame stays sharp.
+        doc->page(4)->backgroundColor = updatedPaper;
+        doc->markPageDirty(4);
+        emit view.documentModified();
+        if (view.pagePreview(4) || !view.pagePreview(4, DocumentViewport::PagePreviewUse::ExposedStrip))
+            return fail("was not preserving the last completed image only for exposed strips");
+        view.beginPanGesture();
+        view.updatePanGesture(QPointF(0, 20));
+        const QImage dragged = view.grab().toImage();
+        const auto inView = [&](QPointF pagePoint, QPointF pan) { return px((pageOrigin + pagePoint - pan) * 8); };
+        const auto target = view.m_gesture.targetPan;
+        if (dragged.pixelColor(inView(QPointF(130, 59), target)) != updatedPaper
+            || dragged.pixelColor(inView(QPointF(130, 82), target)).red() > 10
+            || dragged.pixelColor(inView(QPointF(130, 87), target)) != paper)
+            return fail("800% drag overwrote the retained frame or missed off-screen ink");
+        view.endPanGesture();
+        if (view.grab().toImage().pixelColor(inView(QPointF(130, 87), view.panOffset())) != updatedPaper)
+            return fail("settled frame did not return to the precise renderer");
+        if (!waitUntil([&] { return view.pagePreview(4); }) || view.pagePreview(4)->cacheKey() == preview.cacheKey())
+            return fail("modified page did not refresh after idle");
+
+        view.resize(400, 320);
+        if (!waitUntil([&] { return ready(4, 5); })
+            || view.pagePreview(4)->size() != (QSizeF(410, 380) * (320.0 / 380 * dpr)).toSize())
+            return fail("resize did not update fit resolution");
+        view.setZoomLevel(1.0);
+        view.scrollToPage(2);
+        if (!waitUntil([&] { return ready(2, 1) && view.pagePreview(3); })) return fail("missing preview after reversing direction");
+        view.scrollToPage(0);
+        if (!waitUntil([&] { return ready(0, 1); }) || view.m_pagePreviews.size() != 2) return fail("did not handle first page boundary");
+
+        view.setHorizontalPageTurning(true);
+        view.scrollToPage(2);
+        if (!waitUntil([&] { return ready(2, 3) && view.pagePreview(1); })) return fail("horizontal neighbors were not prepared");
+        view.scrollToPage(5);
+        view.preparePagePreviews();
+        view.setDocument(nullptr);
+        if (!waitUntil([&] { return !view.m_pagePreviewJob; })
+            || !view.m_pagePreviews.isEmpty())
+            return fail("old document rendered after switch");
+        printf("  Fit page previews: both neighbors, 800%% pan/zoom, preserved frame, exact on settle\n");
+        return true;
+    }
+
+
+    static bool testVisibleRangePagePreviews() {
+        auto fail = [](const char* reason) {
+            printf("  testVisibleRangePagePreviews: %s\n", reason);
+            return false;
+        };
+        for (bool horizontal : {false, true}) {
+            auto doc = Document::createNew("Visible range previews");
+            for (int i = 1; i < 8; ++i) doc->addPage();
+            for (int i = 0; i < doc->pageCount(); ++i) {
+                doc->setPageSize(i, QSizeF(230, 250));
+                doc->page(i)->backgroundType = Page::BackgroundType::None;
+                doc->page(i)->backgroundColor = QColor(30 + i * 15, 110, 160);
+            }
+            DocumentViewport view;
+            view.resize(horizontal ? QSize(600, 240) : QSize(400, 600));
+            view.setAutoLayoutEnabled(false);
+            view.setDocument(doc.get());
+            view.setHorizontalPageTurning(horizontal);
+            view.show();
+            QCoreApplication::processEvents();
+            view.setZoomLevel(1.0);
+            const auto place = [&](int first) {
+                const QPointF p = view.pagePosition(first);
+                view.setPanOffset(horizontal ? p + QPointF(30, 5)
+                                             : QPointF(view.panOffset().x(), p.y() + 30));
+            };
+            const auto waitForRange = [&](int first, int last) {
+                QElapsedTimer time;
+                time.start();
+                while (time.elapsed() < 3500) {
+                    QCoreApplication::processEvents();
+                    if (!view.m_pagePreviewTimer->isActive() && !view.m_pagePreviewJob) {
+                        if (view.m_pagePreviews.size() != last - first + 1) return false;
+                        for (int index = first; index <= last; ++index) {
+                            if (!view.pagePreview(index)) return false;
+                        }
+                        return true;
+                    }
+                    QThread::msleep(3);
+                }
+                return false;
+            };
+            place(2);
+            if (view.visiblePages() != QVector<int>{2, 3, 4}
+                || view.visibleRect().contains(view.pageRect(2))
+                || view.visibleRect().contains(view.pageRect(4))) {
+                return fail("fixture did not show three pages with partial pages at both ends");
+            }
+            if (!waitForRange(1, 5)) return fail("previews did not surround the visible range");
+            const qreal dpr = view.devicePixelRatioF();
+            const QSizeF displayed = view.pageRect(2).size() * (view.zoomLevel() * dpr);
+            const QSize compact = view.pagePreview(2)->size();
+            for (int index = 1; index <= 5; ++index) {
+                const QSize raster = view.pagePreview(index)->size();
+                if (raster.width() > std::ceil(0.7 * displayed.width())
+                    || raster.height() > std::ceil(0.7 * displayed.height())) {
+                    return fail("three visible pages did not lower previews below displayed pixel size");
+                }
+            }
+
+            // Move one page backwards before releasing: the previous page
+            // should already be drawn from its backing raster.
+            view.beginPanGesture();
+            const QPointF movement = view.pagePosition(1) - view.pagePosition(2);
+            view.updatePanGesture(movement);
+            const auto frame = view.grab().toImage();
+            const auto sample = (view.pageRect(1).center() - view.m_gesture.targetPan) * view.devicePixelRatioF();
+            if (!frame.rect().contains(sample.toPoint())
+                || frame.pixelColor(sample.toPoint()) != doc->page(1)->backgroundColor) {
+                return fail("backward drag did not draw the previous page's preview");
+            }
+            const auto reused = view.pagePreview(1)->cacheKey();
+            view.endPanGesture();
+            if (!waitForRange(0, 4) || view.pagePreview(1)->cacheKey() != reused)
+                return fail("moving the visible range discarded a usable preview or kept a distant page");
+
+            view.setZoomLevel(2.0);
+            place(2);
+            if (view.visiblePages() != QVector<int>{2, 3} || !waitForRange(1, 4))
+                return fail("fixture did not reach the two-page preview tier");
+            const QSize normal = view.pagePreview(2)->size();
+            if (normal.width() <= compact.width() || normal.height() <= compact.height())
+                return fail("fewer than three visible pages did not restore normal fit resolution");
+        }
+        printf("  Visible range previews: both edges of a multi-page viewport, horizontal and vertical\n");
+        return true;
+    }
+
+    static bool testHorizontalGutterPreviews() {
+        auto fail = [](const char* reason) {
+            printf("  testHorizontalGutterPreviews: %s\n", reason);
+            return false;
+        };
+        auto doc = Document::createNew("Horizontal gutter");
+        for (int i = 1; i < 7; ++i) doc->addPage();
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            doc->setPageSize(i, QSizeF(430, 380));
+            doc->page(i)->backgroundType = Page::BackgroundType::None;
+            doc->page(i)->backgroundColor = QColor(55 + i * 20, 110, 160);
+        }
+        DocumentViewport view;
+        view.resize(360, 280);
+        view.setAutoLayoutEnabled(false);
+        view.setDocument(doc.get());
+        view.setHorizontalPageTurning(true);
+        view.show();
+        QCoreApplication::processEvents();
+        const QPointF gutter((view.pageRect(2).right() + view.pageRect(3).left()) / 2,
+                             view.pageRect(2).center().y());
+        const auto centerAtGap = [&] { view.setPanOffset(gutter - QPointF(view.visibleRect().width() / 2,
+                                                                          view.visibleRect().height() / 2)); };
+        const auto waitForReady = [&] {
+            QElapsedTimer time;
+            time.start();
+            while (time.elapsed() < 3500) {
+                QCoreApplication::processEvents();
+                if (!view.m_pagePreviewTimer->isActive() && !view.m_pagePreviewJob
+                    && view.pagePreview(2) && view.pagePreview(3)) return true;
+                QThread::msleep(3);
+            }
+            return false;
+        };
+        view.setZoomLevel(0.37);
+        centerAtGap();
+        if (view.visiblePages().size() < 3 || !waitForReady()) return fail("compact backing not ready");
+        const auto leftKey = view.pagePreview(2)->cacheKey();
+        const auto rightKey = view.pagePreview(3)->cacheKey();
+
+        view.setZoomLevel(1.0);
+        centerAtGap();
+        if (view.visiblePages() != QVector<int>{2, 3}
+            || view.visibleRect().contains(view.pageRect(2)) || view.visibleRect().contains(view.pageRect(3))) {
+            return fail("fixture was not centered on two partially visible pages");
+        }
+        view.m_scrollSettleTimer->stop();
+        view.onScrollSettled();
+        view.m_pagePreviewTimer->stop();
+        view.preparePagePreviews();
+        if (!view.m_pagePreviews.value(2).attemptedRevision || view.m_pagePreviews.value(1).attemptedRevision
+            || view.m_pagePreviews.value(4).attemptedRevision) {
+            return fail("the clipped pages were not prioritized over off-screen neighbors");
+        }
+        const auto left = view.pagePreview(2, DocumentViewport::PagePreviewUse::Scrolling);
+        const auto right = view.pagePreview(3, DocumentViewport::PagePreviewUse::Scrolling);
+        if (!left || !right || left->cacheKey() != leftKey || right->cacheKey() != rightKey
+            || view.pagePreview(2) || view.pagePreview(3)) {
+            return fail("changing preview tiers discarded a clipped page's backing image");
+        }
+        // Don't let the replacement job deliver its result between the two
+        // drags. The already available backing must fill both exposed strips.
+        view.beginPanGesture();
+        view.updatePanGesture(QPointF(-100, 0));
+        const qreal dpr = view.devicePixelRatioF();
+        const auto sample = [&](int x) {
+            return view.grab().toImage().pixelColor((QPointF(x, view.height() / 2) * dpr).toPoint());
+        };
+        if (sample(40) != doc->page(2)->backgroundColor)
+            return fail("hidden part of the left page was blank during the drag");
+        view.updatePanGesture(QPointF(200, 0));
+        if (sample(view.width() - 40) != doc->page(3)->backgroundColor)
+            return fail("hidden part of the right page was blank during the drag");
+        view.endPanGesture();
+        printf("  Horizontal gutter: both clipped pages keep backing images across a preview tier change\n");
+        return true;
+    }
+
+    static bool testEdgelessCanvasPreview() {
+        const auto fail = [](const char* reason) {
+            printf("  testEdgelessCanvasPreview: %s\n", reason);
+            return false;
+        };
+        QTemporaryDir temp;
+        auto doc = Document::createNew("Canvas overview", Document::Mode::Edgeless);
+        const QColor paper(220, 230, 246);
+        const QColor edited(244, 221, 176);
+        doc->defaultBackgroundColor = paper;
+        doc->defaultBackgroundType = Page::BackgroundType::None;
+        Page* tile = doc->getOrCreateTile(1, -1);
+        VectorStroke stroke;
+        stroke.color = Qt::black;
+        stroke.baseThickness = 15;
+        for (qreal x : {8.0, 30.0, 52.0}) {
+            StrokePoint point;
+            point.pos = QPointF(x, 930);
+            point.pressure = 1;
+            stroke.points.append(point);
+        }
+        stroke.updateBoundingBox();
+        tile->activeLayer()->addStroke(stroke);
+        doc->markTileDirty({1, -1});
+        const QString path = temp.filePath(QStringLiteral("canvas.snb"));
+        if (!doc->saveBundle(path)) return fail("could not save fixture");
+        doc = Document::loadBundle(path);
+        if (!doc || doc->isTileLoaded({1, -1})) return fail("fixture tile was not cold");
+        DocumentViewport view;
+        view.resize(340, 280);
+        view.setDocument(doc.get());
+        view.show();
+        QCoreApplication::processEvents();
+        view.setZoomLevel(1.0);
+        const QPointF start(520, -180);
+        view.setPanOffset(start);
+        const auto waitUntil = [&](auto predicate) {
+            QElapsedTimer time;
+            time.start();
+            while (time.elapsed() < 3500) {
+                QCoreApplication::processEvents();
+                if (predicate()) return true;
+                QThread::msleep(3);
+            }
+            return false;
+        };
+        if (!waitUntil([&] { return !view.m_canvasPreview.isNull(); })) return fail("no canvas overview");
+        if (doc->isTileLoaded({1, -1})) return fail("background read populated the live tile cache");
+        if (view.m_canvasPreviewBounds != QRectF(265, -390, 850, 700)
+            || view.m_canvasPreview.size() != (QSizeF(340, 280) * view.devicePixelRatioF()).toSize())
+            return fail("not 250% of the viewport at bounded device resolution");
+
+        doc->defaultBackgroundColor = edited;
+        doc->markModified();
+        emit view.documentModified();
+        view.beginPanGesture();
+        view.updatePanGesture(QPointF(215, 0));
+        const QImage dragged = view.grab().toImage();
+        const auto colorAt = [&](const QImage& image, qreal x, qreal y) {
+            return image.pixelColor((QPointF(x, y) * view.devicePixelRatioF()).toPoint());
+        };
+        if (colorAt(dragged, 20, 100) != edited || colorAt(dragged, 220, 100) != paper
+            || colorAt(dragged, 319, 86).red() > 15)
+            return fail("drag did not preserve the exact frame and reveal cold ink");
+        if (doc->isTileLoaded({1, -1})) return fail("gesture started live tile loading");
+        view.endPanGesture();
+        const QImage exact = view.grab().toImage();
+        if (colorAt(exact, 220, 100) != edited || !doc->isTileLoaded({1, -1}))
+            return fail("did not return to precise tile rendering on settle");
+        if (!waitUntil([&] { return view.m_canvasPreviewRevision == doc->contentRevision(); })
+            || view.m_canvasPreviewBounds.center() != view.visibleRect().center())
+            return fail("overview not refreshed around settled viewport");
+
+        // The public wheel/scrollbar route should also use the prepared overview.
+        view.setPanOffset(view.panOffset() + QPointF(205, 0));
+        if (colorAt(view.grab().toImage(), 114, 86).red() > 25)
+            return fail("immediate scroll did not show cached ink");
+        view.setDocument(nullptr);
+        if (!view.m_canvasPreview.isNull()) return fail("switching notes retained the overview");
+        printf("  Edgeless: 250%% viewport backing, cold tile, exact frame retained and redrawn\n");
+        return true;
+    }
+
+
     static bool runUnitTests() {
         printf("\n=== DocumentViewport Unit Tests ===\n\n");
         
@@ -7021,6 +7713,15 @@ public:
         runTest(testViewportCreation, "testViewportCreation");
         runTest(testZoomBounds, "testZoomBounds");
         runTest(testLayoutEngine, "testLayoutEngine");
+        runTest(testNotebookViewPersistence, "testNotebookViewPersistence");
+        runTest(testHorizontalPagingAndPenPressure, "testHorizontalPagingAndPenPressure");
+        runTest(testUnevenPenStrokeTipOutline, "testUnevenPenStrokeTipOutline");
+        runTest(testRetracedPenStrokeTipCoverage, "testRetracedPenStrokeTipCoverage");
+        runTest(testFoldedTipKeepsCompactRibbon, "testFoldedTipKeepsCompactRibbon");
+        runTest(testFitPagePreviews, "testFitPagePreviews");
+        runTest(testVisibleRangePagePreviews, "testVisibleRangePagePreviews");
+        runTest(testHorizontalGutterPreviews, "testHorizontalGutterPreviews");
+        runTest(testEdgelessCanvasPreview, "testEdgelessCanvasPreview");
         runTest(testAddPageButton, "testAddPageButton");
         runTest(testCoordinateTransforms, "testCoordinateTransforms");
         runTest(testPageHitDetection, "testPageHitDetection");

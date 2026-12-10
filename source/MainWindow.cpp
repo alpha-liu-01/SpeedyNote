@@ -11,6 +11,7 @@
 #include "ui/sidebars/LeftSidebarContainer.h" // Phase S3: Left sidebar container
 #include "ui/sidebars/PagePanel.h" // Page Panel: Task 5.1
 #include "ui/DebugOverlay.h"        // Debug overlay (toggle with F12)
+#include "ui/PenBox.h"
 #include "ui/StyleLoader.h"         // QSS stylesheet loader
 // Phase D: Subtoolbar includes
 #include "ui/subtoolbars/PenSubToolbar.h"
@@ -35,16 +36,20 @@
 #include "objects/TextBoxObject.h"
 #include <QMetaObject>                 // OCR queued invocations
 #include "ui/dialogs/BatchExportDialog.h"
+#include "batch/BatchOperations.h"
 #include "pdf/MuPdfExporter.h"                 // Phase 8: PDF export engine
 #include <QClipboard>  // For clipboard signal connection
 #include <algorithm>   // Phase M.4: For std::sort in searchMarkdownNotes
+#include <utility>     // For std::exchange
 #include <cmath>       // For std::floor in renderEdgelessThumbnail
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QScreen>
 #include <QApplication>
 #ifdef Q_OS_WIN
-#include <windows.h>  // For MSG struct in nativeEvent (theme change detection)
+#include <windows.h>
+#include <windowsx.h>  // GET_X_LPARAM / GET_Y_LPARAM (signed screen coordinates)
+#include <tpcshrd.h>  // Tablet gesture feedback flags
 #endif
 #include <QGuiApplication>
 #include <QLineEdit>
@@ -62,6 +67,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QImage>
+#include <QIcon>
 #include <QAbstractSpinBox>
 #include <QSpinBox>
 #include <QInputDialog>
@@ -77,7 +83,6 @@
 #include <QDebug>
 #include <QInputMethod>
 #include <QPropertyAnimation>  // Phase P.4.5: Smooth window transitions
-#include <QWindow>             // For windowHandle()->setWindowState() in transitions
 #include <QInputMethodEvent>
 #include <QLocale>
 #include <QSet>
@@ -212,10 +217,13 @@ void setupLinuxSignalHandlers() {
 MainWindow::MainWindow(QWidget *parent) 
     : QMainWindow(parent), localServer(nullptr) {
 
-    // Initial fallback before widgets are wired; the canonical title comes
-    // from updateWindowTitle() at the end of the ctor and on every active-
-    // viewport / current-tab change thereafter.
+    // Keep the native Windows caption above the in-app toolbar. Qt hides
+    // the entire window frame during fullscreen.
+#ifdef Q_OS_WIN
+    setWindowTitle(QStringLiteral("SpeedyNote+[*]"));
+#else
     setWindowTitle(QStringLiteral("SpeedyNote"));
+#endif
 
     // Before anything can realise this window: on HarmonyOS it has to be a
     // sub-window of the Launcher rather than an ability instance of its own, or
@@ -253,8 +261,7 @@ MainWindow::MainWindow(QWidget *parent)
             // page is not dirty and autosave persists the pre-edit text.
             commitAllInlineTextEdits();
 
-            // Sync positions for all documents before auto-save
-            // This ensures lastAccessedPage/edgeless position is saved
+            // Persist each notebook's view independently before content autosave.
             syncAllDocumentPositions();
             
             if (m_documentManager) {
@@ -338,9 +345,8 @@ MainWindow::MainWindow(QWidget *parent)
         }
 
         // Smart tool auto-switch: consume override when user activates the overridden viewport
-        if (m_toolOverrideViewport == vp) {
-            m_toolOverrideViewport = nullptr;
-        }
+        const bool keepClipboardTool = vp && m_toolOverrideViewport == vp;
+        if (keepClipboardTool) m_toolOverrideViewport = nullptr;
         
         // Clear pan hold when viewport changes - revert old viewport's tool
         if (m_panHoldActive) {
@@ -355,16 +361,14 @@ MainWindow::MainWindow(QWidget *parent)
             hidePdfSearchBar();
         }
         
-        // Save/restore left sidebar tab selection per document tab
-        // IMPORTANT: Must be FIRST, before updatePagePanelForViewport() which modifies sidebar tabs
-        int newTabId = tabManager() ? tabManager()->currentTabId() : -1;
-        if (m_leftSidebar && newTabId != m_previousTabId) {
-            // Save current sidebar tab for previous document tab
-            if (m_previousTabId >= 0) {
-                m_sidebarTabStates[m_previousTabId] = m_leftSidebar->currentIndex();
-            }
-        }
-        
+        // TabManager blocks TabBar signals during insert/remove, so its active
+        // viewport notification also needs to refresh the count-based default.
+        updateTabBarVisibility();
+        const int newTabId = tabManager() ? tabManager()->currentTabId() : -1;
+        const bool tabChanged = newTabId != m_previousTabId;
+        if (tabChanged && m_connectedViewport)
+            captureSidebarPanel(m_connectedViewport->document());
+
         // Task 7.2: Save PagePanel scroll position for previous document tab
         // MUST be before updatePagePanelForViewport() which resets scroll via setDocument()
         if (m_pagePanel && m_previousTabId >= 0 && newTabId != m_previousTabId) {
@@ -373,6 +377,7 @@ MainWindow::MainWindow(QWidget *parent)
         
         // Phase 3.3: Connect scroll signals from current viewport
         connectViewportScrollSignals(vp);
+        applyRememberedTools(vp, keepClipboardTool);
         // REMOVED MW7.2: updateDialDisplay removed - dial functionality deleted
         
         // Sync viewport dark mode with current theme
@@ -420,19 +425,15 @@ MainWindow::MainWindow(QWidget *parent)
         // switches and active-pane focus changes in split view.
         updateWindowTitle();
         
-        // Restore left sidebar tab selection for new document tab
-        // IMPORTANT: Must be AFTER updatePagePanelForViewport() which modifies sidebar tabs
-        if (m_leftSidebar && newTabId != m_previousTabId) {
-            if (m_sidebarTabStates.contains(newTabId)) {
-                m_leftSidebar->setCurrentIndex(m_sidebarTabStates[newTabId]);
-            }
-        }
-        
+        // Outline / Pages may be inserted at different indices in each notebook.
+        if (tabChanged && vp) restoreSidebarPanel(vp->document());
+
         // Task 7.2: Restore PagePanel scroll position for new document tab
         // MUST be after updatePagePanelForViewport() which sets the new document
         if (m_pagePanel && newTabId != m_previousTabId) {
             m_pagePanel->restoreTabState(newTabId);
         }
+        m_previousTabId = newTabId;
     });
 
     // Per-pane currentTabDisplayChanged -> updateWindowTitle wiring.
@@ -476,17 +477,10 @@ MainWindow::MainWindow(QWidget *parent)
     wireTabTitleSignals();
     wireViewportTransferSignals();
 
-    // Auto-hide the tab bar container when only one notebook is open.
-    // The filename click in NavigationBar still toggles visibility as a
-    // manual override (last interaction wins until the next count transition).
-    if (QWidget* tbc = m_splitViewManager->tabBarContainer()) {
-        tbc->setVisible(false);
-    }
-    connect(m_splitViewManager, &SplitViewManager::totalTabCountChanged, this, [this](int total) {
-        if (QWidget* tbc = m_splitViewManager ? m_splitViewManager->tabBarContainer() : nullptr) {
-            tbc->setVisible(total >= 2);
-        }
-    });
+    // Until the user makes an explicit choice, show tabs only for multiple notebooks.
+    m_splitViewManager->tabBarContainer()->hide();
+    connect(m_splitViewManager, &SplitViewManager::totalTabCountChanged,
+            this, &MainWindow::updateTabBarVisibility);
 
     // ML-1 FIX: Connect tabCloseRequested to clean up Document when tab closes
     // SplitViewManager forwards this from both panes with the unique tab ID
@@ -498,24 +492,15 @@ MainWindow::MainWindow(QWidget *parent)
             }
         }
 
-        // Clean up subtoolbar per-tab state to prevent memory leak
-        if (m_toolbar && tabId >= 0) {
-            m_toolbar->clearTabState(tabId);
-        }
-        
         // Task 7.2: Clean up PagePanel scroll state for closed tab
         if (m_pagePanel && tabId >= 0) {
             m_pagePanel->clearTabState(tabId);
         }
         
-        // Clean up sidebar tab state for closed tab
-        if (tabId >= 0) {
-            m_sidebarTabStates.remove(tabId);
-        }
-        
         if (vp && m_documentManager) {
             Document* doc = vp->document();
             if (doc) {
+                autosavePositionOnlyChange(doc, vp);
                 // Phase P.4.6: Save page-0 thumbnail to NotebookLibrary before closing
                 // Only for paged documents that have been saved (have a bundle path)
                 QString bundlePath = m_documentManager->documentPath(doc);
@@ -611,7 +596,7 @@ MainWindow::MainWindow(QWidget *parent)
             return;
         }
         
-        autosavePositionOnlyChange(doc, vp);
+        syncDocumentPosition(doc, vp);
 
         const bool isUsingTemp = m_documentManager->isUsingTempBundle(doc);
         bool needsSavePrompt = false;
@@ -725,9 +710,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_palmRejectionActive) {
             m_palmRejectionActive = false;
             // Restore user's configured touch gesture mode
-            if (DocumentViewport* vp = currentViewport()) {
-                vp->setTouchGestureMode(touchGestureMode);
-            }
+            applyTouchGestureModeToViewports();
         }
     });
 #endif
@@ -1036,6 +1019,33 @@ void MainWindow::setupUi() {
         dlg.exec();
     });
 
+    auto* horizontalPaging = overflowMenu->addAction(tr("Horizontal Page Turning"));
+    horizontalPaging->setObjectName(QStringLiteral("horizontalPageTurningAction"));
+    horizontalPaging->setCheckable(true);
+    connect(overflowMenu, &QMenu::aboutToShow, this, [this, horizontalPaging]() {
+        const auto* vp = currentViewport();
+        horizontalPaging->setEnabled(vp && vp->document() && !vp->document()->isEdgeless());
+        horizontalPaging->setChecked(vp && vp->horizontalPageTurning());
+    });
+    connect(horizontalPaging, &QAction::triggered, this, [this](bool checked) {
+        if (auto* vp = currentViewport()) {
+            vp->setHorizontalPageTurning(checked);
+            m_splitViewManager->updateScrollBarDocumentMap(vp);
+            refreshSearchMarkers();
+            vp->setFocus(Qt::OtherFocusReason);
+        }
+    });
+
+#ifndef Q_OS_MACOS
+    // On macOS these actions are already shown in the native View menu.
+    auto* shortcuts = ShortcutManager::instance();
+    for (const auto& id : {QStringLiteral("zoom.in"), QStringLiteral("zoom.out")}) {
+        if (auto* action = shortcuts->action(id)) {
+            overflowMenu->addAction(action);
+        }
+    }
+#endif
+
     // MAC.6: body extracted to MainWindow::lockAllOcrText() so the macOS OCR
     // menu (which can't access this private inline lambda) shares one
     // implementation with the overflow menu via QMetaObject::invokeMethod.
@@ -1108,7 +1118,7 @@ void MainWindow::setupUi() {
     
     // MW2.2: Removed dial toolbar toggle
 
-    // Main layout: navigation bar -> tab bar -> toolbar -> canvas (vertical stack)
+    // Main layout: title/tool band, document tabs, and canvas.
     QWidget *container = new QWidget;
     container->setObjectName("container");
     QVBoxLayout *mainLayout = new QVBoxLayout(container);
@@ -1119,7 +1129,6 @@ void MainWindow::setupUi() {
     // Phase A: NavigationBar (Toolbar Extraction)
     // =========================================================================
     m_navigationBar = new NavigationBar(this);
-    // Filename label is seeded by updateWindowTitle() at end of ctor.
     mainLayout->addWidget(m_navigationBar);
     
     // Connect NavigationBar signals
@@ -1146,14 +1155,12 @@ void MainWindow::setupUi() {
         // Phase P.4.3: Show dropdown menu for new document options
         showAddMenu();
     });
-    connect(m_navigationBar, &NavigationBar::filenameClicked, this, [this]() {
-        // Toggle tab bar visibility
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "NavigationBar: Filename clicked - toggle tabs";
-#endif
-        if (m_splitViewManager && m_splitViewManager->tabBarContainer()) {
+    connect(m_navigationBar, &NavigationBar::tabsClicked, this, [this]() {
+        if (currentViewport() && m_splitViewManager->tabBarContainer()) {
             QWidget* tbc = m_splitViewManager->tabBarContainer();
-            tbc->setVisible(!tbc->isVisible());
+            const bool visible = tbc->isHidden();
+            tbc->setVisible(visible);
+            QSettings().setValue("ui/tabBarVisible", visible);
         }
     });
     connect(m_navigationBar, &NavigationBar::fullscreenToggled, this, [this]() {
@@ -1198,9 +1205,9 @@ void MainWindow::setupUi() {
     // =========================================================================
     // Phase B: Toolbar (Toolbar Extraction)
     // =========================================================================
-    m_toolbar = new Toolbar(this);
-    mainLayout->addWidget(m_toolbar);
-    
+    m_toolbar = new Toolbar(m_navigationBar);
+    m_navigationBar->setToolbar(m_toolbar);
+
     // Connect Toolbar signals
     connect(m_toolbar, &Toolbar::toolSelected, this, [this](ToolType tool) {
         if (m_panHoldActive) m_panHoldActive = false;
@@ -1208,6 +1215,7 @@ void MainWindow::setupUi() {
             if (m_toolOverrideViewport == vp)
                 m_toolOverrideViewport = nullptr;
             vp->setCurrentTool(tool);
+            rememberToolSelection(vp);
         }
     });
     connect(m_toolbar, &Toolbar::objectInsertModeSelected, this,
@@ -1220,6 +1228,7 @@ void MainWindow::setupUi() {
         // Straight line mode toggle
         if (DocumentViewport* vp = currentViewport()) {
             vp->setStraightLineMode(enabled);
+            rememberToolSelection(vp);
         }
         // qDebug() << "Toolbar: Straight line mode" << (enabled ? "enabled" : "disabled");
     });
@@ -1250,6 +1259,47 @@ void MainWindow::setupUi() {
     
     // Phase D: Setup subtoolbars
     connectSubToolbarSignals();
+
+    m_penBox = new PenBox(canvasContainer);
+    syncPenBox();
+    connect(m_penBox, &PenBox::saveCurrentToolRequested, this, [this] {
+        if (const auto preset = currentPenBoxPreset()) m_penBox->addPreset(*preset);
+    });
+    connect(m_penBox, &PenBox::presetActivated, this, [this](const PenBoxPreset& preset) {
+        if (auto* viewport = currentViewport()) {
+            if (m_toolOverrideViewport == viewport) m_toolOverrideViewport = nullptr;
+            m_panHoldActive = false;
+            using Kind = PenBoxPreset::Kind;
+            switch (preset.kind) {
+            case Kind::Pen:
+                viewport->setCurrentTool(ToolType::Pen);
+                viewport->setStraightLineMode(preset.straightLine);
+                m_toolbar->penSubToolbar()->applyBoxPreset(preset);
+                break;
+            case Kind::Lasso:
+                viewport->setCurrentTool(ToolType::Lasso);
+                break;
+            case Kind::Eraser:
+                viewport->setCurrentTool(ToolType::Eraser);
+                m_toolbar->eraserSubToolbar()->applyBoxPreset(preset.eraserMode, preset.thickness);
+                break;
+            case Kind::Image:
+            case Kind::Link:
+            case Kind::Text: {
+                using InsertMode = DocumentViewport::ObjectInsertMode;
+                viewport->setObjectInsertMode(preset.kind == Kind::Image ? InsertMode::Image
+                    : preset.kind == Kind::Link ? InsertMode::Link : InsertMode::Text);
+                viewport->setObjectActionMode(preset.createObject ? DocumentViewport::ObjectActionMode::Create
+                    : DocumentViewport::ObjectActionMode::Select);
+                viewport->setCurrentTool(ToolType::ObjectSelect);
+                break;
+            }
+            }
+            rememberToolSelection(viewport);
+            syncPenBox();
+            viewport->setFocus(Qt::OtherFocusReason);
+        }
+    });
     
     // Setup action bars
     setupActionBars();
@@ -1888,6 +1938,7 @@ void MainWindow::wireQActionDispatchers()
                 if (w->m_toolOverrideViewport == vp)
                     w->m_toolOverrideViewport = nullptr;
                 vp->setCurrentTool(tool);
+                w->rememberToolSelection(vp);
             }
         });
     };
@@ -1912,6 +1963,7 @@ void MainWindow::wireQActionDispatchers()
         if (w->m_panHoldActive) w->m_panHoldActive = false;
         if (w->m_toolOverrideViewport == vp) w->m_toolOverrideViewport = nullptr;
         vp->setCurrentTool(tool);  // emits toolChanged -> toolbar/subtoolbar refresh
+        w->rememberToolSelection(vp);
     };
 
     // ----- Cycle color / thickness presets -----
@@ -2004,6 +2056,7 @@ void MainWindow::wireQActionDispatchers()
         if (auto* vp = w->currentViewport()) {
             ensureTool(w, vp, ToolType::ObjectSelect);
             vp->setObjectInsertMode(DocumentViewport::ObjectInsertMode::Image);
+            w->rememberToolSelection(vp);
         }
     });
     wire("object.mode_text", [isTextFocused, ensureTool](MainWindow* w){
@@ -2011,6 +2064,7 @@ void MainWindow::wireQActionDispatchers()
         if (auto* vp = w->currentViewport()) {
             ensureTool(w, vp, ToolType::ObjectSelect);
             vp->setObjectInsertMode(DocumentViewport::ObjectInsertMode::Text);
+            w->rememberToolSelection(vp);
         }
     });
     wire("object.mode_link", [isTextFocused, ensureTool](MainWindow* w){
@@ -2018,6 +2072,7 @@ void MainWindow::wireQActionDispatchers()
         if (auto* vp = w->currentViewport()) {
             ensureTool(w, vp, ToolType::ObjectSelect);
             vp->setObjectInsertMode(DocumentViewport::ObjectInsertMode::Link);
+            w->rememberToolSelection(vp);
         }
     });
     wire("object.mode_create", [isTextFocused, ensureTool](MainWindow* w){
@@ -2025,6 +2080,7 @@ void MainWindow::wireQActionDispatchers()
         if (auto* vp = w->currentViewport()) {
             ensureTool(w, vp, ToolType::ObjectSelect);
             vp->setObjectActionMode(DocumentViewport::ObjectActionMode::Create);
+            w->rememberToolSelection(vp);
         }
     });
     wire("object.mode_select", [isTextFocused, ensureTool](MainWindow* w){
@@ -2032,6 +2088,7 @@ void MainWindow::wireQActionDispatchers()
         if (auto* vp = w->currentViewport()) {
             ensureTool(w, vp, ToolType::ObjectSelect);
             vp->setObjectActionMode(DocumentViewport::ObjectActionMode::Select);
+            w->rememberToolSelection(vp);
         }
     });
 
@@ -2529,7 +2586,8 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         m_connectedViewport->removeEventFilter(this);
     }
     m_connectedViewport = nullptr;
-    
+    syncPenBox();
+
     if (!viewport) {
         return;
     }
@@ -2550,7 +2608,8 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         if (m_toolbar) {
             m_toolbar->setCurrentTool(tool);
         }
-        
+        syncPenBox();
+
         // Update action bar container for tool context
         if (m_actionBarContainer) {
             m_actionBarContainer->onToolChanged(tool);
@@ -2575,8 +2634,9 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         if (m_toolbar) {
             m_toolbar->setStraightLineMode(enabled);
         }
+        syncPenBox();
     });
-    
+
     // Also sync the current straight line mode to the toolbar
     if (m_toolbar) {
         m_toolbar->setStraightLineMode(viewport->straightLineMode());
@@ -2624,6 +2684,7 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
     m_insertModeConn = connect(viewport, &DocumentViewport::objectInsertModeChanged,
                                this, [this](DocumentViewport::ObjectInsertMode mode) {
         if (m_toolbar) m_toolbar->setObjectInsertMode(mode);
+        syncPenBox();
         if (isActiveWindow()) syncObjectModeCheckActions();
     });
     
@@ -2631,6 +2692,7 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
                                this, [this](DocumentViewport::ObjectActionMode mode) {
         if (m_objectSelectActionBar)
             m_objectSelectActionBar->setActionModeState(mode);
+        syncPenBox();
         if (isActiveWindow()) syncObjectModeCheckActions();
     });
     
@@ -3022,6 +3084,7 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
             ocrST->setAutoOcrChecked(doc->ocrAutoRecognize);
             ocrST->setShowTextChecked(doc->ocrTextVisible());
             ocrST->setSnapToGridChecked(doc->ocrSnapToBackground);
+            ocrST->setConfidenceChecked(doc->ocrConfidencePreferred);
             ocrST->blockSignals(false);
 
             // The debounce flag is otherwise only written when the user clicks
@@ -3034,17 +3097,9 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
             setOcrTextVisibility(doc->ocrTextVisible());
         }
 
-        // Confidence stays a session preference with no document field.
         setOcrConfidenceVisibility(m_toolbar->ocrSubToolbar()->isConfidenceEnabled());
 
-        // MAC.6: Re-sync the 3 checkable OCR menu QActions from the toolbar.
-        // Both the restoreTabState path (Toolbar::onTabChanged ->
-        // OcrSubToolbar::restoreTabState) and the setSnapToGridChecked block
-        // above use blockSignals(true), so the user-driven sync edges set up
-        // in the ocrST connect block of setupConnections() never fire on a
-        // tab switch. Without this re-sync the menu checkmarks would stay
-        // pinned to whatever the previously-active tab's state was.
-        //
+        // Document-backed toolbar toggles are seeded without emitting signals.
         // MAC.6 review fix: gate on isActiveWindow() so a background window's
         // tab switch (e.g. from a programmatic open) doesn't overwrite the
         // active window's QAction checked state. The activation handler in
@@ -3127,6 +3182,41 @@ void MainWindow::applyHighlighterSettingsToViewport(DocumentViewport* viewport)
             : DocumentViewport::HighlighterMode::Pdf);
 }
 
+void MainWindow::rememberToolSelection(DocumentViewport* viewport)
+{
+    if (!viewport || m_panHoldActive || m_toolOverrideViewport == viewport) return;
+    // Called by explicit tool/preset/shortcut actions only. Temporary pan,
+    // clipboard tools and stylus eraser gestures never change the saved tool.
+    QSettings settings;
+    settings.setValue("tools/activeTool", static_cast<int>(viewport->currentTool()));
+    settings.setValue("tools/straightLine", viewport->straightLineMode());
+    settings.setValue("tools/objectInsertMode", static_cast<int>(viewport->objectInsertMode()));
+    settings.setValue("tools/objectActionMode", static_cast<int>(viewport->objectActionMode()));
+}
+
+void MainWindow::applyRememberedTools(DocumentViewport* viewport, bool keepTemporaryTool)
+{
+    if (!viewport || !m_toolbar) return;
+    if (!keepTemporaryTool && !m_panHoldActive && m_toolOverrideViewport != viewport) {
+        const QSettings settings;
+        const int tool = settings.value("tools/activeTool", static_cast<int>(ToolType::Pen)).toInt();
+        const int insert = settings.value("tools/objectInsertMode", 0).toInt();
+        const int action = settings.value("tools/objectActionMode", 0).toInt();
+        using InsertMode = DocumentViewport::ObjectInsertMode;
+        using ActionMode = DocumentViewport::ObjectActionMode;
+        viewport->setObjectInsertMode(insert >= 0 && insert <= static_cast<int>(InsertMode::Text)
+            ? static_cast<InsertMode>(insert) : InsertMode::Image);
+        viewport->setObjectActionMode(action == static_cast<int>(ActionMode::Create)
+            ? ActionMode::Create : ActionMode::Select);
+        viewport->setCurrentTool(tool >= 0 && tool <= static_cast<int>(ToolType::Pan)
+            ? static_cast<ToolType>(tool) : ToolType::Pen);
+        const auto current = viewport->currentTool();
+        viewport->setStraightLineMode((current == ToolType::Pen || current == ToolType::Marker)
+                                      && settings.value("tools/straightLine", false).toBool());
+    }
+    applyAllSubToolbarValuesToViewport(viewport);
+}
+
 void MainWindow::applyAllSubToolbarValuesToViewport(DocumentViewport* viewport)
 {
     // Phase D: Apply ALL subtoolbar preset values DIRECTLY to a specific viewport
@@ -3142,6 +3232,8 @@ void MainWindow::applyAllSubToolbarValuesToViewport(DocumentViewport* viewport)
         viewport->setPenColor(m_toolbar->penSubToolbar()->currentColor());
         viewport->setPenThickness(m_toolbar->penSubToolbar()->currentThickness());
         viewport->setPenMinStrokeWidth(m_toolbar->penSubToolbar()->currentMinStrokeWidth());
+        viewport->setPenPressureSensitivity(m_toolbar->penSubToolbar()->pressureSensitivity());
+        if (viewport == currentViewport()) syncPenBox();
     }
     
     // Apply marker settings
@@ -3161,47 +3253,7 @@ void MainWindow::applyAllSubToolbarValuesToViewport(DocumentViewport* viewport)
         viewport->setEraserMode(
             static_cast<DocumentViewport::EraserMode>(
                 m_toolbar->eraserSubToolbar()->currentModeIndex()));
-    }
-}
-
-void MainWindow::centerViewportContent(int tabIndex) {
-    // Phase 3.3: One-time horizontal centering for new tabs
-    // Sets initial pan X to a negative value so content appears centered
-    // when it's narrower than the viewport.
-    //
-    // This is called ONCE when a tab is created. User can then pan freely.
-    // The DocumentViewport debug overlay will show negative pan X values.
-    
-    if (!tabManager()) return;
-    
-    DocumentViewport* viewport = tabManager()->viewportAt(tabIndex);
-    if (!viewport) return;
-    
-    // Get content and viewport dimensions in document units
-    QSizeF contentSize = viewport->totalContentSize();
-    qreal zoomLevel = viewport->zoomLevel();
-    
-    // Guard against zero zoom
-    if (zoomLevel <= 0) zoomLevel = 1.0;
-    
-    qreal viewportWidth = viewport->width() / zoomLevel;
-    
-    // Only center if content is narrower than viewport
-    if (contentSize.width() < viewportWidth) {
-        // Calculate the offset needed to center content
-        // Negative pan X shifts content to the right (toward center)
-        qreal centeringOffset = (viewportWidth - contentSize.width()) / 2.0;
-        
-        // Set initial pan with negative X to center horizontally
-        QPointF currentPan = viewport->panOffset();
-        viewport->setPanOffset(QPointF(-centeringOffset, currentPan.y()));
-        /*
-        qDebug() << "centerViewportContent: tabIndex=" << tabIndex
-                 << "contentWidth=" << contentSize.width()
-                 << "viewportWidth=" << viewportWidth
-                 << "centeringOffset=" << centeringOffset
-                 << "newPanX=" << -centeringOffset;
-        */
+        if (viewport == currentViewport()) syncPenBox();
     }
 }
 
@@ -3399,15 +3451,11 @@ void MainWindow::showExportDialog()
     
     BatchExportDialog dialog(QStringList{bundlePath}, this);
     if (dialog.exec() == QDialog::Accepted) {
+        const QString outputDir = dialog.outputDirectory();
+        const QString exportName = dialog.outputName(bundlePath);
         if (dialog.selectedFormat() == BatchExportDialog::Snbx) {
-            const QString outputDir = dialog.outputDirectory();
-            QString outputPath = outputDir + "/" + doc->name + ".snbx";
-            int counter = 1;
-            while (QFile::exists(outputPath) && counter <= 1000) {
-                outputPath = outputDir + "/" + doc->name
-                    + QString(" (%1).snbx").arg(counter++);
-            }
-            if (counter > 1000) {
+            const QString outputPath = BatchOps::namedExportPath(outputDir, exportName, QStringLiteral(".snbx"));
+            if (outputPath.isEmpty()) {
                 QMessageBox::warning(
                     this, dialogTitle,
                     tr("Could not find a unique filename. Please choose a different location."));
@@ -3478,27 +3526,7 @@ void MainWindow::showExportDialog()
         
         // Single-file export: use direct export for immediate feedback
         // (ExportQueueManager is for batch exports from Launcher)
-        QString outputDir = dialog.outputDirectory();
-        QString outputPath = outputDir + "/" + doc->name + ".pdf";
-        
-        // Auto-rename if file exists (with safety limit to prevent infinite loop)
-        if (QFile::exists(outputPath)) {
-            int counter = 1;
-            QString baseName = doc->name;
-            const int maxAttempts = 1000;  // Safety limit
-            while (QFile::exists(outputPath) && counter <= maxAttempts) {
-                outputPath = outputDir + "/" + baseName + QString(" (%1).pdf").arg(counter++);
-            }
-            if (counter > maxAttempts) {
-                QMessageBox::warning(this, dialogTitle,
-                    tr("Could not find a unique filename. Please choose a different location."));
-                return;
-            }
-        }
-        
-        // Build PDF export options
         PdfExportOptions options;
-        options.outputPath = outputPath;
         options.pageRange = dialog.pageRange();
         options.dpi = dialog.dpi();
         options.preserveMetadata = dialog.includeMetadata();
@@ -3509,6 +3537,26 @@ void MainWindow::showExportDialog()
         options.skipImageMasking = QSettings("SpeedyNote", "App")
             .value("display/skipImageMasking", false).toBool();
         
+        if (dialog.selectedFormat() == BatchExportDialog::Images) {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const auto result = BatchOps::exportNotebookImages(doc, options, outputDir, exportName, dialog.imageFormat());
+            QApplication::restoreOverrideCursor();
+            if (result.status == BatchOps::FileStatus::Success) {
+                QMessageBox::information(this, tr("Export Complete"),
+                    tr("Exported %1 image(s) to:\n%2").arg(result.pagesProcessed).arg(QDir::toNativeSeparators(result.outputPath)));
+            } else {
+                QMessageBox::warning(this, tr("Export Failed"), result.message);
+            }
+            return;
+        }
+        const QString outputPath = BatchOps::namedExportPath(outputDir, exportName, QStringLiteral(".pdf"));
+        if (outputPath.isEmpty()) {
+            QMessageBox::warning(this, dialogTitle,
+                tr("Could not find a unique filename. Please choose a different location."));
+            return;
+        }
+        options.outputPath = outputPath;
+
         // Create exporter and export
         MuPdfExporter exporter;
         exporter.setDocument(doc);
@@ -4103,9 +4151,6 @@ void MainWindow::loadDocument()
     int tabIndex = tabManager()->createTab(doc, doc->displayName());
     
     if (tabIndex >= 0) {
-        // Center the viewport content
-        centerViewportContent(tabIndex);
-        
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "loadDocument: Loaded" << doc->pageCount() << "pages from" << filePath;
 #endif
@@ -5010,7 +5055,16 @@ void MainWindow::changeEvent(QEvent *event) {
     // PagedOnly/EdgelessOnly enable state when the user clicks between two
     // MainWindows whose documents differ.
     if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        const bool switchedWindow = s_activeMainWindow && s_activeMainWindow != this;
         s_activeMainWindow = this;
+        if (switchedWindow && m_toolbar) {
+            loadTouchGesturePreference();
+            m_toolbar->penSubToolbar()->refreshFromSettings();
+            m_toolbar->markerSubToolbar()->refreshFromSettings();
+            m_toolbar->highlighterSubToolbar()->refreshFromSettings();
+            m_toolbar->eraserSubToolbar()->refreshFromSettings();
+            applyRememberedTools(currentViewport());
+        }
         auto* sm = ShortcutManager::instance();
         if (auto* vp = currentViewport(); vp && vp->document()) {
             sm->setActiveDocumentScope(vp->document()->isEdgeless()
@@ -5057,15 +5111,48 @@ void MainWindow::switchToTabIndex(int index) {
 }
 
 
+void MainWindow::enterFullscreen()
+{
+#ifdef Q_OS_WIN
+    if (!isFullScreen()) {
+        m_restoreMaximizedAfterFullscreen = isMaximized();
+        m_normalFrameBeforeFullscreen = QRect();
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (isVisible() && GetWindowPlacement(reinterpret_cast<HWND>(winId()), &placement)) {
+            const RECT& r = placement.rcNormalPosition;
+            m_normalFrameBeforeFullscreen = QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+        }
+    }
+#endif
+    QMainWindow::showFullScreen();
+}
+
 void MainWindow::toggleFullscreen() {
-    bool goingFullscreen = !isFullScreen();
-    if (goingFullscreen) {
-        showFullScreen();
+    if (!isFullScreen()) {
+        enterFullscreen();
     } else {
         showNormal();
+#ifdef Q_OS_WIN
+        // Preserve the original Windows restore bounds before re-maximizing,
+        // so a later Restore returns to the small window instead of a screen-sized one.
+        const QRect frame = std::exchange(m_normalFrameBeforeFullscreen, QRect());
+        if (frame.isValid()) {
+            const auto hwnd = reinterpret_cast<HWND>(winId());
+            WINDOWPLACEMENT placement{};
+            placement.length = sizeof(placement);
+            if (GetWindowPlacement(hwnd, &placement)) {
+                placement.rcNormalPosition = { frame.x(), frame.y(), frame.x() + frame.width(), frame.y() + frame.height() };
+                SetWindowPlacement(hwnd, &placement);
+            }
+        }
+        if (std::exchange(m_restoreMaximizedAfterFullscreen, false)) {
+            showMaximized();
+        }
+#endif
     }
     if (m_navigationBar) {
-        m_navigationBar->setFullscreenChecked(goingFullscreen);
+        m_navigationBar->setFullscreenChecked(isFullScreen());
     }
 }
 
@@ -5477,9 +5564,10 @@ void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor
         }
     }
     
-    // Mark document as modified and trigger redraw
+    // Mark document as modified and refresh any speculative page images.
     doc->markModified();
-    viewport->update();
+    doc->invalidatePageRenders();
+    viewport->notifyDocumentStructureChanged();
 
     // Refresh page panel thumbnails so they reflect the new colours
     if (m_pagePanel) {
@@ -5497,11 +5585,26 @@ void MainWindow::updateTheme() {
         m_navigationBar->updateTheme(darkMode, accentColor);
     }
     
+    // Zoom menu entries share the existing keyboard actions.
+    auto* shortcuts = ShortcutManager::instance();
+    auto setZoomIcon = [shortcuts, darkMode](const QString& actionId, const QString& baseName) {
+        if (auto* action = shortcuts->action(actionId)) {
+            const auto path = QStringLiteral(":/resources/icons/%1%2.png")
+                .arg(baseName, darkMode ? QStringLiteral("_reversed") : QString());
+            action->setIcon(QIcon(path));
+            action->setIconVisibleInMenu(true);
+        }
+    };
+    setZoomIcon(QStringLiteral("zoom.in"), QStringLiteral("zoom_in"));
+    setZoomIcon(QStringLiteral("zoom.out"), QStringLiteral("zoom_out"));
+
     // Phase B: Update Toolbar theme
     if (m_toolbar) {
         m_toolbar->updateTheme(darkMode);
+        m_toolbar->setAutoFillBackground(false);
     }
-    
+    if (m_penBox) m_penBox->setDarkMode(darkMode);
+
     // Phase SV: SplitViewManager handles theming for all tab bars (current + future)
     if (m_splitViewManager) {
         m_splitViewManager->updateTheme(darkMode, accentColor);
@@ -5605,46 +5708,59 @@ TouchGestureMode MainWindow::getTouchGestureMode() const {
     return touchGestureMode;
 }
 
-void MainWindow::setTouchGestureMode(TouchGestureMode mode) {
+void MainWindow::setTouchGestureMode(TouchGestureMode mode)
+{
+    const int value = static_cast<int>(mode);
+    if (value < 0 || value > static_cast<int>(TouchGestureMode::Full)) return;
+    QSettings settings;
+    if (settings.value("touchGestureMode").toInt() != value || !settings.contains("touchGestureMode"))
+        settings.setValue("touchGestureMode", value);
+    applyTouchGesturePreference(mode);
+}
+
+void MainWindow::updateTabBarVisibility()
+{
+    if (!m_splitViewManager) return;
+    const int total = m_splitViewManager->totalTabCount();
+    const bool visible = total > 0 && QSettings().value("ui/tabBarVisible", total >= 2).toBool();
+    m_splitViewManager->tabBarContainer()->setVisible(visible);
+}
+
+void MainWindow::loadTouchGesturePreference()
+{
+    const QSettings settings;
+    bool valid = false;
+    const int saved = settings.value("touchGestureMode", static_cast<int>(TouchGestureMode::Full)).toInt(&valid);
+    applyTouchGesturePreference(valid && saved >= 0 && saved <= static_cast<int>(TouchGestureMode::Full)
+        ? static_cast<TouchGestureMode>(saved) : TouchGestureMode::Full);
+}
+
+void MainWindow::applyTouchGesturePreference(TouchGestureMode mode)
+{
     touchGestureMode = mode;
-    
 #ifdef Q_OS_LINUX
-    // If user explicitly sets Disabled, palm rejection override is no longer needed.
-    // If user changes to a non-Disabled mode while palm rejection is active (stylus in
-    // proximity), save the preference but keep viewport at Disabled - the restore timer
-    // will apply the new preference when the stylus leaves.
-    if (m_palmRejectionActive) {
-        if (mode == TouchGestureMode::Disabled) {
-            // User disabled touch manually - clear palm rejection state entirely
-            m_palmRejectionTimer->stop();
-            m_palmRejectionActive = false;
+    if (m_palmRejectionActive && mode == TouchGestureMode::Disabled) {
+        m_palmRejectionTimer->stop();
+        m_palmRejectionActive = false;
+    }
+#endif
+    if (m_toolbar) m_toolbar->setTouchGestureMode(static_cast<int>(mode));
+    applyTouchGestureModeToViewports();
+}
+
+void MainWindow::applyTouchGestureModeToViewports()
+{
+    if (!m_splitViewManager) return;
+    auto effective = touchGestureMode;
+#ifdef Q_OS_LINUX
+    if (m_palmRejectionActive) effective = TouchGestureMode::Disabled;
+#endif
+    m_splitViewManager->forEachTabManager([effective](TabManager* tm, SplitViewManager::Pane) {
+        for (int i = 0; i < tm->tabCount(); ++i) {
+            if (auto* vp = tm->viewportAt(i); vp && vp->touchGestureMode() != effective)
+                vp->setTouchGestureMode(effective);
         }
-        // For non-Disabled modes: save preference (done below), but skip viewport
-        // update to keep palm rejection override in effect.
-    }
-#endif
-    
-    // TG.6: Apply touch gesture mode to current DocumentViewport
-    if (DocumentViewport* vp = currentViewport()) {
-#ifdef Q_OS_LINUX
-        // Don't override palm rejection - viewport stays Disabled until stylus leaves
-        if (m_palmRejectionActive) {
-            vp->setTouchGestureMode(TouchGestureMode::Disabled);
-        } else
-#endif
-        vp->setTouchGestureMode(mode);
-    }
-    
-    // Sync toolbar button state (prevents button from being out of sync after settings load)
-    if (m_toolbar) {
-        m_toolbar->setTouchGestureMode(static_cast<int>(mode));
-    }
-    
-    // TODO: Apply to all viewports when TabManager supports iteration
-    // For now, each new viewport gets the mode applied in openDocumentInNewTab()
-    
-    QSettings settings("SpeedyNote", "App");
-    settings.setValue("touchGestureMode", static_cast<int>(mode));
+    });
 }
 
 void MainWindow::cycleTouchGestureMode() {
@@ -5665,17 +5781,13 @@ void MainWindow::cycleTouchGestureMode() {
 void MainWindow::loadUserSettings() {
     QSettings settings("SpeedyNote", "App");
 
-    // Load touch gesture mode (default to Full for backwards compatibility)
-    int savedMode = settings.value("touchGestureMode", static_cast<int>(TouchGestureMode::Full)).toInt();
-    touchGestureMode = static_cast<TouchGestureMode>(savedMode);
-    setTouchGestureMode(touchGestureMode);
-    
+    loadTouchGesturePreference();
+
 #ifdef Q_OS_LINUX
-    // Load palm rejection settings (Linux only)
     m_palmRejectionEnabled = settings.value("palmRejection/enabled", false).toBool();
     m_palmRejectionDelayMs = settings.value("palmRejection/delayMs", 500).toInt();
 #endif
-    
+
     // Load theme settings
     loadThemeSettings();
 }
@@ -5694,9 +5806,7 @@ void MainWindow::setPalmRejectionEnabled(bool enabled) {
     if (!enabled && m_palmRejectionActive) {
         m_palmRejectionTimer->stop();
         m_palmRejectionActive = false;
-        if (DocumentViewport* vp = currentViewport()) {
-            vp->setTouchGestureMode(touchGestureMode);
-        }
+        applyTouchGestureModeToViewports();
     }
     
     QSettings settings("SpeedyNote", "App");
@@ -5724,11 +5834,8 @@ void MainWindow::onStylusProximityEnter() {
     m_palmRejectionTimer->stop();
     m_palmRejectionActive = true;
     
-    // Directly disable touch on current viewport without changing the user's setting.
-    // touchGestureMode remains unchanged so toolbar/settings stay correct.
-    if (DocumentViewport* vp = currentViewport()) {
-        vp->setTouchGestureMode(TouchGestureMode::Disabled);
-    }
+    // The palm override affects input, not the remembered preference.
+    applyTouchGestureModeToViewports();
 }
 
 void MainWindow::onStylusProximityLeave() {
@@ -5761,6 +5868,47 @@ void MainWindow::updateScrollbarPositions() {
 // Subtoolbar Signal Wiring
 // =========================================================================
 
+std::optional<PenBoxPreset> MainWindow::currentPenBoxPreset() const
+{
+    const auto* vp = currentViewport();
+    if (!vp) return std::nullopt;
+
+    using Kind = PenBoxPreset::Kind;
+    PenBoxPreset preset;
+    switch (vp->currentTool()) {
+    case ToolType::Pen:
+        preset.color = vp->penColor();
+        preset.thickness = vp->penThickness();
+        preset.minimumWidth = vp->penMinStrokeWidth();
+        preset.pressure = m_toolbar->penSubToolbar()->pressureSensitivity();
+        preset.straightLine = vp->straightLineMode();
+        break;
+    case ToolType::Lasso:
+        preset.kind = Kind::Lasso;
+        break;
+    case ToolType::Eraser:
+        preset.kind = Kind::Eraser;
+        preset.eraserMode = int(vp->eraserMode());
+        preset.thickness = vp->eraserSize();
+        break;
+    case ToolType::ObjectSelect: {
+        using InsertMode = DocumentViewport::ObjectInsertMode;
+        const auto mode = vp->objectInsertMode();
+        preset.kind = mode == InsertMode::Image ? Kind::Image : mode == InsertMode::Link ? Kind::Link : Kind::Text;
+        preset.createObject = vp->objectActionMode() == DocumentViewport::ObjectActionMode::Create;
+        break;
+    }
+    default:
+        return std::nullopt;
+    }
+    return preset;
+}
+
+void MainWindow::syncPenBox()
+{
+    if (m_penBox) m_penBox->setCurrentPreset(currentPenBoxPreset());
+}
+
 void MainWindow::connectSubToolbarSignals()
 {
     // Subtoolbars are now owned by the Toolbar (via ExpandableToolButtons).
@@ -5774,15 +5922,23 @@ void MainWindow::connectSubToolbarSignals()
     // Pen
     connect(penST, &PenSubToolbar::penColorChanged, this, [this](const QColor& color) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenColor(color);
+        syncPenBox();
         // Also keep the lasso recolor swatch in sync. Cheap setter; safe to
         // call even when the lasso action bar is hidden.
         if (m_lassoActionBar) m_lassoActionBar->setOverrideColor(color);
     });
     connect(penST, &PenSubToolbar::penThicknessChanged, this, [this](qreal thickness) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenThickness(thickness);
+        syncPenBox();
     });
     connect(penST, &PenSubToolbar::penMinStrokeWidthChanged, this, [this](qreal minWidth) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenMinStrokeWidth(minWidth);
+        syncPenBox();
+    });
+
+    connect(penST, &PenSubToolbar::penPressureSensitivityChanged, this, [this](int percent) {
+        if (DocumentViewport* vp = currentViewport()) vp->setPenPressureSensitivity(percent);
+        syncPenBox();
     });
 
     // Marker
@@ -5822,47 +5978,12 @@ void MainWindow::connectSubToolbarSignals()
     // Eraser
     connect(eraserST, &EraserSubToolbar::eraserSizeChanged, this, [this](qreal size) {
         if (DocumentViewport* vp = currentViewport()) vp->setEraserSize(size);
+        syncPenBox();
     });
     connect(eraserST, &EraserSubToolbar::eraserModeChanged, this, [this](int mode) {
         if (DocumentViewport* vp = currentViewport())
             vp->setEraserMode(static_cast<DocumentViewport::EraserMode>(mode));
-    });
-
-    // Tab changes: per-tab state management via Toolbar (keyed by unique tab IDs).
-    // Also force refresh when the active pane changes (safety net in case tab IDs
-    // ever collide, though globally unique IDs from Fix 3 prevent that).
-    connect(m_splitViewManager, &SplitViewManager::activeViewportChanged, this, [this](DocumentViewport* vp) {
-        int newTabId = tabManager() ? tabManager()->currentTabId() : -1;
-        int newPaneId = m_splitViewManager ? static_cast<int>(m_splitViewManager->activePane()) : 0;
-        bool paneChanged = (newPaneId != m_previousPaneId);
-
-        if (newTabId != m_previousTabId || paneChanged) {
-            m_toolbar->onTabChanged(newTabId, m_previousTabId);
-
-            if (vp) {
-                ToolType currentTool = vp->currentTool();
-                m_toolbar->setObjectInsertMode(vp->objectInsertMode());
-                if (m_objectSelectActionBar)
-                    m_objectSelectActionBar->setActionModeState(vp->objectActionMode());
-                m_toolbar->setCurrentTool(currentTool);
-                syncObjectModeCheckActions();
-                applyAllSubToolbarValuesToViewport(vp);
-            }
-            m_previousTabId = newTabId;
-            m_previousPaneId = newPaneId;
-        }
-    });
-
-    // Apply initial preset values to first viewport
-    QTimer::singleShot(0, this, [this]() {
-        if (DocumentViewport* vp = currentViewport()) {
-            m_toolbar->setObjectInsertMode(vp->objectInsertMode());
-            m_toolbar->setCurrentTool(vp->currentTool());
-            if (m_objectSelectActionBar)
-                m_objectSelectActionBar->setActionModeState(vp->objectActionMode());
-            syncObjectModeCheckActions();
-            applyAllSubToolbarValuesToViewport(vp);
-        }
+        syncPenBox();
     });
 
     // OCR subtoolbar
@@ -5890,7 +6011,8 @@ void MainWindow::connectSubToolbarSignals()
         if (Document* doc = activeDocument())
             doc->markModified();
     });
-    connect(ocrST, &OcrSubToolbar::confidenceToggled, this, [this](bool enabled) {
+    connect(ocrST, &OcrSubToolbar::confidenceToggled, this, [this, activeDocument](bool enabled) {
+        if (Document* doc = activeDocument()) doc->ocrConfidencePreferred = enabled;
         setOcrConfidenceVisibility(enabled);
     });
     connect(ocrST, &OcrSubToolbar::snapToGridToggled, this, [this, activeDocument](bool enabled) {
@@ -5912,9 +6034,8 @@ void MainWindow::connectSubToolbarSignals()
     // emitting toggled() when unchanged, so no feedback loop.
     //
     // Tab switches go through a separate re-sync edge in
-    // connectViewportScrollSignals() because OcrSubToolbar::restoreTabState()
-    // uses blockSignals(true) when it flips button states across tabs, so the
-    // XxxToggled connect above wouldn't fire there.
+    // connectViewportScrollSignals() because programmatic changes to the
+    // toggle buttons do not emit the user-driven signals above.
     auto* sm = ShortcutManager::instance();
     if (auto* a = sm->action("ocr.auto_ocr")) {
         a->setCheckable(true);
@@ -6054,6 +6175,7 @@ void MainWindow::setupActionBars()
             this, [this](DocumentViewport::ObjectActionMode mode) {
         if (DocumentViewport* vp = currentViewport()) {
             vp->setObjectActionMode(mode);
+            rememberToolSelection(vp);
         }
     });
     // Copy and Delete go through the same policy functions as Ctrl+C and Delete,
@@ -6742,6 +6864,11 @@ void MainWindow::setupOcr()
     }, Qt::QueuedConnection);
     connect(m_ocrWorker, &OcrWorker::confidenceSupported, this, [this](bool supported) {
         m_toolbar->setOcrConfidenceSupported(supported);
+        if (auto* vp = currentViewport(); vp && vp->document()) {
+            auto* ocr = m_toolbar->ocrSubToolbar();
+            ocr->setConfidenceChecked(vp->document()->ocrConfidencePreferred);
+            setOcrConfidenceVisibility(ocr->isConfidenceEnabled());
+        }
     }, Qt::QueuedConnection);
     // Engine status (e.g. Linux on-demand model download) -> OCR subtoolbar label.
     connect(m_ocrWorker, &OcrWorker::statusMessage, this, [this](const QString& message) {
@@ -7428,8 +7555,7 @@ void MainWindow::updateObjectActionsEnabled()
 //
 // Two call sites:
 //   - connectViewportScrollSignals: tab switches inside this window flip the
-//     toolbar buttons via OcrSubToolbar::restoreTabState() which uses
-//     blockSignals(true), so the user-driven autoOcrToggled / showTextToggled /
+//     toolbar buttons with signals blocked, so the user-driven autoOcrToggled / showTextToggled /
 //     snapToGridToggled edges in setupConnections never fire here. Without
 //     this re-sync the menu checkmarks would stay pinned to the previous
 //     tab's state.
@@ -7475,9 +7601,8 @@ void MainWindow::syncObjectModeCheckActions()
 #endif
 }
 
-// Refresh both the OS window title (per-platform format with Qt's native
-// [*] modified marker) and the NavigationBar filename label from the active
-// pane's current tab. See the header comment for format details.
+// Keep the platform metadata in sync. The document name stays in its tab;
+// the Windows caption text is hidden and the in-app title band shows tools.
 void MainWindow::updateWindowTitle()
 {
     QString displayName;
@@ -7497,6 +7622,9 @@ void MainWindow::updateWindowTitle()
         }
     }
 
+#ifdef Q_OS_WIN
+    setWindowModified(modified);
+#else
     if (displayName.isEmpty()) {
         setWindowTitle(QStringLiteral("SpeedyNote"));
         setWindowModified(false);
@@ -7510,15 +7638,13 @@ void MainWindow::updateWindowTitle()
 #endif
         setWindowModified(modified);
     }
+#endif
 
 #ifdef Q_OS_MACOS
     // Empty path is a valid no-op (clears any existing proxy icon).
     setWindowFilePath(filePath);
 #endif
 
-    if (m_navigationBar) {
-        m_navigationBar->setFilename(displayName.isEmpty() ? tr("Untitled") : displayName);
-    }
 }
 
 // MAC.6: Lock every unlocked OCR-text object on the active page (paged docs)
@@ -8179,7 +8305,7 @@ void MainWindow::preserveWindowState(QWidget* sourceWindow, bool isExistingWindo
         if (isMaximized()) {
             showMaximized();
         } else if (isFullScreen()) {
-            showFullScreen();
+            enterFullscreen();
         } else {
             show();
         }
@@ -8189,7 +8315,7 @@ void MainWindow::preserveWindowState(QWidget* sourceWindow, bool isExistingWindo
         if (copyState && sourceWindow->isMaximized()) {
             showMaximized();
         } else if (copyState && sourceWindow->isFullScreen()) {
-            showFullScreen();
+            enterFullscreen();
         } else {
             const QRect target = HarmonyWindowSwitch::targetGeometry(this, sourceWindow);
             if (target.isValid()) {
@@ -8209,47 +8335,37 @@ void MainWindow::preserveWindowState(QWidget* sourceWindow, bool isExistingWindo
 // Document Position Sync Helpers
 // ============================================================================
 
-bool MainWindow::syncDocumentPosition(Document* doc, DocumentViewport* vp)
+void MainWindow::captureSidebarPanel(Document* doc)
 {
-    // Syncs viewport position to document WITHOUT marking modified.
-    // Returns true if position was updated.
-    // Caller decides whether to mark modified based on context.
-    
-    if (!doc || !vp) {
-        return false;
-    }
-    
-    if (doc->isEdgeless()) {
-        // Edgeless: sync canvas position/zoom and report honestly whether
-        // anything actually changed. Returning false for an untouched doc
-        // lets autosavePositionOnlyChange skip a full bundle rewrite.
-        return vp->syncPositionToDocument();
-    } else {
-        // Paged: update lastAccessedPage if changed
-        int currentPage = vp->currentPageIndex();
-        if (doc->lastAccessedPage != currentPage) {
-            doc->lastAccessedPage = currentPage;
-            return true;  // Position actually changed
-        }
-        return false;  // Position unchanged
-    }
+    if (!doc || !m_leftSidebar) return;
+    const auto* panel = m_leftSidebar->currentWidget();
+    if (panel == m_leftSidebar->outlinePanel()) doc->preferredSidebarPanel = QStringLiteral("outline");
+    else if (panel == m_leftSidebar->pagePanel()) doc->preferredSidebarPanel = QStringLiteral("pages");
+    else if (panel == m_leftSidebar->layerPanel()) doc->preferredSidebarPanel = QStringLiteral("layers");
+}
+
+void MainWindow::restoreSidebarPanel(const Document* doc)
+{
+    if (!doc || !m_leftSidebar || doc->preferredSidebarPanel.isEmpty()) return;
+    QWidget* panel = m_leftSidebar->layerPanel();
+    if (doc->preferredSidebarPanel == QLatin1String("outline")) panel = m_leftSidebar->outlinePanel();
+    else if (doc->preferredSidebarPanel == QLatin1String("pages")) panel = m_leftSidebar->pagePanel();
+    if (m_leftSidebar->indexOf(panel) >= 0) m_leftSidebar->setCurrentWidget(panel);
+}
+
+void MainWindow::syncDocumentPosition(Document* doc, DocumentViewport* vp)
+{
+    if (!doc || !vp || vp->document() != doc) return;
+    if (vp == m_connectedViewport) captureSidebarPanel(doc);
+    vp->syncPositionToDocument();
 }
 
 void MainWindow::syncAllDocumentPositions()
 {
-    if (!m_splitViewManager || !m_documentManager)
-        return;
-    
-    m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-        for (int i = 0; i < tm->tabCount(); ++i) {
-            Document* doc = tm->documentAt(i);
-            if (!doc) continue;
-            DocumentViewport* vp = tm->viewportAt(i);
-            if (!vp) continue;
-            if (syncDocumentPosition(doc, vp)) {
-                doc->markModified();
-            }
-        }
+    if (!m_splitViewManager) return;
+    m_splitViewManager->forEachTabManager([this](TabManager* tm, SplitViewManager::Pane) {
+        for (int i = 0; i < tm->tabCount(); ++i)
+            autosavePositionOnlyChange(tm->documentAt(i), tm->viewportAt(i));
     });
 }
 
@@ -8269,28 +8385,13 @@ void MainWindow::commitAllInlineTextEdits()
 
 void MainWindow::autosavePositionOnlyChange(Document* doc, DocumentViewport* vp)
 {
-    // Persist ephemeral view state (edgeless last_position / paged
-    // lastAccessedPage) without ever flipping doc->modified. After this
-    // returns, doc->modified reflects only REAL user edits, so close-time
-    // prompts (both tab-close and app-close) can use it directly.
-    //
-    // syncDocumentPosition now returns false for an untouched doc (edgeless
-    // included), so this short-circuits to zero I/O in the common "opened
-    // and closed without panning" case.
-    if (!doc || !vp || !m_documentManager) {
-        return;
-    }
-    const bool isUsingTemp = m_documentManager->isUsingTempBundle(doc);
-    const bool positionChanged = syncDocumentPosition(doc, vp);
-    if (positionChanged && !isUsingTemp && !doc->modified) {
-        const QString existingPath = m_documentManager->documentPath(doc);
-        if (!existingPath.isEmpty()) {
-#ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "autosavePositionOnlyChange: persisting position for"
-                     << doc->displayName();
-#endif
-            m_documentManager->saveDocument(doc);
-        }
+    if (!doc || !vp || vp->document() != doc || !m_documentManager) return;
+    syncDocumentPosition(doc, vp);
+    // Persist the view even if there are pending edits the user may discard.
+    // Only the view keys in document.json are updated, never page content.
+    if (!m_documentManager->isUsingTempBundle(doc) && !doc->bundlePath().isEmpty()
+        && !doc->saveViewStateToBundle()) {
+        qWarning() << "Could not save notebook view state:" << doc->bundlePath();
     }
 }
 
@@ -8653,6 +8754,22 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 
 void MainWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
+#if defined(Q_OS_WIN) && WINVER >= 0x0602
+    if (QGuiApplication::platformName() == QLatin1String("windows")) {
+        // Resolve at runtime so the Qt 5 build can still start on Windows 7.
+        static const auto setFeedback = reinterpret_cast<decltype(&SetWindowFeedbackSetting)>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowFeedbackSetting"));
+        if (setFeedback) {
+            // Suppress Windows' pen contact effects for this editor window.
+            // Don't change gestures, the hover cursor, or touch feedback.
+            const auto hwnd = reinterpret_cast<HWND>(winId());
+            const BOOL enabled = FALSE;
+            for (const auto feedback : {FEEDBACK_PEN_TAP, FEEDBACK_PEN_DOUBLETAP,
+                                        FEEDBACK_PEN_PRESSANDHOLD, FEEDBACK_PEN_RIGHTTAP})
+                setFeedback(hwnd, feedback, 0, sizeof(enabled), &enabled);
+        }
+    }
+#endif
 #ifdef Q_OS_IOS
     QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
 #endif
@@ -8751,8 +8868,13 @@ void MainWindow::toggleAutoLayout() {
         return;
     }
     
+    const bool wasHorizontal = viewport->horizontalPageTurning();
     bool newState = !viewport->autoLayoutEnabled();
     viewport->setAutoLayoutEnabled(newState);
+    if (wasHorizontal) {
+        m_splitViewManager->updateScrollBarDocumentMap(viewport);
+        refreshSearchMarkers();
+    }
     
     // Show status feedback via debug console
 #ifdef SPEEDYNOTE_DEBUG
@@ -9160,10 +9282,26 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
 #else
 bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *result) {
 #endif
-    // Detect Windows theme changes at runtime
     if (eventType == "windows_generic_MSG") {
-        MSG *msg = static_cast<MSG *>(message);
-        
+        const auto* msg = static_cast<const MSG*>(message);
+        if (msg->message == WM_TABLET_QUERYSYSTEMGESTURESTATUS) {
+            // Legacy tablet services can draw their own pen-up ripple.
+            *result = TABLET_DISABLE_PENTAPFEEDBACK;
+            // Do not turn a hold into a system right click where the app
+            // handles press-and-drag itself. Leave the native caption alone.
+            POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
+            if (ScreenToClient(msg->hwnd, &point)) {
+                const qreal scale = devicePixelRatioF();
+                const QPoint local(qRound(point.x / scale), qRound(point.y / scale));
+                const QPoint global = mapToGlobal(local);
+                if (m_penBox && m_penBox->hasPresetAt(global)) {
+                    *result |= TABLET_DISABLE_PRESSANDHOLD;
+                }
+            }
+            return true;
+        }
+
+        // Detect Windows theme changes at runtime.
         // WM_SETTINGCHANGE (0x001A) is sent when system settings change
         if (msg->message == 0x001A) {
             // Check if this is a theme-related setting change
@@ -9295,13 +9433,7 @@ void MainWindow::saveSessionTabs()
 
 void MainWindow::closeEvent(QCloseEvent *event) {
     // ========== CHECK FOR UNSAVED DOCUMENTS ==========
-    // Per-tab: silently persist ephemeral view state (edgeless last_position /
-    // paged lastAccessedPage) via autosavePositionOnlyChange, then prompt only
-    // when doc->modified reflects a real edit. This mirrors tabCloseAttempted,
-    // so closing the app feels the same as closing individual tabs.
-    // (syncAllDocumentPositions is intentionally NOT called here - it would
-    // markModified every edgeless doc and force a prompt for harmless pans.
-    // The mobile suspend hook still uses it, where that behavior is needed.)
+    // Save view state separately so only actual notebook edits prompt for saving.
     if (m_splitViewManager && m_documentManager) {
         if (m_searchEngine) m_searchEngine->cancelAndWait();
         auto checkPane = [&](TabManager* tm, TabBar* bar) -> bool {
@@ -9689,6 +9821,7 @@ bool MainWindow::closeDocumentById(const QString& documentId, bool discardChange
             Document* doc = tm->documentAt(i);
             if (doc && doc->id == documentId) {
                 found = true;
+                syncDocumentPosition(doc, tm->viewportAt(i));
                 if (!discardChanges) {
                     if (m_documentManager && m_documentManager->hasUnsavedChanges(doc)) {
                         QString existingPath = m_documentManager->documentPath(doc);
@@ -9799,40 +9932,7 @@ void MainWindow::openFileInNewTab(const QString &filePath)
         return;
     }
     
-    // Step 4: createTab already switches to the new tab
-    
-    // Step 5: Mode-specific initial positioning
-    // Use QTimer::singleShot(0) to ensure viewport geometry is ready
-    bool isEdgeless = doc->isEdgeless();
-    if (isEdgeless) {
-        // Edgeless: Only set default position if document has no saved position
-        // Documents with saved positions will have their position restored by DocumentViewport
-        if (doc->edgelessLastPosition().isNull()) {
-            QTimer::singleShot(0, this, [this, tabIndex]() {
-                if (tabManager()) {
-                    DocumentViewport* viewport = tabManager()->viewportAt(tabIndex);
-                    if (viewport) {
-                        // New document: center on origin (offset by a small margin)
-                        viewport->setPanOffset(QPointF(-100, -100));
-                    }
-                }
-            });
-        }
-        // else: Document has saved position - DocumentViewport::showEvent/resizeEvent will restore it
-    } else {
-        // Paged: Center content horizontally within the viewport
-        centerViewportContent(tabIndex);
-    }
-    /*
-    // Step 6: Log success
-    if (isEdgeless) {
-        qDebug() << "openFileInNewTab: Opened edgeless canvas with" 
-                 << doc->tileIndexCount() << "tiles indexed from" << filePath;
-    } else {
-        qDebug() << "openFileInNewTab: Opened paged document with" 
-                 << doc->pageCount() << "pages from" << filePath;
-    }
-    */
+    // DocumentViewport restores the view when the tab is shown.
 }
 
 void MainWindow::showOpenPdfDialog()

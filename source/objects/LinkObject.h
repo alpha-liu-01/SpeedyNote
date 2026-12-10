@@ -127,6 +127,7 @@ public:
     
     // InsertedObject interface
     void render(QPainter& painter, qreal zoom) const override;
+    void renderPreview(QPainter& painter) const;
     QString type() const override { return QStringLiteral("link"); }
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
