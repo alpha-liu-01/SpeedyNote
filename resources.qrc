@@ -4,6 +4,8 @@
 
     <file>resources/icons/pen.png</file>
     <file>resources/icons/pen_reversed.png</file>
+    <file>resources/icons/ink.png</file>
+    <file>resources/icons/ink_reversed.png</file>
     <file>resources/icons/marker.png</file>
     <file>resources/icons/marker_reversed.png</file>
     <file>resources/icons/eraser.png</file>
@@ -24,6 +26,8 @@
     <file>resources/icons/trash_reversed.png</file>
     <file>resources/icons/addtab.png</file>
     <file>resources/icons/addtab_reversed.png</file>
+    <file>resources/icons/plus.png</file>
+    <file>resources/icons/plus_reversed.png</file>
     <file>resources/icons/cross.png</file>
     <file>resources/icons/cross_reversed.png</file>
     <file>resources/icons/check.png</file>
@@ -44,8 +48,14 @@
     <file>resources/icons/bookmark_reversed.png</file>
     <file>resources/icons/star.png</file>
     <file>resources/icons/star_reversed.png</file>
+    <file>resources/icons/recent.png</file>
+    <file>resources/icons/recent_reversed.png</file>
     <file>resources/icons/zoom.png</file>
     <file>resources/icons/zoom_reversed.png</file>
+    <file>resources/icons/zoom_in.png</file>
+    <file>resources/icons/zoom_in_reversed.png</file>
+    <file>resources/icons/zoom_out.png</file>
+    <file>resources/icons/zoom_out_reversed.png</file>
     <file>resources/icons/thickness.png</file>
     <file>resources/icons/thickness_reversed.png</file>
     <file>resources/icons/fullscreen.png</file>
@@ -86,6 +96,12 @@
     <file>resources/icons/layer_reversed.png</file>
     <file>resources/icons/hand.png</file>
     <file>resources/icons/hand_reversed.png</file>
+    <file>resources/icons/gesture_off.png</file>
+    <file>resources/icons/gesture_off_reversed.png</file>
+    <file>resources/icons/gesture_vertical.png</file>
+    <file>resources/icons/gesture_vertical_reversed.png</file>
+    <file>resources/icons/gesture_full.png</file>
+    <file>resources/icons/gesture_full_reversed.png</file>
     <file>resources/icons/clipboard.png</file>
     <file>resources/icons/clipboard_reversed.png</file>
     <file>resources/icons/visible.png</file>
@@ -106,6 +122,8 @@
     <file>resources/icons/objectinsert_reversed.png</file>
     <file>resources/icons/text.png</file>
     <file>resources/icons/text_reversed.png</file>
+    <file>resources/icons/text_select.png</file>
+    <file>resources/icons/text_select_reversed.png</file>
     <file>resources/icons/link_quote.png</file>
     <file>resources/icons/link.png</file>
     <file>resources/icons/link_reversed.png</file>
@@ -127,6 +145,8 @@
     <file>resources/icons/layer_downarrow_reversed.png</file>
     <file>resources/icons/lock.png</file>
     <file>resources/icons/lock_reversed.png</file>
+    <file>resources/icons/unlock.png</file>
+    <file>resources/icons/unlock_reversed.png</file>
     <file>resources/icons/edit.png</file>
     <file>resources/icons/edit_reversed.png</file>
     <file>resources/icons/move.png</file>
@@ -147,6 +167,14 @@
     <file>resources/icons/aligncenter_reversed.png</file>
     <file>resources/icons/alignright.png</file>
     <file>resources/icons/alignright_reversed.png</file>
+    <file>resources/icons/highlight_cover.png</file>
+    <file>resources/icons/highlight_cover_reversed.png</file>
+    <file>resources/icons/ocr_warning.png</file>
+    <file>resources/icons/ocr_warning_reversed.png</file>
+    <file>resources/icons/page_append.png</file>
+    <file>resources/icons/page_append_reversed.png</file>
+    <file>resources/icons/page_insert_after.png</file>
+    <file>resources/icons/page_insert_after_reversed.png</file>
     <file>resources/icons/selection_pdf.png</file>
     <file>resources/icons/selection_pdf_reversed.png</file>
     <file>resources/icons/selection_ocr.png</file>

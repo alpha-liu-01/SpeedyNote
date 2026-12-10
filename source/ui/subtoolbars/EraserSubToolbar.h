@@ -5,6 +5,7 @@
 #include "../../core/DocumentViewport.h"
 #include <QColor>
 #include <QHash>
+#include <optional>
 
 class QFrame;
 class ThicknessPresetButton;
@@ -82,6 +83,7 @@ public:
      * @param mode A DocumentViewport::EraserMode value.
      */
     void setModeState(int mode);
+    void applyBoxPreset(int mode, qreal size);
 
 signals:
     /**
@@ -168,10 +170,13 @@ private:
 
     /// Live presets, one set per disc-based mode (see sizeSlotForMode).
     SizeSet m_sizeSets[NUM_SIZE_SETS];
+    std::optional<qreal> m_boxSize; // Live override; does not replace the three toolbar presets.
     
     // Per-tab state storage
     struct TabState {
         SizeSet sets[NUM_SIZE_SETS];
+        std::optional<qreal> boxSize;
+        int boxMode = -1;
         bool initialized = false;
     };
     QHash<int, TabState> m_tabStates;

@@ -44,6 +44,7 @@
 // Toolbar extraction includes
 #include "ui/NavigationBar.h"
 #include "ui/Toolbar.h"
+#include "ui/PenBox.h"
 #include "ui/sidebars/LeftSidebarContainer.h"  // Phase S3: Left sidebar container
 
 class QThread;
@@ -62,6 +63,7 @@ struct PdfSearchState;
 // OCR
 class OcrWorker;
 class OcrSubToolbar;
+class PenBox;
 struct OcrSnapParams;
 
 #include "ocr/OcrTextBlock.h"
@@ -480,9 +482,9 @@ private slots:
     void syncObjectModeCheckActions();
 
     /**
-     * @brief Refresh the OS window title and NavigationBar filename label.
+     * @brief Refresh the native window metadata for the active document.
      *
-     * Single source of truth for both. Reads the active pane's current tab
+     * Reads the active pane's current tab
      * (display name + modified flag) and applies a platform-appropriate
      * format:
      *   - macOS: "<doc>[*]" (Apple HIG; bullet + close-button "edited" dot
@@ -496,6 +498,7 @@ private slots:
      * markTabModified flips on the current tab).
      */
     void updateWindowTitle();
+    void updateCaptionInsets();
 
 private:
 
@@ -664,10 +667,17 @@ private:
     DocumentManager *m_documentManager = nullptr;  // Manages Document lifecycle
     
     // Toolbar extraction: NavigationBar (Phase A)
+    void enterFullscreen();
     NavigationBar *m_navigationBar = nullptr;
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    bool m_enteringFullscreen = false;
+    bool m_restoreMaximizedAfterFullscreen = false;
+    QRect m_normalFrameBeforeFullscreen; // Win32 restore bounds in native pixels
+#endif
     
     // Toolbar extraction: Toolbar (Phase B)
     Toolbar *m_toolbar = nullptr;
+    PenBox *m_penBox = nullptr;
     
     QWidget *m_canvasContainer = nullptr;
     int m_previousTabId = -1;  // Track previous tab ID for per-tab state management
@@ -855,6 +865,8 @@ private:
     void updateScrollbarPositions();
     
     void connectSubToolbarSignals();   // Wire subtoolbar signals to viewports
+    std::optional<PenBoxPreset> currentPenBoxPreset() const;
+    void syncPenBox();
     
     // Action Bar setup and positioning
     void setupActionBars();            // Create and connect action bars

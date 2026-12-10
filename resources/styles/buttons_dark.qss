@@ -12,11 +12,8 @@ QPushButton#ActionButton,
 QPushButton#ToggleButton,
 QPushButton#ThreeStateButton,
 QPushButton#ToolButton {
-    min-width: 36px;
-    min-height: 36px;
-    max-width: 36px;
-    max-height: 36px;
-    border: none;
+    /* The C++ button sets the outer size. Keep the border inside it. */
+    border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
     padding: 0px;
@@ -76,12 +73,12 @@ QPushButton#ToolButton:pressed {
 /* Tool Button inside ExpandableToolButton: parent paints the background */
 QPushButton#ToolButton[inExpandable="true"]:checked {
     background: transparent;
-    border: none;
+    border-color: transparent;
 }
 
 QPushButton#ToolButton[inExpandable="true"]:checked:hover {
     background: transparent;
-    border: none;
+    border-color: transparent;
 }
 
 /* Three-State Button */

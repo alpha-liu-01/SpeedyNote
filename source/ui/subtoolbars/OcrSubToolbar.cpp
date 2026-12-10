@@ -100,7 +100,7 @@ void OcrSubToolbar::updateIcons()
     m_scanAllButton->setIcon(load("scanall"));
     m_autoOcrButton->setIcon(load("auto"));
     m_showTextButton->setIcon(load("showtext"));
-    m_confidenceButton->setIcon(load("warning"));
+    m_confidenceButton->setIcon(load("ocr_warning"));
     m_snapButton->setIcon(load("aligncenter"));
 }
 

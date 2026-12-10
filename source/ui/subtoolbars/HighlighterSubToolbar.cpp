@@ -51,7 +51,7 @@ void HighlighterSubToolbar::createWidgets()
     // inside the style dropdown, which made a whole tool mode look like one
     // more appearance option.
     m_highlightModeToggle = new ModeToggleButton(this);
-    m_highlightModeToggle->setModeIconNames("highlight_none", "marker");
+    m_highlightModeToggle->setModeIconNames("text_select", "marker");
     m_highlightModeToggle->setDarkMode(isDarkMode());
     m_highlightModeToggle->setModeToolTips(
         tr("Select text only (click to highlight on release)"),
@@ -416,7 +416,7 @@ void HighlighterSubToolbar::setHighlightOnReleaseFromShortcut(bool enabled)
 namespace {
 constexpr const char* kHighlightStyleIconBases[] = {
     "highlight_none",       // HighlightStyle::None
-    "preset",               // HighlightStyle::Cover (reuses existing paint bucket icon)
+    "highlight_cover",     // HighlightStyle::Cover
     "highlight_underline",  // HighlightStyle::Underline
     "highlight_dotted",     // HighlightStyle::DottedUnderline
 };

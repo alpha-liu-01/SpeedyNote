@@ -52,6 +52,9 @@ public:
      * @param baseName The icon base name (e.g., "copy" loads copy.png or copy_reversed.png)
      */
     void setIconName(const QString& baseName);
+
+    /// Use a different themed icon for each checked state.
+    void setToggleIconNames(const QString& uncheckedBaseName, const QString& checkedBaseName);
     
     /**
      * @brief Set text to display instead of an icon.
@@ -140,6 +143,7 @@ private:
 
     QIcon m_icon;
     QString m_iconBaseName;
+    QString m_checkedIconBaseName;
     QString m_text;         ///< Text to display instead of icon
     bool m_darkMode = false;
     bool m_enabled = true;

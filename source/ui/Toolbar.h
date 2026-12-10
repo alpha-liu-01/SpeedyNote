@@ -3,14 +3,11 @@
 
 #include <QWidget>
 #include <QButtonGroup>
-#include <QColor>
-#include <QPoint>
-#include <QVector>
 #include "ToolbarButtons.h"
 #include "../core/ToolType.h"
 #include "../core/DocumentViewport.h"
 
-class QPaintEvent;
+class QScrollArea;
 class ExpandableToolButton;
 class PenSubToolbar;
 class MarkerSubToolbar;
@@ -61,12 +58,7 @@ public:
     // engine, but a confidence score depends on what produced the data.
     void setOcrConfidenceSupported(bool supported);
 
-    /**
-     * @brief The wider single page plus one pager, not the whole row.
-     *
-     * Reporting the whole row would keep the window too wide to ever reach
-     * the width where paging takes over.
-     */
+    // Space for a usable scroll strip, rather than the whole toolbar row.
     QSize minimumSizeHint() const override;
 
 signals:
@@ -78,9 +70,6 @@ signals:
     void touchGestureModeChanged(int mode);
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
-    bool event(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
@@ -94,34 +83,8 @@ private:
 
     ExpandableToolButton* expandableForTool(ToolType tool) const;
 
-    QWidget* createGapWidget(int width);
-
-    int groupWidth(const QVector<QWidget*>& widgets) const;
-
-    /**
-     * @brief Width the button row wants right now, ignoring page visibility.
-     *
-     * Measured from size hints, so an expanded subtoolbar counts: picking a
-     * tool with a wide preset strip can be what tips the row into paging.
-     */
-    int naturalContentWidth() const;
-
-    /**
-     * @brief Enter or leave paged mode based on the current width.
-     */
-    void updatePagination();
-
-    void applyPageVisibility();
-    void setToolbarPage(int page);
-
-    /**
-     * @brief Switch to the page owning @p widget, if paging is active.
-     *
-     * Keeps a tool selected by shortcut from checking a button nobody can see.
-     */
     void revealWidget(QWidget* widget);
-
-    void installSwipeFilter(QWidget* root);
+    void installWheelFilter(QWidget* root);
 
     // Expandable tool buttons (own subtoolbar content)
     ExpandableToolButton *m_penExpandable;
@@ -149,11 +112,9 @@ private:
     // Tab-specific mode
     ThreeStateButton *m_touchGestureButton;
 
-    // Overflow paging
-    ActionButton *m_pagerBackButton = nullptr;
-    ActionButton *m_pagerNextButton = nullptr;
-    QVector<QWidget*> m_page1Widgets;
-    QVector<QWidget*> m_page2Widgets;
+    QScrollArea* m_scrollArea = nullptr;
+    QWidget* m_scrollContent = nullptr;
+    bool m_dragScrollEnabled = false;
 
     // Tool group for exclusive selection
     QButtonGroup *m_toolGroup;
@@ -166,21 +127,12 @@ private:
     OcrSubToolbar *m_ocrSubToolbar;
 
     // State
-    bool m_darkMode = false;
-    bool m_paged = false;
-    int m_currentPage = 0;
-    bool m_updatingPagination = false;
-    QPoint m_swipeStart;
-    bool m_swipeTracking = false;
-    bool m_swipeConsumed = false;
-    QColor m_borderColor;
     ToolType m_currentTool = ToolType::Pen;
     DocumentViewport::ObjectInsertMode m_objectInsertMode =
         DocumentViewport::ObjectInsertMode::Image;
 
     static constexpr int TOOLBAR_HEIGHT = 44;
-    static constexpr int PAGING_HYSTERESIS = 12;
-    static constexpr int SWIPE_THRESHOLD = 48;
+    static constexpr int MIN_TOOLBAR_WIDTH = 160;
 };
 
 #endif // TOOLBAR_H

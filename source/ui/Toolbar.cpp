@@ -1,6 +1,4 @@
 #include "Toolbar.h"
-#include "../compat/qt_compat.h"
-#include "launcher/KineticScrollHelper.h"
 #include "widgets/ExpandableToolButton.h"
 #include "subtoolbars/PenSubToolbar.h"
 #include "subtoolbars/MarkerSubToolbar.h"
@@ -8,12 +6,15 @@
 #include "subtoolbars/HighlighterSubToolbar.h"
 #include "subtoolbars/OcrSubToolbar.h"
 
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QHBoxLayout>
 #include <QGuiApplication>
-#include <QMouseEvent>
 #include <QPalette>
-#include <QPainter>
-#include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QScroller>
+#include <QWheelEvent>
 #include <QtMath>
 
 Toolbar::Toolbar(QWidget *parent)
@@ -28,21 +29,31 @@ void Toolbar::setupUi()
 {
     setFixedHeight(TOOLBAR_HEIGHT);
 
-    auto *mainLayout = new QHBoxLayout(this);
+    auto* frameLayout = new QHBoxLayout(this);
+    frameLayout->setContentsMargins(0, 0, 0, 0);
+    m_scrollArea = new QScrollArea(this);
+    m_scrollArea->setObjectName(QStringLiteral("toolbarScrollArea"));
+    m_scrollArea->setFrameShape(QFrame::NoFrame);
+    m_scrollArea->setFocusPolicy(Qt::NoFocus);
+    m_scrollArea->setWidgetResizable(true);
+    m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    frameLayout->addWidget(m_scrollArea);
+
+    m_scrollContent = new QWidget;
+    auto* mainLayout = new QHBoxLayout(m_scrollContent);
     mainLayout->setContentsMargins(4, 4, 4, 4);
     mainLayout->setSpacing(2);
-
-    // Outside the stretches so each pager pins to its edge instead of drifting
-    // with the centred button group. Back sits on the left, where a reader
-    // expects to go back from.
-    m_pagerBackButton = new ActionButton(this);
-    m_pagerBackButton->setThemedIcon("left_arrow");
-    m_pagerBackButton->setToolTip(tr("Back to drawing tools"));
-    m_pagerBackButton->hide();
-    mainLayout->addWidget(m_pagerBackButton);
-    connect(m_pagerBackButton, &QPushButton::clicked,
-            this, [this]() { setToolbarPage(0); });
-
+    // Stretch to center the tools when they all fit. If they overflow, the
+    // layout's minimum width preserves every button at its original size.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    // A hidden vertical scrollbar can still scroll. Let only the width of
+    // the tools grow beyond the viewport; the height follows the toolbar.
+    mainLayout->setSizeConstraints(QLayout::SetMinimumSize, QLayout::SetNoConstraint);
+    m_scrollContent->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
+#else
+    mainLayout->setSizeConstraint(QLayout::SetMinimumSize);
+#endif
     mainLayout->addStretch(1);
 
     m_toolGroup = new QButtonGroup(this);
@@ -50,7 +61,7 @@ void Toolbar::setupUi()
 
     // --- Pen ---
     m_penSubToolbar = new PenSubToolbar();
-    m_penExpandable = new ExpandableToolButton(this);
+    m_penExpandable = new ExpandableToolButton(m_scrollContent);
     m_penExpandable->setThemedIcon("pen");
     m_penExpandable->toolButton()->setToolTip(tr("Pen Tool (B)"));
     m_penExpandable->setContentWidget(m_penSubToolbar);
@@ -61,7 +72,7 @@ void Toolbar::setupUi()
 
     // --- Marker ---
     m_markerSubToolbar = new MarkerSubToolbar();
-    m_markerExpandable = new ExpandableToolButton(this);
+    m_markerExpandable = new ExpandableToolButton(m_scrollContent);
     m_markerExpandable->setThemedIcon("marker");
     m_markerExpandable->toolButton()->setToolTip(tr("Marker Tool (M)"));
     m_markerExpandable->setContentWidget(m_markerSubToolbar);
@@ -70,7 +81,7 @@ void Toolbar::setupUi()
 
     // --- Eraser ---
     m_eraserSubToolbar = new EraserSubToolbar();
-    m_eraserExpandable = new ExpandableToolButton(this);
+    m_eraserExpandable = new ExpandableToolButton(m_scrollContent);
     m_eraserExpandable->setThemedIcon("eraser");
     m_eraserExpandable->toolButton()->setToolTip(tr("Eraser Tool (E)"));
     m_eraserExpandable->setContentWidget(m_eraserSubToolbar);
@@ -78,13 +89,13 @@ void Toolbar::setupUi()
     mainLayout->addWidget(m_eraserExpandable);
 
     // --- Straight Line Toggle ---
-    m_straightLineButton = new ToggleButton(this);
+    m_straightLineButton = new ToggleButton(m_scrollContent);
     m_straightLineButton->setThemedIcon("straightLine");
     m_straightLineButton->setToolTip(tr("Straight Line Mode (/)"));
     mainLayout->addWidget(m_straightLineButton);
 
     // --- Lasso (no subtoolbar) ---
-    m_lassoButton = new ToolButton(this);
+    m_lassoButton = new ToolButton(m_scrollContent);
     m_lassoButton->setThemedIcon("rope");
     m_lassoButton->setToolTip(tr("Lasso Selection Tool (L)"));
     m_toolGroup->addButton(m_lassoButton);
@@ -94,42 +105,36 @@ void Toolbar::setupUi()
     // The Link tool's controls live in a floating, viewport-owned LinkObjectBar
     // anchored to the selected LinkObject, so this is a plain toggle like the
     // other two insert modes.
-    m_objectImageButton = new ToolButton(this);
+    m_objectImageButton = new ToolButton(m_scrollContent);
     m_objectImageButton->setThemedIcon("objectinsert");
     m_objectImageButton->setToolTip(tr("Image Object Tool (I)"));
     m_toolGroup->addButton(m_objectImageButton);
     mainLayout->addWidget(m_objectImageButton);
 
-    m_objectLinkButton = new ToolButton(this);
+    m_objectLinkButton = new ToolButton(m_scrollContent);
     m_objectLinkButton->setThemedIcon("linkicon");
     m_objectLinkButton->setToolTip(tr("Link Object Tool (Ctrl+.)"));
     m_toolGroup->addButton(m_objectLinkButton);
     mainLayout->addWidget(m_objectLinkButton);
 
-    m_objectTextButton = new ToolButton(this);
-    m_objectTextButton->setThemedIcon("auto");
+    m_objectTextButton = new ToolButton(m_scrollContent);
+    m_objectTextButton->setThemedIcon("text");
     m_objectTextButton->setToolTip(tr("Text Object Tool (Ctrl+T)"));
     m_toolGroup->addButton(m_objectTextButton);
     mainLayout->addWidget(m_objectTextButton);
 
     // --- Highlighter ---
     m_highlighterSubToolbar = new HighlighterSubToolbar();
-    m_textExpandable = new ExpandableToolButton(this);
-    m_textExpandable->setThemedIcon("text");
+    m_textExpandable = new ExpandableToolButton(m_scrollContent);
+    m_textExpandable->setThemedIcon("text_select");
     m_textExpandable->toolButton()->setToolTip(tr("Text Highlighter Tool (T)"));
     m_textExpandable->setContentWidget(m_highlighterSubToolbar);
     m_toolGroup->addButton(m_textExpandable->toolButton());
     mainLayout->addWidget(m_textExpandable);
 
-    m_page1Widgets = {
-        m_penExpandable, m_markerExpandable, m_eraserExpandable,
-        m_straightLineButton, m_lassoButton, m_objectImageButton,
-        m_objectLinkButton, m_objectTextButton, m_textExpandable
-    };
-
     // --- OCR (not in tool group, hover-to-expand) ---
     m_ocrSubToolbar = new OcrSubToolbar();
-    m_ocrExpandable = new ExpandableToolButton(this);
+    m_ocrExpandable = new ExpandableToolButton(m_scrollContent);
     m_ocrExpandable->setThemedIcon("ocr");
     m_ocrExpandable->toolButton()->setToolTip(tr("OCR - Text Recognition"));
     m_ocrExpandable->setContentWidget(m_ocrSubToolbar);
@@ -139,71 +144,72 @@ void Toolbar::setupUi()
     mainLayout->addWidget(m_ocrExpandable);
 
     // --- Pan (no subtoolbar) ---
-    m_panButton = new ToolButton(this);
+    m_panButton = new ToolButton(m_scrollContent);
     m_panButton->setThemedIcon("move");
     m_panButton->setToolTip(tr("Pan Tool (H)"));
     m_toolGroup->addButton(m_panButton);
     mainLayout->addWidget(m_panButton);
 
-    // Real widgets rather than addSpacing(): a QSpacerItem cannot be hidden,
-    // so the gaps would survive on page 1 as a hole where this group was.
-    QWidget* undoGap = createGapWidget(16);
-    mainLayout->addWidget(undoGap);
+    mainLayout->addSpacing(16);
 
     // --- Undo / Redo ---
-    m_undoButton = new ActionButton(this);
+    m_undoButton = new ActionButton(m_scrollContent);
     m_undoButton->setThemedIcon("undo");
     m_undoButton->setToolTip(tr("Undo (Ctrl+Z)"));
     mainLayout->addWidget(m_undoButton);
 
-    m_redoButton = new ActionButton(this);
+    m_redoButton = new ActionButton(m_scrollContent);
     m_redoButton->setThemedIcon("redo");
     m_redoButton->setToolTip(tr("Redo (Ctrl+Shift+Z / Ctrl+Y)"));
     mainLayout->addWidget(m_redoButton);
 
-    QWidget* touchGap = createGapWidget(8);
-    mainLayout->addWidget(touchGap);
+    mainLayout->addSpacing(8);
 
     // --- Touch gesture mode ---
-    m_touchGestureButton = new ThreeStateButton(this);
-    m_touchGestureButton->setThemedIcon("hand");
+    m_touchGestureButton = new ThreeStateButton(m_scrollContent);
+    m_touchGestureButton->setStateIcons("gesture_off", "gesture_vertical", "gesture_full");
     m_touchGestureButton->setToolTip(tr("Touch Gesture Mode\n0: Off\n1: Y-axis scroll only\n2: Full gestures"));
     mainLayout->addWidget(m_touchGestureButton);
 
-    m_page2Widgets = {
-        m_ocrExpandable, m_panButton, undoGap,
-        m_undoButton, m_redoButton, touchGap, m_touchGestureButton
-    };
-
     mainLayout->addStretch(1);
+    m_scrollArea->setWidget(m_scrollContent);
+    m_scrollArea->viewport()->setAutoFillBackground(false);
+    m_scrollContent->setAutoFillBackground(false);
 
-    m_pagerNextButton = new ActionButton(this);
-    m_pagerNextButton->setThemedIcon("right_arrow");
-    m_pagerNextButton->setToolTip(tr("More tools"));
-    m_pagerNextButton->hide();
-    mainLayout->addWidget(m_pagerNextButton);
-    connect(m_pagerNextButton, &QPushButton::clicked,
-            this, [this]() { setToolbarPage(1); });
-
-    applyPageVisibility();
-
-    installSwipeFilter(this);
-}
-
-QWidget* Toolbar::createGapWidget(int width)
-{
-    auto* gap = new QWidget(this);
-    gap->setFixedWidth(width);
-    return gap;
+    // QScroller arbitrates presses on the child widgets: a tap clicks the
+    // control as usual, while a horizontal drag scrolls without firing it.
+    auto* viewport = m_scrollArea->viewport();
+    auto* scroller = QScroller::scroller(viewport);
+    auto properties = scroller->scrollerProperties();
+    properties.setScrollMetric(QScrollerProperties::MousePressEventDelay, 0.09);
+    properties.setScrollMetric(QScrollerProperties::DragStartDistance, 0.002);
+    properties.setScrollMetric(QScrollerProperties::HorizontalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
+    properties.setScrollMetric(QScrollerProperties::VerticalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
+    scroller->setScrollerProperties(properties);
+    const auto updateGesture = [this, viewport, scroller](int minimum, int maximum) {
+        const bool overflow = maximum > minimum;
+        if (m_dragScrollEnabled == overflow) return;
+        m_dragScrollEnabled = overflow;
+        if (overflow) {
+            QScroller::grabGesture(viewport, QScroller::LeftMouseButtonGesture);
+        } else {
+            scroller->stop();
+            QScroller::ungrabGesture(viewport);
+        }
+    };
+    auto* horizontal = m_scrollArea->horizontalScrollBar();
+    connect(horizontal, &QScrollBar::rangeChanged, this, updateGesture);
+    updateGesture(horizontal->minimum(), horizontal->maximum());
+    installWheelFilter(viewport);
 }
 
 void Toolbar::connectSignals()
 {
     connect(m_penExpandable->toolButton(), &QPushButton::clicked, this, [this]() {
-        const bool alreadySelected = m_currentTool == ToolType::Pen;
+        m_ocrExpandable->setExpanded(false);
         expandToolButton(ToolType::Pen);
         emit toolSelected(ToolType::Pen);
-        if (alreadySelected) m_penSubToolbar->editPressureSensitivity();
+        m_penSubToolbar->showPressureSettings(m_penExpandable->toolButton());
     });
     connect(m_markerExpandable->toolButton(), &QPushButton::clicked, this, [this]() {
         expandToolButton(ToolType::Marker);
@@ -284,12 +290,7 @@ void Toolbar::expandToolButton(ToolType tool)
 
     m_currentTool = tool;
 
-    // Synchronously, not via the queued LayoutRequest: a subtoolbar that has
-    // just expanded past the available width would otherwise be laid out once
-    // while still unpaged, and the layout squeezes items below their minimum
-    // to make an oversized row fit, leaving the strip a sliver wide.
-    updateGeometry();
-    updatePagination();
+    m_scrollContent->layout()->activate();
 }
 
 void Toolbar::collapseAllToolButtons()
@@ -310,8 +311,7 @@ void Toolbar::onOcrExpanded(bool expanded)
     else
         toolExp->setExpanded(true);
 
-    updateGeometry();
-    updatePagination();
+    m_scrollContent->layout()->activate();
 }
 
 ExpandableToolButton* Toolbar::expandableForTool(ToolType tool) const
@@ -348,7 +348,7 @@ void Toolbar::setCurrentTool(ToolType tool)
         }
     } else if (exp) {
         exp->toolButton()->setChecked(true);
-        selected = exp;
+        selected = exp->toolButton();
     } else if (tool == ToolType::Lasso) {
         m_lassoButton->setChecked(true);
         selected = m_lassoButton;
@@ -359,11 +359,8 @@ void Toolbar::setCurrentTool(ToolType tool)
 
     m_toolGroup->blockSignals(false);
 
-    // A shortcut can select Pan while page 1 is showing, which would check a
-    // button nobody can see and leave the toolbar looking unselected.
-    revealWidget(selected);
-
     expandToolButton(tool);
+    revealWidget(selected);
 }
 
 void Toolbar::setObjectInsertMode(DocumentViewport::ObjectInsertMode mode)
@@ -390,12 +387,8 @@ void Toolbar::setObjectInsertMode(DocumentViewport::ObjectInsertMode mode)
     }
     m_toolGroup->blockSignals(false);
 
-    revealWidget(selected);
-
     collapseAllToolButtons();
-
-    updateGeometry();
-    updatePagination();
+    revealWidget(selected);
 }
 
 void Toolbar::setTouchGestureMode(int mode)
@@ -405,15 +398,11 @@ void Toolbar::setTouchGestureMode(int mode)
 
 void Toolbar::updateTheme(bool darkMode)
 {
-    m_darkMode = darkMode;
-
     QPalette sysPalette = QGuiApplication::palette();
     setAutoFillBackground(true);
     QPalette pal = palette();
     pal.setColor(QPalette::Window, sysPalette.color(QPalette::Window));
     setPalette(pal);
-
-    m_borderColor = darkMode ? QColor(0x4d, 0x4d, 0x4d) : QColor(0xD0, 0xD0, 0xD0);
 
     ButtonStyles::applyToWidget(this, darkMode);
 
@@ -441,228 +430,63 @@ void Toolbar::updateTheme(bool darkMode)
     m_undoButton->setDarkMode(darkMode);
     m_redoButton->setDarkMode(darkMode);
     m_touchGestureButton->setDarkMode(darkMode);
-    m_pagerBackButton->setDarkMode(darkMode);
-    m_pagerNextButton->setDarkMode(darkMode);
 
     update();
 }
 
-int Toolbar::groupWidth(const QVector<QWidget*>& widgets) const
-{
-    auto* mainLayout = qobject_cast<QHBoxLayout*>(layout());
-    if (!mainLayout)
-        return 0;
-
-    int total = 0;
-    int count = 0;
-    for (QWidget* widget : widgets) {
-        if (!widget)
-            continue;
-        total += widget->sizeHint().width();
-        ++count;
-    }
-    if (count > 1)
-        total += mainLayout->spacing() * (count - 1);
-    return total;
-}
-
-int Toolbar::naturalContentWidth() const
-{
-    auto* mainLayout = qobject_cast<QHBoxLayout*>(layout());
-    if (!mainLayout)
-        return 0;
-
-    const QMargins margins = mainLayout->contentsMargins();
-    return margins.left() + margins.right()
-        + groupWidth(m_page1Widgets)
-        + mainLayout->spacing()
-        + groupWidth(m_page2Widgets);
-}
-
 QSize Toolbar::minimumSizeHint() const
 {
-    auto* mainLayout = qobject_cast<QHBoxLayout*>(layout());
-    if (!mainLayout)
-        return QWidget::minimumSizeHint();
-
-    // The inherited hint is the whole row, which pins the window wide enough
-    // that it can never shrink far enough to trigger paging in the first
-    // place. What the toolbar actually needs is the wider single page plus one
-    // pager, since only one page and one pager are ever on screen at once.
-    const QMargins margins = mainLayout->contentsMargins();
-    int widest = qMax(groupWidth(m_page1Widgets), groupWidth(m_page2Widgets));
-    int pager = 0;
-    if (m_pagerNextButton)
-        pager = m_pagerNextButton->sizeHint().width() + mainLayout->spacing();
-
-    return QSize(margins.left() + margins.right() + widest + pager,
-                 TOOLBAR_HEIGHT);
-}
-
-void Toolbar::updatePagination()
-{
-    if (m_updatingPagination)
-        return;
-
-    const int natural = naturalContentWidth();
-    const int available = width();
-
-    // The measurement covers both groups whatever is on screen, so hiding a
-    // group cannot feed back into the decision. The exit band only keeps the
-    // boundary from fluttering by a pixel during a drag-resize.
-    bool paged = m_paged;
-    if (!m_paged && natural > available)
-        paged = true;
-    else if (m_paged && natural + PAGING_HYSTERESIS <= available)
-        paged = false;
-
-    if (paged == m_paged)
-        return;
-
-    m_updatingPagination = true;
-    m_paged = paged;
-    if (!m_paged)
-        m_currentPage = 0;
-    applyPageVisibility();
-    m_updatingPagination = false;
-    updateGeometry();
-}
-
-void Toolbar::applyPageVisibility()
-{
-    for (QWidget* widget : m_page1Widgets) {
-        if (widget)
-            widget->setVisible(!m_paged || m_currentPage == 0);
-    }
-    for (QWidget* widget : m_page2Widgets) {
-        if (widget)
-            widget->setVisible(!m_paged || m_currentPage == 1);
-    }
-
-    if (m_pagerBackButton)
-        m_pagerBackButton->setVisible(m_paged && m_currentPage == 1);
-    if (m_pagerNextButton)
-        m_pagerNextButton->setVisible(m_paged && m_currentPage == 0);
-}
-
-void Toolbar::setToolbarPage(int page)
-{
-    if (!m_paged || page == m_currentPage)
-        return;
-
-    m_updatingPagination = true;
-    m_currentPage = page;
-    applyPageVisibility();
-    m_updatingPagination = false;
+    return QSize(MIN_TOOLBAR_WIDTH, TOOLBAR_HEIGHT);
 }
 
 void Toolbar::revealWidget(QWidget* widget)
 {
-    if (!m_paged || !widget)
-        return;
-
-    if (m_page2Widgets.contains(widget))
-        setToolbarPage(1);
-    else if (m_page1Widgets.contains(widget))
-        setToolbarPage(0);
+    if (!widget) return;
+    m_scrollContent->layout()->activate();
+    const auto* horizontal = m_scrollArea->horizontalScrollBar();
+    if (horizontal->maximum() > horizontal->minimum()) {
+        m_scrollArea->ensureWidgetVisible(widget, 4, 0);
+    }
 }
 
-void Toolbar::installSwipeFilter(QWidget* root)
+void Toolbar::installWheelFilter(QWidget* root)
 {
-    if (!root)
+    // Popup controls (especially the pressure slider) keep their own wheel
+    // behavior, even though the toolbar is their QObject owner.
+    if (root->isWindow() || qobject_cast<QAbstractSlider*>(root) || qobject_cast<QAbstractSpinBox*>(root))
         return;
     root->installEventFilter(this);
-    for (QObject* child : root->children()) {
-        if (auto* childWidget = qobject_cast<QWidget*>(child))
-            installSwipeFilter(childWidget);
-    }
+    for (auto* child : root->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+        installWheelFilter(child);
 }
 
-bool Toolbar::eventFilter(QObject *watched, QEvent *event)
+bool Toolbar::eventFilter(QObject* watched, QEvent* event)
 {
-    // A swipe only means something when there is a second page to reach.
-    if (!m_paged)
-        return QWidget::eventFilter(watched, event);
-
-    switch (event->type()) {
-    case QEvent::MouseButtonPress: {
-        auto* mouseEvent = static_cast<QMouseEvent*>(event);
-        // Touch arrives here as a synthesized mouse press, the same way the
-        // launcher lists read it. Restricting to touch keeps a mouse user who
-        // drags off a button from flipping the page by accident; they have the
-        // pager button.
-        if (mouseEvent->button() != Qt::LeftButton
-            || !KineticScrollHelper::isTouchInput(mouseEvent)) {
-            break;
-        }
-        m_swipeStart = mapFromGlobal(SN_MOUSE_GLOBAL_POS(mouseEvent));
-        m_swipeTracking = true;
-        m_swipeConsumed = false;
-        break;
-    }
-    case QEvent::MouseMove: {
-        auto* mouseEvent = static_cast<QMouseEvent*>(event);
-        if (!m_swipeTracking || m_swipeConsumed
-            || !(mouseEvent->buttons() & Qt::LeftButton)) {
-            break;
-        }
-        const QPoint delta =
-            mapFromGlobal(SN_MOUSE_GLOBAL_POS(mouseEvent)) - m_swipeStart;
-        if (qAbs(delta.x()) < SWIPE_THRESHOLD
-            || qAbs(delta.x()) <= 2 * qAbs(delta.y())) {
-            break;
-        }
-
-        m_swipeConsumed = true;
-        setToolbarPage(delta.x() < 0 ? 1 : 0);
-        // The press landed on a button, which would otherwise fire on release.
-        if (auto* button = qobject_cast<QAbstractButton*>(watched))
-            button->setDown(false);
-        return true;
-    }
-    case QEvent::MouseButtonRelease: {
-        const bool consumed = m_swipeConsumed;
-        m_swipeTracking = false;
-        m_swipeConsumed = false;
-        if (consumed)
+    if (event->type() == QEvent::Wheel) {
+        auto* horizontal = m_scrollArea->horizontalScrollBar();
+        if (horizontal->maximum() > horizontal->minimum()) {
+            const auto* wheel = static_cast<QWheelEvent*>(event);
+            const auto dominantAxis = [](const QPoint& delta) {
+                return qAbs(delta.x()) > qAbs(delta.y()) ? delta.x() : delta.y();
+            };
+            int pixels = dominantAxis(wheel->pixelDelta());
+            if (wheel->pixelDelta().isNull()) {
+                const int angle = dominantAxis(wheel->angleDelta());
+                if (angle != 0) {
+                    constexpr qreal pixelsPerNotch = 48;
+                    const int distance = qMax(1, qRound(qAbs(angle) * pixelsPerNotch / 120));
+                    pixels = angle > 0 ? distance : -distance;
+                }
+            }
+            if (pixels != 0) {
+                QScroller::scroller(m_scrollArea->viewport())->stop();
+                horizontal->setValue(horizontal->value() - pixels);
+            }
+            event->accept();
             return true;
-        break;
+        }
     }
-    default:
-        break;
-    }
-
     return QWidget::eventFilter(watched, event);
-}
-
-void Toolbar::resizeEvent(QResizeEvent *event)
-{
-    QWidget::resizeEvent(event);
-    updatePagination();
-}
-
-bool Toolbar::event(QEvent *event)
-{
-    // Fires whenever a child's size hint changes, which is how an expanding
-    // subtoolbar reaches the width check without every expand path calling it.
-    if (event->type() == QEvent::LayoutRequest)
-        updatePagination();
-    return QWidget::event(event);
-}
-
-void Toolbar::paintEvent(QPaintEvent *event)
-{
-    QWidget::paintEvent(event);
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, false);
-
-    painter.setPen(QPen(m_borderColor, 1));
-    painter.drawLine(0, height() - 1, width(), height() - 1);
-
-    QColor innerShadow = m_darkMode ? QColor(0, 0, 0, 30) : QColor(0, 0, 0, 15);
-    painter.setPen(QPen(innerShadow, 1));
-    painter.drawLine(0, height() - 2, width(), height() - 2);
 }
 
 void Toolbar::setUndoEnabled(bool enabled)

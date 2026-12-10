@@ -1,11 +1,14 @@
 #ifndef BATCHEXPORTDIALOG_H
 #define BATCHEXPORTDIALOG_H
 
+#include <QByteArray>
 #include <QDialog>
+#include <QHash>
 #include <QStringList>
 
 class QButtonGroup;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -17,8 +20,8 @@ class QWidget;
 /**
  * Combined notebook export dialog.
  *
- * The PDF tab exposes rendering/page options and excludes edgeless notebooks; it
- * is omitted entirely when none of the selected notebooks can be exported to PDF.
+ * The page export tab offers PDF and, on desktop, PNG/JPG rasterization.
+ * Edgeless notebooks have no page bounds and are limited to package export.
  * The package tab exports every selected notebook as an .snbx archive.
  */
 class BatchExportDialog : public QDialog
@@ -28,7 +31,8 @@ class BatchExportDialog : public QDialog
 public:
     enum ExportFormat {
         Pdf,
-        Snbx
+        Snbx,
+        Images
     };
 
     enum DpiPreset {
@@ -44,6 +48,9 @@ public:
 
     ExportFormat selectedFormat() const;
     QString outputDirectory() const;
+    QByteArray imageFormat() const;
+    QHash<QString, QString> outputNames() const;
+    QString outputName(const QString& bundle) const;
 
     int dpi() const;
     QString pageRange() const;
@@ -66,6 +73,7 @@ private slots:
     void onDpiPresetChanged();
     void validateExportButton();
     void acceptExport();
+    void editOutputNames();
 
 private:
     void filterEdgelessNotebooks();
@@ -80,11 +88,14 @@ private:
     QStringList m_bundlePaths;
     QStringList m_validPdfBundles;
     QStringList m_skippedPdfBundles;
+    QHash<QString, QString> m_outputNames;
 
     QTabWidget* m_tabs = nullptr;
     QWidget* m_pdfTab = nullptr;
     QWidget* m_snbxTab = nullptr;
 
+    QComboBox* m_pageFormatCombo = nullptr;
+    QLineEdit* m_outputNameEdit = nullptr;
     QLabel* m_pdfWarningLabel = nullptr;
     QLineEdit* m_pdfOutputEdit = nullptr;
     QLineEdit* m_snbxOutputEdit = nullptr;

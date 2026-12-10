@@ -4,33 +4,29 @@
 #include <QWidget>
 #include <QColor>
 #include <QPushButton>
+#ifdef Q_OS_WIN
+#include <QPointer>
+class QTouchEvent;
+#endif
 #include "ToolbarButtons.h"
 
-/**
- * NavigationBar - Top bar for global/app-wide actions.
- * 
- * Layout:
- * ┌──────────────────────────────────────────────────────────────────────────┐
- * │ [←][📁][💾][+]          document_name.snb          [⛶][📤][📝][⋮]      │
- * └──────────────────────────────────────────────────────────────────────────┘
- *   Left side              Center (clickable)           Right side
- * 
- * Left: Launcher, Left Sidebar Toggle, Save, Add
- * Center: Filename (click to toggle tab bar)
- * Right: Fullscreen, Share, Right Sidebar Toggle, Menu
- */
+class QGridLayout;
+class Toolbar;
+
+/// The in-app title band: window actions surrounding the drawing toolbar.
 class NavigationBar : public QWidget {
     Q_OBJECT
 
 public:
     explicit NavigationBar(QWidget *parent = nullptr);
     
-    /**
-     * Set the displayed filename.
-     * Long names are elided with "..." in the middle.
-     */
-    void setFilename(const QString &filename);
-    
+    void setToolbar(Toolbar* toolbar);
+    void setSystemCaptionInsets(int left, int right, int top);
+    QSize minimumSizeHint() const override;
+#ifdef Q_OS_WIN
+    bool isWindowTouchDragArea(const QPoint& global) const;
+#endif
+
     /**
      * Update theme colors.
      * @param darkMode True for dark theme icons
@@ -67,7 +63,7 @@ signals:
     void addClicked();  // Stubbed - will show menu in future
     
     // Center
-    void filenameClicked();  // Toggle tab container visibility
+    void tabsClicked();
     
     // Right side
     void fullscreenToggled(bool checked);
@@ -75,10 +71,31 @@ signals:
     void rightSidebarToggled(bool checked);  // Markdown notes
     void menuRequested();
 
+protected:
+    bool event(QEvent* event) override;
+
 private:
     void setupUi();
     void connectSignals();
-    QString elideFilename(const QString &filename, int maxWidth);
+    void reflowToolbar();
+
+#ifdef Q_OS_WIN
+    bool handleWindowTouch(QTouchEvent* event);
+    void clearWindowTouch();
+    QPointer<QWidget> m_touchTarget;
+    QPointF m_touchStart;
+    QPointF m_touchWindowOffset;
+    int m_windowTouchId = -1;
+    bool m_windowTouchDragging = false;
+    bool m_windowTouchCancelled = false;
+#endif
+
+    QGridLayout* m_layout = nullptr;
+    QWidget* m_leftControls = nullptr;
+    QWidget* m_rightControls = nullptr;
+    Toolbar* m_toolbar = nullptr;
+    bool m_stacked = false;
+    int m_captionTop = 0;
     
     // Left buttons
     ActionButton *m_launcherButton;
@@ -86,9 +103,7 @@ private:
     ActionButton *m_saveButton;
     ActionButton *m_addButton;
     
-    // Center
-    QPushButton *m_filenameButton;
-    QString m_fullFilename;  // Store full name for tooltip
+    ActionButton *m_tabsButton;
     
     // Right buttons
     ToggleButton *m_fullscreenButton;

@@ -1,17 +1,21 @@
 #include "BatchExportDialog.h"
 
 #include "DialogSizing.h"
+#include "../../batch/BatchOperations.h"
 #include "../../platform/DocumentsDirectory.h"
 
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -22,6 +26,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QVBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -51,6 +56,7 @@ BatchExportDialog::BatchExportDialog(const QStringList& bundlePaths,
     // Index-free, because setupUi() drops the PDF tab when nothing can use it.
     const int wanted = m_tabs->indexOf(initialFormat == Snbx ? m_snbxTab : m_pdfTab);
     m_tabs->setCurrentIndex(wanted >= 0 ? wanted : m_tabs->indexOf(m_snbxTab));
+    if (m_pageFormatCombo && initialFormat == Images) m_pageFormatCombo->setCurrentIndex(1);
     validateExportButton();
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -70,12 +76,15 @@ void BatchExportDialog::filterEdgelessNotebooks()
     for (const QString& bundlePath : m_bundlePaths) {
         QFile file(QDir(bundlePath).absoluteFilePath(QStringLiteral("document.json")));
         bool edgeless = false;
+        QString name;
         if (file.open(QIODevice::ReadOnly)) {
             const QJsonDocument json = QJsonDocument::fromJson(file.readAll());
-            edgeless = json.isObject()
-                && json.object().value(QStringLiteral("mode")).toString()
-                    == QStringLiteral("edgeless");
+            const auto metadata = json.object();
+            name = metadata.value(QStringLiteral("name")).toString();
+            edgeless = metadata.value(QStringLiteral("mode")).toString() == QStringLiteral("edgeless");
         }
+        if (name.trimmed().isEmpty()) name = QFileInfo(bundlePath).completeBaseName();
+        m_outputNames.insert(bundlePath, BatchOps::defaultExportName(name));
         (edgeless ? m_skippedPdfBundles : m_validPdfBundles).append(bundlePath);
     }
 }
@@ -106,10 +115,27 @@ void BatchExportDialog::setupUi()
     heading->setFont(headingFont);
     mainLayout->addWidget(heading);
 
+    auto* nameRow = new QHBoxLayout;
+    if (m_bundlePaths.size() == 1) {
+        auto* label = new QLabel(tr("File name (without extension):"), this);
+        m_outputNameEdit = new QLineEdit(m_outputNames.value(m_bundlePaths.first()), this);
+        m_outputNameEdit->setObjectName(QStringLiteral("exportOutputName"));
+        label->setBuddy(m_outputNameEdit);
+        connect(m_outputNameEdit, &QLineEdit::textChanged, this, &BatchExportDialog::validateExportButton);
+        nameRow->addWidget(label);
+        nameRow->addWidget(m_outputNameEdit, 1);
+    } else if (!m_bundlePaths.isEmpty()) {
+        auto* rename = new QPushButton(tr("Change export names…"), this);
+        connect(rename, &QPushButton::clicked, this, &BatchExportDialog::editOutputNames);
+        nameRow->addStretch();
+        nameRow->addWidget(rename);
+    }
+    mainLayout->addLayout(nameRow);
+
     m_tabs = new QTabWidget(this);
     m_pdfTab = createPdfTab();
     m_snbxTab = createSnbxTab();
-    m_tabs->addTab(m_pdfTab, tr("PDF"));
+    m_tabs->addTab(m_pdfTab, m_pageFormatCombo ? tr("PDF / Images") : tr("PDF"));
     m_tabs->addTab(m_snbxTab, tr("Notebook Package (.snbx)"));
     // Auto-hide keys off tab count, so removing the page also retires the tab bar
     // and leaves a single-purpose dialog rather than one greyed-out tab.
@@ -161,10 +187,34 @@ QWidget* BatchExportDialog::createPdfTab()
     layout->setContentsMargins(12, 14, 12, 12);
     layout->setSpacing(10);
 
-    auto* description = new QLabel(
-        tr("Export paged notebooks as PDF documents."), tab);
+#if defined(SPEEDYNOTE_MUPDF_EXPORT) && !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
+    auto* formatRow = new QHBoxLayout;
+    auto* formatLabel = new QLabel(tr("Format:"), tab);
+    m_pageFormatCombo = new QComboBox(tab);
+    m_pageFormatCombo->setObjectName(QStringLiteral("exportPageFormat"));
+    m_pageFormatCombo->addItem(tr("PDF"), QByteArray());
+    m_pageFormatCombo->addItem(tr("PNG images"), QByteArray("png"));
+    m_pageFormatCombo->addItem(tr("JPG images"), QByteArray("jpg"));
+    formatLabel->setBuddy(m_pageFormatCombo);
+    formatRow->addWidget(formatLabel);
+    formatRow->addWidget(m_pageFormatCombo, 1);
+    layout->addLayout(formatRow);
+    auto* imageHint = new QLabel(tr("Each selected page becomes an image in a new subfolder."), tab);
+    imageHint->setWordWrap(true);
+    imageHint->hide();
+    connect(m_pageFormatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+        [this, imageHint](int index) {
+            imageHint->setVisible(index != 0);
+            m_includeMetadataCheckbox->setEnabled(index == 0);
+            m_includeOutlineCheckbox->setEnabled(index == 0);
+            validateExportButton();
+        });
+    layout->addWidget(imageHint);
+#else
+    auto* description = new QLabel(tr("Export paged notebooks as PDF documents."), tab);
     description->setAlignment(Qt::AlignCenter);
     layout->addWidget(description);
+#endif
 
     m_pdfWarningLabel = new QLabel(tab);
     m_pdfWarningLabel->setWordWrap(true);
@@ -175,8 +225,8 @@ QWidget* BatchExportDialog::createPdfTab()
     const int skipped = m_skippedPdfBundles.size();
     if (skipped > 0) {
         m_pdfWarningLabel->setText(skipped == 1
-            ? tr("1 edgeless notebook will be skipped because it cannot be exported to PDF.")
-            : tr("%1 edgeless notebooks will be skipped because they cannot be exported to PDF.")
+            ? tr("1 edgeless notebook will be skipped because it has no pages to export.")
+            : tr("%1 edgeless notebooks will be skipped because they have no pages to export.")
                   .arg(skipped));
     } else {
         m_pdfWarningLabel->hide();
@@ -187,6 +237,7 @@ QWidget* BatchExportDialog::createPdfTab()
     auto* outputGroup = new QGroupBox(tr("Output Folder"), tab);
     auto* outputLayout = new QHBoxLayout(outputGroup);
     m_pdfOutputEdit = new QLineEdit(outputGroup);
+    m_pdfOutputEdit->setObjectName(QStringLiteral("exportPageFolder"));
     m_pdfOutputEdit->setPlaceholderText(tr("Select output folder..."));
     m_pdfOutputEdit->setMinimumHeight(34);
     connect(m_pdfOutputEdit, &QLineEdit::textChanged,
@@ -315,6 +366,7 @@ QWidget* BatchExportDialog::createSnbxTab()
     auto* outputGroup = new QGroupBox(tr("Output Folder"), tab);
     auto* outputLayout = new QHBoxLayout(outputGroup);
     m_snbxOutputEdit = new QLineEdit(outputGroup);
+    m_snbxOutputEdit->setObjectName(QStringLiteral("exportPackageFolder"));
     m_snbxOutputEdit->setPlaceholderText(tr("Select output folder..."));
     m_snbxOutputEdit->setMinimumHeight(36);
     connect(m_snbxOutputEdit, &QLineEdit::textChanged,
@@ -419,7 +471,68 @@ void BatchExportDialog::saveSettings() const
 
 BatchExportDialog::ExportFormat BatchExportDialog::selectedFormat() const
 {
-    return m_tabs && m_tabs->currentWidget() == m_snbxTab ? Snbx : Pdf;
+    if (m_tabs && m_tabs->currentWidget() == m_snbxTab) return Snbx;
+    return imageFormat().isEmpty() ? Pdf : Images;
+}
+
+QByteArray BatchExportDialog::imageFormat() const
+{
+    return m_pageFormatCombo ? m_pageFormatCombo->currentData().toByteArray() : QByteArray();
+}
+
+QString BatchExportDialog::outputName(const QString& bundle) const
+{
+    if (m_outputNameEdit && m_bundlePaths.value(0) == bundle) return m_outputNameEdit->text().trimmed();
+    return m_outputNames.value(bundle);
+}
+
+QHash<QString, QString> BatchExportDialog::outputNames() const
+{
+    auto names = m_outputNames;
+    if (m_outputNameEdit) names.insert(m_bundlePaths.first(), outputName(m_bundlePaths.first()));
+    return names;
+}
+
+void BatchExportDialog::editOutputNames()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Change export names…"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* table = new QTableWidget(m_bundlePaths.size(), 2, &dialog);
+    table->setHorizontalHeaderLabels({tr("Notebook"), tr("File name (without extension):")});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->verticalHeader()->hide();
+    layout->addWidget(table);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    auto* okay = buttons->button(QDialogButtonBox::Ok);
+    const auto validate = [table, okay] {
+        bool valid = true;
+        for (int i = 0; i < table->rowCount(); ++i) {
+            if (auto* edit = qobject_cast<QLineEdit*>(table->cellWidget(i, 1)))
+                valid = valid && BatchOps::isValidExportName(edit->text().trimmed());
+        }
+        okay->setEnabled(valid);
+    };
+    for (int i = 0; i < m_bundlePaths.size(); ++i) {
+        const QString& path = m_bundlePaths.at(i);
+        auto* notebook = new QTableWidgetItem(QFileInfo(path).completeBaseName());
+        notebook->setToolTip(path);
+        notebook->setFlags(Qt::ItemIsEnabled);
+        table->setItem(i, 0, notebook);
+        auto* edit = new QLineEdit(m_outputNames.value(path), table);
+        table->setCellWidget(i, 1, edit);
+        connect(edit, &QLineEdit::textChanged, &dialog, validate);
+    }
+    validate();
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.resize(520, 300);
+    if (dialog.exec() != QDialog::Accepted) return;
+    for (int i = 0; i < m_bundlePaths.size(); ++i) {
+        auto* edit = qobject_cast<QLineEdit*>(table->cellWidget(i, 1));
+        m_outputNames.insert(m_bundlePaths.at(i), edit->text().trimmed());
+    }
 }
 
 QString BatchExportDialog::outputDirectory() const
@@ -428,7 +541,7 @@ QString BatchExportDialog::outputDirectory() const
     return mobileOutputDirectory(selectedFormat() == Pdf
         ? QStringLiteral("pdf") : QStringLiteral("snbx"));
 #else
-    QLineEdit* edit = selectedFormat() == Pdf ? m_pdfOutputEdit : m_snbxOutputEdit;
+    QLineEdit* edit = selectedFormat() == Snbx ? m_snbxOutputEdit : m_pdfOutputEdit;
     return edit ? edit->text().trimmed() : QString();
 #endif
 }
@@ -498,7 +611,10 @@ void BatchExportDialog::validateExportButton()
 {
     if (!m_exportButton || !m_tabs) return;
     bool valid = !m_bundlePaths.isEmpty();
-    if (selectedFormat() == Pdf) {
+    const bool nameValid = !m_outputNameEdit || BatchOps::isValidExportName(m_outputNameEdit->text().trimmed());
+    m_exportButton->setToolTip(nameValid ? QString() : tr("Enter a valid export file name."));
+    valid = valid && nameValid;
+    if (selectedFormat() != Snbx) {
         valid = valid && !m_validPdfBundles.isEmpty();
         if (m_pageRangeRadio->isChecked()) {
             valid = valid && !m_pageRangeEdit->text().trimmed().isEmpty();
@@ -516,6 +632,7 @@ void BatchExportDialog::validateExportButton()
 
 void BatchExportDialog::acceptExport()
 {
+    if (!m_exportButton->isEnabled()) return;
     saveSettings();
     accept();
 }

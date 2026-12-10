@@ -61,6 +61,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QMessageBox>
 #include <QMimeData>      // For clipboard content type check (O2.4)
 #include <QDragEnterEvent> // Plan D2: cross-document page-transfer drops
 #include <QDragMoveEvent>
@@ -3376,6 +3377,28 @@ static bool acceptablePageTransfer(const QMimeData* mime, const Document* destDo
     return true;
 }
 
+// Match the file picker formats without opening or decoding files on every
+// drag-move. Only local image-only drops are consumed; PDF and notebook drops
+// keep propagating to MainWindow as before.
+static QStringList droppedImagePaths(const QMimeData* mime)
+{
+    if (!mime || !mime->hasUrls()) return {};
+    static const QSet<QString> formats = {
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        QStringLiteral("bmp"), QStringLiteral("gif"), QStringLiteral("webp"),
+        QStringLiteral("tif"), QStringLiteral("tiff")
+    };
+    QStringList paths;
+    for (const auto& url : mime->urls()) {
+        if (!url.isLocalFile()) return {};
+        const QString path = url.toLocalFile();
+        const auto suffix = QFileInfo(path).suffix().toLower();
+        if (!formats.contains(suffix)) return {};
+        paths.append(path);
+    }
+    return paths;
+}
+
 void DocumentViewport::dragEnterEvent(QDragEnterEvent* event)
 {
     if (acceptablePageTransfer(event->mimeData(), m_document)) {
@@ -3385,13 +3408,25 @@ void DocumentViewport::dragEnterEvent(QDragEnterEvent* event)
         return;
     }
     m_dropIndicatorActive = false;
+    if (m_document && (event->possibleActions() & Qt::CopyAction)
+        && !droppedImagePaths(event->mimeData()).isEmpty()) {
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+        return;
+    }
     event->ignore();
 }
 
 void DocumentViewport::dragMoveEvent(QDragMoveEvent* event)
 {
     if (!acceptablePageTransfer(event->mimeData(), m_document)) {
-        event->ignore();
+        if (m_document && (event->possibleActions() & Qt::CopyAction)
+            && !droppedImagePaths(event->mimeData()).isEmpty()) {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+        } else {
+            event->ignore();
+        }
         return;
     }
     QLineF line;
@@ -3430,7 +3465,33 @@ void DocumentViewport::dropEvent(QDropEvent* event)
     update();
 
     if (!ok) {
-        event->ignore();
+        const auto paths = droppedImagePaths(event->mimeData());
+        if (!m_document || paths.isEmpty() || !(event->possibleActions() & Qt::CopyAction)) {
+            event->ignore();
+            return;
+        }
+        const QPointF dropPos = SN_DRAG_POS(event);
+        const auto hit = viewportToPage(dropPos);
+        const int pageIndex = hit.valid() ? hit.pageIndex : m_currentPageIndex;
+        int inserted = 0;
+        QStringList failed;
+        for (const QString& path : paths) {
+            const qreal offset = inserted * 14.0;
+            const auto center = viewportToDocument(dropPos + QPointF(offset, offset));
+            if (QFileInfo(path).isFile() && insertImageFile(path, ImageDropPlacement{pageIndex, center})) {
+                ++inserted;
+            } else {
+                failed.append(QFileInfo(path).fileName());
+            }
+        }
+        // Handle recognized local image drops here even if a file was corrupt.
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+        if (inserted) setFocus(Qt::OtherFocusReason);
+        if (!failed.isEmpty()) {
+            QMessageBox::warning(window(), tr("Insert Image"),
+                tr("Could not import these images:\n%1").arg(failed.join(QLatin1Char('\n'))));
+        }
         return;
     }
 
@@ -8606,7 +8667,7 @@ void DocumentViewport::pasteForObjectSelect()
 #endif
 }
 
-bool DocumentViewport::prepareFreshImageForInsertion(ImageObject& imageObject)
+bool DocumentViewport::prepareFreshImageForInsertion(ImageObject& imageObject, int pageIndex, QPointF documentCenter)
 {
     if (!m_document || imageObject.pixmap().isNull()) {
         return false;
@@ -8614,7 +8675,7 @@ bool DocumentViewport::prepareFreshImageForInsertion(ImageObject& imageObject)
 
     const QSizeF insertionBounds = m_document->isEdgeless()
         ? QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE)
-        : m_document->pageSizeAt(m_currentPageIndex);
+        : m_document->pageSizeAt(pageIndex);
     if (!insertionBounds.isValid() || insertionBounds.isEmpty()
         || !qIsFinite(insertionBounds.width()) || !qIsFinite(insertionBounds.height())) {
         return false;
@@ -8625,8 +8686,7 @@ bool DocumentViewport::prepareFreshImageForInsertion(ImageObject& imageObject)
         imageObject.pixmap().devicePixelRatio(),
         devicePixelRatioF(),
         insertionBounds);
-    const QPointF center = viewportCenterInDocument();
-    imageObject.position = center - QPointF(imageObject.size.width() / 2.0,
+    imageObject.position = documentCenter - QPointF(imageObject.size.width() / 2.0,
                                              imageObject.size.height() / 2.0);
     return true;
 }
@@ -8657,8 +8717,13 @@ void DocumentViewport::insertImageFromClipboard()
 
 void DocumentViewport::insertImageFromFile(const QString& filePath)
 {
+    insertImageFile(filePath, std::nullopt);
+}
+
+bool DocumentViewport::insertImageFile(const QString& filePath, std::optional<ImageDropPlacement> placement)
+{
     if (!m_document) {
-        return;
+        return false;
     }
 
     QElapsedTimer timer;
@@ -8674,25 +8739,24 @@ void DocumentViewport::insertImageFromFile(const QString& filePath)
         if (image.isNull()) {
             qWarning() << "insertImageFromFile: Failed to decode" << filePath
                        << reader.errorString();
-            return;
+            return false;
         }
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[ImageInsert] streamed large source:" << sourceSize
                  << "bytes, decode:" << timer.elapsed() << "ms";
 #endif
-        insertPreparedImage(image);
-        return;
+        return insertPreparedImage(image, {}, {}, placement);
     }
 
     QFile source(filePath);
     if (!source.open(QIODevice::ReadOnly)) {
         qWarning() << "insertImageFromFile: Failed to open" << filePath;
-        return;
+        return false;
     }
     const QByteArray encodedData = source.readAll();
     if (encodedData.size() != sourceSize) {
         qWarning() << "insertImageFromFile: Incomplete read from" << filePath;
-        return;
+        return false;
     }
     source.close();
     const qint64 readMs = timer.elapsed();
@@ -8706,22 +8770,23 @@ void DocumentViewport::insertImageFromFile(const QString& filePath)
     if (image.isNull()) {
         qWarning() << "insertImageFromFile: Failed to decode" << filePath
                    << reader.errorString();
-        return;
+        return false;
     }
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[ImageInsert] file read:" << readMs << "ms, decode:"
              << (timer.elapsed() - readMs) << "ms, bytes:" << encodedData.size()
              << "format:" << format << "pixels:" << image.size();
 #endif
-    insertPreparedImage(image, encodedData, format);
+    return insertPreparedImage(image, encodedData, format, placement);
 }
 
-void DocumentViewport::insertPreparedImage(const QImage& image,
+bool DocumentViewport::insertPreparedImage(const QImage& image,
                                            const QByteArray& encodedData,
-                                           const QByteArray& encodedFormat)
+                                           const QByteArray& encodedFormat,
+                                           std::optional<ImageDropPlacement> placement)
 {
     if (!m_document || image.isNull()) {
-        return;
+        return false;
     }
 
     QElapsedTimer timer;
@@ -8730,15 +8795,17 @@ void DocumentViewport::insertPreparedImage(const QImage& image,
     imgObj->setSourceImage(image, encodedData, encodedFormat);
     const qint64 pixmapMs = timer.elapsed();
 
-    if (!prepareFreshImageForInsertion(*imgObj)) {
+    const int targetPageIndex = placement ? placement->pageIndex : m_currentPageIndex;
+    const QPointF center = placement ? placement->documentCenter : viewportCenterInDocument();
+    if (!prepareFreshImageForInsertion(*imgObj, targetPageIndex, center)) {
         qWarning() << "insertPreparedImage: Invalid image insertion bounds";
-        return;
+        return false;
     }
 
     const int activeLayer = m_document->isEdgeless()
         ? m_edgelessActiveLayerIndex
-        : (m_document->page(m_currentPageIndex)
-           ? m_document->page(m_currentPageIndex)->activeLayerIndex : 0);
+        : (m_document->page(targetPageIndex)
+           ? m_document->page(targetPageIndex)->activeLayerIndex : 0);
     const int defaultAffinity = activeLayer - 1;
     imgObj->setLayerAffinity(defaultAffinity);
 
@@ -8748,7 +8815,7 @@ void DocumentViewport::insertPreparedImage(const QImage& image,
         const auto coord = m_document->tileCoordForPoint(imgObj->position);
         Page* targetTile = m_document->getOrCreateTile(coord.first, coord.second);
         if (!targetTile) {
-            return;
+            return false;
         }
         imgObj->zOrder = getNextZOrderForAffinity(targetTile, defaultAffinity);
         imgObj->position -= QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
@@ -8757,24 +8824,29 @@ void DocumentViewport::insertPreparedImage(const QImage& image,
         m_document->markTileDirty(coord);
         insertedTileCoord = coord;
     } else {
-        Page* targetPage = m_document->page(m_currentPageIndex);
+        Page* targetPage = m_document->page(targetPageIndex);
         if (!targetPage) {
-            return;
+            return false;
         }
         imgObj->zOrder = getNextZOrderForAffinity(targetPage, defaultAffinity);
         imgObj->position = clampObjectPositionToPage(
-            m_currentPageIndex,
-            imgObj->position - pagePosition(m_currentPageIndex),
+            targetPageIndex,
+            imgObj->position - pagePosition(targetPageIndex),
             imgObj->size);
         targetPage->addObject(std::move(imgObj));
-        m_document->markPageDirty(m_currentPageIndex);
+        m_document->markPageDirty(targetPageIndex);
     }
 
     m_document->updateMaxObjectExtent(rawPtr);
     const qint64 modelMs = timer.elapsed();
 
-    pushObjectInsertUndo(rawPtr, m_currentPageIndex, insertedTileCoord);
+    pushObjectInsertUndo(rawPtr, targetPageIndex, insertedTileCoord);
     const qint64 undoMs = timer.elapsed();
+    if (placement) {
+        setObjectInsertMode(ObjectInsertMode::Image);
+        setObjectActionMode(ObjectActionMode::Select);
+        setCurrentTool(ToolType::ObjectSelect);
+    }
     deselectAllObjects();
     selectObject(rawPtr, false);
     emit documentModified();
@@ -8795,6 +8867,7 @@ void DocumentViewport::insertPreparedImage(const QImage& image,
              << "ms, enqueue:" << (timer.elapsed() - enqueueStart)
              << "ms, visible work total:" << undoMs << "ms";
 #endif
+    return true;
 }
 
 void DocumentViewport::insertImageFromDialog()

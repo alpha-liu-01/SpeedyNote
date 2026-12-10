@@ -4372,10 +4372,16 @@ private:
      * @brief Normalize, constrain, and center a newly supplied raster image.
      * @return False when the current page/tile has no valid insertion bounds.
      */
-    bool prepareFreshImageForInsertion(ImageObject& imageObject);
-    void insertPreparedImage(const QImage& image,
+    struct ImageDropPlacement {
+        int pageIndex;
+        QPointF documentCenter;
+    };
+    bool prepareFreshImageForInsertion(ImageObject& imageObject, int pageIndex, QPointF documentCenter);
+    bool insertImageFile(const QString& filePath, std::optional<ImageDropPlacement> placement);
+    bool insertPreparedImage(const QImage& image,
                              const QByteArray& encodedData = QByteArray(),
-                             const QByteArray& encodedFormat = QByteArray());
+                             const QByteArray& encodedFormat = QByteArray(),
+                             std::optional<ImageDropPlacement> placement = std::nullopt);
     
     /**
      * @brief Clear the current object selection.

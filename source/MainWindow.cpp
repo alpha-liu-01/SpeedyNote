@@ -11,6 +11,7 @@
 #include "ui/sidebars/LeftSidebarContainer.h" // Phase S3: Left sidebar container
 #include "ui/sidebars/PagePanel.h" // Page Panel: Task 5.1
 #include "ui/DebugOverlay.h"        // Debug overlay (toggle with F12)
+#include "ui/PenBox.h"
 #include "ui/StyleLoader.h"         // QSS stylesheet loader
 // Phase D: Subtoolbar includes
 #include "ui/subtoolbars/PenSubToolbar.h"
@@ -35,16 +36,21 @@
 #include "objects/TextBoxObject.h"
 #include <QMetaObject>                 // OCR queued invocations
 #include "ui/dialogs/BatchExportDialog.h"
+#include "batch/BatchOperations.h"
 #include "pdf/MuPdfExporter.h"                 // Phase 8: PDF export engine
 #include <QClipboard>  // For clipboard signal connection
 #include <algorithm>   // Phase M.4: For std::sort in searchMarkdownNotes
+#include <utility>     // For std::exchange
 #include <cmath>       // For std::floor in renderEdgelessThumbnail
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QScreen>
+#include <QScopedValueRollback>
 #include <QApplication>
 #ifdef Q_OS_WIN
-#include <windows.h>  // For MSG struct in nativeEvent (theme change detection)
+#include <windows.h>
+#include <windowsx.h>  // GET_X_LPARAM / GET_Y_LPARAM (signed screen coordinates)
+#include <tpcshrd.h>  // Tablet gesture feedback flags
 #endif
 #include <QGuiApplication>
 #include <QLineEdit>
@@ -62,6 +68,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QImage>
+#include <QIcon>
 #include <QAbstractSpinBox>
 #include <QSpinBox>
 #include <QInputDialog>
@@ -215,7 +222,27 @@ MainWindow::MainWindow(QWidget *parent)
     // Initial fallback before widgets are wired; the canonical title comes
     // from updateWindowTitle() at the end of the ctor and on every active-
     // viewport / current-tab change thereafter.
+#ifdef Q_OS_WIN
+    setWindowTitle(QStringLiteral(" [*]"));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (QGuiApplication::platformName() == QLatin1String("windows")) {
+        // Let the title band occupy the native caption area, while Qt/Windows
+        // keep drawing and handling the frame and system buttons.
+        // Keep the three system buttons (and the taskbar icon), but don't
+        // paint an app icon or text in the custom title band.
+        // This is before native window creation: setWindowFlags() would
+        // automatically re-add WindowTitleHint when caption buttons are set.
+        overrideWindowFlags((windowFlags() & ~Qt::WindowTitleHint)
+                            | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint
+                            | Qt::CustomizeWindowHint | Qt::WindowSystemMenuHint
+                            | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint
+                            | Qt::WindowCloseButtonHint);
+        setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+    }
+#endif
+#else
     setWindowTitle(QStringLiteral("SpeedyNote"));
+#endif
 
     // Before anything can realise this window: on HarmonyOS it has to be a
     // sub-window of the Launcher rather than an ability instance of its own, or
@@ -1053,6 +1080,16 @@ void MainWindow::setupUi() {
         }
     });
 
+#ifndef Q_OS_MACOS
+    // On macOS these actions are already shown in the native View menu.
+    auto* shortcuts = ShortcutManager::instance();
+    for (const auto& id : {QStringLiteral("zoom.in"), QStringLiteral("zoom.out")}) {
+        if (auto* action = shortcuts->action(id)) {
+            overflowMenu->addAction(action);
+        }
+    }
+#endif
+
     // MAC.6: body extracted to MainWindow::lockAllOcrText() so the macOS OCR
     // menu (which can't access this private inline lambda) shares one
     // implementation with the overflow menu via QMetaObject::invokeMethod.
@@ -1125,7 +1162,7 @@ void MainWindow::setupUi() {
     
     // MW2.2: Removed dial toolbar toggle
 
-    // Main layout: navigation bar -> tab bar -> toolbar -> canvas (vertical stack)
+    // Main layout: title/tool band, document tabs, and canvas.
     QWidget *container = new QWidget;
     container->setObjectName("container");
     QVBoxLayout *mainLayout = new QVBoxLayout(container);
@@ -1136,7 +1173,6 @@ void MainWindow::setupUi() {
     // Phase A: NavigationBar (Toolbar Extraction)
     // =========================================================================
     m_navigationBar = new NavigationBar(this);
-    // Filename label is seeded by updateWindowTitle() at end of ctor.
     mainLayout->addWidget(m_navigationBar);
     
     // Connect NavigationBar signals
@@ -1163,11 +1199,7 @@ void MainWindow::setupUi() {
         // Phase P.4.3: Show dropdown menu for new document options
         showAddMenu();
     });
-    connect(m_navigationBar, &NavigationBar::filenameClicked, this, [this]() {
-        // Toggle tab bar visibility
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "NavigationBar: Filename clicked - toggle tabs";
-#endif
+    connect(m_navigationBar, &NavigationBar::tabsClicked, this, [this]() {
         if (m_splitViewManager && m_splitViewManager->tabBarContainer()) {
             QWidget* tbc = m_splitViewManager->tabBarContainer();
             tbc->setVisible(!tbc->isVisible());
@@ -1215,8 +1247,9 @@ void MainWindow::setupUi() {
     // =========================================================================
     // Phase B: Toolbar (Toolbar Extraction)
     // =========================================================================
-    m_toolbar = new Toolbar(this);
-    mainLayout->addWidget(m_toolbar);
+    m_toolbar = new Toolbar(m_navigationBar);
+    m_navigationBar->setToolbar(m_toolbar);
+    updateCaptionInsets();
     
     // Connect Toolbar signals
     connect(m_toolbar, &Toolbar::toolSelected, this, [this](ToolType tool) {
@@ -1267,6 +1300,46 @@ void MainWindow::setupUi() {
     
     // Phase D: Setup subtoolbars
     connectSubToolbarSignals();
+
+    m_penBox = new PenBox(canvasContainer);
+    syncPenBox();
+    connect(m_penBox, &PenBox::saveCurrentToolRequested, this, [this] {
+        if (const auto preset = currentPenBoxPreset()) m_penBox->addPreset(*preset);
+    });
+    connect(m_penBox, &PenBox::presetActivated, this, [this](const PenBoxPreset& preset) {
+        if (auto* viewport = currentViewport()) {
+            if (m_toolOverrideViewport == viewport) m_toolOverrideViewport = nullptr;
+            m_panHoldActive = false;
+            using Kind = PenBoxPreset::Kind;
+            switch (preset.kind) {
+            case Kind::Pen:
+                viewport->setCurrentTool(ToolType::Pen);
+                viewport->setStraightLineMode(preset.straightLine);
+                m_toolbar->penSubToolbar()->applyBoxPreset(preset);
+                break;
+            case Kind::Lasso:
+                viewport->setCurrentTool(ToolType::Lasso);
+                break;
+            case Kind::Eraser:
+                viewport->setCurrentTool(ToolType::Eraser);
+                m_toolbar->eraserSubToolbar()->applyBoxPreset(preset.eraserMode, preset.thickness);
+                break;
+            case Kind::Image:
+            case Kind::Link:
+            case Kind::Text: {
+                using InsertMode = DocumentViewport::ObjectInsertMode;
+                viewport->setObjectInsertMode(preset.kind == Kind::Image ? InsertMode::Image
+                    : preset.kind == Kind::Link ? InsertMode::Link : InsertMode::Text);
+                viewport->setObjectActionMode(preset.createObject ? DocumentViewport::ObjectActionMode::Create
+                    : DocumentViewport::ObjectActionMode::Select);
+                viewport->setCurrentTool(ToolType::ObjectSelect);
+                break;
+            }
+            }
+            syncPenBox();
+            viewport->setFocus(Qt::OtherFocusReason);
+        }
+    });
     
     // Setup action bars
     setupActionBars();
@@ -2546,7 +2619,8 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         m_connectedViewport->removeEventFilter(this);
     }
     m_connectedViewport = nullptr;
-    
+    syncPenBox();
+
     if (!viewport) {
         return;
     }
@@ -2567,7 +2641,8 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         if (m_toolbar) {
             m_toolbar->setCurrentTool(tool);
         }
-        
+        syncPenBox();
+
         // Update action bar container for tool context
         if (m_actionBarContainer) {
             m_actionBarContainer->onToolChanged(tool);
@@ -2592,8 +2667,9 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         if (m_toolbar) {
             m_toolbar->setStraightLineMode(enabled);
         }
+        syncPenBox();
     });
-    
+
     // Also sync the current straight line mode to the toolbar
     if (m_toolbar) {
         m_toolbar->setStraightLineMode(viewport->straightLineMode());
@@ -2641,6 +2717,7 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
     m_insertModeConn = connect(viewport, &DocumentViewport::objectInsertModeChanged,
                                this, [this](DocumentViewport::ObjectInsertMode mode) {
         if (m_toolbar) m_toolbar->setObjectInsertMode(mode);
+        syncPenBox();
         if (isActiveWindow()) syncObjectModeCheckActions();
     });
     
@@ -2648,6 +2725,7 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
                                this, [this](DocumentViewport::ObjectActionMode mode) {
         if (m_objectSelectActionBar)
             m_objectSelectActionBar->setActionModeState(mode);
+        syncPenBox();
         if (isActiveWindow()) syncObjectModeCheckActions();
     });
     
@@ -3160,6 +3238,7 @@ void MainWindow::applyAllSubToolbarValuesToViewport(DocumentViewport* viewport)
         viewport->setPenThickness(m_toolbar->penSubToolbar()->currentThickness());
         viewport->setPenMinStrokeWidth(m_toolbar->penSubToolbar()->currentMinStrokeWidth());
         viewport->setPenPressureSensitivity(m_toolbar->penSubToolbar()->pressureSensitivity());
+        if (viewport == currentViewport()) syncPenBox();
     }
     
     // Apply marker settings
@@ -3179,6 +3258,7 @@ void MainWindow::applyAllSubToolbarValuesToViewport(DocumentViewport* viewport)
         viewport->setEraserMode(
             static_cast<DocumentViewport::EraserMode>(
                 m_toolbar->eraserSubToolbar()->currentModeIndex()));
+        if (viewport == currentViewport()) syncPenBox();
     }
 }
 
@@ -3417,15 +3497,11 @@ void MainWindow::showExportDialog()
     
     BatchExportDialog dialog(QStringList{bundlePath}, this);
     if (dialog.exec() == QDialog::Accepted) {
+        const QString outputDir = dialog.outputDirectory();
+        const QString exportName = dialog.outputName(bundlePath);
         if (dialog.selectedFormat() == BatchExportDialog::Snbx) {
-            const QString outputDir = dialog.outputDirectory();
-            QString outputPath = outputDir + "/" + doc->name + ".snbx";
-            int counter = 1;
-            while (QFile::exists(outputPath) && counter <= 1000) {
-                outputPath = outputDir + "/" + doc->name
-                    + QString(" (%1).snbx").arg(counter++);
-            }
-            if (counter > 1000) {
+            const QString outputPath = BatchOps::namedExportPath(outputDir, exportName, QStringLiteral(".snbx"));
+            if (outputPath.isEmpty()) {
                 QMessageBox::warning(
                     this, dialogTitle,
                     tr("Could not find a unique filename. Please choose a different location."));
@@ -3496,27 +3572,7 @@ void MainWindow::showExportDialog()
         
         // Single-file export: use direct export for immediate feedback
         // (ExportQueueManager is for batch exports from Launcher)
-        QString outputDir = dialog.outputDirectory();
-        QString outputPath = outputDir + "/" + doc->name + ".pdf";
-        
-        // Auto-rename if file exists (with safety limit to prevent infinite loop)
-        if (QFile::exists(outputPath)) {
-            int counter = 1;
-            QString baseName = doc->name;
-            const int maxAttempts = 1000;  // Safety limit
-            while (QFile::exists(outputPath) && counter <= maxAttempts) {
-                outputPath = outputDir + "/" + baseName + QString(" (%1).pdf").arg(counter++);
-            }
-            if (counter > maxAttempts) {
-                QMessageBox::warning(this, dialogTitle,
-                    tr("Could not find a unique filename. Please choose a different location."));
-                return;
-            }
-        }
-        
-        // Build PDF export options
         PdfExportOptions options;
-        options.outputPath = outputPath;
         options.pageRange = dialog.pageRange();
         options.dpi = dialog.dpi();
         options.preserveMetadata = dialog.includeMetadata();
@@ -3527,6 +3583,26 @@ void MainWindow::showExportDialog()
         options.skipImageMasking = QSettings("SpeedyNote", "App")
             .value("display/skipImageMasking", false).toBool();
         
+        if (dialog.selectedFormat() == BatchExportDialog::Images) {
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const auto result = BatchOps::exportNotebookImages(doc, options, outputDir, exportName, dialog.imageFormat());
+            QApplication::restoreOverrideCursor();
+            if (result.status == BatchOps::FileStatus::Success) {
+                QMessageBox::information(this, tr("Export Complete"),
+                    tr("Exported %1 image(s) to:\n%2").arg(result.pagesProcessed).arg(QDir::toNativeSeparators(result.outputPath)));
+            } else {
+                QMessageBox::warning(this, tr("Export Failed"), result.message);
+            }
+            return;
+        }
+        const QString outputPath = BatchOps::namedExportPath(outputDir, exportName, QStringLiteral(".pdf"));
+        if (outputPath.isEmpty()) {
+            QMessageBox::warning(this, dialogTitle,
+                tr("Could not find a unique filename. Please choose a different location."));
+            return;
+        }
+        options.outputPath = outputPath;
+
         // Create exporter and export
         MuPdfExporter exporter;
         exporter.setDocument(doc);
@@ -5057,8 +5133,26 @@ void MainWindow::changeEvent(QEvent *event) {
     // internally, so this won't recurse into toggleFullscreen().
     if (event->type() == QEvent::WindowStateChange && m_navigationBar) {
         m_navigationBar->setFullscreenChecked(isFullScreen());
+        // Don't mutate the native caption flags re-entrantly from a platform
+        // window-state notification.
+        QTimer::singleShot(0, this, &MainWindow::updateCaptionInsets);
     }
     QMainWindow::changeEvent(event);
+}
+
+void MainWindow::updateCaptionInsets()
+{
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (!m_navigationBar || !windowFlags().testFlag(Qt::ExpandedClientAreaHint)) return;
+    bool caption = !isFullScreen() && !m_enteringFullscreen;
+    auto* native = windowHandle();
+    const bool nativeCaption = native && native->flags().testFlag(Qt::ExpandedClientAreaHint);
+    // Reserve space before a restored title bar is painted. Keep reserving it
+    // if an external fullscreen transition hasn't removed the native layer.
+    const bool reserve = caption || nativeCaption;
+    m_navigationBar->setSystemCaptionInsets(reserve ? 12 : 0, reserve ? 154 : 0, reserve ? 5 : 0);
+    if (caption && native && !nativeCaption) native->setFlag(Qt::ExpandedClientAreaHint, true);
+#endif
 }
 
 int MainWindow::tabCount() const {
@@ -5075,15 +5169,61 @@ void MainWindow::switchToTabIndex(int index) {
 }
 
 
+void MainWindow::enterFullscreen()
+{
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (!isFullScreen() && windowFlags().testFlag(Qt::ExpandedClientAreaHint)) {
+        m_restoreMaximizedAfterFullscreen = isMaximized();
+        const QScopedValueRollback<bool> transition(m_enteringFullscreen, true);
+        const bool wasVisible = isVisible();
+        const auto hwnd = reinterpret_cast<HWND>(winId());
+        m_normalFrameBeforeFullscreen = QRect();
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        if (wasVisible && GetWindowPlacement(hwnd, &placement)) {
+            const RECT& r = placement.rcNormalPosition;
+            m_normalFrameBeforeFullscreen = QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+        }
+        // The Qt caption-button layer can survive the WS_POPUP transition
+        // unless extended client mode is turned off before entering fullscreen.
+        if (auto* native = windowHandle())
+            native->setFlag(Qt::ExpandedClientAreaHint, false);
+        QMainWindow::showFullScreen();
+        updateCaptionInsets();
+        return;
+    }
+#endif
+    QMainWindow::showFullScreen();
+}
+
 void MainWindow::toggleFullscreen() {
-    bool goingFullscreen = !isFullScreen();
-    if (goingFullscreen) {
-        showFullScreen();
+    if (!isFullScreen()) {
+        enterFullscreen();
     } else {
         showNormal();
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+        // Restore the caption in a normal window first. Applying its flags
+        // after maximizing can force a native frame change that unmaximizes it.
+        updateCaptionInsets();
+        // The frame change can overwrite Windows' restore bounds. Put back
+        // the original frame in native workspace coordinates before maximizing.
+        const QRect frame = std::exchange(m_normalFrameBeforeFullscreen, QRect());
+        if (frame.isValid()) {
+            const auto hwnd = reinterpret_cast<HWND>(winId());
+            WINDOWPLACEMENT placement{};
+            placement.length = sizeof(placement);
+            if (GetWindowPlacement(hwnd, &placement)) {
+                placement.rcNormalPosition = { frame.x(), frame.y(), frame.x() + frame.width(), frame.y() + frame.height() };
+                SetWindowPlacement(hwnd, &placement);
+            }
+        }
+        if (std::exchange(m_restoreMaximizedAfterFullscreen, false)) {
+            showMaximized();
+        }
+#endif
     }
     if (m_navigationBar) {
-        m_navigationBar->setFullscreenChecked(goingFullscreen);
+        m_navigationBar->setFullscreenChecked(isFullScreen());
     }
 }
 
@@ -5516,11 +5656,26 @@ void MainWindow::updateTheme() {
         m_navigationBar->updateTheme(darkMode, accentColor);
     }
     
+    // Zoom menu entries share the existing keyboard actions.
+    auto* shortcuts = ShortcutManager::instance();
+    auto setZoomIcon = [shortcuts, darkMode](const QString& actionId, const QString& baseName) {
+        if (auto* action = shortcuts->action(actionId)) {
+            const auto path = QStringLiteral(":/resources/icons/%1%2.png")
+                .arg(baseName, darkMode ? QStringLiteral("_reversed") : QString());
+            action->setIcon(QIcon(path));
+            action->setIconVisibleInMenu(true);
+        }
+    };
+    setZoomIcon(QStringLiteral("zoom.in"), QStringLiteral("zoom_in"));
+    setZoomIcon(QStringLiteral("zoom.out"), QStringLiteral("zoom_out"));
+
     // Phase B: Update Toolbar theme
     if (m_toolbar) {
         m_toolbar->updateTheme(darkMode);
+        m_toolbar->setAutoFillBackground(false);
     }
-    
+    if (m_penBox) m_penBox->setDarkMode(darkMode);
+
     // Phase SV: SplitViewManager handles theming for all tab bars (current + future)
     if (m_splitViewManager) {
         m_splitViewManager->updateTheme(darkMode, accentColor);
@@ -5780,6 +5935,47 @@ void MainWindow::updateScrollbarPositions() {
 // Subtoolbar Signal Wiring
 // =========================================================================
 
+std::optional<PenBoxPreset> MainWindow::currentPenBoxPreset() const
+{
+    const auto* vp = currentViewport();
+    if (!vp) return std::nullopt;
+
+    using Kind = PenBoxPreset::Kind;
+    PenBoxPreset preset;
+    switch (vp->currentTool()) {
+    case ToolType::Pen:
+        preset.color = vp->penColor();
+        preset.thickness = vp->penThickness();
+        preset.minimumWidth = vp->penMinStrokeWidth();
+        preset.pressure = m_toolbar->penSubToolbar()->pressureSensitivity();
+        preset.straightLine = vp->straightLineMode();
+        break;
+    case ToolType::Lasso:
+        preset.kind = Kind::Lasso;
+        break;
+    case ToolType::Eraser:
+        preset.kind = Kind::Eraser;
+        preset.eraserMode = int(vp->eraserMode());
+        preset.thickness = vp->eraserSize();
+        break;
+    case ToolType::ObjectSelect: {
+        using InsertMode = DocumentViewport::ObjectInsertMode;
+        const auto mode = vp->objectInsertMode();
+        preset.kind = mode == InsertMode::Image ? Kind::Image : mode == InsertMode::Link ? Kind::Link : Kind::Text;
+        preset.createObject = vp->objectActionMode() == DocumentViewport::ObjectActionMode::Create;
+        break;
+    }
+    default:
+        return std::nullopt;
+    }
+    return preset;
+}
+
+void MainWindow::syncPenBox()
+{
+    if (m_penBox) m_penBox->setCurrentPreset(currentPenBoxPreset());
+}
+
 void MainWindow::connectSubToolbarSignals()
 {
     // Subtoolbars are now owned by the Toolbar (via ExpandableToolButtons).
@@ -5793,19 +5989,23 @@ void MainWindow::connectSubToolbarSignals()
     // Pen
     connect(penST, &PenSubToolbar::penColorChanged, this, [this](const QColor& color) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenColor(color);
+        syncPenBox();
         // Also keep the lasso recolor swatch in sync. Cheap setter; safe to
         // call even when the lasso action bar is hidden.
         if (m_lassoActionBar) m_lassoActionBar->setOverrideColor(color);
     });
     connect(penST, &PenSubToolbar::penThicknessChanged, this, [this](qreal thickness) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenThickness(thickness);
+        syncPenBox();
     });
     connect(penST, &PenSubToolbar::penMinStrokeWidthChanged, this, [this](qreal minWidth) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenMinStrokeWidth(minWidth);
+        syncPenBox();
     });
 
     connect(penST, &PenSubToolbar::penPressureSensitivityChanged, this, [this](int percent) {
         if (DocumentViewport* vp = currentViewport()) vp->setPenPressureSensitivity(percent);
+        syncPenBox();
     });
 
     // Marker
@@ -5845,10 +6045,12 @@ void MainWindow::connectSubToolbarSignals()
     // Eraser
     connect(eraserST, &EraserSubToolbar::eraserSizeChanged, this, [this](qreal size) {
         if (DocumentViewport* vp = currentViewport()) vp->setEraserSize(size);
+        syncPenBox();
     });
     connect(eraserST, &EraserSubToolbar::eraserModeChanged, this, [this](int mode) {
         if (DocumentViewport* vp = currentViewport())
             vp->setEraserMode(static_cast<DocumentViewport::EraserMode>(mode));
+        syncPenBox();
     });
 
     // Tab changes: per-tab state management via Toolbar (keyed by unique tab IDs).
@@ -7498,9 +7700,8 @@ void MainWindow::syncObjectModeCheckActions()
 #endif
 }
 
-// Refresh both the OS window title (per-platform format with Qt's native
-// [*] modified marker) and the NavigationBar filename label from the active
-// pane's current tab. See the header comment for format details.
+// Keep the platform metadata in sync. The document name stays in its tab;
+// the Windows caption text is hidden and the in-app title band shows tools.
 void MainWindow::updateWindowTitle()
 {
     QString displayName;
@@ -7520,6 +7721,9 @@ void MainWindow::updateWindowTitle()
         }
     }
 
+#ifdef Q_OS_WIN
+    setWindowModified(modified);
+#else
     if (displayName.isEmpty()) {
         setWindowTitle(QStringLiteral("SpeedyNote"));
         setWindowModified(false);
@@ -7533,15 +7737,13 @@ void MainWindow::updateWindowTitle()
 #endif
         setWindowModified(modified);
     }
+#endif
 
 #ifdef Q_OS_MACOS
     // Empty path is a valid no-op (clears any existing proxy icon).
     setWindowFilePath(filePath);
 #endif
 
-    if (m_navigationBar) {
-        m_navigationBar->setFilename(displayName.isEmpty() ? tr("Untitled") : displayName);
-    }
 }
 
 // MAC.6: Lock every unlocked OCR-text object on the active page (paged docs)
@@ -8202,7 +8404,7 @@ void MainWindow::preserveWindowState(QWidget* sourceWindow, bool isExistingWindo
         if (isMaximized()) {
             showMaximized();
         } else if (isFullScreen()) {
-            showFullScreen();
+            enterFullscreen();
         } else {
             show();
         }
@@ -8212,7 +8414,7 @@ void MainWindow::preserveWindowState(QWidget* sourceWindow, bool isExistingWindo
         if (copyState && sourceWindow->isMaximized()) {
             showMaximized();
         } else if (copyState && sourceWindow->isFullScreen()) {
-            showFullScreen();
+            enterFullscreen();
         } else {
             const QRect target = HarmonyWindowSwitch::targetGeometry(this, sourceWindow);
             if (target.isValid()) {
@@ -8676,6 +8878,22 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 
 void MainWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
+#if defined(Q_OS_WIN) && WINVER >= 0x0602
+    if (QGuiApplication::platformName() == QLatin1String("windows")) {
+        // Resolve at runtime so the Qt 5 build can still start on Windows 7.
+        static const auto setFeedback = reinterpret_cast<decltype(&SetWindowFeedbackSetting)>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowFeedbackSetting"));
+        if (setFeedback) {
+            // Suppress Windows' pen contact effects for this editor window.
+            // Don't change gestures, the hover cursor, or touch feedback.
+            const auto hwnd = reinterpret_cast<HWND>(winId());
+            const BOOL enabled = FALSE;
+            for (const auto feedback : {FEEDBACK_PEN_TAP, FEEDBACK_PEN_DOUBLETAP,
+                                        FEEDBACK_PEN_PRESSANDHOLD, FEEDBACK_PEN_RIGHTTAP})
+                setFeedback(hwnd, feedback, 0, sizeof(enabled), &enabled);
+        }
+    }
+#endif
 #ifdef Q_OS_IOS
     QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
 #endif
@@ -9188,10 +9406,27 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
 #else
 bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *result) {
 #endif
-    // Detect Windows theme changes at runtime
     if (eventType == "windows_generic_MSG") {
-        MSG *msg = static_cast<MSG *>(message);
-        
+        const auto* msg = static_cast<const MSG*>(message);
+        if (msg->message == WM_TABLET_QUERYSYSTEMGESTURESTATUS) {
+            // Legacy tablet services can draw their own pen-up ripple.
+            *result = TABLET_DISABLE_PENTAPFEEDBACK;
+            // Do not turn a hold into a system right click where the app
+            // handles press-and-drag itself. Leave the native caption alone.
+            POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
+            if (ScreenToClient(msg->hwnd, &point)) {
+                const qreal scale = devicePixelRatioF();
+                const QPoint local(qRound(point.x / scale), qRound(point.y / scale));
+                const QPoint global = mapToGlobal(local);
+                if ((m_penBox && m_penBox->hasPresetAt(global))
+                    || (m_navigationBar && m_navigationBar->isWindowTouchDragArea(global))) {
+                    *result |= TABLET_DISABLE_PRESSANDHOLD;
+                }
+            }
+            return true;
+        }
+
+        // Detect Windows theme changes at runtime.
         // WM_SETTINGCHANGE (0x001A) is sent when system settings change
         if (msg->message == 0x001A) {
             // Check if this is a theme-related setting change

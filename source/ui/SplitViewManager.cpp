@@ -553,6 +553,7 @@ bool SplitViewManager::eventFilter(QObject* watched, QEvent* event)
     case QEvent::MouseButtonPress:
     case QEvent::TabletPress:
     case QEvent::TouchBegin:
+    case QEvent::Drop:
         if (isSplit()) {
             if (QWidget* target = qobject_cast<QWidget*>(watched)) {
                 // Walk up the parent chain to find the owning pane.

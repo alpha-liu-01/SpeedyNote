@@ -955,6 +955,7 @@ set(UI_SOURCES
     source/ui/DebugOverlay.cpp
     source/ui/ToolbarButtons.cpp
     source/ui/NavigationBar.cpp
+    source/ui/PenBox.cpp
     source/ui/Toolbar.cpp
     source/ui/StyleLoader.cpp
     source/ui/MenuPopup.cpp
