@@ -11,7 +11,9 @@
 
 #include <QDebug>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QMutexLocker>
+#include <cstdio>
 
 // CJK detection shared with PdfSearchEngine / DocumentViewport / OCR engines
 // so the "one PdfTextBox per CJK glyph" rule below stays consistent with the
@@ -258,17 +260,56 @@ QSizeF MuPdfProvider::pageSize(int pageIndex) const
         return QSizeF();
     }
     
-    fz_rect bounds = fz_empty_rect;
+    PageBox bounds;
+    if (!pageBoundsLocked(pageIndex, &bounds)) {
+        return QSizeF();
+    }
+    return QSizeF(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+}
+
+bool MuPdfProvider::pageBoundsLocked(int pageIndex, PageBox* out) const
+{
+    fz_rect r = fz_empty_rect;
+    const auto done = [&] {
+        *out = PageBox{r.x0, r.y0, r.x1, r.y1};
+        return true;
+    };
+    // PDF: read the page box from the page object. This is the same
+    // computation fz_bound_page() does (pdf_bound_page -> the page object's
+    // CropBox/MediaBox, Rotate and UserUnit), so the result is identical, but
+    // it skips fz_load_page(), which also loads annotations and links.
+    // Document::createPagesForPdf() asks for every page's size on the GUI
+    // thread: 260 -> 95 ms for a 3651-page PDF on a Celeron N4000.
+    if (pdf_document* pdf = pdf_specifics(m_ctx, m_doc)) {
+        bool ok = true;
+        fz_try(m_ctx) {
+            fz_rect box;
+            fz_matrix ctm;
+            pdf_page_obj_transform(m_ctx, pdf_lookup_page_obj(m_ctx, pdf, pageIndex), &box, &ctm);
+            r = fz_transform_rect(box, ctm);
+        }
+        fz_catch(m_ctx) {
+            ok = false;
+        }
+        if (ok) {
+            return done();
+        }
+        // Fall through: let a full page load try (it may repair the file).
+    }
+
+    fz_page* page = nullptr;
+    fz_var(page);
     fz_try(m_ctx) {
-        fz_page* page = fz_load_page(m_ctx, m_doc, pageIndex);
-        bounds = fz_bound_page(m_ctx, page);
+        page = fz_load_page(m_ctx, m_doc, pageIndex);
+        r = fz_bound_page(m_ctx, page);
+    }
+    fz_always(m_ctx) {
         fz_drop_page(m_ctx, page);
     }
     fz_catch(m_ctx) {
-        return QSizeF();
+        return false;
     }
-    
-    return QSizeF(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+    return done();
 }
 
 // ============================================================================
@@ -595,18 +636,36 @@ void prewarmImage(fz_context* ctx, fz_image* image, fz_matrix ctm)
 
 struct ImagePrewarmer {
     fz_device super;  // must be first member
+    int images = 0;           // trace only
+    double sourcePixels = 0;  // trace only: source image pixels seen
 };
 
-void prewarm_fill_image(fz_context* ctx, fz_device*, fz_image* image, fz_matrix ctm,
+void notePrewarm(fz_device* dev, const fz_image* image)
+{
+    auto* p = reinterpret_cast<ImagePrewarmer*>(dev);
+    ++p->images;
+    p->sourcePixels += double(image->w) * image->h;
+}
+
+void prewarm_fill_image(fz_context* ctx, fz_device* dev, fz_image* image, fz_matrix ctm,
                         float, fz_color_params)
 {
+    notePrewarm(dev, image);
     prewarmImage(ctx, image, ctm);
 }
 
-void prewarm_fill_image_mask(fz_context* ctx, fz_device*, fz_image* image, fz_matrix ctm,
+void prewarm_fill_image_mask(fz_context* ctx, fz_device* dev, fz_image* image, fz_matrix ctm,
                              fz_colorspace*, const float*, float, fz_color_params)
 {
+    notePrewarm(dev, image);
     prewarmImage(ctx, image, ctm);
+}
+
+/// SPEEDYNOTE_TILE_TRACE=1: per-step timings of renderTile() on stderr.
+bool tileTraceOn()
+{
+    static const bool on = qEnvironmentVariableIntValue("SPEEDYNOTE_TILE_TRACE") != 0;
+    return on;
 }
 
 } // namespace
@@ -627,6 +686,8 @@ void MuPdfProvider::prewarmImagesLocked(fz_display_list* list, int pageIndex, fl
         prewarmer->super.fill_image      = prewarm_fill_image;
         prewarmer->super.fill_image_mask = prewarm_fill_image_mask;
         dev = &prewarmer->super;
+        prewarmer->images = 0;
+        prewarmer->sourcePixels = 0;
         // The page's device origin (as for tiles; only the fractional part
         // matters to grid fitting, and tile offsets are whole pixels).
         fz_matrix ctm = fz_scale(scale, scale);
@@ -634,6 +695,8 @@ void MuPdfProvider::prewarmImagesLocked(fz_display_list* list, int pageIndex, fl
         ctm.f -= originY;
         fz_run_display_list(ctx, list, dev, ctm, fz_infinite_rect, rc ? &rc->cookie : nullptr);
         fz_close_device(ctx, dev);
+        m_trace.images = prewarmer->images;
+        m_trace.imageMp = prewarmer->sourcePixels / 1.0e6;
     }
     fz_always(ctx) {
         fz_drop_device(ctx, dev);
@@ -658,9 +721,13 @@ fz_display_list* MuPdfProvider::displayListLocked(int pageIndex, QRectF* boundsP
             CachedDisplayList entry = m_displayLists.takeAt(i);
             m_displayLists.prepend(entry);
             *boundsPt = entry.boundsPt;
+            m_trace.listHit = true;
             return fz_keep_display_list(m_ctx, entry.list);
         }
     }
+    m_trace.listHit = false;
+    QElapsedTimer stepTimer;
+    stepTimer.start();
 
     fz_page* page = nullptr;
     fz_display_list* list = nullptr;
@@ -673,12 +740,14 @@ fz_display_list* MuPdfProvider::displayListLocked(int pageIndex, QRectF* boundsP
     fz_try(m_ctx) {
         page = fz_load_page(m_ctx, m_doc, pageIndex);
         bounds = fz_bound_page(m_ctx, page);
+        m_trace.loadMs = stepTimer.nsecsElapsed() / 1.0e6;
         list = fz_new_display_list(m_ctx, bounds);
         dev = fz_new_list_device(m_ctx, list);
         // The cookie lets a cancelled tile stop while the page is still being
         // interpreted, which is the expensive part for complex pages.
         fz_run_page(m_ctx, page, dev, fz_identity, rc ? &rc->cookie : nullptr);
         fz_close_device(m_ctx, dev);
+        m_trace.interpretMs = stepTimer.nsecsElapsed() / 1.0e6 - m_trace.loadMs;
     }
     fz_always(m_ctx) {
         fz_drop_device(m_ctx, dev);
@@ -722,12 +791,15 @@ void MuPdfProvider::warmUp() const
         return;
     }
     m_pageTreeLoaded = true;
-    // R2 Task 4.9: on a 3651-page PDF, the first tile of a far page in a fresh
-    // context took ~140 ms on a Celeron N4000, mostly walking the page tree.
-    // The index makes later page lookups direct. The document owns it.
+    // R2 Task 4.9: the first page lookup on a fresh fz_document builds MuPDF's
+    // page-tree map, walking every page object: 90 ms for the 3651-page EN-TXT
+    // on a Celeron N4000 (23 ms for 735 pages), paid by the first tile. Any
+    // lookup builds the whole map, so look up page 0 here, off the critical
+    // path. (pdf_load_page_tree() is a no-op since MuPDF 1.2x: the map is
+    // built "just in time", i.e. on that first lookup.)
     if (pdf_document* pdf = pdf_specifics(m_ctx, m_doc)) {
         fz_try(m_ctx) {
-            pdf_load_page_tree(m_ctx, pdf);
+            pdf_lookup_page_obj(m_ctx, pdf, 0);
         }
         fz_catch(m_ctx) {
             qWarning() << "MuPdfProvider: page tree warm-up failed -" << fz_caught_message(m_ctx);
@@ -753,18 +825,11 @@ QSize MuPdfProvider::pageSizeAtScale(int pageIndex, qreal scale) const
         }
     }
     if (!found) {
-        fz_page* page = nullptr;
-        fz_var(page);
-        fz_try(m_ctx) {
-            page = fz_load_page(m_ctx, m_doc, pageIndex);
-            bounds = fz_bound_page(m_ctx, page);
-        }
-        fz_always(m_ctx) {
-            fz_drop_page(m_ctx, page);
-        }
-        fz_catch(m_ctx) {
+        PageBox box;
+        if (!pageBoundsLocked(pageIndex, &box)) {
             return QSize();
         }
+        bounds = fz_make_rect(box.x0, box.y0, box.x1, box.y1);
     }
 
     // Exactly the rounding renderTile() and renderPageToImage() use.
@@ -793,11 +858,16 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
         ~DetachOnExit() { if (token) token->detach(); }
     } detachOnExit{cancel};
 
+    m_trace = TileTrace();
+    QElapsedTimer stepTimer;
+    stepTimer.start();
+
     QRectF boundsPt;
     fz_display_list* list = displayListLocked(req.pageIndex, &boundsPt, &rc);
     if (!list) {
         return QImage();
     }
+    const double listMs = stepTimer.nsecsElapsed() / 1.0e6;
 
     const float s = static_cast<float>(req.scale);
     const fz_rect bounds = fz_make_rect(boundsPt.left(), boundsPt.top(),
@@ -810,8 +880,10 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
         return QImage();
     }
 
+    const double prewarmStart = stepTimer.nsecsElapsed() / 1.0e6;
     prewarmImagesLocked(list, req.pageIndex, s, static_cast<float>(pageBox.x0),
                         static_cast<float>(pageBox.y0), &rc);
+    const double prewarmMs = stepTimer.nsecsElapsed() / 1.0e6 - prewarmStart;
     if (rc.cookie.abort) {
         fz_drop_display_list(m_ctx, list);
         return QImage();
@@ -867,6 +939,15 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
 
     if (rc.cookie.abort) {
         return QImage();  // Cancelled mid-render: the image is incomplete.
+    }
+    if (tileTraceOn()) {
+        const double totalMs = stepTimer.nsecsElapsed() / 1.0e6;
+        fprintf(stderr,
+                "  mupdf p%d %dx%d: list %s %.1f ms (load %.1f, interpret %.1f) | "
+                "prewarm %.1f ms (%d img, %.1f MP) | raster %.1f ms | total %.1f ms\n",
+                req.pageIndex, rect.width(), rect.height(), m_trace.listHit ? "hit" : "built",
+                listMs, m_trace.loadMs, m_trace.interpretMs, prewarmMs, m_trace.images,
+                m_trace.imageMp, totalMs - prewarmStart - prewarmMs, totalMs);
     }
     return image;
 }

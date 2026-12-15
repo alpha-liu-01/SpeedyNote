@@ -589,6 +589,114 @@ inline QVector<int> samplePages(const MuPdfProvider& pdf, int* imagePage, int* d
     return pages;
 }
 
+/// Pages whose bounds are not just the MediaBox: rotations, an offset
+/// CropBox, a CropBox partly outside the MediaBox, a non-zero MediaBox origin
+/// and UserUnit.
+inline bool writeOddBoxesPdf(const QString& path)
+{
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    if (!ctx) {
+        return false;
+    }
+    bool ok = true;
+    pdf_document* doc = nullptr;
+    fz_var(doc);
+    fz_try(ctx) {
+        doc = pdf_create_document(ctx);
+        struct Spec { fz_rect media; int rotate; fz_rect crop; float userUnit; };
+        const Spec specs[] = {
+            {fz_make_rect(0, 0, 612, 792), 90, fz_empty_rect, 0},
+            {fz_make_rect(0, 0, 595.28f, 841.89f), 270, fz_make_rect(10.5f, 20.25f, 300.75f, 400.125f), 0},
+            {fz_make_rect(-100, -50, 500, 700), 180, fz_empty_rect, 0},
+            {fz_make_rect(0, 0, 400, 300), 0, fz_make_rect(-20, 50, 350, 600), 0},
+            {fz_make_rect(0, 0, 200, 100), 0, fz_empty_rect, 2.5f},
+        };
+        for (const Spec& spec : specs) {
+            pdf_obj* resources = pdf_new_dict(ctx, doc, 1);
+            fz_buffer* contents = fz_new_buffer(ctx, 64);
+            fz_append_string(ctx, contents, "0 g 20 20 50 50 re f\n");
+            pdf_obj* page = pdf_add_page(ctx, doc, spec.media, spec.rotate, resources, contents);
+            if (!fz_is_empty_rect(spec.crop)) {
+                pdf_dict_put_rect(ctx, page, PDF_NAME(CropBox), spec.crop);
+            }
+            if (spec.userUnit > 0) {
+                pdf_dict_put_real(ctx, page, PDF_NAME(UserUnit), spec.userUnit);
+            }
+            pdf_insert_page(ctx, doc, -1, page);
+            pdf_drop_obj(ctx, page);
+            pdf_drop_obj(ctx, resources);
+            fz_drop_buffer(ctx, contents);
+        }
+        const QByteArray utf8 = path.toUtf8();
+        pdf_save_document(ctx, doc, utf8.constData(), nullptr);
+    }
+    fz_always(ctx) {
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx) {
+        ok = false;
+    }
+    fz_drop_context(ctx);
+    return ok;
+}
+
+/// pageSize()/pageSizeAtScale() read the page box without loading the page;
+/// they must equal fz_load_page() + fz_bound_page() bit for bit, on every page.
+inline void checkPageBoundsExact(const QString& path, const QString& doc, Tally& t)
+{
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    if (!ctx) {
+        t.fail(doc + ": page bounds: no MuPDF context");
+        return;
+    }
+    fz_register_document_handlers(ctx);
+    QVector<fz_rect> exact;
+    fz_document* fzdoc = nullptr;
+    fz_var(fzdoc);
+    fz_try(ctx) {
+        const QByteArray utf8 = path.toUtf8();
+        fzdoc = fz_open_document(ctx, utf8.constData());
+        const int n = fz_count_pages(ctx, fzdoc);
+        exact.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            fz_page* page = fz_load_page(ctx, fzdoc, i);
+            exact.append(fz_bound_page(ctx, page));
+            fz_drop_page(ctx, page);
+        }
+    }
+    fz_always(ctx) {
+        fz_drop_document(ctx, fzdoc);
+    }
+    fz_catch(ctx) {
+        exact.clear();
+    }
+    fz_drop_context(ctx);
+
+    MuPdfProvider pdf(path);  // fresh: no cached display list answers for it
+    if (exact.isEmpty() || exact.size() != pdf.pageCount()) {
+        t.fail(doc + ": page bounds: could not load reference bounds");
+        return;
+    }
+    int sizeMismatch = 0;
+    int scaleMismatch = 0;
+    for (int i = 0; i < exact.size(); ++i) {
+        const fz_rect& r = exact[i];
+        if (pdf.pageSize(i) != QSizeF(r.x1 - r.x0, r.y1 - r.y0)) {
+            ++sizeMismatch;
+        }
+        for (const float s : {1.0f, 1.37f, 4.17f}) {
+            const fz_irect box = fz_round_rect(fz_transform_rect(r, fz_scale(s, s)));
+            if (pdf.pageSizeAtScale(i, s) != QSize(box.x1 - box.x0, box.y1 - box.y0)) {
+                ++scaleMismatch;
+            }
+        }
+    }
+    t.check(sizeMismatch == 0 && scaleMismatch == 0,
+            QStringLiteral("%1: pageSize/pageSizeAtScale equal fz_bound_page on all %2 pages "
+                           "(%3 size, %4 scaled mismatches)")
+                .arg(doc).arg(exact.size()).arg(sizeMismatch).arg(scaleMismatch));
+}
+
 inline void testCorpus(Tally& t)
 {
     const QString dirPath = qEnvironmentVariable("SPEEDYNOTE_TEST_PDF_DIR");
@@ -638,6 +746,7 @@ inline void testCorpus(Tally& t)
         }
         checkEdgesAndCancel(pdf, pages.first(), doc, t);
         reportDisplayListReuse(pdf, pages.last(), doc);
+        checkPageBoundsExact(QDir(dirPath).filePath(file), doc, t);
     }
 }
 
@@ -1141,6 +1250,20 @@ inline bool runAllTests()
     testCacheEndToEnd(t);
     testBigPage(t);
     testPageAffinity(t);
+    {
+        qDebug() << "--- Page bounds without loading the page ---";
+        QTemporaryDir dir;
+        const QString odd = dir.filePath("odd-boxes.pdf");
+        if (writeOddBoxesPdf(odd)) {
+            checkPageBoundsExact(odd, QStringLiteral("odd boxes"), t);
+        } else {
+            t.fail("odd boxes: could not create the fixture PDF");
+        }
+        const QString synthetic = dir.filePath("synthetic.pdf");
+        if (writeSyntheticPdf(synthetic)) {
+            checkPageBoundsExact(synthetic, QStringLiteral("synthetic"), t);
+        }
+    }
 
     qDebug() << "";
     qDebug().noquote() << QStringLiteral("Passed %1, failed %2, skipped %3 (%4 s)")

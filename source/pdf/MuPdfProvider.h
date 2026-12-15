@@ -120,6 +120,14 @@ private:
     void clearDisplayListsLocked() const;
 
     /**
+     * @brief Page bounds in MuPDF page space, exactly as fz_bound_page()
+     *        returns them, without loading the page for PDFs.
+     * Must be called with m_mutex held. Returns false on failure.
+     */
+    struct PageBox { float x0 = 0, y0 = 0, x1 = 0, y1 = 0; };  ///< an fz_rect
+    bool pageBoundsLocked(int pageIndex, PageBox* bounds) const;
+
+    /**
      * @brief Decode every image of a page in full, at the resolution a render
      *        at @p scale uses, so it sits in the MuPDF store (once per
      *        page+scale). Must be called with m_mutex held.
@@ -134,6 +142,15 @@ private:
      */
     void prewarmImagesLocked(fz_display_list* list, int pageIndex, float scale,
                              float originX, float originY, RenderCookie* cookie) const;
+    /// Step timings of the last renderTile() (SPEEDYNOTE_TILE_TRACE only).
+    struct TileTrace {
+        bool listHit = false;
+        double loadMs = 0.0;
+        double interpretMs = 0.0;
+        int images = 0;
+        double imageMp = 0.0;
+    };
+    mutable TileTrace m_trace;
     mutable bool m_pageTreeLoaded = false;  ///< warmUp() done (page-tree index built)
     mutable int m_prewarmedPage = -1;
     mutable float m_prewarmedScale = 0.0f;
