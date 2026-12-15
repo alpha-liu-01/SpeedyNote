@@ -3335,7 +3335,24 @@ void MainWindow::showPdfSourcesDialog(DocumentViewport* viewport)
     });
     connect(&dialog, &PdfSourcesDialog::sourcesChanged, this, [this, viewportGuard, doc]() {
         if (!viewportGuard || viewportGuard->document() != doc) return;
-        viewportGuard->notifyPdfChanged();
+        // Every tab/pane showing this document caches resolved PDF page refs
+        // and tiles of the old sources, not only the one that opened the dialog.
+        bool notifiedGuard = false;
+        if (m_splitViewManager) {
+            m_splitViewManager->forEachTabManager([doc, &viewportGuard, &notifiedGuard](
+                                                      TabManager* tm, SplitViewManager::Pane) {
+                for (int i = 0; i < tm->tabCount(); ++i) {
+                    DocumentViewport* vp = tm->viewportAt(i);
+                    if (vp && vp->document() == doc) {
+                        vp->notifyPdfChanged();
+                        notifiedGuard |= (vp == viewportGuard);
+                    }
+                }
+            });
+        }
+        if (!notifiedGuard) {
+            viewportGuard->notifyPdfChanged();
+        }
         updateOutlinePanelForDocument(doc);
         if (m_pagePanel) m_pagePanel->invalidateAllThumbnails();
         updatePdfSourceUi(viewportGuard);

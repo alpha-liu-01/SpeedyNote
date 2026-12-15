@@ -92,6 +92,12 @@ Document::~Document()
              << "pages=" << m_pageOrder.size() << "tiles=" << m_tiles.size();
 #endif
     // Note: m_loadedPages, m_tiles, and m_pdfProviders own unique_ptrs, auto-cleaned
+
+    // Release the tile workers' handles on this document's PDFs, so the files
+    // can be deleted or replaced right after closing (Windows).
+    for (const auto& entry : m_pdfProviderPaths) {
+        PdfTileCache::releasePdfFiles(entry.second);
+    }
     
     m_loadedPages.clear();
     m_tiles.clear();
@@ -253,6 +259,11 @@ bool Document::cachedPdfProviderPathIsCurrent(const QString& registryId) const
 
 void Document::clearCachedPdfProvider(const QString& registryId) const
 {
+    // The tile workers keep their own handles on the file: release them too.
+    auto pathIt = m_pdfProviderPaths.find(registryId);
+    if (pathIt != m_pdfProviderPaths.end()) {
+        PdfTileCache::releasePdfFiles(pathIt->second);
+    }
     m_pdfProviders.erase(registryId);
     m_pdfProviderPaths.erase(registryId);
     m_pdfProviderPathSizes.erase(registryId);
@@ -1049,6 +1060,9 @@ void Document::unloadPdf()
 
 void Document::clearPdfReference()
 {
+    for (const auto& entry : m_pdfProviderPaths) {
+        PdfTileCache::releasePdfFiles(entry.second);
+    }
     m_pdfProviders.clear();
     m_pdfProviderPaths.clear();
     m_pdfProviderPathSizes.clear();
@@ -1214,6 +1228,33 @@ bool Document::pdfBindingForNotebookPage(int notebookPageIndex, QString& outSour
     }
     outSourceId = p->pdfSourceId;
     outPdfPage = p->pdfPageNumber;
+    return true;
+}
+
+bool Document::pdfBindingWithoutLoading(int notebookPageIndex, QString& outSourceId,
+                                        int& outPdfPage) const
+{
+    if (notebookPageIndex < 0 || notebookPageIndex >= m_pageOrder.size()) {
+        return false;
+    }
+    const QString& uuid = m_pageOrder[notebookPageIndex];
+    auto loaded = m_loadedPages.find(uuid);
+    if (loaded != m_loadedPages.end()) {
+        const Page* p = loaded->second.get();
+        if (!p || p->pdfPageNumber < 0) {
+            return false;
+        }
+        outSourceId = p->pdfSourceId;
+        outPdfPage = p->pdfPageNumber;
+        return true;
+    }
+    auto pdfIt = m_pagePdfIndex.find(uuid);
+    if (pdfIt == m_pagePdfIndex.end() || pdfIt->second < 0) {
+        return false;
+    }
+    auto srcIt = m_pagePdfSource.find(uuid);
+    outSourceId = srcIt != m_pagePdfSource.end() ? srcIt->second : QString();
+    outPdfPage = pdfIt->second;
     return true;
 }
 

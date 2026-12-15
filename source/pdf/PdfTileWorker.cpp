@@ -39,7 +39,17 @@ std::atomic<QThread*> s_guiThread{nullptr};
 // Per-thread providers. MuPDF contexts are not thread-safe, so every pool
 // thread opens its own provider per PDF (cheap: MuPDF opens lazily). The epoch
 // makes a relinked/replaced file reopen instead of serving stale content.
+//
+// Every set is registered so closePdfFiles() can release a PDF's file
+// handles as soon as nobody uses it (Windows cannot delete, move or overwrite
+// an open file). A thread owns its set while busy (rendering); otherwise the
+// closer may drop entries under s_threadsMutex. Destroying a provider from
+// another thread is fine: a MuPDF context only must not be used concurrently.
 // ---------------------------------------------------------------------------
+struct ThreadProviders;
+QMutex s_threadsMutex;
+std::vector<ThreadProviders*> s_threads;  // guarded by s_threadsMutex
+
 struct ThreadProviders {
     struct Item {
         QString path;
@@ -48,7 +58,52 @@ struct ThreadProviders {
     };
     static constexpr size_t kMaxOpen = 3;
     std::vector<Item> items;  // most recently used first
+    bool busy = false;              ///< guarded by s_threadsMutex
+    QSet<QString> pendingClose;     ///< guarded by s_threadsMutex
 
+    ThreadProviders()
+    {
+        QMutexLocker locker(&s_threadsMutex);
+        s_threads.push_back(this);
+    }
+    ~ThreadProviders()
+    {
+        // Unregister first; the items are then destroyed on this thread.
+        QMutexLocker locker(&s_threadsMutex);
+        s_threads.erase(std::remove(s_threads.begin(), s_threads.end(), this), s_threads.end());
+    }
+
+    /// s_threadsMutex held.
+    void closeLocked(const QString& path)
+    {
+        items.erase(std::remove_if(items.begin(), items.end(),
+                                   [&path](const Item& item) { return item.path == path; }),
+                    items.end());
+    }
+    /// s_threadsMutex held.
+    void applyPendingLocked()
+    {
+        for (const QString& path : std::as_const(pendingClose)) {
+            closeLocked(path);
+        }
+        pendingClose.clear();
+    }
+
+    /// Start using the set (renders on this thread). Pair with release().
+    void acquire()
+    {
+        QMutexLocker locker(&s_threadsMutex);
+        busy = true;
+        applyPendingLocked();
+    }
+    void release()
+    {
+        QMutexLocker locker(&s_threadsMutex);
+        busy = false;
+        applyPendingLocked();
+    }
+
+    /// Only between acquire() and release().
     PdfProvider* get(const QString& path, quint32 epoch)
     {
         for (size_t i = 0; i < items.size(); ++i) {
@@ -77,6 +132,14 @@ struct ThreadProviders {
 };
 
 thread_local ThreadProviders t_providers;
+
+/// Holds this thread's provider set for the duration of one render.
+struct ProvidersInUse {
+    ProvidersInUse() { t_providers.acquire(); }
+    ~ProvidersInUse() { t_providers.release(); }
+    ProvidersInUse(const ProvidersInUse&) = delete;
+    ProvidersInUse& operator=(const ProvidersInUse&) = delete;
+};
 
 // ---------------------------------------------------------------------------
 // Image regions (dark mode masking), once per PDF page, shared by threads.
@@ -378,6 +441,21 @@ void PdfTileWorker::runLoop()
     }
 }
 
+void PdfTileWorker::closePdfFiles(const QString& path)
+{
+    if (path.isEmpty()) {
+        return;
+    }
+    QMutexLocker locker(&s_threadsMutex);
+    for (ThreadProviders* set : s_threads) {
+        if (set->busy) {
+            set->pendingClose.insert(path);  // closed right after its current render
+        } else {
+            set->closeLocked(path);
+        }
+    }
+}
+
 void PdfTileWorker::forgetPdf(const QString& path)
 {
     QMutexLocker locker(&s_regionsMutex);
@@ -397,6 +475,7 @@ QImage PdfTileWorker::render(const PdfTileJob& job, PdfRenderCancel* cancel)
         ++s_guiThreadRenders;  // acceptance criterion 1: must never happen
     }
 
+    const ProvidersInUse inUse;  // closePdfFiles() waits until this render ends
     PdfProvider* provider = t_providers.get(job.key.path, job.pdfEpoch);
     if (!provider || !provider->isValid()) {
         return QImage();

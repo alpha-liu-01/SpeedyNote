@@ -289,6 +289,10 @@ public:
     /// abort its in-flight renders. Resident tiles stay (as placeholders).
     void bumpGeneration(quintptr requester);
 
+    /// A Document stopped using @p pdfPath (closed, relinked, file changed):
+    /// release the worker threads' file handles on it. Tiles stay cached.
+    static void releasePdfFiles(const QString& pdfPath);
+
     /// The PDF file changed or was relinked: forget everything about it.
     void dropPdf(const QString& pdfPath);
 

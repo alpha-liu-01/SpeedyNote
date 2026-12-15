@@ -121,6 +121,9 @@ bool MuPdfProvider::isValid() const
 
 bool MuPdfProvider::isLocked() const
 {
+    // Every call into m_ctx takes the lock: one fz_context is not thread-safe,
+    // and the same provider can render on a background thread (thumbnails).
+    QMutexLocker locker(&m_mutex);
     if (!m_doc) return false;
     
     // Check if document needs password
@@ -155,6 +158,7 @@ QString MuPdfProvider::filePath() const
 
 QString MuPdfProvider::getMetadata(const char* key) const
 {
+    QMutexLocker locker(&m_mutex);
     if (!isValid()) return QString();
     
     char buf[256] = {0};
@@ -174,6 +178,7 @@ QString MuPdfProvider::getMetadata(const char* key) const
 
 bool MuPdfProvider::hasOutline() const
 {
+    QMutexLocker locker(&m_mutex);
     if (!isValid()) return false;
     
     fz_outline* ol = nullptr;
@@ -193,6 +198,7 @@ bool MuPdfProvider::hasOutline() const
 
 QVector<PdfOutlineItem> MuPdfProvider::outline() const
 {
+    QMutexLocker locker(&m_mutex);
     if (!isValid()) return {};
     
     fz_outline* ol = nullptr;

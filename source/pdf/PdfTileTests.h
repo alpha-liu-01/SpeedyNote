@@ -38,6 +38,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QFileInfo>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QPainter>
@@ -1102,6 +1103,71 @@ bool waitFor(Pred pred, int timeoutMs)
     return true;
 }
 
+/// Open file descriptors of this process on @p path (Linux; -1 elsewhere).
+inline int openHandlesOn(const QString& path)
+{
+#ifdef Q_OS_LINUX
+    const QString target = QFileInfo(path).canonicalFilePath();
+    QDir fds(QStringLiteral("/proc/self/fd"));
+    int n = 0;
+    for (const QString& fd : fds.entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::System)) {
+        if (QFileInfo(fds.filePath(fd)).symLinkTarget() == target) {
+            ++n;
+        }
+    }
+    return n;
+#else
+    Q_UNUSED(path)
+    return -1;
+#endif
+}
+
+/// Worker threads keep the PDF open between jobs; releasePdfFiles() must
+/// close it in idle threads at once (Windows cannot delete or replace an open
+/// file), and the next job must simply reopen it.
+inline void testReleasePdfFiles(Tally& t)
+{
+    qDebug() << "--- Releasing worker file handles ---";
+    if (openHandlesOn(QCoreApplication::applicationFilePath()) < 0) {
+        t.skip("file handles: /proc/self/fd not available on this platform");
+        return;
+    }
+    QTemporaryDir dir;
+    const QString path = dir.filePath("handles.pdf");
+    if (!writeSyntheticPdf(path)) {
+        t.fail("file handles: could not create the fixture PDF");
+        return;
+    }
+    MuPdfProvider pdf(path);
+    PdfPageRef ref;
+    ref.pdfPath = path;
+    ref.pdfPage = 0;
+    ref.pageSizePt = pdf.pageSize(0);
+    pdf.trimStore();
+    const int ownHandles = openHandlesOn(path);  // the provider above
+
+    PdfTileCache cache;
+    const quintptr view = 0xC;
+    cache.setViewportSize(view, QSize(800, 600));
+    const QRectF visible(0, 0, 600, 400);
+    using Policy = PdfTileCache::RequestPolicy;
+    auto settle = [&](qreal scale) {
+        return waitFor([&] {
+            return cache.planPage(view, ref, scale, PdfTileStyle::Light, visible, Policy::Full).complete
+                   && cache.stats().queued == 0 && cache.stats().inFlight == 0;
+        }, 10000);
+    };
+    t.check(settle(2.0), "file handles: tiles render");
+    t.check(openHandlesOn(path) > ownHandles, "file handles: the worker keeps the PDF open while idle");
+
+    PdfTileCache::releasePdfFiles(path);
+    t.check(openHandlesOn(path) == ownHandles,
+            QStringLiteral("file handles: releasePdfFiles() closes them in idle threads (%1 open, %2 expected)")
+                .arg(openHandlesOn(path)).arg(ownHandles));
+
+    t.check(settle(3.0), "file handles: the next job reopens the PDF and renders");
+}
+
 /// The whole pipeline with real worker threads.
 inline void testCacheEndToEnd(Tally& t)
 {
@@ -1248,6 +1314,7 @@ inline bool runAllTests()
     testStoreEviction(t);
     testScheduler(t);
     testCacheEndToEnd(t);
+    testReleasePdfFiles(t);
     testBigPage(t);
     testPageAffinity(t);
     {

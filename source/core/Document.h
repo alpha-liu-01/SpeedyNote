@@ -1403,6 +1403,16 @@ public:
     bool pdfBindingForNotebookPage(int notebookPageIndex, QString& outSourceId, int& outPdfPage) const;
 
     /**
+     * @brief Like pdfBindingForNotebookPage(), but never loads the page.
+     *
+     * A page in memory answers from its live fields; any other page from the
+     * manifest maps (the same ones loading a pristine PDF page reads). Use it
+     * to walk every page of a large notebook (search snapshots) without
+     * loading each page, and its images, from disk.
+     */
+    bool pdfBindingWithoutLoading(int notebookPageIndex, QString& outSourceId, int& outPdfPage) const;
+
+    /**
      * @brief Find the notebook page displaying a given source's original PDF page.
      * @param sourceId PDF source id (empty = primary source).
      * @param originalPage 0-based ORIGINAL page number within that source's PDF.

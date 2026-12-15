@@ -7,6 +7,11 @@
 #include "../objects/OcrTextObject.h"
 
 #include <QDebug>
+#include <QSet>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QFile>
 #include <QDir>
 #include <QHash>
 #include <QTextDocument>
@@ -94,12 +99,12 @@ void PdfSearchEngine::clearCache()
         QMutexLocker lock(&m_cacheMutex);
         m_cache.clear();
     }
-    // Separate scope, separate lock: cancelScan() only raises a flag, so a scan
-    // worker can still be inside ensureEdgelessTileOrder() when this runs.
+    // Workers hold their own references to both, so dropping them here is
+    // safe even while a worker still runs.
+    m_snapshot.reset();
     {
-        QMutexLocker lock(&m_tileOrderMutex);
-        m_edgelessTileOrder.clear();
-        m_edgelessTileOrderBuilt = false;
+        QMutexLocker lock(&m_providerMutex);
+        m_providers.clear();  // also releases the PDF files (Windows file locks)
     }
 }
 
@@ -130,30 +135,18 @@ void PdfSearchEngine::addToCache(int pageIndex, const QVector<PdfSearchMatch>& m
     m_cache[pageIndex] = entry;
 }
 
-QVector<PdfSearchMatch> PdfSearchEngine::getCachedOrSearch(int pageIndex)
+QVector<PdfSearchMatch> PdfSearchEngine::getCachedOrSearch(const SearchSnapshot& snap,
+                                                           int index)
 {
-    // Check cache first
     {
         QMutexLocker lock(&m_cacheMutex);
-        if (m_cache.contains(pageIndex) && m_cache[pageIndex].searched) {
-            return m_cache[pageIndex].matches;
+        if (m_cache.contains(index) && m_cache[index].searched) {
+            return m_cache[index].matches;
         }
     }
-    
-    // Safety check: document may have been deleted during background operation
-    if (!m_document) {
-        return QVector<PdfSearchMatch>();
-    }
-    
-    // Not in cache, search the page
-    QVector<PdfSearchMatch> matches = searchPage(pageIndex, m_searchText, 
-                                                  m_caseSensitive, m_wholeWord);
-    
-    // Add to cache (check document again in case it was deleted during search)
-    if (m_document) {
-        addToCache(pageIndex, matches);
-    }
-    
+    const QVector<PdfSearchMatch> matches =
+        searchItem(snap, index, m_searchText, m_caseSensitive, m_wholeWord);
+    addToCache(index, matches);
     return matches;
 }
 
@@ -161,32 +154,24 @@ QVector<PdfSearchMatch> PdfSearchEngine::getCachedOrSearch(int pageIndex)
 // Single Page Search
 // ============================================================================
 
-QVector<PdfSearchMatch> PdfSearchEngine::searchPage(int pageIndex, 
-                                                     const QString& text,
-                                                     bool caseSensitive, 
-                                                     bool wholeWord) const
+QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, int index,
+                                                    const QString& text, bool caseSensitive,
+                                                    bool wholeWord)
 {
     QVector<PdfSearchMatch> matches;
-    
-    if (!m_document || text.isEmpty()) {
+    if (text.isEmpty() || index < 0 || index >= snap.items.size()) {
         return matches;
     }
-    
-    // --- PDF text search (existing logic) ---
-    // pageIndex is a notebook page index; resolve it to its own PDF source + page
-    // number so that pages backed by ANY source (not just primary) are searchable.
-    QString srcId;
-    int pdfPageIdx = -1;
-    if (m_document->pdfBindingForNotebookPage(pageIndex, srcId, pdfPageIdx)) {
-        // Provider is pre-opened on the main thread (ensureAllPdfProvidersLoaded);
-        // here we only read the cached provider from the worker thread.
-        // Translate the original page number to the provider's index (bundled sources
-        // remap into a compact mini-PDF via pageMap). Resolve first: it may drop a
-        // provider whose PDF changed on disk.
-        const int providerPage = m_document->resolveSourcePageIndex(srcId, pdfPageIdx);
-        const PdfProvider* pdf = m_document->providerForSource(srcId);
-        QVector<PdfTextBox> textBoxes = (pdf && pdf->supportsTextExtraction() && providerPage >= 0)
-            ? pdf->textBoxes(providerPage) : QVector<PdfTextBox>();
+    const SnapshotItem& item = snap.items[index];
+    const int pageIndex = index;  // the match's pageIndex (a virtual tile ID when edgeless)
+
+    // --- PDF text (paged) ---
+    // pdfPath/providerPage were resolved on the GUI thread (bundled sources
+    // remap into a compact mini-PDF); this worker reads its own provider.
+    if (!item.pdfPath.isEmpty() && item.providerPage >= 0) {
+        const std::shared_ptr<PdfProvider> pdf = providerFor(item.pdfPath);
+        QVector<PdfTextBox> textBoxes = (pdf && pdf->supportsTextExtraction())
+            ? pdf->textBoxes(item.providerPage) : QVector<PdfTextBox>();
         if (!textBoxes.isEmpty()) {
             QString pageText;
             QVector<QPair<int, int>> boxMapping;
@@ -287,26 +272,19 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchPage(int pageIndex,
         }
     }
     
-    // --- OCR text + TextBox / locked OCR object search (paged mode) ---
-    if (pageIndex >= 0 && pageIndex < m_document->pageCount()) {
-        const Page* page = m_document->page(pageIndex);
-        if (page) {
-            if (!page->ocrTextBlocks.isEmpty()) {
-                QVector<OcrTextBlock> blocks = page->ocrBlocksForSearch();
-                QVector<PdfSearchMatch> ocrMatches = searchOcrBlocks(
-                    pageIndex, blocks, text, caseSensitive, wholeWord,
-                    PdfSearchMatch::OcrText, 0, 0,
-                    matches.size());
-                matches.append(ocrMatches);
-            }
-
-            QVector<PdfSearchMatch> objMatches = searchTextBoxObjects(
-                pageIndex, page, text, caseSensitive, wholeWord,
-                PdfSearchMatch::TextBoxObj, 0, 0, matches.size());
-            matches.append(objMatches);
-        }
+    // --- OCR text + TextBox / locked OCR object search ---
+    const SearchInputs inputs = inputsFor(item, snap.legacyLayoutZoom);
+    const PdfSearchMatch::Source ocrSource =
+        snap.edgeless ? PdfSearchMatch::OcrTextTile : PdfSearchMatch::OcrText;
+    const PdfSearchMatch::Source objSource =
+        snap.edgeless ? PdfSearchMatch::TextBoxObjTile : PdfSearchMatch::TextBoxObj;
+    if (!inputs.ocrBlocks.isEmpty()) {
+        matches.append(searchOcrBlocks(pageIndex, inputs.ocrBlocks, text, caseSensitive,
+                                       wholeWord, ocrSource, item.tileX, item.tileY,
+                                       matches.size()));
     }
-    
+    matches.append(searchTextInputs(pageIndex, inputs.texts, text, caseSensitive, wholeWord,
+                                    objSource, item.tileX, item.tileY, matches.size()));
     return matches;
 }
 
@@ -477,9 +455,9 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchOcrBlocks(
 // TextBox / Locked OCR Object Search
 // ============================================================================
 
-QVector<PdfSearchMatch> PdfSearchEngine::searchTextBoxObjects(
+QVector<PdfSearchMatch> PdfSearchEngine::searchTextInputs(
     int pageIndex,
-    const Page* page,
+    const QVector<TextInput>& texts,
     const QString& text,
     bool caseSensitive,
     bool wholeWord,
@@ -488,36 +466,17 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchTextBoxObjects(
     int matchIndexOffset) const
 {
     QVector<PdfSearchMatch> matches;
-    if (!page || text.isEmpty()) return matches;
+    if (texts.isEmpty() || text.isEmpty()) return matches;
 
     int matchIndex = matchIndexOffset;
-
-    for (const auto& objPtr : page->objects) {
-        if (!objPtr) continue;
-        const InsertedObject* rawObj = objPtr.get();
-
-        const TextBoxObject* textBox = nullptr;
-        if (rawObj->type() == QLatin1String("textbox")) {
-            textBox = static_cast<const TextBoxObject*>(rawObj);
-        } else if (rawObj->type() == QLatin1String("ocr_text")) {
-            auto* ocrObj = static_cast<const OcrTextObject*>(rawObj);
-            if (ocrObj->ocrLocked)
-                textBox = ocrObj;
-        }
-        if (!textBox || textBox->text.isEmpty()) continue;
-
-        const QPointF& objPos = textBox->position;
-        // PdfSearchEngine runs this on QtConcurrent workers. Build a local
-        // layout from copied scalar inputs instead of touching the GUI cache.
-        // Legacy layout pads in screen pixels, so it has to be measured at the
-        // zoom the viewport renders it at or the hit rectangles land beside the
-        // glyphs. Version-1 layout ignores the argument entirely.
-        const TextBoxLayoutInput input =
-            textBox->layoutInput(m_legacyLayoutZoom.load());
+    for (const TextInput& t : texts) {
+        // A local layout built from copied scalar inputs (never the GUI's
+        // cached layout). Legacy layout was measured at the snapshot's zoom.
         const std::unique_ptr<TextBoxLayoutResult> layout =
-            TextBoxObject::buildLayout(input);
+            TextBoxObject::buildLayout(t.input);
         if (!layout)
             continue;
+        const QPointF& objPos = t.position;
 
         const QVector<QRectF> localRects =
             layout->findTextRects(text, caseSensitive, wholeWord);
@@ -540,24 +499,11 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchTextBoxObjects(
 // Background Search Thread
 // ============================================================================
 
-void PdfSearchEngine::doSearch(int startPage, int startMatchIndex, int direction)
+void PdfSearchEngine::doSearch(std::shared_ptr<const SearchSnapshot> snap, int startPage,
+                               int startMatchIndex, int direction)
 {
-    if (!m_document) {
-        QMutexLocker lock(&m_resultMutex);
-        m_searchNotFound = true;
-        m_hasResult = true;
-        return;
-    }
-    
-    // Determine total pages: use notebook page count (covers both PDF and non-PDF docs)
-    int totalPages = m_document->pageCount();
-
-    // Fall back to PDF page count if notebook has no pages but PDF does
-    const PdfProvider* pdf = m_document->pdfProvider();
-    if (totalPages == 0 && pdf && pdf->isValid()) {
-        totalPages = pdf->pageCount();
-    }
-
+    // Notebook pages (paged) or tiles in reading order (edgeless).
+    const int totalPages = snap ? static_cast<int>(snap->items.size()) : 0;
     if (totalPages == 0) {
         QMutexLocker lock(&m_resultMutex);
         m_searchNotFound = true;
@@ -581,7 +527,7 @@ void PdfSearchEngine::doSearch(int startPage, int startMatchIndex, int direction
         // Emit progress on main thread would require queued connection
         // For simplicity, we skip progress updates in background mode
         
-        QVector<PdfSearchMatch> pageMatches = getCachedOrSearch(currentPage);
+        QVector<PdfSearchMatch> pageMatches = getCachedOrSearch(*snap, currentPage);
         
         if (!pageMatches.isEmpty()) {
             int foundIdx = -1;
@@ -632,7 +578,7 @@ void PdfSearchEngine::doSearch(int startPage, int startMatchIndex, int direction
         
         // Check if we've wrapped all the way around
         if (currentPage == startPage && pagesSearched > 0) {
-            QVector<PdfSearchMatch> startPageMatches = getCachedOrSearch(startPage);
+            QVector<PdfSearchMatch> startPageMatches = getCachedOrSearch(*snap, startPage);
             if (!startPageMatches.isEmpty()) {
                 int foundIdx = (direction > 0) ? 0 : static_cast<int>(startPageMatches.size()) - 1;
                 QMutexLocker lock(&m_resultMutex);
@@ -682,6 +628,8 @@ void PdfSearchEngine::onSearchFinished()
 
 void PdfSearchEngine::startPrecaching(int centerPage, int direction)
 {
+    Q_UNUSED(centerPage)
+    Q_UNUSED(direction)
     if (m_precaching.load()) {
         return;  // Already pre-caching
     }
@@ -690,41 +638,29 @@ void PdfSearchEngine::startPrecaching(int centerPage, int direction)
         return;  // No precache for edgeless (tiles are searched on-demand)
     }
 
-    int totalPages = m_document->pageCount();
+    const std::shared_ptr<const SearchSnapshot> snap = snapshot();
+    const int totalPages = static_cast<int>(snap->items.size());
     if (totalPages == 0 || cacheSize() >= totalPages) {
         return;  // Already fully cached or empty document
     }
 
-    // Ensure all providers are open on the main thread before the worker reads them.
-    m_document->ensureAllPdfProvidersLoaded();
-
     m_precaching.store(true);
     
-    QFuture<void> future = QtConcurrent::run([this, centerPage, direction]() {
-        doPrecache(centerPage, direction);
+    QFuture<void> future = QtConcurrent::run([this, snap]() {
+        doPrecache(snap);
     });
     m_precacheWatcher.setFuture(future);
 }
 
-void PdfSearchEngine::doPrecache(int centerPage, int direction)
+void PdfSearchEngine::doPrecache(std::shared_ptr<const SearchSnapshot> snap)
 {
-    Q_UNUSED(centerPage)
-    Q_UNUSED(direction)
-    
-    if (!m_document) {
-        return;
-    }
-    
-    int totalPages = m_document->pageCount();
-    
-    // Cache the ENTIRE document for instant subsequent navigation
-    // This runs in background, so it won't block UI
-    for (int page = 0; page < totalPages; ++page) {
+    // Cache the ENTIRE document for instant subsequent navigation.
+    // This runs in background, so it won't block UI.
+    for (int page = 0; page < snap->items.size(); ++page) {
         if (m_precacheCancelled.load()) {
             return;
         }
-        
-        getCachedOrSearch(page);
+        getCachedOrSearch(*snap, page);
     }
 }
 
@@ -737,217 +673,6 @@ void PdfSearchEngine::onPrecacheFinished()
 #endif
 }
 
-// ============================================================================
-// Edgeless Search
-// ============================================================================
-
-void PdfSearchEngine::buildEdgelessTileOrder()
-{
-    m_edgelessTileOrder.clear();
-    m_edgelessTileOrderBuilt = false;
-
-    if (!m_document || !m_document->isEdgeless()) return;
-
-    // Gather loaded tiles
-    QSet<Document::TileCoord> allCoords;
-    for (const auto& c : m_document->allLoadedTileCoords())
-        allCoords.insert(c);
-
-    // Gather unloaded tiles from disk (.ocr.json files)
-    QString tilesPath = m_document->bundlePath() + "/tiles";
-    QDir tilesDir(tilesPath);
-    if (tilesDir.exists()) {
-        QStringList ocrFiles = tilesDir.entryList({"*.ocr.json"}, QDir::Files);
-        for (const QString& fileName : ocrFiles) {
-            QString base = fileName.left(fileName.indexOf(QLatin1String(".ocr.json")));
-            QStringList parts = base.split(',');
-            if (parts.size() == 2) {
-                bool okX, okY;
-                int tx = parts[0].toInt(&okX);
-                int ty = parts[1].toInt(&okY);
-                if (okX && okY) {
-                    allCoords.insert({tx, ty});
-                }
-            }
-        }
-    }
-
-    m_edgelessTileOrder.reserve(allCoords.size());
-    for (const auto& c : allCoords)
-        m_edgelessTileOrder.append(c);
-
-    // Sort top-to-bottom, left-to-right
-    std::sort(m_edgelessTileOrder.begin(), m_edgelessTileOrder.end(),
-              [](const Document::TileCoord& a, const Document::TileCoord& b) {
-                  if (a.second != b.second) return a.second < b.second;
-                  return a.first < b.first;
-              });
-
-    m_edgelessTileOrderBuilt = true;
-}
-
-QVector<std::pair<int,int>> PdfSearchEngine::ensureEdgelessTileOrder()
-{
-    QMutexLocker lock(&m_tileOrderMutex);
-    if (!m_edgelessTileOrderBuilt) {
-        buildEdgelessTileOrder();
-    }
-    // Returned by value: QVector is copy-on-write, so this costs nothing until
-    // someone writes, and it leaves the caller holding a stable view even if a
-    // later rebuild reallocates the shared vector.
-    return m_edgelessTileOrder;
-}
-
-QVector<PdfSearchMatch> PdfSearchEngine::getCachedOrSearchTile(
-    int virtualIndex, const QVector<std::pair<int,int>>& order)
-{
-    {
-        QMutexLocker lock(&m_cacheMutex);
-        if (m_cache.contains(virtualIndex) && m_cache[virtualIndex].searched) {
-            return m_cache[virtualIndex].matches;
-        }
-    }
-
-    // The document may have been dropped while this background walk ran.
-    if (!m_document || virtualIndex < 0 || virtualIndex >= order.size()) {
-        return QVector<PdfSearchMatch>();
-    }
-
-    const int tx = order[virtualIndex].first;
-    const int ty = order[virtualIndex].second;
-
-    QVector<OcrTextBlock> blocks;
-
-    // Try loaded tile first
-    Page* tile = m_document->getTile(tx, ty);
-    if (tile && !tile->ocrTextBlocks.isEmpty()) {
-        blocks = tile->ocrBlocksForSearch();
-    } else {
-        // Read from disk
-        QString ocrPath = m_document->bundlePath()
-            + QStringLiteral("/tiles/%1,%2.ocr.json").arg(tx).arg(ty);
-        blocks = Document::loadOcrBlocksFromFile(ocrPath);
-    }
-
-    QVector<PdfSearchMatch> tileMatches = searchOcrBlocks(
-        virtualIndex, blocks, m_searchText, m_caseSensitive, m_wholeWord,
-        PdfSearchMatch::OcrTextTile, tx, ty, 0);
-
-    if (tile) {
-        QVector<PdfSearchMatch> objMatches = searchTextBoxObjects(
-            virtualIndex, tile, m_searchText, m_caseSensitive, m_wholeWord,
-            PdfSearchMatch::TextBoxObjTile, tx, ty, tileMatches.size());
-        tileMatches.append(objMatches);
-    }
-
-    addToCache(virtualIndex, tileMatches);
-
-    return tileMatches;
-}
-
-void PdfSearchEngine::doSearchEdgeless(int startVirtualPage, int startMatchIndex, int direction)
-{
-    if (!m_document || !m_document->isEdgeless()) {
-        QMutexLocker lock(&m_resultMutex);
-        m_searchNotFound = true;
-        m_hasResult = true;
-        return;
-    }
-
-    const QVector<std::pair<int,int>> tileOrder = ensureEdgelessTileOrder();
-
-    int totalTiles = tileOrder.size();
-    if (totalTiles == 0) {
-        QMutexLocker lock(&m_resultMutex);
-        m_searchNotFound = true;
-        m_hasResult = true;
-        return;
-    }
-
-    if (startVirtualPage < 0 || startVirtualPage >= totalTiles) {
-        startVirtualPage = (direction > 0) ? 0 : totalTiles - 1;
-    }
-
-    int tilesSearched = 0;
-    int currentTile = startVirtualPage;
-    bool wrapped = false;
-
-    while (tilesSearched < totalTiles) {
-        if (m_searchCancelled.load()) return;
-
-        const QVector<PdfSearchMatch> tileMatches =
-            getCachedOrSearchTile(currentTile, tileOrder);
-
-        if (!tileMatches.isEmpty()) {
-            int foundIdx = -1;
-
-            if (currentTile == startVirtualPage && tilesSearched == 0) {
-                if (direction > 0) {
-                    for (int i = 0; i < tileMatches.size(); ++i) {
-                        if (tileMatches[i].matchIndex > startMatchIndex) {
-                            foundIdx = i;
-                            break;
-                        }
-                    }
-                } else {
-                    for (int i = static_cast<int>(tileMatches.size()) - 1; i >= 0; --i) {
-                        if (startMatchIndex < 0 || tileMatches[i].matchIndex < startMatchIndex) {
-                            foundIdx = i;
-                            break;
-                        }
-                    }
-                }
-            } else {
-                foundIdx = (direction > 0) ? 0 : static_cast<int>(tileMatches.size()) - 1;
-            }
-
-            if (foundIdx >= 0) {
-                QMutexLocker lock(&m_resultMutex);
-                m_foundMatch = tileMatches[foundIdx];
-                m_foundPageMatches = tileMatches;
-                m_searchWrapped = wrapped;
-                m_hasResult = true;
-                return;
-            }
-        }
-
-        currentTile += direction;
-        tilesSearched++;
-
-        if (direction > 0 && currentTile >= totalTiles) {
-            currentTile = 0;
-            wrapped = true;
-        } else if (direction < 0 && currentTile < 0) {
-            currentTile = totalTiles - 1;
-            wrapped = true;
-        }
-
-        if (currentTile == startVirtualPage && tilesSearched > 0) {
-            QVector<PdfSearchMatch> startMatches;
-            {
-                QMutexLocker lock(&m_cacheMutex);
-                if (m_cache.contains(startVirtualPage) && m_cache[startVirtualPage].searched) {
-                    startMatches = m_cache[startVirtualPage].matches;
-                }
-            }
-            if (!startMatches.isEmpty()) {
-                int foundIdx = (direction > 0) ? 0 : static_cast<int>(startMatches.size()) - 1;
-                QMutexLocker lock(&m_resultMutex);
-                m_foundMatch = startMatches[foundIdx];
-                m_foundPageMatches = startMatches;
-                m_searchWrapped = true;
-                m_hasResult = true;
-                return;
-            }
-            break;
-        }
-    }
-
-    QMutexLocker lock(&m_resultMutex);
-    m_searchNotFound = true;
-    m_searchWrapped = wrapped;
-    m_hasResult = true;
-}
 
 // ============================================================================
 // Find Next / Find Previous
@@ -985,10 +710,8 @@ void PdfSearchEngine::findNext(const QString& text, bool caseSensitive, bool who
         return;
     }
 
-    // Pre-open every source's provider on the main thread so the background search
-    // (and pre-cache) worker only reads the provider cache; providerForSource()
-    // lazily mutates it, which must not race across threads.
-    m_document->ensureAllPdfProvidersLoaded();
+    // Captured here, on the GUI thread; the worker never touches the Document.
+    const std::shared_ptr<const SearchSnapshot> snap = snapshot();
 
     // Reset result state
     {
@@ -997,18 +720,10 @@ void PdfSearchEngine::findNext(const QString& text, bool caseSensitive, bool who
         m_searchNotFound = false;
     }
     
-    // Branch on document mode
-    if (m_document->isEdgeless()) {
-        QFuture<void> future = QtConcurrent::run([this, startPage, startMatchIndex]() {
-            doSearchEdgeless(startPage, startMatchIndex, 1);
-        });
-        m_searchWatcher.setFuture(future);
-    } else {
-        QFuture<void> future = QtConcurrent::run([this, startPage, startMatchIndex]() {
-            doSearch(startPage, startMatchIndex, 1);
-        });
-        m_searchWatcher.setFuture(future);
-    }
+    QFuture<void> future = QtConcurrent::run([this, snap, startPage, startMatchIndex]() {
+        doSearch(snap, startPage, startMatchIndex, 1);
+    });
+    m_searchWatcher.setFuture(future);
 }
 
 void PdfSearchEngine::findPrev(const QString& text, bool caseSensitive, bool wholeWord,
@@ -1043,8 +758,8 @@ void PdfSearchEngine::findPrev(const QString& text, bool caseSensitive, bool who
         return;
     }
 
-    // Pre-open every source's provider on the main thread (see findNext()).
-    m_document->ensureAllPdfProvidersLoaded();
+    // Captured here, on the GUI thread; the worker never touches the Document.
+    const std::shared_ptr<const SearchSnapshot> snap = snapshot();
 
     // Reset result state
     {
@@ -1053,18 +768,10 @@ void PdfSearchEngine::findPrev(const QString& text, bool caseSensitive, bool who
         m_searchNotFound = false;
     }
     
-    // Branch on document mode
-    if (m_document->isEdgeless()) {
-        QFuture<void> future = QtConcurrent::run([this, startPage, startMatchIndex]() {
-            doSearchEdgeless(startPage, startMatchIndex, -1);
-        });
-        m_searchWatcher.setFuture(future);
-    } else {
-        QFuture<void> future = QtConcurrent::run([this, startPage, startMatchIndex]() {
-            doSearch(startPage, startMatchIndex, -1);
-        });
-        m_searchWatcher.setFuture(future);
-    }
+    QFuture<void> future = QtConcurrent::run([this, snap, startPage, startMatchIndex]() {
+        doSearch(snap, startPage, startMatchIndex, -1);
+    });
+    m_searchWatcher.setFuture(future);
 }
 
 // ============================================================================
@@ -1100,81 +807,222 @@ void PdfSearchEngine::scanAllPages(const QString& text, bool caseSensitive, bool
         return;
     }
 
-    if (m_document->isEdgeless()) {
-        // Tiles have no page axis, so this feeds the match count only. The
-        // scroll-bar ticks stay absent either way (Q13.30): SplitViewManager
-        // drops search markers for edgeless, and edgeless panes hide the bars
-        // outright. No provider pre-open either -- tiles are read as OCR JSON.
-        QFuture<void> future = QtConcurrent::run([this]() {
-            doScanAllEdgeless();
-        });
-        m_scanWatcher.setFuture(future);
-        return;
-    }
-
-    // Pre-open every source's provider on the main thread (see findNext()).
-    m_document->ensureAllPdfProvidersLoaded();
-
-    QFuture<void> future = QtConcurrent::run([this]() {
-        doScanAll();
+    // Pages, or (edgeless) tiles: for tiles this feeds the match count only.
+    // The scroll-bar ticks stay absent either way (Q13.30): SplitViewManager
+    // drops search markers for edgeless, and edgeless panes hide the bars.
+    const std::shared_ptr<const SearchSnapshot> snap = snapshot();
+    QFuture<void> future = QtConcurrent::run([this, snap]() {
+        doScanAll(snap);
     });
     m_scanWatcher.setFuture(future);
 }
 
-void PdfSearchEngine::doScanAll()
+void PdfSearchEngine::doScanAll(std::shared_ptr<const SearchSnapshot> snap)
 {
-    if (!m_document) {
-        emit scanComplete(0);
-        return;
-    }
-
-    const int totalPages = m_document->pageCount();
     int total = 0;
-
-    for (int page = 0; page < totalPages; ++page) {
+    for (int page = 0; page < snap->items.size(); ++page) {
         if (m_scanCancelled.load()) {
             return;  // superseded/cancelled: do not emit scanComplete
         }
-
-        QVector<PdfSearchMatch> matches = getCachedOrSearch(page);
+        const QVector<PdfSearchMatch> matches = getCachedOrSearch(*snap, page);
         total += matches.size();
         if (!matches.isEmpty()) {
+            // For an edgeless document the index is the virtual tile ID.
             emit pageScanned(page, matches);  // queued to the main thread
         }
     }
-
     if (!m_scanCancelled.load()) {
         emit scanComplete(total);
     }
 }
 
-void PdfSearchEngine::doScanAllEdgeless()
+
+// ============================================================================
+// Worker inputs (snapshot, standalone file reads, own providers)
+// ============================================================================
+
+PdfSearchEngine::SearchInputs PdfSearchEngine::captureInputs(const Page* page, qreal legacyZoom)
 {
-    if (!m_document) {
-        emit scanComplete(0);
+    SearchInputs inputs;
+    if (!page) {
+        return inputs;
+    }
+    if (!page->ocrTextBlocks.isEmpty()) {
+        inputs.ocrBlocks = page->ocrBlocksForSearch();
+    }
+    for (const auto& objPtr : page->objects) {
+        appendTextInput(objPtr.get(), legacyZoom, inputs.texts);
+    }
+    return inputs;
+}
+
+void PdfSearchEngine::appendTextInput(const InsertedObject* obj, qreal legacyZoom,
+                                      QVector<TextInput>& out)
+{
+    if (!obj) {
         return;
     }
+    const TextBoxObject* textBox = nullptr;
+    if (obj->type() == QLatin1String("textbox")) {
+        textBox = static_cast<const TextBoxObject*>(obj);
+    } else if (obj->type() == QLatin1String("ocr_text")) {
+        auto* ocrObj = static_cast<const OcrTextObject*>(obj);
+        if (ocrObj->ocrLocked)
+            textBox = ocrObj;
+    }
+    if (textBox && !textBox->text.isEmpty()) {
+        out.append({textBox->position, textBox->layoutInput(legacyZoom)});
+    }
+}
 
-    const QVector<std::pair<int,int>> tileOrder = ensureEdgelessTileOrder();
-    int total = 0;
-
-    for (int i = 0; i < tileOrder.size(); ++i) {
-        if (m_scanCancelled.load()) {
-            return;  // superseded/cancelled: do not emit scanComplete
+PdfSearchEngine::SearchInputs PdfSearchEngine::inputsFor(const SnapshotItem& item,
+                                                         qreal legacyZoom)
+{
+    if (item.inMemory) {
+        SearchInputs inputs = item.inputs;
+        if (inputs.ocrBlocks.isEmpty() && item.ocrFromDiskIfEmpty) {
+            inputs.ocrBlocks = Document::loadOcrBlocksFromFile(item.ocrPath);
         }
-
-        const QVector<PdfSearchMatch> matches = getCachedOrSearchTile(i, tileOrder);
-        total += matches.size();
-        if (!matches.isEmpty()) {
-            // The index is the match's own pageIndex, which for an edgeless
-            // document means the virtual tile ID rather than a notebook page.
-            emit pageScanned(i, matches);  // queued to the main thread
-        }
+        return inputs;
     }
 
-    if (!m_scanCancelled.load()) {
-        emit scanComplete(total);
+    // Not in memory when captured: read the saved files directly. Only the
+    // objects array matters (text boxes, locked OCR objects); nothing here
+    // touches the Document or creates pixmaps.
+    SearchInputs inputs;
+    if (!item.ocrPath.isEmpty()) {
+        inputs.ocrBlocks = Document::loadOcrBlocksFromFile(item.ocrPath);
     }
+    if (item.objectsPath.isEmpty()) {
+        return inputs;
+    }
+    QFile file(item.objectsPath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return inputs;  // e.g. a pristine PDF page that was never saved
+    }
+    const QJsonDocument json = QJsonDocument::fromJson(file.readAll());
+    const QJsonArray objects = json.object().value(QStringLiteral("objects")).toArray();
+    for (const QJsonValue& value : objects) {
+        const QJsonObject o = value.toObject();
+        const QString type = o.value(QStringLiteral("type")).toString();
+        if (type != QLatin1String("textbox") && type != QLatin1String("ocr_text")) {
+            continue;  // images and links are never searched (and may hold pixmaps)
+        }
+        if (const std::unique_ptr<InsertedObject> object = InsertedObject::fromJson(o)) {
+            appendTextInput(object.get(), legacyZoom, inputs.texts);
+        }
+    }
+    return inputs;
+}
+
+std::shared_ptr<PdfProvider> PdfSearchEngine::providerFor(const QString& path)
+{
+    QMutexLocker lock(&m_providerMutex);
+    auto it = m_providers.find(path);
+    if (it != m_providers.end()) {
+        return it.value();
+    }
+    std::shared_ptr<PdfProvider> provider(PdfProvider::create(path).release());
+    if (provider && !provider->isValid()) {
+        provider.reset();
+    }
+    m_providers.insert(path, provider);  // a failed open is remembered too
+    return provider;
+}
+
+std::shared_ptr<const PdfSearchEngine::SearchSnapshot> PdfSearchEngine::snapshot()
+{
+    if (m_snapshot) {
+        return m_snapshot;
+    }
+    auto snap = std::make_shared<SearchSnapshot>();
+    snap->legacyLayoutZoom = m_legacyLayoutZoom.load();
+    if (!m_document) {
+        m_snapshot = snap;
+        return m_snapshot;
+    }
+    const QString bundle = m_document->bundlePath();
+
+    if (m_document->isEdgeless()) {
+        snap->edgeless = true;
+        // Tiles in memory, plus saved tiles that carry OCR text.
+        QSet<Document::TileCoord> coords;
+        for (const auto& c : m_document->allLoadedTileCoords()) {
+            coords.insert(c);
+        }
+        if (!bundle.isEmpty()) {
+            const QStringList ocrFiles =
+                QDir(bundle + QStringLiteral("/tiles")).entryList({QStringLiteral("*.ocr.json")}, QDir::Files);
+            for (const QString& fileName : ocrFiles) {
+                const QStringList parts =
+                    fileName.left(fileName.indexOf(QLatin1String(".ocr.json"))).split(QLatin1Char(','));
+                bool okX = false;
+                bool okY = false;
+                const int tx = parts.value(0).toInt(&okX);
+                const int ty = parts.value(1).toInt(&okY);
+                if (parts.size() == 2 && okX && okY) {
+                    coords.insert({tx, ty});
+                }
+            }
+        }
+        QVector<Document::TileCoord> order(coords.cbegin(), coords.cend());
+        // Top-to-bottom, left-to-right
+        std::sort(order.begin(), order.end(),
+                  [](const Document::TileCoord& a, const Document::TileCoord& b) {
+                      return a.second != b.second ? a.second < b.second : a.first < b.first;
+                  });
+        snap->items.reserve(order.size());
+        for (const auto& c : order) {
+            SnapshotItem item;
+            item.tileX = c.first;
+            item.tileY = c.second;
+            if (!bundle.isEmpty()) {
+                const QString base = bundle + QStringLiteral("/tiles/%1,%2").arg(c.first).arg(c.second);
+                item.objectsPath = base + QStringLiteral(".json");
+                item.ocrPath = base + QStringLiteral(".ocr.json");
+            }
+            if (m_document->isTileLoaded(c)) {
+                item.inMemory = true;
+                item.ocrFromDiskIfEmpty = true;
+                item.inputs = captureInputs(m_document->getTile(c.first, c.second),
+                                            snap->legacyLayoutZoom);
+            }
+            snap->items.append(std::move(item));
+        }
+    } else {
+        const int pages = m_document->pageCount();
+        snap->items.reserve(pages);
+        QHash<QString, QString> pathOfSource;
+        for (int i = 0; i < pages; ++i) {
+            SnapshotItem item;
+            QString srcId;
+            int pdfPageIdx = -1;
+            // Never load pages here: a large notebook would load every page
+            // (and its images) on the GUI thread.
+            if (m_document->pdfBindingWithoutLoading(i, srcId, pdfPageIdx)) {
+                // Resolve before reading the path: it may drop a provider
+                // whose PDF changed on disk.
+                item.providerPage = m_document->resolveSourcePageIndex(srcId, pdfPageIdx);
+                auto it = pathOfSource.find(srcId);
+                if (it == pathOfSource.end()) {
+                    it = pathOfSource.insert(srcId, m_document->pdfPathForSource(srcId));
+                }
+                item.pdfPath = it.value();
+            }
+            const QString uuid = m_document->pageUuidAt(i);
+            if (!bundle.isEmpty() && !uuid.isEmpty()) {
+                item.objectsPath = bundle + QStringLiteral("/pages/") + uuid + QStringLiteral(".json");
+                item.ocrPath = bundle + QStringLiteral("/pages/") + uuid + QStringLiteral(".ocr.json");
+            }
+            if (m_document->isPageLoaded(i)) {
+                item.inMemory = true;  // may hold unsaved edits
+                item.inputs = captureInputs(m_document->page(i), snap->legacyLayoutZoom);
+            }
+            snap->items.append(std::move(item));
+        }
+    }
+    m_snapshot = snap;
+    return m_snapshot;
 }
 
 void PdfSearchEngine::cancelScan()

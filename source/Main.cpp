@@ -577,6 +577,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
 #include "pdf/PdfTileTests.h"
+#include "pdf/PdfSearchEngineTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -970,6 +971,8 @@ static int runTests(const QString& testType)
         success = TextBoxObjectTests::runAllTests();
     } else if (testType == "pdfexporter") {
         success = MuPdfExporterTests::runAllTests();
+    } else if (testType == "pdfsearch") {
+        success = PdfSearchEngineTests::runAllTests();
     } else if (testType == "pdf-tiles") {
         success = PdfTileTests::runAllTests();
     } else if (testType == "actionbars") {
@@ -1353,6 +1356,8 @@ int main(int argc, char* argv[])
             testToRun = "textboxobject";
         } else if (arg == "--test-pdfexporter") {
             testToRun = "pdfexporter";
+        } else if (arg == "--test-pdfsearch") {
+            testToRun = "pdfsearch";
         } else if (arg == "--test-pdf-tiles") {
             testToRun = "pdf-tiles";
         } else if (arg == "--pdf-corpus" && i + 1 < argc) {

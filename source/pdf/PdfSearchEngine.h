@@ -21,11 +21,16 @@
 #include <QThread>
 #include <QFuture>
 #include <QFutureWatcher>
+#include <memory>
 #include <utility>
+
+#include "../objects/TextBoxObject.h"  // TextBoxLayoutInput
+#include "../ocr/OcrTextBlock.h"
 
 class Document;
 class Page;
-struct OcrTextBlock;
+class PdfProvider;
+class InsertedObject;
 
 // ============================================================================
 // Data Structures
@@ -273,23 +278,81 @@ private slots:
     void onPrecacheFinished();
     
 private:
+    // ===== Worker inputs =====
+    //
+    // Search workers run on QtConcurrent threads and must never touch the
+    // Document: page()/getTile() load lazily (mutating its maps, creating
+    // pixmaps) and providerForSource() opens and drops providers, all of which
+    // the GUI thread does concurrently. Instead, the GUI thread captures a
+    // SearchSnapshot -- plain data for pages/tiles in memory, file paths for
+    // the rest -- and workers read PDFs through their own providers.
+
+    /// One text box (or locked OCR text object), reduced to its layout input.
+    struct TextInput {
+        QPointF position;
+        TextBoxLayoutInput input;
+    };
+
+    /// Everything searched besides PDF text, for one page or tile.
+    struct SearchInputs {
+        QVector<OcrTextBlock> ocrBlocks;
+        QVector<TextInput> texts;
+    };
+
+    struct SnapshotItem {
+        // Paged: one notebook page. Edgeless: one tile, in search order.
+        QString objectsPath;     ///< page/tile JSON on disk (used when !inMemory)
+        QString ocrPath;         ///< OCR sidecar on disk
+        QString pdfPath;         ///< resolved PDF file of the page's source ("" = none)
+        int providerPage = -1;   ///< page index within pdfPath
+        int tileX = 0;
+        int tileY = 0;
+        /// In memory when captured: @ref inputs is authoritative (it may hold
+        /// unsaved edits); otherwise the worker reads the files above.
+        bool inMemory = false;
+        /// Edgeless only: an in-memory tile without OCR blocks still reads its
+        /// sidecar (matches what search did before snapshots).
+        bool ocrFromDiskIfEmpty = false;
+        SearchInputs inputs;
+    };
+
+    struct SearchSnapshot {
+        bool edgeless = false;
+        qreal legacyLayoutZoom = 1.0;
+        QVector<SnapshotItem> items;
+    };
+
+    /// GUI thread: the snapshot for the current document, built on first use
+    /// and dropped by clearCache()/setDocument(). Workers hold their own copy.
+    std::shared_ptr<const SearchSnapshot> snapshot();
+
+    /// Worker side: the inputs of one item (from memory or from its files).
+    static SearchInputs inputsFor(const SnapshotItem& item, qreal legacyZoom);
+    /// GUI side: capture what a loaded page/tile contributes to search.
+    static SearchInputs captureInputs(const Page* page, qreal legacyZoom);
+    /// Append @p obj if it is searchable text (a text box or a locked OCR object).
+    static void appendTextInput(const InsertedObject* obj, qreal legacyZoom,
+                                QVector<TextInput>& out);
+
+    /// Worker side: this engine's own provider for @p path (opened on first
+    /// use; dropped by clearCache()/setDocument()).
+    std::shared_ptr<PdfProvider> providerFor(const QString& path);
+
     /**
-     * @brief Search a single page for matches.
-     * @param pageIndex Page to search.
-     * @param text Text to search for.
-     * @param caseSensitive Case-sensitive matching.
-     * @param wholeWord Whole word matching only.
-     * @return All matches on the page.
+     * @brief Search a single page or tile of @p snap for matches.
+     * @return All matches on it.
      */
-    QVector<PdfSearchMatch> searchPage(int pageIndex, const QString& text,
-                                        bool caseSensitive, bool wholeWord) const;
-    
+    QVector<PdfSearchMatch> searchItem(const SearchSnapshot& snap, int index,
+                                       const QString& text, bool caseSensitive,
+                                       bool wholeWord);
+
     /**
-     * @brief Get cached results for a page, or search if not cached.
-     * @param pageIndex Page to get results for.
-     * @return Cached or newly computed results.
+     * @brief Get cached results for a page/tile, or search it if not cached.
+     *
+     * Shared by the Find Next walk, the pre-cache and the whole-document scan
+     * so they cannot disagree on what counts as a match.
      */
-    QVector<PdfSearchMatch> getCachedOrSearch(int pageIndex);
+    QVector<PdfSearchMatch> getCachedOrSearch(const SearchSnapshot& snap, int index);
     
     /**
      * @brief Check if a page is in the cache.
@@ -307,19 +370,20 @@ private:
     void startPrecaching(int centerPage, int direction);
     
     /**
-     * @brief Background thread function for main search.
+     * @brief Background thread function for Find Next/Previous (pages or tiles).
      */
-    void doSearch(int startPage, int startMatchIndex, int direction);
+    void doSearch(std::shared_ptr<const SearchSnapshot> snap, int startIndex,
+                  int startMatchIndex, int direction);
     
     /**
      * @brief Background thread function for pre-caching.
      */
-    void doPrecache(int centerPage, int direction);
+    void doPrecache(std::shared_ptr<const SearchSnapshot> snap);
 
     /**
      * @brief SBS2: background thread function for the whole-document scan.
      */
-    void doScanAll();
+    void doScanAll(std::shared_ptr<const SearchSnapshot> snap);
 
     /**
      * @brief Search OCR text blocks for matches.
@@ -335,11 +399,11 @@ private:
         int matchIndexOffset) const;
 
     /**
-     * @brief Search TextBoxObject and locked OcrTextObject objects on a page.
+     * @brief Search TextBoxObject and locked OcrTextObject inputs.
      */
-    QVector<PdfSearchMatch> searchTextBoxObjects(
+    QVector<PdfSearchMatch> searchTextInputs(
         int pageIndex,
-        const Page* page,
+        const QVector<TextInput>& texts,
         const QString& text,
         bool caseSensitive,
         bool wholeWord,
@@ -347,49 +411,8 @@ private:
         int tileX, int tileY,
         int matchIndexOffset) const;
 
-    /**
-     * @brief Background thread function for edgeless search (tile-based).
-     */
-    void doSearchEdgeless(int startVirtualPage, int startMatchIndex, int direction);
-
-    /**
-     * @brief SBS2: background thread function for the whole-document scan of an
-     *        edgeless notebook. Tile-based twin of @ref doScanAll.
-     */
-    void doScanAllEdgeless();
-
-    /**
-     * @brief Build sorted tile order for edgeless search.
-     *
-     * Call through @ref ensureEdgelessTileOrder rather than directly: this
-     * writes the shared vector without taking the lock.
-     */
-    void buildEdgelessTileOrder();
-
-    /**
-     * @brief Build the tile order if needed and hand back a snapshot.
-     *
-     * A whole-document scan and a Find Next can be in flight at the same time
-     * (findNext only stops a running scan when the query changed), so the
-     * shared vector needs a lock and the workers need their own copies rather
-     * than a reference that a rebuild could reallocate underneath them.
-     */
-    QVector<std::pair<int,int>> ensureEdgelessTileOrder();
-
-    /**
-     * @brief Get cached results for an edgeless tile, or search it if not cached.
-     * @param virtualIndex Index into @p order, which is also the match's pageIndex.
-     * @param order Snapshot from @ref ensureEdgelessTileOrder.
-     *
-     * Tile twin of @ref getCachedOrSearch, shared by the Find Next walk and the
-     * whole-document scan so the two cannot disagree on what counts as a match.
-     */
-    QVector<PdfSearchMatch> getCachedOrSearchTile(
-        int virtualIndex, const QVector<std::pair<int,int>>& order);
-
     Document *m_document = nullptr;
-    /// Set on the GUI thread before a search starts, read by the workers it
-    /// spawns. Same ownership contract as m_document.
+    /// Set on the GUI thread; captured into each snapshot.
     std::atomic<qreal> m_legacyLayoutZoom{1.0};
     std::atomic<bool> m_searchCancelled{false};   ///< Cancellation for main search only
     std::atomic<bool> m_precacheCancelled{false}; ///< Cancellation for pre-cache only
@@ -404,6 +427,10 @@ private:
     mutable QMutex m_cacheMutex;
     QHash<int, PdfSearchCacheEntry> m_cache;
     static constexpr int MAX_CACHE_SIZE = 2000;  ///< Max pages to cache (entire document)
+
+    std::shared_ptr<const SearchSnapshot> m_snapshot;  ///< GUI thread only
+    mutable QMutex m_providerMutex;
+    QHash<QString, std::shared_ptr<PdfProvider>> m_providers;  ///< workers' own providers
     
     // Background search
     QFutureWatcher<void> m_searchWatcher;
@@ -420,11 +447,5 @@ private:
     
     // Precache state
     std::atomic<bool> m_precaching{false};
-
-    // Edgeless search state. Guarded because two workers can reach it at once;
-    // see ensureEdgelessTileOrder().
-    mutable QMutex m_tileOrderMutex;
-    QVector<std::pair<int,int>> m_edgelessTileOrder;
-    bool m_edgelessTileOrderBuilt = false;
 };
 

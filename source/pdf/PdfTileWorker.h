@@ -126,6 +126,10 @@ public:
 
     /// Forget cached image regions of a PDF (dropPdf).
     static void forgetPdf(const QString& path);
+    /// Close every worker thread's handle on @p path: now in idle threads,
+    /// right after the current render in busy ones. The next job for the
+    /// path simply reopens it. Thread-safe; needs no PdfTileCache instance.
+    static void closePdfFiles(const QString& path);
     /// Count of renders that ran on the GUI thread (must be 0).
     static int guiThreadRenders();
 

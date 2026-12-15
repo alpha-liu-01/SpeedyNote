@@ -636,6 +636,12 @@ void PdfTileCache::dropPdf(const QString& pdfPath)
     m_worker->scheduler().dropPdf(pdfPath);
     m_store.dropPdf(pdfPath);
     PdfTileWorker::forgetPdf(pdfPath);
+    PdfTileWorker::closePdfFiles(pdfPath);
+}
+
+void PdfTileCache::releasePdfFiles(const QString& pdfPath)
+{
+    PdfTileWorker::closePdfFiles(pdfPath);
 }
 
 void PdfTileCache::trim()
