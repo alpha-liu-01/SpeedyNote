@@ -286,8 +286,17 @@ PdfTileWorker::PdfTileWorker(std::function<void(PdfTileResult)> deliver)
     : m_deliver(std::move(deliver))
 {
     // Q2.3: leave one core for the GUI; at most 2 threads, because each owns a
-    // MuPDF context with its own 32 MiB store.
+    // MuPDF context with its own 32 MiB store. Measured on a 2-core Celeron
+    // N4000 (R2 Phase 5): a second worker there made everything worse -- GUI
+    // stalls after input doubled (to ~30 ms), sharp images arrived later (open
+    // of a 3651-page PDF 447 -> 547 ms), worst blank page 344 -> 473 ms, and
+    // RSS +100 MB in the soak -- because both threads compete with the GUI
+    // thread for the two cores and share MuPDF's process-wide locks.
     m_maxThreads = std::clamp(QThread::idealThreadCount() - 1, 1, 2);
+    // SPEEDYNOTE_TILE_THREADS=n (1..4) overrides the count (A/B measurements).
+    if (const int forced = qEnvironmentVariableIntValue("SPEEDYNOTE_TILE_THREADS"); forced > 0) {
+        m_maxThreads = std::min(forced, 4);
+    }
     m_pool.setMaxThreadCount(m_maxThreads);
     // Idle threads exit after a minute, releasing their providers; reopening
     // is cheap because MuPDF opens documents lazily.

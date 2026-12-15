@@ -256,6 +256,9 @@ public:
     /// Tile columns/rows covering @p visible: QRect(txMin, tyMin, cols, rows).
     static QRect tileRangeFor(const QRectF& visible, const QSize& pageDevice);
     static qreal baseScaleFor(const QSizeF& pageSizePt);
+    /// A missing visible base renders before its page's exact tiles when the
+    /// page is shown at >= this x the base's scale (see kPrioBaseVisibleFirst).
+    static constexpr qreal kBaseFirstRatio = 2.0;
 
     // ----- Planning (GUI thread) -----
     /**

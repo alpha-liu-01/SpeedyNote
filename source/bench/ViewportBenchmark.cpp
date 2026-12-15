@@ -49,6 +49,11 @@ constexpr int kSteps = 120;           // 2 s of input per gesture
 constexpr int kScrollPx = 12;         // logical px per wheel step (750 px/s)
 constexpr int kReadyTimeoutMs = 20000;
 
+// Soak action tags recorded with blank-page episodes.
+constexpr int kTagSetup = 0;
+constexpr int kTagJump = 1;   // + action index: 1 jump, 2 zoom, 3 scroll, 4 pinch
+const char* const kTagNames[] = {"setup", "jump", "zoom", "scroll", "pinch"};
+
 qint64 procStatusKb(const char* field)
 {
     QFile f(QStringLiteral("/proc/self/status"));
@@ -99,6 +104,7 @@ struct Phase {
     // Criterion 3 ("never blank"): visible pages painted without their base.
     QVector<double> blankMs;  // finished episodes
     QVector<double> blankOpenMs;  // still blank when the phase ended
+    QVector<DocumentViewport::BlankEpisode> blankEpisodes;  // finished, with context
 };
 
 /// Collects frames and GUI stalls into phases.
@@ -152,6 +158,7 @@ public:
         const DocumentViewport::BlankEpisodes blank = m_viewport->benchmarkTakeBlankEpisodes();
         phase.blankMs = blank.finishedMs;
         phase.blankOpenMs = blank.openMs;
+        phase.blankEpisodes = blank.finished;
         m_current = -1;
     }
 
@@ -503,6 +510,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
     env["gui_thread_renders"] = tiles.guiThreadRenders;
     env["tile_workers"] = tiles.workerThreads;
     env["tiles_rendered"] = static_cast<double>(tiles.rendered);
+    env["tile_aborts"] = static_cast<double>(tiles.aborts);
     env["tile_mean_render_ms"] = tiles.meanRenderMs;
 
     QJsonArray phases;
@@ -624,6 +632,7 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
         zoomMin = std::min(zoomMin, vp.zoomLevel());
         zoomMax = std::max(zoomMax, vp.zoomLevel());
     };
+    vp.setBenchmarkTag(kTagSetup);
     for (const double z : {0.25, 1.0, 4.0, 10.0, 1.0}) {
         vp.benchmarkZoomAt(z, centre);
         noteZoom();
@@ -632,7 +641,9 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
     }
     while (clock.elapsed() < seconds * 1000LL) {
         ++actions;
-        switch (rng.bounded(4)) {
+        const int action = rng.bounded(4);
+        vp.setBenchmarkTag(kTagJump + action);
+        switch (action) {
         case 0:  // jump anywhere in the document
             vp.scrollToPage(rng.bounded(doc->pageCount()));
             pump(400);
@@ -734,7 +745,26 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
     root["tiles_rendered"] = static_cast<double>(st.rendered);
     root["stale_drops"] = static_cast<double>(st.staleDrops);
     root["aborts"] = static_cast<double>(st.aborts);
+    root["tile_workers"] = st.workerThreads;
     root["phase"] = p;
+    QJsonArray episodes;  // one object per finished blank episode
+    for (const DocumentViewport::BlankEpisode& e : phase.blankEpisodes) {
+        QJsonObject o;
+        o["ms"] = e.ms;
+        o["first_content_ms"] = e.firstContentMs;
+        o["page"] = e.page;
+        o["zoom"] = e.zoom;
+        o["scale_over_base"] = e.scaleOverBase;
+        o["policy"] = e.policy;
+        o["action"] = QString::fromLatin1(kTagNames[std::clamp(e.tag, 0, 4)]);
+        o["queued"] = e.queued;
+        o["in_flight"] = e.inFlight;
+        o["cells"] = e.cells;
+        o["exact_at_end"] = e.exactAtEnd;
+        o["ended_by_base"] = e.endedByBase;
+        episodes.append(o);
+    }
+    root["blank_episodes"] = episodes;
     root["samples"] = series;  // [t, detailMB, detailBudgetMB, baseMB, baseBudgetMB, rssMB, zoom, page]
     QFile json(dir.filePath(QStringLiteral("soak.json")));
     if (json.open(QIODevice::WriteOnly)) {
@@ -760,6 +790,7 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
       << "| PDF renders on the GUI thread | " << st.guiThreadRenders << " |\n"
       << "| Tiles rendered / stale drops / aborts | " << st.rendered << " / " << st.staleDrops
       << " / " << st.aborts << " |\n"
+      << "| Tile workers | " << st.workerThreads << " |\n"
       << "| Blank episodes / longest (ms) / > 100 ms / still blank | " << phase.blankMs.size()
       << " / " << fmt(blankMax) << " / " << p["blank_over_100ms"].toInt() << " / "
       << phase.blankOpenMs.size() << " |\n"
@@ -767,6 +798,47 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
       << phase.stallsOver50 << " |\n"
       << "| Paint p50 / p95 / max (ms) | " << fmt(p["paint_p50_ms"].toDouble()) << " / "
       << fmt(p["paint_p95_ms"].toDouble()) << " / " << fmt(p["paint_max_ms"].toDouble()) << " |\n";
+    // Long blanks (> 100 ms) broken down by what was going on.
+    {
+        const auto row = [&](const QString& name, auto pred) {
+            QVector<double> ms;
+            int all = 0;
+            for (const auto& e : phase.blankEpisodes) {
+                if (pred(e)) {
+                    ++all;
+                    if (e.ms > 100.0) ms.append(e.ms);
+                }
+            }
+            s << "| " << name << " | " << all << " | " << ms.size() << " | "
+              << (ms.isEmpty() ? QStringLiteral("—") : fmt(percentile(ms, 0.5), 0)) << " | "
+              << (ms.isEmpty() ? QStringLiteral("—") : fmt(*std::max_element(ms.begin(), ms.end()), 0))
+              << " |\n";
+        };
+        using E = DocumentViewport::BlankEpisode;
+        const double ratio = PdfTileCache::kBaseFirstRatio;
+        s << "\nBlank episodes by context (all / > 100 ms / median and max of those, ms):\n\n"
+          << "| Context | All | > 100 ms | Median | Max |\n|---|---|---|---|---|\n";
+        for (int tag = 0; tag <= 4; ++tag) {
+            row(QStringLiteral("action: ") + QString::fromLatin1(kTagNames[tag]),
+                [tag](const E& e) { return e.tag == tag; });
+        }
+        row(QStringLiteral("policy: gesture"), [](const E& e) { return e.policy == 0; });
+        row(QStringLiteral("policy: scrolling"), [](const E& e) { return e.policy == 1; });
+        row(QStringLiteral("policy: settled"), [](const E& e) { return e.policy == 2; });
+        row(QStringLiteral("path: base final (zoomed out)"), [](const E& e) { return e.scaleOverBase <= 1.0; });
+        row(QStringLiteral("path: tiles first (1–2× base)"),
+            [ratio](const E& e) { return e.scaleOverBase > 1.0 && e.scaleOverBase < ratio; });
+        row(QStringLiteral("path: base first (≥ 2× base)"), [ratio](const E& e) { return e.scaleOverBase >= ratio; });
+        row(QStringLiteral("fully blank at first, content later"), [](const E& e) { return e.firstContentMs > 0.0; });
+        row(QStringLiteral("partly covered from the start"), [](const E& e) { return e.firstContentMs == 0.0; });
+        row(QStringLiteral("nothing drawn until covered"), [](const E& e) { return e.firstContentMs < 0.0; });
+        row(QStringLiteral("ended by base"), [](const E& e) { return e.endedByBase; });
+        row(QStringLiteral("ended by tiles completing"), [](const E& e) { return !e.endedByBase; });
+        // The snapshot is taken just after this page queued its own work.
+        row(QStringLiteral("nothing in flight at start"), [](const E& e) { return e.inFlight == 0; });
+        row(QStringLiteral("a render in flight at start"), [](const E& e) { return e.inFlight > 0; });
+        row(QStringLiteral("queue at start > 10 jobs"), [](const E& e) { return e.queued > 10; });
+    }
     QFile summary(dir.filePath(QStringLiteral("soak.md")));
     if (summary.open(QIODevice::WriteOnly)) {
         summary.write(md.toUtf8());

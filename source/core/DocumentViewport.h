@@ -1097,12 +1097,34 @@ public:
     /// blank in a frame when it is painted without its base image and is not
     /// complete with exact tiles. An episode runs from the first such frame
     /// to the first frame that shows the page covered.
+    struct BlankEpisode {
+        double ms = 0.0;              ///< duration
+        /// Time until anything (tile, placeholder) was drawn on the page:
+        /// 0 = partly covered from the first blank frame, -1 = never.
+        double firstContentMs = -1.0;
+        int page = -1;
+        double zoom = 0.0;
+        /// Page scale / base scale at the start; >= kBaseFirstRatio means the
+        /// base renders before the page's exact tiles (base-first path).
+        double scaleOverBase = 0.0;
+        int policy = 0;               ///< RequestPolicy at the start: 0 gesture, 1 scrolling, 2 settled
+        int tag = 0;                  ///< setBenchmarkTag() value at the start (soak action)
+        int queued = 0;               ///< worker queue at the start
+        int inFlight = 0;
+        int cells = 0;                ///< visible tile cells at the last blank frame
+        int exactAtEnd = 0;           ///< exact tiles resident at the last blank frame
+        bool endedByBase = false;     ///< base arrived (else: exact tiles completed)
+        qint64 startNs = 0;
+    };
     struct BlankEpisodes {
-        QVector<double> finishedMs;  ///< durations of episodes that ended
-        QVector<double> openMs;      ///< ages of episodes still running
+        QVector<double> finishedMs;        ///< durations of episodes that ended
+        QVector<BlankEpisode> finished;    ///< the same episodes, with context
+        QVector<double> openMs;            ///< ages of episodes still running
     };
     /// Return and reset the episodes recorded so far.
     BlankEpisodes benchmarkTakeBlankEpisodes();
+    /// Label recorded with episodes that start from now on (e.g. soak action).
+    void setBenchmarkTag(int tag) { m_benchTag = tag; }
 #endif
 
     ViewportPerfMonitor::Stats perfStats(ViewportPerfMonitor::Bucket bucket) const
@@ -3769,9 +3791,11 @@ private:
     /// document change and relink.
     mutable QHash<QPair<QString, int>, PdfPageRef> m_pdfPageRefs;
 #ifdef SPEEDYNOTE_BENCH
-    void benchNotePdfCoverage(int pageIndex, bool covered);
-    QHash<int, qint64> m_benchBlankSinceNs;  ///< page -> first blank frame
-    QVector<double> m_benchBlankMs;          ///< finished episodes
+    void benchNotePdfCoverage(int pageIndex, const PdfTileCache::DrawPlan& plan, int policy,
+                              qreal scaleOverBase);
+    QHash<int, BlankEpisode> m_benchBlankOpen;  ///< page -> running episode
+    QVector<BlankEpisode> m_benchBlankDone;     ///< finished episodes
+    int m_benchTag = 0;
 #endif
 
     // ===== Scroll-activity gate (SP1) =====

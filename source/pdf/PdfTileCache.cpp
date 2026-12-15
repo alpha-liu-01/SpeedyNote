@@ -43,7 +43,6 @@ constexpr int kPrioWarmUp = -1;                // open the PDF before anything e
 constexpr int kPrioBaseVisibleFirst = 0;       // + page distance (< 5M for any visible page)
 constexpr int kPrioExact = 5'000'000;          // + page distance + distance from the view centre
 constexpr int kPrioBaseVisible = 10'000'000;   // + page distance
-constexpr qreal kBaseFirstRatio = 2.0;
 constexpr int kPrioBaseNeighbour = 20'000'000;
 constexpr int kPrioPrefetch = 30'000'000;
 constexpr int kPagePenalty = 100'000;         // per page away from the current one
@@ -398,7 +397,7 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
     } else {
         if (policy != RequestPolicy::None) {
             const qreal baseScale = baseScaleFor(page.pageSizePt);
-            const int prio = tileScale >= kBaseFirstRatio * baseScale ? kPrioBaseVisibleFirst
+            const int prio = tileScale >= PdfTileCache::kBaseFirstRatio * baseScale ? kPrioBaseVisibleFirst
                                                                       : kPrioBaseVisible;
             enqueue(requester, baseKey, baseScale,
                     QRect(QPoint(0, 0), pageDeviceSize(page.pageSizePt, baseScale)),

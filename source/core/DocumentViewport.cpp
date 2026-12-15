@@ -5262,7 +5262,8 @@ void DocumentViewport::drawPdfBackground(QPainter& painter, const Page* page, in
 
     const qreal ds = deviceScale;
 #ifdef SPEEDYNOTE_BENCH
-    benchNotePdfCoverage(pageIndex, !plan.base.isNull() || plan.complete);
+    benchNotePdfCoverage(pageIndex, plan, static_cast<int>(policy),
+                         scale / PdfTileCache::baseScaleFor(ref.pageSizePt));
 #endif
 
     // 1. Base image. Where exact tiles exist, anything drawn underneath is
@@ -19540,28 +19541,55 @@ qint64 benchNowNs()
 }
 } // namespace
 
-void DocumentViewport::benchNotePdfCoverage(int pageIndex, bool covered)
+void DocumentViewport::benchNotePdfCoverage(int pageIndex, const PdfTileCache::DrawPlan& plan,
+                                            int policy, qreal scaleOverBase)
 {
-    auto it = m_benchBlankSinceNs.find(pageIndex);
+    const bool covered = !plan.base.isNull() || plan.complete;
+    const bool anyDrawn = !plan.base.isNull() || !plan.exact.isEmpty() || !plan.placeholders.isEmpty();
+    const qint64 now = benchNowNs();
+    auto it = m_benchBlankOpen.find(pageIndex);
     if (covered) {
-        if (it != m_benchBlankSinceNs.end()) {
-            m_benchBlankMs.append((benchNowNs() - it.value()) / 1.0e6);
-            m_benchBlankSinceNs.erase(it);
+        if (it != m_benchBlankOpen.end()) {
+            BlankEpisode e = it.value();
+            e.ms = (now - e.startNs) / 1.0e6;
+            e.endedByBase = !plan.base.isNull();
+            m_benchBlankDone.append(e);
+            m_benchBlankOpen.erase(it);
         }
-    } else if (it == m_benchBlankSinceNs.end()) {
-        m_benchBlankSinceNs.insert(pageIndex, benchNowNs());
+        return;
     }
+    if (it == m_benchBlankOpen.end()) {
+        BlankEpisode e;
+        e.startNs = now;
+        e.page = pageIndex;
+        e.zoom = m_zoomLevel;
+        e.scaleOverBase = scaleOverBase;
+        e.policy = policy;
+        e.tag = m_benchTag;
+        const PdfTileCache::Stats st = PdfTileCache::instance().stats();
+        e.queued = st.queued;
+        e.inFlight = st.inFlight;
+        it = m_benchBlankOpen.insert(pageIndex, e);
+    }
+    if (anyDrawn && it->firstContentMs < 0.0) {
+        it->firstContentMs = (now - it->startNs) / 1.0e6;
+    }
+    it->cells = plan.exact.size() + plan.missing.size();
+    it->exactAtEnd = plan.exact.size();
 }
 
 DocumentViewport::BlankEpisodes DocumentViewport::benchmarkTakeBlankEpisodes()
 {
     BlankEpisodes result;
-    result.finishedMs = std::exchange(m_benchBlankMs, {});
-    const qint64 now = benchNowNs();
-    for (auto it = m_benchBlankSinceNs.cbegin(); it != m_benchBlankSinceNs.cend(); ++it) {
-        result.openMs.append((now - it.value()) / 1.0e6);
+    result.finished = std::exchange(m_benchBlankDone, {});
+    for (const BlankEpisode& e : result.finished) {
+        result.finishedMs.append(e.ms);
     }
-    m_benchBlankSinceNs.clear();
+    const qint64 now = benchNowNs();
+    for (auto it = m_benchBlankOpen.cbegin(); it != m_benchBlankOpen.cend(); ++it) {
+        result.openMs.append((now - it->startNs) / 1.0e6);
+    }
+    m_benchBlankOpen.clear();
     return result;
 }
 #endif
