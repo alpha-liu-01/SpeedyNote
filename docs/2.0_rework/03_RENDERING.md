@@ -117,9 +117,16 @@ touch the renderer.
 This gives the biggest PDF-quality win, and it **also works on the QPainter backend**.
 It can ship before any GPU work.
 
-- **Levels.** Each page has a base level (the whole page at about one screen-width,
-  always resident for visible ±N pages) and detail levels in powers of two. Detail
-  tiles are 256 or 512 px squares, rendered only where they are visible.
+- **Levels.** Each page has a **base level**: a small whole-page image, always resident
+  for visible ±N pages, so a page is never blank. On top of it are **detail tiles**:
+  512 px squares rendered only where they are visible.
+  - Detail tiles can be either a power-of-two pyramid or exact on-screen scale, with
+    old-scale tiles as placeholders. The R2 design Q&A recommends **exact scale** for
+    the CPU renderer, because a 1:1 blit is both the sharpest and the cheapest QPainter
+    draw.
+  - The tile key carries the scale, so the GPU renderer can switch to a pyramid later.
+  - The base level is *not* the old 300 DPI whole-page cache. It is about 1024 px on
+    the long side.
 - **Budget.** Set a byte budget (for example 3× the viewport RGBA size: about 50 MB on
   a 2560×1600 tablet, 12 MB on 1280×800) and evict LRU by bytes. Today's cache counts
   entries, not bytes.
@@ -180,8 +187,8 @@ active backend.
 | ID | Sub-phase | Size | Gate / exit criteria |
 |---|---|---|---|
 | R0 | **Device benchmark matrix.** Use DebugOverlay on a 120 Hz Android tablet, an iPad, a Celeron N4000, a Z3735F, an M-series Mac and a mid-range Windows laptop. Use three fixed test notebooks: dense ink, a 300-page PDF, and edgeless. | S | A baseline table is committed. Confirm PAINT-BOUND vs PRESENT-BOUND on Android. |
+| R2 | **PdfTileCache** (§5) on the CPU renderer. **Goes first** (Dec 2026): it is a standalone app-wide module in `source/pdf/`, so it doesn't depend on R1. The provider region render (`5c836bc`, from PR #385) has landed; the design Q&A is answered and the plan is ready. | M | No GUI-thread PDF renders. Text is sharp at 400% zoom on a DPR-2 screen. Memory stays within budget. No page is ever blank (the base level is always drawn). |
 | R1 | **Split DocumentViewport** into InputRouter, ToolControllers, ViewportCamera and CanvasScene behind a `CanvasRenderer` interface, with the CPU renderer as the only implementation. No visual change. | L | All `DocumentViewportTests` pass. Frame times are within ±5% of R0. |
-| R2 | **PdfTileCache** (§5) on the CPU renderer. | M | No GUI-thread PDF renders. Text is sharp at 400% zoom on a DPR-2 screen. Memory stays within budget. |
 | R3 | **GPU spike.** Use a `QCanvasPainterWidget` host to render the dense-ink and PDF notebooks read-only, with pan and zoom. | M | **Decision:** Canvas Painter for ink, or a retained QRhi mesh pass. Record p95 frame times on the 120 Hz tablet and the N4000. |
 | R4 | **GpuCanvasRenderer, full feature parity**: ink, layers, objects, overlays, live stroke, edgeless tiles, dark mode, selection transforms. | XL | Feature checklist complete. Golden-image comparison against the CPU renderer within tolerance. |
 | R5 | **Vsync-paced gestures and inertia**, with snapshot paths removed on the GPU backend. | S | p95 under 8.3 ms during pan and pinch on the 120 Hz tablet. |

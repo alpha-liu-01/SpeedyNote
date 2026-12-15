@@ -52,7 +52,7 @@ another reason the R3 spike should keep the raw-QRhi option open.
             Phase 0        Phase 1            Phase 2           Phase 3            Phase 4
            Groundwork  →   Untangle      →   GPU canvas    →   New look       →   Sync + polish
            (S–M)           (L–XL)            (XL)              (XL)               (L)
- Render     R0              R1, R2            R3★, R4, R5, R6
+ Render     R0              R2 → R1           R3★, R4, R5, R6
  UI         U0              U1, U2                              U3, U4, U5, U6
  Sync       S0 (1.x)        S1                                                     S2, S3a, S3b
  Platform   A1·A2·A4 (1.x)  PlatformServices  A7                A1,A3,A5,A6,A8,    A9, I3, A11, W4
@@ -77,10 +77,21 @@ another reason the R3 spike should keep the raw-QRhi option open.
 Why this comes first: both the GPU canvas and the UI redesign must cut through
 `DocumentViewport` (26k lines) and `MainWindow` (11k lines). Doing that on today's
 structure would mean rewriting the same code twice.
+- **R2 (first, in progress since Dec 2026)**: tiled PDF rendering on the CPU renderer.
+  This is the **first user-visible win**: sharp PDFs at any zoom, bounded RAM, and no
+  GUI-thread PDF renders.
+  - **Why it can go before R1:** R2 is renderer-independent. It is built as a
+    standalone app-wide `PdfTileCache` (`source/pdf/`), so the viewport only plans and
+    draws tiles. R1 later just moves that call site, and the GPU renderer draws the
+    same tiles as textures.
+  - **It shrinks DocumentViewport:** the old PDF cache, the 300 DPI cap and the
+    synchronous render path are deleted.
+  - **Status:**
+    - The provider-level region render and the `fz_device` leak fix were taken from PR
+      #385 (MeJinx) as `5c836bc`. The rest of that PR is superseded by R2.
+    - The design Q&A is answered and the implementation plan is ready (private plan docs).
 - **R1**: split DocumentViewport into InputRouter, ToolControllers, ViewportCamera,
   CanvasScene and the `CanvasRenderer` interface, with the CPU renderer behind it.
-- **R2**: the tiled PDF pyramid on the CPU renderer. This is the **first user-visible
-  win**: sharp PDFs at any zoom, bounded RAM, and no GUI-thread PDF renders.
 - **U1**: the AppState / ToolState and Settings models, so MainWindow stops being the
   mediator.
 - **U2**: ThemeManager, tokens and the SVG icon engine. All inline QSS is removed and
@@ -130,7 +141,7 @@ after 2.0 depending on bandwidth.
 |---|---|---|
 | **Manifest-last save order** and a new `notebook_id` on import-as-copy (S0) | Protects users already syncing with Syncthing or Dropbox | S |
 | **Inertia timer from the screen refresh rate** (`1000 / QScreen::refreshRate()` instead of the fixed 16 ms) | Less judder on 90 and 120 Hz panels, as a one-line-class fix | S |
-| **Keep stale PDF cache entries across zoom changes** and draw them scaled until the new DPI render arrives, instead of clearing the cache (`DocumentViewport.cpp:1246`, `:4883`) | Removes the post-pinch hitch; it is a subset of R2 | S–M |
+| ~~**Keep stale PDF cache entries across zoom changes**~~ | **Superseded:** R2 is being built directly on `2.x_alpha`, and its old-scale tiles act as placeholders. Not worth a separate 1.x change. | — |
 | **OCR preprocessing fixes (O2)** | Linux OCR accuracy, with no model change | S–M |
 | **Android back-gesture routing (A2)**: popup → sidebar → selection → Launcher → background. There is no `Key_Back` handling today. | The most frequent Android navigation action | S |
 | **Android adaptive and themed icon, and splash (A4)** | First impression for half of all users, for almost no effort | S |
