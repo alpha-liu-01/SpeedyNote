@@ -1050,6 +1050,7 @@ set(PDF_SOURCES
     source/pdf/MuPdfProvider.cpp
     source/pdf/PdfTileCache.cpp
     source/pdf/PdfTileWorker.cpp
+    source/pdf/ThreadPdfProviders.cpp
     source/pdf/PdfSearchEngine.cpp
     source/pdf/MuPdfExporter.cpp
     source/pdf/PdfMaterializer.cpp

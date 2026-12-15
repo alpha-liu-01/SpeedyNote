@@ -10,6 +10,7 @@
 #include "../objects/LinkObject.h"
 #include "../pdf/PdfMaterializer.h"
 #include "../pdf/PdfTileCache.h"
+#include "../pdf/ThreadPdfProviders.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QImageReader>
@@ -93,10 +94,10 @@ Document::~Document()
 #endif
     // Note: m_loadedPages, m_tiles, and m_pdfProviders own unique_ptrs, auto-cleaned
 
-    // Release the tile workers' handles on this document's PDFs, so the files
-    // can be deleted or replaced right after closing (Windows).
+    // Release the background renderers' handles on this document's PDFs, so
+    // the files can be deleted or replaced right after closing (Windows).
     for (const auto& entry : m_pdfProviderPaths) {
-        PdfTileCache::releasePdfFiles(entry.second);
+        ThreadPdfProviders::closePdfFiles(entry.second);
     }
     
     m_loadedPages.clear();
@@ -259,10 +260,11 @@ bool Document::cachedPdfProviderPathIsCurrent(const QString& registryId) const
 
 void Document::clearCachedPdfProvider(const QString& registryId) const
 {
-    // The tile workers keep their own handles on the file: release them too.
+    // Background renderers (tiles, thumbnails) keep their own handles on the
+    // file: release them too.
     auto pathIt = m_pdfProviderPaths.find(registryId);
     if (pathIt != m_pdfProviderPaths.end()) {
-        PdfTileCache::releasePdfFiles(pathIt->second);
+        ThreadPdfProviders::closePdfFiles(pathIt->second);
     }
     m_pdfProviders.erase(registryId);
     m_pdfProviderPaths.erase(registryId);
@@ -1061,7 +1063,7 @@ void Document::unloadPdf()
 void Document::clearPdfReference()
 {
     for (const auto& entry : m_pdfProviderPaths) {
-        PdfTileCache::releasePdfFiles(entry.second);
+        ThreadPdfProviders::closePdfFiles(entry.second);
     }
     m_pdfProviders.clear();
     m_pdfProviderPaths.clear();

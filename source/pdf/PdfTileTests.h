@@ -29,6 +29,7 @@
 #include "MuPdfLocks.h"
 #include "PdfTileCache.h"
 #include "PdfTileWorker.h"
+#include "ThreadPdfProviders.h"
 
 #include <QCoreApplication>
 #include <QThread>
@@ -48,6 +49,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <map>
 #include <thread>
 
@@ -1122,7 +1124,7 @@ inline int openHandlesOn(const QString& path)
 #endif
 }
 
-/// Worker threads keep the PDF open between jobs; releasePdfFiles() must
+/// Worker threads keep the PDF open between jobs; closePdfFiles() must
 /// close it in idle threads at once (Windows cannot delete or replace an open
 /// file), and the next job must simply reopen it.
 inline void testReleasePdfFiles(Tally& t)
@@ -1160,12 +1162,49 @@ inline void testReleasePdfFiles(Tally& t)
     t.check(settle(2.0), "file handles: tiles render");
     t.check(openHandlesOn(path) > ownHandles, "file handles: the worker keeps the PDF open while idle");
 
-    PdfTileCache::releasePdfFiles(path);
+    ThreadPdfProviders::closePdfFiles(path);
     t.check(openHandlesOn(path) == ownHandles,
-            QStringLiteral("file handles: releasePdfFiles() closes them in idle threads (%1 open, %2 expected)")
+            QStringLiteral("file handles: closePdfFiles() closes them in idle threads (%1 open, %2 expected)")
                 .arg(openHandlesOn(path)).arg(ownHandles));
 
     t.check(settle(3.0), "file handles: the next job reopens the PDF and renders");
+
+    // A thread in the middle of a job keeps its provider until the job ends,
+    // then closes it by itself (the thumbnail renderer's pattern).
+    ThreadPdfProviders::closePdfFiles(path);  // idle tile workers: closed now
+    std::atomic<int> stage{0};
+    std::thread job([&] {
+        {
+            const ThreadPdfProviders::Use use;
+            PdfProvider* provider = ThreadPdfProviders::get(path);
+            const bool opened = provider && provider->isValid() && provider->pageCount() == 2;
+            stage.store(opened ? 1 : -1);
+            while (stage.load() == 1) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        stage.store(3);
+        // The thread stays alive (its set registered) until told to exit.
+        while (stage.load() != 4) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    while (stage.load() == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool openedInJob = stage.load() == 1;
+    ThreadPdfProviders::closePdfFiles(path);
+    const bool keptWhileBusy = openHandlesOn(path) > ownHandles;
+    stage.store(2);
+    while (stage.load() != 3) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool closedAfterJob = openHandlesOn(path) == ownHandles;
+    stage.store(4);
+    job.join();
+    t.check(openedInJob && keptWhileBusy,
+            "file handles: a busy thread keeps its provider until its job ends");
+    t.check(closedAfterJob, "file handles: ...and closes it when the job ends");
 }
 
 /// The whole pipeline with real worker threads.
