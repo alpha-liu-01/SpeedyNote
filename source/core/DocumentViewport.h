@@ -33,6 +33,7 @@ enum class TouchGestureMode {
 #include "../objects/TextBoxObject.h"
 #include "../strokes/VectorStroke.h"
 #include "../pdf/PdfProvider.h"
+#include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfSearchEngine.h"
 #include <functional>
 #include <QStack>
@@ -270,25 +271,6 @@ struct PageHit {
 };
 
 /**
- * @brief Cache entry for a rendered PDF page (Task 1.3.6).
- */
-struct PdfCacheEntry {
-    QString sourceId;       ///< PDF source id (empty = primary source)
-    int pageIndex = -1;     ///< Which page this is (-1 = invalid)
-    qreal dpi = 0;          ///< DPI at which it was rendered
-    QPixmap pixmap;         ///< The rendered PDF image
-    
-    bool isValid() const { return pageIndex >= 0 && !pixmap.isNull(); }
-    bool matches(const QString& source, int page, qreal targetDpi) const {
-        // Note: qFuzzyCompare doesn't work well near 0, so use relative comparison
-        if (sourceId != source) return false;
-        if (pageIndex != page) return false;
-        if (dpi == 0 || targetDpi == 0) return dpi == targetDpi;
-        return qFuzzyCompare(dpi, targetDpi);
-    }
-};
-
-/**
  * @brief Unified pointer event for all input types (Task 1.3.8).
  * 
  * This abstracts mouse, tablet, and single-touch input into a common format.
@@ -477,9 +459,10 @@ public:
     void setDocument(Document* doc);
     
     /**
-     * @brief Cancel all background PDF render threads and block until they complete.
-     * Must be called before the Document object is destroyed to prevent use-after-free
-     * in the finished-signal handlers that access this viewport.
+     * @brief Drop this viewport's queued PDF tile requests and abort its
+     *        in-flight renders (R2). Results go to the app-wide PdfTileCache,
+     *        never to the viewport, so nothing has to be waited for; kept as
+     *        the call MainWindow makes before a document goes away.
      */
     void cancelAndWaitForBackgroundThreads();
     
@@ -1094,6 +1077,23 @@ public:
     /**
      * @brief Get rolling paint statistics for one class of frames.
      */
+#ifdef SPEEDYNOTE_BENCH
+    // ===== Benchmark hooks (ENABLE_BENCHMARK builds only) =====
+
+    /// Receive every painted frame while the perf monitor is enabled.
+    void setPerfFrameSink(std::function<void(const ViewportPerfMonitor::FrameRecord&)> sink)
+    {
+        m_perf.setFrameSink(std::move(sink));
+    }
+
+    /// True when every visible PDF page is drawn at its final resolution
+    /// (nothing better is pending). Implementation depends on the PDF cache.
+    bool benchmarkPdfVisibleReady() const;
+
+    /// Zoom about a viewport point, exactly as Ctrl+wheel does.
+    void benchmarkZoomAt(qreal zoom, QPointF viewportPt) { zoomAtPoint(zoom, viewportPt); }
+#endif
+
     ViewportPerfMonitor::Stats perfStats(ViewportPerfMonitor::Bucket bucket) const
     {
         return m_perf.stats(bucket);
@@ -2368,8 +2368,9 @@ public:
     /**
      * @brief Notify viewport that the PDF provider changed (relinked or cleared).
      *
-     * Invalidates the PDF tile cache and triggers a repaint so the new
-     * (or absent) PDF content is rendered immediately.
+     * Forgets every tile of this document's PDF files in the app-wide
+     * PdfTileCache (a replaced file at the same path must not show old tiles)
+     * and repaints, so the new (or absent) PDF content shows immediately.
      */
     void notifyPdfChanged();
     
@@ -3742,8 +3743,6 @@ private:
     static StrokeClipboard s_clipboard;
     
     // ----- Performance/Memory Settings -----
-    /// CUSTOMIZABLE: PDF cache capacity - higher = more RAM, smoother scrolling (range: 4-16)
-    int m_pdfCacheCapacity = 6;  // Default for single column (visible + ±2 buffer)
     /// CUSTOMIZABLE: Max undo actions - higher = more RAM (range: 10-200)
     static const int MAX_UNDO_ACTIONS = 100;
     
@@ -3751,15 +3750,13 @@ private:
     // END CUSTOMIZABLE VALUES
     // =========================================================================
     
-    // ===== PDF Cache State (Task 1.3.6) =====
-    QVector<PdfCacheEntry> m_pdfCache;
-    qreal m_cachedDpi = 0;       ///< DPI at which cache was rendered
-    mutable QMutex m_pdfCacheMutex;  ///< Mutex for thread-safe cache access
-    
-    // ===== Async PDF Preloading =====
-    QTimer* m_pdfPreloadTimer = nullptr;  ///< Debounce timer for preload requests
-    QList<QFutureWatcher<QImage>*> m_activePdfWatchers;  ///< Active async render operations (returns QImage for thread safety)
-    static constexpr int PDF_PRELOAD_DELAY_MS = 150;   ///< Debounce delay (ms) before preloading
+    // ===== PDF tiles (R2: docs/private/R2_PDF_TILES_SUBPLAN.md) =====
+    // Rendering, caching and memory budgets live in the app-wide PdfTileCache;
+    // the viewport only plans what to draw per page and draws it.
+    /// (pdfSourceId, original PDF page) -> resolved file page and size. Avoids
+    /// path validation and MuPDF page loads on every paint; cleared on
+    /// document change and relink.
+    mutable QHash<QPair<QString, int>, PdfPageRef> m_pdfPageRefs;
 
     // ===== Scroll-activity gate (SP1) =====
     // The immediate-pan route (wheel/touchpad/scroll-bar) marks itself active on
@@ -4051,35 +4048,6 @@ private:
      */
     void zoomAtPoint(qreal newZoom, QPointF viewportPt);
     
-    // ===== PDF Cache Helpers (Task 1.3.6) =====
-    
-    /**
-     * @brief Get a cached PDF page pixmap, rendering if necessary.
-     * @param pageIndex The page index.
-     * @param dpi The target DPI.
-     * @return Cached or freshly rendered pixmap (may be null if not a PDF page).
-     */
-    QPixmap getCachedPdfPage(const QString& sourceId, int pageIndex, qreal dpi);
-
-    /**
-     * @brief Cache-only PDF page lookup (SP2).
-     * Returns the cached pixmap, or a null QPixmap on a miss. Never renders, so
-     * it is safe to call on the paint path while scrolling (see isScrolling()).
-     */
-    QPixmap lookupCachedPdfPage(const QString& sourceId, int pageIndex, qreal dpi) const;
-    
-    /**
-     * @brief Request PDF preload (debounced).
-     * Called during scroll - actual preload happens after delay.
-     */
-    void preloadPdfCache();
-    
-    /**
-     * @brief Actually perform async PDF preload.
-     * Called by timer after debounce delay. Runs in background threads.
-     */
-    void doAsyncPdfPreload();
-
     /**
      * @brief Mark the immediate-pan route as actively scrolling (SP1).
      * Sets m_scrollActive and restarts the settle timer. Cheap; called on
@@ -4096,38 +4064,10 @@ private:
 
     /**
      * @brief Run the deferred housekeeping once scrolling has settled (SP1).
-     * Fired by m_scrollSettleTimer: recompute cache capacity, async-preload,
+     * Fired by m_scrollSettleTimer: request neighbouring PDF base images,
      * preload stroke caches, and evict distant tiles.
      */
     void onScrollSettled();
-    
-    /**
-     * @brief Invalidate the entire PDF cache.
-     * Called when zoom changes (DPI changed) or document changes.
-     */
-    void invalidatePdfCache();
-    
-    /**
-     * @brief Invalidate a single page in the PDF cache.
-     * @param pageIndex The page to invalidate.
-     */
-    void invalidatePdfCachePage(const QString& sourceId, int pageIndex);
-    
-    /**
-     * @brief Update cache capacity based on visible pages and layout mode.
-     * 
-     * Capacity = visible_pages + buffer (3 for 1-column, 6 for 2-column).
-     * If capacity decreases, immediately evicts furthest entries.
-     */
-    void updatePdfCacheCapacity();
-    
-    /**
-     * @brief Evict furthest cache entries until within capacity.
-     * 
-     * Must be called with m_pdfCacheMutex locked.
-     * Evicts pages furthest from m_currentPageIndex first.
-     */
-    void evictFurthestCacheEntries();
     
     /**
      * @brief Invalidate page layout cache - call when pages added/removed/resized.
@@ -5150,11 +5090,32 @@ private:
      */
     void renderPage(QPainter& painter, Page* page, int pageIndex);
     
-    /**
-     * @brief Get the effective DPI for rendering PDF at current zoom.
-     * @return DPI value scaled by zoom level.
-     */
-    qreal effectivePdfDpi() const;
+    // ===== PDF tiles (R2) =====
+
+    /// Tile style for this viewport's dark-mode settings.
+    quint8 pdfTileStyle() const;
+
+    /// Resolve a PDF-backed page to its file page (cached; invalid if the
+    /// page has no PDF or its source cannot be resolved).
+    PdfPageRef pdfPageRefFor(const Page* page) const;
+
+    /// Inputs for PdfTileCache::planPage() for one visible page: the render
+    /// scale (device px per PDF point), the visible part of the page in page
+    /// device pixels, and the page-local device-pixel scale (zoom x DPR).
+    bool pdfPlanInputs(const Page* page, int pageIndex, PdfPageRef* ref, qreal* scale,
+                       QRectF* visibleDevice, qreal* deviceScale) const;
+
+    /// Draw a page's PDF background from tiles (renderPage, page-local painter).
+    void drawPdfBackground(QPainter& painter, const Page* page, int pageIndex);
+
+    /// Queue base images for the visible pages +-2 (+-4 two-column) (Q1.4).
+    void requestNeighbourPdfBases();
+
+    /// PdfTileCache::tilesReady: repaint if that PDF page is on screen.
+    void onPdfTilesReady(const QString& pdfPath, int pdfPage);
+
+    /// Identifies this viewport to the PdfTileCache (generations, budget).
+    quintptr pdfRequesterId() const { return reinterpret_cast<quintptr>(this); }
     
     // ===== Edgeless Mode State (Phase E2/E3) =====
     

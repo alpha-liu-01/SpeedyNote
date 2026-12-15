@@ -25,6 +25,9 @@
 #include <QImage>
 #include <QPixmap>
 #include <QVector>
+#include <QMutex>
+#include <QMutexLocker>
+#include <cmath>
 #include <memory>
 
 /**
@@ -114,6 +117,70 @@ struct PdfOutlineItem {
  * Currently implemented by MuPdfProvider which uses MuPDF
  * for all PDF operations across all platforms.
  */
+/**
+ * @brief Thread-safe cancellation token for one asynchronous render (R2 tiles).
+ *
+ * The scheduler calls cancel() from any thread. A backend that can stop work
+ * already in progress attach()es its own abort flag for the duration of the
+ * render, so cancel() also raises that flag. For MuPDF this is
+ * fz_cookie::abort, which MuPDF documents as "set from another thread to abort
+ * the operation" and polls while interpreting the page.
+ */
+class PdfRenderCancel {
+public:
+    void cancel()
+    {
+        QMutexLocker locker(&m_mutex);
+        m_cancelled = true;
+        if (m_backendAbort) {
+            *m_backendAbort = 1;
+        }
+    }
+
+    bool isCancelled() const
+    {
+        QMutexLocker locker(&m_mutex);
+        return m_cancelled;
+    }
+
+    /// Backend use: link @p backendAbort to this token until detach().
+    /// Returns false (and links nothing) if the token is already cancelled.
+    bool attach(int* backendAbort)
+    {
+        QMutexLocker locker(&m_mutex);
+        if (m_cancelled) {
+            return false;
+        }
+        m_backendAbort = backendAbort;
+        return true;
+    }
+
+    void detach()
+    {
+        QMutexLocker locker(&m_mutex);
+        m_backendAbort = nullptr;
+    }
+
+private:
+    mutable QMutex m_mutex;
+    bool m_cancelled = false;
+    int* m_backendAbort = nullptr;
+};
+
+/**
+ * @brief One tile of a page, in device pixels (R2 tiled rendering).
+ *
+ * The page is rasterised at @c scale device pixels per PDF point; its device
+ * extent is pageSizeAtScale(pageIndex, scale), with (0,0) at the page's
+ * top-left corner. @c deviceRect selects a rectangle of that extent.
+ */
+struct PdfTileRequest {
+    int pageIndex = -1;
+    qreal scale = 1.0;          ///< Device pixels per PDF point (= dpi / 72).
+    QRect deviceRect;           ///< Tile rect in page device pixels at @c scale.
+    bool premultiplied = true;  ///< Format_ARGB32_Premultiplied, else Format_ARGB32.
+};
+
 class PdfProvider {
 public:
     virtual ~PdfProvider() = default;
@@ -285,6 +352,74 @@ public:
     virtual QVector<QRect> imageRegions(int pageIndex, qreal dpi) const {
         Q_UNUSED(pageIndex); Q_UNUSED(dpi);
         return {};
+    }
+
+    /**
+     * @brief Raster image rectangles of a page in PDF points (R2 dark mode).
+     *
+     * Same detection as imageRegions(), but resolution-independent: rects are
+     * in points relative to the page's top-left corner, so a tile renderer can
+     * compute them once per page and scale/clip them to every tile.
+     */
+    virtual QVector<QRectF> imageRegionsPt(int pageIndex) const {
+        Q_UNUSED(pageIndex);
+        return {};
+    }
+
+    // ===== Tiled Rendering (R2) =====
+
+    /**
+     * @brief Device-pixel extent of a page rasterised at @p scale.
+     *
+     * Tile grids must be laid out against exactly this size so the last
+     * column/row matches what the backend renders. The default mirrors
+     * MuPDF's fz_round_rect() for a page whose bounds start at (0,0).
+     */
+    virtual QSize pageSizeAtScale(int pageIndex, qreal scale) const {
+        const QSizeF ps = pageSize(pageIndex);
+        if (ps.isEmpty() || scale <= 0.0) {
+            return QSize();
+        }
+        return QSize(static_cast<int>(std::ceil(ps.width() * scale - 0.001)),
+                     static_cast<int>(std::ceil(ps.height() * scale - 0.001)));
+    }
+
+    /**
+     * @brief Render one tile of a page (R2 tiled rendering).
+     * @param req Page, scale and the tile rect in page device pixels.
+     * @param cancel Optional token; a cancelled render returns a null image.
+     * @return An opaque image of exactly
+     *         req.deviceRect ∩ QRect({0,0}, pageSizeAtScale()), or a null
+     *         image on error, cancellation, or a rect outside the page.
+     *
+     * Contract: a page assembled from tiles is pixel-identical to the same
+     * page rendered as a single tile at the same scale (no seams, no offsets).
+     *
+     * The default implementation goes through renderPageRegionToImage().
+     * Backends should override it with a cached, scissored render.
+     */
+    virtual QImage renderTile(const PdfTileRequest& req,
+                              PdfRenderCancel* cancel = nullptr) const {
+        if ((cancel && cancel->isCancelled()) || req.scale <= 0.0) {
+            return QImage();
+        }
+        const QSize pageDevice = pageSizeAtScale(req.pageIndex, req.scale);
+        const QRect rect = req.deviceRect.intersected(QRect(QPoint(0, 0), pageDevice));
+        if (rect.isEmpty()) {
+            return QImage();
+        }
+        const QRectF clipPt(rect.x() / req.scale, rect.y() / req.scale,
+                            rect.width() / req.scale, rect.height() / req.scale);
+        QImage region = renderPageRegionToImage(req.pageIndex, req.scale * 72.0, clipPt);
+        if (region.isNull()) {
+            return QImage();
+        }
+        if (region.size() != rect.size()) {
+            region = region.copy(QRect(QPoint(0, 0), rect.size()));
+        }
+        return region.convertToFormat(req.premultiplied
+                                          ? QImage::Format_ARGB32_Premultiplied
+                                          : QImage::Format_ARGB32);
     }
 
     // ===== Store Management =====

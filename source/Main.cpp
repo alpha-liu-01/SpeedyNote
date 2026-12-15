@@ -575,6 +575,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "objects/LinkObjectTests.h"
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
+#include "pdf/PdfTileTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -585,6 +586,10 @@ static void applyAndroidFonts(QApplication& app)
 #ifdef SPEEDYNOTE_HAS_PADDLE_OCR
 #include "ocr/OcrPaddleTests.h"
 #endif
+#endif
+
+#ifdef SPEEDYNOTE_BENCH
+#include "bench/ViewportBenchmark.h"
 #endif
 
 // ============================================================================
@@ -964,6 +969,8 @@ static int runTests(const QString& testType)
         success = TextBoxObjectTests::runAllTests();
     } else if (testType == "pdfexporter") {
         success = MuPdfExporterTests::runAllTests();
+    } else if (testType == "pdf-tiles") {
+        success = PdfTileTests::runAllTests();
     } else if (testType == "actionbars") {
         success = ActionBarContainerTests::runAllTests();
     } else if (testType == "ocr-raster") {
@@ -1302,6 +1309,11 @@ int main(int argc, char* argv[])
     // ========== Parse Command Line Arguments ==========
     QString inputFile;
     bool createNewPackage = false;
+#ifdef SPEEDYNOTE_BENCH
+    QString benchPdf;
+    QString benchOut;
+    QString benchLabel = QStringLiteral("bench");
+#endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     QString testToRun;
@@ -1339,6 +1351,11 @@ int main(int argc, char* argv[])
             testToRun = "textboxobject";
         } else if (arg == "--test-pdfexporter") {
             testToRun = "pdfexporter";
+        } else if (arg == "--test-pdf-tiles") {
+            testToRun = "pdf-tiles";
+        } else if (arg == "--pdf-corpus" && i + 1 < argc) {
+            // Directory of real-world PDFs for --test-pdf-tiles (never committed).
+            qputenv("SPEEDYNOTE_TEST_PDF_DIR", QByteArray(argv[++i]));
         } else if (arg == "--test-actionbars") {
             testToRun = "actionbars";
         } else if (arg == "--test-ocr-raster") {
@@ -1351,10 +1368,27 @@ int main(int argc, char* argv[])
             testToRun = "ocr-paddle";
         }
 #endif
+#ifdef SPEEDYNOTE_BENCH
+        else if (arg == "--bench-pdf" && i + 1 < argc) {
+            benchPdf = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-out" && i + 1 < argc) {
+            benchOut = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-label" && i + 1 < argc) {
+            benchLabel = QString::fromLocal8Bit(argv[++i]);
+        }
+#endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
             inputFile = arg;
         }
     }
+
+#ifdef SPEEDYNOTE_BENCH
+    // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
+    // single-instance check so an installed SpeedyNote cannot swallow it.
+    if (!benchPdf.isEmpty()) {
+        return ViewportBenchmark::run(benchPdf, benchOut, benchLabel);
+    }
+#endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     // Handle test commands

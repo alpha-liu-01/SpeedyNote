@@ -36,6 +36,24 @@ MuPdfProvider::MuPdfProvider(const QString& pdfPath)
         return;
     }
     
+    // Resample images with MuPDF's filtered scaler when enlarging too, not only
+    // when shrinking (MuPDF's default). Otherwise upscaled images go through
+    // the affine painter, which steps source coordinates from each clip's
+    // origin: with R2 tiles, an image enlarged by an exact factor can shift by
+    // one device pixel at a tile edge (measured: a 2x photo cover). The scaler
+    // samples relative to the image, so tiles stitch bit-identically; the
+    // visual result is indistinguishable (compared at 4-10x).
+    // Limited to destinations up to 8 MP: for images MuPDF cannot clip-scale
+    // (rotated ones) the scaler allocates the whole destination, which at
+    // extreme zoom must not happen. Larger ones keep MuPDF's default policy.
+    fz_tune_image_scale(m_ctx, [](void*, int dstW, int dstH, int srcW, int srcH) -> int {
+        constexpr qint64 kMaxUpscaleDestPixels = 8LL * 1024 * 1024;
+        if (dstW < srcW && dstH < srcH) {
+            return 1;  // MuPDF's default: always filter downscales
+        }
+        return qint64(dstW) * qint64(dstH) <= kMaxUpscaleDestPixels ? 1 : 0;
+    }, nullptr);
+
     // Register document handlers (PDF, XPS, etc.)
     fz_try(m_ctx) {
         fz_register_document_handlers(m_ctx);
@@ -76,6 +94,10 @@ MuPdfProvider::MuPdfProvider(const QString& pdfPath)
 
 MuPdfProvider::~MuPdfProvider()
 {
+    // Display lists hold references into the document and context.
+    if (m_ctx) {
+        clearDisplayListsLocked();
+    }
     if (m_doc) {
         fz_drop_document(m_ctx, m_doc);
         m_doc = nullptr;
@@ -502,8 +524,330 @@ void MuPdfProvider::trimStore() const
 {
     QMutexLocker locker(&m_mutex);
     if (m_ctx) {
+        // Display lists keep fonts/images referenced, so release them first or
+        // the store cannot actually shrink.
+        clearDisplayListsLocked();
         fz_shrink_store(m_ctx, 0);
     }
+}
+
+// ============================================================================
+// Tiled Rendering (R2)
+// ============================================================================
+
+struct MuPdfProvider::RenderCookie {
+    fz_cookie cookie = {};
+};
+
+void MuPdfProvider::clearDisplayListsLocked() const
+{
+    for (const CachedDisplayList& entry : m_displayLists) {
+        fz_drop_display_list(m_ctx, entry.list);
+    }
+    m_displayLists.clear();
+    m_prewarmedPage = -1;
+    m_prewarmedScale = 0.0f;
+}
+
+namespace {
+
+// Full decodes larger than this are left to MuPDF's sub-area path: they would
+// not fit the per-context store (32 MiB) anyway, and a poster-sized image must
+// not be decoded whole just to avoid a sub-pixel resampling difference.
+constexpr qint64 kMaxPrewarmBytes = 24LL * 1024 * 1024;
+
+void prewarmImage(fz_context* ctx, fz_image* image, fz_matrix ctm)
+{
+    if (!image || image->w <= 0 || image->h <= 0) {
+        return;
+    }
+    // Same matrix the draw device hands to fz_get_pixmap_from_image() (it
+    // grid-fits non-Type3 images), hence the same l2factor and store key.
+    fz_matrix m = fz_gridfit_matrix(0, ctm);
+
+    // Mirror MuPDF's l2factor choice to estimate the decoded size up front.
+    const float dw = std::sqrt(m.a * m.a + m.b * m.b);
+    const float dh = std::sqrt(m.c * m.c + m.d * m.d);
+    int l2 = 0;
+    while ((image->w >> (l2 + 1)) >= dw + 2 && (image->h >> (l2 + 1)) >= dh + 2 && l2 < 6) {
+        ++l2;
+    }
+    const qint64 bytes = qint64(image->w >> l2) * qint64(image->h >> l2) * qMax<int>(image->n, 1);
+    if (bytes > kMaxPrewarmBytes) {
+        return;
+    }
+
+    fz_pixmap* pix = nullptr;
+    fz_var(pix);
+    int w = 0;
+    int h = 0;
+    fz_try(ctx) {
+        pix = fz_get_pixmap_from_image(ctx, image, nullptr, &m, &w, &h);
+    }
+    fz_always(ctx) {
+        fz_drop_pixmap(ctx, pix);  // the store keeps its own reference
+    }
+    fz_catch(ctx) {
+        // Not fatal: tiles fall back to sub-area decoding.
+        qWarning() << "MuPdfProvider: image prewarm failed -" << fz_caught_message(ctx);
+    }
+}
+
+struct ImagePrewarmer {
+    fz_device super;  // must be first member
+};
+
+void prewarm_fill_image(fz_context* ctx, fz_device*, fz_image* image, fz_matrix ctm,
+                        float, fz_color_params)
+{
+    prewarmImage(ctx, image, ctm);
+}
+
+void prewarm_fill_image_mask(fz_context* ctx, fz_device*, fz_image* image, fz_matrix ctm,
+                             fz_colorspace*, const float*, float, fz_color_params)
+{
+    prewarmImage(ctx, image, ctm);
+}
+
+} // namespace
+
+void MuPdfProvider::prewarmImagesLocked(fz_display_list* list, int pageIndex, float scale,
+                                        float originX, float originY, RenderCookie* rc) const
+{
+    if (m_prewarmedPage == pageIndex && m_prewarmedScale == scale) {
+        return;
+    }
+
+    // fz_new_derived_device macro internally references a bare 'ctx' variable
+    fz_context* ctx = m_ctx;
+    fz_device* dev = nullptr;
+    fz_var(dev);
+    fz_try(ctx) {
+        ImagePrewarmer* prewarmer = fz_new_derived_device(ctx, ImagePrewarmer);
+        prewarmer->super.fill_image      = prewarm_fill_image;
+        prewarmer->super.fill_image_mask = prewarm_fill_image_mask;
+        dev = &prewarmer->super;
+        // The page's device origin (as for tiles; only the fractional part
+        // matters to grid fitting, and tile offsets are whole pixels).
+        fz_matrix ctm = fz_scale(scale, scale);
+        ctm.e -= originX;
+        ctm.f -= originY;
+        fz_run_display_list(ctx, list, dev, ctm, fz_infinite_rect, rc ? &rc->cookie : nullptr);
+        fz_close_device(ctx, dev);
+    }
+    fz_always(ctx) {
+        fz_drop_device(ctx, dev);
+    }
+    fz_catch(ctx) {
+        qWarning() << "MuPdfProvider: prewarm failed for page" << pageIndex
+                   << "-" << fz_caught_message(ctx);
+        return;
+    }
+    if (!(rc && rc->cookie.abort)) {
+        m_prewarmedPage = pageIndex;
+        m_prewarmedScale = scale;
+    }
+}
+
+fz_display_list* MuPdfProvider::displayListLocked(int pageIndex, QRectF* boundsPt,
+                                                  RenderCookie* rc) const
+{
+    // Cache hit: move to the front and hand out a new reference.
+    for (int i = 0; i < m_displayLists.size(); ++i) {
+        if (m_displayLists[i].pageIndex == pageIndex) {
+            CachedDisplayList entry = m_displayLists.takeAt(i);
+            m_displayLists.prepend(entry);
+            *boundsPt = entry.boundsPt;
+            return fz_keep_display_list(m_ctx, entry.list);
+        }
+    }
+
+    fz_page* page = nullptr;
+    fz_display_list* list = nullptr;
+    fz_device* dev = nullptr;
+    fz_rect bounds = fz_empty_rect;
+    fz_var(page);
+    fz_var(list);
+    fz_var(dev);
+
+    fz_try(m_ctx) {
+        page = fz_load_page(m_ctx, m_doc, pageIndex);
+        bounds = fz_bound_page(m_ctx, page);
+        list = fz_new_display_list(m_ctx, bounds);
+        dev = fz_new_list_device(m_ctx, list);
+        // The cookie lets a cancelled tile stop while the page is still being
+        // interpreted, which is the expensive part for complex pages.
+        fz_run_page(m_ctx, page, dev, fz_identity, rc ? &rc->cookie : nullptr);
+        fz_close_device(m_ctx, dev);
+    }
+    fz_always(m_ctx) {
+        fz_drop_device(m_ctx, dev);
+        fz_drop_page(m_ctx, page);
+    }
+    fz_catch(m_ctx) {
+        fz_drop_display_list(m_ctx, list);
+        qWarning() << "MuPdfProvider: display list failed for page" << pageIndex
+                   << "-" << fz_caught_message(m_ctx);
+        return nullptr;
+    }
+
+    if (rc && rc->cookie.abort) {
+        fz_drop_display_list(m_ctx, list);
+        return nullptr;
+    }
+
+    *boundsPt = QRectF(bounds.x0, bounds.y0, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0);
+
+    // A list from an incomplete interpretation (progressive loading) is still
+    // usable once, but must not be replayed for later tiles.
+    if (rc && rc->cookie.incomplete) {
+        return list;
+    }
+
+    CachedDisplayList entry;
+    entry.pageIndex = pageIndex;
+    entry.list = list;
+    entry.boundsPt = *boundsPt;
+    m_displayLists.prepend(entry);
+    while (m_displayLists.size() > kDisplayListCacheSize) {
+        fz_drop_display_list(m_ctx, m_displayLists.takeLast().list);
+    }
+    return fz_keep_display_list(m_ctx, list);
+}
+
+QSize MuPdfProvider::pageSizeAtScale(int pageIndex, qreal scale) const
+{
+    QMutexLocker locker(&m_mutex);
+    if (!isValid() || pageIndex < 0 || pageIndex >= m_pageCount || scale <= 0.0) {
+        return QSize();
+    }
+
+    fz_rect bounds = fz_empty_rect;
+    bool found = false;
+    for (const CachedDisplayList& entry : m_displayLists) {
+        if (entry.pageIndex == pageIndex) {
+            bounds = fz_make_rect(entry.boundsPt.left(), entry.boundsPt.top(),
+                                  entry.boundsPt.right(), entry.boundsPt.bottom());
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        fz_page* page = nullptr;
+        fz_var(page);
+        fz_try(m_ctx) {
+            page = fz_load_page(m_ctx, m_doc, pageIndex);
+            bounds = fz_bound_page(m_ctx, page);
+        }
+        fz_always(m_ctx) {
+            fz_drop_page(m_ctx, page);
+        }
+        fz_catch(m_ctx) {
+            return QSize();
+        }
+    }
+
+    // Exactly the rounding renderTile() and renderPageToImage() use.
+    const float s = static_cast<float>(scale);
+    const fz_irect box = fz_round_rect(fz_transform_rect(bounds, fz_scale(s, s)));
+    return QSize(box.x1 - box.x0, box.y1 - box.y0);
+}
+
+QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* cancel) const
+{
+    // Each tile worker owns its own provider, so this lock is uncontended in
+    // the tiled path; it still protects the GUI thread's provider instance.
+    QMutexLocker locker(&m_mutex);
+
+    if (!isValid() || req.pageIndex < 0 || req.pageIndex >= m_pageCount
+        || req.scale <= 0.0 || req.deviceRect.isEmpty()) {
+        return QImage();
+    }
+
+    RenderCookie rc;
+    if (cancel && !cancel->attach(&rc.cookie.abort)) {
+        return QImage();  // Cancelled before it started.
+    }
+    struct DetachOnExit {
+        PdfRenderCancel* token;
+        ~DetachOnExit() { if (token) token->detach(); }
+    } detachOnExit{cancel};
+
+    QRectF boundsPt;
+    fz_display_list* list = displayListLocked(req.pageIndex, &boundsPt, &rc);
+    if (!list) {
+        return QImage();
+    }
+
+    const float s = static_cast<float>(req.scale);
+    const fz_rect bounds = fz_make_rect(boundsPt.left(), boundsPt.top(),
+                                        boundsPt.right(), boundsPt.bottom());
+    const fz_irect pageBox = fz_round_rect(fz_transform_rect(bounds, fz_scale(s, s)));
+    const QRect pageDevice(0, 0, pageBox.x1 - pageBox.x0, pageBox.y1 - pageBox.y0);
+    const QRect rect = req.deviceRect.intersected(pageDevice);
+    if (rect.isEmpty() || !rasterWithinBudget(rect.width(), rect.height())) {
+        fz_drop_display_list(m_ctx, list);
+        return QImage();
+    }
+
+    prewarmImagesLocked(list, req.pageIndex, s, static_cast<float>(pageBox.x0),
+                        static_cast<float>(pageBox.y0), &rc);
+    if (rc.cookie.abort) {
+        fz_drop_display_list(m_ctx, list);
+        return QImage();
+    }
+
+    // Render straight into the QImage's memory: MuPDF's BGRA with alpha is
+    // 0xAARRGGBB on little-endian, i.e. Qt's 32-bit ARGB layout. The pixmap is
+    // cleared to opaque white, so every pixel has alpha 255 and the same bytes
+    // are valid as premultiplied or straight ARGB.
+    QImage image(rect.size(), req.premultiplied ? QImage::Format_ARGB32_Premultiplied
+                                                : QImage::Format_ARGB32);
+    if (image.isNull() || image.bytesPerLine() != rect.width() * 4) {
+        fz_drop_display_list(m_ctx, list);
+        qWarning() << "MuPdfProvider: Failed to allocate tile" << rect.size();
+        return QImage();
+    }
+
+    fz_pixmap* pix = nullptr;
+    fz_device* dev = nullptr;
+    fz_var(pix);
+    fz_var(dev);
+
+    fz_try(m_ctx) {
+        // Tile pixel (0,0) is page device pixel (rect.x, rect.y). The page
+        // device origin is pageBox's corner, exactly as in renderPageToImage(),
+        // so tiles and whole-page renders sample the same pixel grid.
+        const fz_irect tileBox = fz_make_irect(0, 0, rect.width(), rect.height());
+        pix = fz_new_pixmap_with_bbox_and_data(m_ctx, fz_device_bgr(m_ctx), tileBox,
+                                               nullptr, 1, image.bits());
+        fz_clear_pixmap_with_value(m_ctx, pix, 255);
+
+        fz_matrix ctm = fz_scale(s, s);
+        ctm.e -= static_cast<float>(pageBox.x0 + rect.x());
+        ctm.f -= static_cast<float>(pageBox.y0 + rect.y());
+
+        dev = fz_new_draw_device(m_ctx, fz_identity, pix);
+        // The scissor (device space) lets the list skip every node outside
+        // this tile -- the reason a 20-tile page costs far less than 20 pages.
+        fz_run_display_list(m_ctx, list, dev, ctm, fz_rect_from_irect(tileBox), &rc.cookie);
+        fz_close_device(m_ctx, dev);
+    }
+    fz_always(m_ctx) {
+        fz_drop_device(m_ctx, dev);
+        fz_drop_pixmap(m_ctx, pix);  // Does not free image.bits().
+        fz_drop_display_list(m_ctx, list);
+    }
+    fz_catch(m_ctx) {
+        qWarning() << "MuPdfProvider: Tile render failed for page" << req.pageIndex
+                   << "rect" << rect << "scale" << req.scale << "-" << fz_caught_message(m_ctx);
+        return QImage();
+    }
+
+    if (rc.cookie.abort) {
+        return QImage();  // Cancelled mid-render: the image is incomplete.
+    }
+    return image;
 }
 
 // ============================================================================
@@ -513,31 +857,74 @@ void MuPdfProvider::trimStore() const
 // Minimal fz_device that records bounding boxes of raster images.
 // All other callbacks (text, paths, shading) are left as defaults (no-ops).
 
+// Collects the device-space rect of every image as raw floats. imageRegions()
+// converts them to pixel QRects; imageRegionsPt() keeps them in points.
 struct ImageCollector {
     fz_device super;            // must be first member
-    QVector<QRect>* rects;
+    QVector<fz_rect>* rects;
 };
 
 static void img_collect_fill_image(fz_context*, fz_device* dev_,
     fz_image*, fz_matrix ctm, float, fz_color_params)
 {
     auto* dev = reinterpret_cast<ImageCollector*>(dev_);
-    fz_rect r = fz_transform_rect(fz_unit_rect, ctm);
-    dev->rects->append(QRect(
-        static_cast<int>(r.x0), static_cast<int>(r.y0),
-        static_cast<int>(r.x1 - r.x0 + 0.5f),
-        static_cast<int>(r.y1 - r.y0 + 0.5f)));
+    dev->rects->append(fz_transform_rect(fz_unit_rect, ctm));
 }
 
 static void img_collect_fill_image_mask(fz_context*, fz_device* dev_,
     fz_image*, fz_matrix ctm, fz_colorspace*, const float*, float, fz_color_params)
 {
     auto* dev = reinterpret_cast<ImageCollector*>(dev_);
-    fz_rect r = fz_transform_rect(fz_unit_rect, ctm);
-    dev->rects->append(QRect(
-        static_cast<int>(r.x0), static_cast<int>(r.y0),
-        static_cast<int>(r.x1 - r.x0 + 0.5f),
-        static_cast<int>(r.y1 - r.y0 + 0.5f)));
+    dev->rects->append(fz_transform_rect(fz_unit_rect, ctm));
+}
+
+QVector<QRectF> MuPdfProvider::imageRegionsPt(int pageIndex) const
+{
+    QMutexLocker locker(&m_mutex);
+    QVector<QRectF> result;
+    if (!isValid() || pageIndex < 0 || pageIndex >= m_pageCount) {
+        return result;
+    }
+
+    QRectF boundsPt;
+    fz_display_list* list = displayListLocked(pageIndex, &boundsPt, nullptr);
+    if (!list) {
+        return result;
+    }
+
+    // fz_new_derived_device macro internally references a bare 'ctx' variable
+    fz_context* ctx = m_ctx;
+    QVector<fz_rect> rects;
+    fz_device* dev = nullptr;
+    fz_var(dev);
+
+    fz_try(ctx) {
+        ImageCollector* collector = fz_new_derived_device(ctx, ImageCollector);
+        collector->super.fill_image      = img_collect_fill_image;
+        collector->super.fill_image_mask = img_collect_fill_image_mask;
+        collector->rects = &rects;
+        dev = &collector->super;
+        fz_run_display_list(ctx, list, dev, fz_identity, fz_infinite_rect, nullptr);
+        fz_close_device(ctx, dev);
+    }
+    fz_always(ctx) {
+        fz_drop_device(ctx, dev);
+        fz_drop_display_list(ctx, list);
+    }
+    fz_catch(ctx) {
+        qWarning() << "MuPdfProvider: imageRegionsPt failed for page" << pageIndex
+                   << "-" << fz_caught_message(ctx);
+        return {};
+    }
+
+    // Page space -> relative to the page's top-left corner (bounds are usually
+    // at 0,0, but not for every PDF).
+    result.reserve(rects.size());
+    for (const fz_rect& r : rects) {
+        result.append(QRectF(r.x0 - boundsPt.left(), r.y0 - boundsPt.top(),
+                             r.x1 - r.x0, r.y1 - r.y0));
+    }
+    return result;
 }
 
 QVector<QRect> MuPdfProvider::imageRegions(int pageIndex, qreal dpi) const
@@ -556,6 +943,7 @@ QVector<QRect> MuPdfProvider::imageRegions(int pageIndex, qreal dpi) const
     fz_context* ctx = m_ctx;
 
     fz_device* dev = nullptr;
+    QVector<fz_rect> rects;
 
     fz_try(ctx) {
         page = fz_load_page(ctx, m_doc, pageIndex);
@@ -565,7 +953,7 @@ QVector<QRect> MuPdfProvider::imageRegions(int pageIndex, qreal dpi) const
             fz_new_derived_device(ctx, ImageCollector);
         collector->super.fill_image      = img_collect_fill_image;
         collector->super.fill_image_mask = img_collect_fill_image_mask;
-        collector->rects = &result;
+        collector->rects = &rects;
 
         dev = &collector->super;
         fz_run_page(ctx, page, dev, ctm, nullptr);
@@ -578,9 +966,17 @@ QVector<QRect> MuPdfProvider::imageRegions(int pageIndex, qreal dpi) const
     fz_catch(ctx) {
         qWarning() << "MuPdfProvider: imageRegions failed for page" << pageIndex
                    << "-" << fz_caught_message(ctx);
-        result.clear();
+        return result;
     }
 
+    // Same pixel rounding as before the collector stored floats.
+    result.reserve(rects.size());
+    for (const fz_rect& r : rects) {
+        result.append(QRect(
+            static_cast<int>(r.x0), static_cast<int>(r.y0),
+            static_cast<int>(r.x1 - r.x0 + 0.5f),
+            static_cast<int>(r.y1 - r.y0 + 0.5f)));
+    }
     return result;
 }
 

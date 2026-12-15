@@ -10,6 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # ============================================================================
 option(ENABLE_DEBUG_OUTPUT "Enable verbose debug output (qDebug prints)" OFF)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer + LeakSanitizer for memory debugging" OFF)
+option(ENABLE_BENCHMARK "Build the scripted canvas benchmark (--bench-pdf); Qt 6 desktop only" OFF)
 # Windows Ink OCR defaults to ON for 64-bit Qt6 Windows builds and can be turned
 # off with -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=OFF (e.g. on toolchains where
 # cppwinrt does not build). USE_QT5 is declared further down, but a -DUSE_QT5=ON
@@ -1047,11 +1048,20 @@ set(PDF_SOURCES
     source/pdf/PdfProviderFactory.cpp
     source/pdf/MuPdfLocks.cpp
     source/pdf/MuPdfProvider.cpp
+    source/pdf/PdfTileCache.cpp
+    source/pdf/PdfTileWorker.cpp
     source/pdf/PdfSearchEngine.cpp
     source/pdf/MuPdfExporter.cpp
     source/pdf/PdfMaterializer.cpp
 )
 message(STATUS "   PDF provider: MuPDF (all platforms)")
+
+# Scripted canvas benchmark (2.0 R0/R2). Never enabled in release packaging.
+if(ENABLE_BENCHMARK)
+    add_compile_definitions(SPEEDYNOTE_BENCH)
+    list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp)
+    message(STATUS "Canvas benchmark (--bench-pdf): ENABLED")
+endif()
 
 # Sharing module (cross-platform .snbx package export/import)
 # Uses miniz library for ZIP creation/extraction (MIT license, thirdparty/miniz/)

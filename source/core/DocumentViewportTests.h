@@ -17,6 +17,8 @@
 #include "../objects/OcrTextObject.h"
 #include "../ui/banners/MissingPdfBanner.h"
 #include "../ui/panels/InlineTextBoxEditor.h"
+#include "../pdf/PdfTileCache.h"
+#include "../pdf/PdfTileTests.h"  // writeSyntheticPdf()
 #include "../ui/panels/LinkObjectBar.h"
 #include "../ui/panels/TextBoxFormatBar.h"
 #include "../ui/widgets/ActionBarButton.h"
@@ -383,8 +385,147 @@ public:
         return true;
     }
     
+    // ===== R2 PDF tiles in a real viewport =====
+
+    /// Every visible PDF page's tile plan is complete (lookup only, queues nothing).
+    static bool pdfVisibleComplete(DocumentViewport& vp) {
+        for (int pageIndex : vp.visiblePages()) {
+            const Page* page = vp.m_document->page(pageIndex);
+            PdfPageRef ref;
+            qreal scale = 0.0;
+            qreal deviceScale = 0.0;
+            QRectF visible;
+            if (!vp.pdfPlanInputs(page, pageIndex, &ref, &scale, &visible, &deviceScale)) {
+                continue;
+            }
+            if (!PdfTileCache::instance().planPage(vp.pdfRequesterId(), ref, scale, vp.pdfTileStyle(),
+                                                    visible, PdfTileCache::RequestPolicy::None).complete) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Repaint (as tilesReady would) until complete.
+    static bool waitPdfComplete(DocumentViewport& vp, int timeoutMs) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!pdfVisibleComplete(vp)) {
+            if (timer.elapsed() > timeoutMs) {
+                return false;
+            }
+            vp.grab();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            QThread::msleep(2);
+        }
+        return true;
+    }
+
+    /// Text-like pixels: near-black on a light page, near-white on a dark one.
+    static int inkPixels(const QImage& image, bool dark) {
+        int count = 0;
+        for (int y = 0; y < image.height(); y += 2) {
+            for (int x = 0; x < image.width(); x += 2) {
+                const int g = qGray(image.pixel(x, y));
+                count += dark ? (g > 200 ? 1 : 0) : (g < 60 ? 1 : 0);
+            }
+        }
+        return count;
+    }
+
     /**
-     * @brief Test PDF cache management.
+     * @brief R2 end to end in a viewport: tiles arrive without GUI-thread
+     *        renders, a zoom or dark-mode switch never shows a blank page,
+     *        and a second viewport reuses the tiles.
+     */
+    static bool testPdfTilesInViewport() {
+        printf("  testPdfTilesInViewport... ");
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath("tiles.pdf");
+        if (!dir.isValid() || !PdfTileTests::writeSyntheticPdf(path)) {
+            printf("FAILED: could not create the fixture PDF\n");
+            return false;
+        }
+        auto doc = Document::createForPdf("Tiles", path);
+        if (!doc || doc->pageCount() != 2) {
+            printf("FAILED: fixture did not open as a 2-page notebook\n");
+            return false;
+        }
+        const int guiRendersBefore = PdfTileCache::instance().stats().guiThreadRenders;
+
+        DocumentViewport vp;
+        vp.resize(800, 600);
+        vp.setDocument(doc.get());
+        vp.setZoomLevel(1.0);
+        vp.setPanOffset(QPointF(0, 0));
+
+        // 1. First paint queues work; tiles then complete and show the text.
+        vp.grab();
+        if (!waitPdfComplete(vp, 10000)) {
+            printf("FAILED: tiles never completed at 100%%\n");
+            return false;
+        }
+        if (inkPixels(vp.grab().toImage(), false) < 200) {
+            printf("FAILED: page drawn blank after tiles arrived\n");
+            return false;
+        }
+
+        // 2. Zoom: the very next frame shows old tiles/base, never blank paper.
+        vp.setZoomLevel(4.0);
+        if (inkPixels(vp.grab().toImage(), false) < 50) {
+            printf("FAILED: blank frame right after zooming (no placeholders)\n");
+            return false;
+        }
+        if (!waitPdfComplete(vp, 10000)) {
+            printf("FAILED: tiles never completed at 400%%\n");
+            return false;
+        }
+
+        // 3. Dark mode: light tiles stand in, then inverted tiles arrive.
+        vp.setDarkMode(true);
+        vp.setPdfDarkModeEnabled(true);
+        vp.setSkipImageMasking(false);
+        const QImage switching = vp.grab().toImage();
+        if (inkPixels(switching, false) + inkPixels(switching, true) < 50) {
+            printf("FAILED: blank frame right after the dark-mode switch\n");
+            return false;
+        }
+        if (!waitPdfComplete(vp, 10000)) {
+            printf("FAILED: dark tiles never completed\n");
+            return false;
+        }
+        if (inkPixels(vp.grab().toImage(), true) < 50) {
+            printf("FAILED: dark tiles are not inverted (no light text on dark)\n");
+            return false;
+        }
+
+        // 4. A second viewport on the same view reuses the resident tiles.
+        DocumentViewport vp2;
+        vp2.resize(800, 600);
+        vp2.setDocument(doc.get());
+        vp2.setDarkMode(true);
+        vp2.setPdfDarkModeEnabled(true);
+        vp2.setSkipImageMasking(false);
+        vp2.setZoomLevel(4.0);
+        vp2.setPanOffset(vp.panOffset());
+        if (!pdfVisibleComplete(vp2)) {
+            printf("FAILED: second viewport did not reuse the resident tiles\n");
+            return false;
+        }
+
+        // 5. Nothing was ever rendered on the GUI thread.
+        if (PdfTileCache::instance().stats().guiThreadRenders != guiRendersBefore) {
+            printf("FAILED: a PDF tile was rendered on the GUI thread\n");
+            return false;
+        }
+
+        printf("PASSED\n");
+        return true;
+    }
+
+    /**
+     * @brief PDF tile entry points (R2) must be safe without any PDF.
      */
     static bool testPdfCache() {
         printf("  testPdfCache... ");
@@ -394,16 +535,19 @@ public:
         auto doc = Document::createNew("Test");
         viewport.setDocument(doc.get());
         
-        // Without PDF loaded, cache operations should not crash
-        viewport.invalidatePdfCache();
-        viewport.preloadPdfCache();
+        // Without a PDF, tile operations should not crash or resolve anything
+        viewport.notifyPdfChanged();
+        viewport.requestNeighbourPdfBases();
+        viewport.cancelAndWaitForBackgroundThreads();
+        if (viewport.pdfPageRefFor(doc->page(0)).isValid()) {
+            printf("FAILED: a non-PDF page resolved to a PDF page\n");
+            return false;
+        }
         
-        // Test cache capacity changes with layout
+        // Layout switches and zoom changes no longer touch any PDF cache state
         viewport.setLayoutMode(LayoutMode::SingleColumn);
-        // Capacity should be set (can't directly test private member)
-        
         viewport.setLayoutMode(LayoutMode::TwoColumn);
-        // Capacity should increase
+        viewport.setZoomLevel(2.0);
         
         printf("PASSED\n");
         return true;
@@ -7027,6 +7171,7 @@ public:
         runTest(testVisiblePages, "testVisiblePages");
         runTest(testScrollFractions, "testScrollFractions");
         runTest(testPdfCache, "testPdfCache");
+        runTest(testPdfTilesInViewport, "testPdfTilesInViewport");
         runTest(testPointerEvents, "testPointerEvents");
         runTest(testOffPagePanFromEmptySpace, "testOffPagePanFromEmptySpace");
         runTest(testObjectAlternateMouseMode, "testObjectAlternateMouseMode");

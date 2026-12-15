@@ -45,6 +45,7 @@
 #include "harmony/HarmonyEnvironment.h"
 #include "harmony/HarmonyPersistentGrant.h"
 #include "ui/dialogs/DialogSizing.h"
+#include "pdf/PdfTileCache.h"
 #endif
 
 // Android/iOS keyboard fix (BUG-A001)
@@ -1909,6 +1910,21 @@ void ControlPanelDialog::createCacheTab() {
     locationLabel->setStyleSheet("font-size: 9px; color: #95a5a6; font-style: italic;");
     locationLabel->setWordWrap(true);
     layout->addWidget(locationLabel);
+
+    // R2: rendered PDF pages held in memory (app-wide tile cache, automatic
+    // budget). Read-only; the cache trims itself.
+    if (const PdfTileCache* pdfCache = PdfTileCache::existingInstance()) {
+        const PdfTileCache::Stats pdf = pdfCache->stats();
+        const auto mb = [](qint64 bytes) { return QString::number(bytes / 1024.0 / 1024.0, 'f', 0); };
+        QLabel *pdfCacheLabel = new QLabel(
+            tr("Rendered PDF pages in memory: %1 MB of %2 MB")
+                .arg(mb(pdf.detailBytes + pdf.baseBytes))
+                .arg(mb(pdf.detailBudget + pdf.baseBudget)),
+            cacheTab);
+        pdfCacheLabel->setAlignment(Qt::AlignCenter);
+        pdfCacheLabel->setWordWrap(true);
+        layout->addWidget(pdfCacheLabel);
+    }
 
     layout->addSpacing(30);
 

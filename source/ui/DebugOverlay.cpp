@@ -1,6 +1,7 @@
 #include "DebugOverlay.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Document.h"
+#include "../pdf/PdfTileCache.h"
 #include <QPainter>
 #include <QMouseEvent>
 #include <QFontMetrics>
@@ -266,7 +267,9 @@ QSize DebugOverlay::perfModeSize() const
         "Partial: 9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"
         "Fill:    99999 Mpix/s | 99.99 MP/frame\n"
         "Verdict: PRESENT-BOUND - paint 9999.9 of 9999.9ms, residual 9999.9ms\n"
-        "Surface: 99999x99999 phys @9.99dpr | vp 99999x99999 | 999.9Hz | tier Capped");
+        "Surface: 99999x99999 phys @9.99dpr | vp 99999x99999 | 999.9Hz | tier Capped\n"
+        "PDF:     tiles 9999 (9999/9999 MB) | base 9999 (9999/9999 MB) | queue 9999, busy 99/9\n"
+        "PDF:     rendered 9999999, mean 9999.9 ms | stale 9999999 | aborts 9999999 | GUI renders 9999");
     
     QFontMetrics fm(m_font);
     const QRect r = fm.boundingRect(QRect(0, 0, 1200, 1200),
@@ -353,6 +356,19 @@ QString DebugOverlay::generatePerfInfo() const
                  .arg(ctx.viewportLogical.height())
                  .arg(ctx.screenRefreshRate, 0, 'f', 1)
                  .arg(ctx.strokeCacheTier);
+
+    // R2 PDF tiles (app-wide cache). "GUI renders" must stay 0.
+    if (const PdfTileCache* cache = PdfTileCache::existingInstance()) {
+        const PdfTileCache::Stats pdf = cache->stats();
+        const auto mb = [](qint64 bytes) { return QString::number(bytes / (1024.0 * 1024.0), 'f', 0); };
+        lines << QStringLiteral("PDF:     tiles %1 (%2/%3 MB) | base %4 (%5/%6 MB) | queue %7, busy %8/%9")
+                     .arg(pdf.detailTiles).arg(mb(pdf.detailBytes)).arg(mb(pdf.detailBudget))
+                     .arg(pdf.baseImages).arg(mb(pdf.baseBytes)).arg(mb(pdf.baseBudget))
+                     .arg(pdf.queued).arg(pdf.inFlight).arg(pdf.workerThreads);
+        lines << QStringLiteral("PDF:     rendered %1, mean %2 ms | stale %3 | aborts %4 | GUI renders %5")
+                     .arg(pdf.rendered).arg(pdf.meanRenderMs, 0, 'f', 1)
+                     .arg(pdf.staleDrops).arg(pdf.aborts).arg(pdf.guiThreadRenders);
+    }
     
     return lines.join(QLatin1Char('\n'));
 }

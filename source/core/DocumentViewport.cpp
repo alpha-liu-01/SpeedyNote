@@ -132,37 +132,6 @@ QList<QJsonObject> DocumentViewport::s_objectClipboard;
 QMap<QString, DocumentViewport::ClipboardImageAsset>
     DocumentViewport::s_objectClipboardAssets;
 
-// ===== Thread-Local PDF Provider Cache =====
-// 
-// Each thread in the QThreadPool keeps its own cached PdfProvider to avoid
-// re-opening and parsing the PDF file for every page render. This significantly
-// improves scrolling performance for large PDFs.
-//
-// Cache entry: stores the PDF path and the provider instance.
-// When the path changes (different document), the old provider is released
-// and a new one is created for the new document.
-
-struct ThreadPdfCache {
-    QString pdfPath;
-    std::unique_ptr<PdfProvider> provider;
-    
-    PdfProvider* getOrCreate(const QString& path) {
-        if (pdfPath != path || !provider || !provider->isValid()) {
-            // Different file or invalid provider - create new one
-            pdfPath = path;
-            provider = PdfProvider::create(path);
-        }
-        return provider.get();
-    }
-    
-    void clear() {
-        pdfPath.clear();
-        provider.reset();
-    }
-};
-
-// Thread-local storage: each worker thread in QThreadPool gets its own cache
-static QThreadStorage<ThreadPdfCache> s_threadPdfCache;
 
 // ===== Constructor & Destructor =====
 
@@ -199,10 +168,9 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     setAttribute(Qt::WA_NoSystemBackground, true);
     setAutoFillBackground(false);
     
-    // PDF preload timer - debounces preload requests during rapid scrolling
-    m_pdfPreloadTimer = new QTimer(this);
-    m_pdfPreloadTimer->setSingleShot(true);
-    connect(m_pdfPreloadTimer, &QTimer::timeout, this, &DocumentViewport::doAsyncPdfPreload);
+    // R2: PDF tiles are rendered and cached app-wide; repaint when ours arrive.
+    connect(&PdfTileCache::instance(), &PdfTileCache::tilesReady,
+            this, &DocumentViewport::onPdfTilesReady);
 
     m_objectGeometryFeedbackTimer = new QTimer(this);
     m_objectGeometryFeedbackTimer->setSingleShot(true);
@@ -297,8 +265,6 @@ DocumentViewport::DocumentViewport(QWidget* parent)
         }
     });
     
-    // Initialize PDF cache capacity based on default layout mode
-    updatePdfCacheCapacity();
 }
 
 DocumentViewport::~DocumentViewport()
@@ -308,11 +274,6 @@ DocumentViewport::~DocumentViewport()
     finishTextBoxFormatInteraction(true);
     commitInlineTextEdit();
 
-    // Cancel any pending preload requests
-    if (m_pdfPreloadTimer) {
-        m_pdfPreloadTimer->stop();
-    }
-    
     // Stop gesture timer
     if (m_gestureTimeoutTimer) {
         m_gestureTimeoutTimer->stop();
@@ -335,10 +296,11 @@ DocumentViewport::~DocumentViewport()
         m_touchHandler->setMode(TouchGestureMode::Disabled);
     }
     
-    // Wait for and clean up any active async PDF watchers.
-    // Must happen before clearing caches or m_document pointer, since the
-    // finished-signal handlers access m_activePdfWatchers and m_pdfCacheMutex.
-    cancelAndWaitForBackgroundThreads();
+    // Drop this viewport's PDF tile requests and its share of the tile budget.
+    // existingInstance(): never create the cache during shutdown.
+    if (PdfTileCache* cache = PdfTileCache::existingInstance()) {
+        cache->removeViewport(pdfRequesterId());
+    }
     
     // Clear gesture cached frame (releases memory)
     m_gesture.reset();
@@ -349,13 +311,6 @@ DocumentViewport::~DocumentViewport()
     // 1. Qt's implicit sharing is broken before any other cleanup
     // 2. Large allocations are freed in a deterministic order
     // 3. Any circular references are broken
-    
-    // Clear PDF cache (can be several MB for multi-page documents)
-    {
-        QMutexLocker locker(&m_pdfCacheMutex);
-        m_pdfCache.clear();
-        m_pdfCache.squeeze();  // Release excess capacity
-    }
     
     // Clear selection/drag snapshot caches (can be full viewport-sized pixmaps)
     m_selectionBackgroundSnapshot = QPixmap();
@@ -439,8 +394,13 @@ void DocumentViewport::setDocument(Document* doc)
     if (hadUndo) emit undoAvailableChanged(false);
     if (hadRedo) emit redoAvailableChanged(false);
     
-    // Invalidate caches for new document
-    invalidatePdfCache();
+    // Invalidate caches for new document. PDF tiles live in the app-wide
+    // cache (keyed by file), so only the resolved pages and this viewport's
+    // queued requests are dropped.
+    m_pdfPageRefs.clear();
+    if (PdfTileCache* cache = PdfTileCache::existingInstance()) {
+        cache->bumpGeneration(pdfRequesterId());
+    }
     invalidatePageLayoutCache();
     
     // Phase A: Clear text selection (refers to old document's text boxes)
@@ -617,10 +577,10 @@ void DocumentViewport::setDarkMode(bool dark)
     pal.setColor(QPalette::Window, m_backgroundColor);
     setPalette(pal);
     
-    // PDF dark mode depends on overall dark mode — invalidate cache so pages
-    // are re-rendered with or without lightness inversion.
+    // PDF dark mode depends on overall dark mode. The tile style changes, so
+    // new tiles are requested; old-style tiles stand in until they arrive.
     if (m_pdfDarkModeEnabled) {
-        invalidatePdfCache();
+        PdfTileCache::instance().bumpGeneration(pdfRequesterId());
     }
 
     if (m_textBoxFormatBar)
@@ -646,8 +606,8 @@ void DocumentViewport::setPdfDarkModeEnabled(bool enabled)
     }
     m_pdfDarkModeEnabled = enabled;
 
-    // Re-render cached PDF pages with/without inversion
-    invalidatePdfCache();
+    // New tile style: drop queued requests of the old one; old tiles stand in.
+    PdfTileCache::instance().bumpGeneration(pdfRequesterId());
     update();
 }
 
@@ -659,7 +619,7 @@ void DocumentViewport::setSkipImageMasking(bool skip)
     m_skipImageMasking = skip;
 
     if (m_isDarkMode && m_pdfDarkModeEnabled) {
-        invalidatePdfCache();
+        PdfTileCache::instance().bumpGeneration(pdfRequesterId());
         update();
     }
 }
@@ -700,9 +660,6 @@ void DocumentViewport::setLayoutMode(LayoutMode mode)
                  << "page" << currentPage << "yDelta" << yDelta;
 #endif
     }
-    
-    // Update PDF cache capacity for new layout (Task 1.3.6)
-    updatePdfCacheCapacity();
     
     // Recenter content horizontally for new layout width
     recenterHorizontally();
@@ -850,7 +807,20 @@ void DocumentViewport::notifyDocumentStructureChanged()
 
 void DocumentViewport::notifyPdfChanged()
 {
-    invalidatePdfCache();
+    // A relinked or replaced file must never show tiles of its old content,
+    // even if the new file has the same path.
+    PdfTileCache& cache = PdfTileCache::instance();
+    QSet<QString> paths;
+    for (const PdfPageRef& ref : std::as_const(m_pdfPageRefs)) {
+        if (!ref.pdfPath.isEmpty()) {
+            paths.insert(ref.pdfPath);
+        }
+    }
+    for (const QString& path : std::as_const(paths)) {
+        cache.dropPdf(path);
+    }
+    m_pdfPageRefs.clear();
+    cache.bumpGeneration(pdfRequesterId());
     update();
 }
 
@@ -1239,14 +1209,12 @@ void DocumentViewport::setZoomLevel(qreal zoom)
         m_focusRebuildTimer->start(150);
     }
 
-    qreal oldDpi = effectivePdfDpi();
     m_zoomLevel = zoom;
-    qreal newDpi = effectivePdfDpi();
-    
-    // Invalidate PDF cache if DPI changed significantly (Task 1.3.6)
-    if (!qFuzzyCompare(oldDpi, newDpi)) {
-        invalidatePdfCache();
-    }
+
+    // R2: nothing is invalidated -- tiles of the old scale stand in as
+    // placeholders until the new scale's tiles arrive. Queued requests for
+    // the old scale are dropped (nobody would see them).
+    PdfTileCache::instance().bumpGeneration(pdfRequesterId());
     
     // Note: Stroke caches are zoom-aware and will rebuild automatically
     // when ensureStrokeCacheValid() is called with the new zoom level.
@@ -1302,8 +1270,8 @@ void DocumentViewport::onScrollActivity(bool steppedScroll)
     // the newly revealed page blank until the settle timer fires ~SCROLL_SETTLE_MS
     // later; on the Qt5 build the adjacent-page async preload does not fill the
     // cache in time, so every notch flashes blank and stalls. Do NOT mark the
-    // stepped route active so paintEvent takes the synchronous getCachedPdfPage
-    // path. Continuous sources (scroll-bar drag, touchpad pixel-delta) keep the
+    // stepped route active so paintEvent requests exact PDF tiles at once
+    // (R2: still asynchronous, never rendered on the GUI thread). Continuous sources (scroll-bar drag, touchpad pixel-delta) keep the
     // deferred cache-only path. Heavy housekeeping stays deferred either way.
     m_scrollActive = steppedScroll ? false : true;
 #endif
@@ -1319,10 +1287,9 @@ void DocumentViewport::onScrollSettled()
         return;
     }
 
-    // Visible pages may have changed while scrolling: resize the cache first,
-    // then preload adjacent pages (async, debounced) and reclaim memory.
-    updatePdfCacheCapacity();
-    preloadPdfCache();
+    // Visible pages may have changed while scrolling: queue the neighbours'
+    // base images; the repaint below requests exact tiles for what is visible.
+    requestNeighbourPdfBases();
     preloadStrokeCaches();
     evictDistantTiles();
 
@@ -3590,6 +3557,11 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
 void DocumentViewport::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+
+    // The PDF tile budget scales with the largest viewport (Q2.2).
+    const qreal dpr = devicePixelRatioF();
+    PdfTileCache::instance().setViewportSize(
+        pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
     
     // End any gesture if active (cached frame size no longer matches)
     if (m_gesture.isActive()) {
@@ -4879,8 +4851,10 @@ void DocumentViewport::endZoomGesture()
     m_zoomLevel = finalZoom;
     m_panOffset = newPan;
     
-    // Invalidate PDF cache (DPI changed)
-    invalidatePdfCache();
+    // R2: no cache clear (the old path re-rendered every page here, even when
+    // the pinch ended at the starting zoom). Old-scale tiles stand in until
+    // the new ones arrive; stale queued requests are dropped.
+    PdfTileCache::instance().bumpGeneration(pdfRequesterId());
     
     // Clamp and emit signals
     clampPanOffset();
@@ -4896,11 +4870,8 @@ void DocumentViewport::endZoomGesture()
     // Check if auto-layout should switch modes (zoom level changed)
     checkAutoLayout();
     
-    // Update PDF cache capacity (visible pages may have changed)
-    updatePdfCacheCapacity();
-    
-    // Preload PDF cache for new zoom level
-    preloadPdfCache();
+    // Visible pages may have changed: queue the neighbours' base images.
+    requestNeighbourPdfBases();
 }
 
 void DocumentViewport::beginPanGesture()
@@ -4983,11 +4954,8 @@ void DocumentViewport::endPanGesture()
     // Trigger full re-render
     update();
     
-    // Update PDF cache capacity (visible pages may have changed)
-    updatePdfCacheCapacity();
-    
-    // Preload PDF cache for new viewport position
-    preloadPdfCache();
+    // Visible pages may have changed: queue the neighbours' base images.
+    requestNeighbourPdfBases();
     
     // Evict distant tiles if in edgeless mode
     if (m_document && m_document->isEdgeless()) {
@@ -5188,407 +5156,196 @@ bool DocumentViewport::event(QEvent* event)
     return QWidget::event(event);
 }
 
-// ===== PDF Cache Helpers (Task 1.3.6) =====
+// ===== PDF Tiles (R2: docs/private/R2_PDF_TILES_SUBPLAN.md) =====
+//
+// The viewport never renders PDF content. For each visible page it asks the
+// app-wide PdfTileCache what to draw (base image, older placeholders, exact
+// tiles) and the cache queues whatever is missing for its worker threads.
 
-QPixmap DocumentViewport::lookupCachedPdfPage(const QString& sourceId, int pageIndex, qreal dpi) const
+quint8 DocumentViewport::pdfTileStyle() const
 {
-    if (!m_document) {
-        return QPixmap();
-    }
-
-    // Thread-safe cache lookup. Never renders (SP2): safe on the paint path
-    // while scrolling.
-    QMutexLocker locker(&m_pdfCacheMutex);
-    for (const PdfCacheEntry& entry : m_pdfCache) {
-        if (entry.matches(sourceId, pageIndex, dpi)) {
-            return entry.pixmap;  // Cache hit
-        }
-    }
-    return QPixmap();  // Miss - caller decides whether to render synchronously
+    return PdfTileStyle::from(m_isDarkMode && m_pdfDarkModeEnabled, !m_skipImageMasking);
 }
 
-QPixmap DocumentViewport::getCachedPdfPage(const QString& sourceId, int pageIndex, qreal dpi)
+PdfPageRef DocumentViewport::pdfPageRefFor(const Page* page) const
 {
-    if (!m_document) {
-        return QPixmap();
+    if (!m_document || !page || page->backgroundType != Page::BackgroundType::PDF
+        || page->pdfPageNumber < 0) {
+        return PdfPageRef();
     }
-    
-    // Fast path: return the cached pixmap if present (no render).
-    QPixmap cached = lookupCachedPdfPage(sourceId, pageIndex, dpi);
-    if (!cached.isNull()) {
-        return cached;
-    }
-    
-    // Cache miss - render synchronously (for visible pages that MUST be shown).
-    // This should only happen on first paint of a new page (settled state).
-    // The expensive render runs without holding the cache mutex; we lock only
-    // to insert the result below.
-    
-#ifdef SPEEDYNOTE_DEBUG
-    // Build cache contents string for debug
-    QString cacheContents;
-    {
-        QMutexLocker debugLocker(&m_pdfCacheMutex);
-        for (const PdfCacheEntry& e : m_pdfCache) {
-            if (!cacheContents.isEmpty()) cacheContents += ",";
-            cacheContents += QString::number(e.pageIndex);
-        }
-    }
-    qDebug() << "PDF CACHE MISS: rendering page" << pageIndex 
-             << "| cache has [" << cacheContents << "] capacity=" << m_pdfCacheCapacity;
-#endif
-    
-    // Render the page (expensive operation - done outside mutex)
-    QImage pdfImage = m_document->renderPdfPageToImage(sourceId, pageIndex, dpi);
-    if (pdfImage.isNull()) {
-        return QPixmap();
+    const QPair<QString, int> key(page->pdfSourceId, page->pdfPageNumber);
+    auto it = m_pdfPageRefs.constFind(key);
+    if (it != m_pdfPageRefs.constEnd()) {
+        return it.value();
     }
 
-    // Apply HSL lightness inversion for PDF dark mode
-    if (m_isDarkMode && m_pdfDarkModeEnabled) {
-        QVector<QRect> imgRegions;
-        if (!m_skipImageMasking) {
-            imgRegions = m_document->pdfImageRegions(sourceId, pageIndex, dpi);
-        }
-        DarkModeUtils::invertImageLightness(pdfImage, imgRegions);
+    // Same resolution renderPage always used: a page whose original number the
+    // resolved provider cannot serve (e.g. a bundled source without the
+    // original PDF) stays invalid and draws blank. Invalid results are cached
+    // too, so they are not retried on every paint (relink clears the cache).
+    PdfPageRef ref;
+    PdfProvider* provider = m_document->providerForSource(page->pdfSourceId);
+    const int resolved = m_document->resolveSourcePageIndex(page->pdfSourceId, page->pdfPageNumber);
+    if (provider && provider->isValid() && resolved >= 0 && resolved < provider->pageCount()) {
+        ref.pdfPath = m_document->pdfPathForSource(page->pdfSourceId);
+        ref.pdfPage = resolved;
+        ref.pageSizePt = provider->pageSize(resolved);
     }
-    
-    m_document->trimPdfStore();
-    
-    QPixmap pixmap = QPixmap::fromImage(pdfImage);
-    
-    // Add to cache (thread-safe)
-    QMutexLocker locker(&m_pdfCacheMutex);
-    
-    // Double-check it wasn't added by another thread while we were rendering
-    for (const PdfCacheEntry& entry : m_pdfCache) {
-        if (entry.matches(sourceId, pageIndex, dpi)) {
-            return entry.pixmap;  // Another thread added it
-        }
+    m_pdfPageRefs.insert(key, ref);
+    return ref;
+}
+
+bool DocumentViewport::pdfPlanInputs(const Page* page, int pageIndex, PdfPageRef* ref,
+                                     qreal* scale, QRectF* visibleDevice,
+                                     qreal* deviceScale) const
+{
+    *ref = pdfPageRefFor(page);
+    if (!ref->isValid() || page->size.width() <= 0.0 || m_zoomLevel <= 0.0) {
+        return false;
     }
-    
-    PdfCacheEntry entry;
-    entry.sourceId = sourceId;
-    entry.pageIndex = pageIndex;
-    entry.dpi = dpi;
-    entry.pixmap = pixmap;
-    
-    // If cache is full, evict the page FURTHEST from current page (smart eviction)
-    // This prevents evicting pages we're about to need (like the next visible page)
-    if (m_pdfCache.size() >= m_pdfCacheCapacity) {
-        int evictIndex = 0;
-        int maxDistance = -1;
-        for (int i = 0; i < m_pdfCache.size(); ++i) {
-            int distance = qAbs(m_pdfCache[i].pageIndex - pageIndex);
-            if (distance > maxDistance) {
-                maxDistance = distance;
-                evictIndex = i;
+    // Page-local device pixels per logical pixel, and device pixels per PDF
+    // point through the page/PDF size ratio (Q3.8; normally 96/72).
+    const qreal deviceScalePx = m_zoomLevel * devicePixelRatioF();
+    *deviceScale = deviceScalePx;
+    *scale = deviceScalePx * page->size.width() / ref->pageSizePt.width();
+
+    const QPointF pos = pagePosition(pageIndex);
+    const QRectF viewDoc(m_panOffset, QSizeF(width() / m_zoomLevel, height() / m_zoomLevel));
+    const QRectF visibleDoc = viewDoc.intersected(QRectF(pos, page->size));
+    *visibleDevice = QRectF((visibleDoc.left() - pos.x()) * deviceScalePx,
+                            (visibleDoc.top() - pos.y()) * deviceScalePx,
+                            visibleDoc.width() * deviceScalePx,
+                            visibleDoc.height() * deviceScalePx);
+    return true;
+}
+
+void DocumentViewport::drawPdfBackground(QPainter& painter, const Page* page, int pageIndex)
+{
+    PdfPageRef ref;
+    qreal scale = 0.0;
+    qreal deviceScale = 0.0;
+    QRectF visible;
+    if (!pdfPlanInputs(page, pageIndex, &ref, &scale, &visible, &deviceScale)) {
+        return;  // not resolvable: page colour only (already filled)
+    }
+
+    // Gesture snapshots only look up; while scrolling only the cheap base
+    // image is requested; once settled, exact tiles and the prefetch ring.
+    using Policy = PdfTileCache::RequestPolicy;
+    const Policy policy = m_gesture.isActive() ? Policy::None
+                        : isScrolling()        ? Policy::BaseOnly
+                                               : Policy::Full;
+    const PdfTileCache::DrawPlan plan = PdfTileCache::instance().planPage(
+        pdfRequesterId(), ref, scale, pdfTileStyle(), visible, policy,
+        std::abs(pageIndex - m_currentPageIndex), deviceScale);
+
+    const qreal ds = deviceScale;
+
+    // 1. Base image. Where exact tiles exist, anything drawn underneath is
+    //    pure overdraw (measured on the N4000: scroll paint p95 4 -> 8 ms at
+    //    300%), so the base only fills the visible cells still missing an
+    //    exact tile, or the whole page when it is the final image (zoomed
+    //    out, smoothed) or when no exact tile is resident yet.
+    if (!plan.base.isNull()) {
+        const QRectF pageLocal(QPointF(0, 0), page->size);
+        if (plan.baseIsFinal || plan.exact.isEmpty()) {
+            painter.save();
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, plan.baseIsFinal);
+            painter.drawPixmap(pageLocal, plan.base, QRectF(plan.base.rect()));
+            painter.restore();
+        } else if (!plan.missing.isEmpty()) {
+            // Base pixels per page device pixel.
+            const qreal kx = plan.base.width() / (page->size.width() * ds);
+            const qreal ky = plan.base.height() / (page->size.height() * ds);
+            for (const QRect& cell : plan.missing) {
+                painter.drawPixmap(QRectF(cell.x() / ds, cell.y() / ds, cell.width() / ds,
+                                          cell.height() / ds),
+                                   plan.base,
+                                   QRectF(cell.x() * kx, cell.y() * ky, cell.width() * kx,
+                                          cell.height() * ky));
             }
         }
-        m_pdfCache.removeAt(evictIndex);
     }
-    
-    m_pdfCache.append(entry);
-    m_cachedDpi = dpi;
-    
-    return pixmap;
+
+    // 2. Older-scale / other-style tiles, already mapped to this scale; only
+    //    those overlapping a cell that is still missing its exact tile.
+    for (const auto& placeholder : plan.placeholders) {
+        const QRectF& r = placeholder.first;
+        const bool needed = std::any_of(plan.missing.cbegin(), plan.missing.cend(),
+                                        [&r](const QRect& cell) { return r.intersects(QRectF(cell)); });
+        if (needed) {
+            painter.drawPixmap(QRectF(r.x() / ds, r.y() / ds, r.width() / ds, r.height() / ds),
+                               placeholder.second, QRectF(placeholder.second.rect()));
+        }
+    }
+
+    // 3. Exact tiles, 1:1. They carry devicePixelRatio = zoom x DPR and are
+    //    drawn at a point exactly like the stroke caches, so Qt rounds the
+    //    page's device origin identically for PDF and ink (no drift), and
+    //    adjacent tiles share whole-pixel edges (no seams, Q3.5).
+    for (const auto& tile : plan.exact) {
+        const QRect& r = tile.first;
+        const QPixmap& pm = tile.second;
+        const QPointF at(r.x() / ds, r.y() / ds);
+        if (qFuzzyCompare(pm.devicePixelRatio(), ds)) {
+            painter.drawPixmap(at, pm);
+        } else {
+            // Rendered for another viewport/screen at this scale: right size anyway.
+            painter.drawPixmap(QRectF(at, QSizeF(r.width() / ds, r.height() / ds)), pm,
+                               QRectF(pm.rect()));
+        }
+    }
 }
 
-void DocumentViewport::preloadPdfCache()
+void DocumentViewport::requestNeighbourPdfBases()
 {
-    // Debounce: restart timer on each call
-    // Actual preloading happens after user stops scrolling
-    if (m_pdfPreloadTimer) {
-        m_pdfPreloadTimer->start(PDF_PRELOAD_DELAY_MS);
-    }
-}
-
-void DocumentViewport::doAsyncPdfPreload()
-{
-    if (!m_document) {
+    if (!m_document || m_document->isEdgeless()) {
         return;
     }
-    
-    QVector<int> visible = visiblePages();
+    const QVector<int> visible = visiblePages();
     if (visible.isEmpty()) {
         return;
     }
-    
-    int first = visible.first();
-    int last = visible.last();
-    
-    // Pre-load buffer depends on layout mode:
-    // - Single column: ±1 page (above and below)
-    // - Two column: ±2 pages (1 row above + 1 row below = 4 pages)
-    int preloadBuffer = (m_layoutMode == LayoutMode::TwoColumn) ? 2 : 1;
-    
-    int preloadStart = qMax(0, first - preloadBuffer);
-    int preloadEnd = qMin(m_document->pageCount() - 1, last + preloadBuffer);
-    
-    qreal dpi = effectivePdfDpi();
-    
-    // Collect (sourceId, pdfPageNum) pairs that need preloading, resolving each page
-    // to its own PDF source so multi-source documents preload the correct backgrounds.
-    // renderPageNum is the index the provider actually uses: for a bundled source it
-    // is the compact mini-PDF index (via pageMap); otherwise it equals pdfPageNum.
-    struct PreloadItem { QString sourceId; int pdfPageNum; int renderPageNum; QString path; };
-    QList<PreloadItem> pagesToPreload;
-    {
-        QMutexLocker locker(&m_pdfCacheMutex);
-        for (int i = preloadStart; i <= preloadEnd; ++i) {
-            Page* page = m_document->page(i);
-            if (!page || page->backgroundType != Page::BackgroundType::PDF) {
-                continue;
-            }
-            int pdfPageNum = page->pdfPageNumber;
-            const QString sourceId = page->pdfSourceId;
-            
-            // Check if already cached
-            bool alreadyCached = false;
-            for (const PdfCacheEntry& entry : m_pdfCache) {
-                if (entry.matches(sourceId, pdfPageNum, dpi)) {
-                    alreadyCached = true;
-                    break;
-                }
-            }
-            if (alreadyCached) {
-                continue;
-            }
-            
-            QString path = m_document->pdfPathForSource(sourceId);
-            if (path.isEmpty()) {
-                continue;  // Source unavailable (will render placeholder synchronously)
-            }
-            const int renderPageNum = m_document->resolveSourcePageIndex(sourceId, pdfPageNum);
-            if (renderPageNum < 0) {
-                continue;  // Bundled source without this page mapped
-            }
-            pagesToPreload.append({ sourceId, pdfPageNum, renderPageNum, path });
+    // Q1.4: visible +-2 pages (+-4 in two-column, i.e. a row above and below).
+    const int range = (m_layoutMode == LayoutMode::TwoColumn) ? 4 : 2;
+    const int first = std::max(0, visible.first() - range);
+    const int last = std::min(m_document->pageCount() - 1, visible.last() + range);
+    const quint8 style = pdfTileStyle();
+    PdfTileCache& cache = PdfTileCache::instance();
+    for (int i = first; i <= last; ++i) {
+        if (visible.contains(i)) {
+            continue;  // visible pages request their base while painting
+        }
+        const PdfPageRef ref = pdfPageRefFor(m_document->page(i));
+        if (ref.isValid()) {
+            cache.requestBase(pdfRequesterId(), ref, style, std::abs(i - m_currentPageIndex));
         }
     }
-    
-    if (pagesToPreload.isEmpty()) {
-        return;  // All pages already cached
-    }
-    
-    // Launch async render for each page that needs caching
-    for (const PreloadItem& item : pagesToPreload) {
-        const QString sourceId = item.sourceId;
-        const int pdfPageNum = item.pdfPageNum;
-        const int renderPageNum = item.renderPageNum;
-        const QString pdfPath = item.path;
-        QFutureWatcher<QImage>* watcher = new QFutureWatcher<QImage>(this);
-        
-        // Track watcher for cleanup
-        m_activePdfWatchers.append(watcher);
-        
-        // THREAD SAFETY FIX: QPixmap must only be created on the main thread.
-        // The background thread returns QImage, and we convert to QPixmap here
-        // in the finished handler which runs on the main thread.
-        connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, sourceId, pdfPageNum, dpi]() {
-            // BUG-A006 FIX: Check if watcher was cancelled (e.g., by invalidatePdfCache)
-            // This happens when document/page changes while render is in progress
-            m_activePdfWatchers.removeOne(watcher);
-            
-            bool wasCancelled = watcher->isCanceled();
-            QImage pdfImage;
-            if (!wasCancelled) {
-                pdfImage = watcher->result();
-            }
-            delete watcher;
-            
-            if (wasCancelled) {
-                return;
-            }
-            
-            // Check if rendering failed
-            if (pdfImage.isNull()) {
-                return;
-            }
-            
-            // Guard against document changing between render start and signal delivery
-            if (!m_document) {
-                return;
-            }
+}
 
-            // Apply HSL lightness inversion for PDF dark mode
-            if (m_isDarkMode && m_pdfDarkModeEnabled) {
-                QVector<QRect> imgRegions;
-                if (!m_skipImageMasking) {
-                    imgRegions = m_document->pdfImageRegions(sourceId, pdfPageNum, dpi);
-                }
-                DarkModeUtils::invertImageLightness(pdfImage, imgRegions);
-            }
-
-            // SAFE: QPixmap::fromImage on main thread
-            QPixmap pixmap = QPixmap::fromImage(pdfImage);
-            
-            // Add to cache (thread-safe access to shared cache)
-            QMutexLocker locker(&m_pdfCacheMutex);
-            
-            // Check if already added (race condition prevention)
-            for (const PdfCacheEntry& entry : m_pdfCache) {
-                if (entry.matches(sourceId, pdfPageNum, dpi)) {
-                    return;  // Already cached by another path
-                }
-            }
-            
-            PdfCacheEntry entry;
-            entry.sourceId = sourceId;
-            entry.pageIndex = pdfPageNum;
-            entry.dpi = dpi;
-            entry.pixmap = pixmap;
-            
-            // Evict page FURTHEST from this page (smart eviction)
-            if (m_pdfCache.size() >= m_pdfCacheCapacity) {
-                int evictIndex = 0;
-                int maxDistance = -1;
-                for (int i = 0; i < m_pdfCache.size(); ++i) {
-                    int distance = qAbs(m_pdfCache[i].pageIndex - pdfPageNum);
-                    if (distance > maxDistance) {
-                        maxDistance = distance;
-                        evictIndex = i;
-                    }
-                }
-                m_pdfCache.removeAt(evictIndex);
-            }
-            
-            m_pdfCache.append(entry);
-            m_cachedDpi = dpi;
-            
-            // Trigger repaint to show newly cached page
-            update();
-        });
-        
-        // Background thread: render PDF to QImage (thread-safe)
-        // NOTE: QImage is explicitly documented as thread-safe for read operations
-        // and can be safely passed between threads.
-        QFuture<QImage> future = QtConcurrent::run([renderPageNum, dpi, pdfPath]() -> QImage {
-            // Use thread-local cached PDF provider to avoid re-opening the PDF
-            // for every page render. Each thread pool worker caches its own provider
-            // (keyed by resolved source path).
-            ThreadPdfCache& cache = s_threadPdfCache.localData();
-            PdfProvider* threadPdf = cache.getOrCreate(pdfPath);
-            if (!threadPdf || !threadPdf->isValid()) {
-                return QImage();  // Return null image on failure
-            }
-            
-            QImage result = threadPdf->renderPageToImage(renderPageNum, dpi);
-            threadPdf->trimStore();
-            return result;
-        });
-        
-        watcher->setFuture(future);
+void DocumentViewport::onPdfTilesReady(const QString& pdfPath, int pdfPage)
+{
+    if (!m_document || m_document->isEdgeless()) {
+        return;
     }
-    /*
-    if (!pagesToPreload.isEmpty()) {
-        qDebug() << "PDF async preload: started" << pagesToPreload.size() 
-                 << "background renders for pages" << pagesToPreload;
+    for (int pageIndex : visiblePages()) {
+        const PdfPageRef ref = pdfPageRefFor(m_document->page(pageIndex));
+        if (ref.pdfPage == pdfPage && ref.pdfPath == pdfPath) {
+            // Repaint just that page.
+            const QPointF pos = pagePosition(pageIndex);
+            const QSizeF size = m_document->pageSizeAt(pageIndex);
+            update(QRectF((pos - m_panOffset) * m_zoomLevel, size * m_zoomLevel)
+                       .toAlignedRect().intersected(rect()));
+        }
     }
-    */
 }
 
 void DocumentViewport::cancelAndWaitForBackgroundThreads()
 {
-    if (m_pdfPreloadTimer)
-        m_pdfPreloadTimer->stop();
-    for (QFutureWatcher<QImage>* watcher : m_activePdfWatchers) {
-        watcher->cancel();
-        watcher->waitForFinished();
-        delete watcher;
-    }
-    m_activePdfWatchers.clear();
-}
-
-void DocumentViewport::invalidatePdfCache()
-{
-    // Cancel pending async preloads
-    if (m_pdfPreloadTimer) {
-        m_pdfPreloadTimer->stop();
-    }
-    
-    // Cancel active background PDF render threads but don't wait (non-blocking).
-    // Watchers remain in m_activePdfWatchers so the destructor or
-    // cancelAndWaitForBackgroundThreads() can properly wait for them.
-    for (QFutureWatcher<QImage>* watcher : m_activePdfWatchers) {
-        watcher->cancel();
-    }
-    
-    // Thread-safe cache clear
-    QMutexLocker locker(&m_pdfCacheMutex);
-#ifdef SPEEDYNOTE_DEBUG
-    if (!m_pdfCache.isEmpty()) {
-        qDebug() << "PDF CACHE INVALIDATED: cleared" << m_pdfCache.size() << "entries";
-    }
-#endif
-    m_pdfCache.clear();
-    m_cachedDpi = 0;
-}
-
-void DocumentViewport::invalidatePdfCachePage(const QString& sourceId, int pageIndex)
-{
-    // Thread-safe page removal
-    QMutexLocker locker(&m_pdfCacheMutex);
-    m_pdfCache.erase(
-        std::remove_if(m_pdfCache.begin(), m_pdfCache.end(),
-                       [&sourceId, pageIndex](const PdfCacheEntry& entry) {
-                           return entry.pageIndex == pageIndex && entry.sourceId == sourceId;
-                       }),
-        m_pdfCache.end()
-    );
-}
-
-void DocumentViewport::updatePdfCacheCapacity()
-{
-    // Calculate visible page count
-    QVector<int> visible = visiblePages();
-    int visibleCount = static_cast<int>(visible.size());
-    
-    // Buffer: 3 pages for 1-column (1 above + 2 below or vice versa)
-    //         6 pages for 2-column (1 row above + 1 row below = 4, plus margin)
-    int buffer = (m_layoutMode == LayoutMode::TwoColumn) ? 6 : 3;
-    
-    // New capacity with minimum of 4
-    int newCapacity = qMax(4, visibleCount + buffer);
-    
-    // Thread-safe capacity update and eviction
-    // Acquire mutex BEFORE updating capacity to prevent race conditions
-    QMutexLocker locker(&m_pdfCacheMutex);
-    
-    // Only update if changed
-    if (m_pdfCacheCapacity != newCapacity) {
-        m_pdfCacheCapacity = newCapacity;
-        
-        // Immediately evict if over new capacity
-        evictFurthestCacheEntries();
-    }
-}
-
-void DocumentViewport::evictFurthestCacheEntries()
-{
-    // Must be called with m_pdfCacheMutex locked
-    
-    // Get reference page for distance calculation
-    int centerPage = m_currentPageIndex;
-    
-    // Evict furthest entries until within capacity
-    while (m_pdfCache.size() > m_pdfCacheCapacity) {
-        int evictIdx = 0;
-        int maxDistance = -1;
-        
-        for (int i = 0; i < m_pdfCache.size(); ++i) {
-            int dist = qAbs(m_pdfCache[i].pageIndex - centerPage);
-            if (dist > maxDistance) {
-                maxDistance = dist;
-                evictIdx = i;
-            }
-        }
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "PDF cache evict: page" << m_pdfCache[evictIdx].pageIndex 
-                 << "distance" << maxDistance << "new size" << (m_pdfCache.size() - 1);
-#endif
-        m_pdfCache.removeAt(evictIdx);
+    // Results go to the app-wide cache, never to this viewport, so there is
+    // nothing to wait for: just drop this viewport's queued/in-flight work.
+    if (PdfTileCache* cache = PdfTileCache::existingInstance()) {
+        cache->bumpGeneration(pdfRequesterId());
     }
 }
 
@@ -19721,6 +19478,34 @@ void DocumentViewport::stopBenchmark()
     m_perf.setEnabled(false);
 }
 
+#ifdef SPEEDYNOTE_BENCH
+bool DocumentViewport::benchmarkPdfVisibleReady() const
+{
+    // R2 tiles: a visible PDF page is final once its plan is complete (every
+    // visible exact tile resident, or the base image final when zoomed out).
+    // Lookup only: RequestPolicy::None never queues work.
+    if (!m_document) {
+        return false;
+    }
+    for (int pageIndex : visiblePages()) {
+        const Page* page = m_document->page(pageIndex);
+        PdfPageRef ref;
+        qreal scale = 0.0;
+        qreal deviceScale = 0.0;
+        QRectF visible;
+        if (!pdfPlanInputs(page, pageIndex, &ref, &scale, &visible, &deviceScale)) {
+            continue;  // no PDF on this page
+        }
+        if (!PdfTileCache::instance().planPage(pdfRequesterId(), ref, scale, pdfTileStyle(),
+                                                visible, PdfTileCache::RequestPolicy::None)
+                 .complete) {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
 int DocumentViewport::getPaintRate() const
 {
     return m_perf.stats(ViewportPerfMonitor::Bucket::All).frames;
@@ -19830,30 +19615,9 @@ void DocumentViewport::renderPage(QPainter& painter, Page* page, int pageIndex)
             break;
             
         case Page::BackgroundType::PDF:
-            // Render PDF page from cache (Task 1.3.6), resolving the page's own source.
-            if (page->pdfPageNumber >= 0) {
-                PdfProvider* prov = m_document->providerForSource(page->pdfSourceId);
-                // Skip pages whose original number can't be served by the resolved
-                // provider (e.g. a bundled source without the original PDF where the
-                // page isn't in the mini-PDF's page map). Rendering would return null
-                // and, since nulls aren't cached, retry on every repaint. Draw blank.
-                const int resolvedPage = m_document->resolveSourcePageIndex(page->pdfSourceId, page->pdfPageNumber);
-                if (prov && prov->isValid() && resolvedPage >= 0 && resolvedPage < prov->pageCount()) {
-                    qreal dpi = effectivePdfDpi();
-                    // SP2: never render synchronously while scrolling - draw the
-                    // cached pixmap if present, else fall back to the page
-                    // background (already filled above). The settle handler
-                    // renders the final visible pages once scrolling stops.
-                    QPixmap pdfPixmap = isScrolling()
-                        ? lookupCachedPdfPage(page->pdfSourceId, page->pdfPageNumber, dpi)
-                        : getCachedPdfPage(page->pdfSourceId, page->pdfPageNumber, dpi);
-                    
-                    if (!pdfPixmap.isNull()) {
-                        // Scale pixmap to fit page rect
-                        painter.drawPixmap(pageRect.toRect(), pdfPixmap);
-                    }
-                }
-            }
+            // R2 tiles: base image, placeholders and exact tiles from the
+            // app-wide PdfTileCache. Never renders on the GUI thread.
+            drawPdfBackground(painter, page, pageIndex);
             break;
             
         case Page::BackgroundType::Custom:
@@ -20440,29 +20204,6 @@ qreal DocumentViewport::minZoomForEdgeless() const
     return qMax(qMax(minZoomX, minZoomY), 0.1);
 }
 
-qreal DocumentViewport::effectivePdfDpi() const
-{
-    // Base DPI for 100% zoom on a 1x DPR screen
-    constexpr qreal baseDpi = 96.0;
-    
-    // Get device pixel ratio for high DPI support
-    // This handles Retina displays, Windows scaling (125%, 150%, 200%), etc.
-    // Qt caches this value internally, so calling it is very fast
-    qreal dpr = devicePixelRatioF();
-    
-    // Scale DPI with zoom level AND device pixel ratio for crisp rendering
-    // At zoom > 1.0, we want higher DPI to avoid pixelation
-    // At zoom < 1.0, we can use lower DPI to save memory/time
-    // On high DPI screens, we need extra resolution to match physical pixels
-    // 
-    // Example: 200% Windows scaling (dpr=2.0) at zoom 1.0 → 192 DPI
-    // Example: 100% scaling (dpr=1.0) at zoom 2.0 → 192 DPI
-    qreal scaledDpi = baseDpi * m_zoomLevel * dpr;
-    
-    // Cap at reasonable maximum (300 DPI is print quality)
-    // This prevents excessive memory usage at very high zoom on high DPI screens
-    return qMin(scaledDpi, 300.0);
-}
 
 // ===== Private Methods =====
 
