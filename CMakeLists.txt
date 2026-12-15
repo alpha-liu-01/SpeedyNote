@@ -10,7 +10,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # ============================================================================
 option(ENABLE_DEBUG_OUTPUT "Enable verbose debug output (qDebug prints)" OFF)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer + LeakSanitizer for memory debugging" OFF)
-option(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR "Enable Windows Ink handwriting recognition (requires Windows 10 1703+)" OFF)
+# Windows Ink OCR defaults to ON for 64-bit Qt6 Windows builds and can be turned
+# off with -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=OFF (e.g. on toolchains where
+# cppwinrt does not build). USE_QT5 is declared further down, but a -DUSE_QT5=ON
+# given on the command line is already in the cache at this point.
+if(WIN32 AND NOT USE_QT5 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT ON)
+else()
+    set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT OFF)
+endif()
+option(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR "Enable Windows Ink handwriting recognition (requires Windows 10 1703+, 64-bit Qt6)" ${_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT})
 option(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR "Enable ML Kit Digital Ink OCR (Android/iOS)" OFF)
 option(SPEEDYNOTE_ENABLE_VISION_OCR "Enable Apple Vision OCR (macOS)" OFF)
 option(SPEEDYNOTE_ENABLE_PADDLE_OCR "Enable PaddleOCR raster OCR (Linux, via vendored ONNX Runtime)" OFF)
@@ -158,12 +167,12 @@ if(WIN32)
     endif()
     # Poppler removed - using MuPDF exclusively for PDF rendering
 
-    # Auto-enable Windows Ink OCR on 64-bit Qt6 Windows builds
-    if(NOT USE_QT5 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-        set(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR ON CACHE BOOL "" FORCE)
-        message(STATUS "Windows Ink OCR: ENABLED (64-bit Qt6 Windows)")
+    # Windows Ink OCR: the default (ON for 64-bit Qt6) is set with the option at
+    # the top of this file; -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=ON/OFF overrides it.
+    if(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR)
+        message(STATUS "Windows Ink OCR: ENABLED")
     else()
-        message(STATUS "Windows Ink OCR: DISABLED (requires 64-bit Qt6)")
+        message(STATUS "Windows Ink OCR: DISABLED")
     endif()
 
     # MuPDF for PDF export
