@@ -945,8 +945,10 @@ QVector<QRectF> MuPdfProvider::imageRegionsPt(int pageIndex) const
         return {};
     }
 
-    // Page space -> relative to the page's top-left corner (bounds are usually
-    // at 0,0, but not for every PDF).
+    // Page space -> relative to the page's top-left corner. For PDFs MuPDF
+    // already puts the bounds at (0,0) (MediaBox/CropBox offsets and rotation
+    // are folded into the page transform); subtracting keeps the contract for
+    // any other document type too.
     result.reserve(rects.size());
     for (const fz_rect& r : rects) {
         result.append(QRectF(r.x0 - boundsPt.left(), r.y0 - boundsPt.top(),
@@ -1030,6 +1032,12 @@ QVector<PdfTextBox> MuPdfProvider::textBoxes(int pageIndex) const
     
     fz_try(m_ctx) {
         page = fz_load_page(m_ctx, m_doc, pageIndex);
+        // The contract is "relative to the page's top-left corner" (as for
+        // imageRegionsPt() and links()). For PDFs MuPDF's bounds already start
+        // at (0,0) -- box offsets and rotation are folded into the page
+        // transform -- so this is a no-op there; it keeps the contract for
+        // any other document type MuPDF can open.
+        const fz_rect pageBounds = fz_bound_page(m_ctx, page);
         
         // Extract text with positions
         fz_stext_options opts = {0};
@@ -1065,7 +1073,8 @@ QVector<PdfTextBox> MuPdfProvider::textBoxes(int pageIndex) const
                 for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
                     // Get character rectangle
                     fz_rect r = fz_rect_from_quad(ch->quad);
-                    QRectF charRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+                    QRectF charRect(r.x0 - pageBounds.x0, r.y0 - pageBounds.y0,
+                                    r.x1 - r.x0, r.y1 - r.y0);
                     
                     QChar qch(ch->c);
                     if (qch.isSpace()) {

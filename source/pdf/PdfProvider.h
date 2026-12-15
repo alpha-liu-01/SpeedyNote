@@ -76,10 +76,9 @@
  *   (charBoundingBoxes.size() == text.length()). Consumers fall back to
  *   boundingBox when it is missing, at word precision.
  *
- * Coordinates: points, Y down. MuPdfProvider returns MuPDF page space, which
- * equals "relative to the page's top-left corner" whenever the page bounds
- * start at (0,0) -- true for almost every PDF (imageRegionsPt() and links()
- * subtract the bounds origin; text boxes currently do not).
+ * Coordinates: points relative to the page's top-left corner, Y down (the
+ * same frame as imageRegionsPt() and pageSize(); a backend whose page space
+ * has another origin subtracts it).
  */
 struct PdfTextBox {
     QString text;           ///< The text content (a word, or one CJK character)

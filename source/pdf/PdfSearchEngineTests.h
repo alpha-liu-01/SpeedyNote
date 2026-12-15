@@ -15,6 +15,7 @@
 // ============================================================================
 
 #include "PdfSearchEngine.h"
+#include "MuPdfProvider.h"
 #include "MuPdfLocks.h"
 #include "../core/Document.h"
 #include "../core/Page.h"
@@ -31,6 +32,7 @@
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
+#include <cmath>
 #include <memory>
 
 namespace PdfSearchEngineTests {
@@ -69,6 +71,51 @@ inline bool writeTextPdf(const QString& path)
             pdf_drop_obj(ctx, resources);
             fz_drop_buffer(ctx, contents);
         }
+        pdf_save_document(ctx, doc, path.toUtf8().constData(), nullptr);
+    }
+    fz_always(ctx) {
+        pdf_drop_obj(ctx, fontRef);
+        fz_drop_font(ctx, font);
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx) {
+        ok = false;
+    }
+    fz_drop_context(ctx);
+    return ok;
+}
+
+/// One page whose MediaBox does not start at (0,0) -- [100 200 712 992] -- with
+/// "needle" drawn 72 pt from the left edge and its baseline 92 pt below the top.
+/// (MuPDF folds the MediaBox offset into the page transform, so this checks the
+/// coordinate contract end to end rather than the provider's own subtraction.)
+inline bool writeOffsetOriginPdf(const QString& path)
+{
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    if (!ctx) {
+        return false;
+    }
+    bool ok = true;
+    pdf_document* doc = nullptr;
+    fz_font* font = nullptr;
+    pdf_obj* fontRef = nullptr;
+    fz_var(doc);
+    fz_var(font);
+    fz_var(fontRef);
+    fz_try(ctx) {
+        doc = pdf_create_document(ctx);
+        font = fz_new_base14_font(ctx, "Helvetica");
+        fontRef = pdf_add_simple_font(ctx, doc, font, PDF_SIMPLE_ENCODING_LATIN);
+        pdf_obj* resources = pdf_new_dict(ctx, doc, 1);
+        pdf_obj* fonts = pdf_dict_put_dict(ctx, resources, PDF_NAME(Font), 1);
+        pdf_dict_puts(ctx, fonts, "F1", fontRef);
+        fz_buffer* contents = fz_new_buffer(ctx, 64);
+        fz_append_string(ctx, contents, "BT /F1 24 Tf 172 900 Td (needle) Tj ET\n");
+        pdf_obj* page = pdf_add_page(ctx, doc, fz_make_rect(100, 200, 712, 992), 0, resources, contents);
+        pdf_insert_page(ctx, doc, -1, page);
+        pdf_drop_obj(ctx, page);
+        pdf_drop_obj(ctx, resources);
+        fz_drop_buffer(ctx, contents);
         pdf_save_document(ctx, doc, path.toUtf8().constData(), nullptr);
     }
     fz_always(ctx) {
@@ -207,6 +254,33 @@ inline bool runAllTests()
         ok &= check(none.completed && none.total == 0, "a word that is nowhere finds nothing");
         engine.cancelAndWait();
         engine.setDocument(nullptr);
+    }
+
+    // ----- Text boxes are relative to the page's top-left corner -----
+    {
+        const QString offsetPath = dir.filePath(QStringLiteral("offset.pdf"));
+        if (!writeOffsetOriginPdf(offsetPath)) {
+            qDebug() << "  FAIL could not write the offset-origin PDF";
+            return false;
+        }
+        MuPdfProvider pdf(offsetPath);
+        const QVector<PdfTextBox> boxes = pdf.textBoxes(0);
+        const PdfTextBox* needle = nullptr;
+        for (const PdfTextBox& box : boxes) {
+            if (box.text == QStringLiteral("needle")) {
+                needle = &box;
+            }
+        }
+        const QRectF pageRect(QPointF(0, 0), pdf.pageSize(0));
+        const bool placed = needle && std::abs(needle->boundingBox.left() - 72.0) < 2.0
+                            && needle->boundingBox.top() > 60.0 && needle->boundingBox.bottom() < 100.0
+                            && pageRect.contains(needle->boundingBox)
+                            && needle->charBoundingBoxes.size() == needle->text.size()
+                            && std::abs(needle->charBoundingBoxes.first().left() - 72.0) < 2.0;
+        if (needle && !placed) {
+            qDebug() << "     needle box" << needle->boundingBox << "page" << pageRect;
+        }
+        ok &= check(placed, "text boxes: relative to the page's top-left on a page whose MediaBox does not start at (0,0)");
     }
 
     // ----- Edgeless: a tile in memory -----
