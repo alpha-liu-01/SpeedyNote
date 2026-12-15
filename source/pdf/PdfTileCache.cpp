@@ -83,10 +83,18 @@ void PdfTileStore::setBudgets(qint64 detailBytes, qint64 baseBytes)
 
 void PdfTileStore::markPageCurrent(const QString& path, int page, qint64 scaleKey, quint8 style)
 {
+    const qint64 nowMs = now();
+    // Bound the map: a page not shown for kRecentPageMs ranks exactly like an
+    // absent one (evictionClass), so old entries can go.
+    if (m_pages.size() > 512) {
+        for (auto it = m_pages.begin(); it != m_pages.end();) {
+            it = nowMs - it->shownMs > kRecentPageMs ? m_pages.erase(it) : std::next(it);
+        }
+    }
     PageState& state = m_pages[PageId(path, page)];
     state.scaleKey = scaleKey;
     state.style = style;
-    state.shownMs = now();
+    state.shownMs = nowMs;
 }
 
 const QPixmap* PdfTileStore::find(const PdfTileKey& key, bool touch, bool pin)
@@ -312,7 +320,9 @@ PdfTileCache& PdfTileCache::instance()
 {
     QPointer<PdfTileCache>& s_instance = instancePointer();
     if (!s_instance) {
-        // Parented to the application so the pixmaps die before QGuiApplication.
+        // main() deletes it right after the event loop, while the GUI platform
+        // still exists (stops the workers, frees the pixmaps). The application
+        // parent is only a fallback for paths that skip that (tests, early exits).
         s_instance = new PdfTileCache(QCoreApplication::instance());
     }
     return *s_instance;
@@ -670,7 +680,14 @@ void PdfTileCache::onRendered(PdfTileResult result)
     if (result.job.pdfEpoch != m_pdfEpochs.value(result.job.key.path, 0)) {
         return;  // the PDF was dropped/relinked while this rendered
     }
-    if (result.aborted || result.image.isNull()) {
+    if (result.aborted) {
+        // Another viewport may still want this tile: its request was a no-op
+        // while the job was in flight. Let viewports showing the page re-plan
+        // (the job is already finished, so a re-request queues it afresh).
+        emit tilesReady(result.job.key.path, result.job.key.page);
+        return;
+    }
+    if (result.image.isNull()) {
         return;
     }
     ++m_rendered;

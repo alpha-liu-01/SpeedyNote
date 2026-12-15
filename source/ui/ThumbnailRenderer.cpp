@@ -11,8 +11,8 @@
 #include <QDebug>
 
 // Thread-local cached PDF provider (keyed by resolved source path) so worker
-// threads never touch the Document's lazy provider map. Mirrors the same pattern
-// used by DocumentViewport's async PDF preload.
+// threads never touch the Document's lazy provider map (the same idea as the
+// PDF tile workers' per-thread providers in PdfTileWorker.cpp).
 namespace {
 struct ThumbPdfCache {
     QString pdfPath;

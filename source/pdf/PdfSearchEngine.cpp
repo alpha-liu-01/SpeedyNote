@@ -180,10 +180,11 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchPage(int pageIndex,
     if (m_document->pdfBindingForNotebookPage(pageIndex, srcId, pdfPageIdx)) {
         // Provider is pre-opened on the main thread (ensureAllPdfProvidersLoaded);
         // here we only read the cached provider from the worker thread.
-        const PdfProvider* pdf = m_document->providerForSource(srcId);
         // Translate the original page number to the provider's index (bundled sources
-        // remap into a compact mini-PDF via pageMap).
+        // remap into a compact mini-PDF via pageMap). Resolve first: it may drop a
+        // provider whose PDF changed on disk.
         const int providerPage = m_document->resolveSourcePageIndex(srcId, pdfPageIdx);
+        const PdfProvider* pdf = m_document->providerForSource(srcId);
         QVector<PdfTextBox> textBoxes = (pdf && pdf->supportsTextExtraction() && providerPage >= 0)
             ? pdf->textBoxes(providerPage) : QVector<PdfTextBox>();
         if (!textBoxes.isEmpty()) {

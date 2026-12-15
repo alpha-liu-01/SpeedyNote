@@ -235,8 +235,6 @@ struct UndoAction {
 #include <QColor>
 #include <QElapsedTimer>
 #include <QTimer>
-#include <QMutex>
-#include <QFutureWatcher>
 // Forward declarations
 class QPaintEvent;
 class QResizeEvent;
@@ -461,10 +459,10 @@ public:
     /**
      * @brief Drop this viewport's queued PDF tile requests and abort its
      *        in-flight renders (R2). Results go to the app-wide PdfTileCache,
-     *        never to the viewport, so nothing has to be waited for; kept as
-     *        the call MainWindow makes before a document goes away.
+     *        never to the viewport, so nothing has to be waited for. MainWindow
+     *        calls it before a document goes away.
      */
-    void cancelAndWaitForBackgroundThreads();
+    void cancelPdfTileRequests();
     
     /**
      * @brief Get the currently displayed document.
@@ -1074,9 +1072,6 @@ public:
      */
     bool isBenchmarking() const { return m_perf.isEnabled(); }
     
-    /**
-     * @brief Get rolling paint statistics for one class of frames.
-     */
 #ifdef SPEEDYNOTE_BENCH
     // ===== Benchmark hooks (ENABLE_BENCHMARK builds only) =====
 
@@ -1087,7 +1082,7 @@ public:
     }
 
     /// True when every visible PDF page is drawn at its final resolution
-    /// (nothing better is pending). Implementation depends on the PDF cache.
+    /// (nothing better is pending), per the PdfTileCache plans.
     bool benchmarkPdfVisibleReady() const;
 
     /// Zoom about a viewport point, exactly as Ctrl+wheel does.
@@ -1127,6 +1122,9 @@ public:
     void setBenchmarkTag(int tag) { m_benchTag = tag; }
 #endif
 
+    /**
+     * @brief Get rolling paint statistics for one class of frames.
+     */
     ViewportPerfMonitor::Stats perfStats(ViewportPerfMonitor::Bucket bucket) const
     {
         return m_perf.stats(bucket);
@@ -2603,7 +2601,8 @@ public slots:
     /**
      * @brief True while the immediate-pan route (wheel/touchpad/scroll-bar) is
      * actively scrolling, i.e. within SCROLL_SETTLE_MS of the last scroll event.
-     * Used to defer heavy housekeeping (and, in SP2, synchronous rendering).
+     * Used to defer heavy housekeeping and to request only PDF base images
+     * while scrolling (exact tiles follow at settle).
      */
     bool isScrolling() const { return m_scrollActive; }
     
@@ -4094,11 +4093,11 @@ private:
      * every wheel/touchpad/scroll-bar event instead of preloading/evicting.
      *
      * @param steppedScroll True for a discrete mouse-wheel step. On the Qt5
-     *        build such steps skip the SP2 "cache-only while scrolling" gate so
-     *        the freshly revealed page renders synchronously (its pre-SP2, and
-     *        still instant, behavior) instead of flashing blank until the settle
-     *        timer fires. Continuous sources (scroll-bar drag, touchpad) keep
-     *        the deferred path. On Qt6 this flag is ignored (behavior unchanged).
+     *        build such steps are not marked as scrolling, so the revealed page
+     *        requests its exact PDF tiles at once (asynchronously) instead of
+     *        only its base image until the settle timer fires. Continuous
+     *        sources (scroll-bar drag, touchpad) keep the base-only path. On
+     *        Qt6 this flag is ignored.
      */
     void onScrollActivity(bool steppedScroll = false);
 

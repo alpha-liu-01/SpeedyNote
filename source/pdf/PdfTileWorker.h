@@ -79,7 +79,6 @@ public:
     /// The job for @p key finished (rendered, failed or aborted).
     void finished(const PdfTileKey& key);
 
-    quint64 generation(quintptr requester) const;
     /// Drop the requester's queued jobs and abort its in-flight ones.
     void bumpGeneration(quintptr requester);
     void dropPdf(const QString& path);
@@ -124,20 +123,16 @@ public:
     /// Start pool threads for queued work (up to maxThreads()).
     void kick();
     int maxThreads() const { return m_maxThreads; }
-    /// Wait until no job is queued or running (tests).
-    bool waitIdle(int timeoutMs);
 
     /// Forget cached image regions of a PDF (dropPdf).
     static void forgetPdf(const QString& path);
     /// Count of renders that ran on the GUI thread (must be 0).
     static int guiThreadRenders();
 
-    /// Render one job synchronously on the calling thread (used by the pool;
-    /// exposed for tests).
-    static QImage render(const PdfTileJob& job, PdfRenderCancel* cancel);
-
 private:
     void runLoop();
+    /// Render one job synchronously on the calling (pool) thread.
+    static QImage render(const PdfTileJob& job, PdfRenderCancel* cancel);
 
     PdfTileScheduler m_scheduler;
     std::function<void(PdfTileResult)> m_deliver;

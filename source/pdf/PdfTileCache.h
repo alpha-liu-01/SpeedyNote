@@ -308,9 +308,6 @@ public:
 
     Stats stats() const;
 
-    /// For tests: run the store with a fake clock.
-    PdfTileStore& storeForTests() { return m_store; }
-
 signals:
     /// A tile or base image of this PDF page arrived (GUI thread).
     void tilesReady(const QString& pdfPath, int pdfPage);

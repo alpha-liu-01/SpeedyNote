@@ -37,8 +37,6 @@
 #include <QNativeGestureEvent>  // macOS trackpad pinch-to-zoom
 #include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
 #include <QtMath>     // For qPow
-#include <QtConcurrent>   // For async PDF rendering
-#include <QThreadStorage> // For thread-local PDF provider caching
 #include <cmath>      // For std::floor, std::ceil
 #include <algorithm>  // For std::remove_if
 #include <limits>
@@ -1251,28 +1249,28 @@ void DocumentViewport::setPanOffset(QPointF offset, bool steppedScroll)
     emit panChanged(m_panOffset);
     emitScrollFractions();
     
-    // SP1: defer the heavy housekeeping (PDF preload, stroke-cache preload, tile
-    // eviction) to onScrollSettled() so it runs once ~SCROLL_SETTLE_MS after the
-    // user stops scrolling instead of on every wheel/touchpad event.
+    // SP1: defer the heavy housekeeping (neighbour PDF bases, stroke-cache
+    // preload, tile eviction) to onScrollSettled() so it runs once
+    // ~SCROLL_SETTLE_MS after the user stops scrolling instead of on every
+    // wheel/touchpad event.
     onScrollActivity(steppedScroll);
 }
 
 void DocumentViewport::onScrollActivity(bool steppedScroll)
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    // Qt6: behavior unchanged - always gate rendering to cache-only while
-    // scrolling (SP2). The discrete-step distinction below is Qt5-only.
+    // Qt6: while scrolling, PDF pages request only their base image
+    // (RequestPolicy::BaseOnly); exact tiles follow at settle. The
+    // discrete-step distinction below is Qt5-only.
     Q_UNUSED(steppedScroll);
     m_scrollActive = true;
 #else
-    // Qt5: a discrete mouse-wheel step renders synchronously (its pre-SP2, still
-    // instant, behavior). Under SP2 the cache-only-while-scrolling gate leaves
-    // the newly revealed page blank until the settle timer fires ~SCROLL_SETTLE_MS
-    // later; on the Qt5 build the adjacent-page async preload does not fill the
-    // cache in time, so every notch flashes blank and stalls. Do NOT mark the
-    // stepped route active so paintEvent requests exact PDF tiles at once
-    // (R2: still asynchronous, never rendered on the GUI thread). Continuous sources (scroll-bar drag, touchpad pixel-delta) keep the
-    // deferred cache-only path. Heavy housekeeping stays deferred either way.
+    // Qt5: a discrete mouse-wheel step does NOT mark the route active, so
+    // paintEvent requests exact PDF tiles at once (RequestPolicy::Full, still
+    // asynchronous) instead of waiting ~SCROLL_SETTLE_MS for the settle timer
+    // after every notch. Continuous sources (scroll-bar drag, touchpad
+    // pixel-delta) keep the base-only path. Heavy housekeeping stays deferred
+    // either way.
     m_scrollActive = steppedScroll ? false : true;
 #endif
     if (m_scrollSettleTimer) {
@@ -1293,8 +1291,8 @@ void DocumentViewport::onScrollSettled()
     preloadStrokeCaches();
     evictDistantTiles();
 
-    // Final clean repaint (matters in SP2, where painting draws cache-only
-    // while scrolling and needs one repaint to show freshly rendered pages).
+    // Final repaint: with scrolling over, it requests the visible pages' exact
+    // tiles and the prefetch ring (only base images were requested meanwhile).
     update();
 }
 
@@ -5365,7 +5363,7 @@ void DocumentViewport::onPdfTilesReady(const QString& pdfPath, int pdfPage)
     }
 }
 
-void DocumentViewport::cancelAndWaitForBackgroundThreads()
+void DocumentViewport::cancelPdfTileRequests()
 {
     // Results go to the app-wide cache, never to this viewport, so there is
     // nothing to wait for: just drop this viewport's queued/in-flight work.
@@ -6226,8 +6224,8 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
     m_eraserSweepValid = false;
     // Note: Don't clear m_lastPointerPos - keep it for eraser cursor during hover
     
-    // Pre-load stroke caches after interaction (but NOT PDF cache - it causes thrashing during rapid strokes)
-    // PDF cache is preloaded during scroll/zoom, not during drawing
+    // Pre-load stroke caches after interaction. Neighbour PDF bases are
+    // requested on scroll/zoom settle, not here (no churn during rapid strokes).
     preloadStrokeCaches();
     
     update();
@@ -14186,8 +14184,9 @@ void DocumentViewport::loadTextBoxesForPage(int pageIndex)
     if (!m_document->pdfBindingForNotebookPage(pageIndex, srcId, pdfPageIdx)) {
         return;
     }
-    const PdfProvider* pdf = m_document->providerForSource(srcId);
+    // Resolve first: it may drop a provider whose PDF changed on disk.
     const int providerPage = m_document->resolveSourcePageIndex(srcId, pdfPageIdx);
+    const PdfProvider* pdf = m_document->providerForSource(srcId);
     if (!pdf || !pdf->supportsTextExtraction() || providerPage < 0) {
         return;
     }
@@ -14235,8 +14234,9 @@ void DocumentViewport::loadLinksForPage(int pageIndex)
     if (!m_document->pdfBindingForNotebookPage(pageIndex, srcId, pdfPageIdx)) {
         return;
     }
-    const PdfProvider* pdf = m_document->providerForSource(srcId);
+    // Resolve first: it may drop a provider whose PDF changed on disk.
     const int providerPage = m_document->resolveSourcePageIndex(srcId, pdfPageIdx);
+    const PdfProvider* pdf = m_document->providerForSource(srcId);
     if (!pdf || !pdf->supportsLinks() || providerPage < 0) {
         return;
     }

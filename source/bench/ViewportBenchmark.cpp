@@ -272,8 +272,8 @@ QVector<PdfTextBox> textBoxesOf(Document& doc, int pageIndex, QSizeF* pageSizePt
     if (!page || page->backgroundType != Page::BackgroundType::PDF || page->pdfPageNumber < 0) {
         return {};
     }
-    PdfProvider* provider = doc.providerForSource(page->pdfSourceId);
     const int pdfPage = doc.resolveSourcePageIndex(page->pdfSourceId, page->pdfPageNumber);
+    PdfProvider* provider = doc.providerForSource(page->pdfSourceId);
     if (!provider || pdfPage < 0) {
         return {};
     }

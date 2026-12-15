@@ -772,8 +772,8 @@ public:
     /**
      * @brief PDF tile entry points (R2) must be safe without any PDF.
      */
-    static bool testPdfCache() {
-        printf("  testPdfCache... ");
+    static bool testPdfTilesWithoutPdf() {
+        printf("  testPdfTilesWithoutPdf... ");
         
         DocumentViewport viewport;
         viewport.resize(800, 600);
@@ -783,7 +783,7 @@ public:
         // Without a PDF, tile operations should not crash or resolve anything
         viewport.notifyPdfChanged();
         viewport.requestNeighbourPdfBases();
-        viewport.cancelAndWaitForBackgroundThreads();
+        viewport.cancelPdfTileRequests();
         if (viewport.pdfPageRefFor(doc->page(0)).isValid()) {
             printf("FAILED: a non-PDF page resolved to a PDF page\n");
             return false;
@@ -7415,7 +7415,7 @@ public:
         runTest(testPageHitDetection, "testPageHitDetection");
         runTest(testVisiblePages, "testVisiblePages");
         runTest(testScrollFractions, "testScrollFractions");
-        runTest(testPdfCache, "testPdfCache");
+        runTest(testPdfTilesWithoutPdf, "testPdfTilesWithoutPdf");
         runTest(testPdfTilesInViewport, "testPdfTilesInViewport");
         runTest(testPdfTilesEdgeCases, "testPdfTilesEdgeCases");
         runTest(testPdfTilesSharpOneToOne, "testPdfTilesSharpOneToOne");

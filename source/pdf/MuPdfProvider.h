@@ -66,8 +66,6 @@ public:
     
     // ===== Rendering =====
     QImage renderPageToImage(int pageIndex, qreal dpi) const override;
-    QImage renderPageRegionToImage(int pageIndex, qreal dpi,
-                                   const QRectF& clipRegionPt) const override;
     QVector<QRect> imageRegions(int pageIndex, qreal dpi) const override;
     QVector<QRectF> imageRegionsPt(int pageIndex) const override;
     void trimStore() const override;
@@ -151,7 +149,7 @@ private:
         double imageMp = 0.0;
     };
     mutable TileTrace m_trace;
-    mutable bool m_pageTreeLoaded = false;  ///< warmUp() done (page-tree index built)
+    mutable bool m_warmedUp = false;  ///< warmUp() done (page-tree map built)
     mutable int m_prewarmedPage = -1;
     mutable float m_prewarmedScale = 0.0f;
 

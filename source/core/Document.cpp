@@ -1070,13 +1070,15 @@ QImage Document::renderPdfPageToImage(int pageIndex, qreal dpi) const
 
 QImage Document::renderPdfPageToImage(const QString& sourceId, int pageIndex, qreal dpi) const
 {
-    PdfProvider* provider = providerForSource(sourceId);
-    if (!provider || !provider->isValid()) {
-        return QImage();
-    }
+    // Resolve BEFORE taking the provider: resolveSourcePageIndex() validates the
+    // file and drops a provider whose PDF changed on disk.
     // pageIndex is the ORIGINAL page number; a bundled source needs its mini-PDF index.
     const int providerPage = resolveSourcePageIndex(sourceId, pageIndex);
     if (providerPage < 0) {
+        return QImage();
+    }
+    PdfProvider* provider = providerForSource(sourceId);
+    if (!provider || !provider->isValid()) {
         return QImage();
     }
     return provider->renderPageToImage(providerPage, dpi);
@@ -1091,22 +1093,6 @@ QPixmap Document::renderPdfPageToPixmap(int pageIndex, qreal dpi) const
     return provider->renderPageToPixmap(pageIndex, dpi);
 }
 
-QImage Document::renderPdfPageRegionToImage(const QString& sourceId, int pageIndex, qreal dpi,
-                                            const QRectF& clipRegionPt) const
-{
-    PdfProvider* provider = providerForSource(sourceId);
-    if (!provider || !provider->isValid()) {
-        return QImage();
-    }
-    // Same original->provider page mapping as the whole-page path: a bundled
-    // source is served by a mini-PDF whose indices differ from the original ones.
-    const int providerPage = resolveSourcePageIndex(sourceId, pageIndex);
-    if (providerPage < 0) {
-        return QImage();
-    }
-    return provider->renderPageRegionToImage(providerPage, dpi, clipRegionPt);
-}
-
 QVector<QRect> Document::pdfImageRegions(int pageIndex, qreal dpi) const
 {
     return pdfImageRegions(QString(), pageIndex, dpi);
@@ -1114,12 +1100,14 @@ QVector<QRect> Document::pdfImageRegions(int pageIndex, qreal dpi) const
 
 QVector<QRect> Document::pdfImageRegions(const QString& sourceId, int pageIndex, qreal dpi) const
 {
-    PdfProvider* provider = providerForSource(sourceId);
-    if (!provider || !provider->isValid()) {
-        return {};
-    }
+    // Resolve BEFORE taking the provider: resolveSourcePageIndex() validates the
+    // file and drops a provider whose PDF changed on disk.
     const int providerPage = resolveSourcePageIndex(sourceId, pageIndex);
     if (providerPage < 0) {
+        return {};
+    }
+    PdfProvider* provider = providerForSource(sourceId);
+    if (!provider || !provider->isValid()) {
         return {};
     }
     return provider->imageRegions(providerPage, dpi);
@@ -1156,12 +1144,14 @@ QSizeF Document::pdfPageSize(int pageIndex) const
 
 QSizeF Document::pdfPageSize(const QString& sourceId, int pageIndex) const
 {
-    PdfProvider* provider = providerForSource(sourceId);
-    if (!provider || !provider->isValid()) {
-        return QSizeF();
-    }
+    // Resolve BEFORE taking the provider: resolveSourcePageIndex() validates the
+    // file and drops a provider whose PDF changed on disk.
     const int providerPage = resolveSourcePageIndex(sourceId, pageIndex);
     if (providerPage < 0) {
+        return QSizeF();
+    }
+    PdfProvider* provider = providerForSource(sourceId);
+    if (!provider || !provider->isValid()) {
         return QSizeF();
     }
     return provider->pageSize(providerPage);

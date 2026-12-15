@@ -321,10 +321,10 @@ namespace {
 /**
  * @brief The pixel/axis budget for a single rasterisation.
  *
- * Guards the raster backend against pathological page or region geometries.
- * It is applied to whatever is being rasterised -- a whole page in the
- * non-tiled path, one visible region in the tiled path -- so the tiled path can
- * afford a much higher DPI without ever approaching this ceiling.
+ * Guards the raster backend against pathological page geometries. It is
+ * applied to whatever is being rasterised -- a whole page (thumbnails, export)
+ * or one tile (renderTile) -- so tiles can use any zoom without ever
+ * approaching this ceiling.
  */
 constexpr int    kMaxRasterAxis   = 30000;              // raster-backend safe
 constexpr qint64 kMaxRasterPixels = 64LL * 1024 * 1024; // ~64 MP (~256 MB BGRA)
@@ -400,6 +400,9 @@ QImage MuPdfProvider::renderPageToImage(int pageIndex, qreal dpi) const
     fz_page* page = nullptr;
     fz_pixmap* pix = nullptr;
     fz_device* dev = nullptr;
+    fz_var(page);  // assigned in fz_try, dropped in fz_always
+    fz_var(pix);
+    fz_var(dev);
     QImage result;
     
     fz_try(m_ctx) {
@@ -416,12 +419,10 @@ QImage MuPdfProvider::renderPageToImage(int pageIndex, qreal dpi) const
         fz_rect bounds = fz_bound_page(m_ctx, page);
         fz_irect bbox = fz_round_rect(fz_transform_rect(bounds, ctm));
         
-        // Bounds guard. Render DPI is already capped upstream (effectivePdfDpi()
-        // caps at 300 DPI), so a full-page render is inherently memory-bounded by
-        // the page's physical size. We only reject degenerate bounds and
-        // genuinely pathological (poster-sized) pages here. The previous per-axis
-        // 10000 px limit wrongly blanked tall/narrow pages (e.g. 2112 x 10328) at
-        // >120% zoom; we keep full resolution so clarity is preserved.
+        // Bounds guard. Whole-page renders come from thumbnails and export,
+        // which pick modest DPIs; only degenerate bounds and genuinely
+        // pathological (poster-sized) pages are rejected here. A per-axis
+        // 10000 px limit used to blank tall/narrow pages (e.g. 2112 x 10328).
         const int imgWidth  = bbox.x1 - bbox.x0;
         const int imgHeight = bbox.y1 - bbox.y0;
         if (!rasterWithinBudget(imgWidth, imgHeight)) {
@@ -450,7 +451,6 @@ QImage MuPdfProvider::renderPageToImage(int pageIndex, qreal dpi) const
         pixmapToQImageInto(m_ctx, pix, result);
     }
     fz_always(m_ctx) {
-        // Drop the device here too: a throw from fz_run_page() used to leak it.
         if (dev) fz_drop_device(m_ctx, dev);
         if (pix) fz_drop_pixmap(m_ctx, pix);
         if (page) fz_drop_page(m_ctx, page);
@@ -461,99 +461,6 @@ QImage MuPdfProvider::renderPageToImage(int pageIndex, qreal dpi) const
         return QImage();
     }
     
-    return result;
-}
-
-QImage MuPdfProvider::renderPageRegionToImage(int pageIndex, qreal dpi,
-                                              const QRectF& clipRegionPt) const
-{
-    // Same serialisation rules as the whole-page render: one MuPDF context is
-    // not thread-safe, and tiles are rendered on worker threads while the main
-    // thread may render synchronously.
-    QMutexLocker locker(&m_mutex);
-
-    if (!isValid() || pageIndex < 0 || pageIndex >= m_pageCount) {
-        return QImage();
-    }
-    if (clipRegionPt.width() <= 0.0 || clipRegionPt.height() <= 0.0) {
-        return QImage();
-    }
-    if (!m_ctx || !m_doc) {
-        qWarning() << "MuPdfProvider: Context or document is null";
-        return QImage();
-    }
-
-    const float scale = static_cast<float>(dpi / 72.0);
-
-    fz_page* page = nullptr;
-    fz_pixmap* pix = nullptr;
-    fz_device* dev = nullptr;
-    QImage result;
-
-    fz_try(m_ctx) {
-        page = fz_load_page(m_ctx, m_doc, pageIndex);
-        if (!page) {
-            fz_throw(m_ctx, FZ_ERROR_GENERIC, "Failed to load page %d", pageIndex);
-        }
-
-        // fz_bound_page() returns the page rectangle in MuPDF page space, which
-        // is Y-down; our clip is relative to that rectangle's top-left corner.
-        const fz_rect bounds = fz_bound_page(m_ctx, page);
-        fz_rect clip = fz_make_rect(
-            bounds.x0 + static_cast<float>(clipRegionPt.x()),
-            bounds.y0 + static_cast<float>(clipRegionPt.y()),
-            bounds.x0 + static_cast<float>(clipRegionPt.x() + clipRegionPt.width()),
-            bounds.y0 + static_cast<float>(clipRegionPt.y() + clipRegionPt.height()));
-        clip = fz_intersect_rect(clip, bounds);
-        if (fz_is_empty_rect(clip)) {
-            fz_throw(m_ctx, FZ_ERROR_GENERIC, "Clip region is empty or outside the page");
-        }
-
-        // Scale first, then shift the requested region's top-left corner onto
-        // the origin -- so the pixmap only ever holds that region.
-        fz_matrix ctm = fz_scale(scale, scale);
-        ctm.e -= clip.x0 * scale;
-        ctm.f -= clip.y0 * scale;
-
-        const fz_irect bbox = fz_round_rect(fz_transform_rect(clip, ctm));
-        const int imgWidth  = bbox.x1 - bbox.x0;
-        const int imgHeight = bbox.y1 - bbox.y0;
-        // The budget applies to this region instead of the whole page, which is
-        // exactly why the tiled path can render far above the whole-page DPI cap.
-        if (!rasterWithinBudget(imgWidth, imgHeight)) {
-            qWarning() << "MuPdfProvider: Region too large" << imgWidth << "x" << imgHeight
-                       << "at" << dpi << "DPI";
-            fz_throw(m_ctx, FZ_ERROR_GENERIC, "Region exceeds the raster budget");
-        }
-
-        pix = fz_new_pixmap_with_bbox(m_ctx, fz_device_bgr(m_ctx), bbox, nullptr, 1);
-        if (!pix) {
-            fz_throw(m_ctx, FZ_ERROR_GENERIC, "Failed to create pixmap");
-        }
-        fz_clear_pixmap_with_value(m_ctx, pix, 255); // White background
-
-        dev = fz_new_draw_device(m_ctx, ctm, pix);
-        if (!dev) {
-            fz_throw(m_ctx, FZ_ERROR_GENERIC, "Failed to create draw device");
-        }
-        fz_run_page(m_ctx, page, dev, fz_identity, nullptr);
-        fz_close_device(m_ctx, dev);
-        fz_drop_device(m_ctx, dev);
-        dev = nullptr;
-
-        pixmapToQImageInto(m_ctx, pix, result);
-    }
-    fz_always(m_ctx) {
-        if (dev) fz_drop_device(m_ctx, dev);
-        if (pix) fz_drop_pixmap(m_ctx, pix);
-        if (page) fz_drop_page(m_ctx, page);
-    }
-    fz_catch(m_ctx) {
-        qWarning() << "MuPdfProvider: Region render failed for page" << pageIndex
-                   << "at" << dpi << "DPI -" << fz_caught_message(m_ctx);
-        return QImage();
-    }
-
     return result;
 }
 
@@ -787,10 +694,10 @@ fz_display_list* MuPdfProvider::displayListLocked(int pageIndex, QRectF* boundsP
 void MuPdfProvider::warmUp() const
 {
     QMutexLocker locker(&m_mutex);
-    if (!isValid() || m_pageTreeLoaded) {
+    if (!isValid() || m_warmedUp) {
         return;
     }
-    m_pageTreeLoaded = true;
+    m_warmedUp = true;
     // R2 Task 4.9: the first page lookup on a fresh fz_document builds MuPDF's
     // page-tree map, walking every page object: 90 ms for the 3651-page EN-TXT
     // on a Celeron N4000 (23 ms for 735 pages), paid by the first tile. Any
@@ -840,8 +747,7 @@ QSize MuPdfProvider::pageSizeAtScale(int pageIndex, qreal scale) const
 
 QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* cancel) const
 {
-    // Each tile worker owns its own provider, so this lock is uncontended in
-    // the tiled path; it still protects the GUI thread's provider instance.
+    // Each tile worker owns its own provider: this lock is uncontended here.
     QMutexLocker locker(&m_mutex);
 
     if (!isValid() || req.pageIndex < 0 || req.pageIndex >= m_pageCount
@@ -966,18 +872,32 @@ struct ImageCollector {
     QVector<fz_rect>* rects;
 };
 
-static void img_collect_fill_image(fz_context*, fz_device* dev_,
-    fz_image*, fz_matrix ctm, float, fz_color_params)
+// Called from inside MuPDF (C, setjmp/longjmp): a C++ exception must not
+// unwind through it, so an allocation failure becomes an fz_throw.
+static void img_collect(fz_context* ctx, fz_device* dev_, fz_matrix ctm)
 {
     auto* dev = reinterpret_cast<ImageCollector*>(dev_);
-    dev->rects->append(fz_transform_rect(fz_unit_rect, ctm));
+    bool failed = false;
+    try {
+        dev->rects->append(fz_transform_rect(fz_unit_rect, ctm));
+    } catch (...) {
+        failed = true;
+    }
+    if (failed) {
+        fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory collecting image regions");
+    }
 }
 
-static void img_collect_fill_image_mask(fz_context*, fz_device* dev_,
+static void img_collect_fill_image(fz_context* ctx, fz_device* dev_,
+    fz_image*, fz_matrix ctm, float, fz_color_params)
+{
+    img_collect(ctx, dev_, ctm);
+}
+
+static void img_collect_fill_image_mask(fz_context* ctx, fz_device* dev_,
     fz_image*, fz_matrix ctm, fz_colorspace*, const float*, float, fz_color_params)
 {
-    auto* dev = reinterpret_cast<ImageCollector*>(dev_);
-    dev->rects->append(fz_transform_rect(fz_unit_rect, ctm));
+    img_collect(ctx, dev_, ctm);
 }
 
 QVector<QRectF> MuPdfProvider::imageRegionsPt(int pageIndex) const
@@ -1045,6 +965,8 @@ QVector<QRect> MuPdfProvider::imageRegions(int pageIndex, qreal dpi) const
     fz_context* ctx = m_ctx;
 
     fz_device* dev = nullptr;
+    fz_var(page);
+    fz_var(dev);
     QVector<fz_rect> rects;
 
     fz_try(ctx) {
@@ -1097,6 +1019,8 @@ QVector<PdfTextBox> MuPdfProvider::textBoxes(int pageIndex) const
     QVector<PdfTextBox> boxes;
     fz_page* page = nullptr;
     fz_stext_page* textPage = nullptr;
+    fz_var(page);
+    fz_var(textPage);
     
     fz_try(m_ctx) {
         page = fz_load_page(m_ctx, m_doc, pageIndex);
@@ -1192,6 +1116,24 @@ QVector<PdfTextBox> MuPdfProvider::textBoxes(int pageIndex) const
 // Links
 // ============================================================================
 
+namespace {
+/// fz_resolve_link() without letting an fz_throw longjmp past the caller's
+/// live C++ objects (QStrings in links()). Returns the page, or -1.
+int resolveLinkPage(fz_context* ctx, fz_document* doc, const char* uri)
+{
+    int page = -1;
+    fz_try(ctx) {
+        float xp = 0.0f;
+        float yp = 0.0f;
+        page = fz_resolve_link(ctx, doc, uri, &xp, &yp).page;
+    }
+    fz_catch(ctx) {
+        page = -1;
+    }
+    return page;
+}
+} // namespace
+
 QVector<PdfLink> MuPdfProvider::links(int pageIndex) const
 {
     QMutexLocker locker(&m_mutex);
@@ -1203,6 +1145,8 @@ QVector<PdfLink> MuPdfProvider::links(int pageIndex) const
     QVector<PdfLink> result;
     fz_page* page = nullptr;
     fz_link* links = nullptr;
+    fz_var(page);
+    fz_var(links);
     
     fz_try(m_ctx) {
         page = fz_load_page(m_ctx, m_doc, pageIndex);
@@ -1245,20 +1189,18 @@ QVector<PdfLink> MuPdfProvider::links(int pageIndex) const
                         pdfLink.targetPage = pageNum - 1;
                     } else {
                         // Named destination - try to resolve
-                        float xp, yp;
-                        fz_location loc = fz_resolve_link(m_ctx, m_doc, link->uri, &xp, &yp);
-                        if (loc.page >= 0) {
+                        const int target = resolveLinkPage(m_ctx, m_doc, link->uri);
+                        if (target >= 0) {
                             pdfLink.type = PdfLinkType::Goto;
-                            pdfLink.targetPage = loc.page;
+                            pdfLink.targetPage = target;
                         }
                     }
                 } else {
                     // Other format - try to resolve as destination name
-                    float xp, yp;
-                    fz_location loc = fz_resolve_link(m_ctx, m_doc, link->uri, &xp, &yp);
-                    if (loc.page >= 0) {
+                    const int target = resolveLinkPage(m_ctx, m_doc, link->uri);
+                    if (target >= 0) {
                         pdfLink.type = PdfLinkType::Goto;
-                        pdfLink.targetPage = loc.page;
+                        pdfLink.targetPage = target;
                     }
                 }
             }

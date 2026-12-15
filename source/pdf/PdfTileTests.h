@@ -12,8 +12,9 @@
 // corpus those checks report SKIPPED, not passed.
 //
 // Checks (see docs/private/R2_PDF_TILES_SUBPLAN.md, Task 1.4):
-//  - Stitching: a page assembled from 512 px tiles is pixel-identical to the
-//    same page rendered as one tile (no seams, no offsets).
+//  - Stitching: a page assembled from 512 px tiles matches the same page
+//    rendered as one tile: identical, or seamless (noise-level mean
+//    difference and no step at tile edges; see checkPageAtScale()).
 //  - Direct: renderTile() of the whole page matches renderPageToImage()
 //    (different MuPDF code path: display list vs direct run) within 2/255.
 //  - pageSizeAtScale() equals the size renderPageToImage() produces.
@@ -333,15 +334,14 @@ inline void checkPageAtScale(const MuPdfProvider& pdf, int pageIndex, qreal scal
         }
     }
     // Tiles are NOT bit-identical to a whole-page render in general, because
-    // MuPDF clips geometry and resamples images relative to each tile's
-    // pixmap:
-    //  - thin lines crossing a tile edge get slightly different anti-aliasing
-    //    (synthetic hairline: max 23/255);
-    //  - images are scaled from a clip-dependent sub-area, so individual
-    //    rows/columns sample differently (photo cover: up to ~235/255 on
-    //    single-pixel stars; scans: <= 12/255).
-    // Neither is visible (checked at 8-10x). What users can see is a SEAM at a
-    // tile edge, or a misplaced tile -- so that is what is asserted:
+    // MuPDF clips geometry relative to each tile's pixmap, so thin lines
+    // crossing a tile edge get slightly different anti-aliasing (synthetic
+    // hairline: max 23/255). Images no longer differ: the provider pre-decodes
+    // each page's images whole (prewarmImagesLocked) and filters upscales, so
+    // every tile samples the same pixmap -- except images too large to
+    // pre-decode (> 24 MiB). None of this is visible (checked at 8-10x). What
+    // users can see is a SEAM at a tile edge, or a misplaced tile -- so that
+    // is what is asserted:
     //  - mean absolute difference stays at noise level (an offset tile or a
     //    gap -- magenta fill -- raises it far above 1 level), and
     //  - no tile boundary has a larger step across it than the single render.

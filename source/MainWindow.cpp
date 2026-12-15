@@ -566,11 +566,10 @@ MainWindow::MainWindow(QWidget *parent)
                     m_pagePanel->setDocument(nullptr);
                 }
                 
-                // THREAD SAFETY: Cancel and wait for all background PDF render threads
-                // before destroying the Document. The finished-signal handlers capture
-                // the viewport pointer and access its members, so they must complete
-                // before we clear the document.
-                vp->cancelAndWaitForBackgroundThreads();
+                // Drop this viewport's pending PDF tile work for the closing document.
+                // Nothing waits: tile results go to the app-wide PdfTileCache, never
+                // to the viewport, and workers open their own copy of the PDF.
+                vp->cancelPdfTileRequests();
                 
                 // Clear viewport's document pointer BEFORE deleting Document.
                 // This triggers cleanup of undo stacks and other document-related

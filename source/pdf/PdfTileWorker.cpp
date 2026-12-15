@@ -7,7 +7,6 @@
 #include "PdfProvider.h"
 #include "../core/DarkModeUtils.h"
 
-#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QSet>
@@ -32,6 +31,9 @@ qint64 monotonicMs()
 }
 
 std::atomic<int> s_guiThreadRenders{0};
+/// The GUI thread, captured when the worker is created (on that thread), so
+/// render() never reads QCoreApplication::instance() while it may be dying.
+std::atomic<QThread*> s_guiThread{nullptr};
 
 // ---------------------------------------------------------------------------
 // Per-thread providers. MuPDF contexts are not thread-safe, so every pool
@@ -212,12 +214,6 @@ void PdfTileScheduler::finished(const PdfTileKey& key)
     m_inFlight.remove(key);
 }
 
-quint64 PdfTileScheduler::generation(quintptr requester) const
-{
-    QMutexLocker locker(&m_mutex);
-    return m_generations.value(requester, 0);
-}
-
 void PdfTileScheduler::bumpGeneration(quintptr requester)
 {
     QMutexLocker locker(&m_mutex);
@@ -285,6 +281,7 @@ int PdfTileScheduler::inFlight() const
 PdfTileWorker::PdfTileWorker(std::function<void(PdfTileResult)> deliver)
     : m_deliver(std::move(deliver))
 {
+    s_guiThread.store(QThread::currentThread());
     // Q2.3: leave one core for the GUI; at most 2 threads, because each owns a
     // MuPDF context with its own 32 MiB store. Measured on a 2-core Celeron
     // N4000 (R2 Phase 5): a second worker there made everything worse -- GUI
@@ -381,19 +378,6 @@ void PdfTileWorker::runLoop()
     }
 }
 
-bool PdfTileWorker::waitIdle(int timeoutMs)
-{
-    QElapsedTimer timer;
-    timer.start();
-    while (m_scheduler.queued() > 0 || m_scheduler.inFlight() > 0 || m_running.load() > 0) {
-        if (timer.elapsed() > timeoutMs) {
-            return false;
-        }
-        QThread::msleep(1);
-    }
-    return true;
-}
-
 void PdfTileWorker::forgetPdf(const QString& path)
 {
     QMutexLocker locker(&s_regionsMutex);
@@ -409,10 +393,8 @@ int PdfTileWorker::guiThreadRenders()
 
 QImage PdfTileWorker::render(const PdfTileJob& job, PdfRenderCancel* cancel)
 {
-    if (QCoreApplication* app = QCoreApplication::instance()) {
-        if (QThread::currentThread() == app->thread()) {
-            ++s_guiThreadRenders;  // acceptance criterion 1: must never happen
-        }
+    if (QThread::currentThread() == s_guiThread.load()) {
+        ++s_guiThreadRenders;  // acceptance criterion 1: must never happen
     }
 
     PdfProvider* provider = t_providers.get(job.key.path, job.pdfEpoch);

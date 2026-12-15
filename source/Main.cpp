@@ -15,6 +15,7 @@
 #include <algorithm>
 
 #include "MainWindow.h"
+#include "pdf/PdfTileCache.h"
 #include "ui/launcher/Launcher.h"
 #include "platform/SystemNotification.h"
 #include "core/DocumentViewport.h"
@@ -1577,6 +1578,11 @@ int main(int argc, char* argv[])
     }
 
     int exitCode = app.exec();
+
+    // Stop the PDF tile workers and free the tile pixmaps while the GUI
+    // platform still exists: as a child of the application, the cache would
+    // otherwise die in ~QObject, after ~QGuiApplication has torn it down.
+    delete PdfTileCache::existingInstance();
 
     return exitCode;
 }
