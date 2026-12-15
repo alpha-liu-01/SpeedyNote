@@ -8,6 +8,7 @@
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
 #include "../pdf/PdfProvider.h"
+#include "../pdf/PdfTileCache.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -22,6 +23,7 @@
 #include <QJsonObject>
 #include <QLineF>
 #include <QPixmap>
+#include <QRandomGenerator>
 #include <QScreen>
 #include <QSysInfo>
 #include <QTextStream>
@@ -94,6 +96,9 @@ struct Phase {
     int stallsOver50 = 0;
     double readyMs = -1.0;    // time to final PDF; -2 = timed out
     qint64 rssKb = 0;
+    // Criterion 3 ("never blank"): visible pages painted without their base.
+    QVector<double> blankMs;  // finished episodes
+    QVector<double> blankOpenMs;  // still blank when the phase ended
 };
 
 /// Collects frames and GUI stalls into phases.
@@ -133,6 +138,7 @@ public:
         m_phases.append(phase);
         m_current = m_phases.size() - 1;
         m_lastBeatNs = phase.beginNs;
+        m_viewport->benchmarkTakeBlankEpisodes();  // drop unmeasured preparation
     }
 
     void inputEnded() { m_phases[m_current].inputEndNs = now(); }
@@ -143,6 +149,9 @@ public:
         phase.endNs = now();
         phase.readyMs = readyMs;
         phase.rssKb = procStatusKb("VmRSS:");
+        const DocumentViewport::BlankEpisodes blank = m_viewport->benchmarkTakeBlankEpisodes();
+        phase.blankMs = blank.finishedMs;
+        phase.blankOpenMs = blank.openMs;
         m_current = -1;
     }
 
@@ -351,6 +360,11 @@ QJsonObject phaseJson(const Phase& p)
     o["ready_ms"] = p.readyMs;
     o["rss_mb"] = p.rssKb / 1024.0;
     o["all_frames"] = p.frames.size();
+    o["blank_episodes"] = p.blankMs.size();
+    o["blank_max_ms"] = p.blankMs.isEmpty() ? 0.0 : *std::max_element(p.blankMs.begin(), p.blankMs.end());
+    o["blank_over_100ms"] = static_cast<int>(std::count_if(p.blankMs.begin(), p.blankMs.end(),
+                                                           [](double ms) { return ms > 100.0; }));
+    o["blank_open"] = p.blankOpenMs.size();
     return o;
 }
 
@@ -485,6 +499,11 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
     env["refresh_hz"] = screen ? screen->refreshRate() : 0.0;
     env["peak_rss_mb"] = procStatusKb("VmHWM:") / 1024.0;
     env["date"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    const PdfTileCache::Stats tiles = PdfTileCache::instance().stats();
+    env["gui_thread_renders"] = tiles.guiThreadRenders;
+    env["tile_workers"] = tiles.workerThreads;
+    env["tiles_rendered"] = static_cast<double>(tiles.rendered);
+    env["tile_mean_render_ms"] = tiles.meanRenderMs;
 
     QJsonArray phases;
     for (const Phase& p : rec.phases()) {
@@ -520,12 +539,239 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
           << " | " << (ready == -2.0 ? QStringLiteral("timeout") : fmt(ready))
           << " | " << fmt(o["rss_mb"].toDouble(), 0) << " |\n";
     }
+    s << "\nPDF renders on the GUI thread: " << tiles.guiThreadRenders
+      << " · tile workers: " << tiles.workerThreads << "\n\n"
+      << "Never blank (a visible page painted without its base image):\n\n"
+      << "| Phase | Zoom | Blank episodes | Longest (ms) | > 100 ms | Still blank at end |\n"
+      << "|---|---|---|---|---|---|\n";
+    for (const QJsonValue& v : phases) {
+        const QJsonObject o = v.toObject();
+        s << "| " << o["phase"].toString() << " | "
+          << (o["zoom"].toDouble() > 0 ? QString::number(qRound(o["zoom"].toDouble() * 100)) + "%" : QStringLiteral("—"))
+          << " | " << o["blank_episodes"].toInt() << " | " << fmt(o["blank_max_ms"].toDouble())
+          << " | " << o["blank_over_100ms"].toInt() << " | " << o["blank_open"].toInt() << " |\n";
+    }
     QFile summary(dir.filePath(QStringLiteral("summary.md")));
     if (summary.open(QIODevice::WriteOnly)) {
         summary.write(md.toUtf8());
     }
     out << md << Qt::endl;
 
+    vp.hide();
+    return 0;
+}
+
+int runSoak(const QString& pdfPath, const QString& outDir, const QString& label, int seconds)
+{
+    QTextStream out(stdout);
+    const QFileInfo pdfInfo(pdfPath);
+    if (!pdfInfo.exists()) {
+        out << "bench: no such file: " << pdfPath << Qt::endl;
+        return 2;
+    }
+    const QString dirPath = outDir.isEmpty() ? QStringLiteral("bench-out") : outDir;
+    QDir().mkpath(dirPath);
+    const QDir dir(dirPath);
+
+    std::unique_ptr<Document> doc = Document::createForPdf(pdfInfo.completeBaseName(),
+                                                           pdfInfo.absoluteFilePath());
+    if (!doc) {
+        out << "bench: failed to open " << pdfPath << Qt::endl;
+        return 3;
+    }
+    DocumentViewport vp;
+    vp.setWindowTitle(QStringLiteral("SpeedyNote soak"));
+    vp.setDocument(doc.get());
+    vp.showFullScreen();
+    QElapsedTimer exposeTimer;
+    exposeTimer.start();
+    while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
+        pump(5);
+    }
+    waitReady(vp);
+
+    struct Sample {
+        double t;
+        double detailMb, detailBudgetMb, baseMb, baseBudgetMb, rssMb, zoom;
+        int page;
+    };
+    QVector<Sample> samples;
+    QElapsedTimer clock;
+    clock.start();
+    PdfTileCache& cache = PdfTileCache::instance();
+    QTimer sampler;
+    sampler.setInterval(500);
+    QObject::connect(&sampler, &QTimer::timeout, [&] {
+        const PdfTileCache::Stats st = cache.stats();
+        samples.append({clock.elapsed() / 1000.0, st.detailBytes / 1048576.0,
+                        st.detailBudget / 1048576.0, st.baseBytes / 1048576.0,
+                        st.baseBudget / 1048576.0, procStatusKb("VmRSS:") / 1024.0,
+                        vp.zoomLevel(), vp.currentPageIndex()});
+    });
+
+    Recorder rec(&vp);
+    rec.begin(QStringLiteral("soak"), 0.0);
+    sampler.start();
+
+    // Fixed seed: every run performs the same action sequence. It starts with
+    // the zoom extremes the criterion names, then random-walks.
+    QRandomGenerator rng(20261215u);
+    const QPointF centre = QRectF(vp.rect()).center();
+    double zoomMin = vp.zoomLevel();
+    double zoomMax = vp.zoomLevel();
+    int actions = 0;
+    const auto noteZoom = [&] {
+        zoomMin = std::min(zoomMin, vp.zoomLevel());
+        zoomMax = std::max(zoomMax, vp.zoomLevel());
+    };
+    for (const double z : {0.25, 1.0, 4.0, 10.0, 1.0}) {
+        vp.benchmarkZoomAt(z, centre);
+        noteZoom();
+        waitReady(vp, 5000);
+        pump(300);
+    }
+    while (clock.elapsed() < seconds * 1000LL) {
+        ++actions;
+        switch (rng.bounded(4)) {
+        case 0:  // jump anywhere in the document
+            vp.scrollToPage(rng.bounded(doc->pageCount()));
+            pump(400);
+            break;
+        case 1: {  // zoom, log-uniform over 25% .. 1000%
+            const double z = std::exp(std::log(0.25) + rng.generateDouble() * std::log(40.0));
+            vp.benchmarkZoomAt(z, centre);
+            pump(400);
+            break;
+        }
+        case 2: {  // fast touchpad scroll, either direction
+            const int dir = rng.bounded(2) ? 1 : -1;
+            sendWheel(vp, 0, Qt::ScrollBegin);
+            for (int i = 0; i < 45; ++i) {
+                sendWheel(vp, dir * 3 * kScrollPx, Qt::ScrollUpdate);
+                pump(kStepMs);
+            }
+            sendWheel(vp, 0, Qt::ScrollEnd);
+            pump(300);
+            break;
+        }
+        default: {  // pinch in or out
+            const double step = rng.bounded(2) ? 1.02 : 1.0 / 1.02;
+            vp.beginZoomGesture(centre);
+            for (int i = 0; i < 30; ++i) {
+                vp.updateZoomGesture(step, centre);
+                pump(kStepMs);
+            }
+            vp.endZoomGesture();
+            pump(300);
+            break;
+        }
+        }
+        noteZoom();
+        if (actions % 4 == 0) {
+            waitReady(vp, 3000);  // let the budgets fill now and then
+        }
+    }
+    sampler.stop();
+    rec.end(-1.0);
+    const Phase& phase = rec.phases().first();
+    const QJsonObject p = phaseJson(phase);
+
+    // ----- Report -----
+    double maxDetail = 0, maxDetailRatio = 0, maxBase = 0, maxBaseRatio = 0, maxRss = 0;
+    int detailOver = 0, baseOver = 0;
+    double rssFirstMin = 0, rssLastMin = 0;
+    int nFirst = 0, nLast = 0;
+    const double total = samples.isEmpty() ? 0.0 : samples.last().t;
+    QJsonArray series;
+    for (const Sample& s : samples) {
+        maxDetail = std::max(maxDetail, s.detailMb);
+        maxBase = std::max(maxBase, s.baseMb);
+        maxRss = std::max(maxRss, s.rssMb);
+        if (s.detailBudgetMb > 0) {
+            maxDetailRatio = std::max(maxDetailRatio, s.detailMb / s.detailBudgetMb);
+            detailOver += s.detailMb > s.detailBudgetMb ? 1 : 0;
+        }
+        if (s.baseBudgetMb > 0) {
+            maxBaseRatio = std::max(maxBaseRatio, s.baseMb / s.baseBudgetMb);
+            baseOver += s.baseMb > s.baseBudgetMb ? 1 : 0;
+        }
+        if (s.t >= 60.0 && s.t < 120.0) {
+            rssFirstMin += s.rssMb;
+            ++nFirst;
+        }
+        if (s.t >= total - 60.0) {
+            rssLastMin += s.rssMb;
+            ++nLast;
+        }
+        series.append(QJsonArray{s.t, s.detailMb, s.detailBudgetMb, s.baseMb, s.baseBudgetMb,
+                                 s.rssMb, s.zoom, s.page});
+    }
+    rssFirstMin = nFirst ? rssFirstMin / nFirst : 0.0;
+    rssLastMin = nLast ? rssLastMin / nLast : 0.0;
+    const PdfTileCache::Stats st = cache.stats();
+    const double blankMax = phase.blankMs.isEmpty()
+        ? 0.0 : *std::max_element(phase.blankMs.begin(), phase.blankMs.end());
+
+    QJsonObject root;
+    root["label"] = label;
+    root["pdf"] = pdfInfo.fileName();
+    root["pages"] = doc->pageCount();
+    root["seconds"] = total;
+    root["actions"] = actions;
+    root["zoom_min"] = zoomMin;
+    root["zoom_max"] = zoomMax;
+    root["detail_max_mb"] = maxDetail;
+    root["detail_max_ratio"] = maxDetailRatio;
+    root["detail_samples_over_budget"] = detailOver;
+    root["base_max_mb"] = maxBase;
+    root["base_max_ratio"] = maxBaseRatio;
+    root["base_samples_over_budget"] = baseOver;
+    root["rss_max_mb"] = maxRss;
+    root["rss_minute2_mean_mb"] = rssFirstMin;
+    root["rss_last_minute_mean_mb"] = rssLastMin;
+    root["peak_rss_mb"] = procStatusKb("VmHWM:") / 1024.0;
+    root["gui_thread_renders"] = st.guiThreadRenders;
+    root["tiles_rendered"] = static_cast<double>(st.rendered);
+    root["stale_drops"] = static_cast<double>(st.staleDrops);
+    root["aborts"] = static_cast<double>(st.aborts);
+    root["phase"] = p;
+    root["samples"] = series;  // [t, detailMB, detailBudgetMB, baseMB, baseBudgetMB, rssMB, zoom, page]
+    QFile json(dir.filePath(QStringLiteral("soak.json")));
+    if (json.open(QIODevice::WriteOnly)) {
+        json.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    }
+
+    QString md;
+    QTextStream s(&md);
+    s << "## " << label << " soak: " << pdfInfo.fileName() << "\n\n"
+      << fmt(total, 0) << " s, " << actions << " actions, zoom " << qRound(zoomMin * 100) << "%–"
+      << qRound(zoomMax * 100) << "%, " << doc->pageCount() << " pages, " << samples.size()
+      << " samples\n\n"
+      << "| Measure | Value |\n|---|---|\n"
+      << "| Detail tiles, max / budget (MB) | " << fmt(maxDetail) << " / "
+      << fmt(samples.isEmpty() ? 0.0 : samples.last().detailBudgetMb) << " (max ratio "
+      << fmt(maxDetailRatio, 2) << ", " << detailOver << " samples over) |\n"
+      << "| Base images, max / budget (MB) | " << fmt(maxBase) << " / "
+      << fmt(samples.isEmpty() ? 0.0 : samples.last().baseBudgetMb) << " (max ratio "
+      << fmt(maxBaseRatio, 2) << ", " << baseOver << " samples over) |\n"
+      << "| RSS: minute 2 mean / last minute mean / max (MB) | " << fmt(rssFirstMin, 0) << " / "
+      << fmt(rssLastMin, 0) << " / " << fmt(maxRss, 0) << " |\n"
+      << "| Peak RSS (MB) | " << fmt(root["peak_rss_mb"].toDouble(), 0) << " |\n"
+      << "| PDF renders on the GUI thread | " << st.guiThreadRenders << " |\n"
+      << "| Tiles rendered / stale drops / aborts | " << st.rendered << " / " << st.staleDrops
+      << " / " << st.aborts << " |\n"
+      << "| Blank episodes / longest (ms) / > 100 ms / still blank | " << phase.blankMs.size()
+      << " / " << fmt(blankMax) << " / " << p["blank_over_100ms"].toInt() << " / "
+      << phase.blankOpenMs.size() << " |\n"
+      << "| Max GUI stall (ms) / stalls > 50 ms | " << fmt(phase.maxStallActiveMs) << " / "
+      << phase.stallsOver50 << " |\n"
+      << "| Paint p50 / p95 / max (ms) | " << fmt(p["paint_p50_ms"].toDouble()) << " / "
+      << fmt(p["paint_p95_ms"].toDouble()) << " / " << fmt(p["paint_max_ms"].toDouble()) << " |\n";
+    QFile summary(dir.filePath(QStringLiteral("soak.md")));
+    if (summary.open(QIODevice::WriteOnly)) {
+        summary.write(md.toUtf8());
+    }
+    out << md << Qt::endl;
     vp.hide();
     return 0;
 }

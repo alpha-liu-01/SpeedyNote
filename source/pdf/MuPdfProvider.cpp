@@ -715,6 +715,26 @@ fz_display_list* MuPdfProvider::displayListLocked(int pageIndex, QRectF* boundsP
     return fz_keep_display_list(m_ctx, list);
 }
 
+void MuPdfProvider::warmUp() const
+{
+    QMutexLocker locker(&m_mutex);
+    if (!isValid() || m_pageTreeLoaded) {
+        return;
+    }
+    m_pageTreeLoaded = true;
+    // R2 Task 4.9: on a 3651-page PDF, the first tile of a far page in a fresh
+    // context took ~140 ms on a Celeron N4000, mostly walking the page tree.
+    // The index makes later page lookups direct. The document owns it.
+    if (pdf_document* pdf = pdf_specifics(m_ctx, m_doc)) {
+        fz_try(m_ctx) {
+            pdf_load_page_tree(m_ctx, pdf);
+        }
+        fz_catch(m_ctx) {
+            qWarning() << "MuPdfProvider: page tree warm-up failed -" << fz_caught_message(m_ctx);
+        }
+    }
+}
+
 QSize MuPdfProvider::pageSizeAtScale(int pageIndex, qreal scale) const
 {
     QMutexLocker locker(&m_mutex);
@@ -798,11 +818,12 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
     }
 
     // Render straight into the QImage's memory: MuPDF's BGRA with alpha is
-    // 0xAARRGGBB on little-endian, i.e. Qt's 32-bit ARGB layout. The pixmap is
-    // cleared to opaque white, so every pixel has alpha 255 and the same bytes
-    // are valid as premultiplied or straight ARGB.
-    QImage image(rect.size(), req.premultiplied ? QImage::Format_ARGB32_Premultiplied
-                                                : QImage::Format_ARGB32);
+    // 0xAARRGGBB on little-endian, i.e. Qt's 32-bit layout. The pixmap is
+    // cleared to opaque white and everything is composited over it, so every
+    // pixel keeps alpha 255 -- exactly what Format_RGB32 (0xffRRGGBB)
+    // requires. Tiles are opaque, so QPainter blits them as plain copies
+    // instead of blending (Q1.5 = A).
+    QImage image(rect.size(), QImage::Format_RGB32);
     if (image.isNull() || image.bytesPerLine() != rect.width() * 4) {
         fz_drop_display_list(m_ctx, list);
         qWarning() << "MuPdfProvider: Failed to allocate tile" << rect.size();

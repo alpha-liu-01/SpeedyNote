@@ -9,11 +9,14 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QSet>
 #include <QMutexLocker>
 #include <QPair>
 #include <QThread>
 
 #include <algorithm>
+#include <cstdio>
 #include <vector>
 
 namespace {
@@ -125,6 +128,7 @@ bool PdfTileScheduler::enqueue(PdfTileJob job)
         // bump cannot drop a tile this one still wants).
         PdfTileJob& queued = m_queue[it.value()];
         queued.priority = job.priority;
+        queued.prefetch = job.prefetch;  // a visible request wins over prefetch
         queued.requestedMs = now;
         queued.requester = job.requester;
         queued.generation = generation;
@@ -148,7 +152,8 @@ void PdfTileScheduler::removeQueuedAt(int index)
     m_queue.removeLast();
 }
 
-bool PdfTileScheduler::popNext(PdfTileJob* job, std::shared_ptr<PdfRenderCancel>* cancel)
+bool PdfTileScheduler::popNext(PdfTileJob* job, std::shared_ptr<PdfRenderCancel>* cancel,
+                               const void* owner)
 {
     QMutexLocker locker(&m_mutex);
     const qint64 now = m_clock();
@@ -163,9 +168,24 @@ bool PdfTileScheduler::popNext(PdfTileJob* job, std::shared_ptr<PdfRenderCancel>
         }
     }
 
+    // Pages being rendered by other threads right now (page affinity).
+    QSet<QPair<QString, int>> busyElsewhere;
+    if (m_pageAffinity && owner) {
+        for (auto it = m_inFlight.cbegin(); it != m_inFlight.cend(); ++it) {
+            if (it->owner && it->owner != owner) {
+                busyElsewhere.insert(qMakePair(it.key().path, it.key().page));
+            }
+        }
+    }
+
     int best = -1;
     for (int i = 0; i < m_queue.size(); ++i) {
-        if (best < 0 || m_queue[i].priority < m_queue[best].priority) {
+        const PdfTileJob& j = m_queue[i];
+        if (!busyElsewhere.isEmpty()
+            && busyElsewhere.contains(qMakePair(j.key.path, j.key.page))) {
+            continue;
+        }
+        if (best < 0 || j.priority < m_queue[best].priority) {
             best = i;
         }
     }
@@ -180,6 +200,7 @@ bool PdfTileScheduler::popNext(PdfTileJob* job, std::shared_ptr<PdfRenderCancel>
     flight.requester = job->requester;
     flight.generation = job->generation;
     flight.cancel = std::make_shared<PdfRenderCancel>();
+    flight.owner = owner;
     m_inFlight.insert(job->key, flight);
     *cancel = flight.cancel;
     return true;
@@ -271,6 +292,9 @@ PdfTileWorker::PdfTileWorker(std::function<void(PdfTileResult)> deliver)
     // Idle threads exit after a minute, releasing their providers; reopening
     // is cheap because MuPDF opens documents lazily.
     m_pool.setExpiryTimeout(60000);
+    // Page affinity is on by default; SPEEDYNOTE_TILE_AFFINITY=0 turns it off
+    // (A/B measurements, R2 Task 4.9).
+    m_scheduler.setPageAffinity(qEnvironmentVariable("SPEEDYNOTE_TILE_AFFINITY") != QLatin1String("0"));
 }
 
 PdfTileWorker::~PdfTileWorker()
@@ -303,7 +327,7 @@ void PdfTileWorker::runLoop()
     while (!m_shuttingDown) {
         PdfTileJob job;
         std::shared_ptr<PdfRenderCancel> cancel;
-        if (!m_scheduler.popNext(&job, &cancel)) {
+        if (!m_scheduler.popNext(&job, &cancel, QThread::currentThread())) {
             break;
         }
 
@@ -320,6 +344,16 @@ void PdfTileWorker::runLoop()
             image = QImage();
         }
         m_scheduler.finished(job.key);
+
+        // SPEEDYNOTE_TILE_TRACE=1: one line per job on stderr (diagnostics).
+        static const bool s_trace = qEnvironmentVariableIntValue("SPEEDYNOTE_TILE_TRACE") != 0;
+        if (s_trace) {
+            fprintf(stderr, "tile %s p%d %s %dx%d %.1f ms%s thread=%p\n",
+                    qPrintable(QFileInfo(job.key.path).fileName().left(12)), job.key.page,
+                    job.key.isBase() ? "base" : qPrintable(QStringLiteral("t%1,%2").arg(job.key.tx).arg(job.key.ty)),
+                    job.deviceRect.width(), job.deviceRect.height(), timer.nsecsElapsed() / 1.0e6,
+                    aborted ? " ABORTED" : "", static_cast<void*>(QThread::currentThread()));
+        }
 
         if (m_deliver && !m_shuttingDown) {
             PdfTileResult result;
@@ -376,12 +410,17 @@ QImage PdfTileWorker::render(const PdfTileJob& job, PdfRenderCancel* cancel)
     if (!provider || !provider->isValid()) {
         return QImage();
     }
+    if (job.key.page < 0) {
+        // Warm-up job (PdfTileCache::warmUp): open the file (done above) and
+        // build the page-tree index; nothing to render or deliver.
+        provider->warmUp();
+        return QImage();
+    }
 
     PdfTileRequest request;
     request.pageIndex = job.key.page;
     request.scale = job.scale;
     request.deviceRect = job.deviceRect;
-    request.premultiplied = true;
     QImage image = provider->renderTile(request, cancel);
     if (image.isNull() || job.key.style == PdfTileStyle::Light) {
         return image;
@@ -403,7 +442,6 @@ QImage PdfTileWorker::render(const PdfTileJob& job, PdfRenderCancel* cancel)
             }
         }
     }
-    DarkModeUtils::invertImageLightness(image, keep);
-    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    DarkModeUtils::invertImageLightness(image, keep);  // keeps Format_RGB32
     return image;
 }

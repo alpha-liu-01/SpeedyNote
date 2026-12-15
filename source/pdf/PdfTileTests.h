@@ -75,8 +75,10 @@ struct Tally {
 /**
  * Two pages of different size with text, fractional-coordinate shapes and
  * hairlines -- enough to expose seams and half-pixel offsets between tiles.
+ * @param variant 1 adds a large black block to page 1, so tests can tell two
+ *        otherwise identical files (or a replaced file) apart.
  */
-inline bool writeSyntheticPdf(const QString& path)
+inline bool writeSyntheticPdf(const QString& path, int variant = 0)
 {
     fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
     if (!ctx) {
@@ -120,6 +122,9 @@ inline bool writeSyntheticPdf(const QString& path)
             "0 G 0.1 w 30 400.33 m 582 400.33 l S\n"
             "0.1 0.6 0.2 RG 2.2 w 450 300 m 450 355.2 494.8 400 550 400 c "
             "605.2 400 650 355.2 650 300 c S\n");
+        if (variant == 1) {
+            fz_append_string(ctx, contents, "0 g 20 420 560 360 re f\n");
+        }
         page = pdf_add_page(ctx, doc, fz_make_rect(0, 0, 612, 792), 0, resources, contents);
         pdf_insert_page(ctx, doc, -1, page);
         pdf_drop_obj(ctx, page);
@@ -386,6 +391,29 @@ inline void checkEdgesAndCancel(const MuPdfProvider& pdf, int pageIndex,
     edge.deviceRect = QRect(pageDevice.width() - 100, pageDevice.height() - 60, kTileSize, kTileSize);
     t.check(pdf.renderTile(edge).size() == QSize(100, 60), what + ": corner tile clipped to 100x60");
 
+    // Q1.5 = A: tiles are Format_RGB32, so QPainter blits them as copies.
+    // RGB32 requires every alpha byte to be 0xff; a stray non-opaque pixel
+    // would leak into the backing store on the copy path.
+    {
+        PdfTileRequest first;
+        first.pageIndex = pageIndex;
+        first.scale = scale;
+        first.deviceRect = QRect(0, 0, kTileSize, kTileSize);
+        const QImage tile = pdf.renderTile(first);
+        bool opaque = !tile.isNull();
+        for (int y = 0; opaque && y < tile.height(); ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(tile.constScanLine(y));
+            for (int x = 0; x < tile.width(); ++x) {
+                if (qAlpha(line[x]) != 255) {
+                    opaque = false;
+                    break;
+                }
+            }
+        }
+        t.check(tile.format() == QImage::Format_RGB32 && opaque,
+                what + ": tile is Format_RGB32 with every alpha byte 0xff");
+    }
+
     PdfTileRequest outside = edge;
     outside.deviceRect = QRect(pageDevice.width() + 10, 0, kTileSize, kTileSize);
     t.check(pdf.renderTile(outside).isNull(), what + ": tile outside the page is null");
@@ -613,6 +641,132 @@ inline void testCorpus(Tally& t)
     }
 }
 
+/// One A0 poster page (2384 x 3370 pt) with marks in its four corners.
+inline bool writeBigPagePdf(const QString& path)
+{
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    if (!ctx) {
+        return false;
+    }
+    bool ok = true;
+    pdf_document* doc = nullptr;
+    fz_buffer* contents = nullptr;
+    pdf_obj* resources = nullptr;
+    pdf_obj* page = nullptr;
+    fz_var(doc);
+    fz_var(contents);
+    fz_var(resources);
+    fz_var(page);
+    fz_try(ctx) {
+        doc = pdf_create_document(ctx);
+        resources = pdf_new_dict(ctx, doc, 1);
+        contents = fz_new_buffer(ctx, 512);
+        fz_append_string(ctx, contents,
+            "0 g 10 10 100 100 re f 2274 10 100 100 re f "
+            "10 3260 100 100 re f 2274 3260 100 100 re f\n");
+        page = pdf_add_page(ctx, doc, fz_make_rect(0, 0, 2384, 3370), 0, resources, contents);
+        pdf_insert_page(ctx, doc, -1, page);
+        const QByteArray utf8 = path.toUtf8();
+        pdf_save_document(ctx, doc, utf8.constData(), nullptr);
+    }
+    fz_always(ctx) {
+        pdf_drop_obj(ctx, page);
+        pdf_drop_obj(ctx, resources);
+        fz_drop_buffer(ctx, contents);
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx) {
+        ok = false;
+    }
+    fz_drop_context(ctx);
+    return ok;
+}
+
+/// Task 4.6: posters at high zoom -- tiles stay small, so MuPDF's raster
+/// budget is never hit and corner tiles render with the right size.
+inline void testBigPage(Tally& t)
+{
+    qDebug() << "--- Big page (A0 poster) ---";
+    QTemporaryDir dir;
+    const QString path = dir.filePath("poster.pdf");
+    if (!writeBigPagePdf(path)) {
+        t.fail("big page: could not create the fixture");
+        return;
+    }
+    MuPdfProvider pdf(path);
+    const qreal scale = 10.0;  // ~ zoom 750% at DPR 1: a 23840 x 33700 px page
+    const QSize pageDevice = pdf.pageSizeAtScale(0, scale);
+    t.check(pageDevice == QSize(23840, 33700),
+            QStringLiteral("A0 page at scale 10 is %1x%2 device px")
+                .arg(pageDevice.width()).arg(pageDevice.height()));
+
+    // The far-corner tile: clipped size and the corner mark present.
+    PdfTileRequest corner;
+    corner.pageIndex = 0;
+    corner.scale = scale;
+    corner.deviceRect = QRect((pageDevice.width() / 512) * 512, (pageDevice.height() / 512) * 512, 512, 512);
+    QElapsedTimer timer;
+    timer.start();
+    const QImage tile = pdf.renderTile(corner);
+    const qint64 ms = timer.elapsed();
+    const QSize expected = corner.deviceRect.intersected(QRect(QPoint(0, 0), pageDevice)).size();
+    t.check(tile.size() == expected,
+            QStringLiteral("far-corner tile renders clipped to %1x%2 (%3 ms)")
+                .arg(expected.width()).arg(expected.height()).arg(ms));
+    // PDF space is y-up: the mark at PDF (2274..2374, 10..110) is the
+    // bottom-right corner, i.e. device x 22740..23740, y 32600..33600 at
+    // scale 10. The tile at (22784, 32768) lies inside it.
+    PdfTileRequest mark;
+    mark.pageIndex = 0;
+    mark.scale = scale;
+    mark.deviceRect = QRect(22784, 32768, 512, 512);
+    const QImage markTile = pdf.renderTile(mark);
+    t.check(!markTile.isNull() && qGray(markTile.pixel(200, 200)) < 64,
+            "bottom-right corner mark is rendered (dark) in its tile");
+}
+
+/// Task 4.9: page affinity in the scheduler.
+inline void testPageAffinity(Tally& t)
+{
+    qDebug() << "--- Page affinity ---";
+    PdfTileScheduler s;
+    s.setPageAffinity(true);
+    auto job = [](int page, int tx, int priority) {
+        PdfTileJob j;
+        j.key.path = "doc.pdf";
+        j.key.page = page;
+        j.key.scaleKey = 7;
+        j.key.tx = tx;
+        j.key.ty = 0;
+        j.priority = priority;
+        j.requester = 1;
+        return j;
+    };
+    int threadA = 0;
+    int threadB = 0;
+    s.enqueue(job(5, 0, 1));
+    s.enqueue(job(5, 1, 2));
+    PdfTileJob popped;
+    std::shared_ptr<PdfRenderCancel> cancel;
+    s.popNext(&popped, &cancel, &threadA);  // A takes page 5
+    t.check(!s.popNext(&popped, &cancel, &threadB),
+            "thread B does not start page 5 while thread A renders it");
+    s.enqueue(job(9, 0, 3));
+    t.check(s.popNext(&popped, &cancel, &threadB) && popped.key.page == 9,
+            "thread B takes another page instead");
+    s.finished(popped.key);
+    t.check(s.popNext(&popped, &cancel, &threadA) && popped.key.page == 5,
+            "thread A continues with its own page");
+
+    PdfTileScheduler off;
+    off.setPageAffinity(false);
+    off.enqueue(job(5, 0, 1));
+    off.enqueue(job(5, 1, 2));
+    off.popNext(&popped, &cancel, &threadA);
+    t.check(off.popNext(&popped, &cancel, &threadB),
+            "with affinity off, both threads take the same page");
+}
+
 // ============================================================================
 // Phase 2: PdfTileCache core
 // ============================================================================
@@ -734,6 +888,32 @@ inline void testStoreEviction(Tally& t)
     store.insert(key(current, 9, PdfTileStyle::Light), pm);
     t.check(store.count(false) == 5 && store.bytes(false) > store.detailBudget(),
             "pinned tiles are never evicted (budget overshoots instead)");
+    t.check(store.pinnedBytes(false) == 5 * tileBytes, "pinnedBytes() counts the 5 on-screen tiles");
+
+    // A prefetched tile arrives unpinned: with everything else on screen it is
+    // the one that goes, so prefetching can never push the budget further.
+    const PdfTileKey prefetched = key(current, 10, PdfTileStyle::Light);
+    store.insert(prefetched, pm, false);
+    t.check(!store.contains(prefetched) && store.count(false) == 5,
+            "an unpinned (prefetch) insert does not grow an overshooting store");
+
+    // Keeping an image warm (neighbour bases) refreshes its LRU order but does
+    // not pin it: only images actually drawn count as on screen.
+    {
+        PdfTileStore warm;
+        warm.setClock([&fakeNow] { return fakeNow; });
+        warm.setBudgets(2 * tileBytes, 2 * tileBytes);
+        const PdfTileKey x = key(current, 20, PdfTileStyle::Light);
+        const PdfTileKey y = key(current, 21, PdfTileStyle::Light);
+        warm.insert(x, pm);
+        warm.insert(y, pm);
+        fakeNow += 2 * PdfTileStore::kPinMs;
+        warm.find(x, true, false);  // kept warm
+        warm.find(y, true);         // drawn
+        warm.insert(key(current, 22, PdfTileStyle::Light), pm, false);
+        t.check(!warm.contains(x) && warm.contains(y),
+                "a warm (unpinned) touch can be evicted; a drawn (pinned) one cannot");
+    }
 
     fakeNow += 2 * PdfTileStore::kPinMs;
     store.trim();
@@ -844,6 +1024,14 @@ inline void testCacheEndToEnd(Tally& t)
         }, timeoutMs);
     };
 
+    // Task 4.9: warming up opens the PDF on the workers but renders/stores nothing.
+    cache.warmUp(path);
+    const bool warmed = waitFor([&] { return cache.stats().queued == 0 && cache.stats().inFlight == 0; }, 10000);
+    QCoreApplication::processEvents();
+    t.check(warmed && cache.stats().detailTiles == 0 && cache.stats().baseImages == 0
+                && cache.stats().rendered == 0,
+            "warmUp() opens the PDF without rendering or storing anything");
+
     const auto first = cache.planPage(viewA, ref, 2.0, PdfTileStyle::Light, visible, Policy::Full);
     t.check(first.exact.isEmpty() && first.base.isNull() && !first.complete,
             "first plan: nothing resident yet, work queued");
@@ -875,6 +1063,24 @@ inline void testCacheEndToEnd(Tally& t)
                 .arg(zoomed.placeholders.size()));
     t.check(settle(viewA, 2.5, PdfTileStyle::Light), "new-scale tiles arrive");
 
+    // With tiles at 2.0 and 2.5 resident, zooming to 3.0 uses only the closer
+    // 2.5 tiles: they cover the view, so the 2.0 ones are neither drawn nor
+    // touched (touching pins them and kept whole zoom histories resident).
+    {
+        const auto third = cache.planPage(viewA, ref, 3.0, PdfTileStyle::Light, visible, Policy::Full);
+        const qreal f = PdfTileCache::scaleForKey(PdfTileCache::scaleKeyFor(3.0))
+                        / PdfTileCache::scaleForKey(PdfTileCache::scaleKeyFor(2.5));
+        const QRectF visibleAt25(0, 0, visible.width() / f, visible.height() / f);
+        const QRect covering = PdfTileCache::tileRangeFor(
+            visibleAt25, PdfTileCache::pageDeviceSize(ref.pageSizePt, 2.5));
+        t.check(third.placeholders.size() == covering.width() * covering.height(),
+                QStringLiteral("placeholders come only from the closest covering scale (%1, expected %2)")
+                    .arg(third.placeholders.size())
+                    .arg(covering.width() * covering.height()));
+        t.check(settle(viewA, 3.0, PdfTileStyle::Light), "3.0 tiles arrive");
+        cache.planPage(viewA, ref, 2.5, PdfTileStyle::Light, visible, Policy::Full);  // back to 2.5
+    }
+
     // Dark mode: light tiles are placeholders; dark tiles are inverted.
     const auto dark = cache.planPage(viewA, ref, 2.5, PdfTileStyle::DarkInvertAll, visible, Policy::Full);
     t.check(!dark.complete && !dark.placeholders.isEmpty() && dark.baseIsPlaceholder,
@@ -886,6 +1092,8 @@ inline void testCacheEndToEnd(Tally& t)
         const QImage img = darkPlan.exact.isEmpty() ? QImage() : darkPlan.exact.first().second.toImage();
         t.check(!img.isNull() && qGray(img.pixel(5, 5)) < 64,
                 "dark tiles are inverted (white margin renders dark)");
+        t.check(!darkPlan.exact.isEmpty() && !darkPlan.exact.first().second.hasAlphaChannel(),
+                "dark tiles stay opaque after inversion");
     }
 
     // A second viewport on the same document shares the tiles.
@@ -931,6 +1139,8 @@ inline bool runAllTests()
     testStoreEviction(t);
     testScheduler(t);
     testCacheEndToEnd(t);
+    testBigPage(t);
+    testPageAffinity(t);
 
     qDebug() << "";
     qDebug().noquote() << QStringLiteral("Passed %1, failed %2, skipped %3 (%4 s)")

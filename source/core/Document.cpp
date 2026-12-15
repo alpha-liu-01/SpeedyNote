@@ -9,6 +9,7 @@
 #include "../objects/OcrTextObject.h"
 #include "../objects/LinkObject.h"
 #include "../pdf/PdfMaterializer.h"
+#include "../pdf/PdfTileCache.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QImageReader>
@@ -223,6 +224,14 @@ void Document::cachePdfProviderPath(const QString& registryId, const QString& pa
     m_pdfProviderPathSizes[registryId] = info.size();
     m_pdfProviderPathModifiedTimes[registryId] =
         info.lastModified().toMSecsSinceEpoch();
+
+    // R2 Task 4.9: let the tile workers open their own copy of this PDF now,
+    // in parallel with whatever the GUI thread does next (for a new notebook,
+    // creating one page per PDF page). Only an existing cache is used, so
+    // headless users of Document (CLI, batch export) never start render threads.
+    if (PdfTileCache* tiles = PdfTileCache::existingInstance()) {
+        tiles->warmUp(info.absoluteFilePath());
+    }
 }
 
 bool Document::cachedPdfProviderPathIsCurrent(const QString& registryId) const

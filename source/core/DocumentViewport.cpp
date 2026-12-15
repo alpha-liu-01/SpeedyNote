@@ -5023,6 +5023,20 @@ static qreal zoomScaleFactorFromNativeGestureValue(qreal value)
 
 bool DocumentViewport::event(QEvent* event)
 {
+    // R2 Task 4.4: moved to a screen with another DPR. Paint already uses the
+    // live DPR (new tile scale, old tiles as placeholders); keep the tile
+    // budget in step too, since no resize may follow.
+    if (event->type() == QEvent::ScreenChangeInternal
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        || event->type() == QEvent::DevicePixelRatioChange
+#endif
+    ) {
+        const qreal dpr = devicePixelRatioF();
+        PdfTileCache::instance().setViewportSize(
+            pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
+        update();
+    }
+
     // ===== Tablet Proximity Events =====
     // These are sent when the stylus enters or leaves the detection range of the tablet.
     // Used to hide eraser cursor when pen is lifted away from the tablet surface.
@@ -5184,10 +5198,17 @@ PdfPageRef DocumentViewport::pdfPageRefFor(const Page* page) const
     // original PDF) stays invalid and draws blank. Invalid results are cached
     // too, so they are not retried on every paint (relink clears the cache).
     PdfPageRef ref;
-    PdfProvider* provider = m_document->providerForSource(page->pdfSourceId);
+    // ORDER MATTERS: pdfPathForSource() drops the document's cached provider
+    // when the file changed on disk (clearCachedPdfProvider), so it must run
+    // BEFORE providerForSource() hands out a pointer -- the other way round,
+    // a PDF replaced at the same path left `provider` dangling (crash found by
+    // testPdfTilesEdgeCases, R2 Task 4.3).
+    const QString path = m_document->pdfPathForSource(page->pdfSourceId);
     const int resolved = m_document->resolveSourcePageIndex(page->pdfSourceId, page->pdfPageNumber);
+    // Fetched last and used immediately: nothing below may invalidate it.
+    PdfProvider* provider = path.isEmpty() ? nullptr : m_document->providerForSource(page->pdfSourceId);
     if (provider && provider->isValid() && resolved >= 0 && resolved < provider->pageCount()) {
-        ref.pdfPath = m_document->pdfPathForSource(page->pdfSourceId);
+        ref.pdfPath = path;
         ref.pdfPage = resolved;
         ref.pageSizePt = provider->pageSize(resolved);
     }
@@ -5240,6 +5261,9 @@ void DocumentViewport::drawPdfBackground(QPainter& painter, const Page* page, in
         std::abs(pageIndex - m_currentPageIndex), deviceScale);
 
     const qreal ds = deviceScale;
+#ifdef SPEEDYNOTE_BENCH
+    benchNotePdfCoverage(pageIndex, !plan.base.isNull() || plan.complete);
+#endif
 
     // 1. Base image. Where exact tiles exist, anything drawn underneath is
     //    pure overdraw (measured on the N4000: scroll paint p95 4 -> 8 ms at
@@ -19503,6 +19527,42 @@ bool DocumentViewport::benchmarkPdfVisibleReady() const
         }
     }
     return true;
+}
+
+namespace {
+qint64 benchNowNs()
+{
+    static QElapsedTimer clock;
+    if (!clock.isValid()) {
+        clock.start();
+    }
+    return clock.nsecsElapsed();
+}
+} // namespace
+
+void DocumentViewport::benchNotePdfCoverage(int pageIndex, bool covered)
+{
+    auto it = m_benchBlankSinceNs.find(pageIndex);
+    if (covered) {
+        if (it != m_benchBlankSinceNs.end()) {
+            m_benchBlankMs.append((benchNowNs() - it.value()) / 1.0e6);
+            m_benchBlankSinceNs.erase(it);
+        }
+    } else if (it == m_benchBlankSinceNs.end()) {
+        m_benchBlankSinceNs.insert(pageIndex, benchNowNs());
+    }
+}
+
+DocumentViewport::BlankEpisodes DocumentViewport::benchmarkTakeBlankEpisodes()
+{
+    BlankEpisodes result;
+    result.finishedMs = std::exchange(m_benchBlankMs, {});
+    const qint64 now = benchNowNs();
+    for (auto it = m_benchBlankSinceNs.cbegin(); it != m_benchBlankSinceNs.cend(); ++it) {
+        result.openMs.append((now - it.value()) / 1.0e6);
+    }
+    m_benchBlankSinceNs.clear();
+    return result;
 }
 #endif
 

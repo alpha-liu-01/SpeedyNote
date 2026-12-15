@@ -76,6 +76,7 @@ public:
     QSize pageSizeAtScale(int pageIndex, qreal scale) const override;
     QImage renderTile(const PdfTileRequest& req,
                       PdfRenderCancel* cancel = nullptr) const override;
+    void warmUp() const override;
     
     // ===== Text Selection =====
     QVector<PdfTextBox> textBoxes(int pageIndex) const override;
@@ -133,6 +134,7 @@ private:
      */
     void prewarmImagesLocked(fz_display_list* list, int pageIndex, float scale,
                              float originX, float originY, RenderCookie* cookie) const;
+    mutable bool m_pageTreeLoaded = false;  ///< warmUp() done (page-tree index built)
     mutable int m_prewarmedPage = -1;
     mutable float m_prewarmedScale = 0.0f;
 

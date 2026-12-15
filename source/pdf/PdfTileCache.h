@@ -112,7 +112,11 @@ inline PdfTileHashT qHash(const PdfTileKey& k, PdfTileHashT seed = 0)
  */
 class PdfTileStore {
 public:
-    static constexpr qint64 kPinMs = 1000;
+    /// "On screen": drawn this recently. Short on purpose: anything drawn
+    /// longer ago is off screen or still repainted (and re-pinned) every
+    /// frame. A 1 s pin kept several recent views resident at once and the
+    /// soak test overshot the budget by 1.6x.
+    static constexpr qint64 kPinMs = 250;
     /// A page counts as "shown recently" for this long after its last plan.
     static constexpr qint64 kRecentPageMs = 5000;
 
@@ -129,11 +133,18 @@ public:
     /// Record what a page is currently shown at (drives eviction classes).
     void markPageCurrent(const QString& path, int page, qint64 scaleKey, quint8 style);
 
-    /// Look up an image; @p touch marks it used (LRU + pinning).
-    const QPixmap* find(const PdfTileKey& key, bool touch);
+    /// Look up an image; @p touch marks it used (LRU order), and @p pin also
+    /// marks it on screen (not evictable for kPinMs). Images that are only
+    /// kept warm, such as neighbour pages' bases, are touched without a pin.
+    const QPixmap* find(const PdfTileKey& key, bool touch, bool pin = true);
     bool contains(const PdfTileKey& key) const { return m_entries.contains(key); }
 
-    void insert(const PdfTileKey& key, const QPixmap& pixmap);
+    /// @p pin: the image is about to be drawn (a visible request), so it is
+    /// pinned like a just-used one. Prefetched images are inserted unpinned:
+    /// pinning them let a zoomed-around page overshoot the budget ~2x.
+    void insert(const PdfTileKey& key, const QPixmap& pixmap, bool pin = true);
+    /// Bytes of images used within the last kPinMs (not evictable).
+    qint64 pinnedBytes(bool base) const;
 
     /// All resident keys of one PDF page (detail and base, any scale/style).
     QVector<PdfTileKey> keysForPage(const QString& path, int page) const;
@@ -281,6 +292,17 @@ public:
     /// Free memory (app backgrounded, low memory): drops all non-pinned images.
     void trim();
 
+    /**
+     * @brief Open @p pdfPath on every worker thread ahead of the first tile.
+     *
+     * A worker opens its own copy of a PDF the first time it renders from it.
+     * For a large file that cold open dominates the first tile (R2 Task 4.9:
+     * ~120 ms of 152 ms for a 163 MB / 3651-page PDF on a Celeron N4000).
+     * Document calls this when it opens a PDF, so the workers open theirs
+     * while the GUI thread is still setting up the notebook.
+     */
+    void warmUp(const QString& pdfPath);
+
     Stats stats() const;
 
     /// For tests: run the store with a fake clock.
@@ -292,7 +314,7 @@ signals:
 
 private:
     void enqueue(quintptr requester, const PdfTileKey& key, qreal scale, const QRect& deviceRect,
-                 int priority, qreal drawDpr = 1.0);
+                 int priority, qreal drawDpr = 1.0, bool prefetch = false);
     void onRendered(PdfTileResult result);
     void updateBudgets();
 

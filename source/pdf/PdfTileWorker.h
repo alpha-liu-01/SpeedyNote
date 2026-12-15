@@ -38,6 +38,7 @@ struct PdfTileJob {
     /// draw a tile with drawPixmap(point) exactly like its stroke caches.
     qreal drawDpr = 1.0;
     qint64 requestedMs = 0;  ///< last time any viewport asked for it
+    bool prefetch = false;   ///< prefetch ring: not pinned on arrival
 };
 
 struct PdfTileResult {
@@ -64,7 +65,16 @@ public:
 
     /// Take the most urgent live job and mark it in flight. Stale jobs (older
     /// generation, or not re-requested lately) are dropped on the way.
-    bool popNext(PdfTileJob* job, std::shared_ptr<PdfRenderCancel>* cancel);
+    ///
+    /// With page affinity, @p owner (the calling thread) never starts a job for
+    /// a PDF page another owner is rendering right now: each thread has its
+    /// own MuPDF context, so two threads on one page would each interpret it
+    /// (display list) and decode its images. Returns false when only such
+    /// jobs remain; the busy owner works through them in turn.
+    bool popNext(PdfTileJob* job, std::shared_ptr<PdfRenderCancel>* cancel,
+                 const void* owner = nullptr);
+
+    void setPageAffinity(bool enabled) { m_pageAffinity = enabled; }
 
     /// The job for @p key finished (rendered, failed or aborted).
     void finished(const PdfTileKey& key);
@@ -93,7 +103,9 @@ private:
         quintptr requester = 0;
         quint64 generation = 0;
         std::shared_ptr<PdfRenderCancel> cancel;
+        const void* owner = nullptr;  ///< rendering thread (page affinity)
     };
+    bool m_pageAffinity = true;
     QHash<PdfTileKey, InFlight> m_inFlight;
     QHash<quintptr, quint64> m_generations;
     std::atomic<quint64> m_staleDrops{0};

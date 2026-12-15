@@ -4,10 +4,14 @@
 
 #include "PdfTileCache.h"
 
+#include <QRegion>
+#include <QtMath>
+
 #include "PdfTileWorker.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QGuiApplication>
 #include <QLineF>
 #include <QPointer>
 
@@ -28,8 +32,18 @@ qint64 monotonicMs()
 
 // Request priorities: lower runs sooner. Categories are far apart so the
 // distance term never moves a request into another category.
-constexpr int kPrioExact = 0;                 // + distance from the view centre
-constexpr int kPrioBaseVisible = 10'000'000;  // + page distance
+// A visible page's missing base goes before its exact tiles when the page is
+// shown at >= kBaseFirstRatio x the base's scale: one render then shows the
+// whole page (acceptance criterion 3, "never blank") where its tiles would
+// fill it slowly (Phase 5 soak, N4000: longest blank 1.36 s -> 0.30 s).
+// Closer to the base's scale the visible tiles cost about the same as the
+// base and already finish the page, so they go first (base-first made
+// opening a PDF ~65 ms slower to its final image).
+constexpr int kPrioWarmUp = -1;                // open the PDF before anything else
+constexpr int kPrioBaseVisibleFirst = 0;       // + page distance (< 5M for any visible page)
+constexpr int kPrioExact = 5'000'000;          // + page distance + distance from the view centre
+constexpr int kPrioBaseVisible = 10'000'000;   // + page distance
+constexpr qreal kBaseFirstRatio = 2.0;
 constexpr int kPrioBaseNeighbour = 20'000'000;
 constexpr int kPrioPrefetch = 30'000'000;
 constexpr int kPagePenalty = 100'000;         // per page away from the current one
@@ -76,20 +90,22 @@ void PdfTileStore::markPageCurrent(const QString& path, int page, qint64 scaleKe
     state.shownMs = now();
 }
 
-const QPixmap* PdfTileStore::find(const PdfTileKey& key, bool touch)
+const QPixmap* PdfTileStore::find(const PdfTileKey& key, bool touch, bool pin)
 {
     auto it = m_entries.find(key);
     if (it == m_entries.end()) {
         return nullptr;
     }
     if (touch) {
-        it->lastUsedMs = now();
+        if (pin) {
+            it->lastUsedMs = now();
+        }
         it->useTick = ++m_tick;
     }
     return &it->pixmap;
 }
 
-void PdfTileStore::insert(const PdfTileKey& key, const QPixmap& pixmap)
+void PdfTileStore::insert(const PdfTileKey& key, const QPixmap& pixmap, bool pin)
 {
     if (m_entries.contains(key)) {
         remove(key);
@@ -97,7 +113,7 @@ void PdfTileStore::insert(const PdfTileKey& key, const QPixmap& pixmap)
     Entry entry;
     entry.pixmap = pixmap;
     entry.bytes = qint64(pixmap.width()) * pixmap.height() * 4;
-    entry.lastUsedMs = now();
+    entry.lastUsedMs = pin ? now() : now() - kPinMs;
     entry.useTick = ++m_tick;
     m_entries.insert(key, entry);
     m_byPage[PageId(key.path, key.page)].append(key);
@@ -152,6 +168,18 @@ void PdfTileStore::evictFor(bool base)
         }
         remove(PdfTileKey(*victim));
     }
+}
+
+qint64 PdfTileStore::pinnedBytes(bool base) const
+{
+    const qint64 nowMs = now();
+    qint64 total = 0;
+    for (auto it = m_entries.constBegin(); it != m_entries.constEnd(); ++it) {
+        if (it.key().isBase() == base && nowMs - it->lastUsedMs < kPinMs) {
+            total += it->bytes;
+        }
+    }
+    return total;
 }
 
 void PdfTileStore::remove(const PdfTileKey& key)
@@ -307,6 +335,20 @@ PdfTileCache::PdfTileCache(QObject* parent)
         }, Qt::QueuedConnection);
     });
     updateBudgets();
+
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    // Task 4.5: a backgrounded mobile app should hold as little memory as
+    // possible (Android kills large background processes first). Everything
+    // is dropped, including what was on screen; it re-renders on resume.
+    if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        connect(app, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) {
+                    if (state == Qt::ApplicationSuspended || state == Qt::ApplicationHidden) {
+                        m_store.clear();
+                    }
+                });
+    }
+#endif
 }
 
 PdfTileCache::~PdfTileCache()
@@ -315,7 +357,7 @@ PdfTileCache::~PdfTileCache()
 }
 
 void PdfTileCache::enqueue(quintptr requester, const PdfTileKey& key, qreal scale,
-                           const QRect& deviceRect, int priority, qreal drawDpr)
+                           const QRect& deviceRect, int priority, qreal drawDpr, bool prefetch)
 {
     PdfTileJob job;
     job.key = key;
@@ -325,6 +367,7 @@ void PdfTileCache::enqueue(quintptr requester, const PdfTileKey& key, qreal scal
     job.pdfEpoch = m_pdfEpochs.value(key.path, 0);
     job.priority = priority;
     job.drawDpr = drawDpr;
+    job.prefetch = prefetch;
     m_worker->scheduler().enqueue(job);
 }
 
@@ -355,9 +398,11 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
     } else {
         if (policy != RequestPolicy::None) {
             const qreal baseScale = baseScaleFor(page.pageSizePt);
+            const int prio = tileScale >= kBaseFirstRatio * baseScale ? kPrioBaseVisibleFirst
+                                                                      : kPrioBaseVisible;
             enqueue(requester, baseKey, baseScale,
                     QRect(QPoint(0, 0), pageDeviceSize(page.pageSizePt, baseScale)),
-                    kPrioBaseVisible + pagePenalty);
+                    prio + pagePenalty);
             queuedAny = true;
         }
         // Another style's base is better than nothing.
@@ -415,10 +460,15 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
     }
 
     // ----- Prefetch ring (Q3.3): one tile around the visible range -----
+    // Only when the budget has room for it next to everything pinned (on
+    // screen) and the visible tiles still to arrive. Otherwise the ring
+    // would evict, or be evicted, before use and be rendered again and again.
     if (policy == RequestPolicy::Full && range.isValid()) {
         const QRect cols(0, 0, (pageDevice.width() + kTileSize - 1) / kTileSize,
                          (pageDevice.height() + kTileSize - 1) / kTileSize);
         const QRect ring = range.adjusted(-1, -1, 1, 1).intersected(cols);
+        QVector<QPair<PdfTileKey, QRect>> wanted;
+        qint64 ringBytes = 0;
         for (int ty = ring.top(); ty <= ring.bottom(); ++ty) {
             for (int tx = ring.left(); tx <= ring.right(); ++tx) {
                 if (range.contains(tx, ty)) {
@@ -433,21 +483,39 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
                 key.style = style;
                 if (!m_store.contains(key)) {
                     const QRect rect = tileDeviceRect(tx, ty, pageDevice);
-                    const int distance = qRound(QLineF(QRectF(rect).center(), centre).length());
-                    enqueue(requester, key, tileScale, rect, kPrioPrefetch + pagePenalty + distance,
-                            drawDpr);
-                    queuedAny = true;
+                    ringBytes += qint64(rect.width()) * rect.height() * 4;
+                    wanted.append({key, rect});
                 }
+            }
+        }
+        qint64 incoming = 0;
+        for (const QRect& cell : plan.missing) {
+            incoming += qint64(cell.width()) * cell.height() * 4;
+        }
+        if (!wanted.isEmpty()
+            && m_store.pinnedBytes(false) + incoming + ringBytes <= m_store.detailBudget()) {
+            for (const auto& w : wanted) {
+                const int distance = qRound(QLineF(QRectF(w.second).center(), centre).length());
+                enqueue(requester, w.first, tileScale, w.second,
+                        kPrioPrefetch + pagePenalty + distance, drawDpr, true);
+                queuedAny = true;
             }
         }
     }
 
     // ----- Placeholders: older scales/styles covering missing tiles -----
+    // Only placeholders that will actually be drawn are returned and touched:
+    // a touch pins a tile for kPinMs, and touching every stale tile of the
+    // page on every frame kept a zoomed-around page's whole history pinned
+    // (2x over budget in the soak test). Best candidates first; a worse one
+    // is kept only if it still covers part of a missing cell that better ones
+    // leave uncovered.
     if (missing) {
         struct Candidate {
+            PdfTileKey key;
             QRectF rect;
             QPixmap pixmap;
-            double rank;  // ascending draw order: worse first, better on top
+            double rank;  // higher is better
         };
         QVector<Candidate> candidates;
         const QRectF visibleF(visible);
@@ -462,16 +530,41 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
             if (!mapped.intersects(visibleF)) {
                 continue;
             }
-            if (const QPixmap* pm = m_store.find(key, true)) {
+            if (const QPixmap* pm = m_store.find(key, false)) {
                 const double closeness = -std::abs(std::log2(ks / tileScale));
-                candidates.append({mapped, *pm, (key.style == style ? 1000.0 : 0.0) + closeness});
+                candidates.append({key, mapped, *pm, (key.style == style ? 1000.0 : 0.0) + closeness});
             }
         }
         std::sort(candidates.begin(), candidates.end(),
-                  [](const Candidate& a, const Candidate& b) { return a.rank < b.rank; });
-        plan.placeholders.reserve(candidates.size());
+                  [](const Candidate& a, const Candidate& b) { return a.rank > b.rank; });
+
+        QRegion uncovered;
+        for (const QRect& cell : plan.missing) {
+            uncovered += cell.intersected(visible);
+        }
+        QVector<const Candidate*> kept;
         for (const Candidate& c : candidates) {
-            plan.placeholders.append({c.rect, c.pixmap});
+            if (uncovered.isEmpty()) {
+                break;
+            }
+            if (!uncovered.intersects(c.rect.toAlignedRect())) {
+                continue;
+            }
+            kept.append(&c);
+            // Pixels whose centres it covers, i.e. what an unsmoothed draw
+            // fills. Neighbouring tiles of one scale round to the same edge,
+            // so no sliver is left for a worse placeholder to fill.
+            const QRect drawn(QPoint(qRound(c.rect.left()), qRound(c.rect.top())),
+                              QPoint(qRound(c.rect.right()) - 1, qRound(c.rect.bottom()) - 1));
+            if (drawn.isValid()) {
+                uncovered -= drawn;
+            }
+        }
+        // Draw order: worse first, better on top.
+        plan.placeholders.reserve(kept.size());
+        for (auto it = kept.crbegin(); it != kept.crend(); ++it) {
+            m_store.find((*it)->key, true);
+            plan.placeholders.append({(*it)->rect, (*it)->pixmap});
         }
     }
 
@@ -492,12 +585,21 @@ void PdfTileCache::requestBase(quintptr requester, const PdfPageRef& page, quint
     key.path = page.pdfPath;
     key.page = page.pdfPage;
     key.style = style;
-    if (m_store.find(key, true)) {
+    if (m_store.find(key, true, false)) {  // keep warm, but it is not on screen
         return;
     }
     const qreal baseScale = baseScaleFor(page.pageSizePt);
-    enqueue(requester, key, baseScale, QRect(QPoint(0, 0), pageDeviceSize(page.pageSizePt, baseScale)),
-            kPrioBaseNeighbour + std::abs(pageDistance) * kPagePenalty);
+    const QSize size = pageDeviceSize(page.pageSizePt, baseScale);
+    // Only with room beside the on-screen bases (many pages are visible when
+    // zoomed far out): otherwise it would be evicted on arrival and asked for
+    // again on the next paint.
+    if (m_store.pinnedBytes(true) + qint64(size.width()) * size.height() * 4
+        > m_store.baseBudget()) {
+        return;
+    }
+    // Arrives unpinned (prefetch): it is not on screen.
+    enqueue(requester, key, baseScale, QRect(QPoint(0, 0), size),
+            kPrioBaseNeighbour + std::abs(pageDistance) * kPagePenalty, 1.0, true);
     m_worker->kick();
 }
 
@@ -532,6 +634,23 @@ void PdfTileCache::trim()
     m_store.trim();
 }
 
+void PdfTileCache::warmUp(const QString& pdfPath)
+{
+    if (pdfPath.isEmpty()) {
+        return;
+    }
+    // One job per worker thread: providers are per thread. Distinct negative
+    // page numbers mark warm-up jobs (see PdfTileWorker::render) and keep
+    // de-duplication and page affinity from folding them into one.
+    for (int i = 0; i < m_worker->maxThreads(); ++i) {
+        PdfTileKey key;
+        key.path = pdfPath;
+        key.page = -2 - i;
+        enqueue(0, key, 0.0, QRect(), kPrioWarmUp);
+    }
+    m_worker->kick();
+}
+
 void PdfTileCache::updateBudgets()
 {
     qint64 largest = 0;
@@ -557,7 +676,8 @@ void PdfTileCache::onRendered(PdfTileResult result)
     }
     ++m_rendered;
     m_renderMsTotal += result.renderMs;
-    m_store.insert(result.job.key, QPixmap::fromImage(std::move(result.image)));
+    m_store.insert(result.job.key, QPixmap::fromImage(std::move(result.image)),
+                   !result.job.prefetch);
     emit tilesReady(result.job.key.path, result.job.key.page);
 }
 

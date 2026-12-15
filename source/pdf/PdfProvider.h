@@ -24,6 +24,7 @@
 #include <QPointF>
 #include <QImage>
 #include <QPixmap>
+#include <QPainter>
 #include <QVector>
 #include <QMutex>
 #include <QMutexLocker>
@@ -178,7 +179,6 @@ struct PdfTileRequest {
     int pageIndex = -1;
     qreal scale = 1.0;          ///< Device pixels per PDF point (= dpi / 72).
     QRect deviceRect;           ///< Tile rect in page device pixels at @c scale.
-    bool premultiplied = true;  ///< Format_ARGB32_Premultiplied, else Format_ARGB32.
 };
 
 class PdfProvider {
@@ -369,6 +369,16 @@ public:
     // ===== Tiled Rendering (R2) =====
 
     /**
+     * @brief Prepare for fast access to any page (tile worker warm-up).
+     *
+     * Called once on a tile worker's own provider, before its first tile.
+     * MuPDF builds its page-tree index, so the first tile of a far page in a
+     * large PDF does not walk the page tree in a cold context. Not done for
+     * every provider: on the GUI thread it would lengthen document opening.
+     */
+    virtual void warmUp() const {}
+
+    /**
      * @brief Device-pixel extent of a page rasterised at @p scale.
      *
      * Tile grids must be laid out against exactly this size so the last
@@ -388,7 +398,7 @@ public:
      * @brief Render one tile of a page (R2 tiled rendering).
      * @param req Page, scale and the tile rect in page device pixels.
      * @param cancel Optional token; a cancelled render returns a null image.
-     * @return An opaque image of exactly
+     * @return An opaque Format_RGB32 image (page content over white) of exactly
      *         req.deviceRect ∩ QRect({0,0}, pageSizeAtScale()), or a null
      *         image on error, cancellation, or a rect outside the page.
      *
@@ -417,9 +427,17 @@ public:
         if (region.size() != rect.size()) {
             region = region.copy(QRect(QPoint(0, 0), rect.size()));
         }
-        return region.convertToFormat(req.premultiplied
-                                          ? QImage::Format_ARGB32_Premultiplied
-                                          : QImage::Format_ARGB32);
+        if (!region.hasAlphaChannel()) {
+            return region.convertToFormat(QImage::Format_RGB32);
+        }
+        // Flatten onto white: converting straight to RGB32 would turn
+        // transparent pixels black.
+        QImage opaque(rect.size(), QImage::Format_RGB32);
+        opaque.fill(Qt::white);
+        QPainter painter(&opaque);
+        painter.drawImage(0, 0, region);
+        painter.end();
+        return opaque;
     }
 
     // ===== Store Management =====

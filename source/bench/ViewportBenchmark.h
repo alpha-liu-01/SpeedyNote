@@ -6,6 +6,7 @@
 // Built only with -DENABLE_BENCHMARK=ON (defines SPEEDYNOTE_BENCH).
 //
 //   speedynote --bench-pdf <file.pdf> [--bench-out <dir>] [--bench-label <name>]
+//              [--bench-soak <seconds>]   (soak mode instead of the script)
 //
 // Opens the PDF in a full-screen DocumentViewport on the real display and runs
 // the same script every time, so a baseline (old whole-page PDF cache) and a
@@ -31,5 +32,10 @@ namespace ViewportBenchmark {
 
 /// Run the benchmark; returns the process exit code.
 int run(const QString& pdfPath, const QString& outDir, const QString& label);
+
+/// R2 acceptance criterion 4 (bounded memory): a seeded random walk of page
+/// jumps, zooms (25%..1000%), scrolls and pinches for @p seconds, sampling
+/// tile-cache bytes vs budgets and RSS every 500 ms. Writes soak.json/soak.md.
+int runSoak(const QString& pdfPath, const QString& outDir, const QString& label, int seconds);
 
 } // namespace ViewportBenchmark

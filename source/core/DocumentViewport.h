@@ -1092,6 +1092,17 @@ public:
 
     /// Zoom about a viewport point, exactly as Ctrl+wheel does.
     void benchmarkZoomAt(qreal zoom, QPointF viewportPt) { zoomAtPoint(zoom, viewportPt); }
+
+    /// R2 acceptance criterion 3 ("never blank"). A visible PDF page is
+    /// blank in a frame when it is painted without its base image and is not
+    /// complete with exact tiles. An episode runs from the first such frame
+    /// to the first frame that shows the page covered.
+    struct BlankEpisodes {
+        QVector<double> finishedMs;  ///< durations of episodes that ended
+        QVector<double> openMs;      ///< ages of episodes still running
+    };
+    /// Return and reset the episodes recorded so far.
+    BlankEpisodes benchmarkTakeBlankEpisodes();
 #endif
 
     ViewportPerfMonitor::Stats perfStats(ViewportPerfMonitor::Bucket bucket) const
@@ -3757,6 +3768,11 @@ private:
     /// path validation and MuPDF page loads on every paint; cleared on
     /// document change and relink.
     mutable QHash<QPair<QString, int>, PdfPageRef> m_pdfPageRefs;
+#ifdef SPEEDYNOTE_BENCH
+    void benchNotePdfCoverage(int pageIndex, bool covered);
+    QHash<int, qint64> m_benchBlankSinceNs;  ///< page -> first blank frame
+    QVector<double> m_benchBlankMs;          ///< finished episodes
+#endif
 
     // ===== Scroll-activity gate (SP1) =====
     // The immediate-pan route (wheel/touchpad/scroll-bar) marks itself active on

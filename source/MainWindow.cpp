@@ -29,6 +29,7 @@
 #include "sharing/NotebookExporter.h" // Phase 1: Export notebooks as .snbx
 #include "ui/widgets/PdfSearchBar.h"  // PDF text search bar
 #include "pdf/PdfSearchEngine.h"      // PDF text search engine
+#include "pdf/PdfTileCache.h"         // R2: app-wide PDF tile cache
 #include "ocr/OcrWorker.h"            // OCR background worker
 #include "objects/OcrTextObject.h"     // OCR text objects (Phase 1D)
 #include "ui/subtoolbars/OcrSubToolbar.h"  // OCR subtoolbar
@@ -211,6 +212,11 @@ void setupLinuxSignalHandlers() {
 
 MainWindow::MainWindow(QWidget *parent) 
     : QMainWindow(parent), localServer(nullptr) {
+
+    // R2: create the app-wide PDF tile cache up front (cheap: no threads start
+    // until there is work), so the first notebook opened can already warm its
+    // PDF on the tile workers (PdfTileCache::warmUp, called by Document).
+    PdfTileCache::instance();
 
     // Initial fallback before widgets are wired; the canonical title comes
     // from updateWindowTitle() at the end of the ctor and on every active-

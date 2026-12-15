@@ -457,6 +457,12 @@ public:
         DocumentViewport vp;
         vp.resize(800, 600);
         vp.setDocument(doc.get());
+        // Light mode explicitly: the default follows the desktop theme, and
+        // the ink checks below assume dark text on white paper.
+        vp.setDarkMode(false);
+        vp.setPdfDarkModeEnabled(false);
+        vp.grab();  // applies the initial fit-to-width zoom
+        QCoreApplication::processEvents();
         vp.setZoomLevel(1.0);
         vp.setPanOffset(QPointF(0, 0));
 
@@ -517,6 +523,245 @@ public:
         // 5. Nothing was ever rendered on the GUI thread.
         if (PdfTileCache::instance().stats().guiThreadRenders != guiRendersBefore) {
             printf("FAILED: a PDF tile was rendered on the GUI thread\n");
+            return false;
+        }
+
+        printf("PASSED\n");
+        return true;
+    }
+
+    /**
+     * @brief R2 acceptance criterion 2: at 400% and 1000% the PDF on screen is
+     *        the exact tiles blitted 1:1 -- every frame pixel of a tile equals
+     *        the tile's pixel, at the viewport's real devicePixelRatio. Run the
+     *        suite with QT_SCALE_FACTOR=2 to check DPR 2.
+     */
+    static bool testPdfTilesSharpOneToOne() {
+        printf("  testPdfTilesSharpOneToOne... ");
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath("sharp.pdf");
+        if (!dir.isValid() || !PdfTileTests::writeSyntheticPdf(path)) {
+            printf("FAILED: could not create the fixture PDF\n");
+            return false;
+        }
+        auto doc = Document::createForPdf("Sharp", path);
+        if (!doc) {
+            printf("FAILED: fixture did not open\n");
+            return false;
+        }
+        DocumentViewport vp;
+        vp.resize(800, 600);
+        vp.setDocument(doc.get());
+        vp.setDarkMode(false);
+        vp.setPdfDarkModeEnabled(false);
+        vp.grab();
+        QCoreApplication::processEvents();
+        const qreal dpr = vp.devicePixelRatioF();
+
+        for (const qreal zoom : {4.0, 10.0}) {
+            vp.setZoomLevel(zoom);
+            const QPointF pagePos = vp.pagePosition(0);
+            const QSizeF pageSize = doc->pageSizeAt(0);
+            vp.setPanOffset(pagePos + QPointF(pageSize.width() / 2, pageSize.height() / 2)
+                            - QPointF(vp.width(), vp.height()) / (2.0 * zoom));
+            vp.grab();
+            if (!waitPdfComplete(vp, 15000)) {
+                printf("FAILED: tiles never completed at %d%%\n", qRound(zoom * 100));
+                return false;
+            }
+            const QImage frame = vp.grab().toImage();
+
+            PdfPageRef ref;
+            qreal scale = 0.0;
+            qreal ds = 0.0;
+            QRectF visible;
+            if (!vp.pdfPlanInputs(doc->page(0), 0, &ref, &scale, &visible, &ds)) {
+                printf("FAILED: page 0 has no PDF plan inputs\n");
+                return false;
+            }
+            const auto plan = PdfTileCache::instance().planPage(
+                vp.pdfRequesterId(), ref, scale, vp.pdfTileStyle(), visible,
+                PdfTileCache::RequestPolicy::None);
+            if (!plan.complete || plan.exact.isEmpty() || plan.baseIsFinal) {
+                printf("FAILED: no complete exact plan at %d%%\n", qRound(zoom * 100));
+                return false;
+            }
+            const QPointF origin = (pagePos - vp.panOffset()) * zoom * dpr;
+            int inkedTiles = 0;
+            for (const auto& tile : plan.exact) {
+                const QRect& r = tile.first;
+                const QPixmap& pm = tile.second;
+                if (pm.size() != r.size() || !qFuzzyCompare(pm.devicePixelRatio(), ds)
+                    || !qFuzzyCompare(ds, zoom * dpr)) {
+                    printf("FAILED: tile %dx%d dpr %.3f for rect %dx%d at device scale %.3f\n",
+                           pm.width(), pm.height(), pm.devicePixelRatio(), r.width(), r.height(), ds);
+                    return false;
+                }
+                const QImage img = pm.toImage();
+                // The part of the tile inside the frame, inset 2 px from every
+                // edge (page border / frame edge).
+                const QRect onFrame = QRectF(origin + QPointF(r.topLeft()), QSizeF(r.size()))
+                                          .toAlignedRect().adjusted(2, 2, -2, -2)
+                                          .intersected(frame.rect().adjusted(2, 2, -2, -2));
+                if (onFrame.width() < 16 || onFrame.height() < 16 || inkPixels(img, false) < 20) {
+                    continue;  // barely visible or blank margin: proves nothing
+                }
+                // Qt rounds the page origin; accept the best of +-1 px.
+                double bestShare = 0.0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        qint64 same = 0;
+                        qint64 total = 0;
+                        for (int y = onFrame.top(); y <= onFrame.bottom(); ++y) {
+                            for (int x = onFrame.left(); x <= onFrame.right(); ++x) {
+                                const QPoint tp = QPoint(x, y) - (origin + QPointF(r.topLeft())).toPoint()
+                                                  + QPoint(dx, dy);
+                                if (!img.rect().contains(tp)) {
+                                    continue;
+                                }
+                                ++total;
+                                same += (frame.pixel(x, y) | 0xff000000u) == (img.pixel(tp) | 0xff000000u);
+                            }
+                        }
+                        if (total > 0) {
+                            bestShare = std::max(bestShare, double(same) / total);
+                        }
+                    }
+                }
+                if (bestShare < 0.995) {
+                    printf("FAILED: at %d%% (DPR %.2f) only %.1f%% of a tile's pixels reach the "
+                           "frame unchanged (not a 1:1 blit)\n",
+                           qRound(zoom * 100), dpr, bestShare * 100.0);
+                    return false;
+                }
+                ++inkedTiles;
+            }
+            if (inkedTiles == 0) {
+                printf("FAILED: no tile with text was visible at %d%%\n", qRound(zoom * 100));
+                return false;
+            }
+        }
+        printf("PASSED (DPR %.2f)\n", dpr);
+        return true;
+    }
+
+    /// Text-like pixels of one notebook page as currently shown.
+    static int pageInk(DocumentViewport& vp, const QImage& frame, int pageIndex, bool dark) {
+        const QPointF pos = vp.pagePosition(pageIndex);
+        const QSizeF size = vp.m_document->pageSizeAt(pageIndex);
+        // grab() images are in device pixels (QT_SCALE_FACTOR=2 runs).
+        const qreal k = vp.zoomLevel() * frame.devicePixelRatio();
+        const QRect r = QRectF((pos - vp.panOffset()) * k, size * k)
+                            .toAlignedRect().intersected(frame.rect());
+        return r.isEmpty() ? 0 : inkPixels(frame.copy(r), dark);
+    }
+
+    /// Non-white pixels of one notebook page (text drawn grey when zoomed out counts).
+    static int pageContent(DocumentViewport& vp, const QImage& frame, int pageIndex) {
+        const QPointF pos = vp.pagePosition(pageIndex);
+        const QSizeF size = vp.m_document->pageSizeAt(pageIndex);
+        // grab() images are in device pixels (QT_SCALE_FACTOR=2 runs).
+        const qreal k = vp.zoomLevel() * frame.devicePixelRatio();
+        const QRect r = QRectF((pos - vp.panOffset()) * k, size * k)
+                            .toAlignedRect().intersected(frame.rect());
+        int count = 0;
+        for (int y = r.top(); y <= r.bottom(); y += 2) {
+            for (int x = r.left(); x <= r.right(); x += 2) {
+                count += qGray(frame.pixel(x, y)) < 200 ? 1 : 0;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * @brief R2 Tasks 4.1-4.3: two PDF files in one notebook never share
+     *        tiles, two-column layout completes both pages of a row, and a
+     *        PDF replaced at the same path never keeps showing old tiles.
+     */
+    static bool testPdfTilesEdgeCases() {
+        printf("  testPdfTilesEdgeCases... ");
+
+        QTemporaryDir dir;
+        const QString pathA = dir.filePath("a.pdf");
+        const QString pathB = dir.filePath("b.pdf");
+        if (!dir.isValid() || !PdfTileTests::writeSyntheticPdf(pathA, 0)
+            || !PdfTileTests::writeSyntheticPdf(pathB, 1)) {
+            printf("FAILED: could not create fixture PDFs\n");
+            return false;
+        }
+
+        // 4.2: pages A0, B0, A1 -- B0 is page 0 of another file, and has a
+        // large black block that A0 lacks.
+        auto doc = Document::createForPdf("Multi", pathA);
+        if (!doc) {
+            printf("FAILED: could not open fixture A\n");
+            return false;
+        }
+        const QString sourceB = doc->registerSource(pathB, Document::computePdfHash(pathB),
+                                                    Document::getPdfFileSize(pathB), false, 2);
+        auto pageB = Page::createForPdf(doc->page(0)->size, 0, sourceB);
+        if (!doc->restorePageFromSnapshot(1, pageB->toJson()) || doc->pageCount() != 3) {
+            printf("FAILED: could not add the page from the second PDF\n");
+            return false;
+        }
+
+        DocumentViewport vp;
+        vp.resize(1000, 700);
+        vp.setDocument(doc.get());
+        // Light mode explicitly (the default follows the desktop theme). The
+        // first paint applies the initial fit-to-width zoom; let it happen
+        // before choosing our own view.
+        vp.setDarkMode(false);
+        vp.setPdfDarkModeEnabled(false);
+        vp.grab();
+        QCoreApplication::processEvents();
+        vp.setLayoutMode(LayoutMode::TwoColumn);  // 4.1: A0 | B0 on one row
+        vp.setZoomLevel(0.55);
+        vp.setPanOffset(QPointF(0, 0));
+        vp.grab();
+        if (!qFuzzyCompare(vp.zoomLevel(), 0.55)) {
+            printf("FAILED: test setup: zoom is %.2f, not 0.55\n", vp.zoomLevel());
+            return false;
+        }
+
+        const PdfPageRef refA = vp.pdfPageRefFor(doc->page(0));
+        const PdfPageRef refB = vp.pdfPageRefFor(doc->page(1));
+        if (!refA.isValid() || !refB.isValid() || refA.pdfPath == refB.pdfPath || refA.pdfPage != refB.pdfPage) {
+            printf("FAILED: the two sources did not resolve to two files, same page index\n");
+            return false;
+        }
+        if (!waitPdfComplete(vp, 10000)) {
+            printf("FAILED: two-column row with two sources never completed\n");
+            return false;
+        }
+        QImage frame = vp.grab().toImage();
+        // A0 shows its text (grey when zoomed out); B0 adds a big black block.
+        const int contentA = pageContent(vp, frame, 0);
+        const int inkA = pageInk(vp, frame, 0, false);
+        const int inkB = pageInk(vp, frame, 1, false);
+        if (contentA < 100 || inkB < 1000 || inkB < 3 * std::max(inkA, 50)) {
+            printf("FAILED: pages from two files look alike (content A %d, ink A %d vs B %d)\n",
+                   contentA, inkA, inkB);
+            return false;
+        }
+
+        // 4.3: file A replaced atomically at the same path, with the block.
+        const QString tmp = dir.filePath("a-new.pdf");
+        if (!PdfTileTests::writeSyntheticPdf(tmp, 1) || !QFile::remove(pathA) || !QFile::rename(tmp, pathA)) {
+            printf("FAILED: could not replace fixture A\n");
+            return false;
+        }
+        vp.notifyPdfChanged();
+        vp.grab();
+        if (!waitPdfComplete(vp, 10000)) {
+            printf("FAILED: tiles never completed after the PDF was replaced\n");
+            return false;
+        }
+        frame = vp.grab().toImage();
+        const int inkAfter = pageInk(vp, frame, 0, false);
+        if (inkAfter < 1000 || inkAfter < 3 * std::max(inkA, 50)) {
+            printf("FAILED: replaced PDF still shows old tiles (ink %d before, %d after)\n", inkA, inkAfter);
             return false;
         }
 
@@ -7172,6 +7417,8 @@ public:
         runTest(testScrollFractions, "testScrollFractions");
         runTest(testPdfCache, "testPdfCache");
         runTest(testPdfTilesInViewport, "testPdfTilesInViewport");
+        runTest(testPdfTilesEdgeCases, "testPdfTilesEdgeCases");
+        runTest(testPdfTilesSharpOneToOne, "testPdfTilesSharpOneToOne");
         runTest(testPointerEvents, "testPointerEvents");
         runTest(testOffPagePanFromEmptySpace, "testOffPagePanFromEmptySpace");
         runTest(testObjectAlternateMouseMode, "testObjectAlternateMouseMode");

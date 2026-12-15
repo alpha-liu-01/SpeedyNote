@@ -1313,6 +1313,7 @@ int main(int argc, char* argv[])
     QString benchPdf;
     QString benchOut;
     QString benchLabel = QStringLiteral("bench");
+    int benchSoakSeconds = 0;
 #endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
@@ -1375,6 +1376,8 @@ int main(int argc, char* argv[])
             benchOut = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--bench-label" && i + 1 < argc) {
             benchLabel = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-soak" && i + 1 < argc) {
+            benchSoakSeconds = QString::fromLocal8Bit(argv[++i]).toInt();
         }
 #endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
@@ -1385,6 +1388,9 @@ int main(int argc, char* argv[])
 #ifdef SPEEDYNOTE_BENCH
     // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
     // single-instance check so an installed SpeedyNote cannot swallow it.
+    if (!benchPdf.isEmpty() && benchSoakSeconds > 0) {
+        return ViewportBenchmark::runSoak(benchPdf, benchOut, benchLabel, benchSoakSeconds);
+    }
     if (!benchPdf.isEmpty()) {
         return ViewportBenchmark::run(benchPdf, benchOut, benchLabel);
     }
