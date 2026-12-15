@@ -1035,22 +1035,11 @@ QVector<PdfTextBox> MuPdfProvider::textBoxes(int pageIndex) const
         fz_stext_options opts = {0};
         textPage = fz_new_stext_page_from_page(m_ctx, page, &opts);
         
-        // Iterate through text blocks.
-        //
-        // Emission invariant (consumers rely on this):
-        //   One PdfTextBox == one whitespace-delimited Latin token
-        //                  OR one CJK glyph.
-        //   box.charBoundingBoxes.size() == box.text.length() in both cases.
-        //
-        // Why per-CJK-char boxes: CJK scripts have no spaces, so the old
-        // "flush on whitespace" loop emitted one giant box per visual line,
-        // which collapsed text selection (DocumentViewport::findCharacterAtPoint,
-        // updateSelectedTextAndRects_Pdf) and search highlights
-        // (PdfSearchEngine::searchPage match-rect union) down to line granularity.
-        // Splitting each CJK glyph into its own box restores character precision
-        // without affecting Latin word semantics (double-click word, triple-click
-        // line still work). PdfSearchEngine's synthetic-space insertion is
-        // CJK-aware so multi-char CJK searches still match across the split.
+        // Iterate through text blocks. Emission follows the PdfTextBox
+        // granularity contract in PdfProvider.h: one box per whitespace-
+        // delimited Latin token or per CJK glyph, one char rect per QChar.
+        // (Selection: DocumentViewport::findCharacterAtPoint,
+        // updateSelectedTextAndRects_Pdf; search: PdfSearchEngine::searchItem.)
         for (fz_stext_block* block = textPage->first_block; block; block = block->next) {
             if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
             
