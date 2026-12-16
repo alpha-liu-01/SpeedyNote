@@ -94,8 +94,9 @@ structure would mean rewriting the same code twice.
   CanvasScene and the `CanvasRenderer` interface, with the CPU renderer behind it.
   - **Rule:** per-frame and per-event work must never depend on the number of
     pages. A scaling benchmark (10, 1,000 and 5,000 pages) is part of the gate.
-  - **Status:** the design Q&A is answered and the plan is ready (private plan
-    docs).
+  - **Status:** in progress.
+    - Phase 0 (baselines, scaling benchmark, golden frames) is done.
+    - Phase 1 is done: the `ViewportCamera` extraction, with incremental layout.
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.

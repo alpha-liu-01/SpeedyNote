@@ -1146,7 +1146,7 @@ int runScaling(const QString& outDir, const QString& label)
                     const int mid = doc->pageCount() / 2;
                     t.restart();
                     doc->insertPage(mid);
-                    vp->notifyDocumentStructureChanged();
+                    vp->notifyDocumentStructureChanged(mid);
                     vp->repaint();
                     samples["insert_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();
@@ -1155,7 +1155,7 @@ int runScaling(const QString& outDir, const QString& label)
 
                     t.restart();
                     doc->movePage(mid, mid + 1);
-                    vp->notifyDocumentStructureChanged();
+                    vp->notifyDocumentStructureChanged(mid);
                     vp->repaint();
                     samples["move_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();
@@ -1164,7 +1164,7 @@ int runScaling(const QString& outDir, const QString& label)
 
                     t.restart();
                     doc->removePage(mid + 1);
-                    vp->notifyDocumentStructureChanged();
+                    vp->notifyDocumentStructureChanged(mid + 1);
                     vp->repaint();
                     samples["delete_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();

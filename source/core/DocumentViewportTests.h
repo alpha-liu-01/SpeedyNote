@@ -787,13 +787,87 @@ public:
         viewport.setLayoutMode(LayoutMode::SingleColumn);
         const qreal y1 = viewport.pagePosition(1).y();
         const qreal y2 = viewport.pagePosition(2).y();
-        viewport.setPageGap(viewport.m_pageGap + 50);
+        viewport.setPageGap(viewport.pageGap() + 50);
         const qreal dy1 = viewport.pagePosition(1).y() - y1;
         const qreal dy2 = viewport.pagePosition(2).y() - y2;
         if (!qFuzzyCompare(dy1, 50.0) || !qFuzzyCompare(dy2, 100.0)) {
             printf("FAILED: pages moved by %.1f and %.1f instead of 50 and 100\n", dy1, dy2);
             return false;
         }
+        printf("PASSED\n");
+        return true;
+    }
+
+    /**
+     * @brief R1 Task 1.5: deferred pinch and pan gestures end where the
+     *        pre-camera formulas put them (written out here independently),
+     *        and the transformed-snapshot paint path runs mid-gesture.
+     */
+    static bool testDeferredGesturesApplyExpectedView() {
+        printf("  testDeferredGesturesApplyExpectedView... ");
+        auto fail = [](const char* message) {
+            printf("FAILED: %s\n", message);
+            return false;
+        };
+        auto near = [](QPointF a, QPointF b) {
+            return std::abs(a.x() - b.x()) < 1e-9 && std::abs(a.y() - b.y()) < 1e-9;
+        };
+        auto doc = Document::createNew("Gestures");
+        for (int i = 0; i < 5; ++i) {
+            doc->addPage();
+        }
+        DocumentViewport viewport;
+        viewport.resize(1200, 800);
+        // Gestures refuse to start on a hidden widget.
+        viewport.setAttribute(Qt::WA_DontShowOnScreen, true);
+        viewport.show();
+        QApplication::processEvents();
+        viewport.setDocument(doc.get());
+        viewport.setZoomLevel(1.0);
+        viewport.setPanOffset(QPointF(-100, 2000));
+        const qreal z0 = viewport.zoomLevel();
+        const QPointF p0 = viewport.panOffset();
+
+        // ----- Pinch with a moving centre -----
+        const QPointF c0(600, 400), c1(630, 380), c2(650, 370);
+        viewport.beginZoomGesture(c0);
+        if (!viewport.isZoomGestureActive())
+            return fail("zoom gesture did not start");
+        viewport.updateZoomGesture(1.25, c1);
+        viewport.updateZoomGesture(1.1, c2);
+        viewport.grab();  // transformed-snapshot paint path
+        if (viewport.zoomLevel() != z0 || viewport.panOffset() != p0)
+            return fail("the view moved before the gesture ended");
+        viewport.endZoomGesture();
+        const qreal finalZoom = z0 * 1.25 * 1.1;
+        const QPointF targetPan = p0 - (c2 - c0) / z0;
+        const QPointF expectedPan = (c2 / z0 + p0) - c2 / finalZoom + (targetPan - p0);
+        if (viewport.isZoomGestureActive())
+            return fail("zoom gesture still active after end");
+        if (viewport.zoomLevel() != finalZoom)
+            return fail("pinch ended at the wrong zoom");
+        if (!near(viewport.panOffset(), expectedPan))
+            return fail("pinch ended at the wrong pan");
+
+        // ----- Pan -----
+        const QPointF p1 = viewport.panOffset();
+        viewport.beginPanGesture();
+        viewport.updatePanGesture(QPointF(40.5, -12));
+        viewport.updatePanGesture(QPointF(-10, 160.25));
+        viewport.grab();
+        viewport.endPanGesture();
+        if (viewport.isPanGestureActive())
+            return fail("pan gesture still active after end");
+        if (!near(viewport.panOffset(), p1 + QPointF(30.5, 148.25)))
+            return fail("pan ended at the wrong offset");
+
+        // ----- A pan far past the content is clamped at the end -----
+        viewport.beginPanGesture();
+        viewport.updatePanGesture(QPointF(0, -1e6));
+        viewport.endPanGesture();
+        const qreal minY = -(viewport.height() / viewport.zoomLevel()) * 0.5;
+        if (viewport.panOffset().y() != minY)
+            return fail("over-pan was not clamped to half a viewport");
         printf("PASSED\n");
         return true;
     }
@@ -5585,7 +5659,7 @@ public:
         // ----- Placement, two column with an even count -----
         // Page index 3 is the right half of a full row, so the row spans both.
         doc->addPage();
-        viewport.notifyDocumentStructureChanged();
+        viewport.notifyDocumentStructureChanged(3);  // appended: relayout one row
         const QRectF spread = viewport.pageRect(2).united(viewport.pageRect(3));
         if (viewport.m_addPageButton->geometry() != expectedGeometry(spread))
             return fail("a full last row did not centre the button on the spread");
@@ -7495,6 +7569,7 @@ public:
         runTest(testPdfTilesWithoutPdf, "testPdfTilesWithoutPdf");
         runTest(testPageGapInvalidatesLayout, "testPageGapInvalidatesLayout");
         runTest(testNearestCenterYMatchesFullScan, "testNearestCenterYMatchesFullScan");
+        runTest(testDeferredGesturesApplyExpectedView, "testDeferredGesturesApplyExpectedView");
         runTest(testPdfTilesInViewport, "testPdfTilesInViewport");
         runTest(testPdfTilesEdgeCases, "testPdfTilesEdgeCases");
         runTest(testPdfTilesSharpOneToOne, "testPdfTilesSharpOneToOne");

@@ -4152,8 +4152,8 @@ bool MainWindow::appendPageToViewport(DocumentViewport* viewport)
              << "to document" << doc->name;
 #endif
 
-    // Invalidates the layout cache, repositions the add-page button and repaints.
-    viewport->notifyDocumentStructureChanged();
+    // Lays out the new last page, repositions the add-page button and repaints.
+    viewport->notifyDocumentStructureChanged(doc->pageCount() - 1);
 
     // Mark the owning tab, in whichever pane it lives. Resolving through the
     // active tab manager instead would mark the wrong tab when the request came
@@ -4252,7 +4252,7 @@ void MainWindow::insertPageInDocument()
 #endif
         
         // Notify viewport that document structure changed
-        viewport->notifyDocumentStructureChanged();
+        viewport->notifyDocumentStructureChanged(insertIndex);
         
         // Mark tab as modified
         int tabIndex = tabManager()->currentIndex();
@@ -4328,7 +4328,7 @@ void MainWindow::deletePageInDocument()
 #endif
     
     // Notify viewport that document structure changed
-    viewport->notifyDocumentStructureChanged();
+    viewport->notifyDocumentStructureChanged(currentPageIndex);
     
     // Navigate to appropriate page (stay at same index or go to last page)
     int newPage = qMin(currentPageIndex, doc->pageCount() - 1);
@@ -7899,7 +7899,7 @@ void MainWindow::setupPagePanelActionBar()
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "Page Panel: Page" << deleteIndex << "permanently deleted";
 #endif
-            vp->notifyDocumentStructureChanged();
+            vp->notifyDocumentStructureChanged(deleteIndex);
             
             // Navigate to appropriate page
             int newPage = qMin(deleteIndex, doc->pageCount() - 1);
@@ -8082,8 +8082,9 @@ void MainWindow::setupPagePanelConnections()
         if (DocumentViewport* vp = currentViewport()) {
             if (Document* doc = vp->document()) {
                 if (doc->movePage(fromIndex, toIndex)) {
-                    // Refresh the viewport after page reorder
-                    vp->update();
+                    // Pages between the two positions moved (and may differ
+                    // in size): relayout from the first of them and repaint.
+                    vp->notifyDocumentStructureChanged(qMin(fromIndex, toIndex));
                     
                     // Update page panel to reflect new order
                     if (m_pagePanel) {
@@ -8142,7 +8143,8 @@ void MainWindow::setupPagePanelConnections()
         }
         // deletePagesWithUndo() already refuses to delete every page and dedups.
         if (vp->deletePagesWithUndo(indices)) {
-            vp->notifyDocumentStructureChanged();
+            vp->notifyDocumentStructureChanged(
+                indices.isEmpty() ? 0 : *std::min_element(indices.cbegin(), indices.cend()));
             const int newPage = qBound(0, vp->currentPageIndex(), doc->pageCount() - 1);
             vp->scrollToPage(newPage);
             notifyPageStructureChanged(doc, newPage);

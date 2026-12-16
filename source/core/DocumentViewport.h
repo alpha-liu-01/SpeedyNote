@@ -35,6 +35,7 @@ enum class TouchGestureMode {
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfSearchEngine.h"
+#include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
 #include <functional>
 #include <QStack>
 #include <QMap>
@@ -248,25 +249,6 @@ class QDropEvent;
 class TouchGestureHandler;
 class LinkObject;
 struct LinkSlot;
-
-/**
- * @brief Layout mode for page arrangement.
- */
-enum class LayoutMode {
-    SingleColumn,   ///< Vertical scroll, 1 page wide (default)
-    TwoColumn       ///< Vertical scroll, 2 pages side-by-side
-    // Future: Grid, Horizontal, etc.
-};
-
-/**
- * @brief Result of viewport-to-page coordinate conversion.
- */
-struct PageHit {
-    int pageIndex = -1;     ///< Page index, or -1 if no page hit
-    QPointF pagePoint;      ///< Point in page-local coordinates
-    
-    bool valid() const { return pageIndex >= 0; }
-};
 
 /**
  * @brief Unified pointer event for all input types (Task 1.3.8).
@@ -568,13 +550,13 @@ public:
      * @brief Get the current zoom level.
      * @return Zoom level (1.0 = 100%, 2.0 = 200%, etc.)
      */
-    qreal zoomLevel() const { return m_zoomLevel; }
+    qreal zoomLevel() const { return m_camera.zoom(); }
     
     /**
      * @brief Get the current pan offset.
      * @return Pan offset in document coordinates.
      */
-    QPointF panOffset() const { return m_panOffset; }
+    QPointF panOffset() const { return m_camera.pan(); }
     
     /**
      * @brief Get the index of the "current" page (most visible or centered).
@@ -587,7 +569,7 @@ public:
     /**
      * @brief Get the current layout mode.
      */
-    LayoutMode layoutMode() const { return m_layoutMode; }
+    LayoutMode layoutMode() const { return m_camera.layoutMode(); }
     
     /**
      * @brief Set the layout mode.
@@ -598,7 +580,7 @@ public:
     /**
      * @brief Get the gap between pages in pixels.
      */
-    int pageGap() const { return m_pageGap; }
+    int pageGap() const { return m_camera.pageGap(); }
     
     /**
      * @brief Set the gap between pages.
@@ -614,7 +596,7 @@ public:
      * TwoColumn based on whether viewport width >= 2 * page_width + gap.
      * Default is disabled (1-column only mode).
      */
-    bool autoLayoutEnabled() const { return m_autoLayoutEnabled; }
+    bool autoLayoutEnabled() const { return m_camera.autoLayoutEnabled(); }
     
     /**
      * @brief Enable or disable auto-layout mode.
@@ -2397,12 +2379,17 @@ public:
     // ===== Document Change Notifications =====
     
     /**
-     * @brief Notify viewport that document structure changed (pages added/removed/resized).
+     * @brief Notify viewport that document structure changed (pages added/removed/resized/moved).
+     * @param firstChangedPage Lowest page index the change touched: the first
+     *        inserted, removed or resized page, or min(from, to) for a move.
+     *        Pages before it keep their layout, so only the rest is rebuilt
+     *        (appending rebuilds one row). Pass 0 (the default) when unknown;
+     *        a lower index than necessary is always safe.
      * 
      * Call this after modifying Document's page list (addPage, removePage, etc.).
-     * Invalidates layout cache and triggers repaint.
+     * Invalidates the layout from that page on and triggers repaint.
      */
-    void notifyDocumentStructureChanged();
+    void notifyDocumentStructureChanged(int firstChangedPage = 0);
 
     /**
      * @brief Notify viewport that the PDF provider changed (relinked or cleared).
@@ -2656,7 +2643,7 @@ public slots:
      * @brief Check if a zoom gesture is currently active.
      * @return True if in a zoom gesture.
      */
-    bool isZoomGestureActive() const { return m_gesture.activeType == ViewportGestureState::Zoom; }
+    bool isZoomGestureActive() const { return m_gesture.view.type == ViewGesture::Zoom; }
     
     // ===== Deferred Pan Gesture API =====
     // These methods can be called by any input source (Shift/Alt+wheel, touch pan, etc.)
@@ -2690,7 +2677,7 @@ public slots:
      * @brief Check if a pan gesture is currently active.
      * @return True if in a pan gesture.
      */
-    bool isPanGestureActive() const { return m_gesture.activeType == ViewportGestureState::Pan; }
+    bool isPanGestureActive() const { return m_gesture.view.type == ViewGesture::Pan; }
     
     /**
      * @brief Check if any viewport gesture (zoom or pan) is currently active.
@@ -3096,8 +3083,8 @@ private:
     QColor m_backgroundColor = QColor(64, 64, 64);  ///< Cached background color
     
     // ===== View State =====
-    qreal m_zoomLevel = 1.0;
-    QPointF m_panOffset;
+    /// R1: zoom, pan, page layout and coordinate transforms.
+    ViewportCamera m_camera;
     int m_currentPageIndex = 0;
     bool m_needsPositionRestore = false;  ///< BUG FIX: Edgeless position needs restore in showEvent
 
@@ -3157,16 +3144,10 @@ private:
     // TODO: Load from QSettings or a Settings class in Phase 4.
     // =========================================================================
     
-    // ----- Layout Settings -----
-    LayoutMode m_layoutMode = LayoutMode::SingleColumn;
-    int m_pageGap = 20;  ///< CUSTOMIZABLE: Pixels between pages (range: 0-100)
-    bool m_autoLayoutEnabled = false;  ///< Auto 1/2 column mode (default: 1-column only)
-    
     // ----- Zoom Limits -----
-    /// CUSTOMIZABLE: Minimum zoom level (power user setting, range: 0.05-0.5)
-    static constexpr qreal MIN_ZOOM = 0.1;   // 10%
-    /// CUSTOMIZABLE: Maximum zoom level (power user setting, range: 5.0-20.0)
-    static constexpr qreal MAX_ZOOM = 10.0;  // 1000%
+    // Zoom limits live with the camera (customizable there).
+    static constexpr qreal MIN_ZOOM = ViewportCamera::MIN_ZOOM;
+    static constexpr qreal MAX_ZOOM = ViewportCamera::MAX_ZOOM;
 
     // ----- Mouse Wheel Scroll Speed -----
     static inline qreal s_wheelScrollSpeed = 40.0;  ///< Document units per wheel click
@@ -3813,11 +3794,6 @@ private:
     bool m_scrollActive = false;            ///< True while actively scrolling (see isScrolling())
     static constexpr int SCROLL_SETTLE_MS = 120;  ///< Idle delay (ms) before deferred housekeeping runs
     
-    // ===== Page Layout Cache (Performance: O(1) page position lookup) =====
-    mutable QVector<qreal> m_pageYCache;  ///< Cached Y position for each page (single column)
-    mutable QSizeF m_cachedContentSize;   ///< Cached total content size (computed during layout)
-    mutable bool m_pageLayoutDirty = true; ///< True if cache needs rebuild
-    
     // ===== Plan D2: page-transfer drop state =====
     bool m_dropIndicatorActive = false;   ///< True while a valid transfer drag hovers
     int m_dropInsertIndex = -1;           ///< Current 0-based insertion index [0, pageCount]
@@ -3851,7 +3827,7 @@ private:
     bool m_isDrawing = false;                 ///< True while actively drawing a stroke
     
     /// Point decimation threshold in screen pixels (performance tuning, not user-facing).
-    /// The actual document-space threshold is MIN_SCREEN_DISTANCE / m_zoomLevel,
+    /// The actual document-space threshold is MIN_SCREEN_DISTANCE / zoom,
     /// so the decimation granularity is constant in screen space regardless of zoom.
     static constexpr qreal MIN_SCREEN_DISTANCE = 1.5;
     
@@ -3947,30 +3923,15 @@ private:
      * but future gesture modules can call these methods directly.
      */
     struct ViewportGestureState {
-        enum Type { None, Zoom, Pan, ZoomAndPan };  ///< ZoomAndPan for future touch
-        Type activeType = None;                      ///< Currently active gesture type
-        
-        // Shared state
+        ViewGesture view;                            ///< R1: zoom/pan math, applied by the camera
         QPixmap cachedFrame;                         ///< Viewport snapshot for fast transform
         qreal frameDevicePixelRatio = 1.0;           ///< Device pixel ratio when frame was captured
-        qreal startZoom = 1.0;                       ///< Zoom level when gesture started
-        QPointF startPan;                            ///< Pan offset when gesture started
         
-        // Zoom-specific state
-        qreal targetZoom = 1.0;                      ///< Target zoom (accumulates changes)
-        QPointF zoomCenter;                          ///< Zoom center in viewport coords
-        QPointF initialCentroid;                     ///< Initial centroid for pan calculation (viewport coords)
-        bool initialCentroidSet = false;             ///< Whether initial centroid has been captured
-        
-        // Pan-specific state
-        QPointF targetPan;                           ///< Target pan offset (accumulates changes)
-        
-        bool isActive() const { return activeType != None; }
+        bool isActive() const { return view.active(); }
         
         void reset() {
-            activeType = None;
+            view = ViewGesture();
             cachedFrame = QPixmap();
-            initialCentroidSet = false;
         }
     };
     ViewportGestureState m_gesture;
@@ -4117,11 +4078,6 @@ private:
     void onScrollSettled();
     
     /**
-     * @brief Invalidate page layout cache - call when pages added/removed/resized.
-     */
-    void invalidatePageLayoutCache() { m_pageLayoutDirty = true; }
-    
-    /**
      * @brief Compute the page-transfer insertion index for a drop position (Plan D2).
      * @param viewportPos Position in viewport (widget) coordinates.
      * @param outLineViewport Set to the indicator line in viewport coordinates.
@@ -4145,12 +4101,6 @@ private:
      * narrower than the viewport.
      */
     void recenterHorizontally();
-    
-    /**
-     * @brief Rebuild page layout cache if dirty.
-     * Makes pagePosition() O(1) instead of O(n).
-     */
-    void ensurePageLayoutCache() const;
     
     // ===== Stroke Cache Helpers (Task 1.3.7) =====
     
@@ -4859,7 +4809,7 @@ private:
     /**
      * @brief Eraser cursor radius in viewport pixels.
      */
-    qreal eraserRadiusViewportPixels() const { return m_eraserSize * m_zoomLevel; }
+    qreal eraserRadiusViewportPixels() const { return m_eraserSize * m_camera.zoom(); }
     
     /**
      * @brief Pixel padding around the cursor circle for the repaint region.
