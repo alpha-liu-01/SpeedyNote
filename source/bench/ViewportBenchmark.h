@@ -38,4 +38,11 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label);
 /// tile-cache bytes vs budgets and RSS every 500 ms. Writes soak.json/soak.md.
 int runSoak(const QString& pdfPath, const QString& outDir, const QString& label, int seconds);
 
+/// R1 Task 0.2: page-count scaling. Builds synthetic notebooks (paged, PDF-backed,
+/// edgeless) at several sizes (SPEEDYNOTE_SCALING_NS, default 10,1000,5000) and
+/// times open, first frame, scroll, navigation, drawing, saving, page
+/// insert/move/delete and close checks. Each operation has an owner (R1
+/// viewport, N1 document layer, S1 format) and must stay flat with N.
+int runScaling(const QString& outDir, const QString& label);
+
 } // namespace ViewportBenchmark

@@ -9,6 +9,9 @@
 #include "../core/Page.h"
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfTileCache.h"
+#include "../pdf/MuPdfLocks.h"
+#include "../layers/VectorLayer.h"
+#include "../strokes/VectorStroke.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -35,6 +38,9 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+
+#include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #error "ENABLE_BENCHMARK requires Qt 6"
@@ -845,6 +851,406 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
     }
     out << md << Qt::endl;
     vp.hide();
+    return 0;
+}
+
+// ============================================================================
+// R1 Task 0.2: page-count scaling benchmark
+// ============================================================================
+namespace {
+
+/// One N-page vector PDF (no fonts): a few shapes per page, page-dependent.
+bool writeVectorPdf(const QString& path, int pages)
+{
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    if (!ctx) {
+        return false;
+    }
+    bool ok = true;
+    pdf_document* doc = nullptr;
+    fz_var(doc);
+    fz_try(ctx) {
+        doc = pdf_create_document(ctx);
+        for (int i = 0; i < pages; ++i) {
+            pdf_obj* resources = pdf_new_dict(ctx, doc, 1);
+            fz_buffer* contents = fz_new_buffer(ctx, 128);
+            fz_append_printf(ctx, contents,
+                             "0 g %d 600 200 100 re f 0.2 0.3 0.8 rg 72 %d 400 20 re f "
+                             "0 G 2 w 72 200 m 540 %d l S\n",
+                             72 + (i % 7) * 30, 300 + (i % 11) * 10, 250 + (i % 5) * 40);
+            pdf_obj* page = pdf_add_page(ctx, doc, fz_make_rect(0, 0, 612, 792), 0, resources, contents);
+            pdf_insert_page(ctx, doc, -1, page);
+            pdf_drop_obj(ctx, page);
+            pdf_drop_obj(ctx, resources);
+            fz_drop_buffer(ctx, contents);
+        }
+        pdf_save_document(ctx, doc, path.toUtf8().constData(), nullptr);
+    }
+    fz_always(ctx) {
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx) {
+        ok = false;
+    }
+    fz_drop_context(ctx);
+    return ok;
+}
+
+VectorStroke scalingStroke(QPointF from, QPointF to)
+{
+    VectorStroke stroke;
+    stroke.color = Qt::black;
+    stroke.baseThickness = 3.0;
+    for (int i = 0; i <= 16; ++i) {
+        StrokePoint pt;
+        pt.pos = from + (to - from) * (i / 16.0);
+        pt.pressure = 1.0;
+        stroke.points.append(pt);
+    }
+    stroke.updateBoundingBox();
+    return stroke;
+}
+
+enum class Kind { Paged, Pdf, Edgeless };
+
+const char* kindName(Kind k)
+{
+    switch (k) {
+    case Kind::Paged: return "paged";
+    case Kind::Pdf: return "pdf";
+    case Kind::Edgeless: return "edgeless";
+    }
+    return "?";
+}
+
+/// Build and save one notebook. Returns the bundle path, or empty on failure.
+QString buildScalingNotebook(const QString& root, Kind kind, int n)
+{
+    const QString bundle = QDir(root).filePath(QStringLiteral("%1-%2.snb").arg(kindName(kind)).arg(n));
+    QDir(bundle).removeRecursively();
+    std::unique_ptr<Document> doc;
+    if (kind == Kind::Paged) {
+        doc = Document::createNew(QStringLiteral("Scaling"));
+        while (doc->pageCount() < n) {
+            doc->addPage();
+        }
+        for (int i = 0; i < n; ++i) {
+            Page* page = doc->page(i);
+            page->backgroundType = Page::BackgroundType::Lines;
+            for (int s = 0; s < 3; ++s) {
+                page->activeLayer()->addStroke(
+                    scalingStroke(QPointF(80, 120 + s * 90), QPointF(600, 150 + s * 90)));
+            }
+            doc->markPageDirty(i);
+        }
+    } else if (kind == Kind::Pdf) {
+        const QString pdf = QDir(root).filePath(QStringLiteral("vector-%1.pdf").arg(n));
+        if (!QFileInfo::exists(pdf) && !writeVectorPdf(pdf, n)) {
+            return QString();
+        }
+        doc = Document::createForPdf(QStringLiteral("Scaling"), pdf);
+        if (!doc) {
+            return QString();
+        }
+        // Like real PDF notebooks: annotations on a few pages, the rest pristine.
+        for (int i = 0; i < n; i += 100) {
+            doc->page(i)->activeLayer()->addStroke(scalingStroke(QPointF(80, 120), QPointF(600, 150)));
+            doc->markPageDirty(i);
+        }
+    } else {
+        doc = Document::createNew(QStringLiteral("Scaling"), Document::Mode::Edgeless);
+        // One row of tiles: every tile's neighbourhood looks the same at every
+        // N, so the scroll start (1,0) and the navigation target (6,0) cost the
+        // same and only the number of other tiles changes.
+        for (int i = 0; i < n; ++i) {
+            Page* tile = doc->getOrCreateTile(i, 0);
+            tile->activeLayer()->addStroke(scalingStroke(QPointF(100, 300), QPointF(900, 360)));
+        }
+    }
+    if (!doc->saveBundle(bundle)) {
+        return QString();
+    }
+    return bundle;
+}
+
+double medianOf(QVector<double> v)
+{
+    if (v.isEmpty()) return -1.0;
+    std::sort(v.begin(), v.end());
+    return v[v.size() / 2];
+}
+
+PointerEvent scalingPointer(DocumentViewport& vp, PointerEvent::Type type, QPointF pos)
+{
+    PointerEvent pe;
+    pe.type = type;
+    pe.source = PointerEvent::Stylus;
+    pe.viewportPos = pos;
+    pe.button = Qt::LeftButton;
+    pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+    pe.pressure = 1.0;
+    pe.pageHit = vp.viewportToPage(pos);
+    return pe;
+}
+
+struct OpSpec {
+    const char* name;
+    const char* owner;  // R1 = viewport, N1 = document layer, S1 = format, info = not gated
+};
+
+const OpSpec kOps[] = {
+    {"open_document", "S1"},      // manifest parse: O(N) small allowed (Q0.2)
+    {"first_frame", "R1"},
+    {"pdf_final", "info"},        // + PDF engine open on the tile worker (O(N) page map)
+    {"link_markers", "N1"},       // what the scroll bar builds on open
+    {"scroll_paint_p95", "R1"},
+    {"navigate_far", "R1"},
+    {"draw_stroke", "R1"},
+    {"save_after_stroke", "S1"},
+    {"insert_page", "N1"},
+    {"move_page", "N1"},
+    {"delete_page", "N1"},
+    {"save_after_structure", "S1"},
+    {"close_checks", "N1"},       // needsMaterialization + cleanupOrphanedAssets
+};
+
+} // namespace
+
+int runScaling(const QString& outDir, const QString& label)
+{
+    QTextStream out(stdout);
+    const QString dirPath = outDir.isEmpty() ? QStringLiteral("bench-scaling") : outDir;
+    QDir().mkpath(dirPath);
+    const QString work = QDir(dirPath).filePath(QStringLiteral("notebooks"));
+    QDir().mkpath(work);
+
+    QVector<int> sizes;
+    const QString env = qEnvironmentVariable("SPEEDYNOTE_SCALING_NS", QStringLiteral("10,1000,5000"));
+    for (const QString& part : env.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        sizes.append(part.trimmed().toInt());
+    }
+    constexpr int kReps = 3;
+
+    // results[kind][op][n] = median ms
+    QJsonObject results;
+    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {
+        QJsonObject perKind;
+        for (int n : sizes) {
+            QElapsedTimer build;
+            build.start();
+            const QString bundle = buildScalingNotebook(work, kind, n);
+            if (bundle.isEmpty()) {
+                out << "scaling: could not build " << kindName(kind) << " N=" << n << Qt::endl;
+                return 3;
+            }
+            out << "scaling: built " << kindName(kind) << " N=" << n << " in " << build.elapsed()
+                << " ms" << Qt::endl;
+
+            QHash<QString, QVector<double>> samples;
+            for (int rep = 0; rep < kReps; ++rep) {
+                QElapsedTimer t;
+                t.start();
+                std::unique_ptr<Document> doc = Document::loadBundle(bundle);
+                samples["open_document"].append(t.nsecsElapsed() / 1e6);
+                if (!doc) {
+                    out << "scaling: could not open " << bundle << Qt::endl;
+                    return 3;
+                }
+                const bool edgeless = kind == Kind::Edgeless;
+
+                auto vp = std::make_unique<DocumentViewport>();
+                Recorder rec(vp.get());
+                vp->resize(1200, 800);
+                // From binding the document: the first painted frame (viewport
+                // work), then until the visible PDF is final. The latter includes
+                // the PDF engine opening the file on its worker, which for MuPDF
+                // builds a page map linear in the page count -- an open cost.
+                rec.begin(QStringLiteral("first_frame"), 0.0);
+                t.restart();
+                vp->setDocument(doc.get());
+                vp->show();
+                while (rec.framesSinceSettleStart() == 0 && t.elapsed() < 10000) {
+                    pump(1);
+                }
+                samples["first_frame"].append(t.nsecsElapsed() / 1e6);
+                while (!vp->benchmarkPdfVisibleReady() && t.elapsed() < 10000) {
+                    pump(1);
+                }
+                if (kind == Kind::Pdf) {
+                    samples["pdf_final"].append(t.nsecsElapsed() / 1e6);
+                }
+                rec.end(-1);
+
+                if (!edgeless) {
+                    t.restart();
+                    const QVector<Document::PageLinkMarker> markers = doc->pageLinkMarkers();
+                    Q_UNUSED(markers)
+                    samples["link_markers"].append(t.nsecsElapsed() / 1e6);
+                }
+
+                // Scroll / pan in the middle of the document.
+                if (!edgeless) {
+                    vp->scrollToPage(doc->pageCount() / 2);
+                } else {
+                    vp->setPanOffset(QPointF(1024.0, 0.0));  // tile (1,0)
+                }
+                waitReady(*vp);
+                pump(200);
+                rec.begin(QStringLiteral("scroll"), 1.0);
+                sendWheel(*vp, 0, Qt::ScrollBegin);
+                for (int i = 0; i < 60; ++i) {
+                    sendWheel(*vp, -12, Qt::ScrollUpdate);
+                    pump(16);
+                }
+                sendWheel(*vp, 0, Qt::ScrollEnd);
+                rec.inputEnded();
+                rec.end(waitSettled(*vp, rec));
+                samples["scroll_paint_p95"].append(phaseJson(rec.phases().last())["paint_p95_ms"].toDouble());
+
+                // Navigate: a fixed 9-page jump at the far end of the document,
+                // so the work is the same at every N (prefetched neighbours
+                // included) and only the page indices grow.
+                if (!edgeless) {
+                    vp->scrollToPage(doc->pageCount() - 10);
+                    waitReady(*vp);
+                    pump(300);
+                }
+                t.restart();
+                if (!edgeless) {
+                    vp->scrollToPage(doc->pageCount() - 1);
+                } else {
+                    vp->setPanOffset(QPointF(6 * 1024.0, 0.0));  // tile (6,0): same jump at every N
+                }
+                vp->repaint();
+                waitReady(*vp);
+                samples["navigate_far"].append(t.nsecsElapsed() / 1e6);
+
+                // Draw one stroke where the viewport is.
+                vp->setCurrentTool(ToolType::Pen);
+                const QPointF a(300, 300);
+                const QPointF b(700, 360);
+                t.restart();
+                vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Press, a));
+                for (int i = 1; i <= 20; ++i) {
+                    vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Move, a + (b - a) * (i / 20.0)));
+                }
+                vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Release, b));
+                vp->repaint();
+                samples["draw_stroke"].append(t.nsecsElapsed() / 1e6);
+
+                t.restart();
+                doc->saveBundle(bundle);
+                samples["save_after_stroke"].append(t.nsecsElapsed() / 1e6);
+
+                if (!edgeless) {
+                    const int mid = doc->pageCount() / 2;
+                    t.restart();
+                    doc->insertPage(mid);
+                    vp->notifyDocumentStructureChanged();
+                    vp->repaint();
+                    samples["insert_page"].append(t.nsecsElapsed() / 1e6);
+                    t.restart();
+                    doc->saveBundle(bundle);
+                    samples["save_after_structure"].append(t.nsecsElapsed() / 1e6);
+
+                    t.restart();
+                    doc->movePage(mid, mid + 1);
+                    vp->notifyDocumentStructureChanged();
+                    vp->repaint();
+                    samples["move_page"].append(t.nsecsElapsed() / 1e6);
+                    t.restart();
+                    doc->saveBundle(bundle);
+                    samples["save_after_structure"].append(t.nsecsElapsed() / 1e6);
+
+                    t.restart();
+                    doc->removePage(mid + 1);
+                    vp->notifyDocumentStructureChanged();
+                    vp->repaint();
+                    samples["delete_page"].append(t.nsecsElapsed() / 1e6);
+                    t.restart();
+                    doc->saveBundle(bundle);
+                    samples["save_after_structure"].append(t.nsecsElapsed() / 1e6);
+                }
+
+                // What closing a tab runs (MainWindow / DocumentManager).
+                t.restart();
+                const bool materialize = doc->needsMaterialization();
+                Q_UNUSED(materialize)
+                doc->cleanupOrphanedAssets();
+                samples["close_checks"].append(t.nsecsElapsed() / 1e6);
+
+                vp->hide();
+                vp.reset();
+                doc.reset();
+                pump(20);
+            }
+
+            QJsonObject perN;
+            for (auto it = samples.cbegin(); it != samples.cend(); ++it) {
+                perN[it.key()] = medianOf(it.value());
+            }
+            perKind[QString::number(n)] = perN;
+        }
+        results[QString::fromLatin1(kindName(kind))] = perKind;
+    }
+
+    // ----- Report -----
+    const int nMin = sizes.isEmpty() ? 0 : *std::min_element(sizes.begin(), sizes.end());
+    const int nMax = sizes.isEmpty() ? 0 : *std::max_element(sizes.begin(), sizes.end());
+    QString md;
+    QTextStream s(&md);
+    s << "## " << label << ": page-count scaling (R1 Task 0.2)\n\n"
+      << "Median of " << kReps << " runs, ms. Rule (Q0.2): an operation at N=" << nMax
+      << " stays within 10% of N=" << nMin << " plus 2 ms; open_document may grow (small"
+      << " O(N) read allowed). Owner: R1 viewport, N1 document layer, S1 format.\n";
+    QJsonObject verdicts;
+    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {
+        const QJsonObject perKind = results[QString::fromLatin1(kindName(kind))].toObject();
+        s << "\n### " << kindName(kind) << "\n\n| Operation | Owner |";
+        for (int n : sizes) s << " N=" << n << " |";
+        s << " Flat? |\n|---|---|";
+        for (int i = 0; i < sizes.size(); ++i) s << "---|";
+        s << "---|\n";
+        for (const OpSpec& op : kOps) {
+            const QString key = QString::fromLatin1(op.name);
+            if (!perKind[QString::number(nMin)].toObject().contains(key)) {
+                continue;  // not applicable to this kind
+            }
+            s << "| " << op.name << " | " << op.owner << " |";
+            for (int n : sizes) {
+                s << " " << fmt(perKind[QString::number(n)].toObject()[key].toDouble(), 1) << " |";
+            }
+            const double small = perKind[QString::number(nMin)].toObject()[key].toDouble();
+            const double large = perKind[QString::number(nMax)].toObject()[key].toDouble();
+            QString verdict;
+            if (key == QLatin1String("open_document") || QLatin1String(op.owner) == QLatin1String("info")) {
+                verdict = QStringLiteral("info (%1 µs/page)")
+                              .arg(nMax > nMin ? (large - small) * 1000.0 / (nMax - nMin) : 0.0, 0, 'f', 1);
+            } else {
+                verdict = large <= small * 1.10 + 2.0 ? QStringLiteral("yes") : QStringLiteral("**NO**");
+            }
+            verdicts[QStringLiteral("%1/%2").arg(kindName(kind), key)] = verdict;
+            s << " " << verdict << " |\n";
+        }
+    }
+    QJsonObject root;
+    root["label"] = label;
+    root["sizes"] = QJsonArray::fromVariantList([&] { QVariantList l; for (int n : sizes) l << n; return l; }());
+    root["results"] = results;
+    root["verdicts"] = verdicts;
+    root["platform"] = QGuiApplication::platformName();
+    root["cpus"] = QThread::idealThreadCount();
+    root["date"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    QFile json(QDir(dirPath).filePath(QStringLiteral("scaling.json")));
+    if (json.open(QIODevice::WriteOnly)) {
+        json.write(QJsonDocument(root).toJson());
+    }
+    QFile summary(QDir(dirPath).filePath(QStringLiteral("scaling.md")));
+    if (summary.open(QIODevice::WriteOnly)) {
+        summary.write(md.toUtf8());
+    }
+    out << md << Qt::endl;
+    QDir(work).removeRecursively();  // the notebooks are large and regenerated each run
     return 0;
 }
 

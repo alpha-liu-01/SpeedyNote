@@ -679,7 +679,8 @@ void DocumentViewport::setPageGap(int gap)
     
     m_pageGap = qMax(0, gap);
     
-    // Recalculate layout and repaint
+    // Page positions depend on the gap: rebuild the layout cache, then repaint.
+    invalidatePageLayoutCache();
     clampPanOffset();
     update();
     emitScrollFractions();
@@ -2120,6 +2121,52 @@ int DocumentViewport::pageAtPoint(QPointF documentPt) const
     }
     
     return -1;
+}
+
+int DocumentViewport::pageWithNearestCenterY(qreal documentY) const
+{
+    if (!m_document || m_document->isEdgeless() || m_document->pageCount() == 0) {
+        return -1;
+    }
+    const int pageCount = m_document->pageCount();
+    auto distance = [&](int p) { return qAbs(documentY - pageRect(p).center().y()); };
+
+    ensurePageLayoutCache();
+    int windowStart = 0;
+    int windowEnd = pageCount - 1;
+    if (m_pageYCache.size() == pageCount) {
+        // Page centres only grow from row to row, so the nearest one is in the
+        // row containing documentY or in a neighbouring row: the last page
+        // whose top is <= documentY, +-1 page (single column) or +-1 row (two
+        // columns, 3 pages).
+        int low = 0;
+        int high = pageCount - 1;
+        int candidate = 0;
+        while (low <= high) {
+            const int mid = (low + high) / 2;
+            if (documentY < m_pageYCache[mid]) {
+                high = mid - 1;
+            } else {
+                candidate = mid;
+                low = mid + 1;
+            }
+        }
+        const int margin = (m_layoutMode == LayoutMode::SingleColumn) ? 1 : 3;
+        windowStart = qMax(0, candidate - margin);
+        windowEnd = qMin(pageCount - 1, candidate + margin);
+    }
+    // Ascending with strict '<': ties go to the lower page index (in two
+    // columns, the left page of a row), as the full scan this replaces did.
+    int best = -1;
+    qreal bestDist = std::numeric_limits<qreal>::max();
+    for (int p = windowStart; p <= windowEnd; ++p) {
+        const qreal d = distance(p);
+        if (d < bestDist) {
+            bestDist = d;
+            best = p;
+        }
+    }
+    return best;
 }
 
 int DocumentViewport::nearestPageToPoint(QPointF documentPt) const
@@ -13550,13 +13597,9 @@ void DocumentViewport::applySelectionTransform()
             QPointF docCenter = srcOrigin + transformedStroke.boundingBox.center();
             int destPage = pageAtPoint(docCenter);
             if (destPage < 0) {
-                // Landed in page gap -- snap to nearest page
-                qreal minDist = std::numeric_limits<qreal>::max();
-                for (int p = 0; p < m_document->pageCount(); ++p) {
-                    QRectF pr = pageRect(p);
-                    qreal dist = qAbs(docCenter.y() - pr.center().y());
-                    if (dist < minDist) { minDist = dist; destPage = p; }
-                }
+                // Landed in a page gap: snap to the page whose vertical centre
+                // is nearest (binary search, not a walk over every page).
+                destPage = pageWithNearestCenterY(docCenter.y());
                 if (destPage < 0) destPage = srcPage;
             }
 

@@ -772,6 +772,83 @@ public:
     /**
      * @brief PDF tile entry points (R2) must be safe without any PDF.
      */
+    /**
+     * @brief R1 Task 0.4: changing the page gap must move the pages
+     *        (the layout cache used to stay stale).
+     */
+    static bool testPageGapInvalidatesLayout() {
+        printf("  testPageGapInvalidatesLayout... ");
+        DocumentViewport viewport;
+        viewport.resize(800, 600);
+        auto doc = Document::createNew("Gap");
+        doc->addPage();
+        doc->addPage();
+        viewport.setDocument(doc.get());
+        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        const qreal y1 = viewport.pagePosition(1).y();
+        const qreal y2 = viewport.pagePosition(2).y();
+        viewport.setPageGap(viewport.m_pageGap + 50);
+        const qreal dy1 = viewport.pagePosition(1).y() - y1;
+        const qreal dy2 = viewport.pagePosition(2).y() - y2;
+        if (!qFuzzyCompare(dy1, 50.0) || !qFuzzyCompare(dy2, 100.0)) {
+            printf("FAILED: pages moved by %.1f and %.1f instead of 50 and 100\n", dy1, dy2);
+            return false;
+        }
+        printf("PASSED\n");
+        return true;
+    }
+
+    /**
+     * @brief R1 Task 0.5: pageWithNearestCenterY() (binary search) returns
+     *        exactly what the full scan it replaced returned, for both layouts,
+     *        mixed page sizes, gaps, and points in gaps / above / below.
+     */
+    static bool testNearestCenterYMatchesFullScan() {
+        printf("  testNearestCenterYMatchesFullScan... ");
+        DocumentViewport viewport;
+        viewport.resize(800, 600);
+        auto doc = Document::createNew("Centres");
+        for (int i = 0; i < 40; ++i) {
+            doc->addPage();
+        }
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            // Mixed sizes, including repeats so two-column rows tie.
+            const qreal w = 500 + (i * 37) % 300;
+            const qreal h = (i % 5 == 0) ? 1200 : 600 + (i * 53) % 500;
+            doc->setPageSize(i, QSizeF(w, h));
+        }
+        viewport.setDocument(doc.get());
+        auto fullScan = [&](qreal y) {
+            int best = -1;
+            qreal minDist = std::numeric_limits<qreal>::max();
+            for (int p = 0; p < doc->pageCount(); ++p) {
+                const qreal dist = qAbs(y - viewport.pageRect(p).center().y());
+                if (dist < minDist) { minDist = dist; best = p; }
+            }
+            return best;
+        };
+        int checked = 0;
+        for (LayoutMode mode : {LayoutMode::SingleColumn, LayoutMode::TwoColumn}) {
+            viewport.setLayoutMode(mode);
+            for (int gap : {0, 24, 150}) {
+                viewport.setPageGap(gap);
+                const qreal height = viewport.pagePosition(doc->pageCount() - 1).y() + 2000;
+                for (qreal y = -300; y < height; y += 7.3) {
+                    const int expected = fullScan(y);
+                    const int got = viewport.pageWithNearestCenterY(y);
+                    if (got != expected) {
+                        printf("FAILED: mode %d gap %d y %.1f: got page %d, full scan %d\n",
+                               static_cast<int>(mode), gap, y, got, expected);
+                        return false;
+                    }
+                    ++checked;
+                }
+            }
+        }
+        printf("PASSED (%d positions)\n", checked);
+        return true;
+    }
+
     static bool testPdfTilesWithoutPdf() {
         printf("  testPdfTilesWithoutPdf... ");
         
@@ -7416,6 +7493,8 @@ public:
         runTest(testVisiblePages, "testVisiblePages");
         runTest(testScrollFractions, "testScrollFractions");
         runTest(testPdfTilesWithoutPdf, "testPdfTilesWithoutPdf");
+        runTest(testPageGapInvalidatesLayout, "testPageGapInvalidatesLayout");
+        runTest(testNearestCenterYMatchesFullScan, "testNearestCenterYMatchesFullScan");
         runTest(testPdfTilesInViewport, "testPdfTilesInViewport");
         runTest(testPdfTilesEdgeCases, "testPdfTilesEdgeCases");
         runTest(testPdfTilesSharpOneToOne, "testPdfTilesSharpOneToOne");

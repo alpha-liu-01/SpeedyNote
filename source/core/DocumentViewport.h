@@ -344,6 +344,7 @@ class DocumentViewport : public QWidget {
     
     // Allow test class to access private members
     friend class DocumentViewportTests;
+    friend class ViewportGoldenTests;  // R1 golden frames (test-only)
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -1087,6 +1088,9 @@ public:
 
     /// Zoom about a viewport point, exactly as Ctrl+wheel does.
     void benchmarkZoomAt(qreal zoom, QPointF viewportPt) { zoomAtPoint(zoom, viewportPt); }
+
+    /// Feed a synthetic pointer event through the normal tool dispatch.
+    void benchmarkPointer(const PointerEvent& pe) { handlePointerEvent(pe); }
 
     /// R2 acceptance criterion 3 ("never blank"). A visible PDF page is
     /// blank in a frame when it is painted without its base image and is not
@@ -2306,6 +2310,10 @@ public:
      * @return Vector of page indices that intersect the viewport.
      */
     QVector<int> visiblePages() const;
+
+    /// Page whose vertical centre is nearest @p documentY (ties: lower index).
+    /// O(log N): binary search on the layout cache. -1 when there is no page.
+    int pageWithNearestCenterY(qreal documentY) const;
     
     /**
      * @brief Get the visible rectangle in document coordinates.

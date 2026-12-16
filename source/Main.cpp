@@ -578,6 +578,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "pdf/MuPdfExporterTests.h"
 #include "pdf/PdfTileTests.h"
 #include "pdf/PdfSearchEngineTests.h"
+#include "core/ViewportGoldenTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -971,6 +972,8 @@ static int runTests(const QString& testType)
         success = TextBoxObjectTests::runAllTests();
     } else if (testType == "pdfexporter") {
         success = MuPdfExporterTests::runAllTests();
+    } else if (testType == "viewport-golden") {
+        success = ViewportGoldenTests::runAllTests();
     } else if (testType == "pdfsearch") {
         success = PdfSearchEngineTests::runAllTests();
     } else if (testType == "pdf-tiles") {
@@ -1318,6 +1321,7 @@ int main(int argc, char* argv[])
     QString benchOut;
     QString benchLabel = QStringLiteral("bench");
     int benchSoakSeconds = 0;
+    bool benchScaling = false;
 #endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
@@ -1356,6 +1360,8 @@ int main(int argc, char* argv[])
             testToRun = "textboxobject";
         } else if (arg == "--test-pdfexporter") {
             testToRun = "pdfexporter";
+        } else if (arg == "--test-viewport-golden") {
+            testToRun = "viewport-golden";
         } else if (arg == "--test-pdfsearch") {
             testToRun = "pdfsearch";
         } else if (arg == "--test-pdf-tiles") {
@@ -1384,6 +1390,8 @@ int main(int argc, char* argv[])
             benchLabel = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--bench-soak" && i + 1 < argc) {
             benchSoakSeconds = QString::fromLocal8Bit(argv[++i]).toInt();
+        } else if (arg == "--bench-scaling") {
+            benchScaling = true;
         }
 #endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
@@ -1394,6 +1402,9 @@ int main(int argc, char* argv[])
 #ifdef SPEEDYNOTE_BENCH
     // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
     // single-instance check so an installed SpeedyNote cannot swallow it.
+    if (benchScaling) {
+        return ViewportBenchmark::runScaling(benchOut, benchLabel);
+    }
     if (!benchPdf.isEmpty() && benchSoakSeconds > 0) {
         return ViewportBenchmark::runSoak(benchPdf, benchOut, benchLabel, benchSoakSeconds);
     }

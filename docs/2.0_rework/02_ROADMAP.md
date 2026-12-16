@@ -92,11 +92,24 @@ structure would mean rewriting the same code twice.
     - The design Q&A is answered and the implementation plan is ready (private plan docs).
 - **R1**: split DocumentViewport into InputRouter, ToolControllers, ViewportCamera,
   CanvasScene and the `CanvasRenderer` interface, with the CPU renderer behind it.
+  - **Rule:** per-frame and per-event work must never depend on the number of
+    pages. A scaling benchmark (10, 1,000 and 5,000 pages) is part of the gate.
+  - **Status:** the design Q&A is answered and the plan is ready (private plan
+    docs).
+- **N1**: page-count independence of the document layer, without a format change.
+  - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
+  - **Open:** the link-marker build parses every page file.
+  - **Other walks:** the multi-source scroll-bar map, the eager page creation for
+    new PDF notebooks, and the index-keyed outline/marker caches.
+  - Runs in parallel with R1, and is backportable to 1.x.
 - **U1**: the AppState / ToolState and Settings models, so MainWindow stops being the
   mediator.
 - **U2**: ThemeManager, tokens and the SVG icon engine. All inline QSS is removed and
   live theme switching works.
-- **S1**: bundle format v4, including local version history.
+- **S1**: bundle format v4, including local version history. **Goal 1: O(1) writes.**
+  Today every save rewrites the whole manifest (about 190 B per page, ~700 KB for a
+  3,650-page notebook). v4 must not write anything proportional to the page count
+  on content saves or page insert/delete/move.
 - **`PlatformServices`** interface ([07 §2](07_PLATFORMS.md#2-principle-platform-code-at-the-edges-not-in-the-layout)):
   move the existing Android, iOS, macOS and HarmonyOS helpers behind it.
 - **Release 2.0-alpha1**: looks almost the same as 1.x, with new internals, sharp PDFs
