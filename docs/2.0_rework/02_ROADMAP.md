@@ -97,6 +97,8 @@ structure would mean rewriting the same code twice.
   - **Status:** in progress.
     - Phase 0 (baselines, scaling benchmark, golden frames) is done.
     - Phase 1 is done: the `ViewportCamera` extraction, with incremental layout.
+    - Phase 2 is done: the `InputRouter` extraction (event normalisation,
+      filtering and the view gestures that belong to no tool).
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.

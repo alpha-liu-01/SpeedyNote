@@ -36,6 +36,7 @@ enum class TouchGestureMode {
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfSearchEngine.h"
 #include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
+#include "../viewport/InputRouter.h"     // PointerEvent, input state
 #include <functional>
 #include <QStack>
 #include <QMap>
@@ -251,39 +252,6 @@ class LinkObject;
 struct LinkSlot;
 
 /**
- * @brief Unified pointer event for all input types (Task 1.3.8).
- * 
- * This abstracts mouse, tablet, and single-touch input into a common format.
- * Multi-touch gestures are handled separately by GestureState.
- */
-struct PointerEvent {
-    enum Type { Press, Move, Release };
-    enum Source { Mouse, Stylus, Touch, Unknown };
-    
-    Type type = Move;
-    Source source = Unknown;
-    
-    QPointF viewportPos;      ///< Position in widget/viewport coordinates
-    PageHit pageHit;          ///< Resolved page index + page-local coords
-    
-    // Pressure-sensitive input (mouse defaults to 1.0)
-    qreal pressure = 1.0;     ///< 0.0 to 1.0
-    qreal tiltX = 0;          ///< Stylus tilt X (-90 to 90 degrees)
-    qreal tiltY = 0;          ///< Stylus tilt Y (-90 to 90 degrees)
-    qreal rotation = 0;       ///< Stylus rotation (0 to 360 degrees)
-    
-    // Hardware state
-    bool isEraser = false;    ///< True if using eraser end OR eraser button
-    int stylusButtons = 0;    ///< Barrel button bitmask
-    Qt::MouseButton button = Qt::NoButton;  ///< Button that caused press/release
-    Qt::MouseButtons buttons = Qt::NoButton;  ///< Mouse/stylus buttons
-    Qt::KeyboardModifiers modifiers = Qt::NoModifier;  ///< Keyboard modifiers (Ctrl, Shift, etc.)
-    
-    // Timestamp for velocity calculations
-    qint64 timestamp = 0;
-};
-
-/**
  * @brief State for multi-touch gesture recognition (Task 1.3.8 stub).
  * 
  * Full implementation comes in Phase 2/4.
@@ -327,6 +295,8 @@ class DocumentViewport : public QWidget {
     // Allow test class to access private members
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;  // R1 golden frames (test-only)
+    friend class InputRouter;          // R1 Phase 2: event routing (see the hooks below)
+    friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -1139,7 +1109,7 @@ public:
     /**
      * @brief Check if the hardware eraser (stylus eraser end) is active.
      */
-    bool isHardwareEraserActive() const { return m_hardwareEraserActive; }
+    bool isHardwareEraserActive() const { return m_input.hardwareEraserActive(); }
     
     // ===== Layout Engine (Task 1.3.2) =====
     
@@ -3101,41 +3071,19 @@ private:
     bool m_isPanToolDragging = false;
     QPointF m_panToolLastPos;
 
-    // ===== Off-Page Pan State =====
-    // A press that lands in the empty space around the pages pans instead of
-    // reaching the current tool. The gesture is only armed on press: it becomes
-    // a real pan once the pointer moves past the slop, and a release before that
-    // is treated as a tap so the old "click empty space to deselect" survives.
-    bool m_offPagePanArmed = false;     ///< Press landed off-page; still undecided
-    bool m_offPagePanDragging = false;  ///< Slop exceeded, pan gesture running
-    QPointF m_offPagePanStart;          ///< Viewport position of the arming press
-    Qt::KeyboardModifiers m_offPagePanModifiers = Qt::NoModifier;  ///< Modifiers at press time
+    // ===== Off-Page Pan =====
+    // The arming and drag state lives in InputRouter; the hover cursor is the
+    // facade's until the Pan controller takes it (R1 Phase 4).
     bool m_offPageHoverCursor = false;  ///< Open-hand hover cursor is currently shown
 
     /// Presses within this many viewport pixels of a page still reach the tool,
     /// so a near-miss at the page edge does not yank the view.
     static constexpr qreal OFF_PAGE_EDGE_TOLERANCE_PX = 6.0;
-    /// Movement below this many viewport pixels makes the release a tap.
-    static constexpr qreal OFF_PAGE_PAN_TAP_SLOP_PX = 4.0;
-    
-    // ===== Middle Mouse Pan (independent of tool system) =====
-    bool m_isMiddleMousePanning = false;
-    QPointF m_middleMouseLastPos;
     
     // ===== Touch Gesture Handler =====
-    // Touch gesture logic is encapsulated in TouchGestureHandler (see TouchGestureHandler.h)
+    // Touch gesture logic is encapsulated in TouchGestureHandler (see
+    // TouchGestureHandler.h). InputRouter filters touch before it gets here.
     TouchGestureHandler* m_touchHandler = nullptr;  ///< Handles touch pan/zoom/tap
-    
-    // Touch cooldown: reject touch events briefly after becoming visible
-    // This prevents crashes from stale touch state after sleep/wake
-    QElapsedTimer m_touchCooldownTimer;
-    bool m_touchCooldownActive = false;
-    static constexpr qint64 TOUCH_COOLDOWN_MS = 300;
-
-    /// True while the touch sequence in flight began on a child widget. Only
-    /// TouchBegin carries a position we can hit-test, so the routing decision
-    /// has to be remembered for the TouchUpdate and TouchEnd that follow.
-    bool m_touchSequenceOnChild = false;
     
     // =========================================================================
     // CUSTOMIZABLE VALUES
@@ -3801,16 +3749,15 @@ private:
     
     // ===== Input State (Task 1.3.8) =====
     int m_activeDrawingPage = -1;       ///< Page currently receiving strokes (-1 = none)
-    bool m_pointerActive = false;       ///< True if pointer is pressed
-    PointerEvent::Source m_activeSource = PointerEvent::Unknown;  ///< Active input source
+    /// Event normalisation and routing, and the pointer-sequence state
+    /// (active, source, last position, hardware eraser). R1 Phase 2.
+    InputRouter m_input{*this};
     GestureState m_gestureState;        ///< Multi-touch gesture state
-    QPointF m_lastPointerPos;           ///< Last pointer position (for delta calculation)
     /// Previous eraser position, start of the swept-disc test. Document
     /// coordinates, not viewport: a pan, scroll or zoom between two samples
     /// must not turn them into a path across unrelated content.
     QPointF m_eraserSweepFrom;
     bool m_eraserSweepValid = false;    ///< True when m_eraserSweepFrom holds a usable start point
-    bool m_hardwareEraserActive = false; ///< True when stylus eraser end is being used
     bool m_pointerInViewport = false;   ///< True when pointer is hovering inside viewport (for eraser cursor)
     QTimer* m_tabletHoverTimer = nullptr; ///< Timer to detect when tablet stylus leaves (no events = left)
 
@@ -3937,65 +3884,12 @@ private:
     ViewportGestureState m_gesture;
     QTimer* m_gestureTimeoutTimer = nullptr;  ///< Fallback gesture end detection
     static constexpr int GESTURE_TIMEOUT_MS = 3000;  ///< Timeout for gesture end fallback (3s)
-    bool m_backtickHeld = false;  ///< Track backtick (`) key for deferred vertical pan
     
     /**
      * @brief Handle gesture timeout.
      * Ends the active gesture (zoom or pan) when timeout expires.
      */
     void onGestureTimeout();
-    
-    // ===== macOS Trackpad Axis Lock =====
-    // Windows precision touchpads and libinput lock a scroll gesture to one axis
-    // at the driver level.  macOS does not: it delivers raw two-axis deltas as
-    // QWheelEvent, so scrolling straight by hand is difficult.  This reproduces
-    // the lock in-app, using the scroll phases that Qt only reports on macOS.
-    
-    enum class ScrollAxisLock {
-        Undecided,   ///< Too little travel so far to know what the user meant
-        Vertical,    ///< X suppressed
-        Horizontal,  ///< Y suppressed
-        Free         ///< Both axes pass; the user is steering diagonally
-    };
-    
-    ScrollAxisLock m_scrollLock = ScrollAxisLock::Undecided;
-    QPointF m_scrollLockAccum;         ///< Travel since gesture start, screen px
-    qreal m_scrollLockCross = 0.0;     ///< Signed cross-axis push since lock, screen px
-    
-    // The four numbers below trade "keeps a straight scroll straight" against
-    // "lets a deliberate diagonal through".  They are the only tuning knobs.
-    
-    /// Accumulated travel before committing.  Enough to sample the gesture's real
-    /// direction rather than its opening jitter, but every pixel of it is a
-    /// window where both axes still pass, so it cannot grow far.
-    static constexpr qreal SCROLL_LOCK_DECIDE_PX = 10.0;
-    /// Consistent cross-axis travel needed to release the lock mid-gesture.
-    static constexpr qreal SCROLL_LOCK_BREAKOUT_PX = 36.0;
-    /// A sideways push only counts toward release once it exceeds this fraction
-    /// of the same event's along-axis motion, i.e. steeper than ~31 degrees off
-    /// the locked axis.  Below it the motion reads as drift, and letting it
-    /// accumulate would unlock a straight scroll.  At 1.0 and above no real
-    /// diagonal can ever escape, which is the failure mode to avoid.
-    static constexpr qreal SCROLL_LOCK_CROSS_RATIO = 0.6;
-    /// If the weaker axis is at least this fraction of the stronger when the
-    /// gesture commits, it started diagonal by intent, so never lock it.  Set
-    /// well clear of a casual crooked swipe: this is ~35 degrees off-axis.
-    static constexpr qreal SCROLL_LOCK_DIAGONAL_RATIO = 0.7;
-    
-    /**
-     * @brief Suppress off-axis scrolling for macOS trackpad gestures.
-     * @param event The wheel event being handled.
-     * @param scrollDelta Scroll delta in document units.
-     * @param pixelDelta The event's raw pixel delta, used for the thresholds so
-     *                   that the feel does not change with zoom.
-     * @return scrollDelta with the locked-out axis zeroed, or unchanged if this
-     *         event is not a phase-carrying trackpad scroll.
-     *
-     * No-op on platforms other than macOS.
-     */
-    QPointF applyTrackpadAxisLock(const QWheelEvent* event,
-                                  QPointF scrollDelta,
-                                  QPoint pixelDelta);
     
     // ===== Private Methods =====
     
@@ -4128,16 +4022,49 @@ private:
     void releaseFocusCachesBelowThreshold();
 
     // ===== Input Routing (Task 1.3.8) =====
-    
+    // Qt events are normalised by InputRouter (m_input), which calls
+    // handlePointerEvent() and the hooks below.
+
+    // ----- InputRouter hooks (R1 Phase 2) -----
+    // What the router needs from tool code that still lives in the facade.
+    // R1 Phases 4-6 move these into the tool controllers.
+
     /**
-     * @brief Convert QMouseEvent to PointerEvent.
+     * @brief Claim a right-press on the inline editor's box for its text menu.
+     *
+     * Also forgets the previous context-menu target. Has to run before the
+     * outside-click commit, which would dismiss the editor the menu belongs to.
+     * @return true if claimed; the press goes no further.
      */
-    PointerEvent mouseToPointerEvent(QMouseEvent* event, PointerEvent::Type type);
-    
+    bool claimPressForInlineEditor(Qt::MouseButton button, QPointF viewportPos);
+
     /**
-     * @brief Convert QTabletEvent to PointerEvent.
+     * @brief A press reached the canvas: commit the inline edit, or close the
+     * text box and link object popups.
      */
-    PointerEvent tabletToPointerEvent(QTabletEvent* event, PointerEvent::Type type);
+    void dismissEditorsForCanvasPress();
+
+    /// True if the current tool uses @p button besides the left button
+    /// (ObjectSelect: right for the alternate action mode).
+    bool toolTakesAlternateButton(Qt::MouseButton button) const;
+    /// True if an alternate-button drag is in progress for the current tool.
+    bool toolTracksAlternateDrag(Qt::MouseButtons buttons) const;
+    /// True while a mouse ObjectSelect gesture holds its initiating button.
+    bool objectGestureButtonHeld() const;
+    /// True if a further mouse press must be swallowed by the ObjectSelect
+    /// gesture in flight.
+    bool objectGestureOwnsMouse() const;
+    /// After an alternate-button release: keep a just-opened inline editor
+    /// from answering the platform context menu raised by the same release.
+    void afterAlternateButtonRelease();
+    /// True while any tool gesture (stroke, lasso, transform, object drag...)
+    /// is in flight, so a press cannot start an off-page pan.
+    bool toolGestureInFlight() const;
+
+    /// Mouse hover: eraser cursor, off-page pan cursor, tool hover cursors.
+    void onMouseHover(QPointF viewportPos);
+    /// Stylus hover (no pressure): eraser cursor and in-viewport tracking.
+    void onTabletHover(QPointF viewportPos, bool eraserEnd);
 
     /**
      * @brief Resolve the action mode for a pointer press.
@@ -4462,15 +4389,6 @@ private:
     // ----- Off-Page Pan -----
 
     /**
-     * @brief True if this press should arm an off-page pan instead of the tool.
-     *
-     * Paged documents only, non-touch sources, left/stylus tip only, and only
-     * when the press misses every page by more than OFF_PAGE_EDGE_TOLERANCE_PX
-     * and the current tool has nothing to grab there.
-     */
-    bool shouldArmOffPagePan(const PointerEvent& pe) const;
-
-    /**
      * @brief True if the current tool owns this off-page press.
      *
      * Some interactive geometry legitimately sits outside pageRect(): lasso
@@ -4488,16 +4406,9 @@ private:
      *
      * Runs when an armed off-page pan is released without moving, keeping the
      * "tap the empty space to drop the selection" gesture the tools relied on.
+     * @param modifiers Keyboard modifiers of the arming press.
      */
-    void handleOffPagePanTap();
-
-    /**
-     * @brief Abandon an armed or running off-page pan without acting on it.
-     *
-     * For the paths that can steal the release: tool switch, focus loss and the
-     * viewport being hidden.
-     */
-    void cancelOffPagePan();
+    void handleOffPagePanTap(Qt::KeyboardModifiers modifiers);
     
     /**
      * @brief Load text boxes from PDF for the specified page.

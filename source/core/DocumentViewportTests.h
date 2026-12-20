@@ -1044,20 +1044,20 @@ public:
         viewport.setCurrentTool(ToolType::Pen);
         viewport.setPanOffset(QPointF(0, 0));
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, farOffPage));
-        if (!viewport.m_offPagePanArmed)
+        if (!viewport.m_input.m_offPagePanArmed)
             return fail("off-page press did not arm the pan");
         if (viewport.m_isDrawing)
             return fail("off-page press started a stroke");
-        if (viewport.m_offPagePanDragging)
+        if (viewport.m_input.m_offPagePanDragging)
             return fail("pan started before the pointer left the tap slop");
 
         viewport.handlePointerEvent(
             makeEvent(PointerEvent::Move, farOffPage + QPointF(0, -150)));
-        if (!viewport.m_offPagePanDragging)
+        if (!viewport.m_input.m_offPagePanDragging)
             return fail("moving past the slop did not start the pan");
         viewport.handlePointerEvent(
             makeEvent(PointerEvent::Release, farOffPage + QPointF(0, -150)));
-        if (viewport.m_offPagePanArmed || viewport.m_offPagePanDragging)
+        if (viewport.m_input.m_offPagePanArmed || viewport.m_input.m_offPagePanDragging)
             return fail("release left off-page pan state behind");
         if (viewport.panOffset().y() < 100.0)
             return fail("off-page drag did not scroll the viewport");
@@ -1065,7 +1065,7 @@ public:
         // ----- The setting gates the whole feature -----
         DocumentViewport::setPanOutsidePagesEnabled(false);
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, farOffPage));
-        const bool armedWhileDisabled = viewport.m_offPagePanArmed;
+        const bool armedWhileDisabled = viewport.m_input.m_offPagePanArmed;
         viewport.handlePointerEvent(makeEvent(PointerEvent::Release, farOffPage));
         DocumentViewport::setPanOutsidePagesEnabled(true);
         if (armedWhileDisabled)
@@ -1073,7 +1073,7 @@ public:
 
         // ----- A near-miss at the page edge still belongs to the tool -----
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, nearMiss));
-        const bool armedOnNearMiss = viewport.m_offPagePanArmed;
+        const bool armedOnNearMiss = viewport.m_input.m_offPagePanArmed;
         viewport.handlePointerEvent(makeEvent(PointerEvent::Release, nearMiss));
         if (armedOnNearMiss)
             return fail("a near-miss at the page edge should reach the tool");
@@ -1094,7 +1094,7 @@ public:
         edgelessPress.viewportPos = QPointF(-400.0, 120.0);
         edgelessPress.pageHit =
             edgelessViewport.viewportToPage(edgelessPress.viewportPos);
-        if (edgelessViewport.shouldArmOffPagePan(edgelessPress))
+        if (edgelessViewport.m_input.shouldArmOffPagePan(edgelessPress))
             return fail("edgeless canvas should never arm an off-page pan");
         edgelessViewport.hide();
         edgelessViewport.setDocument(nullptr);
@@ -1106,7 +1106,7 @@ public:
             return fail("lasso press on a page did not start a path");
         const int lassoPointsOnPage = viewport.m_lassoPath.size();
         viewport.handlePointerEvent(makeEvent(PointerEvent::Move, farOffPage));
-        if (viewport.m_offPagePanArmed)
+        if (viewport.m_input.m_offPagePanArmed)
             return fail("an in-progress lasso was hijacked by the off-page pan");
         if (viewport.m_lassoPath.size() <= lassoPointsOnPage)
             return fail("lasso path did not continue outside the page");
@@ -1134,7 +1134,7 @@ public:
         PointerEvent eraserPress = makeEvent(PointerEvent::Press, farOffPage);
         eraserPress.isEraser = true;
         viewport.handlePointerEvent(eraserPress);
-        if (!viewport.m_offPagePanArmed)
+        if (!viewport.m_input.m_offPagePanArmed)
             return fail("hardware eraser press off-page did not arm the pan");
         PointerEvent eraserMove =
             makeEvent(PointerEvent::Move, farOffPage + QPointF(0, -130));
@@ -1163,7 +1163,7 @@ public:
         if (viewport.m_selectedObjects.isEmpty())
             return fail("object was not selected for the tap test");
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, farOffPage));
-        if (!viewport.m_offPagePanArmed)
+        if (!viewport.m_input.m_offPagePanArmed)
             return fail("off-page press under ObjectSelect did not arm the pan");
         viewport.handlePointerEvent(makeEvent(PointerEvent::Release, farOffPage));
         if (!viewport.m_selectedObjects.isEmpty())
@@ -1267,22 +1267,22 @@ public:
         press.source = PointerEvent::Mouse;
         press.button = Qt::LeftButton;
         viewport.beginObjectPointerGesture(press);
-        viewport.m_pointerActive = true;
-        viewport.m_activeSource = PointerEvent::Mouse;
+        viewport.m_input.m_pointerActive = true;
+        viewport.m_input.m_activeSource = PointerEvent::Mouse;
         viewport.m_isCreatingTextBox = true;
 
         viewport.setObjectInsertMode(DocumentViewport::ObjectInsertMode::Image);
-        if (viewport.m_isCreatingTextBox || viewport.m_pointerActive
+        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
             || viewport.m_objectGestureButton != Qt::NoButton) {
             printf("FAILED: insert-mode change did not cancel text creation\n");
             return false;
         }
 
         viewport.beginObjectPointerGesture(press);
-        viewport.m_pointerActive = true;
+        viewport.m_input.m_pointerActive = true;
         viewport.m_isCreatingTextBox = true;
         viewport.setObjectActionMode(DocumentViewport::ObjectActionMode::Select);
-        if (viewport.m_isCreatingTextBox || viewport.m_pointerActive
+        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
             || viewport.m_objectGestureButton != Qt::NoButton
             || viewport.m_objectGestureActionMode
                 != DocumentViewport::ObjectActionMode::Select) {
@@ -1293,8 +1293,8 @@ public:
         viewport.m_objectActionMode = DocumentViewport::ObjectActionMode::Select;
         press.button = Qt::RightButton;
         viewport.beginObjectPointerGesture(press);
-        viewport.m_pointerActive = true;
-        viewport.m_activeSource = PointerEvent::Mouse;
+        viewport.m_input.m_pointerActive = true;
+        viewport.m_input.m_activeSource = PointerEvent::Mouse;
         viewport.m_isCreatingTextBox = true;
 
         PointerEvent mismatchedRelease;
@@ -1311,7 +1311,7 @@ public:
 
         mismatchedRelease.buttons = Qt::NoButton;
         viewport.handlePointerRelease_ObjectSelect(mismatchedRelease);
-        if (viewport.m_isCreatingTextBox || viewport.m_pointerActive
+        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
             || viewport.m_objectGestureButton != Qt::NoButton
             || viewport.m_objectActionMode != DocumentViewport::ObjectActionMode::Select) {
             printf("FAILED: lost initiating release left a stuck gesture\n");
@@ -1351,21 +1351,21 @@ public:
         object.position = QPointF(900, 900);
         viewport.m_objectOriginalPositions.insert(object.id, originalPosition);
         viewport.m_isDraggingObjects = true;
-        viewport.m_pointerActive = true;
+        viewport.m_input.m_pointerActive = true;
         viewport.deselectAllObjects();
         if (object.position != originalPosition || !viewport.m_selectedObjects.isEmpty()
-            || viewport.m_isDraggingObjects || viewport.m_pointerActive) {
+            || viewport.m_isDraggingObjects || viewport.m_input.m_pointerActive) {
             printf("FAILED: deselection did not roll back the live drag\n");
             return false;
         }
 
         viewport.beginObjectPointerGesture(press);
-        viewport.m_pointerActive = true;
-        viewport.m_activeSource = PointerEvent::Mouse;
+        viewport.m_input.m_pointerActive = true;
+        viewport.m_input.m_activeSource = PointerEvent::Mouse;
         viewport.m_isCreatingTextBox = true;
         QFocusEvent focusOut(QEvent::FocusOut);
         viewport.focusOutEvent(&focusOut);
-        if (viewport.m_isCreatingTextBox || viewport.m_pointerActive
+        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
             || viewport.m_objectGestureButton != Qt::NoButton) {
             printf("FAILED: focus loss did not cancel the object gesture\n");
             return false;
@@ -5691,13 +5691,13 @@ public:
         // then swallow the pen release that would complete the click. Checked
         // between the press and the release, because the leaked release would
         // balance the leaked press and hide the problem.
-        if (viewport.m_pointerActive || viewport.m_offPagePanArmed)
+        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a press on the button started a canvas gesture");
 
         QApplication::sendEvent(button, &release);
         if (requested.count() != 1)
             return fail("clicking the button did not request a page");
-        if (viewport.m_pointerActive || viewport.m_offPagePanArmed)
+        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a release on the button started a canvas gesture");
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -5710,30 +5710,30 @@ public:
                                 0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
                                 Qt::LeftButton, Qt::NoButton);
         QApplication::sendEvent(button, &penPress);
-        if (viewport.m_pointerActive || viewport.m_offPagePanArmed)
+        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a stylus press on the button started a canvas gesture");
         QApplication::sendEvent(button, &penRelease);
         if (requested.count() != 2)
             return fail("a stylus press on the button did not request a page");
 
         // ----- A stale armed pan cannot deafen the stylus -----
-        // An unbalanced mouse press leaves this state behind, and tabletEvent's
+        // An unbalanced mouse press leaves this state behind, and the router's
         // mouse-gesture guard would otherwise swallow every pen event from here
         // on, until an unrelated focus change happened to clear it.
         viewport.setLayoutMode(LayoutMode::SingleColumn);
         viewport.setPanOffset(QPointF(0, 0));
-        viewport.m_pointerActive = true;
-        viewport.m_activeSource = PointerEvent::Mouse;
-        viewport.m_offPagePanArmed = true;
-        viewport.m_offPagePanDragging = false;
+        viewport.m_input.m_pointerActive = true;
+        viewport.m_input.m_activeSource = PointerEvent::Mouse;
+        viewport.m_input.m_offPagePanArmed = true;
+        viewport.m_input.m_offPagePanDragging = false;
         const QPointF onPage =
             viewport.documentToViewport(viewport.pageRect(0).center());
         QTabletEvent stalePress(QEvent::TabletPress, pen, onPage, onPage,
                                 1.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
                                 Qt::LeftButton, Qt::LeftButton);
         QApplication::sendEvent(&viewport, &stalePress);
-        if (viewport.m_offPagePanArmed
-            || viewport.m_activeSource == PointerEvent::Mouse)
+        if (viewport.m_input.m_offPagePanArmed
+            || viewport.m_input.m_activeSource == PointerEvent::Mouse)
             return fail("a stale armed pan still swallowed the stylus press");
         QTabletEvent staleRelease(QEvent::TabletRelease, pen, onPage, onPage,
                                   0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
@@ -5848,7 +5848,7 @@ public:
         QApplication::sendEvent(&viewport, &penPress);
         if (penPress.isAccepted())
             return fail("the canvas swallowed a stylus press on the overlay");
-        if (viewport.m_pointerActive || viewport.m_offPagePanArmed)
+        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a stylus press on the overlay started a canvas gesture");
         if (page->activeLayer()->strokes().size() != strokesBefore)
             return fail("a stylus press on the overlay drew on the page");
@@ -5860,7 +5860,7 @@ public:
         QMouseEvent press(QEvent::MouseButtonPress, overlayCentre, overlayCentre,
                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&viewport, &press);
-        if (viewport.m_pointerActive || viewport.m_offPagePanArmed)
+        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a mouse press on the overlay started a canvas gesture");
         if (page->activeLayer()->strokes().size() != strokesBefore)
             return fail("a mouse press on the overlay drew on the page");
@@ -5875,13 +5875,13 @@ public:
         // ----- An in-flight gesture is not cut short by an overlay -----
         // The regression this guard could cause: a stroke that passes under a
         // bar has to keep receiving moves, which is why every guard is
-        // conditioned on !m_pointerActive.
+        // conditioned on no pointer sequence being active.
         viewport.setPanOffset(QPointF(0, 0));
         const QPointF onPage(450, 300);
         QMouseEvent drawPress(QEvent::MouseButtonPress, onPage, onPage,
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&viewport, &drawPress);
-        if (!viewport.m_pointerActive)
+        if (!viewport.m_input.m_pointerActive)
             return fail("a press on the page did not start a gesture");
 
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
@@ -5889,13 +5889,13 @@ public:
         QMouseEvent drawMove(QEvent::MouseMove, overOverlay, overOverlay,
                              Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&viewport, &drawMove);
-        if (QLineF(viewport.m_lastPointerPos, overOverlay).length() > 0.01)
+        if (QLineF(viewport.m_input.m_lastPointerPos, overOverlay).length() > 0.01)
             return fail("an in-flight gesture stopped at the overlay");
 
         QMouseEvent drawRelease(QEvent::MouseButtonRelease, overOverlay, overOverlay,
                                 Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(&viewport, &drawRelease);
-        if (viewport.m_pointerActive)
+        if (viewport.m_input.m_pointerActive)
             return fail("the release over the overlay left the gesture open");
 
         viewport.hide();

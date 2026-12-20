@@ -1,0 +1,516 @@
+#pragma once
+
+// ============================================================================
+// InputRouterTests - event-level tests for InputRouter (R1 Phase 2)
+// ============================================================================
+// Run with: speedynote --test-input-router (debug-output builds)
+//
+// The viewport suite drives tools through handlePointerEvent(). These tests
+// cover what sits in front of that seam: real Qt events through the router,
+// for the routing the viewport suite never sees (wheel, keys, middle button,
+// synthesised mouse, touch filtering, native pinch, the eraser latch).
+// ============================================================================
+
+#include "InputRouter.h"
+#include "../core/Document.h"
+#include "../core/DocumentViewport.h"
+
+#include <QApplication>
+#include <QDebug>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QTabletEvent>
+#include <QTest>
+#include <QTouchEvent>
+#include <QWheelEvent>
+
+#include <cmath>
+#include <functional>
+#include <memory>
+
+class InputRouterTests {
+public:
+    static bool runAllTests()
+    {
+        struct Test { const char* name; std::function<bool()> fn; };
+        const Test tests[] = {
+            {"plain wheel scrolls immediately", testPlainWheel},
+            {"ctrl+wheel zooms, ctrl release ends it", testCtrlWheelZoom},
+            {"shift+wheel pans sideways, shift release ends it", testShiftWheelPan},
+            {"backtick+wheel pans, release and focus loss end it", testBacktickWheelPan},
+            {"middle button pans regardless of tool", testMiddleButtonPan},
+            {"synthesised mouse never reaches the tool", testSynthesizedMouseRejected},
+            {"mouse is ignored while the stylus is down", testStylusOwnsSequence},
+            {"hardware eraser latch and effective tool", testEraserLatch},
+            {"stylus hover tracks the eraser cursor only", testTabletHover},
+            {"touch: touchpad, cooldown, child latch", testTouchFiltering},
+            {"native pinch: delta and ratio forms", testNativePinch},
+        };
+        int passed = 0;
+        int failed = 0;
+        for (const Test& t : tests) {
+            s_failures = 0;
+            const bool ok = t.fn() && s_failures == 0;
+            qDebug().noquote() << (ok ? "  PASS" : "  FAIL") << t.name;
+            ok ? ++passed : ++failed;
+        }
+        qDebug().noquote() << QStringLiteral("=== Results: %1 passed, %2 failed ===")
+                                  .arg(passed).arg(failed);
+        return failed == 0;
+    }
+
+private:
+    static inline int s_failures = 0;
+
+    static bool check(bool condition, const QString& what)
+    {
+        if (!condition) {
+            ++s_failures;
+            if (s_failures <= 10) {
+                qWarning().noquote() << "    check failed:" << what;
+            }
+        }
+        return condition;
+    }
+
+    static bool near(qreal a, qreal b, qreal tolerance = 1e-6)
+    {
+        return std::abs(a - b) <= tolerance * qMax<qreal>(1.0, qMax(std::abs(a), std::abs(b)));
+    }
+    static QString str(QPointF p) { return QStringLiteral("(%1, %2)").arg(p.x()).arg(p.y()); }
+
+    /// A shown 800x600 viewport on a five-page paged document at zoom 1, pan 0.
+    struct Fixture {
+        std::unique_ptr<Document> doc;
+        std::unique_ptr<DocumentViewport> view;
+
+        Fixture()
+        {
+            doc = Document::createNew(QStringLiteral("RouterTest"));
+            while (doc->pageCount() < 5) {
+                doc->addPage();
+            }
+            view = std::make_unique<DocumentViewport>();
+            view->resize(800, 600);
+            view->setDocument(doc.get());
+            view->show();
+            view->setZoomLevel(1.0);
+            view->setPanOffset(QPointF(0, 0));
+        }
+        ~Fixture()
+        {
+            // The viewport refers to the document; let it go first.
+            view.reset();
+            doc.reset();
+        }
+
+        InputRouter& router() { return view->m_input; }
+        QPointF pageCentre(int page = 0) const
+        {
+            return view->documentToViewport(view->pageRect(page).center());
+        }
+    };
+
+    static void wheel(DocumentViewport& view, QPoint angleDelta,
+                      Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                      QPoint pixelDelta = QPoint())
+    {
+        const QPointF pos(400, 300);
+        QWheelEvent ev(pos, view.mapToGlobal(pos.toPoint()), pixelDelta, angleDelta,
+                       Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &ev);
+    }
+
+    static bool key(DocumentViewport& view, QEvent::Type type, int keyCode,
+                    Qt::KeyboardModifiers modifiers = Qt::NoModifier, bool autoRepeat = false)
+    {
+        QKeyEvent ev(type, keyCode, modifiers, QString(), autoRepeat);
+        return type == QEvent::KeyPress ? view.m_input.keyPress(&ev)
+                                        : view.m_input.keyRelease(&ev);
+    }
+
+    static void mouse(DocumentViewport& view, QEvent::Type type, QPointF pos,
+                      Qt::MouseButton button, Qt::MouseButtons buttons)
+    {
+        QMouseEvent ev(type, pos, view.mapToGlobal(pos.toPoint()), button, buttons,
+                       Qt::NoModifier);
+        QApplication::sendEvent(&view, &ev);
+    }
+
+    // ----- Wheel -----
+
+    static bool testPlainWheel()
+    {
+        Fixture f;
+        const QPointF before = f.view->panOffset();
+        wheel(*f.view, QPoint(0, -120));  // one notch down
+        const qreal step = DocumentViewport::wheelScrollSpeed();
+        check(!f.view->isGestureActive(), "a plain wheel must scroll immediately, not defer");
+        check(near(f.view->panOffset().y(), before.y() + step),
+              QStringLiteral("one notch scrolls %1 units: %2 -> %3")
+                  .arg(step).arg(before.y()).arg(f.view->panOffset().y()));
+
+        // Touchpad pixel deltas are viewport pixels, so they scale with zoom.
+        f.view->setZoomLevel(2.0);
+        const QPointF p2 = f.view->panOffset();
+        wheel(*f.view, QPoint(), Qt::NoModifier, QPoint(0, -30));
+        check(near(f.view->panOffset().y(), p2.y() + 15.0),
+              QStringLiteral("30 px at zoom 2 is 15 units: %1 -> %2")
+                  .arg(p2.y()).arg(f.view->panOffset().y()));
+
+        // No document: the router leaves the event for the parent.
+        DocumentViewport empty;
+        const QPointF pos(10, 10);
+        QWheelEvent ev(pos, pos, QPoint(), QPoint(0, -120), Qt::NoButton,
+                       Qt::NoModifier, Qt::NoScrollPhase, false);
+        ev.accept();
+        empty.m_input.wheel(&ev);
+        check(!ev.isAccepted(), "a wheel without a document must be ignored");
+        return true;
+    }
+
+    static bool testCtrlWheelZoom()
+    {
+        Fixture f;
+        wheel(*f.view, QPoint(0, 120), Qt::ControlModifier);
+        check(f.view->isZoomGestureActive(), "ctrl+wheel must start a deferred zoom");
+        check(near(f.view->zoomLevel(), 1.0), "the zoom is deferred until the gesture ends");
+
+        check(!key(*f.view, QEvent::KeyRelease, Qt::Key_Shift),
+              "shift release must not end a zoom gesture");
+        check(f.view->isZoomGestureActive(), "the zoom gesture survives a shift release");
+
+        check(key(*f.view, QEvent::KeyRelease, Qt::Key_Control), "ctrl release is consumed");
+        check(!f.view->isGestureActive(), "ctrl release ends the zoom gesture");
+        check(near(f.view->zoomLevel(), 1.1),
+              QStringLiteral("one notch zooms 10%: %1").arg(f.view->zoomLevel()));
+        return true;
+    }
+
+    static bool testShiftWheelPan()
+    {
+        Fixture f;
+        wheel(*f.view, QPoint(0, -120), Qt::ShiftModifier);
+        check(f.view->isPanGestureActive(), "shift+wheel must start a deferred pan");
+        // The axes are swapped: a vertical notch becomes horizontal travel.
+        const qreal step = DocumentViewport::wheelScrollSpeed();
+        check(near(f.view->m_gesture.view.targetPan.x() - f.view->m_gesture.view.startPan.x(), step)
+                  && near(f.view->m_gesture.view.targetPan.y(), f.view->m_gesture.view.startPan.y()),
+              QStringLiteral("vertical notch must pan horizontally, target %1")
+                  .arg(str(f.view->m_gesture.view.targetPan)));
+        check(key(*f.view, QEvent::KeyRelease, Qt::Key_Shift), "shift release is consumed");
+        check(!f.view->isGestureActive(), "shift release ends the pan gesture");
+        return true;
+    }
+
+    static bool testBacktickWheelPan()
+    {
+        Fixture f;
+        check(key(*f.view, QEvent::KeyPress, Qt::Key_QuoteLeft), "backtick press is consumed");
+        check(key(*f.view, QEvent::KeyPress, Qt::Key_QuoteLeft, Qt::NoModifier, true),
+              "auto-repeat backtick is consumed too");
+        check(!key(*f.view, QEvent::KeyPress, Qt::Key_A), "other keys pass through");
+
+        const QPointF before = f.view->panOffset();
+        wheel(*f.view, QPoint(0, -120));
+        check(f.view->isPanGestureActive(), "backtick+wheel must start a deferred pan");
+
+        // Auto-repeat releases must not end it; the real release does.
+        check(key(*f.view, QEvent::KeyRelease, Qt::Key_QuoteLeft, Qt::NoModifier, true) == false,
+              "an auto-repeat release is not the real release");
+        check(f.view->isPanGestureActive(), "the pan survives auto-repeat releases");
+        check(key(*f.view, QEvent::KeyRelease, Qt::Key_QuoteLeft), "backtick release is consumed");
+        check(!f.view->isGestureActive(), "backtick release ends the pan");
+        check(near(f.view->panOffset().y(), before.y() + DocumentViewport::wheelScrollSpeed()),
+              QStringLiteral("the pan applied one notch vertically: %1 -> %2")
+                  .arg(before.y()).arg(f.view->panOffset().y()));
+
+        // After the release the wheel scrolls immediately again.
+        wheel(*f.view, QPoint(0, -120));
+        check(!f.view->isGestureActive(), "without backtick the wheel scrolls immediately");
+
+        // Focus loss: the key release can no longer arrive.
+        key(*f.view, QEvent::KeyPress, Qt::Key_QuoteLeft);
+        wheel(*f.view, QPoint(0, -120));
+        check(f.view->isPanGestureActive(), "backtick pan started again");
+        QFocusEvent focusOut(QEvent::FocusOut);
+        f.view->focusOutEvent(&focusOut);
+        check(!f.view->isGestureActive(), "focus loss ends the pan");
+        check(!f.router().m_backtickHeld, "focus loss forgets the held backtick");
+        return true;
+    }
+
+    // ----- Mouse -----
+
+    static bool testMiddleButtonPan()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        const QPointF start(400, 300);
+        const QPointF before = f.view->panOffset();
+        mouse(*f.view, QEvent::MouseButtonPress, start, Qt::MiddleButton, Qt::MiddleButton);
+        check(f.view->isPanGestureActive(), "middle press starts a pan");
+        check(!f.router().pointerActive(), "middle press does not start a tool sequence");
+        mouse(*f.view, QEvent::MouseMove, start + QPointF(0, -50), Qt::NoButton, Qt::MiddleButton);
+        mouse(*f.view, QEvent::MouseButtonRelease, start + QPointF(0, -50),
+              Qt::MiddleButton, Qt::NoButton);
+        check(!f.view->isGestureActive(), "middle release ends the pan");
+        check(near(f.view->panOffset().y(), before.y() + 50.0),
+              QStringLiteral("dragging up 50 px pans down 50 units: %1 -> %2")
+                  .arg(before.y()).arg(f.view->panOffset().y()));
+        check(!f.view->m_isDrawing, "the pen never drew");
+        return true;
+    }
+
+    static bool testSynthesizedMouseRejected()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        const QPointF pos = f.pageCentre();
+        const QPointF global = f.view->mapToGlobal(pos.toPoint());
+        for (Qt::MouseEventSource source : {Qt::MouseEventSynthesizedBySystem,
+                                            Qt::MouseEventSynthesizedByQt}) {
+            QMouseEvent press(QEvent::MouseButtonPress, pos, pos, global, Qt::LeftButton,
+                              Qt::LeftButton, Qt::NoModifier, source);
+            press.accept();
+            f.router().mousePress(&press);
+            check(!press.isAccepted(), "a synthesised press must be left unhandled");
+            check(!f.router().pointerActive() && !f.view->m_isDrawing,
+                  "a synthesised press must not start a stroke");
+
+            QMouseEvent move(QEvent::MouseMove, pos, pos, global, Qt::NoButton,
+                             Qt::LeftButton, Qt::NoModifier, source);
+            move.accept();
+            f.router().mouseMove(&move);
+            check(!move.isAccepted(), "a synthesised move must be left unhandled");
+        }
+        // A real press on the same spot does draw.
+        mouse(*f.view, QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton);
+        check(f.router().pointerActive() && f.router().activeSource() == PointerEvent::Mouse,
+              "a real press starts a mouse sequence");
+        mouse(*f.view, QEvent::MouseButtonRelease, pos, Qt::LeftButton, Qt::NoButton);
+        check(!f.router().pointerActive(), "the release ends it");
+#endif
+        return true;
+    }
+
+    static bool testStylusOwnsSequence()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        PointerEvent pen;
+        pen.type = PointerEvent::Press;
+        pen.source = PointerEvent::Stylus;
+        pen.viewportPos = f.pageCentre();
+        pen.pageHit = f.view->viewportToPage(pen.viewportPos);
+        pen.buttons = Qt::LeftButton;
+        f.view->handlePointerEvent(pen);
+        check(f.router().pointerActive() && f.router().activeSource() == PointerEvent::Stylus,
+              "the stylus press starts a stylus sequence");
+
+        // The mouse events a platform derives from the pen must not restart it.
+        mouse(*f.view, QEvent::MouseButtonPress, pen.viewportPos + QPointF(30, 0),
+              Qt::LeftButton, Qt::LeftButton);
+        check(f.router().activeSource() == PointerEvent::Stylus,
+              "a mouse press during a stylus stroke is swallowed");
+        mouse(*f.view, QEvent::MouseButtonRelease, pen.viewportPos, Qt::LeftButton, Qt::NoButton);
+        check(f.router().pointerActive(), "a mouse release does not end the stylus stroke");
+
+        pen.type = PointerEvent::Release;
+        pen.buttons = Qt::NoButton;
+        f.view->handlePointerEvent(pen);
+        check(!f.router().pointerActive()
+                  && f.router().activeSource() == PointerEvent::Unknown,
+              "the stylus release ends the sequence");
+        return true;
+    }
+
+    // ----- Eraser -----
+
+    static bool testEraserLatch()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        InputRouter& r = f.router();
+        check(r.effectiveTool() == ToolType::Pen, "no sequence: the selected tool");
+
+        PointerEvent pe;
+        pe.type = PointerEvent::Press;
+        pe.source = PointerEvent::Stylus;
+        pe.viewportPos = f.pageCentre();
+        pe.pageHit = f.view->viewportToPage(pe.viewportPos);
+        pe.isEraser = true;
+        f.view->handlePointerEvent(pe);
+        check(r.effectiveTool() == ToolType::Eraser, "the eraser end erases with the pen selected");
+        check(!f.view->m_isDrawing, "the eraser end must not start a stroke");
+        pe.type = PointerEvent::Release;
+        f.view->handlePointerEvent(pe);
+        check(!r.hardwareEraserActive() && r.effectiveTool() == ToolType::Pen,
+              "the release clears the latch");
+
+        // Drivers that report the eraser only from the first move on.
+        pe.type = PointerEvent::Press;
+        pe.isEraser = false;
+        f.view->handlePointerEvent(pe);
+        check(r.effectiveTool() == ToolType::Pen, "a tip press draws");
+        pe.type = PointerEvent::Move;
+        pe.isEraser = true;
+        pe.viewportPos += QPointF(5, 5);
+        pe.pageHit = f.view->viewportToPage(pe.viewportPos);
+        f.view->handlePointerEvent(pe);
+        check(r.effectiveTool() == ToolType::Eraser, "an eraser move latches the eraser");
+        pe.isEraser = false;
+        pe.viewportPos += QPointF(5, 5);
+        pe.pageHit = f.view->viewportToPage(pe.viewportPos);
+        f.view->handlePointerEvent(pe);
+        check(r.effectiveTool() == ToolType::Eraser, "the latch holds for the rest of the stroke");
+        pe.type = PointerEvent::Release;
+        f.view->handlePointerEvent(pe);
+        check(r.effectiveTool() == ToolType::Pen, "and ends with it");
+        return true;
+    }
+
+    static bool testTabletHover()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        const QPointingDevice* pen = QPointingDevice::primaryPointingDevice();
+        auto hover = [&](QPointF pos) {
+            QTabletEvent ev(QEvent::TabletMove, pen, pos, f.view->mapToGlobal(pos.toPoint()),
+                            0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier, Qt::NoButton, Qt::NoButton);
+            QApplication::sendEvent(f.view.get(), &ev);
+        };
+
+        f.view->setCurrentTool(ToolType::Pen);
+        f.router().setLastPointerPos(QPointF(1, 1));
+        hover(QPointF(200, 200));
+        check(f.router().lastPointerPos() == QPointF(1, 1),
+              "pen hover does not move the eraser cursor");
+        check(!f.router().pointerActive(), "hover starts no sequence");
+
+        f.view->setCurrentTool(ToolType::Eraser);
+        hover(QPointF(210, 220));
+        check(f.router().lastPointerPos() == QPointF(210, 220),
+              QStringLiteral("eraser hover tracks the cursor: %1")
+                  .arg(str(f.router().lastPointerPos())));
+        check(!f.router().pointerActive(), "hover starts no sequence");
+#endif
+        return true;
+    }
+
+    // ----- Touch and native gestures -----
+
+    static bool testTouchFiltering()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        InputRouter& r = f.router();
+        QPointingDevice screen(QStringLiteral("router-test touchscreen"), 9001,
+                               QInputDevice::DeviceType::TouchScreen,
+                               QPointingDevice::PointerType::Finger,
+                               QInputDevice::Capability::Position, 10, 0);
+        QPointingDevice pad(QStringLiteral("router-test touchpad"), 9002,
+                            QInputDevice::DeviceType::TouchPad,
+                            QPointingDevice::PointerType::Finger,
+                            QInputDevice::Capability::Position, 10, 0);
+        auto touch = [&](QEvent::Type type, const QPointingDevice* dev, QPointF pos) {
+            QEventPoint::State state = type == QEvent::TouchBegin ? QEventPoint::Pressed
+                                     : type == QEvent::TouchEnd   ? QEventPoint::Released
+                                                                  : QEventPoint::Updated;
+            QEventPoint point(1, state, pos, f.view->mapToGlobal(pos.toPoint()));
+            QTouchEvent ev(type, dev, Qt::NoModifier, {point});
+            return r.gestureEvent(&ev);
+        };
+
+        // Touchpads go to the OS gesture path (wheel and native pinch).
+        check(!touch(QEvent::TouchBegin, &pad, QPointF(400, 300)),
+              "touchpad touch must be left to Qt");
+
+        // Cooldown: swallowed outright.
+        r.startTouchCooldown();
+        check(touch(QEvent::TouchBegin, &screen, QPointF(400, 300)),
+              "touch during the cooldown is consumed");
+        r.m_touchCooldownActive = false;  // the 300 ms have passed
+
+        // A sequence that begins on a child stays with the child to its end.
+        // Delivered through the window-system path (QTest): QEventPoint's
+        // local position is only filled in there, not by sendEvent().
+        QWidget child(f.view.get());
+        child.setGeometry(20, 20, 60, 40);
+        child.show();
+        // Registered with the window system; the caller deletes it (Qt docs).
+        std::unique_ptr<QPointingDevice> fingerDevice(QTest::createTouchDevice());
+        QPointingDevice* finger = fingerDevice.get();
+        auto deliver = [&](QEvent::Type type, QPointF pos) {
+            const QPoint p = pos.toPoint();
+            if (type == QEvent::TouchBegin) {
+                QTest::touchEvent(f.view.get(), finger).press(0, p, f.view.get());
+            } else if (type == QEvent::TouchEnd) {
+                QTest::touchEvent(f.view.get(), finger).release(0, p, f.view.get());
+            } else {
+                QTest::touchEvent(f.view.get(), finger).move(0, p, f.view.get());
+            }
+        };
+        deliver(QEvent::TouchBegin, QPointF(40, 40));
+        check(r.m_touchSequenceOnChild, "a touch beginning on a child latches to the child");
+        // Left unaccepted, so Qt synthesises mouse for the child and delivers
+        // the rest of the sequence nowhere here. Should any of it arrive, it
+        // stays with the child, off the child or not:
+        check(!touch(QEvent::TouchUpdate, &screen, QPointF(400, 300))
+                  && r.m_touchSequenceOnChild,
+              "updates of a child sequence stay with the child");
+        check(!touch(QEvent::TouchEnd, &screen, QPointF(400, 300))
+                  && !r.m_touchSequenceOnChild,
+              "the end of a child sequence clears the latch");
+        deliver(QEvent::TouchEnd, QPointF(40, 40));
+
+        // The next sequence is routed afresh.
+        r.m_touchSequenceOnChild = true;  // as if the end had been lost
+        deliver(QEvent::TouchBegin, QPointF(400, 300));
+        check(!r.m_touchSequenceOnChild, "a touch on the canvas does not latch");
+        deliver(QEvent::TouchEnd, QPointF(400, 300));
+
+        // Hidden mid-sequence: the end never arrives.
+        deliver(QEvent::TouchBegin, QPointF(40, 40));
+        check(r.m_touchSequenceOnChild, "latched again");
+        f.view->hide();
+        check(!r.m_touchSequenceOnChild, "hiding the viewport clears the latch");
+#endif
+        return true;
+    }
+
+    static bool testNativePinch()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+        Fixture f;
+        const QPointingDevice* dev = QPointingDevice::primaryPointingDevice();
+        auto gesture = [&](Qt::NativeGestureType type, qreal value) {
+            const QPointF pos(400, 300);
+            QNativeGestureEvent ev(type, dev, 2, pos, pos, f.view->mapToGlobal(pos.toPoint()),
+                                   value, QPointF());
+            return f.router().gestureEvent(&ev);
+        };
+
+        // Cocoa reports a delta (0.1 = +10%).
+        check(gesture(Qt::ZoomNativeGesture, 0.1), "pinch is consumed");
+        check(f.view->isZoomGestureActive(), "pinch starts a deferred zoom");
+        check(gesture(Qt::EndNativeGesture, 0.0), "the gesture end is consumed");
+        check(!f.view->isGestureActive(), "the gesture end ends the zoom");
+        check(near(f.view->zoomLevel(), 1.1),
+              QStringLiteral("delta 0.1 zooms by 1.1: %1").arg(f.view->zoomLevel()));
+
+        // HarmonyOS reports the ratio (1.1 = +10%); read as a delta it would
+        // more than double the zoom.
+        f.view->setZoomLevel(1.0);
+        gesture(Qt::ZoomNativeGesture, 1.1);
+        gesture(Qt::EndNativeGesture, 0.0);
+        check(near(f.view->zoomLevel(), 1.1),
+              QStringLiteral("ratio 1.1 zooms by 1.1: %1").arg(f.view->zoomLevel()));
+
+        check(!gesture(Qt::RotateNativeGesture, 5.0), "other native gestures are left to Qt");
+#endif
+        return true;
+    }
+};

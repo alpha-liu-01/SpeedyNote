@@ -33,16 +33,13 @@
 #include <QTabletEvent>
 #include <QWheelEvent>
 #include <QKeyEvent>
-#include <QTouchEvent>
-#include <QNativeGestureEvent>  // macOS trackpad pinch-to-zoom
-#include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
-#include <QtMath>     // For qPow
+#include "../compat/qt_compat.h"  // Qt5/Qt6 event position shims
+#include <QtMath>     // qSin/qCos/qDegreesToRadians for rotated objects
 #include <cmath>      // For std::floor, std::ceil
 #include <algorithm>  // For std::remove_if
 #include <limits>
 #include <climits>    // For INT_MIN (Phase O3.5.5: affinity filtering)
 #include <set>        // For touched-container tracking (Phase M.9)
-#include <QDateTime>  // For timestamp
 #include <QUuid>      // For stroke IDs
 #include <QSet>       // For efficient ID lookup in eraseAt
 #include <QClipboard>     // For clipboard access (O2.4)
@@ -65,32 +62,6 @@
 #include <QDropEvent>
 #include "PageTransferMime.h"
 
-#ifdef Q_OS_ANDROID
-#include <QJniObject>       // BUG-A008: JNI for eraser tool type detection
-#include <QJniEnvironment>  // BUG-A008: For cached JNI method calls
-
-// File-scope JNI cache for eraser detection (BUG-A008).
-// Initialized once via initEraserJni(), called during stylus hover
-// so the expensive FindClass/GetStaticMethodID doesn't hit pen-down latency.
-static jclass s_eraserActivityClass = nullptr;
-static jmethodID s_eraserIsEraserMethod = nullptr;
-static bool s_eraserJniInitialized = false;
-
-static void initEraserJni()
-{
-    if (s_eraserJniInitialized) return;
-    s_eraserJniInitialized = true;
-    
-    QJniEnvironment env;
-    jclass localClass = env->FindClass("org/speedynote/app/SpeedyNoteActivity");
-    if (localClass) {
-        s_eraserActivityClass = static_cast<jclass>(env->NewGlobalRef(localClass));
-        s_eraserIsEraserMethod = env->GetStaticMethodID(
-            s_eraserActivityClass, "isEraserToolActive", "()Z");
-        env->DeleteLocalRef(localClass);
-    }
-}
-#endif
 #include <QFileDialog>    // For insertImageFromDialog (Phase C.0.5)
 #include <QDesktopServices>  // For opening URLs (Phase C.4.3)
 #include <QUrl>              // For URL handling (Phase C.4.3)
@@ -253,16 +224,17 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_tabletHoverTimer->setInterval(100);  // 100ms - short enough to feel responsive
     connect(m_tabletHoverTimer, &QTimer::timeout, this, [this]() {
         // No tablet hover event received - stylus must have left
-        if (m_pointerInViewport && !m_pointerActive) {
+        if (m_pointerInViewport && !m_input.pointerActive()) {
             m_pointerInViewport = false;
             
             // Trigger repaint to hide eraser cursor
             // Use elliptical region to match circular cursor shape
             // Use toAlignedRect() to properly round floating-point to integer coords
-            if (m_currentTool == ToolType::Eraser || m_hardwareEraserActive) {
+            if (m_input.effectiveTool() == ToolType::Eraser) {
                 const qreal eraserRadius = eraserRadiusViewportPixels()
                                            + ERASER_CURSOR_REPAINT_PAD;
-                QRectF cursorRectF(m_lastPointerPos.x() - eraserRadius, m_lastPointerPos.y() - eraserRadius,
+                const QPointF pos = m_input.lastPointerPos();
+                QRectF cursorRectF(pos.x() - eraserRadius, pos.y() - eraserRadius,
                                    eraserRadius * 2, eraserRadius * 2);
                 update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
             }
@@ -367,7 +339,7 @@ void DocumentViewport::setDocument(Document* doc)
         m_gesture.reset();
         m_gestureTimeoutTimer->stop();
     }
-    m_backtickHeld = false;  // Reset key tracking for new document
+    m_input.resetKeyTracking();  // Held keys belong to the old document
     
     // An eraser gesture refers to the outgoing document and the undo stacks
     // are cleared below, so drop it rather than commit into them.
@@ -811,7 +783,7 @@ void DocumentViewport::setCurrentTool(ToolType tool)
             m_isDrawingEraserLasso = false;
             m_eraserLassoPageIndex = -1;
             m_lassoPath.clear();
-            m_pointerActive = false;
+            m_input.setPointerActive(false);
         }
     }
     
@@ -827,7 +799,7 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     // whichever tool the user switches away from. The hover cursor is reset
     // too, since updateHighlighterCursor() below replaces it with the new
     // tool's and the next hover has to be free to claim it back.
-    cancelOffPagePan();
+    m_input.cancelOffPagePan();
     m_offPageHoverCursor = false;
     
     // Phase A: Clear text selection when switching away from Highlighter
@@ -1024,7 +996,7 @@ DocumentViewport::effectiveObjectActionModeForPointer(
 bool DocumentViewport::hasActiveObjectPointerGesture() const
 {
     return m_currentTool == ToolType::ObjectSelect
-        && (m_pointerActive || m_objectGestureButton != Qt::NoButton
+        && (m_input.pointerActive() || m_objectGestureButton != Qt::NoButton
             || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject);
 }
 
@@ -1077,9 +1049,7 @@ void DocumentViewport::cancelObjectPointerGesture()
     m_objectOriginalPageIndices.clear();
     m_objectDragBackgroundSnapshot = QPixmap();
     m_dragObjectRenderedCache = QPixmap();
-    m_pointerActive = false;
-    m_activeSource = PointerEvent::Unknown;
-    m_hardwareEraserActive = false;
+    m_input.endPointer();
     // This is the shared pointer-gesture reset, and it drops the pointer: an
     // eraser pass in flight will never see its release.
     cancelEraserGesture();
@@ -1108,7 +1078,7 @@ void DocumentViewport::setEraserMode(EraserMode mode)
         m_isDrawingEraserLasso = false;
         m_eraserLassoPageIndex = -1;
         m_lassoPath.clear();
-        m_pointerActive = false;
+        m_input.setPointerActive(false);
     }
 
     m_eraserMode = mode;
@@ -3082,36 +3052,43 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     updateAddPageButtonGeometry();
 }
 
+// ===== Qt input events =====
+// Normalisation and routing live in InputRouter (R1 Phase 2). The overrides
+// delegate; the hooks below are the tool-specific parts the router asks for.
+
 void DocumentViewport::mousePressEvent(QMouseEvent* event)
+{
+    m_input.mousePress(event);
+}
+
+void DocumentViewport::mouseMoveEvent(QMouseEvent* event)
+{
+    m_input.mouseMove(event);
+}
+
+void DocumentViewport::mouseReleaseEvent(QMouseEvent* event)
+{
+    m_input.mouseRelease(event);
+}
+
+bool DocumentViewport::claimPressForInlineEditor(Qt::MouseButton button, QPointF viewportPos)
 {
     m_contextMenuObjectId.clear();
 
     // A right-press on the box being edited is asking for that editor's text
-    // menu. It has to be recognised before the outside-click commit below,
-    // which would otherwise dismiss the editor the menu belongs to. The editor
+    // menu. It has to be recognised before the outside-click commit, which
+    // would otherwise dismiss the editor the menu belongs to. The editor
     // widget covers only the text area, so these are the presses that land on
     // the box's padding ring or border.
     m_contextMenuTargetsInlineEditor =
         m_currentTool == ToolType::ObjectSelect
-        && event->button() == Qt::RightButton
-        && inlineEditTargetContains(SN_MOUSE_POS(event));
-    if (m_contextMenuTargetsInlineEditor) {
-        event->accept();
-        return;
-    }
+        && button == Qt::RightButton
+        && inlineEditTargetContains(viewportPos);
+    return m_contextMenuTargetsInlineEditor;
+}
 
-    // A press over one of the viewport's child widgets belongs to that child.
-    // It only reaches here because the child left it unhandled - a banner
-    // label, or a bar's background - and running it as a canvas press would
-    // pan or draw underneath the overlay. Skipped while a gesture is in flight
-    // so a stroke that passes under a bar is not cut short.
-    if (!m_pointerActive && pointerOverViewportWidget(SN_MOUSE_POS(event))) {
-        event->ignore();
-        return;
-    }
-
-    // Child-widget presses stay in the editor. Any press delivered to the
-    // canvas is an explicit outside click and commits the current session.
+void DocumentViewport::dismissEditorsForCanvasPress()
+{
     if (m_inlineEditSession.active)
         commitInlineTextEdit();
     else {
@@ -3119,204 +3096,125 @@ void DocumentViewport::mousePressEvent(QMouseEvent* event)
         finishTextBoxFormatInteraction(true);
     }
     closeLinkObjectBarPopups(true);
-
-    // Middle mouse button: start pan gesture (independent of active tool)
-    if (event->button() == Qt::MiddleButton) {
-        beginPanGesture();
-        m_middleMouseLastPos = SN_MOUSE_POS(event);
-        m_isMiddleMousePanning = true;
-        setCursor(Qt::ClosedHandCursor);
-        event->accept();
-        return;
-    }
-    
-    const bool objectAlternateButton =
-        m_currentTool == ToolType::ObjectSelect && event->button() == Qt::RightButton;
-
-    // Drawing tools use left only. ObjectSelect also consumes right as the
-    // temporary alternate action mode.
-    if (event->button() != Qt::LeftButton && !objectAlternateButton) {
-        event->ignore();
-        return;
-    }
-    
-    // CRITICAL: Reject touch-synthesized mouse events
-    // Touch input should not draw - only stylus and real mouse
-    if (event->source() == Qt::MouseEventSynthesizedBySystem ||
-        event->source() == Qt::MouseEventSynthesizedByQt) {
-        event->ignore();
-        return;
-    }
-    
-    // Ignore if tablet is active (avoid duplicate events)
-    if (m_pointerActive && m_activeSource == PointerEvent::Stylus) {
-        event->accept();
-        return;
-    }
-
-    // Ignore a second mouse button while an ObjectSelect gesture is active.
-    if (m_currentTool == ToolType::ObjectSelect
-        && m_objectGestureButton != Qt::NoButton) {
-        event->accept();
-        return;
-    }
-
-    PointerEvent pe = mouseToPointerEvent(event, PointerEvent::Press);
-    handlePointerEvent(pe);
-    event->accept();
 }
 
-void DocumentViewport::mouseMoveEvent(QMouseEvent* event)
+bool DocumentViewport::toolTakesAlternateButton(Qt::MouseButton button) const
 {
-    // Middle mouse pan (independent of tool system)
-    if (m_isMiddleMousePanning && (event->buttons() & Qt::MiddleButton)) {
-        QPointF delta = SN_MOUSE_POS(event) - m_middleMouseLastPos;
-        QPointF docDelta(-delta.x() / m_camera.zoom(), -delta.y() / m_camera.zoom());
-        updatePanGesture(docDelta);
-        m_middleMouseLastPos = SN_MOUSE_POS(event);
-        event->accept();
-        return;
-    }
-    
-    // CRITICAL: Reject touch-synthesized mouse events
-    if (event->source() == Qt::MouseEventSynthesizedBySystem ||
-        event->source() == Qt::MouseEventSynthesizedByQt) {
-        event->ignore();
-        return;
-    }
-    
-    // Ignore if tablet is active
-    if (m_pointerActive && m_activeSource == PointerEvent::Stylus) {
-        event->accept();
-        return;
-    }
-    
-    // Over a child widget the canvas has no business reacting, not even to
-    // hover: the off-page branch below would otherwise advertise the pan
-    // cursor across an overlay that will not pan.
-    if (!m_pointerActive && pointerOverViewportWidget(SN_MOUSE_POS(event))) {
-        event->ignore();
-        return;
-    }
+    return m_currentTool == ToolType::ObjectSelect && button == Qt::RightButton;
+}
 
-    // Process move if we have an active pointer or for hover
-    const bool objectRightDrag =
-        m_currentTool == ToolType::ObjectSelect
-        && (event->buttons() & Qt::RightButton)
+bool DocumentViewport::toolTracksAlternateDrag(Qt::MouseButtons buttons) const
+{
+    return m_currentTool == ToolType::ObjectSelect
+        && (buttons & Qt::RightButton)
         && !m_contextMenuTargetsInlineEditor;
-    if (m_pointerActive || (event->buttons() & Qt::LeftButton) || objectRightDrag) {
-        PointerEvent pe = mouseToPointerEvent(event, PointerEvent::Move);
-        handlePointerEvent(pe);
-    } else {
-        // Track position for eraser cursor even when not pressing (hover)
-        QPointF oldPos = m_lastPointerPos;
-        m_lastPointerPos = SN_MOUSE_POS(event);
-        
-        // Request repaint if eraser tool is active (to update cursor)
-        // Use elliptical regions to match circular eraser cursor
-        // Use toAlignedRect() to properly round floating-point to integer coords
-        if (m_currentTool == ToolType::Eraser) {
-            const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-            QRectF newRectF(m_lastPointerPos.x() - eraserRadius, m_lastPointerPos.y() - eraserRadius,
-                            eraserRadius * 2, eraserRadius * 2);
-            QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
-                            eraserRadius * 2, eraserRadius * 2);
-            QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
-            dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
-            update(dirtyRegion);
-        }
-        
-        // Advertise the empty space around the pages as a pan target. This
-        // takes precedence over the tool cursors while hovering there, and the
-        // tool cursor is restored on the way back onto a page.
-        const bool offPageHover =
-            s_panOutsidePagesEnabled && m_document && !m_document->isEdgeless()
-            && !m_isPanToolDragging
-            && isPointOutsideAllPages(m_lastPointerPos);
-        if (offPageHover != m_offPageHoverCursor) {
-            m_offPageHoverCursor = offPageHover;
-            if (offPageHover) {
-                setCursor(Qt::OpenHandCursor);
-            } else {
-                updateHighlighterCursor();
-            }
-        }
-        
-        // Phase D.1: Update cursor for PDF link hover in Highlighter tool
-        if (!offPageHover && m_currentTool == ToolType::Highlighter) {
-            updateLinkCursor(m_lastPointerPos);
-        }
-        
-        // ObjectSelect needs the same per-move refresh: whether a drag would be
-        // refused depends on which object is under the pointer, so the
-        // transition above is too coarse to catch it.
-        if (!offPageHover && m_currentTool == ToolType::ObjectSelect) {
-            updateHighlighterCursor();
-        }
-    }
-    event->accept();
 }
 
-void DocumentViewport::mouseReleaseEvent(QMouseEvent* event)
+bool DocumentViewport::objectGestureButtonHeld() const
 {
-    // Middle mouse pan release
-    if (event->button() == Qt::MiddleButton && m_isMiddleMousePanning) {
-        endPanGesture();
-        m_isMiddleMousePanning = false;
-        updateHighlighterCursor();
-        event->accept();
-        return;
-    }
-    
-    const bool objectAlternateButton =
-        m_currentTool == ToolType::ObjectSelect && event->button() == Qt::RightButton;
-    if (event->button() != Qt::LeftButton && !objectAlternateButton) {
-        event->ignore();
-        return;
-    }
-    
-    // CRITICAL: Reject touch-synthesized mouse events
-    if (event->source() == Qt::MouseEventSynthesizedBySystem ||
-        event->source() == Qt::MouseEventSynthesizedByQt) {
-        event->ignore();
-        return;
-    }
+    return m_objectGestureButton != Qt::NoButton;
+}
 
-    // A release over a child with no gesture in flight is the tail of a press
-    // the canvas already declined, so it has nothing to finish here.
-    if (!m_pointerActive && pointerOverViewportWidget(SN_MOUSE_POS(event))) {
-        event->ignore();
-        return;
-    }
-    
-    // Ignore duplicate mouse releases from a stylus gesture, but never swallow
-    // the release of a mouse ObjectSelect gesture if source state was disturbed.
-    if (m_activeSource == PointerEvent::Stylus
-        && m_objectGestureButton == Qt::NoButton) {
-        event->accept();
-        return;
-    }
-    
-    // The matching press was claimed for the inline editor; this release only
-    // exists to carry the context menu that follows it.
-    if (objectAlternateButton && m_contextMenuTargetsInlineEditor) {
-        event->accept();
-        return;
-    }
+bool DocumentViewport::objectGestureOwnsMouse() const
+{
+    return m_currentTool == ToolType::ObjectSelect && objectGestureButtonHeld();
+}
 
-    PointerEvent pe = mouseToPointerEvent(event, PointerEvent::Release);
-    handlePointerEvent(pe);
-
+void DocumentViewport::afterAlternateButtonRelease()
+{
     // The release just placed an inline editor under the cursor, either by
     // creating a text box or by opening an existing one. Windows raises the
     // context menu off this same release, so the brand-new editor would answer
     // it with its own menu.
-    if (objectAlternateButton && m_inlineEditSession.active
-        && m_inlineTextBoxEditor) {
+    if (m_inlineEditSession.active && m_inlineTextBoxEditor) {
         m_inlineTextBoxEditor->suppressNextContextMenu();
     }
+}
 
-    event->accept();
+bool DocumentViewport::toolGestureInFlight() const
+{
+    return m_isDrawing || m_isDrawingLasso || m_isDrawingEraserLasso
+        || m_isDrawingStraightLine || m_isTransformingSelection
+        || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject;
+}
+
+void DocumentViewport::onMouseHover(QPointF viewportPos)
+{
+    // Track position for eraser cursor even when not pressing (hover)
+    const QPointF oldPos = m_input.trackPointer(viewportPos);
+
+    // Request repaint if eraser tool is active (to update cursor)
+    // Use elliptical regions to match circular eraser cursor
+    // Use toAlignedRect() to properly round floating-point to integer coords
+    if (m_currentTool == ToolType::Eraser) {
+        const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
+        QRectF newRectF(viewportPos.x() - eraserRadius, viewportPos.y() - eraserRadius,
+                        eraserRadius * 2, eraserRadius * 2);
+        QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
+                        eraserRadius * 2, eraserRadius * 2);
+        QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
+        dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
+        update(dirtyRegion);
+    }
+
+    // Advertise the empty space around the pages as a pan target. This
+    // takes precedence over the tool cursors while hovering there, and the
+    // tool cursor is restored on the way back onto a page.
+    const bool offPageHover =
+        s_panOutsidePagesEnabled && m_document && !m_document->isEdgeless()
+        && !m_isPanToolDragging
+        && isPointOutsideAllPages(viewportPos);
+    if (offPageHover != m_offPageHoverCursor) {
+        m_offPageHoverCursor = offPageHover;
+        if (offPageHover) {
+            setCursor(Qt::OpenHandCursor);
+        } else {
+            updateHighlighterCursor();
+        }
+    }
+
+    // Phase D.1: Update cursor for PDF link hover in Highlighter tool
+    if (!offPageHover && m_currentTool == ToolType::Highlighter) {
+        updateLinkCursor(viewportPos);
+    }
+
+    // ObjectSelect needs the same per-move refresh: whether a drag would be
+    // refused depends on which object is under the pointer, so the
+    // transition above is too coarse to catch it.
+    if (!offPageHover && m_currentTool == ToolType::ObjectSelect) {
+        updateHighlighterCursor();
+    }
+}
+
+void DocumentViewport::onTabletHover(QPointF viewportPos, bool eraserEnd)
+{
+    // Check if stylus is within widget bounds
+    // Unlike mouse, tablet doesn't trigger leaveEvent when stylus moves outside
+    m_pointerInViewport = rect().contains(viewportPos.toPoint());
+
+    // Restart hover timer - if no tablet event for 100ms, stylus left
+    // This handles the case where stylus hovers to another widget
+    // (we stop receiving events, timer fires, cursor hidden)
+    if (m_tabletHoverTimer) {
+        m_tabletHoverTimer->start();
+    }
+
+    // Check if eraser tool is active or this is hardware eraser
+    if (m_currentTool == ToolType::Eraser || eraserEnd) {
+        const QPointF oldPos = m_input.trackPointer(viewportPos);
+
+        // Trigger repaint for eraser cursor update
+        // Use elliptical regions to match circular cursor shape
+        // Use toAlignedRect() to properly round floating-point to integer coords
+        qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
+        QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
+                        eraserRadius * 2, eraserRadius * 2);
+        QRectF newRectF(viewportPos.x() - eraserRadius, viewportPos.y() - eraserRadius,
+                        eraserRadius * 2, eraserRadius * 2);
+        QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
+        dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
+        update(dirtyRegion);
+    }
 }
 
 void DocumentViewport::contextMenuEvent(QContextMenuEvent* event)
@@ -3486,219 +3384,15 @@ void DocumentViewport::populateTextSelectionContextMenu(QMenu& menu)
             this, &DocumentViewport::handleCopyAction);
 }
 
-QPointF DocumentViewport::applyTrackpadAxisLock(const QWheelEvent* event,
-                                                QPointF scrollDelta,
-                                                QPoint pixelDelta)
-{
-#ifdef Q_OS_MACOS
-    // A conventional wheel reports no phase and no pixel delta.  Its discrete
-    // steps need no help staying on one axis, and without phases there is no
-    // gesture boundary to latch a decision against.
-    if (event->phase() == Qt::NoScrollPhase || pixelDelta.isNull()) {
-        return scrollDelta;
-    }
-
-    // Shift and backtick are explicit requests for a specific axis (see the
-    // dispatch below), so the lock must not second-guess them.
-    if ((event->modifiers() & Qt::ShiftModifier) || m_backtickHeld) {
-        return scrollDelta;
-    }
-
-    // ScrollBegin is the only reliable reset point.  macOS sends ScrollEnd when
-    // the fingers lift, then keeps sending momentum updates followed by a second
-    // ScrollEnd, so resetting on ScrollEnd would unlock mid-fling and let the
-    // momentum drift off-axis.
-    if (event->phase() == Qt::ScrollBegin) {
-        m_scrollLock = ScrollAxisLock::Undecided;
-        m_scrollLockAccum = QPointF();
-        m_scrollLockCross = 0.0;
-    }
-
-    // The toolbar's Y-axis-only mode is a hard lock, matching what
-    // TouchGestureHandler applies to touchscreen pans.  Disabled is deliberately
-    // not treated as "no lock": it means no touchscreen gestures, and on a Mac
-    // the trackpad is the primary way to scroll.
-    if (touchGestureMode() == TouchGestureMode::YAxisOnly) {
-        scrollDelta.setX(0);
-        return scrollDelta;
-    }
-
-    const qreal dx = pixelDelta.x();
-    const qreal dy = pixelDelta.y();
-
-    if (m_scrollLock == ScrollAxisLock::Undecided) {
-        m_scrollLockAccum += QPointF(dx, dy);
-        const qreal ax = qAbs(m_scrollLockAccum.x());
-        const qreal ay = qAbs(m_scrollLockAccum.y());
-        const qreal strong = qMax(ax, ay);
-
-        if (strong < SCROLL_LOCK_DECIDE_PX) {
-            // Still ambiguous.  Pass both axes through so scrolling responds
-            // from the very first event; the leak is bounded by the threshold.
-            return scrollDelta;
-        }
-
-        // A gesture already travelling well off-axis is a deliberate diagonal.
-        // Locking it just to make the user fight back out is wasted effort, so
-        // commit straight to Free.
-        if (qMin(ax, ay) >= strong * SCROLL_LOCK_DIAGONAL_RATIO) {
-            m_scrollLock = ScrollAxisLock::Free;
-            return scrollDelta;
-        }
-
-        m_scrollLock = (ay >= ax) ? ScrollAxisLock::Vertical
-                                  : ScrollAxisLock::Horizontal;
-        m_scrollLockCross = 0.0;
-    }
-
-    // Once released, stay released until the next gesture.  Re-evaluating here
-    // is what made a diagonal impossible to hold: the lock kept re-forming
-    // under the user mid-drag.
-    if (m_scrollLock == ScrollAxisLock::Free) {
-        return scrollDelta;
-    }
-
-    const bool vertical = (m_scrollLock == ScrollAxisLock::Vertical);
-    const qreal along = vertical ? dy : dx;
-    const qreal cross = vertical ? dx : dy;
-
-    // Momentum must never break a lock the user's fingers established.
-    if (event->phase() != Qt::ScrollMomentum) {
-        if (qAbs(cross) > qAbs(along) * SCROLL_LOCK_CROSS_RATIO) {
-            // Reversing direction restarts the push, so a wobble that happens to
-            // straddle the threshold cannot creep past it.
-            if (!qFuzzyIsNull(m_scrollLockCross) && (cross > 0) != (m_scrollLockCross > 0)) {
-                m_scrollLockCross = 0.0;
-            }
-            m_scrollLockCross += cross;
-        } else {
-            // Too shallow to be intent.  Discarding it is what keeps a straight
-            // scroll straight however far it runs, since every one of its cross
-            // deltas shares a sign and would otherwise accumulate.
-            m_scrollLockCross = 0.0;
-        }
-
-        if (qAbs(m_scrollLockCross) >= SCROLL_LOCK_BREAKOUT_PX) {
-            // Release rather than flip to the perpendicular axis.  The user is
-            // steering, and a flip would only trade one fight for another.
-            m_scrollLock = ScrollAxisLock::Free;
-            m_scrollLockCross = 0.0;
-            return scrollDelta;
-        }
-    }
-
-    if (m_scrollLock == ScrollAxisLock::Vertical) {
-        scrollDelta.setX(0);
-    } else {
-        scrollDelta.setY(0);
-    }
-    return scrollDelta;
-#else
-    Q_UNUSED(event);
-    Q_UNUSED(pixelDelta);
-    return scrollDelta;
-#endif
-}
-
 void DocumentViewport::wheelEvent(QWheelEvent* event)
 {
-    if (!m_document) {
-        event->ignore();
-        return;
-    }
-    
-    // Get scroll delta (in degrees * 8, or pixels for high-res touchpads)
-    QPoint pixelDelta = event->pixelDelta();
-    QPoint angleDelta = event->angleDelta();
-    
-    // Check for Ctrl modifier → Zoom (deferred rendering)
-    if (event->modifiers() & Qt::ControlModifier) {
-        // Zoom at cursor position using deferred gesture API
-        qreal zoomDelta = 0;
-        
-        if (!angleDelta.isNull()) {
-            // Mouse wheel: 120 units = 15 degrees = one "step"
-            zoomDelta = angleDelta.y() / 120.0;
-        } else if (!pixelDelta.isNull()) {
-            // Touchpad: use pixel delta scaled down
-            zoomDelta = pixelDelta.y() / 50.0;
-        }
-        
-        if (qFuzzyIsNull(zoomDelta)) {
-            event->accept();
-            return;
-        }
-        
-        // Calculate zoom factor (multiplicative for consistent feel)
-        qreal zoomFactor = qPow(1.1, zoomDelta);  // 10% per step
-        
-        // Use deferred zoom gesture API (will capture frame on first call)
-        updateZoomGesture(zoomFactor, SN_WHEEL_POS(event));
-        
-        event->accept();
-        return;
-    }
-    
-    // Scroll with deferred rendering for Shift/backtick modifiers
-    QPointF scrollDelta;
-    
-    if (!pixelDelta.isNull()) {
-        // Touchpad: use pixel delta directly (in viewport pixels)
-        // Convert to document units
-        scrollDelta = QPointF(-pixelDelta.x(), -pixelDelta.y()) / m_camera.zoom();
-    } else if (!angleDelta.isNull()) {
-        // Mouse wheel: convert degrees to scroll distance
-        // 120 units = one step, scroll by s_wheelScrollSpeed document units per step
-        qreal scrollSpeed = s_wheelScrollSpeed;
-        scrollDelta.setX(-angleDelta.x() / 120.0 * scrollSpeed);
-        scrollDelta.setY(-angleDelta.y() / 120.0 * scrollSpeed);
-    }
-    
-    // macOS trackpads deliver both axes with no OS-level lock, so keeping a
-    // scroll straight is otherwise up to the steadiness of the user's fingers.
-    scrollDelta = applyTrackpadAxisLock(event, scrollDelta, pixelDelta);
-    
-    if (!scrollDelta.isNull()) {
-        // Check for Shift modifier → Deferred horizontal pan
-        if (event->modifiers() & Qt::ShiftModifier) {
-            // Swap X and Y for horizontal scroll, then use deferred pan
-            QPointF horizontalDelta(scrollDelta.y(), scrollDelta.x());
-            updatePanGesture(horizontalDelta);
-            event->accept();
-            return;
-        }
-        
-        // Check for backtick (`) key → Deferred vertical pan
-        // Using custom key tracking since ` is not a modifier key
-        if (m_backtickHeld) {
-            // Vertical scroll with deferred rendering
-            updatePanGesture(scrollDelta);
-            event->accept();
-            return;
-        }
-        
-        // Plain wheel (no modifier) → Immediate scroll (unchanged behavior).
-        // A discrete mouse wheel reports angleDelta (no pixelDelta); a touchpad
-        // reports pixelDelta as a high-frequency stream. Flag the discrete wheel
-        // as a "stepped" scroll so the Qt5 build renders it synchronously instead
-        // of flashing blank (see onScrollActivity). Qt6 ignores the flag.
-        const bool steppedWheel = pixelDelta.isNull() && !angleDelta.isNull();
-        scrollBy(scrollDelta, steppedWheel);
-    }
-    
-    event->accept();
+    m_input.wheel(event);
 }
 
 void DocumentViewport::keyPressEvent(QKeyEvent* event)
 {
-    // Track backtick key for deferred vertical pan
-    if (event->key() == Qt::Key_QuoteLeft) {
-        // Only set flag on initial press, ignore auto-repeat events
-        if (!event->isAutoRepeat()) {
-        m_backtickHeld = true;
-        }
-        // Always consume backtick events (initial and auto-repeat) to prevent spam
-        event->accept();
+    // Gesture keys (backtick pan) are the router's.
+    if (m_input.keyPress(event)) {
         return;
     }
     
@@ -3729,28 +3423,8 @@ void DocumentViewport::keyPressEvent(QKeyEvent* event)
 
 void DocumentViewport::keyReleaseEvent(QKeyEvent* event)
 {
-    // Ctrl release ends zoom gesture (if active)
-    if (event->key() == Qt::Key_Control && m_gesture.view.type == ViewGesture::Zoom) {
-        endZoomGesture();
-        event->accept();
-        return;
-    }
-    
-    // Shift release ends pan gesture (if active)
-    if (event->key() == Qt::Key_Shift && m_gesture.view.type == ViewGesture::Pan) {
-        endPanGesture();
-        event->accept();
-        return;
-    }
-    
-    // Backtick (`) release ends pan gesture (if active)
-    // Ignore auto-repeat events - only handle actual key release
-    if (event->key() == Qt::Key_QuoteLeft && !event->isAutoRepeat()) {
-        m_backtickHeld = false;
-        if (m_gesture.view.type == ViewGesture::Pan) {
-            endPanGesture();
-        }
-        event->accept();
+    // Modifier and backtick releases end deferred view gestures.
+    if (m_input.keyRelease(event)) {
         return;
     }
     
@@ -3760,21 +3434,9 @@ void DocumentViewport::keyReleaseEvent(QKeyEvent* event)
 
 void DocumentViewport::focusOutEvent(QFocusEvent* event)
 {
-    // Reset backtick tracking (user can't release key if we don't have focus)
-    m_backtickHeld = false;
-    
-    // End any active gesture if window loses focus (user can't release modifier otherwise)
-    if (m_gesture.isActive()) {
-        if (m_gesture.view.type == ViewGesture::Zoom) {
-            endZoomGesture();
-        } else if (m_gesture.view.type == ViewGesture::Pan) {
-            endPanGesture();
-        }
-    }
-
-    // The gesture above is gone, but the drag flags that fed it are not: left
-    // set, they swallow the next press as a continuation of a dead drag.
-    cancelOffPagePan();
+    // Held keys, deferred view gestures and an off-page pan all wait for
+    // releases that can no longer arrive.
+    m_input.focusLost();
     m_isPanToolDragging = false;
 
     if (hasActiveObjectPointerGesture()) {
@@ -3805,12 +3467,8 @@ void DocumentViewport::hideEvent(QHideEvent* event)
         m_gestureTimeoutTimer->stop();
     }
     
-    m_offPagePanArmed = false;
-    m_offPagePanDragging = false;
+    m_input.viewportHidden();
     m_isPanToolDragging = false;
-    // A sequence interrupted by a tab switch never gets its TouchEnd, so clear
-    // the latch here rather than leaving the next sequence routed to a child.
-    m_touchSequenceOnChild = false;
     
     // Also reset touch handler state including inertia
     // This prevents inertia callbacks from accessing invalid widget state
@@ -3840,8 +3498,7 @@ void DocumentViewport::showEvent(QShowEvent* event)
     // After sleep/wake or tab switching, Android may send stale touch events
     // that can crash Qt's touch event processing. Reject all touch events
     // for a brief period to let the system stabilize.
-    m_touchCooldownActive = true;
-    m_touchCooldownTimer.start();
+    m_input.startTouchCooldown();
     
     // Also ensure touch handler is reset
     if (m_touchHandler) {
@@ -3886,8 +3543,7 @@ void DocumentViewport::onApplicationStateChanged(Qt::ApplicationState state)
         }
         
         // Start touch cooldown - reject touches briefly to let system stabilize
-        m_touchCooldownActive = true;
-        m_touchCooldownTimer.start();
+        m_input.startTouchCooldown();
     }
 }
 #endif
@@ -3909,9 +3565,10 @@ void DocumentViewport::leaveEvent(QEvent* event)
     // Trigger repaint to hide eraser cursor when pointer leaves viewport
     // Use elliptical region to match circular cursor shape
     // Use toAlignedRect() to properly round floating-point to integer coords
-    if (m_currentTool == ToolType::Eraser || m_hardwareEraserActive) {
+    if (m_input.effectiveTool() == ToolType::Eraser) {
         const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-        QRectF cursorRectF(m_lastPointerPos.x() - eraserRadius, m_lastPointerPos.y() - eraserRadius,
+        const QPointF pos = m_input.lastPointerPos();
+        QRectF cursorRectF(pos.x() - eraserRadius, pos.y() - eraserRadius,
                            eraserRadius * 2, eraserRadius * 2);
         update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
     }
@@ -3921,111 +3578,7 @@ void DocumentViewport::leaveEvent(QEvent* event)
 
 void DocumentViewport::tabletEvent(QTabletEvent* event)
 {
-    // A mouse press whose release never arrived leaves an armed off-page pan
-    // behind, and the mouse-gesture guard further down would then swallow every
-    // pen event for the rest of the session. Only a pan that has started
-    // dragging holds state worth protecting, so drop stale arming here, before
-    // the widget passthrough below needs a truthful m_pointerActive. Limited to
-    // presses: hovering has nothing to recover.
-    if (event->type() == QEvent::TabletPress && m_pointerActive
-        && m_activeSource == PointerEvent::Mouse
-        && m_offPagePanArmed && !m_offPagePanDragging) {
-        cancelOffPagePan();
-    }
-
-    // Stylus events over any of the viewport's child widgets arrive here by
-    // propagation. Leave them unhandled so a mouse event is synthesized for
-    // that child instead of the pen being treated as a canvas interaction.
-    // Accepting one is what once kept the missing-PDF banner pen-unreachable.
-    if (!m_pointerActive && pointerOverViewportWidget(SN_EVENT_POS(event))) {
-        event->ignore();
-        return;
-    }
-
-    // Determine event type
-    PointerEvent::Type peType;
-    switch (event->type()) {
-        case QEvent::TabletPress:
-            peType = PointerEvent::Press;
-            if (m_inlineEditSession.active)
-                commitInlineTextEdit();
-            else {
-                closeTextBoxFormatPopups(true);
-                finishTextBoxFormatInteraction(true);
-            }
-            closeLinkObjectBarPopups(true);
-            break;
-        case QEvent::TabletMove:
-            peType = PointerEvent::Move;
-            break;
-        case QEvent::TabletRelease:
-            peType = PointerEvent::Release;
-            break;
-        default:
-            event->ignore();
-            return;
-    }
-
-    // Do not let a stylus press preempt a mouse ObjectSelect gesture and erase
-    // its initiating-button/effective-mode state.
-    if (m_pointerActive && m_activeSource == PointerEvent::Mouse) {
-        event->accept();
-        return;
-    }
-    
-    // ===== Tablet Hover Tracking for Eraser Cursor =====
-    // TabletMove events arrive even when the pen is hovering (not pressed).
-    // We need to track position for eraser cursor even during hover.
-    // handlePointerEvent() returns early if m_pointerActive is false,
-    // so we handle hover tracking separately here.
-    if (event->type() == QEvent::TabletMove && !m_pointerActive) {
-#ifdef Q_OS_ANDROID
-        // Pre-warm JNI eraser detection during hover (before first press).
-        // FindClass + GetStaticMethodID are expensive (~20-50ms on slow devices);
-        // doing it here moves the cost to hover time, not pen-down latency.
-        initEraserJni();
-#endif
-        QPointF newPos = SN_EVENT_POS(event);
-        
-        // Check if stylus is within widget bounds
-        // Unlike mouse, tablet doesn't trigger leaveEvent when stylus moves outside
-        m_pointerInViewport = rect().contains(newPos.toPoint());
-        
-        // Restart hover timer - if no tablet event for 100ms, stylus left
-        // This handles the case where stylus hovers to another widget
-        // (we stop receiving events, timer fires, cursor hidden)
-        if (m_tabletHoverTimer) {
-            m_tabletHoverTimer->start();
-        }
-        
-        // Check if eraser tool is active or this is hardware eraser
-        bool isEraserHover = (m_currentTool == ToolType::Eraser) ||
-                             SN_IS_ERASER_TABLET(event);
-        
-        if (isEraserHover) {
-            QPointF oldPos = m_lastPointerPos;
-            m_lastPointerPos = newPos;
-            
-            // Trigger repaint for eraser cursor update
-            // Use elliptical regions to match circular cursor shape
-            // Use toAlignedRect() to properly round floating-point to integer coords
-            qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-            QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
-                            eraserRadius * 2, eraserRadius * 2);
-            QRectF newRectF(newPos.x() - eraserRadius, newPos.y() - eraserRadius,
-                            eraserRadius * 2, eraserRadius * 2);
-            QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
-            dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
-            update(dirtyRegion);
-        }
-        
-        event->accept();
-        return;
-    }
-    
-    PointerEvent pe = tabletToPointerEvent(event, peType);
-    handlePointerEvent(pe);
-    event->accept();
+    m_input.tablet(event);
 }
 
 // ===== Coordinate Transforms (Task 1.3.5) =====
@@ -4333,37 +3886,6 @@ TouchGestureMode DocumentViewport::touchGestureMode() const
     return TouchGestureMode::Disabled;
 }
 
-// ============================================================================
-// Trackpad pinch: turning QNativeGestureEvent::value() into a scale factor
-// ============================================================================
-// value() for Qt::ZoomNativeGesture is not defined consistently across
-// platforms, so it has to be interpreted rather than trusted. Cocoa reports an
-// incremental *delta* (0.02 meaning "zoom in by 2%"), which is what Qt
-// documents. Qt's HarmonyOS QPA reports the *ratio* between consecutive scales
-// instead (1.02 for the same gesture), and its BeginNativeGesture carries 1.0.
-//
-// Reading a ratio as a delta is not merely inaccurate, it is destructive:
-// 1.0 + 1.045 multiplies the zoom by more than two on every event, so a pinch
-// reaches MAX_ZOOM within a few ticks, and a pinch the other way (ratio 0.96,
-// read as factor 1.96) also zooms *in*, leaving no way back. That was the
-// HarmonyOS symptom exactly.
-//
-// Sniffing the value beats an #ifdef because Qt is actively changing this: the
-// 6.12.0 beta ships the ratio, while qtbase dev already subtracts 1.0 to
-// produce a delta, so this code has to survive both. The two forms are easy to
-// separate because they cluster around different numbers -- deltas near 0,
-// ratios near 1 -- and no trackpad tick halves or doubles the scale at these
-// event rates, so 0.5 divides them with room to spare.
-static qreal zoomScaleFactorFromNativeGestureValue(qreal value)
-{
-    const qreal factor = (value > 0.5) ? value : 1.0 + value;
-
-    // Defence in depth against a future semantic change: whichever reading is
-    // right, one event may not zoom by more than 2x. Turns any later surprise
-    // into a slow drift instead of an instant jump to a zoom limit.
-    return qBound(0.5, factor, 2.0);
-}
-
 bool DocumentViewport::event(QEvent* event)
 {
     // R2 Task 4.4: moved to a screen with another DPR. Paint already uses the
@@ -4399,115 +3921,19 @@ bool DocumentViewport::event(QEvent* event)
         // Trigger repaint to hide eraser cursor when pen leaves proximity
         // Use elliptical region to match circular cursor shape
         // Use toAlignedRect() to properly round floating-point to integer coords
-        if (m_currentTool == ToolType::Eraser || m_hardwareEraserActive) {
+        if (m_input.effectiveTool() == ToolType::Eraser) {
             const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-            QRectF cursorRectF(m_lastPointerPos.x() - eraserRadius, m_lastPointerPos.y() - eraserRadius,
+            const QPointF pos = m_input.lastPointerPos();
+            QRectF cursorRectF(pos.x() - eraserRadius, pos.y() - eraserRadius,
                                eraserRadius * 2, eraserRadius * 2);
             update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
         }
         return true;
     }
     
-    // Forward touch events to handler
-    if (event->type() == QEvent::TouchBegin ||
-        event->type() == QEvent::TouchUpdate ||
-        event->type() == QEvent::TouchEnd ||
-        event->type() == QEvent::TouchCancel) {
-        
-        QTouchEvent* touchEvent = static_cast<QTouchEvent*>(event);
-        
-        // Skip touchpad events — only handle real touchscreen input.
-        // On macOS, trackpad gestures are delivered as both raw QTouchEvents AND
-        // synthesized QWheelEvent (for scroll) / QNativeGestureEvent (for pinch).
-        // Intercepting the raw touch events here would conflict with the OS-level
-        // gesture processing.  Letting them fall through keeps 2-finger scroll
-        // working normally, while pinch-to-zoom is handled via NativeGesture below.
-        if (touchEvent->device() &&
-            touchEvent->device()->type() == SN_TOUCHPAD_DEVICE_TYPE) {
-            return QWidget::event(event);
-        }
-        
-        // Touch cooldown: reject all touch events briefly after becoming visible
-        // This prevents crashes from stale touch state after sleep/wake on Android
-        if (m_touchCooldownActive) {
-            if (m_touchCooldownTimer.elapsed() < TOUCH_COOLDOWN_MS) {
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[DocumentViewport] Touch event rejected - cooldown active"
-                         << "elapsed:" << m_touchCooldownTimer.elapsed() << "ms";
-#endif
-                event->accept();  // Accept but ignore
-                return true;
-            } else {
-                // Cooldown expired
-                m_touchCooldownActive = false;
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[DocumentViewport] Touch cooldown ended";
-#endif
-            }
-        }
-        
-        // Check if the touch started on a child widget (a format bar, the
-        // inline editor, the add-page button). If so, let Qt's normal event
-        // propagation handle it instead of intercepting.
-        // Only TouchBegin can be routed by hit test, so the decision is latched
-        // for the rest of the sequence: otherwise the gesture handler claims the
-        // TouchUpdate and TouchEnd, and a finger that drifts while pressing a
-        // floating button pans the canvas out from under it.
-        if (event->type() == QEvent::TouchBegin) {
-            m_touchSequenceOnChild = false;
-            if (!SN_TOUCH_POINTS(touchEvent).isEmpty()) {
-                QPointF touchPos = SN_TP_POS(SN_TOUCH_POINTS(touchEvent).first());
-                QWidget* childWidget = childAt(touchPos.toPoint());
-
-                // If touch is on a child widget (not directly on DocumentViewport),
-                // let Qt handle normal event propagation to the child
-                if (childWidget && childWidget != this) {
-                    // Don't intercept - let the event propagate to child widgets
-                    // so their buttons and fields receive touch input
-                    m_touchSequenceOnChild = true;
-                    return QWidget::event(event);
-                }
-            }
-        } else if (m_touchSequenceOnChild) {
-            if (event->type() == QEvent::TouchEnd
-                || event->type() == QEvent::TouchCancel) {
-                m_touchSequenceOnChild = false;
-            }
-            // Left unaccepted on purpose: that is what keeps Qt synthesizing
-            // mouse events for the child, which is how a finger reaches a
-            // widget that only handles mouse input.
-            return QWidget::event(event);
-        }
-        
-        if (m_touchHandler && m_touchHandler->handleTouchEvent(touchEvent)) {
-            return true;
-        }
-    }
-    
-    // Handle native gesture events (trackpad pinch-to-zoom on macOS and
-    // HarmonyOS). Both deliver pinch as QNativeGestureEvent with
-    // Qt::ZoomNativeGesture, bypassing the touch handler entirely.
-    // This works regardless of the TouchGestureMode setting, so trackpad
-    // pinch-to-zoom is always available.
-    if (event->type() == QEvent::NativeGesture) {
-        auto* nge = static_cast<QNativeGestureEvent*>(event);
-        
-        if (nge->gestureType() == Qt::ZoomNativeGesture) {
-            qreal scaleFactor = zoomScaleFactorFromNativeGestureValue(nge->value());
-            if (!qFuzzyCompare(scaleFactor, 1.0)) {
-                updateZoomGesture(scaleFactor, SN_NGE_POS(nge));
-            }
-            event->accept();
-            return true;
-        }
-        
-        if (nge->gestureType() == Qt::EndNativeGesture) {
-            if (m_gesture.view.type == ViewGesture::Zoom) {
-                endZoomGesture();
-            }
-            event->accept();
-            return true;
-        }
+    // Touch (to TouchGestureHandler) and trackpad pinch.
+    if (m_input.gestureEvent(event)) {
+        return true;
     }
     
     return QWidget::event(event);
@@ -4972,89 +4398,6 @@ void DocumentViewport::releaseFocusCachesBelowThreshold()
 
 // ===== Input Routing (Task 1.3.8) =====
 
-PointerEvent DocumentViewport::mouseToPointerEvent(QMouseEvent* event, PointerEvent::Type type)
-{
-    PointerEvent pe;
-    pe.type = type;
-    pe.source = PointerEvent::Mouse;
-    pe.viewportPos = SN_MOUSE_POS(event);
-    pe.pageHit = viewportToPage(pe.viewportPos);
-    
-    // Mouse has no pressure sensitivity
-    pe.pressure = 1.0;
-    pe.tiltX = 0;
-    pe.tiltY = 0;
-    pe.rotation = 0;
-    
-    // Hardware state
-    pe.isEraser = false;
-    pe.stylusButtons = 0;
-    pe.button = event->button();
-    pe.buttons = event->buttons();
-    pe.modifiers = event->modifiers();
-    pe.timestamp = QDateTime::currentMSecsSinceEpoch();
-    
-    return pe;
-}
-
-PointerEvent DocumentViewport::tabletToPointerEvent(QTabletEvent* event, PointerEvent::Type type)
-{
-    PointerEvent pe;
-    pe.type = type;
-    pe.source = PointerEvent::Stylus;
-    pe.viewportPos = SN_EVENT_POS(event);
-    pe.pageHit = viewportToPage(pe.viewportPos);
-    
-    // Tablet pressure and tilt
-    pe.pressure = event->pressure();
-    pe.tiltX = event->xTilt();
-    pe.tiltY = event->yTilt();
-    pe.rotation = event->rotation();
-    
-    // Check for eraser - either eraser end of stylus or eraser button
-    // Qt6: pointerType() returns the type of pointing device
-    // Also check deviceType() as a fallback - some drivers report eraser via device type
-    pe.isEraser = SN_IS_ERASER_TABLET(event);
-
-    // Alternative detection: some tablets report eraser via deviceType() instead of pointerType()
-    if (!pe.isEraser && SN_IS_STYLUS_TABLET(event)) {
-#ifdef SN_HAS_POINTING_DEVICE
-        // Qt6 only: check device name for eraser identification
-        const QPointingDevice* device = event->pointingDevice();
-        if (device && device->name().contains("eraser", Qt::CaseInsensitive)) {
-            pe.isEraser = true;
-        }
-#endif
-    }
-    
-#ifdef Q_OS_ANDROID
-    // BUG-A008: Qt on Android doesn't properly translate Android's TOOL_TYPE_ERASER
-    // to QPointingDevice::PointerType::Eraser. Query Android directly via JNI.
-    // 
-    // Performance: JNI class/method lookup is pre-warmed during stylus hover
-    // (see initEraserJni()). Only the cheap CallStaticBooleanMethod runs here.
-    if (!pe.isEraser) {
-        initEraserJni();  // No-op after first call
-        
-        if (s_eraserActivityClass && s_eraserIsEraserMethod) {
-            QJniEnvironment env;
-            pe.isEraser = static_cast<bool>(
-                env->CallStaticBooleanMethod(s_eraserActivityClass, s_eraserIsEraserMethod));
-        }
-    }
-#endif
-    
-    // Barrel buttons - Qt provides via buttons()
-    // Common mappings: barrel button 1 = Qt::MiddleButton, barrel button 2 = Qt::RightButton
-    pe.stylusButtons = static_cast<int>(event->buttons());
-    pe.button = event->button();
-    pe.buttons = event->buttons();
-    pe.modifiers = event->modifiers();
-    pe.timestamp = QDateTime::currentMSecsSinceEpoch();
-    
-    return pe;
-}
-
 void DocumentViewport::handlePointerEvent(const PointerEvent& pe)
 {
     switch (pe.type) {
@@ -5079,14 +4422,8 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
         setFocus(Qt::OtherFocusReason);
     }
     
-    // Set active state
-    m_pointerActive = true;
-    m_activeSource = pe.source;
-    m_lastPointerPos = pe.viewportPos;
-    
-    // Track hardware eraser state for entire stroke
-    // Initialize from the press event's eraser state
-    m_hardwareEraserActive = pe.isEraser;
+    // Start the pointer sequence (active, source, position, eraser end)
+    m_input.beginPointer(pe);
     
     // Determine which page to draw on
     if (pe.pageHit.valid()) {
@@ -5113,17 +4450,13 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     // move the view without reaching for the keyboard or a touchscreen. Only
     // armed here: the gesture becomes a pan on the first move past the slop, so
     // a tap costs no viewport grab and still reaches handleOffPagePanTap().
-    if (shouldArmOffPagePan(pe)) {
-        m_offPagePanArmed = true;
-        m_offPagePanDragging = false;
-        m_offPagePanStart = pe.viewportPos;
-        m_offPagePanModifiers = pe.modifiers;
+    if (m_input.armOffPagePan(pe)) {
         return;
     }
     
     // Handle tool-specific actions
     // Hardware eraser (stylus eraser end) always erases, regardless of selected tool
-    bool isErasing = m_hardwareEraserActive || m_currentTool == ToolType::Eraser;
+    const bool isErasing = m_input.effectiveTool() == ToolType::Eraser;
     
     if (isErasing) {
         if (eraserModeIsLasso(m_eraserMode)) {
@@ -5144,7 +4477,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
             
             m_lassoPath << pt;
             m_isDrawingEraserLasso = true;
-            m_pointerActive = true;
+            m_input.setPointerActive(true);
             update();
         } else {
             // The disc test starts at the press point; the first move is then
@@ -5175,7 +4508,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
             }
             m_straightLinePreviewEnd = m_straightLineStart;
             m_isDrawingStraightLine = true;
-            m_pointerActive = true;  // Keep pointer active for move/release
+            m_input.setPointerActive(true);  // Keep pointer active for move/release
             return;
         }
         
@@ -5196,45 +4529,27 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
 
 void DocumentViewport::handlePointerMove(const PointerEvent& pe)
 {
-    if (!m_document || !m_pointerActive) return;
+    if (!m_document || !m_input.pointerActive()) return;
     
-    // Store old position for cursor update
-    QPointF oldPos = m_lastPointerPos;
-    
-    // Update last pointer position for cursor tracking
-    m_lastPointerPos = pe.viewportPos;
+    // Record the position; the old one is for the eraser cursor repaint
+    const QPointF oldPos = m_input.trackPointer(pe.viewportPos);
     
     // Off-page pan runs ahead of every tool branch, the eraser included: a
-    // hardware eraser press sets m_hardwareEraserActive before dispatch, so
-    // checking this later would pan and erase at the same time.
-    if (m_offPagePanArmed) {
-        if (!m_offPagePanDragging) {
-            if (QLineF(m_offPagePanStart, pe.viewportPos).length()
-                <= OFF_PAGE_PAN_TAP_SLOP_PX) {
-                return;  // Still within the tap slop - decide on release
-            }
-            // Seed the gesture from the press position so the movement that
-            // crossed the slop is not swallowed.
-            PointerEvent seed = pe;
-            seed.viewportPos = m_offPagePanStart;
-            handlePointerPress_Pan(seed);
-            m_offPagePanDragging = true;
-        }
-        handlePointerMove_Pan(pe);
+    // hardware eraser press is latched before dispatch, so checking this later
+    // would pan and erase at the same time.
+    if (m_input.routeOffPagePanMove(pe)) {
         return;
     }
     
     // CRITICAL: Some tablet drivers don't report eraser on Press but DO report it on Move.
     // If ANY event in the stroke has isEraser, treat the whole stroke as eraser.
     // This is the same pattern used in InkCanvas.
-    if (pe.isEraser && !m_hardwareEraserActive) {
-        m_hardwareEraserActive = true;
-    }
+    m_input.latchHardwareEraser(pe.isEraser);
     
-    // Handle tool-specific actions
-    // Hardware eraser: use m_hardwareEraserActive because some tablets
-    // don't consistently report pointerType() == Eraser in every move event
-    bool isErasing = m_hardwareEraserActive || m_currentTool == ToolType::Eraser;
+    // Handle tool-specific actions. The latched eraser end is used because
+    // some tablets don't consistently report pointerType() == Eraser in every
+    // move event.
+    const bool isErasing = m_input.effectiveTool() == ToolType::Eraser;
     
     // Erasing works in edgeless mode even without a valid drawing page
     // (eraseAtEdgeless uses document coordinates, not page coordinates)
@@ -5371,21 +4686,9 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
     commitEraserGesture();
     
     // Off-page pan: either finish the pan, or treat a press that never moved as
-    // the tap that used to clear the selection.
-    if (m_offPagePanArmed) {
-        if (m_offPagePanDragging) {
-            handlePointerRelease_Pan(pe);
-        } else {
-            handleOffPagePanTap();
-        }
-        
-        m_offPagePanArmed = false;
-        m_offPagePanDragging = false;
-        m_pointerActive = false;
-        m_activeSource = PointerEvent::Unknown;
+    // the tap that used to clear the selection. Ends the pointer sequence.
+    if (m_input.finishOffPagePan(pe)) {
         m_activeDrawingPage = -1;
-        m_hardwareEraserActive = false;
-        
         updateHighlighterCursor();
         update();
         return;
@@ -5401,9 +4704,7 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
         m_isDrawingEraserLasso = false;
         m_eraserLassoPageIndex = -1;
         m_lassoPath.clear();
-        m_pointerActive = false;
-        m_activeSource = PointerEvent::Unknown;
-        m_hardwareEraserActive = false;
+        m_input.endPointer();
         
         update();
         preloadStrokeCaches();
@@ -5433,9 +4734,7 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
         m_straightLinePageIndex = -1;
         
         // Clear active state
-        m_pointerActive = false;
-        m_activeSource = PointerEvent::Unknown;
-        m_hardwareEraserActive = false;
+        m_input.endPointer();
         
         update();
         preloadStrokeCaches();
@@ -5475,13 +4774,10 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
     }
     
     // Clear active state
-    m_pointerActive = false;
-    m_activeSource = PointerEvent::Unknown;  // Reset source
+    m_input.endPointer();
     m_activeDrawingPage = -1;
-    m_hardwareEraserActive = false;  // Clear hardware eraser state
     // The next press starts a fresh sweep; never bridge two separate contacts.
     m_eraserSweepValid = false;
-    // Note: Don't clear m_lastPointerPos - keep it for eraser cursor during hover
     
     // Pre-load stroke caches after interaction. Neighbour PDF bases are
     // requested on scroll/zoom settle, not here (no churn during rapid strokes).
@@ -6136,7 +5432,7 @@ void DocumentViewport::handlePointerPress_Lasso(const PointerEvent& pe)
         if (hit != HandleHit::None) {
             // Start transform operation
             startSelectionTransform(hit, pe.viewportPos);
-            m_pointerActive = true;
+            m_input.setPointerActive(true);
             return;
         }
         
@@ -6165,7 +5461,7 @@ void DocumentViewport::handlePointerPress_Lasso(const PointerEvent& pe)
     
     m_lassoPath << pt;
     m_isDrawingLasso = true;
-    m_pointerActive = true;
+    m_input.setPointerActive(true);
     
     update();
 }
@@ -6245,7 +5541,7 @@ void DocumentViewport::handlePointerRelease_Lasso(const PointerEvent& pe)
     // Task 2.10.5: Finalize transform if active
     if (m_isTransformingSelection) {
         finalizeSelectionTransform();
-        m_pointerActive = false;
+        m_input.setPointerActive(false);
         return;
     }
     
@@ -6271,7 +5567,7 @@ void DocumentViewport::handlePointerRelease_Lasso(const PointerEvent& pe)
         m_isDrawingLasso = false;
     }
     
-    m_pointerActive = false;
+    m_input.setPointerActive(false);
     update();
 }
 
@@ -6354,7 +5650,7 @@ void DocumentViewport::handlePointerPress_ObjectSelect(const PointerEvent& pe)
                 m_textBoxCreateStartDoc = hit.pagePoint;
             }
             m_textBoxCreatePageIndex = hit.pageIndex;
-            m_pointerActive = true;
+            m_input.setPointerActive(true);
             return;
         }
         return;
@@ -6389,7 +5685,7 @@ void DocumentViewport::handlePointerPress_ObjectSelect(const PointerEvent& pe)
                 m_resizeLastAcceptedTextBoxState = m_resizeOriginalTextBoxState;
                 m_hasResizeTextBoxState = true;
             }
-            m_pointerActive = true;
+            m_input.setPointerActive(true);
             
             // BF: Calculate document-global center for scale calculations
             // In edgeless mode, obj->position is tile-local, but pointer events
@@ -6591,7 +5887,7 @@ void DocumentViewport::handlePointerPress_ObjectSelect(const PointerEvent& pe)
                 m_isDraggingObjects = true;
                 m_objectDragStartViewport = pe.viewportPos;
                 m_objectDragStartDoc = docPoint;
-                m_pointerActive = true;
+                m_input.setPointerActive(true);
                 
                 captureObjectDragOriginPages();
                 
@@ -6614,7 +5910,7 @@ void DocumentViewport::handlePointerMove_ObjectSelect(const PointerEvent& pe)
 
     // Phase 2C: Rubber-band for text box creation
     if (m_isCreatingTextBox) {
-        m_lastPointerPos = pe.viewportPos;
+        m_input.setLastPointerPos(pe.viewportPos);
         update();
         return;
     }
@@ -6667,9 +5963,7 @@ void DocumentViewport::handlePointerRelease_ObjectSelect(const PointerEvent& pe)
     }
 
     auto finishGesture = [this]() {
-        m_pointerActive = false;
-        m_activeSource = PointerEvent::Unknown;
-        m_hardwareEraserActive = false;
+        m_input.endPointer();
         resetObjectPointerGesture();
     };
 
@@ -9995,14 +9289,14 @@ QRectF DocumentViewport::proposedTextBoxCreationRectInViewport() const
 
     QPointF currentPoint;
     if (m_document->isEdgeless()) {
-        currentPoint = viewportToDocument(m_lastPointerPos);
+        currentPoint = viewportToDocument(m_input.lastPointerPos());
         const QRectF documentRect = proposedTextBoxCreationRect(
             m_textBoxCreateStartDoc, currentPoint, -1);
         return QRectF(documentToViewport(documentRect.topLeft()),
                       documentRect.size() * m_camera.zoom());
     }
 
-    const PageHit hit = viewportToPage(m_lastPointerPos);
+    const PageHit hit = viewportToPage(m_input.lastPointerPos());
     currentPoint =
         hit.pageIndex == m_textBoxCreatePageIndex && hit.pageIndex >= 0
         ? hit.pagePoint
@@ -14001,12 +13295,12 @@ void DocumentViewport::handlePointerPress_Highlighter(const PointerEvent& pe)
     const bool edgeless = m_document->isEdgeless();
 
     // Shared bail-out: drop any in-flight selection, notify listeners once,
-    // and reset m_pointerActive so hover updates still work.
+    // and release the pointer so hover updates still work.
     auto bailOut = [this]() {
         bool hadSelection = m_textSelection.isValid();
         m_textSelection.clear();
         if (hadSelection) emit textSelectionChanged(false);
-        m_pointerActive = false;
+        m_input.setPointerActive(false);
     };
 
     // Compute a PageHit in a way that works uniformly for paged and edgeless:
@@ -14051,7 +13345,7 @@ void DocumentViewport::handlePointerPress_Highlighter(const PointerEvent& pe)
         const PdfLink* link = findLinkAtPoint(hit.pagePoint, hit.pageIndex);
         if (link && link->type != PdfLinkType::None) {
             activatePdfLink(*link, hit.pageIndex);
-            m_pointerActive = false;
+            m_input.setPointerActive(false);
             updateHighlighterCursor();
             return;
         }
@@ -14074,7 +13368,7 @@ void DocumentViewport::handlePointerPress_Highlighter(const PointerEvent& pe)
                 // Shared with the right-click path, so the two cannot drift
                 // over which state a selected annotation implies.
                 selectAnnotation(annotation);
-                m_pointerActive = false;
+                m_input.setPointerActive(false);
                 updateHighlighterCursor();
                 return;
             }
@@ -14273,7 +13567,7 @@ void DocumentViewport::handlePointerRelease_Highlighter(const PointerEvent& pe)
 {
     if (!m_textSelection.isSelecting) {
         // Phase D.1: Still need to clear pointer state and update cursor
-        m_pointerActive = false;
+        m_input.setPointerActive(false);
         updateHighlighterCursor();
         return;
     }
@@ -14282,7 +13576,7 @@ void DocumentViewport::handlePointerRelease_Highlighter(const PointerEvent& pe)
 
     if (m_adjustSession.active) {
         finishAdjustGesture(pe.viewportPos);
-        m_pointerActive = false;
+        m_input.setPointerActive(false);
         updateHighlighterCursor();
         update();
         return;
@@ -14302,7 +13596,7 @@ void DocumentViewport::handlePointerRelease_Highlighter(const PointerEvent& pe)
     }
     
     // Phase D.1: Clear pointer state so hover code works again
-    m_pointerActive = false;
+    m_input.setPointerActive(false);
     updateHighlighterCursor();
     
     update();
@@ -14435,8 +13729,7 @@ void DocumentViewport::handlePointerRelease_Pan(const PointerEvent& pe)
     // the user actually selected, and its cursor has to come back afterwards.
     updateHighlighterCursor();
     
-    m_pointerActive = false;
-    m_activeSource = PointerEvent::Unknown;
+    m_input.releasePointer();
 }
 
 // =============================================================================
@@ -14491,51 +13784,9 @@ bool DocumentViewport::toolClaimsOffPagePress(const PointerEvent& pe) const
     }
 }
 
-bool DocumentViewport::shouldArmOffPagePan(const PointerEvent& pe) const
+void DocumentViewport::handleOffPagePanTap(Qt::KeyboardModifiers modifiers)
 {
-    if (!s_panOutsidePagesEnabled) return false;
-    if (!m_document || m_document->isEdgeless()) return false;
-
-    // Touch already pans with two fingers, and the right button carries the
-    // context menu for ObjectSelect.
-    if (pe.source == PointerEvent::Touch) return false;
-    if (pe.button == Qt::RightButton || pe.button == Qt::MiddleButton) return false;
-
-    if (pe.pageHit.valid()) return false;
-
-    // A press should never arrive mid-gesture, but if one does the gesture in
-    // flight owns it.
-    if (m_isDrawing || m_isDrawingLasso || m_isDrawingEraserLasso
-        || m_isDrawingStraightLine || m_isTransformingSelection
-        || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject) {
-        return false;
-    }
-
-    if (!isPointOutsideAllPages(pe.viewportPos)) return false;
-
-    return !toolClaimsOffPagePress(pe);
-}
-
-void DocumentViewport::cancelOffPagePan()
-{
-    if (!m_offPagePanArmed) {
-        return;
-    }
-    
-    if (m_offPagePanDragging) {
-        endPanGesture();
-        m_isPanToolDragging = false;
-    }
-    m_offPagePanArmed = false;
-    m_offPagePanDragging = false;
-    m_pointerActive = false;
-    m_activeSource = PointerEvent::Unknown;
-    updateHighlighterCursor();
-}
-
-void DocumentViewport::handleOffPagePanTap()
-{
-    const bool shiftHeld = (m_offPagePanModifiers & Qt::ShiftModifier);
+    const bool shiftHeld = (modifiers & Qt::ShiftModifier);
 
     switch (m_currentTool) {
         case ToolType::Lasso:
@@ -16596,7 +15847,7 @@ void DocumentViewport::drawEraserCursor(QPainter& painter)
     // but only in the disc-based modes (Lasso mode uses the lasso path as
     // feedback). Partial mode draws the same circle: its reach is the same
     // disc, only the amount removed differs.
-    bool showCursor = (m_currentTool == ToolType::Eraser || m_hardwareEraserActive)
+    bool showCursor = (m_input.effectiveTool() == ToolType::Eraser)
                       && eraserModeUsesDisc(m_eraserMode);
     
     if (!showCursor) {
@@ -16612,7 +15863,7 @@ void DocumentViewport::drawEraserCursor(QPainter& painter)
     
     // Additional check: pointer position should be within bounds
     // (defensive check in case enterEvent wasn't called)
-    if (!rect().contains(m_lastPointerPos.toPoint())) {
+    if (!rect().contains(m_input.lastPointerPos().toPoint())) {
         return;
     }
     
@@ -16627,7 +15878,7 @@ void DocumentViewport::drawEraserCursor(QPainter& painter)
     painter.setBrush(Qt::NoBrush);
     
     const qreal screenRadius = eraserRadiusViewportPixels();
-    painter.drawEllipse(m_lastPointerPos, screenRadius, screenRadius);
+    painter.drawEllipse(m_input.lastPointerPos(), screenRadius, screenRadius);
 }
 
 void DocumentViewport::finalizeEraserLasso()

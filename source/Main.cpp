@@ -580,6 +580,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "pdf/PdfSearchEngineTests.h"
 #include "core/ViewportGoldenTests.h"
 #include "viewport/ViewportCameraTests.h"
+#include "viewport/InputRouterTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -977,6 +978,8 @@ static int runTests(const QString& testType)
         success = ViewportGoldenTests::runAllTests();
     } else if (testType == "viewport-camera") {
         success = ViewportCameraTests::runAllTests();
+    } else if (testType == "input-router") {
+        success = InputRouterTests::runAllTests();
     } else if (testType == "pdfsearch") {
         success = PdfSearchEngineTests::runAllTests();
     } else if (testType == "pdf-tiles") {
@@ -1367,6 +1370,8 @@ int main(int argc, char* argv[])
             testToRun = "viewport-golden";
         } else if (arg == "--test-viewport-camera") {
             testToRun = "viewport-camera";
+        } else if (arg == "--test-input-router") {
+            testToRun = "input-router";
         } else if (arg == "--test-pdfsearch") {
             testToRun = "pdfsearch";
         } else if (arg == "--test-pdf-tiles") {
