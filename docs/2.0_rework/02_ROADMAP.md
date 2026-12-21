@@ -99,6 +99,10 @@ structure would mean rewriting the same code twice.
     - Phase 1 is done: the `ViewportCamera` extraction, with incremental layout.
     - Phase 2 is done: the `InputRouter` extraction (event normalisation,
       filtering and the view gestures that belong to no tool).
+    - Phase 3 is done: `CanvasScene` and the `CanvasRenderer` interface, with
+      the QPainter renderer behind it. The PDF first frame no longer builds
+      MuPDF's page map on the GUI thread (31 ms instead of 162 ms at 5,000
+      pages on the reference tablet).
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.

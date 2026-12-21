@@ -328,7 +328,7 @@ public:
      * @param zoom Zoom level (1.0 = 100%).
      * 
      * @deprecated This method renders objects AFTER all layers, bypassing the affinity system.
-     * For live rendering, DocumentViewport::renderPage() calls renderObjectsWithAffinity() 
+     * For live rendering, QPainterCanvasRenderer::drawPage() calls renderObjectsWithAffinity()
      * for proper interleaved rendering based on layer affinity.
      * 
      * This method may be used for simple export/preview where affinity doesn't matter.
@@ -349,7 +349,7 @@ public:
      * 
      * Used by both:
      * - Page::renderBackground() for existing pages
-     * - DocumentViewport::renderEdgelessMode() for empty tile coordinates
+     * - QPainterCanvasRenderer (edgeless tile pass) for empty tile coordinates
      * 
      * This avoids duplicating grid/lines rendering logic.
      * 

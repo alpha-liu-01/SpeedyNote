@@ -634,6 +634,7 @@ void PdfTileCache::bumpGeneration(quintptr requester)
 void PdfTileCache::dropPdf(const QString& pdfPath)
 {
     ++m_pdfEpochs[pdfPath];
+    m_pageSizes.remove(pdfPath);
     m_worker->scheduler().dropPdf(pdfPath);
     m_store.dropPdf(pdfPath);
     PdfTileWorker::forgetPdf(pdfPath);
@@ -662,6 +663,41 @@ void PdfTileCache::warmUp(const QString& pdfPath)
     m_worker->kick();
 }
 
+PdfTileCache::PageSize PdfTileCache::pageSizePt(const QString& pdfPath, int pdfPage,
+                                                QSizeF* sizePt)
+{
+    if (pdfPath.isEmpty() || pdfPage < 0) {
+        return PageSize::Unavailable;
+    }
+    const int block = pdfPage / kPageInfoBlock;
+    auto it = m_pageSizes.constFind(pdfPath);
+    if (it != m_pageSizes.constEnd()) {
+        if (it->pageCount >= 0 && pdfPage >= it->pageCount) {
+            return PageSize::Unavailable;  // out of range, or unopenable (count 0)
+        }
+        auto b = it->blocks.constFind(block);
+        if (b != it->blocks.constEnd()) {
+            const int offset = pdfPage - block * kPageInfoBlock;
+            if (offset < b->size() && !b->at(offset).isEmpty()) {
+                *sizePt = b->at(offset);
+                return PageSize::Known;
+            }
+            return PageSize::Unavailable;
+        }
+    }
+
+    // Queue the block (or refresh its request, which keeps it from going
+    // stale). Requester 0 like warmUp(): no viewport's generation cancels it.
+    PdfTileKey key;
+    key.path = pdfPath;
+    key.page = block * kPageInfoBlock;
+    key.tx = PdfTileKey::kPageInfoTx;
+    key.ty = PdfTileKey::kPageInfoTx;
+    enqueue(0, key, 0.0, QRect(), kPrioWarmUp);
+    m_worker->kick();
+    return PageSize::Pending;
+}
+
 void PdfTileCache::updateBudgets()
 {
     qint64 largest = 0;
@@ -681,6 +717,24 @@ void PdfTileCache::onRendered(PdfTileResult result)
 {
     if (result.job.pdfEpoch != m_pdfEpochs.value(result.job.key.path, 0)) {
         return;  // the PDF was dropped/relinked while this rendered
+    }
+    if (result.job.key.isPageInfo()) {
+        if (result.aborted) {
+            return;  // still pending: the next lookup queues it again
+        }
+        const QString& path = result.job.key.path;
+        const int first = result.job.key.page;
+        PageSizes& sizes = m_pageSizes[path];
+        sizes.pageCount = result.pageCount;
+        if (first < result.pageCount) {
+            sizes.blocks.insert(first / kPageInfoBlock, result.pageSizes);
+        }
+        // Viewports waiting on any page of the block re-plan it, including
+        // pages that turned out unavailable (they stop waiting)
+        for (int page = first; page < first + kPageInfoBlock; ++page) {
+            emit tilesReady(path, page);
+        }
+        return;
     }
     if (result.aborted) {
         // Another viewport may still want this tile: its request was a no-op

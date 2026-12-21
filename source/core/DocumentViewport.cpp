@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "DocumentViewport.h"
+#include "../viewport/QPainterCanvasRenderer.h"
 #include "DarkModeUtils.h"
 #include "ObjectConstraints.h"      // Page containment for inserted objects
 #include "TouchGestureHandler.h"
@@ -24,7 +25,6 @@
 #include "../ui/widgets/ActionBarButton.h"
 #include "../../markdown/qmarkdowntextedit.h"
 
-#include <QPainter>
 #include <QPaintEvent>
 #include <QRegion>
 #include <QResizeEvent>
@@ -76,7 +76,6 @@
 // ===== Constants =====
 
 // PDF uses 72 DPI, Page uses 96 DPI - scale factor for coordinate conversion
-static constexpr qreal PDF_TO_PAGE_SCALE = 96.0 / 72.0;  // PDF coords → Page coords
 static constexpr qreal PAGE_TO_PDF_SCALE = 72.0 / 96.0;  // Page coords → PDF coords
 
 /**
@@ -110,6 +109,8 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     // R1: the camera reads the widget's size on demand, so it is never stale
     // (a hidden widget's size changes without a resize event until shown).
     m_camera.setViewportSizeSource([this] { return QSizeF(size()); });
+    // R1 Phase 3: paintEvent builds a CanvasScene, this draws it
+    m_renderer = std::make_unique<QPainterCanvasRenderer>();
     // Space below the last page for the add-page button (see addPageBandHeight()).
     m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + ActionBarButton::BUTTON_SIZE);
 
@@ -295,8 +296,8 @@ DocumentViewport::~DocumentViewport()
     
     // Clear stroke rendering caches
     m_selectionStrokeCache = QPixmap();
-    m_lassoPathCache = QPixmap();
-    m_currentStrokeCache = QPixmap();
+    m_lassoPathCache.release();
+    m_liveStroke.release();
     
     // Clear text/link caches
     m_textBoxCache.clear();
@@ -322,6 +323,7 @@ void DocumentViewport::setDocument(Document* doc)
     if (m_document == doc) {
         return;
     }
+    m_residency.clear();  // tracked pages belong to the outgoing document
 
     closeTextBoxFormatPopups(true);
     closeLinkObjectBarPopups(true);
@@ -1299,7 +1301,7 @@ qreal DocumentViewport::searchMatchPageYFraction(const PdfSearchMatch& match) co
         return -1.0;
     }
 
-    // Convert the match rect to page coords exactly as renderSearchMatchesOverlay.
+    // Convert the match rect to page coords exactly as addSearchMatchOverlays.
     QRectF pageRect = match.boundingRect;
     if (match.source == PdfSearchMatch::PdfText) {
         pageRect = QRectF(pageRect.x() * PDF_TO_PAGE_SCALE,
@@ -2489,277 +2491,19 @@ QVector<int> DocumentViewport::visiblePages() const
 
 void DocumentViewport::paintEvent(QPaintEvent* event)
 {
-    // Perf instrumentation. Declared before the QPainter on purpose: the
-    // painter must be destroyed (and its work flushed) before the sampler's
-    // destructor takes the end timestamp. Recording from a destructor also
-    // means the early returns in the fast paths below are all measured.
+    // Perf instrumentation. Declared first on purpose: the renderer ends its
+    // painter (flushing the work) before the sampler's destructor takes the
+    // end timestamp, and recording from a destructor measures every path.
     ViewportPerfMonitor::FrameSampler perfSample(m_perf, event->rect(), size(),
                                                  devicePixelRatioF());
-    
-    QPainter painter(this);
-    // Note: Antialiasing is deferred until after gesture fast paths.
-    // Gesture paths only blit cached pixmaps and don't need it.
-    
-    // ========== FAST PATH: Viewport Gesture (Zoom or Pan) ==========
-    // During viewport gestures, draw transformed cached frame instead of re-rendering.
-    // This provides smooth FPS during rapid zoom/pan operations.
-    if (m_gesture.isActive() && !m_gesture.cachedFrame.isNull() 
-        && m_gesture.view.startZoom > 0) {  // Guard against division by zero
-        
-        // Background is filled per branch below, not here: the pan path only
-        // needs the strip its shifted frame leaves exposed, whereas a scaled
-        // frame can leave a border of any shape. Nothing pre-clears for us,
-        // since WA_OpaquePaintEvent is set.
-        
-        // Calculate frame size in LOGICAL pixels (not physical)
-        // grab() returns a pixmap at device pixel ratio, so we must divide by DPR
-        // to get the logical size that matches the widget's coordinate system
-        qreal dpr = m_gesture.frameDevicePixelRatio;
-        QSizeF logicalSize(m_gesture.cachedFrame.width() / dpr,
-                           m_gesture.cachedFrame.height() / dpr);
-        
-        // Draw based on gesture type
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);  // Speed over quality
-        
-        // The camera places the frame: scaled around the zoom centre and
-        // shifted by the pan so far (zoom), or just shifted (pan).
-        const QRectF frameRect = ViewportCamera::gestureFrameRect(m_gesture.view, logicalSize);
-        
-        if (m_gesture.view.type == ViewGesture::Zoom) {
-            perfSample.setPath(ViewportPerfMonitor::FramePath::GestureZoom);
-            // A scaled frame can expose a border on any side, so clear it all.
-            painter.fillRect(rect(), m_backgroundColor);
-            painter.drawPixmap(frameRect, m_gesture.cachedFrame, m_gesture.cachedFrame.rect());
-        } else {
-            perfSample.setPath(ViewportPerfMonitor::FramePath::GesturePan);
-            const QPointF panDeltaPixels = frameRect.topLeft();
-            
-            // Note: no need to snap panDeltaPixels to whole device pixels. With
-            // SmoothPixmapTransform off, QRasterPaintEngine already quantises a
-            // pure-translate drawPixmap to the device pixel grid - verified by
-            // byte-comparing renders at fractional and integral offsets, which
-            // come out identical at both DPR 1 and DPR 2.
-            
-            // Clear only what the shifted frame won't cover.
-            fillBackgroundAround(painter, QRectF(panDeltaPixels, logicalSize));
-            
-            painter.drawPixmap(panDeltaPixels, m_gesture.cachedFrame);
-        }
-        
-        // Skip normal rendering during gesture
-        return;
-    }
-    
-    // ========== FAST PATH: Selection Transform ==========
-    // During selection transform, draw cached background + transformed selection cache.
-    // This avoids re-rendering all tiles/pages, providing smooth transform performance.
-    if (m_isTransformingSelection && !m_selectionBackgroundSnapshot.isNull() 
-        && m_lassoSelection.isValid() && !m_skipSelectionRendering) {
-        
-        perfSample.setPath(ViewportPerfMonitor::FramePath::SelectionTransform);
-        
-        // Draw the cached background (viewport without selection)
-        qreal dpr = m_backgroundSnapshotDpr;
-        QSizeF logicalSize(m_selectionBackgroundSnapshot.width() / dpr,
-                           m_selectionBackgroundSnapshot.height() / dpr);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-        painter.drawPixmap(QRectF(QPointF(0, 0), logicalSize), m_selectionBackgroundSnapshot,
-                          m_selectionBackgroundSnapshot.rect());
-        
-        // Render the selection with its current transform (uses P3 cache)
-        renderLassoSelection(painter);
-        
-        // Draw eraser cursor if needed
-        drawEraserCursor(painter);
-        
-        // Skip normal rendering during transform
-        return;
-    }
-    
-    // ========== FAST PATH: Object Drag/Resize (Phase O4.1) ==========
-    // During object drag/resize, draw cached background + objects at current position.
-    // Same optimization pattern as lasso selection transform above.
-    if ((m_isDraggingObjects || m_isResizingObject) 
-        && !m_objectDragBackgroundSnapshot.isNull()
-        && !m_skipSelectedObjectRendering) {
-        
-        perfSample.setPath(ViewportPerfMonitor::FramePath::ObjectDrag);
-        
-        // Draw the cached background (viewport without selected objects)
-        qreal dpr = m_objectDragSnapshotDpr;
-        QSizeF logicalSize(m_objectDragBackgroundSnapshot.width() / dpr,
-                           m_objectDragBackgroundSnapshot.height() / dpr);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-        painter.drawPixmap(QRectF(QPointF(0, 0), logicalSize), m_objectDragBackgroundSnapshot,
-                          m_objectDragBackgroundSnapshot.rect());
-        
-        // Render only the selected objects at their current positions
-        renderSelectedObjectsOnly(painter);
-        
-        // Skip normal rendering during drag/resize
-        return;
-    }
-    
-    // Enable antialiasing for normal (non-gesture) rendering.
-    // Deferred to here so gesture fast paths above skip the overhead.
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    
-    // ========== OPTIMIZATION: Dirty Region Rendering ==========
-    // Only repaint what's needed. During stroke drawing, the dirty region is small.
-    QRect dirtyRect = event->rect();
-    bool isPartialUpdate = (dirtyRect.width() < width() / 2 || dirtyRect.height() < height() / 2);
-    
-    // Fill background - only the dirty region for partial updates
-    if (isPartialUpdate) {
-        painter.fillRect(dirtyRect, m_backgroundColor);
-    } else {
-        painter.fillRect(rect(), m_backgroundColor);
-    }
-    
-    if (!m_document) {
-        // No document - draw placeholder
-        painter.setPen(Qt::white);
-        painter.drawText(rect(), Qt::AlignCenter, 
-                         tr("No document loaded"));
-        return;
-    }
-    
-    // ========== EDGELESS MODE ==========
-    // Edgeless uses tiled rendering instead of page-based rendering
-    if (m_document->isEdgeless()) {
-        renderEdgelessMode(painter, dirtyRect);
-        
-        // Draw eraser cursor
-        if (!m_isDrawing || !isPartialUpdate) {
-            drawEraserCursor(painter);
-        }
-        
-        // Debug overlay is now handled by DebugOverlay widget (source/ui/DebugOverlay.cpp)
-        // Toggle with Ctrl+Shift+D
 
-        return;  // Done with edgeless rendering
-    }
-    
-    // ========== PAGED MODE ==========
-    // Get visible pages to render
-    QVector<int> visible = visiblePages();
-    
-    // Apply view transform
-    painter.save();
-    painter.translate(-m_camera.pan().x() * m_camera.zoom(), -m_camera.pan().y() * m_camera.zoom());
-    painter.scale(m_camera.zoom(), m_camera.zoom());
-    
-    // Render each visible page
-    // For partial updates, only render pages that intersect the dirty region
-    for (int pageIdx : visible) {
-        Page* page = m_document->page(pageIdx);
-        if (!page) continue;
-        
-        // Get page position once (O(1) with cache, but avoid redundant calls)
-        QPointF pos = pagePosition(pageIdx);
-        
-        // Check if this page intersects the dirty region (optimization for partial updates)
-        if (isPartialUpdate) {
-            QRectF pageRectInViewport = QRectF(
-                (pos.x() - m_camera.pan().x()) * m_camera.zoom(),
-                (pos.y() - m_camera.pan().y()) * m_camera.zoom(),
-                page->size.width() * m_camera.zoom(),
-                page->size.height() * m_camera.zoom()
-            );
-            if (!pageRectInViewport.intersects(dirtyRect)) {
-                continue;  // Skip this page - it doesn't intersect dirty region
-            }
-        }
-        
-        painter.save();
-        painter.translate(pos);
-        
-        // Render the page (background + content)
-        renderPage(painter, page, pageIdx);
-        
-        painter.restore();
-    }
-    
-    painter.restore();
-    
-    // Render current stroke with incremental caching (Task 2.3)
-    // This is done AFTER restoring the painter transform because the cache
-    // is in viewport coordinates (not document coordinates)
-    if (m_isDrawing && !m_currentStroke.points.isEmpty() && m_activeDrawingPage >= 0) {
-        renderCurrentStrokeIncremental(painter);
-    }
-    
-    // Task 2.9: Draw straight line preview
-    if (m_isDrawingStraightLine) {
-        painter.save();
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        
-        // Transform coordinates to viewport
-        QPointF vpStart, vpEnd;
-        if (m_document && m_document->isEdgeless()) {
-            // Edgeless: coordinates are in document space
-            vpStart = documentToViewport(m_straightLineStart);
-            vpEnd = documentToViewport(m_straightLinePreviewEnd);
-        } else {
-            // Paged: coordinates are in page-local space
-            QPointF pageOrigin = pagePosition(m_straightLinePageIndex);
-            vpStart = documentToViewport(m_straightLineStart + pageOrigin);
-            vpEnd = documentToViewport(m_straightLinePreviewEnd + pageOrigin);
-        }
-        
-        // Use current tool's color and thickness
-        QColor previewColor = (m_currentTool == ToolType::Marker) 
-                              ? m_markerColor : m_penColor;
-        qreal previewThickness = (m_currentTool == ToolType::Marker)
-                                 ? m_markerThickness : m_penThickness;
-        
-        QPen pen(previewColor, previewThickness * m_camera.zoom(), 
-                 Qt::SolidLine, Qt::RoundCap);
-        painter.setPen(pen);
-        painter.drawLine(vpStart, vpEnd);
-        
-        painter.restore();
-    }
-    
-    // Task 2.10: Draw lasso selection path while drawing (regular lasso or eraser lasso)
-    // P1: Use incremental rendering for O(1) per frame instead of O(n)
-    if ((m_isDrawingLasso || m_isDrawingEraserLasso) && m_lassoPath.size() > 1) {
-        renderLassoPathIncremental(painter);
-    }
-
-    // Task 2.10.3: Draw lasso selection (selected strokes + bounding box)
-    // P5: Skip during background snapshot capture
-    if (m_lassoSelection.isValid() && !m_skipSelectionRendering) {
-        renderLassoSelection(painter);
-    }
-    
-    // Phase O2: Draw object selection (bounding boxes, handles, hover)
-    // Phase O4.1: Skip during background snapshot capture
-    if ((m_currentTool == ToolType::ObjectSelect || !m_selectedObjects.isEmpty()) 
-        && !m_skipSelectedObjectRendering) {
-        renderObjectSelection(painter);
-    }
-    
-    // Draw eraser cursor (Task 2.4)
-    // Skip during stroke drawing (partial updates for pen don't need eraser cursor)
-    if (!m_isDrawing || !isPartialUpdate) {
-        drawEraserCursor(painter);
-    }
-    
-    // Plan D2: cross-document page-transfer drop insertion indicator.
-    if (m_dropIndicatorActive && !m_dropIndicatorLine.isNull()) {
-        painter.save();
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        QPen indicatorPen(QColor(0, 122, 255), 3.0);
-        indicatorPen.setCosmetic(true);
-        indicatorPen.setCapStyle(Qt::RoundCap);
-        painter.setPen(indicatorPen);
-        painter.drawLine(m_dropIndicatorLine);
-        painter.restore();
-    }
-    
-    // Debug overlay is now handled by DebugOverlay widget (source/ui/DebugOverlay.cpp)
-    // Toggle with Ctrl+Shift+D
+    // R1 Phase 3: describe the frame, then draw it. The scene refers to
+    // pages, pixmaps and caches rather than copying them, so it is cleared
+    // right after: no reference outlives the frame, and the next frame's
+    // cache updates paint into unshared pixmaps.
+    buildScene(m_scene, event->rect(), perfSample);
+    m_renderer->renderScene(m_scene, this);
+    m_scene.reset();
 }
 
 // ============================================================================
@@ -3481,8 +3225,8 @@ void DocumentViewport::hideEvent(QHideEvent* event)
     }
     
     // Release stroke cache when hidden (reclaim memory while not visible)
-    if (!m_currentStrokeCache.isNull()) {
-        m_currentStrokeCache = QPixmap();
+    if (!m_liveStroke.isNull()) {
+        m_liveStroke.release();
     }
     
     QWidget::hideEvent(event);
@@ -3957,29 +3701,46 @@ PdfPageRef DocumentViewport::pdfPageRefFor(const Page* page) const
         return PdfPageRef();
     }
     const QPair<QString, int> key(page->pdfSourceId, page->pdfPageNumber);
-    auto it = m_pdfPageRefs.constFind(key);
-    if (it != m_pdfPageRefs.constEnd()) {
+    auto it = m_pdfPageRefs.find(key);
+    if (it != m_pdfPageRefs.end() && !it->pending) {
         return it.value();
     }
 
-    // Same resolution renderPage always used: a page whose original number the
-    // resolved provider cannot serve (e.g. a bundled source without the
-    // original PDF) stays invalid and draws blank. Invalid results are cached
-    // too, so they are not retried on every paint (relink clears the cache).
     PdfPageRef ref;
-    // ORDER MATTERS: pdfPathForSource() drops the document's cached provider
-    // when the file changed on disk (clearCachedPdfProvider), so it must run
-    // BEFORE providerForSource() hands out a pointer -- the other way round,
-    // a PDF replaced at the same path left `provider` dangling (crash found by
-    // testPdfTilesEdgeCases, R2 Task 4.3).
-    const QString path = m_document->pdfPathForSource(page->pdfSourceId);
-    const int resolved = m_document->resolveSourcePageIndex(page->pdfSourceId, page->pdfPageNumber);
-    // Fetched last and used immediately: nothing below may invalidate it.
-    PdfProvider* provider = path.isEmpty() ? nullptr : m_document->providerForSource(page->pdfSourceId);
-    if (provider && provider->isValid() && resolved >= 0 && resolved < provider->pageCount()) {
+    if (it != m_pdfPageRefs.end()) {
+        ref = it.value();  // path and page resolved earlier, size still pending
+    } else {
+        // A page whose original number its source cannot serve (e.g. a
+        // bundled source without the original PDF) stays invalid and draws
+        // blank. pdfPathForSource() also drops the document's cached provider
+        // when the file changed on disk.
+        const QString path = m_document->pdfPathForSource(page->pdfSourceId);
+        const int resolved =
+            m_document->resolveSourcePageIndex(page->pdfSourceId, page->pdfPageNumber);
+        if (path.isEmpty() || resolved < 0) {
+            m_pdfPageRefs.insert(key, ref);  // invalid, cached: not retried every paint
+            return ref;
+        }
         ref.pdfPath = path;
         ref.pdfPage = resolved;
-        ref.pageSizePt = provider->pageSize(resolved);
+    }
+
+    // R1 Phase 3: the size comes from the tile workers, never from a page-map
+    // build on the GUI thread. While pending, the ref carries path and page
+    // (tilesReady matches on them) but is not valid. Unavailable results are
+    // cached as invalid too; relinking clears the cache.
+    QSizeF sizePt;
+    switch (PdfTileCache::instance().pageSizePt(ref.pdfPath, ref.pdfPage, &sizePt)) {
+    case PdfTileCache::PageSize::Known:
+        ref.pageSizePt = sizePt;
+        ref.pending = false;
+        break;
+    case PdfTileCache::PageSize::Pending:
+        ref.pending = true;
+        break;
+    case PdfTileCache::PageSize::Unavailable:
+        ref = PdfPageRef();
+        break;
     }
     m_pdfPageRefs.insert(key, ref);
     return ref;
@@ -4007,88 +3768,6 @@ bool DocumentViewport::pdfPlanInputs(const Page* page, int pageIndex, PdfPageRef
                             visibleDoc.width() * deviceScalePx,
                             visibleDoc.height() * deviceScalePx);
     return true;
-}
-
-void DocumentViewport::drawPdfBackground(QPainter& painter, const Page* page, int pageIndex)
-{
-    PdfPageRef ref;
-    qreal scale = 0.0;
-    qreal deviceScale = 0.0;
-    QRectF visible;
-    if (!pdfPlanInputs(page, pageIndex, &ref, &scale, &visible, &deviceScale)) {
-        return;  // not resolvable: page colour only (already filled)
-    }
-
-    // Gesture snapshots only look up; while scrolling only the cheap base
-    // image is requested; once settled, exact tiles and the prefetch ring.
-    using Policy = PdfTileCache::RequestPolicy;
-    const Policy policy = m_gesture.isActive() ? Policy::None
-                        : isScrolling()        ? Policy::BaseOnly
-                                               : Policy::Full;
-    const PdfTileCache::DrawPlan plan = PdfTileCache::instance().planPage(
-        pdfRequesterId(), ref, scale, pdfTileStyle(), visible, policy,
-        std::abs(pageIndex - m_currentPageIndex), deviceScale);
-
-    const qreal ds = deviceScale;
-#ifdef SPEEDYNOTE_BENCH
-    benchNotePdfCoverage(pageIndex, plan, static_cast<int>(policy),
-                         scale / PdfTileCache::baseScaleFor(ref.pageSizePt));
-#endif
-
-    // 1. Base image. Where exact tiles exist, anything drawn underneath is
-    //    pure overdraw (measured on the N4000: scroll paint p95 4 -> 8 ms at
-    //    300%), so the base only fills the visible cells still missing an
-    //    exact tile, or the whole page when it is the final image (zoomed
-    //    out, smoothed) or when no exact tile is resident yet.
-    if (!plan.base.isNull()) {
-        const QRectF pageLocal(QPointF(0, 0), page->size);
-        if (plan.baseIsFinal || plan.exact.isEmpty()) {
-            painter.save();
-            painter.setRenderHint(QPainter::SmoothPixmapTransform, plan.baseIsFinal);
-            painter.drawPixmap(pageLocal, plan.base, QRectF(plan.base.rect()));
-            painter.restore();
-        } else if (!plan.missing.isEmpty()) {
-            // Base pixels per page device pixel.
-            const qreal kx = plan.base.width() / (page->size.width() * ds);
-            const qreal ky = plan.base.height() / (page->size.height() * ds);
-            for (const QRect& cell : plan.missing) {
-                painter.drawPixmap(QRectF(cell.x() / ds, cell.y() / ds, cell.width() / ds,
-                                          cell.height() / ds),
-                                   plan.base,
-                                   QRectF(cell.x() * kx, cell.y() * ky, cell.width() * kx,
-                                          cell.height() * ky));
-            }
-        }
-    }
-
-    // 2. Older-scale / other-style tiles, already mapped to this scale; only
-    //    those overlapping a cell that is still missing its exact tile.
-    for (const auto& placeholder : plan.placeholders) {
-        const QRectF& r = placeholder.first;
-        const bool needed = std::any_of(plan.missing.cbegin(), plan.missing.cend(),
-                                        [&r](const QRect& cell) { return r.intersects(QRectF(cell)); });
-        if (needed) {
-            painter.drawPixmap(QRectF(r.x() / ds, r.y() / ds, r.width() / ds, r.height() / ds),
-                               placeholder.second, QRectF(placeholder.second.rect()));
-        }
-    }
-
-    // 3. Exact tiles, 1:1. They carry devicePixelRatio = zoom x DPR and are
-    //    drawn at a point exactly like the stroke caches, so Qt rounds the
-    //    page's device origin identically for PDF and ink (no drift), and
-    //    adjacent tiles share whole-pixel edges (no seams, Q3.5).
-    for (const auto& tile : plan.exact) {
-        const QRect& r = tile.first;
-        const QPixmap& pm = tile.second;
-        const QPointF at(r.x() / ds, r.y() / ds);
-        if (qFuzzyCompare(pm.devicePixelRatio(), ds)) {
-            painter.drawPixmap(at, pm);
-        } else {
-            // Rendered for another viewport/screen at this scale: right size anyway.
-            painter.drawPixmap(QRectF(at, QSizeF(r.width() / ds, r.height() / ds)), pm,
-                               QRectF(pm.rect()));
-        }
-    }
 }
 
 void DocumentViewport::requestNeighbourPdfBases()
@@ -4147,253 +3826,81 @@ void DocumentViewport::cancelPdfTileRequests()
 
 void DocumentViewport::preloadStrokeCaches()
 {
-    if (!m_document) {
+    // Edgeless uses tile-based loading (evictDistantTiles)
+    if (!m_document || m_document->isEdgeless()) {
         return;
     }
-    
-    // Skip for edgeless mode - uses tile-based loading
-    if (m_document->isEdgeless()) {
-        return;
-    }
-    
-    QVector<int> visible = visiblePages();
+    const QVector<int> visible = visiblePages();
     if (visible.isEmpty()) {
         return;
     }
-    
-    int first = visible.first();
-    int last = visible.last();
-    int pageCount = m_document->pageCount();
-    
-    // Pre-load ±1 pages beyond visible
-    int preloadStart = qMax(0, first - 1);
-    int preloadEnd = qMin(pageCount - 1, last + 1);
-    
-    // MEMORY OPTIMIZATION: Keep caches/pages for visible ± buffer pages, evict the rest.
-    // At high zoom * dpr each page cache is large (capped at MAX_STROKE_CACHE_DIM),
-    // so the buffer shrinks to limit total memory while remaining safe for panning.
-    qreal effectiveScale = m_camera.zoom() * devicePixelRatioF();
-    int pageBuffer;
-    if (effectiveScale <= 2.0)
-        pageBuffer = 2;
-    else if (effectiveScale <= 4.0)
-        pageBuffer = 1;
-    else
-        pageBuffer = 0;
-    int keepStart = qMax(0, first - pageBuffer);
-    int keepEnd = qMin(pageCount - 1, last + pageBuffer);
 
-    // Never preload beyond the eviction keep window, otherwise the next
-    // preload/scroll evicts these pages and we reload (and re-decode every
-    // image asset) on the following stroke. At high zoom pageBuffer == 0, so
-    // this clamps preload to the visible pages only.
-    preloadStart = qMax(preloadStart, keepStart);
-    preloadEnd   = qMin(preloadEnd, keepEnd);
-    
-    // Phase O1.7.5: Evict pages far from visible area (lazy loading mode)
-    // Only evict if lazy loading is enabled (bundle format)
-    bool lazyLoadingEnabled = m_document->isLazyLoadEnabled();
-    
-    // PERF FIX: Only check pages that are actually loaded to avoid O(n) iterations
-    // For documents with 3600 pages, iterating through all of them on every scroll is slow
-            if (lazyLoadingEnabled) {
-        // Get list of currently loaded page indices and evict those outside keep range
-        QVector<int> loadedIndices = m_document->loadedPageIndices();
-        for (int i : loadedIndices) {
-            if (i < keepStart || i > keepEnd) {
-                if (m_inlineEditSession.active
-                    && m_inlineEditSession.document == m_document
-                    && m_inlineEditSession.pageIndex == i) {
-                    continue;
-                }
-                // CR-O1: Clear selection for objects on pages about to be evicted
-                Page* page = m_document->page(i);  // Already loaded, no disk I/O
-                if (page && !page->objects.empty()) {
-                    bool selectionChanged = false;
-                    for (const auto& obj : page->objects) {
-                        if (m_hoveredObject == obj.get()) {
-                            m_hoveredObject = nullptr;
-                        }
-                        if (m_selectedObjects.removeOne(obj.get())) {
-                            selectionChanged = true;
-                        }
-                    }
-                    if (selectionChanged) {
-                        emit objectSelectionChanged();
-                    }
-                }
-                
-                // Evict entire page (saves if dirty, removes from memory)
-                m_document->evictPage(i);
+    ContentResidency::PageHooks hooks;
+    hooks.isPinned = [this](int pageIndex) {
+        return m_inlineEditSession.active
+            && m_inlineEditSession.document == m_document
+            && m_inlineEditSession.pageIndex == pageIndex;
+    };
+    // CR-O1: no dangling pointers in the selection or hover after eviction
+    hooks.willEvict = [this](Page* page) {
+        if (page->objects.empty()) {
+            return;
+        }
+        bool selectionChanged = false;
+        for (const auto& obj : page->objects) {
+            if (m_hoveredObject == obj.get()) {
+                m_hoveredObject = nullptr;
+            }
+            if (m_selectedObjects.removeOne(obj.get())) {
+                selectionChanged = true;
             }
         }
-            } else {
-        // Legacy mode: only evict stroke caches for pages outside keep range
-        // Still need to iterate all pages, but page() access is cheap (already in memory)
-        for (int i = 0; i < pageCount; ++i) {
-            if (i < keepStart || i > keepEnd) {
-                Page* page = m_document->page(i);
-                if (page && page->hasLayerCachesAllocated()) {
-                    page->releaseLayerCaches();
-                }
-            }
+        if (selectionChanged) {
+            emit objectSelectionChanged();
         }
-    }
-    
-    // Get device pixel ratio for cache
-    qreal dpr = devicePixelRatioF();
-    const qreal effScale = m_camera.zoom() * dpr;
-
-    // Phase O1.7.5: Preload nearby pages (triggers lazy loading if needed)
-    // page() will automatically load from disk if not already in memory
-    for (int i = preloadStart; i <= preloadEnd; ++i) {
-        Page* page = m_document->page(i);  // This triggers lazy load
-        if (!page) continue;
-
-        // Skip building the capped cache when this page would switch to
-        // Focus tier on the next paint. The capped pixmap (~67 MB at high
-        // zoom) would be allocated here only to be `releaseStrokeCache()`'d
-        // immediately by `dispatchTileLayer` / `renderPage`. Off-screen-but-
-        // nearby pages keep using Capped (chooseRenderTier returns Capped
-        // when the tile doesn't intersect the viewport), so they still get
-        // the smooth-pan benefit of preload.
-        const qreal pageMaxDim = qMax(page->size.width(), page->size.height());
-        const bool wouldBeBlurred =
-            effScale * pageMaxDim > VectorLayer::MAX_STROKE_CACHE_DIM;
-        if (wouldBeBlurred && i >= first && i <= last) {
-            continue;
-        }
-
-        // Pre-generate zoom-aware stroke cache for all layers on this page
-        for (int layerIdx = 0; layerIdx < page->layerCount(); ++layerIdx) {
-            VectorLayer* layer = page->layer(layerIdx);
-            if (layer && layer->visible && !layer->isEmpty()) {
-                // Build cache at current zoom level for sharp rendering
-                layer->ensureStrokeCacheValid(page->size, m_camera.zoom(), dpr);
-            }
-        }
-    }
+    };
+    m_residency.updatePaged(m_document, visible.first(), visible.last(),
+                            m_camera.zoom(), devicePixelRatioF(), hooks);
 }
 
 void DocumentViewport::evictDistantTiles()
 {
-    // Only applies to edgeless mode with lazy loading
+    // Edgeless with lazy loading only
     if (!m_document || !m_document->isEdgeless() || !m_document->isLazyLoadEnabled()) {
         return;
     }
-    
-    QRectF viewRect = visibleRect();
-    
-    // Dynamic margin: at high zoom * dpr, each tile cache is large (up to
-    // MAX_STROKE_CACHE_DIM^2 * 4 bytes) but the viewport covers a tiny
-    // fraction of a tile. Reduce the margin to limit total memory.
-    // At low effective scale the caches are small, so a generous margin
-    // is affordable and ensures smooth panning without disk-load stutters.
-    qreal effectiveScale = m_camera.zoom() * devicePixelRatioF();
-    int keepMargin;
-    if (effectiveScale <= 2.0)
-        keepMargin = 2;
-    else if (effectiveScale <= 4.0)
-        keepMargin = 1;
-    else
-        keepMargin = 0;
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    
-    QRectF keepRect = viewRect.adjusted(
-        -keepMargin * tileSize, -keepMargin * tileSize,
-        keepMargin * tileSize, keepMargin * tileSize);
-    
-    // Get all loaded tiles and check which to evict
-    QVector<Document::TileCoord> loadedTiles = m_document->allLoadedTileCoords();
-    
-    int evictedCount = 0;
-    bool selectionChanged = false;
-    
-    for (const auto& coord : loadedTiles) {
-        if (m_inlineEditSession.active
+
+    ContentResidency::TileHooks hooks;
+    hooks.isPinned = [this](Document::TileCoord coord) {
+        return m_inlineEditSession.active
             && m_inlineEditSession.document == m_document
-            && m_inlineEditSession.tileCoord == coord) {
-            continue;
-        }
-        // Phase 5.6.5: No longer need to protect origin tile - layer structure comes from manifest
-        
-        QRectF tileRect(coord.first * tileSize, coord.second * tileSize,
-                        tileSize, tileSize);
-        
-        if (!keepRect.intersects(tileRect)) {
-            // CR-O1: Clear selection for objects on tiles about to be evicted
-            // This prevents dangling pointers in m_selectedObjects and m_hoveredObject
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && !tile->objects.empty()) {
-                for (const auto& obj : tile->objects) {
-                    if (m_hoveredObject == obj.get()) {
-                        m_hoveredObject = nullptr;
-                    }
-                    if (m_selectedObjects.removeOne(obj.get())) {
-                        selectionChanged = true;
-                    }
-                }
+            && m_inlineEditSession.tileCoord == coord;
+    };
+    // CR-O1: no dangling pointers in the selection or hover after eviction
+    hooks.willEvict = [this](Page* tile) {
+        bool selectionChanged = false;
+        for (const auto& obj : tile->objects) {
+            if (m_hoveredObject == obj.get()) {
+                m_hoveredObject = nullptr;
             }
-            
-            m_document->evictTile(coord);
-            ++evictedCount;
+            if (m_selectedObjects.removeOne(obj.get())) {
+                selectionChanged = true;
+            }
         }
-    }
-    
-    if (selectionChanged) {
+        return selectionChanged;
+    };
+    if (m_residency.evictDistantTiles(m_document, visibleRect(), m_camera.zoom(),
+                                      devicePixelRatioF(), hooks)) {
         emit objectSelectionChanged();
     }
-    
-    // M.7.3 / Phase M.9: Eviction no longer changes the outline — the
-    // persistent link-outline cache in Document already has every tile
-    // on disk, regardless of memory residency.  No emit needed.
-    
-#ifdef SPEEDYNOTE_DEBUG
-    if (evictedCount > 0) {
-        qDebug() << "Evicted" << evictedCount << "tiles, remaining:" << m_document->tileCount();
-    }
-#endif
 }
 
 void DocumentViewport::releaseFocusCachesBelowThreshold()
 {
     if (!m_document) return;
-
-    const qreal effScale = m_camera.zoom() * devicePixelRatioF();
-
-    auto maybeRelease = [effScale](Page* page) {
-        if (!page) return;
-        const qreal pageMaxDim = qMax(page->size.width(), page->size.height());
-        // Same predicate as `chooseRenderTier`: when this is false, no tile
-        // on this page would have picked Focus tier on the next paint.
-        if (effScale * pageMaxDim <= VectorLayer::MAX_STROKE_CACHE_DIM) {
-            for (int i = 0; i < page->layerCount(); ++i) {
-                if (auto* layer = page->layer(i)) {
-                    if (layer->hasFocusCacheAllocated()) {
-                        layer->releaseFocusCache();
-                    }
-                }
-            }
-        }
-    };
-
-    if (m_document->isEdgeless()) {
-        // Tiles all share `EDGELESS_TILE_SIZE`; check once, then sweep.
-        const qreal pageMaxDim = Document::EDGELESS_TILE_SIZE;
-        if (effScale * pageMaxDim > VectorLayer::MAX_STROKE_CACHE_DIM) {
-            return;  // Tiles still pick Focus tier; nothing to release.
-        }
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            maybeRelease(m_document->getTile(coord.first, coord.second));
-        }
-    } else {
-        // Paged: only the visible page set could possibly hold focus caches
-        // (eviction sweep already cleared the rest); checking visible pages
-        // is enough.
-        for (int idx : visiblePages()) {
-            maybeRelease(m_document->page(idx));
-        }
-    }
+    ContentResidency::releaseFocusCaches(
+        m_document, m_document->isEdgeless() ? QVector<int>() : visiblePages(),
+        m_camera.zoom(), devicePixelRatioF());
 }
 
 // ===== Input Routing (Task 1.3.8) =====
@@ -4816,7 +4323,7 @@ void DocumentViewport::startStroke(const PointerEvent& pe)
     if (m_document->isEdgeless()) {
         m_isDrawing = true;
         // CR-4: m_activeDrawingPage = 0 is used for edgeless mode to satisfy
-        // the m_activeDrawingPage >= 0 checks in renderCurrentStrokeIncremental().
+        // the m_activeDrawingPage >= 0 checks of the live-stroke overlay (addLiveStroke).
         // The actual tile is tracked in m_edgelessDrawingTile.
         m_activeDrawingPage = 0;
         
@@ -4951,7 +4458,7 @@ void DocumentViewport::finishStroke()
     if (m_currentStroke.points.isEmpty()) {
         m_isDrawing = false;
         m_currentStroke = VectorStroke();
-        m_currentStrokeCache = QPixmap();  // Release cache memory
+        m_liveStroke.release();  // Release cache memory
         return;
     }
     
@@ -4982,9 +4489,9 @@ void DocumentViewport::finishStroke()
     // Clear stroke state
     m_currentStroke = VectorStroke();
     m_isDrawing = false;
-    m_lastRenderedPointIndex = 0;  // Reset incremental rendering state
+    m_liveStroke.restartStroke();  // Reset incremental rendering state
     
-    // Keep m_currentStrokeCache allocated for reuse by the next stroke.
+    // Keep the live-stroke pixmap allocated for reuse by the next stroke.
     // resetCurrentStrokeCache() will clear it with fill(Qt::transparent).
     // This avoids a costly 4MB+ dealloc+realloc cycle on every stroke start,
     // which matters on bandwidth-limited devices (Cortex-A9, etc.).
@@ -5002,7 +4509,7 @@ void DocumentViewport::finishStrokeEdgeless()
     if (m_currentStroke.points.isEmpty()) {
         m_isDrawing = false;
         m_currentStroke = VectorStroke();
-        m_currentStrokeCache = QPixmap();
+        m_liveStroke.release();
         return;
     }
     
@@ -5079,8 +4586,8 @@ void DocumentViewport::finishStrokeEdgeless()
     // Clear stroke state
     m_currentStroke = VectorStroke();
     m_isDrawing = false;
-    m_lastRenderedPointIndex = 0;
-    // Keep m_currentStrokeCache for reuse (see finishStroke() comment)
+    m_liveStroke.restartStroke();
+    // Keep the live-stroke pixmap for reuse (see finishStroke() comment)
     
     // Trigger repaint
     update();
@@ -5341,84 +4848,11 @@ void DocumentViewport::createStraightLineStroke(const QPointF& start, const QPoi
 // P1: Reset lasso path cache for new drawing session
 void DocumentViewport::resetLassoPathCache()
 {
-    // Create cache at viewport size with device pixel ratio for high DPI
-    qreal dpr = devicePixelRatioF();
-    m_lassoPathCache = QPixmap(static_cast<int>(width() * dpr), 
-                               static_cast<int>(height() * dpr));
-    m_lassoPathCache.setDevicePixelRatio(dpr);
-    m_lassoPathCache.fill(Qt::transparent);
-    
-    m_lastRenderedLassoIdx = 0;
-    m_lassoPathCacheZoom = m_camera.zoom();
-    m_lassoPathCachePan = m_camera.pan();
-    m_lassoPathLength = 0;
-}
-
-// P1: Incrementally render lasso path with consistent dash pattern
-void DocumentViewport::renderLassoPathIncremental(QPainter& painter)
-{
-    if (m_lassoPath.size() < 2) return;
-    
-    // Check if cache needs reset (zoom/pan changed)
-    if (m_lassoPathCache.isNull() ||
-        !qFuzzyCompare(m_lassoPathCacheZoom, m_camera.zoom()) ||
-        m_lassoPathCachePan != m_camera.pan()) {
-        // Zoom or pan changed - need to re-render everything
-        resetLassoPathCache();
-    }
-    
-    // Render new segments to cache
-    if (m_lastRenderedLassoIdx < m_lassoPath.size() - 1) {
-        QPainter cachePainter(&m_lassoPathCache);
-        cachePainter.setRenderHint(QPainter::Antialiasing, true);
-        
-        // Determine coordinate conversion based on mode
-        bool isEdgeless = m_document && m_document->isEdgeless();
-        QPointF pageOrigin;
-        if (!isEdgeless) {
-            int srcPage = m_isDrawingEraserLasso ? m_eraserLassoPageIndex
-                                                 : m_lassoSelection.sourcePageIndex;
-            if (srcPage >= 0)
-                pageOrigin = pagePosition(srcPage);
-        }
-        
-        // Render each new segment with proper dash offset
-        for (int i = m_lastRenderedLassoIdx; i < m_lassoPath.size() - 1; ++i) {
-            QPointF pt1 = m_lassoPath.at(i);
-            QPointF pt2 = m_lassoPath.at(i + 1);
-            
-            // Convert to viewport coordinates
-            QPointF vp1, vp2;
-            if (isEdgeless) {
-                vp1 = documentToViewport(pt1);
-                vp2 = documentToViewport(pt2);
-            } else {
-                vp1 = documentToViewport(pt1 + pageOrigin);
-                vp2 = documentToViewport(pt2 + pageOrigin);
-            }
-            
-            // Calculate segment length in viewport coordinates
-            qreal segLen = QLineF(vp1, vp2).length();
-            
-            // Create pen with dash offset for continuous pattern
-            // Qt dash pattern: [dash, gap] - default DashLine is [4, 2] (in pen width units)
-            // For 1.5px pen: [6, 3] pixel pattern
-            QPen lassoPen(QColor(0, 120, 215), 1.5, Qt::DashLine);
-            lassoPen.setCosmetic(true);  // Constant width regardless of transform
-            lassoPen.setDashOffset(m_lassoPathLength / 1.5);  // Offset in pen-width units
-            cachePainter.setPen(lassoPen);
-            
-            cachePainter.drawLine(vp1, vp2);
-            
-            // Accumulate path length for next segment's dash offset
-            m_lassoPathLength += segLen;
-        }
-        
-        m_lastRenderedLassoIdx = static_cast<int>(m_lassoPath.size()) - 1;
-    }
-    
-    // Blit cache to painter
-    painter.drawPixmap(0, 0, m_lassoPathCache);
+    // Viewport size at the device pixel ratio
+    const qreal dpr = devicePixelRatioF();
+    m_lassoPathCache.reset(QSize(static_cast<int>(width() * dpr),
+                                 static_cast<int>(height() * dpr)),
+                           dpr, m_camera.zoom(), m_camera.pan());
 }
 
 void DocumentViewport::handlePointerPress_Lasso(const PointerEvent& pe)
@@ -10566,229 +10000,13 @@ void DocumentViewport::sendSelectedToBackground()
     update();
 }
 
-void DocumentViewport::renderObjectSelection(QPainter& painter)
-{
-    if (!m_document) return;
-    
-    painter.save();
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    
-    // BF.4: Helper to find the tile containing an object (edgeless mode).
-    // Phase O4.1.2: Use cached tile coord during drag to avoid expensive search!
-    auto findTileForObject = [&](InsertedObject* obj) -> Document::TileCoord {
-        if (!obj) return {0, 0};
-        
-        // During drag/resize with single selection, use cached tile coord
-        if ((m_isDraggingObjects || m_isResizingObject) && 
-            m_selectedObjects.size() == 1 && m_selectedObjects.first() == obj) {
-            return m_dragObjectTileCoord;
-        }
-        
-        // Fallback: search all tiles (only when not dragging)
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(obj->id)) {
-                return coord;
-            }
-        }
-        return {0, 0};
-    };
-    
-    // Helper to rotate a point around a center
-    auto rotatePoint = [](const QPointF& pt, const QPointF& center, qreal angleDegrees) -> QPointF {
-        if (qAbs(angleDegrees) < 0.01) return pt;  // No rotation
-        qreal rad = qDegreesToRadians(angleDegrees);
-        qreal cosA = qCos(rad);
-        qreal sinA = qSin(rad);
-        QPointF translated = pt - center;
-        return QPointF(
-            translated.x() * cosA - translated.y() * sinA + center.x(),
-            translated.x() * sinA + translated.y() * cosA + center.y()
-        );
-    };
-    
-    // Helper to convert object bounds to viewport coordinates (with rotation!)
-    // Uses same approach as objectHandleAtPoint: get viewport rect, then rotate in viewport space
-    auto objectToViewportRect = [&](InsertedObject* obj) -> QPolygonF {
-        if (!obj) return QPolygonF();
-        
-        // Get axis-aligned bounding box in viewport coordinates (same as objectBoundsInViewport)
-        QRectF vpRect = objectBoundsInViewport(obj);
-        if (vpRect.isEmpty()) return QPolygonF();
-        
-        QPointF vpCenter = vpRect.center();
-        
-        // Rotate corners in viewport space (consistent with objectHandleAtPoint)
-        QPolygonF vpCorners;
-        vpCorners << rotatePoint(vpRect.topLeft(), vpCenter, obj->rotation)
-                  << rotatePoint(vpRect.topRight(), vpCenter, obj->rotation)
-                  << rotatePoint(vpRect.bottomRight(), vpCenter, obj->rotation)
-                  << rotatePoint(vpRect.bottomLeft(), vpCenter, obj->rotation);
-        
-        return vpCorners;
-    };
-    
-    // ===== Draw hover highlight =====
-    if (m_hoveredObject && !m_selectedObjects.contains(m_hoveredObject)) {
-        QPolygonF hoverPoly = objectToViewportRect(m_hoveredObject);
-        if (!hoverPoly.isEmpty()) {
-            // Light blue semi-transparent highlight
-            painter.setPen(QPen(QColor(0, 120, 215), 2));
-            painter.setBrush(QColor(0, 120, 215, 30));
-            painter.drawPolygon(hoverPoly);
-        }
-    }
-    
-    // ===== Phase 2C: Draw rubber-band rectangle for text box creation =====
-    if (m_isCreatingTextBox) {
-        const QRectF rubberBand = proposedTextBoxCreationRectInViewport();
-        QPen rbPenWhite(Qt::white, 1, Qt::DashLine);
-        rbPenWhite.setCosmetic(true);
-        QPen rbPenBlack(Qt::black, 1, Qt::DashLine);
-        rbPenBlack.setCosmetic(true);
-        rbPenBlack.setDashOffset(4);
-        painter.setBrush(QColor(0, 120, 215, 30));
-        painter.setPen(rbPenWhite);
-        painter.drawRect(rubberBand);
-        painter.setPen(rbPenBlack);
-        painter.drawRect(rubberBand);
-    }
-
-    if (!m_objectGeometryFeedbackText.isEmpty()) {
-        QFont feedbackFont = painter.font();
-        feedbackFont.setBold(true);
-        painter.setFont(feedbackFont);
-        const QFontMetricsF metrics(feedbackFont);
-        const QSizeF textSize(
-            metrics.horizontalAdvance(m_objectGeometryFeedbackText) + 20.0,
-            metrics.height() + 12.0);
-        QPointF topLeft(
-            m_objectGeometryFeedbackAnchor.left(),
-            m_objectGeometryFeedbackAnchor.bottom() + 8.0);
-        topLeft.setX(qBound<qreal>(
-            6.0, topLeft.x(), qMax<qreal>(6.0, width() - textSize.width() - 6.0)));
-        topLeft.setY(qBound<qreal>(
-            6.0, topLeft.y(), qMax<qreal>(6.0, height() - textSize.height() - 6.0)));
-        const QRectF messageRect(topLeft, textSize);
-        painter.setPen(QPen(QColor(180, 40, 40), 1.0));
-        painter.setBrush(QColor(120, 20, 20, 220));
-        painter.drawRoundedRect(messageRect, 5.0, 5.0);
-        painter.setPen(Qt::white);
-        painter.drawText(messageRect.adjusted(10.0, 6.0, -10.0, -6.0),
-                         Qt::AlignCenter, m_objectGeometryFeedbackText);
-    }
-
-    // ===== Draw selection boxes =====
-    if (m_selectedObjects.isEmpty()) {
-        painter.restore();
-        return;
-    }
-    
-    // Static dash offset for marching ants effect
-    static int dashOffset = 0;
-    
-    QPen blackPen(Qt::black, 1, Qt::DashLine);
-    blackPen.setDashOffset(dashOffset);
-    QPen whitePen(Qt::white, 1, Qt::DashLine);
-    whitePen.setDashOffset(dashOffset + 4);
-    
-    // Draw bounding box for each selected object
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        if (m_inlineEditSession.active
-            && obj->id == m_inlineEditSession.objectId)
-            continue;
-        
-        QPolygonF vpPoly = objectToViewportRect(obj);
-        if (vpPoly.isEmpty()) continue;
-        
-        // Draw white then black dashed outline for visibility on any background
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(whitePen);
-        painter.drawPolygon(vpPoly);
-        painter.setPen(blackPen);
-        painter.drawPolygon(vpPoly);
-    }
-    
-    // ===== Draw handles for single selection =====
-    if (m_selectedObjects.size() == 1) {
-        InsertedObject* obj = m_selectedObjects.first();
-        // Annotations are neither resizable nor rotatable (see
-        // objectHandleAtPoint), so drawing handles would only advertise
-        // gestures that do nothing. The dashed outline still marks the
-        // selection.
-        if (obj && obj->type() == QLatin1String("link")) {
-            painter.restore();
-            return;
-        }
-        if (obj && (!m_inlineEditSession.active
-                    || obj->id != m_inlineEditSession.objectId)) {
-            // Get axis-aligned bounding box in viewport coordinates
-            // (consistent with objectHandleAtPoint hit testing)
-            QRectF vpRect = objectBoundsInViewport(obj);
-            if (vpRect.isEmpty()) {
-                painter.restore();
-                return;
-            }
-            
-            QPointF vpCenter = vpRect.center();
-            
-            // Handle positions (8 scale handles + 1 rotation) - rotate in viewport space
-            QVector<QPointF> handles;
-            handles << rotatePoint(vpRect.topLeft(), vpCenter, obj->rotation);                            // 0: TopLeft
-            handles << rotatePoint(QPointF(vpRect.center().x(), vpRect.top()), vpCenter, obj->rotation);  // 1: Top
-            handles << rotatePoint(vpRect.topRight(), vpCenter, obj->rotation);                           // 2: TopRight
-            handles << rotatePoint(QPointF(vpRect.left(), vpRect.center().y()), vpCenter, obj->rotation); // 3: Left
-            handles << rotatePoint(QPointF(vpRect.right(), vpRect.center().y()), vpCenter, obj->rotation);// 4: Right
-            handles << rotatePoint(vpRect.bottomLeft(), vpCenter, obj->rotation);                         // 5: BottomLeft
-            handles << rotatePoint(QPointF(vpRect.center().x(), vpRect.bottom()), vpCenter, obj->rotation);// 6: Bottom
-            handles << rotatePoint(vpRect.bottomRight(), vpCenter, obj->rotation);                        // 7: BottomRight
-            
-            // Rotation handle: offset from top center in the rotated direction
-            QPointF topCenter = handles[1];
-            qreal rad = qDegreesToRadians(obj->rotation);
-            QPointF rotateOffset(ROTATE_HANDLE_OFFSET * qSin(rad), 
-                                -ROTATE_HANDLE_OFFSET * qCos(rad));
-            QPointF rotatePos = topCenter + rotateOffset;
-            handles << rotatePos;  // 8: Rotate
-            
-            // Draw scale handles (squares) - rotated with the object.
-            // User text boxes only expose left/right width handles.
-            QPen handlePen(Qt::black, 1);
-            painter.setPen(handlePen);
-            painter.setBrush(Qt::white);
-            
-            qreal halfSize = HANDLE_VISUAL_SIZE / 2.0;
-            const bool userTextBox =
-                obj->type() == QLatin1String("textbox");
-            for (int i = 0; i < 8; ++i) {
-                if (userTextBox && i != 3 && i != 4)
-                    continue;
-                // Draw rotated rectangles for handles
-                painter.save();
-                painter.translate(handles[i]);
-                painter.rotate(obj->rotation);
-                painter.drawRect(QRectF(-halfSize, -halfSize, HANDLE_VISUAL_SIZE, HANDLE_VISUAL_SIZE));
-                painter.restore();
-            }
-            
-            // Draw rotation handle (circle) with connecting line
-            painter.drawLine(topCenter, rotatePos);
-            painter.drawEllipse(rotatePos, halfSize, halfSize);
-        }
-    }
-    
-    painter.restore();
-}
-
 void DocumentViewport::finalizeLassoSelection()
 {
     if (!m_document || m_lassoPath.size() < 3) {
         // Need at least 3 points to form a valid selection polygon
         m_lassoPath.clear();
         // P1: Reset cache state
-        m_lastRenderedLassoIdx = 0;
-        m_lassoPathLength = 0;
+        m_lassoPathCache.restartPath();
         return;
     }
     
@@ -10919,8 +10137,7 @@ void DocumentViewport::finalizeLassoSelection()
     m_lassoPath.clear();
     
     // P1: Reset cache state (cache is no longer needed after selection)
-    m_lastRenderedLassoIdx = 0;
-    m_lassoPathLength = 0;
+    m_lassoPathCache.restartPath();
     
     update();
 }
@@ -11029,153 +10246,10 @@ void DocumentViewport::captureObjectDragBackground()
     cacheSelectedObjectsForDrag();
 }
 
-void DocumentViewport::renderSelectedObjectsOnly(QPainter& painter)
-{
-    // Phase O4.1.2: Use pre-rendered cache if available (FAST!)
-    // BF-Rotation: Fixed to use quadToQuad for proper rotated object rendering
-    // (same approach as lasso selection's renderLassoSelection)
-    
-    if (!m_dragObjectRenderedCache.isNull() && m_selectedObjects.size() == 1) {
-        InsertedObject* obj = m_selectedObjects.first();
-        if (obj) {
-            
-            // Calculate current document position of the object
-            // Use cached page/tile location (no searching!)
-            QPointF docOrigin;
-            if (m_document->isEdgeless()) {
-                docOrigin = QPointF(m_dragObjectTileCoord.first * Document::EDGELESS_TILE_SIZE,
-                                m_dragObjectTileCoord.second * Document::EDGELESS_TILE_SIZE);
-            } else {
-                docOrigin = pagePosition(m_dragObjectPageIndex);
-            }
-            
-            // Object's document position (top-left of unrotated local bounds)
-            QPointF docPos = docOrigin + obj->position;
-            
-            // Current object size (may have changed during resize)
-            QSizeF currentSize = obj->size;
-            
-            // Object's center in document coordinates
-            QPointF docCenter = docPos + QPointF(currentSize.width() / 2.0, 
-                                                  currentSize.height() / 2.0);
-            
-            // Helper to rotate a point around center
-            auto rotatePoint = [](const QPointF& pt, const QPointF& center, qreal angleDegrees) -> QPointF {
-                if (qAbs(angleDegrees) < 0.01) return pt;
-                qreal rad = qDegreesToRadians(angleDegrees);
-                qreal cosA = qCos(rad);
-                qreal sinA = qSin(rad);
-                QPointF translated = pt - center;
-                return QPointF(
-                    translated.x() * cosA - translated.y() * sinA + center.x(),
-                    translated.x() * sinA + translated.y() * cosA + center.y()
-                );
-            };
-            
-            // Calculate the 4 corners of the object in document coordinates
-            // These are rotated around the object's center
-            qreal rotation = obj->rotation;
-            QPolygonF docCorners;
-            docCorners << rotatePoint(docPos, docCenter, rotation)
-                       << rotatePoint(docPos + QPointF(currentSize.width(), 0), docCenter, rotation)
-                       << rotatePoint(docPos + QPointF(currentSize.width(), currentSize.height()), docCenter, rotation)
-                       << rotatePoint(docPos + QPointF(0, currentSize.height()), docCenter, rotation);
-            
-            // Convert corners to viewport coordinates
-            QPolygonF vpCorners;
-            for (const QPointF& pt : docCorners) {
-                vpCorners << documentToViewport(pt);
-            }
-            
-            // Source rect: the cache was rendered at original size at zoom level
-            // Cache size in logical pixels (accounting for DPR)
-            qreal cacheDpr = m_dragObjectRenderedCache.devicePixelRatio();
-            QSizeF cacheLogicalSize(m_dragObjectRenderedCache.width() / cacheDpr,
-                                    m_dragObjectRenderedCache.height() / cacheDpr);
-            
-            // The source rectangle maps to the original object's corners
-            // (cache was rendered at m_resizeOriginalSize * zoom)
-            QPolygonF sourceRect;
-            sourceRect << QPointF(0, 0)
-                       << QPointF(cacheLogicalSize.width(), 0)
-                       << QPointF(cacheLogicalSize.width(), cacheLogicalSize.height())
-                       << QPointF(0, cacheLogicalSize.height());
-            
-            // Use quadToQuad to create transform from cache to viewport polygon
-            // This correctly handles rotation, scaling, and perspective
-            QTransform blitTransform;
-            if (QTransform::quadToQuad(sourceRect, vpCorners, blitTransform)) {
-                painter.save();
-                painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-                painter.setTransform(blitTransform, true);
-                painter.drawPixmap(0, 0, m_dragObjectRenderedCache);
-                painter.restore();
-            } else {
-                // Fallback: simple draw at viewport position (shouldn't normally happen)
-                QPointF vpPos = documentToViewport(docPos);
-                painter.drawPixmap(vpPos.toPoint(), m_dragObjectRenderedCache);
-            }
-        }
-    } else {
-        // Fallback: render objects directly (multi-selection or no cache)
-        if (m_selectedObjects.isEmpty()) return;
-        
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj || !obj->visible) continue;
-            
-            // BF.4 FIX: Only calculate the page/tile ORIGIN, not origin + obj->position.
-            QPointF origin;
-            
-            if (m_document->isEdgeless()) {
-                for (const auto& coord : m_document->allLoadedTileCoords()) {
-                    Page* tile = m_document->getTile(coord.first, coord.second);
-                    if (!tile) continue;
-                    
-                    for (const auto& tileObj : tile->objects) {
-                        if (tileObj.get() == obj) {
-                            origin = QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
-                                            coord.second * Document::EDGELESS_TILE_SIZE);
-                            break;
-                        }
-                    }
-                }
-            } else {
-                // PERF FIX: Only search loaded pages to avoid triggering lazy loading
-                // Selected objects must be on already-loaded pages
-                for (int i : m_document->loadedPageIndices()) {
-                    Page* page = m_document->page(i);  // Already loaded, no disk I/O
-                    if (!page) continue;
-                    
-                    for (const auto& pageObj : page->objects) {
-                        if (pageObj.get() == obj) {
-                            origin = pagePosition(i);
-                            break;
-                        }
-                    }
-                }
-            }
-            
-            QPointF viewportOrigin = documentToViewport(origin);
-            
-            painter.save();
-            painter.translate(viewportOrigin);
-            painter.scale(m_camera.zoom(), m_camera.zoom());
-            obj->render(painter, 1.0);
-            painter.restore();
-        }
-    }
-    
-    // Also render the selection handles
-    renderObjectSelection(painter);
-}
-
 // -----------------------------------------------------------------------------
 // Phase O4.1.2: Pre-render selected objects to cache at current zoom level
 // BF-Rotation: Renders at IDENTITY rotation (like lasso selection cache).
-// The rotation is applied during rendering via quadToQuad in renderSelectedObjectsOnly().
+// The rotation is applied when drawn, via quadToQuad in addSelectedObjectsOverlays().
 // -----------------------------------------------------------------------------
 void DocumentViewport::cacheSelectedObjectsForDrag()
 {
@@ -11229,44 +10303,10 @@ void DocumentViewport::cacheSelectedObjectsForDrag()
         }
     }
     
-    // Calculate the size of the rendered object at current zoom
-    // FIX: Only create cache for the object SIZE, not position + size!
-    qreal dpr = devicePixelRatioF();
-    QSizeF objectSize = obj->size * m_camera.zoom();
-    
-    // Cache should only be the size of the object itself
-    QSize cacheSize(qCeil(objectSize.width() * dpr) + 2,
-                    qCeil(objectSize.height() * dpr) + 2);
-    
-    if (cacheSize.width() <= 0 || cacheSize.height() <= 0) {
-        m_dragObjectRenderedCache = QPixmap();
-        return;
-    }
-    
-    // Create the cache pixmap
-    m_dragObjectRenderedCache = QPixmap(cacheSize);
-    m_dragObjectRenderedCache.setDevicePixelRatio(dpr);
-    m_dragObjectRenderedCache.fill(Qt::transparent);
-    
-    // BF-Rotation: Render at IDENTITY rotation (rotation = 0)
-    // This matches the lasso selection approach where cache is at identity
-    // and the transform is applied during rendering via quadToQuad.
-    qreal originalRotation = obj->rotation;
-    obj->rotation = 0.0;  // Temporarily set to identity
-    
-    // Render the object to the cache
-    // IMPORTANT: Translate by -position so object renders at (0,0) in cache
-    // ImageObject::render() internally draws at (position.x * zoom, position.y * zoom)
-    QPainter cachePainter(&m_dragObjectRenderedCache);
-    cachePainter.setRenderHint(QPainter::Antialiasing, true);
-    cachePainter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    cachePainter.scale(m_camera.zoom(), m_camera.zoom());
-    cachePainter.translate(-obj->position);  // Offset so object renders at (0,0)
-    obj->render(cachePainter, 1.0);
-    cachePainter.end();
-    
-    // Restore original rotation
-    obj->rotation = originalRotation;
+    // The object alone, unrotated, at the current zoom (BF-Rotation: the
+    // drag overlay applies the rotation)
+    m_dragObjectRenderedCache =
+        OverlayCaches::renderObjectAtIdentity(obj, m_camera.zoom(), devicePixelRatioF());
 }
 
 void DocumentViewport::rebuildSelectionCache()
@@ -11274,286 +10314,25 @@ void DocumentViewport::rebuildSelectionCache()
     if (!m_lassoSelection.isValid()) {
         m_selectionStrokeCache = QPixmap();
         m_selectionCacheDirty = true;
-        m_selectionHasTransparency = false;
         return;
     }
-    
-    qreal dpr = devicePixelRatioF();
-    QRectF bounds = m_lassoSelection.boundingBox;
-    
-    // Add padding for stroke thickness (strokes may extend beyond bounding box)
+
+    // Padding for stroke thickness: strokes may reach past the bounding box
     constexpr qreal STROKE_PADDING = 20.0;
+    QRectF bounds = m_lassoSelection.boundingBox;
     bounds.adjust(-STROKE_PADDING, -STROKE_PADDING, STROKE_PADDING, STROKE_PADDING);
-    
-    // Calculate cache size at current zoom with high DPI support
-    int cacheW = qCeil(bounds.width() * m_camera.zoom() * dpr);
-    int cacheH = qCeil(bounds.height() * m_camera.zoom() * dpr);
-    
-    // Safety check: prevent excessively large caches
-    constexpr int MAX_CACHE_DIM = 4096;
-    if (cacheW > MAX_CACHE_DIM || cacheH > MAX_CACHE_DIM || cacheW <= 0 || cacheH <= 0) {
-        // Fall back to non-cached rendering for very large selections
-        m_selectionStrokeCache = QPixmap();
+
+    m_selectionStrokeCache = OverlayCaches::renderSelectionStrokes(
+        m_lassoSelection.selectedStrokes, bounds, m_camera.zoom(), devicePixelRatioF());
+    if (m_selectionStrokeCache.isNull()) {
+        // Too large to cache: the overlay draws the strokes directly
         m_selectionCacheDirty = true;
-        m_selectionHasTransparency = false;
         return;
     }
-    
-    // P4: Detect semi-transparent strokes
-    // We need to handle semi-transparent strokes specially to prevent alpha compounding
-    // But we must preserve the relative opacity between different strokes
-    m_selectionHasTransparency = false;
-    for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-        if (stroke.color.alpha() < 255) {
-            m_selectionHasTransparency = true;
-            break;
-        }
-    }
-    
-    // Create cache pixmap
-    m_selectionStrokeCache = QPixmap(cacheW, cacheH);
-    m_selectionStrokeCache.setDevicePixelRatio(dpr);
-    m_selectionStrokeCache.fill(Qt::transparent);
-    
-    // Render strokes to cache at identity transform
-    QPainter cachePainter(&m_selectionStrokeCache);
-    cachePainter.setRenderHint(QPainter::Antialiasing, true);
-    
-    // Scale to current zoom and offset to cache origin
-    cachePainter.scale(m_camera.zoom(), m_camera.zoom());
-    cachePainter.translate(-bounds.topLeft());
-    
-    // P4: Render each stroke at identity (no selection transform)
-    // For semi-transparent strokes, render to a temp buffer with full opacity,
-    // then composite with the stroke's alpha. Opaque strokes render directly.
-    for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-        int strokeAlpha = stroke.color.alpha();
-        
-        if (strokeAlpha < 255) {
-            // Semi-transparent stroke: render opaque to temp buffer, then composite
-            // This prevents alpha compounding within the stroke's self-intersections
-            QRectF strokeBounds = stroke.boundingBox;
-            strokeBounds.adjust(-stroke.baseThickness, -stroke.baseThickness,
-                               stroke.baseThickness, stroke.baseThickness);
-            
-            // Create temp buffer for this stroke
-            int tempW = qCeil(strokeBounds.width() * m_camera.zoom() * dpr) + 4;
-            int tempH = qCeil(strokeBounds.height() * m_camera.zoom() * dpr) + 4;
-            
-            // Safety check for temp buffer size
-            if (tempW > 0 && tempH > 0 && tempW <= 4096 && tempH <= 4096) {
-                QPixmap tempBuffer(tempW, tempH);
-                tempBuffer.setDevicePixelRatio(dpr);
-                tempBuffer.fill(Qt::transparent);
-                
-                QPainter tempPainter(&tempBuffer);
-                tempPainter.setRenderHint(QPainter::Antialiasing, true);
-                tempPainter.scale(m_camera.zoom(), m_camera.zoom());
-                tempPainter.translate(-strokeBounds.topLeft());
-                
-                // Render stroke with full opacity
-                VectorStroke opaqueStroke = stroke;
-                opaqueStroke.color.setAlpha(255);
-                VectorLayer::renderStroke(tempPainter, opaqueStroke);
-                tempPainter.end();
-                
-                // Composite temp buffer to cache with stroke's alpha
-                cachePainter.save();
-                cachePainter.resetTransform();  // Work in cache pixel coords
-                cachePainter.setOpacity(strokeAlpha / 255.0);
-                
-                // Calculate where to blit in cache coordinates
-                QPointF cachePos = (strokeBounds.topLeft() - bounds.topLeft()) * m_camera.zoom();
-                cachePainter.drawPixmap(cachePos, tempBuffer);
-                
-                cachePainter.setOpacity(1.0);
-                cachePainter.restore();
-            } else {
-                // Fallback: render directly (may have alpha compounding)
-                VectorLayer::renderStroke(cachePainter, stroke);
-            }
-        } else {
-            // Opaque stroke: render directly
-            VectorLayer::renderStroke(cachePainter, stroke);
-        }
-    }
-    
-    cachePainter.end();
-    
-    // Store cache metadata
+
     m_selectionCacheBounds = bounds;
     m_selectionCacheZoom = m_camera.zoom();
     m_selectionCacheDirty = false;
-}
-
-void DocumentViewport::renderLassoSelection(QPainter& painter)
-{
-    if (!m_lassoSelection.isValid()) {
-        return;
-    }
-    
-    painter.save();
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    
-    // P3: Check if cache needs rebuild (dirty or zoom changed)
-    bool useCache = true;
-    if (m_selectionCacheDirty || !qFuzzyCompare(m_selectionCacheZoom, m_camera.zoom())) {
-        rebuildSelectionCache();
-    }
-    
-    // If cache is still invalid (very large selection), fall back to direct rendering
-    if (m_selectionStrokeCache.isNull()) {
-        useCache = false;
-    }
-    
-    if (useCache) {
-        // P3: Render using cached pixmap with transform applied
-        QTransform selectionTransform = buildSelectionTransform();
-        
-        // Calculate page origin for paged mode
-        QPointF pageOrigin;
-        if (!m_document->isEdgeless()) {
-            pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        }
-        
-        // The cache was rendered at identity with cache bounds as origin.
-        // We need to:
-        // 1. Position at cache bounds origin (in document coords)
-        // 2. Apply selection transform (rotate/scale around selection center, then offset)
-        // 3. Convert to viewport coordinates
-        
-        // Transform the cache bounds corners through the selection transform
-        QRectF cacheBounds = m_selectionCacheBounds;
-        QPolygonF corners;
-        corners << cacheBounds.topLeft() << cacheBounds.topRight()
-                << cacheBounds.bottomRight() << cacheBounds.bottomLeft();
-        
-        // Apply selection transform to corners
-        QPolygonF transformedCorners = selectionTransform.map(corners);
-        
-        // Convert to viewport coordinates
-        QPolygonF vpCorners;
-        for (const QPointF& pt : transformedCorners) {
-            if (m_document->isEdgeless()) {
-                vpCorners << documentToViewport(pt);
-            } else {
-                vpCorners << documentToViewport(pt + pageOrigin);
-            }
-        }
-        
-        // Use QTransform::quadToQuad to map the cache rectangle to the transformed polygon
-        QPolygonF sourceRect;
-        sourceRect << QPointF(0, 0)
-                   << QPointF(cacheBounds.width() * m_camera.zoom(), 0)
-                   << QPointF(cacheBounds.width() * m_camera.zoom(), cacheBounds.height() * m_camera.zoom())
-                   << QPointF(0, cacheBounds.height() * m_camera.zoom());
-        
-        QTransform blitTransform;
-        if (QTransform::quadToQuad(sourceRect, vpCorners, blitTransform)) {
-            painter.save();
-            painter.setTransform(blitTransform, true);
-            // P4: Alpha is now baked into the cache per-stroke, no uniform alpha needed
-            painter.drawPixmap(0, 0, m_selectionStrokeCache);
-            painter.restore();
-        } else {
-            // Fallback: simple positioning (no rotation/scale - shouldn't normally happen)
-            QPointF vpOrigin = m_document->isEdgeless() 
-                ? documentToViewport(selectionTransform.map(cacheBounds.topLeft()))
-                : documentToViewport(selectionTransform.map(cacheBounds.topLeft()) + pageOrigin);
-            // P4: Alpha is now baked into the cache per-stroke, no uniform alpha needed
-            painter.drawPixmap(vpOrigin, m_selectionStrokeCache);
-        }
-    } else {
-        // Fallback: Direct rendering for very large selections
-        QTransform transform = buildSelectionTransform();
-        
-        for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            VectorStroke transformedStroke;
-            transformedStroke.id = stroke.id;
-            transformedStroke.color = stroke.color;
-            transformedStroke.baseThickness = stroke.baseThickness;
-            
-            for (const StrokePoint& pt : stroke.points) {
-                StrokePoint tPt;
-                tPt.pos = transform.map(pt.pos);
-                tPt.pressure = pt.pressure;
-                transformedStroke.points.append(tPt);
-            }
-            transformedStroke.updateBoundingBox();
-            
-            painter.save();
-            
-            if (m_document->isEdgeless()) {
-                painter.translate(-m_camera.pan().x() * m_camera.zoom(), -m_camera.pan().y() * m_camera.zoom());
-                painter.scale(m_camera.zoom(), m_camera.zoom());
-            } else {
-                QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-                painter.translate(-m_camera.pan().x() * m_camera.zoom(), -m_camera.pan().y() * m_camera.zoom());
-                painter.scale(m_camera.zoom(), m_camera.zoom());
-                painter.translate(pageOrigin);
-            }
-            
-            VectorLayer::renderStroke(painter, transformedStroke);
-            painter.restore();
-        }
-    }
-    
-    // Draw the bounding box
-    drawSelectionBoundingBox(painter);
-    
-    // Draw transform handles
-    drawSelectionHandles(painter);
-    
-    painter.restore();
-}
-
-void DocumentViewport::drawSelectionBoundingBox(QPainter& painter)
-{
-    if (!m_lassoSelection.isValid()) {
-        return;
-    }
-    
-    QRectF box = m_lassoSelection.boundingBox;
-    QTransform transform = buildSelectionTransform();
-    
-    // Transform the four corners
-    QPolygonF corners;
-    corners << box.topLeft() << box.topRight() 
-            << box.bottomRight() << box.bottomLeft();
-    corners = transform.map(corners);
-    
-    // Convert to viewport coordinates
-    QPolygonF vpCorners;
-    if (m_document->isEdgeless()) {
-        for (const QPointF& pt : corners) {
-            vpCorners << documentToViewport(pt);
-        }
-    } else {
-        QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        for (const QPointF& pt : corners) {
-            vpCorners << documentToViewport(pt + pageOrigin);
-        }
-    }
-    
-    // Draw dashed bounding box (marching ants style)
-    // Use static offset that increments for animation effect
-    static int dashOffset = 0;
-    
-    QPen blackPen(Qt::black, 1, Qt::DashLine);
-    blackPen.setDashOffset(dashOffset);
-    QPen whitePen(Qt::white, 1, Qt::DashLine);
-    whitePen.setDashOffset(dashOffset + 4);  // Offset for contrast
-    
-    painter.setPen(whitePen);
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPolygon(vpCorners);
-    
-    painter.setPen(blackPen);
-    painter.drawPolygon(vpCorners);
-    
-    // Note: For animated marching ants, call update() from a timer
-    // and increment dashOffset. For now, static dashed line.
-    // dashOffset = (dashOffset + 1) % 16;
 }
 
 QVector<QPointF> DocumentViewport::getHandlePositions() const
@@ -11581,66 +10360,6 @@ QVector<QPointF> DocumentViewport::getHandlePositions() const
     positions << QPointF(box.center().x(), box.top() - rotateOffset);  // 8: Rotate
     
     return positions;
-}
-
-void DocumentViewport::drawSelectionHandles(QPainter& painter)
-{
-    if (!m_lassoSelection.isValid()) {
-        return;
-    }
-    
-    QTransform transform = buildSelectionTransform();
-    QVector<QPointF> handlePositions = getHandlePositions();
-    
-    // Determine page origin for coordinate conversion
-    QPointF pageOrigin;
-    if (!m_document->isEdgeless()) {
-        pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-    }
-    
-    // Convert handle positions to viewport coordinates
-    auto toViewport = [&](const QPointF& docPt) -> QPointF {
-        QPointF transformed = transform.map(docPt);
-        if (m_document->isEdgeless()) {
-            return documentToViewport(transformed);
-        } else {
-            return documentToViewport(transformed + pageOrigin);
-        }
-    };
-    
-    // Draw style for handles
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPen handlePen(Qt::black, 1);
-    painter.setPen(handlePen);
-    painter.setBrush(Qt::white);
-    
-    // Draw the 8 scale handles (squares)
-    qreal halfSize = HANDLE_VISUAL_SIZE / 2.0;
-    for (int i = 0; i < 8; ++i) {
-        QPointF vpPos = toViewport(handlePositions[i]);
-        QRectF handleRect(vpPos.x() - halfSize, vpPos.y() - halfSize,
-                          HANDLE_VISUAL_SIZE, HANDLE_VISUAL_SIZE);
-        painter.drawRect(handleRect);
-    }
-    
-    // Draw rotation handle (circle) and connecting line
-    QPointF topCenterVp = toViewport(handlePositions[1]);  // Top center
-    QPointF rotateVp = toViewport(handlePositions[8]);     // Rotation handle
-    
-    // Line from top center to rotation handle
-    painter.setPen(QPen(Qt::black, 1));
-    painter.drawLine(topCenterVp, rotateVp);
-    
-    // Rotation handle circle
-    painter.setBrush(Qt::white);
-    painter.drawEllipse(rotateVp, halfSize, halfSize);
-    
-    // Draw a small rotation indicator inside the circle
-    painter.setPen(QPen(Qt::black, 1));
-    QPointF arrowStart(rotateVp.x() - halfSize * 0.4, rotateVp.y());
-    QPointF arrowEnd(rotateVp.x() + halfSize * 0.4, rotateVp.y() - halfSize * 0.3);
-    painter.drawLine(arrowStart, rotateVp);
-    painter.drawLine(rotateVp, arrowEnd);
 }
 
 DocumentViewport::HandleHit DocumentViewport::hitTestSelectionHandles(const QPointF& viewportPos) const
@@ -12683,8 +11402,7 @@ void DocumentViewport::clearLassoSelection()
     m_isDrawingLasso = false;
     
     // P1: Reset cache state
-    m_lastRenderedLassoIdx = 0;
-    m_lassoPathLength = 0;
+    m_lassoPathCache.restartPath();
     
     // P3: Clear selection stroke cache
     m_selectionStrokeCache = QPixmap();
@@ -14324,138 +13042,6 @@ void DocumentViewport::selectLineAtPoint(const QPointF& pagePos, int pageIndex)
 // Text Selection Rendering
 // ============================================================================
 
-void DocumentViewport::renderTextSelectionOverlay(QPainter& painter, int pageIndex)
-{
-    // Only render if there's a valid selection or actively selecting
-    if (m_textSelection.highlightRects.isEmpty() && !m_textSelection.isSelecting) {
-        return;
-    }
-
-    // Edgeless selections use document-space coordinates and span tiles, so
-    // skip the page-index match test. Paged rendering only draws the overlay
-    // on the page that actually has the selection.
-    const bool edgelessRender = (pageIndex < 0);
-    if (!edgelessRender && m_textSelection.pageIndex != pageIndex) {
-        return;
-    }
-    
-    painter.save();
-    
-    // Selection color (Windows selection blue with transparency)
-    QColor selectionColor(0, 120, 215, 100);
-    painter.setBrush(selectionColor);
-    painter.setPen(Qt::NoPen);
-    
-    // Highlight rectangles are stored in PDF coords for PDF-source selections
-    // (need scaling) and in page coords for OCR-source selections (no scaling).
-    const bool ocrSelection = (m_textSelection.source == TextSelection::Source::Ocr);
-    auto toPageRect = [ocrSelection](const QRectF& rect) {
-        if (ocrSelection) {
-            return rect;
-        }
-        return QRectF(rect.x() * PDF_TO_PAGE_SCALE, rect.y() * PDF_TO_PAGE_SCALE,
-                      rect.width() * PDF_TO_PAGE_SCALE,
-                      rect.height() * PDF_TO_PAGE_SCALE);
-    };
-
-    for (const QRectF& rect : m_textSelection.highlightRects) {
-        painter.drawRect(toPageRect(rect));
-    }
-
-    // Adjust mode gets carets at the two ends, so it is obvious which edges a
-    // tap can move. updateSelectedTextAndRects() emits the rects in reading
-    // order, so the first rect's left edge is the range's start and the last
-    // rect's right edge is its end.
-    if (m_adjustSession.active && !m_textSelection.highlightRects.isEmpty()) {
-        const QRectF startRect = toPageRect(m_textSelection.highlightRects.first());
-        const QRectF endRect = toPageRect(m_textSelection.highlightRects.last());
-
-        QPen caretPen(QColor(0, 90, 190));
-        // Constant on-screen thickness: the painter carries the page transform.
-        caretPen.setWidthF(m_camera.zoom() > 0.0 ? 2.0 / m_camera.zoom() : 2.0);
-        caretPen.setCapStyle(Qt::FlatCap);
-        painter.setPen(caretPen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawLine(startRect.topLeft(), startRect.bottomLeft());
-        painter.drawLine(endRect.topRight(), endRect.bottomRight());
-    }
-    
-    painter.restore();
-}
-
-void DocumentViewport::renderSearchMatchesOverlay(QPainter& painter, int pageIndex)
-{
-    // Only render if we have matches on this page
-    if (m_searchMatches.isEmpty() || m_searchMatchPageIndex != pageIndex) {
-        return;
-    }
-    
-    painter.save();
-    painter.setPen(Qt::NoPen);
-    
-    // Draw all matches
-    for (int i = 0; i < m_searchMatches.size(); ++i) {
-        const PdfSearchMatch& match = m_searchMatches[i];
-        
-        // Choose color: orange for current, yellow for others
-        QColor fillColor = (i == m_currentSearchMatchIndex) 
-            ? m_searchHighlightCurrent 
-            : m_searchHighlightOther;
-        
-        painter.setBrush(fillColor);
-
-        QRectF pageRect;
-        if (match.source == PdfSearchMatch::PdfText) {
-            // PDF coords (72 DPI) → page coords (96 DPI)
-            const QRectF& r = match.boundingRect;
-            pageRect = QRectF(
-                r.x() * PDF_TO_PAGE_SCALE,
-                r.y() * PDF_TO_PAGE_SCALE,
-                r.width() * PDF_TO_PAGE_SCALE,
-                r.height() * PDF_TO_PAGE_SCALE);
-        } else {
-            // OcrText: already in page coords (96 DPI)
-            pageRect = match.boundingRect;
-        }
-        
-        painter.drawRect(pageRect);
-    }
-    
-    painter.restore();
-}
-
-void DocumentViewport::renderSearchMatchesOverlayEdgeless(QPainter& painter)
-{
-    if (m_searchMatches.isEmpty()) return;
-
-    painter.save();
-    painter.setPen(Qt::NoPen);
-
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-
-    for (int i = 0; i < m_searchMatches.size(); ++i) {
-        const PdfSearchMatch& match = m_searchMatches[i];
-        if (match.source != PdfSearchMatch::OcrTextTile
-            && match.source != PdfSearchMatch::TextBoxObjTile) continue;
-
-        QColor fillColor = (i == m_currentSearchMatchIndex) 
-            ? m_searchHighlightCurrent 
-            : m_searchHighlightOther;
-        painter.setBrush(fillColor);
-
-        // Convert tile-local rect to document coords
-        QRectF docRect(
-            static_cast<qreal>(match.tileX) * tileSize + match.boundingRect.x(),
-            static_cast<qreal>(match.tileY) * tileSize + match.boundingRect.y(),
-            match.boundingRect.width(),
-            match.boundingRect.height());
-
-        painter.drawRect(docRect);
-    }
-
-    painter.restore();
-}
-
 LinkObject* DocumentViewport::commitHighlightAnnotation()
 {
     // Validate selection
@@ -15041,285 +13627,12 @@ void DocumentViewport::addPointToStroke(const QPointF& pagePos, qreal pressure, 
 
 void DocumentViewport::resetCurrentStrokeCache()
 {
-    // Create cache at viewport size with high DPI support
-    qreal dpr = devicePixelRatioF();
-    QSize physicalSize(static_cast<int>(width() * dpr), 
-                       static_cast<int>(height() * dpr));
-    
-    // Reuse existing pixmap if size and DPR match (avoids expensive reallocation).
-    // At 1280x800 this is a 4MB alloc+free cycle; at 4K it's ~33MB.
-    // On memory-bandwidth-limited devices (e.g. Cortex-A9), avoiding the
-    // reallocation saves significant time at stroke start.
-    if (m_currentStrokeCache.isNull()
-        || m_currentStrokeCache.size() != physicalSize
-        || !qFuzzyCompare(m_currentStrokeCache.devicePixelRatio(), dpr)) {
-        m_currentStrokeCache = QPixmap(physicalSize);
-        m_currentStrokeCache.setDevicePixelRatio(dpr);
-    }
-    m_currentStrokeCache.fill(Qt::transparent);
-    m_lastRenderedPointIndex = 0;
-    
-    // Track the transform state when cache was created
-    m_cacheZoom = m_camera.zoom();
-    m_cachePan = m_camera.pan();
-}
-
-QRect DocumentViewport::currentStrokeTailRect(int fromIndex, const QTransform& toCache) const
-{
-    const int n = static_cast<int>(m_currentStroke.points.size());
-    if (fromIndex < 0 || fromIndex >= n) {
-        return QRect();
-    }
-    
-    qreal minX = m_currentStroke.points[fromIndex].pos.x();
-    qreal maxX = minX;
-    qreal minY = m_currentStroke.points[fromIndex].pos.y();
-    qreal maxY = minY;
-    for (int i = fromIndex + 1; i < n; ++i) {
-        const QPointF& pos = m_currentStroke.points[i].pos;
-        minX = qMin(minX, pos.x());
-        maxX = qMax(maxX, pos.x());
-        minY = qMin(minY, pos.y());
-        maxY = qMax(maxY, pos.y());
-    }
-    
-    // A full thickness of padding: half covers the outline's own half-width at
-    // maximum pressure, the rest absorbs the Catmull-Rom curve bowing outside the
-    // control points it was built from.
-    const qreal pad = m_currentStroke.baseThickness + 2.0;
-    const QRectF bounds(minX - pad, minY - pad,
-                        (maxX - minX) + pad * 2.0, (maxY - minY) + pad * 2.0);
-    
-    // Two more pixels after mapping for the antialiased fringe.
-    return toCache.mapRect(bounds).toAlignedRect().adjusted(-2, -2, 2, 2)
-        .intersected(QRect(0, 0, width(), height()));
-}
-
-QVector<QPair<int, int>> DocumentViewport::currentStrokeRangesTouching(
-    const QRect& cacheRect, const QTransform& toCache) const
-{
-    QVector<QPair<int, int>> runs;
-    const int n = static_cast<int>(m_currentStroke.points.size());
-    if (n < 2) {
-        return runs;
-    }
-    
-    // Same padding the target region was built with, so a segment is only
-    // discarded when its outline cannot reach the region.
-    const qreal pad = m_currentStroke.baseThickness + 2.0;
-    const QRectF target(cacheRect);
-    
-    // Testing segments rather than points keeps a long segment that merely
-    // passes through the region from being missed.
-    int runStart = -1;
-    for (int i = 0; i + 1 < n; ++i) {
-        const QPointF& a = m_currentStroke.points[i].pos;
-        const QPointF& b = m_currentStroke.points[i + 1].pos;
-        const QRectF box(QPointF(qMin(a.x(), b.x()) - pad, qMin(a.y(), b.y()) - pad),
-                         QPointF(qMax(a.x(), b.x()) + pad, qMax(a.y(), b.y()) + pad));
-        
-        if (toCache.mapRect(box).intersects(target)) {
-            if (runStart < 0) {
-                runStart = i;
-            }
-        } else if (runStart >= 0) {
-            runs.append({runStart, i});
-            runStart = -1;
-        }
-    }
-    if (runStart >= 0) {
-        runs.append({runStart, n - 1});
-    }
-    
-    // Widen each run with curve context and merge the runs that meet, so every
-    // repainted segment sees the neighbours a full-stroke render would give it.
-    QVector<QPair<int, int>> merged;
-    merged.reserve(runs.size());
-    for (const QPair<int, int>& run : runs) {
-        const int first = qMax(0, run.first - STROKE_TAIL_CONTEXT_POINTS);
-        const int last = qMin(n - 1, run.second + STROKE_TAIL_CONTEXT_POINTS);
-        if (!merged.isEmpty() && first <= merged.last().second + 1) {
-            merged.last().second = qMax(merged.last().second, last);
-        } else {
-            merged.append({first, last});
-        }
-    }
-    return merged;
-}
-
-void DocumentViewport::renderCurrentStrokeIncremental(QPainter& painter)
-{
-    // ========== In-Progress Stroke Rendering ==========
-    // Renders the current stroke to m_currentStrokeCache using the same
-    // VectorLayer::renderStroke() path as finalized strokes, giving it
-    // Catmull-Rom smoothed curves. New points rewrite only the tail of the
-    // cache (tracked via m_lastRenderedPointIndex); repaints that added no
-    // points reuse it as-is.
-    
-    const int n = static_cast<int>(m_currentStroke.points.size());
-    if (n < 1) return;
-    
-    // For paged mode, require valid drawing page
-    bool isEdgeless = m_document && m_document->isEdgeless();
-    if (!isEdgeless && m_activeDrawingPage < 0) return;
-    
-    // Ensure cache is valid (may need recreation after resize or transform change)
-    qreal dpr = devicePixelRatioF();
-    QSize expectedSize(static_cast<int>(width() * dpr), 
-                       static_cast<int>(height() * dpr));
-    
-    // Check if cache needs full rebuild (size changed, or transform changed during drawing)
-    bool needsRebuild = m_currentStrokeCache.isNull() || 
-                        m_currentStrokeCache.size() != expectedSize ||
-                        !qFuzzyCompare(m_cacheZoom, m_camera.zoom()) ||
-                        m_cachePan != m_camera.pan();
-    
-    if (needsRebuild) {
-        resetCurrentStrokeCache();
-        // Must re-render all points since transform changed
-    }
-    
-    // ========== Sub-Pixel Grid Alignment ==========
-    // The layer zoom cache rasterizes strokes in page-local coordinates where
-    // the page origin is always at physical pixel (0,0). This live cache
-    // rasterizes in viewport coordinates where the page origin lands at
-    // physical pixel (pagePos - pan) * zoom * dpr, which is generally
-    // fractional. The resulting anti-aliasing mismatch causes a visible
-    // sub-pixel shift on pen-up. Fix: snap the page/tile origin to the
-    // nearest integer physical pixel so both caches produce identical
-    // anti-aliasing for every polygon vertex.
-    QPointF snapOrigin;
-    if (isEdgeless) {
-        int tileSize = Document::EDGELESS_TILE_SIZE;
-        int tx = static_cast<int>(std::floor(m_currentStroke.points[0].pos.x() / tileSize));
-        int ty = static_cast<int>(std::floor(m_currentStroke.points[0].pos.y() / tileSize));
-        snapOrigin = QPointF(tx * tileSize, ty * tileSize);
-    } else {
-        snapOrigin = pagePosition(m_activeDrawingPage);
-    }
-    QPointF originPhysical = (snapOrigin - m_camera.pan()) * m_camera.zoom() * dpr;
-    QPointF snapCorrection(std::round(originPhysical.x()) - originPhysical.x(),
-                           std::round(originPhysical.y()) - originPhysical.y());
-    
-    // Pre-compute the snap translate in logical pixels (reused by cache painter and end cap)
-    qreal snapTxLogical = snapCorrection.x() / dpr;
-    qreal snapTyLogical = snapCorrection.y() / dpr;
-    
-    // ========== Semi-Transparent Stroke Rendering ==========
-    // For strokes with alpha < 255 (e.g., marker at 50% opacity), we draw
-    // with FULL OPACITY to the cache, then blit with the desired opacity.
-    // This prevents alpha compounding at segment joints / cap overlaps.
-    
-    int strokeAlpha = m_currentStroke.color.alpha();
-    bool hasSemiTransparency = (strokeAlpha < 255);
-    
-    // Update the cache when new points arrive, rewriting only the tail whose
-    // shape can still change and leaving the settled prefix in place. Redrawing
-    // the whole stroke per point costs O(n) each frame and O(n^2) across the
-    // stroke, which is what drags a long stroke below 1 fps on slower tablets.
-    if (n > m_lastRenderedPointIndex && n >= 2) {
-        // Same mapping the cache was rasterized with, kept as a QTransform so the
-        // tail bounds can be carried into cache pixels by exactly that mapping.
-        QTransform toCache;
-        toCache.translate(snapTxLogical, snapTyLogical);
-        toCache.translate(-m_camera.pan().x() * m_camera.zoom(), -m_camera.pan().y() * m_camera.zoom());
-        toCache.scale(m_camera.zoom(), m_camera.zoom());
-        if (!isEdgeless) {
-            toCache.translate(snapOrigin.x(), snapOrigin.y());
-        }
-        
-        // Everything drawn into the cache is fully opaque; the stroke's own alpha
-        // is applied once at blit time, so overlapping ranges, caps and joints
-        // cannot compound and repainting a region twice is harmless.
-        auto renderRange = [&](QPainter& cachePainter, int first, int last) {
-            // Copying the stroke shares its point vector, so slicing a range out
-            // of the copy costs only that range.
-            VectorStroke segment = m_currentStroke;
-            segment.points = m_currentStroke.points.mid(first, last - first + 1);
-            if (hasSemiTransparency) {
-                segment.color.setAlpha(255);
-            }
-            VectorLayer::renderStroke(cachePainter, segment);
-        };
-        
-        // A reset cache holds nothing, so there is no settled content to preserve.
-        if (m_lastRenderedPointIndex <= 0) {
-            m_currentStrokeCache.fill(Qt::transparent);
-            
-            QPainter cachePainter(&m_currentStrokeCache);
-            cachePainter.setRenderHint(QPainter::Antialiasing, true);
-            cachePainter.setWorldTransform(toCache);
-            renderRange(cachePainter, 0, n - 1);
-        } else {
-            // Whatever the previous render left volatile has to be redone, along
-            // with every point added since.
-            const int redrawFrom =
-                qBound(0, m_lastRenderedPointIndex - 1 - STROKE_TAIL_VOLATILE_POINTS, n - 1);
-            const QRect tailRect = currentStrokeTailRect(redrawFrom, toCache);
-            
-            // An empty rect means the new points are off-screen; the cache only
-            // spans the viewport, so there is nothing to repaint.
-            if (!tailRect.isEmpty()) {
-                // Clearing the region also removes any older part of the stroke
-                // that crosses it, so the repaint covers every range reaching in,
-                // not just the tail.
-                const QVector<QPair<int, int>> ranges =
-                    currentStrokeRangesTouching(tailRect, toCache);
-                
-                QPainter cachePainter(&m_currentStrokeCache);
-                cachePainter.setCompositionMode(QPainter::CompositionMode_Clear);
-                cachePainter.fillRect(tailRect, Qt::transparent);
-                cachePainter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-                
-                // A hard-edged clip keeps settled pixels outside the region
-                // untouched, and the context points make the geometry inside it
-                // identical to a full render, so the two meet without a seam.
-                cachePainter.setClipRect(tailRect);
-                cachePainter.setRenderHint(QPainter::Antialiasing, true);
-                cachePainter.setWorldTransform(toCache);
-                
-                for (const QPair<int, int>& range : ranges) {
-                    renderRange(cachePainter, range.first, range.second);
-                }
-            }
-        }
-        
-        m_lastRenderedPointIndex = n;
-    }
-    
-    // Blit the cached current stroke to the viewport
-    // For semi-transparent strokes, apply the alpha here (not per-segment)
-    if (hasSemiTransparency) {
-        painter.setOpacity(strokeAlpha / 255.0);
-    }
-    painter.drawPixmap(0, 0, m_currentStrokeCache);
-    if (hasSemiTransparency) {
-        painter.setOpacity(1.0);  // Restore full opacity
-    }
-    
-    // Draw end cap at current position (always needs updating as it moves)
-    if (n >= 1) {
-        painter.save();
-        
-        // Apply same sub-pixel snap so the end cap aligns with the cached stroke body
-        painter.translate(snapTxLogical, snapTyLogical);
-        
-        painter.translate(-m_camera.pan().x() * m_camera.zoom(), -m_camera.pan().y() * m_camera.zoom());
-        painter.scale(m_camera.zoom(), m_camera.zoom());
-        
-        // For paged mode, translate to page position
-        // For edgeless, stroke points are already in document coords
-        if (!isEdgeless) {
-            painter.translate(snapOrigin);
-        }
-        
-        qreal endRadius = qMax(m_currentStroke.baseThickness * m_currentStroke.points[n - 1].pressure, 1.0) / 2.0;
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(m_currentStroke.color);
-        painter.drawEllipse(m_currentStroke.points[n - 1].pos, endRadius, endRadius);
-        
-        painter.restore();
-    }
+    // Viewport size at the device pixel ratio; the cache remembers the view
+    // it was built for and keeps its pixmap when the size still matches.
+    const qreal dpr = devicePixelRatioF();
+    const QSize physicalSize(static_cast<int>(width() * dpr),
+                             static_cast<int>(height() * dpr));
+    m_liveStroke.reset(physicalSize, dpr, m_camera.zoom(), m_camera.pan());
 }
 
 // ===== Eraser Tool (Task 2.4) =====
@@ -15796,89 +14109,6 @@ QPixmap DocumentViewport::grabOpaqueViewport()
     // fromImage() may or may not carry the ratio across; callers scale by it.
     snapshot.setDevicePixelRatio(dpr);
     return snapshot;
-}
-
-void DocumentViewport::fillBackgroundAround(QPainter& painter, const QRectF& coveredLogical)
-{
-    const QRect vp = rect();
-    
-    // Round inward: only pixels certain to be overdrawn may be skipped, so a
-    // fractional edge ends up in a band instead of becoming an unfilled seam.
-    const int left = static_cast<int>(std::ceil(coveredLogical.left()));
-    const int top = static_cast<int>(std::ceil(coveredLogical.top()));
-    const int right = static_cast<int>(std::floor(coveredLogical.left() + coveredLogical.width()));
-    const int bottom = static_cast<int>(std::floor(coveredLogical.top() + coveredLogical.height()));
-    const QRect covered = QRect(left, top, std::max(0, right - left),
-                                std::max(0, bottom - top)).intersected(vp);
-    
-    if (covered.isEmpty()) {
-        // Panned further than a full viewport: nothing survives, clear it all.
-        painter.fillRect(vp, m_backgroundColor);
-        return;
-    }
-    
-    // Top and bottom bands span the full width; the side bands cover only the
-    // remaining vertical extent. Together with `covered` these tile the
-    // viewport exactly - no overlap, no gap.
-    if (covered.top() > vp.top()) {
-        painter.fillRect(QRect(vp.left(), vp.top(), vp.width(), covered.top() - vp.top()),
-                         m_backgroundColor);
-    }
-    if (covered.bottom() < vp.bottom()) {
-        painter.fillRect(QRect(vp.left(), covered.bottom() + 1, vp.width(),
-                               vp.bottom() - covered.bottom()),
-                         m_backgroundColor);
-    }
-    if (covered.left() > vp.left()) {
-        painter.fillRect(QRect(vp.left(), covered.top(), covered.left() - vp.left(),
-                               covered.height()),
-                         m_backgroundColor);
-    }
-    if (covered.right() < vp.right()) {
-        painter.fillRect(QRect(covered.right() + 1, covered.top(),
-                               vp.right() - covered.right(), covered.height()),
-                         m_backgroundColor);
-    }
-}
-
-void DocumentViewport::drawEraserCursor(QPainter& painter)
-{
-    // Show eraser cursor for: selected eraser tool OR active hardware eraser,
-    // but only in the disc-based modes (Lasso mode uses the lasso path as
-    // feedback). Partial mode draws the same circle: its reach is the same
-    // disc, only the amount removed differs.
-    bool showCursor = (m_input.effectiveTool() == ToolType::Eraser)
-                      && eraserModeUsesDisc(m_eraserMode);
-    
-    if (!showCursor) {
-        return;
-    }
-    
-    // Only draw if pointer is currently inside the viewport
-    // m_pointerInViewport is set by enterEvent/leaveEvent for reliable tracking
-    // This fixes the issue where cursor would stay visible after pen leaves
-    if (!m_pointerInViewport) {
-        return;
-    }
-    
-    // Additional check: pointer position should be within bounds
-    // (defensive check in case enterEvent wasn't called)
-    if (!rect().contains(m_input.lastPointerPos().toPoint())) {
-        return;
-    }
-    
-    // Draw eraser circle at last pointer position (in viewport coordinates)
-    // The radius comes from the same helper hit testing uses, so the circle is
-    // the eraser disc itself. Whole-stroke mode removes a stroke once the disc
-    // touches its drawn outline (the stroke's half-width counts, see
-    // VectorStroke::containsPoint()); partial mode cuts only what the disc
-    // covers of the centre line (see VectorStroke::subtractEraserSweep()).
-    painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.setPen(QPen(Qt::gray, 1, Qt::DashLine));
-    painter.setBrush(Qt::NoBrush);
-    
-    const qreal screenRadius = eraserRadiusViewportPixels();
-    painter.drawEllipse(m_input.lastPointerPos(), screenRadius, screenRadius);
 }
 
 void DocumentViewport::finalizeEraserLasso()
@@ -18025,6 +16255,9 @@ bool DocumentViewport::benchmarkPdfVisibleReady() const
         qreal deviceScale = 0.0;
         QRectF visible;
         if (!pdfPlanInputs(page, pageIndex, &ref, &scale, &visible, &deviceScale)) {
+            if (ref.pending) {
+                return false;  // its size is still being read
+            }
             continue;  // no PDF on this page
         }
         if (!PdfTileCache::instance().planPage(pdfRequesterId(), ref, scale, pdfTileStyle(),
@@ -18123,7 +16356,7 @@ DocumentViewport::PerfContext DocumentViewport::perfContext() const
         return ctx;
     }
     
-    // Reproduce what renderPage/dispatchTileLayer would pick for the content
+    // Reproduce the tier the scene build would pick for the content
     // the user is currently looking at.
     QSizeF tileSize;
     QPointF tileOrigin;
@@ -18188,591 +16421,6 @@ DocumentViewport::chooseRenderTier(const QSizeF& tileSize,
         *outFocusRect = tileLocalViewport.intersected(tileBounds);
     }
     return m_focusCacheSuspended ? Tier::Direct : Tier::Focus;
-}
-
-void DocumentViewport::renderPage(QPainter& painter, Page* page, int pageIndex)
-{
-    if (!page || !m_document) return;
-    
-    Q_UNUSED(pageIndex);  // Used for PDF page lookup via page->pdfPageNumber
-    
-    QSizeF pageSize = page->size;
-    QRectF pageRect(0, 0, pageSize.width(), pageSize.height());
-    
-    // 1. Fill with page background color
-    painter.fillRect(pageRect, paperColorForPage(page));
-    
-    // 2. Render background based on type
-    switch (page->backgroundType) {
-        case Page::BackgroundType::None:
-            // Just the background color (already filled)
-            break;
-            
-        case Page::BackgroundType::PDF:
-            // R2 tiles: base image, placeholders and exact tiles from the
-            // app-wide PdfTileCache. Never renders on the GUI thread.
-            drawPdfBackground(painter, page, pageIndex);
-            break;
-            
-        case Page::BackgroundType::Custom:
-            // Draw custom background image
-            if (!page->customBackground.isNull()) {
-                painter.drawPixmap(pageRect.toRect(), page->customBackground);
-            }
-            break;
-            
-        case Page::BackgroundType::Grid:
-            {
-                // Draw grid lines
-                painter.setPen(QPen(page->gridColor, 1.0 / m_camera.zoom()));  // Constant line width
-                qreal spacing = page->gridSpacing;
-                
-                // Vertical lines
-                for (qreal x = spacing; x < pageSize.width(); x += spacing) {
-                    painter.drawLine(QPointF(x, 0), QPointF(x, pageSize.height()));
-                }
-                
-                // Horizontal lines
-                for (qreal y = spacing; y < pageSize.height(); y += spacing) {
-                    painter.drawLine(QPointF(0, y), QPointF(pageSize.width(), y));
-                }
-            }
-            break;
-            
-        case Page::BackgroundType::Lines:
-            {
-                // Draw horizontal ruled lines
-                painter.setPen(QPen(page->gridColor, 1.0 / m_camera.zoom()));  // Constant line width
-                qreal spacing = page->lineSpacing;
-                
-                for (qreal y = spacing; y < pageSize.height(); y += spacing) {
-                    painter.drawLine(QPointF(0, y), QPointF(pageSize.width(), y));
-                }
-            }
-            break;
-    }
-    
-    // 3. Render objects with affinity = -1 (below all stroke layers)
-    // This is for objects like pasted test paper images that should appear
-    // underneath all strokes.
-    // Phase O3.5.8: Objects with affinity -1 are tied to Layer 0, so check Layer 0 visibility
-    VectorLayer* layer0 = page->layer(0);
-    bool layer0Visible = layer0 && layer0->visible;
-    
-    // Phase O4.1: Prepare object exclude set for background snapshot capture
-    QSet<QString> objectExcludeIds;
-    if (m_skipSelectedObjectRendering) {
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (obj) objectExcludeIds.insert(obj->id);
-        }
-    }
-    const QSet<QString>* objectExcludePtr = objectExcludeIds.isEmpty() ? nullptr : &objectExcludeIds;
-    const QString suppressedTextObjectId =
-        m_inlineEditSession.active
-        && m_inlineEditSession.document == m_document
-        && m_inlineEditSession.pageIndex == pageIndex
-            ? m_inlineEditSession.objectId
-            : QString();
-    
-    page->renderObjectsWithAffinity(
-        painter, 1.0, -1, layer0Visible, objectExcludePtr,
-        suppressedTextObjectId);
-    
-    // 4. Render vector layers with ZOOM-AWARE stroke cache, interleaved with objects
-    // The cache is built at pageSize * zoom * dpr physical pixels, ensuring
-    // sharp rendering at any zoom level. The cache's devicePixelRatio is set
-    // to zoom * dpr, so Qt handles coordinate mapping correctly.
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    qreal dpr = devicePixelRatioF();
-    
-    // CR-2B-7: Check if this page has selected strokes that should be excluded
-    bool hasSelectionOnThisPage = m_lassoSelection.isValid() && 
-                                   m_lassoSelection.sourcePageIndex == pageIndex;
-    QSet<QString> excludeIds;
-    if (hasSelectionOnThisPage) {
-        excludeIds = m_lassoSelection.getSelectedIds();
-    }
-    
-    // Pre-compute the tile-local viewport and tier choice once per page;
-    // every layer on the same page gets the same tier and the same focus
-    // rect (they share size and origin).
-    const QPointF pageOrigin = pagePosition(pageIndex);
-    const QRectF tileLocalVp = visibleRect().translated(-pageOrigin);
-    QRectF focusRect;
-    const VectorLayer::RenderTier tier =
-        chooseRenderTier(pageSize, tileLocalVp, &focusRect);
-
-    for (int layerIdx = 0; layerIdx < page->layerCount(); ++layerIdx) {
-        VectorLayer* layer = page->layer(layerIdx);
-        bool layerIsVisible = layer && layer->visible;
-        
-        if (layerIsVisible) {
-            // When we won't draw from the capped pixmap this paint, free it
-            // outright - holding a 4096^2 pixmap per layer per page burns
-            // ~67 MB without serving any frame.
-            if (tier != VectorLayer::RenderTier::Capped &&
-                layer->hasStrokeCacheAllocated()) {
-                layer->releaseStrokeCache();
-            }
-
-            // CR-2B-7: If this layer contains selected strokes, render with
-            // exclusion so the originals don't double-render under the lasso
-            // overlay. The tiered excluder also gets the high-zoom path under
-            // viewport clipping (fixes the previous "DPI cap bypassed when
-            // something is selected" symptom). Both dispatchers manage their
-            // own painter save/restore, so no extra wrapping needed here.
-            if (hasSelectionOnThisPage && layerIdx == m_lassoSelection.sourceLayerIndex) {
-                layer->renderExcludingTiered(painter, excludeIds,
-                                             pageSize, m_camera.zoom(), dpr,
-                                             tier, focusRect);
-            } else {
-                layer->renderTiered(painter, pageSize, m_camera.zoom(), dpr,
-                                    tier, focusRect);
-            }
-        }
-        
-        // Phase O3.5.8: Render objects with affinity = layerIdx
-        // Objects with affinity K are tied to Layer K+1, so check visibility of Layer K+1
-        VectorLayer* nextLayer = page->layer(layerIdx + 1);
-        bool nextLayerVisible = nextLayer ? nextLayer->visible : true;  // If no next layer, show objects
-        page->renderObjectsWithAffinity(
-            painter, 1.0, layerIdx, nextLayerVisible,
-            objectExcludePtr, suppressedTextObjectId);
-    }
-    
-    // 5. Render text selection overlay (Phase A: Highlighter tool)
-    if (m_currentTool == ToolType::Highlighter) {
-        renderTextSelectionOverlay(painter, pageIndex);
-    }
-    
-    // 5b. Render PDF search match highlights
-    renderSearchMatchesOverlay(painter, pageIndex);
-    
-    // 6. Draw page border (optional, for visual separation)
-    // CUSTOMIZABLE: Page border color (theme setting)
-    // The border does not need to be redrawn every time the page is rendered. 
-    painter.setPen(QPen(QColor(180, 180, 180), 1.0 / m_camera.zoom()));  // Light gray border
-    painter.drawRect(pageRect);
-}
-
-// ===== Edgeless Mode Rendering (Phase E2) =====
-
-void DocumentViewport::renderEdgelessMode(QPainter& painter, const QRect& dirtyRect)
-{
-    if (!m_document || !m_document->isEdgeless()) return;
-    
-    // Confine the tile walk to the damaged area. Qt clips the rasterization
-    // either way, but every visible tile's background pattern, stroke layers and
-    // objects were still being walked and issued each frame - so a live stroke,
-    // whose dirty rect is a few pixels across, paid for the whole viewport.
-    // Widened slightly so rounding cannot drop a tile that just reaches in.
-    const QRectF dirtyF(dirtyRect);
-    const qreal slack = 2.0 / m_camera.zoom();
-    const QRectF dirtyDoc = QRectF(viewportToDocument(dirtyF.topLeft()),
-                                   viewportToDocument(dirtyF.bottomRight()))
-                                .adjusted(-slack, -slack, slack, slack);
-    const QRectF viewRect = visibleRect().intersected(dirtyDoc);
-    
-    // ========== TILE RENDERING STRATEGY ==========
-    // With stroke splitting, cross-tile strokes are stored as separate segments in each tile.
-    // Each segment is rendered when its tile is rendered - no margin needed for cross-tile!
-    // Small margin handles thick strokes extending slightly beyond tile boundary.
-    // CR-9: EDGELESS_STROKE_MARGIN is max expected stroke width + anti-aliasing buffer
-    
-    // Phase O1.5: Object margin - objects can extend beyond tile boundaries
-    // Calculate extra margin based on largest object in document
-    int objectMargin = m_document->maxObjectExtent();
-    
-    // Total margin is max of stroke margin and object margin
-    int totalMargin = qMax(EDGELESS_STROKE_MARGIN, objectMargin);
-    
-    // CR-5: Single tilesInRect() call - use total margin for all tiles
-    // Background pass will filter to viewRect bounds
-    // An empty viewRect means nothing damaged intersects the canvas; leaving the
-    // tile list empty skips every tile pass below while the overlays and the
-    // in-progress stroke at the end of this function still run.
-    QVector<Document::TileCoord> allTiles;
-    if (!viewRect.isEmpty()) {
-        QRectF strokeRect = viewRect.adjusted(-totalMargin, -totalMargin, totalMargin, totalMargin);
-        allTiles = m_document->tilesInRect(strokeRect);
-    }
-    
-    // Pre-calculate visible tile range for background filtering
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    int minVisibleTx = static_cast<int>(std::floor(viewRect.left() / tileSize));
-    int maxVisibleTx = static_cast<int>(std::floor(viewRect.right() / tileSize));
-    int minVisibleTy = static_cast<int>(std::floor(viewRect.top() / tileSize));
-    int maxVisibleTy = static_cast<int>(std::floor(viewRect.bottom() / tileSize));
-    
-    // Apply view transform (same as paged mode)
-    painter.save();
-    painter.translate(-m_camera.pan().x() * m_camera.zoom(), -m_camera.pan().y() * m_camera.zoom());
-    painter.scale(m_camera.zoom(), m_camera.zoom());
-    
-    // ========== PASS 1: Render backgrounds for VISIBLE tiles only ==========
-    // This ensures non-blank canvas without wasting time on off-screen tiles.
-    // For 1920x1080 viewport with 1024x1024 tiles: up to 9 tiles (3x3 worst case)
-    // 
-    // Uses Page::renderBackgroundPattern() to share grid/lines logic with Page::renderBackground().
-    // Empty tile coordinates use document defaults; existing tiles use their own settings.
-    for (const auto& coord : allTiles) {
-        // CR-5: Skip tiles outside visible rect (margin tiles are for strokes only)
-        if (coord.first < minVisibleTx || coord.first > maxVisibleTx ||
-            coord.second < minVisibleTy || coord.second > maxVisibleTy) {
-            continue;
-        }
-        
-        QPointF tileOrigin(coord.first * tileSize, coord.second * tileSize);
-        QRectF tileRect(tileOrigin.x(), tileOrigin.y(), tileSize, tileSize);
-        
-        // Check if tile exists - use its settings, otherwise use document defaults
-        Page* tile = m_document->getTile(coord.first, coord.second);
-        
-        if (tile) {
-            // Existing tile: use its background settings
-            Page::renderBackgroundPattern(
-                painter,
-                tileRect,
-                tile->backgroundColor,
-                tile->backgroundType,
-                tile->gridColor,
-                tile->gridSpacing,
-                tile->lineSpacing,
-                1.0 / m_camera.zoom()  // Constant pen width in screen pixels
-            );
-        } else {
-            // Empty tile coordinate: use document defaults
-            Page::renderBackgroundPattern(
-                painter,
-                tileRect,
-                m_document->defaultBackgroundColor,
-                m_document->defaultBackgroundType,
-                m_document->defaultGridColor,
-                m_document->defaultGridSpacing,
-                m_document->defaultLineSpacing,
-                1.0 / m_camera.zoom()  // Constant pen width in screen pixels
-            );
-        }
-    }
-    
-    // ========== PASS 2: Render objects with default affinity (-1) ==========
-    // These render BELOW all stroke layers (e.g., background images, pasted test papers)
-    renderEdgelessObjectsWithAffinity(painter, -1, allTiles);
-    
-    // ========== PASS 3: Interleaved layer strokes and objects ==========
-    // For each layer index, render strokes from all tiles, then objects with that affinity.
-    // This ensures correct z-order: Layer 0 strokes → Affinity 0 objects → Layer 1 strokes → ...
-    
-    // First, determine the maximum layer count across all visible tiles
-    int maxLayerCount = 0;
-    for (const auto& coord : allTiles) {
-        Page* tile = m_document->getTile(coord.first, coord.second);
-        if (tile) {
-            maxLayerCount = qMax(maxLayerCount, tile->layerCount());
-        }
-    }
-    
-    // Render layers interleaved with objects
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    for (int layerIdx = 0; layerIdx < maxLayerCount; ++layerIdx) {
-        // PASS 3a: Render this layer's strokes from all tiles
-        for (const auto& coord : allTiles) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile) continue;
-            
-            QPointF tileOrigin(coord.first * tileSize, coord.second * tileSize);
-            
-            painter.save();
-            painter.translate(tileOrigin);
-            renderTileLayerStrokes(painter, tile, layerIdx, coord);
-            painter.restore();
-        }
-        
-        // PASS 3b: Render objects with affinity = layerIdx
-        renderEdgelessObjectsWithAffinity(painter, layerIdx, allTiles);
-    }
-    
-    // Render text selection overlay (Highlighter tool) in edgeless mode.
-    // Cache holds document-space rects, so the active view transform maps
-    // them to the screen correctly. pageIndex = -1 signals edgeless.
-    if (m_currentTool == ToolType::Highlighter) {
-        renderTextSelectionOverlay(painter, -1);
-    }
-
-    // Render search match highlights in edgeless mode
-    renderSearchMatchesOverlayEdgeless(painter);
-
-    // Draw tile boundary grid (debug)
-    if (m_showTileBoundaries) {
-        drawTileBoundaries(painter, viewRect);
-    }
-    
-    painter.restore();
-    
-    // Render current stroke with incremental caching
-    if (m_isDrawing && !m_currentStroke.points.isEmpty() && m_activeDrawingPage >= 0) {
-        renderCurrentStrokeIncremental(painter);
-    }
-    
-    // Task 2.9: Draw straight line preview (edgeless mode)
-    if (m_isDrawingStraightLine) {
-        painter.save();
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        
-        // Edgeless: coordinates are in document space
-        QPointF vpStart = documentToViewport(m_straightLineStart);
-        QPointF vpEnd = documentToViewport(m_straightLinePreviewEnd);
-        
-        // Use current tool's color and thickness
-        QColor previewColor = (m_currentTool == ToolType::Marker) 
-                              ? m_markerColor : m_penColor;
-        qreal previewThickness = (m_currentTool == ToolType::Marker)
-                                 ? m_markerThickness : m_penThickness;
-        
-        QPen pen(previewColor, previewThickness * m_camera.zoom(), 
-                 Qt::SolidLine, Qt::RoundCap);
-        painter.setPen(pen);
-        painter.drawLine(vpStart, vpEnd);
-        
-        painter.restore();
-    }
-    
-    // Task 2.10: Draw lasso selection path (edgeless mode, regular lasso or eraser lasso)
-    // P1: Use incremental rendering for O(1) per frame instead of O(n)
-    if ((m_isDrawingLasso || m_isDrawingEraserLasso) && m_lassoPath.size() > 1) {
-        renderLassoPathIncremental(painter);
-    }
-    
-    // Task 2.10.3: Draw lasso selection (edgeless mode)
-    // P5: Skip during background snapshot capture
-    if (m_lassoSelection.isValid() && !m_skipSelectionRendering) {
-        renderLassoSelection(painter);
-    }
-    
-    // Phase O2: Draw object selection (edgeless mode)
-    // Phase O4.1: Skip during background snapshot capture
-    if ((m_currentTool == ToolType::ObjectSelect || !m_selectedObjects.isEmpty())
-        && !m_skipSelectedObjectRendering) {
-        renderObjectSelection(painter);
-    }
-}
-
-// NOTE: renderTile() was removed (CR-2) - it was dead code duplicating 
-// renderEdgelessMode() + renderTileStrokes()
-
-void DocumentViewport::dispatchTileLayer(QPainter& painter, VectorLayer* layer,
-                                         int layerIdx,
-                                         const QSizeF& tileSize,
-                                         Document::TileCoord coord, qreal dpr,
-                                         const QSet<QString>& excludeIds)
-{
-    if (!layer || !layer->visible) return;
-
-    // Tile-local viewport for the tier dispatcher. The painter is already
-    // translated to the tile origin (in document coords); we just need to
-    // express the visible rect in the same tile-local frame.
-    const int tilePx = Document::EDGELESS_TILE_SIZE;
-    const QPointF tileOrigin(coord.first * tilePx, coord.second * tilePx);
-    const QRectF tileLocalVp = visibleRect().translated(-tileOrigin);
-    QRectF focusRect;
-    const VectorLayer::RenderTier tier =
-        chooseRenderTier(tileSize, tileLocalVp, &focusRect);
-
-    if (tier != VectorLayer::RenderTier::Capped &&
-        layer->hasStrokeCacheAllocated()) {
-        layer->releaseStrokeCache();
-    }
-
-    // CR-2B-7: If there's a selection on the active layer, exclude selected
-    // strokes. The lasso source layer goes through the tiered excluder so
-    // the high-zoom path also respects the focus rect (and the previous
-    // unbounded `renderExcluding` no longer bypasses the DPI cap).
-    const bool isLassoSourceLayer =
-        !excludeIds.isEmpty() && layerIdx == m_edgelessActiveLayerIndex;
-    if (isLassoSourceLayer) {
-        layer->renderExcludingTiered(painter, excludeIds,
-                                     tileSize, m_camera.zoom(), dpr,
-                                     tier, focusRect);
-    } else {
-        layer->renderTiered(painter, tileSize, m_camera.zoom(), dpr,
-                            tier, focusRect);
-    }
-}
-
-void DocumentViewport::renderTileStrokes(QPainter& painter, Page* tile, Document::TileCoord coord)
-{
-    if (!tile) return;
-    
-    QSizeF tileSize = tile->size;
-    
-    // Render only vector layers (strokes may extend beyond tile bounds - OK!)
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    qreal dpr = devicePixelRatioF();
-    
-    // CR-2B-7: Check if this tile has selected strokes that should be excluded
-    // Note: In edgeless mode, selected strokes are stored in document coordinates,
-    // but they originated from specific tiles. We check by ID across all tiles
-    // since a selection might span multiple tiles.
-    QSet<QString> excludeIds;
-    if (m_lassoSelection.isValid()) {
-        excludeIds = m_lassoSelection.getSelectedIds();
-    }
-    
-    for (int layerIdx = 0; layerIdx < tile->layerCount(); ++layerIdx) {
-        dispatchTileLayer(painter, tile->layer(layerIdx), layerIdx,
-                          tileSize, coord, dpr, excludeIds);
-    }
-    
-    // NOTE: Objects are now rendered via renderEdgelessObjectsWithAffinity()
-    // in the multi-pass rendering loop, not here.
-    // tile->renderObjects(painter, 1.0);  // REMOVED - handled by multi-pass
-}
-
-void DocumentViewport::renderTileLayerStrokes(QPainter& painter, Page* tile,
-                                              int layerIdx,
-                                              Document::TileCoord coord)
-{
-    if (!tile) return;
-    if (layerIdx < 0 || layerIdx >= tile->layerCount()) return;
-
-    VectorLayer* layer = tile->layer(layerIdx);
-    if (!layer || !layer->visible) return;
-
-    QSizeF tileSize = tile->size;
-    qreal dpr = devicePixelRatioF();
-
-    // CR-2B-7: Check if this layer has selected strokes that should be excluded
-    QSet<QString> excludeIds;
-    if (m_lassoSelection.isValid()) {
-        excludeIds = m_lassoSelection.getSelectedIds();
-    }
-
-    dispatchTileLayer(painter, layer, layerIdx, tileSize, coord, dpr, excludeIds);
-}
-
-/**
- * @brief Render objects with a specific layer affinity across all tiles.
- * 
- * IMPORTANT (BF.4): Objects store position in tile-local coordinates.
- * The render() function internally applies obj->position, so we must ONLY
- * translate the painter to the tile origin, NOT to (tileOrigin + obj->position).
- * Otherwise position gets applied twice, causing objects to appear at 2× distance.
- * 
- * Compare with paged mode: Page::renderObjectsWithAffinity() doesn't translate
- * at all because objects are already in page-local coords and render() handles it.
- */
-void DocumentViewport::renderEdgelessObjectsWithAffinity(
-    QPainter& painter, int affinity, const QVector<Document::TileCoord>& allTiles)
-{
-    if (!m_document) return;
-    
-    // Phase O3.5.8: Check if the tied layer is visible
-    // Objects with affinity = K are tied to Layer K+1
-    // Special case: affinity = -1 is tied to Layer 0
-    int tiedLayerIndex = affinity + 1;
-    const auto& layers = m_document->edgelessLayers();
-    
-    if (tiedLayerIndex >= 0 && tiedLayerIndex < static_cast<int>(layers.size())) {
-        if (!layers[tiedLayerIndex].visible) {
-            return;  // Layer is hidden, don't render its tied objects
-        }
-    }
-    // If tiedLayerIndex is out of range (no such layer), show objects by default
-    
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    QRectF viewRect = visibleRect();
-    
-    // Iterate all loaded tiles and render objects with matching affinity
-    for (const auto& coord : allTiles) {
-        Page* tile = m_document->getTile(coord.first, coord.second);
-        if (!tile) continue;
-        
-        // Check if this tile has objects with this affinity
-        auto it = tile->objectsByAffinity.find(affinity);
-        if (it == tile->objectsByAffinity.end() || it->second.empty()) {
-            continue;
-        }
-        
-        // Calculate tile origin in document coordinates
-        QPointF tileOrigin(coord.first * tileSize, coord.second * tileSize);
-        
-        // Sort objects by zOrder within this affinity group
-        std::vector<InsertedObject*> objs = it->second;
-        std::sort(objs.begin(), objs.end(),
-                  [](InsertedObject* a, InsertedObject* b) {
-                      return a->zOrder < b->zOrder;
-                  });
-        
-        // Render each object
-        for (InsertedObject* obj : objs) {
-            if (!obj->visible) continue;
-            
-            // Phase O4.1: Skip selected objects during background snapshot capture
-            if (m_skipSelectedObjectRendering && m_selectedObjects.contains(obj)) {
-                continue;
-            }
-            
-            // Convert tile-local position to document coordinates for visibility check
-            QPointF docPos = tileOrigin + obj->position;
-            QRectF objRect(docPos, obj->size);
-            
-            // Skip if object doesn't intersect visible area (with some margin)
-            if (!objRect.intersects(viewRect.adjusted(-200, -200, 200, 200))) {
-                continue;
-            }
-            
-            // BF.4: Only translate to tile origin, NOT to docPos.
-            // The object's render() function already applies obj->position internally.
-            // If we translate to docPos AND render applies position, position gets doubled!
-            painter.save();
-            painter.translate(tileOrigin);
-            if (m_inlineEditSession.active
-                && m_inlineEditSession.document == m_document
-                && m_inlineEditSession.tileCoord == coord
-                && m_inlineEditSession.objectId == obj->id
-                && obj->type() == QLatin1String("textbox")) {
-                static_cast<TextBoxObject*>(obj)
-                    ->renderWithTextSuppressed(painter, 1.0);
-            } else {
-                obj->render(painter, 1.0);
-            }
-            painter.restore();
-        }
-    }
-}
-
-void DocumentViewport::drawTileBoundaries(QPainter& painter, QRectF viewRect)
-{
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    
-    // Calculate visible tile range
-    int minTx = static_cast<int>(std::floor(viewRect.left() / tileSize));
-    int maxTx = static_cast<int>(std::ceil(viewRect.right() / tileSize));
-    int minTy = static_cast<int>(std::floor(viewRect.top() / tileSize));
-    int maxTy = static_cast<int>(std::ceil(viewRect.bottom() / tileSize));
-    
-    // Semi-transparent dashed lines
-    painter.setPen(QPen(QColor(100, 100, 100, 100), 1.0 / m_camera.zoom(), Qt::DashLine));
-    
-    // Vertical lines
-    for (int tx = minTx; tx <= maxTx; ++tx) {
-        qreal x = tx * tileSize;
-        painter.drawLine(QPointF(x, viewRect.top()), QPointF(x, viewRect.bottom()));
-    }
-    
-    // Horizontal lines
-    for (int ty = minTy; ty <= maxTy; ++ty) {
-        qreal y = ty * tileSize;
-        painter.drawLine(QPointF(viewRect.left(), y), QPointF(viewRect.right(), y));
-    }
-    
-    // Draw origin marker (tile 0,0 corner)
-    QPointF origin(0, 0);
-    if (viewRect.contains(origin)) {
-        painter.setPen(QPen(QColor(255, 100, 100), 2.0 / m_camera.zoom()));
-        painter.drawLine(QPointF(-20 / m_camera.zoom(), 0), QPointF(20 / m_camera.zoom(), 0));
-        painter.drawLine(QPointF(0, -20 / m_camera.zoom()), QPointF(0, 20 / m_camera.zoom()));
-    }
 }
 
 qreal DocumentViewport::minZoomForEdgeless() const

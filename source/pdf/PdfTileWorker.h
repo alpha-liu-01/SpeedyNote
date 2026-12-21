@@ -46,6 +46,9 @@ struct PdfTileResult {
     QImage image;           ///< null if the render failed or was aborted
     bool aborted = false;
     double renderMs = 0.0;
+    // Page-size jobs (PdfTileKey::isPageInfo) only:
+    QVector<QSizeF> pageSizes;  ///< pages job.key.page onward; empty size = unreadable
+    int pageCount = -1;         ///< the file's page count; 0 if it cannot be opened
 };
 
 class PdfTileScheduler {
@@ -133,6 +136,8 @@ private:
     void runLoop();
     /// Render one job synchronously on the calling (pool) thread.
     static QImage render(const PdfTileJob& job, PdfRenderCancel* cancel);
+    /// Read the page sizes of a page-size job's block (pool thread).
+    static void readPageSizes(const PdfTileJob& job, PdfTileResult* result);
 
     PdfTileScheduler m_scheduler;
     std::function<void(PdfTileResult)> m_deliver;

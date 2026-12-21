@@ -894,6 +894,10 @@ set(CORE_SOURCES
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp
     source/viewport/InputRouter.cpp
+    source/core/DocumentViewportScene.cpp
+    source/viewport/QPainterCanvasRenderer.cpp
+    source/viewport/OverlayCaches.cpp
+    source/viewport/ContentResidency.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp

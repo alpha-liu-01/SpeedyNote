@@ -29,6 +29,7 @@
 #include <functional>
 
 class Document;
+struct CanvasContainer;
 
 /**
  * @brief Layout mode for page arrangement.
@@ -207,6 +208,19 @@ public:
     QRectF visibleRect() const;
     /// Pages intersecting the visible rect, ascending. O(log N + visible).
     QVector<int> visiblePages() const;
+
+    /**
+     * @brief The containers in view (R1 Q1.3), into @p out (cleared first, so
+     *        a reused vector keeps its capacity).
+     *
+     * Paged: the visible pages, ascending, at their layout positions.
+     * Edgeless: every tile coordinate overlapping @p edgelessDocRect (the
+     * visible rect if null), row by row, whether a tile exists there or not.
+     * Content pointers are left null: resolving them may load from disk, which
+     * is the scene build's business. O(log N + visible).
+     */
+    void visibleContainers(QVector<CanvasContainer>& out,
+                           const QRectF& edgelessDocRect = QRectF()) const;
 
     /// The page the view is "on": the one under the viewport centre, or the
     /// nearest visible one, or (nothing visible) the nearest by centre.

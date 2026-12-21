@@ -16,6 +16,8 @@
 #include <QThread>
 
 #include <algorithm>
+
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -297,6 +299,18 @@ void PdfTileWorker::runLoop()
 
         QElapsedTimer timer;
         timer.start();
+        if (job.key.isPageInfo()) {
+            PdfTileResult result;
+            result.job = job;
+            readPageSizes(job, &result);
+            result.aborted = cancel->isCancelled();
+            m_scheduler.finished(job.key);
+            if (m_deliver && !m_shuttingDown) {
+                result.renderMs = timer.nsecsElapsed() / 1.0e6;
+                m_deliver(std::move(result));
+            }
+            continue;
+        }
         QImage image = render(job, cancel.get());
         if (!image.isNull() && !job.key.isBase() && job.drawDpr > 0.0) {
             // Fresh image (refcount 1): only metadata changes, no pixel copy.
@@ -347,6 +361,26 @@ void PdfTileWorker::forgetPdf(const QString& path)
 int PdfTileWorker::guiThreadRenders()
 {
     return s_guiThreadRenders.load();
+}
+
+void PdfTileWorker::readPageSizes(const PdfTileJob& job, PdfTileResult* result)
+{
+    if (QThread::currentThread() == s_guiThread.load()) {
+        ++s_guiThreadRenders;  // a page-map build on the GUI thread: must never happen
+    }
+    const ThreadPdfProviders::Use use;
+    PdfProvider* provider = ThreadPdfProviders::get(job.key.path, job.pdfEpoch);
+    if (!provider || !provider->isValid()) {
+        result->pageCount = 0;  // cannot be opened: every page unavailable
+        return;
+    }
+    result->pageCount = provider->pageCount();
+    const int first = job.key.page;
+    const int last = std::min(result->pageCount, first + PdfTileCache::kPageInfoBlock);
+    result->pageSizes.reserve(std::max(0, last - first));
+    for (int page = first; page < last; ++page) {
+        result->pageSizes.append(provider->pageSize(page));
+    }
 }
 
 QImage PdfTileWorker::render(const PdfTileJob& job, PdfRenderCancel* cancel)

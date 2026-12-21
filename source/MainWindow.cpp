@@ -5464,7 +5464,7 @@ void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor
     for (int i = 0; i < doc->pageCount(); ++i) {
         Page* page = doc->page(i);
         if (page) {
-            // A PDF page draws only its raster: renderPage() takes the PDF branch
+            // A PDF page draws only its raster: the renderer takes the PDF branch
             // of the backgroundType switch and never reaches the grid/lines
             // pattern, and OCR snapping gates on backgroundIsGrid/backgroundIsLines,
             // which are both false here. So none of these settings apply to it,

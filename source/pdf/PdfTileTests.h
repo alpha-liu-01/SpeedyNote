@@ -1207,6 +1207,54 @@ inline void testReleasePdfFiles(Tally& t)
     t.check(closedAfterJob, "file handles: ...and closes it when the job ends");
 }
 
+/// R1 Phase 3: page sizes read on the workers, so the GUI thread never
+/// builds MuPDF's page map (it walks every page object of the file).
+inline void testPageSizesFromWorkers(Tally& t)
+{
+    qDebug() << "--- Page sizes from the workers ---";
+    QTemporaryDir dir;
+    const QString path = dir.filePath("synthetic.pdf");
+    if (!writeSyntheticPdf(path)) {
+        t.fail("page sizes: could not create the fixture PDF");
+        return;
+    }
+    MuPdfProvider pdf(path);  // reference sizes
+    PdfTileCache cache;
+    using Size = PdfTileCache::PageSize;
+
+    QVector<int> announced;
+    QObject::connect(&cache, &PdfTileCache::tilesReady, &cache,
+                     [&](const QString& p, int page) {
+                         if (p == path) announced.append(page);
+                     });
+
+    QSizeF size;
+    t.check(cache.pageSizePt(path, 1, &size) == Size::Pending, "page sizes: first lookup is pending");
+    const bool known = waitFor([&] { return cache.pageSizePt(path, 1, &size) == Size::Known; }, 10000);
+    t.check(known && size == pdf.pageSize(1),
+            "page sizes: the size arrives and matches the provider's");
+    t.check(announced.contains(1) && announced.contains(0),
+            "page sizes: tilesReady announces every page of the block");
+    const int jobsBefore = cache.stats().queued + cache.stats().inFlight;
+    t.check(cache.pageSizePt(path, 0, &size) == Size::Known && size == pdf.pageSize(0)
+                && cache.stats().queued + cache.stats().inFlight == jobsBefore,
+            "page sizes: the rest of the block comes with it, no new job");
+    t.check(cache.pageSizePt(path, 2, &size) == Size::Unavailable
+                && cache.pageSizePt(path, 900, &size) == Size::Unavailable,
+            "page sizes: past the last page is unavailable at once");
+
+    const QString missing = dir.filePath("missing.pdf");
+    cache.pageSizePt(missing, 0, &size);
+    t.check(waitFor([&] { return cache.pageSizePt(missing, 0, &size) == Size::Unavailable; }, 10000),
+            "page sizes: an unopenable file resolves to unavailable, not pending forever");
+
+    cache.dropPdf(path);
+    t.check(cache.pageSizePt(path, 1, &size) == Size::Pending,
+            "page sizes: dropPdf() forgets them (a replaced file is read again)");
+    waitFor([&] { return cache.pageSizePt(path, 1, &size) == Size::Known; }, 10000);
+    t.check(cache.stats().guiThreadRenders == 0, "page sizes: never read on the GUI thread");
+}
+
 /// The whole pipeline with real worker threads.
 inline void testCacheEndToEnd(Tally& t)
 {
@@ -1353,6 +1401,7 @@ inline bool runAllTests()
     testStoreEviction(t);
     testScheduler(t);
     testCacheEndToEnd(t);
+    testPageSizesFromWorkers(t);
     testReleasePdfFiles(t);
     testBigPage(t);
     testPageAffinity(t);

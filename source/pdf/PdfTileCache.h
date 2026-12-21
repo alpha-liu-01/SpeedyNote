@@ -44,6 +44,9 @@ struct PdfPageRef {
     QString pdfPath;     ///< Resolved file path.
     int pdfPage = -1;    ///< 0-based page index in that file.
     QSizeF pageSizePt;   ///< Page size in PDF points.
+    /// Path and page are known, the size is still being read by a tile worker
+    /// (PdfTileCache::pageSizePt). Not valid yet, but not "no PDF" either.
+    bool pending = false;
 
     bool isValid() const { return !pdfPath.isEmpty() && pdfPage >= 0 && !pageSizePt.isEmpty(); }
 };
@@ -68,7 +71,12 @@ struct PdfTileKey {
     int ty = -1;          ///< tile row;    -1 for the base image
     quint8 style = PdfTileStyle::Light;
 
-    bool isBase() const { return tx < 0; }
+    /// tx of a page-size job (PdfTileCache::pageSizePt): `page` is the first
+    /// page of a block. Never stored as an image.
+    static constexpr int kPageInfoTx = -2;
+
+    bool isBase() const { return tx == -1; }
+    bool isPageInfo() const { return tx == kPageInfoTx; }
     bool operator==(const PdfTileKey& o) const
     {
         return page == o.page && scaleKey == o.scaleKey && tx == o.tx && ty == o.ty
@@ -306,6 +314,27 @@ public:
      */
     void warmUp(const QString& pdfPath);
 
+    /// Pages per page-size job: one lookup covers its neighbours too. Cheap on
+    /// a worker once its page map is built (a few microseconds per page).
+    static constexpr int kPageInfoBlock = 256;
+
+    enum class PageSize {
+        Pending,      ///< Being read; tilesReady(pdfPath, page) announces it
+        Known,        ///< *sizePt holds it
+        Unavailable,  ///< Out of range, or the file cannot be opened
+    };
+
+    /**
+     * @brief Size in points of page @p pdfPage of @p pdfPath, read by a tile worker.
+     *
+     * The first lookup of a PDF builds MuPDF's page map, walking every page
+     * object (R1: 140 ms for 5,000 pages on a Celeron N4000). The workers build
+     * theirs anyway to render tiles, so the size comes from them and the GUI
+     * thread never pays for it. Pending queues the page's block (if not queued
+     * already) and announces the result with tilesReady() for each of its pages.
+     */
+    PageSize pageSizePt(const QString& pdfPath, int pdfPage, QSizeF* sizePt);
+
     Stats stats() const;
 
 signals:
@@ -322,6 +351,14 @@ private:
     std::unique_ptr<PdfTileWorker> m_worker;
     QHash<quintptr, QSize> m_viewports;
     QHash<QString, quint32> m_pdfEpochs;  ///< bumped by dropPdf(); stale results are discarded
+    /// Page sizes read by the workers, per PDF path: block index -> sizes
+    /// (an empty size marks an unreadable page), and the page count (-1 until
+    /// a worker reported it; 0 when the file could not be opened).
+    struct PageSizes {
+        int pageCount = -1;
+        QHash<int, QVector<QSizeF>> blocks;
+    };
+    QHash<QString, PageSizes> m_pageSizes;
     quint64 m_rendered = 0;
     double m_renderMsTotal = 0.0;
 };

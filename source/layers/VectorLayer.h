@@ -883,7 +883,7 @@ public:
         // renderStroke mutates pen/brush on the outer painter and never
         // restores them. Without this save/restore, the last drawn stroke's
         // brush leaks out and any later drawRect (e.g. the per-page border in
-        // DocumentViewport::renderPage) fills its area with the leaked color.
+        // QPainterCanvasRenderer::drawPage) fills its area with the leaked color.
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const VectorStroke& stroke : m_strokes) {

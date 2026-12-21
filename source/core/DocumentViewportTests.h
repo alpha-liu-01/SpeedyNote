@@ -396,6 +396,9 @@ public:
             qreal deviceScale = 0.0;
             QRectF visible;
             if (!vp.pdfPlanInputs(page, pageIndex, &ref, &scale, &visible, &deviceScale)) {
+                if (ref.pending) {
+                    return false;  // its size is still being read
+                }
                 continue;
             }
             if (!PdfTileCache::instance().planPage(vp.pdfRequesterId(), ref, scale, vp.pdfTileStyle(),
@@ -725,14 +728,15 @@ public:
             return false;
         }
 
+        // Waiting first: page sizes arrive from the tile workers
+        if (!waitPdfComplete(vp, 10000)) {
+            printf("FAILED: two-column row with two sources never completed\n");
+            return false;
+        }
         const PdfPageRef refA = vp.pdfPageRefFor(doc->page(0));
         const PdfPageRef refB = vp.pdfPageRefFor(doc->page(1));
         if (!refA.isValid() || !refB.isValid() || refA.pdfPath == refB.pdfPath || refA.pdfPage != refB.pdfPage) {
             printf("FAILED: the two sources did not resolve to two files, same page index\n");
-            return false;
-        }
-        if (!waitPdfComplete(vp, 10000)) {
-            printf("FAILED: two-column row with two sources never completed\n");
             return false;
         }
         QImage frame = vp.grab().toImage();

@@ -1,0 +1,57 @@
+#pragma once
+
+// ============================================================================
+// CanvasRenderer - draws a CanvasScene (R1 Q1.4)
+// ============================================================================
+// Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md).
+// The seam a second renderer (R4, GPU) plugs into. QPainterCanvasRenderer is
+// the only implementation in R1.
+//
+// One frame is: beginFrame, then either drawCachedFrame (a snapshot path) or
+// drawContainers, then drawLiveStroke and drawOverlays, then endFrame.
+// renderScene() runs that sequence.
+//
+// drawContainers takes the whole scene, not one container at a time: in
+// edgeless mode the z-order runs across tiles (layer 0 of every tile, then the
+// objects tied to it, then layer 1, ...), because strokes and objects reach
+// over tile edges. A per-container call could not keep that order.
+// ============================================================================
+
+#include "CanvasScene.h"
+
+class QPaintDevice;
+
+class CanvasRenderer {
+public:
+    virtual ~CanvasRenderer() = default;
+
+    virtual void beginFrame(const CanvasScene& scene, QPaintDevice* device) = 0;
+    /// Background, every container and the document-space overlays.
+    virtual void drawContainers(const CanvasScene& scene) = 0;
+    virtual void drawLiveStroke(const LiveStroke& stroke) = 0;
+    /// Viewport-space overlays, in list order.
+    virtual void drawOverlays(const OverlayList& overlays) = 0;
+    virtual void endFrame() = 0;
+
+    /// Whether this renderer draws snapshot frames (gesture and drag paths).
+    /// A renderer that redraws every frame may opt out; the viewport then
+    /// renders those frames normally.
+    virtual bool supportsSnapshots() const = 0;
+    virtual void drawCachedFrame(const SnapshotFrame& frame) = 0;
+
+    /// One complete frame.
+    void renderScene(const CanvasScene& scene, QPaintDevice* device)
+    {
+        beginFrame(scene, device);
+        if (scene.snapshot.active()) {
+            drawCachedFrame(scene.snapshot);
+        } else {
+            drawContainers(scene);
+        }
+        if (scene.liveStroke.active()) {
+            drawLiveStroke(scene.liveStroke);
+        }
+        drawOverlays(scene.viewportOverlays);
+        endFrame();
+    }
+};

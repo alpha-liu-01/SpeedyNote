@@ -37,6 +37,10 @@ enum class TouchGestureMode {
 #include "../pdf/PdfSearchEngine.h"
 #include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
 #include "../viewport/InputRouter.h"     // PointerEvent, input state
+#include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
+#include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
+#include "../viewport/ContentResidency.h"
+#include <memory>
 #include <functional>
 #include <QStack>
 #include <QMap>
@@ -297,6 +301,7 @@ class DocumentViewport : public QWidget {
     friend class ViewportGoldenTests;  // R1 golden frames (test-only)
     friend class InputRouter;          // R1 Phase 2: event routing (see the hooks below)
     friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
+    friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -2413,7 +2418,7 @@ public slots:
      * @return Normalized Y within the match's page, or -1 when unavailable
      *         (invalid page, edgeless/tile source, or degenerate page height).
      *
-     * Uses the same per-source rect conversion as renderSearchMatchesOverlay
+     * Uses the same per-source rect conversion as addSearchMatchOverlays
      * (PdfText scaled by PDF_TO_PAGE_SCALE; OcrText/TextBoxObj already page
      * coords). Reused by the scroll-bar search markers (SBS3).
      */
@@ -3185,15 +3190,9 @@ private:
     QPolygonF m_lassoPath;               ///< The lasso path being drawn
     bool m_isDrawingLasso = false;       ///< Currently drawing a lasso path
     
-    // P1: Lasso path incremental rendering cache
-    QPixmap m_lassoPathCache;            ///< Cached lasso path segments at viewport resolution
-    int m_lastRenderedLassoIdx = 0;      ///< Index of last rendered path point
-    qreal m_lassoPathCacheZoom = 0;      ///< Zoom level when cache was created
-    QPointF m_lassoPathCachePan;         ///< Pan offset when cache was created
-    qreal m_lassoPathLength = 0;         ///< Cumulative path length for dash offset
-    
+    // P1: Lasso path, drawn incrementally at viewport resolution
+    LassoPathCache m_lassoPathCache;
     void resetLassoPathCache();          ///< Creates/resets the lasso path cache
-    void renderLassoPathIncremental(QPainter& painter);  ///< Renders lasso path incrementally
     
     // P3: Selection stroke caching
     QPixmap m_selectionStrokeCache;      ///< Strokes rendered at identity transform
@@ -3202,7 +3201,6 @@ private:
     QRectF m_selectionCacheBounds;       ///< Document-space bounds of cached strokes
     
     // P4: Semi-transparent selection handling
-    bool m_selectionHasTransparency = false;  ///< Whether selection contains transparent strokes
     
     void rebuildSelectionCache();        ///< Rebuild cache with strokes at identity
     void invalidateSelectionCache();     ///< Mark cache as needing rebuild
@@ -3627,11 +3625,6 @@ private:
     void captureObjectDragBackground();
     
     /**
-     * @brief Render only the selected objects (for fast path during drag/resize).
-     */
-    void renderSelectedObjectsOnly(QPainter& painter);
-    
-    /**
      * @brief Phase O4.1.2: Pre-rendered cache of selected objects at current zoom.
      * 
      * When drag/resize starts, we render the selected objects to this pixmap
@@ -3779,20 +3772,7 @@ private:
     static constexpr qreal MIN_SCREEN_DISTANCE = 1.5;
     
     // ===== Incremental Stroke Rendering (Task 2.3) =====
-    QPixmap m_currentStrokeCache;             ///< Cache for in-progress stroke segments
-    int m_lastRenderedPointIndex = 0;         ///< Index of last point rendered to cache
-    qreal m_cacheZoom = 1.0;                  ///< Zoom level when cache was built
-    QPointF m_cachePan;                       ///< Pan offset when cache was built
-    
-    /// Trailing points whose rendered shape can still change as the stroke grows.
-    /// Catmull-Rom reads a four-point window and the outline tangent at each vertex
-    /// reads its neighbours, so appending a point disturbs the last four segments.
-    /// Everything before that is final and stays in the cache untouched.
-    static constexpr int STROKE_TAIL_VOLATILE_POINTS = 6;
-    
-    /// Points prepended to a tail redraw purely to supply curve context, so the
-    /// redrawn geometry comes out identical to what a full-stroke render produces.
-    static constexpr int STROKE_TAIL_CONTEXT_POINTS = 4;
+    LiveStrokeCache m_liveStroke;             ///< The in-progress stroke at viewport size
     
     /**
      * @brief Document units a stroke can reach past the tile that stores it.
@@ -3997,9 +3977,13 @@ private:
     void recenterHorizontally();
     
     // ===== Stroke Cache Helpers (Task 1.3.7) =====
-    
+    // ContentResidency does the work (R1 3.6); these supply the facade's
+    // hooks (inline-edit pin, dropping object references before an eviction).
+
+    ContentResidency m_residency;
+
     /**
-     * @brief Pre-load stroke caches for nearby pages.
+     * @brief Pre-load stroke caches for nearby pages, evict distant ones.
      * Call after scroll settles for smooth scrolling.
      */
     void preloadStrokeCaches();
@@ -4015,9 +3999,9 @@ private:
     /**
      * @brief Release focus caches when zoom drops below the cap threshold.
      *
-     * Called from `setZoomLevel`. Walks visible pages/tiles and frees the
-     * focus pixmap on any layer that no longer needs it (capped pixmap is
-     * sharp at this zoom). Cheap: each call is one null-check per layer.
+     * Called from `setZoomLevel`. Frees the focus pixmap on any visible page
+     * (or loaded tile) layer that no longer needs it: the capped pixmap is
+     * sharp at this zoom. Cheap: one null-check per layer.
      */
     void releaseFocusCachesBelowThreshold();
 
@@ -4218,13 +4202,6 @@ private:
     QVector<PageRelocation> relocateObjectsToCorrectPages();
     
     /**
-     * @brief Render object selection visual feedback.
-     * Draws bounding boxes, handles (for single selection), and hover highlight.
-     * @param painter The painter to render to.
-     */
-    void renderObjectSelection(QPainter& painter);
-    
-    /**
      * @brief Finalize lasso selection after path is complete.
      * Finds all strokes on the active layer that intersect with the lasso path.
      */
@@ -4245,28 +4222,10 @@ private:
     QRectF calculateSelectionBoundingBox() const;
     
     /**
-     * @brief Render the lasso selection (selected strokes, bounding box, handles).
-     * @param painter The painter to render to.
-     */
-    void renderLassoSelection(QPainter& painter);
-    
-    /**
-     * @brief Draw the selection bounding box with dashed line.
-     * @param painter The painter to render to.
-     */
-    void drawSelectionBoundingBox(QPainter& painter);
-    
-    /**
      * @brief Build transform matrix for current selection state.
      * @return Transform incorporating offset, scale, and rotation.
      */
     QTransform buildSelectionTransform() const;
-    
-    /**
-     * @brief Draw selection transform handles.
-     * @param painter The painter to render to.
-     */
-    void drawSelectionHandles(QPainter& painter);
     
     /**
      * @brief Hit test selection handles at viewport position.
@@ -4509,29 +4468,6 @@ private:
     void copySelectedTextToClipboard();
     
     /**
-     * @brief Render the text selection overlay.
-     * @param painter The painter to render to (page-transformed).
-     * @param pageIndex The page being rendered.
-     */
-    void renderTextSelectionOverlay(QPainter& painter, int pageIndex);
-    
-    /**
-     * @brief Render PDF search match highlights on a page.
-     * @param painter The painter to render to (page-transformed).
-     * @param pageIndex The page being rendered.
-     */
-    void renderSearchMatchesOverlay(QPainter& painter, int pageIndex);
-
-    /**
-     * @brief Render search match highlights for edgeless mode.
-     * 
-     * Called after tile rendering with the painter already translated to
-     * document space. Draws highlights for OcrTextTile matches, converting
-     * tile-local bounding rects to document coordinates.
-     */
-    void renderSearchMatchesOverlayEdgeless(QPainter& painter);
-    
-    /**
      * @brief Commit the current text selection as a highlight annotation.
      *
      * A highlight is no longer ink. The selection's per-line rects are
@@ -4673,38 +4609,6 @@ private:
      * Creates a transparent pixmap at viewport size for accumulating stroke segments.
      */
     void resetCurrentStrokeCache();
-    
-    /**
-     * @brief Cache pixels that a tail redraw starting at @p fromIndex may touch.
-     * @param fromIndex First point of the volatile tail.
-     * @param toCache Transform from stroke coordinates to cache (viewport) coordinates.
-     * @return Clipped to the viewport; empty when the tail is entirely off-screen.
-     */
-    QRect currentStrokeTailRect(int fromIndex, const QTransform& toCache) const;
-    
-    /**
-     * @brief Point ranges of the current stroke whose geometry can reach @p cacheRect.
-     * @param cacheRect Region about to be cleared and repainted, in cache coordinates.
-     * @param toCache Transform from stroke coordinates to cache (viewport) coordinates.
-     * @return Inclusive [first, last] index ranges, already padded with curve context
-     *         and merged, ordered by first index.
-     *
-     * Where a stroke crosses itself, clearing the tail region also destroys older
-     * settled geometry passing through it, so redrawing the tail alone leaves a
-     * hole. Every range this returns has to be repainted to restore the region.
-     */
-    QVector<QPair<int, int>> currentStrokeRangesTouching(const QRect& cacheRect,
-                                                         const QTransform& toCache) const;
-    
-    /**
-     * @brief Render the in-progress stroke to the viewport.
-     * @param painter The QPainter to render to (viewport painter, unmodified transform).
-     * 
-     * Uses VectorLayer::renderStroke() with Catmull-Rom smoothing for visual
-     * consistency with finalized strokes. The cache is re-rendered only when
-     * new points arrive; repaints without new points reuse the existing cache.
-     */
-    void renderCurrentStrokeIncremental(QPainter& painter);
     
     // ===== Eraser Tool (Task 2.4) =====
     
@@ -4901,26 +4805,6 @@ private:
     void eraseAtEdgeless(QPointF viewportPos);
     
     /**
-     * @brief Draw the eraser cursor circle at the current pointer position.
-     * @param painter The QPainter to render to (viewport coordinates).
-     */
-    void drawEraserCursor(QPainter& painter);
-    
-    /**
-     * @brief Fill the background in the bands around an already-covered rect.
-     * @param painter The QPainter to render to (viewport coordinates).
-     * @param coveredLogical Region a subsequent draw will overwrite, in logical
-     *        viewport coordinates.
-     *
-     * The gesture pan path shifts a viewport-sized cached frame, so everything
-     * except an L-shaped strip is about to be overdrawn. Clearing only that
-     * strip removes a full-surface write per frame. Fills at most four bands
-     * and allocates nothing. Rounds @p coveredLogical inward, so a fractional
-     * edge is filled rather than left as a seam.
-     */
-    void fillBackgroundAround(QPainter& painter, const QRectF& coveredLogical);
-
-    /**
      * @brief Finalize the eraser lasso gesture: delete all strokes inside the
      *        drawn region and push a single undo action.
      */
@@ -4986,17 +4870,48 @@ private:
     QVector<TileSegment> splitStrokeIntoTileSegments(const QVector<StrokePoint>& points) const;
     
     // ===== Rendering Helpers (Task 1.3.3) =====
-    
-    /**
-     * @brief Render a single page (background + content).
-     * @param painter The QPainter to render to.
-     * @param page The page to render.
-     * @param pageIndex The page index (for PDF pages).
-     * 
-     * Assumes painter is already translated to page position.
-     * Handles solid color, grid, lines, and PDF backgrounds.
-     */
-    void renderPage(QPainter& painter, Page* page, int pageIndex);
+
+    /// PDF coordinates (72 per inch) to page coordinates (96 per inch).
+    static constexpr qreal PDF_TO_PAGE_SCALE = 96.0 / 72.0;
+
+    // ----- Scene build (R1 Phase 3, DocumentViewportScene.cpp) -----
+    // paintEvent builds a CanvasScene and m_renderer draws it. The producers
+    // below describe each tool's overlay as items; Phases 4-6 move them into
+    // the tool controllers.
+
+    /// Fill @p scene for a paint of @p dirtyRect: a snapshot frame (gesture,
+    /// selection transform, object drag) or the containers and overlays.
+    void buildScene(CanvasScene& scene, const QRect& dirtyRect,
+                    ViewportPerfMonitor::FrameSampler& perfSample);
+    void buildPagedContainers(CanvasScene& scene);
+    void buildEdgelessContainers(CanvasScene& scene);
+    /// Plan a page's PDF background with the PdfTileCache (which also queues
+    /// the missing tiles for its workers).
+    void planPdfBackground(SceneContainer& sc);
+
+    void addLiveStroke(LiveStroke& out);
+    void addStraightLinePreview(OverlayList& out) const;
+    void addLassoPathOverlay(OverlayList& out);
+    /// Selected strokes (cached pixmap through the selection transform), box
+    /// and handles.
+    void addLassoSelectionOverlays(OverlayList& out);
+    /// Hover highlight, text box rubber band, geometry feedback, selection
+    /// boxes and the single-selection handles.
+    void addObjectSelectionOverlays(OverlayList& out);
+    /// The dragged objects (drag fast path), then their selection overlays.
+    void addSelectedObjectsOverlays(OverlayList& out);
+    void addEraserCursorOverlay(OverlayList& out) const;
+    /// Text selection rects (and adjust-mode carets) for @p pageIndex, in
+    /// page coordinates; -1 for edgeless, in document coordinates.
+    void addTextSelectionOverlays(OverlayList& out, int pageIndex) const;
+    void addSearchMatchOverlays(OverlayList& out, int pageIndex) const;
+    void addSearchMatchOverlaysEdgeless(OverlayList& out) const;
+    /// Debug tile grid and origin marker, document coordinates.
+    void addTileBoundaryOverlays(OverlayList& out, const QRectF& viewRect) const;
+
+    CanvasScene m_scene;                        ///< Reused every frame
+    std::unique_ptr<CanvasRenderer> m_renderer; ///< QPainterCanvasRenderer
+    QVector<CanvasContainer> m_containerScratch;  ///< Reused for visibleContainers()
     
     // ===== PDF tiles (R2) =====
 
@@ -5004,7 +4919,9 @@ private:
     quint8 pdfTileStyle() const;
 
     /// Resolve a PDF-backed page to its file page (cached; invalid if the
-    /// page has no PDF or its source cannot be resolved).
+    /// page has no PDF or its source cannot be resolved). The page size comes
+    /// from the tile workers: until it arrives the ref is `pending` (path and
+    /// page set, not valid), and tilesReady() repaints the page when it does.
     PdfPageRef pdfPageRefFor(const Page* page) const;
 
     /// Inputs for PdfTileCache::planPage() for one visible page: the render
@@ -5012,9 +4929,6 @@ private:
     /// device pixels, and the page-local device-pixel scale (zoom x DPR).
     bool pdfPlanInputs(const Page* page, int pageIndex, PdfPageRef* ref, qreal* scale,
                        QRectF* visibleDevice, qreal* deviceScale) const;
-
-    /// Draw a page's PDF background from tiles (renderPage, page-local painter).
-    void drawPdfBackground(QPainter& painter, const Page* page, int pageIndex);
 
     /// Queue base images for the visible pages +-2 (+-4 two-column) (Q1.4).
     void requestNeighbourPdfBases();
@@ -5048,18 +4962,6 @@ private:
     Document::TileCoord m_edgelessDrawingTile = {0, 0};
     
     /**
-     * @brief Render the edgeless canvas (tiled architecture).
-     * @param painter The QPainter to render to.
-     */
-    /**
-     * @brief Render the edgeless (tiled) canvas.
-     * @param painter Viewport painter, untransformed.
-     * @param dirtyRect Damaged region in viewport coordinates; the tile walk is
-     *        confined to the tiles it touches.
-     */
-    void renderEdgelessMode(QPainter& painter, const QRect& dirtyRect);
-
-    /**
      * @brief Pick a render tier for one page or tile in the current paint.
      * @param tileSize Size of the page or tile in logical units.
      * @param tileLocalViewport The viewport's visible rect in page/tile-local
@@ -5077,72 +4979,6 @@ private:
     VectorLayer::RenderTier chooseRenderTier(const QSizeF& tileSize,
                                              const QRectF& tileLocalViewport,
                                              QRectF* outFocusRect) const;
-    
-    /**
-     * @brief Render a single tile's strokes and objects.
-     * @deprecated Use renderTileLayerStrokes() for proper layer interleaving.
-     * Renders only the strokes/objects of a tile (no background).
-     * Used when backgrounds are pre-rendered for the entire visible area.
-     * @param painter The QPainter to render to (already translated to tile origin).
-     * @param tile The tile (Page) to render.
-     * @param coord The tile coordinate (for debugging).
-     */
-    void renderTileStrokes(QPainter& painter, Page* tile, Document::TileCoord coord);
-    
-    /**
-     * @brief Render a single layer's strokes from a tile.
-     * Used for multi-pass edgeless rendering with layer-interleaved objects.
-     * @param painter The QPainter to render to (already translated to tile origin).
-     * @param tile The tile (Page) to render from.
-     * @param layerIdx The layer index to render.
-     * @param coord The tile coordinate (used to compute tile-local viewport
-     *              for the focus-cache tier dispatcher).
-     */
-    void renderTileLayerStrokes(QPainter& painter, Page* tile, int layerIdx,
-                                Document::TileCoord coord);
-
-    /**
-     * @brief Shared dispatch for one edgeless layer at a chosen render tier.
-     *
-     * Called by both `renderTileStrokes` (whole-tile loop) and
-     * `renderTileLayerStrokes` (single-layer call) so the focus-cache /
-     * direct / capped tier choice is identical between the two paths.
-     *
-     * @param painter Painter, already translated to tile origin.
-     * @param layer Layer to render.
-     * @param layerIdx Layer index (used for the lasso-source-layer check).
-     * @param tileSize Tile size in logical units.
-     * @param coord Tile coordinate (for tile origin computation).
-     * @param dpr Device pixel ratio.
-     * @param excludeIds Stroke IDs to exclude (lasso selection).
-     */
-    void dispatchTileLayer(QPainter& painter, VectorLayer* layer, int layerIdx,
-                           const QSizeF& tileSize, Document::TileCoord coord,
-                           qreal dpr, const QSet<QString>& excludeIds);
-    
-    /**
-     * @brief Render objects with a specific affinity from all loaded tiles.
-     * This enables layer-interleaved rendering for edgeless mode:
-     * - renderEdgelessObjectsWithAffinity(-1) → objects below all strokes
-     * - renderEdgelessObjectsWithAffinity(0)  → objects above Layer 0
-     * - renderEdgelessObjectsWithAffinity(1)  → objects above Layer 1
-     * 
-     * Objects are rendered at document coordinates, allowing them to
-     * extend across tile boundaries without clipping.
-     * 
-     * @param painter The QPainter to render to (in document coordinates).
-     * @param affinity The layer affinity value to render.
-     * @param allTiles The list of all tiles to check for objects.
-     */
-    void renderEdgelessObjectsWithAffinity(QPainter& painter, int affinity, 
-                                            const QVector<Document::TileCoord>& allTiles);
-    
-    /**
-     * @brief Draw tile boundary grid lines for debugging.
-     * @param painter The QPainter to render to.
-     * @param viewRect The visible rectangle in document coordinates.
-     */
-    void drawTileBoundaries(QPainter& painter, QRectF viewRect);
     
     /**
      * @brief Calculate minimum zoom for edgeless mode.

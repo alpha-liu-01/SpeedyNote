@@ -9,7 +9,11 @@ Pixel-exact frames of fixed synthetic scenes, used to prove that the R1 split of
 - Regenerate: `SPEEDYNOTE_GEN_GOLDEN=1 speedynote --test-viewport-golden`. Only do
   this for an intended visual change, and say why in the commit message.
 - Baselines generated at `r1-base` (commit after `35bd35c`) on Linux,
-  `QT_QPA_PLATFORM=offscreen`, Qt 6.10, MuPDF 1.27.
+  `QT_QPA_PLATFORM=offscreen`, Qt 6.10, MuPDF 1.27. The overlay and snapshot
+  scenes added in R1 Phase 3 (`overlays_*`, `object_feedback`,
+  `textbox_selection`, `text_adjust`, `lasso_zoomed`, `live_marker`,
+  `gesture_*`, `selection_transform`, `object_drag*`) were generated at the
+  Phase 2 commit (`5ec6010`), before the renderer moved, on the same setup.
 - Text boxes use system fonts, so the baselines are machine-specific. On another
   machine, regenerate at the same commit first, then compare after your change.
   `SPEEDYNOTE_GOLDEN_DIR` points the test at another directory.

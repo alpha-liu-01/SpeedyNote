@@ -515,7 +515,7 @@ bool Page::updateObjectAffinity(const QString& id, int newAffinity)
 
 /**
  * @deprecated This method renders objects AFTER all layers, bypassing the affinity system.
- * Use DocumentViewport::renderPage() which calls renderObjectsWithAffinity() for proper
+ * The viewport renderer (QPainterCanvasRenderer::drawPage) calls renderObjectsWithAffinity() for proper
  * interleaved rendering based on layer affinity.
  * 
  * This method is kept for backward compatibility but should not be used for main rendering.

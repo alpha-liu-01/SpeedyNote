@@ -1,9 +1,13 @@
 #include "ViewportCamera.h"
 
+#include "CanvasContainer.h"
+
 #include "../core/Document.h"
 #include "../core/Page.h"
 
 #include <QLineF>
+
+#include <cmath>
 
 #include <limits>
 
@@ -690,6 +694,45 @@ QVector<int> ViewportCamera::visiblePages() const
 
     // Unreachable with a valid layout (it has one entry per page).
     return result;
+}
+
+void ViewportCamera::visibleContainers(QVector<CanvasContainer>& out,
+                                       const QRectF& edgelessDocRect) const
+{
+    out.clear();
+    if (!m_document) {
+        return;
+    }
+
+    if (m_document->isEdgeless()) {
+        // Same tile range as Document::tilesInRect(), without its allocation
+        const QRectF r = edgelessDocRect.isNull() ? visibleRect() : edgelessDocRect;
+        const int tileSize = Document::EDGELESS_TILE_SIZE;
+        const int minTx = static_cast<int>(std::floor(r.left() / tileSize));
+        const int maxTx = static_cast<int>(std::floor(r.right() / tileSize));
+        const int minTy = static_cast<int>(std::floor(r.top() / tileSize));
+        const int maxTy = static_cast<int>(std::floor(r.bottom() / tileSize));
+        for (int ty = minTy; ty <= maxTy; ++ty) {
+            for (int tx = minTx; tx <= maxTx; ++tx) {
+                CanvasContainer c;
+                c.kind = CanvasContainer::Kind::Tile;
+                c.tile = {tx, ty};
+                c.originDoc = QPointF(tx * tileSize, ty * tileSize);
+                c.size = QSizeF(tileSize, tileSize);
+                out.append(c);
+            }
+        }
+        return;
+    }
+
+    for (int pageIndex : visiblePages()) {
+        CanvasContainer c;
+        c.kind = CanvasContainer::Kind::Page;
+        c.pageIndex = pageIndex;
+        c.originDoc = pagePosition(pageIndex);
+        c.size = m_document->pageSizeAt(pageIndex);  // metadata: never loads the page
+        out.append(c);
+    }
 }
 
 int ViewportCamera::currentPageForView() const
