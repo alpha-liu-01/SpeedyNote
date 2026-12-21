@@ -143,7 +143,6 @@ private:
     void snapshotLayer(Page* container, int layerIndex, int pageIndex,
                        Document::TileCoord tile, bool edgeless);
     UndoAction buildPartialUndo(const QVector<LayerSnapshot>& snapshots) const;
-    void markOcrDirtyTiles(const UndoAction& action);
 
     /// Viewport rect covering a document rect, padded, clamped to the widget.
     QRectF docRectToViewportRect(const QRectF& docRect, qreal padPx = 0.0) const;

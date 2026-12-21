@@ -274,17 +274,6 @@ void EraserController::resetLassoPathCache()
                            dpr, camera().zoom(), camera().pan());
 }
 
-void EraserController::markOcrDirtyTiles(const UndoAction& action)
-{
-    if (!document() || !document()->isEdgeless()) return;
-    for (const auto& seg : action.segments)
-        m_services.markOcrDirtyTile(seg.tileCoord);
-    for (const auto& seg : action.removedSegments)
-        m_services.markOcrDirtyTile(seg.tileCoord);
-    for (const auto& seg : action.addedSegments)
-        m_services.markOcrDirtyTile(seg.tileCoord);
-}
-
 // ============================================================================
 // Erasing (moved from DocumentViewport)
 // ============================================================================
@@ -701,7 +690,7 @@ void EraserController::eraseAtEdgeless(QPointF viewportPos)
     }
 
     if (!undoAction.segments.isEmpty()) {
-        markOcrDirtyTiles(undoAction);
+        m_services.markOcrDirtyTiles(undoAction);
         recordUndo(undoAction);
         m_services.notify(ViewportEvent::StrokesChanged);
         m_services.notify(ViewportEvent::DocumentModified);
@@ -846,7 +835,7 @@ void EraserController::finalizeLasso()
     }
 
     if (!undoAction.segments.isEmpty()) {
-        markOcrDirtyTiles(undoAction);
+        m_services.markOcrDirtyTiles(undoAction);
         // A lasso is one entry per release by construction; it is not part of
         // the pointer-move eraser buffer.
         m_services.undoSink().push(undoAction);

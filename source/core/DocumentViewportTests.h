@@ -10,6 +10,7 @@
 #include "DocumentViewport.h"
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
+#include "../viewport/tools/LassoController.h"
 #include "DarkModeUtils.h"
 #include "Document.h"
 #include "ObjectConstraints.h"
@@ -1108,13 +1109,13 @@ public:
         // ----- An in-progress lasso keeps going outside the page -----
         viewport.setCurrentTool(ToolType::Lasso);
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, onPage));
-        if (!viewport.m_isDrawingLasso)
+        if (!viewport.m_lassoTool->m_isDrawingLasso)
             return fail("lasso press on a page did not start a path");
-        const int lassoPointsOnPage = viewport.m_lassoPath.size();
+        const int lassoPointsOnPage = viewport.m_lassoTool->m_lassoPath.size();
         viewport.handlePointerEvent(makeEvent(PointerEvent::Move, farOffPage));
         if (viewport.m_input.m_offPagePanArmed)
             return fail("an in-progress lasso was hijacked by the off-page pan");
-        if (viewport.m_lassoPath.size() <= lassoPointsOnPage)
+        if (viewport.m_lassoTool->m_lassoPath.size() <= lassoPointsOnPage)
             return fail("lasso path did not continue outside the page");
         viewport.handlePointerEvent(makeEvent(PointerEvent::Release, farOffPage));
 

@@ -20,6 +20,7 @@
 // ============================================================================
 
 #include "DocumentViewport.h"
+#include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/PenController.h"
 #include "Document.h"
 #include "Page.h"
@@ -403,7 +404,7 @@ private:
         }
         view.handlePointerEvent(pointer(view, PointerEvent::Release, toView(corners[4])));
         frame(view, 1.0, QPointF(-20, -20));
-        return view.m_lassoSelection.isValid();
+        return view.m_lassoTool->m_lassoSelection.isValid();
     }
 
     static QImage objectSelectionScene()
@@ -503,9 +504,9 @@ private:
         view.m_penTool->m_straightLineStart = QPointF(100, 560);
         view.m_penTool->m_straightLinePreviewEnd = QPointF(520, 610);
 
-        view.m_isDrawingLasso = true;
-        view.m_lassoSelection.sourcePageIndex = 0;
-        view.m_lassoPath << QPointF(420, 60) << QPointF(560, 70) << QPointF(600, 160)
+        view.m_lassoTool->m_isDrawingLasso = true;
+        view.m_lassoTool->m_lassoSelection.sourcePageIndex = 0;
+        view.m_lassoTool->m_lassoPath << QPointF(420, 60) << QPointF(560, 70) << QPointF(600, 160)
                          << QPointF(520, 250) << QPointF(430, 200);
 
         PdfSearchMatch ocr;
@@ -528,7 +529,7 @@ private:
 
         const QImage image = shot(view);
         view.m_penTool->m_isDrawingStraightLine = false;
-        view.m_isDrawingLasso = false;
+        view.m_lassoTool->m_isDrawingLasso = false;
         view.m_dropIndicatorActive = false;
         return image;
     }
@@ -703,13 +704,13 @@ private:
         if (!lassoSelect(view)) {
             return QImage();
         }
-        view.m_isTransformingSelection = true;
-        view.captureSelectionBackground();
-        view.m_lassoSelection.rotation = 12.0;
-        view.m_lassoSelection.offset = QPointF(30, 20);
-        const QImage image = view.m_selectionBackgroundSnapshot.isNull() ? QImage() : shot(view);
-        view.m_isTransformingSelection = false;
-        view.m_selectionBackgroundSnapshot = QPixmap();
+        view.m_lassoTool->m_isTransformingSelection = true;
+        view.m_lassoTool->captureSelectionBackground();
+        view.m_lassoTool->m_lassoSelection.rotation = 12.0;
+        view.m_lassoTool->m_lassoSelection.offset = QPointF(30, 20);
+        const QImage image = view.m_lassoTool->m_selectionBackgroundSnapshot.isNull() ? QImage() : shot(view);
+        view.m_lassoTool->m_isTransformingSelection = false;
+        view.m_lassoTool->m_selectionBackgroundSnapshot = QPixmap();
         return image;
     }
 

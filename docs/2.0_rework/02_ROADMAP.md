@@ -106,6 +106,8 @@ structure would mean rewriting the same code twice.
     - Phase 4 is done: tool controllers. Every tool goes through the router and
       a controller; Pen/Marker, Pan and Eraser have their own, and the
       remaining tools are wrapped by a legacy controller until Phases 5-6.
+    - Phase 5 is done: the Lasso tool has its own controller (selection,
+      transform, recolour, clipboard and their overlays).
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.

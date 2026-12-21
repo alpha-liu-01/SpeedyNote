@@ -12,6 +12,7 @@
 // ============================================================================
 
 #include "tools/EraserController.h"
+#include "tools/LassoController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
 #include "../core/Document.h"
@@ -40,6 +41,10 @@ public:
             {"pan: drag, cursor, tool switch ends the drag", testPanController},
             {"straight line: preview, stroke, cancel", testStraightLine},
             {"settings live in the controllers", testSettings},
+            {"lasso: move by dragging, applied on tool switch, undoable", testLassoMoveAndApply},
+            {"lasso: copy, paste in another view, cut", testLassoClipboard},
+            {"lasso: recolour, and undo/redo keep the selection in step", testLassoRecolor},
+            {"lasso: off-page claim and tap, escape mid-path", testLassoOffPageAndEscape},
         };
         int passed = 0;
         int failed = 0;
@@ -133,6 +138,21 @@ private:
         return s;
     }
 
+    /// Draw a lasso around the page rect @p r (a closed path, 6 samples per side).
+    static void lassoAround(Fixture& f, const QRectF& r)
+    {
+        const QPointF corners[] = {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(),
+                                   r.topLeft()};
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, corners[0]));
+        for (int c = 1; c < 5; ++c) {
+            for (int s = 1; s <= 6; ++s) {
+                f.view->handlePointerEvent(f.event(
+                    PointerEvent::Move, corners[c - 1] + (corners[c] - corners[c - 1]) * (s / 6.0)));
+            }
+        }
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
+    }
+
     // ----- Routing -----
 
     static bool testSequenceOwnership()
@@ -150,7 +170,7 @@ private:
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(250, 120)));
         check(!f.view->m_penTool->isDrawing(), "the release finished the stroke");
         check(f.layer()->strokeCount() == before + 1, "the stroke was kept");
-        check(!f.view->m_isDrawingLasso, "the lasso never started");
+        check(!f.view->m_lassoTool->m_isDrawingLasso, "the lasso never started");
         check(!f.view->m_input.pointerActive(), "the sequence ended");
         return true;
     }
@@ -183,7 +203,7 @@ private:
         f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
 
         // Pen: copy does nothing (no clipboard content appears)
-        f.view->s_clipboard.clear();
+        LassoController::s_clipboard.clear();
         f.view->setCurrentTool(ToolType::Pen);
         f.view->handleCopyAction();
         check(!f.view->hasStrokesInClipboard(), "copy under the Pen is a no-op");
@@ -199,18 +219,18 @@ private:
             }
         }
         f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
-        check(f.view->m_lassoSelection.isValid(), "the lasso selected the stroke");
+        check(f.view->m_lassoTool->m_lassoSelection.isValid(), "the lasso selected the stroke");
         f.view->handleCopyAction();
         check(f.view->hasStrokesInClipboard(), "copy under the Lasso fills the clipboard");
         f.view->handleDeleteAction();
-        check(!f.view->m_lassoSelection.isValid() && f.layer()->strokeCount() == 0,
+        check(!f.view->m_lassoTool->m_lassoSelection.isValid() && f.layer()->strokeCount() == 0,
               "delete under the Lasso removes the selection");
 
         // The off-page claim follows the tool too: Pen claims nothing
         f.view->setCurrentTool(ToolType::Pen);
         check(!f.view->toolClaimsOffPagePress(f.event(PointerEvent::Press, QPointF(-200, -200))),
               "the Pen claims no off-page press");
-        f.view->s_clipboard.clear();
+        LassoController::s_clipboard.clear();
         return true;
     }
 
@@ -228,7 +248,7 @@ private:
         f.view->m_positionPairing.active = true;
 
         check(f.view->handleEscapeKey(), "first escape is handled");
-        check(!f.view->m_lassoSelection.isValid() && f.view->m_positionPairing.active,
+        check(!f.view->m_lassoTool->m_lassoSelection.isValid() && f.view->m_positionPairing.active,
               "the lasso selection goes before the pairing");
         check(f.view->handleEscapeKey() && !f.view->m_positionPairing.active,
               "the second escape ends the pairing");
@@ -274,8 +294,19 @@ private:
         eraser.m_isDrawingLasso = true;
         eraser.m_lassoPageIndex = 0;
         eraser.m_lassoPath << QPointF(400, 300) << QPointF(500, 320) << QPointF(450, 380);
-        // Within a slot the controllers keep a fixed order (pen, legacy,
-        // eraser): a straight line preview, were one in progress, comes first
+        // Within a slot the controllers keep a fixed order (pen, lasso,
+        // legacy, eraser): a straight line preview, were one in progress,
+        // comes first, then the Lasso tool's own path
+        LassoController& lasso = *f.view->m_lassoTool;
+        lasso.m_isDrawingLasso = true;
+        lasso.m_lassoPath << QPointF(350, 300) << QPointF(420, 310) << QPointF(380, 360);
+        // An object selected too: its box comes after the lasso selection
+        auto image = std::make_unique<ImageObject>();
+        image->position = QPointF(500, 100);
+        image->size = QSizeF(80, 60);
+        InsertedObject* obj = image.get();
+        f.doc->page(0)->addObject(std::move(image));
+        f.view->m_selectedObjects.append(obj);
         PenController& pen = *f.view->m_penTool;
         pen.m_isDrawingStraightLine = true;
         pen.m_straightLinePageIndex = 0;
@@ -286,14 +317,16 @@ private:
         ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
         f.view->buildScene(scene, f.view->rect(), sampler);
         const OverlayList& items = scene.viewportOverlays;
-        int eraserPath = -1, selectionBlit = -1, cursor = -1, straightLine = -1;
+        int eraserPath = -1, selectionBlit = -1, cursor = -1, straightLine = -1, lassoPath = -1;
         for (int i = 0; i < items.size(); ++i) {
             const OverlayItem& it = items.at(i);
             if (it.kind == OverlayItem::Kind::Line && straightLine < 0)
                 straightLine = i;
             if (it.kind == OverlayItem::Kind::Pixmap && it.pixmap == &eraser.m_lassoPathCache.pixmap())
                 eraserPath = i;
-            if (it.kind == OverlayItem::Kind::Pixmap && it.pixmap == &f.view->m_selectionStrokeCache)
+            if (it.kind == OverlayItem::Kind::Pixmap && it.pixmap == &lasso.m_lassoPathCache.pixmap())
+                lassoPath = i;
+            if (it.kind == OverlayItem::Kind::Pixmap && it.pixmap == &f.view->m_lassoTool->m_selectionStrokeCache)
                 selectionBlit = i;
             if (it.kind == OverlayItem::Kind::Ellipse && it.centre == QPointF(500, 400))
                 cursor = i;
@@ -304,7 +337,23 @@ private:
         check(straightLine >= 0 && straightLine < eraserPath,
               "within a slot, the pen's overlay comes before the eraser's");
         check(cursor == items.size() - 1, "the eraser cursor is on top");
+        check(straightLine < lassoPath && lassoPath < eraserPath,
+              QStringLiteral("the lasso path is between the pen's and the eraser's (%1, %2, %3)")
+                  .arg(straightLine).arg(lassoPath).arg(eraserPath));
+        // The lasso selection's items, then the object selection's
+        OverlayList lassoItems, legacyItems;
+        lasso.contributeOverlays(lassoItems, ToolController::OverlaySlot::Selection);
+        f.view->legacyContributeOverlays(legacyItems, ToolController::OverlaySlot::Selection);
+        const int firstLegacy = selectionBlit + int(lassoItems.size());
+        check(!legacyItems.isEmpty() && firstLegacy < items.size()
+                  && items.at(firstLegacy).kind == legacyItems.first().kind
+                  && items.at(firstLegacy).polygon == legacyItems.first().polygon
+                  && items.at(firstLegacy).rect == legacyItems.first().rect,
+              "the object selection follows the lasso selection");
 
+        f.view->m_selectedObjects.clear();
+        lasso.m_isDrawingLasso = false;
+        lasso.m_lassoPath.clear();
         eraser.m_isDrawingLasso = false;
         pen.m_isDrawingStraightLine = false;
         f.view->m_input.m_hardwareEraserActive = false;
@@ -393,6 +442,149 @@ private:
         check(!f.view->m_eraserTool->isDrawingLasso() && !f.view->m_input.pointerActive(),
               "a mode change drops the lasso and the sequence");
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(100, 100)));
+        return true;
+    }
+
+    // ----- Lasso -----
+
+    static bool testLassoMoveAndApply()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        QVector<bool> selectionSignals;
+        QObject::connect(f.view.get(), &DocumentViewport::lassoSelectionChanged,
+                         [&](bool has) { selectionSignals.append(has); });
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        LassoController& lasso = *f.view->m_lassoTool;
+        check(lasso.hasSelection() && selectionSignals == QVector<bool>{true},
+              "the selection exists and was announced");
+
+        // Drag the inside of the box by (50, 80)
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(200, 110)));
+        check(lasso.m_isTransformingSelection && lasso.m_transformHandle == LassoController::HandleHit::Inside,
+              "a press inside the box starts a move");
+        check(!lasso.m_selectionBackgroundSnapshot.isNull(), "the background was captured");
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(250, 190)));
+        {
+            CanvasScene scene;
+            ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
+            f.view->buildScene(scene, f.view->rect(), sampler);
+            check(scene.snapshot.pixmap == &lasso.m_selectionBackgroundSnapshot,
+                  "frames during the drag are the snapshot");
+        }
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(250, 190)));
+        check(!lasso.m_isTransformingSelection && !f.view->m_input.pointerActive(),
+              "the release ends the drag and the sequence");
+        check(qAbs(lasso.selection().offset.x() - 50) < 0.01 && qAbs(lasso.selection().offset.y() - 80) < 0.01,
+              "the move is pending in the selection");
+        check(f.layer()->strokes().first().points.first().pos == QPointF(100, 100),
+              "the layer is untouched until the selection is released");
+
+        const int undoBefore = f.view->m_undoStack.size();
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!lasso.hasSelection() && selectionSignals == (QVector<bool>{true, false}),
+              "leaving the tool releases the selection");
+        check(f.layer()->strokeCount() == 1
+                  && f.layer()->strokes().first().points.first().pos == QPointF(150, 180),
+              "leaving the tool writes the move");
+        check(f.view->m_undoStack.size() == undoBefore + 1, "as one undo entry");
+        f.view->undo();
+        check(f.layer()->strokeCount() == 1
+                  && f.layer()->strokes().first().points.first().pos == QPointF(100, 100),
+              "undo puts the stroke back");
+        return true;
+    }
+
+    static bool testLassoClipboard()
+    {
+        LassoController::s_clipboard.clear();
+        Fixture a;
+        Fixture b;
+        a.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        QVector<bool> clipboardSignals;
+        QObject::connect(a.view.get(), &DocumentViewport::strokeClipboardChanged,
+                         [&](bool has) { clipboardSignals.append(has); });
+        a.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(a, QRectF(80, 80, 240, 60));
+        a.view->copyLassoSelection();
+        check(clipboardSignals == QVector<bool>{true} && b.view->hasStrokesInClipboard(),
+              "copy fills the clipboard every view shares");
+
+        b.view->setCurrentTool(ToolType::Lasso);
+        b.view->handlePasteAction();
+        const int page = b.view->currentPageIndex();
+        VectorLayer* target = b.layer(page);
+        check(target->strokeCount() == 1, "paste adds the stroke in the other view");
+        if (target->strokeCount() == 1) {
+            const VectorStroke& pasted = target->strokes().first();
+            const QPointF expected = b.view->viewportToDocument(QPointF(400, 300))
+                                     - b.view->pagePosition(page);
+            check(QLineF(pasted.boundingBox.center(), expected).length() < 1.0,
+                  "centred in the view");
+            check(pasted.id != a.layer()->strokes().first().id, "with a new id");
+        }
+
+        a.view->cutLassoSelection();
+        check(a.layer()->strokeCount() == 0 && !a.view->hasLassoSelection(),
+              "cut removes the selection");
+        LassoController::s_clipboard.clear();
+        return true;
+    }
+
+    static bool testLassoRecolor()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        LassoController& lasso = *f.view->m_lassoTool;
+        f.view->grab();
+        check(!lasso.m_selectionCacheDirty, "the selection cache is built");
+
+        const QColor red(255, 0, 0);
+        f.view->recolorLassoSelection(red);
+        check(f.layer()->strokes().first().color == red
+                  && lasso.selection().selectedStrokes.first().color == red,
+              "recolour changes the layer and the selection");
+        check(lasso.hasSelection() && lasso.m_selectionCacheDirty, "the selection stays, repainted");
+
+        f.view->grab();
+        f.view->undo();
+        check(f.layer()->strokes().first().color == Qt::black
+                  && lasso.selection().selectedStrokes.first().color == Qt::black,
+              "undo restores the colour in the selection too");
+        check(lasso.m_selectionCacheDirty, "undo repaints the selection");
+        f.view->redo();
+        check(lasso.selection().selectedStrokes.first().color == red, "redo recolours the selection");
+        return true;
+    }
+
+    static bool testLassoOffPageAndEscape()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        LassoController& lasso = *f.view->m_lassoTool;
+        const QRectF box = lasso.selection().boundingBox;
+
+        PointerEvent onHandle = f.event(PointerEvent::Press, box.topLeft());
+        check(f.view->toolClaimsOffPagePress(onHandle), "a handle claims the press");
+        PointerEvent away = f.event(PointerEvent::Press, QPointF(-300, -300));
+        check(!f.view->toolClaimsOffPagePress(away), "empty space does not");
+
+        f.view->handleOffPagePanTap(Qt::NoModifier);
+        check(!lasso.hasSelection() && f.layer()->strokeCount() == 1, "a tap drops the selection");
+
+        // Escape abandons a path being drawn; the late release still ends the sequence
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(80, 80)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(200, 90)));
+        check(lasso.gestureInFlight() && f.view->toolGestureInFlight(), "the path is in flight");
+        check(f.view->handleEscapeKey() && !lasso.m_isDrawingLasso, "escape drops the path");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(200, 90)));
+        check(!f.view->m_input.pointerActive() && !lasso.hasSelection(),
+              "the release ends the sequence and selects nothing");
         return true;
     }
 };

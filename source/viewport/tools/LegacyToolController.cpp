@@ -33,6 +33,11 @@ bool LegacyToolController::claimsOffPagePress(const PointerEvent& pe) const
     return m_host.legacyClaimsOffPagePress(pe);
 }
 
+void LegacyToolController::offPageTap(Qt::KeyboardModifiers modifiers)
+{
+    m_host.legacyOffPageTap(modifiers);
+}
+
 void LegacyToolController::contributeOverlays(OverlayList& out, OverlaySlot slot)
 {
     m_host.legacyContributeOverlays(out, slot);

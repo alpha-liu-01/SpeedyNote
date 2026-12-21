@@ -11,7 +11,9 @@
 
 #include "../core/Document.h"  // Document::TileCoord
 #include "../core/ToolType.h"
+#include "../core/UndoAction.h"
 
+#include <QPixmap>
 #include <QPointF>
 #include <QRect>
 
@@ -26,6 +28,8 @@ enum class ViewportEvent {
     DocumentModified,  ///< documentModified()
     StrokesChanged,    ///< strokesChanged()
     PageModified,      ///< pageModified(pageIndex)
+    LassoSelectionChanged,   ///< lassoSelectionChanged(the lasso has a selection)
+    StrokeClipboardChanged,  ///< strokeClipboardChanged(the stroke clipboard has content)
 };
 
 class ViewportServices {
@@ -38,6 +42,8 @@ public:
     /// The pointer sequence (active, source, position, eraser end).
     virtual InputRouter& input() = 0;
     virtual ToolType currentTool() const = 0;
+    /// The page the view is on (paged mode; paste targets it).
+    virtual int currentPage() const = 0;
     /// Logical viewport rect, (0, 0, width, height).
     virtual QRect viewportRect() const = 0;
     virtual qreal viewportDpr() const = 0;
@@ -55,6 +61,18 @@ public:
     /// Content changed under the OCR engine: re-run it for this page or tile.
     virtual void markOcrDirtyPage(int pageIndex) = 0;
     virtual void markOcrDirtyTile(Document::TileCoord tile) = 0;
+    /// Every edgeless tile an undo action touches (no-op for paged documents).
+    void markOcrDirtyTiles(const UndoAction& action)
+    {
+        Document* doc = document();
+        if (!doc || !doc->isEdgeless()) return;
+        for (const auto& seg : action.segments)
+            markOcrDirtyTile(seg.tileCoord);
+        for (const auto& seg : action.removedSegments)
+            markOcrDirtyTile(seg.tileCoord);
+        for (const auto& seg : action.addedSegments)
+            markOcrDirtyTile(seg.tileCoord);
+    }
 
     // ----- Feedback -----
     virtual void requestRepaint() = 0;
@@ -63,6 +81,10 @@ public:
     virtual void setToolCursor(const QCursor& cursor) = 0;
     /// Set the current tool's cursor again (its state changed).
     virtual void refreshCursor() = 0;
+    /// The canvas as it would paint now, opaque and without child widgets: the
+    /// background of a snapshot frame. Paints synchronously, so overlays the
+    /// caller wants left out must be off before the call.
+    virtual QPixmap grabViewport() = 0;
 
     // ----- View gestures (the Pan tool drives them) -----
     virtual void beginPanGesture() = 0;

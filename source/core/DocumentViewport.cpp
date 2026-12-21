@@ -11,6 +11,7 @@
 #include "../viewport/tools/PanController.h"
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
+#include "../viewport/tools/LassoController.h"
 #include "DarkModeUtils.h"
 #include "ObjectConstraints.h"      // Page containment for inserted objects
 #include "TouchGestureHandler.h"
@@ -100,7 +101,6 @@ static bool isAnnotation(const InsertedObject* obj)
 // are now handled by MainWindow's QShortcut system for focus-independent operation.
 
 // Static clipboard storage shared across all DocumentViewport instances
-DocumentViewport::StrokeClipboard DocumentViewport::s_clipboard;
 QList<QJsonObject> DocumentViewport::s_objectClipboard;
 QMap<QString, DocumentViewport::ClipboardImageAsset>
     DocumentViewport::s_objectClipboardAssets;
@@ -116,11 +116,13 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_camera.setViewportSizeSource([this] { return QSizeF(size()); });
     // R1 Phase 3: paintEvent builds a CanvasScene, this draws it
     m_renderer = std::make_unique<QPainterCanvasRenderer>();
-    // R1 Phase 4: tool controllers. Every tool still in the legacy controller.
+    // R1 Phases 4-5: tool controllers. The tools not moved yet are in the
+    // legacy controller.
     m_legacyTool = std::make_unique<LegacyToolController>(*this);
     m_panTool = std::make_unique<PanController>(services());
     m_penTool = std::make_unique<PenController>(services());
     m_eraserTool = std::make_unique<EraserController>(services());
+    m_lassoTool = std::make_unique<LassoController>(services());
     // Space below the last page for the add-page button (see addPageBandHeight()).
     m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + ActionBarButton::BUTTON_SIZE);
 
@@ -291,13 +293,11 @@ DocumentViewport::~DocumentViewport()
     // 3. Any circular references are broken
     
     // Clear selection/drag snapshot caches (can be full viewport-sized pixmaps)
-    m_selectionBackgroundSnapshot = QPixmap();
     m_objectDragBackgroundSnapshot = QPixmap();
     m_dragObjectRenderedCache = QPixmap();
     
-    // Clear stroke rendering caches
-    m_selectionStrokeCache = QPixmap();
-    m_lassoPathCache.release();
+    // Clear stroke rendering caches (and the lasso's selection snapshot)
+    m_lassoTool->releaseCaches();
     m_penTool->releaseCaches();
     
     // Clear text/link caches
@@ -781,16 +781,6 @@ void DocumentViewport::setCurrentTool(ToolType tool)
 
 void DocumentViewport::legacyDeactivate(ToolType previousTool, ToolType tool)
 {
-    // Task 2.10.9: Clear lasso selection when switching away from Lasso tool
-    if (previousTool == ToolType::Lasso && tool != ToolType::Lasso) {
-        // Apply any pending transform before switching
-        if (m_lassoSelection.isValid() && m_lassoSelection.hasTransform()) {
-            applySelectionTransform();
-        } else {
-            clearLassoSelection();
-        }
-    }
-    
     // Clear object selection and cancel creation when switching away from ObjectSelect tool.
     // Entering Adjust is the exception: it switches to the Highlighter precisely
     // in order to keep working on the annotation that is selected right now.
@@ -2800,8 +2790,8 @@ void DocumentViewport::afterAlternateButtonRelease()
 
 bool DocumentViewport::toolGestureInFlight() const
 {
-    return m_penTool->gestureInFlight() || m_isDrawingLasso || m_eraserTool->isDrawingLasso()
-        || m_isTransformingSelection
+    return m_penTool->gestureInFlight() || m_lassoTool->gestureInFlight()
+        || m_eraserTool->isDrawingLasso()
         || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject;
 }
 
@@ -3851,10 +3841,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
 void DocumentViewport::legacyPointerPress(const PointerEvent& pe)
 {
     // Handle tool-specific actions (the tools still in the legacy controller)
-    if (m_currentTool == ToolType::Lasso) {
-        // Task 2.10: Lasso selection tool
-        handlePointerPress_Lasso(pe);
-    } else if (m_currentTool == ToolType::ObjectSelect) {
+    if (m_currentTool == ToolType::ObjectSelect) {
         // Phase O2: Object selection tool
         handlePointerPress_ObjectSelect(pe);
     } else if (m_currentTool == ToolType::Highlighter) {
@@ -3892,13 +3879,6 @@ void DocumentViewport::handlePointerMove(const PointerEvent& pe)
 
 void DocumentViewport::legacyPointerMove(const PointerEvent& pe)
 {
-    // Task 2.10: Lasso tool - update lasso path OR handle transform
-    // CR-2B-5: Must check m_isTransformingSelection too, not just m_isDrawingLasso
-    if (m_isDrawingLasso || m_isTransformingSelection) {
-        handlePointerMove_Lasso(pe);
-        return;
-    }
-    
     // Phase O2: ObjectSelect tool - update hover or handle drag
     if (m_currentTool == ToolType::ObjectSelect) {
         handlePointerMove_ObjectSelect(pe);
@@ -3938,13 +3918,6 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
 
 void DocumentViewport::legacyPointerRelease(const PointerEvent& pe)
 {
-    // Task 2.10: Lasso tool - finalize lasso selection OR transform
-    // CR-2B-5: Must check m_isTransformingSelection too, not just m_isDrawingLasso
-    if (m_isDrawingLasso || m_isTransformingSelection) {
-        handlePointerRelease_Lasso(pe);
-        return;
-    }
-    
     // Phase O2: ObjectSelect tool - finalize drag
     if (m_currentTool == ToolType::ObjectSelect) {
         handlePointerRelease_ObjectSelect(pe);
@@ -3973,6 +3946,8 @@ ToolController* DocumentViewport::controllerFor(ToolType tool) const
         return m_panTool.get();
     case ToolType::Eraser:
         return m_eraserTool.get();
+    case ToolType::Lasso:
+        return m_lassoTool.get();
     default:
         return m_legacyTool.get();
     }
@@ -3987,9 +3962,10 @@ ToolController* DocumentViewport::sequenceController() const
 
 QVector<ToolController*> DocumentViewport::overlayControllers() const
 {
-    // Fixed order within each overlay slot: pen, legacy, eraser
+    // Fixed order within each overlay slot: pen, lasso, legacy, eraser
     QVector<ToolController*> out;
     for (ToolController* c : {controllerFor(ToolType::Pen),
+                              controllerFor(ToolType::Lasso),
                               static_cast<ToolController*>(m_legacyTool.get()),
                               controllerFor(ToolType::Eraser)}) {
         if (c && !out.contains(c)) {
@@ -4014,6 +3990,12 @@ void DocumentViewport::notify(ViewportEvent event, int pageIndex)
     case ViewportEvent::DocumentModified: emit documentModified(); break;
     case ViewportEvent::StrokesChanged: emit strokesChanged(); break;
     case ViewportEvent::PageModified: emit pageModified(pageIndex); break;
+    case ViewportEvent::LassoSelectionChanged:
+        emit lassoSelectionChanged(m_lassoTool->hasSelection());
+        break;
+    case ViewportEvent::StrokeClipboardChanged:
+        emit strokeClipboardChanged(LassoController::clipboardHasContent());
+        break;
     }
 }
 
@@ -4024,6 +4006,8 @@ void DocumentViewport::requestRepaint(const QRect& viewportRect) { update(viewpo
 void DocumentViewport::requestRepaint(const QRegion& viewportRegion) { update(viewportRegion); }
 void DocumentViewport::setToolCursor(const QCursor& cursor) { setCursor(cursor); }
 void DocumentViewport::refreshCursor() { updateHighlighterCursor(); }
+QPixmap DocumentViewport::grabViewport() { return grabOpaqueViewport(); }
+int DocumentViewport::currentPage() const { return m_currentPageIndex; }
 bool DocumentViewport::pointerInViewport() const { return m_pointerInViewport; }
 
 void DocumentViewport::finishPointerSequence()
@@ -4046,168 +4030,6 @@ void DocumentViewport::pushPageStroke(int pageIndex, UndoAction::Type type,
                                       const VectorStroke& stroke, int layerIndex)
 {
     pushPageStrokeUndo(pageIndex, type, stroke, layerIndex);
-}
-
-// ===== Lasso Selection Tool (Task 2.10) =====
-
-// P1: Reset lasso path cache for new drawing session
-void DocumentViewport::resetLassoPathCache()
-{
-    // Viewport size at the device pixel ratio
-    const qreal dpr = devicePixelRatioF();
-    m_lassoPathCache.reset(QSize(static_cast<int>(width() * dpr),
-                                 static_cast<int>(height() * dpr)),
-                           dpr, m_camera.zoom(), m_camera.pan());
-}
-
-void DocumentViewport::handlePointerPress_Lasso(const PointerEvent& pe)
-{
-    if (!m_document) return;
-    
-    // Task 2.10.5: Check for handle/transform hit on existing selection
-    if (m_lassoSelection.isValid()) {
-        HandleHit hit = hitTestSelectionHandles(pe.viewportPos);
-        
-        if (hit != HandleHit::None) {
-            // Start transform operation
-            startSelectionTransform(hit, pe.viewportPos);
-            m_input.setPointerActive(true);
-            return;
-        }
-        
-        // Task 2.10.6: Click outside selection - apply transform (if any) and clear
-        if (m_lassoSelection.hasTransform()) {
-            applySelectionTransform();  // This also clears the selection
-        } else {
-            clearLassoSelection();
-        }
-    }
-    
-    // Start new lasso path
-    m_lassoPath.clear();
-    resetLassoPathCache();  // P1: Initialize cache for incremental rendering
-    
-    // Use appropriate coordinates based on mode
-    QPointF pt;
-    if (m_document->isEdgeless()) {
-        pt = viewportToDocument(pe.viewportPos);
-    } else if (pe.pageHit.valid()) {
-        pt = pe.pageHit.pagePoint;
-        m_lassoSelection.sourcePageIndex = pe.pageHit.pageIndex;
-    } else {
-        return;  // No valid page hit in paged mode
-    }
-    
-    m_lassoPath << pt;
-    m_isDrawingLasso = true;
-    m_input.setPointerActive(true);
-    
-    update();
-}
-
-void DocumentViewport::handlePointerMove_Lasso(const PointerEvent& pe)
-{
-    if (!m_document) return;
-    
-    // Task 2.10.5: Handle transform updates
-    if (m_isTransformingSelection) {
-        updateSelectionTransform(pe.viewportPos);
-        return;
-    }
-    
-    if (!m_isDrawingLasso) return;
-    
-    // Add point to lasso path
-    QPointF pt;
-    if (m_document->isEdgeless()) {
-        pt = viewportToDocument(pe.viewportPos);
-    } else if (pe.pageHit.valid() && pe.pageHit.pageIndex == m_lassoSelection.sourcePageIndex) {
-        pt = pe.pageHit.pagePoint;
-    } else if (m_lassoSelection.sourcePageIndex >= 0) {
-        // Pointer moved off page - extrapolate
-        QPointF docPos = viewportToDocument(pe.viewportPos);
-        QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        pt = docPos - pageOrigin;
-    } else {
-        return;
-    }
-    
-    // Point decimation for lasso path (similar to stroke)
-    QPointF lastPt;
-    bool hasLastPoint = !m_lassoPath.isEmpty();
-    if (hasLastPoint) {
-        lastPt = m_lassoPath.last();
-        qreal dx = pt.x() - lastPt.x();
-        qreal dy = pt.y() - lastPt.y();
-        if (dx * dx + dy * dy < 4.0) {  // 2px minimum distance
-            return;  // Skip this point
-        }
-    }
-    
-    m_lassoPath << pt;
-    
-    // P2: Dirty region update - only repaint the new segment's bounding rect
-    if (hasLastPoint) {
-        // Convert both points to viewport coordinates
-        QPointF vpLast, vpCurrent;
-        if (m_document->isEdgeless()) {
-            vpLast = documentToViewport(lastPt);
-            vpCurrent = documentToViewport(pt);
-        } else {
-            QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-            vpLast = documentToViewport(lastPt + pageOrigin);
-            vpCurrent = documentToViewport(pt + pageOrigin);
-        }
-        
-        // Calculate dirty rect with padding for line width and antialiasing
-        QRectF dirtyRect = QRectF(vpLast, vpCurrent).normalized();
-        dirtyRect.adjust(-4, -4, 4, 4);  // Account for line width (1.5) + padding
-        update(dirtyRect.toRect());
-    } else {
-        // First point - update a small region around it
-        QPointF vpPt = m_document->isEdgeless() 
-            ? documentToViewport(pt)
-            : documentToViewport(pt + pagePosition(m_lassoSelection.sourcePageIndex));
-        QRectF dirtyRect(vpPt.x() - 5, vpPt.y() - 5, 10, 10);
-        update(dirtyRect.toRect());
-    }
-}
-
-void DocumentViewport::handlePointerRelease_Lasso(const PointerEvent& pe)
-{
-    if (!m_document) return;
-    
-    // Task 2.10.5: Finalize transform if active
-    if (m_isTransformingSelection) {
-        finalizeSelectionTransform();
-        m_input.setPointerActive(false);
-        return;
-    }
-    
-    if (m_isDrawingLasso) {
-        // Add final point
-        QPointF pt;
-        if (m_document->isEdgeless()) {
-            pt = viewportToDocument(pe.viewportPos);
-        } else if (pe.pageHit.valid()) {
-            pt = pe.pageHit.pagePoint;
-        } else if (m_lassoSelection.sourcePageIndex >= 0) {
-            QPointF docPos = viewportToDocument(pe.viewportPos);
-            QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-            pt = docPos - pageOrigin;
-        }
-        
-        if (!pt.isNull()) {
-            m_lassoPath << pt;
-        }
-        
-        // Task 2.10.2: Find strokes within the lasso path
-        finalizeLassoSelection();
-        m_isDrawingLasso = false;
-    }
-    
-    m_input.setPointerActive(false);
-    update();
 }
 
 // =============================================================================
@@ -9205,215 +9027,9 @@ void DocumentViewport::sendSelectedToBackground()
     update();
 }
 
-void DocumentViewport::finalizeLassoSelection()
-{
-    if (!m_document || m_lassoPath.size() < 3) {
-        // Need at least 3 points to form a valid selection polygon
-        m_lassoPath.clear();
-        // P1: Reset cache state
-        m_lassoPathCache.restartPath();
-        return;
-    }
-    
-    // BUG FIX: Save sourcePageIndex BEFORE clearing selection
-    // (it was set during handlePointerPress_Lasso)
-    int savedSourcePageIndex = m_lassoSelection.sourcePageIndex;
-    
-    // Clear any existing selection (but we saved the page index)
-    m_lassoSelection.clear();
-    
-    // Restore the source page index for paged mode
-    m_lassoSelection.sourcePageIndex = savedSourcePageIndex;
-    
-    if (m_document->isEdgeless()) {
-        // ========== EDGELESS MODE ==========
-        // Check strokes across all visible tiles
-        // Lasso path is in document coordinates
-        // Tile strokes are in tile-local coordinates
-        
-        m_lassoSelection.sourceLayerIndex = m_edgelessActiveLayerIndex;
-        
-        // Only tiles the lasso reaches can contribute, and within those, a stroke
-        // whose bounds miss the lasso cannot intersect it. Both rejections come
-        // before the per-point copy below, which used to be paid for every stroke
-        // on the canvas no matter how small the lasso was.
-        const QRectF lassoBounds = m_lassoPath.boundingRect();
-        const QVector<Document::TileCoord> tiles = m_document->tilesInRect(
-            lassoBounds.adjusted(-EDGELESS_STROKE_MARGIN, -EDGELESS_STROKE_MARGIN,
-                                 EDGELESS_STROKE_MARGIN, EDGELESS_STROKE_MARGIN));
-        
-        for (const auto& coord : tiles) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile || m_edgelessActiveLayerIndex >= tile->layerCount()) continue;
-            
-            VectorLayer* layer = tile->layer(m_edgelessActiveLayerIndex);
-            if (!layer || layer->isEmpty()) continue;
-            
-            // Calculate tile origin in document coordinates
-            QPointF tileOrigin(coord.first * Document::EDGELESS_TILE_SIZE,
-                               coord.second * Document::EDGELESS_TILE_SIZE);
-            
-            const auto& strokes = layer->strokes();
-            for (int i = 0; i < strokes.size(); ++i) {
-                const VectorStroke& stroke = strokes[i];
-                
-                if (!stroke.boundingBox.translated(tileOrigin).intersects(lassoBounds)) {
-                    continue;
-                }
-                
-                // Transform stroke to document coordinates for hit test
-                // We create a temporary copy with document coords
-                VectorStroke docStroke = stroke;
-                for (auto& pt : docStroke.points) {
-                    pt.pos += tileOrigin;
-                }
-                docStroke.updateBoundingBox();
-                
-                if (StrokeTiles::intersectsLasso(docStroke, m_lassoPath)) {
-                    // Store the document-coordinate version for rendering
-                    m_lassoSelection.selectedStrokes.append(docStroke);
-                    m_lassoSelection.originalIndices.append(i);
-                    // For edgeless, we store the tile coord; for simplicity,
-                    // just store the first tile's coord (cross-tile selection is complex)
-                    if (m_lassoSelection.sourceTileCoord == std::pair<int,int>(0,0) && 
-                        m_lassoSelection.selectedStrokes.size() == 1) {
-                        m_lassoSelection.sourceTileCoord = coord;
-                    }
-                }
-            }
-        }
-    } else {
-        // ========== PAGED MODE ==========
-        // Check strokes on the active layer of the current page
-        // Lasso path is in page-local coordinates
-        
-        if (m_lassoSelection.sourcePageIndex < 0 || 
-            m_lassoSelection.sourcePageIndex >= m_document->pageCount()) {
-            m_lassoPath.clear();
-            return;
-        }
-        
-        Page* page = m_document->page(m_lassoSelection.sourcePageIndex);
-        if (!page) {
-            m_lassoPath.clear();
-            return;
-        }
-        
-        VectorLayer* layer = page->activeLayer();
-        if (!layer) {
-            m_lassoPath.clear();
-            return;
-        }
-        
-        m_lassoSelection.sourceLayerIndex = page->activeLayerIndex;
-        
-        // Bounds rejection first: StrokeTiles::intersectsLasso() tests every point of the
-        // stroke against the polygon, and each of those tests walks the polygon.
-        const QRectF lassoBounds = m_lassoPath.boundingRect();
-        const auto& strokes = layer->strokes();
-        for (int i = 0; i < strokes.size(); ++i) {
-            const VectorStroke& stroke = strokes[i];
-            
-            if (!stroke.boundingBox.intersects(lassoBounds)) continue;
-            
-            if (StrokeTiles::intersectsLasso(stroke, m_lassoPath)) {
-                m_lassoSelection.selectedStrokes.append(stroke);
-                m_lassoSelection.originalIndices.append(i);
-            }
-        }
-    }
-    
-    // Calculate bounding box and transform origin if we have a selection
-    if (m_lassoSelection.isValid()) {
-        m_lassoSelection.boundingBox = calculateSelectionBoundingBox();
-        m_lassoSelection.transformOrigin = m_lassoSelection.boundingBox.center();
-        
-        // P3: Invalidate selection cache so it rebuilds with new strokes
-        invalidateSelectionCache();
-        
-        // P5: Clear background snapshot (new selection = new excluded strokes)
-        m_selectionBackgroundSnapshot = QPixmap();
-        
-        // Action Bar: Notify that lasso selection now exists
-        emit lassoSelectionChanged(true);
-    }
-    
-    // Clear the lasso path now that selection is complete
-    m_lassoPath.clear();
-    
-    // P1: Reset cache state (cache is no longer needed after selection)
-    m_lassoPathCache.restartPath();
-    
-    update();
-}
-
-QRectF DocumentViewport::calculateSelectionBoundingBox() const
-{
-    if (m_lassoSelection.selectedStrokes.isEmpty()) {
-        return QRectF();
-    }
-    
-    QRectF bounds = m_lassoSelection.selectedStrokes[0].boundingBox;
-    for (int i = 1; i < m_lassoSelection.selectedStrokes.size(); ++i) {
-        bounds = bounds.united(m_lassoSelection.selectedStrokes[i].boundingBox);
-    }
-    return bounds;
-}
-
-QTransform DocumentViewport::buildSelectionTransform() const
-{
-    // Build transform: rotate/scale around origin, then apply offset
-    // 
-    // CR-2B-6: Qt transforms are composed in REVERSE order (last added = first applied)
-    // To achieve: 1) rotate/scale around origin, 2) then apply offset
-    // We must add offset FIRST (so it's applied LAST to points)
-    //
-    // Application order (to point P):
-    //   1. translate(-origin)     -> P - origin
-    //   2. scale                  -> scale * (P - origin)
-    //   3. rotate                 -> rotate * scale * (P - origin)
-    //   4. translate(+origin)     -> origin + rotate * scale * (P - origin)
-    //   5. translate(offset)      -> offset + origin + rotate * scale * (P - origin)
-    //
-    // Qt composition order (reverse):
-    QTransform t;
-    QPointF origin = m_lassoSelection.transformOrigin;
-    
-    t.translate(m_lassoSelection.offset.x(), m_lassoSelection.offset.y());  // Applied 5th (last)
-    t.translate(origin.x(), origin.y());                                      // Applied 4th
-    t.rotate(m_lassoSelection.rotation);                                      // Applied 3rd
-    t.scale(m_lassoSelection.scaleX, m_lassoSelection.scaleY);                // Applied 2nd
-    t.translate(-origin.x(), -origin.y());                                    // Applied 1st
-    
-    return t;
-}
-
-// ===== P3: Selection Stroke Caching =====
-
-void DocumentViewport::invalidateSelectionCache()
-{
-    m_selectionCacheDirty = true;
-}
-
-void DocumentViewport::captureSelectionBackground()
-{
-    // P5: Capture viewport without selection for fast transform rendering
-    // Uses same pattern as zoom/pan gesture caching
-    
-    // Temporarily disable selection rendering
-    m_skipSelectionRendering = true;
-    
-    // Capture the viewport (this triggers a paint without selection)
-    m_selectionBackgroundSnapshot = grabOpaqueViewport();
-    m_backgroundSnapshotDpr = m_selectionBackgroundSnapshot.devicePixelRatio();
-    
-    // Re-enable selection rendering
-    m_skipSelectionRendering = false;
-}
-
 // -----------------------------------------------------------------------------
 // Phase O4.1: Object Drag/Resize Performance Optimization
-// Same pattern as captureSelectionBackground() for lasso selection.
+// Same pattern as LassoController::captureSelectionBackground().
 // -----------------------------------------------------------------------------
 void DocumentViewport::captureObjectDragBackground()
 {
@@ -9502,577 +9118,6 @@ void DocumentViewport::cacheSelectedObjectsForDrag()
         OverlayCaches::renderObjectAtIdentity(obj, m_camera.zoom(), devicePixelRatioF());
 }
 
-void DocumentViewport::rebuildSelectionCache()
-{
-    if (!m_lassoSelection.isValid()) {
-        m_selectionStrokeCache = QPixmap();
-        m_selectionCacheDirty = true;
-        return;
-    }
-
-    // Padding for stroke thickness: strokes may reach past the bounding box
-    constexpr qreal STROKE_PADDING = 20.0;
-    QRectF bounds = m_lassoSelection.boundingBox;
-    bounds.adjust(-STROKE_PADDING, -STROKE_PADDING, STROKE_PADDING, STROKE_PADDING);
-
-    m_selectionStrokeCache = OverlayCaches::renderSelectionStrokes(
-        m_lassoSelection.selectedStrokes, bounds, m_camera.zoom(), devicePixelRatioF());
-    if (m_selectionStrokeCache.isNull()) {
-        // Too large to cache: the overlay draws the strokes directly
-        m_selectionCacheDirty = true;
-        return;
-    }
-
-    m_selectionCacheBounds = bounds;
-    m_selectionCacheZoom = m_camera.zoom();
-    m_selectionCacheDirty = false;
-}
-
-QVector<QPointF> DocumentViewport::getHandlePositions() const
-{
-    // Returns 9 positions: 8 scale handles + 1 rotation handle
-    // Positions are in document/page coordinates (before transform)
-    QRectF box = m_lassoSelection.boundingBox;
-    
-    QVector<QPointF> positions;
-    positions.reserve(9);
-    
-    // Scale handles: TL, T, TR, L, R, BL, B, BR (8 handles)
-    positions << box.topLeft();                                    // 0: TopLeft
-    positions << QPointF(box.center().x(), box.top());             // 1: Top
-    positions << box.topRight();                                   // 2: TopRight
-    positions << QPointF(box.left(), box.center().y());            // 3: Left
-    positions << QPointF(box.right(), box.center().y());           // 4: Right
-    positions << box.bottomLeft();                                 // 5: BottomLeft
-    positions << QPointF(box.center().x(), box.bottom());          // 6: Bottom
-    positions << box.bottomRight();                                // 7: BottomRight
-    
-    // Rotation handle: above top center
-    // Use a fixed offset in document coords (will scale with zoom)
-    qreal rotateOffset = ROTATE_HANDLE_OFFSET / m_camera.zoom();
-    positions << QPointF(box.center().x(), box.top() - rotateOffset);  // 8: Rotate
-    
-    return positions;
-}
-
-DocumentViewport::HandleHit DocumentViewport::hitTestSelectionHandles(const QPointF& viewportPos) const
-{
-    if (!m_lassoSelection.isValid()) {
-        return HandleHit::None;
-    }
-    
-    QTransform transform = buildSelectionTransform();
-    QVector<QPointF> handlePositions = getHandlePositions();
-    
-    // Determine page origin for coordinate conversion
-    QPointF pageOrigin;
-    if (!m_document->isEdgeless()) {
-        pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-    }
-    
-    // Convert handle positions to viewport coordinates
-    auto toViewport = [&](const QPointF& docPt) -> QPointF {
-        QPointF transformed = transform.map(docPt);
-        if (m_document->isEdgeless()) {
-            return documentToViewport(transformed);
-        } else {
-            return documentToViewport(transformed + pageOrigin);
-        }
-    };
-    
-    // Touch-friendly hit area (larger than visual)
-    qreal hitRadius = HANDLE_HIT_SIZE / 2.0;
-    
-    // Map handle indices to HandleHit enum
-    // Order matches getHandlePositions(): TL(0), T(1), TR(2), L(3), R(4), BL(5), B(6), BR(7), Rotate(8)
-    static const HandleHit handleTypes[] = {
-        HandleHit::TopLeft, HandleHit::Top, HandleHit::TopRight,
-        HandleHit::Left, HandleHit::Right,
-        HandleHit::BottomLeft, HandleHit::Bottom, HandleHit::BottomRight,
-        HandleHit::Rotate
-    };
-    
-    // Test rotation handle first (highest priority, on top visually)
-    {
-        QPointF vpPos = toViewport(handlePositions[8]);
-        qreal dx = viewportPos.x() - vpPos.x();
-        qreal dy = viewportPos.y() - vpPos.y();
-        if (dx * dx + dy * dy <= hitRadius * hitRadius) {
-            return HandleHit::Rotate;
-        }
-    }
-    
-    // Test scale handles in reverse order (corners have priority over edges)
-    // Test corners: TL, TR, BL, BR (indices 0, 2, 5, 7)
-    int cornerIndices[] = {0, 2, 5, 7};
-    for (int idx : cornerIndices) {
-        QPointF vpPos = toViewport(handlePositions[idx]);
-        qreal dx = viewportPos.x() - vpPos.x();
-        qreal dy = viewportPos.y() - vpPos.y();
-        if (dx * dx + dy * dy <= hitRadius * hitRadius) {
-            return handleTypes[idx];
-        }
-    }
-    
-    // Test edge handles: T, L, R, B (indices 1, 3, 4, 6)
-    int edgeIndices[] = {1, 3, 4, 6};
-    for (int idx : edgeIndices) {
-        QPointF vpPos = toViewport(handlePositions[idx]);
-        qreal dx = viewportPos.x() - vpPos.x();
-        qreal dy = viewportPos.y() - vpPos.y();
-        if (dx * dx + dy * dy <= hitRadius * hitRadius) {
-            return handleTypes[idx];
-        }
-    }
-    
-    // Test if inside bounding box (for move)
-    // Transform the bounding box corners and check if point is inside
-    QRectF box = m_lassoSelection.boundingBox;
-    QPolygonF corners;
-    corners << box.topLeft() << box.topRight() 
-            << box.bottomRight() << box.bottomLeft();
-    corners = transform.map(corners);
-    
-    // Convert to viewport
-    QPolygonF vpCorners;
-    for (const QPointF& pt : corners) {
-        if (m_document->isEdgeless()) {
-            vpCorners << documentToViewport(pt);
-        } else {
-            vpCorners << documentToViewport(pt + pageOrigin);
-        }
-    }
-    
-    if (vpCorners.containsPoint(viewportPos, Qt::OddEvenFill)) {
-        return HandleHit::Inside;
-    }
-    
-    return HandleHit::None;
-}
-
-void DocumentViewport::startSelectionTransform(HandleHit handle, const QPointF& viewportPos)
-{
-    if (!m_lassoSelection.isValid() || handle == HandleHit::None) {
-        return;
-    }
-    
-    m_isTransformingSelection = true;
-    m_transformHandle = handle;
-    m_transformStartPos = viewportPos;
-    
-    // P5: Capture background snapshot for fast transform rendering
-    // Only capture if we don't already have a valid snapshot
-    // (consecutive transforms reuse the existing snapshot)
-    if (m_selectionBackgroundSnapshot.isNull()) {
-        captureSelectionBackground();
-    }
-    
-    // Store document position for coordinate-independent calculations
-    if (m_document->isEdgeless()) {
-        m_transformStartDocPos = viewportToDocument(viewportPos);
-    } else {
-        QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        m_transformStartDocPos = viewportToDocument(viewportPos) - pageOrigin;
-    }
-    
-    // CR-2B-8 + CR-2B-9: Before starting a new transform, "bake in" only the OFFSET.
-    // 
-    // We must NOT bake in rotation or scale because:
-    // - Rotation: Baking creates an axis-aligned bounding box, losing the tilt.
-    //   Subsequent operations would use X/Y axes instead of the rotated axes.
-    // - Scale: Similar issue - we'd lose the local coordinate orientation.
-    //
-    // ONLY offset is safe to bake in because it's pure translation.
-    // Rotation and scale remain as cumulative values.
-    if (!m_lassoSelection.offset.isNull()) {
-        // Translate bounding box and origin by the offset
-        m_lassoSelection.boundingBox.translate(m_lassoSelection.offset);
-        m_lassoSelection.transformOrigin += m_lassoSelection.offset;
-        
-        // Translate stored strokes to match
-        for (VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            for (StrokePoint& pt : stroke.points) {
-                pt.pos += m_lassoSelection.offset;
-            }
-            stroke.updateBoundingBox();
-        }
-        
-        // Reset offset only (rotation and scale remain)
-        m_lassoSelection.offset = QPointF(0, 0);
-        
-        // P3: Strokes changed, invalidate cache so it rebuilds with new positions
-        invalidateSelectionCache();
-    }
-    
-    // Store current transform state so we can compute deltas
-    m_transformStartBounds = m_lassoSelection.boundingBox;
-    m_transformStartRotation = m_lassoSelection.rotation;
-    m_transformStartScaleX = m_lassoSelection.scaleX;
-    m_transformStartScaleY = m_lassoSelection.scaleY;
-    m_transformStartOffset = m_lassoSelection.offset;
-}
-
-void DocumentViewport::updateSelectionTransform(const QPointF& viewportPos)
-{
-    if (!m_isTransformingSelection || !m_lassoSelection.isValid()) {
-        return;
-    }
-    
-    // Get current document position
-    QPointF currentDocPos;
-    if (m_document->isEdgeless()) {
-        currentDocPos = viewportToDocument(viewportPos);
-    } else {
-        QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        currentDocPos = viewportToDocument(viewportPos) - pageOrigin;
-    }
-    
-    switch (m_transformHandle) {
-        case HandleHit::Inside: {
-            // Move: offset by delta in document coordinates
-            QPointF delta = currentDocPos - m_transformStartDocPos;
-            m_lassoSelection.offset = m_transformStartOffset + delta;
-            break;
-        }
-        
-        case HandleHit::Rotate: {
-            // Rotate around transform origin
-            // Calculate angle from origin to start and current positions
-            QPointF origin = m_lassoSelection.transformOrigin;
-            
-            // Use viewport coordinates for angle calculation (more intuitive for user)
-            QPointF originVp;
-            if (m_document->isEdgeless()) {
-                originVp = documentToViewport(origin);
-            } else {
-                QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-                originVp = documentToViewport(origin + pageOrigin);
-            }
-            
-            qreal startAngle = std::atan2(m_transformStartPos.y() - originVp.y(),
-                                          m_transformStartPos.x() - originVp.x());
-            qreal currentAngle = std::atan2(viewportPos.y() - originVp.y(),
-                                            viewportPos.x() - originVp.x());
-            
-            qreal deltaAngle = (currentAngle - startAngle) * 180.0 / M_PI;
-            m_lassoSelection.rotation = m_transformStartRotation + deltaAngle;
-            break;
-        }
-        
-        case HandleHit::TopLeft:
-        case HandleHit::Top:
-        case HandleHit::TopRight:
-        case HandleHit::Left:
-        case HandleHit::Right:
-        case HandleHit::BottomLeft:
-        case HandleHit::Bottom:
-        case HandleHit::BottomRight:
-            // Scale handles
-            updateScaleFromHandle(m_transformHandle, viewportPos);
-            break;
-            
-        case HandleHit::None:
-            break;
-    }
-    
-    // P2: Dirty region update - only repaint selection area + handles
-    // Calculate visual bounds in viewport coordinates
-    QRectF visualBoundsVp = getSelectionVisualBounds();
-    if (!visualBoundsVp.isEmpty()) {
-        // Expand for handles and rotation handle offset
-        visualBoundsVp.adjust(
-            -HANDLE_HIT_SIZE, 
-            -ROTATE_HANDLE_OFFSET - HANDLE_HIT_SIZE,  // Rotation handle above
-            HANDLE_HIT_SIZE, 
-            HANDLE_HIT_SIZE
-        );
-        update(visualBoundsVp.toRect());
-    } else {
-        update();  // Fallback to full update
-    }
-}
-
-QRectF DocumentViewport::getSelectionVisualBounds() const
-{
-    // Calculate the visual bounding box of the selection in viewport coordinates
-    if (!m_lassoSelection.isValid()) {
-        return QRectF();
-    }
-    
-    QRectF box = m_lassoSelection.boundingBox;
-    QTransform transform = buildSelectionTransform();
-    
-    // Transform the four corners
-    QPolygonF corners;
-    corners << box.topLeft() << box.topRight() 
-            << box.bottomRight() << box.bottomLeft();
-    corners = transform.map(corners);
-    
-    // Convert to viewport coordinates and get bounding rect
-    QPolygonF vpCorners;
-    if (m_document && m_document->isEdgeless()) {
-        for (const QPointF& pt : corners) {
-            vpCorners << documentToViewport(pt);
-        }
-    } else {
-        QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        for (const QPointF& pt : corners) {
-            vpCorners << documentToViewport(pt + pageOrigin);
-        }
-    }
-    
-    return vpCorners.boundingRect();
-}
-
-void DocumentViewport::updateScaleFromHandle(HandleHit handle, const QPointF& viewportPos)
-{
-    // Get current document position
-    QPointF currentDocPos;
-    if (m_document->isEdgeless()) {
-        currentDocPos = viewportToDocument(viewportPos);
-    } else {
-        QPointF pageOrigin = pagePosition(m_lassoSelection.sourcePageIndex);
-        currentDocPos = viewportToDocument(viewportPos) - pageOrigin;
-    }
-    
-    QPointF origin = m_lassoSelection.transformOrigin;
-    QRectF startBounds = m_transformStartBounds;
-    
-    // Calculate original distances from center to edges
-    qreal origLeft = startBounds.left() - origin.x();
-    qreal origRight = startBounds.right() - origin.x();
-    qreal origTop = startBounds.top() - origin.y();
-    qreal origBottom = startBounds.bottom() - origin.y();
-    
-    // Calculate new distance from origin to current position
-    qreal dx = currentDocPos.x() - origin.x();
-    qreal dy = currentDocPos.y() - origin.y();
-    
-    // Apply rotation to get the position relative to the unrotated bounds
-    qreal rotRad = m_transformStartRotation * M_PI / 180.0;
-    qreal cosR = std::cos(-rotRad);
-    qreal sinR = std::sin(-rotRad);
-    qreal localX = dx * cosR - dy * sinR;
-    qreal localY = dx * sinR + dy * cosR;
-    
-    // Calculate scale factors based on which handle is being dragged
-    qreal newScaleX = m_transformStartScaleX;
-    qreal newScaleY = m_transformStartScaleY;
-    
-    switch (handle) {
-        case HandleHit::TopLeft:
-            if (std::abs(origLeft) > 0.001) newScaleX = localX / origLeft;
-            if (std::abs(origTop) > 0.001) newScaleY = localY / origTop;
-            break;
-            
-        case HandleHit::Top:
-            if (std::abs(origTop) > 0.001) newScaleY = localY / origTop;
-            break;
-            
-        case HandleHit::TopRight:
-            if (std::abs(origRight) > 0.001) newScaleX = localX / origRight;
-            if (std::abs(origTop) > 0.001) newScaleY = localY / origTop;
-            break;
-            
-        case HandleHit::Left:
-            if (std::abs(origLeft) > 0.001) newScaleX = localX / origLeft;
-            break;
-            
-        case HandleHit::Right:
-            if (std::abs(origRight) > 0.001) newScaleX = localX / origRight;
-            break;
-            
-        case HandleHit::BottomLeft:
-            if (std::abs(origLeft) > 0.001) newScaleX = localX / origLeft;
-            if (std::abs(origBottom) > 0.001) newScaleY = localY / origBottom;
-            break;
-            
-        case HandleHit::Bottom:
-            if (std::abs(origBottom) > 0.001) newScaleY = localY / origBottom;
-            break;
-            
-        case HandleHit::BottomRight:
-            if (std::abs(origRight) > 0.001) newScaleX = localX / origRight;
-            if (std::abs(origBottom) > 0.001) newScaleY = localY / origBottom;
-            break;
-            
-        default:
-            break;
-    }
-    
-    // Clamp scale to reasonable values (prevent inversion and extreme scaling)
-    // Use 0.1 minimum to allow shrinking but prevent disappearance
-    newScaleX = qBound(0.1, newScaleX, 10.0);
-    newScaleY = qBound(0.1, newScaleY, 10.0);
-    
-    m_lassoSelection.scaleX = newScaleX;
-    m_lassoSelection.scaleY = newScaleY;
-}
-
-void DocumentViewport::finalizeSelectionTransform()
-{
-    m_isTransformingSelection = false;
-    m_transformHandle = HandleHit::None;
-    // Transform is applied visually; actual stroke modification happens on:
-    // - Click elsewhere (apply and clear)
-    // - Paste (apply to new location)
-    // - Delete (remove originals)
-    update();
-}
-
-void DocumentViewport::transformStrokePoints(VectorStroke& stroke, const QTransform& transform)
-{
-    for (StrokePoint& pt : stroke.points) {
-        pt.pos = transform.map(pt.pos);
-    }
-    stroke.updateBoundingBox();
-}
-
-void DocumentViewport::applySelectionTransform()
-{
-    if (!m_lassoSelection.isValid() || !m_document) {
-        return;
-    }
-    
-    QTransform transform = buildSelectionTransform();
-    
-    UndoAction undoAction;
-    undoAction.type = UndoAction::TransformSelection;
-    undoAction.layerIndex = m_lassoSelection.sourceLayerIndex;
-
-    if (m_document->isEdgeless()) {
-        // ========== EDGELESS MODE ==========
-        auto tiles = m_document->allLoadedTileCoords();
-        for (const auto& coord : tiles) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile || m_lassoSelection.sourceLayerIndex >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(m_lassoSelection.sourceLayerIndex);
-            if (!layer) continue;
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                for (const VectorStroke& selectedStroke : m_lassoSelection.selectedStrokes) {
-                    if (layerStrokes[i].id == selectedStroke.id) {
-                        UndoAction::StrokeSegment seg;
-                        seg.tileCoord = coord;
-                        seg.stroke = layerStrokes[i];
-                        undoAction.removedSegments.append(seg);
-                        layerStrokes.removeAt(i);
-                        layer->invalidateStrokeCache();
-                        m_document->markTileDirty(coord);
-                        break;
-                    }
-                }
-            }
-        }
-
-        for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            VectorStroke transformedStroke = stroke;
-            transformStrokePoints(transformedStroke, transform);
-            auto addedSegments = StrokeTiles::addToEdgelessTiles(m_document, transformedStroke, m_lassoSelection.sourceLayerIndex);
-            for (const auto& s : addedSegments) {
-                UndoAction::StrokeSegment seg;
-                seg.tileCoord = s.first;
-                seg.stroke = s.second;
-                undoAction.addedSegments.append(seg);
-            }
-        }
-    } else {
-        // ========== PAGED MODE (with cross-page relocation) ==========
-        int srcPage = m_lassoSelection.sourcePageIndex;
-        if (srcPage < 0 || srcPage >= m_document->pageCount()) return;
-
-        Page* page = m_document->page(srcPage);
-        if (!page) return;
-        VectorLayer* layer = page->layer(m_lassoSelection.sourceLayerIndex);
-        if (!layer) return;
-
-        // Remove original strokes from source page
-        QVector<VectorStroke>& layerStrokes = layer->strokes();
-        for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-            for (const VectorStroke& selectedStroke : m_lassoSelection.selectedStrokes) {
-                if (layerStrokes[i].id == selectedStroke.id) {
-                    UndoAction::StrokeSegment seg;
-                    seg.pageIndex = srcPage;
-                    seg.stroke = layerStrokes[i];
-                    undoAction.removedSegments.append(seg);
-                    layerStrokes.removeAt(i);
-                    break;
-                }
-            }
-        }
-        layer->invalidateStrokeCache();
-
-        // Add transformed strokes -- each may land on a different page
-        QPointF srcOrigin = pagePosition(srcPage);
-        for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            VectorStroke transformedStroke = stroke;
-            transformStrokePoints(transformedStroke, transform);
-            transformedStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            transformedStroke.updateBoundingBox();
-
-            // Determine destination page by stroke centre in document coords
-            QPointF docCenter = srcOrigin + transformedStroke.boundingBox.center();
-            int destPage = pageAtPoint(docCenter);
-            if (destPage < 0) {
-                // Landed in a page gap: snap to the page whose vertical centre
-                // is nearest (binary search, not a walk over every page).
-                destPage = pageWithNearestCenterY(docCenter.y());
-                if (destPage < 0) destPage = srcPage;
-            }
-
-            // If destination differs, translate stroke points to destination-local coords
-            if (destPage != srcPage) {
-                QPointF dstOrigin = pagePosition(destPage);
-                QPointF offset = srcOrigin - dstOrigin;
-                for (auto& pt : transformedStroke.points)
-                    pt.pos += offset;
-                transformedStroke.updateBoundingBox();
-            }
-
-            Page* dstPageObj = m_document->page(destPage);
-            if (!dstPageObj) continue;
-            while (dstPageObj->layerCount() <= m_lassoSelection.sourceLayerIndex)
-                dstPageObj->addLayer(QString("Layer %1").arg(dstPageObj->layerCount() + 1));
-            VectorLayer* dstLayer = dstPageObj->layer(m_lassoSelection.sourceLayerIndex);
-            if (!dstLayer) continue;
-            dstLayer->addStroke(transformedStroke);
-            dstLayer->invalidateStrokeCache();
-            m_document->markPageDirty(destPage);
-
-            UndoAction::StrokeSegment seg;
-            seg.pageIndex = destPage;
-            seg.stroke = transformedStroke;
-            undoAction.addedSegments.append(seg);
-        }
-
-        m_document->markPageDirty(srcPage);
-    }
-
-    if (!undoAction.removedSegments.isEmpty() || !undoAction.addedSegments.isEmpty()) {
-        markOcrDirtyTiles(undoAction);
-        pushUndoAction(undoAction);
-        emit strokesChanged();
-    }
-    
-    clearLassoSelection();
-    emit documentModified();
-
-    if (!m_document->isEdgeless()) {
-        QSet<int> pages;
-        for (const auto& s : undoAction.removedSegments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
-        for (const auto& s : undoAction.addedSegments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
-        for (int p : pages) emit pageModified(p);
-    }
-}
-
-void DocumentViewport::cancelSelectionTransform()
-{
-    // Simply clear the selection without applying the transform
-    // The original strokes remain untouched
-    clearLassoSelection();
-}
-
 bool DocumentViewport::handleEscapeKey()
 {
     // Handle Escape key for cancelling selections/states.
@@ -10115,16 +9160,7 @@ bool DocumentViewport::handleEscapeKey()
 
 bool DocumentViewport::legacyEscapeGesture()
 {
-    // Priority 1: Cancel lasso selection or drawing (Lasso tool only)
-    // Note: Lasso selection is cleared when switching away from Lasso tool,
-    // so this check only needs to handle the Lasso tool.
-    if (m_currentTool == ToolType::Lasso) {
-        if (m_lassoSelection.isValid() || m_isDrawingLasso) {
-            cancelSelectionTransform();
-            return true;
-        }
-    }
-    
+    // Priority 1 (the lasso) is LassoController::escapeGesture().
     // Priority 2: Cancel an in-progress ObjectSelect gesture.
     if (m_currentTool == ToolType::ObjectSelect
         && (m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject)) {
@@ -10174,12 +9210,6 @@ void DocumentViewport::legacyCopy()
 {
     // Copy behavior depends on current tool and selection state
     switch (m_currentTool) {
-        case ToolType::Lasso:
-            if (m_lassoSelection.isValid()) {
-                copySelection();
-            }
-            break;
-            
         case ToolType::ObjectSelect:
             // An annotation's copyable content is its text, not the object. The
             // object itself carries link slots that mean nothing at a second
@@ -10216,12 +9246,6 @@ void DocumentViewport::handleCutAction()
 void DocumentViewport::legacyCut()
 {
     switch (m_currentTool) {
-        case ToolType::Lasso:
-            if (m_lassoSelection.isValid()) {
-                cutSelection();
-            }
-            break;
-            
         case ToolType::ObjectSelect:
             // Gated the way the context menu's Cut is, so the key and the menu
             // offer it on exactly the same selections. A link is excluded
@@ -10247,12 +9271,6 @@ void DocumentViewport::legacyPaste()
 {
     // Paste behavior depends on current tool
     switch (m_currentTool) {
-        case ToolType::Lasso:
-            if (s_clipboard.hasContent) {
-                pasteSelection();
-            }
-            break;
-            
         case ToolType::ObjectSelect:
             pasteForObjectSelect();
             break;
@@ -10272,12 +9290,6 @@ void DocumentViewport::legacyDelete()
 {
     // Delete behavior depends on current tool and selection state
     switch (m_currentTool) {
-        case ToolType::Lasso:
-            if (m_lassoSelection.isValid()) {
-                deleteSelection();
-            }
-            break;
-            
         case ToolType::ObjectSelect:
             if (hasSelectedObjects()) {
                 deleteSelectedObjects();
@@ -10299,321 +9311,43 @@ void DocumentViewport::legacyDelete()
     }
 }
 
-// ===== Clipboard Operations (Task 2.10.7) =====
-
-void DocumentViewport::copySelection()
-{
-    if (!m_lassoSelection.isValid()) {
-        return;
-    }
-    
-    s_clipboard.clear();
-    
-    // Get current transform and apply it to strokes before copying
-    QTransform transform = buildSelectionTransform();
-    
-    for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-        VectorStroke transformedStroke = stroke;
-        transformStrokePoints(transformedStroke, transform);
-        // Give new ID to avoid conflicts when pasting
-        transformedStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        s_clipboard.strokes.append(transformedStroke);
-    }
-    
-    s_clipboard.hasContent = true;
-    
-    // Action Bar: Notify that stroke clipboard now has content
-    emit strokeClipboardChanged(true);
-}
-
-void DocumentViewport::cutSelection()
-{
-    if (!m_lassoSelection.isValid()) {
-        return;
-    }
-    
-    // Copy first
-    copySelection();
-    
-    // Then delete
-    deleteSelection();
-}
-
-void DocumentViewport::pasteSelection()
-{
-    if (!s_clipboard.hasContent || s_clipboard.strokes.isEmpty() || !m_document) {
-        return;
-    }
-    
-    // Calculate clipboard bounding box
-    QRectF clipboardBounds;
-    for (const VectorStroke& stroke : s_clipboard.strokes) {
-        if (clipboardBounds.isNull()) {
-            clipboardBounds = stroke.boundingBox;
-        } else {
-            clipboardBounds = clipboardBounds.united(stroke.boundingBox);
-        }
-    }
-    
-    // Calculate paste offset: center clipboard content at viewport center
-    QPointF viewCenter(width() / 2.0, height() / 2.0);
-    QPointF docCenter = viewportToDocument(viewCenter);
-    QPointF clipboardCenter = clipboardBounds.center();
-    QPointF offset = docCenter - clipboardCenter;
-    
-    if (m_document->isEdgeless()) {
-        UndoAction undoAction;
-        undoAction.type = UndoAction::AddStroke;
-        undoAction.layerIndex = m_edgelessActiveLayerIndex;
-
-        for (const VectorStroke& stroke : s_clipboard.strokes) {
-            VectorStroke pastedStroke = stroke;
-            for (StrokePoint& pt : pastedStroke.points)
-                pt.pos += offset;
-            pastedStroke.updateBoundingBox();
-
-            auto addedSegments = StrokeTiles::addToEdgelessTiles(m_document, pastedStroke, m_edgelessActiveLayerIndex);
-            for (const auto& seg : addedSegments) {
-                UndoAction::StrokeSegment s;
-                s.tileCoord = seg.first;
-                s.stroke = seg.second;
-                undoAction.segments.append(s);
-            }
-        }
-        if (!undoAction.segments.isEmpty())
-            pushUndoAction(undoAction);
-    } else {
-        int pageIndex = currentPageIndex();
-        if (pageIndex < 0 || pageIndex >= m_document->pageCount()) return;
-        Page* page = m_document->page(pageIndex);
-        if (!page) return;
-        VectorLayer* layer = page->activeLayer();
-        if (!layer) return;
-
-        UndoAction undoAction;
-        undoAction.type = UndoAction::AddStroke;
-        undoAction.layerIndex = page->activeLayerIndex;
-
-        QPointF pageOrigin = pagePosition(pageIndex);
-        QPointF pageCenter = docCenter - pageOrigin;
-        offset = pageCenter - clipboardCenter;
-
-        for (const VectorStroke& stroke : s_clipboard.strokes) {
-            VectorStroke pastedStroke = stroke;
-            for (StrokePoint& pt : pastedStroke.points)
-                pt.pos += offset;
-            pastedStroke.updateBoundingBox();
-            pastedStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            layer->addStroke(pastedStroke);
-
-            UndoAction::StrokeSegment seg;
-            seg.pageIndex = pageIndex;
-            seg.stroke = pastedStroke;
-            undoAction.segments.append(seg);
-        }
-        m_document->markPageDirty(pageIndex);
-        pushUndoAction(undoAction);
-    }
-    
-    update();
-    emit documentModified();
-}
-
-void DocumentViewport::deleteSelection()
-{
-    if (!m_lassoSelection.isValid() || !m_document) {
-        return;
-    }
-    
-    UndoAction undoAction;
-    undoAction.type = UndoAction::RemoveMultiple;
-    undoAction.layerIndex = m_lassoSelection.sourceLayerIndex;
-
-    if (m_document->isEdgeless()) {
-        auto tiles = m_document->allLoadedTileCoords();
-        for (const auto& coord : tiles) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile || m_lassoSelection.sourceLayerIndex >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(m_lassoSelection.sourceLayerIndex);
-            if (!layer) continue;
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            bool modified = false;
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                for (const VectorStroke& selectedStroke : m_lassoSelection.selectedStrokes) {
-                    if (layerStrokes[i].id == selectedStroke.id) {
-                        UndoAction::StrokeSegment seg;
-                        seg.tileCoord = coord;
-                        seg.stroke = layerStrokes[i];
-                        undoAction.segments.append(seg);
-                        layerStrokes.removeAt(i);
-                        modified = true;
-                        break;
-                    }
-                }
-            }
-            if (modified) {
-                layer->invalidateStrokeCache();
-                m_document->markTileDirty(coord);
-            }
-        }
-    } else {
-        int srcPage = m_lassoSelection.sourcePageIndex;
-        if (srcPage < 0 || srcPage >= m_document->pageCount()) return;
-        Page* page = m_document->page(srcPage);
-        if (!page) return;
-        VectorLayer* layer = page->layer(m_lassoSelection.sourceLayerIndex);
-        if (!layer) return;
-
-        QVector<VectorStroke>& layerStrokes = layer->strokes();
-        for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-            for (const VectorStroke& selectedStroke : m_lassoSelection.selectedStrokes) {
-                if (layerStrokes[i].id == selectedStroke.id) {
-                    UndoAction::StrokeSegment seg;
-                    seg.pageIndex = srcPage;
-                    seg.stroke = layerStrokes[i];
-                    undoAction.segments.append(seg);
-                    layerStrokes.removeAt(i);
-                    break;
-                }
-            }
-        }
-        layer->invalidateStrokeCache();
-        if (!undoAction.segments.isEmpty())
-            m_document->markPageDirty(srcPage);
-    }
-
-    if (!undoAction.segments.isEmpty())
-        pushUndoAction(undoAction);
-    
-    clearLassoSelection();
-    update();
-    emit documentModified();
-}
-
 // =========================================================================
 // Public Clipboard Operations (Action Bar support)
 // =========================================================================
 
+bool DocumentViewport::hasLassoSelection() const
+{
+    return m_lassoTool->hasSelection();
+}
+
+bool DocumentViewport::hasStrokesInClipboard() const
+{
+    return LassoController::clipboardHasContent();
+}
+
 void DocumentViewport::copyLassoSelection()
 {
-    copySelection();
+    m_lassoTool->copy();
 }
 
 void DocumentViewport::cutLassoSelection()
 {
-    cutSelection();
+    m_lassoTool->cut();
 }
 
 void DocumentViewport::pasteLassoSelection()
 {
-    pasteSelection();
+    m_lassoTool->paste();
 }
 
 void DocumentViewport::deleteLassoSelection()
 {
-    deleteSelection();
+    m_lassoTool->deleteSelection();
 }
 
 void DocumentViewport::recolorLassoSelection(const QColor& newColor)
 {
-    if (!m_lassoSelection.isValid() || !m_document || !newColor.isValid()) {
-        return;
-    }
-
-    // Build the set of selected stroke IDs once for O(1) lookup per layer
-    // stroke (the existing selection stores strokes by value, not just by id).
-    const QSet<QString>& selectedIds = m_lassoSelection.getSelectedIds();
-
-    UndoAction action;
-    action.type = UndoAction::RecolorStrokes;
-    action.layerIndex = m_lassoSelection.sourceLayerIndex;
-    action.recolorNewColor = newColor;
-
-    // Apply NEW color to one stroke, preserving its existing alpha so marker /
-    // highlighter opacity is kept. Snapshots the old stroke into action.segments
-    // first so undo() can restore the previous color.
-    auto patchStroke = [&](VectorStroke& stroke,
-                           int pageIndex,
-                           Document::TileCoord coord) {
-        UndoAction::StrokeSegment seg;
-        seg.pageIndex = pageIndex;
-        seg.tileCoord = coord;
-        seg.stroke    = stroke;             // OLD color baked in here
-        action.segments.append(seg);
-
-        QColor c = newColor;
-        c.setAlpha(stroke.color.alpha());
-        stroke.color = c;
-    };
-
-    // Walk one container's layer, patch every stroke whose id is selected,
-    // and invalidate the layer cache if anything changed. Returns true iff
-    // at least one stroke was patched, so the caller can mark just the
-    // affected page/tile dirty.
-    auto applyToLayer = [&](VectorLayer* layer,
-                            int pageIndex,
-                            Document::TileCoord coord) -> bool {
-        if (!layer) return false;
-        QVector<VectorStroke>& strokes = layer->strokes();
-        bool modified = false;
-        for (int i = 0; i < strokes.size(); ++i) {
-            if (selectedIds.contains(strokes[i].id)) {
-                patchStroke(strokes[i], pageIndex, coord);
-                modified = true;
-            }
-        }
-        if (modified) layer->invalidateStrokeCache();
-        return modified;
-    };
-
-    if (m_document->isEdgeless()) {
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile || action.layerIndex >= tile->layerCount()) continue;
-            if (applyToLayer(tile->layer(action.layerIndex), -1, coord))
-                m_document->markTileDirty(coord);
-        }
-    } else {
-        int srcPage = m_lassoSelection.sourcePageIndex;
-        if (srcPage < 0 || srcPage >= m_document->pageCount()) return;
-        Page* page = m_document->page(srcPage);
-        if (!page) return;
-        if (applyToLayer(page->layer(action.layerIndex), srcPage, {0, 0}))
-            m_document->markPageDirty(srcPage);
-    }
-
-    if (action.segments.isEmpty()) {
-        return;
-    }
-
-    // Also patch the selection's own cached stroke copies so subsequent
-    // recolors / transforms see the up-to-date colors. This keeps the
-    // selection stroke cache (rendered overlay) consistent with the layer.
-    for (VectorStroke& s : m_lassoSelection.selectedStrokes) {
-        QColor c = newColor;
-        c.setAlpha(s.color.alpha());
-        s.color = c;
-    }
-
-    pushUndoAction(action);
-    // No markOcrDirtyTiles call: stroke color does not affect OCR text content.
-    emit strokesChanged();
-    emit documentModified();
-
-    // Selection stays active so the user can re-recolor or transform.
-    // Invalidate the selection overlay cache so the new color paints.
-    m_selectionStrokeCache = QPixmap();
-    m_selectionCacheDirty = true;
-    update();
-
-    if (!m_document->isEdgeless()) {
-        QSet<int> pages;
-        for (const auto& s : action.segments) {
-            if (s.pageIndex >= 0) pages.insert(s.pageIndex);
-        }
-        for (int p : pages) emit pageModified(p);
-    }
+    m_lassoTool->recolorSelection(newColor);
 }
 
 void DocumentViewport::copyAnnotationText()
@@ -10624,32 +9358,6 @@ void DocumentViewport::copyAnnotationText()
         return;
     }
     QGuiApplication::clipboard()->setText(link->description);
-}
-
-void DocumentViewport::clearLassoSelection()
-{
-    bool hadSelection = m_lassoSelection.isValid();
-    
-    m_lassoSelection.clear();
-    m_lassoPath.clear();
-    m_isDrawingLasso = false;
-    
-    // P1: Reset cache state
-    m_lassoPathCache.restartPath();
-    
-    // P3: Clear selection stroke cache
-    m_selectionStrokeCache = QPixmap();
-    m_selectionCacheDirty = true;
-    
-    // P5: Clear background snapshot
-    m_selectionBackgroundSnapshot = QPixmap();
-    
-    // Action Bar: Notify that lasso selection was cleared
-    if (hadSelection) {
-        emit lassoSelectionChanged(false);
-    }
-    
-    update();
 }
 
 // ===== Highlighter Tool Methods (Phase A) =====
@@ -11687,12 +10395,6 @@ bool DocumentViewport::toolClaimsOffPagePress(const PointerEvent& pe) const
 bool DocumentViewport::legacyClaimsOffPagePress(const PointerEvent& pe) const
 {
     switch (m_currentTool) {
-        case ToolType::Lasso:
-            // The selection box can be dragged past a page edge, and its
-            // handles are drawn outside the box either way.
-            return m_lassoSelection.isValid()
-                && hitTestSelectionHandles(pe.viewportPos) != HandleHit::None;
-
         case ToolType::ObjectSelect:
             // The rotate handle sits above the object's top edge, so it is
             // off-page by construction for an object at the top of a page.
@@ -11714,19 +10416,14 @@ bool DocumentViewport::legacyClaimsOffPagePress(const PointerEvent& pe) const
 
 void DocumentViewport::handleOffPagePanTap(Qt::KeyboardModifiers modifiers)
 {
+    controllerFor(m_currentTool)->offPageTap(modifiers);
+}
+
+void DocumentViewport::legacyOffPageTap(Qt::KeyboardModifiers modifiers)
+{
     const bool shiftHeld = (modifiers & Qt::ShiftModifier);
 
     switch (m_currentTool) {
-        case ToolType::Lasso:
-            if (m_lassoSelection.isValid()) {
-                if (m_lassoSelection.hasTransform()) {
-                    applySelectionTransform();  // Also clears the selection
-                } else {
-                    clearLassoSelection();
-                }
-            }
-            break;
-
         case ToolType::ObjectSelect:
             if (!shiftHeld && !m_selectedObjects.isEmpty()) {
                 deselectAllObjects();
@@ -12834,17 +11531,6 @@ std::set<int> DocumentViewport::takeOcrDirtyPages()
     return result;
 }
 
-void DocumentViewport::markOcrDirtyTiles(const UndoAction& action)
-{
-    if (!m_document || !m_document->isEdgeless()) return;
-    for (const auto& seg : action.segments)
-        m_ocrDirtyTiles.insert(seg.tileCoord);
-    for (const auto& seg : action.removedSegments)
-        m_ocrDirtyTiles.insert(seg.tileCoord);
-    for (const auto& seg : action.addedSegments)
-        m_ocrDirtyTiles.insert(seg.tileCoord);
-}
-
 void DocumentViewport::pushPageStrokeUndo(int pageIndex, UndoAction::Type type, const VectorStroke& stroke, int layerIndex)
 {
     UndoAction action;
@@ -13591,23 +12277,17 @@ void DocumentViewport::undo()
         // can re-recolor / transform), which means its cached stroke copies
         // and rasterized overlay would otherwise still paint the post-recolor
         // color even after undo restored the underlying layer to OLD colors.
-        if (m_lassoSelection.isValid() && !m_lassoSelection.selectedStrokes.isEmpty()) {
+        if (m_lassoTool->hasSelection()) {
             QHash<QString, QColor> oldById;
             oldById.reserve(action.segments.size());
             for (const auto& seg : action.segments)
                 oldById.insert(seg.stroke.id, seg.stroke.color);
-            bool patched = false;
-            for (VectorStroke& s : m_lassoSelection.selectedStrokes) {
+            m_lassoTool->patchSelectedStrokes([&oldById](VectorStroke& s) {
                 auto it = oldById.constFind(s.id);
-                if (it != oldById.constEnd()) {
-                    s.color = it.value();
-                    patched = true;
-                }
-            }
-            if (patched) {
-                m_selectionStrokeCache = QPixmap();
-                m_selectionCacheDirty = true;
-            }
+                if (it == oldById.constEnd()) return false;
+                s.color = it.value();
+                return true;
+            });
         }
     } else {
         for (const auto& seg : action.segments) {
@@ -14054,20 +12734,14 @@ void DocumentViewport::redo()
         // Mirror the layer patch into the lasso selection overlay (see undo()
         // for the full rationale). Single colour source here, alpha kept per-
         // stroke to preserve marker / highlighter opacity.
-        if (m_lassoSelection.isValid() && !m_lassoSelection.selectedStrokes.isEmpty()) {
-            bool patched = false;
-            for (VectorStroke& s : m_lassoSelection.selectedStrokes) {
-                if (actionIds.contains(s.id)) {
-                    QColor cnew = action.recolorNewColor;
-                    cnew.setAlpha(s.color.alpha());
-                    s.color = cnew;
-                    patched = true;
-                }
-            }
-            if (patched) {
-                m_selectionStrokeCache = QPixmap();
-                m_selectionCacheDirty = true;
-            }
+        if (m_lassoTool->hasSelection()) {
+            m_lassoTool->patchSelectedStrokes([&](VectorStroke& s) {
+                if (!actionIds.contains(s.id)) return false;
+                QColor cnew = action.recolorNewColor;
+                cnew.setAlpha(s.color.alpha());
+                s.color = cnew;
+                return true;
+            });
         }
     } else {
         for (const auto& seg : action.segments) {

@@ -41,6 +41,7 @@ enum class TouchGestureMode {
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentResidency.h"
+#include "../viewport/tools/SelectionHandles.h"
 #include "../viewport/tools/StrokeTiles.h"
 #include "../viewport/tools/ToolController.h"
 #include "../viewport/UndoSink.h"
@@ -63,6 +64,7 @@ class LegacyToolController;
 class PanController;
 class PenController;
 class EraserController;
+class LassoController;
 
 
 #include <QWidget>
@@ -1220,7 +1222,7 @@ public:
      * 
      * Action Bar: Used to sync state on tab switch.
      */
-    bool hasLassoSelection() const { return m_lassoSelection.isValid(); }
+    bool hasLassoSelection() const;
     
     /**
      * @brief Check if text is currently selected (PDF text).
@@ -1325,7 +1327,7 @@ public:
      * 
      * Action Bar: Used to sync state on tab switch.
      */
-    bool hasStrokesInClipboard() const { return s_clipboard.hasContent; }
+    bool hasStrokesInClipboard() const;
     
     /**
      * @brief Check if the internal object clipboard has content.
@@ -2942,83 +2944,7 @@ private:
     ToolType m_currentTool = ToolType::Pen;
     // Pen and Marker settings: PenController (R1 Phase 4)
     // Eraser settings and state: EraserController (R1 Phase 4)
-    
-    
-    // Lasso Selection Tool (Task 2.10)
-    struct LassoSelection {
-        QVector<VectorStroke> selectedStrokes;  ///< Copies of selected strokes
-        QVector<int> originalIndices;            ///< Indices in the layer (legacy, unused)
-        int sourcePageIndex = -1;                ///< Source page (paged mode)
-        std::pair<int, int> sourceTileCoord = {0, 0};  ///< First source tile (edgeless mode)
-        int sourceLayerIndex = 0;
-        
-        QRectF boundingBox;                      ///< Selection bounding box
-        QPointF transformOrigin;                 ///< Center for rotate/scale
-        qreal rotation = 0;                      ///< Current rotation angle
-        qreal scaleX = 1.0, scaleY = 1.0;        ///< Current scale factors
-        QPointF offset;                          ///< Move offset
-        
-        mutable QSet<QString> m_cachedIds;       ///< Cached stroke IDs for CR-2B-7 exclusion
-        
-        bool isValid() const { return !selectedStrokes.isEmpty(); }
-        bool hasTransform() const {
-            return !qFuzzyIsNull(rotation) || 
-                   !qFuzzyCompare(scaleX, 1.0) || 
-                   !qFuzzyCompare(scaleY, 1.0) || 
-                   !qFuzzyIsNull(offset.x()) ||
-                   !qFuzzyIsNull(offset.y());
-        }
-        /// CR-2B-7: Get set of selected stroke IDs for exclusion during layer render
-        /// Uses cached set for performance (rebuilt when selection changes)
-        const QSet<QString>& getSelectedIds() const {
-            if (m_cachedIds.isEmpty() && !selectedStrokes.isEmpty()) {
-                for (const VectorStroke& s : selectedStrokes) {
-                    m_cachedIds.insert(s.id);
-                }
-            }
-            return m_cachedIds;
-        }
-        void clear() {
-            m_cachedIds.clear();  // Clear cached IDs 
-            selectedStrokes.clear(); 
-            originalIndices.clear();
-            sourcePageIndex = -1;
-            sourceTileCoord = {0, 0};
-            sourceLayerIndex = 0;
-            boundingBox = QRectF();
-            transformOrigin = QPointF();
-            rotation = 0;
-            scaleX = 1.0;
-            scaleY = 1.0;
-            offset = QPointF();
-        }
-    };
-    LassoSelection m_lassoSelection;
-    QPolygonF m_lassoPath;               ///< The lasso path being drawn
-    bool m_isDrawingLasso = false;       ///< Currently drawing a lasso path
-    
-    // P1: Lasso path, drawn incrementally at viewport resolution
-    LassoPathCache m_lassoPathCache;
-    void resetLassoPathCache();          ///< Creates/resets the lasso path cache
-    
-    // P3: Selection stroke caching
-    QPixmap m_selectionStrokeCache;      ///< Strokes rendered at identity transform
-    bool m_selectionCacheDirty = true;   ///< Cache needs rebuild
-    qreal m_selectionCacheZoom = 0;      ///< Zoom level when cache was created
-    QRectF m_selectionCacheBounds;       ///< Document-space bounds of cached strokes
-    
-    // P4: Semi-transparent selection handling
-    
-    void rebuildSelectionCache();        ///< Rebuild cache with strokes at identity
-    void invalidateSelectionCache();     ///< Mark cache as needing rebuild
-    
-    // P5: Background snapshot for transform performance
-    // Similar to zoom/pan gesture caching - captures viewport without selection
-    QPixmap m_selectionBackgroundSnapshot;   ///< Viewport snapshot excluding selection
-    qreal m_backgroundSnapshotDpr = 1.0;     ///< Device pixel ratio of snapshot
-    bool m_skipSelectionRendering = false;   ///< Temp flag during snapshot capture
-    
-    void captureSelectionBackground();       ///< Capture background for transform
+    // Lasso selection, transform and stroke clipboard: LassoController (R1 Phase 5)
     
     // ============================================================================
     // Text Selection State (Highlighter Tool) - Phase A
@@ -3389,7 +3315,7 @@ private:
     // =========================================================================
     // Phase O4.1: Object Drag/Resize Performance Optimization
     // =========================================================================
-    // Same pattern as lasso selection (m_selectionBackgroundSnapshot):
+    // Same pattern as the lasso selection (LassoController's background snapshot):
     // 1. Capture viewport without selected objects when drag/resize starts
     // 2. During drag/resize, draw cached background + objects at current position
     // 3. On release, clear snapshot and do full re-render
@@ -3427,7 +3353,7 @@ private:
     /**
      * @brief Capture background snapshot for object drag/resize optimization.
      * 
-     * Similar to captureSelectionBackground() for lasso selection.
+     * Similar to LassoController::captureSelectionBackground().
      */
     void captureObjectDragBackground();
     
@@ -3483,33 +3409,10 @@ private:
      */
     void captureObjectDragOriginPages();
     
-    // Handle sizes (touch-friendly design)
-    static constexpr qreal HANDLE_VISUAL_SIZE = 8.0;   ///< Visual handle size in pixels
-    static constexpr qreal HANDLE_HIT_SIZE = 20.0;     ///< Hit area size in pixels (touch-friendly)
-    static constexpr qreal ROTATE_HANDLE_OFFSET = 25.0; ///< Distance of rotation handle from top
-    
-    // Transform operation state
-    bool m_isTransformingSelection = false;   ///< Currently dragging a handle
-    HandleHit m_transformHandle = HandleHit::None;  ///< Which handle is being dragged
-    QPointF m_transformStartPos;              ///< Viewport position where drag started
-    QPointF m_transformStartDocPos;           ///< Document position where drag started
-    QRectF m_transformStartBounds;            ///< Original bounding box when drag started
-    qreal m_transformStartRotation = 0;       ///< Original rotation when drag started
-    qreal m_transformStartScaleX = 1.0;       ///< Original scaleX when drag started
-    qreal m_transformStartScaleY = 1.0;       ///< Original scaleY when drag started
-    QPointF m_transformStartOffset;           ///< Original offset when drag started
-    
-    // Clipboard for copy/cut/paste operations
-    struct StrokeClipboard {
-        QVector<VectorStroke> strokes;        ///< Copied strokes (pre-transformed)
-        bool hasContent = false;              ///< Whether clipboard has content
-        
-        void clear() {
-            strokes.clear();
-            hasContent = false;
-        }
-    };
-    static StrokeClipboard s_clipboard;
+    // Handle sizes (touch-friendly design), shared with the lasso selection
+    static constexpr qreal HANDLE_VISUAL_SIZE = SelectionHandles::kVisualSize;
+    static constexpr qreal HANDLE_HIT_SIZE = SelectionHandles::kHitSize;
+    static constexpr qreal ROTATE_HANDLE_OFFSET = SelectionHandles::kRotateOffset;
     
     // ----- Performance/Memory Settings -----
     /// CUSTOMIZABLE: Max undo actions - higher = more RAM (range: 10-200)
@@ -3575,8 +3478,6 @@ private:
     static constexpr int MAX_UNDO = 100;  ///< Max undo actions
 
     std::set<Document::TileCoord> m_ocrDirtyTiles;
-    void markOcrDirtyTiles(const UndoAction& action);
-
     // Paged-mode dirty page indices awaiting OCR (edgeless uses m_ocrDirtyTiles).
     std::set<int> m_ocrDirtyPages;
     
@@ -3850,28 +3751,6 @@ private:
     
     // ===== Stroke Drawing (Task 2.2) =====
     
-    // ===== Lasso Selection Tool (Task 2.10) =====
-    
-    /**
-     * @brief Handle pointer press for lasso tool.
-     */
-    void handlePointerPress_Lasso(const PointerEvent& pe);
-    
-    /**
-     * @brief Handle pointer move for lasso tool.
-     */
-    void handlePointerMove_Lasso(const PointerEvent& pe);
-    
-    /**
-     * @brief Handle pointer release for lasso tool.
-     */
-    void handlePointerRelease_Lasso(const PointerEvent& pe);
-    
-    /**
-     * @brief Clear the current lasso selection.
-     */
-    void clearLassoSelection();
-    
     // ===== Object Selection Tool Handlers (Phase O2) =====
     
     /**
@@ -3926,103 +3805,6 @@ private:
      */
     struct PageRelocation { QString objectId; int oldPage; int newPage; QPointF oldPos; QPointF newPos; };
     QVector<PageRelocation> relocateObjectsToCorrectPages();
-    
-    /**
-     * @brief Finalize lasso selection after path is complete.
-     * Finds all strokes on the active layer that intersect with the lasso path.
-     */
-    void finalizeLassoSelection();
-    
-    /**
-     * @brief Calculate the combined bounding box of selected strokes.
-     * @return Bounding rectangle in document/page coordinates.
-     */
-    QRectF calculateSelectionBoundingBox() const;
-    
-    /**
-     * @brief Build transform matrix for current selection state.
-     * @return Transform incorporating offset, scale, and rotation.
-     */
-    QTransform buildSelectionTransform() const;
-    
-    /**
-     * @brief Hit test selection handles at viewport position.
-     * @param viewportPos Position in viewport coordinates.
-     * @return HandleHit indicating which handle was hit, or None.
-     */
-    HandleHit hitTestSelectionHandles(const QPointF& viewportPos) const;
-    
-    /**
-     * @brief Get handle positions in document/page coordinates.
-     * @return Vector of 8 scale handle positions + rotation handle position.
-     */
-    QVector<QPointF> getHandlePositions() const;
-    QRectF getSelectionVisualBounds() const;  ///< P2: Visual bounds in viewport coords for dirty region
-    
-    /**
-     * @brief Start a selection transform operation.
-     * @param handle Which handle was grabbed.
-     * @param viewportPos Starting position in viewport coordinates.
-     */
-    void startSelectionTransform(HandleHit handle, const QPointF& viewportPos);
-    
-    /**
-     * @brief Update selection transform during drag.
-     * @param viewportPos Current position in viewport coordinates.
-     */
-    void updateSelectionTransform(const QPointF& viewportPos);
-    
-    /**
-     * @brief Finalize the current selection transform.
-     */
-    void finalizeSelectionTransform();
-    
-    /**
-     * @brief Update scale factors based on handle drag.
-     * @param handle Which scale handle is being dragged.
-     * @param viewportPos Current viewport position.
-     */
-    void updateScaleFromHandle(HandleHit handle, const QPointF& viewportPos);
-    
-    /**
-     * @brief Apply the current selection transform to actual strokes.
-     * Removes original strokes and adds transformed versions.
-     */
-    void applySelectionTransform();
-    
-    /**
-     * @brief Cancel the current selection (discard transform, restore originals).
-     */
-    void cancelSelectionTransform();
-    
-    /**
-     * @brief Apply a transform to a stroke's points.
-     * @param stroke The stroke to transform (modified in place).
-     * @param transform The transform to apply.
-     */
-    static void transformStrokePoints(VectorStroke& stroke, const QTransform& transform);
-    
-    // ===== Clipboard Operations (Task 2.10.7) =====
-    
-    /**
-     * @brief Copy current selection to clipboard.
-     */
-    void copySelection();
-    
-    /**
-     * @brief Cut current selection (copy + delete).
-     */
-    void cutSelection();
-    
-    /**
-     * @brief Paste clipboard content at viewport center.
-     */
-    void pasteSelection();
-    
-    /**
-     * @brief Delete current selection.
-     */
-    void deleteSelection();
     
     // ===== Highlighter Tool Methods (Phase A) =====
     
@@ -4316,7 +4098,7 @@ private:
     /// PDF coordinates (72 per inch) to page coordinates (96 per inch).
     static constexpr qreal PDF_TO_PAGE_SCALE = 96.0 / 72.0;
 
-    // ----- Tool controllers (R1 Phase 4) -----
+    // ----- Tool controllers (R1 Phases 4-5) -----
     // A pointer sequence goes to the controller of the tool it started with;
     // commands and the cursor to the current tool's controller; every
     // controller contributes its overlays. Tools not moved yet are wrapped by
@@ -4326,6 +4108,7 @@ private:
     std::unique_ptr<PanController> m_panTool;
     std::unique_ptr<PenController> m_penTool;
     std::unique_ptr<EraserController> m_eraserTool;
+    std::unique_ptr<LassoController> m_lassoTool;
     ToolController* m_pointerOwner = nullptr;  ///< Controller of the sequence in flight
 
     ToolController* controllerFor(ToolType tool) const;
@@ -4346,6 +4129,7 @@ private:
     void legacyPaste();
     void legacyDelete();
     bool legacyClaimsOffPagePress(const PointerEvent& pe) const;
+    void legacyOffPageTap(Qt::KeyboardModifiers modifiers);
     void legacyContributeOverlays(OverlayList& out, ToolController::OverlaySlot slot);
     void legacyUpdateCursor();
     void legacyDeactivate(ToolType previousTool, ToolType tool);
@@ -4368,6 +4152,8 @@ private:
     void requestRepaint(const QRegion& viewportRegion) override;
     void setToolCursor(const QCursor& cursor) override;
     void refreshCursor() override;
+    QPixmap grabViewport() override;
+    int currentPage() const override;
     bool pointerInViewport() const override;
     void finishPointerSequence() override;
 
@@ -4391,10 +4177,6 @@ private:
     /// the missing tiles for its workers).
     void planPdfBackground(SceneContainer& sc);
 
-    void addLassoPathOverlay(OverlayList& out);
-    /// Selected strokes (cached pixmap through the selection transform), box
-    /// and handles.
-    void addLassoSelectionOverlays(OverlayList& out);
     /// Hover highlight, text box rubber band, geometry feedback, selection
     /// boxes and the single-selection handles.
     void addObjectSelectionOverlays(OverlayList& out);

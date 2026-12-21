@@ -17,6 +17,7 @@
 #include "../objects/TextBoxObject.h"
 #include "../viewport/OverlayCaches.h"
 #include "../viewport/tools/EraserController.h"
+#include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/PenController.h"
 
 #include <QFontMetricsF>
@@ -83,16 +84,9 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     }
 
     // ========== Snapshot: lasso selection transform ==========
-    // Background without the selection, plus the transformed selection cache.
-    if (m_isTransformingSelection && !m_selectionBackgroundSnapshot.isNull()
-        && m_lassoSelection.isValid() && !m_skipSelectionRendering) {
+    // Background without the selection, plus the transformed selection.
+    if (m_lassoTool->contributeSnapshotFrame(scene.snapshot, scene.viewportOverlays)) {
         perfSample.setPath(ViewportPerfMonitor::FramePath::SelectionTransform);
-        const qreal dpr = m_backgroundSnapshotDpr;
-        scene.snapshot.pixmap = &m_selectionBackgroundSnapshot;
-        scene.snapshot.target = QRectF(QPointF(0, 0),
-                                       QSizeF(m_selectionBackgroundSnapshot.width() / dpr,
-                                              m_selectionBackgroundSnapshot.height() / dpr));
-        addLassoSelectionOverlays(scene.viewportOverlays);
         m_eraserTool->contributeOverlays(scene.viewportOverlays, ToolController::OverlaySlot::Cursor);
         return;
     }
@@ -122,8 +116,8 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
         return;
     }
 
-    if (m_lassoSelection.isValid()) {
-        scene.lassoExcludedIds = m_lassoSelection.getSelectedIds();
+    if (m_lassoTool->hasSelection()) {
+        scene.lassoExcludedIds = m_lassoTool->selection().getSelectedIds();
     }
     // Selected objects are left out while a drag background is captured (O4.1)
     if (m_skipSelectedObjectRendering) {
@@ -213,8 +207,9 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
         // One tier and focus rect per page: its layers share size and origin
         sc.tier = chooseRenderTier(page->size, viewRect.translated(-c.originDoc), &sc.focusRect);
 
-        if (m_lassoSelection.isValid() && m_lassoSelection.sourcePageIndex == c.pageIndex) {
-            sc.lassoLayer = m_lassoSelection.sourceLayerIndex;
+        if (const auto& lasso = m_lassoTool->selection();
+            lasso.isValid() && lasso.sourcePageIndex == c.pageIndex) {
+            sc.lassoLayer = lasso.sourceLayerIndex;
         }
 
         if (m_inlineEditSession.active
@@ -362,17 +357,8 @@ void DocumentViewport::legacyContributeOverlays(OverlayList& out, ToolController
     using Slot = ToolController::OverlaySlot;
     switch (slot) {
     case Slot::BelowSelection:
-        // Lasso path while drawing (Task 2.10, P1: incremental, O(1) per frame)
-        if (m_isDrawingLasso && m_lassoPath.size() > 1) {
-            addLassoPathOverlay(out);
-        }
         break;
     case Slot::Selection:
-        // Lasso selection: selected strokes and box (Task 2.10.3). Left out
-        // while its background snapshot is captured (P5).
-        if (m_lassoSelection.isValid() && !m_skipSelectionRendering) {
-            addLassoSelectionOverlays(out);
-        }
         // Object selection: boxes, handles, hover (O2). Left out while its
         // background snapshot is captured (O4.1).
         if ((m_currentTool == ToolType::ObjectSelect || !m_selectedObjects.isEmpty())
@@ -389,161 +375,9 @@ void DocumentViewport::legacyContributeOverlays(OverlayList& out, ToolController
 // Live stroke, straight line, lasso path
 // ============================================================================
 
-void DocumentViewport::addLassoPathOverlay(OverlayList& out)
-{
-    // Zoom or pan changed: the cached segments are in stale viewport pixels
-    if (m_lassoPathCache.needsReset(m_camera.zoom(), m_camera.pan())) {
-        resetLassoPathCache();
-    }
-
-    const bool isEdgeless = m_document && m_document->isEdgeless();
-    QPointF pageOrigin;
-    if (!isEdgeless) {
-        const int srcPage = m_lassoSelection.sourcePageIndex;
-        if (srcPage >= 0)
-            pageOrigin = pagePosition(srcPage);
-    }
-    m_lassoPathCache.update(m_lassoPath, [&](const QPointF& pt) {
-        return isEdgeless ? documentToViewport(pt) : documentToViewport(pt + pageOrigin);
-    });
-
-    out << Overlay::pixmapAt(&m_lassoPathCache.pixmap(), QPointF(0, 0), true, false);
-}
-
 // ============================================================================
 // Lasso selection
 // ============================================================================
-
-void DocumentViewport::addLassoSelectionOverlays(OverlayList& out)
-{
-    if (!m_lassoSelection.isValid()) {
-        return;
-    }
-
-    // P3: rebuild the cache when dirty or the zoom changed
-    if (m_selectionCacheDirty || !qFuzzyCompare(m_selectionCacheZoom, m_camera.zoom())) {
-        rebuildSelectionCache();
-    }
-
-    const bool edgeless = m_document->isEdgeless();
-    const QTransform selectionTransform = buildSelectionTransform();
-    const QPointF pageOrigin = edgeless ? QPointF()
-                                        : pagePosition(m_lassoSelection.sourcePageIndex);
-    auto docToViewport = [&](const QPointF& pt) {
-        return edgeless ? documentToViewport(pt) : documentToViewport(pt + pageOrigin);
-    };
-
-    if (!m_selectionStrokeCache.isNull()) {
-        // P3: the cache was drawn at identity with its bounds as origin; map
-        // it through the selection transform (rotate/scale around the
-        // selection centre, then offset) into the viewport.
-        const QRectF cacheBounds = m_selectionCacheBounds;
-        QPolygonF corners;
-        corners << cacheBounds.topLeft() << cacheBounds.topRight()
-                << cacheBounds.bottomRight() << cacheBounds.bottomLeft();
-        const QPolygonF transformedCorners = selectionTransform.map(corners);
-
-        QPolygonF vpCorners;
-        for (const QPointF& pt : transformedCorners) {
-            vpCorners << docToViewport(pt);
-        }
-
-        const qreal zoom = m_camera.zoom();
-        QPolygonF sourceRect;
-        sourceRect << QPointF(0, 0)
-                   << QPointF(cacheBounds.width() * zoom, 0)
-                   << QPointF(cacheBounds.width() * zoom, cacheBounds.height() * zoom)
-                   << QPointF(0, cacheBounds.height() * zoom);
-
-        QTransform blitTransform;
-        if (QTransform::quadToQuad(sourceRect, vpCorners, blitTransform)) {
-            // P4: alpha is baked into the cache per stroke
-            OverlayItem blit = Overlay::pixmapAt(&m_selectionStrokeCache, QPointF(0, 0), true, false);
-            blit.transform = blitTransform;
-            out << blit;
-        } else {
-            // Simple positioning (no rotation/scale - shouldn't normally happen)
-            out << Overlay::pixmapAt(&m_selectionStrokeCache,
-                                     docToViewport(selectionTransform.map(cacheBounds.topLeft())),
-                                     true, false);
-        }
-    } else {
-        // Very large selection: draw the transformed strokes directly
-        OverlayItem strokes;
-        strokes.kind = OverlayItem::Kind::Strokes;
-        strokes.antialias = true;
-        strokes.strokes.reserve(m_lassoSelection.selectedStrokes.size());
-        for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            VectorStroke transformedStroke;
-            transformedStroke.id = stroke.id;
-            transformedStroke.color = stroke.color;
-            transformedStroke.baseThickness = stroke.baseThickness;
-            for (const StrokePoint& pt : stroke.points) {
-                StrokePoint tPt;
-                tPt.pos = selectionTransform.map(pt.pos);
-                tPt.pressure = pt.pressure;
-                transformedStroke.points.append(tPt);
-            }
-            transformedStroke.updateBoundingBox();
-            strokes.strokes.append(std::move(transformedStroke));
-        }
-        const qreal zoom = m_camera.zoom();
-        strokes.transform.translate(-m_camera.pan().x() * zoom, -m_camera.pan().y() * zoom);
-        strokes.transform.scale(zoom, zoom);
-        if (!edgeless) {
-            strokes.transform.translate(pageOrigin.x(), pageOrigin.y());
-        }
-        out << strokes;
-    }
-
-    // ----- Bounding box: dashed, white under black for any background -----
-    {
-        const QRectF box = m_lassoSelection.boundingBox;
-        QPolygonF corners;
-        corners << box.topLeft() << box.topRight() << box.bottomRight() << box.bottomLeft();
-        corners = selectionTransform.map(corners);
-        QPolygonF vpCorners;
-        for (const QPointF& pt : corners) {
-            vpCorners << docToViewport(pt);
-        }
-
-        // Static dash pattern (marching ants would animate the offset)
-        QPen blackPen(Qt::black, 1, Qt::DashLine);
-        blackPen.setDashOffset(0);
-        QPen whitePen(Qt::white, 1, Qt::DashLine);
-        whitePen.setDashOffset(4);  // Offset for contrast
-        out << Overlay::polygon(vpCorners, whitePen, Qt::NoBrush);
-        out << Overlay::polygon(vpCorners, blackPen, Qt::NoBrush);
-    }
-
-    // ----- Transform handles: 8 scale squares, the rotation circle -----
-    {
-        const QVector<QPointF> handlePositions = getHandlePositions();
-        auto toViewport = [&](const QPointF& docPt) {
-            return docToViewport(selectionTransform.map(docPt));
-        };
-
-        const QPen handlePen(Qt::black, 1);
-        const qreal halfSize = HANDLE_VISUAL_SIZE / 2.0;
-        for (int i = 0; i < 8; ++i) {
-            const QPointF vpPos = toViewport(handlePositions[i]);
-            out << Overlay::rect(QRectF(vpPos.x() - halfSize, vpPos.y() - halfSize,
-                                        HANDLE_VISUAL_SIZE, HANDLE_VISUAL_SIZE),
-                                 handlePen, Qt::white);
-        }
-
-        const QPointF topCenterVp = toViewport(handlePositions[1]);  // Top center
-        const QPointF rotateVp = toViewport(handlePositions[8]);     // Rotation handle
-        out << Overlay::line(QLineF(topCenterVp, rotateVp), QPen(Qt::black, 1));
-        out << Overlay::ellipse(rotateVp, halfSize, halfSize, QPen(Qt::black, 1), Qt::white);
-
-        // Small rotation indicator inside the circle
-        const QPointF arrowStart(rotateVp.x() - halfSize * 0.4, rotateVp.y());
-        const QPointF arrowEnd(rotateVp.x() + halfSize * 0.4, rotateVp.y() - halfSize * 0.3);
-        out << Overlay::line(QLineF(arrowStart, rotateVp), QPen(Qt::black, 1));
-        out << Overlay::line(QLineF(rotateVp, arrowEnd), QPen(Qt::black, 1));
-    }
-}
 
 // ============================================================================
 // Object selection

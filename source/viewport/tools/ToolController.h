@@ -54,6 +54,9 @@ public:
     /// True if this tool has something to grab at an off-page press, so the
     /// press must not start an off-page pan.
     virtual bool claimsOffPagePress(const PointerEvent& pe) const { Q_UNUSED(pe); return false; }
+    /// A press on empty space that never moved (off-page pan on): the tap
+    /// that drops a selection.
+    virtual void offPageTap(Qt::KeyboardModifiers modifiers) { Q_UNUSED(modifiers); }
 
     // ----- Frame -----
     virtual void contributeOverlays(OverlayList& out, OverlaySlot slot) { Q_UNUSED(out); Q_UNUSED(slot); }
