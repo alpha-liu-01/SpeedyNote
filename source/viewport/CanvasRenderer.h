@@ -4,8 +4,8 @@
 // CanvasRenderer - draws a CanvasScene (R1 Q1.4)
 // ============================================================================
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md).
-// The seam a second renderer (R4, GPU) plugs into. QPainterCanvasRenderer is
-// the only implementation in R1.
+// The seam between the viewport and what draws it: QPainterCanvasRenderer on the
+// CPU, and the GPU renderers in gpu/ (R3).
 //
 // One frame is: beginFrame, then either drawCachedFrame (a snapshot path) or
 // drawContainers, then drawLiveStroke and drawOverlays, then endFrame.
@@ -18,14 +18,13 @@
 // ============================================================================
 
 #include "CanvasScene.h"
-
-class QPaintDevice;
+#include "RenderTarget.h"
 
 class CanvasRenderer {
 public:
     virtual ~CanvasRenderer() = default;
 
-    virtual void beginFrame(const CanvasScene& scene, QPaintDevice* device) = 0;
+    virtual void beginFrame(const CanvasScene& scene, const RenderTarget& target) = 0;
     /// Background, every container and the document-space overlays.
     virtual void drawContainers(const CanvasScene& scene) = 0;
     virtual void drawLiveStroke(const LiveStroke& stroke) = 0;
@@ -39,10 +38,14 @@ public:
     virtual bool supportsSnapshots() const = 0;
     virtual void drawCachedFrame(const SnapshotFrame& frame) = 0;
 
+    /// Drop everything made with the target's QRhi, which is going away. The
+    /// next frame recreates it. Nothing to do on the CPU.
+    virtual void releaseResources() {}
+
     /// One complete frame.
-    void renderScene(const CanvasScene& scene, QPaintDevice* device)
+    void renderScene(const CanvasScene& scene, const RenderTarget& target)
     {
-        beginFrame(scene, device);
+        beginFrame(scene, target);
         if (scene.snapshot.active()) {
             drawCachedFrame(scene.snapshot);
         } else {

@@ -30,6 +30,7 @@
 #include "../ui/widgets/ActionBarButton.h"
 
 #include <QPaintEvent>
+#include <QPainter>
 #include <QRegion>
 #include <QResizeEvent>
 #include <QMouseEvent>
@@ -193,11 +194,19 @@ DocumentViewport::DocumentViewport(QWidget* parent)
             m_eraserTool->pointerLeft();
         }
     });
-    
+
+    createCanvasSurface();
 }
 
 DocumentViewport::~DocumentViewport()
 {
+    // First: its frame callback uses everything below.
+    if (m_surface) {
+        QWidget* surface = m_surface->widget();
+        m_surface = nullptr;
+        delete surface;
+    }
+
     m_textBoxes->closeTextBoxFormatPopups(true);
     m_links->closeLinkObjectBarPopups(true);
     m_textBoxes->finishTextBoxFormatInteraction(true);
@@ -507,6 +516,9 @@ void DocumentViewport::setDarkMode(bool dark)
     if (m_addPageButton)
         m_addPageButton->setDarkMode(dark);
     updateAddPageButtonGeometry();
+    if (m_surface) {
+        m_surface->setClearColor(m_backgroundColor);
+    }
 
     // Trigger repaint
     update();
@@ -1692,19 +1704,109 @@ QVector<int> DocumentViewport::visiblePages() const
 
 void DocumentViewport::paintEvent(QPaintEvent* event)
 {
+    if (m_surface) {
+        // The surface covers this widget and draws the canvas. Anything Qt
+        // still asks for (a resize the surface has not caught up with) gets
+        // the background colour.
+        QPainter(this).fillRect(event->rect(), m_backgroundColor);
+        return;
+    }
+    renderFrame(*m_renderer, RenderTarget::forPaintDevice(this), event->rect());
+}
+
+void DocumentViewport::renderFrame(CanvasRenderer& renderer, const RenderTarget& target,
+                                   const QRect& dirtyRect)
+{
     // Perf instrumentation. Declared first on purpose: the renderer ends its
     // painter (flushing the work) before the sampler's destructor takes the
     // end timestamp, and recording from a destructor measures every path.
-    ViewportPerfMonitor::FrameSampler perfSample(m_perf, event->rect(), size(),
+    ViewportPerfMonitor::FrameSampler perfSample(m_perf, dirtyRect, size(),
                                                  devicePixelRatioF());
+
+    // Without snapshots a gesture frame is a normal frame of the view the
+    // gesture shows. The camera itself moves when the gesture ends, so it is
+    // only borrowed for this frame.
+    const qreal zoom = m_camera.zoom();
+    const QPointF pan = m_camera.pan();
+    const bool liveGesture = m_gesture.isActive() && !renderer.supportsSnapshots();
+    if (liveGesture) {
+        m_camera.showGesture(m_gesture.view);
+    }
 
     // R1 Phase 3: describe the frame, then draw it. The scene refers to
     // pages, pixmaps and caches rather than copying them, so it is cleared
     // right after: no reference outlives the frame, and the next frame's
     // cache updates paint into unshared pixmaps.
-    buildScene(m_scene, event->rect(), perfSample);
-    m_renderer->renderScene(m_scene, this);
+    buildScene(m_scene, dirtyRect, perfSample);
+    renderer.renderScene(m_scene, target);
     m_scene.reset();
+
+    if (liveGesture) {
+        m_camera.setZoom(zoom);
+        m_camera.setPan(pan);
+    }
+}
+
+const CanvasRenderer& DocumentViewport::activeRenderer() const
+{
+    return m_surface ? m_surface->renderer() : *m_renderer;
+}
+
+void DocumentViewport::createCanvasSurface()
+{
+    m_surface = CanvasSurface::create(requestedCanvasBackend(), this);
+    if (!m_surface) {
+        return;
+    }
+    m_surface->setClearColor(m_backgroundColor);
+    m_surface->onFrame = [this](const RenderTarget& target) {
+        renderFrame(m_surface->renderer(), target, rect());
+    };
+    m_surface->onFailed = [this] {
+        // Reported from inside a paint: drop the surface once it is over.
+        QTimer::singleShot(0, this, [this] {
+            if (!m_surface) {
+                return;
+            }
+            qWarning() << "DocumentViewport: the GPU canvas failed; using the CPU renderer";
+            QWidget* surface = m_surface->widget();
+            m_surface = nullptr;
+            delete surface;
+            update();
+        });
+    };
+}
+
+QString DocumentViewport::canvasRendererName() const
+{
+    return m_surface ? m_surface->backendName() : QStringLiteral("CPU (QPainter)");
+}
+
+void DocumentViewport::update()
+{
+    if (m_surface) {
+        m_surface->requestFrame();
+    } else {
+        QWidget::update();
+    }
+}
+
+void DocumentViewport::update(const QRect& viewportRect)
+{
+    if (m_surface) {
+        m_surface->requestFrame();
+    } else {
+        QWidget::update(viewportRect);
+    }
+}
+
+void DocumentViewport::update(const QRegion& viewportRegion)
+{
+    if (m_surface) {
+        m_surface->requestFrame();
+    } else {
+        QWidget::update(viewportRegion);
+    }
 }
 
 // ============================================================================
@@ -1926,6 +2028,9 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
 void DocumentViewport::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    if (m_surface) {
+        m_surface->widget()->setGeometry(rect());
+    }
 
     // The PDF tile budget scales with the largest viewport (Q2.2).
     const qreal dpr = devicePixelRatioF();
@@ -3791,7 +3896,9 @@ void DocumentViewport::clearSearchMatches()
 
 QPixmap DocumentViewport::grabOpaqueViewport()
 {
-    if (width() <= 0 || height() <= 0) {
+    // A null snapshot makes every caller draw its frames normally, which is
+    // what a renderer without snapshots wants.
+    if (width() <= 0 || height() <= 0 || !activeRenderer().supportsSnapshots()) {
         return QPixmap();
     }
     

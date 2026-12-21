@@ -7,6 +7,8 @@
 #   tools/cross/cross.sh deploy            copy the bundle to the device (SN_DEVICE=user@host)
 #   tools/cross/cross.sh smoke             build, bundle and deploy tools/cross/smoke
 #   tools/cross/cross.sh probe             build, bundle and deploy tools/gpu-probe
+#   tools/cross/cross.sh gpu-test          x86_64 build; run --test-gpu-golden and
+#                                          --test-gpu-host on Mesa's software drivers
 #   tools/cross/cross.sh shell             a shell in the cross image
 #
 # Environment:
@@ -64,12 +66,20 @@ case "$cmd" in
             "$DEVICE_DIR-$cmd"
         if [ -n "${SN_DEVICE:-}" ]; then deploy_dir "$OUT/$cmd-bundle" "$DEVICE_DIR-$cmd"; fi
         ;;
+    gpu-test)
+        docker build -q --platform linux/amd64 -t speedynote-gpu-test \
+            -f "$ROOT/tools/cross/Dockerfile.gpu-test" "$ROOT/tools/cross" > /dev/null
+        mkdir -p "$OUT/gpu-test"
+        docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$ROOT:/src:ro" -v "$OUT:/out" -v "$OUT/ccache:/ccache" \
+            speedynote-gpu-test bash /src/tools/cross/gpu-test.sh
+        ;;
     shell)
         docker run --rm -it --platform linux/amd64 \
             -v "$ROOT:/src:ro" -v "$OUT:/out" -v "$OUT/build:/build" -v "$OUT/ccache:/ccache" \
             "$IMAGE" bash
         ;;
     *)
-        sed -n '2,17p' "$0"; exit 1
+        sed -n '2,19p' "$0"; exit 1
         ;;
 esac

@@ -15,7 +15,7 @@
 
 class QPainterCanvasRenderer final : public CanvasRenderer {
 public:
-    void beginFrame(const CanvasScene& scene, QPaintDevice* device) override;
+    void beginFrame(const CanvasScene& scene, const RenderTarget& target) override;
     void drawContainers(const CanvasScene& scene) override;
     void drawLiveStroke(const LiveStroke& stroke) override;
     void drawOverlays(const OverlayList& overlays) override;

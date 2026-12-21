@@ -166,6 +166,8 @@ void DebugOverlay::updateInfo()
         m_cachedText = generatePagedInfo();
     }
     
+    // Driver strings go on for long; the renderer, API and GPU come first.
+    m_cachedText += QStringLiteral("\nCanvas:  %1").arg(m_viewport->canvasRendererName().left(50));
     m_cachedText += "\n" + generatePerfInfo();
     
     // Append custom sections
@@ -262,6 +264,7 @@ QSize DebugOverlay::perfModeSize() const
         "Zoom: 9999% | Pan: (-99999.9, -99999.9)\n"
         "Layout: Single Column | Content: 999999x999999\n"
         "Tool: Object[Text/Create] (HW Eraser) | Undo:Y Redo:Y\n"
+        "Canvas:  Canvas Painter / OpenGL / WWWWWWWWWWWWWWWWWWWWWWWW\n"
         "Pan:     9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"
         "Compose: 9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"
         "Partial: 9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"

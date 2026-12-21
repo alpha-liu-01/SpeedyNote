@@ -579,6 +579,10 @@ static void applyAndroidFonts(QApplication& app)
 #include "pdf/PdfTileTests.h"
 #include "pdf/PdfSearchEngineTests.h"
 #include "core/ViewportGoldenTests.h"
+#ifdef SPEEDYNOTE_GPU_CANVAS
+#include "viewport/gpu/GpuGoldenTests.h"
+#include "viewport/gpu/GpuHostTests.h"
+#endif
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
 #include "viewport/CanvasSceneTests.h"
@@ -979,6 +983,13 @@ static int runTests(const QString& testType)
         success = MuPdfExporterTests::runAllTests();
     } else if (testType == "viewport-golden") {
         success = ViewportGoldenTests::runAllTests();
+    } else if (testType == "gpu-golden" || testType == "gpu-host") {
+#ifdef SPEEDYNOTE_GPU_CANVAS
+        success = testType == "gpu-golden" ? GpuGoldenTests::runAllTests()
+                                           : GpuHostTests::runAllTests();
+#else
+        printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
+#endif
     } else if (testType == "viewport-camera") {
         success = ViewportCameraTests::runAllTests();
     } else if (testType == "input-router") {
@@ -1378,6 +1389,10 @@ int main(int argc, char* argv[])
             testToRun = "pdfexporter";
         } else if (arg == "--test-viewport-golden") {
             testToRun = "viewport-golden";
+        } else if (arg == "--test-gpu-golden") {
+            testToRun = "gpu-golden";
+        } else if (arg == "--test-gpu-host") {
+            testToRun = "gpu-host";
         } else if (arg == "--test-viewport-camera") {
             testToRun = "viewport-camera";
         } else if (arg == "--test-input-router") {

@@ -230,6 +230,10 @@ MainWindow::MainWindow(QWidget *parent)
     // forget. A no-op off HarmonyOS.
     HarmonyWindowSwitch::adoptAsLauncherSubWindow(this);
 
+    // Also before the native window exists: a GPU canvas only works in a window
+    // that was GPU-composited from the start.
+    CanvasSurface::prepareWindow(this);
+
     // Phase 3.1: Always using new DocumentViewport architecture
 
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)

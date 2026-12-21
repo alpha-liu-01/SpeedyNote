@@ -23,10 +23,10 @@
 // Frame
 // ============================================================================
 
-void QPainterCanvasRenderer::beginFrame(const CanvasScene& scene, QPaintDevice* device)
+void QPainterCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget& target)
 {
     m_scene = &scene;
-    m_painter.begin(device);
+    m_painter.begin(target.paintDevice);
     // Antialiasing is left off here: the snapshot paths only blit pixmaps.
     // drawContainers() turns it on for normal frames.
 }

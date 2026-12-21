@@ -39,6 +39,7 @@ enum class TouchGestureMode {
 #include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
 #include "../viewport/InputRouter.h"     // PointerEvent, input state
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
+#include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentResidency.h"
 #include "../viewport/ObjectLocator.h"
@@ -115,6 +116,8 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
+    friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
+    friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -215,6 +218,22 @@ public:
      * @brief Destructor.
      */
     ~DocumentViewport() override;
+
+    // ===== Repaints =====
+
+    /**
+     * @brief Schedule a repaint, whichever renderer draws the canvas.
+     *
+     * These hide QWidget::update(): with a GPU surface the canvas is the
+     * surface's to draw, so the request goes there (always a full frame), and
+     * repainting this widget would show nothing.
+     */
+    void update();
+    void update(const QRect& viewportRect);
+    void update(const QRegion& viewportRegion);
+
+    /// The renderer and, once known, its graphics API and device.
+    QString canvasRendererName() const;
     
     // ===== Document Management =====
     
@@ -2811,8 +2830,16 @@ private:
     /// Debug tile grid and origin marker, document coordinates.
     void addTileBoundaryOverlays(OverlayList& out, const QRectF& viewRect) const;
 
+    /// Build the scene and draw it into @p target.
+    void renderFrame(CanvasRenderer& renderer, const RenderTarget& target, const QRect& dirtyRect);
+    /// Create the GPU surface SPEEDYNOTE_RENDERER asks for, if any (R3.4).
+    void createCanvasSurface();
+    /// The renderer that draws the canvas: the surface's, else m_renderer.
+    const CanvasRenderer& activeRenderer() const;
+
     CanvasScene m_scene;                        ///< Reused every frame
     std::unique_ptr<CanvasRenderer> m_renderer; ///< QPainterCanvasRenderer
+    CanvasSurface* m_surface = nullptr;         ///< Child widget; null on the CPU
     QVector<CanvasContainer> m_containerScratch;  ///< Reused for visibleContainers()
     
     // ===== PDF tiles (R2) =====

@@ -1,0 +1,308 @@
+#pragma once
+
+// ============================================================================
+// GpuHostTests - DocumentViewport hosting a GPU surface (R3 Task 4.3)
+// ============================================================================
+//
+//   speedynote --test-gpu-host          (needs a window system with OpenGL,
+//                                        Vulkan, D3D11 or Metal; Xvfb will do)
+//
+// What --test-gpu-golden cannot see from offscreen: the surface inside a real
+// window, for every GPU backend in the build.
+// ============================================================================
+
+#include "../../core/Document.h"
+#include "../../core/DocumentViewport.h"
+#include "../../core/Page.h"
+#include "GpuGoldenCompare.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QRhiWidget>
+#include <QStackedWidget>
+#include <QThread>
+#include <QVBoxLayout>
+#include <QWindow>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+
+class GpuHostTests {
+public:
+    static bool runAllTests()
+    {
+        printf("\n=== GPU canvas host (R3) ===\n");
+        const QByteArray before = qgetenv("SPEEDYNOTE_RENDERER");
+        s_failures = 0;
+        testBackend("rhi", CanvasBackend::Rhi);
+#ifdef SPEEDYNOTE_CANVAS_PAINTER
+        testBackend("painter", CanvasBackend::Painter);
+#endif
+        testSelection();
+        qputenv("SPEEDYNOTE_RENDERER", before);
+        printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
+        return s_failures == 0;
+    }
+
+private:
+    static inline int s_failures = 0;
+
+    static void check(bool ok, const char* what)
+    {
+        printf("  %s %s\n", ok ? "PASS" : "FAIL", what);
+        fflush(stdout);
+        s_failures += ok ? 0 : 1;
+    }
+
+    static void pump(int ms = 150)
+    {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            QThread::msleep(2);
+        }
+    }
+
+    static std::unique_ptr<Document> paperDocument()
+    {
+        auto doc = Document::createNew(QStringLiteral("GpuHost"));
+        while (doc->pageCount() < 4) {
+            doc->addPage();
+        }
+        for (int i = 0; i < 4; ++i) {
+            doc->page(i)->backgroundType = Page::BackgroundType::None;
+            doc->page(i)->backgroundColor = (i % 2) ? QColor(255, 244, 214) : QColor(Qt::white);
+        }
+        return doc;
+    }
+
+    /// Counts the frames a viewport's surface draws from now on.
+    static std::shared_ptr<int> countFrames(DocumentViewport& view)
+    {
+        auto frames = std::make_shared<int>(0);
+        view.m_surface->onFrame = [frames, draw = view.m_surface->onFrame](const RenderTarget& t) {
+            ++*frames;
+            draw(t);
+        };
+        return frames;
+    }
+
+    static QImage surfaceFrame(DocumentViewport& view)
+    {
+        return static_cast<QRhiWidget*>(view.m_surface->widget())->grabFramebuffer();
+    }
+
+    static bool samePicture(const QImage& a, const QImage& b, const DocumentViewport& view)
+    {
+        const GpuGoldenResult r = GpuGolden::compare(
+            a, b, {view.m_backgroundColor, QColor(Qt::white), QColor(255, 244, 214)});
+        if (!r.ok()) {
+            printf("       %s\n", qPrintable(r.summary()));
+        }
+        return r.ok();
+    }
+
+    static void testBackend(const char* name, CanvasBackend backend)
+    {
+        printf(" %s\n", name);
+        qputenv("SPEEDYNOTE_RENDERER", name);
+        check(requestedCanvasBackend() == backend, "SPEEDYNOTE_RENDERER selects it");
+
+        const std::unique_ptr<Document> docA = paperDocument();
+        const std::unique_ptr<Document> docB = paperDocument();
+
+        // As MainWindow: prepared, shown empty, then the first tab.
+        QWidget window;
+        window.resize(900, 700);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* tabs = new QStackedWidget(&window);
+        layout->addWidget(tabs);
+        window.show();
+        pump();
+        const QWindow* handle = window.windowHandle();
+        const WId id = handle->winId();
+        SurfaceWatch watch(window.windowHandle());
+
+        auto* a = new DocumentViewport(tabs);
+        a->setDarkMode(false);
+        a->setDocument(docA.get());
+        auto* b = new DocumentViewport(tabs);
+        b->setDarkMode(false);
+        b->setDocument(docB.get());
+        if (!a->m_surface || !b->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        const auto framesA = countFrames(*a);
+        const auto framesB = countFrames(*b);
+        tabs->addWidget(a);
+        tabs->addWidget(b);
+        pump(300);
+        if (!a->m_surface) {
+            check(false, "the surface renders (it fell back to the CPU)");
+            return;
+        }
+        check(window.windowHandle() == handle && handle->winId() == id && watch.events == 0,
+              "the first tab does not recreate the window");
+        check(*framesA > 0, "the visible tab renders");
+        printf("       %s\n", qPrintable(a->canvasRendererName()));
+
+        // ----- Picture -----
+        a->setZoomLevel(0.8);
+        a->setPanOffset(QPointF(-100, 700));
+        pump();
+        const QImage shown = surfaceFrame(*a);
+        qputenv("SPEEDYNOTE_RENDERER", "cpu");
+        {
+            // As a tab of the same window: with fractional scaling, a viewport
+            // that was never shown has another device pixel ratio.
+            auto* cpu = new DocumentViewport(tabs);
+            cpu->setDarkMode(false);
+            cpu->setDocument(docA.get());
+            tabs->addWidget(cpu);
+            tabs->setCurrentWidget(cpu);
+            pump();
+            cpu->setZoomLevel(0.8);
+            cpu->setPanOffset(QPointF(-100, 700));
+            check(!cpu->m_surface && samePicture(cpu->grab().toImage(), shown, *cpu),
+                  "the window shows the CPU renderer's picture");
+            tabs->setCurrentWidget(a);
+            delete cpu;
+        }
+        qputenv("SPEEDYNOTE_RENDERER", name);
+
+        // ----- Frames -----
+        pump();
+        *framesA = 0;
+        pump();
+        check(*framesA == 0, "no frames while nothing changes");
+        for (int i = 0; i < 5; ++i) {
+            a->update();
+            a->update(QRect(10, 10, 5, 5));
+        }
+        pump();
+        check(*framesA == 1, "repaint requests are merged into one frame");
+        b->update();
+        pump();
+        check(*framesB == 0, "a hidden tab does not render");
+
+        // ----- Input and stacking -----
+        check(!a->childAt(a->rect().center()), "input goes to the viewport, not the surface");
+        auto* overlay = new QWidget(a);
+        overlay->setGeometry(20, 20, 60, 40);
+        overlay->show();
+        check(a->childAt(30, 30) == overlay
+                  && a->children().indexOf(overlay)
+                         > a->children().indexOf(a->m_surface->widget()),
+              "overlay widgets are above the surface");
+        delete overlay;
+
+        // ----- Gestures: live frames, no snapshot -----
+        a->beginPanGesture();
+        a->updatePanGesture(QPointF(35, 120));
+        pump(60);
+        const QImage during = surfaceFrame(*a);
+        const bool live = a->m_gesture.isActive() && a->m_gesture.cachedFrame.isNull();
+        a->endPanGesture();
+        pump(60);
+        check(live && samePicture(surfaceFrame(*a), during, *a),
+              "a pan gesture draws live frames that match where it lands");
+        const QPointF centre(500, 300);
+        a->beginZoomGesture(centre);
+        a->updateZoomGesture(1.3, centre + QPointF(12, -9));
+        pump(60);
+        const QImage pinch = surfaceFrame(*a);
+        a->endZoomGesture();
+        pump(60);
+        check(samePicture(surfaceFrame(*a), pinch, *a), "and so does a pinch");
+
+        // ----- Size, tabs, theme -----
+        window.resize(700, 520);
+        pump();
+        check(a->m_surface->widget()->geometry() == a->rect()
+                  && surfaceFrame(*a).size() == (QSizeF(a->size()) * a->devicePixelRatioF()).toSize(),
+              "the surface follows a resize");
+        *framesA = 0;
+        tabs->setCurrentWidget(b);
+        pump();
+        a->update();
+        pump();
+        check(*framesB > 0 && *framesA == 0, "switching tabs moves rendering to the new one");
+        b->setDarkMode(true);
+        b->setPanOffset(QPointF(-4000, 0));  // clamped: canvas at the left edge
+        pump();
+        const QImage dark = surfaceFrame(*b);
+        check(QColor(dark.pixel(1, dark.height() / 2)) == b->m_backgroundColor,
+              "the canvas colour follows dark mode");
+        delete a;
+        pump(50);
+        check(!surfaceFrame(*b).isNull(), "closing a tab leaves the other one working");
+
+        // ----- Failure -----
+        b->setDarkMode(false);
+        b->setPanOffset(QPointF(-20, -20));
+        pump();
+        const QImage gpu = surfaceFrame(*b);
+        b->m_surface->onFailed();
+        pump();
+        check(!b->m_surface && samePicture(b->grab().toImage(), gpu, *b),
+              "after a GPU failure the CPU renderer takes over");
+
+        printf("       without prepareWindow, the first tab: %s\n",
+               qPrintable(firstTabWithoutPrimer(docA.get())));
+    }
+
+    /// Notes a window's native surface going away and coming back.
+    class SurfaceWatch : public QObject {
+    public:
+        explicit SurfaceWatch(QWindow* w) { w->installEventFilter(this); }
+        int events = 0;
+
+    protected:
+        bool eventFilter(QObject*, QEvent* e) override
+        {
+            events += e->type() == QEvent::PlatformSurface ? 1 : 0;
+            return false;
+        }
+    };
+
+    /// Control for prepareWindow(): the same steps without it. What Qt does
+    /// then depends on the platform, so this only reports.
+    static QString firstTabWithoutPrimer(Document* doc)
+    {
+        QWidget window;
+        window.resize(400, 300);
+        auto* layout = new QVBoxLayout(&window);
+        auto* tabs = new QStackedWidget(&window);
+        layout->addWidget(tabs);
+        window.show();
+        pump();
+        const QSurface::SurfaceType type = window.windowHandle()->surfaceType();
+        SurfaceWatch watch(window.windowHandle());
+        auto* view = new DocumentViewport(tabs);
+        view->setDocument(doc);
+        const auto frames = countFrames(*view);
+        tabs->addWidget(view);
+        pump(300);
+        return QStringLiteral("%1 native surface events, surface type %2 -> %3, %4 GPU frames, "
+                              "canvas on %5")
+            .arg(watch.events).arg(int(type)).arg(int(window.windowHandle()->surfaceType()))
+            .arg(*frames).arg(view->canvasRendererName());
+    }
+
+    static void testSelection()
+    {
+        printf(" selection\n");
+        qputenv("SPEEDYNOTE_RENDERER", "");
+        check(requestedCanvasBackend() == CanvasBackend::Cpu, "the default is the CPU");
+        qputenv("SPEEDYNOTE_RENDERER", "nonsense");
+        check(requestedCanvasBackend() == CanvasBackend::Cpu, "an unknown name falls back to it");
+        DocumentViewport view;
+        check(!view.m_surface && view.canvasRendererName().startsWith(QLatin1String("CPU")),
+              "which creates no surface");
+    }
+};

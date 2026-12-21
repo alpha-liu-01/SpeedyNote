@@ -250,6 +250,10 @@ public:
     /// Where the snapshot taken at the start belongs now, in viewport
     /// coordinates, for a snapshot of @p frameSize logical pixels.
     static QRectF gestureFrameRect(const ViewGesture& gesture, QSizeF frameSize);
+    /// Points the camera at what the gesture shows right now, unclamped: the
+    /// same view as the snapshot in gestureFrameRect(), for renderers that
+    /// redraw every gesture frame.
+    void showGesture(const ViewGesture& gesture);
     /**
      * @brief Applies a finished gesture and clamps the pan.
      *

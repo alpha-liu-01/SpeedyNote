@@ -913,6 +913,67 @@ else()
     qt6_add_resources(QRCC_FILES ${RESOURCES})
 endif()
 
+# Whether Qt's private Gui headers are installed (@p header, as included). Some
+# distros ship GuiPrivate's CMake config without them: they are a separate
+# -private-dev package.
+function(sn_check_gui_private header out)
+    set(${out} FALSE PARENT_SCOPE)
+    set(QT_NO_PRIVATE_MODULE_WARNING ON)
+    find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS GuiPrivate)
+    if(NOT TARGET Qt${QT_VERSION_MAJOR}::GuiPrivate)
+        return()
+    endif()
+    # The include dirs are generator expressions; pull the paths out.
+    get_target_property(_inc Qt${QT_VERSION_MAJOR}::GuiPrivate INTERFACE_INCLUDE_DIRECTORIES)
+    string(REGEX MATCHALL "/[^>;]+" _paths "${_inc}")
+    foreach(_d IN LISTS _paths)
+        if(EXISTS "${_d}/${header}")
+            set(${out} TRUE PARENT_SCOPE)
+        endif()
+    endforeach()
+endfunction()
+
+# ============================================================================
+# GPU canvas (R3): the renderers in source/viewport/gpu/
+# ============================================================================
+# AUTO builds them when Qt is new enough and has what they need; ON makes
+# anything missing an error; OFF leaves them out. The CPU renderer is always
+# built, and SPEEDYNOTE_RENDERER picks one at run time.
+set(SPEEDYNOTE_GPU_CANVAS AUTO CACHE STRING "Build the GPU canvas renderers (AUTO, ON, OFF)")
+set_property(CACHE SPEEDYNOTE_GPU_CANVAS PROPERTY STRINGS AUTO ON OFF)
+set(SN_GPU_CANVAS FALSE)
+set(SN_CANVAS_PAINTER FALSE)
+if(SPEEDYNOTE_GPU_CANVAS)  # AUTO and ON
+    set(_sn_gpu_missing "")
+    if(USE_QT5 OR Qt6_VERSION VERSION_LESS 6.11)
+        set(_sn_gpu_missing "needs Qt 6.11 or later, found ${Qt${QT_VERSION_MAJOR}_VERSION}")
+    else()
+        find_package(Qt6 QUIET COMPONENTS ShaderTools)
+        sn_check_gui_private(rhi/qrhi.h _sn_have_qrhi)
+        if(NOT TARGET Qt6::ShaderTools)
+            set(_sn_gpu_missing "needs Qt ShaderTools")
+        elseif(NOT _sn_have_qrhi)
+            set(_sn_gpu_missing "needs Qt's private Gui headers (rhi/qrhi.h)")
+        endif()
+    endif()
+    if(_sn_gpu_missing STREQUAL "")
+        set(SN_GPU_CANVAS TRUE)
+        find_package(Qt6 QUIET COMPONENTS CanvasPainter)
+        if(TARGET Qt6::CanvasPainter)
+            set(SN_CANVAS_PAINTER TRUE)
+            message(STATUS "GPU canvas: ON (raw QRhi, Canvas Painter)")
+        else()
+            message(STATUS "GPU canvas: ON (raw QRhi; Qt Canvas Painter not found)")
+        endif()
+    elseif(SPEEDYNOTE_GPU_CANVAS STREQUAL "AUTO")
+        message(STATUS "GPU canvas: OFF (${_sn_gpu_missing})")
+    else()
+        message(FATAL_ERROR "SPEEDYNOTE_GPU_CANVAS=ON ${_sn_gpu_missing}")
+    endif()
+else()
+    message(STATUS "GPU canvas: OFF (SPEEDYNOTE_GPU_CANVAS=${SPEEDYNOTE_GPU_CANVAS})")
+endif()
+
 # ============================================================================
 # Source Files
 # ============================================================================
@@ -926,6 +987,7 @@ set(CORE_SOURCES
     source/viewport/InputRouter.cpp
     source/core/DocumentViewportScene.cpp
     source/viewport/QPainterCanvasRenderer.cpp
+    source/viewport/CanvasSurface.cpp
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
     source/viewport/ObjectLocator.cpp
@@ -1649,6 +1711,43 @@ elseif(UNIX)
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 endif()
 
+# GPU canvas (R3). qrhi.h is semi-public API: the binary only runs with the Qt
+# minor version it was built with.
+if(SN_GPU_CANVAS)
+    target_sources(speedynote PRIVATE
+        source/viewport/gpu/PaperRects.cpp
+        source/viewport/gpu/RhiMeshRenderer.cpp
+        source/viewport/gpu/RhiCanvasSurface.cpp)
+    qt_add_shaders(speedynote "gpu_canvas_shaders"
+        PREFIX "/gpu"
+        BASE "source/viewport/gpu/shaders"
+        FILES
+            source/viewport/gpu/shaders/solid.vert
+            source/viewport/gpu/shaders/solid.frag
+            source/viewport/gpu/shaders/image.vert
+            source/viewport/gpu/shaders/image.frag)
+    set(_sn_gpu_libs Qt6::GuiPrivate)
+    target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_GPU_CANVAS)
+    if(SN_CANVAS_PAINTER)
+        target_sources(speedynote PRIVATE
+            source/viewport/gpu/CanvasPainterRenderer.cpp
+            source/viewport/gpu/PainterCanvasSurface.cpp)
+        list(APPEND _sn_gpu_libs Qt6::CanvasPainter)
+        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_CANVAS_PAINTER)
+    endif()
+    if(ENABLE_DEBUG_OUTPUT)  # --test-gpu-golden
+        target_sources(speedynote PRIVATE
+            source/viewport/gpu/GpuGoldenCompare.cpp
+            source/viewport/gpu/OffscreenCanvas.cpp)
+    endif()
+    # Match the signature each platform's block above used.
+    if(IOS OR ANDROID OR OHOS)
+        target_link_libraries(speedynote PRIVATE ${_sn_gpu_libs})
+    else()
+        target_link_libraries(speedynote ${_sn_gpu_libs})
+    endif()
+endif()
+
 # ============================================================================
 # Install Targets
 # ============================================================================
@@ -1720,20 +1819,7 @@ if(ENABLE_BENCHMARK AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
     find_program(SN_WAYLAND_SCANNER wayland-scanner)
     find_file(SN_PRESENTATION_XML presentation-time.xml
               PATHS /usr/share/wayland-protocols/stable/presentation-time)
-    find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS GuiPrivate)
-    # Some distros ship GuiPrivate's CMake config without the headers
-    # (they are a separate -private-dev package): check the headers exist.
-    set(_sn_gui_private_ok FALSE)
-    if(TARGET Qt${QT_VERSION_MAJOR}::GuiPrivate)
-        # The include dirs are generator expressions; pull the paths out.
-        get_target_property(_sn_gp_inc Qt${QT_VERSION_MAJOR}::GuiPrivate INTERFACE_INCLUDE_DIRECTORIES)
-        string(REGEX MATCHALL "/[^>;]+" _sn_gp_paths "${_sn_gp_inc}")
-        foreach(_d IN LISTS _sn_gp_paths)
-            if(EXISTS "${_d}/qpa/qplatformnativeinterface.h")
-                set(_sn_gui_private_ok TRUE)
-            endif()
-        endforeach()
-    endif()
+    sn_check_gui_private(qpa/qplatformnativeinterface.h _sn_gui_private_ok)
     if(SN_WAYLAND_CLIENT_FOUND AND SN_WAYLAND_SCANNER AND SN_PRESENTATION_XML
        AND _sn_gui_private_ok)
         set(_sn_wp_dir "${CMAKE_CURRENT_BINARY_DIR}/wayland-protocols")

@@ -455,7 +455,12 @@ private:
             }
             ViewportCamera after = cam;
             after.applyGesture(g, ViewportCamera::MIN_ZOOM);
+            // Renderers without snapshots draw the live view instead
+            ViewportCamera live = cam;
+            live.showGesture(g);
             for (int i = 0; i < 3; ++i) {
+                check(near(live.documentToViewport(docPts[i]), shown[i], 1e-7),
+                      QStringLiteral("%1: point %2 live view differs from the snapshot").arg(what).arg(i));
                 check(near(after.documentToViewport(docPts[i]), shown[i], 1e-7),
                       QStringLiteral("%1: point %2 shown %3, lands %4").arg(what).arg(i)
                           .arg(str(shown[i])).arg(str(after.documentToViewport(docPts[i]))));
