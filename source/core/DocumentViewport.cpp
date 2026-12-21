@@ -674,14 +674,6 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     }
 
     m_textBoxes->commitInlineTextEdit();
-    // Adjust lives inside the Highlighter, so leaving that tool ends the
-    // session. Commit rather than discard: every gesture in the session was
-    // already applied to the mark, so dropping them would silently revert
-    // visible work.
-    if (m_highlighter->adjustActive() && m_currentTool == ToolType::Highlighter
-        && tool != ToolType::Highlighter) {
-        m_highlighter->commitHighlightAdjust();
-    }
 
     ToolType previousTool = m_currentTool;
     m_currentTool = tool;
@@ -699,13 +691,13 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     
     // An off-page pan belongs to no tool in particular, so it has to end
     // whichever tool the user switches away from. The hover cursor is reset
-    // too, since updateHighlighterCursor() below replaces it with the new
+    // too, since refreshCursor() below replaces it with the new
     // tool's and the next hover has to be free to claim it back.
     m_input.cancelOffPagePan();
     m_offPageHoverCursor = false;
     
     // Update cursor based on tool and page type
-    updateHighlighterCursor();
+    refreshCursor();
     
     // Repaint for tool-specific visuals (eraser cursor, etc.)
     update();
@@ -770,10 +762,10 @@ void DocumentViewport::setStraightLineMode(bool enabled)
     }
     
     // CR-2B-2: If enabling while on Eraser, switch to Pen first
-    // (straight lines only work with Pen and Marker)
+    // (straight lines only work with Pen and Marker). A full tool switch, so
+    // the eraser closes its pass and drops a lasso in progress.
     if (enabled && m_currentTool == ToolType::Eraser) {
-        m_currentTool = ToolType::Pen;
-        emit toolChanged(ToolType::Pen);
+        setCurrentTool(ToolType::Pen);
     }
     
     m_penTool->setStraightLineMode(enabled);
@@ -2049,14 +2041,12 @@ void DocumentViewport::dismissEditorsForCanvasPress()
 
 bool DocumentViewport::toolTakesAlternateButton(Qt::MouseButton button) const
 {
-    return m_currentTool == ToolType::ObjectSelect && button == Qt::RightButton;
+    return controllerFor(m_currentTool)->takesAlternateButton(button);
 }
 
 bool DocumentViewport::toolTracksAlternateDrag(Qt::MouseButtons buttons) const
 {
-    return m_currentTool == ToolType::ObjectSelect
-        && (buttons & Qt::RightButton)
-        && !m_textBoxes->contextMenuTargetsInlineEditor();
+    return controllerFor(m_currentTool)->tracksAlternateDrag(buttons);
 }
 
 bool DocumentViewport::objectGestureButtonHeld() const
@@ -2064,9 +2054,9 @@ bool DocumentViewport::objectGestureButtonHeld() const
     return m_objectTool->gestureButton() != Qt::NoButton;
 }
 
-bool DocumentViewport::objectGestureOwnsMouse() const
+bool DocumentViewport::toolOwnsMouseGesture() const
 {
-    return m_currentTool == ToolType::ObjectSelect && objectGestureButtonHeld();
+    return controllerFor(m_currentTool)->ownsMouseGesture();
 }
 
 void DocumentViewport::afterAlternateButtonRelease()
@@ -2104,20 +2094,15 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
         if (offPageHover) {
             setCursor(Qt::OpenHandCursor);
         } else {
-            updateHighlighterCursor();
+            refreshCursor();
         }
     }
 
-    // Phase D.1: Update cursor for PDF link hover in Highlighter tool
-    if (!offPageHover && m_currentTool == ToolType::Highlighter) {
-        m_highlighter->updateLinkCursor(viewportPos);
-    }
-
-    // ObjectSelect needs the same per-move refresh: whether a drag would be
-    // refused depends on which object is under the pointer, so the
-    // transition above is too coarse to catch it.
-    if (!offPageHover && m_currentTool == ToolType::ObjectSelect) {
-        updateHighlighterCursor();
+    // Tools whose cursor depends on what is under the pointer (PDF links,
+    // refused drags) refresh it on every move; the transition above is too
+    // coarse to catch that.
+    if (!offPageHover) {
+        controllerFor(m_currentTool)->hover(viewportPos);
     }
 }
 
@@ -2156,36 +2141,9 @@ void DocumentViewport::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
 
-    if (m_currentTool == ToolType::ObjectSelect) {
-        const QString target = m_objectTool->contextMenuObjectId();
-        m_objectTool->clearContextMenuObjectId();
-        // Only a right-press that landed on an object opens a menu. Pressing
-        // bare page is how a new object gets created, and that must not be
-        // interrupted by one.
-        if (!target.isEmpty() && objectById(target))
-            showObjectContextMenu(event->globalPos());
+    if (controllerFor(m_currentTool)->contextMenu(event->pos(), event->globalPos())) {
         event->accept();
         return;
-    }
-    if (m_currentTool == ToolType::Highlighter) {
-        // No press-time arming here: the Highlighter drops the right button
-        // before handlePointerEvent() so a right-press cannot start a selection
-        // drag, which means the target has to be resolved now. Selecting it
-        // first is what makes the menu's entries act on it, exactly as the
-        // action bar's do.
-        if (m_highlighter->prepareAnnotationContextMenu(event->pos())) {
-            showObjectContextMenu(event->globalPos());
-            event->accept();
-            return;
-        }
-        // The ignored right-press is also why a live text selection is still
-        // here to copy. A bare tap on text leaves a zero-length selection that
-        // is technically valid and must not offer Copy.
-        if (m_highlighter->hasCopyableTextSelection()) {
-            showTextSelectionContextMenu(event->globalPos());
-            event->accept();
-            return;
-        }
     }
     QWidget::contextMenuEvent(event);
 }
@@ -3109,7 +3067,7 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
     if (m_input.finishOffPagePan(pe)) {
         m_pointerOwner = nullptr;
         m_activeDrawingPage = -1;
-        updateHighlighterCursor();
+        refreshCursor();
         update();
         return;
     }
@@ -3220,7 +3178,12 @@ void DocumentViewport::requestRepaint() { update(); }
 void DocumentViewport::requestRepaint(const QRect& viewportRect) { update(viewportRect); }
 void DocumentViewport::requestRepaint(const QRegion& viewportRegion) { update(viewportRegion); }
 void DocumentViewport::setToolCursor(const QCursor& cursor) { setCursor(cursor); }
-void DocumentViewport::refreshCursor() { updateHighlighterCursor(); }
+void DocumentViewport::refreshCursor()
+{
+    // The current tool owns the cursor (the Pan hand, the Highlighter's I-beam
+    // and link hand, ObjectSelect's refusal over an undraggable annotation)
+    controllerFor(m_currentTool)->updateCursor();
+}
 QPixmap DocumentViewport::grabViewport() { return grabOpaqueViewport(); }
 int DocumentViewport::currentPage() const { return m_currentPageIndex; }
 void DocumentViewport::selectTool(ToolType tool) { setCurrentTool(tool); }
@@ -3303,6 +3266,10 @@ void DocumentViewport::notifyLinkObjectAppearance(const QString& linkObjectId,
 QString DocumentViewport::highlightAdjustObjectId() const { return m_highlighter->adjustObjectId(); }
 bool DocumentViewport::enteringAdjustMode() const { return m_highlighter->enteringAdjustMode(); }
 void DocumentViewport::notifyTextSelected(const QString& text) { emit textSelected(text); }
+bool DocumentViewport::inlineEditorClaimsContextMenu() const
+{
+    return m_textBoxes->contextMenuTargetsInlineEditor();
+}
 void DocumentViewport::commitHighlightAdjust() { m_highlighter->commitHighlightAdjust(); }
 void DocumentViewport::discardHighlightAdjust() { m_highlighter->discardHighlightAdjust(); }
 bool DocumentViewport::beginHighlightAdjust() { return m_highlighter->beginHighlightAdjust(); }
@@ -3772,12 +3739,6 @@ void DocumentViewport::recolorLassoSelection(const QColor& newColor)
     m_lassoTool->recolorSelection(newColor);
 }
 
-// ===== Cursor =====
-
-void DocumentViewport::updateHighlighterCursor()
-{
-    controllerFor(m_currentTool)->updateCursor();
-}
 
 // =============================================================================
 // Off-Page Pan
@@ -5521,10 +5482,9 @@ void DocumentViewport::updateCurrentPageIndex()
         emit undoAvailableChanged(canUndo());
         emit redoAvailableChanged(canRedo());
         
-        // Update cursor if Highlighter tool is active (may toggle enabled/disabled)
-        if (m_currentTool == ToolType::Highlighter) {
-            updateHighlighterCursor();
-        }
+        // The tool may care (the Highlighter's cursor shows whether the page
+        // has text to select)
+        controllerFor(m_currentTool)->pageChanged();
     }
 }
 

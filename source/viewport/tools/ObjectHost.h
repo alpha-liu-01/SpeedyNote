@@ -49,6 +49,9 @@ public:
                                       Document::TileCoord tileCoord = {0, 0}) = 0;
 
     // ----- Viewport helpers -----
+    /// The canvas context menus (the viewport builds them).
+    virtual void showObjectContextMenu(const QPoint& globalPos) = 0;
+    virtual void showTextSelectionContextMenu(const QPoint& globalPos) = 0;
     /// Background a new text box gets on @p page (paper colour, dark mode).
     virtual QColor textBackdropForPage(const Page* page) const = 0;
     /// Position a floating bar (format bar, link bar) next to @p anchorRect.
@@ -72,6 +75,9 @@ public:
     virtual void applyOcrConversion(const UndoAction& action) = 0;
     /// Font colour of a new text box (the pen colour).
     virtual QColor newTextBoxColor() const = 0;
+    /// A right-press landed on the box being edited: its context menu is the
+    /// inline editor's, not an object gesture.
+    virtual bool inlineEditorClaimsContextMenu() const = 0;
     /// A double-click asks to convert an OCR object into a text box.
     virtual void requestOcrConversion(InsertedObject* obj) = 0;
 

@@ -185,6 +185,12 @@ public:
     void offPageTap(Qt::KeyboardModifiers modifiers) override;
     /// Hand over PDF links, I-beam over text.
     void updateCursor() override;
+    /// Hand over PDF links as the pointer moves.
+    void hover(QPointF viewportPos) override;
+    /// The new page may or may not have text to select: refresh the cursor.
+    void pageChanged() override;
+    /// An annotation's menu, else Copy for a text selection.
+    bool contextMenu(const QPoint& viewportPos, const QPoint& globalPos) override;
 
     // ----- State the viewport reads -----
     bool hasTextSelection() const { return m_textSelection.isValid(); }

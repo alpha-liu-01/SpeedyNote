@@ -71,6 +71,9 @@ public:
             {"highlighter: settings signals carry the new value", testHighlighterSettings},
             {"highlighter: escape and tool switch drop the text selection", testHighlighterSelectionSignals},
             {"highlighter: a finalized selection reaches textSelected", testHighlighterTextSelected},
+            {"tool policy: right button, hover and menu go to the tool", testToolRouting},
+            {"tool policy: straight line from the Eraser is a full tool switch", testStraightLineFromEraser},
+            {"tool policy: leaving the Highlighter commits Adjust", testLeaveHighlighterCommitsAdjust},
         };
         int passed = 0;
         int failed = 0;
@@ -1045,6 +1048,73 @@ private:
         h.finalizeTextSelection();
         check(texts == QStringList{QStringLiteral("hello world")}, "textSelected carries the text");
         check(changes == QVector<bool>{true}, "textSelectionChanged announces true");
+        return true;
+    }
+
+    // ----- Tool policy in the viewport (Task 6.5) -----
+
+    static bool testToolRouting()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        check(f.view->toolTakesAlternateButton(Qt::RightButton)
+                  && f.view->toolTracksAlternateDrag(Qt::RightButton),
+              "ObjectSelect takes the right button");
+        f.view->m_objectTool->m_objectGestureButton = Qt::RightButton;
+        check(f.view->toolOwnsMouseGesture(), "and owns the mouse while its gesture holds it");
+        f.view->m_objectTool->m_objectGestureButton = Qt::NoButton;
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!f.view->toolTakesAlternateButton(Qt::RightButton)
+                  && !f.view->toolTracksAlternateDrag(Qt::RightButton)
+                  && !f.view->toolOwnsMouseGesture(),
+              "the Pen does not");
+
+        // A context menu under the Highlighter with a copyable selection is
+        // the Highlighter's; under the Pen nothing claims it
+        f.view->setCurrentTool(ToolType::Highlighter);
+        check(!f.view->m_highlighter->contextMenu(QPoint(10, 10), QPoint(10, 10)),
+              "no selection, no annotation: the Highlighter leaves the menu alone");
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!f.view->controllerFor(ToolType::Pen)->contextMenu(QPoint(10, 10), QPoint(10, 10)),
+              "the Pen leaves the menu alone");
+
+        // Hover reaches the tool: the Highlighter in PDF mode refuses a page
+        // with no PDF behind it
+        f.view->setCurrentTool(ToolType::Highlighter);
+        f.view->setCursor(Qt::ArrowCursor);
+        f.view->onMouseHover(f.view->pageToViewport(0, QPointF(200, 200)));
+        check(f.view->cursor().shape() == Qt::ForbiddenCursor,
+              "hovering a plain page under the Highlighter shows it cannot select");
+        return true;
+    }
+
+    static bool testStraightLineFromEraser()
+    {
+        Fixture f;
+        QVector<int> tools;
+        QObject::connect(f.view.get(), &DocumentViewport::toolChanged,
+                         [&](ToolType t) { tools.append(int(t)); });
+        f.view->setCurrentTool(ToolType::Eraser);
+        f.view->setEraserMode(DocumentViewport::EraserMode::Lasso);
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 100)));
+        check(f.view->m_eraserTool->isDrawingLasso(), "an eraser lasso is in progress");
+        f.view->setStraightLineMode(true);
+        check(f.view->currentTool() == ToolType::Pen && f.view->straightLineMode(),
+              "switched to the Pen with straight lines on");
+        check(!f.view->m_eraserTool->isDrawingLasso(), "the eraser let go of its lasso");
+        check(tools.size() == 2 && tools.last() == int(ToolType::Pen), "toolChanged(Pen) once");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(100, 100)));
+        return true;
+    }
+
+    static bool testLeaveHighlighterCommitsAdjust()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Highlighter);
+        HighlighterController& h = *f.view->m_highlighter;
+        h.m_adjustSession.active = true;  // no target: the commit just ends it
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!h.adjustActive(), "leaving the Highlighter ended the Adjust session");
         return true;
     }
 };

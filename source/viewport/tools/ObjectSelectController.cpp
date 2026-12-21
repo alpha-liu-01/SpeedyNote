@@ -816,6 +816,37 @@ ObjectSelectController::effectiveObjectActionModeForPointer(
     return persistentMode;
 }
 
+bool ObjectSelectController::takesAlternateButton(Qt::MouseButton button) const
+{
+    return button == Qt::RightButton;
+}
+
+bool ObjectSelectController::tracksAlternateDrag(Qt::MouseButtons buttons) const
+{
+    return (buttons & Qt::RightButton) && !m_host.inlineEditorClaimsContextMenu();
+}
+
+void ObjectSelectController::hover(QPointF viewportPos)
+{
+    Q_UNUSED(viewportPos);
+    updateCursor();
+}
+
+bool ObjectSelectController::contextMenu(const QPoint& viewportPos, const QPoint& globalPos)
+{
+    Q_UNUSED(viewportPos);
+    const QString target = m_contextMenuObjectId;
+    m_contextMenuObjectId.clear();
+    // Only a right-press that landed on an object opens a menu. Pressing
+    // bare page is how a new object gets created, and that must not be
+    // interrupted by one.
+    if (!target.isEmpty()
+        && m_services.objectLocator().locate(target, m_services.currentPage()).object) {
+        m_host.showObjectContextMenu(globalPos);
+    }
+    return true;
+}
+
 bool ObjectSelectController::releaseObject(const InsertedObject* obj)
 {
     if (m_hoveredObject == obj) {

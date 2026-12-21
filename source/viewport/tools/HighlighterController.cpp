@@ -64,8 +64,16 @@ HighlighterController::HighlighterController(ViewportServices& services, ObjectH
 
 void HighlighterController::deactivate(ToolType from, ToolType to)
 {
-    // Phase A: Clear text selection when switching away from Highlighter
     if (from == ToolType::Highlighter && to != ToolType::Highlighter) {
+        // Adjust lives inside the Highlighter, so leaving that tool ends the
+        // session. Commit rather than discard: every gesture in the session was
+        // already applied to the mark, so dropping them would silently revert
+        // visible work.
+        if (m_adjustSession.active) {
+            commitHighlightAdjust();
+        }
+
+        // Phase A: Clear the text selection
         bool hadTextSelection = m_textSelection.isValid();
         m_textSelection.clear();
         if (hadTextSelection) {
@@ -364,6 +372,38 @@ void HighlighterController::updateCursor()
     // Phase D.1: Use link-aware cursor update (hand on links, I-beam otherwise)
     // Get CURRENT mouse position (not cached) since view may have changed
     updateLinkCursor(m_services.hostWidget()->mapFromGlobal(QCursor::pos()));
+}
+
+void HighlighterController::hover(QPointF viewportPos)
+{
+    // Phase D.1: Update cursor for PDF link hover
+    updateLinkCursor(viewportPos);
+}
+
+void HighlighterController::pageChanged()
+{
+    m_services.refreshCursor();
+}
+
+bool HighlighterController::contextMenu(const QPoint& viewportPos, const QPoint& globalPos)
+{
+    // No press-time arming here: the Highlighter drops the right button
+    // before handlePointerEvent() so a right-press cannot start a selection
+    // drag, which means the target has to be resolved now. Selecting it
+    // first is what makes the menu's entries act on it, exactly as the
+    // action bar's do.
+    if (prepareAnnotationContextMenu(viewportPos)) {
+        m_host.showObjectContextMenu(globalPos);
+        return true;
+    }
+    // The ignored right-press is also why a live text selection is still
+    // here to copy. A bare tap on text leaves a zero-length selection that
+    // is technically valid and must not offer Copy.
+    if (hasCopyableTextSelection()) {
+        m_host.showTextSelectionContextMenu(globalPos);
+        return true;
+    }
+    return false;
 }
 
 bool HighlighterController::dropTextSelection()
@@ -1267,6 +1307,10 @@ QVector<QRectF> HighlighterController::selectionRectsInContainerSpace() const
 
 void HighlighterController::addTextSelectionOverlays(OverlayList& out, int pageIndex) const
 {
+    // Shown only while the Highlighter is the tool (it is dropped on leaving)
+    if (m_services.currentTool() != ToolType::Highlighter) {
+        return;
+    }
     // A selection, or one being made
     if (m_textSelection.highlightRects.isEmpty() && !m_textSelection.isSelecting) {
         return;

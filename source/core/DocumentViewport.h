@@ -1400,7 +1400,7 @@ public:
      * Raised under ObjectSelect for any object, and under the Highlighter for
      * an annotation. See @ref populateObjectContextMenu for what it holds.
      */
-    void showObjectContextMenu(const QPoint& globalPos);
+    void showObjectContextMenu(const QPoint& globalPos) override;
 
     /**
      * @brief Build the object menu's entries for the current selection.
@@ -1421,7 +1421,7 @@ public:
      * Only the Highlighter raises this, since it is the only tool that selects
      * PDF or OCR text.
      */
-    void showTextSelectionContextMenu(const QPoint& globalPos);
+    void showTextSelectionContextMenu(const QPoint& globalPos) override;
     void populateTextSelectionContextMenu(QMenu& menu);
 
     void endInlineTextEdit(bool commit, bool targetBeingDeleted = false) override;
@@ -2667,9 +2667,9 @@ private:
     bool toolTracksAlternateDrag(Qt::MouseButtons buttons) const;
     /// True while a mouse ObjectSelect gesture holds its initiating button.
     bool objectGestureButtonHeld() const;
-    /// True if a further mouse press must be swallowed by the ObjectSelect
+    /// True if a further mouse press must be swallowed by the current tool's
     /// gesture in flight.
-    bool objectGestureOwnsMouse() const;
+    bool toolOwnsMouseGesture() const;
     /// After an alternate-button release: keep a just-opened inline editor
     /// from answering the platform context menu raised by the same release.
     void afterAlternateButtonRelease();
@@ -2737,15 +2737,6 @@ private:
     
     // ===== Stage 3: Adjust mode geometry helpers =====
 
-    /**
-     * @brief Update the cursor for the active tool.
-     *
-     * Named for the Highlighter, whose I-beam / hand / forbidden states it was
-     * written for, but it owns every tool's cursor: the Pan hand, the
-     * ObjectSelect refusal over an undraggable annotation, and the plain arrow
-     * everywhere else.
-     */
-    void updateHighlighterCursor();
     
     // ===== Incremental Stroke Rendering (Task 2.3) =====
     
@@ -2849,6 +2840,7 @@ private:
                                     const QColor& color) override;
     QString highlightAdjustObjectId() const override;
     void notifyTextSelected(const QString& text) override;
+    bool inlineEditorClaimsContextMenu() const override;
 
     // UndoSink
     void push(const UndoAction& action) override;

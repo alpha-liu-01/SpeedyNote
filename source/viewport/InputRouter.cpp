@@ -149,7 +149,7 @@ void InputRouter::mousePress(QMouseEvent* event)
     }
 
     // Ignore a second mouse button while an ObjectSelect gesture is active.
-    if (m_host.objectGestureOwnsMouse()) {
+    if (m_host.toolOwnsMouseGesture()) {
         event->accept();
         return;
     }
@@ -207,7 +207,7 @@ void InputRouter::mouseRelease(QMouseEvent* event)
     if (event->button() == Qt::MiddleButton && m_isMiddleMousePanning) {
         m_host.endPanGesture();
         m_isMiddleMousePanning = false;
-        m_host.updateHighlighterCursor();
+        m_host.refreshCursor();
         event->accept();
         return;
     }
@@ -541,7 +541,7 @@ void InputRouter::cancelOffPagePan()
     m_offPagePanArmed = false;
     m_offPagePanDragging = false;
     releasePointer();
-    m_host.updateHighlighterCursor();
+    m_host.refreshCursor();
 }
 
 // ============================================================================

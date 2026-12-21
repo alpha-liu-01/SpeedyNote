@@ -187,9 +187,7 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
         }
 
         sc.overlayBegin = scene.containerOverlays.size();
-        if (m_currentTool == ToolType::Highlighter) {
-            m_highlighter->addTextSelectionOverlays(scene.containerOverlays, c.pageIndex);
-        }
+        m_highlighter->addTextSelectionOverlays(scene.containerOverlays, c.pageIndex);
         addSearchMatchOverlays(scene.containerOverlays, c.pageIndex);
         sc.overlayEnd = scene.containerOverlays.size();
 
@@ -269,9 +267,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
 
     // Document-space overlays. The text selection cache holds document-space
     // rects, so the view transform maps them; pageIndex -1 means edgeless.
-    if (m_currentTool == ToolType::Highlighter) {
-        m_highlighter->addTextSelectionOverlays(scene.documentOverlays, -1);
-    }
+    m_highlighter->addTextSelectionOverlays(scene.documentOverlays, -1);
     addSearchMatchOverlaysEdgeless(scene.documentOverlays);
     if (m_showTileBoundaries) {
         addTileBoundaryOverlays(scene.documentOverlays, viewRect);

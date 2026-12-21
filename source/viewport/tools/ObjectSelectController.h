@@ -67,6 +67,15 @@ public:
     /// The selection's boxes, handles and hover, whatever tool is current.
     void contributeOverlays(OverlayList& out, OverlaySlot slot) override;
     void updateCursor() override;
+    /// The right button acts on the object under it (alternate action mode).
+    bool takesAlternateButton(Qt::MouseButton button) const override;
+    bool tracksAlternateDrag(Qt::MouseButtons buttons) const override;
+    bool ownsMouseGesture() const override { return m_objectGestureButton != Qt::NoButton; }
+    /// Whether a drag would be refused depends on the object under the
+    /// pointer, so the cursor is refreshed on every move.
+    void hover(QPointF viewportPos) override;
+    /// The menu of the object a right-press landed on.
+    bool contextMenu(const QPoint& viewportPos, const QPoint& globalPos) override;
 
     // ----- Selection -----
     const QList<InsertedObject*>& selectedObjects() const { return m_selectedObjects; }

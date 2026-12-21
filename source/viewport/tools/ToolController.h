@@ -14,6 +14,7 @@
 #include "../ViewportServices.h"
 
 #include <QCursor>
+#include <QPoint>
 
 class ToolController {
 public:
@@ -57,6 +58,28 @@ public:
     /// A press on empty space that never moved (off-page pan on): the tap
     /// that drops a selection.
     virtual void offPageTap(Qt::KeyboardModifiers modifiers) { Q_UNUSED(modifiers); }
+
+    // ----- Mouse right button -----
+    /// The tool gives a mouse press of @p button (the right button) a meaning,
+    /// so it reaches press() instead of being left to the context menu.
+    virtual bool takesAlternateButton(Qt::MouseButton button) const { Q_UNUSED(button); return false; }
+    /// Moves with @p buttons held continue an alternate-button gesture.
+    virtual bool tracksAlternateDrag(Qt::MouseButtons buttons) const { Q_UNUSED(buttons); return false; }
+    /// A mouse gesture of this tool holds its button: the mouse belongs to it.
+    virtual bool ownsMouseGesture() const { return false; }
+
+    // ----- Hover, page change, context menu -----
+    /// The mouse moved with no button down (not over the empty space around
+    /// the pages, which shows the pan cursor).
+    virtual void hover(QPointF viewportPos) { Q_UNUSED(viewportPos); }
+    /// The view's current page changed.
+    virtual void pageChanged() {}
+    /// A context menu was asked for at @p viewportPos. True if the tool dealt
+    /// with it (the event is accepted).
+    virtual bool contextMenu(const QPoint& viewportPos, const QPoint& globalPos)
+    {
+        Q_UNUSED(viewportPos); Q_UNUSED(globalPos); return false;
+    }
 
     // ----- Frame -----
     virtual void contributeOverlays(OverlayList& out, OverlaySlot slot) { Q_UNUSED(out); Q_UNUSED(slot); }

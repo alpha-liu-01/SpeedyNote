@@ -108,6 +108,10 @@ structure would mean rewriting the same code twice.
       remaining tools are wrapped by a legacy controller until Phases 5-6.
     - Phase 5 is done: the Lasso tool has its own controller (selection,
       transform, recolour, clipboard and their overlays).
+    - Phase 6 is done: ObjectSelect, text boxes, links and the Highlighter have
+      their own controllers, the legacy controller is gone, and an object-id
+      index replaced the per-frame walks over loaded pages. The viewport is
+      down to about 5.5k lines; Phase 7 is acceptance.
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.
