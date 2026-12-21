@@ -105,7 +105,37 @@ endif()
 if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
     set(ONNXRUNTIME_ROOT "${CMAKE_SOURCE_DIR}/linux/onnxruntime-build")
     file(GLOB _ort_libs "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so*")
-    if(_ort_libs
+
+    # The vendored runtime is a prebuilt glibc binary for one CPU arch. Skip it
+    # on musl (Alpine, postmarketOS) and when it was fetched for another arch
+    # (cross builds see the host's copy), instead of failing at link time.
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("#include <features.h>
+        #ifndef __GLIBC__
+        #error not glibc
+        #endif
+        int main() { return 0; }" SPEEDYNOTE_HAVE_GLIBC)
+    set(_ort_arch_ok FALSE)
+    if(_ort_libs)
+        list(GET _ort_libs 0 _ort_lib)
+        get_filename_component(_ort_lib "${_ort_lib}" REALPATH)
+        file(READ "${_ort_lib}" _ort_machine OFFSET 18 LIMIT 2 HEX)  # ELF e_machine
+        if((_ort_machine STREQUAL "3e00" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+           OR (_ort_machine STREQUAL "b700" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$"))
+            set(_ort_arch_ok TRUE)
+        endif()
+    endif()
+
+    if(_ort_libs AND (NOT SPEEDYNOTE_HAVE_GLIBC OR NOT _ort_arch_ok))
+        set(SPEEDYNOTE_ENABLE_PADDLE_OCR OFF CACHE BOOL "" FORCE)
+        if(NOT SPEEDYNOTE_HAVE_GLIBC)
+            set(_ort_why "not a glibc target")
+        else()
+            set(_ort_why "fetched for another CPU arch than ${CMAKE_SYSTEM_PROCESSOR}")
+        endif()
+        message(STATUS "PaddleOCR raster OCR: DISABLED (the vendored ONNX Runtime "
+                       "does not match this target: ${_ort_why})")
+    elseif(_ort_libs
        AND EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h"
        AND EXISTS "${CMAKE_SOURCE_DIR}/linux/ocr-models/latin_rec.onnx")
         set(SPEEDYNOTE_ENABLE_PADDLE_OCR ON CACHE BOOL "" FORCE)

@@ -55,6 +55,7 @@ dmg_temp/
 out/
 build/
 build-debug/
+build-cross/
 linux/ocr-models/
 linux/onnxruntime-build/
 dllpack/
