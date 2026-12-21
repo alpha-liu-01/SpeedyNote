@@ -607,32 +607,13 @@ void DocumentViewport::addSelectedObjectsOverlays(OverlayList& out)
             if (!obj || !obj->visible) continue;
 
             // BF.4: the page/tile ORIGIN only; render() applies obj->position
+            // (the locator never loads a page or tile)
             QPointF origin;
-            if (m_document->isEdgeless()) {
-                for (const auto& coord : m_document->allLoadedTileCoords()) {
-                    Page* tile = m_document->getTile(coord.first, coord.second);
-                    if (!tile) continue;
-                    for (const auto& tileObj : tile->objects) {
-                        if (tileObj.get() == obj) {
-                            origin = QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
-                                             coord.second * Document::EDGELESS_TILE_SIZE);
-                            break;
-                        }
-                    }
-                }
-            } else {
-                // Loaded pages only: selected objects are on loaded pages, and
-                // this must not trigger lazy loading
-                for (int i : m_document->loadedPageIndices()) {
-                    Page* page = m_document->page(i);  // Already loaded, no disk I/O
-                    if (!page) continue;
-                    for (const auto& pageObj : page->objects) {
-                        if (pageObj.get() == obj) {
-                            origin = pagePosition(i);
-                            break;
-                        }
-                    }
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj, m_currentPageIndex)) {
+                origin = m_document->isEdgeless()
+                    ? QPointF(located.tile.first * Document::EDGELESS_TILE_SIZE,
+                              located.tile.second * Document::EDGELESS_TILE_SIZE)
+                    : pagePosition(located.pageIndex);
             }
 
             const QPointF viewportOrigin = documentToViewport(origin);

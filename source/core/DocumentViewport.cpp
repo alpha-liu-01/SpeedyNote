@@ -312,6 +312,7 @@ DocumentViewport::~DocumentViewport()
     
     // Unbind the camera before the document pointer goes away
     m_camera.setDocument(nullptr);
+    m_objectLocator.setDocument(nullptr);
     
     // Clear document pointer to prevent any dangling access
     m_document = nullptr;
@@ -363,6 +364,7 @@ void DocumentViewport::setDocument(Document* doc)
     
     m_document = doc;
     m_camera.setDocument(doc);
+    m_objectLocator.setDocument(doc);
     
     // Emit selection changed signal after document change
     if (hadSelection) {
@@ -1958,14 +1960,10 @@ QRectF DocumentViewport::objectBoundsInViewport(InsertedObject* obj) const
             docPos = tileOrigin + obj->position;
         } else {
             // Slow path: search all tiles (only when not dragging)
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(obj->id)) {
-                    QPointF tileOrigin(coord.first * Document::EDGELESS_TILE_SIZE,
-                                       coord.second * Document::EDGELESS_TILE_SIZE);
-                    docPos = tileOrigin + obj->position;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                QPointF tileOrigin(located.tile.first * Document::EDGELESS_TILE_SIZE,
+                                   located.tile.second * Document::EDGELESS_TILE_SIZE);
+                docPos = tileOrigin + obj->position;
             }
         }
     } else {
@@ -1975,12 +1973,8 @@ QRectF DocumentViewport::objectBoundsInViewport(InsertedObject* obj) const
         } else {
             // Slow path: search pages
             // PERF FIX: Only search loaded pages to avoid triggering lazy loading
-            for (int i : m_document->loadedPageIndices()) {
-                Page* page = m_document->page(i);  // Already loaded, no disk I/O
-                if (page && page->objectById(obj->id)) {
-                    docPos = pagePosition(i) + obj->position;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id, m_currentPageIndex)) {
+                docPos = pagePosition(located.pageIndex) + obj->position;
             }
         }
     }
@@ -4154,26 +4148,18 @@ void DocumentViewport::handlePointerPress_ObjectSelect(const PointerEvent& pe)
             QPointF docPos;
             if (m_document->isEdgeless()) {
                 // Find tile containing this object and add tile origin
-                for (const auto& coord : m_document->allLoadedTileCoords()) {
-                    Page* tile = m_document->getTile(coord.first, coord.second);
-                    if (tile && tile->objectById(obj->id)) {
-                        QPointF tileOrigin(coord.first * Document::EDGELESS_TILE_SIZE,
-                                           coord.second * Document::EDGELESS_TILE_SIZE);
-                        docPos = tileOrigin + obj->position;
-                        break;
-                    }
+                if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                    QPointF tileOrigin(located.tile.first * Document::EDGELESS_TILE_SIZE,
+                                       located.tile.second * Document::EDGELESS_TILE_SIZE);
+                    docPos = tileOrigin + obj->position;
                 }
             } else {
                 // Paged: find page containing object
                 // PERF FIX: Only search loaded pages to avoid triggering lazy loading
-                for (int i : m_document->loadedPageIndices()) {
-                    Page* page = m_document->page(i);  // Already loaded, no disk I/O
-                    if (page && page->objectById(obj->id)) {
-                        docPos = pagePosition(i) + obj->position;
-                        // Cache for the per-frame page containment clamp
-                        m_resizeObjectPageIndex = i;
-                        break;
-                    }
+                if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id, m_currentPageIndex)) {
+                    docPos = pagePosition(located.pageIndex) + obj->position;
+                    // Cache for the per-frame page containment clamp
+                    m_resizeObjectPageIndex = located.pageIndex;
                 }
             }
             m_resizeObjectDocCenter = docPos + QPointF(obj->size.width() / 2.0, 
@@ -4210,21 +4196,13 @@ void DocumentViewport::handlePointerPress_ObjectSelect(const PointerEvent& pe)
             bool foundLocal = false;
             QPointF localPos;
             if (m_document->isEdgeless()) {
-                for (const auto& coord : m_document->allLoadedTileCoords()) {
-                    Page* tile = m_document->getTile(coord.first, coord.second);
-                    if (!tile) continue;
-                    for (const auto& obj : tile->objects) {
-                        if (obj.get() == hitObject) {
-                            const QPointF tileOrigin(
-                                coord.first * Document::EDGELESS_TILE_SIZE,
-                                coord.second * Document::EDGELESS_TILE_SIZE);
-                            localPos =
-                                docPoint - tileOrigin - textBox->position;
-                            foundLocal = true;
-                            break;
-                        }
-                    }
-                    if (foundLocal) break;
+                if (const ObjectLocator::Location located = m_objectLocator.locate(hitObject)) {
+                    const QPointF tileOrigin(
+                        located.tile.first * Document::EDGELESS_TILE_SIZE,
+                        located.tile.second * Document::EDGELESS_TILE_SIZE);
+                    localPos =
+                        docPoint - tileOrigin - textBox->position;
+                    foundLocal = true;
                 }
             } else {
                 const int pageIdx = pageAtPoint(docPoint);
@@ -4553,12 +4531,8 @@ void DocumentViewport::handlePointerRelease_ObjectSelect(const PointerEvent& pe)
                                 // record of that, so a refused annotation in
                                 // the selection dirties nothing.
                                 if (!m_objectOriginalPositions.contains(obj->id)) continue;
-                                for (const auto& coord : m_document->allLoadedTileCoords()) {
-                                    Page* tile = m_document->getTile(coord.first, coord.second);
-                                    if (tile && tile->objectById(obj->id)) {
-                                        m_document->markTileDirty(coord);
-                                        break;
-                                    }
+                                if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                                    m_document->markTileDirty(located.tile);
                                 }
                             }
                         }
@@ -4601,12 +4575,8 @@ void DocumentViewport::handlePointerRelease_ObjectSelect(const PointerEvent& pe)
                     if (m_selectedObjects.size() == 1) {
                         newTile = m_dragObjectTileCoord;
                     } else {
-                        for (const auto& coord : m_document->allLoadedTileCoords()) {
-                            Page* tile = m_document->getTile(coord.first, coord.second);
-                            if (tile && tile->objectById(obj->id)) {
-                                newTile = coord;
-                                break;
-                            }
+                        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                            newTile = located.tile;
                         }
                     }
                     oldTile = newTile;
@@ -4708,13 +4678,9 @@ int DocumentViewport::relocateObjectsToCorrectTiles()
         Document::TileCoord currentTile = {0, 0};
         bool foundTile = false;
         
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(obj->id)) {
-                currentTile = coord;
-                foundTile = true;
-                break;
-            }
+        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+            currentTile = located.tile;
+            foundTile = true;
         }
         
         if (!foundTile) continue;  // Object not in any loaded tile?
@@ -4984,17 +4950,10 @@ int DocumentViewport::pageIndexForObject(InsertedObject* obj) const
         return -1;
     }
     
-    // Resolved by ownership rather than from a cache: callers use this after
-    // relocation, when any cached page index may be stale. Only loaded pages
-    // are searched so this never triggers lazy page loading.
-    for (int i : m_document->loadedPageIndices()) {
-        Page* page = m_document->page(i);
-        if (page && page->objectById(obj->id)) {
-            return i;
-        }
-    }
-    
-    return -1;
+    // Resolved by ownership: callers use this after relocation, when a page
+    // index cached elsewhere may be stale. The locator checks its answer
+    // against the page, and never loads one.
+    return m_objectLocator.locate(obj->id, m_currentPageIndex).pageIndex;
 }
 
 void DocumentViewport::captureObjectDragOriginPages()
@@ -5004,22 +4963,11 @@ void DocumentViewport::captureObjectDragOriginPages()
         return;
     }
     
-    // Build an id set once so the page scan is a single pass
-    QSet<QString> wanted;
     for (InsertedObject* obj : m_selectedObjects) {
-        if (obj) wanted.insert(obj->id);
-    }
-    if (wanted.isEmpty()) {
-        return;
-    }
-    
-    for (int i : m_document->loadedPageIndices()) {
-        Page* page = m_document->page(i);
-        if (!page) continue;
-        for (const auto& pageObj : page->objects) {
-            if (pageObj && wanted.contains(pageObj->id)) {
-                m_objectOriginalPageIndices[pageObj->id] = i;
-            }
+        if (!obj) continue;
+        if (const ObjectLocator::Location located =
+                m_objectLocator.locate(obj->id, m_currentPageIndex)) {
+            m_objectOriginalPageIndices[obj->id] = located.pageIndex;
         }
     }
 }
@@ -5612,17 +5560,13 @@ void DocumentViewport::deleteSelectedObjects()
             if (!obj) continue;
             
             bool found = false;
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(obj->id)) {
-                    pushObjectDeleteUndo(obj, -1, coord);
-                    tile->removeObject(obj->id);
-                    m_document->markTileDirty(coord);
-                    touchedTiles.insert(coord);
-                    deletedCount++;
-                    found = true;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                pushObjectDeleteUndo(obj, -1, located.tile);
+                located.container->removeObject(obj->id);
+                m_document->markTileDirty(located.tile);
+                touchedTiles.insert(located.tile);
+                deletedCount++;
+                found = true;
             }
             
             if (!found) {
@@ -5646,17 +5590,13 @@ void DocumentViewport::deleteSelectedObjects()
                     deletedCount++;
                 } else {
                     bool found = false;
-                    for (int i : m_document->loadedPageIndices()) {
-                        Page* page = m_document->page(i);
-                        if (page && page->objectById(obj->id)) {
-                            pushObjectDeleteUndo(obj, i, {});
-                            page->removeObject(obj->id);
-                            m_document->markPageDirty(i);
-                            touchedPages.insert(i);
-                            deletedCount++;
-                            found = true;
-                            break;
-                        }
+                    if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id, m_currentPageIndex)) {
+                        pushObjectDeleteUndo(obj, located.pageIndex, {});
+                        located.container->removeObject(obj->id);
+                        m_document->markPageDirty(located.pageIndex);
+                        touchedPages.insert(located.pageIndex);
+                        deletedCount++;
+                        found = true;
                     }
                     if (!found) {
                         qWarning() << "deleteSelectedObjects: Object" << obj->id << "not found on any loaded page";
@@ -5702,30 +5642,10 @@ Page* DocumentViewport::locateObjectContainer(
     if (!m_document || objectId.isEmpty())
         return nullptr;
 
-    if (m_document->isEdgeless()) {
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(objectId)) {
-                tileCoord = coord;
-                return tile;
-            }
-        }
-        return nullptr;
-    }
-
-    Page* current = m_document->page(m_currentPageIndex);
-    if (current && current->objectById(objectId)) {
-        pageIndex = m_currentPageIndex;
-        return current;
-    }
-    for (int i : m_document->loadedPageIndices()) {
-        Page* page = m_document->page(i);
-        if (page && page->objectById(objectId)) {
-            pageIndex = i;
-            return page;
-        }
-    }
-    return nullptr;
+    const ObjectLocator::Location located = m_objectLocator.locate(objectId, m_currentPageIndex);
+    pageIndex = located.pageIndex;
+    tileCoord = located.tile;
+    return located.container;
 }
 
 InsertedObject* DocumentViewport::objectById(const QString& objectId) const
@@ -5740,6 +5660,7 @@ void DocumentViewport::forgetObject(const QString& objectId)
 {
     if (objectId.isEmpty())
         return;
+    m_objectLocator.forget(objectId);
 
     if (m_inlineEditSession.active
         && m_inlineEditSession.objectId == objectId) {
@@ -6597,12 +6518,9 @@ bool DocumentViewport::locateTextBoxObject(
         return false;
 
     if (m_document->isEdgeless()) {
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(textBox->id) == textBox) {
-                tileCoord = coord;
-                return true;
-            }
+        if (const ObjectLocator::Location located = m_objectLocator.locate(textBox)) {
+            tileCoord = located.tile;
+            return true;
         }
         return false;
     }
@@ -7444,13 +7362,9 @@ void DocumentViewport::startInlineTextEdit(TextBoxObject* textBox,
 
     if (m_document->isEdgeless()) {
         bool found = false;
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(textBox->id)) {
-                session.tileCoord = coord;
-                found = true;
-                break;
-            }
+        if (const ObjectLocator::Location located = m_objectLocator.locate(textBox->id)) {
+            session.tileCoord = located.tile;
+            found = true;
         }
         if (!found)
             return;
@@ -7652,14 +7566,9 @@ void DocumentViewport::endInlineTextEdit(bool commit,
         Document::TileCoord newTile = oldTile;
         if (m_document->isEdgeless()) {
             relocateObjectsToCorrectTiles();
-            for (const auto& coord :
-                 m_document->allLoadedTileCoords()) {
-                Page* tile =
-                    m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(textBox->id)) {
-                    newTile = coord;
-                    break;
-                }
+            if (const ObjectLocator::Location located =
+                    m_objectLocator.locate(textBox->id)) {
+                newTile = located.tile;
             }
         }
 
@@ -8595,13 +8504,9 @@ void DocumentViewport::bringSelectedToFront()
         
         if (m_document->isEdgeless()) {
             // Search loaded tiles for this object
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(obj->id)) {
-                    page = tile;
-                    tileCoord = coord;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                page = located.container;
+                tileCoord = located.tile;
             }
         } else {
             page = m_document->page(m_currentPageIndex);
@@ -8672,13 +8577,9 @@ void DocumentViewport::sendSelectedToBack()
         Document::TileCoord tileCoord = {0, 0};
         
         if (m_document->isEdgeless()) {
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(obj->id)) {
-                    page = tile;
-                    tileCoord = coord;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                page = located.container;
+                tileCoord = located.tile;
             }
         } else {
             page = m_document->page(m_currentPageIndex);
@@ -8725,13 +8626,9 @@ void DocumentViewport::bringSelectedForward()
         Document::TileCoord tileCoord = {0, 0};
         
         if (m_document->isEdgeless()) {
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(obj->id)) {
-                    page = tile;
-                    tileCoord = coord;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                page = located.container;
+                tileCoord = located.tile;
             }
         } else {
             page = m_document->page(m_currentPageIndex);
@@ -8785,13 +8682,9 @@ void DocumentViewport::sendSelectedBackward()
         Document::TileCoord tileCoord = {0, 0};
         
         if (m_document->isEdgeless()) {
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && tile->objectById(obj->id)) {
-                    page = tile;
-                    tileCoord = coord;
-                    break;
-                }
+            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+                page = located.container;
+                tileCoord = located.tile;
             }
         } else {
             page = m_document->page(m_currentPageIndex);
@@ -9084,31 +8977,11 @@ void DocumentViewport::cacheSelectedObjectsForDrag()
     m_dragObjectPageIndex = -1;
     m_dragObjectTileCoord = {0, 0};
     
-    if (m_document->isEdgeless()) {
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile) continue;
-            
-            for (const auto& tileObj : tile->objects) {
-                if (tileObj.get() == obj) {
-                    m_dragObjectTileCoord = coord;
-                    break;
-                }
-            }
-        }
-    } else {
-        // PERF FIX: Only search loaded pages to avoid triggering lazy loading
-        // Selected objects must be on already-loaded pages
-        for (int i : m_document->loadedPageIndices()) {
-            Page* page = m_document->page(i);  // Already loaded, no disk I/O
-            if (!page) continue;
-            
-            for (const auto& pageObj : page->objects) {
-                if (pageObj.get() == obj) {
-                    m_dragObjectPageIndex = i;
-                    break;
-                }
-            }
+    if (const ObjectLocator::Location located = m_objectLocator.locate(obj, m_currentPageIndex)) {
+        if (m_document->isEdgeless()) {
+            m_dragObjectTileCoord = located.tile;
+        } else {
+            m_dragObjectPageIndex = located.pageIndex;
         }
     }
     
@@ -11353,12 +11226,8 @@ void DocumentViewport::commitHighlightAdjust()
                 // Re-ranging moves the bounding box, which is the object's
                 // position, so the mark may now belong to a different tile.
                 relocateObjectsToCorrectTiles();
-                for (const auto& coord : m_document->allLoadedTileCoords()) {
-                    Page* tile = m_document->getTile(coord.first, coord.second);
-                    if (tile && tile->objectById(link->id)) {
-                        newTile = coord;
-                        break;
-                    }
+                if (const ObjectLocator::Location located = m_objectLocator.locate(link->id)) {
+                    newTile = located.tile;
                 }
             }
 
@@ -12950,13 +12819,9 @@ void DocumentViewport::pushObjectResizeUndo(InsertedObject* obj,
     }
     if (m_document && m_document->isEdgeless()) {
         action.objectOldTile = m_dragObjectTileCoord;
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(obj->id)) {
-                action.objectTileCoord = coord;
-                action.objectNewTile = coord;
-                break;
-            }
+        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+            action.objectTileCoord = located.tile;
+            action.objectNewTile = located.tile;
         }
     } else {
         action.objectPageIndex = m_resizeObjectPageIndex >= 0
@@ -12975,12 +12840,8 @@ void DocumentViewport::pushObjectAffinityUndo(InsertedObject* obj, int oldAffini
     action.objectOldAffinity = oldAffinity;
     action.objectNewAffinity = obj->getLayerAffinity();
     if (m_document && m_document->isEdgeless()) {
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(obj->id)) {
-                action.objectTileCoord = coord;
-                break;
-            }
+        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
+            action.objectTileCoord = located.tile;
         }
     } else {
         action.objectPageIndex = m_currentPageIndex;
@@ -13046,12 +12907,8 @@ void DocumentViewport::pushOcrLockUndo(const QVector<QString>& objectIds, bool n
     action.ocrLockObjectIds = objectIds;
     action.ocrLockNewState = newState;
     if (m_document && m_document->isEdgeless()) {
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(objectIds.first())) {
-                action.objectTileCoord = coord;
-                break;
-            }
+        if (const ObjectLocator::Location located = m_objectLocator.locate(objectIds.first())) {
+            action.objectTileCoord = located.tile;
         }
     } else {
         action.objectPageIndex = m_currentPageIndex;
@@ -13069,15 +12926,9 @@ Page* DocumentViewport::findPageContainingObject(InsertedObject* obj, Document::
     if (!m_document || !obj) return nullptr;
     
     if (m_document->isEdgeless()) {
-        // Search all loaded tiles
-        for (const auto& coord : m_document->allLoadedTileCoords()) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (tile && tile->objectById(obj->id)) {
-                if (outTileCoord) *outTileCoord = coord;
-                return tile;
-            }
-        }
-        return nullptr;
+        const ObjectLocator::Location located = m_objectLocator.locate(obj->id);
+        if (located && outTileCoord) *outTileCoord = located.tile;
+        return located.container;
     } else {
         // Paged mode: object should be on current page
         if (outTileCoord) *outTileCoord = {0, 0};

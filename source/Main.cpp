@@ -583,6 +583,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "viewport/InputRouterTests.h"
 #include "viewport/CanvasSceneTests.h"
 #include "viewport/ToolControllerTests.h"
+#include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -986,6 +987,8 @@ static int runTests(const QString& testType)
         success = CanvasSceneTests::runAllTests();
     } else if (testType == "tool-controllers") {
         success = ToolControllerTests::runAllTests();
+    } else if (testType == "object-locator") {
+        success = ObjectLocatorTests::runAllTests();
     } else if (testType == "pdfsearch") {
         success = PdfSearchEngineTests::runAllTests();
     } else if (testType == "pdf-tiles") {
@@ -1382,6 +1385,8 @@ int main(int argc, char* argv[])
             testToRun = "canvas-scene";
         } else if (arg == "--test-tool-controllers") {
             testToRun = "tool-controllers";
+        } else if (arg == "--test-object-locator") {
+            testToRun = "object-locator";
         } else if (arg == "--test-pdfsearch") {
             testToRun = "pdfsearch";
         } else if (arg == "--test-pdf-tiles") {

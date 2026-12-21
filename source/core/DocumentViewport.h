@@ -41,6 +41,7 @@ enum class TouchGestureMode {
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentResidency.h"
+#include "../viewport/ObjectLocator.h"
 #include "../viewport/tools/SelectionHandles.h"
 #include "../viewport/tools/StrokeTiles.h"
 #include "../viewport/tools/ToolController.h"
@@ -139,6 +140,7 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class LegacyToolController; // R1 Phase 4: wraps the not-yet-moved tool branches
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
+    friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -3643,6 +3645,9 @@ private:
     // hooks (inline-edit pin, dropping object references before an eviction).
 
     ContentResidency m_residency;
+    /// Which loaded page or tile holds an object: a checked cache instead of
+    /// walking the loaded containers (R1 Task 6.0)
+    ObjectLocator m_objectLocator;
 
     /**
      * @brief Pre-load stroke caches for nearby pages, evict distant ones.
