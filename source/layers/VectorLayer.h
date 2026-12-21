@@ -217,7 +217,7 @@ public:
     /**
      * @brief Find all strokes an eraser disc swept from `a` to `b` touches.
      *
-     * Covers the gap left by sampling: eraseAt() only sees discrete pointer
+     * Covers the gap left by sampling: EraserController::eraseAt() only sees discrete pointer
      * positions, so a fast swipe would otherwise skip strokes it visibly
      * crossed. See VectorStroke::intersectsEraserSweep().
      *

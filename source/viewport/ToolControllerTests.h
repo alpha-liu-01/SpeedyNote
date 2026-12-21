@@ -1,0 +1,398 @@
+#pragma once
+
+// ============================================================================
+// ToolControllerTests - routing and behaviour of the tool controllers (R1 4)
+// ============================================================================
+// Run with: speedynote --test-tool-controllers (debug-output builds)
+//
+// The viewport suite drives each tool's behaviour; the golden frames check
+// what they draw. These cover what the controller split introduced: which
+// controller a pointer sequence, a command or an overlay goes to, and the
+// state the Pen, Pan and Eraser controllers now own.
+// ============================================================================
+
+#include "tools/EraserController.h"
+#include "tools/PanController.h"
+#include "tools/PenController.h"
+#include "../core/Document.h"
+#include "../core/DocumentViewport.h"
+#include "../core/Page.h"
+#include "../layers/VectorLayer.h"
+#include "../objects/ImageObject.h"
+
+#include <QCoreApplication>
+#include <QDebug>
+
+#include <functional>
+#include <memory>
+
+class ToolControllerTests {
+public:
+    static bool runAllTests()
+    {
+        struct Test { const char* name; std::function<bool()> fn; };
+        const Test tests[] = {
+            {"a stroke finishes even if the tool changes mid-stroke", testSequenceOwnership},
+            {"the eraser end erases through a pen sequence", testEraserLatch},
+            {"commands go to the current tool's controller", testCommandRouting},
+            {"escape: gesture, then link pairing, then selection", testEscapeOrder},
+            {"overlay slots keep the frame's order", testOverlaySlotOrder},
+            {"pan: drag, cursor, tool switch ends the drag", testPanController},
+            {"straight line: preview, stroke, cancel", testStraightLine},
+            {"settings live in the controllers", testSettings},
+        };
+        int passed = 0;
+        int failed = 0;
+        for (const Test& t : tests) {
+            s_failures = 0;
+            const bool ok = t.fn() && s_failures == 0;
+            qDebug().noquote() << (ok ? "  PASS" : "  FAIL") << t.name;
+            ok ? ++passed : ++failed;
+        }
+        qDebug().noquote() << QStringLiteral("=== Results: %1 passed, %2 failed ===")
+                                  .arg(passed).arg(failed);
+        return failed == 0;
+    }
+
+private:
+    static inline int s_failures = 0;
+
+    static bool check(bool condition, const QString& what)
+    {
+        if (!condition) {
+            ++s_failures;
+            if (s_failures <= 10) {
+                qWarning().noquote() << "    check failed:" << what;
+            }
+        }
+        return condition;
+    }
+
+    struct Fixture {
+        std::unique_ptr<Document> doc;
+        std::unique_ptr<DocumentViewport> view;
+
+        explicit Fixture(int pages = 2)
+        {
+            doc = Document::createNew(QStringLiteral("ControllerTest"));
+            while (doc->pageCount() < pages) {
+                doc->addPage();
+            }
+            view = std::make_unique<DocumentViewport>();
+            view->resize(800, 600);
+            view->setDocument(doc.get());
+            view->grab();
+            view->setZoomLevel(1.0);
+            view->setPanOffset(QPointF(-20, -20));
+        }
+        ~Fixture()
+        {
+            view.reset();
+            doc.reset();
+        }
+
+        VectorLayer* layer(int page = 0) { return doc->page(page)->activeLayer(); }
+
+        PointerEvent event(PointerEvent::Type type, QPointF pageLocal, bool eraser = false,
+                           int page = 0) const
+        {
+            PointerEvent pe;
+            pe.type = type;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = view->pageToViewport(page, pageLocal);
+            pe.pageHit = view->viewportToPage(pe.viewportPos);
+            pe.button = Qt::LeftButton;
+            pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+            pe.pressure = 1.0;
+            pe.isEraser = eraser;
+            return pe;
+        }
+
+        void stroke(QPointF from, QPointF to, int steps = 8)
+        {
+            view->handlePointerEvent(event(PointerEvent::Press, from));
+            for (int i = 1; i <= steps; ++i) {
+                view->handlePointerEvent(event(PointerEvent::Move, from + (to - from) * (i / qreal(steps))));
+            }
+            view->handlePointerEvent(event(PointerEvent::Release, to));
+        }
+    };
+
+    static VectorStroke line(QPointF from, QPointF to)
+    {
+        VectorStroke s;
+        s.color = Qt::black;
+        s.baseThickness = 4.0;
+        for (int i = 0; i <= 20; ++i) {
+            StrokePoint pt;
+            pt.pos = from + (to - from) * (i / 20.0);
+            pt.pressure = 1.0;
+            s.points.append(pt);
+        }
+        s.updateBoundingBox();
+        return s;
+    }
+
+    // ----- Routing -----
+
+    static bool testSequenceOwnership()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        const int before = f.layer()->strokeCount();
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 100)));
+        for (int i = 1; i <= 5; ++i) {
+            f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(100 + 30 * i, 120)));
+        }
+        check(f.view->m_penTool->isDrawing(), "the pen is drawing");
+        // A shortcut switches the tool while the pen is down
+        f.view->setCurrentTool(ToolType::Lasso);
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(250, 120)));
+        check(!f.view->m_penTool->isDrawing(), "the release finished the stroke");
+        check(f.layer()->strokeCount() == before + 1, "the stroke was kept");
+        check(!f.view->m_isDrawingLasso, "the lasso never started");
+        check(!f.view->m_input.pointerActive(), "the sequence ended");
+        return true;
+    }
+
+    static bool testEraserLatch()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(300, 50), QPointF(300, 400)));
+        const int before = f.layer()->strokeCount();
+        const int undoBefore = f.view->m_undoStack.size();
+        f.view->setCurrentTool(ToolType::Pen);
+        // The tip presses; the driver reports the eraser from the first move on
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(200, 200)));
+        for (int i = 1; i <= 10; ++i) {
+            f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(200 + 20 * i, 200), true));
+        }
+        check(f.layer()->strokeCount() == before - 1,
+              QStringLiteral("the crossed stroke was erased (%1 -> %2)")
+                  .arg(before).arg(f.layer()->strokeCount()));
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(400, 200), true));
+        check(!f.view->m_input.pointerActive() && !f.view->m_input.hardwareEraserActive(),
+              "the release ended the sequence and the latch");
+        check(f.view->m_undoStack.size() >= undoBefore + 1, "the erase is undoable");
+        return true;
+    }
+
+    static bool testCommandRouting()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+
+        // Pen: copy does nothing (no clipboard content appears)
+        f.view->s_clipboard.clear();
+        f.view->setCurrentTool(ToolType::Pen);
+        f.view->handleCopyAction();
+        check(!f.view->hasStrokesInClipboard(), "copy under the Pen is a no-op");
+
+        // Lasso: select the stroke, copy fills the clipboard
+        f.view->setCurrentTool(ToolType::Lasso);
+        const QPointF corners[] = {{80, 80}, {320, 80}, {320, 140}, {80, 140}, {80, 80}};
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, corners[0]));
+        for (int c = 1; c < 5; ++c) {
+            for (int s = 1; s <= 6; ++s) {
+                f.view->handlePointerEvent(f.event(
+                    PointerEvent::Move, corners[c - 1] + (corners[c] - corners[c - 1]) * (s / 6.0)));
+            }
+        }
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
+        check(f.view->m_lassoSelection.isValid(), "the lasso selected the stroke");
+        f.view->handleCopyAction();
+        check(f.view->hasStrokesInClipboard(), "copy under the Lasso fills the clipboard");
+        f.view->handleDeleteAction();
+        check(!f.view->m_lassoSelection.isValid() && f.layer()->strokeCount() == 0,
+              "delete under the Lasso removes the selection");
+
+        // The off-page claim follows the tool too: Pen claims nothing
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!f.view->toolClaimsOffPagePress(f.event(PointerEvent::Press, QPointF(-200, -200))),
+              "the Pen claims no off-page press");
+        f.view->s_clipboard.clear();
+        return true;
+    }
+
+    static bool testEscapeOrder()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        f.view->setCurrentTool(ToolType::Lasso);
+        const QPointF corners[] = {{80, 80}, {320, 80}, {320, 140}, {80, 140}, {80, 80}};
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, corners[0]));
+        for (int c = 1; c < 5; ++c) {
+            f.view->handlePointerEvent(f.event(PointerEvent::Move, corners[c]));
+        }
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
+        f.view->m_positionPairing.active = true;
+
+        check(f.view->handleEscapeKey(), "first escape is handled");
+        check(!f.view->m_lassoSelection.isValid() && f.view->m_positionPairing.active,
+              "the lasso selection goes before the pairing");
+        check(f.view->handleEscapeKey() && !f.view->m_positionPairing.active,
+              "the second escape ends the pairing");
+        check(!f.view->handleEscapeKey(), "nothing left to cancel");
+
+        // ObjectSelect: a selection is dropped only after the pairing
+        auto image = std::make_unique<ImageObject>();
+        image->position = QPointF(400, 300);
+        image->size = QSizeF(80, 60);
+        InsertedObject* obj = image.get();
+        f.doc->page(0)->addObject(std::move(image));
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(obj, false);
+        f.view->m_positionPairing.active = true;
+        check(f.view->handleEscapeKey() && !f.view->m_positionPairing.active
+                  && f.view->hasSelectedObjects(),
+              "the pairing goes before the object selection");
+        check(f.view->handleEscapeKey() && !f.view->hasSelectedObjects(),
+              "then the selection");
+        return true;
+    }
+
+    static bool testOverlaySlotOrder()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        f.view->setCurrentTool(ToolType::Lasso);
+        const QPointF corners[] = {{80, 80}, {320, 80}, {320, 140}, {80, 140}, {80, 80}};
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, corners[0]));
+        for (int c = 1; c < 5; ++c) {
+            f.view->handlePointerEvent(f.event(PointerEvent::Move, corners[c]));
+        }
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
+        f.view->grab();  // builds the selection cache
+
+        // The pen's eraser end hovers in lasso-eraser mode, drawing its path,
+        // over the Lasso tool's selection
+        EraserController& eraser = *f.view->m_eraserTool;
+        eraser.m_mode = DocumentViewport::EraserMode::Normal;
+        f.view->m_input.m_hardwareEraserActive = true;
+        f.view->m_pointerInViewport = true;
+        f.view->m_input.setLastPointerPos(QPointF(500, 400));
+        eraser.m_isDrawingLasso = true;
+        eraser.m_lassoPageIndex = 0;
+        eraser.m_lassoPath << QPointF(400, 300) << QPointF(500, 320) << QPointF(450, 380);
+        // Within a slot the controllers keep a fixed order (pen, legacy,
+        // eraser): a straight line preview, were one in progress, comes first
+        PenController& pen = *f.view->m_penTool;
+        pen.m_isDrawingStraightLine = true;
+        pen.m_straightLinePageIndex = 0;
+        pen.m_straightLineStart = QPointF(100, 500);
+        pen.m_straightLinePreviewEnd = QPointF(300, 520);
+
+        CanvasScene scene;
+        ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
+        f.view->buildScene(scene, f.view->rect(), sampler);
+        const OverlayList& items = scene.viewportOverlays;
+        int eraserPath = -1, selectionBlit = -1, cursor = -1, straightLine = -1;
+        for (int i = 0; i < items.size(); ++i) {
+            const OverlayItem& it = items.at(i);
+            if (it.kind == OverlayItem::Kind::Line && straightLine < 0)
+                straightLine = i;
+            if (it.kind == OverlayItem::Kind::Pixmap && it.pixmap == &eraser.m_lassoPathCache.pixmap())
+                eraserPath = i;
+            if (it.kind == OverlayItem::Kind::Pixmap && it.pixmap == &f.view->m_selectionStrokeCache)
+                selectionBlit = i;
+            if (it.kind == OverlayItem::Kind::Ellipse && it.centre == QPointF(500, 400))
+                cursor = i;
+        }
+        check(eraserPath >= 0 && selectionBlit >= 0 && cursor >= 0,
+              QStringLiteral("all three present (%1, %2, %3)").arg(eraserPath).arg(selectionBlit).arg(cursor));
+        check(eraserPath < selectionBlit, "the eraser lasso path is below the selection");
+        check(straightLine >= 0 && straightLine < eraserPath,
+              "within a slot, the pen's overlay comes before the eraser's");
+        check(cursor == items.size() - 1, "the eraser cursor is on top");
+
+        eraser.m_isDrawingLasso = false;
+        pen.m_isDrawingStraightLine = false;
+        f.view->m_input.m_hardwareEraserActive = false;
+        return true;
+    }
+
+    // ----- Controllers -----
+
+    static bool testPanController()
+    {
+        Fixture f(4);
+        f.view->show();  // view gestures only start on a visible viewport
+        f.view->setCurrentTool(ToolType::Pan);
+        check(f.view->cursor().shape() == Qt::OpenHandCursor, "open hand when idle");
+        const QPointF start = f.view->panOffset();
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(300, 300)));
+        check(f.view->m_panTool->isDragging() && f.view->cursor().shape() == Qt::ClosedHandCursor,
+              "closed hand while dragging");
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(300, 240)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(300, 240)));
+        check(!f.view->m_panTool->isDragging() && f.view->cursor().shape() == Qt::OpenHandCursor,
+              "the release ends the drag");
+        check(qAbs(f.view->panOffset().y() - (start.y() + 60)) < 0.5,
+              QStringLiteral("dragging up 60 px pans down 60: %1 -> %2")
+                  .arg(start.y()).arg(f.view->panOffset().y()));
+
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(300, 300)));
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!f.view->m_panTool->isDragging() && !f.view->isGestureActive(),
+              "switching tools ends the drag and its gesture");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(300, 300)));
+        check(!f.view->m_input.pointerActive(), "the late release still ends the sequence");
+        return true;
+    }
+
+    static bool testStraightLine()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        f.view->setStraightLineMode(true);
+        const int before = f.layer()->strokeCount();
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 300)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(250, 320)));
+        PenController& pen = *f.view->m_penTool;
+        check(pen.isDrawingStraightLine() && pen.m_straightLinePreviewEnd == QPointF(250, 320),
+              "the preview follows the pointer");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(400, 300)));
+        check(f.layer()->strokeCount() == before + 1 && !pen.isDrawingStraightLine(),
+              "the release creates the line");
+        const VectorStroke& made = f.layer()->strokes().last();
+        check(made.points.size() == 2 && made.points.first().pos == QPointF(100, 300)
+                  && made.points.last().pos == QPointF(400, 300),
+              "a two-point stroke from press to release");
+
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 400)));
+        f.view->setStraightLineMode(false);
+        check(!pen.isDrawingStraightLine(), "turning the mode off cancels the line");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(300, 400)));
+        check(f.layer()->strokeCount() == before + 1, "a cancelled line adds nothing");
+
+        f.view->setStraightLineMode(true);
+        f.view->setCurrentTool(ToolType::Eraser);
+        check(!f.view->straightLineMode(), "switching to the Eraser turns the mode off");
+        return true;
+    }
+
+    static bool testSettings()
+    {
+        Fixture f;
+        f.view->setPenThickness(500.0);
+        f.view->setMarkerThickness(0.1);
+        f.view->setPenColor(QColor(10, 20, 30));
+        check(f.view->penThickness() == 100.0 && f.view->markerThickness() == 1.0
+                  && f.view->penColor() == QColor(10, 20, 30),
+              "pen settings clamp and round-trip through the controller");
+        f.view->setEraserSize(1000.0);
+        check(f.view->eraserSize() == DocumentViewport::ERASER_MAX_SIZE_DOC_UNITS,
+              "eraser size clamps");
+
+        // Changing the eraser mode mid-lasso drops the lasso
+        f.view->setCurrentTool(ToolType::Eraser);
+        f.view->setEraserMode(DocumentViewport::EraserMode::Lasso);
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 100)));
+        check(f.view->m_eraserTool->isDrawingLasso(), "the eraser lasso started");
+        f.view->setEraserMode(DocumentViewport::EraserMode::Normal);
+        check(!f.view->m_eraserTool->isDrawingLasso() && !f.view->m_input.pointerActive(),
+              "a mode change drops the lasso and the sequence");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(100, 100)));
+        return true;
+    }
+};

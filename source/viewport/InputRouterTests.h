@@ -14,6 +14,7 @@
 #include "InputRouter.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
+#include "tools/PenController.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -259,7 +260,7 @@ private:
         check(near(f.view->panOffset().y(), before.y() + 50.0),
               QStringLiteral("dragging up 50 px pans down 50 units: %1 -> %2")
                   .arg(before.y()).arg(f.view->panOffset().y()));
-        check(!f.view->m_isDrawing, "the pen never drew");
+        check(!f.view->m_penTool->m_isDrawing, "the pen never drew");
         return true;
     }
 
@@ -277,7 +278,7 @@ private:
             press.accept();
             f.router().mousePress(&press);
             check(!press.isAccepted(), "a synthesised press must be left unhandled");
-            check(!f.router().pointerActive() && !f.view->m_isDrawing,
+            check(!f.router().pointerActive() && !f.view->m_penTool->m_isDrawing,
                   "a synthesised press must not start a stroke");
 
             QMouseEvent move(QEvent::MouseMove, pos, pos, global, Qt::NoButton,
@@ -344,7 +345,7 @@ private:
         pe.isEraser = true;
         f.view->handlePointerEvent(pe);
         check(r.effectiveTool() == ToolType::Eraser, "the eraser end erases with the pen selected");
-        check(!f.view->m_isDrawing, "the eraser end must not start a stroke");
+        check(!f.view->m_penTool->m_isDrawing, "the eraser end must not start a stroke");
         pe.type = PointerEvent::Release;
         f.view->handlePointerEvent(pe);
         check(!r.hardwareEraserActive() && r.effectiveTool() == ToolType::Pen,

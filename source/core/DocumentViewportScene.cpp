@@ -16,6 +16,8 @@
 #include "../objects/InsertedObject.h"
 #include "../objects/TextBoxObject.h"
 #include "../viewport/OverlayCaches.h"
+#include "../viewport/tools/EraserController.h"
+#include "../viewport/tools/PenController.h"
 
 #include <QFontMetricsF>
 #include <QtMath>
@@ -91,7 +93,7 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
                                        QSizeF(m_selectionBackgroundSnapshot.width() / dpr,
                                               m_selectionBackgroundSnapshot.height() / dpr));
         addLassoSelectionOverlays(scene.viewportOverlays);
-        addEraserCursorOverlay(scene.viewportOverlays);
+        m_eraserTool->contributeOverlays(scene.viewportOverlays, ToolController::OverlaySlot::Cursor);
         return;
     }
 
@@ -143,40 +145,26 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     }
 
     // In-progress stroke, from the incremental cache (Task 2.3)
-    if (m_isDrawing && !m_currentStroke.points.isEmpty() && m_activeDrawingPage >= 0) {
-        addLiveStroke(scene.liveStroke);
+    for (ToolController* controller : overlayControllers()) {
+        if (controller->contributeLiveStroke(scene.liveStroke)) {
+            break;
+        }
+    }
+
+    // Tool overlays, slot by slot (R1 Phase 4). Partial pen updates skip the
+    // cursor slot: the eraser cursor is not part of a pen stroke's damage.
+    using Slot = ToolController::OverlaySlot;
+    const bool skipCursor = m_penTool->isDrawing() && scene.partial;
+    for (Slot slot : {Slot::BelowSelection, Slot::Selection, Slot::Cursor}) {
+        if (slot == Slot::Cursor && skipCursor) {
+            continue;
+        }
+        for (ToolController* controller : overlayControllers()) {
+            controller->contributeOverlays(scene.viewportOverlays, slot);
+        }
     }
 
     OverlayList& overlays = scene.viewportOverlays;
-
-    // Straight line preview (Task 2.9)
-    if (m_isDrawingStraightLine) {
-        addStraightLinePreview(overlays);
-    }
-
-    // Lasso path while drawing, regular or eraser lasso (Task 2.10, P1:
-    // incremental, O(1) per frame)
-    if ((m_isDrawingLasso || m_isDrawingEraserLasso) && m_lassoPath.size() > 1) {
-        addLassoPathOverlay(overlays);
-    }
-
-    // Lasso selection: selected strokes and box (Task 2.10.3). Left out while
-    // its background snapshot is captured (P5).
-    if (m_lassoSelection.isValid() && !m_skipSelectionRendering) {
-        addLassoSelectionOverlays(overlays);
-    }
-
-    // Object selection: boxes, handles, hover (O2). Left out while its
-    // background snapshot is captured (O4.1).
-    if ((m_currentTool == ToolType::ObjectSelect || !m_selectedObjects.isEmpty())
-        && !m_skipSelectedObjectRendering) {
-        addObjectSelectionOverlays(overlays);
-    }
-
-    // Eraser cursor (Task 2.4); partial pen updates don't need it
-    if (!m_isDrawing || !scene.partial) {
-        addEraserCursorOverlay(overlays);
-    }
 
     // Cross-document page-transfer drop indicator (Plan D2)
     if (scene.mode == CanvasScene::Mode::Paged
@@ -366,99 +354,40 @@ void DocumentViewport::planPdfBackground(SceneContainer& sc)
 }
 
 // ============================================================================
-// Live stroke, straight line, lasso path
+// Legacy tools' overlays (R1 Phase 4: moved into controllers as they move)
 // ============================================================================
 
-void DocumentViewport::addLiveStroke(LiveStroke& out)
+void DocumentViewport::legacyContributeOverlays(OverlayList& out, ToolController::OverlaySlot slot)
 {
-    const int n = static_cast<int>(m_currentStroke.points.size());
-    if (n < 1) return;
-
-    // Paged mode needs a valid drawing page
-    const bool isEdgeless = m_document && m_document->isEdgeless();
-    if (!isEdgeless && m_activeDrawingPage < 0) return;
-
-    // Rebuild after a resize or a transform change during drawing
-    const qreal dpr = devicePixelRatioF();
-    const QSize expectedSize(static_cast<int>(width() * dpr),
-                             static_cast<int>(height() * dpr));
-    if (m_liveStroke.needsReset(expectedSize, m_camera.zoom(), m_camera.pan())) {
-        resetCurrentStrokeCache();
+    using Slot = ToolController::OverlaySlot;
+    switch (slot) {
+    case Slot::BelowSelection:
+        // Lasso path while drawing (Task 2.10, P1: incremental, O(1) per frame)
+        if (m_isDrawingLasso && m_lassoPath.size() > 1) {
+            addLassoPathOverlay(out);
+        }
+        break;
+    case Slot::Selection:
+        // Lasso selection: selected strokes and box (Task 2.10.3). Left out
+        // while its background snapshot is captured (P5).
+        if (m_lassoSelection.isValid() && !m_skipSelectionRendering) {
+            addLassoSelectionOverlays(out);
+        }
+        // Object selection: boxes, handles, hover (O2). Left out while its
+        // background snapshot is captured (O4.1).
+        if ((m_currentTool == ToolType::ObjectSelect || !m_selectedObjects.isEmpty())
+            && !m_skipSelectedObjectRendering) {
+            addObjectSelectionOverlays(out);
+        }
+        break;
+    case Slot::Cursor:
+        break;
     }
-
-    // ========== Sub-Pixel Grid Alignment ==========
-    // The layer zoom cache rasterizes strokes in page-local coordinates where
-    // the page origin is always at physical pixel (0,0). This live cache
-    // rasterizes in viewport coordinates where the page origin lands at
-    // physical pixel (pagePos - pan) * zoom * dpr, which is generally
-    // fractional. The resulting anti-aliasing mismatch causes a visible
-    // sub-pixel shift on pen-up. Fix: snap the page/tile origin to the
-    // nearest integer physical pixel so both caches produce identical
-    // anti-aliasing for every polygon vertex.
-    QPointF snapOrigin;
-    if (isEdgeless) {
-        const int tileSize = Document::EDGELESS_TILE_SIZE;
-        const int tx = static_cast<int>(std::floor(m_currentStroke.points[0].pos.x() / tileSize));
-        const int ty = static_cast<int>(std::floor(m_currentStroke.points[0].pos.y() / tileSize));
-        snapOrigin = QPointF(tx * tileSize, ty * tileSize);
-    } else {
-        snapOrigin = pagePosition(m_activeDrawingPage);
-    }
-    const qreal zoom = m_camera.zoom();
-    const QPointF pan = m_camera.pan();
-    const QPointF originPhysical = (snapOrigin - pan) * zoom * dpr;
-    const QPointF snapCorrection(std::round(originPhysical.x()) - originPhysical.x(),
-                                 std::round(originPhysical.y()) - originPhysical.y());
-    const qreal snapTxLogical = snapCorrection.x() / dpr;
-    const qreal snapTyLogical = snapCorrection.y() / dpr;
-
-    // Stroke coordinates to cache pixels; also the end cap's mapping
-    QTransform toCache;
-    toCache.translate(snapTxLogical, snapTyLogical);
-    toCache.translate(-pan.x() * zoom, -pan.y() * zoom);
-    toCache.scale(zoom, zoom);
-    if (!isEdgeless) {
-        toCache.translate(snapOrigin.x(), snapOrigin.y());
-    }
-
-    m_liveStroke.update(m_currentStroke, toCache, rect());
-
-    out.cache = &m_liveStroke.pixmap();
-    const int strokeAlpha = m_currentStroke.color.alpha();
-    out.opacity = (strokeAlpha < 255) ? strokeAlpha / 255.0 : 1.0;
-
-    // End cap at the current position (always moving, so never cached)
-    out.hasEndCap = true;
-    out.endCapTransform = toCache;
-    out.endCapCentre = m_currentStroke.points[n - 1].pos;
-    out.endCapRadius =
-        qMax(m_currentStroke.baseThickness * m_currentStroke.points[n - 1].pressure, 1.0) / 2.0;
-    out.endCapColor = m_currentStroke.color;
 }
 
-void DocumentViewport::addStraightLinePreview(OverlayList& out) const
-{
-    QPointF vpStart, vpEnd;
-    if (m_document && m_document->isEdgeless()) {
-        // Edgeless: coordinates are in document space
-        vpStart = documentToViewport(m_straightLineStart);
-        vpEnd = documentToViewport(m_straightLinePreviewEnd);
-    } else {
-        // Paged: coordinates are in page-local space
-        const QPointF pageOrigin = pagePosition(m_straightLinePageIndex);
-        vpStart = documentToViewport(m_straightLineStart + pageOrigin);
-        vpEnd = documentToViewport(m_straightLinePreviewEnd + pageOrigin);
-    }
-
-    // Current tool's color and thickness
-    const QColor previewColor = (m_currentTool == ToolType::Marker) ? m_markerColor : m_penColor;
-    const qreal previewThickness =
-        (m_currentTool == ToolType::Marker) ? m_markerThickness : m_penThickness;
-
-    out << Overlay::line(QLineF(vpStart, vpEnd),
-                         QPen(previewColor, previewThickness * m_camera.zoom(),
-                              Qt::SolidLine, Qt::RoundCap));
-}
+// ============================================================================
+// Live stroke, straight line, lasso path
+// ============================================================================
 
 void DocumentViewport::addLassoPathOverlay(OverlayList& out)
 {
@@ -470,8 +399,7 @@ void DocumentViewport::addLassoPathOverlay(OverlayList& out)
     const bool isEdgeless = m_document && m_document->isEdgeless();
     QPointF pageOrigin;
     if (!isEdgeless) {
-        const int srcPage = m_isDrawingEraserLasso ? m_eraserLassoPageIndex
-                                                   : m_lassoSelection.sourcePageIndex;
+        const int srcPage = m_lassoSelection.sourcePageIndex;
         if (srcPage >= 0)
             pageOrigin = pagePosition(srcPage);
     }
@@ -892,36 +820,6 @@ void DocumentViewport::addSelectedObjectsOverlays(OverlayList& out)
 // ============================================================================
 // Eraser cursor, text selection, search matches, tile grid
 // ============================================================================
-
-void DocumentViewport::addEraserCursorOverlay(OverlayList& out) const
-{
-    // Selected eraser tool or active hardware eraser, in the disc modes only
-    // (lasso mode shows the lasso path). Partial mode draws the same circle:
-    // its reach is the same disc, only the amount removed differs.
-    const bool showCursor = (m_input.effectiveTool() == ToolType::Eraser)
-                            && eraserModeUsesDisc(m_eraserMode);
-    if (!showCursor) {
-        return;
-    }
-
-    // Only while the pointer is inside the viewport (enter/leave tracking), so
-    // the cursor does not linger after the pen leaves
-    if (!m_pointerInViewport) {
-        return;
-    }
-    // Defensive, in case enterEvent was missed
-    if (!rect().contains(m_input.lastPointerPos().toPoint())) {
-        return;
-    }
-
-    // The radius comes from the helper hit testing uses, so the circle is the
-    // eraser disc itself: whole-stroke mode removes a stroke once the disc
-    // touches its drawn outline (VectorStroke::containsPoint()), partial mode
-    // cuts what the disc covers of the centre line (subtractEraserSweep()).
-    const qreal screenRadius = eraserRadiusViewportPixels();
-    out << Overlay::ellipse(m_input.lastPointerPos(), screenRadius, screenRadius,
-                            QPen(Qt::gray, 1, Qt::DashLine), Qt::NoBrush, false);
-}
 
 void DocumentViewport::addTextSelectionOverlays(OverlayList& out, int pageIndex) const
 {

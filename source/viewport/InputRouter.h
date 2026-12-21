@@ -76,6 +76,8 @@ public:
     bool pointerActive() const { return m_pointerActive; }
     PointerEvent::Source activeSource() const { return m_activeSource; }
     QPointF lastPointerPos() const { return m_lastPointerPos; }
+    /// The position before the last trackPointer() (for cursor repaints).
+    QPointF previousPointerPos() const { return m_previousPointerPos; }
     bool hardwareEraserActive() const { return m_hardwareEraserActive; }
 
     /// The tool this sequence acts as: the stylus eraser end erases whatever
@@ -158,6 +160,7 @@ private:
     bool m_pointerActive = false;                                 ///< A press is in flight
     PointerEvent::Source m_activeSource = PointerEvent::Unknown;  ///< Its source
     QPointF m_lastPointerPos;           ///< Last position, kept while hovering for the eraser cursor
+    QPointF m_previousPointerPos;       ///< Position before the last trackPointer()
     bool m_hardwareEraserActive = false;  ///< The stylus eraser end is in use
 
     // ----- Off-page pan -----
@@ -222,4 +225,5 @@ private:
 
     friend class DocumentViewportTests;
     friend class InputRouterTests;
+    friend class ToolControllerTests;
 };

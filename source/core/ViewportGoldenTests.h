@@ -20,6 +20,7 @@
 // ============================================================================
 
 #include "DocumentViewport.h"
+#include "../viewport/tools/PenController.h"
 #include "Document.h"
 #include "Page.h"
 #include "../layers/VectorLayer.h"
@@ -472,7 +473,7 @@ private:
                                                            380 + 60 * std::sin(t * 6.2832)))));
         }
         // Shot with the stroke still in progress (live-stroke path).
-        const QImage image = view.m_isDrawing ? shot(view) : QImage();
+        const QImage image = view.m_penTool->m_isDrawing ? shot(view) : QImage();
         view.handlePointerEvent(pointer(view, PointerEvent::Release, toView(QPointF(500, 380))));
         return image;
     }
@@ -497,10 +498,10 @@ private:
         frame(view, 1.0, QPointF(-20, -20));
         view.setCurrentTool(ToolType::Eraser);
 
-        view.m_isDrawingStraightLine = true;
-        view.m_straightLinePageIndex = 0;
-        view.m_straightLineStart = QPointF(100, 560);
-        view.m_straightLinePreviewEnd = QPointF(520, 610);
+        view.m_penTool->m_isDrawingStraightLine = true;
+        view.m_penTool->m_straightLinePageIndex = 0;
+        view.m_penTool->m_straightLineStart = QPointF(100, 560);
+        view.m_penTool->m_straightLinePreviewEnd = QPointF(520, 610);
 
         view.m_isDrawingLasso = true;
         view.m_lassoSelection.sourcePageIndex = 0;
@@ -526,7 +527,7 @@ private:
         view.m_dropIndicatorLine = QLineF(40, 585, 700, 585);
 
         const QImage image = shot(view);
-        view.m_isDrawingStraightLine = false;
+        view.m_penTool->m_isDrawingStraightLine = false;
         view.m_isDrawingLasso = false;
         view.m_dropIndicatorActive = false;
         return image;
@@ -564,12 +565,12 @@ private:
         view.m_searchMatches = {match};
         view.m_currentSearchMatchIndex = 0;
 
-        view.m_isDrawingStraightLine = true;
-        view.m_straightLineStart = QPointF(tile - 350, 500);
-        view.m_straightLinePreviewEnd = QPointF(tile + 250, 560);
+        view.m_penTool->m_isDrawingStraightLine = true;
+        view.m_penTool->m_straightLineStart = QPointF(tile - 350, 500);
+        view.m_penTool->m_straightLinePreviewEnd = QPointF(tile + 250, 560);
 
         const QImage image = shot(view);
-        view.m_isDrawingStraightLine = false;
+        view.m_penTool->m_isDrawingStraightLine = false;
         return image;
     }
 
@@ -665,7 +666,7 @@ private:
                                             toView(QPointF(100 + 400 * t,
                                                            520 + 50 * std::sin(t * 6.2832)))));
         }
-        const QImage image = view.m_isDrawing ? shot(view) : QImage();
+        const QImage image = view.m_penTool->m_isDrawing ? shot(view) : QImage();
         view.handlePointerEvent(pointer(view, PointerEvent::Release, toView(QPointF(500, 520))));
         return image;
     }

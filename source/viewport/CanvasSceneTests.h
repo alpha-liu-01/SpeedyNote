@@ -17,6 +17,7 @@
 #include "ViewportCamera.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
+#include "tools/PenController.h"
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
 
@@ -196,7 +197,7 @@ private:
                   && !scene.snapshot.active(),
               "the scene is empty between frames");
         // Painting into a shared pixmap would deep-copy it on every point
-        check(!view.m_liveStroke.isNull() && view.m_liveStroke.pixmap().isDetached(),
+        check(!view.m_penTool->m_liveStroke.isNull() && view.m_penTool->m_liveStroke.pixmap().isDetached(),
               "the live-stroke pixmap is not shared after a frame");
 
         // A resident document's drawn pages are reported to residency

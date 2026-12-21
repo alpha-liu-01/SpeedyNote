@@ -293,7 +293,7 @@ struct VectorStroke {
 
         const auto inside = [&polygon](const QPointF& pt) {
             // Odd-even matches the hit test the whole-stroke lasso uses
-            // (strokeIntersectsLasso), so both modes agree on the region.
+            // (StrokeTiles::intersectsLasso), so both modes agree on the region.
             return polygon.containsPoint(pt, Qt::OddEvenFill);
         };
 

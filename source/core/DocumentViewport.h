@@ -26,6 +26,7 @@ enum class TouchGestureMode {
 #endif
 
 #include "Document.h"
+#include "UndoAction.h"
 #include "Page.h"
 #include "ToolType.h"
 #include "ViewportPerfMonitor.h"
@@ -40,6 +41,10 @@ enum class TouchGestureMode {
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentResidency.h"
+#include "../viewport/tools/StrokeTiles.h"
+#include "../viewport/tools/ToolController.h"
+#include "../viewport/UndoSink.h"
+#include "../viewport/ViewportServices.h"
 #include <memory>
 #include <functional>
 #include <QStack>
@@ -54,183 +59,11 @@ class InlineTextBoxEditor;
 class LinkObjectBar;
 class OcrTextObject;
 class TextBoxFormatBar;
+class LegacyToolController;
+class PanController;
+class PenController;
+class EraserController;
 
-// ============================================================================
-// UndoAction - Unified undo action for both paged and edgeless modes
-// ============================================================================
-
-/**
- * @brief Represents a single undoable action, used in both paged and edgeless modes.
- *
- * In paged mode each stroke has exactly one segment (its page). In edgeless mode
- * a stroke may span multiple tiles, producing multiple segments.  The undo/redo
- * loop iterates segments identically regardless of mode.
- *
- * Memory bound: MAX_UNDO actions. Most actions are compact; an unpersisted
- * clipboard image can temporarily retain a shared full-resolution snapshot
- * so undo/redo remains lossless if its background asset write fails.
- */
-struct UndoAction {
-    enum Type {
-        // ===== Stroke types =====
-        AddStroke,
-        RemoveStroke,
-        RemoveMultiple,
-        TransformSelection,
-        RecolorStrokes,         ///< In-place color change for a set of strokes (preserves z-order, alpha)
-        ErasePartial,           ///< Split eraser: original stroke replaced by its surviving fragments
-
-        // ===== Object types =====
-        ObjectInsert,
-        ObjectDelete,
-        ObjectMove,
-        ObjectAffinityChange,
-        ObjectResize,
-        ObjectTextEdit,
-        ObjectRegionChange,     ///< A LinkObject's highlight region was re-ranged by Adjust
-        OcrLockChange,
-        OcrConvertToTextBox,    ///< One OCR block replaced by an editable text box
-
-        // ===== Page-structure types (Plan A2) =====
-        PageDelete,             ///< One or more whole pages removed; undo restores them
-
-        // ===== Page-structure types (Plan B) =====
-        PageInsert              ///< One or more whole pages inserted (import); undo removes them
-    };
-
-    /**
-     * @brief Whether undoing/redoing @p type can change text-box text or layout.
-     *
-     * Search caches match rectangles produced by the text-box layout engine, so
-     * they must be dropped whenever this returns true. Erring towards true only
-     * costs a cache rebuild; erring the other way leaves stale hits on screen.
-     */
-    static bool affectsTextLayout(Type type) {
-        switch (type) {
-        case ObjectInsert:
-        case ObjectDelete:
-        case ObjectMove:
-        case ObjectResize:
-        case ObjectTextEdit:
-        case OcrConvertToTextBox:
-        case PageDelete:
-        case PageInsert:
-            return true;
-        default:
-            return false;
-        }
-    }
-
-    Type type = AddStroke;
-    int layerIndex = 0;
-
-    /**
-     * @brief Snapshot of a deleted page for PageDelete undo (Plan A2).
-     *
-     * Stores the page's serialized JSON (via Page::toJson, which captures
-     * background, pdfSourceId, layers, objects, bookmarks; images embed a
-     * base64 fallback) plus the notebook index it occupied. Restored in
-     * ascending index order on undo, re-removed in descending order on redo.
-     */
-    struct DeletedPageSnapshot {
-        int index = -1;         ///< Notebook page index the page occupied
-        QJsonObject pageJson;   ///< Page::toJson() snapshot
-    };
-
-    // Page-structure payload (grouped: a batch delete/import pushes one action).
-    // For PageDelete the snapshots are the removed pages; for PageInsert they are
-    // the inserted pages (both use the same {index, pageJson} shape).
-    QVector<DeletedPageSnapshot> deletedPages;
-    int focusPageIndex = 0;     ///< Page to focus after undo/redo of a PageDelete
-
-    /**
-     * @brief A stroke segment residing in a single container (page or tile).
-     *
-     * pageIndex is used in paged mode; tileCoord is used in edgeless mode.
-     */
-    struct StrokeSegment {
-        int pageIndex = -1;
-        Document::TileCoord tileCoord = {0, 0};
-        VectorStroke stroke;
-        /// Layer this stroke lives in. -1 means "use the action's layerIndex".
-        /// Needed once one action can span several containers (an eraser drag
-        /// across pages), each with its own active layer.
-        int layerIndex = -1;
-        /// Draw-order slot in the layer, or -1 to append on top. ErasePartial
-        /// records it so undo/redo put fragments back where they were instead
-        /// of lifting them above everything drawn later.
-        int zIndex = -1;
-    };
-
-    // Single-stroke actions
-    QVector<StrokeSegment> segments;
-
-    // TransformSelection compound actions
-    QVector<StrokeSegment> removedSegments;
-    QVector<StrokeSegment> addedSegments;
-
-    // RecolorStrokes: target color. Each per-segment stroke snapshot in
-    // `segments` carries the OLD color; redo applies `recolorNewColor` while
-    // preserving each stroke's existing alpha (so marker / highlighter
-    // opacity is kept).
-    QColor recolorNewColor;
-
-    // ===== Object fields =====
-    int objectPageIndex = -1;                      ///< Container page (paged mode)
-    Document::TileCoord objectTileCoord = {0, 0};  ///< Container tile (edgeless mode)
-    QJsonObject objectData;
-    QImage objectImageSnapshot;                       ///< Shared full-resolution recovery pixels
-    QByteArray objectImageEncodedData;                ///< Original file bytes, when available
-    QByteArray objectImageFormat;                     ///< Safe original format/extension
-    QString objectId;
-    QPointF objectOldPosition;
-    QPointF objectNewPosition;
-    int objectOldPageIndex = -1;                   ///< Cross-page move: source page
-    int objectNewPageIndex = -1;                   ///< Cross-page move: destination page
-    Document::TileCoord objectOldTile = {0, 0};    ///< Cross-tile move: source tile
-    Document::TileCoord objectNewTile = {0, 0};    ///< Cross-tile move: destination tile
-    int objectOldAffinity = -1;
-    int objectNewAffinity = -1;
-    QSizeF objectOldSize;
-    QSizeF objectNewSize;
-    qreal objectOldRotation = 0.0;
-    qreal objectNewRotation = 0.0;
-    bool objectOldAspectLock = true;
-    bool objectNewAspectLock = true;
-    /// ObjectResize only carries a text-box state when the object is one;
-    /// ObjectTextEdit always does.
-    bool objectHasTextBoxState = false;
-    TextBoxState objectOldTextBoxState;
-    TextBoxState objectNewTextBoxState;
-
-    /// ObjectRegionChange: the annotation's highlight geometry before/after an
-    /// Adjust session. position/size are carried in objectOld/NewPosition and
-    /// objectOld/NewSize, since re-ranging moves the region's bounding box.
-    HighlightRegion objectOldRegion;
-    HighlightRegion objectNewRegion;
-    /// Also carried because recolouring the mark re-derives the badge tint from
-    /// it, so the two have to travel together. Equal on both sides for an
-    /// Adjust session, which only moves geometry.
-    QColor objectOldIconColor;
-    QColor objectNewIconColor;
-
-    // OcrLockChange fields
-    QVector<QString> ocrLockObjectIds;
-    bool ocrLockNewState = false;
-
-    // ===== OcrConvertToTextBox fields =====
-    // objectData holds the produced text box, objectId its (fresh) id, and the
-    // container fields locate both objects. Everything below restores the OCR
-    // side of the conversion, including the derived-cache state that lives in
-    // the .ocr.json sidecar rather than in page JSON.
-    QJsonObject ocrSourceObjectData;                 ///< OcrTextObject::toJson snapshot
-    QJsonObject ocrSourceBlock;                      ///< Removed OcrTextBlock, when one existed
-    bool ocrSourceBlockValid = false;
-    int ocrSourceBlockIndex = -1;                    ///< Position the block occupied
-    QVector<QString> ocrSuppressedStrokeIdsAdded;    ///< Only the newly suppressed ids
-    /// Fingerprint recorded for a block with no source strokes; empty otherwise.
-    QString ocrDismissedBlockKeyAdded;
-};
 
 #include <QWidget>
 #include <QPointF>
@@ -293,7 +126,7 @@ struct GestureState {
  * 
  * One DocumentViewport instance per tab (each tab has its own view state).
  */
-class DocumentViewport : public QWidget {
+class DocumentViewport : public QWidget, private ViewportServices, private UndoSink {
     Q_OBJECT
     
     // Allow test class to access private members
@@ -302,6 +135,8 @@ class DocumentViewport : public QWidget {
     friend class InputRouter;          // R1 Phase 2: event routing (see the hooks below)
     friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
+    friend class LegacyToolController; // R1 Phase 4: wraps the not-yet-moved tool branches
+    friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -426,7 +261,7 @@ public:
      * @brief Get the currently displayed document.
      * @return Pointer to the document, or nullptr if none set.
      */
-    Document* document() const { return m_document; }
+    Document* document() const override { return m_document; }
     
     // ===== Missing PDF Banner (Phase R.3) =====
     //
@@ -593,7 +428,7 @@ public:
     /**
      * @brief Get the current drawing tool.
      */
-    ToolType currentTool() const { return m_currentTool; }
+    ToolType currentTool() const override { return m_currentTool; }
     
     /**
      * @brief Set the pen color for drawing.
@@ -604,7 +439,7 @@ public:
     /**
      * @brief Get the current pen color.
      */
-    QColor penColor() const { return m_penColor; }
+    QColor penColor() const;
     
     /**
      * @brief Set the pen thickness for drawing.
@@ -615,7 +450,7 @@ public:
     /**
      * @brief Get the current pen thickness.
      */
-    qreal penThickness() const { return m_penThickness; }
+    qreal penThickness() const;
 
     /**
      * @brief Set the minimum stroke width for the active pen preset.
@@ -632,7 +467,7 @@ public:
     /**
      * @brief Get the current pen minimum stroke width.
      */
-    qreal penMinStrokeWidth() const { return m_penMinStrokeWidth; }
+    qreal penMinStrokeWidth() const;
     
     /**
      * @brief Set the eraser size.
@@ -647,15 +482,12 @@ public:
      * preference and every open tab has to follow it immediately, without
      * waiting for the next tab switch to re-apply tool settings.
      */
-    static void setEraserUndoGrouping(EraserUndoGrouping grouping)
-    {
-        s_eraserUndoGrouping = grouping;
-    }
+    static void setEraserUndoGrouping(EraserUndoGrouping grouping);
 
     /**
      * @brief Get the whole-stroke eraser's undo grouping.
      */
-    static EraserUndoGrouping eraserUndoGrouping() { return s_eraserUndoGrouping; }
+    static EraserUndoGrouping eraserUndoGrouping();
     
     /**
      * @brief Allowed eraser radius range, in document units.
@@ -669,7 +501,7 @@ public:
     /**
      * @brief Get the current eraser size.
      */
-    qreal eraserSize() const { return m_eraserSize; }
+    qreal eraserSize() const;
     
     // ===== Marker Tool (Task 2.8) =====
     
@@ -685,7 +517,7 @@ public:
     /**
      * @brief Get the current marker color (including opacity in alpha).
      */
-    QColor markerColor() const { return m_markerColor; }
+    QColor markerColor() const;
     
     /**
      * @brief Set the marker thickness.
@@ -698,7 +530,7 @@ public:
     /**
      * @brief Get the current marker thickness.
      */
-    qreal markerThickness() const { return m_markerThickness; }
+    qreal markerThickness() const;
     
     // ===== Straight Line Mode (Task 2.9) =====
     
@@ -711,7 +543,7 @@ public:
     /**
      * @brief Check if straight line mode is enabled.
      */
-    bool straightLineMode() const { return m_straightLineMode; }
+    bool straightLineMode() const;
     
     // ===== Auto-Highlight Mode (Phase D) =====
 
@@ -1544,7 +1376,7 @@ public:
     /**
      * @brief Get the current eraser mode.
      */
-    EraserMode eraserMode() const { return m_eraserMode; }
+    EraserMode eraserMode() const;
     
     // ===== Object Resize (Phase O3.1) =====
     
@@ -2629,7 +2461,7 @@ public slots:
      * Captures a snapshot of the current viewport for fast shifting during the gesture.
      * If already in a gesture, this call is ignored.
      */
-    void beginPanGesture();
+    void beginPanGesture() override;
     
     /**
      * @brief Update the pan gesture with a pan delta.
@@ -2638,7 +2470,7 @@ public slots:
      * If not in a gesture, automatically calls beginPanGesture first.
      * The delta is accumulated for smooth panning.
      */
-    void updatePanGesture(QPointF panDelta);
+    void updatePanGesture(QPointF panDelta) override;
     
     /**
      * @brief End the pan gesture and apply the final pan offset.
@@ -2646,7 +2478,7 @@ public slots:
      * Re-renders the viewport at the correct position.
      * If not in a gesture, this call is ignored.
      */
-    void endPanGesture();
+    void endPanGesture() override;
     
     /**
      * @brief Check if a pan gesture is currently active.
@@ -3072,9 +2904,6 @@ private:
     /// On timeout, clears m_focusCacheSuspended and triggers an update().
     QTimer* m_focusRebuildTimer = nullptr;
     
-    // ===== Pan Tool State =====
-    bool m_isPanToolDragging = false;
-    QPointF m_panToolLastPos;
 
     // ===== Off-Page Pan =====
     // The arming and drag state lives in InputRouter; the hover cursor is the
@@ -3111,31 +2940,9 @@ private:
     // ----- Tool Defaults -----
     // These are initial values; MainWindow will set them from user preferences.
     ToolType m_currentTool = ToolType::Pen;
-    QColor m_penColor = Qt::black;    ///< CUSTOMIZABLE: Default pen color (user preference)
-    qreal m_penThickness = 5.0;       ///< CUSTOMIZABLE: Default pen thickness (range: 1-50 document units)
-    qreal m_penMinStrokeWidth = 0.3;  ///< Per-preset minimum stroke width (pt) for the active Pen preset.
-                                      ///< Floored into per-point pressure at stroke capture.  0 = full
-                                      ///< pressure sensitivity; equal to m_penThickness = uniform stroke.
-                                      ///< MainWindow keeps this in sync with PenSubToolbar.
-    qreal m_eraserSize = 20.0;        ///< Eraser radius in document units. Single source of truth for
-                                      ///< both hit testing and the on-screen cursor circle; see
-                                      ///< eraserRadiusDocUnits().
-    EraserMode m_eraserMode = EraserMode::Normal;  ///< Current eraser mode
-    /// Undo granularity for whole-stroke erasing (global; see setEraserUndoGrouping).
-    static EraserUndoGrouping s_eraserUndoGrouping;
-    bool m_isDrawingEraserLasso = false;            ///< Currently drawing an eraser lasso region
-    int m_eraserLassoPageIndex = -1;                ///< Page index for paged-mode eraser lasso
+    // Pen and Marker settings: PenController (R1 Phase 4)
+    // Eraser settings and state: EraserController (R1 Phase 4)
     
-    // Marker tool settings (Task 2.8)
-    QColor m_markerColor = QColor(0xE6, 0xFF, 0x6E, 128);  ///< CUSTOMIZABLE: Default marker color (#E6FF6E at 50% opacity)
-    qreal m_markerThickness = 8.0;    ///< CUSTOMIZABLE: Default marker thickness (wider than pen, no pressure)
-    
-    // Straight line mode (Task 2.9)
-    bool m_straightLineMode = false;        ///< Whether straight line mode is enabled
-    bool m_isDrawingStraightLine = false;   ///< Currently drawing a straight line
-    QPointF m_straightLineStart;            ///< Start point (document coords for edgeless, page coords for paged)
-    QPointF m_straightLinePreviewEnd;       ///< Current preview end point
-    int m_straightLinePageIndex = -1;       ///< Page index for paged mode straight line
     
     // Lasso Selection Tool (Task 2.10)
     struct LassoSelection {
@@ -3746,11 +3553,6 @@ private:
     /// (active, source, last position, hardware eraser). R1 Phase 2.
     InputRouter m_input{*this};
     GestureState m_gestureState;        ///< Multi-touch gesture state
-    /// Previous eraser position, start of the swept-disc test. Document
-    /// coordinates, not viewport: a pan, scroll or zoom between two samples
-    /// must not turn them into a path across unrelated content.
-    QPointF m_eraserSweepFrom;
-    bool m_eraserSweepValid = false;    ///< True when m_eraserSweepFrom holds a usable start point
     bool m_pointerInViewport = false;   ///< True when pointer is hovering inside viewport (for eraser cursor)
     QTimer* m_tabletHoverTimer = nullptr; ///< Timer to detect when tablet stylus leaves (no events = left)
 
@@ -3762,51 +3564,10 @@ private:
     // and opens another file dialog, stacking until the app crashes.
     bool m_objectInsertDialogActive = false;
 
-    // ===== Stroke Drawing State (Task 2.2) =====
-    VectorStroke m_currentStroke;             ///< Stroke currently being drawn
-    bool m_isDrawing = false;                 ///< True while actively drawing a stroke
     
-    /// Point decimation threshold in screen pixels (performance tuning, not user-facing).
-    /// The actual document-space threshold is MIN_SCREEN_DISTANCE / zoom,
-    /// so the decimation granularity is constant in screen space regardless of zoom.
-    static constexpr qreal MIN_SCREEN_DISTANCE = 1.5;
+    /// Document units a stroke can reach past its tile (see StrokeTiles).
+    static constexpr int EDGELESS_STROKE_MARGIN = StrokeTiles::kEdgelessStrokeMargin;
     
-    // ===== Incremental Stroke Rendering (Task 2.3) =====
-    LiveStrokeCache m_liveStroke;             ///< The in-progress stroke at viewport size
-    
-    /**
-     * @brief Document units a stroke can reach past the tile that stores it.
-     *
-     * Stroke splitting keeps a segment's points inside its own tile, so only the
-     * rendered thickness and its anti-aliasing overhang cross the boundary. Any
-     * search that maps a document region to candidate tiles has to grow the
-     * region by this much, or it will miss strokes bulging in from a neighbour.
-     */
-    static constexpr int EDGELESS_STROKE_MARGIN = 100;
-    
-    /// Undo actions recorded during the current eraser gesture, in order.
-    /// Buffered rather than pushed so one sweep costs one undo entry.
-    /// Whole-stroke erasing only ever removes strokes, so these per-event
-    /// segments stay valid and carry the erase order (PerStroke grouping).
-    QVector<UndoAction> m_eraserGestureActions;
-    bool m_eraserGestureActive = false;
-
-    /// Layer contents captured before the gesture first modified them, used to
-    /// rebuild a chained partial erase as one correct remove/add pair.
-    ///
-    /// Identified by coordinates, never by Page*: an edgeless tile is freed by
-    /// Document::removeTileIfEmpty() the moment a cut leaves it empty, which can
-    /// happen in the middle of a gesture.
-    struct EraserLayerSnapshot {
-        int layerIndex = 0;
-        int pageIndex = -1;
-        Document::TileCoord tile = {0, 0};
-        bool edgeless = false;
-        QVector<VectorStroke> before;
-    };
-    QVector<EraserLayerSnapshot> m_eraserGestureSnapshots;
-    /// True when the gesture cut a stroke (as opposed to deleting it whole).
-    bool m_eraserGesturePartial = false;
 
     // ===== Undo/Redo State (unified) =====
     QStack<UndoAction> m_undoStack;   ///< Global undo stack (both paged and edgeless)
@@ -3986,7 +3747,7 @@ private:
      * @brief Pre-load stroke caches for nearby pages, evict distant ones.
      * Call after scroll settles for smooth scrolling.
      */
-    void preloadStrokeCaches();
+    void preloadStrokeCaches() override;
     
     /**
      * @brief Evict tiles that are far from the visible area.
@@ -4089,41 +3850,6 @@ private:
     
     // ===== Stroke Drawing (Task 2.2) =====
     
-    /**
-     * @brief Start a new stroke at the given pointer position.
-     * @param pe The pointer event that initiated the stroke.
-     */
-    void startStroke(const PointerEvent& pe);
-    
-    /**
-     * @brief Continue the current stroke with a new point.
-     * @param pe The pointer event with the new position.
-     */
-    void continueStroke(const PointerEvent& pe);
-    
-    /**
-     * @brief Finish the current stroke and add it to the page's layer.
-     */
-    void finishStroke();
-    
-    /**
-     * @brief Finish the current stroke in edgeless mode.
-     * 
-     * Converts stroke from document coordinates to tile-local coordinates
-     * and adds it to the appropriate tile.
-     */
-    void finishStrokeEdgeless();
-    
-    /**
-     * @brief Create a straight line stroke between two points (Task 2.9).
-     * @param start Start point (document coords for edgeless, page coords for paged).
-     * @param end End point (document coords for edgeless, page coords for paged).
-     * 
-     * Uses current tool (Pen/Marker) to determine color and thickness.
-     * For edgeless mode, handles tile splitting if the line crosses tile boundaries.
-     */
-    void createStraightLineStroke(const QPointF& start, const QPointF& end);
-    
     // ===== Lasso Selection Tool (Task 2.10) =====
     
     /**
@@ -4208,14 +3934,6 @@ private:
     void finalizeLassoSelection();
     
     /**
-     * @brief Check if a stroke intersects with the lasso polygon.
-     * @param stroke The stroke to test.
-     * @param lasso The lasso polygon path.
-     * @return True if any point of the stroke is inside the lasso.
-     */
-    bool strokeIntersectsLasso(const VectorStroke& stroke, const QPolygonF& lasso) const;
-    
-    /**
      * @brief Calculate the combined bounding box of selected strokes.
      * @return Bounding rectangle in document/page coordinates.
      */
@@ -4278,20 +3996,6 @@ private:
     void cancelSelectionTransform();
     
     /**
-     * @brief Add a stroke to edgeless tiles with proper splitting at tile boundaries.
-     * 
-     * Takes a stroke with points in DOCUMENT coordinates, splits it at tile boundaries,
-     * and adds each segment to the appropriate tile in tile-local coordinates.
-     * This is the same logic used by finishStrokeEdgeless() for consistent behavior.
-     * 
-     * @param stroke The stroke in document coordinates
-     * @param layerIndex Which layer to add the stroke to
-     * @return Vector of (tileCoord, localStroke) pairs for undo tracking
-     */
-    QVector<QPair<Document::TileCoord, VectorStroke>> addStrokeToEdgelessTiles(
-        const VectorStroke& stroke, int layerIndex);
-    
-    /**
      * @brief Apply a transform to a stroke's points.
      * @param stroke The stroke to transform (modified in place).
      * @param transform The transform to apply.
@@ -4340,11 +4044,6 @@ private:
      */
     void handlePointerRelease_Highlighter(const PointerEvent& pe);
     
-    // ----- Pan Tool Handlers -----
-    void handlePointerPress_Pan(const PointerEvent& pe);
-    void handlePointerMove_Pan(const PointerEvent& pe);
-    void handlePointerRelease_Pan(const PointerEvent& pe);
-
     // ----- Off-Page Pan -----
 
     /**
@@ -4580,236 +4279,10 @@ private:
      */
     void updateHighlighterCursor();
     
-    /**
-     * @brief Add a point to the current stroke with point decimation.
-     * @param pagePos Point position in page-local coordinates.
-     * @param pressure Pressure value (0.0 to 1.0).
-     */
-    void addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp = 0);
-
-    /**
-     * @brief Apply the active pen preset's minimum-width floor to a raw
-     *        pressure sample.
-     *
-     * The floor is computed from `m_penMinStrokeWidth / baseThickness`
-     * (clamped to `[0.1, 1.0]`) so it maps correctly into the normalized
-     * `[0, 1]` pressure range used by `VectorStroke`.  Marker strokes return
-     * their raw pressure unchanged — they already use a fixed pressure of 1.0.
-     *
-     * @param rawPressure Original pressure from the pointer device.
-     * @return Pressure value clamped to `[minP, 1.0]` where `minP` reflects
-     *         the current preset's minimum width, or `rawPressure` for markers.
-     */
-    qreal applyPenPressureFloor(qreal rawPressure) const;
-    
     // ===== Incremental Stroke Rendering (Task 2.3) =====
     
-    /**
-     * @brief Reset the current stroke cache for a new stroke.
-     * Creates a transparent pixmap at viewport size for accumulating stroke segments.
-     */
-    void resetCurrentStrokeCache();
     
-    // ===== Eraser Tool (Task 2.4) =====
-    
-    /**
-     * @brief Eraser radius in document units - the single source of truth.
-     *
-     * Hit testing, the on-screen cursor circle and every dirty-rect estimate
-     * derive from this, so the circle the user aims with is the disc the hit
-     * tests use. Multiplying by the zoom yields the radius in viewport pixels.
-     */
-    qreal eraserRadiusDocUnits() const { return m_eraserSize; }
-    
-    /**
-     * @brief Eraser cursor radius in viewport pixels.
-     */
-    qreal eraserRadiusViewportPixels() const { return m_eraserSize * m_camera.zoom(); }
-    
-    /**
-     * @brief Pixel padding around the cursor circle for the repaint region.
-     *
-     * Covers the 1px dashed outline plus anti-aliasing so a moved cursor is
-     * fully cleaned up without repainting an oversized rect.
-     */
-    static constexpr qreal ERASER_CURSOR_REPAINT_PAD = 5.0;
-    
-    /**
-     * @brief Erase strokes along the segment the eraser travelled since the last sample.
-     * @param pe The pointer event containing hit information.
-     * 
-     * Removes every stroke in the active layer whose outline the eraser disc
-     * touches, sampling both the current position and the capsule swept from
-     * the previous position. The capsule is what keeps a fast swipe from
-     * skipping strokes it visually crossed.
-     */
-    void eraseAt(const PointerEvent& pe);
-    
-    /**
-     * @brief Viewport-space rect covering a document-space rect, for repaints.
-     * @param docRect Rect in document coordinates (add the page/tile origin first).
-     * @param padPx Extra viewport pixels on every side (antialiasing bleed).
-     * @return Rect in viewport coordinates, clamped to this widget's bounds.
-     */
-    QRectF docRectToViewportRect(const QRectF& docRect, qreal padPx = 0.0) const;
 
-    /**
-     * @brief Viewport-space rect covering a page stroke, for repaint requests.
-     * @param stroke The stroke, in page-local coordinates.
-     * @param pageIndex Page the stroke belongs to.
-     * @return Rect in viewport coordinates, clamped to this widget's bounds.
-     */
-    QRectF removedStrokeViewportRect(const VectorStroke& stroke, int pageIndex) const;
-    
-    /**
-     * @brief Record an eraser undo action, folded into the current gesture.
-     *
-     * The eraser fires on press and on every move, so pushing each event
-     * straight onto the undo stack burned the whole history on one pass: a
-     * single sweep could fill MAX_UNDO and push genuinely earlier work out of
-     * reach. While a gesture is open the actions are buffered and become one
-     * entry when the pen lifts (see commitEraserGesture()).
-     *
-     * Eraser code only. Anything else (pen strokes, straight lines, ...) must
-     * use pushUndoAction(): a pen stroke that lands while a lost release left
-     * a gesture open would otherwise be swallowed by the eraser buffer.
-     */
-    void recordEraserUndo(const UndoAction& action);
-
-    /**
-     * @brief Record the removal of whole strokes by the eraser.
-     *
-     * Buffers the undo entry via recordEraserUndo() and raises the per-event
-     * page/OCR/strokesChanged notifications, like pushPageStrokeUndo() does for
-     * other tools.
-     */
-    void recordEraserRemoval(int pageIndex, const QVector<VectorStroke>& strokes, int layerIndex);
-
-    /**
-     * @brief Start buffering eraser undo actions for one press-to-release.
-     */
-    void beginEraserGesture();
-
-    /**
-     * @brief End an eraser gesture that will not get its release event.
-     * @param commit True to keep what was erased as an undo entry (tool or
-     *        mode switch, interrupted gesture); false to drop the buffers
-     *        (the document is being replaced and the undo stacks cleared).
-     *
-     * Also forgets the sweep origin, so the next press never bridges to it.
-     * Safe to call when no gesture is open.
-     */
-    void cancelEraserGesture(bool commit = true);
-
-    /**
-     * @brief Remember a layer's strokes before this gesture first cuts into it.
-     *
-     * Partial erasing chains: each move cuts the fragments the previous move
-     * left behind. Appending those per-event actions would record intermediate
-     * strokes that no longer exist, and undoing the batch would restore a
-     * half-cut mess. Snapshotting the "before" state and diffing against the
-     * layer at commit yields the two lists undo actually needs.
-     */
-    void snapshotLayerForEraserGesture(Page* container, int layerIndex,
-                                       int pageIndex, Document::TileCoord tile,
-                                       bool edgeless);
-
-    /**
-     * @brief Diff snapshotted layers against their current contents.
-     * @return An ErasePartial action: originals (with draw-order slot) in
-     *         removedSegments, fragments in addedSegments. Empty
-     *         removedSegments means nothing changed.
-     */
-    UndoAction buildErasePartialUndo(const QVector<EraserLayerSnapshot>& snapshots) const;
-
-    /**
-     * @brief One container (page or edgeless tile) a partial erase can touch.
-     *
-     * Strokes live in container-local coordinates; localToDoc is the offset
-     * that maps them into document space (page position, or tile origin).
-     */
-    struct EraserTarget {
-        Page* container = nullptr;
-        QPointF localToDoc;
-        Document::TileCoord tile = {0, 0};
-        int pageIndex = -1;       ///< -1 for edgeless tiles
-        int layerIndex = 0;       ///< Layer the eraser acts on in this container
-        bool edgeless = false;
-    };
-
-    /**
-     * @brief Containers a partial erase over `docRegion` can reach.
-     * @param docRegion Document-space area the eraser covers.
-     * @param pageIndex Page to erase on; ignored in edgeless mode.
-     *
-     * Paged: that page. Edgeless: every existing tile within the region grown
-     * by EDGELESS_STROKE_MARGIN, since a stroke bulges past its own tile.
-     */
-    QVector<EraserTarget> resolveEraserTargets(const QRectF& docRegion, int pageIndex) const;
-
-    /// Cuts one stroke: returns its fragments and, via the pointer, the
-    /// container-local region whose rendering changed (see VectorStroke).
-    using StrokeCutFn = std::function<QVector<VectorStroke>(const VectorStroke&, QRectF*)>;
-
-    /**
-     * @brief Cut the candidate strokes of one target's layer in place.
-     * @param candidates IDs to try (collected first: cutting mutates the layer).
-     * @param dirtyDocRects Optional out: document-space region of each cut.
-     * @return Number of strokes that were actually cut.
-     */
-    int cutStrokesInTarget(const EraserTarget& target, const QVector<QString>& candidates,
-                           const StrokeCutFn& cut, QVector<QRectF>* dirtyDocRects);
-
-    /**
-     * @brief Bookkeeping after cuts: dirty flags, OCR, and freeing emptied tiles.
-     * @param cutTargets The targets in which at least one stroke was cut.
-     */
-    void finishEraserCuts(const QVector<EraserTarget>& cutTargets);
-
-    /**
-     * @brief Turn the buffered eraser actions into undo entries.
-     *
-     * Whole-stroke erasing follows setEraserUndoGrouping(); partial erasing is
-     * always folded into a single ErasePartial, because its fragments only make
-     * sense together with the original stroke they replaced.
-     */
-    void commitEraserGesture();
-
-    /**
-     * @brief Finish a lasso that cuts strokes at the drawn region's edge.
-     *
-     * The lasso counterpart of erasePartialAt(): strokes are split along the
-     * polygon boundary instead of being removed whole, so only the ink inside
-     * the region disappears.
-     */
-    void finalizeEraserLassoPartial();
-
-    /**
-     * @brief Erase only the covered stretch of each stroke (部分擦除).
-     * @param pe The pointer event containing hit information.
-     *
-     * Used when EraserMode::Partial is selected: instead of deleting a stroke
-     * the moment the disc touches it, the swept capsule is subtracted from the
-     * stroke and whatever the disc missed stays in the layer. Handles both
-     * paged and edgeless documents, and pushes one undo action per event.
-     */
-    void erasePartialAt(const PointerEvent& pe);
-    
-    /**
-     * @brief Erase strokes in edgeless mode (Phase E4).
-     * @param viewportPos The eraser position in viewport coordinates.
-     * 
-     * Converts to document coordinates and checks only the tiles the swept
-     * eraser disc can reach, including cross-tile stroke segments.
-     */
-    void eraseAtEdgeless(QPointF viewportPos);
-    
-    /**
-     * @brief Finalize the eraser lasso gesture: delete all strokes inside the
-     *        drawn region and push a single undo action.
-     */
-    void finalizeEraserLasso();
-    
     // ===== Undo/Redo Helpers (unified) =====
     
     /**
@@ -4838,41 +4311,70 @@ private:
     
     // ===== Edgeless Tile Splitting Helpers =====
     
-    /**
-     * @brief A segment of a stroke belonging to a single tile.
-     * 
-     * Used when splitting strokes that cross tile boundaries in edgeless mode.
-     * Each segment contains the portion of the stroke within one tile,
-     * with overlapping points at boundaries to ensure visual continuity.
-     */
-    struct TileSegment {
-        Document::TileCoord coord;      ///< The tile this segment belongs to
-        QVector<StrokePoint> points;    ///< Points in document coordinates
-    };
-    
-    /**
-     * @brief Split a sequence of stroke points into tile segments.
-     * 
-     * When a stroke crosses tile boundaries in edgeless mode, it must be
-     * split into separate segments for storage in different tiles.
-     * 
-     * To ensure visual continuity at boundaries (no visible gaps or caps),
-     * the boundary-crossing line segment is included in BOTH adjacent tiles:
-     * - Segment A ends with the point past the boundary
-     * - Segment B starts with the point before the boundary
-     * 
-     * This way, each segment's round cap at the boundary is covered by
-     * the other segment's stroke body.
-     * 
-     * @param points The stroke points in document coordinates.
-     * @return Vector of TileSegments, each containing points for one tile.
-     */
-    QVector<TileSegment> splitStrokeIntoTileSegments(const QVector<StrokePoint>& points) const;
-    
     // ===== Rendering Helpers (Task 1.3.3) =====
 
     /// PDF coordinates (72 per inch) to page coordinates (96 per inch).
     static constexpr qreal PDF_TO_PAGE_SCALE = 96.0 / 72.0;
+
+    // ----- Tool controllers (R1 Phase 4) -----
+    // A pointer sequence goes to the controller of the tool it started with;
+    // commands and the cursor to the current tool's controller; every
+    // controller contributes its overlays. Tools not moved yet are wrapped by
+    // LegacyToolController, which forwards to the legacy* members below.
+
+    std::unique_ptr<LegacyToolController> m_legacyTool;
+    std::unique_ptr<PanController> m_panTool;
+    std::unique_ptr<PenController> m_penTool;
+    std::unique_ptr<EraserController> m_eraserTool;
+    ToolController* m_pointerOwner = nullptr;  ///< Controller of the sequence in flight
+
+    ToolController* controllerFor(ToolType tool) const;
+    /// The sequence's controller, or the effective tool's if no press started one.
+    ToolController* sequenceController() const;
+    /// Each controller once, in overlay order.
+    QVector<ToolController*> overlayControllers() const;
+    ViewportServices& services() { return *this; }
+
+    // The legacy tool branches, unchanged
+    void legacyPointerPress(const PointerEvent& pe);
+    void legacyPointerMove(const PointerEvent& pe);
+    void legacyPointerRelease(const PointerEvent& pe);
+    bool legacyEscapeGesture();
+    bool legacyEscapeSelection();
+    void legacyCopy();
+    void legacyCut();
+    void legacyPaste();
+    void legacyDelete();
+    bool legacyClaimsOffPagePress(const PointerEvent& pe) const;
+    void legacyContributeOverlays(OverlayList& out, ToolController::OverlaySlot slot);
+    void legacyUpdateCursor();
+    void legacyDeactivate(ToolType previousTool, ToolType tool);
+
+    // ViewportServices (document(), currentTool(), the pan gestures and
+    // preloadStrokeCaches() are the facade's own methods)
+    const ViewportCamera& camera() const override;
+    InputRouter& input() override;
+    QRect viewportRect() const override;
+    qreal viewportDpr() const override;
+    int activeDrawingPage() const override;
+    void setActiveDrawingPage(int pageIndex) override;
+    int edgelessActiveLayer() const override;
+    UndoSink& undoSink() override;
+    void notify(ViewportEvent event, int pageIndex = -1) override;
+    void markOcrDirtyPage(int pageIndex) override;
+    void markOcrDirtyTile(Document::TileCoord tile) override;
+    void requestRepaint() override;
+    void requestRepaint(const QRect& viewportRect) override;
+    void requestRepaint(const QRegion& viewportRegion) override;
+    void setToolCursor(const QCursor& cursor) override;
+    void refreshCursor() override;
+    bool pointerInViewport() const override;
+    void finishPointerSequence() override;
+
+    // UndoSink
+    void push(const UndoAction& action) override;
+    void pushPageStroke(int pageIndex, UndoAction::Type type,
+                        const VectorStroke& stroke, int layerIndex) override;
 
     // ----- Scene build (R1 Phase 3, DocumentViewportScene.cpp) -----
     // paintEvent builds a CanvasScene and m_renderer draws it. The producers
@@ -4889,8 +4391,6 @@ private:
     /// the missing tiles for its workers).
     void planPdfBackground(SceneContainer& sc);
 
-    void addLiveStroke(LiveStroke& out);
-    void addStraightLinePreview(OverlayList& out) const;
     void addLassoPathOverlay(OverlayList& out);
     /// Selected strokes (cached pixmap through the selection transform), box
     /// and handles.
@@ -4900,7 +4400,6 @@ private:
     void addObjectSelectionOverlays(OverlayList& out);
     /// The dragged objects (drag fast path), then their selection overlays.
     void addSelectedObjectsOverlays(OverlayList& out);
-    void addEraserCursorOverlay(OverlayList& out) const;
     /// Text selection rects (and adjust-mode carets) for @p pageIndex, in
     /// page coordinates; -1 for edgeless, in document coordinates.
     void addTextSelectionOverlays(OverlayList& out, int pageIndex) const;
@@ -4955,11 +4454,6 @@ private:
      */
     int m_edgelessActiveLayerIndex = 0;
     
-    /**
-     * @brief For edgeless drawing, stores the first point's tile coordinate.
-     * Used to determine which tile receives the finished stroke.
-     */
-    Document::TileCoord m_edgelessDrawingTile = {0, 0};
     
     /**
      * @brief Pick a render tier for one page or tile in the current paint.

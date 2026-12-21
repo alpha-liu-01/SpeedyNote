@@ -8,6 +8,7 @@
 
 #include "../core/DocumentViewport.h"
 #include "../core/TouchGestureHandler.h"
+#include "tools/PanController.h"
 #include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
 
 #include <QDateTime>
@@ -427,9 +428,9 @@ void InputRouter::beginPointer(const PointerEvent& pe)
 
 QPointF InputRouter::trackPointer(QPointF pos)
 {
-    const QPointF old = m_lastPointerPos;
+    m_previousPointerPos = m_lastPointerPos;
     m_lastPointerPos = pos;
-    return old;
+    return m_previousPointerPos;
 }
 
 void InputRouter::latchHardwareEraser(bool isEraser)
@@ -502,10 +503,10 @@ bool InputRouter::routeOffPagePanMove(const PointerEvent& pe)
         // crossed the slop is not swallowed.
         PointerEvent seed = pe;
         seed.viewportPos = m_offPagePanStart;
-        m_host.handlePointerPress_Pan(seed);
+        m_host.m_panTool->beginDrag(seed);
         m_offPagePanDragging = true;
     }
-    m_host.handlePointerMove_Pan(pe);
+    m_host.m_panTool->drag(pe);
     return true;
 }
 
@@ -517,7 +518,7 @@ bool InputRouter::finishOffPagePan(const PointerEvent& pe)
     // Either finish the pan, or treat a press that never moved as the tap
     // that used to clear the selection.
     if (m_offPagePanDragging) {
-        m_host.handlePointerRelease_Pan(pe);
+        m_host.m_panTool->endDrag();
     } else {
         m_host.handleOffPagePanTap(m_offPagePanModifiers);
     }
@@ -534,7 +535,7 @@ void InputRouter::cancelOffPagePan()
     }
     if (m_offPagePanDragging) {
         m_host.endPanGesture();
-        m_host.m_isPanToolDragging = false;
+        m_host.m_panTool->forgetDrag();
     }
     m_offPagePanArmed = false;
     m_offPagePanDragging = false;

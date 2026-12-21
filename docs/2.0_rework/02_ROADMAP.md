@@ -103,6 +103,9 @@ structure would mean rewriting the same code twice.
       the QPainter renderer behind it. The PDF first frame no longer builds
       MuPDF's page map on the GUI thread (31 ms instead of 162 ms at 5,000
       pages on the reference tablet).
+    - Phase 4 is done: tool controllers. Every tool goes through the router and
+      a controller; Pen/Marker, Pan and Eraser have their own, and the
+      remaining tools are wrapped by a legacy controller until Phases 5-6.
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.

@@ -8,6 +8,8 @@
 #pragma once
 
 #include "DocumentViewport.h"
+#include "../viewport/tools/PenController.h"
+#include "../viewport/tools/EraserController.h"
 #include "DarkModeUtils.h"
 #include "Document.h"
 #include "ObjectConstraints.h"
@@ -1050,7 +1052,7 @@ public:
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, farOffPage));
         if (!viewport.m_input.m_offPagePanArmed)
             return fail("off-page press did not arm the pan");
-        if (viewport.m_isDrawing)
+        if (viewport.m_penTool->m_isDrawing)
             return fail("off-page press started a stroke");
         if (viewport.m_input.m_offPagePanDragging)
             return fail("pan started before the pointer left the tap slop");
@@ -1148,7 +1150,7 @@ public:
             makeEvent(PointerEvent::Release, farOffPage + QPointF(0, -130));
         eraserRelease.isEraser = true;
         viewport.handlePointerEvent(eraserRelease);
-        if (viewport.m_isDrawingEraserLasso)
+        if (viewport.m_eraserTool->m_isDrawingLasso)
             return fail("hardware eraser off-page started an eraser lasso");
         if (firstPage->activeLayer()->strokes().size() != strokesBefore)
             return fail("hardware eraser off-page deleted strokes while panning");
@@ -6127,7 +6129,7 @@ public:
     /**
      * @brief A fast eraser swipe erases everything it visibly crossed.
      *
-     * Regression guard for pointer sampling: eraseAt() only sees discrete
+     * Regression guard for pointer sampling: EraserController::eraseAt() only sees discrete
      * positions, so without a swept-disc test a stroke lying between two
      * samples survived even though the eraser passed straight over it.
      */
@@ -7484,7 +7486,7 @@ public:
                                   eraserTestLine("pen", QPointF(10, 10), QPointF(60, 10), 5, 3.0), 0);
             if (vp.m_undoStack.size() != 1)
                 return fail("the pen stroke's undo entry was swallowed by the eraser buffer");
-            vp.cancelEraserGesture();
+            vp.m_eraserTool->cancelGesture();
             if (vp.m_undoStack.size() != 2)
                 return fail("cancelling the gesture should commit the erase as its own entry");
         }

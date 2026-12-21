@@ -898,6 +898,11 @@ set(CORE_SOURCES
     source/viewport/QPainterCanvasRenderer.cpp
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
+    source/viewport/tools/StrokeTiles.cpp
+    source/viewport/tools/LegacyToolController.cpp
+    source/viewport/tools/PanController.cpp
+    source/viewport/tools/PenController.cpp
+    source/viewport/tools/EraserController.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp

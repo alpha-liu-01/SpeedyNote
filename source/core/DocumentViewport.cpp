@@ -6,6 +6,11 @@
 
 #include "DocumentViewport.h"
 #include "../viewport/QPainterCanvasRenderer.h"
+#include "../viewport/tools/StrokeTiles.h"
+#include "../viewport/tools/LegacyToolController.h"
+#include "../viewport/tools/PanController.h"
+#include "../viewport/tools/PenController.h"
+#include "../viewport/tools/EraserController.h"
 #include "DarkModeUtils.h"
 #include "ObjectConstraints.h"      // Page containment for inserted objects
 #include "TouchGestureHandler.h"
@@ -111,6 +116,11 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_camera.setViewportSizeSource([this] { return QSizeF(size()); });
     // R1 Phase 3: paintEvent builds a CanvasScene, this draws it
     m_renderer = std::make_unique<QPainterCanvasRenderer>();
+    // R1 Phase 4: tool controllers. Every tool still in the legacy controller.
+    m_legacyTool = std::make_unique<LegacyToolController>(*this);
+    m_panTool = std::make_unique<PanController>(services());
+    m_penTool = std::make_unique<PenController>(services());
+    m_eraserTool = std::make_unique<EraserController>(services());
     // Space below the last page for the add-page button (see addPageBandHeight()).
     m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + ActionBarButton::BUTTON_SIZE);
 
@@ -228,17 +238,8 @@ DocumentViewport::DocumentViewport(QWidget* parent)
         if (m_pointerInViewport && !m_input.pointerActive()) {
             m_pointerInViewport = false;
             
-            // Trigger repaint to hide eraser cursor
-            // Use elliptical region to match circular cursor shape
-            // Use toAlignedRect() to properly round floating-point to integer coords
-            if (m_input.effectiveTool() == ToolType::Eraser) {
-                const qreal eraserRadius = eraserRadiusViewportPixels()
-                                           + ERASER_CURSOR_REPAINT_PAD;
-                const QPointF pos = m_input.lastPointerPos();
-                QRectF cursorRectF(pos.x() - eraserRadius, pos.y() - eraserRadius,
-                                   eraserRadius * 2, eraserRadius * 2);
-                update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
-            }
+            // Hide the eraser cursor
+            m_eraserTool->pointerLeft();
         }
     });
     
@@ -297,7 +298,7 @@ DocumentViewport::~DocumentViewport()
     // Clear stroke rendering caches
     m_selectionStrokeCache = QPixmap();
     m_lassoPathCache.release();
-    m_liveStroke.release();
+    m_penTool->releaseCaches();
     
     // Clear text/link caches
     m_textBoxCache.clear();
@@ -345,7 +346,7 @@ void DocumentViewport::setDocument(Document* doc)
     
     // An eraser gesture refers to the outgoing document and the undo stacks
     // are cleared below, so drop it rather than commit into them.
-    cancelEraserGesture(false);
+    m_eraserTool->cancelGesture(false);
 
     // Cancel live object previews while their source objects are still valid,
     // then clear selection before changing m_document to avoid dangling access.
@@ -753,11 +754,33 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     
     // CR-2B-1: Disable straight line mode when switching to Eraser or Lasso
     // (straight lines only work with Pen and Marker)
-    if ((tool == ToolType::Eraser || tool == ToolType::Lasso) && m_straightLineMode) {
-        m_straightLineMode = false;
+    if ((tool == ToolType::Eraser || tool == ToolType::Lasso) && m_penTool->straightLineMode()) {
+        m_penTool->setStraightLineMode(false);
         emit straightLineModeChanged(false);
     }
     
+    // The previous tool's controller lets go of its state (selections,
+    // gestures in flight)
+    controllerFor(previousTool)->deactivate(previousTool, tool);
+    
+    // An off-page pan belongs to no tool in particular, so it has to end
+    // whichever tool the user switches away from. The hover cursor is reset
+    // too, since updateHighlighterCursor() below replaces it with the new
+    // tool's and the next hover has to be free to claim it back.
+    m_input.cancelOffPagePan();
+    m_offPageHoverCursor = false;
+    
+    // Update cursor based on tool and page type
+    updateHighlighterCursor();
+    
+    // Repaint for tool-specific visuals (eraser cursor, etc.)
+    update();
+    
+    emit toolChanged(tool);
+}
+
+void DocumentViewport::legacyDeactivate(ToolType previousTool, ToolType tool)
+{
     // Task 2.10.9: Clear lasso selection when switching away from Lasso tool
     if (previousTool == ToolType::Lasso && tool != ToolType::Lasso) {
         // Apply any pending transform before switching
@@ -776,34 +799,6 @@ void DocumentViewport::setCurrentTool(ToolType tool)
         clearObjectSelection();
     }
     
-    // Cancel any in-progress eraser lasso when switching away from Eraser
-    if (previousTool == ToolType::Eraser && tool != ToolType::Eraser) {
-        // Whatever the eraser already removed must still be undoable even if
-        // the release arrives after the tool changed (or never arrives).
-        cancelEraserGesture();
-        if (m_isDrawingEraserLasso) {
-            m_isDrawingEraserLasso = false;
-            m_eraserLassoPageIndex = -1;
-            m_lassoPath.clear();
-            m_input.setPointerActive(false);
-        }
-    }
-    
-    // Clean up Pan tool state when switching away
-    if (previousTool == ToolType::Pan && tool != ToolType::Pan) {
-        if (m_isPanToolDragging) {
-            endPanGesture();
-            m_isPanToolDragging = false;
-        }
-    }
-    
-    // An off-page pan belongs to no tool in particular, so it has to end
-    // whichever tool the user switches away from. The hover cursor is reset
-    // too, since updateHighlighterCursor() below replaces it with the new
-    // tool's and the next hover has to be free to claim it back.
-    m_input.cancelOffPagePan();
-    m_offPageHoverCursor = false;
-    
     // Phase A: Clear text selection when switching away from Highlighter
     if (previousTool == ToolType::Highlighter && tool != ToolType::Highlighter) {
         bool hadTextSelection = m_textSelection.isValid();
@@ -814,66 +809,21 @@ void DocumentViewport::setCurrentTool(ToolType tool)
         clearTextBoxCache();
         clearLinkCache();  // Phase D.1
     }
-    
-    // Update cursor based on tool and page type
-    updateHighlighterCursor();
-    
-    // Repaint for tool-specific visuals (eraser cursor, etc.)
-    update();
-    
-    emit toolChanged(tool);
 }
 
 void DocumentViewport::setPenColor(const QColor& color)
 {
-    if (m_penColor == color) {
-        return;
-    }
-    
-    m_penColor = color;
+    m_penTool->setPenColor(color);
 }
 
 void DocumentViewport::setPenThickness(qreal thickness)
 {
-    // Clamp to reasonable range
-    thickness = qBound(0.5, thickness, 100.0);
-    
-    if (qFuzzyCompare(m_penThickness, thickness)) {
-        return;
-    }
-    
-    m_penThickness = thickness;
+    m_penTool->setPenThickness(thickness);
 }
 
 void DocumentViewport::setPenMinStrokeWidth(qreal minWidth)
 {
-    // Clamp into a sane range; the preset editor further bounds it to
-    // `[0, thickness]` but guard against malformed external callers.
-    minWidth = qBound(0.0, minWidth, 100.0);
-
-    if (qFuzzyCompare(m_penMinStrokeWidth, minWidth)) {
-        return;
-    }
-
-    m_penMinStrokeWidth = minWidth;
-    // No repaint needed: the floor only affects strokes captured after this
-    // point.  Existing strokes already have their pressure values baked in.
-}
-
-qreal DocumentViewport::applyPenPressureFloor(qreal rawPressure) const
-{
-    // Marker uses a fixed pressure of 1.0; no floor needed and no division
-    // concerns.  Callers still wrap marker handling with useFixedPressure,
-    // but handle it here defensively so the helper is symmetric.
-    if (m_currentTool == ToolType::Marker) {
-        return qBound(0.1, rawPressure, 1.0);
-    }
-
-    const qreal base = m_currentStroke.baseThickness;
-    const qreal minP = (base > 0.0)
-        ? qBound(0.1, m_penMinStrokeWidth / base, 1.0)
-        : 0.1;
-    return qBound(minP, rawPressure, 1.0);
+    m_penTool->setPenMinStrokeWidth(minWidth);
 }
 
 void DocumentViewport::setEraserSize(qreal size)
@@ -884,50 +834,36 @@ void DocumentViewport::setEraserSize(qreal size)
     // so small presets were silently shown smaller than the real eraser.
     size = qBound(ERASER_MIN_SIZE_DOC_UNITS, size, ERASER_MAX_SIZE_DOC_UNITS);
     
-    if (qFuzzyCompare(m_eraserSize, size)) {
+    if (qFuzzyCompare(m_eraserTool->size(), size)) {
         return;
     }
     
-    m_eraserSize = size;
-    
-    // Repaint to update eraser cursor size
-    if (m_currentTool == ToolType::Eraser) {
-        update();
-    }
+    m_eraserTool->setSize(size);
 }
 
 // ===== Marker Tool (Task 2.8) =====
 
 void DocumentViewport::setMarkerColor(const QColor& color)
 {
-    if (m_markerColor == color) {
-        return;
-    }
-    m_markerColor = color;
+    m_penTool->setMarkerColor(color);
 }
 
 void DocumentViewport::setMarkerThickness(qreal thickness)
 {
-    // Clamp to reasonable range (marker is typically wider than pen)
-    thickness = qBound(1.0, thickness, 100.0);
-    
-    if (qFuzzyCompare(m_markerThickness, thickness)) {
-        return;
-    }
-    m_markerThickness = thickness;
+    m_penTool->setMarkerThickness(thickness);
 }
 
 // ===== Straight Line Mode (Task 2.9) =====
 
 void DocumentViewport::setStraightLineMode(bool enabled)
 {
-    if (m_straightLineMode == enabled) {
+    if (m_penTool->straightLineMode() == enabled) {
         return;
     }
     
     // If disabling while drawing, cancel the current straight line
-    if (!enabled && m_isDrawingStraightLine) {
-        m_isDrawingStraightLine = false;
+    if (!enabled && m_penTool->isDrawingStraightLine()) {
+        m_penTool->cancelStraightLine();
         update();  // Clear the preview
     }
     
@@ -938,7 +874,7 @@ void DocumentViewport::setStraightLineMode(bool enabled)
         emit toolChanged(ToolType::Pen);
     }
     
-    m_straightLineMode = enabled;
+    m_penTool->setStraightLineMode(enabled);
     emit straightLineModeChanged(enabled);
 }
 
@@ -1054,7 +990,7 @@ void DocumentViewport::cancelObjectPointerGesture()
     m_input.endPointer();
     // This is the shared pointer-gesture reset, and it drops the pointer: an
     // eraser pass in flight will never see its release.
-    cancelEraserGesture();
+    m_eraserTool->cancelGesture();
     resetObjectPointerGesture();
     update();
 }
@@ -1067,23 +1003,10 @@ void DocumentViewport::resetObjectPointerGesture()
 
 void DocumentViewport::setEraserMode(EraserMode mode)
 {
-    if (m_eraserMode == mode) {
+    if (m_eraserTool->mode() == mode) {
         return;
     }
-
-    // A disc gesture in flight belongs to the old mode: close it as its own
-    // undo entry (grouping and the partial/whole distinction are per mode).
-    cancelEraserGesture();
-
-    // Cancel any in-progress eraser lasso when switching away from Lasso mode
-    if (m_isDrawingEraserLasso) {
-        m_isDrawingEraserLasso = false;
-        m_eraserLassoPageIndex = -1;
-        m_lassoPath.clear();
-        m_input.setPointerActive(false);
-    }
-
-    m_eraserMode = mode;
+    m_eraserTool->setMode(mode);
     emit eraserModeChanged(mode);
     update();
 }
@@ -2877,8 +2800,8 @@ void DocumentViewport::afterAlternateButtonRelease()
 
 bool DocumentViewport::toolGestureInFlight() const
 {
-    return m_isDrawing || m_isDrawingLasso || m_isDrawingEraserLasso
-        || m_isDrawingStraightLine || m_isTransformingSelection
+    return m_penTool->gestureInFlight() || m_isDrawingLasso || m_eraserTool->isDrawingLasso()
+        || m_isTransformingSelection
         || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject;
 }
 
@@ -2887,26 +2810,15 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
     // Track position for eraser cursor even when not pressing (hover)
     const QPointF oldPos = m_input.trackPointer(viewportPos);
 
-    // Request repaint if eraser tool is active (to update cursor)
-    // Use elliptical regions to match circular eraser cursor
-    // Use toAlignedRect() to properly round floating-point to integer coords
-    if (m_currentTool == ToolType::Eraser) {
-        const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-        QRectF newRectF(viewportPos.x() - eraserRadius, viewportPos.y() - eraserRadius,
-                        eraserRadius * 2, eraserRadius * 2);
-        QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
-                        eraserRadius * 2, eraserRadius * 2);
-        QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
-        dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
-        update(dirtyRegion);
-    }
+    // The eraser cursor follows (Eraser tool only)
+    m_eraserTool->hoverMoved(oldPos, viewportPos);
 
     // Advertise the empty space around the pages as a pan target. This
     // takes precedence over the tool cursors while hovering there, and the
     // tool cursor is restored on the way back onto a page.
     const bool offPageHover =
         s_panOutsidePagesEnabled && m_document && !m_document->isEdgeless()
-        && !m_isPanToolDragging
+        && !m_panTool->isDragging()
         && isPointOutsideAllPages(viewportPos);
     if (offPageHover != m_offPageHoverCursor) {
         m_offPageHoverCursor = offPageHover;
@@ -2943,22 +2855,8 @@ void DocumentViewport::onTabletHover(QPointF viewportPos, bool eraserEnd)
         m_tabletHoverTimer->start();
     }
 
-    // Check if eraser tool is active or this is hardware eraser
-    if (m_currentTool == ToolType::Eraser || eraserEnd) {
-        const QPointF oldPos = m_input.trackPointer(viewportPos);
-
-        // Trigger repaint for eraser cursor update
-        // Use elliptical regions to match circular cursor shape
-        // Use toAlignedRect() to properly round floating-point to integer coords
-        qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-        QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
-                        eraserRadius * 2, eraserRadius * 2);
-        QRectF newRectF(viewportPos.x() - eraserRadius, viewportPos.y() - eraserRadius,
-                        eraserRadius * 2, eraserRadius * 2);
-        QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
-        dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
-        update(dirtyRegion);
-    }
+    // The eraser cursor follows the pen (Eraser tool, or the eraser end)
+    m_eraserTool->stylusHover(viewportPos, eraserEnd);
 }
 
 void DocumentViewport::contextMenuEvent(QContextMenuEvent* event)
@@ -3181,7 +3079,7 @@ void DocumentViewport::focusOutEvent(QFocusEvent* event)
     // Held keys, deferred view gestures and an off-page pan all wait for
     // releases that can no longer arrive.
     m_input.focusLost();
-    m_isPanToolDragging = false;
+    m_panTool->forgetDrag();
 
     if (hasActiveObjectPointerGesture()) {
         cancelObjectPointerGesture();
@@ -3212,7 +3110,7 @@ void DocumentViewport::hideEvent(QHideEvent* event)
     }
     
     m_input.viewportHidden();
-    m_isPanToolDragging = false;
+    m_panTool->forgetDrag();
     
     // Also reset touch handler state including inertia
     // This prevents inertia callbacks from accessing invalid widget state
@@ -3225,9 +3123,7 @@ void DocumentViewport::hideEvent(QHideEvent* event)
     }
     
     // Release stroke cache when hidden (reclaim memory while not visible)
-    if (!m_liveStroke.isNull()) {
-        m_liveStroke.release();
-    }
+    m_penTool->releaseCaches();
     
     QWidget::hideEvent(event);
 }
@@ -3306,16 +3202,8 @@ void DocumentViewport::leaveEvent(QEvent* event)
 {
     m_pointerInViewport = false;
     
-    // Trigger repaint to hide eraser cursor when pointer leaves viewport
-    // Use elliptical region to match circular cursor shape
-    // Use toAlignedRect() to properly round floating-point to integer coords
-    if (m_input.effectiveTool() == ToolType::Eraser) {
-        const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-        const QPointF pos = m_input.lastPointerPos();
-        QRectF cursorRectF(pos.x() - eraserRadius, pos.y() - eraserRadius,
-                           eraserRadius * 2, eraserRadius * 2);
-        update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
-    }
+    // Hide the eraser cursor when the pointer leaves the viewport
+    m_eraserTool->pointerLeft();
     
     QWidget::leaveEvent(event);
 }
@@ -3662,16 +3550,8 @@ bool DocumentViewport::event(QEvent* event)
             m_tabletHoverTimer->stop();
         }
         
-        // Trigger repaint to hide eraser cursor when pen leaves proximity
-        // Use elliptical region to match circular cursor shape
-        // Use toAlignedRect() to properly round floating-point to integer coords
-        if (m_input.effectiveTool() == ToolType::Eraser) {
-            const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-            const QPointF pos = m_input.lastPointerPos();
-            QRectF cursorRectF(pos.x() - eraserRadius, pos.y() - eraserRadius,
-                               eraserRadius * 2, eraserRadius * 2);
-            update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
-        }
+        // Hide the eraser cursor when the pen leaves proximity
+        m_eraserTool->pointerLeft();
         return true;
     }
     
@@ -3957,70 +3837,21 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     // move the view without reaching for the keyboard or a touchscreen. Only
     // armed here: the gesture becomes a pan on the first move past the slop, so
     // a tap costs no viewport grab and still reaches handleOffPagePanTap().
+    m_pointerOwner = nullptr;
     if (m_input.armOffPagePan(pe)) {
         return;
     }
     
-    // Handle tool-specific actions
-    // Hardware eraser (stylus eraser end) always erases, regardless of selected tool
-    const bool isErasing = m_input.effectiveTool() == ToolType::Eraser;
-    
-    if (isErasing) {
-        if (eraserModeIsLasso(m_eraserMode)) {
-            // Lasso eraser: start drawing a freeform region
-            m_lassoPath.clear();
-            resetLassoPathCache();
-            
-            QPointF pt;
-            if (m_document->isEdgeless()) {
-                pt = viewportToDocument(pe.viewportPos);
-                m_eraserLassoPageIndex = -1;
-            } else if (pe.pageHit.valid()) {
-                pt = pe.pageHit.pagePoint;
-                m_eraserLassoPageIndex = pe.pageHit.pageIndex;
-            } else {
-                return;
-            }
-            
-            m_lassoPath << pt;
-            m_isDrawingEraserLasso = true;
-            m_input.setPointerActive(true);
-            update();
-        } else {
-            // The disc test starts at the press point; the first move is then
-            // swept from here, so no gap opens up between press and move.
-            m_eraserSweepFrom = viewportToDocument(pe.viewportPos);
-            m_eraserSweepValid = true;
-            // Everything this pass removes becomes a single undo entry when the
-            // pen lifts, instead of one entry per pointer event.
-            beginEraserGesture();
-            eraseAt(pe);
-            const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-            QRectF cursorRectF(pe.viewportPos.x() - eraserRadius, pe.viewportPos.y() - eraserRadius,
-                               eraserRadius * 2, eraserRadius * 2);
-            update(QRegion(cursorRectF.toAlignedRect(), QRegion::Ellipse));
-        }
-    } else if (m_currentTool == ToolType::Pen || m_currentTool == ToolType::Marker) {
-        // Task 2.9: Straight line mode - record start point instead of normal stroke
-        if (m_straightLineMode) {
-            // Use document coords for edgeless, page coords for paged mode
-            if (m_document->isEdgeless()) {
-                m_straightLineStart = viewportToDocument(pe.viewportPos);
-                m_straightLinePageIndex = -1;  // Not used in edgeless
-            } else if (pe.pageHit.valid()) {
-                m_straightLineStart = pe.pageHit.pagePoint;
-                m_straightLinePageIndex = pe.pageHit.pageIndex;
-            } else {
-                return;  // No valid page hit in paged mode
-            }
-            m_straightLinePreviewEnd = m_straightLineStart;
-            m_isDrawingStraightLine = true;
-            m_input.setPointerActive(true);  // Keep pointer active for move/release
-            return;
-        }
-        
-        startStroke(pe);
-    } else if (m_currentTool == ToolType::Lasso) {
+    // R1 Phase 4: the sequence belongs to the controller of the tool it
+    // starts with (the eraser end selects the eraser), until its release.
+    m_pointerOwner = controllerFor(m_input.effectiveTool());
+    m_pointerOwner->press(pe);
+}
+
+void DocumentViewport::legacyPointerPress(const PointerEvent& pe)
+{
+    // Handle tool-specific actions (the tools still in the legacy controller)
+    if (m_currentTool == ToolType::Lasso) {
         // Task 2.10: Lasso selection tool
         handlePointerPress_Lasso(pe);
     } else if (m_currentTool == ToolType::ObjectSelect) {
@@ -4029,8 +3860,6 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     } else if (m_currentTool == ToolType::Highlighter) {
         // Phase A: Text selection / highlighter tool
         handlePointerPress_Highlighter(pe);
-    } else if (m_currentTool == ToolType::Pan) {
-        handlePointerPress_Pan(pe);
     }
 }
 
@@ -4038,8 +3867,8 @@ void DocumentViewport::handlePointerMove(const PointerEvent& pe)
 {
     if (!m_document || !m_input.pointerActive()) return;
     
-    // Record the position; the old one is for the eraser cursor repaint
-    const QPointF oldPos = m_input.trackPointer(pe.viewportPos);
+    // Record the position; the previous one is for the eraser cursor repaint
+    m_input.trackPointer(pe.viewportPos);
     
     // Off-page pan runs ahead of every tool branch, the eraser included: a
     // hardware eraser press is latched before dispatch, so checking this later
@@ -4053,103 +3882,16 @@ void DocumentViewport::handlePointerMove(const PointerEvent& pe)
     // This is the same pattern used in InkCanvas.
     m_input.latchHardwareEraser(pe.isEraser);
     
-    // Handle tool-specific actions. The latched eraser end is used because
-    // some tablets don't consistently report pointerType() == Eraser in every
-    // move event.
-    const bool isErasing = m_input.effectiveTool() == ToolType::Eraser;
-    
-    // Erasing works in edgeless mode even without a valid drawing page
-    // (eraseAtEdgeless uses document coordinates, not page coordinates)
-    if (isErasing) {
-        if (m_isDrawingEraserLasso) {
-            // Lasso eraser: append point (mirrors handlePointerMove_Lasso logic)
-            QPointF pt;
-            if (m_document->isEdgeless()) {
-                pt = viewportToDocument(pe.viewportPos);
-            } else if (pe.pageHit.valid() && pe.pageHit.pageIndex == m_eraserLassoPageIndex) {
-                pt = pe.pageHit.pagePoint;
-            } else if (m_eraserLassoPageIndex >= 0) {
-                QPointF docPos = viewportToDocument(pe.viewportPos);
-                QPointF pageOrigin = pagePosition(m_eraserLassoPageIndex);
-                pt = docPos - pageOrigin;
-            } else {
-                return;
-            }
-            
-            // Point decimation: compare against the last ADDED path point in doc coords
-            bool hasLastPoint = !m_lassoPath.isEmpty();
-            QPointF lastPt;
-            if (hasLastPoint) {
-                lastPt = m_lassoPath.last();
-                qreal dx = pt.x() - lastPt.x();
-                qreal dy = pt.y() - lastPt.y();
-                if (dx * dx + dy * dy < 4.0) {
-                    return;
-                }
-            }
-            
-            m_lassoPath << pt;
-            
-            // Dirty rect: convert actual path endpoints to viewport coords
-            if (hasLastPoint) {
-                QPointF vpLast, vpCurrent;
-                if (m_document->isEdgeless()) {
-                    vpLast = documentToViewport(lastPt);
-                    vpCurrent = documentToViewport(pt);
-                } else {
-                    QPointF pageOrigin = pagePosition(m_eraserLassoPageIndex);
-                    vpLast = documentToViewport(lastPt + pageOrigin);
-                    vpCurrent = documentToViewport(pt + pageOrigin);
-                }
-                QRectF dirtyRect = QRectF(vpLast, vpCurrent).normalized();
-                dirtyRect.adjust(-4, -4, 4, 4);
-                update(dirtyRect.toRect());
-            } else {
-                QPointF vpPt = m_document->isEdgeless()
-                    ? documentToViewport(pt)
-                    : documentToViewport(pt + pagePosition(m_eraserLassoPageIndex));
-                QRectF dirtyRect(vpPt.x() - 5, vpPt.y() - 5, 10, 10);
-                update(dirtyRect.toRect());
-            }
-            return;
-        }
-        
-        eraseAt(pe);
-        const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-        
-        QRectF oldRectF(oldPos.x() - eraserRadius, oldPos.y() - eraserRadius,
-                        eraserRadius * 2, eraserRadius * 2);
-        QRectF newRectF(pe.viewportPos.x() - eraserRadius, pe.viewportPos.y() - eraserRadius,
-                        eraserRadius * 2, eraserRadius * 2);
-        
-        QRegion dirtyRegion(oldRectF.toAlignedRect(), QRegion::Ellipse);
-        dirtyRegion += QRegion(newRectF.toAlignedRect(), QRegion::Ellipse);
-        update(dirtyRegion);
-        
-        // Advance the sweep origin: the next move is tested as a capsule from
-        // this sample, so fast swipes cannot skip strokes between events.
-        m_eraserSweepFrom = viewportToDocument(pe.viewportPos);
-        m_eraserSweepValid = true;
-        return;
-    }
-    
-    // Task 2.9: Straight line mode - update preview end point
-    if (m_isDrawingStraightLine) {
-        // Use document coords for edgeless, page coords for paged mode
-        if (m_document->isEdgeless()) {
-            m_straightLinePreviewEnd = viewportToDocument(pe.viewportPos);
-        } else if (pe.pageHit.valid() && pe.pageHit.pageIndex == m_straightLinePageIndex) {
-            m_straightLinePreviewEnd = pe.pageHit.pagePoint;
-        } else {
-            // Moved off the original page - extrapolate position
-            QPointF docPos = viewportToDocument(pe.viewportPos);
-            QPointF pageOrigin = pagePosition(m_straightLinePageIndex);
-            m_straightLinePreviewEnd = docPos - pageOrigin;
-        }
-        update();  // Trigger repaint for preview
-        return;
-    }
-    
+    // R1 Phase 4: moves go to the sequence's controller - except once the
+    // eraser end is latched, when they erase whatever the sequence started as.
+    ToolController* controller = (m_input.effectiveTool() == ToolType::Eraser)
+        ? controllerFor(ToolType::Eraser)
+        : sequenceController();
+    controller->move(pe);
+}
+
+void DocumentViewport::legacyPointerMove(const PointerEvent& pe)
+{
     // Task 2.10: Lasso tool - update lasso path OR handle transform
     // CR-2B-5: Must check m_isTransformingSelection too, not just m_isDrawingLasso
     if (m_isDrawingLasso || m_isTransformingSelection) {
@@ -4169,19 +3911,6 @@ void DocumentViewport::handlePointerMove(const PointerEvent& pe)
         return;
     }
     
-    if (m_currentTool == ToolType::Pan && m_isPanToolDragging) {
-        handlePointerMove_Pan(pe);
-        return;
-    }
-    
-    // For stroke drawing, require an active drawing page
-    if (m_activeDrawingPage < 0) {
-        return;
-    }
-    
-    if (m_isDrawing && (m_currentTool == ToolType::Pen || m_currentTool == ToolType::Marker)) {
-        continueStroke(pe);
-    }
 }
 
 void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
@@ -4190,64 +3919,25 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
     
     // Close the eraser's undo batch before any branch can return: the release
     // itself never erases, so this is the end of the pass.
-    commitEraserGesture();
+    m_eraserTool->commitGesture();
     
     // Off-page pan: either finish the pan, or treat a press that never moved as
     // the tap that used to clear the selection. Ends the pointer sequence.
     if (m_input.finishOffPagePan(pe)) {
+        m_pointerOwner = nullptr;
         m_activeDrawingPage = -1;
         updateHighlighterCursor();
         update();
         return;
     }
     
-    // Eraser lasso: finalize and delete strokes inside the region
-    if (m_isDrawingEraserLasso) {
-        if (m_lassoPath.size() >= 2) {
-            m_lassoPath << m_lassoPath.first();
-        }
-        finalizeEraserLasso();
-        
-        m_isDrawingEraserLasso = false;
-        m_eraserLassoPageIndex = -1;
-        m_lassoPath.clear();
-        m_input.endPointer();
-        
-        update();
-        preloadStrokeCaches();
-        return;
-    }
-    
-    // Task 2.9: Straight line mode - create the actual stroke
-    if (m_isDrawingStraightLine) {
-        // Get final end point
-        QPointF endPoint;
-        if (m_document->isEdgeless()) {
-            endPoint = viewportToDocument(pe.viewportPos);
-        } else if (pe.pageHit.valid() && pe.pageHit.pageIndex == m_straightLinePageIndex) {
-            endPoint = pe.pageHit.pagePoint;
-        } else {
-            // Moved off the original page - extrapolate position
-            QPointF docPos = viewportToDocument(pe.viewportPos);
-            QPointF pageOrigin = pagePosition(m_straightLinePageIndex);
-            endPoint = docPos - pageOrigin;
-        }
-        
-        // Create the straight line stroke
-        createStraightLineStroke(m_straightLineStart, endPoint);
-        
-        // Clear straight line state
-        m_isDrawingStraightLine = false;
-        m_straightLinePageIndex = -1;
-        
-        // Clear active state
-        m_input.endPointer();
-        
-        update();
-        preloadStrokeCaches();
-        return;
-    }
-    
+    ToolController* controller = sequenceController();
+    m_pointerOwner = nullptr;
+    controller->release(pe);
+}
+
+void DocumentViewport::legacyPointerRelease(const PointerEvent& pe)
+{
     // Task 2.10: Lasso tool - finalize lasso selection OR transform
     // CR-2B-5: Must check m_isTransformingSelection too, not just m_isDrawingLasso
     if (m_isDrawingLasso || m_isTransformingSelection) {
@@ -4267,580 +3957,95 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
         return;
     }
     
-    // Pan tool - finalize pan gesture
-    if (m_currentTool == ToolType::Pan && m_isPanToolDragging) {
-        handlePointerRelease_Pan(pe);
-        return;
-    }
-    
     Q_UNUSED(pe);
-    
-    // Finish stroke if we were drawing
-    if (m_isDrawing) {
-        finishStroke();
+    finishPointerSequence();
+}
+
+// ===== Tool controllers and viewport services (R1 Phase 4) =====
+
+ToolController* DocumentViewport::controllerFor(ToolType tool) const
+{
+    switch (tool) {
+    case ToolType::Pen:
+    case ToolType::Marker:
+        return m_penTool.get();
+    case ToolType::Pan:
+        return m_panTool.get();
+    case ToolType::Eraser:
+        return m_eraserTool.get();
+    default:
+        return m_legacyTool.get();
     }
-    
-    // Clear active state
+}
+
+ToolController* DocumentViewport::sequenceController() const
+{
+    // A sequence with no press (a test driving moves directly) goes to the
+    // tool in effect.
+    return m_pointerOwner ? m_pointerOwner : controllerFor(m_input.effectiveTool());
+}
+
+QVector<ToolController*> DocumentViewport::overlayControllers() const
+{
+    // Fixed order within each overlay slot: pen, legacy, eraser
+    QVector<ToolController*> out;
+    for (ToolController* c : {controllerFor(ToolType::Pen),
+                              static_cast<ToolController*>(m_legacyTool.get()),
+                              controllerFor(ToolType::Eraser)}) {
+        if (c && !out.contains(c)) {
+            out.append(c);
+        }
+    }
+    return out;
+}
+
+const ViewportCamera& DocumentViewport::camera() const { return m_camera; }
+InputRouter& DocumentViewport::input() { return m_input; }
+QRect DocumentViewport::viewportRect() const { return rect(); }
+qreal DocumentViewport::viewportDpr() const { return devicePixelRatioF(); }
+int DocumentViewport::activeDrawingPage() const { return m_activeDrawingPage; }
+void DocumentViewport::setActiveDrawingPage(int pageIndex) { m_activeDrawingPage = pageIndex; }
+int DocumentViewport::edgelessActiveLayer() const { return m_edgelessActiveLayerIndex; }
+UndoSink& DocumentViewport::undoSink() { return *this; }
+
+void DocumentViewport::notify(ViewportEvent event, int pageIndex)
+{
+    switch (event) {
+    case ViewportEvent::DocumentModified: emit documentModified(); break;
+    case ViewportEvent::StrokesChanged: emit strokesChanged(); break;
+    case ViewportEvent::PageModified: emit pageModified(pageIndex); break;
+    }
+}
+
+void DocumentViewport::markOcrDirtyPage(int pageIndex) { m_ocrDirtyPages.insert(pageIndex); }
+void DocumentViewport::markOcrDirtyTile(Document::TileCoord tile) { m_ocrDirtyTiles.insert(tile); }
+void DocumentViewport::requestRepaint() { update(); }
+void DocumentViewport::requestRepaint(const QRect& viewportRect) { update(viewportRect); }
+void DocumentViewport::requestRepaint(const QRegion& viewportRegion) { update(viewportRegion); }
+void DocumentViewport::setToolCursor(const QCursor& cursor) { setCursor(cursor); }
+void DocumentViewport::refreshCursor() { updateHighlighterCursor(); }
+bool DocumentViewport::pointerInViewport() const { return m_pointerInViewport; }
+
+void DocumentViewport::finishPointerSequence()
+{
     m_input.endPointer();
     m_activeDrawingPage = -1;
     // The next press starts a fresh sweep; never bridge two separate contacts.
-    m_eraserSweepValid = false;
-    
+    m_eraserTool->invalidateSweep();
+
     // Pre-load stroke caches after interaction. Neighbour PDF bases are
     // requested on scroll/zoom settle, not here (no churn during rapid strokes).
     preloadStrokeCaches();
-    
+
     update();
 }
 
-// ===== Stroke Drawing (Task 2.2) =====
+void DocumentViewport::push(const UndoAction& action) { pushUndoAction(action); }
 
-void DocumentViewport::startStroke(const PointerEvent& pe)
+void DocumentViewport::pushPageStroke(int pageIndex, UndoAction::Type type,
+                                      const VectorStroke& stroke, int layerIndex)
 {
-    if (!m_document) return;
-    
-    // Only drawing tools start strokes (Pen, Marker)
-    if (m_currentTool != ToolType::Pen && m_currentTool != ToolType::Marker) {
-        return;
-    }
-    
-    // Determine stroke properties based on current tool (Task 2.8: Marker support)
-    QColor strokeColor;
-    qreal strokeThickness;
-    bool useFixedPressure = false;  // Marker uses fixed thickness (ignores pressure)
-    
-    if (m_currentTool == ToolType::Marker) {
-        strokeColor = m_markerColor;        // Includes alpha for opacity
-        strokeThickness = m_markerThickness;
-        useFixedPressure = true;            // Fixed thickness, no pressure variation
-    } else {
-        strokeColor = m_penColor;
-        strokeThickness = m_penThickness;
-        useFixedPressure = false;           // Pen uses pressure for thickness
-    }
-    
-    // For edgeless mode, we don't require a page hit - we use document coordinates
-    if (m_document->isEdgeless()) {
-        m_isDrawing = true;
-        // CR-4: m_activeDrawingPage = 0 is used for edgeless mode to satisfy
-        // the m_activeDrawingPage >= 0 checks of the live-stroke overlay (addLiveStroke).
-        // The actual tile is tracked in m_edgelessDrawingTile.
-        m_activeDrawingPage = 0;
-        
-        // Initialize new stroke
-        m_currentStroke = VectorStroke();
-        m_currentStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        m_currentStroke.color = strokeColor;
-        m_currentStroke.baseThickness = strokeThickness;
-        
-        // Reset incremental rendering cache
-        resetCurrentStrokeCache();
-        
-        // Get document coordinates for the first point
-        QPointF docPt = viewportToDocument(pe.viewportPos);
-        
-        // Store the tile coordinate where stroke starts
-        m_edgelessDrawingTile = m_document->tileCoordForPoint(docPt);
-        
-        // Add first point (stored in DOCUMENT coordinates for edgeless)
-        // Marker uses fixed pressure (1.0) for consistent thickness.
-        // Pen applies the preset's min-width floor at capture time.
-        StrokePoint pt;
-        pt.pos = docPt;
-        pt.pressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
-        pt.timestamp = pe.timestamp;
-        m_currentStroke.points.append(pt);
-        return;
-    }
-    
-    // Paged mode - require valid page hit
-    if (!pe.pageHit.valid()) return;
-    
-    m_isDrawing = true;
-    m_activeDrawingPage = pe.pageHit.pageIndex;
-    
-    // Initialize new stroke
-    m_currentStroke = VectorStroke();
-    m_currentStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_currentStroke.color = strokeColor;
-    m_currentStroke.baseThickness = strokeThickness;
-    
-    // Reset incremental rendering cache (Task 2.3)
-    resetCurrentStrokeCache();
-    
-    // Add first point (in page-local coordinates)
-    // Marker uses fixed pressure (1.0) for consistent thickness
-    qreal effectivePressure = useFixedPressure ? 1.0 : pe.pressure;
-    addPointToStroke(pe.pageHit.pagePoint, effectivePressure, pe.timestamp);
-}
-
-void DocumentViewport::continueStroke(const PointerEvent& pe)
-{
-    if (!m_isDrawing || !m_document) return;
-    
-    // Task 2.8: Marker uses fixed pressure (1.0) for consistent thickness.
-    // Pen applies the active preset's min-width floor (baked into pressure).
-    bool useFixedPressure = (m_currentTool == ToolType::Marker);
-    qreal effectivePressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
-
-    // For edgeless mode, use document coordinates directly
-    if (m_document->isEdgeless()) {
-        QPointF docPt = viewportToDocument(pe.viewportPos);
-
-        // Point decimation (same logic as addPointToStroke but for document coords)
-        // Zoom-aware: threshold is constant in screen pixels, not document space.
-        if (!m_currentStroke.points.isEmpty()) {
-            const QPointF& lastPos = m_currentStroke.points.last().pos;
-            qreal dx = docPt.x() - lastPos.x();
-            qreal dy = docPt.y() - lastPos.y();
-            qreal distSq = dx * dx + dy * dy;
-
-            qreal docThreshold = MIN_SCREEN_DISTANCE / m_camera.zoom();
-            if (distSq < docThreshold * docThreshold) {
-                // Point too close - but update pressure peak if higher.
-                // Compare the floored effective pressure, not the raw reading,
-                // so the stored pressure can never slip below the min-width floor.
-                if (!useFixedPressure && effectivePressure > m_currentStroke.points.last().pressure) {
-                    m_currentStroke.points.last().pressure = effectivePressure;
-                }
-                return;
-            }
-        }
-
-        StrokePoint pt;
-        pt.pos = docPt;
-        pt.pressure = effectivePressure;
-        pt.timestamp = pe.timestamp;
-        m_currentStroke.points.append(pt);
-        
-        // Dirty region update for edgeless (document coords → viewport coords)
-        // Use current stroke thickness (may be pen or marker)
-        qreal padding = m_currentStroke.baseThickness * 2 * m_camera.zoom();
-        QPointF vpPos = documentToViewport(docPt);
-        QRectF dirtyRect(vpPos.x() - padding, vpPos.y() - padding, padding * 2, padding * 2);
-        
-        if (m_currentStroke.points.size() > 1) {
-            const auto& prevPt = m_currentStroke.points[m_currentStroke.points.size() - 2];
-            QPointF prevVpPos = documentToViewport(prevPt.pos);
-            dirtyRect = dirtyRect.united(QRectF(prevVpPos.x() - padding, prevVpPos.y() - padding, 
-                                                 padding * 2, padding * 2));
-        }
-        
-        update(dirtyRect.toAlignedRect());
-        return;
-    }
-    
-    // Paged mode
-    if (m_activeDrawingPage < 0) return;
-    
-    // Get page-local coordinates
-    // Note: Even if pointer moves off the active page, we continue drawing
-    // to that page (don't switch pages mid-stroke)
-    QPointF pagePos;
-    if (pe.pageHit.valid() && pe.pageHit.pageIndex == m_activeDrawingPage) {
-        pagePos = pe.pageHit.pagePoint;
-    } else {
-        // Pointer moved off active page - extrapolate position
-        QPointF docPos = viewportToDocument(pe.viewportPos);
-        QPointF pageOrigin = pagePosition(m_activeDrawingPage);
-        pagePos = docPos - pageOrigin;
-    }
-    
-    // Use effective pressure (fixed 1.0 for marker, actual pressure for pen)
-    addPointToStroke(pagePos, effectivePressure, pe.timestamp);
-}
-
-void DocumentViewport::finishStroke()
-{
-    if (!m_isDrawing) return;
-    
-    // Don't save empty strokes
-    if (m_currentStroke.points.isEmpty()) {
-        m_isDrawing = false;
-        m_currentStroke = VectorStroke();
-        m_liveStroke.release();  // Release cache memory
-        return;
-    }
-    
-    // Finalize stroke
-    m_currentStroke.updateBoundingBox();
-    
-    // Branch for edgeless mode
-    if (m_document && m_document->isEdgeless()) {
-        finishStrokeEdgeless();
-        return;
-    }
-    
-    // Paged mode: add to page's active layer
-    Page* page = m_document ? m_document->page(m_activeDrawingPage) : nullptr;
-    if (page) {
-        VectorLayer* layer = page->activeLayer();
-        if (layer) {
-            layer->addStroke(m_currentStroke);
-            
-            // Mark page dirty for lazy save (BUG FIX: was missing, causing strokes to not save)
-            m_document->markPageDirty(m_activeDrawingPage);
-            
-            // Push to undo stack
-            pushPageStrokeUndo(m_activeDrawingPage, UndoAction::AddStroke, m_currentStroke, page->activeLayerIndex);
-        }
-    }
-    
-    // Clear stroke state
-    m_currentStroke = VectorStroke();
-    m_isDrawing = false;
-    m_liveStroke.restartStroke();  // Reset incremental rendering state
-    
-    // Keep the live-stroke pixmap allocated for reuse by the next stroke.
-    // resetCurrentStrokeCache() will clear it with fill(Qt::transparent).
-    // This avoids a costly 4MB+ dealloc+realloc cycle on every stroke start,
-    // which matters on bandwidth-limited devices (Cortex-A9, etc.).
-    // The cache is released on resize or when the widget is hidden.
-    
-    emit documentModified();
-}
-
-void DocumentViewport::finishStrokeEdgeless()
-{
-    // In edgeless mode, stroke points are in DOCUMENT coordinates.
-    // We split the stroke at tile boundaries so each segment is stored in its home tile.
-    // This allows the stroke cache to work per-tile while strokes can span multiple tiles.
-    
-    if (m_currentStroke.points.isEmpty()) {
-        m_isDrawing = false;
-        m_currentStroke = VectorStroke();
-        m_liveStroke.release();
-        return;
-    }
-    
-    // ========== STROKE SPLITTING AT TILE BOUNDARIES ==========
-    // Strategy: Walk through all points, group consecutive points by tile.
-    // Split stroke into tile segments using the common helper
-    // (handles boundary crossings with overlapping points for visual continuity)
-    QVector<TileSegment> segments = splitStrokeIntoTileSegments(m_currentStroke.points);
-    
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Edgeless: Stroke split into" << segments.size() << "segments";
-#endif
-    
-    // ========== ADD EACH SEGMENT TO ITS TILE ==========
-    QVector<QPair<Document::TileCoord, VectorStroke>> addedStrokes;  // For undo
-    
-    for (const TileSegment& seg : segments) {
-        // Get or create tile
-        Page* tile = m_document->getOrCreateTile(seg.coord.first, seg.coord.second);
-        if (!tile) continue;
-        
-        // Ensure tile has enough layers
-        while (tile->layerCount() <= m_edgelessActiveLayerIndex) {
-            tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-        }
-        
-        VectorLayer* layer = tile->layer(m_edgelessActiveLayerIndex);
-        if (!layer) continue;
-        
-        // Create local stroke (convert from document coords to tile-local)
-        VectorStroke localStroke = m_currentStroke;  // Copy base properties (color, width, etc.)
-        localStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New unique ID for each segment
-        localStroke.points.clear();
-        
-        QPointF tileOrigin(seg.coord.first * Document::EDGELESS_TILE_SIZE,
-                           seg.coord.second * Document::EDGELESS_TILE_SIZE);
-        
-        for (const StrokePoint& pt : seg.points) {
-            StrokePoint localPt = pt;
-            localPt.pos -= tileOrigin;
-            localStroke.points.append(localPt);
-        }
-        localStroke.updateBoundingBox();
-        
-        // Add to tile's layer (addStroke handles cache update incrementally)
-        layer->addStroke(localStroke);
-        
-        // Mark tile as dirty for persistence (Phase E5)
-        m_document->markTileDirty(seg.coord);
-        
-        addedStrokes.append({seg.coord, localStroke});
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "  -> Tile" << seg.coord.first << "," << seg.coord.second
-                 << "points:" << localStroke.points.size();
-#endif
-    }
-    
-    if (!addedStrokes.isEmpty()) {
-        UndoAction undoAction;
-        undoAction.type = UndoAction::AddStroke;
-        undoAction.layerIndex = m_edgelessActiveLayerIndex;
-        for (const auto& pair : addedStrokes) {
-            UndoAction::StrokeSegment seg;
-            seg.tileCoord = pair.first;
-            seg.stroke = pair.second;
-            undoAction.segments.append(seg);
-            m_ocrDirtyTiles.insert(pair.first);
-        }
-        pushUndoAction(undoAction);
-        emit strokesChanged();
-    }
-    
-    // Clear stroke state
-    m_currentStroke = VectorStroke();
-    m_isDrawing = false;
-    m_liveStroke.restartStroke();
-    // Keep the live-stroke pixmap for reuse (see finishStroke() comment)
-    
-    // Trigger repaint
-    update();
-    
-    emit documentModified();
-}
-
-QVector<QPair<Document::TileCoord, VectorStroke>> DocumentViewport::addStrokeToEdgelessTiles(
-    const VectorStroke& stroke, int layerIndex)
-{
-    // ========== STROKE SPLITTING AT TILE BOUNDARIES ==========
-    // This method is shared by finishStrokeEdgeless() and applySelectionTransform()
-    // to ensure consistent behavior when strokes cross tile boundaries.
-    //
-    // Input: stroke with points in DOCUMENT coordinates
-    // Output: multiple segments, each added to appropriate tile in tile-local coords
-    
-    QVector<QPair<Document::TileCoord, VectorStroke>> addedStrokes;
-    
-    if (!m_document || stroke.points.isEmpty()) {
-        return addedStrokes;
-    }
-    
-    // Split stroke into tile segments using the common helper
-    // (handles boundary crossings with overlapping points for visual continuity)
-    QVector<TileSegment> segments = splitStrokeIntoTileSegments(stroke.points);
-    
-#ifdef SPEEDYNOTE_DEBUG
-    if (segments.size() > 1) {
-        qDebug() << "addStrokeToEdgelessTiles: stroke split into" << segments.size() << "segments";
-    }
-#endif
-    
-    // ========== ADD EACH SEGMENT TO ITS TILE ==========
-    for (const TileSegment& seg : segments) {
-        // Get or create tile
-        Page* tile = m_document->getOrCreateTile(seg.coord.first, seg.coord.second);
-        if (!tile) continue;
-        
-        // Ensure tile has enough layers
-        while (tile->layerCount() <= layerIndex) {
-            tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-        }
-        
-        VectorLayer* layer = tile->layer(layerIndex);
-        if (!layer) continue;
-        
-        // Create local stroke (convert from document coords to tile-local)
-        VectorStroke localStroke = stroke;  // Copy base properties (color, width, etc.)
-        localStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New unique ID
-        localStroke.points.clear();
-        
-        QPointF tileOrigin(seg.coord.first * Document::EDGELESS_TILE_SIZE,
-                           seg.coord.second * Document::EDGELESS_TILE_SIZE);
-        
-        for (const StrokePoint& pt : seg.points) {
-            StrokePoint localPt = pt;
-            localPt.pos -= tileOrigin;
-            localStroke.points.append(localPt);
-        }
-        localStroke.updateBoundingBox();
-        
-        // Add to tile's layer (addStroke handles cache update incrementally)
-        layer->addStroke(localStroke);
-        
-        // Mark tile as dirty for persistence
-        m_document->markTileDirty(seg.coord);
-        
-        addedStrokes.append({seg.coord, localStroke});
-    }
-    
-    return addedStrokes;
-}
-
-// ===== Straight Line Mode (Task 2.9) =====
-
-void DocumentViewport::createStraightLineStroke(const QPointF& start, const QPointF& end)
-{
-    if (!m_document) return;
-    
-    // Don't create zero-length lines
-    if ((start - end).manhattanLength() < 1.0) {
-        return;
-    }
-    
-    // Determine color and thickness based on current tool
-    QColor strokeColor;
-    qreal strokeThickness;
-    if (m_currentTool == ToolType::Marker) {
-        strokeColor = m_markerColor;
-        strokeThickness = m_markerThickness;
-    } else {
-        strokeColor = m_penColor;
-        strokeThickness = m_penThickness;
-    }
-    
-    // Create stroke with just two points (start and end)
-    VectorStroke stroke;
-    stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    stroke.color = strokeColor;
-    stroke.baseThickness = strokeThickness;
-    
-    // Both points have pressure 1.0 (no pressure variation for straight lines)
-    StrokePoint startPt;
-    startPt.pos = start;
-    startPt.pressure = 1.0;
-    stroke.points.append(startPt);
-    
-    StrokePoint endPt;
-    endPt.pos = end;
-    endPt.pressure = 1.0;
-    stroke.points.append(endPt);
-    
-    stroke.updateBoundingBox();
-    
-    if (m_document->isEdgeless()) {
-        // ========== EDGELESS MODE: Handle tile splitting ==========
-        // A straight line may cross multiple tiles. We use a simplified approach:
-        // Find all tiles the line passes through and add the appropriate segment.
-        
-        Document::TileCoord startTile = m_document->tileCoordForPoint(start);
-        Document::TileCoord endTile = m_document->tileCoordForPoint(end);
-        
-        if (startTile == endTile) {
-            // Simple case: line is within one tile
-            Page* tile = m_document->getOrCreateTile(startTile.first, startTile.second);
-            if (!tile) return;
-            
-            // Ensure tile has enough layers
-            while (tile->layerCount() <= m_edgelessActiveLayerIndex) {
-                tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-            }
-            
-            VectorLayer* layer = tile->layer(m_edgelessActiveLayerIndex);
-            if (!layer) return;
-            
-            // Convert to tile-local coordinates
-            QPointF tileOrigin(startTile.first * Document::EDGELESS_TILE_SIZE,
-                               startTile.second * Document::EDGELESS_TILE_SIZE);
-            VectorStroke localStroke = stroke;
-            localStroke.points[0].pos -= tileOrigin;
-            localStroke.points[1].pos -= tileOrigin;
-            localStroke.updateBoundingBox();
-            
-            layer->addStroke(localStroke);
-            m_document->markTileDirty(startTile);
-            
-            {
-                UndoAction undoAction;
-                undoAction.type = UndoAction::AddStroke;
-                undoAction.layerIndex = m_edgelessActiveLayerIndex;
-                UndoAction::StrokeSegment seg;
-                seg.tileCoord = startTile;
-                seg.stroke = localStroke;
-                undoAction.segments.append(seg);
-                m_ocrDirtyTiles.insert(startTile);
-                pushUndoAction(undoAction);
-                emit strokesChanged();
-            }
-        } else {
-            // Line crosses tile boundaries - sample points along the line
-            // and split at tile boundaries (same algorithm as freehand strokes)
-            
-            // Generate intermediate points along the line
-            qreal lineLength = std::sqrt(std::pow(end.x() - start.x(), 2) + 
-                                         std::pow(end.y() - start.y(), 2));
-            int numPoints = qMax(2, static_cast<int>(lineLength / 10.0));  // ~10px spacing
-            
-            QVector<StrokePoint> linePoints;
-            for (int i = 0; i <= numPoints; ++i) {
-                qreal t = static_cast<qreal>(i) / numPoints;
-                StrokePoint pt;
-                pt.pos = start + t * (end - start);
-                pt.pressure = 1.0;
-                linePoints.append(pt);
-            }
-            
-            // Split at tile boundaries using the common helper
-            // (handles boundary crossings with overlapping points for visual continuity)
-            QVector<TileSegment> segments = splitStrokeIntoTileSegments(linePoints);
-            
-            // Add each segment to its tile
-            QVector<QPair<Document::TileCoord, VectorStroke>> addedStrokes;
-            
-            for (const TileSegment& seg : segments) {
-                Page* tile = m_document->getOrCreateTile(seg.coord.first, seg.coord.second);
-                if (!tile) continue;
-                
-                while (tile->layerCount() <= m_edgelessActiveLayerIndex) {
-                    tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-                }
-                
-                VectorLayer* layer = tile->layer(m_edgelessActiveLayerIndex);
-                if (!layer) continue;
-                
-                VectorStroke localStroke;
-                localStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-                localStroke.color = strokeColor;
-                localStroke.baseThickness = strokeThickness;
-                
-                QPointF tileOrigin(seg.coord.first * Document::EDGELESS_TILE_SIZE,
-                                   seg.coord.second * Document::EDGELESS_TILE_SIZE);
-                
-                for (const StrokePoint& pt : seg.points) {
-                    StrokePoint localPt = pt;
-                    localPt.pos -= tileOrigin;
-                    localStroke.points.append(localPt);
-                }
-                localStroke.updateBoundingBox();
-                
-                layer->addStroke(localStroke);
-                m_document->markTileDirty(seg.coord);
-                
-                addedStrokes.append({seg.coord, localStroke});
-            }
-            
-            if (!addedStrokes.isEmpty()) {
-                UndoAction undoAction;
-                undoAction.type = UndoAction::AddStroke;
-                undoAction.layerIndex = m_edgelessActiveLayerIndex;
-                for (const auto& pair : addedStrokes) {
-                    UndoAction::StrokeSegment seg;
-                    seg.tileCoord = pair.first;
-                    seg.stroke = pair.second;
-                    undoAction.segments.append(seg);
-                    m_ocrDirtyTiles.insert(pair.first);
-                }
-                pushUndoAction(undoAction);
-                emit strokesChanged();
-            }
-        }
-    } else {
-        // ========== PAGED MODE: Add directly to page ==========
-        if (m_straightLinePageIndex < 0 || m_straightLinePageIndex >= m_document->pageCount()) {
-            return;
-        }
-        
-        Page* page = m_document->page(m_straightLinePageIndex);
-        if (!page) return;
-        
-        VectorLayer* layer = page->activeLayer();
-        if (!layer) return;
-        
-        layer->addStroke(stroke);
-        
-        // Mark page dirty for lazy save (BUG FIX: was missing)
-        m_document->markPageDirty(m_straightLinePageIndex);
-        
-        // Push to undo stack (same pattern as finishStroke)
-        pushPageStrokeUndo(m_straightLinePageIndex, UndoAction::AddStroke, stroke, page->activeLayerIndex);
-    }
-    
-    emit documentModified();
+    pushPageStrokeUndo(pageIndex, type, stroke, layerIndex);
 }
 
 // ===== Lasso Selection Tool (Task 2.10) =====
@@ -8699,7 +7904,7 @@ QRectF DocumentViewport::proposedTextBoxCreationRect(
     TextBoxObject probe;
     probe.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
     probe.fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
-    probe.fontColor = m_penColor;
+    probe.fontColor = m_penTool->penColor();
     probe.text.clear();
     probe.size = QSizeF(width, 1.0);
     probe.reflowToWidth(width);
@@ -8833,7 +8038,7 @@ void DocumentViewport::createTextBoxAtRect(int pageIndex, const QRectF& rect, co
         TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
     textObj->showBorder = true;
     textObj->visible = true;
-    textObj->fontColor = m_penColor;
+    textObj->fontColor = m_penTool->penColor();
     textObj->reflowToWidth(textObj->size.width());
 
     TextBoxObject* rawPtr = textObj.get();
@@ -10064,7 +9269,7 @@ void DocumentViewport::finalizeLassoSelection()
                 }
                 docStroke.updateBoundingBox();
                 
-                if (strokeIntersectsLasso(docStroke, m_lassoPath)) {
+                if (StrokeTiles::intersectsLasso(docStroke, m_lassoPath)) {
                     // Store the document-coordinate version for rendering
                     m_lassoSelection.selectedStrokes.append(docStroke);
                     m_lassoSelection.originalIndices.append(i);
@@ -10102,7 +9307,7 @@ void DocumentViewport::finalizeLassoSelection()
         
         m_lassoSelection.sourceLayerIndex = page->activeLayerIndex;
         
-        // Bounds rejection first: strokeIntersectsLasso() tests every point of the
+        // Bounds rejection first: StrokeTiles::intersectsLasso() tests every point of the
         // stroke against the polygon, and each of those tests walks the polygon.
         const QRectF lassoBounds = m_lassoPath.boundingRect();
         const auto& strokes = layer->strokes();
@@ -10111,7 +9316,7 @@ void DocumentViewport::finalizeLassoSelection()
             
             if (!stroke.boundingBox.intersects(lassoBounds)) continue;
             
-            if (strokeIntersectsLasso(stroke, m_lassoPath)) {
+            if (StrokeTiles::intersectsLasso(stroke, m_lassoPath)) {
                 m_lassoSelection.selectedStrokes.append(stroke);
                 m_lassoSelection.originalIndices.append(i);
             }
@@ -10140,18 +9345,6 @@ void DocumentViewport::finalizeLassoSelection()
     m_lassoPathCache.restartPath();
     
     update();
-}
-
-bool DocumentViewport::strokeIntersectsLasso(const VectorStroke& stroke, 
-                                              const QPolygonF& lasso) const
-{
-    // Check if any point of the stroke is inside the lasso polygon
-    for (const auto& pt : stroke.points) {
-        if (lasso.containsPoint(pt.pos, Qt::OddEvenFill)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 QRectF DocumentViewport::calculateSelectionBoundingBox() const
@@ -10776,7 +9969,7 @@ void DocumentViewport::applySelectionTransform()
         for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             VectorStroke transformedStroke = stroke;
             transformStrokePoints(transformedStroke, transform);
-            auto addedSegments = addStrokeToEdgelessTiles(transformedStroke, m_lassoSelection.sourceLayerIndex);
+            auto addedSegments = StrokeTiles::addToEdgelessTiles(m_document, transformedStroke, m_lassoSelection.sourceLayerIndex);
             for (const auto& s : addedSegments) {
                 UndoAction::StrokeSegment seg;
                 seg.tileCoord = s.first;
@@ -10898,6 +10091,30 @@ bool DocumentViewport::handleEscapeKey()
         return true;
     }
     
+    // Priorities 1-2: the tool abandons a gesture in progress
+    if (controllerFor(m_currentTool)->escapeGesture()) {
+        return true;
+    }
+    
+    // Priority 3: Abandon a half-made position link. Ranked above deselection
+    // because it is the more specific state and is not tied to a tool, and
+    // because deselecting is still one more Esc away.
+    if (m_positionPairing.active) {
+        cancelPositionLinkPairing();
+        return true;
+    }
+
+    // Priorities 4-5: the tool drops its selection
+    if (controllerFor(m_currentTool)->escapeSelection()) {
+        return true;
+    }
+    
+    // Nothing to cancel
+    return false;
+}
+
+bool DocumentViewport::legacyEscapeGesture()
+{
     // Priority 1: Cancel lasso selection or drawing (Lasso tool only)
     // Note: Lasso selection is cleared when switching away from Lasso tool,
     // so this check only needs to handle the Lasso tool.
@@ -10915,14 +10132,11 @@ bool DocumentViewport::handleEscapeKey()
         return true;
     }
 
-    // Priority 3: Abandon a half-made position link. Ranked above deselection
-    // because it is the more specific state and is not tied to a tool, and
-    // because deselecting is still one more Esc away.
-    if (m_positionPairing.active) {
-        cancelPositionLinkPairing();
-        return true;
-    }
+    return false;
+}
 
+bool DocumentViewport::legacyEscapeSelection()
+{
     // Priority 4: Deselect objects or clear object clipboard (ObjectSelect tool only)
     if (m_currentTool == ToolType::ObjectSelect) {
         if (hasSelectedObjects() || !s_objectClipboard.isEmpty()) {
@@ -10945,7 +10159,6 @@ bool DocumentViewport::handleEscapeKey()
         }
     }
     
-    // Nothing to cancel
     return false;
 }
 
@@ -10953,6 +10166,11 @@ bool DocumentViewport::handleEscapeKey()
 // Called by MainWindow's QShortcut system
 
 void DocumentViewport::handleCopyAction()
+{
+    controllerFor(m_currentTool)->copy();
+}
+
+void DocumentViewport::legacyCopy()
 {
     // Copy behavior depends on current tool and selection state
     switch (m_currentTool) {
@@ -10992,6 +10210,11 @@ void DocumentViewport::handleCopyAction()
 
 void DocumentViewport::handleCutAction()
 {
+    controllerFor(m_currentTool)->cut();
+}
+
+void DocumentViewport::legacyCut()
+{
     switch (m_currentTool) {
         case ToolType::Lasso:
             if (m_lassoSelection.isValid()) {
@@ -11017,6 +10240,11 @@ void DocumentViewport::handleCutAction()
 
 void DocumentViewport::handlePasteAction()
 {
+    controllerFor(m_currentTool)->paste();
+}
+
+void DocumentViewport::legacyPaste()
+{
     // Paste behavior depends on current tool
     switch (m_currentTool) {
         case ToolType::Lasso:
@@ -11036,6 +10264,11 @@ void DocumentViewport::handlePasteAction()
 }
 
 void DocumentViewport::handleDeleteAction()
+{
+    controllerFor(m_currentTool)->deleteSelection();
+}
+
+void DocumentViewport::legacyDelete()
 {
     // Delete behavior depends on current tool and selection state
     switch (m_currentTool) {
@@ -11139,7 +10372,7 @@ void DocumentViewport::pasteSelection()
                 pt.pos += offset;
             pastedStroke.updateBoundingBox();
 
-            auto addedSegments = addStrokeToEdgelessTiles(pastedStroke, m_edgelessActiveLayerIndex);
+            auto addedSegments = StrokeTiles::addToEdgelessTiles(m_document, pastedStroke, m_edgelessActiveLayerIndex);
             for (const auto& seg : addedSegments) {
                 UndoAction::StrokeSegment s;
                 s.tileCoord = seg.first;
@@ -11976,11 +11209,11 @@ bool DocumentViewport::pointerOverUndraggableAnnotation(const QPointF& viewportP
 
 void DocumentViewport::updateHighlighterCursor()
 {
-    if (m_currentTool == ToolType::Pan) {
-        setCursor(m_isPanToolDragging ? Qt::ClosedHandCursor : Qt::OpenHandCursor);
-        return;
-    }
-    
+    controllerFor(m_currentTool)->updateCursor();
+}
+
+void DocumentViewport::legacyUpdateCursor()
+{
     if (m_currentTool == ToolType::ObjectSelect) {
         // The tool's only cursor distinction: annotations refuse to be dragged,
         // and with no move cursor to withhold, saying so needs a cursor of its
@@ -12422,34 +11655,6 @@ void DocumentViewport::snapSelectionToWords()
 // Pan Tool Handlers
 // =============================================================================
 
-void DocumentViewport::handlePointerPress_Pan(const PointerEvent& pe)
-{
-    beginPanGesture();
-    m_panToolLastPos = pe.viewportPos;
-    m_isPanToolDragging = true;
-    setCursor(Qt::ClosedHandCursor);
-}
-
-void DocumentViewport::handlePointerMove_Pan(const PointerEvent& pe)
-{
-    QPointF delta = pe.viewportPos - m_panToolLastPos;
-    QPointF docDelta(-delta.x() / m_camera.zoom(), -delta.y() / m_camera.zoom());
-    updatePanGesture(docDelta);
-    m_panToolLastPos = pe.viewportPos;
-}
-
-void DocumentViewport::handlePointerRelease_Pan(const PointerEvent& pe)
-{
-    Q_UNUSED(pe);
-    endPanGesture();
-    m_isPanToolDragging = false;
-    // Not hard-coded to the open hand: an off-page pan runs under whatever tool
-    // the user actually selected, and its cursor has to come back afterwards.
-    updateHighlighterCursor();
-    
-    m_input.releasePointer();
-}
-
 // =============================================================================
 // Off-Page Pan
 // =============================================================================
@@ -12475,6 +11680,11 @@ bool DocumentViewport::isPointOutsideAllPages(const QPointF& viewportPos) const
 }
 
 bool DocumentViewport::toolClaimsOffPagePress(const PointerEvent& pe) const
+{
+    return controllerFor(m_currentTool)->claimsOffPagePress(pe);
+}
+
+bool DocumentViewport::legacyClaimsOffPagePress(const PointerEvent& pe) const
 {
     switch (m_currentTool) {
         case ToolType::Lasso:
@@ -13561,519 +12771,7 @@ void DocumentViewport::copySelectedTextToClipboard()
     #endif
 }
 
-void DocumentViewport::addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp)
-{
-    // ========== OPTIMIZATION: Point Decimation ==========
-    // At 360Hz, consecutive points are often <1 pixel apart.
-    // Skip points that are too close to reduce memory and rendering work.
-    // This typically reduces point count by 50-70% with no visible quality loss.
-    // The threshold is zoom-aware: MIN_SCREEN_DISTANCE screen pixels mapped to
-    // document space, so decimation granularity stays constant on screen.
-    
-    // Apply the pen preset's min-width floor here as well so callers that
-    // forward raw pressure (e.g. paged-mode startStroke) inherit the floor
-    // without every call site having to remember.  For markers this is a
-    // no-op since useFixedPressure already clamps pressure to 1.0 upstream.
-    const qreal flooredPressure = applyPenPressureFloor(pressure);
-
-    if (!m_currentStroke.points.isEmpty()) {
-        const QPointF& lastPos = m_currentStroke.points.last().pos;
-        qreal dx = pagePos.x() - lastPos.x();
-        qreal dy = pagePos.y() - lastPos.y();
-        qreal distSq = dx * dx + dy * dy;
-
-        qreal docThreshold = MIN_SCREEN_DISTANCE / m_camera.zoom();
-        if (distSq < docThreshold * docThreshold) {
-            // Point too close - but update pressure peak if higher.
-            // Compare the *floored* pressure so the stored peak never slips
-            // below the preset's min-width floor.
-            if (flooredPressure > m_currentStroke.points.last().pressure) {
-                m_currentStroke.points.last().pressure = flooredPressure;
-            }
-            return;  // Skip this point
-        }
-    }
-
-    StrokePoint pt;
-    pt.pos = pagePos;
-    pt.pressure = flooredPressure;
-    pt.timestamp = timestamp;
-    m_currentStroke.points.append(pt);
-    
-    // ========== OPTIMIZATION: Dirty Region Update ==========
-    // Only repaint the small region around the new point instead of the entire widget.
-    // This significantly improves performance, especially on lower-end hardware.
-    
-    // Use current stroke's thickness (may be pen or marker - marker is typically larger)
-    qreal padding = m_currentStroke.baseThickness * 2 * m_camera.zoom();  // Extra padding for stroke width
-    
-    // Convert page position to viewport coordinates
-    QPointF vpPos = pageToViewport(m_activeDrawingPage, pagePos);
-    QRectF dirtyRect(vpPos.x() - padding, vpPos.y() - padding, padding * 2, padding * 2);
-    
-    // Include line from previous point if exists
-    if (m_currentStroke.points.size() > 1) {
-        const auto& prevPt = m_currentStroke.points[m_currentStroke.points.size() - 2];
-        QPointF prevVpPos = pageToViewport(m_activeDrawingPage, prevPt.pos);
-        QRectF prevRect(prevVpPos.x() - padding, prevVpPos.y() - padding, padding * 2, padding * 2);
-        dirtyRect = dirtyRect.united(prevRect);
-    }
-    
-    // Update only the dirty region (much faster than full widget repaint)
-    update(dirtyRect.toRect().adjusted(-2, -2, 2, 2));
-}
-
-// ===== Incremental Stroke Rendering (Task 2.3) =====
-
-void DocumentViewport::resetCurrentStrokeCache()
-{
-    // Viewport size at the device pixel ratio; the cache remembers the view
-    // it was built for and keeps its pixmap when the size still matches.
-    const qreal dpr = devicePixelRatioF();
-    const QSize physicalSize(static_cast<int>(width() * dpr),
-                             static_cast<int>(height() * dpr));
-    m_liveStroke.reset(physicalSize, dpr, m_camera.zoom(), m_camera.pan());
-}
-
 // ===== Eraser Tool (Task 2.4) =====
-
-QRectF DocumentViewport::docRectToViewportRect(const QRectF& docRect, qreal padPx) const
-{
-    const QRectF vpRect = QRectF(documentToViewport(docRect.topLeft()),
-                                 documentToViewport(docRect.bottomRight())).normalized()
-                              .adjusted(-padPx, -padPx, padPx, padPx);
-    // Intersect with the widget so a huge rect does not make update() walk an
-    // area far larger than anything that can be on screen.
-    return vpRect.intersected(QRectF(rect()));
-}
-
-QRectF DocumentViewport::removedStrokeViewportRect(const VectorStroke& stroke, int pageIndex) const
-{
-    // Strokes are stored page-local; shift to document space first.
-    return docRectToViewportRect(stroke.boundingBox.translated(pagePosition(pageIndex)));
-}
-
-void DocumentViewport::eraseAt(const PointerEvent& pe)
-{
-    if (!m_document) return;
-    
-    // Partial mode only removes the stretch the disc covered; it has to run
-    // before the whole-stroke paths below, which delete strokes outright.
-    if (m_eraserMode == EraserMode::Partial) {
-        erasePartialAt(pe);
-        return;
-    }
-    
-    // Branch for edgeless mode (Phase E4)
-    if (m_document->isEdgeless()) {
-        eraseAtEdgeless(pe.viewportPos);
-        return;
-    }
-    
-    // Paged mode: require valid page hit
-    if (!pe.pageHit.valid()) return;
-    
-    Page* page = m_document->page(pe.pageHit.pageIndex);
-    if (!page) return;
-    
-    VectorLayer* layer = page->activeLayer();
-    if (!layer || layer->locked) return;
-    
-    const qreal radius = eraserRadiusDocUnits();
-    
-    // Hit test the disc at the current position plus, when the eraser has
-    // moved since the previous sample, the capsule swept along the way. The
-    // capsule keeps a fast swipe from jumping over strokes it visibly crossed.
-    QVector<QString> hitIds = layer->strokesAtPoint(pe.pageHit.pagePoint, radius);
-    if (m_eraserSweepValid) {
-        // Only sweep within one page: a previous sample taken over a different
-        // page (or over empty space) maps to unrelated page-local coordinates,
-        // and a capsule to it would erase strokes the eraser never crossed.
-        const QPointF prevViewportDoc = m_eraserSweepFrom;
-        const QPointF prevDoc = prevViewportDoc - pagePosition(pe.pageHit.pageIndex);
-        const bool samePage = pageAtPoint(prevViewportDoc) == pe.pageHit.pageIndex;
-        if (samePage && prevDoc != pe.pageHit.pagePoint) {
-            for (const QString& id : layer->strokesInEraserSweep(prevDoc, pe.pageHit.pagePoint, radius)) {
-                if (!hitIds.contains(id)) {
-                    hitIds.append(id);
-                }
-            }
-        }
-    }
-    
-    if (hitIds.isEmpty()) return;
-    
-    // Collect strokes for undo before removing
-    // Use a set for O(1) lookup instead of O(n) per ID
-    QSet<QString> hitIdSet(hitIds.begin(), hitIds.end());
-    QVector<VectorStroke> removedStrokes;
-    removedStrokes.reserve(hitIds.size());
-    
-    for (const VectorStroke& s : layer->strokes()) {
-        if (hitIdSet.contains(s.id)) {
-            removedStrokes.append(s);
-            if (removedStrokes.size() == hitIds.size()) {
-                break;  // Found all strokes, no need to continue
-            }
-        }
-    }
-    
-    // Remove strokes
-    for (const QString& id : hitIds) {
-        layer->removeStroke(id);
-    }
-    
-    // Stroke cache is incrementally patched by removeStroke()
-    
-    // Mark page dirty for lazy save (BUG FIX: was missing)
-    if (!removedStrokes.isEmpty()) {
-        m_document->markPageDirty(pe.pageHit.pageIndex);
-    }
-    
-    // Push undo action
-    if (!removedStrokes.isEmpty()) {
-        recordEraserRemoval(pe.pageHit.pageIndex, removedStrokes, page->activeLayerIndex);
-    }
-    
-    emit documentModified();
-    
-    // ========== Dirty Region Update for Eraser ==========
-    // Repaint the eraser circle AND the bounds of every stroke that was just
-    // removed. Requesting only the circle left the removed stroke's ink outside
-    // it on screen: the layer had already dropped the stroke, but those pixels
-    // were never asked to repaint, so a flick (or the release repaint) appeared
-    // to erase the rest of the stroke all at once. Erasing is immediate - the
-    // repaint region has to say so.
-    const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-    const QPointF vpPos = pe.viewportPos;
-    QRegion dirtyRegion(QRegion(QRectF(vpPos.x() - eraserRadius, vpPos.y() - eraserRadius,
-                                      eraserRadius * 2, eraserRadius * 2)
-                                    .toAlignedRect(),
-                                QRegion::Ellipse));
-    for (const VectorStroke& removed : removedStrokes) {
-        dirtyRegion += removedStrokeViewportRect(removed, pe.pageHit.pageIndex).toAlignedRect();
-    }
-    update(dirtyRegion);
-}
-
-void DocumentViewport::erasePartialAt(const PointerEvent& pe)
-{
-    // ========== PARTIAL ERASER ==========
-    // Look up the same candidate strokes whole-stroke mode would find, then
-    // subtract the swept capsule from each instead of deleting it whole.
-    if (!m_document) return;
-
-    // The undo entry is a diff against a pre-cut snapshot, so a gesture must be
-    // open. Pointer press normally opened one; a direct call gets one scoped to
-    // this call so it still yields exactly one undo entry.
-    struct GestureScope {
-        DocumentViewport* viewport;
-        bool owns;
-        ~GestureScope() { if (owns) viewport->commitEraserGesture(); }
-    } gestureScope{this, !m_eraserGestureActive};
-    if (gestureScope.owns) {
-        beginEraserGesture();
-    }
-    
-    const qreal radius = eraserRadiusDocUnits();
-    const bool edgeless = m_document->isEdgeless();
-
-    // Everything below is in document space; each target converts to its own
-    // container-local coordinates.
-    int pageIndex = -1;
-    QPointF docPt;          // Current sample
-    QPointF sweepFromDoc;   // Previous sample
-    bool haveSweep = false;
-
-    if (edgeless) {
-        docPt = viewportToDocument(pe.viewportPos);
-        if (m_eraserSweepValid) {
-            sweepFromDoc = m_eraserSweepFrom;
-            haveSweep = (sweepFromDoc != docPt);
-        }
-    } else {
-        if (!pe.pageHit.valid()) return;
-        pageIndex = pe.pageHit.pageIndex;
-        docPt = pe.pageHit.pagePoint + pagePosition(pageIndex);
-        // Same containment guard as whole-stroke mode: a previous sample taken
-        // on another page maps to unrelated page-local coordinates.
-        if (m_eraserSweepValid && pageAtPoint(m_eraserSweepFrom) == pageIndex) {
-            sweepFromDoc = m_eraserSweepFrom;
-            haveSweep = (sweepFromDoc != docPt);
-        }
-    }
-    if (!haveSweep) {
-        sweepFromDoc = docPt;
-    }
-
-    const QRectF swept = QRectF(sweepFromDoc, docPt).normalized()
-                             .adjusted(-radius, -radius, radius, radius);
-    const QVector<EraserTarget> targets = resolveEraserTargets(swept, pageIndex);
-
-    QVector<QRectF> dirtyDocRects;      ///< Per-stroke changed regions, document coords
-    QVector<EraserTarget> cutTargets;
-
-    for (const EraserTarget& target : targets) {
-        VectorLayer* layer = target.container->layer(target.layerIndex);
-        if (!layer || layer->locked || layer->isEmpty()) continue;
-
-        const QPointF localPt = docPt - target.localToDoc;
-        const QPointF localFrom = sweepFromDoc - target.localToDoc;
-
-        // Capture the layer's pre-gesture contents before the first cut. The
-        // commit step diffs against this, because successive moves keep cutting
-        // the fragments the previous move produced.
-        if (m_eraserGestureActive) {
-            snapshotLayerForEraserGesture(target.container, target.layerIndex,
-                                          target.pageIndex, target.tile, target.edgeless);
-        }
-
-        // Collect first: cutting mutates the list being iterated.
-        QVector<QString> candidates;
-        for (const VectorStroke& stroke : layer->strokes()) {
-            const bool touched = haveSweep
-                ? stroke.intersectsEraserSweep(localFrom, localPt, radius)
-                : stroke.containsPoint(localPt, radius);
-            if (touched) {
-                candidates.append(stroke.id);
-            }
-        }
-        if (candidates.isEmpty()) continue;
-
-        const int cut = cutStrokesInTarget(target, candidates,
-            [&](const VectorStroke& stroke, QRectF* changed) {
-                return stroke.subtractEraserSweep(localFrom, localPt, radius, changed);
-            }, &dirtyDocRects);
-        if (cut > 0) {
-            cutTargets.append(target);
-        }
-    }
-
-    if (cutTargets.isEmpty()) {
-        return;
-    }
-
-    finishEraserCuts(cutTargets);
-    // One undo entry per pass comes from the snapshot diff in
-    // commitEraserGesture(); recording each move here would bury the history
-    // (and, because the cuts chain, restore a half-cut state).
-    m_eraserGesturePartial = true;
-    emit strokesChanged();
-    emit documentModified();
-
-    // Repaint the cursor plus every region that changed.
-    const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-    QRegion dirtyRegion(QRectF(pe.viewportPos.x() - eraserRadius,
-                              pe.viewportPos.y() - eraserRadius,
-                              eraserRadius * 2, eraserRadius * 2).toAlignedRect(),
-                        QRegion::Ellipse);
-    for (const QRectF& docRect : dirtyDocRects) {
-        // Grown by a pixel or two: antialiased edges bleed past the geometry.
-        dirtyRegion += docRectToViewportRect(docRect, 2.0).toAlignedRect();
-    }
-    update(dirtyRegion);
-}
-
-QVector<DocumentViewport::EraserTarget>
-DocumentViewport::resolveEraserTargets(const QRectF& docRegion, int pageIndex) const
-{
-    QVector<EraserTarget> targets;
-    if (!m_document) {
-        return targets;
-    }
-
-    if (m_document->isEdgeless()) {
-        const QRectF region = docRegion.adjusted(-EDGELESS_STROKE_MARGIN, -EDGELESS_STROKE_MARGIN,
-                                                 EDGELESS_STROKE_MARGIN, EDGELESS_STROKE_MARGIN);
-        for (const Document::TileCoord& coord : m_document->tilesInRect(region)) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile || m_edgelessActiveLayerIndex < 0
-                || m_edgelessActiveLayerIndex >= tile->layerCount()) {
-                continue;
-            }
-            EraserTarget target;
-            target.container = tile;
-            target.tile = coord;
-            target.edgeless = true;
-            target.layerIndex = m_edgelessActiveLayerIndex;
-            target.localToDoc = QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
-                                        coord.second * Document::EDGELESS_TILE_SIZE);
-            targets.append(target);
-        }
-        return targets;
-    }
-
-    Page* page = (pageIndex >= 0 && pageIndex < m_document->pageCount())
-        ? m_document->page(pageIndex) : nullptr;
-    if (!page || page->activeLayerIndex < 0 || page->activeLayerIndex >= page->layerCount()) {
-        return targets;
-    }
-    EraserTarget target;
-    target.container = page;
-    target.pageIndex = pageIndex;
-    target.layerIndex = page->activeLayerIndex;
-    target.localToDoc = pagePosition(pageIndex);
-    targets.append(target);
-    return targets;
-}
-
-int DocumentViewport::cutStrokesInTarget(const EraserTarget& target,
-                                         const QVector<QString>& candidates,
-                                         const StrokeCutFn& cutStroke,
-                                         QVector<QRectF>* dirtyDocRects)
-{
-    VectorLayer* layer = target.container ? target.container->layer(target.layerIndex) : nullptr;
-    if (!layer) {
-        return 0;
-    }
-
-    int cut = 0;
-    for (const QString& id : candidates) {
-        const VectorStroke* original = nullptr;
-        for (const VectorStroke& stroke : layer->strokes()) {
-            if (stroke.id == id) { original = &stroke; break; }
-        }
-        if (!original) continue;
-
-        QRectF changed;
-        const QVector<VectorStroke> fragments = cutStroke(*original, &changed);
-        // The hit test is deliberately generous, so the cut may find nothing to
-        // remove. The unchanged stroke comes back with its own id: keep it.
-        if (fragments.size() == 1 && fragments.first().id == original->id) {
-            continue;
-        }
-
-        // Only `changed` needs repainting, not the whole stroke: a long stroke
-        // nicked at one end would otherwise repaint its full bounds.
-        if (changed.isNull()) {
-            changed = original->boundingBox;
-        }
-        if (dirtyDocRects) {
-            dirtyDocRects->append(changed.translated(target.localToDoc));
-        }
-        // `original` dies with this call; nothing may touch it afterwards.
-        layer->replaceStroke(id, fragments, changed);
-        ++cut;
-    }
-    return cut;
-}
-
-void DocumentViewport::finishEraserCuts(const QVector<EraserTarget>& cutTargets)
-{
-    for (const EraserTarget& target : cutTargets) {
-        if (target.edgeless) {
-            m_document->markTileDirty(target.tile);
-            m_ocrDirtyTiles.insert(target.tile);
-            // The cut may have emptied the tile; this frees it.
-            m_document->removeTileIfEmpty(target.tile.first, target.tile.second);
-        } else {
-            m_document->markPageDirty(target.pageIndex);
-            m_ocrDirtyPages.insert(target.pageIndex);
-        }
-    }
-}
-
-void DocumentViewport::eraseAtEdgeless(QPointF viewportPos)
-{
-    // ========== EDGELESS ERASER (Phase E4) ==========
-    // In edgeless mode, strokes are split across tiles. The eraser must:
-    // 1. Convert viewport position to document coordinates
-    // 2. Check the center tile AND neighboring tiles (for cross-tile strokes)
-    // 3. Convert document coords to tile-local coords for hit testing
-    // 4. Collect strokes for undo, then remove them
-    // 5. Mark tiles dirty and remove if empty
-    
-    if (!m_document || !m_document->isEdgeless()) return;
-    
-    // Convert viewport position to document coordinates
-    QPointF docPt = viewportToDocument(viewportPos);
-    
-    // The swept capsule spans the previous sample to this one; use its extent
-    // (not just the current disc) when deciding which tiles to scan.
-    const bool haveSweep = m_eraserSweepValid
-        && m_eraserSweepFrom != docPt;
-    const QPointF sweepFrom = haveSweep ? m_eraserSweepFrom : docPt;
-    const qreal radius = eraserRadiusDocUnits();
-    const QRectF sweptBounds = QRectF(sweepFrom, docPt).normalized()
-                                   .adjusted(-radius, -radius, radius, radius);
-    
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    
-    UndoAction undoAction;
-    undoAction.type = UndoAction::RemoveStroke;
-    undoAction.layerIndex = m_edgelessActiveLayerIndex;
-
-    // Scan only the tiles the eraser disc can actually reach. A fixed 3x3
-    // neighbourhood scanned nine tiles' worth of strokes on every pointer move,
-    // and at a 1024-unit tile size an ordinary eraser touches one.
-    const qreal reach = radius + EDGELESS_STROKE_MARGIN;
-    const int minTx = static_cast<int>(std::floor((sweptBounds.left() - reach) / tileSize));
-    const int maxTx = static_cast<int>(std::floor((sweptBounds.right() + reach) / tileSize));
-    const int minTy = static_cast<int>(std::floor((sweptBounds.top() - reach) / tileSize));
-    const int maxTy = static_cast<int>(std::floor((sweptBounds.bottom() + reach) / tileSize));
-
-    for (int tx = minTx; tx <= maxTx; ++tx) {
-        for (int ty = minTy; ty <= maxTy; ++ty) {
-            Page* tile = m_document->getTile(tx, ty);
-            if (!tile) continue;
-            if (m_edgelessActiveLayerIndex >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(m_edgelessActiveLayerIndex);
-            if (!layer || layer->locked) continue;
-
-            const QPointF tileOrigin(tx * tileSize, ty * tileSize);
-            const QPointF localPt = docPt - tileOrigin;
-            QVector<QString> hitIds = layer->strokesAtPoint(localPt, radius);
-            if (haveSweep) {
-                for (const QString& id : layer->strokesInEraserSweep(
-                         sweepFrom - tileOrigin, localPt, radius)) {
-                    if (!hitIds.contains(id)) {
-                        hitIds.append(id);
-                    }
-                }
-            }
-            if (hitIds.isEmpty()) continue;
-
-            for (const QString& id : hitIds) {
-                for (const VectorStroke& stroke : layer->strokes()) {
-                    if (stroke.id == id) {
-                        UndoAction::StrokeSegment seg;
-                        seg.tileCoord = {tx, ty};
-                        seg.stroke = stroke;
-                        undoAction.segments.append(seg);
-                        break;
-                    }
-                }
-            }
-            for (const QString& id : hitIds)
-                layer->removeStroke(id);
-            m_document->markTileDirty({tx, ty});
-            m_document->removeTileIfEmpty(tx, ty);
-        }
-    }
-
-    if (!undoAction.segments.isEmpty()) {
-        markOcrDirtyTiles(undoAction);
-        recordEraserUndo(undoAction);
-        emit strokesChanged();
-        emit documentModified();
-        
-        // Dirty region update - the eraser circle plus the bounds of every
-        // removed stroke. Without the latter, ink outside the circle stayed on
-        // screen until some later repaint, which read as a delayed whole-stroke
-        // erase. Edgeless strokes are tile-local, so shift by the tile origin.
-        const qreal eraserRadius = eraserRadiusViewportPixels() + ERASER_CURSOR_REPAINT_PAD;
-        QRegion dirtyRegion(QRectF(viewportPos.x() - eraserRadius, viewportPos.y() - eraserRadius,
-                                  eraserRadius * 2, eraserRadius * 2).toAlignedRect(),
-                            QRegion::Ellipse);
-        for (const UndoAction::StrokeSegment& seg : undoAction.segments) {
-            const QPointF tileOrigin(seg.tileCoord.first * Document::EDGELESS_TILE_SIZE,
-                                     seg.tileCoord.second * Document::EDGELESS_TILE_SIZE);
-            dirtyRegion += docRectToViewportRect(
-                seg.stroke.boundingBox.translated(tileOrigin)).toAlignedRect();
-        }
-        update(dirtyRegion);
-    }
-}
 
 QPixmap DocumentViewport::grabOpaqueViewport()
 {
@@ -14111,415 +12809,7 @@ QPixmap DocumentViewport::grabOpaqueViewport()
     return snapshot;
 }
 
-void DocumentViewport::finalizeEraserLasso()
-{
-    if (!m_document || m_lassoPath.size() < 3) {
-        return;
-    }
-
-    // The two lasso erasers differ only in what happens to a stroke that
-    // crosses the region: whole removes it, partial cuts it at the edge.
-    if (m_eraserMode == EraserMode::LassoPartial) {
-        finalizeEraserLassoPartial();
-        return;
-    }
-
-    UndoAction undoAction;
-    undoAction.type = UndoAction::RemoveMultiple;
-
-    if (m_document->isEdgeless()) {
-        int layerIdx = m_edgelessActiveLayerIndex;
-        undoAction.layerIndex = layerIdx;
-
-        const QRectF lassoBounds = m_lassoPath.boundingRect();
-
-        // Only tiles the lasso reaches can hold strokes it selects, so scanning
-        // every loaded tile made this proportional to canvas size rather than to
-        // the gesture.
-        const QVector<Document::TileCoord> tiles = m_document->tilesInRect(
-            lassoBounds.adjusted(-EDGELESS_STROKE_MARGIN, -EDGELESS_STROKE_MARGIN,
-                                 EDGELESS_STROKE_MARGIN, EDGELESS_STROKE_MARGIN));
-        for (const auto& coord : tiles) {
-            Page* tile = m_document->getTile(coord.first, coord.second);
-            if (!tile || layerIdx >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(layerIdx);
-            if (!layer || layer->locked || layer->isEmpty()) continue;
-
-            QPointF tileOrigin(coord.first * Document::EDGELESS_TILE_SIZE,
-                               coord.second * Document::EDGELESS_TILE_SIZE);
-
-            QSet<QString> idsToRemove;
-            const auto& strokes = layer->strokes();
-            for (const VectorStroke& stroke : strokes) {
-                // Quick bounding-box rejection before expensive per-point copy + test
-                QRectF docBBox = stroke.boundingBox.translated(tileOrigin);
-                if (!docBBox.intersects(lassoBounds)) continue;
-
-                VectorStroke docStroke = stroke;
-                for (auto& pt : docStroke.points) {
-                    pt.pos += tileOrigin;
-                }
-                if (strokeIntersectsLasso(docStroke, m_lassoPath)) {
-                    idsToRemove.insert(stroke.id);
-                }
-            }
-
-            if (idsToRemove.isEmpty()) continue;
-
-            // Repair the cache over the lasso *and* every removed stroke's
-            // bounds. A stroke only has to intersect the lasso to be deleted,
-            // so its ink can extend well outside it; patching just the lasso
-            // rect left that ink in the cached pixmap, where it could never be
-            // erased again (the stroke itself was already gone) and only
-            // disappeared when something unrelated rebuilt the cache.
-            QRectF patchBounds = lassoBounds.translated(-tileOrigin);
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                if (idsToRemove.contains(layerStrokes[i].id)) {
-                    UndoAction::StrokeSegment seg;
-                    seg.tileCoord = coord;
-                    seg.stroke = layerStrokes[i];
-                    undoAction.segments.append(seg);
-                    patchBounds = patchBounds.united(layerStrokes[i].boundingBox);
-                    layerStrokes.removeAt(i);
-                }
-            }
-            // Invalidating instead threw away a cache the next paint then had
-            // to rebuild at full tile size, so the bounds are patched instead.
-            layer->patchCacheAfterRemovals(patchBounds);
-            m_document->markTileDirty(coord);
-        }
-    } else {
-        if (m_eraserLassoPageIndex < 0 || m_eraserLassoPageIndex >= m_document->pageCount()) return;
-        Page* page = m_document->page(m_eraserLassoPageIndex);
-        if (!page) return;
-        VectorLayer* layer = page->activeLayer();
-        if (!layer || layer->locked) return;
-
-        undoAction.layerIndex = page->activeLayerIndex;
-
-        // Bounds rejection before the per-point polygon test, matching the
-        // edgeless branch above.
-        const QRectF lassoBounds = m_lassoPath.boundingRect();
-
-        QSet<QString> idsToRemove;
-        for (const VectorStroke& stroke : layer->strokes()) {
-            if (!stroke.boundingBox.intersects(lassoBounds)) continue;
-            if (strokeIntersectsLasso(stroke, m_lassoPath)) {
-                idsToRemove.insert(stroke.id);
-            }
-        }
-
-        if (!idsToRemove.isEmpty()) {
-            // See the edgeless branch: an intersecting stroke can extend past
-            // the lasso, so its own bounds have to be repaired too.
-            QRectF patchBounds = lassoBounds;
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                if (idsToRemove.contains(layerStrokes[i].id)) {
-                    UndoAction::StrokeSegment seg;
-                    seg.pageIndex = m_eraserLassoPageIndex;
-                    seg.stroke = layerStrokes[i];
-                    undoAction.segments.append(seg);
-                    patchBounds = patchBounds.united(layerStrokes[i].boundingBox);
-                    layerStrokes.removeAt(i);
-                }
-            }
-            layer->patchCacheAfterRemovals(patchBounds);
-            m_document->markPageDirty(m_eraserLassoPageIndex);
-        }
-    }
-
-    if (!undoAction.segments.isEmpty()) {
-        markOcrDirtyTiles(undoAction);
-        // A lasso is one entry per release by construction; it is not part of
-        // the pointer-move eraser buffer.
-        pushUndoAction(undoAction);
-        emit strokesChanged();
-        emit documentModified();
-    }
-}
-
-void DocumentViewport::finalizeEraserLassoPartial()
-{
-    // ========== PARTIAL LASSO ERASER ==========
-    // Same region and same hit test as the whole-stroke lasso, but strokes are
-    // split along the polygon instead of deleted, so a stroke that merely
-    // passes through the region keeps everything outside it.
-    const QRectF lassoBounds = m_lassoPath.boundingRect();
-    const QVector<EraserTarget> targets = resolveEraserTargets(lassoBounds, m_eraserLassoPageIndex);
-
-    // The undo entry is a diff of each touched layer against its state before
-    // the cuts (same mechanism as the disc eraser), which also records every
-    // stroke's draw-order slot so undo restores the stacking.
-    m_eraserGestureSnapshots.clear();
-
-    QVector<EraserTarget> cutTargets;
-    for (const EraserTarget& target : targets) {
-        VectorLayer* layer = target.container->layer(target.layerIndex);
-        if (!layer || layer->locked || layer->isEmpty()) continue;
-
-        snapshotLayerForEraserGesture(target.container, target.layerIndex,
-                                      target.pageIndex, target.tile, target.edgeless);
-
-        // Strokes live in page/tile-local coordinates, so the polygon has to be
-        // shifted into the same space. The lasso path itself is stored in
-        // page-local coordinates when paged, and in document space when edgeless.
-        const QPointF pathToLocal = target.edgeless ? -target.localToDoc : QPointF();
-        const QPolygonF localPath = m_lassoPath.translated(pathToLocal);
-        const QRectF localBounds = localPath.boundingRect();
-
-        // Collect first: cutting mutates the list being iterated.
-        QVector<QString> candidates;
-        for (const VectorStroke& stroke : layer->strokes()) {
-            if (stroke.boundingBox.intersects(localBounds)) {
-                candidates.append(stroke.id);
-            }
-        }
-        if (candidates.isEmpty()) continue;
-
-        // No cache repair here: replaceStroke() patches the region the cut
-        // changed (see VectorStroke::subtractWhere), which covers the ink that
-        // disappeared (inside the lasso) and the ink that got reshaped.
-        const int cut = cutStrokesInTarget(target, candidates,
-            [&](const VectorStroke& stroke, QRectF* changed) {
-                return stroke.subtractPolygon(localPath, changed);
-            }, nullptr);
-        if (cut > 0) {
-            cutTargets.append(target);
-        }
-    }
-
-    const QVector<EraserLayerSnapshot> snapshots = std::move(m_eraserGestureSnapshots);
-    m_eraserGestureSnapshots.clear();
-    if (cutTargets.isEmpty()) {
-        return;
-    }
-
-    finishEraserCuts(cutTargets);
-    const UndoAction undoAction = buildErasePartialUndo(snapshots);
-    if (!undoAction.removedSegments.isEmpty()) {
-        pushUndoAction(undoAction);
-    }
-    emit strokesChanged();
-    emit documentModified();
-}
-
 // ===== Undo/Redo System (unified) =====
-
-DocumentViewport::EraserUndoGrouping DocumentViewport::s_eraserUndoGrouping =
-    DocumentViewport::EraserUndoGrouping::PerGesture;
-
-void DocumentViewport::recordEraserUndo(const UndoAction& action)
-{
-    if (m_eraserGestureActive) {
-        m_eraserGestureActions.append(action);
-        return;
-    }
-    pushUndoAction(action);
-}
-
-void DocumentViewport::recordEraserRemoval(int pageIndex, const QVector<VectorStroke>& strokes,
-                                           int layerIndex)
-{
-    UndoAction action;
-    action.type = strokes.size() == 1 ? UndoAction::RemoveStroke : UndoAction::RemoveMultiple;
-    action.layerIndex = layerIndex;
-    for (const VectorStroke& stroke : strokes) {
-        UndoAction::StrokeSegment seg;
-        seg.pageIndex = pageIndex;
-        seg.stroke = stroke;
-        action.segments.append(seg);
-    }
-    recordEraserUndo(action);
-    if (!m_document->isEdgeless()) {
-        emit pageModified(pageIndex);
-        m_ocrDirtyPages.insert(pageIndex);
-    }
-    emit strokesChanged();
-}
-
-void DocumentViewport::cancelEraserGesture(bool commit)
-{
-    m_eraserSweepValid = false;
-    if (commit) {
-        commitEraserGesture();
-        return;
-    }
-    m_eraserGestureActive = false;
-    m_eraserGestureActions.clear();
-    m_eraserGestureSnapshots.clear();
-    m_eraserGesturePartial = false;
-}
-
-void DocumentViewport::beginEraserGesture()
-{
-    // A new press always starts a fresh entry: a gesture left open by a lost
-    // release event must not swallow the next one.
-    m_eraserGestureActions.clear();
-    m_eraserGestureSnapshots.clear();
-    m_eraserGesturePartial = false;
-    m_eraserGestureActive = true;
-}
-
-void DocumentViewport::snapshotLayerForEraserGesture(Page* container, int layerIndex,
-                                                     int pageIndex, Document::TileCoord tile,
-                                                     bool edgeless)
-{
-    if (!container) {
-        return;
-    }
-    for (const EraserLayerSnapshot& snapshot : m_eraserGestureSnapshots) {
-        if (snapshot.edgeless == edgeless && snapshot.pageIndex == pageIndex
-            && snapshot.tile == tile && snapshot.layerIndex == layerIndex) {
-            return;   // Already captured before the first cut into this layer.
-        }
-    }
-
-    VectorLayer* layer = container->layer(layerIndex);
-    if (!layer) {
-        return;
-    }
-
-    EraserLayerSnapshot snapshot;
-    snapshot.layerIndex = layerIndex;
-    snapshot.pageIndex = pageIndex;
-    snapshot.tile = tile;
-    snapshot.edgeless = edgeless;
-    // QVector is implicitly shared: this costs nothing until the layer is
-    // modified, which happens immediately, so it is one copy per pass.
-    snapshot.before = layer->strokes();
-    m_eraserGestureSnapshots.append(snapshot);
-}
-
-UndoAction DocumentViewport::buildErasePartialUndo(
-    const QVector<EraserLayerSnapshot>& snapshots) const
-{
-    // A cut replaces one stroke with several fragments, and further cuts split
-    // those fragments again, so per-event records describe intermediate states
-    // that no longer exist. Diffing each layer against the state captured
-    // before the first cut yields exactly the strokes that disappeared and the
-    // ones that are there now, each with its draw-order slot.
-    UndoAction merged;
-    merged.type = UndoAction::ErasePartial;
-    if (!m_document) {
-        return merged;
-    }
-
-    static const QVector<VectorStroke> kNoStrokes;
-
-    for (const EraserLayerSnapshot& snapshot : snapshots) {
-        // Resolve the container now, by coordinates. An edgeless tile that a
-        // cut left empty has already been freed; its layer is then simply
-        // empty, so every stroke it held counts as removed.
-        Page* container = snapshot.edgeless
-            ? m_document->getTile(snapshot.tile.first, snapshot.tile.second)
-            : m_document->page(snapshot.pageIndex);
-        const VectorLayer* layer = container ? container->layer(snapshot.layerIndex) : nullptr;
-        const QVector<VectorStroke>& after = layer ? layer->strokes() : kNoStrokes;
-
-        QSet<QString> beforeIds;
-        beforeIds.reserve(snapshot.before.size());
-        for (const VectorStroke& stroke : snapshot.before) {
-            beforeIds.insert(stroke.id);
-        }
-        QSet<QString> afterIds;
-        afterIds.reserve(after.size());
-        for (const VectorStroke& stroke : after) {
-            afterIds.insert(stroke.id);
-        }
-
-        for (int i = 0; i < snapshot.before.size(); ++i) {
-            if (afterIds.contains(snapshot.before[i].id)) {
-                continue;
-            }
-            UndoAction::StrokeSegment seg;
-            seg.stroke = snapshot.before[i];
-            seg.pageIndex = snapshot.pageIndex;
-            seg.tileCoord = snapshot.tile;
-            seg.layerIndex = snapshot.layerIndex;
-            seg.zIndex = i;
-            merged.removedSegments.append(seg);
-        }
-        for (int i = 0; i < after.size(); ++i) {
-            if (beforeIds.contains(after[i].id)) {
-                continue;
-            }
-            UndoAction::StrokeSegment seg;
-            seg.stroke = after[i];
-            seg.pageIndex = snapshot.pageIndex;
-            seg.tileCoord = snapshot.tile;
-            seg.layerIndex = snapshot.layerIndex;
-            seg.zIndex = i;
-            merged.addedSegments.append(seg);
-        }
-    }
-
-    if (!merged.removedSegments.isEmpty()) {
-        merged.layerIndex = merged.removedSegments.first().layerIndex;
-    }
-    return merged;
-}
-
-void DocumentViewport::commitEraserGesture()
-{
-    m_eraserGestureActive = false;
-
-    const QVector<UndoAction> actions = std::move(m_eraserGestureActions);
-    m_eraserGestureActions.clear();
-
-    const QVector<EraserLayerSnapshot> snapshots = std::move(m_eraserGestureSnapshots);
-    m_eraserGestureSnapshots.clear();
-    const bool partial = m_eraserGesturePartial;
-    m_eraserGesturePartial = false;
-
-    if (partial) {
-        const UndoAction merged = buildErasePartialUndo(snapshots);
-        if (!merged.removedSegments.isEmpty()) {
-            pushUndoAction(merged);
-        }
-        return;
-    }
-
-    if (actions.isEmpty()) {
-        return;
-    }
-
-    if (s_eraserUndoGrouping == EraserUndoGrouping::PerGesture) {
-        UndoAction merged;
-        for (const UndoAction& action : actions) {
-            // One drag can cross pages whose active layers differ, so every
-            // segment carries its own layer instead of sharing the first one.
-            for (UndoAction::StrokeSegment seg : action.segments) {
-                if (seg.layerIndex < 0) {
-                    seg.layerIndex = action.layerIndex;
-                }
-                merged.segments.append(seg);
-            }
-        }
-        if (merged.segments.isEmpty()) {
-            return;
-        }
-        merged.layerIndex = actions.first().layerIndex;
-        merged.type = merged.segments.size() == 1 ? UndoAction::RemoveStroke
-                                                  : UndoAction::RemoveMultiple;
-        pushUndoAction(merged);
-        return;
-    }
-
-    // PerStroke: one entry per erased stroke, in the order they went.
-    for (const UndoAction& action : actions) {
-        for (const UndoAction::StrokeSegment& seg : action.segments) {
-            UndoAction single;
-            single.type = UndoAction::RemoveStroke;
-            single.layerIndex = action.layerIndex;
-            single.segments.append(seg);
-            pushUndoAction(single);
-        }
-    }
-}
 
 void DocumentViewport::pushUndoAction(const UndoAction& action)
 {
@@ -14772,56 +13062,6 @@ void DocumentViewport::trimUndoStack()
 
 // (undoEdgeless/redoEdgeless/clearEdgelessRedoStack/trimEdgelessUndoStack removed --
 //  all undo/redo is now handled by the unified undo() and redo() below)
-
-QVector<DocumentViewport::TileSegment> DocumentViewport::splitStrokeIntoTileSegments(
-    const QVector<StrokePoint>& points) const
-{
-    QVector<TileSegment> segments;
-    
-    if (points.isEmpty() || !m_document) {
-        return segments;
-    }
-    
-    // Start first segment
-    TileSegment currentSegment;
-    currentSegment.coord = m_document->tileCoordForPoint(points.first().pos);
-    currentSegment.points.append(points.first());
-    
-    // Walk through remaining points, detecting tile boundary crossings
-    for (int i = 1; i < points.size(); ++i) {
-        const StrokePoint& pt = points[i];
-        Document::TileCoord ptTile = m_document->tileCoordForPoint(pt.pos);
-        
-        if (ptTile != currentSegment.coord) {
-            // Tile boundary crossed!
-            // Both segments need the boundary-crossing line segment (prevPt → pt)
-            // so that each segment's cap is covered by the other's stroke body.
-            // (BUG-DRW-004 fix)
-            StrokePoint prevPt = currentSegment.points.last();
-            
-            // End current segment WITH the new point (extends past boundary)
-            currentSegment.points.append(pt);
-            segments.append(currentSegment);
-            
-            // Start new segment with PREVIOUS point (extends before boundary)
-            // Now both tiles have the line segment crossing the boundary
-            currentSegment.coord = ptTile;
-            currentSegment.points.clear();
-            currentSegment.points.append(prevPt);  // Previous point (in old tile)
-            currentSegment.points.append(pt);      // Current point (in new tile)
-        } else {
-            // Same tile, just add point
-            currentSegment.points.append(pt);
-        }
-    }
-    
-    // Don't forget the last segment
-    if (!currentSegment.points.isEmpty()) {
-        segments.append(currentSegment);
-    }
-    
-    return segments;
-}
 
 // ============================================================================
 // Unified undo/redo helpers
@@ -16490,4 +14730,28 @@ void DocumentViewport::emitScrollFractions()
     const ScrollFractions fractions = m_camera.scrollFractions();
     emit horizontalScrollChanged(fractions.horizontal);
     emit verticalScrollChanged(fractions.vertical);
+}
+
+// ===== Pen settings (R1 Phase 4: owned by PenController) =====
+
+QColor DocumentViewport::penColor() const { return m_penTool->penColor(); }
+qreal DocumentViewport::penThickness() const { return m_penTool->penThickness(); }
+qreal DocumentViewport::penMinStrokeWidth() const { return m_penTool->penMinStrokeWidth(); }
+QColor DocumentViewport::markerColor() const { return m_penTool->markerColor(); }
+qreal DocumentViewport::markerThickness() const { return m_penTool->markerThickness(); }
+bool DocumentViewport::straightLineMode() const { return m_penTool->straightLineMode(); }
+
+// ===== Eraser settings (R1 Phase 4: owned by EraserController) =====
+
+qreal DocumentViewport::eraserSize() const { return m_eraserTool->size(); }
+DocumentViewport::EraserMode DocumentViewport::eraserMode() const { return m_eraserTool->mode(); }
+
+void DocumentViewport::setEraserUndoGrouping(EraserUndoGrouping grouping)
+{
+    EraserController::setUndoGrouping(grouping);
+}
+
+DocumentViewport::EraserUndoGrouping DocumentViewport::eraserUndoGrouping()
+{
+    return EraserController::undoGrouping();
 }
