@@ -12,6 +12,7 @@
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
+#include "../viewport/tools/TextBoxController.h"
 #include "DarkModeUtils.h"
 #include "Document.h"
 #include "ObjectConstraints.h"
@@ -1872,17 +1873,17 @@ public:
         viewport.m_objectTool->m_selectedObjects = {textBox};
         textBox->rotation = 0.0;
         const QRectF bounds = viewport.m_objectTool->objectBoundsInViewport(textBox);
-        if (!viewport.hasActiveInlineTextEdit()
-            || !viewport.m_inlineTextBoxEditor
+        if (!viewport.m_textBoxes->hasActiveInlineTextEdit()
+            || !viewport.m_textBoxes->m_inlineTextBoxEditor
             || viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(bounds.left(), bounds.center().y()))
                 != DocumentViewport::HandleHit::None) {
             printf("FAILED: new text box did not enter handle-free inline editing\n");
             return false;
         }
-        viewport.handleInlineTextSourceChanged(QStringLiteral("Text"));
+        viewport.m_textBoxes->handleInlineTextSourceChanged(QStringLiteral("Text"));
         viewport.commitInlineTextEdit();
-        if (viewport.hasActiveInlineTextEdit() || !viewport.canUndo()) {
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit() || !viewport.canUndo()) {
             printf("FAILED: new text box edit did not commit one insert action\n");
             return false;
         }
@@ -2202,7 +2203,7 @@ public:
         auto* box = page->objects.empty()
             ? nullptr
             : dynamic_cast<TextBoxObject*>(page->objects.back().get());
-        if (!box || !viewport.hasActiveInlineTextEdit()
+        if (!box || !viewport.m_textBoxes->hasActiveInlineTextEdit()
             || !viewport.m_undoStack.isEmpty())
             return fail("new box was not a deferred inline session");
 
@@ -2210,7 +2211,7 @@ public:
         const qreal initialHeight = box->size.height();
         const QString initialSource =
             QStringLiteral("# Heading\nFirst line\nSecond line");
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             initialSource);
         if (box->text != initialSource
             || box->size.height() <= initialHeight)
@@ -2220,31 +2221,31 @@ public:
             return fail("live keystrokes emitted commit invalidation");
 
         const QRect editorGeometry =
-            viewport.m_inlineTextBoxEditor->geometry();
+            viewport.m_textBoxes->m_inlineTextBoxEditor->geometry();
         box->rotation = 18.0;
-        viewport.updateInlineTextEditorGeometry();
+        viewport.m_textBoxes->updateInlineTextEditorGeometry();
         const QRect rotatedGeometry =
-            viewport.m_inlineTextBoxEditor->geometry();
+            viewport.m_textBoxes->m_inlineTextBoxEditor->geometry();
         viewport.setZoomLevel(1.25);
         if (rotatedGeometry == editorGeometry
-            || viewport.m_inlineTextBoxEditor->geometry()
+            || viewport.m_textBoxes->m_inlineTextBoxEditor->geometry()
                 == rotatedGeometry)
             return fail("editor geometry did not track rotation/zoom");
 
         const QString beforeLocalUndo = box->text;
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral(" extra"));
-        viewport.m_inlineTextBoxEditor->editor()->undo();
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->undo();
         if (box->text != beforeLocalUndo
-            || !viewport.hasActiveInlineTextEdit())
+            || !viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("local editor undo escaped the edit session");
 
         QKeyEvent commitKey(
             QEvent::KeyPress, Qt::Key_Return,
             Qt::ControlModifier);
         QApplication::sendEvent(
-            viewport.m_inlineTextBoxEditor->editor(), &commitKey);
-        if (viewport.hasActiveInlineTextEdit()
+            viewport.m_textBoxes->m_inlineTextBoxEditor->editor(), &commitKey);
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || viewport.m_undoStack.size() != 1
             || viewport.m_undoStack.top().type
                 != UndoAction::ObjectInsert
@@ -2263,9 +2264,9 @@ public:
 
         const TextBoxState editStart = box->captureState();
         viewport.startInlineTextEdit(box, false);
-        viewport.m_inlineTextBoxEditor->editor()->moveCursor(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->moveCursor(
             QTextCursor::End);
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral("\nThird line"));
         const TextBoxState editEnd = box->captureState();
         documentSpy.clear();
@@ -2281,12 +2282,12 @@ public:
             return fail("existing edit was not one full-state transaction");
         viewport.undo();
         box = dynamic_cast<TextBoxObject*>(page->objectById(boxId));
-        if (!box || !DocumentViewport::textBoxStatesEqual(
+        if (!box || !TextBoxController::textBoxStatesEqual(
                         box->captureState(), editStart))
             return fail("text edit undo did not restore full state");
         viewport.redo();
         box = dynamic_cast<TextBoxObject*>(page->objectById(boxId));
-        if (!box || !DocumentViewport::textBoxStatesEqual(
+        if (!box || !TextBoxController::textBoxStatesEqual(
                         box->captureState(), editEnd))
             return fail("text edit redo did not restore full state");
 
@@ -2295,25 +2296,25 @@ public:
             page->size.height() - box->size.height());
         const TextBoxState overflowStart = box->captureState();
         viewport.startInlineTextEdit(box, false);
-        auto* editor = viewport.m_inlineTextBoxEditor->editor();
+        auto* editor = viewport.m_textBoxes->m_inlineTextBoxEditor->editor();
         editor->moveCursor(QTextCursor::End);
         const int caretBeforeReject =
             editor->textCursor().position();
         editor->insertPlainText(
             QStringLiteral("\nRejected line\nRejected line"));
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), overflowStart)
             || editor->toPlainText() != overflowStart.text
             || editor->textCursor().position()
                 != caretBeforeReject
             || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
             return fail("paged overflow was not rejected atomically");
-        viewport.cancelInlineTextEdit();
+        viewport.m_textBoxes->cancelInlineTextEdit();
 
         viewport.startInlineTextEdit(box, false);
-        viewport.m_inlineTextBoxEditor->editor()->moveCursor(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->moveCursor(
             QTextCursor::End);
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral(" outside"));
         const QPointF outsidePoint(2.0, 2.0);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -2327,7 +2328,7 @@ public:
             Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
 #endif
         viewport.mousePressEvent(&outsidePress);
-        if (viewport.hasActiveInlineTextEdit()
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || viewport.m_undoStack.top().type
                 != UndoAction::ObjectTextEdit)
             return fail("outside canvas click did not commit");
@@ -2342,8 +2343,8 @@ public:
         viewport.startInlineTextEdit(legacyRaw, false);
         if (!legacyRaw->usesCurrentLayout())
             return fail("legacy box did not upgrade on edit entry");
-        viewport.cancelInlineTextEdit();
-        if (!DocumentViewport::textBoxStatesEqual(
+        viewport.m_textBoxes->cancelInlineTextEdit();
+        if (!TextBoxController::textBoxStatesEqual(
                 legacyRaw->captureState(), legacyStart))
             return fail("legacy edit cancellation did not restore version 0");
 
@@ -2356,7 +2357,7 @@ public:
         QKeyEvent cancelKey(
             QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(
-            viewport.m_inlineTextBoxEditor->editor(), &cancelKey);
+            viewport.m_textBoxes->m_inlineTextBoxEditor->editor(), &cancelKey);
         if (static_cast<int>(page->objects.size())
                 != objectCountBeforeEmpty
             || viewport.m_undoStack.size()
@@ -2366,12 +2367,12 @@ public:
         box = dynamic_cast<TextBoxObject*>(page->objectById(boxId));
         viewport.m_objectTool->m_selectedObjects = {box};
         viewport.startInlineTextEdit(box, false);
-        viewport.m_inlineTextBoxEditor->editor()->moveCursor(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->moveCursor(
             QTextCursor::End);
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral(" draft"));
         viewport.m_objectTool->deleteSelectedObjects();
-        if (viewport.hasActiveInlineTextEdit()
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || page->objectById(boxId)
             || viewport.m_undoStack.top().type
                 != UndoAction::ObjectDelete)
@@ -2383,12 +2384,12 @@ public:
 
         viewport.setCurrentTool(ToolType::ObjectSelect);
         viewport.startInlineTextEdit(box, false);
-        viewport.m_inlineTextBoxEditor->editor()->moveCursor(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->moveCursor(
             QTextCursor::End);
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral(" tool"));
         viewport.setCurrentTool(ToolType::Pen);
-        if (viewport.hasActiveInlineTextEdit()
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || !box->text.endsWith(QStringLiteral(" tool"))
             || viewport.m_undoStack.top().type
                 != UndoAction::ObjectTextEdit)
@@ -2400,15 +2401,15 @@ public:
         OcrTextObject* ocrRaw = ocr.get();
         page->addObject(std::move(ocr));
         viewport.startInlineTextEdit(ocrRaw, false);
-        if (viewport.hasActiveInlineTextEdit())
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("OCR object entered user inline editor");
 
         viewport.m_objectTool->m_selectedObjects.clear();
         viewport.startInlineTextEdit(box, false);
         page->removeObject(boxId);
-        viewport.handleInlineTextSourceChanged(
+        viewport.m_textBoxes->handleInlineTextSourceChanged(
             QStringLiteral("stale target"));
-        if (viewport.hasActiveInlineTextEdit())
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("missing target did not tear down safely");
 
         auto edgeless = Document::createNew(
@@ -2416,17 +2417,17 @@ public:
         viewport.setDocument(edgeless.get());
         viewport.createTextBoxAtRect(
             -1, QRectF(20.0, 20.0, 100.0, 1.0), QPointF());
-        auto* tileBox = viewport.resolveInlineTextBox();
+        auto* tileBox = viewport.m_textBoxes->resolveInlineTextBox();
         if (!tileBox)
             return fail("edgeless inline target was not resolvable");
         const QString manyLines =
             QStringLiteral("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl");
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             manyLines);
         if (tileBox->text != manyLines
             || tileBox->size.height() <= initialHeight)
             return fail("edgeless growth was incorrectly capped");
-        viewport.cancelInlineTextEdit();
+        viewport.m_textBoxes->cancelInlineTextEdit();
         viewport.setDocument(nullptr);
 
         printf("PASSED\n");
@@ -2461,12 +2462,12 @@ public:
         page->addObject(std::move(object));
 
         viewport.selectObject(box, false);
-        if (!viewport.m_textBoxFormatBar
-            || viewport.m_textBoxFormatBar->isHidden()
-            || viewport.m_textBoxFormatBar->parentWidget() != &viewport)
+        if (!viewport.m_textBoxes->m_textBoxFormatBar
+            || viewport.m_textBoxes->m_textBoxFormatBar->isHidden()
+            || viewport.m_textBoxes->m_textBoxFormatBar->parentWidget() != &viewport)
             return fail("single user text box did not show owned bar");
         auto* fontControl =
-            viewport.m_textBoxFormatBar
+            viewport.m_textBoxes->m_textBoxFormatBar
                 ->findChild<QFontComboBox*>();
         if (!fontControl || fontControl->count() < 2
             || fontControl->currentFont().family().isEmpty()
@@ -2512,13 +2513,13 @@ public:
         box->fontFamily = alternateFamily;
         viewport.startInlineTextEdit(box, false);
         const QString editedFamily =
-            viewport.m_inlineTextBoxEditor->editor()->font().family();
-        viewport.cancelInlineTextEdit();
+            viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->font().family();
+        viewport.m_textBoxes->cancelInlineTextEdit();
         box->fontFamily.clear();
         viewport.startInlineTextEdit(box, false);
         const QString fallbackFamily =
-            viewport.m_inlineTextBoxEditor->editor()->font().family();
-        viewport.cancelInlineTextEdit();
+            viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->font().family();
+        viewport.m_textBoxes->cancelInlineTextEdit();
         if (editedFamily.compare(alternateFamily, Qt::CaseInsensitive) != 0
             || fallbackFamily.compare(QApplication::font().family(),
                                       Qt::CaseInsensitive) != 0)
@@ -2528,7 +2529,7 @@ public:
         viewport.m_redoStack.clear();
         if (!QRect(8, 8, viewport.width() - 16,
                    viewport.height() - 16)
-                 .contains(viewport.m_textBoxFormatBar->geometry()))
+                 .contains(viewport.m_textBoxes->m_textBoxFormatBar->geometry()))
             return fail("format bar was not clamped to viewport");
 
         // The drag snapshot is the canvas alone. The capture used to hide the
@@ -2536,14 +2537,14 @@ public:
         // child out, so the bar stays live across the capture and its
         // visibility cannot change the result.
         viewport.m_objectTool->captureObjectDragBackground();
-        if (viewport.m_textBoxFormatBar->isHidden()
+        if (viewport.m_textBoxes->m_textBoxFormatBar->isHidden()
             || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull())
             return fail("drag capture disturbed the live format bar");
-        viewport.m_textBoxFormatBar->hide();
+        viewport.m_textBoxes->m_textBoxFormatBar->hide();
         viewport.m_objectTool->m_skipSelectedObjectRendering = true;
         const QPixmap expectedDragBackground = viewport.grabOpaqueViewport();
         viewport.m_objectTool->m_skipSelectedObjectRendering = false;
-        viewport.m_textBoxFormatBar->show();
+        viewport.m_textBoxes->m_textBoxFormatBar->show();
         viewport.updateTextBoxFormatBarGeometry();
         if (viewport.m_objectTool->m_objectDragBackgroundSnapshot.toImage()
                 != expectedDragBackground.toImage())
@@ -2552,16 +2553,16 @@ public:
         viewport.m_objectTool->m_dragObjectRenderedCache = QPixmap();
 
         const QRect initialBarGeometry =
-            viewport.m_textBoxFormatBar->geometry();
+            viewport.m_textBoxes->m_textBoxFormatBar->geometry();
         viewport.setZoomLevel(1.2);
-        if (viewport.m_textBoxFormatBar->geometry()
+        if (viewport.m_textBoxes->m_textBoxFormatBar->geometry()
                 == initialBarGeometry)
             return fail("format bar did not track zoom");
         box->rotation = 25.0;
         viewport.updateTextBoxFormatBarGeometry();
         if (!QRect(8, 8, viewport.width() - 16,
                    viewport.height() - 16)
-                 .contains(viewport.m_textBoxFormatBar->geometry()))
+                 .contains(viewport.m_textBoxes->m_textBoxFormatBar->geometry()))
             return fail("rotated format bar placement overflowed");
 
         const TextBoxState placementState = box->captureState();
@@ -2569,12 +2570,12 @@ public:
         box->position = QPointF(0.0, 0.0);
         box->size = QSizeF(100.0, page->size.height());
         viewport.updateTextBoxFormatBarGeometry();
-        if (viewport.m_textBoxFormatBar->geometry().left()
+        if (viewport.m_textBoxes->m_textBoxFormatBar->geometry().left()
                 < viewport.m_objectTool->objectBoundsInViewport(box).right())
             return fail("format bar did not choose right-side placement");
         box->position.setX(page->size.width() - box->size.width());
         viewport.updateTextBoxFormatBarGeometry();
-        if (viewport.m_textBoxFormatBar->geometry().right()
+        if (viewport.m_textBoxes->m_textBoxFormatBar->geometry().right()
                 > viewport.m_objectTool->objectBoundsInViewport(box).left())
             return fail("format bar did not choose left-side placement");
         box->position = QPointF(0.0, 0.0);
@@ -2582,7 +2583,7 @@ public:
         viewport.updateTextBoxFormatBarGeometry();
         if (!QRect(8, 8, viewport.width() - 16,
                    viewport.height() - 16)
-                 .contains(viewport.m_textBoxFormatBar->geometry()))
+                 .contains(viewport.m_textBoxes->m_textBoxFormatBar->geometry()))
             return fail("least-overflow placement was not clamped");
         box->applyState(placementState);
         viewport.updateTextBoxFormatBarGeometry();
@@ -2590,7 +2591,7 @@ public:
         viewport.updateTextBoxFormatBarGeometry();
         if (!QRect(8, 8, viewport.width() - 16,
                    viewport.height() - 16)
-                 .contains(viewport.m_textBoxFormatBar->geometry()))
+                 .contains(viewport.m_textBoxes->m_textBoxFormatBar->geometry()))
             return fail("narrow viewport did not clamp format bar");
         viewport.resize(1100, 820);
         viewport.updateTextBoxFormatBarGeometry();
@@ -2600,11 +2601,11 @@ public:
         OcrTextObject* ocrRaw = ocr.get();
         page->addObject(std::move(ocr));
         viewport.selectObject(ocrRaw, false);
-        if (!viewport.m_textBoxFormatBar->isHidden())
+        if (!viewport.m_textBoxes->m_textBoxFormatBar->isHidden())
             return fail("OCR object incorrectly showed format bar");
         viewport.selectObject(box, false);
         viewport.selectObject(ocrRaw, true);
-        if (!viewport.m_textBoxFormatBar->isHidden())
+        if (!viewport.m_textBoxes->m_textBoxFormatBar->isHidden())
             return fail("multi-selection incorrectly showed format bar");
         viewport.selectObject(box, false);
 
@@ -2630,25 +2631,25 @@ public:
                     + delta.y() * qCos(radians));
         };
         const QPointF anchoredTop = worldTopLeft(formatStart);
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize, 22.0);
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontFamily,
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize, 22.0);
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontFamily,
             QStringLiteral("Arial"));
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::Alignment,
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::Alignment,
             static_cast<int>(TextAlignment::Right));
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontColor,
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontColor,
             QColor(10, 20, 30));
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::BackgroundColor,
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::BackgroundColor,
             QColor(210, 200, 190, 170));
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::BackgroundOpacity, 91);
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::Border, false);
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::BackgroundOpacity, 91);
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::Border, false);
         if (documentSpy.count() || pageSpy.count()
             || layoutSpy.count() || !viewport.m_undoStack.isEmpty())
             return fail("format previews emitted persistent invalidation");
@@ -2673,40 +2674,40 @@ public:
             || !viewport.m_objectTool->m_pendingThumbnailPages.contains(0))
             return fail("format interaction did not coalesce/invalidate once");
         auto* sizeControl =
-            viewport.m_textBoxFormatBar
+            viewport.m_textBoxes->m_textBoxFormatBar
                 ->findChild<QDoubleSpinBox*>();
         if (!sizeControl
             || qAbs(sizeControl->value() - 22.0) > 0.001)
             return fail("bar controls did not synchronize accepted state");
 
         viewport.undo();
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), formatStart))
             return fail("format undo did not restore complete state");
         viewport.redo();
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), formatEnd))
             return fail("format redo did not restore complete state");
 
         const int undoCount = viewport.m_undoStack.size();
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize, 31.0);
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize, 31.0);
         viewport.finishTextBoxFormatInteraction(false);
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), formatEnd)
             || viewport.m_undoStack.size() != undoCount)
             return fail("cancelled format interaction created history");
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize,
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize,
             formatEnd.fontSize);
         viewport.finishTextBoxFormatInteraction(true);
         if (viewport.m_undoStack.size() != undoCount)
             return fail("net-zero format interaction created history");
 
         auto* opacityControl =
-            viewport.m_textBoxFormatBar->findChild<QSlider*>();
+            viewport.m_textBoxes->m_textBoxFormatBar->findChild<QSlider*>();
         if (!opacityControl)
             return fail("background opacity control was missing");
         const int beforeSliderUndo = viewport.m_undoStack.size();
@@ -2727,7 +2728,7 @@ public:
         viewport.redo();
 
         const auto swatches =
-            viewport.m_textBoxFormatBar
+            viewport.m_textBoxes->m_textBoxFormatBar
                 ->findChildren<ColorPresetButton*>();
         if (swatches.size() != 2)
             return fail("format color controls were missing");
@@ -2752,9 +2753,9 @@ public:
         if (viewport.m_objectTool->m_selectedObjects.size() != 1)
             return fail("swatch click leaked to the canvas selection");
         auto* fontColorDialog =
-            viewport.m_textBoxFormatBar->findChild<QColorDialog*>();
+            viewport.m_textBoxes->m_textBoxFormatBar->findChild<QColorDialog*>();
         if (!fontColorDialog
-            || !viewport.m_textBoxFormatTransaction.active)
+            || !viewport.m_textBoxes->m_textBoxFormatTransaction.active)
             return fail("text color swatch click opened no dialog");
         const QColor pickedFontColor(24, 118, 210);
         fontColorDialog->setCurrentColor(pickedFontColor);
@@ -2765,7 +2766,7 @@ public:
         QApplication::processEvents();
         if (box->fontColor != pickedFontColor
             || viewport.m_undoStack.size() != beforeColorUndo + 1
-            || viewport.m_textBoxFormatTransaction.active)
+            || viewport.m_textBoxes->m_textBoxFormatTransaction.active)
             return fail("accepted text color was not committed once");
         const auto coloredLayout =
             TextBoxObject::buildLayout(box->layoutInput());
@@ -2782,7 +2783,7 @@ public:
         const int keptAlpha = box->backgroundColor.alpha();
         clickSwatch(swatches.at(1));
         auto* backgroundDialog =
-            viewport.m_textBoxFormatBar->findChild<QColorDialog*>();
+            viewport.m_textBoxes->m_textBoxFormatBar->findChild<QColorDialog*>();
         if (!backgroundDialog)
             return fail("background swatch click opened no dialog");
         const QColor pickedBackground(240, 200, 90);
@@ -2801,14 +2802,14 @@ public:
             swatches.first(), "editRequested",
             Qt::DirectConnection);
         QApplication::processEvents();
-        if (!viewport.m_textBoxFormatBar->hasOpenPopup()
-            || !viewport.m_textBoxFormatTransaction.active)
+        if (!viewport.m_textBoxes->m_textBoxFormatBar->hasOpenPopup()
+            || !viewport.m_textBoxes->m_textBoxFormatTransaction.active)
             return fail("color popup did not own a format interaction");
         viewport.selectObject(ocrRaw, false);
         QApplication::processEvents();
-        if (viewport.m_textBoxFormatBar->hasOpenPopup()
-            || viewport.m_textBoxFormatTransaction.active
-            || !viewport.m_textBoxFormatBar->isHidden())
+        if (viewport.m_textBoxes->m_textBoxFormatBar->hasOpenPopup()
+            || viewport.m_textBoxes->m_textBoxFormatTransaction.active
+            || !viewport.m_textBoxes->m_textBoxFormatBar->isHidden())
             return fail("selection replacement did not tear down popup");
         viewport.selectObject(box, false);
 
@@ -2817,11 +2818,11 @@ public:
         box->position.setY(
             page->size.height() - box->size.height());
         const TextBoxState overflowStart = box->captureState();
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize, 144.0);
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize, 144.0);
         viewport.finishTextBoxFormatInteraction(true);
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), overflowStart)
             || viewport.m_undoStack.size() != beforeOverflowUndo
             || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
@@ -2834,15 +2835,15 @@ public:
         pageSpy.clear();
         layoutSpy.clear();
         viewport.startInlineTextEdit(box, false);
-        viewport.m_inlineTextBoxEditor->editor()->moveCursor(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->moveCursor(
             QTextCursor::End);
-        viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
+        viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral("\nInline"));
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize, 19.0);
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::Alignment,
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize, 19.0);
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::Alignment,
             static_cast<int>(TextAlignment::Center));
         viewport.finishTextBoxFormatInteraction(true);
         if (!viewport.m_undoStack.isEmpty()
@@ -2861,11 +2862,11 @@ public:
             || layoutSpy.count() != 1)
             return fail("inline text/format did not merge into one action");
         viewport.undo();
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), inlineStart))
             return fail("merged inline format undo was incomplete");
         viewport.redo();
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), inlineEnd))
             return fail("merged inline format redo was incomplete");
 
@@ -2875,14 +2876,14 @@ public:
         QKeyEvent formatEscape(
             QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(sizeControl, &formatEscape);
-        if (!viewport.hasActiveInlineTextEdit()
+        if (!viewport.m_textBoxes->hasActiveInlineTextEdit()
             || qAbs(box->fontSize - beforeEscapeSize) > 0.001)
             return fail("Escape did not cancel only active formatting");
         QKeyEvent barCommit(
             QEvent::KeyPress, Qt::Key_Return,
             Qt::ControlModifier);
         QApplication::sendEvent(sizeControl, &barCommit);
-        if (viewport.hasActiveInlineTextEdit())
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("Ctrl+Enter from format bar did not commit inline edit");
 
         auto legacy = std::make_unique<TextBoxObject>();
@@ -2893,23 +2894,23 @@ public:
         page->addObject(std::move(legacy));
         viewport.selectObject(legacyRaw, false);
         const TextBoxState legacyStart = legacyRaw->captureState();
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::Border, false);
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::Border, false);
         viewport.finishTextBoxFormatInteraction(false);
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 legacyRaw->captureState(), legacyStart))
             return fail("cancelled legacy format did not restore version 0");
-        viewport.beginTextBoxFormatInteraction();
-        viewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize, 18.0);
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize, 18.0);
         viewport.finishTextBoxFormatInteraction(true);
         if (!legacyRaw->usesCurrentLayout()
             || viewport.m_undoStack.top().objectOldTextBoxState
                    .textLayoutVersion != 0)
             return fail("legacy conversion was not in format undo");
         viewport.undo();
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 legacyRaw->captureState(), legacyStart))
             return fail("legacy format undo did not restore version 0");
 
@@ -2944,10 +2945,10 @@ public:
         TextBoxObject* secondBox = secondObject.get();
         secondDoc->page(0)->addObject(std::move(secondObject));
         secondViewport.selectObject(secondBox, false);
-        if (!secondViewport.m_textBoxFormatBar
-            || secondViewport.m_textBoxFormatBar
-                == viewport.m_textBoxFormatBar
-            || secondViewport.m_textBoxFormatBar->parentWidget()
+        if (!secondViewport.m_textBoxes->m_textBoxFormatBar
+            || secondViewport.m_textBoxes->m_textBoxFormatBar
+                == viewport.m_textBoxes->m_textBoxFormatBar
+            || secondViewport.m_textBoxes->m_textBoxFormatBar->parentWidget()
                 != &secondViewport)
             return fail("split viewports did not isolate format bars");
 
@@ -2969,16 +2970,16 @@ public:
         edgeTile->addObject(std::move(edgeObject));
         const TextBoxState edgeStart = edgeBox->captureState();
         edgeViewport.selectObject(edgeBox, false);
-        edgeViewport.beginTextBoxFormatInteraction();
-        edgeViewport.applyTextBoxFormatPreview(
-            DocumentViewport::TextBoxFormatChange::FontSize, 72.0);
+        edgeViewport.m_textBoxes->beginTextBoxFormatInteraction();
+        edgeViewport.m_textBoxes->applyTextBoxFormatPreview(
+            TextBoxController::TextBoxFormatChange::FontSize, 72.0);
         edgeViewport.finishTextBoxFormatInteraction(true);
         if (edgeBox->fontSize != 72.0
             || edgeBox->size.height() <= edgeStart.size.height()
             || edgeViewport.m_undoStack.size() != 1)
             return fail("edgeless formatting growth was capped");
         edgeViewport.undo();
-        if (!DocumentViewport::textBoxStatesEqual(
+        if (!TextBoxController::textBoxStatesEqual(
                 edgeBox->captureState(), edgeStart))
             return fail("edgeless formatting undo lost state");
 
@@ -3028,7 +3029,7 @@ public:
                 ? dynamic_cast<TextBoxObject*>(page->objects.back().get())
                 : nullptr;
             const QColor backdrop = box ? box->backgroundColor : QColor();
-            viewport.cancelInlineTextEdit();
+            viewport.m_textBoxes->cancelInlineTextEdit();
             return backdrop;
         };
 
@@ -3115,15 +3116,15 @@ public:
         // snapshot rather than leave a live editor over a destroyed page.
         TextBoxObject* onSecondPage = addBox(1, QStringLiteral("Doomed"));
         viewport.startInlineTextEdit(onSecondPage, false);
-        if (!viewport.hasActiveInlineTextEdit())
+        if (!viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("inline edit did not start");
-        viewport.handleInlineTextSourceChanged(
+        viewport.m_textBoxes->handleInlineTextSourceChanged(
             QStringLiteral("Doomed edit"));
         if (!viewport.deletePagesWithUndo({1}))
             return fail("page delete was rejected");
-        if (viewport.hasActiveInlineTextEdit()
-            || (viewport.m_inlineTextBoxEditor
-                && viewport.m_inlineTextBoxEditor->isVisible()))
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit()
+            || (viewport.m_textBoxes->m_inlineTextBoxEditor
+                && viewport.m_textBoxes->m_inlineTextBoxEditor->isVisible()))
             return fail("page delete left the inline editor alive");
         viewport.undo();
         TextBoxObject* restored = nullptr;
@@ -3141,12 +3142,12 @@ public:
         viewport.selectObject(target, false);
         viewport.m_objectTool->m_hoveredObject = target;
         viewport.startInlineTextEdit(target, false);
-        viewport.beginTextBoxFormatInteraction();
+        viewport.m_textBoxes->beginTextBoxFormatInteraction();
         viewport.forgetObject(targetId);
         if (viewport.hasSelectedObjects()
             || viewport.m_objectTool->m_hoveredObject
-            || viewport.hasActiveInlineTextEdit()
-            || viewport.m_textBoxFormatTransaction.active)
+            || viewport.m_textBoxes->hasActiveInlineTextEdit()
+            || viewport.m_textBoxes->m_textBoxFormatTransaction.active)
             return fail("forgetObject left a reference behind");
         doc->page(0)->removeObject(targetId);
 
@@ -3168,14 +3169,14 @@ public:
                                  Qt::NoModifier);
         viewport.mousePressEvent(&rightPress);
         viewport.mouseReleaseEvent(&rightRelease);
-        if (!viewport.hasActiveInlineTextEdit()
-            || !viewport.m_inlineTextBoxEditor)
+        if (!viewport.m_textBoxes->hasActiveInlineTextEdit()
+            || !viewport.m_textBoxes->m_inlineTextBoxEditor)
             return fail("right-button create did not open the inline editor");
         if (!viewport.m_objectTool->m_contextMenuObjectId.isEmpty())
             return fail("creating a box armed an object menu");
 
         QMarkdownTextEdit* createdEditor =
-            viewport.m_inlineTextBoxEditor->editor();
+            viewport.m_textBoxes->m_inlineTextBoxEditor->editor();
         QWidget* editorSurface = createdEditor->viewport();
         // Report the menu instead of popping it up, so the test can count the
         // ones that got through without leaving a stray window behind.
@@ -3218,21 +3219,21 @@ public:
         // padding ring lands on the canvas. It still belongs to the text being
         // edited: it must raise that editor's menu rather than stack a second
         // box on top of the first.
-        TextBoxObject* createdBox = viewport.resolveInlineTextBox();
+        TextBoxObject* createdBox = viewport.m_textBoxes->resolveInlineTextBox();
         if (!createdBox)
             return fail("the created box could not be resolved");
-        viewport.handleInlineTextSourceChanged(QStringLiteral("Typed"));
+        viewport.m_textBoxes->handleInlineTextSourceChanged(QStringLiteral("Typed"));
         const int whileEditing = textBoxCount();
         const QRectF editedBounds =
             viewport.m_objectTool->objectBoundsInViewport(createdBox);
         const QPointF onRing(editedBounds.left() + 2.0,
                              editedBounds.center().y());
         rightClickAt(onRing);
-        if (!viewport.hasActiveInlineTextEdit())
+        if (!viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("right-click on the edited box ended the session");
         if (textBoxCount() != whileEditing)
             return fail("right-click on the edited box created another one");
-        if (!viewport.m_contextMenuTargetsInlineEditor)
+        if (!viewport.m_textBoxes->m_contextMenuTargetsInlineEditor)
             return fail("right-click on the edited box missed the editor");
 
         QContextMenuEvent ringMenu(
@@ -3248,7 +3249,7 @@ public:
         // A box that is not being edited has no text menu to offer, but a
         // right-click still must not stack a new box onto it.
         viewport.commitInlineTextEdit();
-        if (viewport.hasActiveInlineTextEdit())
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("commit left the inline editor open");
         const int committed = textBoxCount();
         viewport.m_objectTool->deselectAllObjects();
@@ -3261,7 +3262,7 @@ public:
         // event would act on rather than popping it up.
         if (viewport.m_objectTool->m_contextMenuObjectId != createdBox->id)
             return fail("right-click on an existing box armed no object menu");
-        viewport.cancelInlineTextEdit();
+        viewport.m_textBoxes->cancelInlineTextEdit();
         viewport.m_objectTool->deselectAllObjects();
 
         // Browsing the font list previews every entry it passes over, so a
@@ -5529,14 +5530,14 @@ public:
         page->addObject(std::move(editObject));
         if (!viewport.convertOcrTextToTextBox(editable, true))
             return fail("conversion with editing was rejected");
-        TextBoxObject* editedBox = viewport.resolveInlineTextBox();
-        if (!viewport.hasActiveInlineTextEdit() || !editedBox
+        TextBoxObject* editedBox = viewport.m_textBoxes->resolveInlineTextBox();
+        if (!viewport.m_textBoxes->hasActiveInlineTextEdit() || !editedBox
             || editedBox->text != QStringLiteral("Editable"))
             return fail("conversion did not start inline editing");
-        if (!viewport.m_textBoxFormatBar
-            || viewport.m_textBoxFormatBar->isHidden())
+        if (!viewport.m_textBoxes->m_textBoxFormatBar
+            || viewport.m_textBoxes->m_textBoxFormatBar->isHidden())
             return fail("converted box did not get the format bar");
-        viewport.cancelInlineTextEdit();
+        viewport.m_textBoxes->cancelInlineTextEdit();
 
         // Edgeless conversion keeps the object on its owning tile.
         auto edgeless = Document::createNew(
@@ -5830,14 +5831,14 @@ public:
         doc->page(0)->addObject(std::move(box));
         viewport.setPanOffset(QPointF(0, 0));
         viewport.startInlineTextEdit(boxRaw, false);
-        if (viewport.m_inlineTextBoxEditor
-            && viewport.m_inlineTextBoxEditor->editor()) {
-            QWidget* deep = viewport.m_inlineTextBoxEditor->editor();
+        if (viewport.m_textBoxes->m_inlineTextBoxEditor
+            && viewport.m_textBoxes->m_inlineTextBoxEditor->editor()) {
+            QWidget* deep = viewport.m_textBoxes->m_inlineTextBoxEditor->editor();
             if (!viewport.pointerOverViewportWidget(
                     deep->mapTo(&viewport, deep->rect().center())))
                 return fail("a widget nested inside an overlay was not excluded");
         }
-        viewport.cancelInlineTextEdit();
+        viewport.m_textBoxes->cancelInlineTextEdit();
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
 
         Page* page = doc->page(0);

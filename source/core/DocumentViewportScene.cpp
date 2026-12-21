@@ -19,6 +19,7 @@
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
+#include "../viewport/tools/TextBoxController.h"
 #include "../viewport/tools/PenController.h"
 
 #include <cmath>
@@ -178,11 +179,7 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
             sc.lassoLayer = lasso.sourceLayerIndex;
         }
 
-        if (m_inlineEditSession.active
-            && m_inlineEditSession.document == m_document
-            && m_inlineEditSession.pageIndex == c.pageIndex) {
-            sc.suppressedTextObjectId = m_inlineEditSession.objectId;
-        }
+        sc.suppressedTextObjectId = m_textBoxes->editedObjectOnPage(m_document, c.pageIndex);
 
         if (page->backgroundType == Page::BackgroundType::PDF) {
             planPdfBackground(sc);
@@ -251,11 +248,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
             sc.tier = chooseRenderTier(c.content->size, fullView.translated(-c.originDoc),
                                        &sc.focusRect);
         }
-        if (m_inlineEditSession.active
-            && m_inlineEditSession.document == m_document
-            && m_inlineEditSession.tileCoord == c.tile) {
-            sc.suppressedTextObjectId = m_inlineEditSession.objectId;
-        }
+        sc.suppressedTextObjectId = m_textBoxes->editedObjectInTile(m_document, c.tile);
         scene.containers.append(std::move(sc));
     }
 

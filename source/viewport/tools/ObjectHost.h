@@ -4,14 +4,14 @@
 // ObjectHost - what the object tools still need from the viewport (R1 Phase 6)
 // ============================================================================
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md).
-// ObjectSelectController (Task 6.1) works with text boxes, links and highlight
-// annotations whose own code has not left the viewport yet: the inline editor
-// and format bar (Task 6.2), the link bar, link creation and position pairing
-// (Task 6.3), and the Highlighter's adjust mode and OCR cache (Task 6.4). This
-// lists exactly those calls, so the remaining coupling stays visible; each
-// later task moves its group to the controller that takes it over.
+// The object tools work with each other and with code still in the viewport:
+// ObjectSelectController (Task 6.1) needs text boxes (TextBoxController, Task
+// 6.2), the link bar, link creation and position pairing (Task 6.3), and the
+// Highlighter's adjust mode and OCR cache (Task 6.4). This lists exactly those
+// calls, so the coupling stays visible.
 //
-// DocumentViewport implements it privately.
+// DocumentViewport implements it privately: groups whose code has moved are
+// forwarded to the controller that owns them, the rest are still its own.
 // ============================================================================
 
 #include "../../core/Document.h"  // Document::TileCoord
@@ -23,6 +23,7 @@
 
 class InsertedObject;
 class LinkObject;
+class QWidget;
 class Page;
 class TextBoxObject;
 struct TextBoxState;
@@ -46,7 +47,13 @@ public:
     virtual void pushObjectInsertUndo(InsertedObject* obj, int pageIndex = -1,
                                       Document::TileCoord tileCoord = {0, 0}) = 0;
 
-    // ----- Text boxes (Task 6.2) -----
+    // ----- Viewport helpers -----
+    /// Background a new text box gets on @p page (paper colour, dark mode).
+    virtual QColor textBackdropForPage(const Page* page) const = 0;
+    /// Position a floating bar (format bar, link bar) next to @p anchorRect.
+    virtual void placeFloatingBar(QWidget* bar, const QRectF& anchorRect) = 0;
+
+    // ----- Text boxes (TextBoxController, Task 6.2) -----
     virtual void closeTextBoxFormatPopups(bool acceptPreview) = 0;
     virtual void finishTextBoxFormatInteraction(bool accept) = 0;
     virtual void updateTextBoxFormatBarGeometry() = 0;

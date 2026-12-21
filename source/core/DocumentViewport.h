@@ -58,16 +58,15 @@ class QContextMenuEvent;
 class QMenu;
 class ActionBarButton;
 class ImageObject;
-class InlineTextBoxEditor;
 class LinkObjectBar;
 class OcrTextObject;
-class TextBoxFormatBar;
 class LegacyToolController;
 class PanController;
 class PenController;
 class EraserController;
 class LassoController;
 class ObjectSelectController;
+class TextBoxController;
 
 
 #include <QWidget>
@@ -708,12 +707,6 @@ public:
     
     void pushObjectInsertUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0}) override;
-    void pushObjectTextEditUndo(
-        TextBoxObject* obj, const TextBoxState& oldState,
-        const TextBoxState& newState, int pageIndex,
-        Document::TileCoord oldTile = {0, 0},
-        Document::TileCoord newTile = {0, 0});
-
     /**
      * @brief Record one Adjust session's net change to an annotation's region.
      *
@@ -1073,13 +1066,10 @@ public:
      */
     bool hasSelectedObjects() const;
 
-    bool hasActiveInlineTextEdit() const;
     bool inlineTextEditorHasFocus() const;
     bool textBoxFormatBarHasFocus() const;
     bool linkObjectBarHasFocus() const;
     void commitInlineTextEdit() override;
-    void cancelInlineTextEdit();
-
     // ===== Highlight Adjust mode (stage 3) =====
 
     /// True while a highlight's text range is being re-ranged.
@@ -1512,7 +1502,7 @@ public:
      * a dark one opened by day still has dark pages. Reading the page instead
      * of the live theme keeps the box from becoming a slab on either.
      */
-    QColor textBackdropForPage(const Page* page) const;
+    QColor textBackdropForPage(const Page* page) const override;
 
     /**
      * @brief The paper color a page will actually show on screen.
@@ -1526,28 +1516,6 @@ public:
      * yet disagrees with the pages around it.
      */
     QColor paperColorForPage(const Page* page) const;
-
-    struct InlineTextEditSession {
-        Document* document = nullptr;
-        QString objectId;
-        int pageIndex = -1;
-        Document::TileCoord tileCoord = {0, 0};
-        TextBoxState startState;
-        TextBoxState lastAcceptedState;
-        bool active = false;
-        bool newBox = false;
-
-        void clear() {
-            document = nullptr;
-            objectId.clear();
-            pageIndex = -1;
-            tileCoord = {0, 0};
-            startState = TextBoxState();
-            lastAcceptedState = TextBoxState();
-            active = false;
-            newBox = false;
-        }
-    };
 
     /**
      * @brief Find the page/tile holding @p objectId in the current document.
@@ -1563,18 +1531,6 @@ public:
                            Document::TileCoord tileCoord);
 
     void startInlineTextEdit(TextBoxObject* textBox, bool newBox) override;
-    TextBoxObject* resolveInlineTextBox() const;
-
-    /**
-     * @brief Does @p viewportPos fall on the text box currently being edited?
-     *
-     * The editor widget only covers the text area, so the box's padding and
-     * border still belong to the canvas. Treating that ring as part of the
-     * editor keeps a right-click anywhere on the box from committing the
-     * session before its context menu can open.
-     */
-    bool inlineEditTargetContains(const QPointF& viewportPos) const;
-
     /**
      * @brief The menu for the object under a right-click.
      *
@@ -1620,19 +1576,11 @@ public:
     /// Make @p annotation the selection, dropping any text selection first.
     /// Shared by Highlighter tap-to-select and the right-click menu.
     void selectAnnotation(LinkObject* annotation);
-    QRectF inlineTextEditorRect(TextBoxObject* textBox) const;
-    void updateInlineTextEditorGeometry();
-    void handleInlineTextSourceChanged(const QString& source);
     void endInlineTextEdit(bool commit, bool targetBeingDeleted = false) override;
-    void removeUncommittedInlineTextBox();
-    void markInlineTextEditCommitted();
-    static bool textBoxStatesEqual(const TextBoxState& lhs,
-                                   const TextBoxState& rhs);
-
     /**
      * @brief One Adjust session: re-ranging a highlight's covered text.
      *
-     * Coalesces undo the same way InlineTextEditSession does. Every gesture
+     * Coalesces undo the way the inline text edit session does. Every gesture
      * commits into the object on release so the mark tracks the finger, but no
      * undo entry is pushed until the session ends; iterative fiddling, which is
      * how people actually adjust a highlight, therefore costs one entry rather
@@ -1781,46 +1729,6 @@ public:
     /// Viewport pixels of travel before an Adjust gesture counts as a drag.
     static constexpr qreal ADJUST_TAP_SLOP = 6.0;
 
-    enum class TextBoxFormatChange {
-        FontSize,
-        FontFamily,
-        Alignment,
-        FontColor,
-        BackgroundColor,
-        BackgroundOpacity,
-        Border
-    };
-
-    struct TextBoxFormatTransaction {
-        Document* document = nullptr;
-        QString objectId;
-        int pageIndex = -1;
-        Document::TileCoord tileCoord = {0, 0};
-        TextBoxState startState;
-        TextBoxState lastAcceptedState;
-        QRectF dirtyViewport;
-        bool active = false;
-        bool attachedToInlineEdit = false;
-
-        void clear() {
-            document = nullptr;
-            objectId.clear();
-            pageIndex = -1;
-            tileCoord = {0, 0};
-            startState = TextBoxState();
-            lastAcceptedState = TextBoxState();
-            dirtyViewport = QRectF();
-            active = false;
-            attachedToInlineEdit = false;
-        }
-    };
-
-    TextBoxObject* selectedTextBoxForFormatting() const;
-    TextBoxObject* resolveTextBoxFormatTarget() const;
-    bool locateTextBoxObject(TextBoxObject* textBox, int& pageIndex,
-                             Document::TileCoord& tileCoord) const;
-    void ensureTextBoxFormatBar();
-    void syncTextBoxFormatBar();
     /**
      * @brief Whether a viewport point belongs to one of the child widgets the
      *        viewport floats over its canvas.
@@ -1862,7 +1770,7 @@ public:
      * and clamps it inside the viewport. Shared by the text box format bar and
      * the LinkObject bar.
      */
-    void placeFloatingBar(QWidget* bar, const QRectF& anchorRect);
+    void placeFloatingBar(QWidget* bar, const QRectF& anchorRect) override;
 
     LinkObject* selectedLinkForBar() const override;
 
@@ -1890,16 +1798,8 @@ public:
                                       const HighlightRegion& oldRegion,
                                       const QColor& oldIconColor);
 
-    void beginTextBoxFormatInteraction();
-    void applyTextBoxFormatPreview(TextBoxFormatChange change,
-                                   const QVariant& value);
     void finishTextBoxFormatInteraction(bool accept) override;
     void closeTextBoxFormatPopups(bool acceptPreview) override;
-    void markTextBoxFormatCommitted(int pageIndex,
-                                    Document::TileCoord tileCoord);
-    static void preserveTextBoxTopAnchor(const TextBoxState& previous,
-                                         TextBoxState& candidate);
-
     bool textBoxGeometryProposalAllowed(const TextBoxState& oldState,
                                         const TextBoxState& proposedState,
                                         int pageIndex) const override;
@@ -2907,8 +2807,6 @@ private:
     
     // ===== Object Selection (Phase O2) =====
     
-    InlineTextBoxEditor* m_inlineTextBoxEditor = nullptr;
-    InlineTextEditSession m_inlineEditSession;
     AdjustSession m_adjustSession;
     PositionLinkPairing m_positionPairing;
     /**
@@ -2922,14 +2820,6 @@ private:
     QPointF m_adjustGestureStart;
     /// True until the Adjust gesture moves far enough to count as a drag.
     bool m_adjustGestureIsTap = false;
-    bool m_revertingInlineText = false;
-    /// Set on a right-press that landed on the box being edited, so the
-    /// context menu that follows opens the editor's menu instead of the
-    /// canvas one. Creating a box can never set it: at press time the click
-    /// was on bare page.
-    bool m_contextMenuTargetsInlineEditor = false;
-    TextBoxFormatBar* m_textBoxFormatBar = nullptr;
-    TextBoxFormatTransaction m_textBoxFormatTransaction;
     /// Floating controls for the selected LinkObject (color, description, 3
     /// slots). Created lazily, one per viewport, and anchored to the object.
     LinkObjectBar* m_linkObjectBar = nullptr;
@@ -3571,6 +3461,7 @@ private:
     std::unique_ptr<EraserController> m_eraserTool;
     std::unique_ptr<LassoController> m_lassoTool;
     std::unique_ptr<ObjectSelectController> m_objectTool;
+    std::unique_ptr<TextBoxController> m_textBoxes;  ///< Not a tool: text box editing (R1 Task 6.2)
     ToolController* m_pointerOwner = nullptr;  ///< Controller of the sequence in flight
 
     ToolController* controllerFor(ToolType tool) const;

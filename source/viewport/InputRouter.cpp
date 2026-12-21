@@ -9,6 +9,7 @@
 #include "../core/DocumentViewport.h"
 #include "../core/TouchGestureHandler.h"
 #include "tools/PanController.h"
+#include "tools/TextBoxController.h"
 #include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
 
 #include <QDateTime>
@@ -238,7 +239,7 @@ void InputRouter::mouseRelease(QMouseEvent* event)
 
     // The matching press was claimed for the inline editor; this release only
     // exists to carry the context menu that follows it.
-    if (alternateButton && m_host.m_contextMenuTargetsInlineEditor) {
+    if (alternateButton && m_host.m_textBoxes->contextMenuTargetsInlineEditor()) {
         event->accept();
         return;
     }

@@ -14,6 +14,7 @@
 #include "tools/EraserController.h"
 #include "tools/LassoController.h"
 #include "tools/ObjectSelectController.h"
+#include "tools/TextBoxController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
 #include "../core/Document.h"
@@ -21,6 +22,7 @@
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
+#include "../objects/TextBoxObject.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -53,6 +55,10 @@ public:
             {"objects: mode signals carry the new mode", testObjectModeSignals},
             {"objects: page refreshes wait for the selection to drop", testObjectDeferredPages},
             {"objects: a removed object leaves selection and hover", testObjectRelease},
+            {"text boxes: a fresh controller has the viewport's dark mode", testTextBoxDarkMode},
+            {"text boxes: the box being edited is left out of its page", testTextBoxSuppressed},
+            {"text boxes: editor signals stop when the controller goes", testTextBoxDisconnect},
+            {"text boxes: deleting the edited box ends the edit, no commit", testTextBoxGoingAway},
         };
         int passed = 0;
         int failed = 0;
@@ -753,6 +759,94 @@ private:
                   && objects.hoveredObject() == nullptr,
               "released from selection and hover");
         check(!objects.releaseObject(obj), "a second release changes nothing");
+        return true;
+    }
+
+    // ----- Text boxes -----
+
+    static TextBoxObject* addTextBox(Fixture& f, QPointF pos, int page = 0)
+    {
+        auto box = std::make_unique<TextBoxObject>();
+        box->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+        box->fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
+        box->text = QStringLiteral("hello");
+        box->position = pos;
+        box->reflowToWidth(160.0);
+        TextBoxObject* raw = box.get();
+        f.doc->page(page)->addObject(std::move(box));
+        return raw;
+    }
+
+    static bool testTextBoxDarkMode()
+    {
+        Fixture f;
+        check(f.view->m_textBoxes->m_isDarkMode == f.view->m_isDarkMode,
+              "the controller starts with the viewport's theme");
+        f.view->setDarkMode(!f.view->m_isDarkMode);
+        check(f.view->m_textBoxes->m_isDarkMode == f.view->m_isDarkMode, "and follows it");
+        return true;
+    }
+
+    static bool testTextBoxSuppressed()
+    {
+        Fixture f(2);
+        TextBoxObject* box = addTextBox(f, QPointF(100, 100));
+        f.view->show();
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->startInlineTextEdit(box, false);
+        TextBoxController& boxes = *f.view->m_textBoxes;
+        check(boxes.inlineEditActive(), "editing");
+        check(boxes.editedObjectOnPage(f.doc.get(), 0) == box->id
+                  && boxes.editedObjectOnPage(f.doc.get(), 1).isEmpty(),
+              "edited on page 0 only");
+        CanvasScene scene;
+        ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
+        f.view->buildScene(scene, f.view->rect(), sampler);
+        bool suppressed = false;
+        for (const SceneContainer& sc : scene.containers) {
+            if (sc.container.pageIndex == 0) {
+                suppressed = (sc.suppressedTextObjectId == box->id);
+            }
+        }
+        check(suppressed, "page 0 leaves the edited box to the editor");
+        f.view->m_textBoxes->cancelInlineTextEdit();
+        check(!boxes.inlineEditActive(), "cancelled");
+        return true;
+    }
+
+    static bool testTextBoxDisconnect()
+    {
+        Fixture f;
+        TextBoxObject* box = addTextBox(f, QPointF(100, 100));
+        f.view->show();
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->startInlineTextEdit(box, false);
+        const QList<QMetaObject::Connection> connections = f.view->m_textBoxes->m_widgetConnections;
+        check(!connections.isEmpty(), "the editor is connected");
+        f.view->m_textBoxes->m_inlineEditSession.clear();  // nothing to commit on teardown
+        f.view->m_textBoxes.reset();
+        bool allCut = true;
+        for (const QMetaObject::Connection& c : connections) {
+            if (QObject::disconnect(c)) allCut = false;  // true means it was still live
+        }
+        check(allCut, "every editor connection was cut with the controller");
+        f.view->m_textBoxes = std::make_unique<TextBoxController>(
+            f.view->services(), f.view->objectHost(), *f.view->m_objectTool);
+        return true;
+    }
+
+    static bool testTextBoxGoingAway()
+    {
+        Fixture f;
+        TextBoxObject* box = addTextBox(f, QPointF(100, 100));
+        f.view->show();
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->startInlineTextEdit(box, false);
+        const int undoBefore = f.view->m_undoStack.size();
+        box->text = QStringLiteral("changed, never committed");
+        f.view->m_textBoxes->objectGoingAway(box->id);
+        check(!f.view->m_textBoxes->inlineEditActive(), "the edit ended");
+        check(f.view->m_undoStack.size() == undoBefore, "and pushed no undo entry");
         return true;
     }
 };
