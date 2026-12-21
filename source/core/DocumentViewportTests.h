@@ -11,6 +11,7 @@
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LassoController.h"
+#include "../viewport/tools/ObjectSelectController.h"
 #include "DarkModeUtils.h"
 #include "Document.h"
 #include "ObjectConstraints.h"
@@ -1167,28 +1168,28 @@ public:
 
         viewport.setCurrentTool(ToolType::ObjectSelect);
         viewport.selectObject(imageRaw, false);
-        if (viewport.m_selectedObjects.isEmpty())
+        if (viewport.m_objectTool->m_selectedObjects.isEmpty())
             return fail("object was not selected for the tap test");
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, farOffPage));
         if (!viewport.m_input.m_offPagePanArmed)
             return fail("off-page press under ObjectSelect did not arm the pan");
         viewport.handlePointerEvent(makeEvent(PointerEvent::Release, farOffPage));
-        if (!viewport.m_selectedObjects.isEmpty())
+        if (!viewport.m_objectTool->m_selectedObjects.isEmpty())
             return fail("off-page tap did not clear the object selection");
 
         // ----- Handles that hang off the page still belong to the tool -----
         viewport.selectObject(imageRaw, false);
-        const QRectF bounds = viewport.objectBoundsInViewport(imageRaw);
+        const QRectF bounds = viewport.m_objectTool->objectBoundsInViewport(imageRaw);
         if (bounds.isEmpty())
             return fail("selected object had no viewport bounds");
-        if (viewport.objectHandleAtPoint(bounds.topLeft())
+        if (viewport.m_objectTool->objectHandleAtPoint(bounds.topLeft())
                 == DocumentViewport::HandleHit::None)
             return fail("object corner was not recognised as a resize handle");
         if (!viewport.toolClaimsOffPagePress(
                 makeEvent(PointerEvent::Press, bounds.topLeft())))
             return fail("resize handle press was not claimed by the tool");
 
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
         viewport.hide();
         viewport.setDocument(nullptr);
         DocumentViewport::setPanOutsidePagesEnabled(savedSetting);
@@ -1207,7 +1208,7 @@ public:
         const auto resolve = [](ActionMode persistent,
                                 PointerEvent::Source source,
                                 Qt::MouseButton button) {
-            return DocumentViewport::effectiveObjectActionModeForPointer(
+            return ObjectSelectController::effectiveObjectActionModeForPointer(
                 persistent, source, button);
         };
 
@@ -1233,24 +1234,24 @@ public:
         }
 
         DocumentViewport viewport;
-        viewport.m_objectActionMode = ActionMode::Select;
+        viewport.m_objectTool->m_objectActionMode = ActionMode::Select;
         PointerEvent press;
         press.type = PointerEvent::Press;
         press.source = PointerEvent::Mouse;
         press.button = Qt::RightButton;
         press.buttons = Qt::RightButton;
-        viewport.beginObjectPointerGesture(press);
+        viewport.m_objectTool->beginObjectPointerGesture(press);
 
-        if (viewport.m_objectGestureActionMode != ActionMode::Create
-            || viewport.m_objectActionMode != ActionMode::Select
-            || viewport.m_objectGestureButton != Qt::RightButton) {
+        if (viewport.m_objectTool->m_objectGestureActionMode != ActionMode::Create
+            || viewport.m_objectTool->m_objectActionMode != ActionMode::Select
+            || viewport.m_objectTool->m_objectGestureButton != Qt::RightButton) {
             printf("FAILED: gesture changed persistent mode or cached wrong state\n");
             return false;
         }
 
-        viewport.resetObjectPointerGesture();
-        if (viewport.m_objectGestureButton != Qt::NoButton
-            || viewport.m_objectActionMode != ActionMode::Select) {
+        viewport.m_objectTool->resetObjectPointerGesture();
+        if (viewport.m_objectTool->m_objectGestureButton != Qt::NoButton
+            || viewport.m_objectTool->m_objectActionMode != ActionMode::Select) {
             printf("FAILED: gesture reset changed persistent mode\n");
             return false;
         }
@@ -1267,60 +1268,60 @@ public:
 
         DocumentViewport viewport;
         viewport.m_currentTool = ToolType::ObjectSelect;
-        viewport.m_objectInsertMode = DocumentViewport::ObjectInsertMode::Text;
-        viewport.m_objectActionMode = DocumentViewport::ObjectActionMode::Create;
+        viewport.m_objectTool->m_objectInsertMode = DocumentViewport::ObjectInsertMode::Text;
+        viewport.m_objectTool->m_objectActionMode = DocumentViewport::ObjectActionMode::Create;
 
         PointerEvent press;
         press.source = PointerEvent::Mouse;
         press.button = Qt::LeftButton;
-        viewport.beginObjectPointerGesture(press);
+        viewport.m_objectTool->beginObjectPointerGesture(press);
         viewport.m_input.m_pointerActive = true;
         viewport.m_input.m_activeSource = PointerEvent::Mouse;
-        viewport.m_isCreatingTextBox = true;
+        viewport.m_objectTool->m_isCreatingTextBox = true;
 
         viewport.setObjectInsertMode(DocumentViewport::ObjectInsertMode::Image);
-        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
-            || viewport.m_objectGestureButton != Qt::NoButton) {
+        if (viewport.m_objectTool->m_isCreatingTextBox || viewport.m_input.m_pointerActive
+            || viewport.m_objectTool->m_objectGestureButton != Qt::NoButton) {
             printf("FAILED: insert-mode change did not cancel text creation\n");
             return false;
         }
 
-        viewport.beginObjectPointerGesture(press);
+        viewport.m_objectTool->beginObjectPointerGesture(press);
         viewport.m_input.m_pointerActive = true;
-        viewport.m_isCreatingTextBox = true;
+        viewport.m_objectTool->m_isCreatingTextBox = true;
         viewport.setObjectActionMode(DocumentViewport::ObjectActionMode::Select);
-        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
-            || viewport.m_objectGestureButton != Qt::NoButton
-            || viewport.m_objectGestureActionMode
+        if (viewport.m_objectTool->m_isCreatingTextBox || viewport.m_input.m_pointerActive
+            || viewport.m_objectTool->m_objectGestureButton != Qt::NoButton
+            || viewport.m_objectTool->m_objectGestureActionMode
                 != DocumentViewport::ObjectActionMode::Select) {
             printf("FAILED: action-mode change did not cancel and resync gesture state\n");
             return false;
         }
 
-        viewport.m_objectActionMode = DocumentViewport::ObjectActionMode::Select;
+        viewport.m_objectTool->m_objectActionMode = DocumentViewport::ObjectActionMode::Select;
         press.button = Qt::RightButton;
-        viewport.beginObjectPointerGesture(press);
+        viewport.m_objectTool->beginObjectPointerGesture(press);
         viewport.m_input.m_pointerActive = true;
         viewport.m_input.m_activeSource = PointerEvent::Mouse;
-        viewport.m_isCreatingTextBox = true;
+        viewport.m_objectTool->m_isCreatingTextBox = true;
 
         PointerEvent mismatchedRelease;
         mismatchedRelease.type = PointerEvent::Release;
         mismatchedRelease.source = PointerEvent::Mouse;
         mismatchedRelease.button = Qt::LeftButton;
         mismatchedRelease.buttons = Qt::RightButton;
-        viewport.handlePointerRelease_ObjectSelect(mismatchedRelease);
-        if (!viewport.m_isCreatingTextBox
-            || viewport.m_objectGestureButton != Qt::RightButton) {
+        viewport.m_objectTool->release(mismatchedRelease);
+        if (!viewport.m_objectTool->m_isCreatingTextBox
+            || viewport.m_objectTool->m_objectGestureButton != Qt::RightButton) {
             printf("FAILED: chord release cancelled while initiating button was held\n");
             return false;
         }
 
         mismatchedRelease.buttons = Qt::NoButton;
-        viewport.handlePointerRelease_ObjectSelect(mismatchedRelease);
-        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
-            || viewport.m_objectGestureButton != Qt::NoButton
-            || viewport.m_objectActionMode != DocumentViewport::ObjectActionMode::Select) {
+        viewport.m_objectTool->release(mismatchedRelease);
+        if (viewport.m_objectTool->m_isCreatingTextBox || viewport.m_input.m_pointerActive
+            || viewport.m_objectTool->m_objectGestureButton != Qt::NoButton
+            || viewport.m_objectTool->m_objectActionMode != DocumentViewport::ObjectActionMode::Select) {
             printf("FAILED: lost initiating release left a stuck gesture\n");
             return false;
         }
@@ -1328,12 +1329,12 @@ public:
         ImageObject object;
         const QPointF originalPosition(25, 40);
         object.position = QPointF(125, 140);
-        viewport.m_selectedObjects.append(&object);
-        viewport.m_objectOriginalPositions.insert(object.id, originalPosition);
-        viewport.m_isDraggingObjects = true;
-        viewport.cancelObjectPointerGesture();
-        if (object.position != originalPosition || viewport.m_isDraggingObjects
-            || viewport.m_selectedObjects.size() != 1) {
+        viewport.m_objectTool->m_selectedObjects.append(&object);
+        viewport.m_objectTool->m_objectOriginalPositions.insert(object.id, originalPosition);
+        viewport.m_objectTool->m_isDraggingObjects = true;
+        viewport.m_objectTool->cancelObjectPointerGesture();
+        if (object.position != originalPosition || viewport.m_objectTool->m_isDraggingObjects
+            || viewport.m_objectTool->m_selectedObjects.size() != 1) {
             printf("FAILED: drag cancellation did not restore position and selection\n");
             return false;
         }
@@ -1343,37 +1344,37 @@ public:
         object.position = QPointF(300, 400);
         object.size = QSizeF(500, 600);
         object.rotation = 70.0;
-        viewport.m_resizeOriginalPosition = originalPosition;
-        viewport.m_resizeOriginalSize = originalSize;
-        viewport.m_resizeOriginalRotation = originalRotation;
-        viewport.m_isResizingObject = true;
-        viewport.cancelObjectPointerGesture();
+        viewport.m_objectTool->m_resizeOriginalPosition = originalPosition;
+        viewport.m_objectTool->m_resizeOriginalSize = originalSize;
+        viewport.m_objectTool->m_resizeOriginalRotation = originalRotation;
+        viewport.m_objectTool->m_isResizingObject = true;
+        viewport.m_objectTool->cancelObjectPointerGesture();
         if (object.position != originalPosition || object.size != originalSize
             || !qFuzzyCompare(object.rotation, originalRotation)
-            || viewport.m_isResizingObject) {
+            || viewport.m_objectTool->m_isResizingObject) {
             printf("FAILED: resize cancellation did not restore transform\n");
             return false;
         }
 
         object.position = QPointF(900, 900);
-        viewport.m_objectOriginalPositions.insert(object.id, originalPosition);
-        viewport.m_isDraggingObjects = true;
+        viewport.m_objectTool->m_objectOriginalPositions.insert(object.id, originalPosition);
+        viewport.m_objectTool->m_isDraggingObjects = true;
         viewport.m_input.m_pointerActive = true;
-        viewport.deselectAllObjects();
-        if (object.position != originalPosition || !viewport.m_selectedObjects.isEmpty()
-            || viewport.m_isDraggingObjects || viewport.m_input.m_pointerActive) {
+        viewport.m_objectTool->deselectAllObjects();
+        if (object.position != originalPosition || !viewport.m_objectTool->m_selectedObjects.isEmpty()
+            || viewport.m_objectTool->m_isDraggingObjects || viewport.m_input.m_pointerActive) {
             printf("FAILED: deselection did not roll back the live drag\n");
             return false;
         }
 
-        viewport.beginObjectPointerGesture(press);
+        viewport.m_objectTool->beginObjectPointerGesture(press);
         viewport.m_input.m_pointerActive = true;
         viewport.m_input.m_activeSource = PointerEvent::Mouse;
-        viewport.m_isCreatingTextBox = true;
+        viewport.m_objectTool->m_isCreatingTextBox = true;
         QFocusEvent focusOut(QEvent::FocusOut);
         viewport.focusOutEvent(&focusOut);
-        if (viewport.m_isCreatingTextBox || viewport.m_input.m_pointerActive
-            || viewport.m_objectGestureButton != Qt::NoButton) {
+        if (viewport.m_objectTool->m_isCreatingTextBox || viewport.m_input.m_pointerActive
+            || viewport.m_objectTool->m_objectGestureButton != Qt::NoButton) {
             printf("FAILED: focus loss did not cancel the object gesture\n");
             return false;
         }
@@ -1562,7 +1563,7 @@ public:
         DocumentViewport noDocumentViewport;
         ImageObject unplaceableImage;
         unplaceableImage.setPixmap(QPixmap(100, 100));
-        if (noDocumentViewport.prepareFreshImageForInsertion(unplaceableImage)) {
+        if (noDocumentViewport.m_objectTool->prepareFreshImageForInsertion(unplaceableImage)) {
             printf("FAILED: image preparation should reject missing insertion bounds\n");
             return false;
         }
@@ -1721,7 +1722,7 @@ public:
         DocumentViewport viewport;
         viewport.resize(800, 600);
         viewport.setDocument(undoDoc.get());
-        viewport.insertPreparedImage(decoded, jpegBytes, "jpeg");
+        viewport.m_objectTool->insertPreparedImage(decoded, jpegBytes, "jpeg");
         if (viewport.m_undoStack.isEmpty()
             || viewport.m_undoStack.top().objectImageEncodedData != jpegBytes
             || viewport.m_undoStack.top().objectData.contains("embeddedImageData")) {
@@ -1787,13 +1788,13 @@ public:
         viewport.setDocument(doc.get());
         
         QSizeF docPageSize = doc->pageSizeAt(0);
-        QPointF clamped = viewport.clampObjectPositionToPage(0, QPointF(-50, -50),
+        QPointF clamped = viewport.m_objectTool->clampObjectPositionToPage(0, QPointF(-50, -50),
                                                              QSizeF(40, 40));
         if (clamped != QPointF(0, 0)) {
             printf("FAILED: paged wrapper should clamp to the page origin\n");
             return false;
         }
-        clamped = viewport.clampObjectPositionToPage(
+        clamped = viewport.m_objectTool->clampObjectPositionToPage(
             0, QPointF(docPageSize.width() + 100, 0), QSizeF(40, 40));
         if (!qFuzzyCompare(clamped.x(), docPageSize.width() - 40.0)) {
             printf("FAILED: paged wrapper should clamp to the right edge\n");
@@ -1804,7 +1805,7 @@ public:
         auto edgelessDoc = Document::createNew("Edgeless Test", Document::Mode::Edgeless);
         viewport.setDocument(edgelessDoc.get());
         QPointF farOut(-5000, 9000);
-        if (viewport.clampObjectPositionToPage(0, farOut, QSizeF(40, 40)) != farOut) {
+        if (viewport.m_objectTool->clampObjectPositionToPage(0, farOut, QSizeF(40, 40)) != farOut) {
             printf("FAILED: edgeless mode should not clamp\n");
             return false;
         }
@@ -1824,10 +1825,10 @@ public:
         viewport.setDocument(doc.get());
 
         const QPointF start(300.0, 240.0);
-        const QRectF clickRect = viewport.proposedTextBoxCreationRect(
+        const QRectF clickRect = viewport.m_objectTool->proposedTextBoxCreationRect(
             start, QPointF(start.x() + 2.0, start.y() + 500.0), 0);
         const QRectF clickRectOtherY =
-            viewport.proposedTextBoxCreationRect(
+            viewport.m_objectTool->proposedTextBoxCreationRect(
                 start, QPointF(start.x() + 2.0, start.y() - 500.0), 0);
         if (!qFuzzyCompare(clickRect.width(),
                            TextBoxObject::DEFAULT_CREATION_WIDTH)
@@ -1839,9 +1840,9 @@ public:
             return false;
         }
 
-        const QRectF dragRect = viewport.proposedTextBoxCreationRect(
+        const QRectF dragRect = viewport.m_objectTool->proposedTextBoxCreationRect(
             start, QPointF(570.0, 740.0), 0);
-        const QRectF dragRectOtherY = viewport.proposedTextBoxCreationRect(
+        const QRectF dragRectOtherY = viewport.m_objectTool->proposedTextBoxCreationRect(
             start, QPointF(570.0, -400.0), 0);
         if (!qFuzzyCompare(dragRect.width(), 270.0)
             || !qFuzzyCompare(dragRect.left(), start.x())
@@ -1868,12 +1869,12 @@ public:
             return false;
         }
 
-        viewport.m_selectedObjects = {textBox};
+        viewport.m_objectTool->m_selectedObjects = {textBox};
         textBox->rotation = 0.0;
-        const QRectF bounds = viewport.objectBoundsInViewport(textBox);
+        const QRectF bounds = viewport.m_objectTool->objectBoundsInViewport(textBox);
         if (!viewport.hasActiveInlineTextEdit()
             || !viewport.m_inlineTextBoxEditor
-            || viewport.objectHandleAtPoint(
+            || viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(bounds.left(), bounds.center().y()))
                 != DocumentViewport::HandleHit::None) {
             printf("FAILED: new text box did not enter handle-free inline editing\n");
@@ -1886,16 +1887,16 @@ public:
             return false;
         }
         const QRectF committedBounds =
-            viewport.objectBoundsInViewport(textBox);
-        if (viewport.objectHandleAtPoint(
+            viewport.m_objectTool->objectBoundsInViewport(textBox);
+        if (viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(committedBounds.left(),
                         committedBounds.center().y()))
                 != DocumentViewport::HandleHit::Left
-            || viewport.objectHandleAtPoint(
+            || viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(committedBounds.right(),
                         committedBounds.center().y()))
                 != DocumentViewport::HandleHit::Right
-            || viewport.objectHandleAtPoint(
+            || viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(committedBounds.center().x(),
                         committedBounds.bottom()))
                 != DocumentViewport::HandleHit::None) {
@@ -1908,9 +1909,9 @@ public:
         ocr->size = QSizeF(180.0, 80.0);
         OcrTextObject* ocrRaw = ocr.get();
         page->addObject(std::move(ocr));
-        viewport.m_selectedObjects = {ocrRaw};
-        const QRectF ocrBounds = viewport.objectBoundsInViewport(ocrRaw);
-        if (viewport.objectHandleAtPoint(
+        viewport.m_objectTool->m_selectedObjects = {ocrRaw};
+        const QRectF ocrBounds = viewport.m_objectTool->objectBoundsInViewport(ocrRaw);
+        if (viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(ocrBounds.center().x(), ocrBounds.bottom()))
                 != DocumentViewport::HandleHit::Bottom) {
             printf("FAILED: OCR resize handles changed\n");
@@ -1919,22 +1920,22 @@ public:
 
         auto prepareResize = [&](TextBoxObject* box,
                                  DocumentViewport::HandleHit handle) {
-            viewport.m_selectedObjects = {box};
-            viewport.m_isResizingObject = true;
-            viewport.m_objectResizeHandle = handle;
-            viewport.m_resizeOriginalSize = box->size;
-            viewport.m_resizeOriginalPosition = box->position;
-            viewport.m_resizeOriginalRotation = box->rotation;
-            viewport.m_resizeObjectPageIndex = 0;
-            viewport.m_hasResizeTextBoxState = true;
-            viewport.m_textBoxResizeActivated = false;
-            viewport.m_textBoxResizeChanged = false;
-            viewport.m_resizeOriginalTextBoxState = box->captureState();
-            viewport.m_resizeBaseTextBoxState =
-                viewport.m_resizeOriginalTextBoxState;
-            viewport.m_resizeLastAcceptedTextBoxState =
-                viewport.m_resizeOriginalTextBoxState;
-            viewport.m_resizeObjectDocCenter =
+            viewport.m_objectTool->m_selectedObjects = {box};
+            viewport.m_objectTool->m_isResizingObject = true;
+            viewport.m_objectTool->m_objectResizeHandle = handle;
+            viewport.m_objectTool->m_resizeOriginalSize = box->size;
+            viewport.m_objectTool->m_resizeOriginalPosition = box->position;
+            viewport.m_objectTool->m_resizeOriginalRotation = box->rotation;
+            viewport.m_objectTool->m_resizeObjectPageIndex = 0;
+            viewport.m_objectTool->m_hasResizeTextBoxState = true;
+            viewport.m_objectTool->m_textBoxResizeActivated = false;
+            viewport.m_objectTool->m_textBoxResizeChanged = false;
+            viewport.m_objectTool->m_resizeOriginalTextBoxState = box->captureState();
+            viewport.m_objectTool->m_resizeBaseTextBoxState =
+                viewport.m_objectTool->m_resizeOriginalTextBoxState;
+            viewport.m_objectTool->m_resizeLastAcceptedTextBoxState =
+                viewport.m_objectTool->m_resizeOriginalTextBoxState;
+            viewport.m_objectTool->m_resizeObjectDocCenter =
                 viewport.pagePosition(0) + box->position
                 + QPointF(box->size.width() / 2.0,
                           box->size.height() / 2.0);
@@ -1944,7 +1945,7 @@ public:
             const QPointF delta(localX * qCos(radians),
                                 localX * qSin(radians));
             return viewport.documentToViewport(
-                viewport.m_resizeObjectDocCenter + delta);
+                viewport.m_objectTool->m_resizeObjectDocCenter + delta);
         };
 
         textBox->text = QStringLiteral(
@@ -1954,9 +1955,9 @@ public:
         textBox->reflowToWidth(220.0);
         const TextBoxState beforeResize = textBox->captureState();
         prepareResize(textBox, DocumentViewport::HandleHit::Right);
-        viewport.updateObjectResize(pointerForLocalX(textBox, 190.0));
+        viewport.m_objectTool->updateObjectResize(pointerForLocalX(textBox, 190.0));
         const TextBoxState afterResize = textBox->captureState();
-        if (!viewport.m_textBoxResizeChanged
+        if (!viewport.m_objectTool->m_textBoxResizeChanged
             || !qFuzzyCompare(afterResize.size.width(), 300.0)
             || !qFuzzyCompare(afterResize.fontSize, beforeResize.fontSize)) {
             printf("FAILED: width resize changed font size or wrong width\n");
@@ -1979,7 +1980,7 @@ public:
             return false;
         }
 
-        viewport.cancelObjectPointerGesture();
+        viewport.m_objectTool->cancelObjectPointerGesture();
         if (textBox->captureState().textLayoutVersion
                 != beforeResize.textLayoutVersion
             || textBox->position != beforeResize.position
@@ -2000,13 +2001,13 @@ public:
             ++pageModifiedSignals;
         });
         prepareResize(textBox, DocumentViewport::HandleHit::Right);
-        viewport.updateObjectResize(pointerForLocalX(textBox, 190.0));
+        viewport.m_objectTool->updateObjectResize(pointerForLocalX(textBox, 190.0));
         const TextBoxState committedResize = textBox->captureState();
-        viewport.pushObjectResizeUndo(
+        viewport.m_objectTool->pushObjectResizeUndo(
             textBox, beforeResize.position, beforeResize.size,
             beforeResize.rotation, true, &beforeResize);
-        viewport.m_isResizingObject = false;
-        viewport.m_hasResizeTextBoxState = false;
+        viewport.m_objectTool->m_isResizingObject = false;
+        viewport.m_objectTool->m_hasResizeTextBoxState = false;
         viewport.undo();
         if (textBox->position != beforeResize.position
             || textBox->size != beforeResize.size
@@ -2034,13 +2035,13 @@ public:
         legacy.rotation = 0.0;
         textBox->applyState(legacy);
         prepareResize(textBox, DocumentViewport::HandleHit::Right);
-        viewport.updateObjectResize(pointerForLocalX(textBox, 160.0));
+        viewport.m_objectTool->updateObjectResize(pointerForLocalX(textBox, 160.0));
         if (textBox->textLayoutVersion
             != TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION) {
             printf("FAILED: legacy box did not convert on width resize\n");
             return false;
         }
-        viewport.cancelObjectPointerGesture();
+        viewport.m_objectTool->cancelObjectPointerGesture();
         if (textBox->textLayoutVersion != 0
             || !qFuzzyCompare(textBox->fontSize, legacy.fontSize)
             || textBox->position != legacy.position
@@ -2058,16 +2059,16 @@ public:
             50.0, page->size.height() - textBox->size.height());
         const TextBoxState beforeRejected = textBox->captureState();
         prepareResize(textBox, DocumentViewport::HandleHit::Right);
-        viewport.updateObjectResize(pointerForLocalX(
+        viewport.m_objectTool->updateObjectResize(pointerForLocalX(
             textBox, TextBoxObject::MINIMUM_WIDTH
                 - beforeRejected.size.width() / 2.0));
         if (textBox->position != beforeRejected.position
             || textBox->size != beforeRejected.size
-            || viewport.m_objectGeometryFeedbackText.isEmpty()) {
+            || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty()) {
             printf("FAILED: page-bottom resize was not atomically rejected\n");
             return false;
         }
-        viewport.cancelObjectPointerGesture();
+        viewport.m_objectTool->cancelObjectPointerGesture();
 
         TextBoxState overflowing = beforeRejected;
         overflowing.position.setY(page->size.height()
@@ -2087,7 +2088,7 @@ public:
         auto edgeless =
             Document::createNew("Text edgeless", Document::Mode::Edgeless);
         viewport.setDocument(edgeless.get());
-        const QRectF uncapped = viewport.proposedTextBoxCreationRect(
+        const QRectF uncapped = viewport.m_objectTool->proposedTextBoxCreationRect(
             QPointF(10.0, 20.0), QPointF(5010.0, 9999.0), -1);
         if (!qFuzzyCompare(uncapped.width(), 5000.0)) {
             printf("FAILED: edgeless creation width was capped\n");
@@ -2107,26 +2108,26 @@ public:
         originTile->addObject(std::move(tileText));
         const TextBoxState tileOldState = tileTextRaw->captureState();
 
-        viewport.m_selectedObjects = {tileTextRaw};
-        viewport.m_isResizingObject = true;
-        viewport.m_objectResizeHandle =
+        viewport.m_objectTool->m_selectedObjects = {tileTextRaw};
+        viewport.m_objectTool->m_isResizingObject = true;
+        viewport.m_objectTool->m_objectResizeHandle =
             DocumentViewport::HandleHit::Left;
-        viewport.m_resizeOriginalSize = tileTextRaw->size;
-        viewport.m_resizeOriginalPosition = tileTextRaw->position;
-        viewport.m_resizeOriginalRotation = tileTextRaw->rotation;
-        viewport.m_resizeObjectPageIndex = -1;
-        viewport.m_dragObjectTileCoord = {0, 0};
-        viewport.m_hasResizeTextBoxState = true;
-        viewport.m_textBoxResizeActivated = false;
-        viewport.m_textBoxResizeChanged = false;
-        viewport.m_resizeOriginalTextBoxState = tileOldState;
-        viewport.m_resizeBaseTextBoxState = tileOldState;
-        viewport.m_resizeLastAcceptedTextBoxState = tileOldState;
-        viewport.m_resizeObjectDocCenter =
+        viewport.m_objectTool->m_resizeOriginalSize = tileTextRaw->size;
+        viewport.m_objectTool->m_resizeOriginalPosition = tileTextRaw->position;
+        viewport.m_objectTool->m_resizeOriginalRotation = tileTextRaw->rotation;
+        viewport.m_objectTool->m_resizeObjectPageIndex = -1;
+        viewport.m_objectTool->m_dragObjectTileCoord = {0, 0};
+        viewport.m_objectTool->m_hasResizeTextBoxState = true;
+        viewport.m_objectTool->m_textBoxResizeActivated = false;
+        viewport.m_objectTool->m_textBoxResizeChanged = false;
+        viewport.m_objectTool->m_resizeOriginalTextBoxState = tileOldState;
+        viewport.m_objectTool->m_resizeBaseTextBoxState = tileOldState;
+        viewport.m_objectTool->m_resizeLastAcceptedTextBoxState = tileOldState;
+        viewport.m_objectTool->m_resizeObjectDocCenter =
             tileTextRaw->position
             + QPointF(tileTextRaw->size.width() / 2.0,
                       tileTextRaw->size.height() / 2.0);
-        viewport.updateObjectResize(pointerForLocalX(
+        viewport.m_objectTool->updateObjectResize(pointerForLocalX(
             tileTextRaw,
             tileOldState.size.width() / 2.0
                 - TextBoxObject::MINIMUM_WIDTH));
@@ -2135,7 +2136,7 @@ public:
             printf("FAILED: left resize did not cross tile boundary\n");
             return false;
         }
-        viewport.relocateObjectsToCorrectTiles();
+        viewport.m_objectTool->relocateObjectsToCorrectTiles();
         const auto newTileCoord =
             edgeless->tileCoordForPoint(QPointF(
                 Document::EDGELESS_TILE_SIZE + 1.0, 80.0));
@@ -2146,11 +2147,11 @@ public:
             return false;
         }
         const TextBoxState tileNewState = tileTextRaw->captureState();
-        viewport.pushObjectResizeUndo(
+        viewport.m_objectTool->pushObjectResizeUndo(
             tileTextRaw, tileOldState.position, tileOldState.size,
             tileOldState.rotation, true, &tileOldState);
-        viewport.m_isResizingObject = false;
-        viewport.m_hasResizeTextBoxState = false;
+        viewport.m_objectTool->m_isResizingObject = false;
+        viewport.m_objectTool->m_hasResizeTextBoxState = false;
         viewport.undo();
         originTile = edgeless->getTile(0, 0);
         if (!originTile || !originTile->objectById(tileTextRaw->id)
@@ -2305,7 +2306,7 @@ public:
             || editor->toPlainText() != overflowStart.text
             || editor->textCursor().position()
                 != caretBeforeReject
-            || viewport.m_objectGeometryFeedbackText.isEmpty())
+            || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
             return fail("paged overflow was not rejected atomically");
         viewport.cancelInlineTextEdit();
 
@@ -2363,13 +2364,13 @@ public:
             return fail("empty new-box cancellation created history");
 
         box = dynamic_cast<TextBoxObject*>(page->objectById(boxId));
-        viewport.m_selectedObjects = {box};
+        viewport.m_objectTool->m_selectedObjects = {box};
         viewport.startInlineTextEdit(box, false);
         viewport.m_inlineTextBoxEditor->editor()->moveCursor(
             QTextCursor::End);
         viewport.m_inlineTextBoxEditor->editor()->insertPlainText(
             QStringLiteral(" draft"));
-        viewport.deleteSelectedObjects();
+        viewport.m_objectTool->deleteSelectedObjects();
         if (viewport.hasActiveInlineTextEdit()
             || page->objectById(boxId)
             || viewport.m_undoStack.top().type
@@ -2402,7 +2403,7 @@ public:
         if (viewport.hasActiveInlineTextEdit())
             return fail("OCR object entered user inline editor");
 
-        viewport.m_selectedObjects.clear();
+        viewport.m_objectTool->m_selectedObjects.clear();
         viewport.startInlineTextEdit(box, false);
         page->removeObject(boxId);
         viewport.handleInlineTextSourceChanged(
@@ -2534,21 +2535,21 @@ public:
         // bars by hand to achieve that; grabOpaqueViewport() now leaves every
         // child out, so the bar stays live across the capture and its
         // visibility cannot change the result.
-        viewport.captureObjectDragBackground();
+        viewport.m_objectTool->captureObjectDragBackground();
         if (viewport.m_textBoxFormatBar->isHidden()
-            || viewport.m_objectDragBackgroundSnapshot.isNull())
+            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull())
             return fail("drag capture disturbed the live format bar");
         viewport.m_textBoxFormatBar->hide();
-        viewport.m_skipSelectedObjectRendering = true;
+        viewport.m_objectTool->m_skipSelectedObjectRendering = true;
         const QPixmap expectedDragBackground = viewport.grabOpaqueViewport();
-        viewport.m_skipSelectedObjectRendering = false;
+        viewport.m_objectTool->m_skipSelectedObjectRendering = false;
         viewport.m_textBoxFormatBar->show();
         viewport.updateTextBoxFormatBarGeometry();
-        if (viewport.m_objectDragBackgroundSnapshot.toImage()
+        if (viewport.m_objectTool->m_objectDragBackgroundSnapshot.toImage()
                 != expectedDragBackground.toImage())
             return fail("drag snapshot retained the live format bar");
-        viewport.m_objectDragBackgroundSnapshot = QPixmap();
-        viewport.m_dragObjectRenderedCache = QPixmap();
+        viewport.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
+        viewport.m_objectTool->m_dragObjectRenderedCache = QPixmap();
 
         const QRect initialBarGeometry =
             viewport.m_textBoxFormatBar->geometry();
@@ -2569,12 +2570,12 @@ public:
         box->size = QSizeF(100.0, page->size.height());
         viewport.updateTextBoxFormatBarGeometry();
         if (viewport.m_textBoxFormatBar->geometry().left()
-                < viewport.objectBoundsInViewport(box).right())
+                < viewport.m_objectTool->objectBoundsInViewport(box).right())
             return fail("format bar did not choose right-side placement");
         box->position.setX(page->size.width() - box->size.width());
         viewport.updateTextBoxFormatBarGeometry();
         if (viewport.m_textBoxFormatBar->geometry().right()
-                > viewport.objectBoundsInViewport(box).left())
+                > viewport.m_objectTool->objectBoundsInViewport(box).left())
             return fail("format bar did not choose left-side placement");
         box->position = QPointF(0.0, 0.0);
         box->size = page->size;
@@ -2669,7 +2670,7 @@ public:
             || !viewport.m_undoStack.top().objectHasTextBoxState
             || documentSpy.count() != 1 || pageSpy.count() != 1
             || layoutSpy.count() != 1
-            || !viewport.m_pendingThumbnailPages.contains(0))
+            || !viewport.m_objectTool->m_pendingThumbnailPages.contains(0))
             return fail("format interaction did not coalesce/invalidate once");
         auto* sizeControl =
             viewport.m_textBoxFormatBar
@@ -2748,7 +2749,7 @@ public:
         clickSwatch(swatches.at(0));
         // A press that leaks to the canvas would clear the selection and
         // leave the transaction unowned, which silently drops every preview.
-        if (viewport.m_selectedObjects.size() != 1)
+        if (viewport.m_objectTool->m_selectedObjects.size() != 1)
             return fail("swatch click leaked to the canvas selection");
         auto* fontColorDialog =
             viewport.m_textBoxFormatBar->findChild<QColorDialog*>();
@@ -2823,7 +2824,7 @@ public:
         if (!DocumentViewport::textBoxStatesEqual(
                 box->captureState(), overflowStart)
             || viewport.m_undoStack.size() != beforeOverflowUndo
-            || viewport.m_objectGeometryFeedbackText.isEmpty())
+            || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
             return fail("paged formatting overflow was not atomic");
 
         box->position = QPointF(160.0, 180.0);
@@ -3019,7 +3020,7 @@ public:
 
         auto backdropForPaper = [&](const QColor& paper) {
             doc->page(0)->backgroundColor = paper;
-            const QRectF rect = viewport.proposedTextBoxCreationRect(
+            const QRectF rect = viewport.m_objectTool->proposedTextBoxCreationRect(
                 QPointF(200.0, 200.0), QPointF(200.0, 200.0), 0);
             viewport.createTextBoxAtRect(0, rect, QPointF());
             Page* page = doc->page(0);
@@ -3138,12 +3139,12 @@ public:
         TextBoxObject* target = addBox(0, QStringLiteral("Forget me"));
         const QString targetId = target->id;
         viewport.selectObject(target, false);
-        viewport.m_hoveredObject = target;
+        viewport.m_objectTool->m_hoveredObject = target;
         viewport.startInlineTextEdit(target, false);
         viewport.beginTextBoxFormatInteraction();
         viewport.forgetObject(targetId);
         if (viewport.hasSelectedObjects()
-            || viewport.m_hoveredObject
+            || viewport.m_objectTool->m_hoveredObject
             || viewport.hasActiveInlineTextEdit()
             || viewport.m_textBoxFormatTransaction.active)
             return fail("forgetObject left a reference behind");
@@ -3170,7 +3171,7 @@ public:
         if (!viewport.hasActiveInlineTextEdit()
             || !viewport.m_inlineTextBoxEditor)
             return fail("right-button create did not open the inline editor");
-        if (!viewport.m_contextMenuObjectId.isEmpty())
+        if (!viewport.m_objectTool->m_contextMenuObjectId.isEmpty())
             return fail("creating a box armed an object menu");
 
         QMarkdownTextEdit* createdEditor =
@@ -3223,7 +3224,7 @@ public:
         viewport.handleInlineTextSourceChanged(QStringLiteral("Typed"));
         const int whileEditing = textBoxCount();
         const QRectF editedBounds =
-            viewport.objectBoundsInViewport(createdBox);
+            viewport.m_objectTool->objectBoundsInViewport(createdBox);
         const QPointF onRing(editedBounds.left() + 2.0,
                              editedBounds.center().y());
         rightClickAt(onRing);
@@ -3250,18 +3251,18 @@ public:
         if (viewport.hasActiveInlineTextEdit())
             return fail("commit left the inline editor open");
         const int committed = textBoxCount();
-        viewport.deselectAllObjects();
-        rightClickAt(viewport.objectBoundsInViewport(createdBox).center());
+        viewport.m_objectTool->deselectAllObjects();
+        rightClickAt(viewport.m_objectTool->objectBoundsInViewport(createdBox).center());
         if (textBoxCount() != committed)
             return fail("right-click on an existing box created another one");
-        if (viewport.m_selectedObjects.size() != 1)
+        if (viewport.m_objectTool->m_selectedObjects.size() != 1)
             return fail("right-click on an existing box did not select it");
         // The menu itself is modal, so assert the target the context menu
         // event would act on rather than popping it up.
-        if (viewport.m_contextMenuObjectId != createdBox->id)
+        if (viewport.m_objectTool->m_contextMenuObjectId != createdBox->id)
             return fail("right-click on an existing box armed no object menu");
         viewport.cancelInlineTextEdit();
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
 
         // Browsing the font list previews every entry it passes over, so a
         // popup dismissed without an explicit choice has to roll the preview
@@ -3377,12 +3378,12 @@ public:
         if (viewport.m_linkObjectBar->geometry() == initialGeometry)
             return fail("link bar did not track zoom");
 
-        viewport.captureObjectDragBackground();
+        viewport.m_objectTool->captureObjectDragBackground();
         if (viewport.m_linkObjectBar->isHidden()
-            || viewport.m_objectDragBackgroundSnapshot.isNull())
+            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull())
             return fail("drag capture did not restore the live link bar");
-        viewport.m_objectDragBackgroundSnapshot = QPixmap();
-        viewport.m_dragObjectRenderedCache = QPixmap();
+        viewport.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
+        viewport.m_objectTool->m_dragObjectRenderedCache = QPixmap();
 
         viewport.setZoomLevel(1.0);
         link->position = QPointF(0.0, 0.0);
@@ -3422,7 +3423,7 @@ public:
         viewport.selectObject(ocrRaw, true);
         if (!viewport.m_linkObjectBar->isHidden())
             return fail("multi-selection incorrectly showed the link bar");
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
         if (!viewport.m_linkObjectBar->isHidden())
             return fail("deselecting left the link bar visible");
 
@@ -3438,7 +3439,7 @@ public:
 
         // A multi-line highlight is a single record, so a single Ctrl+Z, and it
         // emits no ink at all.
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
         viewport.m_undoStack.clear();
         viewport.m_redoStack.clear();
         viewport.setCurrentTool(ToolType::Highlighter);
@@ -3486,10 +3487,10 @@ public:
         if (viewport.m_document->maxObjectExtent() < 200)
             return fail("region growth did not widen the object extent");
 
-        if (viewport.m_selectedObjects.size() != 1
-            || viewport.m_selectedObjects.first()->type()
+        if (viewport.m_objectTool->m_selectedObjects.size() != 1
+            || viewport.m_objectTool->m_selectedObjects.first()->type()
                    != QLatin1String("link")
-            || viewport.m_selectedObjects.first() == link)
+            || viewport.m_objectTool->m_selectedObjects.first() == link)
             return fail("highlight commit did not select its own annotation");
         if (viewport.m_linkObjectBar->isHidden())
             return fail("highlight commit did not surface the link bar");
@@ -3577,17 +3578,17 @@ public:
             // no-op for them, and rotating text rects is meaningless.
             viewport.setCurrentTool(ToolType::ObjectSelect);
             viewport.selectObject(edgeMark, false);
-            const QRectF bounds = viewport.objectBoundsInViewport(edgeMark);
+            const QRectF bounds = viewport.m_objectTool->objectBoundsInViewport(edgeMark);
             if (bounds.isEmpty())
                 return fail("selected annotation had no viewport bounds");
             for (const QPointF& corner : {bounds.topLeft(), bounds.topRight(),
                                           bounds.bottomLeft(),
                                           bounds.bottomRight()}) {
-                if (viewport.objectHandleAtPoint(corner)
+                if (viewport.m_objectTool->objectHandleAtPoint(corner)
                     != DocumentViewport::HandleHit::None)
                     return fail("annotation offered a resize handle");
             }
-            if (viewport.objectHandleAtPoint(
+            if (viewport.m_objectTool->objectHandleAtPoint(
                     QPointF(bounds.center().x(),
                             bounds.top() - DocumentViewport::ROTATE_HANDLE_OFFSET))
                 != DocumentViewport::HandleHit::None)
@@ -3605,7 +3606,7 @@ public:
             if (!twoLine)
                 return fail("two-line highlight did not commit");
             viewport.setCurrentTool(ToolType::ObjectSelect);
-            viewport.deselectAllObjects();
+            viewport.m_objectTool->deselectAllObjects();
 
             const QPointF pageOrigin = viewport.pagePosition(0);
             if (viewport.objectAtPoint(pageOrigin + QPointF(150.0, 206.0))
@@ -3879,9 +3880,9 @@ public:
                                  mark->position.y() + mark->size.height() / 2.0);
         const QPointF pressAt = viewport.documentToViewport(markCentre);
         viewport.handlePointerEvent(makeEvent(PointerEvent::Press, pressAt));
-        if (viewport.m_isDraggingObjects)
+        if (viewport.m_objectTool->m_isDraggingObjects)
             return fail("pressing an annotation started a drag");
-        if (!viewport.m_objectOriginalPositions.isEmpty())
+        if (!viewport.m_objectTool->m_objectOriginalPositions.isEmpty())
             return fail("a refused annotation was recorded as movable");
 
         viewport.handlePointerEvent(
@@ -3896,7 +3897,7 @@ public:
             return fail("a refused drag pushed an undo entry");
         // Refusing the drag must not cost the selection: delete, recolour,
         // copy-text and Adjust all still act on it.
-        if (!viewport.m_selectedObjects.contains(mark))
+        if (!viewport.m_objectTool->m_selectedObjects.contains(mark))
             return fail("the refused press dropped the selection");
 
         // ----- An empty-region link is an icon, and still drags -----
@@ -3921,10 +3922,10 @@ public:
         ImageObject* imageRaw = image.get();
         page->addObject(std::move(image));
 
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
         viewport.selectObject(imageRaw, false);
         viewport.selectObject(mark, true);
-        if (viewport.m_selectedObjects.size() != 2)
+        if (viewport.m_objectTool->m_selectedObjects.size() != 2)
             return fail("the mixed selection did not take");
         viewport.m_undoStack.clear();
 
@@ -3943,25 +3944,25 @@ public:
         // ----- The refusal cursor -----
         // Still the mixed selection here, where a press on the annotation does
         // drag the image, so the gesture is not refused and must not say it is.
-        if (viewport.pointerOverUndraggableAnnotation(pressAt))
+        if (viewport.m_objectTool->pointerOverUndraggableAnnotation(pressAt))
             return fail("a mixed selection advertised a refusal it does not honour");
 
         // Selected annotations only. Refusing over an unselected one would lie:
         // pressing it to select it works perfectly well.
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
         viewport.selectObject(mark, false);
-        if (!viewport.pointerOverUndraggableAnnotation(pressAt))
+        if (!viewport.m_objectTool->pointerOverUndraggableAnnotation(pressAt))
             return fail("a selected annotation advertised no refusal");
-        viewport.deselectAllObjects();
-        if (viewport.pointerOverUndraggableAnnotation(pressAt))
+        viewport.m_objectTool->deselectAllObjects();
+        if (viewport.m_objectTool->pointerOverUndraggableAnnotation(pressAt))
             return fail("an unselected annotation advertised a refusal");
         viewport.selectObject(mark, false);
         const QPointF bareCanvas =
             viewport.documentToViewport(QPointF(700.0, 700.0));
-        if (viewport.pointerOverUndraggableAnnotation(bareCanvas))
+        if (viewport.m_objectTool->pointerOverUndraggableAnnotation(bareCanvas))
             return fail("bare canvas advertised a refusal");
         viewport.setCurrentTool(ToolType::Highlighter);
-        if (viewport.pointerOverUndraggableAnnotation(pressAt))
+        if (viewport.m_objectTool->pointerOverUndraggableAnnotation(pressAt))
             return fail("the refusal leaked outside ObjectSelect");
 
         printf("PASSED\n");
@@ -4356,7 +4357,7 @@ public:
                 QStringLiteral("world"));
             if (!mark)
                 return fail("tap-to-select highlight did not commit");
-            viewport.deselectAllObjects();
+            viewport.m_objectTool->deselectAllObjects();
 
             PointerEvent pe;
             pe.type = PointerEvent::Press;
@@ -4946,7 +4947,7 @@ public:
         // pairing must not outlive it.
         viewport.beginPositionLinkPairing(origin, 1);
         viewport.selectObject(origin, false);
-        viewport.deleteSelectedObjects();
+        viewport.m_objectTool->deleteSelectedObjects();
         if (viewport.isPairingPositionLink())
             return fail("pairing survived deletion of its origin");
 
@@ -5000,7 +5001,7 @@ public:
 
         for (ToolType tool : {ToolType::ObjectSelect, ToolType::Highlighter}) {
             viewport.setCurrentTool(tool);
-            viewport.clearObjectSelection();
+            viewport.m_objectTool->clearObjectSelection();
             viewport.selectObject(mark, false);
 
             clipboard->setText(objectsBefore);
@@ -5011,7 +5012,7 @@ public:
 
         // A bare text selection is the other half of the merged Copy button.
         viewport.setCurrentTool(ToolType::Highlighter);
-        viewport.clearObjectSelection();
+        viewport.m_objectTool->clearObjectSelection();
         viewport.m_textSelection.clear();
         viewport.m_textSelection.source =
             DocumentViewport::TextSelection::Source::Ocr;
@@ -5045,27 +5046,27 @@ public:
         page->addObject(std::move(imagePtr));
 
         viewport.setCurrentTool(ToolType::ObjectSelect);
-        viewport.clearObjectSelection();
+        viewport.m_objectTool->clearObjectSelection();
         viewport.selectObject(mark, false);
         viewport.selectObject(image, true);
-        viewport.copySelectedObjects();
-        if (DocumentViewport::s_objectClipboard.size() != 1)
+        viewport.m_objectTool->copySelectedObjects();
+        if (ObjectSelectController::s_objectClipboard.size() != 1)
             return fail("a link plus an image did not copy exactly one object");
-        if (DocumentViewport::s_objectClipboard.first()
+        if (ObjectSelectController::s_objectClipboard.first()
                 .value(QStringLiteral("type")).toString()
             != QStringLiteral("image"))
             return fail("the object copied alongside a link was not the image");
 
         // A selection with nothing copyable must leave the clipboard alone:
         // whatever is on it is still the last thing the user actually copied.
-        viewport.clearObjectSelection();
+        viewport.m_objectTool->clearObjectSelection();
         viewport.selectObject(mark, false);
         viewport.selectObject(secondMark, true);
-        viewport.copySelectedObjects();
+        viewport.m_objectTool->copySelectedObjects();
         if (!viewport.hasObjectsInClipboard())
             return fail("a links-only copy emptied the object clipboard");
-        if (DocumentViewport::s_objectClipboard.size() != 1
-            || DocumentViewport::s_objectClipboard.first()
+        if (ObjectSelectController::s_objectClipboard.size() != 1
+            || ObjectSelectController::s_objectClipboard.first()
                    .value(QStringLiteral("type")).toString()
                != QStringLiteral("image"))
             return fail("a links-only copy replaced the previous clipboard");
@@ -5073,7 +5074,7 @@ public:
         // Delete used to be a no-op under the Highlighter, which left the only
         // route to removing a tapped annotation in the other tool.
         viewport.setCurrentTool(ToolType::Highlighter);
-        viewport.clearObjectSelection();
+        viewport.m_objectTool->clearObjectSelection();
         viewport.selectObject(mark, false);
         // Taken before the delete: removeObject destroys the object, so mark is
         // a dangling pointer by the time the lookup below runs.
@@ -5182,7 +5183,7 @@ public:
         }
 
         // ===== A non-link selection keeps the object menu =====
-        viewport.clearObjectSelection();
+        viewport.m_objectTool->clearObjectSelection();
         viewport.selectObject(image, false);
         {
             QMenu menu;
@@ -5196,7 +5197,7 @@ public:
         }
 
         // ===== Nothing to copy reads as a greyed entry, not a dead one =====
-        viewport.clearObjectSelection();
+        viewport.m_objectTool->clearObjectSelection();
         const QString describedAgain = mark->description;
         mark->description.clear();
         viewport.selectObject(mark, false);
@@ -5213,7 +5214,7 @@ public:
 
         // ===== The Highlighter resolves its own target =====
         viewport.setCurrentTool(ToolType::Highlighter);
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
 
         const QPointF pageOrigin = viewport.pagePosition(0);
         const QPoint onMark =
@@ -5223,17 +5224,17 @@ public:
 
         if (viewport.prepareAnnotationContextMenu(onMark) != mark)
             return fail("a right-click on the mark found no annotation");
-        if (viewport.m_selectedObjects.size() != 1
-            || viewport.m_selectedObjects.first() != mark)
+        if (viewport.m_objectTool->m_selectedObjects.size() != 1
+            || viewport.m_objectTool->m_selectedObjects.first() != mark)
             return fail("the right-click did not select the annotation");
 
         if (viewport.prepareAnnotationContextMenu(offMark))
             return fail("a right-click on bare page found an annotation");
-        if (viewport.m_selectedObjects.size() != 1)
+        if (viewport.m_objectTool->m_selectedObjects.size() != 1)
             return fail("a miss disturbed the existing selection");
 
         // ===== A text selection gets its own one-entry menu =====
-        viewport.deselectAllObjects();
+        viewport.m_objectTool->deselectAllObjects();
         viewport.m_textSelection.clear();
         viewport.m_textSelection.source =
             DocumentViewport::TextSelection::Source::Ocr;
@@ -5413,8 +5414,8 @@ public:
             || viewport.m_undoStack.top().type
                 != UndoAction::OcrConvertToTextBox)
             return fail("conversion did not push one atomic undo action");
-        if (viewport.m_selectedObjects.size() != 1
-            || viewport.m_selectedObjects.first() != converted)
+        if (viewport.m_objectTool->m_selectedObjects.size() != 1
+            || viewport.m_objectTool->m_selectedObjects.first() != converted)
             return fail("conversion did not select the new text box");
 
         {
@@ -5466,7 +5467,7 @@ public:
             || !page->suppressedStrokeIds.contains(QStringLiteral("s2")))
             return fail("redo left stale OCR state behind");
         page->removeObject(textBoxId);
-        viewport.m_selectedObjects.clear();
+        viewport.m_objectTool->m_selectedObjects.clear();
         viewport.m_undoStack.clear();
         viewport.m_redoStack.clear();
 

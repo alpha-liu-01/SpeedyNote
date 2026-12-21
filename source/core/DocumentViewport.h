@@ -44,6 +44,7 @@ enum class TouchGestureMode {
 #include "../viewport/ObjectLocator.h"
 #include "../viewport/tools/SelectionHandles.h"
 #include "../viewport/tools/StrokeTiles.h"
+#include "../viewport/tools/ObjectHost.h"
 #include "../viewport/tools/ToolController.h"
 #include "../viewport/UndoSink.h"
 #include "../viewport/ViewportServices.h"
@@ -66,6 +67,7 @@ class PanController;
 class PenController;
 class EraserController;
 class LassoController;
+class ObjectSelectController;
 
 
 #include <QWidget>
@@ -129,7 +131,8 @@ struct GestureState {
  * 
  * One DocumentViewport instance per tab (each tab has its own view state).
  */
-class DocumentViewport : public QWidget, private ViewportServices, private UndoSink {
+class DocumentViewport : public QWidget, private ViewportServices, private UndoSink,
+                         private ObjectHost {
     Q_OBJECT
     
     // Allow test class to access private members
@@ -633,7 +636,7 @@ public:
      * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
      * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
      */
-    void invalidateOcrBlockCache(int pageIndex = -1);
+    void invalidateOcrBlockCache(int pageIndex = -1) override;
 
     /**
      * @brief Set the highlighter color (used for text highlight strokes).
@@ -704,20 +707,7 @@ public:
     // ===== Object Undo Helpers =====
     
     void pushObjectInsertUndo(InsertedObject* obj, int pageIndex = -1,
-                              Document::TileCoord tileCoord = {0, 0});
-    void pushObjectDeleteUndo(InsertedObject* obj, int pageIndex = -1,
-                              Document::TileCoord tileCoord = {0, 0});
-    void pushObjectMoveUndo(InsertedObject* obj, const QPointF& oldPos,
-                            int pageIndex = -1,
-                            Document::TileCoord oldTile = {0, 0},
-                            Document::TileCoord newTile = {0, 0},
-                            int oldPageIndex = -1,
-                            int newPageIndex = -1);
-    void pushObjectResizeUndo(InsertedObject* obj, const QPointF& oldPos,
-                              const QSizeF& oldSize, qreal oldRotation = 0.0,
-                              bool oldAspectLock = true,
-                              const TextBoxState* oldTextBoxState = nullptr);
-    void pushObjectAffinityUndo(InsertedObject* obj, int oldAffinity);
+                              Document::TileCoord tileCoord = {0, 0}) override;
     void pushObjectTextEditUndo(
         TextBoxObject* obj, const TextBoxState& oldState,
         const TextBoxState& newState, int pageIndex,
@@ -761,7 +751,7 @@ public:
      * @param outTileCoord Output: tile coordinate if in edgeless mode.
      * @return Pointer to the Page, or nullptr if not found.
      */
-    Page* findPageContainingObject(InsertedObject* obj, Document::TileCoord* outTileCoord = nullptr);
+    Page* findPageContainingObject(InsertedObject* obj, Document::TileCoord* outTileCoord = nullptr) override;
 
     /**
      * @brief Look up an object by id across the loaded pages/tiles.
@@ -813,12 +803,6 @@ public:
      */
     void markLinkContainerDirty(int pageIndex, Document::TileCoord tileCoord);
 
-    /**
-     * @brief Get the maximum valid affinity value.
-     * @return layerCount - 1 for the current document mode.
-     */
-    int getMaxAffinity() const;
-    
     // ===== Layer Management (Phase 5) =====
     
     /**
@@ -1025,27 +1009,6 @@ public:
     // ===== Page Containment (paged mode) =====
     
     /**
-     * @brief Clamp a page-local position so the object stays inside the page.
-     * @param pageIndex Page the object belongs to.
-     * @param pagePos Page-local top-left of the object.
-     * @param size Object bounding size.
-     * @return Clamped page-local position (unchanged in edgeless mode).
-     *
-     * Objects outside a page are unreachable by objectAtPoint(), which resolves
-     * the page under the cursor first, so containment is what keeps them
-     * selectable.
-     */
-    QPointF clampObjectPositionToPage(int pageIndex, QPointF pagePos, QSizeF size) const;
-    
-    /**
-     * @brief Clamp an object's position in place against the page it sits on.
-     * @param obj Object to clamp (page-local position).
-     * @param pageIndex Page the object belongs to.
-     * @return True if the position changed.
-     */
-    bool clampObjectToPage(InsertedObject* obj, int pageIndex) const;
-    
-    /**
      * @brief Loaded pages near a document point, nearest first.
      * @param docPoint Point in document coordinates.
      * @param excludePageIndex Page to omit (typically one already searched).
@@ -1064,7 +1027,7 @@ public:
      * For edgeless mode, checks all loaded tiles.
      * Objects are checked in reverse z-order (topmost first) via Page::objectAtPoint().
      */
-    InsertedObject* objectAtPoint(const QPointF& docPoint) const;
+    InsertedObject* objectAtPoint(const QPointF& docPoint) const override;
     
     // ===== Object Selection API (Phase O2) =====
     
@@ -1078,21 +1041,6 @@ public:
     void selectObject(InsertedObject* obj, bool addToSelection = false);
     
     /**
-     * @brief Deselect a specific object.
-     * @param obj The object to deselect.
-     * 
-     * Emits objectSelectionChanged() if object was selected.
-     */
-    void deselectObject(InsertedObject* obj);
-    
-    /**
-     * @brief Deselect all objects.
-     * 
-     * Emits objectSelectionChanged() if any objects were selected.
-     */
-    void deselectAllObjects();
-    
-    /**
      * @brief Handle cancel/escape action for ObjectSelect tool.
      * 
      * Behavior:
@@ -1104,31 +1052,6 @@ public:
     void cancelObjectSelectAction();
     
     /**
-     * @brief Clear the internal object clipboard.
-     * 
-     * Emits objectClipboardChanged(false).
-     */
-    void clearObjectClipboard();
-    
-    /**
-     * @brief Deselect an object by its ID.
-     * @param objectId The ID of the object to deselect.
-     * 
-     * Emits objectSelectionChanged() if the object was found and deselected.
-     */
-    void deselectObjectById(const QString& objectId);
-    
-    /**
-     * @brief Move all selected objects by a delta.
-     * @param delta The offset to add to each object's position.
-     * 
-     * Phase O2.3.3: Moves objects and triggers viewport update.
-     * Does NOT mark pages dirty (caller handles that on drag end).
-     * In paged mode the selection is clamped so it stays within its page.
-     */
-    void moveSelectedObjects(const QPointF& delta);
-    
-    /**
      * @brief Find the index of the page holding an object.
      * @param obj The object to locate.
      * @return Page index, or -1 if not found (always -1 in edgeless mode).
@@ -1136,25 +1059,25 @@ public:
      * Uses the drag-time cached page index when available, otherwise searches
      * only loaded pages so hover/hit-testing never triggers lazy page loads.
      */
-    int pageIndexForObject(InsertedObject* obj) const;
+    int pageIndexForObject(InsertedObject* obj) const override;
     
     /**
      * @brief Get the list of currently selected objects.
      * @return List of selected object pointers (non-owning).
      */
-    const QList<InsertedObject*>& selectedObjects() const { return m_selectedObjects; }
+    const QList<InsertedObject*>& selectedObjects() const;
     
     /**
      * @brief Check if any objects are selected.
      * @return True if at least one object is selected.
      */
-    bool hasSelectedObjects() const { return !m_selectedObjects.isEmpty(); }
+    bool hasSelectedObjects() const;
 
     bool hasActiveInlineTextEdit() const;
     bool inlineTextEditorHasFocus() const;
     bool textBoxFormatBarHasFocus() const;
     bool linkObjectBarHasFocus() const;
-    void commitInlineTextEdit();
+    void commitInlineTextEdit() override;
     void cancelInlineTextEdit();
 
     // ===== Highlight Adjust mode (stage 3) =====
@@ -1174,7 +1097,7 @@ public:
     bool beginHighlightAdjust();
 
     /// Exit Adjust, keeping the new range as one undo entry.
-    void commitHighlightAdjust();
+    void commitHighlightAdjust() override;
 
     /// Exit Adjust, restoring the range the session started with.
     void cancelHighlightAdjust();
@@ -1337,7 +1260,7 @@ public:
      * 
      * Action Bar: Used to sync state on tab switch.
      */
-    bool hasObjectsInClipboard() const { return !s_objectClipboard.isEmpty(); }
+    bool hasObjectsInClipboard() const;
     
     /**
      * @brief Get the current object insert mode.
@@ -1345,7 +1268,7 @@ public:
      * 
      * Phase C.2.4: Used by UI to reflect current mode state.
      */
-    ObjectInsertMode objectInsertMode() const { return m_objectInsertMode; }
+    ObjectInsertMode objectInsertMode() const;
     
     /**
      * @brief Set the object insert mode.
@@ -1361,7 +1284,7 @@ public:
      * 
      * Phase C.4.1: Used by UI to reflect current mode state.
      */
-    ObjectActionMode objectActionMode() const { return m_objectActionMode; }
+    ObjectActionMode objectActionMode() const;
     
     /**
      * @brief Set the object action mode.
@@ -1383,37 +1306,6 @@ public:
     EraserMode eraserMode() const;
     
     // ===== Object Resize (Phase O3.1) =====
-    
-    /**
-     * @brief Get the bounding rectangle of an object in viewport coordinates.
-     * @param obj The object to get bounds for.
-     * @return Bounding rectangle in viewport coordinates.
-     * 
-     * Converts the object's document-space bounds to viewport coordinates,
-     * accounting for zoom and pan. Used for hit-testing resize handles.
-     */
-    QRectF objectBoundsInViewport(InsertedObject* obj) const;
-    
-    /**
-     * @brief Detect which resize handle is at the given viewport position.
-     * @param viewportPos Position in viewport coordinates.
-     * @return The handle hit, or HandleHit::None if no handle hit.
-     * 
-     * Checks the 8 resize handles (corners + edges) and the rotation handle.
-     * Only works when exactly one object is selected.
-     * Reuses HandleHit enum from lasso transform.
-     */
-    HandleHit objectHandleAtPoint(const QPointF& viewportPos) const;
-    
-    /**
-     * @brief Update object size during resize drag.
-     * @param currentViewport Current viewport position of the pointer.
-     * 
-     * Called from handlePointerMove_ObjectSelect() during resize.
-     * Calculates new size based on which handle is being dragged.
-     * Implemented in O3.1.4.
-     */
-    void updateObjectResize(const QPointF& currentViewport);
     
     // ===== Object Z-Order (Phase O2.8) =====
     
@@ -1484,46 +1376,12 @@ public:
      * @brief Paste handler for ObjectSelect tool.
      * 
      * Phase O2.4: Tool-aware paste behavior.
-     * Priority 1: System clipboard has image → insertImageFromClipboard()
-     * Priority 2: Internal object clipboard → pasteObjects() (O2.6)
+     * Priority 1: System clipboard has image → insert it as an ImageObject
+     * Priority 2: Internal object clipboard → paste those objects (O2.6)
      * Does NOT fall back to lasso paste.
      */
     void pasteForObjectSelect();
     
-    /**
-     * @brief Insert image from system clipboard as an ImageObject.
-     * 
-     * Phase O2.4.3: Creates ImageObject at viewport center, adds to current page/tile,
-     * saves to assets folder, creates undo entry, and selects the new object.
-     */
-    void insertImageFromClipboard();
-    
-    /**
-     * @brief Insert image from a file path as an ImageObject.
-     * @param filePath Path to the image file.
-     * 
-     * Phase O2.4: Handles pasting files copied from File Explorer.
-     * Creates ImageObject at viewport center, adds to current page/tile,
-     * saves to assets folder, and selects the new object.
-     */
-    void insertImageFromFile(const QString& filePath);
-    
-    /**
-     * @brief Open file dialog and insert selected image.
-     * 
-     * Phase C.0.5: Opens a file dialog to select an image file,
-     * then calls insertImageFromFile() to insert it at viewport center.
-     */
-    void insertImageFromDialog();
-    
-    /**
-     * @brief Delete all currently selected objects.
-     * 
-     * Phase O2.5: Removes each selected object from its page/tile,
-     * creates undo entries, marks pages dirty, and clears selection.
-     */
-    void deleteSelectedObjects();
-
     /**
      * @brief Replace a recognized OCR block with an editable user text box.
      *
@@ -1540,27 +1398,6 @@ public:
      *         leaves the OCR object untouched.
      */
     bool convertOcrTextToTextBox(OcrTextObject* ocr, bool startEditing = true);
-    
-    /**
-     * @brief Copy selected objects to internal clipboard.
-     * 
-     * Phase O2.6: Serializes each selected object to JSON and stores
-     * in s_objectClipboard. Does not modify selection.
-     *
-     * Recognized text and link objects are skipped: neither is meaningful at a
-     * second location. If that leaves nothing to copy, the previous clipboard
-     * contents are kept rather than replaced with an empty list.
-     */
-    void copySelectedObjects();
-    
-    /**
-     * @brief Paste objects from internal clipboard.
-     * 
-     * Phase O2.6.3: Deserializes objects from s_objectClipboard,
-     * assigns new UUIDs, offsets positions, adds to current page/tile,
-     * and selects the pasted objects.
-     */
-    void pasteObjects();
     
     /**
      * @brief Activate a link slot on the selected LinkObject.
@@ -1601,7 +1438,7 @@ public:
     void beginPositionLinkPairing(LinkObject* origin, int slotIndex);
 
     /// Drop a half-made link. Nothing is written, so nothing is lost.
-    void cancelPositionLinkPairing();
+    void cancelPositionLinkPairing() override;
 
     /**
      * @brief Finish the armed link, spending a slot at each end.
@@ -1655,7 +1492,7 @@ public:
      * @param viewportPos Viewport position from the input event (used to determine
      *                    which tile in edgeless mode - do NOT use QCursor::pos())
      */
-    void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos, const QPointF& viewportPos);
+    void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos, const QPointF& viewportPos) override;
 
     /**
      * @brief Create a TextBoxObject at the specified rectangle (Phase 2C).
@@ -1663,7 +1500,7 @@ public:
      * @param rect The rectangle in page-local coordinates.
      * @param viewportPos A viewport position for tile determination in edgeless mode.
      */
-    void createTextBoxAtRect(int pageIndex, const QRectF& rect, const QPointF& viewportPos);
+    void createTextBoxAtRect(int pageIndex, const QRectF& rect, const QPointF& viewportPos) override;
 
     /**
      * @brief Backdrop for a new text box, matched to the paper it lands on.
@@ -1719,13 +1556,13 @@ public:
      * and redo each re-resolve their container instead of caching one.
      */
     Page* locateObjectContainer(const QString& objectId, int& pageIndex,
-                                Document::TileCoord& tileCoord) const;
-    void applyOcrConversion(const UndoAction& action);
+                                Document::TileCoord& tileCoord) const override;
+    void applyOcrConversion(const UndoAction& action) override;
     void revertOcrConversion(const UndoAction& action);
     void persistOcrSidecar(Page* container, int pageIndex,
                            Document::TileCoord tileCoord);
 
-    void startInlineTextEdit(TextBoxObject* textBox, bool newBox);
+    void startInlineTextEdit(TextBoxObject* textBox, bool newBox) override;
     TextBoxObject* resolveInlineTextBox() const;
 
     /**
@@ -1786,7 +1623,7 @@ public:
     QRectF inlineTextEditorRect(TextBoxObject* textBox) const;
     void updateInlineTextEditorGeometry();
     void handleInlineTextSourceChanged(const QString& source);
-    void endInlineTextEdit(bool commit, bool targetBeingDeleted = false);
+    void endInlineTextEdit(bool commit, bool targetBeingDeleted = false) override;
     void removeUncommittedInlineTextBox();
     void markInlineTextEditCommitted();
     static bool textBoxStatesEqual(const TextBoxState& lhs,
@@ -1939,7 +1776,7 @@ public:
      * stray noise ahead of the delete, and reverting would fight the delete's
      * own snapshot of what was on screen.
      */
-    void discardHighlightAdjust();
+    void discardHighlightAdjust() override;
 
     /// Viewport pixels of travel before an Adjust gesture counts as a drag.
     static constexpr qreal ADJUST_TAP_SLOP = 6.0;
@@ -1999,7 +1836,7 @@ public:
      * banner, never reach the canvas at all and need no test here.
      */
     bool pointerOverViewportWidget(const QPointF& viewportPos) const;
-    void updateTextBoxFormatBarGeometry();
+    void updateTextBoxFormatBarGeometry() override;
 
     // ===== Add-page affordance =====
 
@@ -2027,7 +1864,7 @@ public:
      */
     void placeFloatingBar(QWidget* bar, const QRectF& anchorRect);
 
-    LinkObject* selectedLinkForBar() const;
+    LinkObject* selectedLinkForBar() const override;
 
     /// Put the selected annotation's text on the system clipboard.
     ///
@@ -2036,12 +1873,12 @@ public:
     /// afterwards, and already what PDF export writes as the annotation's
     /// /Contents. Re-deriving it from the region would give a second, quietly
     /// different answer.
-    void copyAnnotationText();
+    void copyAnnotationText() override;
 
     void ensureLinkObjectBar();
     void syncLinkObjectBar();
-    void updateLinkObjectBarGeometry();
-    void closeLinkObjectBarPopups(bool acceptPreview);
+    void updateLinkObjectBarGeometry() override;
+    void closeLinkObjectBarPopups(bool acceptPreview) override;
 
     /// The selected annotation when it carries an editable highlight.
     LinkObject* selectedHighlightForAppearance() const;
@@ -2056,23 +1893,16 @@ public:
     void beginTextBoxFormatInteraction();
     void applyTextBoxFormatPreview(TextBoxFormatChange change,
                                    const QVariant& value);
-    void finishTextBoxFormatInteraction(bool accept);
-    void closeTextBoxFormatPopups(bool acceptPreview);
+    void finishTextBoxFormatInteraction(bool accept) override;
+    void closeTextBoxFormatPopups(bool acceptPreview) override;
     void markTextBoxFormatCommitted(int pageIndex,
                                     Document::TileCoord tileCoord);
     static void preserveTextBoxTopAnchor(const TextBoxState& previous,
                                          TextBoxState& candidate);
 
-    QRectF proposedTextBoxCreationRect(const QPointF& startPoint,
-                                       const QPointF& currentPoint,
-                                       int pageIndex) const;
-    QRectF proposedTextBoxCreationRectInViewport() const;
     bool textBoxGeometryProposalAllowed(const TextBoxState& oldState,
                                         const TextBoxState& proposedState,
-                                        int pageIndex) const;
-    void showObjectGeometryFeedback(const QString& message,
-                                    const QRectF& anchorViewportRect);
-
+                                        int pageIndex) const override;
     /**
      * @brief Create the annotation that owns a text highlight.
      * @param pageIndex   Index of the page the selection came from.
@@ -2142,16 +1972,6 @@ public:
      * Phase O2.4.3: Used for image insertion from clipboard.
      */
     QPointF viewportCenterInDocument() const;
-    
-    /**
-     * @brief Get the next available zOrder for objects with a given affinity on a page.
-     * @param page The page to check (can be a tile in edgeless mode).
-     * @param affinity The layer affinity to check.
-     * @return max(existing zOrders) + 1, or 0 if no objects with that affinity exist.
-     * 
-     * Used when inserting/pasting objects to ensure they appear on top of existing objects.
-     */
-    int getNextZOrderForAffinity(Page* page, int affinity) const;
     
     /**
      * @brief Convert viewport pixel coordinates to page-local coordinates.
@@ -3087,57 +2907,6 @@ private:
     
     // ===== Object Selection (Phase O2) =====
     
-    /**
-     * @brief Currently selected inserted objects.
-     * 
-     * Non-owning pointers to objects in pages/tiles.
-     * Objects are owned by Page::objects vector.
-     * Selection is cleared when switching pages/tiles or when objects are deleted.
-     */
-    QList<InsertedObject*> m_selectedObjects;
-    
-    /**
-     * @brief Object currently under the cursor (for hover highlight).
-     * 
-     * Non-owning pointer, nullptr if no object is hovered.
-     * Updated on mouse move when ObjectSelect tool is active.
-     */
-    InsertedObject* m_hoveredObject = nullptr;
-    
-    /**
-     * @brief Current object insertion mode.
-     * 
-     * Phase C.2.4: Determines whether clicking in create mode inserts
-     * an ImageObject or LinkObject. Auto-updated when selecting objects.
-     */
-    ObjectInsertMode m_objectInsertMode = ObjectInsertMode::Image;
-    
-    /**
-     * @brief Current object action mode.
-     * 
-     * Phase C.4.1: Determines whether clicking selects existing objects
-     * or creates new ones. Default is Select.
-     */
-    ObjectActionMode m_objectActionMode = ObjectActionMode::Select;
-
-    /**
-     * @brief Effective mode and initiating button for the active mouse gesture.
-     *
-     * The persistent action-bar mode is never changed by the right-button
-     * alternate gesture.
-     */
-    Qt::MouseButton m_objectGestureButton = Qt::NoButton;
-    ObjectActionMode m_objectGestureActionMode = ObjectActionMode::Select;
-    
-    /**
-     * @brief Whether we're currently dragging to create a text box.
-     */
-    bool m_isCreatingTextBox = false;
-    QPointF m_textBoxCreateStartDoc;   // page-local coords of press point
-    int m_textBoxCreatePageIndex = -1; // page index where creation started
-    QTimer* m_objectGeometryFeedbackTimer = nullptr;
-    QString m_objectGeometryFeedbackText;
-    QRectF m_objectGeometryFeedbackAnchor;
     InlineTextBoxEditor* m_inlineTextBoxEditor = nullptr;
     InlineTextEditSession m_inlineEditSession;
     AdjustSession m_adjustSession;
@@ -3159,10 +2928,6 @@ private:
     /// canvas one. Creating a box can never set it: at press time the click
     /// was on bare page.
     bool m_contextMenuTargetsInlineEditor = false;
-    /// Object the pending right-press landed on, or empty when it landed on
-    /// bare page. Pressing bare page creates an object, which must not be
-    /// accompanied by a menu.
-    QString m_contextMenuObjectId;
     TextBoxFormatBar* m_textBoxFormatBar = nullptr;
     TextBoxFormatTransaction m_textBoxFormatTransaction;
     /// Floating controls for the selected LinkObject (color, description, 3
@@ -3177,142 +2942,8 @@ private:
     /// band reserved for it, so the two cannot drift apart.
     static constexpr int ADD_PAGE_BUTTON_GAP = 12;
     
-    /**
-     * @brief Whether we're currently dragging selected objects.
-     */
-    bool m_isDraggingObjects = false;
-    
-    /**
-     * @brief Viewport position where object drag started.
-     */
-    QPointF m_objectDragStartViewport;
-    
-    /**
-     * @brief Document position where object drag started.
-     *
-     * Fixed for the whole drag: positions are recomputed from
-     * m_objectOriginalPositions plus the total delta on every move, so page
-     * clamping can push the selection back without the anchor drifting.
-     */
-    QPointF m_objectDragStartDoc;
-    
-    /**
-     * @brief Original positions of objects before drag started.
-     * 
-     * Maps object ID to its position at drag start.
-     * Used to create undo entry when drag completes.
-     * Cleared when drag ends or is cancelled.
-     */
-    QMap<QString, QPointF> m_objectOriginalPositions;
-    
-    /**
-     * @brief Page each dragged object belonged to at drag start (paged mode).
-     *
-     * Objects keep their origin page's local coordinates for the duration of
-     * the drag; ownership only changes on release via
-     * relocateObjectsToCorrectPages(). This map converts those coordinates to
-     * document space so the selection can be clamped against the page it is
-     * being dragged onto.
-     */
-    QMap<QString, int> m_objectOriginalPageIndices;
-    QSet<int> m_pendingThumbnailPages;
-    
-    /**
-     * @brief Internal clipboard for copied objects (shared across all viewports).
-     * 
-     * Phase O2.6: Stores serialized objects (via toJson()) for paste.
-     * Separate from system clipboard - only for internal object copy/paste.
-     * Each entry is a complete JSON representation of an InsertedObject.
-     * Static so cross-viewport and cross-tab paste works.
-     */
-    static QList<QJsonObject> s_objectClipboard;
-    
-    struct ClipboardImageAsset {
-        QPixmap pixmap;
-        QByteArray encodedData;
-        QByteArray format;
-    };
-
-    /**
-     * @brief Cached image assets for cross-document object paste.
-     *
-     * Original encoded bytes are retained when reasonably sized so JPEG/WebP
-     * and other source formats do not become PNG merely by crossing documents.
-     */
-    static QMap<QString, ClipboardImageAsset> s_objectClipboardAssets;
     
     // ===== Object Resize State (Phase O3.1) =====
-    
-    /**
-     * @brief Whether a resize operation is in progress.
-     * 
-     * Set to true when user starts dragging a resize handle,
-     * set to false when drag is released or cancelled.
-     */
-    bool m_isResizingObject = false;
-    
-    /**
-     * @brief Which resize handle is being dragged.
-     * 
-     * Valid when m_isResizingObject is true.
-     * Determines how mouse movement affects object size.
-     */
-    HandleHit m_objectResizeHandle = HandleHit::None;
-    
-    /**
-     * @brief Viewport position where resize drag started.
-     * 
-     * Used to calculate drag delta during resize operation.
-     */
-    QPointF m_resizeStartViewport;
-    
-    /**
-     * @brief Object size before resize started.
-     * 
-     * Used for undo and to calculate new size based on drag delta.
-     */
-    QSizeF m_resizeOriginalSize;
-    
-    /**
-     * @brief Object position before resize started.
-     * 
-     * Needed because some resize handles (e.g., TopLeft) change both
-     * position and size. Used for undo entry.
-     */
-    QPointF m_resizeOriginalPosition;
-    
-    /**
-     * @brief Object rotation before resize/rotate started (Phase O3.1.8.2).
-     * 
-     * Stored when user starts dragging any handle, used for rotation undo.
-     */
-    qreal m_resizeOriginalRotation = 0.0;
-    
-    /**
-     * @brief Object center in DOCUMENT coordinates at resize start.
-     * 
-     * In edgeless mode, object positions are tile-local, but pointer events
-     * give document-global coordinates. This member stores the document-global
-     * center for correct scale calculations in updateObjectResize().
-     * 
-     * BF: Without this, edgeless resize mixed tile-local and document-global
-     * coordinates, causing extreme scaling jumps.
-     */
-    QPointF m_resizeObjectDocCenter;
-    
-    /**
-     * @brief Page holding the object being resized (paged mode, -1 otherwise).
-     *
-     * Cached at resize start so updateObjectResize() can clamp against the
-     * page every frame without searching pages.
-     */
-    int m_resizeObjectPageIndex = -1;
-    bool m_hasResizeTextBoxState = false;
-    bool m_textBoxResizeActivated = false;
-    bool m_textBoxResizeChanged = false;
-    TextBoxState m_resizeOriginalTextBoxState;
-    TextBoxState m_resizeBaseTextBoxState;
-    TextBoxState m_resizeLastAcceptedTextBoxState;
     
     // =========================================================================
     // Phase O4.1: Object Drag/Resize Performance Optimization
@@ -3322,94 +2953,6 @@ private:
     // 2. During drag/resize, draw cached background + objects at current position
     // 3. On release, clear snapshot and do full re-render
     
-    /**
-     * @brief Viewport snapshot excluding selected objects.
-     * 
-     * Captured when drag/resize starts. During drag/resize, this is drawn
-     * as background instead of re-rendering everything.
-     */
-    QPixmap m_objectDragBackgroundSnapshot;
-    
-    /**
-     * @brief Device pixel ratio of the object drag snapshot.
-     */
-    qreal m_objectDragSnapshotDpr = 1.0;
-    
-    /**
-     * @brief Temporary flag to exclude selected objects during snapshot capture.
-     * 
-     * Set true before grab(), false after. paintEvent checks this to skip
-     * rendering selected objects.
-     */
-    bool m_skipSelectedObjectRendering = false;
-    
-    /**
-     * @brief Phase O4.1.3: Throttle drag updates to ~60fps.
-     * 
-     * High-DPI mice/tablets can send 100s of events per second.
-     * We throttle repaints to avoid excessive CPU usage.
-     */
-    QElapsedTimer m_dragUpdateTimer;
-    static constexpr qint64 DRAG_UPDATE_INTERVAL_MS = 16;  // ~60fps
-    
-    /**
-     * @brief Capture background snapshot for object drag/resize optimization.
-     * 
-     * Similar to LassoController::captureSelectionBackground().
-     */
-    void captureObjectDragBackground();
-    
-    /**
-     * @brief Phase O4.1.2: Pre-rendered cache of selected objects at current zoom.
-     * 
-     * When drag/resize starts, we render the selected objects to this pixmap
-     * at the current zoom level. During drag, we just draw this cache at the
-     * new position - no image scaling needed! This is much faster than calling
-     * ImageObject::render() which scales the source image every frame.
-     */
-    QPixmap m_dragObjectRenderedCache;
-    
-    /**
-     * @brief Offset from viewport origin to where the cache should be drawn.
-     * 
-     * This is the viewport position of the object's origin (page/tile origin
-     * in viewport coords) at the time the cache was created. During drag,
-     * we calculate the new position based on drag delta.
-     */
-    QPointF m_dragObjectCacheOrigin;
-    
-    /**
-     * @brief Page index or tile coord where the dragged object lives.
-     * 
-     * Cached at drag start to avoid searching all pages/tiles every frame.
-     */
-    int m_dragObjectPageIndex = -1;
-    Document::TileCoord m_dragObjectTileCoord = {0, 0};
-    
-    /**
-     * @brief Pre-render selected objects to cache at current zoom level.
-     */
-    void cacheSelectedObjectsForDrag();
-    
-    /**
-     * @brief Position the dragged selection for a total drag delta.
-     * @param totalDelta Offset from the drag start position, in document coords.
-     *
-     * Positions are always recomputed from m_objectOriginalPositions rather
-     * than accumulated, so clamping is non-lossy: pushing the selection against
-     * a page edge and dragging back resumes exact cursor tracking.
-     *
-     * In paged mode the whole selection is clamped as one group against the
-     * page under its unclamped centre. Clamping the group instead of each
-     * object preserves relative layout in a multi-selection, and picking the
-     * target page from the unclamped centre keeps cross-page drags possible.
-     */
-    void updateObjectDrag(const QPointF& totalDelta);
-    
-    /**
-     * @brief Record which page each selected object starts a drag on.
-     */
-    void captureObjectDragOriginPages();
     
     // Handle sizes (touch-friendly design), shared with the lasso selection
     static constexpr qreal HANDLE_VISUAL_SIZE = SelectionHandles::kVisualSize;
@@ -3460,14 +3003,6 @@ private:
     GestureState m_gestureState;        ///< Multi-touch gesture state
     bool m_pointerInViewport = false;   ///< True when pointer is hovering inside viewport (for eraser cursor)
     QTimer* m_tabletHoverTimer = nullptr; ///< Timer to detect when tablet stylus leaves (no events = left)
-
-    // Re-entrancy guard for modal dialogs opened from canvas press handlers.
-    // On ChromeOS Crostini and KDE Plasma 6 Wayland, QTabletEvents leak into
-    // the modal QFileDialog's nested event loop (the modal grab does not
-    // suppress tablet events the way it does mouse events). Without this
-    // guard, every leaked stylus press re-enters handlePointerPress_ObjectSelect
-    // and opens another file dialog, stacking until the app crashes.
-    bool m_objectInsertDialogActive = false;
 
     
     /// Document units a stroke can reach past its tile (see StrokeTiles).
@@ -3718,22 +3253,6 @@ private:
     void onTabletHover(QPointF viewportPos, bool eraserEnd);
 
     /**
-     * @brief Resolve the action mode for a pointer press.
-     *
-     * Real-mouse right clicks invert the persistent mode. All other pointer
-     * sources and buttons use the persistent mode.
-     */
-    static ObjectActionMode effectiveObjectActionModeForPointer(
-        ObjectActionMode persistentMode,
-        PointerEvent::Source source,
-        Qt::MouseButton button);
-
-    bool hasActiveObjectPointerGesture() const;
-    void beginObjectPointerGesture(const PointerEvent& pe);
-    void cancelObjectPointerGesture();
-    void resetObjectPointerGesture();
-    
-    /**
      * @brief Main pointer event handler.
      * Routes to the correct page and handles the input.
      */
@@ -3757,59 +3276,6 @@ private:
     // ===== Stroke Drawing (Task 2.2) =====
     
     // ===== Object Selection Tool Handlers (Phase O2) =====
-    
-    /**
-     * @brief Handle pointer press for object selection tool.
-     * Hit tests for objects, handles selection with Shift modifier.
-     */
-    void handlePointerPress_ObjectSelect(const PointerEvent& pe);
-    
-    /**
-     * @brief Handle pointer move for object selection tool.
-     * Updates hover state and handles object dragging.
-     */
-    void handlePointerMove_ObjectSelect(const PointerEvent& pe);
-    
-    /**
-     * @brief Handle pointer release for object selection tool.
-     * Finalizes object drag operation.
-     */
-    void handlePointerRelease_ObjectSelect(const PointerEvent& pe);
-
-    /**
-     * @brief Normalize, constrain, and center a newly supplied raster image.
-     * @return False when the current page/tile has no valid insertion bounds.
-     */
-    bool prepareFreshImageForInsertion(ImageObject& imageObject);
-    void insertPreparedImage(const QImage& image,
-                             const QByteArray& encodedData = QByteArray(),
-                             const QByteArray& encodedFormat = QByteArray());
-    
-    /**
-     * @brief Clear the current object selection.
-     */
-    void clearObjectSelection();
-    
-    /**
-     * @brief Relocate selected objects to correct tiles after movement (edgeless mode).
-     * 
-     * Phase O2.3.4: Called after drag ends to handle tile boundary crossing.
-     * For each selected object, checks if its position puts it in a different tile.
-     * If so, extracts from old tile and adds to new tile with adjusted position.
-     * 
-     * @return Number of objects that were relocated to different tiles.
-     */
-    int relocateObjectsToCorrectTiles();
-    
-    /**
-     * @brief Relocate selected objects to their correct pages after drag.
-     *
-     * For each selected object, checks if its position puts it on a different page.
-     * If so, extracts from old page and adds to new page with adjusted position.
-     * Returns a list of (objectId, oldPageIndex, newPageIndex) for undo tracking.
-     */
-    struct PageRelocation { QString objectId; int oldPage; int newPage; QPointF oldPos; QPointF newPos; };
-    QVector<PageRelocation> relocateObjectsToCorrectPages();
     
     // ===== Highlighter Tool Methods (Phase A) =====
     
@@ -4047,16 +3513,6 @@ private:
     void snapSelectionToWords();
 
     /**
-     * @brief Whether a drag starting at this point would be refused.
-     *
-     * True only over an already-selected annotation under ObjectSelect, which
-     * is exactly where a drag would otherwise begin. Pressing an unselected
-     * annotation to select it is a normal thing to do, so this stays false
-     * there rather than advertising a refusal that does not apply.
-     */
-    bool pointerOverUndraggableAnnotation(const QPointF& viewportPos) const;
-
-    /**
      * @brief Update the cursor for the active tool.
      *
      * Named for the Highlighter, whose I-beam / hand / forbidden states it was
@@ -4114,6 +3570,7 @@ private:
     std::unique_ptr<PenController> m_penTool;
     std::unique_ptr<EraserController> m_eraserTool;
     std::unique_ptr<LassoController> m_lassoTool;
+    std::unique_ptr<ObjectSelectController> m_objectTool;
     ToolController* m_pointerOwner = nullptr;  ///< Controller of the sequence in flight
 
     ToolController* controllerFor(ToolType tool) const;
@@ -4122,20 +3579,17 @@ private:
     /// Each controller once, in overlay order.
     QVector<ToolController*> overlayControllers() const;
     ViewportServices& services() { return *this; }
+    ObjectHost& objectHost() { return *this; }
 
     // The legacy tool branches, unchanged
     void legacyPointerPress(const PointerEvent& pe);
     void legacyPointerMove(const PointerEvent& pe);
     void legacyPointerRelease(const PointerEvent& pe);
-    bool legacyEscapeGesture();
     bool legacyEscapeSelection();
     void legacyCopy();
-    void legacyCut();
-    void legacyPaste();
     void legacyDelete();
     bool legacyClaimsOffPagePress(const PointerEvent& pe) const;
     void legacyOffPageTap(Qt::KeyboardModifiers modifiers);
-    void legacyContributeOverlays(OverlayList& out, ToolController::OverlaySlot slot);
     void legacyUpdateCursor();
     void legacyDeactivate(ToolType previousTool, ToolType tool);
 
@@ -4159,8 +3613,20 @@ private:
     void refreshCursor() override;
     QPixmap grabViewport() override;
     int currentPage() const override;
+    const ObjectLocator& objectLocator() const override;
+    QWidget* hostWidget() override;
+    void abortPointerSequence() override;
     bool pointerInViewport() const override;
     void finishPointerSequence() override;
+
+    // ObjectHost (the facade's own methods are marked override where declared)
+    bool inlineEditActive() const override;
+    QString inlineEditObjectId() const override;
+    QColor newTextBoxColor() const override;
+    void requestOcrConversion(InsertedObject* obj) override;
+    bool positionPairingActive() const override;
+    QString positionPairingOriginId() const override;
+    bool enteringAdjustMode() const override;
 
     // UndoSink
     void push(const UndoAction& action) override;
@@ -4182,11 +3648,6 @@ private:
     /// the missing tiles for its workers).
     void planPdfBackground(SceneContainer& sc);
 
-    /// Hover highlight, text box rubber band, geometry feedback, selection
-    /// boxes and the single-selection handles.
-    void addObjectSelectionOverlays(OverlayList& out);
-    /// The dragged objects (drag fast path), then their selection overlays.
-    void addSelectedObjectsOverlays(OverlayList& out);
     /// Text selection rects (and adjust-mode carets) for @p pageIndex, in
     /// page coordinates; -1 for edgeless, in document coordinates.
     void addTextSelectionOverlays(OverlayList& out, int pageIndex) const;

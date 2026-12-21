@@ -18,8 +18,10 @@
 #include <QRect>
 
 class InputRouter;
+class ObjectLocator;
 class QCursor;
 class QRegion;
+class QWidget;
 class UndoSink;
 class ViewportCamera;
 
@@ -30,6 +32,12 @@ enum class ViewportEvent {
     PageModified,      ///< pageModified(pageIndex)
     LassoSelectionChanged,   ///< lassoSelectionChanged(the lasso has a selection)
     StrokeClipboardChanged,  ///< strokeClipboardChanged(the stroke clipboard has content)
+    ObjectSelectionChanged,       ///< objectSelectionChanged()
+    ObjectInsertModeChanged,      ///< objectInsertModeChanged(the current mode)
+    ObjectActionModeChanged,      ///< objectActionModeChanged(the current mode)
+    ObjectClipboardChanged,       ///< objectClipboardChanged(the object clipboard has content)
+    TextBoxLayoutCommitted,       ///< textBoxLayoutCommitted()
+    LinkObjectListMayHaveChanged, ///< linkObjectListMayHaveChanged()
 };
 
 class ViewportServices {
@@ -54,6 +62,11 @@ public:
     virtual void setActiveDrawingPage(int pageIndex) = 0;
     /// Layer new edgeless strokes go to and the edgeless eraser works on.
     virtual int edgelessActiveLayer() const = 0;
+    /// Which loaded page or tile holds an object (never loads one).
+    virtual const ObjectLocator& objectLocator() const = 0;
+    /// The viewport widget: parent for dialogs, context for timers, the font
+    /// and global-to-local mapping. Not for painting or child widgets.
+    virtual QWidget* hostWidget() = 0;
 
     // ----- Changes -----
     virtual UndoSink& undoSink() = 0;
@@ -95,6 +108,9 @@ public:
     /// The common tail of a pointer release: end the sequence, preload the
     /// nearby stroke caches, repaint.
     virtual void finishPointerSequence() = 0;
+    /// Drop the pointer sequence without finishing it: end it, and abandon an
+    /// eraser pass it carried (it will never see its release).
+    virtual void abortPointerSequence() = 0;
     /// Pre-load stroke caches around the view (after a stroke or erase).
     virtual void preloadStrokeCaches() = 0;
 };

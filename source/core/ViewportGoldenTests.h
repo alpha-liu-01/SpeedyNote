@@ -21,6 +21,7 @@
 
 #include "DocumentViewport.h"
 #include "../viewport/tools/LassoController.h"
+#include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/PenController.h"
 #include "Document.h"
 #include "Page.h"
@@ -592,17 +593,17 @@ private:
         view.selectObject(image, false);
         frame(view, 1.0, QPointF(-20, -20));
 
-        view.m_hoveredObject = box;
-        view.m_isCreatingTextBox = true;
-        view.m_textBoxCreatePageIndex = 0;
-        view.m_textBoxCreateStartDoc = QPointF(470, 470);
+        view.m_objectTool->m_hoveredObject = box;
+        view.m_objectTool->m_isCreatingTextBox = true;
+        view.m_objectTool->m_textBoxCreatePageIndex = 0;
+        view.m_objectTool->m_textBoxCreateStartDoc = QPointF(470, 470);
         view.m_input.setLastPointerPos(view.pageToViewport(0, QPointF(720, 560)));
-        view.m_objectGeometryFeedbackText = QStringLiteral("Too small to keep");
-        view.m_objectGeometryFeedbackAnchor = QRectF(300, 300, 120, 60);
+        view.m_objectTool->m_objectGeometryFeedbackText = QStringLiteral("Too small to keep");
+        view.m_objectTool->m_objectGeometryFeedbackAnchor = QRectF(300, 300, 120, 60);
 
         const QImage image2 = shot(view);
-        view.m_isCreatingTextBox = false;
-        view.m_hoveredObject = nullptr;
+        view.m_objectTool->m_isCreatingTextBox = false;
+        view.m_objectTool->m_hoveredObject = nullptr;
         return image2;
     }
 
@@ -732,17 +733,17 @@ private:
             view.selectObject(box, true);
         }
         frame(view, 1.0, QPointF(-20, -20));
-        view.captureObjectDragBackground();
-        view.m_isDraggingObjects = true;
+        view.m_objectTool->captureObjectDragBackground();
+        view.m_objectTool->m_isDraggingObjects = true;
         image->position += QPointF(40, 30);
         if (multi) {
             box->position += QPointF(40, 30);
         }
         const QImage frameImage =
-            view.m_objectDragBackgroundSnapshot.isNull() ? QImage() : shot(view);
-        view.m_isDraggingObjects = false;
-        view.m_objectDragBackgroundSnapshot = QPixmap();
-        view.m_dragObjectRenderedCache = QPixmap();
+            view.m_objectTool->m_objectDragBackgroundSnapshot.isNull() ? QImage() : shot(view);
+        view.m_objectTool->m_isDraggingObjects = false;
+        view.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
+        view.m_objectTool->m_dragObjectRenderedCache = QPixmap();
         return frameImage;
     }
 };

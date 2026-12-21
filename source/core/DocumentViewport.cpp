@@ -12,8 +12,8 @@
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LassoController.h"
+#include "../viewport/tools/ObjectSelectController.h"
 #include "DarkModeUtils.h"
-#include "ObjectConstraints.h"      // Page containment for inserted objects
 #include "TouchGestureHandler.h"
 // Note: ShortcutManager.h no longer needed here - all shortcuts handled by MainWindow
 #include "MarkdownNote.h"           // Phase M.2: For markdown note creation
@@ -57,10 +57,7 @@
 #include <QPlainTextEdit>  // For text input focus check
 #include <QSignalBlocker>
 #include <QElapsedTimer>  // For double/triple click detection (Phase A)
-#include <QBuffer>
 #include <QFile>
-#include <QFileInfo>
-#include <QImageReader>
 #include <QMimeData>      // For clipboard content type check (O2.4)
 #include <QDragEnterEvent> // Plan D2: cross-document page-transfer drops
 #include <QDragMoveEvent>
@@ -68,13 +65,11 @@
 #include <QDropEvent>
 #include "PageTransferMime.h"
 
-#include <QFileDialog>    // For insertImageFromDialog (Phase C.0.5)
 #include <QDesktopServices>  // For opening URLs (Phase C.4.3)
 #include <QUrl>              // For URL handling (Phase C.4.3)
 #include <QTextDocument>
 #include <QTextCursor>
 #include <QAbstractTextDocumentLayout>
-#include <QRegularExpression>
 #include <QMenu>             // For addLinkToSlot menu (Phase C.5.3 - temporary)
 #include "../ui/ThemeColors.h"
 #include <QInputDialog>      // For URL input dialog (Phase C.5.3 - temporary)
@@ -84,27 +79,8 @@
 // PDF uses 72 DPI, Page uses 96 DPI - scale factor for coordinate conversion
 static constexpr qreal PAGE_TO_PDF_SCALE = 72.0 / 96.0;  // Page coords → PDF coords
 
-/**
- * @brief Whether an object is an annotation: a link that marks text.
- *
- * Its geometry belongs to the text it marks, which is why it refuses to be
- * dragged, resized or rotated. A link with an empty region is a standalone
- * icon rather than an annotation, and moves as freely as any other object.
- */
-static bool isAnnotation(const InsertedObject* obj)
-{
-    const auto* link = dynamic_cast<const LinkObject*>(obj);
-    return link && !link->region.isEmpty();
-}
-
 // Note: eventMatchesAction() helper was removed - all keyboard shortcuts
 // are now handled by MainWindow's QShortcut system for focus-independent operation.
-
-// Static clipboard storage shared across all DocumentViewport instances
-QList<QJsonObject> DocumentViewport::s_objectClipboard;
-QMap<QString, DocumentViewport::ClipboardImageAsset>
-    DocumentViewport::s_objectClipboardAssets;
-
 
 // ===== Constructor & Destructor =====
 
@@ -123,6 +99,7 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_penTool = std::make_unique<PenController>(services());
     m_eraserTool = std::make_unique<EraserController>(services());
     m_lassoTool = std::make_unique<LassoController>(services());
+    m_objectTool = std::make_unique<ObjectSelectController>(services(), objectHost());
     // Space below the last page for the add-page button (see addPageBandHeight()).
     m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + ActionBarButton::BUTTON_SIZE);
 
@@ -160,16 +137,6 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     connect(&PdfTileCache::instance(), &PdfTileCache::tilesReady,
             this, &DocumentViewport::onPdfTilesReady);
 
-    m_objectGeometryFeedbackTimer = new QTimer(this);
-    m_objectGeometryFeedbackTimer->setSingleShot(true);
-    m_objectGeometryFeedbackTimer->setInterval(900);
-    connect(m_objectGeometryFeedbackTimer, &QTimer::timeout, this, [this]() {
-        const QRect dirty = m_objectGeometryFeedbackAnchor
-            .adjusted(-16.0, -16.0, 260.0, 80.0).toAlignedRect();
-        m_objectGeometryFeedbackText.clear();
-        m_objectGeometryFeedbackAnchor = QRectF();
-        update(dirty);
-    });
     connect(this, &DocumentViewport::zoomChanged, this,
             [this]() {
         updateInlineTextEditorGeometry();
@@ -292,10 +259,6 @@ DocumentViewport::~DocumentViewport()
     // 2. Large allocations are freed in a deterministic order
     // 3. Any circular references are broken
     
-    // Clear selection/drag snapshot caches (can be full viewport-sized pixmaps)
-    m_objectDragBackgroundSnapshot = QPixmap();
-    m_dragObjectRenderedCache = QPixmap();
-    
     // Clear stroke rendering caches (and the lasso's selection snapshot)
     m_lassoTool->releaseCaches();
     m_penTool->releaseCaches();
@@ -351,10 +314,8 @@ void DocumentViewport::setDocument(Document* doc)
 
     // Cancel live object previews while their source objects are still valid,
     // then clear selection before changing m_document to avoid dangling access.
-    cancelObjectPointerGesture();
-    bool hadSelection = !m_selectedObjects.isEmpty();
-    m_selectedObjects.clear();
-    m_hoveredObject = nullptr;
+    m_objectTool->cancelObjectPointerGesture();
+    bool hadSelection = m_objectTool->dropSelectionSilently();
     
     // Clear undo/redo stacks (actions refer to old document)
     bool hadUndo = canUndo();
@@ -783,14 +744,6 @@ void DocumentViewport::setCurrentTool(ToolType tool)
 
 void DocumentViewport::legacyDeactivate(ToolType previousTool, ToolType tool)
 {
-    // Clear object selection and cancel creation when switching away from ObjectSelect tool.
-    // Entering Adjust is the exception: it switches to the Highlighter precisely
-    // in order to keep working on the annotation that is selected right now.
-    if (previousTool == ToolType::ObjectSelect && tool != ToolType::ObjectSelect
-        && !m_enteringAdjustMode) {
-        clearObjectSelection();
-    }
-    
     // Phase A: Clear text selection when switching away from Highlighter
     if (previousTool == ToolType::Highlighter && tool != ToolType::Highlighter) {
         bool hadTextSelection = m_textSelection.isValid();
@@ -871,127 +824,6 @@ void DocumentViewport::setStraightLineMode(bool enabled)
 }
 
 // ===== Object Mode Setters (Phase D) =====
-
-void DocumentViewport::setObjectInsertMode(ObjectInsertMode mode)
-{
-    if (m_objectInsertMode == mode) {
-        return;
-    }
-
-    // A mode change must not let an in-flight gesture complete under stale UI
-    // state (most visibly, a Text rubber band creating after Image is chosen).
-    if (hasActiveObjectPointerGesture()) {
-        cancelObjectPointerGesture();
-    }
-    m_objectInsertMode = mode;
-    emit objectInsertModeChanged(mode);
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Object insert mode changed to:" << static_cast<int>(mode);
-#endif
-}
-
-void DocumentViewport::setObjectActionMode(ObjectActionMode mode)
-{
-    if (m_objectActionMode == mode) {
-        return;
-    }
-
-    // The effective mode is cached at press time. Cancel the active gesture
-    // instead of allowing release to perform the old mode after the toggle.
-    if (hasActiveObjectPointerGesture()) {
-        cancelObjectPointerGesture();
-    }
-    m_objectActionMode = mode;
-    m_objectGestureActionMode = mode;
-    emit objectActionModeChanged(mode);
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Object action mode changed to:" << (mode == ObjectActionMode::Select ? "Select" : "Create");
-#endif
-}
-
-DocumentViewport::ObjectActionMode
-DocumentViewport::effectiveObjectActionModeForPointer(
-    ObjectActionMode persistentMode,
-    PointerEvent::Source source,
-    Qt::MouseButton button)
-{
-    if (source == PointerEvent::Mouse && button == Qt::RightButton) {
-        return persistentMode == ObjectActionMode::Select
-            ? ObjectActionMode::Create
-            : ObjectActionMode::Select;
-    }
-    return persistentMode;
-}
-
-bool DocumentViewport::hasActiveObjectPointerGesture() const
-{
-    return m_currentTool == ToolType::ObjectSelect
-        && (m_input.pointerActive() || m_objectGestureButton != Qt::NoButton
-            || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject);
-}
-
-void DocumentViewport::beginObjectPointerGesture(const PointerEvent& pe)
-{
-    m_objectGestureButton =
-        pe.source == PointerEvent::Mouse ? pe.button : Qt::NoButton;
-    m_objectGestureActionMode = effectiveObjectActionModeForPointer(
-        m_objectActionMode, pe.source, pe.button);
-}
-
-void DocumentViewport::cancelObjectPointerGesture()
-{
-    // Drag and resize previews mutate the live object. Restore their snapshots
-    // so Escape, a tool switch, or a mode switch is a true cancellation rather
-    // than an untracked document edit with no undo entry or dirty signal.
-    if (m_isDraggingObjects) {
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj) continue;
-            auto it = m_objectOriginalPositions.constFind(obj->id);
-            if (it != m_objectOriginalPositions.constEnd()) {
-                obj->position = *it;
-            }
-        }
-    }
-
-    if (m_isResizingObject && !m_selectedObjects.isEmpty()) {
-        if (InsertedObject* obj = m_selectedObjects.first()) {
-            if (m_hasResizeTextBoxState
-                && obj->type() == QLatin1String("textbox")) {
-                static_cast<TextBoxObject*>(obj)->applyState(
-                    m_resizeOriginalTextBoxState);
-            } else {
-                obj->position = m_resizeOriginalPosition;
-                obj->size = m_resizeOriginalSize;
-                obj->rotation = m_resizeOriginalRotation;
-            }
-        }
-    }
-
-    m_isDraggingObjects = false;
-    m_isCreatingTextBox = false;
-    m_isResizingObject = false;
-    m_objectResizeHandle = HandleHit::None;
-    m_resizeObjectPageIndex = -1;
-    m_hasResizeTextBoxState = false;
-    m_textBoxResizeActivated = false;
-    m_textBoxResizeChanged = false;
-    m_objectOriginalPositions.clear();
-    m_objectOriginalPageIndices.clear();
-    m_objectDragBackgroundSnapshot = QPixmap();
-    m_dragObjectRenderedCache = QPixmap();
-    m_input.endPointer();
-    // This is the shared pointer-gesture reset, and it drops the pointer: an
-    // eraser pass in flight will never see its release.
-    m_eraserTool->cancelGesture();
-    resetObjectPointerGesture();
-    update();
-}
-
-void DocumentViewport::resetObjectPointerGesture()
-{
-    m_objectGestureButton = Qt::NoButton;
-    m_objectGestureActionMode = m_objectActionMode;
-}
 
 void DocumentViewport::setEraserMode(EraserMode mode)
 {
@@ -1704,19 +1536,6 @@ int DocumentViewport::nearestPageToPoint(QPointF documentPt) const
     return m_camera.nearestPageToPoint(documentPt);
 }
 
-QPointF DocumentViewport::clampObjectPositionToPage(int pageIndex, QPointF pagePos, QSizeF size) const
-{
-    // Edgeless mode is an infinite canvas -- nothing to clamp against
-    if (!m_document || m_document->isEdgeless()) {
-        return pagePos;
-    }
-    if (pageIndex < 0 || pageIndex >= m_document->pageCount()) {
-        return pagePos;
-    }
-    
-    return ObjectConstraints::clampPosition(pagePos, size, m_document->pageSizeAt(pageIndex));
-}
-
 QVector<int> DocumentViewport::loadedPagesNear(const QPointF& docPoint, int excludePageIndex) const
 {
     // An object can only overhang its page by its own extent, so only pages
@@ -1751,21 +1570,6 @@ QVector<int> DocumentViewport::loadedPagesNear(const QPointF& docPoint, int excl
     }
     
     return result;
-}
-
-bool DocumentViewport::clampObjectToPage(InsertedObject* obj, int pageIndex) const
-{
-    if (!obj) {
-        return false;
-    }
-    
-    QPointF clamped = clampObjectPositionToPage(pageIndex, obj->position, obj->size);
-    if (clamped == obj->position) {
-        return false;
-    }
-    
-    obj->position = clamped;
-    return true;
 }
 
 InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
@@ -1936,453 +1740,6 @@ void DocumentViewport::updateAddPageButtonGeometry()
 }
 
 // ===== Object Resize (Phase O3.1) =====
-
-QRectF DocumentViewport::objectBoundsInViewport(InsertedObject* obj) const
-{
-    if (!obj || !m_document) {
-        return QRectF();
-    }
-    
-    // Get object's document-space position
-    QPointF docPos;
-    
-    // PERF FIX: During drag/resize, use cached tile/page index instead of searching
-    // This is called multiple times per frame during drag, so caching is critical
-    bool useCachedLocation = (m_isDraggingObjects || m_isResizingObject) &&
-                             m_selectedObjects.size() == 1 &&
-                             m_selectedObjects.first() == obj;
-    
-    if (m_document->isEdgeless()) {
-        if (useCachedLocation) {
-            // Fast path: use cached tile coordinate
-            QPointF tileOrigin(m_dragObjectTileCoord.first * Document::EDGELESS_TILE_SIZE,
-                               m_dragObjectTileCoord.second * Document::EDGELESS_TILE_SIZE);
-            docPos = tileOrigin + obj->position;
-        } else {
-            // Slow path: search all tiles (only when not dragging)
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                QPointF tileOrigin(located.tile.first * Document::EDGELESS_TILE_SIZE,
-                                   located.tile.second * Document::EDGELESS_TILE_SIZE);
-                docPos = tileOrigin + obj->position;
-            }
-        }
-    } else {
-        if (useCachedLocation && m_dragObjectPageIndex >= 0) {
-            // Fast path: use cached page index
-            docPos = pagePosition(m_dragObjectPageIndex) + obj->position;
-        } else {
-            // Slow path: search pages
-            // PERF FIX: Only search loaded pages to avoid triggering lazy loading
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id, m_currentPageIndex)) {
-                docPos = pagePosition(located.pageIndex) + obj->position;
-            }
-        }
-    }
-    
-    // Convert document position to viewport coordinates
-    QPointF vpTopLeft = documentToViewport(docPos);
-    QSizeF vpSize(obj->size.width() * m_camera.zoom(), obj->size.height() * m_camera.zoom());
-    
-    return QRectF(vpTopLeft, vpSize);
-}
-
-DocumentViewport::HandleHit DocumentViewport::objectHandleAtPoint(const QPointF& viewportPos) const
-{
-    // Only works with single selection
-    if (m_selectedObjects.size() != 1) {
-        return HandleHit::None;
-    }
-    
-    InsertedObject* obj = m_selectedObjects.first();
-    if (!obj) {
-        return HandleHit::None;
-    }
-    if (m_inlineEditSession.active
-        && obj->id == m_inlineEditSession.objectId) {
-        return HandleHit::None;
-    }
-    
-    // Annotations expose no handles. updateObjectResize() has always rejected
-    // them, and a highlight's bounds are its text rects: resizing or rotating
-    // them would detach the mark from the text it annotates.
-    if (obj->type() == QLatin1String("link")) {
-        return HandleHit::None;
-    }
-
-    // Get unrotated object bounds in viewport coordinates
-    QRectF objRect = objectBoundsInViewport(obj);
-    if (objRect.isEmpty()) {
-        return HandleHit::None;
-    }
-
-    // Helper to rotate a point around center
-    auto rotatePoint = [](const QPointF& pt, const QPointF& center, qreal angleDegrees) -> QPointF {
-        if (qAbs(angleDegrees) < 0.01) return pt;
-        qreal rad = qDegreesToRadians(angleDegrees);
-        qreal cosA = qCos(rad);
-        qreal sinA = qSin(rad);
-        QPointF translated = pt - center;
-        return QPointF(
-            translated.x() * cosA - translated.y() * sinA + center.x(),
-            translated.x() * sinA + translated.y() * cosA + center.y()
-        );
-    };
-    
-    QPointF vpCenter = objRect.center();
-    
-    // Calculate the 8 handle positions with rotation
-    QPointF handles[8] = {
-        rotatePoint(objRect.topLeft(), vpCenter, obj->rotation),                           // 0: TopLeft
-        rotatePoint(QPointF(objRect.center().x(), objRect.top()), vpCenter, obj->rotation),// 1: Top
-        rotatePoint(objRect.topRight(), vpCenter, obj->rotation),                          // 2: TopRight
-        rotatePoint(QPointF(objRect.left(), objRect.center().y()), vpCenter, obj->rotation),  // 3: Left
-        rotatePoint(QPointF(objRect.right(), objRect.center().y()), vpCenter, obj->rotation), // 4: Right
-        rotatePoint(objRect.bottomLeft(), vpCenter, obj->rotation),                        // 5: BottomLeft
-        rotatePoint(QPointF(objRect.center().x(), objRect.bottom()), vpCenter, obj->rotation),// 6: Bottom
-        rotatePoint(objRect.bottomRight(), vpCenter, obj->rotation)                        // 7: BottomRight
-    };
-    
-    // Rotation handle position (offset from top center in rotated direction)
-    QPointF topCenter = handles[1];
-    qreal rad = qDegreesToRadians(obj->rotation);
-    QPointF rotateOffset(ROTATE_HANDLE_OFFSET * qSin(rad), -ROTATE_HANDLE_OFFSET * qCos(rad));
-    QPointF rotatePos = topCenter + rotateOffset;
-    
-    // Use HANDLE_HIT_SIZE for hit testing (touch-friendly)
-    qreal hitRadius = HANDLE_HIT_SIZE / 2.0;
-    
-    // Check rotation handle first (has priority)
-    if (QLineF(viewportPos, rotatePos).length() <= hitRadius) {
-        return HandleHit::Rotate;
-    }
-
-    // User text boxes derive height from content, so only expose width
-    // handles. OCR text remains geometry-driven and keeps all handles.
-    if (obj->type() == QLatin1String("textbox")) {
-        if (QLineF(viewportPos, handles[3]).length() <= hitRadius)
-            return HandleHit::Left;
-        if (QLineF(viewportPos, handles[4]).length() <= hitRadius)
-            return HandleHit::Right;
-        return HandleHit::None;
-    }
-    
-    // Check the 8 resize handles
-    static const HandleHit handleTypes[8] = {
-        HandleHit::TopLeft, HandleHit::Top, HandleHit::TopRight,
-        HandleHit::Left, HandleHit::Right,
-        HandleHit::BottomLeft, HandleHit::Bottom, HandleHit::BottomRight
-    };
-    
-    for (int i = 0; i < 8; ++i) {
-        if (QLineF(viewportPos, handles[i]).length() <= hitRadius) {
-            return handleTypes[i];
-        }
-    }
-    
-    return HandleHit::None;
-}
-
-void DocumentViewport::updateObjectResize(const QPointF& currentViewport)
-{
-    // Phase O3.1.4: Resize logic implementation
-    // BF-Rotation: Fixed to work correctly with rotated objects by converting
-    // delta to local coordinates (same approach as lasso updateScaleFromHandle)
-    
-    if (m_selectedObjects.size() != 1) return;
-    InsertedObject* obj = m_selectedObjects.first();
-    if (!obj) return;
-    
-    // Annotations don't resize - only move is allowed. An icon-only annotation
-    // has a fixed 24x24 badge, and a highlight's bounds are its text rects, so
-    // either way resizing would only distort it.
-    if (obj->type() == "link") {
-        return;
-    }
-    
-    // Convert positions to document coordinates
-    QPointF currentDoc = viewportToDocument(currentViewport);
-    
-        // -----------------------------------------------------------------
-        // Rotation (Phase O3.1.8.1): Rotate object around its center
-        // -----------------------------------------------------------------
-    if (m_objectResizeHandle == HandleHit::Rotate) {
-        // BF: Use m_resizeObjectDocCenter (document-global) for consistent coordinates
-        // with the pointer position from viewportToDocument()
-            
-            // Angle from center to current pointer (in document coords)
-            // atan2 returns radians, with 0 pointing right (+X), positive going counterclockwise
-            // We add 90° because the rotation handle starts above the object (at 12 o'clock)
-            qreal angle = qRadiansToDegrees(
-            qAtan2(currentDoc.y() - m_resizeObjectDocCenter.y(), 
-                   currentDoc.x() - m_resizeObjectDocCenter.x())
-            ) + 90.0;
-            
-            // Normalize to 0-360 range
-            while (angle < 0) angle += 360.0;
-            while (angle >= 360) angle -= 360.0;
-            
-            // Snap to 15° increments by default
-            // TODO O3.1.8.1: Check Shift key for free rotation (no snap)
-            angle = qRound(angle / 15.0) * 15.0;
-            
-            obj->rotation = angle;
-            
-            // Rotation leaves position/size alone, but clamp anyway so a
-            // rotated object near an edge can never end up unreachable.
-            clampObjectToPage(obj, m_resizeObjectPageIndex);
-            updateTextBoxFormatBarGeometry();
-            updateLinkObjectBarGeometry();
-            return;  // Don't apply resize logic below
-        }
-    
-    // -----------------------------------------------------------------
-    // Scale: Use same approach as lasso selection (updateScaleFromHandle)
-    // Convert delta to local coordinates using inverse rotation
-    // -----------------------------------------------------------------
-    
-    // BF: Use m_resizeObjectDocCenter (document-global) for scale factor calculation
-    // because the pointer position from viewportToDocument() is document-global.
-    // In edgeless mode, m_resizeOriginalPosition is tile-local but currentDoc is
-    // document-global - this mismatch caused extreme scaling jumps!
-    
-    // Tile-local center (for final position calculation - obj->position is tile-local)
-    QPointF center = m_resizeOriginalPosition + 
-                     QPointF(m_resizeOriginalSize.width() / 2.0, 
-                             m_resizeOriginalSize.height() / 2.0);
-    
-    // Original half-sizes (distances from center to edges in local space)
-    qreal halfW = m_resizeOriginalSize.width() / 2.0;
-    qreal halfH = m_resizeOriginalSize.height() / 2.0;
-    
-    // Get current pointer position relative to document-global center
-    // (both values are now in document coordinates)
-    qreal dx = currentDoc.x() - m_resizeObjectDocCenter.x();
-    qreal dy = currentDoc.y() - m_resizeObjectDocCenter.y();
-    
-    // Convert to local coordinates using inverse rotation
-    // (same math as lasso updateScaleFromHandle)
-    qreal rotRad = qDegreesToRadians(m_resizeOriginalRotation);
-    qreal cosR = qCos(-rotRad);  // Inverse rotation
-    qreal sinR = qSin(-rotRad);
-    qreal localX = dx * cosR - dy * sinR;
-    qreal localY = dx * sinR + dy * cosR;
-
-    if (m_hasResizeTextBoxState
-        && (m_objectResizeHandle == HandleHit::Left
-            || m_objectResizeHandle == HandleHit::Right)) {
-        auto* textBox = static_cast<TextBoxObject*>(obj);
-        qreal proposedWidth = m_objectResizeHandle == HandleHit::Right
-            ? localX + halfW
-            : halfW - localX;
-        proposedWidth = qMax(TextBoxObject::MINIMUM_WIDTH, proposedWidth);
-        if (m_document && !m_document->isEdgeless()
-            && m_resizeObjectPageIndex >= 0) {
-            proposedWidth = qMin(
-                proposedWidth,
-                qMax<qreal>(TextBoxObject::MINIMUM_WIDTH,
-                            m_document->pageSizeAt(
-                                m_resizeObjectPageIndex).width()));
-        }
-
-        if (!m_textBoxResizeActivated
-            && qAbs(proposedWidth - m_resizeOriginalSize.width()) < 0.01) {
-            return;
-        }
-
-        if (!m_textBoxResizeActivated) {
-            textBox->applyState(m_resizeOriginalTextBoxState);
-            if (textBox->usesLegacyLayout())
-                textBox->upgradeToCurrentLayout();
-            m_resizeBaseTextBoxState = textBox->captureState();
-            m_resizeLastAcceptedTextBoxState =
-                m_resizeOriginalTextBoxState;
-            m_textBoxResizeActivated = true;
-        }
-
-        textBox->applyState(m_resizeBaseTextBoxState);
-        textBox->reflowToWidth(proposedWidth);
-        TextBoxState candidate = textBox->captureState();
-
-        auto rotatedObjectPoint = [](const TextBoxState& state,
-                                     const QPointF& localPoint) {
-            const QPointF center(
-                state.size.width() / 2.0, state.size.height() / 2.0);
-            const QPointF delta = localPoint - center;
-            const qreal radians = qDegreesToRadians(state.rotation);
-            const QPointF rotated(
-                delta.x() * qCos(radians) - delta.y() * qSin(radians),
-                delta.x() * qSin(radians) + delta.y() * qCos(radians));
-            return state.position + center + rotated;
-        };
-        auto positionForAnchoredPoint = [](const TextBoxState& state,
-                                           const QPointF& localPoint,
-                                           const QPointF& targetPoint) {
-            const QPointF center(
-                state.size.width() / 2.0, state.size.height() / 2.0);
-            const QPointF delta = localPoint - center;
-            const qreal radians = qDegreesToRadians(state.rotation);
-            const QPointF rotated(
-                delta.x() * qCos(radians) - delta.y() * qSin(radians),
-                delta.x() * qSin(radians) + delta.y() * qCos(radians));
-            return targetPoint - center - rotated;
-        };
-
-        const bool resizingRight =
-            m_objectResizeHandle == HandleHit::Right;
-        const QPointF originalAnchor = rotatedObjectPoint(
-            m_resizeOriginalTextBoxState,
-            resizingRight
-                ? QPointF(0.0, 0.0)
-                : QPointF(m_resizeOriginalTextBoxState.size.width(), 0.0));
-        const QPointF candidateLocalAnchor = resizingRight
-            ? QPointF(0.0, 0.0)
-            : QPointF(candidate.size.width(), 0.0);
-        candidate.position = positionForAnchoredPoint(
-            candidate, candidateLocalAnchor, originalAnchor);
-
-        if (!textBoxGeometryProposalAllowed(
-                m_resizeOriginalTextBoxState, candidate,
-                m_resizeObjectPageIndex)) {
-            textBox->applyState(m_resizeLastAcceptedTextBoxState);
-            showObjectGeometryFeedback(
-                tr("Text box cannot grow beyond the page"),
-                objectBoundsInViewport(textBox));
-            updateTextBoxFormatBarGeometry();
-            return;
-        }
-
-        textBox->applyState(candidate);
-        m_resizeLastAcceptedTextBoxState = candidate;
-        m_textBoxResizeChanged =
-            candidate.size != m_resizeOriginalTextBoxState.size
-            || candidate.position != m_resizeOriginalTextBoxState.position
-            || candidate.textLayoutVersion
-                != m_resizeOriginalTextBoxState.textLayoutVersion
-            || !qFuzzyCompare(1.0 + candidate.fontSize,
-                              1.0 + m_resizeOriginalTextBoxState.fontSize);
-        updateTextBoxFormatBarGeometry();
-        return;
-    }
-    
-    // Calculate scale factors based on which handle is being dragged
-    qreal scaleX = 1.0;
-    qreal scaleY = 1.0;
-    
-    // Determine which edges are being scaled
-    // Positive half-size = right/bottom edge, negative = left/top edge
-    switch (m_objectResizeHandle) {
-        case HandleHit::TopLeft:
-            if (halfW > 0.001) scaleX = -localX / halfW;  // Left edge: -halfW
-            if (halfH > 0.001) scaleY = -localY / halfH;  // Top edge: -halfH
-            break;
-        case HandleHit::Top:
-            if (halfH > 0.001) scaleY = -localY / halfH;
-            break;
-        case HandleHit::TopRight:
-            if (halfW > 0.001) scaleX = localX / halfW;   // Right edge: +halfW
-            if (halfH > 0.001) scaleY = -localY / halfH;
-            break;
-        case HandleHit::Left:
-            if (halfW > 0.001) scaleX = -localX / halfW;
-            break;
-        case HandleHit::Right:
-            if (halfW > 0.001) scaleX = localX / halfW;
-            break;
-        case HandleHit::BottomLeft:
-            if (halfW > 0.001) scaleX = -localX / halfW;
-            if (halfH > 0.001) scaleY = localY / halfH;   // Bottom edge: +halfH
-            break;
-        case HandleHit::Bottom:
-            if (halfH > 0.001) scaleY = localY / halfH;
-            break;
-        case HandleHit::BottomRight:
-            if (halfW > 0.001) scaleX = localX / halfW;
-            if (halfH > 0.001) scaleY = localY / halfH;
-            break;
-        default:
-            return;
-    }
-    
-    // Aspect ratio enforcement for locked ImageObjects
-    if (auto* img = dynamic_cast<ImageObject*>(obj)) {
-        if (img->maintainAspectRatio && img->originalAspectRatio > 0.0) {
-            bool isCorner = (m_objectResizeHandle == HandleHit::TopLeft ||
-                             m_objectResizeHandle == HandleHit::TopRight ||
-                             m_objectResizeHandle == HandleHit::BottomLeft ||
-                             m_objectResizeHandle == HandleHit::BottomRight);
-            bool isHorizontalEdge = (m_objectResizeHandle == HandleHit::Left ||
-                                     m_objectResizeHandle == HandleHit::Right);
-            if (isCorner) {
-                qreal uniform = (scaleX + scaleY) / 2.0;
-                scaleX = uniform;
-                scaleY = uniform;
-            } else if (isHorizontalEdge) {
-                scaleY = scaleX;
-            } else {
-                scaleX = scaleY;
-            }
-        }
-    }
-    
-    // Clamp scale factors (prevent flip and ensure minimum size)
-    const qreal MIN_SCALE = 0.1;
-    qreal maxScaleX = 10.0;
-    qreal maxScaleY = 10.0;
-    
-    // Paged mode: cap the scale so the object cannot grow larger than the page.
-    // The cap depends only on the page size, not on where the object sits: an
-    // object flush against an edge still grows, and the position clamp below
-    // slides it inward. Capping the scale rather than the resulting rect keeps
-    // this compatible with the aspect-ratio lock above, so a locked image
-    // shrinks uniformly instead of distorting.
-    if (m_document && !m_document->isEdgeless() && m_resizeObjectPageIndex >= 0) {
-        QSizeF pageSize = m_document->pageSizeAt(m_resizeObjectPageIndex);
-        qreal pageLimitX = ObjectConstraints::maxScaleToFitPage(
-            m_resizeOriginalSize.width(), pageSize.width());
-        qreal pageLimitY = ObjectConstraints::maxScaleToFitPage(
-            m_resizeOriginalSize.height(), pageSize.height());
-        
-        // A locked aspect ratio scales both axes together, so the tighter of
-        // the two limits has to apply to both.
-        auto* lockedImage = dynamic_cast<ImageObject*>(obj);
-        if (lockedImage && lockedImage->maintainAspectRatio &&
-            lockedImage->originalAspectRatio > 0.0) {
-            qreal uniformLimit = qMin(pageLimitX, pageLimitY);
-            pageLimitX = uniformLimit;
-            pageLimitY = uniformLimit;
-        }
-        
-        // Never cap below MIN_SCALE: an object that already overflows its page
-        // must still be shrinkable back into bounds.
-        maxScaleX = qMin(maxScaleX, qMax(pageLimitX, MIN_SCALE));
-        maxScaleY = qMin(maxScaleY, qMax(pageLimitY, MIN_SCALE));
-    }
-    
-    scaleX = qBound(MIN_SCALE, scaleX, maxScaleX);
-    scaleY = qBound(MIN_SCALE, scaleY, maxScaleY);
-    
-    // Calculate new size
-    QSizeF newSize(m_resizeOriginalSize.width() * scaleX,
-                   m_resizeOriginalSize.height() * scaleY);
-    
-    // Enforce minimum size
-    const qreal MIN_SIZE = 10.0;
-    if (newSize.width() < MIN_SIZE) newSize.setWidth(MIN_SIZE);
-    if (newSize.height() < MIN_SIZE) newSize.setHeight(MIN_SIZE);
-    
-    // Calculate new position (keeping center fixed)
-    // Position is top-left corner, which is center - half of new size
-    QPointF newPos = center - QPointF(newSize.width() / 2.0, newSize.height() / 2.0);
-    
-    // Growth is symmetric about the centre, so an object near an edge would
-    // spill over it. Sliding the result back in lets it keep growing away from
-    // the edge instead of refusing to resize at all.
-    newPos = clampObjectPositionToPage(m_resizeObjectPageIndex, newPos, newSize);
-    
-    // Apply to object
-    obj->position = newPos;
-    obj->size = newSize;
-}
 
 QRectF DocumentViewport::visibleRect() const
 {
@@ -2724,7 +2081,7 @@ void DocumentViewport::mouseReleaseEvent(QMouseEvent* event)
 
 bool DocumentViewport::claimPressForInlineEditor(Qt::MouseButton button, QPointF viewportPos)
 {
-    m_contextMenuObjectId.clear();
+    m_objectTool->clearContextMenuObjectId();
 
     // A right-press on the box being edited is asking for that editor's text
     // menu. It has to be recognised before the outside-click commit, which
@@ -2763,7 +2120,7 @@ bool DocumentViewport::toolTracksAlternateDrag(Qt::MouseButtons buttons) const
 
 bool DocumentViewport::objectGestureButtonHeld() const
 {
-    return m_objectGestureButton != Qt::NoButton;
+    return m_objectTool->gestureButton() != Qt::NoButton;
 }
 
 bool DocumentViewport::objectGestureOwnsMouse() const
@@ -2785,8 +2142,7 @@ void DocumentViewport::afterAlternateButtonRelease()
 bool DocumentViewport::toolGestureInFlight() const
 {
     return m_penTool->gestureInFlight() || m_lassoTool->gestureInFlight()
-        || m_eraserTool->isDrawingLasso()
-        || m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject;
+        || m_eraserTool->isDrawingLasso() || m_objectTool->gestureInFlight();
 }
 
 void DocumentViewport::onMouseHover(QPointF viewportPos)
@@ -2863,8 +2219,8 @@ void DocumentViewport::contextMenuEvent(QContextMenuEvent* event)
     }
 
     if (m_currentTool == ToolType::ObjectSelect) {
-        const QString target = m_contextMenuObjectId;
-        m_contextMenuObjectId.clear();
+        const QString target = m_objectTool->contextMenuObjectId();
+        m_objectTool->clearContextMenuObjectId();
         // Only a right-press that landed on an object opens a menu. Pressing
         // bare page is how a new object gets created, and that must not be
         // interrupted by one.
@@ -2921,7 +2277,7 @@ void DocumentViewport::selectAnnotation(LinkObject* annotation)
     m_textSelection.clear();
     if (hadTextSelection) emit textSelectionChanged(false);
 
-    selectObject(annotation, false);
+    m_objectTool->selectObject(annotation, false);
     update();
 }
 
@@ -2954,7 +2310,7 @@ void DocumentViewport::populateObjectContextMenu(QMenu& menu)
         return;
     }
 
-    const bool hasSelection = !m_selectedObjects.isEmpty();
+    const bool hasSelection = !m_objectTool->selectedObjects().isEmpty();
 
     // Copy and Delete go through the policy functions rather than straight to
     // the object clipboard, so this menu, the action bar and Ctrl+C / Delete
@@ -2977,9 +2333,9 @@ void DocumentViewport::populateObjectContextMenu(QMenu& menu)
 
     menu.addSeparator();
 
-    if (m_selectedObjects.size() == 1
-        && m_selectedObjects.first()->type() == QLatin1String("textbox")) {
-        const QString textBoxId = m_selectedObjects.first()->id;
+    if (m_objectTool->selectedObjects().size() == 1
+        && m_objectTool->selectedObjects().first()->type() == QLatin1String("textbox")) {
+        const QString textBoxId = m_objectTool->selectedObjects().first()->id;
         QAction* editAction = menu.addAction(tr("Edit Text"));
         connect(editAction, &QAction::triggered, this, [this, textBoxId]() {
             InsertedObject* object = objectById(textBoxId);
@@ -3065,8 +2421,8 @@ void DocumentViewport::focusOutEvent(QFocusEvent* event)
     m_input.focusLost();
     m_panTool->forgetDrag();
 
-    if (hasActiveObjectPointerGesture()) {
-        cancelObjectPointerGesture();
+    if (m_objectTool->hasActiveObjectPointerGesture()) {
+        m_objectTool->cancelObjectPointerGesture();
     }
     
     QWidget::focusOutEvent(event);
@@ -3102,8 +2458,8 @@ void DocumentViewport::hideEvent(QHideEvent* event)
         m_touchHandler->reset();
     }
 
-    if (hasActiveObjectPointerGesture()) {
-        cancelObjectPointerGesture();
+    if (m_objectTool->hasActiveObjectPointerGesture()) {
+        m_objectTool->cancelObjectPointerGesture();
     }
     
     // Release stroke cache when hidden (reclaim memory while not visible)
@@ -3212,24 +2568,6 @@ QPointF DocumentViewport::documentToViewport(QPointF docPt) const
 QPointF DocumentViewport::viewportCenterInDocument() const
 {
     return m_camera.viewportCenterInDocument();
-}
-
-int DocumentViewport::getNextZOrderForAffinity(Page* page, int affinity) const
-{
-    // Find the maximum zOrder among objects with the same affinity
-    // New objects should get maxZOrder + 1 to appear on top
-    if (!page) {
-        return 0;
-    }
-    
-    int maxZOrder = -1;  // Start below 0 so first object gets zOrder = 0
-    for (const auto& obj : page->objects) {
-        if (obj && obj->getLayerAffinity() == affinity) {
-            maxZOrder = qMax(maxZOrder, obj->zOrder);
-        }
-    }
-    
-    return maxZOrder + 1;
 }
 
 PageHit DocumentViewport::viewportToPage(QPointF viewportPt) const
@@ -3712,10 +3050,7 @@ void DocumentViewport::preloadStrokeCaches()
         }
         bool selectionChanged = false;
         for (const auto& obj : page->objects) {
-            if (m_hoveredObject == obj.get()) {
-                m_hoveredObject = nullptr;
-            }
-            if (m_selectedObjects.removeOne(obj.get())) {
+            if (m_objectTool->releaseObject(obj.get())) {
                 selectionChanged = true;
             }
         }
@@ -3744,10 +3079,7 @@ void DocumentViewport::evictDistantTiles()
     hooks.willEvict = [this](Page* tile) {
         bool selectionChanged = false;
         for (const auto& obj : tile->objects) {
-            if (m_hoveredObject == obj.get()) {
-                m_hoveredObject = nullptr;
-            }
-            if (m_selectedObjects.removeOne(obj.get())) {
+            if (m_objectTool->releaseObject(obj.get())) {
                 selectionChanged = true;
             }
         }
@@ -3835,10 +3167,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
 void DocumentViewport::legacyPointerPress(const PointerEvent& pe)
 {
     // Handle tool-specific actions (the tools still in the legacy controller)
-    if (m_currentTool == ToolType::ObjectSelect) {
-        // Phase O2: Object selection tool
-        handlePointerPress_ObjectSelect(pe);
-    } else if (m_currentTool == ToolType::Highlighter) {
+    if (m_currentTool == ToolType::Highlighter) {
         // Phase A: Text selection / highlighter tool
         handlePointerPress_Highlighter(pe);
     }
@@ -3873,12 +3202,6 @@ void DocumentViewport::handlePointerMove(const PointerEvent& pe)
 
 void DocumentViewport::legacyPointerMove(const PointerEvent& pe)
 {
-    // Phase O2: ObjectSelect tool - update hover or handle drag
-    if (m_currentTool == ToolType::ObjectSelect) {
-        handlePointerMove_ObjectSelect(pe);
-        return;
-    }
-    
     // Phase A: Highlighter tool - update text selection
     if (m_currentTool == ToolType::Highlighter && m_textSelection.isSelecting) {
         handlePointerMove_Highlighter(pe);
@@ -3912,12 +3235,6 @@ void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
 
 void DocumentViewport::legacyPointerRelease(const PointerEvent& pe)
 {
-    // Phase O2: ObjectSelect tool - finalize drag
-    if (m_currentTool == ToolType::ObjectSelect) {
-        handlePointerRelease_ObjectSelect(pe);
-        return;
-    }
-    
     // Phase A: Highlighter tool - finalize text selection
     if (m_currentTool == ToolType::Highlighter) {
         handlePointerRelease_Highlighter(pe);
@@ -3942,6 +3259,8 @@ ToolController* DocumentViewport::controllerFor(ToolType tool) const
         return m_eraserTool.get();
     case ToolType::Lasso:
         return m_lassoTool.get();
+    case ToolType::ObjectSelect:
+        return m_objectTool.get();
     default:
         return m_legacyTool.get();
     }
@@ -3956,11 +3275,12 @@ ToolController* DocumentViewport::sequenceController() const
 
 QVector<ToolController*> DocumentViewport::overlayControllers() const
 {
-    // Fixed order within each overlay slot: pen, lasso, legacy, eraser
+    // Fixed order within each overlay slot: pen, lasso, objects, eraser. The
+    // tools left in the legacy controller draw no tool overlays.
     QVector<ToolController*> out;
     for (ToolController* c : {controllerFor(ToolType::Pen),
                               controllerFor(ToolType::Lasso),
-                              static_cast<ToolController*>(m_legacyTool.get()),
+                              controllerFor(ToolType::ObjectSelect),
                               controllerFor(ToolType::Eraser)}) {
         if (c && !out.contains(c)) {
             out.append(c);
@@ -3990,6 +3310,18 @@ void DocumentViewport::notify(ViewportEvent event, int pageIndex)
     case ViewportEvent::StrokeClipboardChanged:
         emit strokeClipboardChanged(LassoController::clipboardHasContent());
         break;
+    case ViewportEvent::ObjectSelectionChanged: emit objectSelectionChanged(); break;
+    case ViewportEvent::ObjectInsertModeChanged:
+        emit objectInsertModeChanged(m_objectTool->insertMode());
+        break;
+    case ViewportEvent::ObjectActionModeChanged:
+        emit objectActionModeChanged(m_objectTool->actionMode());
+        break;
+    case ViewportEvent::ObjectClipboardChanged:
+        emit objectClipboardChanged(ObjectSelectController::clipboardHasObjects());
+        break;
+    case ViewportEvent::TextBoxLayoutCommitted: emit textBoxLayoutCommitted(); break;
+    case ViewportEvent::LinkObjectListMayHaveChanged: emit linkObjectListMayHaveChanged(); break;
     }
 }
 
@@ -4002,6 +3334,23 @@ void DocumentViewport::setToolCursor(const QCursor& cursor) { setCursor(cursor);
 void DocumentViewport::refreshCursor() { updateHighlighterCursor(); }
 QPixmap DocumentViewport::grabViewport() { return grabOpaqueViewport(); }
 int DocumentViewport::currentPage() const { return m_currentPageIndex; }
+const ObjectLocator& DocumentViewport::objectLocator() const { return m_objectLocator; }
+QWidget* DocumentViewport::hostWidget() { return this; }
+
+void DocumentViewport::abortPointerSequence()
+{
+    m_input.endPointer();
+    m_eraserTool->cancelGesture();
+}
+
+// ----- ObjectHost (what the object tools still need from the viewport) -----
+bool DocumentViewport::inlineEditActive() const { return m_inlineEditSession.active; }
+QString DocumentViewport::inlineEditObjectId() const { return m_inlineEditSession.objectId; }
+QColor DocumentViewport::newTextBoxColor() const { return m_penTool->penColor(); }
+void DocumentViewport::requestOcrConversion(InsertedObject* obj) { emit convertOcrTextRequested(obj); }
+bool DocumentViewport::positionPairingActive() const { return m_positionPairing.active; }
+QString DocumentViewport::positionPairingOriginId() const { return m_positionPairing.originObjectId; }
+bool DocumentViewport::enteringAdjustMode() const { return m_enteringAdjustMode; }
 bool DocumentViewport::pointerInViewport() const { return m_pointerInViewport; }
 
 void DocumentViewport::finishPointerSequence()
@@ -4030,920 +3379,6 @@ void DocumentViewport::pushPageStroke(int pageIndex, UndoAction::Type type,
 // Object Selection Tool Handlers (Phase O2)
 // =============================================================================
 
-void DocumentViewport::handlePointerPress_ObjectSelect(const PointerEvent& pe)
-{
-    if (!m_document) return;
-
-    beginObjectPointerGesture(pe);
-
-    // The right button is a quick inverse of the persistent mode, so a
-    // right-press that lands on an object means "act on this one" rather than
-    // "stack a new one on top of it". The left button in Create mode still
-    // inserts wherever it is pressed.
-    InsertedObject* const alternateTarget =
-        (pe.source == PointerEvent::Mouse
-         && m_objectGestureButton == Qt::RightButton)
-        ? objectAtPoint(viewportToDocument(pe.viewportPos))
-        : nullptr;
-    m_contextMenuObjectId = alternateTarget ? alternateTarget->id : QString();
-
-    // The right mouse button temporarily uses the opposite action mode without
-    // changing the persistent action-bar state.
-    if (m_objectGestureActionMode == ObjectActionMode::Create
-        && !alternateTarget) {
-        PageHit hit = viewportToPage(pe.viewportPos);
-        if (hit.pageIndex < 0) {
-            // Click not on any page - ignore in paged mode
-            if (!m_document->isEdgeless()) {
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "handlePointerPress_ObjectSelect: Create mode click not on page";
-#endif
-                cancelObjectPointerGesture();
-                return;
-            }
-            // Edgeless: use document coordinates directly
-            QPointF docPos = viewportToDocument(pe.viewportPos);
-            auto coord = m_document->tileCoordForPoint(docPos);
-            hit.pageIndex = 0;  // Placeholder - edgeless uses tiles
-            hit.pagePoint = docPos - QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
-                                              coord.second * Document::EDGELESS_TILE_SIZE);
-        }
-        
-        if (m_objectInsertMode == ObjectInsertMode::Image) {
-            // Re-entrancy guard: see m_objectInsertDialogActive comment in
-            // DocumentViewport.h. Without this, stylus presses leaked into
-            // the modal QFileDialog's nested event loop on ChromeOS Crostini /
-            // KDE Plasma 6 Wayland re-trigger this branch and open another
-            // dialog (stack-of-dialogs crash).
-            if (m_objectInsertDialogActive) {
-                cancelObjectPointerGesture();
-                return;
-            }
-            m_objectInsertDialogActive = true;
-            // Open file dialog and insert image
-            // Note: insertImageFromDialog() positions at viewport center for now
-            // TODO: Create insertImageAtPosition() for click-to-place
-            insertImageFromDialog();   // blocking modal
-            // Defer clearing the guard by one event-loop tick so any tablet
-            // events delivered during the modal (and still queued when it
-            // closes) are drained and rejected by the guard before we accept
-            // a fresh canvas tap.
-            QTimer::singleShot(0, this, [this]() {
-                m_objectInsertDialogActive = false;
-            });
-            cancelObjectPointerGesture();
-        } else if (m_objectInsertMode == ObjectInsertMode::Link) {
-            // Create empty LinkObject at position
-            // Pass viewportPos so edgeless mode can determine correct tile
-            createLinkObjectAtPosition(hit.pageIndex, hit.pagePoint, pe.viewportPos);
-            cancelObjectPointerGesture();
-        } else if (m_objectInsertMode == ObjectInsertMode::Text) {
-            m_isCreatingTextBox = true;
-            if (m_document && m_document->isEdgeless()) {
-                m_textBoxCreateStartDoc = viewportToDocument(pe.viewportPos);
-            } else {
-                m_textBoxCreateStartDoc = hit.pagePoint;
-            }
-            m_textBoxCreatePageIndex = hit.pageIndex;
-            m_input.setPointerActive(true);
-            return;
-        }
-        return;
-    }
-    
-    // Phase O3.1.3: Check for resize handle click FIRST (single selection only)
-    if (m_selectedObjects.size() == 1) {
-        HandleHit handle = objectHandleAtPoint(pe.viewportPos);
-        if (handle != HandleHit::None && handle != HandleHit::Inside) {
-            InsertedObject* obj = m_selectedObjects.first();
-            
-            // Annotations don't resize. objectHandleAtPoint() already returns
-            // None for them, so this is belt and braces; the click falls
-            // through to drag logic.
-            if (obj->type() != "link") {
-                // Start resize operation (non-LinkObject only)
-            m_isResizingObject = true;
-            m_objectResizeHandle = handle;
-            m_resizeStartViewport = pe.viewportPos;
-            m_resizeOriginalSize = obj->size;
-            m_resizeOriginalPosition = obj->position;  // Tile-local, for undo
-            m_resizeOriginalRotation = obj->rotation;  // Phase O3.1.8.2
-            m_resizeObjectPageIndex = -1;              // Resolved by the search below
-            m_hasResizeTextBoxState = false;
-            m_textBoxResizeActivated = false;
-            m_textBoxResizeChanged = false;
-            if (obj->type() == QLatin1String("textbox")
-                && (handle == HandleHit::Left || handle == HandleHit::Right)) {
-                auto* textBox = static_cast<TextBoxObject*>(obj);
-                m_resizeOriginalTextBoxState = textBox->captureState();
-                m_resizeBaseTextBoxState = m_resizeOriginalTextBoxState;
-                m_resizeLastAcceptedTextBoxState = m_resizeOriginalTextBoxState;
-                m_hasResizeTextBoxState = true;
-            }
-            m_input.setPointerActive(true);
-            
-            // BF: Calculate document-global center for scale calculations
-            // In edgeless mode, obj->position is tile-local, but pointer events
-            // give document-global coordinates. Must use consistent coordinate system!
-            QPointF docPos;
-            if (m_document->isEdgeless()) {
-                // Find tile containing this object and add tile origin
-                if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                    QPointF tileOrigin(located.tile.first * Document::EDGELESS_TILE_SIZE,
-                                       located.tile.second * Document::EDGELESS_TILE_SIZE);
-                    docPos = tileOrigin + obj->position;
-                }
-            } else {
-                // Paged: find page containing object
-                // PERF FIX: Only search loaded pages to avoid triggering lazy loading
-                if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id, m_currentPageIndex)) {
-                    docPos = pagePosition(located.pageIndex) + obj->position;
-                    // Cache for the per-frame page containment clamp
-                    m_resizeObjectPageIndex = located.pageIndex;
-                }
-            }
-            m_resizeObjectDocCenter = docPos + QPointF(obj->size.width() / 2.0, 
-                                                        obj->size.height() / 2.0);
-            
-            // Phase O4.1: Capture background for fast resize rendering
-            captureObjectDragBackground();
-            if (m_hasResizeTextBoxState) {
-                // Reflow changes line breaks and height; stretching the old
-                // pixmap would visually scale text and contradict the model.
-                m_dragObjectRenderedCache = QPixmap();
-            }
-            
-            return;  // Don't start object drag
-            }
-            // LinkObject: fall through to handle as drag instead
-        }
-    }
-    
-    // Convert to document coordinates
-    QPointF docPoint = viewportToDocument(pe.viewportPos);
-    
-    // Hit test for object
-    InsertedObject* hitObject = objectAtPoint(docPoint);
-
-    // Ctrl+Click link following (Phase 2E)
-    if ((pe.modifiers & Qt::ControlModifier) && hitObject) {
-        auto* textBox = dynamic_cast<TextBoxObject*>(hitObject);
-        if (textBox && !textBox->text.isEmpty()) {
-            QString href;
-
-            // Strategy 1: use the same layout and coordinate transform as
-            // rendering/search. The helper also handles rotated text boxes.
-            bool foundLocal = false;
-            QPointF localPos;
-            if (m_document->isEdgeless()) {
-                if (const ObjectLocator::Location located = m_objectLocator.locate(hitObject)) {
-                    const QPointF tileOrigin(
-                        located.tile.first * Document::EDGELESS_TILE_SIZE,
-                        located.tile.second * Document::EDGELESS_TILE_SIZE);
-                    localPos =
-                        docPoint - tileOrigin - textBox->position;
-                    foundLocal = true;
-                }
-            } else {
-                const int pageIdx = pageAtPoint(docPoint);
-                if (pageIdx >= 0) {
-                    localPos =
-                        docPoint - pagePosition(pageIdx) - textBox->position;
-                    foundLocal = true;
-                }
-            }
-            if (foundLocal)
-                href = textBox->anchorAtLocalPoint(localPos, m_camera.zoom());
-
-            // Strategy 2: Regex for Markdown [text](url) links
-            if (href.isEmpty()) {
-                static const QRegularExpression mdLinkRx(
-                    QStringLiteral("\\[([^\\]]*)\\]\\(([^)]+)\\)"));
-                QRegularExpressionMatchIterator it = mdLinkRx.globalMatch(textBox->text);
-                if (it.hasNext()) {
-                    href = it.next().captured(2).trimmed();
-                }
-            }
-
-            // Strategy 3: Regex for bare URLs (https://..., http://...)
-            if (href.isEmpty()) {
-                static const QRegularExpression bareUrlRx(
-                    QStringLiteral("\\bhttps?://[^\\s)>]+"));
-                QRegularExpressionMatch m = bareUrlRx.match(textBox->text);
-                if (m.hasMatch()) {
-                    href = m.captured(0).trimmed();
-                }
-            }
-
-            if (!href.isEmpty()) {
-                cancelObjectPointerGesture();
-                QDesktopServices::openUrl(QUrl(href));
-                return;
-            }
-        }
-    }
-
-    // Double-click: edit a user text box, or offer to convert OCR text
-    static QElapsedTimer lastObjClickTimer;
-    static QPointF lastObjClickPos;
-    static int objClickCount = 0;
-
-    if (hitObject && lastObjClickTimer.isValid()
-        && lastObjClickTimer.elapsed() < 400
-        && QLineF(lastObjClickPos, pe.viewportPos).length() < 5.0) {
-        objClickCount++;
-    } else {
-        objClickCount = 1;
-    }
-    lastObjClickTimer.restart();
-    lastObjClickPos = pe.viewportPos;
-
-    if (objClickCount == 2 && hitObject) {
-        const QString t = hitObject->type();
-        if (t == QLatin1String("textbox")) {
-            cancelObjectPointerGesture();
-            if (!m_selectedObjects.contains(hitObject)) {
-                deselectAllObjects();
-                selectObject(hitObject, false);
-            }
-            startInlineTextEdit(
-                static_cast<TextBoxObject*>(hitObject), false);
-            return;
-        }
-        if (t == QLatin1String("ocr_text")) {
-            cancelObjectPointerGesture();
-            if (!m_selectedObjects.contains(hitObject)) {
-                deselectAllObjects();
-                selectObject(hitObject, false);
-            }
-            emit convertOcrTextRequested(hitObject);
-            return;
-        }
-    }
-
-    bool shiftHeld = (pe.modifiers & Qt::ShiftModifier);
-    
-    if (hitObject) {
-        // Check if clicking on already-selected object (start drag)
-        bool alreadySelected = m_selectedObjects.contains(hitObject);
-        
-        if (shiftHeld) {
-            // Shift+click: toggle selection (uses API for signal emission)
-            if (alreadySelected) {
-                deselectObject(hitObject);
-            } else {
-                selectObject(hitObject, true);  // Add to selection
-            }
-        } else {
-            // Regular click
-            if (!alreadySelected) {
-                // Replace selection with this object (uses API for signal emission)
-                selectObject(hitObject, false);
-            }
-            // If already selected, keep selection (allows multi-drag)
-        }
-        
-        // Start dragging if we have a selection
-        if (!m_selectedObjects.isEmpty()) {
-            // O2.3.2: Store original positions for undo, and so every move can
-            // be recomputed from the start position instead of accumulated.
-            // Annotations are left out: dragging one off its words leaves a
-            // mark that means nothing and exports to the PDF in the wrong
-            // place, which is the same reason resize and rotation refuse them.
-            // Every loop that moves an object keys off this map, so omitting
-            // one here is what refuses it.
-            m_objectOriginalPositions.clear();
-            for (InsertedObject* obj : m_selectedObjects) {
-                if (obj && !isAnnotation(obj)) {
-                    m_objectOriginalPositions[obj->id] = obj->position;
-                }
-            }
-            
-            // Nothing movable in the selection, so there is no gesture to run.
-            // Returning here also skips the drag snapshot an annotation would
-            // never use.
-            if (!m_objectOriginalPositions.isEmpty()) {
-                m_isDraggingObjects = true;
-                m_objectDragStartViewport = pe.viewportPos;
-                m_objectDragStartDoc = docPoint;
-                m_input.setPointerActive(true);
-                
-                captureObjectDragOriginPages();
-                
-                // Phase O4.1: Capture background for fast drag rendering
-                captureObjectDragBackground();
-            }
-        }
-    } else {
-        // Clicked on empty space
-        if (!shiftHeld) {
-            // Deselect all (uses API for signal emission)
-            deselectAllObjects();
-        }
-    }
-}
-
-void DocumentViewport::handlePointerMove_ObjectSelect(const PointerEvent& pe)
-{
-    if (!m_document) return;
-
-    // Phase 2C: Rubber-band for text box creation
-    if (m_isCreatingTextBox) {
-        m_input.setLastPointerPos(pe.viewportPos);
-        update();
-        return;
-    }
-    
-    // Phase O3.1.3: Handle resize drag
-    if (m_isResizingObject) {
-        // Phase O4.1.3: Throttle ALL resize/rotate processing to ~60fps
-        // This prevents excessive computation, not just excessive repaints
-        if (m_dragUpdateTimer.isValid() && 
-            m_dragUpdateTimer.elapsed() < DRAG_UPDATE_INTERVAL_MS) {
-            return;  // Skip this event entirely - too soon since last update
-        }
-        m_dragUpdateTimer.restart();
-        
-        // Calculate new size based on handle being dragged
-        updateObjectResize(pe.viewportPos);
-        update();
-        return;
-    }
-    
-    QPointF docPoint = viewportToDocument(pe.viewportPos);
-    
-    if (m_isDraggingObjects && !m_selectedObjects.isEmpty()) {
-        // Total delta from the drag start, NOT an incremental step: page
-        // clamping would otherwise swallow movement and pin the selection to
-        // the edge it first touched.
-        updateObjectDrag(docPoint - m_objectDragStartDoc);
-    } else {
-        // Not dragging - update hover state
-        InsertedObject* newHover = objectAtPoint(docPoint);
-        
-        if (newHover != m_hoveredObject) {
-            m_hoveredObject = newHover;
-            update();  // Repaint for hover feedback
-        }
-    }
-}
-
-void DocumentViewport::handlePointerRelease_ObjectSelect(const PointerEvent& pe)
-{
-    if (pe.source == PointerEvent::Mouse
-        && m_objectGestureButton != Qt::NoButton
-        && pe.button != m_objectGestureButton) {
-        if (!(pe.buttons & m_objectGestureButton)) {
-            // The initiating release was lost (for example during input-source
-            // interleaving). Roll back rather than leaving a stuck preview.
-            cancelObjectPointerGesture();
-        }
-        return;
-    }
-
-    auto finishGesture = [this]() {
-        m_input.endPointer();
-        resetObjectPointerGesture();
-    };
-
-    // Phase 2C: Finalize text box creation
-    if (m_isCreatingTextBox) {
-        m_isCreatingTextBox = false;
-
-        PageHit releaseHit = viewportToPage(pe.viewportPos);
-        QPointF releasePagePoint;
-        int pageIndex = m_textBoxCreatePageIndex;
-
-        if (m_document && m_document->isEdgeless()) {
-            releasePagePoint = viewportToDocument(pe.viewportPos);
-        } else {
-            releasePagePoint = (releaseHit.pageIndex == pageIndex && releaseHit.pageIndex >= 0)
-                ? releaseHit.pagePoint : m_textBoxCreateStartDoc;
-        }
-
-        const QRectF rect = proposedTextBoxCreationRect(
-            m_textBoxCreateStartDoc, releasePagePoint, pageIndex);
-
-        finishGesture();
-        createTextBoxAtRect(pageIndex, rect, pe.viewportPos);
-        return;
-    }
-    
-    // Phase O3.1.3: Finalize resize/rotate operation
-    if (m_isResizingObject) {
-        InsertedObject* obj = m_selectedObjects.isEmpty() ? nullptr : m_selectedObjects.first();
-        // Check if any transform property changed (position, size, or rotation)
-        bool changed = m_hasResizeTextBoxState
-            ? m_textBoxResizeChanged
-            : obj && (obj->size != m_resizeOriginalSize ||
-                      obj->position != m_resizeOriginalPosition ||
-                      obj->rotation != m_resizeOriginalRotation);
-        if (m_hasResizeTextBoxState && !changed && obj
-            && obj->type() == QLatin1String("textbox")) {
-            static_cast<TextBoxObject*>(obj)->applyState(
-                m_resizeOriginalTextBoxState);
-        }
-        if (changed) {
-            // Phase O3.1.5/O3.1.8.3: Create undo entry for resize/rotate
-            bool aspectLock = true;
-            if (auto* img = dynamic_cast<ImageObject*>(obj))
-                aspectLock = img->maintainAspectRatio;
-            
-            // Mark dirty
-            if (m_document) {
-                if (m_document->isEdgeless()) {
-                    // May need to relocate to different tile if position changed
-                    relocateObjectsToCorrectTiles();
-                    // Mark tile dirty - use cached tile coord for efficiency
-                    m_document->markTileDirty(m_dragObjectTileCoord);
-                } else {
-                    int pageIdx = m_resizeObjectPageIndex >= 0
-                        ? m_resizeObjectPageIndex
-                        : ((m_dragObjectPageIndex >= 0)
-                            ? m_dragObjectPageIndex
-                            : m_currentPageIndex);
-                    m_document->markPageDirty(pageIdx);
-                    m_pendingThumbnailPages.insert(pageIdx);
-                    emit pageModified(pageIdx);
-                }
-            }
-            pushObjectResizeUndo(obj, m_resizeOriginalPosition,
-                                 m_resizeOriginalSize,
-                                 m_resizeOriginalRotation, aspectLock,
-                                 m_hasResizeTextBoxState
-                                     ? &m_resizeOriginalTextBoxState
-                                     : nullptr);
-            
-            emit documentModified();
-            if (m_hasResizeTextBoxState)
-                emit textBoxLayoutCommitted();
-        }
-        
-        m_isResizingObject = false;
-        m_objectResizeHandle = HandleHit::None;
-        m_resizeObjectPageIndex = -1;
-        m_hasResizeTextBoxState = false;
-        m_textBoxResizeActivated = false;
-        m_textBoxResizeChanged = false;
-        finishGesture();
-        
-        // Phase O4.1: Clear background snapshot and object cache, trigger full re-render
-        m_objectDragBackgroundSnapshot = QPixmap();
-        m_dragObjectRenderedCache = QPixmap();
-        update();
-        return;
-    }
-    
-    if (m_isDraggingObjects) {
-        // O2.3.2: Finalize drag
-        // Check if any object actually moved
-        bool moved = false;
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj) continue;
-            auto it = m_objectOriginalPositions.find(obj->id);
-            if (it != m_objectOriginalPositions.end() && it.value() != obj->position) {
-                moved = true;
-                break;
-            }
-        }
-        
-        if (moved) {
-            // Mark pages/tiles dirty and handle tile boundary crossing
-            if (m_document) {
-                if (m_document->isEdgeless()) {
-                    // O2.3.4: Handle tile boundary crossing
-                    // This will relocate objects to correct tiles and mark them dirty
-                    int relocated = relocateObjectsToCorrectTiles();
-                    
-                    // Also mark tiles dirty for objects that didn't relocate
-                    // (they still moved within their tile)
-                    if (relocated < m_selectedObjects.size()) {
-                        // PERF: For single selection, use cached tile coord
-                        if (m_selectedObjects.size() == 1 && 
-                            (m_dragObjectTileCoord.first != 0 || m_dragObjectTileCoord.second != 0 ||
-                             m_document->getTile(0, 0))) {
-                            m_document->markTileDirty(m_dragObjectTileCoord);
-                        } else {
-                            // Multi-selection: need to search for each object's tile
-                            for (InsertedObject* obj : m_selectedObjects) {
-                                if (!obj) continue;
-                                // Only what this drag moved; the map is the
-                                // record of that, so a refused annotation in
-                                // the selection dirties nothing.
-                                if (!m_objectOriginalPositions.contains(obj->id)) continue;
-                                if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                                    m_document->markTileDirty(located.tile);
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // Paged mode: relocate objects that crossed page boundaries
-                    relocateObjectsToCorrectPages();
-                    
-                    // Safety net for objects that were already outside their
-                    // page (saved by an older build, or whose origin page was
-                    // not loaded when the drag started). Runs before the undo
-                    // entries below so the repair is undoable.
-                    for (InsertedObject* obj : m_selectedObjects) {
-                        if (!obj) continue;
-                        // Restricted to what this drag moved. In a mixed
-                        // selection an image moving is not licence to nudge a
-                        // refused annotation off the text it marks.
-                        if (!m_objectOriginalPositions.contains(obj->id)) continue;
-                        clampObjectToPage(obj, pageIndexForObject(obj));
-                    }
-                    
-                    int pageIdx = (m_dragObjectPageIndex >= 0) ? m_dragObjectPageIndex : m_currentPageIndex;
-                    m_document->markPageDirty(pageIdx);
-                }
-            }
-            
-            // Create undo entry for each moved object
-            for (InsertedObject* obj : m_selectedObjects) {
-                if (!obj) continue;
-                auto it = m_objectOriginalPositions.find(obj->id);
-                if (it == m_objectOriginalPositions.end()) continue;
-                QPointF oldPos = it.value();
-
-                Document::TileCoord oldTile = {0, 0};
-                Document::TileCoord newTile = {0, 0};
-                int oldPageIdx = -1;
-                int newPageIdx = -1;
-
-                if (m_document->isEdgeless()) {
-                    if (m_selectedObjects.size() == 1) {
-                        newTile = m_dragObjectTileCoord;
-                    } else {
-                        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                            newTile = located.tile;
-                        }
-                    }
-                    oldTile = newTile;
-                } else {
-                    // Per-object origin recorded at drag start. The cached
-                    // m_dragObjectPageIndex only covers single selections, so
-                    // a multi-select drag across pages used to record the
-                    // wrong source page in the undo entry.
-                    int srcPage = (m_dragObjectPageIndex >= 0) ? m_dragObjectPageIndex : m_currentPageIndex;
-                    oldPageIdx = m_objectOriginalPageIndices.value(obj->id, srcPage);
-                    
-                    // Where it ended up (relocation may have moved it). Loaded
-                    // pages only - Document::page() loads from disk on demand,
-                    // so a full sweep would page in the whole notebook.
-                    newPageIdx = pageIndexForObject(obj);
-                    if (newPageIdx < 0) newPageIdx = oldPageIdx;
-                }
-
-                if (oldPos != obj->position || oldPageIdx != newPageIdx) {
-                    pushObjectMoveUndo(obj, oldPos, m_currentPageIndex, oldTile, newTile,
-                                       oldPageIdx, newPageIdx);
-                    if (!m_document->isEdgeless()) {
-                        m_pendingThumbnailPages.insert(oldPageIdx >= 0 ? oldPageIdx : m_currentPageIndex);
-                        if (newPageIdx >= 0 && newPageIdx != oldPageIdx)
-                            m_pendingThumbnailPages.insert(newPageIdx);
-                    }
-                }
-            }
-        }
-        
-        // Clear original positions
-        m_objectOriginalPositions.clear();
-        m_objectOriginalPageIndices.clear();
-        m_isDraggingObjects = false;
-        
-        if (moved)
-            emit documentModified();
-
-        // Phase O4.1: Clear background snapshot and object cache, trigger full re-render
-        m_objectDragBackgroundSnapshot = QPixmap();
-        m_dragObjectRenderedCache = QPixmap();
-        update();
-    }
-    
-    finishGesture();
-}
-
-void DocumentViewport::clearObjectSelection()
-{
-    // The inline editor is anchored to a selected object, so it cannot outlive
-    // the selection: leaving it up would float a live editor over a canvas with
-    // nothing selected and silently drop whatever the user typed next.
-    if (m_inlineEditSession.active)
-        commitInlineTextEdit();
-    // Same reasoning for Adjust: its target is the selected annotation.
-    commitHighlightAdjust();
-
-    closeTextBoxFormatPopups(true);
-    closeLinkObjectBarPopups(true);
-    finishTextBoxFormatInteraction(true);
-    cancelObjectPointerGesture();
-
-    bool hadSelection = !m_selectedObjects.isEmpty();
-    m_selectedObjects.clear();
-    m_hoveredObject = nullptr;
-    if (hadSelection) {
-        for (int p : m_pendingThumbnailPages)
-            emit pageModified(p);
-        m_pendingThumbnailPages.clear();
-        emit objectSelectionChanged();
-    }
-    update();
-}
-
-int DocumentViewport::relocateObjectsToCorrectTiles()
-{
-    if (!m_document || !m_document->isEdgeless() || m_selectedObjects.isEmpty()) {
-        return 0;
-    }
-    
-    int relocatedCount = 0;
-    const int tileSize = Document::EDGELESS_TILE_SIZE;
-    
-    // We need to iterate carefully because we're modifying selection pointers
-    // Build list of objects that need relocation first
-    struct RelocationInfo {
-        QString objectId;
-        Document::TileCoord currentTile;
-        Document::TileCoord targetTile;
-        QPointF newLocalPos;
-    };
-    QVector<RelocationInfo> toRelocate;
-    
-    // Find which tile each object is currently in and where it should be
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        // Find current tile by searching loaded tiles
-        Document::TileCoord currentTile = {0, 0};
-        bool foundTile = false;
-        
-        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-            currentTile = located.tile;
-            foundTile = true;
-        }
-        
-        if (!foundTile) continue;  // Object not in any loaded tile?
-        
-        // Calculate object's document position
-        QPointF tileOrigin(currentTile.first * tileSize, currentTile.second * tileSize);
-        QPointF docPos = tileOrigin + obj->position;
-        
-        // Determine which tile it should be in based on top-left corner
-        Document::TileCoord targetTile = m_document->tileCoordForPoint(docPos);
-        
-        if (targetTile != currentTile) {
-            // Needs relocation
-            QPointF newTileOrigin(targetTile.first * tileSize, targetTile.second * tileSize);
-            QPointF newLocalPos = docPos - newTileOrigin;
-            
-            toRelocate.append({obj->id, currentTile, targetTile, newLocalPos});
-        }
-    }
-    
-    // Now perform the relocations
-    for (const auto& info : toRelocate) {
-        Page* oldTile = m_document->getTile(info.currentTile.first, info.currentTile.second);
-        if (!oldTile) continue;
-        
-        // Extract from old tile
-        std::unique_ptr<InsertedObject> extracted = oldTile->extractObject(info.objectId);
-        if (!extracted) continue;
-        
-        // Update position to new tile-local coordinates
-        extracted->position = info.newLocalPos;
-        
-        // Get or create target tile
-        Page* newTile = m_document->getOrCreateTile(info.targetTile.first, info.targetTile.second);
-        if (!newTile) {
-            // Failed to get/create tile, put object back
-            oldTile->addObject(std::move(extracted));
-            continue;
-        }
-        
-        // Get raw pointer BEFORE std::move (for updating selection)
-        InsertedObject* newPtr = extracted.get();
-        Q_UNUSED(newPtr);  // Selection update not needed - see note below
-        
-        // Add to new tile (transfers ownership)
-        newTile->addObject(std::move(extracted));
-        
-        // Note on m_selectedObjects: The raw pointer in m_selectedObjects remains valid
-        // because unique_ptr::get() returns the same address before and after moving
-        // the unique_ptr. The object itself doesn't move in memory - only ownership
-        // is transferred from oldTile to newTile. So m_selectedObjects still points
-        // to the same valid object, now owned by newTile.
-        
-        // Mark both tiles dirty
-        m_document->markTileDirty(info.currentTile);
-        m_document->markTileDirty(info.targetTile);
-        
-        relocatedCount++;
-    }
-    
-    return relocatedCount;
-}
-
-QVector<DocumentViewport::PageRelocation> DocumentViewport::relocateObjectsToCorrectPages()
-{
-    QVector<PageRelocation> result;
-    if (!m_document || m_document->isEdgeless() || m_selectedObjects.isEmpty())
-        return result;
-
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-
-        // Find which page currently owns this object. Loaded pages only:
-        // Document::page() loads from disk on demand, so walking every index
-        // would pull an entire notebook into memory on each drag release.
-        int currentPage = pageIndexForObject(obj);
-        if (currentPage < 0) continue;
-
-        QPointF pageOrigin = pagePosition(currentPage);
-        QPointF docCenter = pageOrigin + obj->position + QPointF(obj->size.width() / 2.0,
-                                                                  obj->size.height() / 2.0);
-        // Resolved by centre; points in a page gap snap to the nearest page
-        int targetPage = nearestPageToPoint(docCenter);
-        if (targetPage < 0) targetPage = currentPage;
-
-        if (targetPage == currentPage) continue;
-
-        QPointF oldPos = obj->position;
-        QPointF targetOrigin = pagePosition(targetPage);
-        QPointF newPos = (pageOrigin + obj->position) - targetOrigin;
-        
-        // Pages can differ in size, so a position that was valid on the old
-        // page is not necessarily inside the new one.
-        newPos = ObjectConstraints::clampPosition(newPos, obj->size,
-                                                  m_document->pageSizeAt(targetPage));
-
-        Page* oldPage = m_document->page(currentPage);
-        Page* newPage = m_document->page(targetPage);
-        if (!oldPage || !newPage) continue;
-
-        auto extracted = oldPage->extractObject(obj->id);
-        if (!extracted) continue;
-        extracted->position = newPos;
-        InsertedObject* newPtr = extracted.get();
-        newPage->addObject(std::move(extracted));
-
-        // Update the pointer in m_selectedObjects (old unique_ptr moved,
-        // but Page::addObject takes ownership of a new unique_ptr;
-        // the raw pointer is still valid because extractObject returns
-        // ownership and addObject takes it, keeping the same heap address).
-        Q_UNUSED(newPtr);
-
-        m_document->markPageDirty(currentPage);
-        m_document->markPageDirty(targetPage);
-
-        result.append({obj->id, currentPage, targetPage, oldPos, newPos});
-    }
-
-    return result;
-}
-
-void DocumentViewport::selectObject(InsertedObject* obj, bool addToSelection)
-{
-    if (!obj) return;
-
-    // Commit a pending description edit while its object is still the selected
-    // one. Doing this after the selection moves would apply the text to the
-    // newly selected object instead.
-    closeLinkObjectBarPopups(true);
-
-    bool changed = false;
-    
-    if (!addToSelection) {
-        // Replace selection
-        if (m_selectedObjects.size() != 1 || !m_selectedObjects.contains(obj)) {
-            m_selectedObjects.clear();
-            m_selectedObjects.append(obj);
-            changed = true;
-        }
-    } else {
-        // Add to selection
-        if (!m_selectedObjects.contains(obj)) {
-            m_selectedObjects.append(obj);
-            changed = true;
-        }
-    }
-    
-    if (changed) {
-        closeTextBoxFormatPopups(true);
-        finishTextBoxFormatInteraction(true);
-        emit objectSelectionChanged();
-        
-        // Phase C.2.4: Auto-switch insert mode based on selected object type.
-        // Assign directly rather than calling setObjectInsertMode(): selection
-        // happens during a Select press, and the public setter intentionally
-        // cancels active gestures initiated by an external mode change.
-        if (m_selectedObjects.size() == 1) {
-            InsertedObject* selected = m_selectedObjects.first();
-            ObjectInsertMode newMode = m_objectInsertMode;
-            
-            if (selected->type() == "image") {
-                newMode = ObjectInsertMode::Image;
-            } else if (selected->type() == "link") {
-                newMode = ObjectInsertMode::Link;
-            } else if (selected->type() == "textbox") {
-                newMode = ObjectInsertMode::Text;
-            }
-            
-            if (newMode != m_objectInsertMode) {
-                m_objectInsertMode = newMode;
-                emit objectInsertModeChanged(m_objectInsertMode);
-            }
-        }
-        
-        update();
-    }
-}
-
-void DocumentViewport::deselectObject(InsertedObject* obj)
-{
-    if (!obj) return;
-    
-    if (m_selectedObjects.contains(obj)) {
-        closeTextBoxFormatPopups(true);
-        closeLinkObjectBarPopups(true);
-        finishTextBoxFormatInteraction(true);
-    }
-    if (m_selectedObjects.removeOne(obj)) {
-        emit objectSelectionChanged();
-        update();
-    }
-}
-
-void DocumentViewport::deselectAllObjects()
-{
-    if (hasActiveObjectPointerGesture()) {
-        cancelObjectPointerGesture();
-    }
-
-    // Commit before the early return: page deletion deselects first and then
-    // snapshots the page, so committing here is what puts in-progress text into
-    // the undo snapshot instead of losing it behind a still-visible editor.
-    if (m_inlineEditSession.active)
-        commitInlineTextEdit();
-    // Adjust's target is the selection, and its gestures are already applied to
-    // the mark, so the session has to land its undo entry here for the same
-    // reason.
-    commitHighlightAdjust();
-
-    if (m_selectedObjects.isEmpty()) return;
-
-    closeTextBoxFormatPopups(true);
-    closeLinkObjectBarPopups(true);
-    finishTextBoxFormatInteraction(true);
-    m_selectedObjects.clear();
-    for (int p : m_pendingThumbnailPages)
-        emit pageModified(p);
-    m_pendingThumbnailPages.clear();
-    emit objectSelectionChanged();
-    update();
-}
-
-void DocumentViewport::cancelObjectSelectAction()
-{
-    // Step 1: If objects are selected, deselect them
-    if (!m_selectedObjects.isEmpty()) {
-        deselectAllObjects();
-        return;
-    }
-    
-    // Step 2: If no objects selected but clipboard has content, clear clipboard
-    if (!s_objectClipboard.isEmpty()) {
-        clearObjectClipboard();
-    }
-}
-
-void DocumentViewport::clearObjectClipboard()
-{
-    if (s_objectClipboard.isEmpty()) return;
-    
-    s_objectClipboard.clear();
-    s_objectClipboardAssets.clear();
-    emit objectClipboardChanged(false);
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "clearObjectClipboard: Object clipboard cleared";
-#endif
-}
-
-void DocumentViewport::deselectObjectById(const QString& objectId)
-{
-    for (int i = static_cast<int>(m_selectedObjects.size()) - 1; i >= 0; --i) {
-        if (m_selectedObjects[i] && m_selectedObjects[i]->id == objectId) {
-            closeTextBoxFormatPopups(true);
-            closeLinkObjectBarPopups(true);
-            finishTextBoxFormatInteraction(true);
-            m_selectedObjects.removeAt(i);
-            emit objectSelectionChanged();
-            update();
-            return;
-        }
-    }
-}
-
 int DocumentViewport::pageIndexForObject(InsertedObject* obj) const
 {
     if (!m_document || !obj || m_document->isEdgeless()) {
@@ -4954,681 +3389,6 @@ int DocumentViewport::pageIndexForObject(InsertedObject* obj) const
     // index cached elsewhere may be stale. The locator checks its answer
     // against the page, and never loads one.
     return m_objectLocator.locate(obj->id, m_currentPageIndex).pageIndex;
-}
-
-void DocumentViewport::captureObjectDragOriginPages()
-{
-    m_objectOriginalPageIndices.clear();
-    if (!m_document || m_document->isEdgeless()) {
-        return;
-    }
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        if (const ObjectLocator::Location located =
-                m_objectLocator.locate(obj->id, m_currentPageIndex)) {
-            m_objectOriginalPageIndices[obj->id] = located.pageIndex;
-        }
-    }
-}
-
-void DocumentViewport::updateObjectDrag(const QPointF& totalDelta)
-{
-    if (m_selectedObjects.isEmpty()) {
-        return;
-    }
-    
-    // Unclamped ("free") bounding box of the whole selection, in document
-    // coordinates. Objects still hold their origin page's local coordinates --
-    // ownership only changes on release.
-    QRectF freeGroupRect;
-    bool haveGroupRect = false;
-    int sharedOriginPage = -1;
-    bool oneOriginPage = true;
-    
-    const bool paged = m_document && !m_document->isEdgeless();
-    
-    if (paged) {
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj) continue;
-            auto posIt = m_objectOriginalPositions.constFind(obj->id);
-            if (posIt == m_objectOriginalPositions.constEnd()) continue;
-            
-            int originPage = m_objectOriginalPageIndices.value(obj->id, -1);
-            if (originPage < 0) continue;
-            
-            if (sharedOriginPage < 0) {
-                sharedOriginPage = originPage;
-            } else if (sharedOriginPage != originPage) {
-                oneOriginPage = false;
-            }
-            
-            QRectF objRect(pagePosition(originPage) + *posIt + totalDelta, obj->size);
-            freeGroupRect = haveGroupRect ? freeGroupRect.united(objRect) : objRect;
-            haveGroupRect = true;
-        }
-    }
-    
-    if (paged && !oneOriginPage) {
-        // A selection spanning several pages has no single target page, and its
-        // bounding box is larger than any page. Clamping that box would yank
-        // the whole group to a page centre, so clamp each object against the
-        // page it came from instead. The trade-off is that such a selection
-        // cannot be carried onto another page in one drag.
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj) continue;
-            auto posIt = m_objectOriginalPositions.constFind(obj->id);
-            if (posIt == m_objectOriginalPositions.constEnd()) continue;
-            
-            obj->position = clampObjectPositionToPage(
-                m_objectOriginalPageIndices.value(obj->id, -1),
-                *posIt + totalDelta, obj->size);
-        }
-    } else {
-        // Correction that keeps the selection inside a page. Stays zero in
-        // edgeless mode, which has no edges to clamp against.
-        QPointF correction;
-        
-        if (haveGroupRect) {
-            // Resolve the target page from the FREE centre, not the clamped
-            // one: that is what lets a drag carry the selection across a page
-            // gap onto the next page instead of sticking at the edge.
-            int targetPage = nearestPageToPoint(freeGroupRect.center());
-            
-            if (targetPage >= 0) {
-                QRectF localRect = freeGroupRect.translated(-pagePosition(targetPage));
-                correction = ObjectConstraints::correctionToPage(
-                    localRect, m_document->pageSizeAt(targetPage));
-            }
-        }
-        
-        const QPointF appliedDelta = totalDelta + correction;
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj) continue;
-            auto posIt = m_objectOriginalPositions.constFind(obj->id);
-            if (posIt == m_objectOriginalPositions.constEnd()) continue;
-            obj->position = *posIt + appliedDelta;
-        }
-    }
-    
-    // Note: Page/tile dirty marking is done on drag release (O2.3.2)
-    // to avoid marking dirty on every micro-movement during drag.
-    // Tile boundary crossing is handled in O2.3.4.
-    updateTextBoxFormatBarGeometry();
-    updateLinkObjectBarGeometry();
-    
-    // Phase O4.1.3: Throttle updates to ~60fps
-    // High-DPI mice/tablets can send 100s of events per second.
-    // Only trigger repaint if enough time has passed since last update.
-    if (!m_dragUpdateTimer.isValid() || 
-        m_dragUpdateTimer.elapsed() >= DRAG_UPDATE_INTERVAL_MS) {
-        m_dragUpdateTimer.restart();
-        update();
-    }
-    // If throttled, the final position will be rendered on pointer release.
-}
-
-void DocumentViewport::moveSelectedObjects(const QPointF& delta)
-{
-    if (m_selectedObjects.isEmpty() || delta.isNull()) {
-        return;
-    }
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        // An annotation's geometry belongs to the text it marks, the same
-        // reason the drag path refuses it. Unused today, but this is where a
-        // keyboard nudge would land and would otherwise reopen the hole.
-        if (isAnnotation(obj)) continue;
-        obj->position += delta;
-        clampObjectToPage(obj, pageIndexForObject(obj));
-    }
-    updateTextBoxFormatBarGeometry();
-    updateLinkObjectBarGeometry();
-    
-    if (!m_dragUpdateTimer.isValid() || 
-        m_dragUpdateTimer.elapsed() >= DRAG_UPDATE_INTERVAL_MS) {
-        m_dragUpdateTimer.restart();
-        update();
-    }
-}
-
-void DocumentViewport::pasteForObjectSelect()
-{
-#ifdef SPEEDYNOTE_DEBUG
-    const char* modeName = m_objectInsertMode == ObjectInsertMode::Image ? "Image"
-        : m_objectInsertMode == ObjectInsertMode::Link ? "Link" : "Text";
-    qDebug() << "pasteForObjectSelect: Called, insertMode =" << modeName;
-#endif
-    
-    // Phase O2.4.2: Tool-aware paste for ObjectSelect tool
-    // Paste priority depends on ObjectInsertMode:
-    // - Image mode: System clipboard images take priority, then internal clipboard
-    // - Link/Text mode: paste internal objects only
-    
-    QClipboard* clipboard = QGuiApplication::clipboard();
-    if (!clipboard || !clipboard->mimeData()) {
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect: No clipboard or mimeData";
-#endif
-        return;
-    }
-    
-    const QMimeData* mimeData = clipboard->mimeData();
-    
-    // ===== Link/Text modes: Internal object clipboard only =====
-    // System images belong to the dedicated Image tool and must not interrupt
-    // pasting copied objects while another subtype is active.
-    if (m_objectInsertMode != ObjectInsertMode::Image) {
-        if (!s_objectClipboard.isEmpty()) {
-#ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "pasteForObjectSelect (non-Image mode): Internal clipboard has"
-                     << s_objectClipboard.size() << "objects";
-#endif
-            pasteObjects();
-            return;
-        }
-
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (non-Image mode): "
-                    "No internal clipboard content, skipping system image";
-#endif
-        return;
-    }
-    
-    // ===== Image mode: System clipboard takes priority =====
-    // Prefer local files because Explorer often advertises both a URL and a
-    // decoded image; the URL preserves the original bytes and format.
-    if (mimeData->hasUrls()) {
-        QList<QUrl> urls = mimeData->urls();
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): Clipboard has URLs:" << urls;
-#endif
-        
-        for (const QUrl& url : urls) {
-            if (url.isLocalFile()) {
-                QString filePath = url.toLocalFile();
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "pasteForObjectSelect (Image mode): Checking file:" << filePath;
-#endif
-                
-                QImageReader reader(filePath);
-                if (reader.canRead()) {
-#ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "pasteForObjectSelect (Image mode): Loading image from file:" << filePath;
-#endif
-                    insertImageFromFile(filePath);
-                    return;  // Only insert first image
-                }
-            }
-        }
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): No valid image files in URLs";
-#endif
-    }
-
-    // Fall back to raw image data for screenshots and application clipboards.
-    if (mimeData->hasImage()) {
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): Clipboard has raw image";
-#endif
-        insertImageFromClipboard();
-        return;
-    }
-    
-    // Internal object clipboard
-    // Even in Image mode, paste internal objects if no system clipboard image
-    if (!s_objectClipboard.isEmpty()) {
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): Internal clipboard has" 
-                 << s_objectClipboard.size() << "objects";
-#endif
-        pasteObjects();
-        return;
-    }
-    
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "pasteForObjectSelect: Nothing to paste";
-#endif
-}
-
-bool DocumentViewport::prepareFreshImageForInsertion(ImageObject& imageObject)
-{
-    if (!m_document || imageObject.pixmap().isNull()) {
-        return false;
-    }
-
-    const QSizeF insertionBounds = m_document->isEdgeless()
-        ? QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE)
-        : m_document->pageSizeAt(m_currentPageIndex);
-    if (!insertionBounds.isValid() || insertionBounds.isEmpty()
-        || !qIsFinite(insertionBounds.width()) || !qIsFinite(insertionBounds.height())) {
-        return false;
-    }
-
-    imageObject.size = ObjectConstraints::freshImageInsertSize(
-        QSizeF(imageObject.pixmap().size()),
-        imageObject.pixmap().devicePixelRatio(),
-        devicePixelRatioF(),
-        insertionBounds);
-    const QPointF center = viewportCenterInDocument();
-    imageObject.position = center - QPointF(imageObject.size.width() / 2.0,
-                                             imageObject.size.height() / 2.0);
-    return true;
-}
-
-void DocumentViewport::insertImageFromClipboard()
-{
-    if (!m_document) {
-        return;
-    }
-
-    QElapsedTimer timer;
-    timer.start();
-    QClipboard* clipboard = QGuiApplication::clipboard();
-    if (!clipboard) {
-        return;
-    }
-
-    QImage image = clipboard->image();
-    if (image.isNull()) {
-        return;
-    }
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[ImageInsert] clipboard transfer:" << timer.elapsed() << "ms"
-             << image.size();
-#endif
-    insertPreparedImage(image);
-}
-
-void DocumentViewport::insertImageFromFile(const QString& filePath)
-{
-    if (!m_document) {
-        return;
-    }
-
-    QElapsedTimer timer;
-    timer.start();
-    constexpr qint64 MAX_RETAINED_SOURCE_BYTES = 64LL * 1024 * 1024;
-    const qint64 sourceSize = QFileInfo(filePath).size();
-    if (sourceSize < 0 || sourceSize > MAX_RETAINED_SOURCE_BYTES) {
-        // Avoid duplicating arbitrarily large encoded files in RAM. These rare
-        // inputs still get the fast insertion path, but their decoded pixels
-        // are persisted as a background PNG instead of preserving source bytes.
-        QImageReader reader(filePath);
-        QImage image = reader.read();
-        if (image.isNull()) {
-            qWarning() << "insertImageFromFile: Failed to decode" << filePath
-                       << reader.errorString();
-            return;
-        }
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "[ImageInsert] streamed large source:" << sourceSize
-                 << "bytes, decode:" << timer.elapsed() << "ms";
-#endif
-        insertPreparedImage(image);
-        return;
-    }
-
-    QFile source(filePath);
-    if (!source.open(QIODevice::ReadOnly)) {
-        qWarning() << "insertImageFromFile: Failed to open" << filePath;
-        return;
-    }
-    const QByteArray encodedData = source.readAll();
-    if (encodedData.size() != sourceSize) {
-        qWarning() << "insertImageFromFile: Incomplete read from" << filePath;
-        return;
-    }
-    source.close();
-    const qint64 readMs = timer.elapsed();
-
-    QBuffer sourceBuffer;
-    sourceBuffer.setData(encodedData);
-    sourceBuffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&sourceBuffer);
-    const QByteArray format = reader.format();
-    QImage image = reader.read();
-    if (image.isNull()) {
-        qWarning() << "insertImageFromFile: Failed to decode" << filePath
-                   << reader.errorString();
-        return;
-    }
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[ImageInsert] file read:" << readMs << "ms, decode:"
-             << (timer.elapsed() - readMs) << "ms, bytes:" << encodedData.size()
-             << "format:" << format << "pixels:" << image.size();
-#endif
-    insertPreparedImage(image, encodedData, format);
-}
-
-void DocumentViewport::insertPreparedImage(const QImage& image,
-                                           const QByteArray& encodedData,
-                                           const QByteArray& encodedFormat)
-{
-    if (!m_document || image.isNull()) {
-        return;
-    }
-
-    QElapsedTimer timer;
-    timer.start();
-    auto imgObj = std::make_unique<ImageObject>();
-    imgObj->setSourceImage(image, encodedData, encodedFormat);
-    const qint64 pixmapMs = timer.elapsed();
-
-    if (!prepareFreshImageForInsertion(*imgObj)) {
-        qWarning() << "insertPreparedImage: Invalid image insertion bounds";
-        return;
-    }
-
-    const int activeLayer = m_document->isEdgeless()
-        ? m_edgelessActiveLayerIndex
-        : (m_document->page(m_currentPageIndex)
-           ? m_document->page(m_currentPageIndex)->activeLayerIndex : 0);
-    const int defaultAffinity = activeLayer - 1;
-    imgObj->setLayerAffinity(defaultAffinity);
-
-    ImageObject* rawPtr = imgObj.get();
-    Document::TileCoord insertedTileCoord = {0, 0};
-    if (m_document->isEdgeless()) {
-        const auto coord = m_document->tileCoordForPoint(imgObj->position);
-        Page* targetTile = m_document->getOrCreateTile(coord.first, coord.second);
-        if (!targetTile) {
-            return;
-        }
-        imgObj->zOrder = getNextZOrderForAffinity(targetTile, defaultAffinity);
-        imgObj->position -= QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
-                                    coord.second * Document::EDGELESS_TILE_SIZE);
-        targetTile->addObject(std::move(imgObj));
-        m_document->markTileDirty(coord);
-        insertedTileCoord = coord;
-    } else {
-        Page* targetPage = m_document->page(m_currentPageIndex);
-        if (!targetPage) {
-            return;
-        }
-        imgObj->zOrder = getNextZOrderForAffinity(targetPage, defaultAffinity);
-        imgObj->position = clampObjectPositionToPage(
-            m_currentPageIndex,
-            imgObj->position - pagePosition(m_currentPageIndex),
-            imgObj->size);
-        targetPage->addObject(std::move(imgObj));
-        m_document->markPageDirty(m_currentPageIndex);
-    }
-
-    m_document->updateMaxObjectExtent(rawPtr);
-    const qint64 modelMs = timer.elapsed();
-
-    pushObjectInsertUndo(rawPtr, m_currentPageIndex, insertedTileCoord);
-    const qint64 undoMs = timer.elapsed();
-    deselectAllObjects();
-    selectObject(rawPtr, false);
-    emit documentModified();
-
-    const QRect dirty = objectBoundsInViewport(rawPtr)
-        .adjusted(-32.0, -32.0, 32.0, 32.0).toAlignedRect();
-    update(dirty);
-
-    const qint64 enqueueStart = timer.elapsed();
-    if (!m_document->bundlePath().isEmpty()) {
-        if (!m_document->enqueueImageAssetWrite(rawPtr, image)) {
-            qWarning() << "insertPreparedImage: Background asset write was not queued";
-        }
-    }
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[ImageInsert] pixmap:" << pixmapMs << "ms, model:"
-             << (modelMs - pixmapMs) << "ms, undo:" << (undoMs - modelMs)
-             << "ms, enqueue:" << (timer.elapsed() - enqueueStart)
-             << "ms, visible work total:" << undoMs << "ms";
-#endif
-}
-
-void DocumentViewport::insertImageFromDialog()
-{
-    // Phase C.0.5: Open file dialog to select an image.
-    // Parent to the top-level window (not `this`) so Qt applies its
-    // strongest available modal grab; on platforms that respect it this
-    // helps suppress stray tablet events leaking to widgets behind the
-    // dialog. The m_objectInsertDialogActive guard is the actual safety
-    // net for platforms that ignore the grab.
-    QString filePath = QFileDialog::getOpenFileName(
-        window(),
-        tr("Insert Image"),
-        QString(),
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All Files (*)")
-    );
-    
-    if (filePath.isEmpty()) {
-        return;  // User cancelled
-    }
-    
-    // Insert at viewport center (handled by insertImageFromFile)
-    insertImageFromFile(filePath);
-}
-
-void DocumentViewport::deleteSelectedObjects()
-{
-    // Phase O2.5.2: Delete all selected objects
-    if (!m_document || m_selectedObjects.isEmpty()) {
-        return;
-    }
-    closeTextBoxFormatPopups(true);
-    // Discard: the object is about to be deleted, so committing text to it is
-    // pointless and would push a stray undo entry ahead of the delete.
-    closeLinkObjectBarPopups(false);
-    finishTextBoxFormatInteraction(true);
-    if (m_inlineEditSession.active) {
-        endInlineTextEdit(false, true);
-        if (m_selectedObjects.isEmpty())
-            return;
-    }
-    // Same reasoning as the popup discard above: the delete snapshot already
-    // captures the adjusted region, so undo restores what was on screen.
-    discardHighlightAdjust();
-
-    // A half-made position link whose origin is among the doomed objects has no
-    // other end left to write, so it goes with them.
-    if (m_positionPairing.active) {
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (obj && obj->id == m_positionPairing.originObjectId) {
-                cancelPositionLinkPairing();
-                break;
-            }
-        }
-    }
-
-    // Separate OcrTextObjects (derived cache — no undo) from regular objects
-    QVector<InsertedObject*> regularObjects;
-    QVector<InsertedObject*> ocrObjects;
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        if (obj->type() == QStringLiteral("ocr_text"))
-            ocrObjects.append(obj);
-        else
-            regularObjects.append(obj);
-    }
-    
-    // Handle OcrTextObject deletion (no undo, update suppressedStrokeIds)
-    int ocrDeletedCount = 0;
-    for (InsertedObject* obj : ocrObjects) {
-        auto* ocrObj = static_cast<OcrTextObject*>(obj);
-        
-        auto deleteOcrFromPage = [&](Page* page, const QString& pageId,
-                                     int pageIndex, Document::TileCoord tileCoord) {
-            if (!page || !page->objectById(ocrObj->id))
-                return false;
-            
-            for (const auto& sid : ocrObj->sourceStrokeIds)
-                page->suppressedStrokeIds.insert(sid);
-            
-            // Remove matching OcrTextBlock
-            bool removedBlock = false;
-            for (int b = page->ocrTextBlocks.size() - 1; b >= 0; --b) {
-                if (page->ocrTextBlocks[b].id == ocrObj->id) {
-                    // A block with no strokes cannot be kept out by stroke
-                    // suppression, so remember it by fingerprint instead.
-                    if (ocrObj->sourceStrokeIds.isEmpty()) {
-                        page->dismissedOcrBlockKeys.insert(
-                            ocrBlockDismissalKey(page->ocrTextBlocks[b]));
-                    }
-                    page->ocrTextBlocks.removeAt(b);
-                    removedBlock = true;
-                    break;
-                }
-            }
-
-            // Keep the Highlighter's OCR cache in sync for this page/tile.
-            if (removedBlock) {
-                invalidateOcrBlockCache(pageIndex);
-            }
-            
-            page->removeObject(ocrObj->id);
-            
-            if (m_document->isEdgeless()) {
-                m_document->markTileDirty(tileCoord);
-                m_document->saveTileOcr(tileCoord);
-            } else {
-                m_document->markPageDirty(pageIndex);
-                m_document->savePageOcr(pageId, page);
-            }
-            ocrDeletedCount++;
-            return true;
-        };
-        
-        if (m_document->isEdgeless()) {
-            for (const auto& coord : m_document->allLoadedTileCoords()) {
-                Page* tile = m_document->getTile(coord.first, coord.second);
-                if (tile && deleteOcrFromPage(tile, tile->uuid, -1, coord))
-                    break;
-            }
-        } else {
-            Page* currentPage = m_document->page(m_currentPageIndex);
-            if (currentPage && deleteOcrFromPage(currentPage, currentPage->uuid,
-                                                  m_currentPageIndex, {})) {
-                // found on current page
-            } else {
-                for (int i : m_document->loadedPageIndices()) {
-                    Page* page = m_document->page(i);
-                    if (page && deleteOcrFromPage(page, page->uuid, i, {}))
-                        break;
-                }
-            }
-        }
-    }
-    
-    // Phase M.2: Cascade delete markdown notes linked to LinkObjects
-    int noteCount = 0;
-    for (InsertedObject* obj : regularObjects) {
-        if (LinkObject* link = dynamic_cast<LinkObject*>(obj)) {
-            for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-                if (link->linkSlots[i].type == LinkSlot::Type::Markdown) {
-                    noteCount++;
-                }
-            }
-        }
-    }
-    
-    if (noteCount > 0) {
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "deleteSelectedObjects: Cascade deleting" << noteCount << "markdown note(s)";
-        #endif
-    }
-    
-    // Delete markdown note files before removing LinkObjects
-    for (InsertedObject* obj : regularObjects) {
-        if (LinkObject* link = dynamic_cast<LinkObject*>(obj)) {
-            for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-                if (link->linkSlots[i].type == LinkSlot::Type::Markdown) {
-                    QString noteId = link->linkSlots[i].markdownNoteId;
-                    if (!noteId.isEmpty()) {
-                        m_document->deleteNoteFile(noteId);
-                    }
-                }
-            }
-        }
-    }
-    
-    int deletedCount = 0;
-    // Phase M.9: Track containers whose outline contribution may have
-    // changed, so we can refresh the cache without rescanning the world.
-    std::set<Document::TileCoord> touchedTiles;
-    std::set<int>                 touchedPages;
-
-    if (m_document->isEdgeless()) {
-        // ========== EDGELESS MODE ==========
-        for (InsertedObject* obj : regularObjects) {
-            if (!obj) continue;
-            
-            bool found = false;
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                pushObjectDeleteUndo(obj, -1, located.tile);
-                located.container->removeObject(obj->id);
-                m_document->markTileDirty(located.tile);
-                touchedTiles.insert(located.tile);
-                deletedCount++;
-                found = true;
-            }
-            
-            if (!found) {
-                #ifdef SPEEDYNOTE_DEBUG
-                qWarning() << "deleteSelectedObjects: Object" << obj->id << "not found in any tile";
-                #endif
-            }
-        }
-    } else {
-        // ========== PAGED MODE ==========
-        Page* currentPage = m_document->page(m_currentPageIndex);
-        if (currentPage) {
-            for (InsertedObject* obj : regularObjects) {
-                if (!obj) continue;
-                
-                if (currentPage->objectById(obj->id)) {
-                    pushObjectDeleteUndo(obj, m_currentPageIndex, {});
-                    currentPage->removeObject(obj->id);
-                    m_document->markPageDirty(m_currentPageIndex);
-                    touchedPages.insert(m_currentPageIndex);
-                    deletedCount++;
-                } else {
-                    bool found = false;
-                    if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id, m_currentPageIndex)) {
-                        pushObjectDeleteUndo(obj, located.pageIndex, {});
-                        located.container->removeObject(obj->id);
-                        m_document->markPageDirty(located.pageIndex);
-                        touchedPages.insert(located.pageIndex);
-                        deletedCount++;
-                        found = true;
-                    }
-                    if (!found) {
-                        qWarning() << "deleteSelectedObjects: Object" << obj->id << "not found on any loaded page";
-                    }
-                }
-            }
-        }
-    }
-    
-    // Recalculate max object extent (removed object might have been largest)
-    m_document->recalculateMaxObjectExtent();
-    
-    // Clear selection (objects are now deleted, pointers are invalid)
-    m_selectedObjects.clear();
-    m_hoveredObject = nullptr;
-    emit objectSelectionChanged();
-    
-    // Emit modification signal
-    if (deletedCount > 0 || ocrDeletedCount > 0) {
-        emit documentModified();
-        // Phase M.9: refresh per-container so the subsequent sidebar
-        // query is O(#entries) not O(total-tiles).
-        for (const auto& c : touchedTiles) m_document->refreshLinkOutlineFor(c);
-        for (int p : touchedPages) m_document->refreshLinkOutlineFor(p);
-        emit linkObjectListMayHaveChanged();  // M.7.3: Refresh sidebar
-    }
-    
-    update();
-    
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "deleteSelectedObjects: Deleted" << deletedCount << "regular +" << ocrDeletedCount << "OCR objects";
-    #endif
 }
 
 // ===== OCR to text box conversion =====
@@ -5685,10 +3445,10 @@ void DocumentViewport::forgetObject(const QString& objectId)
         cancelPositionLinkPairing();
     }
 
-    if (m_hoveredObject && m_hoveredObject->id == objectId)
-        m_hoveredObject = nullptr;
+    if (m_objectTool->hoveredObject() && m_objectTool->hoveredObject()->id == objectId)
+        m_objectTool->clearHover();
 
-    deselectObjectById(objectId);
+    m_objectTool->deselectObjectById(objectId);
 }
 
 void DocumentViewport::persistOcrSidecar(Page* container, int pageIndex,
@@ -5807,410 +3567,6 @@ void DocumentViewport::revertOcrConversion(const UndoAction& action)
                       action.objectTileCoord);
 }
 
-bool DocumentViewport::convertOcrTextToTextBox(OcrTextObject* ocr,
-                                               bool startEditing)
-{
-    if (!ocr || !m_document)
-        return false;
-
-    int pageIndex = -1;
-    Document::TileCoord tileCoord = {0, 0};
-    Page* container = locateObjectContainer(ocr->id, pageIndex, tileCoord);
-    if (!container)
-        return false;
-
-    closeTextBoxFormatPopups(true);
-    finishTextBoxFormatInteraction(true);
-    if (m_inlineEditSession.active)
-        commitInlineTextEdit();
-
-    // Build the replacement first: a paged conversion whose reflowed height
-    // does not fit must leave the OCR block and its sidecar untouched.
-    TextBoxObject textBox;
-    textBox.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    textBox.position = ocr->position;
-    textBox.rotation = ocr->rotation;
-    textBox.setLayerAffinity(ocr->getLayerAffinity());
-    // Conversion replaces the block in place, so it keeps the stacking the user
-    // already sees. Promoting it to the top would reorder it against unrelated
-    // neighbours on every convert.
-    textBox.zOrder = ocr->zOrder;
-    textBox.visible = true;
-    textBox.text = ocr->text;
-    textBox.fontFamily = ocr->fontFamily;
-    textBox.fontColor = ocr->fontColor;
-    textBox.backgroundColor = ocr->backgroundColor;
-    textBox.alignment = ocr->alignment;
-    textBox.showBorder = ocr->showBorder;
-    textBox.fontSize = ocr->estimateBaseFontSize();
-    textBox.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-
-    qreal width = qMax(ocr->size.width(), TextBoxObject::MINIMUM_WIDTH);
-    if (!m_document->isEdgeless() && pageIndex >= 0) {
-        const qreal pageWidth =
-            qMax<qreal>(1.0, m_document->pageSizeAt(pageIndex).width());
-        width = qMin(width, pageWidth);
-    }
-    textBox.size = QSizeF(width, 1.0);
-    textBox.reflowToWidth(width);
-
-    const QRectF ocrBounds = objectBoundsInViewport(ocr);
-    if (!m_document->isEdgeless() && pageIndex >= 0) {
-        const QSizeF pageSize = m_document->pageSizeAt(pageIndex);
-        textBox.position = clampObjectPositionToPage(
-            pageIndex, textBox.position, textBox.size);
-        const QRectF bounds(textBox.position, textBox.size);
-        if (bounds.bottom() > pageSize.height() + 0.01
-            || bounds.right() > pageSize.width() + 0.01) {
-            showObjectGeometryFeedback(
-                tr("Not enough room on this page to convert this text"),
-                ocrBounds);
-            return false;
-        }
-    }
-
-    UndoAction action;
-    action.type = UndoAction::OcrConvertToTextBox;
-    action.objectPageIndex = pageIndex;
-    action.objectTileCoord = tileCoord;
-    action.objectId = textBox.id;
-    action.objectData = textBox.toJson();
-    action.ocrSourceObjectData = ocr->toJson();
-    // Display-only flags are driven by the OCR toolbar and are deliberately
-    // absent from the persisted OCR schema, so carry them in the snapshot.
-    action.ocrSourceObjectData[QStringLiteral("uiShowConfidence")] =
-        ocr->showConfidence;
-    action.ocrSourceObjectData[QStringLiteral("uiSnapEnabled")] =
-        ocr->ocrSnapEnabled;
-    action.ocrSourceObjectData[QStringLiteral("uiCjkGridMode")] =
-        ocr->ocrCjkGridMode;
-    action.ocrSourceObjectData[QStringLiteral("uiGridSpacing")] =
-        ocr->ocrGridSpacing;
-
-    for (int i = 0; i < container->ocrTextBlocks.size(); ++i) {
-        if (container->ocrTextBlocks[i].id == ocr->id) {
-            action.ocrSourceBlock = container->ocrTextBlocks[i].toJson();
-            action.ocrSourceBlockValid = true;
-            action.ocrSourceBlockIndex = i;
-            break;
-        }
-    }
-    for (const auto& strokeId : ocr->sourceStrokeIds) {
-        if (!container->suppressedStrokeIds.contains(strokeId))
-            action.ocrSuppressedStrokeIdsAdded.append(strokeId);
-    }
-
-    // Without stroke ids there is nothing to suppress, so the block is recorded
-    // by geometry fingerprint instead; otherwise a scan already in flight would
-    // hand the block straight back.
-    if (ocr->sourceStrokeIds.isEmpty() && action.ocrSourceBlockValid) {
-        const QString key = ocrBlockDismissalKey(
-            OcrTextBlock::fromJson(action.ocrSourceBlock));
-        if (!container->dismissedOcrBlockKeys.contains(key))
-            action.ocrDismissedBlockKeyAdded = key;
-    }
-
-    applyOcrConversion(action);
-    pushUndoAction(action);
-
-    InsertedObject* created = container->objectById(action.objectId);
-    deselectAllObjects();
-    if (created)
-        selectObject(created, false);
-
-    if (!m_document->isEdgeless() && pageIndex >= 0) {
-        m_pendingThumbnailPages.insert(pageIndex);
-        emit pageModified(pageIndex);
-    }
-    emit documentModified();
-    emit textBoxLayoutCommitted();
-    update();
-
-    if (startEditing && created)
-        startInlineTextEdit(static_cast<TextBoxObject*>(created), false);
-    return true;
-}
-
-void DocumentViewport::copySelectedObjects()
-{
-    // Phase O2.6.2: Copy selected objects to internal clipboard
-    if (m_selectedObjects.isEmpty()) {
-        return;
-    }
-    
-    // Built locally so a selection holding nothing copyable can leave the
-    // existing clipboard alone rather than silently emptying it.
-    QList<QJsonObject> copied;
-    QMap<QString, ClipboardImageAsset> copiedAssets;
-    
-    // Serialize each selected object to JSON
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        if (obj->type() == QStringLiteral("ocr_text")) continue;
-        // A link object is not meaningful at a second location: its slots point
-        // at places, and a duplicated markdown note would be one file under two
-        // annotations. Its copyable content is its text, which Copy reaches
-        // through copyAnnotationText() instead.
-        if (obj->type() == QStringLiteral("link")) continue;
-        
-        copied.append(obj->toJson());
-        
-        // Cache image assets for cross-document paste
-        if (auto* img = dynamic_cast<ImageObject*>(obj)) {
-            if (img->isLoaded() && !img->imagePath.isEmpty()) {
-                ClipboardImageAsset asset;
-                asset.pixmap = img->pixmap();
-                asset.encodedData = img->encodedAssetData();
-                asset.format = img->assetFormat();
-                constexpr qint64 MAX_CLIPBOARD_SOURCE_BYTES =
-                    64LL * 1024 * 1024;
-                if (asset.encodedData.isEmpty() && m_document
-                    && !m_document->bundlePath().isEmpty()) {
-                    QFile source(img->fullPath(m_document->bundlePath()));
-                    if (source.size() <= MAX_CLIPBOARD_SOURCE_BYTES
-                        && source.open(QIODevice::ReadOnly)) {
-                        asset.encodedData = source.readAll();
-                    }
-                }
-                copiedAssets[img->imagePath] = std::move(asset);
-            }
-        }
-    }
-    
-    if (copied.isEmpty()) {
-        // Nothing was copyable, so whatever was on the clipboard is still the
-        // most recent thing the user actually copied. A selection of only links
-        // or only recognized text lands here, and so does the plain-text step
-        // below, since a text box would have been copied above.
-        return;
-    }
-    
-    s_objectClipboard = std::move(copied);
-    s_objectClipboardAssets = std::move(copiedAssets);
-    
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "copySelectedObjects: Copied" << s_objectClipboard.size() << "objects to internal clipboard";
-    #endif
-
-    // Put plain text on system clipboard for cross-app paste (Phase 2E)
-    QString plainText;
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        auto* textBox = dynamic_cast<TextBoxObject*>(obj);
-        if (textBox && !textBox->text.isEmpty()) {
-            if (!plainText.isEmpty()) plainText += QLatin1Char('\n');
-            plainText += textBox->text;
-        }
-    }
-    if (!plainText.isEmpty()) {
-        QGuiApplication::clipboard()->setText(plainText);
-    }
-    
-    // Notify that object clipboard has content (for action bar paste button)
-    emit objectClipboardChanged(!s_objectClipboard.isEmpty());
-}
-
-void DocumentViewport::pasteObjects()
-{
-    // Phase O2.6.3: Paste objects from internal clipboard
-    if (!m_document || s_objectClipboard.isEmpty()) {
-        return;
-    }
-    
-    // Clear current selection - we'll select the pasted objects
-    deselectAllObjects();
-    
-    // Track newly pasted objects for selection
-    QList<InsertedObject*> pastedObjects;
-    // Phase M.9: containers touched by this paste, for per-container
-    // outline cache refresh below.
-    std::set<Document::TileCoord> touchedTiles;
-    std::set<int>                 touchedPages;
-    
-    // Calculate paste position based on mouse cursor
-    QPoint cursorViewport = mapFromGlobal(QCursor::pos());
-    bool useCursorPosition = false;
-    QPointF pastePagePos;
-    
-    if (rect().contains(cursorViewport)) {
-        // Cursor is within the viewport - use its position
-        if (m_document->isEdgeless()) {
-            // Edgeless: convert to document coordinates
-            pastePagePos = viewportToDocument(cursorViewport);
-            useCursorPosition = true;
-        } else {
-            // Paged: convert to page-local coordinates using PageHit
-            PageHit hit = viewportToPage(QPointF(cursorViewport));
-            if (hit.valid() && hit.pageIndex == m_currentPageIndex) {
-                // Containment is applied per object below, once each one's
-                // size is known - clamping the bare cursor point here would
-                // still let a large object overhang the page.
-                pastePagePos = hit.pagePoint;
-                useCursorPosition = true;
-            }
-        }
-    }
-    
-    // Fallback: paste at top-left with offset
-    constexpr qreal PASTE_OFFSET = 20.0;
-    if (!useCursorPosition) {
-        pastePagePos = QPointF(PASTE_OFFSET, PASTE_OFFSET);
-    }
-    
-    for (const QJsonObject& jsonObj : s_objectClipboard) {
-        // Deserialize object
-        std::unique_ptr<InsertedObject> obj = InsertedObject::fromJson(jsonObj);
-        if (!obj) {
-            qWarning() << "pasteObjects: Failed to deserialize object from clipboard";
-            continue;
-        }
-        
-        // Assign new UUID (critical for uniqueness)
-        obj->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        
-        // Set position to paste location (cursor or fallback)
-        obj->position = pastePagePos;
-        
-        // Phase O2.C: Load any external assets (type-agnostic)
-        bool assetLoaded = false;
-        if (!m_document->bundlePath().isEmpty()) {
-            assetLoaded = obj->loadAssets(m_document->bundlePath());
-        }
-        
-        // Cross-document fallback: use cached pixmap from clipboard
-        if (!assetLoaded) {
-            if (auto* img = dynamic_cast<ImageObject*>(obj.get())) {
-                auto it = s_objectClipboardAssets.find(img->imagePath);
-                if (it != s_objectClipboardAssets.end()) {
-                    if (!it->encodedData.isEmpty()) {
-                        QImage source;
-                        source.loadFromData(it->encodedData);
-                        if (!source.isNull()) {
-                            img->setSourceImage(source, it->encodedData, it->format);
-                        } else {
-                            img->setPixmap(it->pixmap);
-                        }
-                    } else {
-                        img->setPixmap(it->pixmap);
-                    }
-                }
-            }
-        }
-        
-        // Store raw pointer BEFORE std::move
-        InsertedObject* rawPtr = obj.get();
-        
-        // Add to appropriate page/tile
-        // Track tile coord for undo (edgeless mode)
-        Document::TileCoord insertedTileCoord = {0, 0};
-        
-        if (m_document->isEdgeless()) {
-            // Calculate which tile the object belongs to based on its position
-            auto coord = m_document->tileCoordForPoint(obj->position);
-            Page* targetTile = m_document->getOrCreateTile(coord.first, coord.second);
-            if (!targetTile) {
-                qWarning() << "pasteObjects: Failed to get/create tile";
-                continue;
-            }
-            
-            // Set zOrder so pasted object appears on top of existing objects with same affinity
-            int affinity = obj->getLayerAffinity();
-            obj->zOrder = getNextZOrderForAffinity(targetTile, affinity);
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "pasteObjects: assigned zOrder =" << obj->zOrder << "for affinity =" << affinity;
-            #endif
-            
-            // Convert to tile-local coordinates
-            obj->position = obj->position - QPointF(
-                coord.first * Document::EDGELESS_TILE_SIZE,
-                coord.second * Document::EDGELESS_TILE_SIZE
-            );
-            
-            targetTile->addObject(std::move(obj));
-            m_document->markTileDirty(coord);
-            insertedTileCoord = coord;
-            touchedTiles.insert(coord);
-        } else {
-            // Paged mode: add to current page
-            Page* targetPage = m_document->page(m_currentPageIndex);
-            if (!targetPage) {
-                qWarning() << "pasteObjects: No page at index" << m_currentPageIndex;
-                continue;
-            }
-            
-            // Set zOrder so pasted object appears on top of existing objects with same affinity
-            int affinity = obj->getLayerAffinity();
-            obj->zOrder = getNextZOrderForAffinity(targetPage, affinity);
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "pasteObjects: assigned zOrder =" << obj->zOrder << "for affinity =" << affinity;
-            #endif
-            
-            // Objects copied from a larger page (or another document) can be
-            // too big for this one, so fit before clamping.
-            obj->size = ObjectConstraints::shrinkToFit(obj->size, targetPage->size);
-            obj->position = clampObjectPositionToPage(m_currentPageIndex, obj->position, obj->size);
-            
-            targetPage->addObject(std::move(obj));
-            m_document->markPageDirty(m_currentPageIndex);
-            touchedPages.insert(m_currentPageIndex);
-        }
-        
-        // Update max object extent
-        m_document->updateMaxObjectExtent(rawPtr);
-        
-        // Create undo entry for this pasted object
-        pushObjectInsertUndo(rawPtr, m_currentPageIndex, insertedTileCoord);
-
-        // Preserve the responsive insertion path for cross-document images.
-        // Other asset-bearing object types retain their existing synchronous
-        // persistence contract.
-        if (!m_document->bundlePath().isEmpty()) {
-            if (auto* image = dynamic_cast<ImageObject*>(rawPtr)) {
-                const QImage source = image->encodedAssetData().isEmpty()
-                    ? image->pixmap().toImage() : QImage();
-                if (!image->assetPersisted()
-                    && !m_document->enqueueImageAssetWrite(image, source)) {
-                    qWarning() << "pasteObjects: Background image write was not queued";
-                }
-            } else {
-                rawPtr->saveAssets(m_document->bundlePath());
-            }
-        }
-        
-        // Track for selection
-        pastedObjects.append(rawPtr);
-    }
-    
-    // Select all pasted objects
-    for (InsertedObject* obj : pastedObjects) {
-        selectObject(obj, true);  // addToSelection = true
-    }
-    
-    if (!pastedObjects.isEmpty()) {
-        emit documentModified();
-        // Phase M.9: refresh outline cache for each touched container.
-        for (const auto& c : touchedTiles) m_document->refreshLinkOutlineFor(c);
-        for (int p : touchedPages) m_document->refreshLinkOutlineFor(p);
-        emit linkObjectListMayHaveChanged();  // M.7.3: Refresh sidebar
-
-        // documentModified alone is not enough: the thumbnail refresh it drives
-        // is skipped while the pasted objects are still selected, and the search
-        // cache only listens for a layout commit. Pasted text would otherwise
-        // stay unsearchable until something else committed.
-        for (int p : touchedPages) {
-            m_pendingThumbnailPages.insert(p);
-            emit pageModified(p);
-        }
-        emit textBoxLayoutCommitted();
-    }
-    
-    update();
-    
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "pasteObjects: Pasted" << pastedObjects.size() << "objects from internal clipboard";
-    #endif
-}
-
 // ===== LinkObject Creation (Phase C.3.2 & C.4.5) =====
 
 // The badge is a 24x24 icon in the margin, so it cannot carry the mark's own
@@ -6297,7 +3653,7 @@ LinkObject* DocumentViewport::createLinkObjectForHighlight(
         int activeLayer = m_edgelessActiveLayerIndex;
         int defaultAffinity = activeLayer - 1;
         linkObj->setLayerAffinity(defaultAffinity);
-        linkObj->zOrder = getNextZOrderForAffinity(targetTile, defaultAffinity);
+        linkObj->zOrder = m_objectTool->getNextZOrderForAffinity(targetTile, defaultAffinity);
 
         LinkObject* rawPtr = linkObj.get();
         targetTile->addObject(std::move(linkObj));
@@ -6308,7 +3664,7 @@ LinkObject* DocumentViewport::createLinkObjectForHighlight(
 
         // Surface the annotation's controls straight away, without making the
         // user switch to ObjectSelect and hunt for a badge.
-        selectObject(rawPtr, false);
+        m_objectTool->selectObject(rawPtr, false);
 
 #ifdef QT_DEBUG
         qDebug() << "Created highlight annotation on edgeless tile"
@@ -6336,7 +3692,7 @@ LinkObject* DocumentViewport::createLinkObjectForHighlight(
     int activeLayer = page->activeLayerIndex;
     int defaultAffinity = activeLayer - 1;
     linkObj->setLayerAffinity(defaultAffinity);
-    linkObj->zOrder = getNextZOrderForAffinity(page, defaultAffinity);
+    linkObj->zOrder = m_objectTool->getNextZOrderForAffinity(page, defaultAffinity);
 
     LinkObject* rawPtr = linkObj.get();
     page->addObject(std::move(linkObj));
@@ -6353,7 +3709,7 @@ LinkObject* DocumentViewport::createLinkObjectForHighlight(
 
     // Surface the annotation's controls straight away, without making the user
     // switch to ObjectSelect and hunt for a badge.
-    selectObject(rawPtr, false);
+    m_objectTool->selectObject(rawPtr, false);
 
 #ifdef QT_DEBUG
     qDebug() << "Created highlight annotation on page" << pageIndex
@@ -6379,7 +3735,7 @@ void DocumentViewport::createLinkObjectAtPosition(int pageIndex, const QPointF& 
     Document::TileCoord insertedTileCoord = {0, 0};
     
     if (m_document->isEdgeless()) {
-        // Edgeless mode: pagePos is already tile-local from handlePointerPress_ObjectSelect
+        // Edgeless mode: pagePos is already tile-local from ObjectSelectController::press
         // BUG FIX: Use viewportPos from the input event to determine tile coordinate.
         // Previously used QCursor::pos() which gives wrong results for tablet/stylus input
         // (cursor position can differ from tablet event position, causing objects to be
@@ -6399,7 +3755,7 @@ void DocumentViewport::createLinkObjectAtPosition(int pageIndex, const QPointF& 
         linkObj->setLayerAffinity(defaultAffinity);
         
         // Set zOrder so new object appears on top of existing objects with same affinity
-        linkObj->zOrder = getNextZOrderForAffinity(targetTile, defaultAffinity);
+        linkObj->zOrder = m_objectTool->getNextZOrderForAffinity(targetTile, defaultAffinity);
         
         targetTile->addObject(std::move(linkObj));
         m_document->markTileDirty(coord);
@@ -6418,11 +3774,11 @@ void DocumentViewport::createLinkObjectAtPosition(int pageIndex, const QPointF& 
         linkObj->setLayerAffinity(defaultAffinity);
         
         // Set zOrder so new object appears on top of existing objects with same affinity
-        linkObj->zOrder = getNextZOrderForAffinity(page, defaultAffinity);
+        linkObj->zOrder = m_objectTool->getNextZOrderForAffinity(page, defaultAffinity);
         
         // A click near the right/bottom edge would otherwise leave part of the
         // 24pt icon hanging off the page
-        linkObj->position = clampObjectPositionToPage(pageIndex, linkObj->position, linkObj->size);
+        linkObj->position = m_objectTool->clampObjectPositionToPage(pageIndex, linkObj->position, linkObj->size);
         
         page->addObject(std::move(linkObj));
         m_document->markPageDirty(pageIndex);
@@ -6432,8 +3788,8 @@ void DocumentViewport::createLinkObjectAtPosition(int pageIndex, const QPointF& 
     pushObjectInsertUndo(rawPtr, pageIndex, insertedTileCoord);
     
     // Select the new object
-    deselectAllObjects();
-    selectObject(rawPtr, false);
+    m_objectTool->deselectAllObjects();
+    m_objectTool->selectObject(rawPtr, false);
     
     emit documentModified();
     // SB2: a brand-new LinkObject adds a scroll-bar marker. Refresh the outline
@@ -6478,7 +3834,7 @@ bool DocumentViewport::inlineEditTargetContains(
     }
     TextBoxObject* textBox = resolveInlineTextBox();
     return textBox
-        && objectBoundsInViewport(textBox).contains(viewportPos);
+        && m_objectTool->objectBoundsInViewport(textBox).contains(viewportPos);
 }
 
 bool DocumentViewport::inlineTextEditorHasFocus() const
@@ -6496,9 +3852,9 @@ bool DocumentViewport::textBoxFormatBarHasFocus() const
 
 TextBoxObject* DocumentViewport::selectedTextBoxForFormatting() const
 {
-    if (!m_document || m_selectedObjects.size() != 1)
+    if (!m_document || m_objectTool->selectedObjects().size() != 1)
         return nullptr;
-    InsertedObject* selected = m_selectedObjects.first();
+    InsertedObject* selected = m_objectTool->selectedObjects().first();
     if (!selected || selected->type() != QLatin1String("textbox"))
         return nullptr;
     auto* textBox = static_cast<TextBoxObject*>(selected);
@@ -6694,7 +4050,7 @@ void DocumentViewport::updateTextBoxFormatBarGeometry()
         return;
     }
 
-    const QRectF unrotated = objectBoundsInViewport(textBox);
+    const QRectF unrotated = m_objectTool->objectBoundsInViewport(textBox);
     if (unrotated.isEmpty())
         return;
     const QRectF objectRect = rotatedViewportBounds(
@@ -6776,9 +4132,9 @@ bool DocumentViewport::linkObjectBarHasFocus() const
 
 LinkObject* DocumentViewport::selectedLinkForBar() const
 {
-    if (!m_document || m_selectedObjects.size() != 1)
+    if (!m_document || m_objectTool->selectedObjects().size() != 1)
         return nullptr;
-    InsertedObject* selected = m_selectedObjects.first();
+    InsertedObject* selected = m_objectTool->selectedObjects().first();
     if (!selected || selected->type() != QLatin1String("link"))
         return nullptr;
     return static_cast<LinkObject*>(selected);
@@ -6895,7 +4251,7 @@ void DocumentViewport::updateLinkObjectBarGeometry()
         return;
     }
 
-    const QRectF unrotated = objectBoundsInViewport(link);
+    const QRectF unrotated = m_objectTool->objectBoundsInViewport(link);
     if (unrotated.isEmpty())
         return;
     placeFloatingBar(m_linkObjectBar,
@@ -6967,7 +4323,7 @@ void DocumentViewport::finishRegionAppearanceChange(LinkObject* link,
         pushObjectRegionChangeUndo(link, oldRegion, link->position, link->size,
                                    oldIconColor, pageIndex, tileCoord, tileCoord);
         if (!m_document->isEdgeless() && pageIndex >= 0) {
-            m_pendingThumbnailPages.insert(pageIndex);
+            m_objectTool->markThumbnailDirty(pageIndex);
             emit pageModified(pageIndex);
         }
     }
@@ -7059,7 +4415,7 @@ void DocumentViewport::beginTextBoxFormatInteraction()
     if (textBox->usesLegacyLayout())
         textBox->upgradeToCurrentLayout();
     transaction.lastAcceptedState = textBox->captureState();
-    transaction.dirtyViewport = objectBoundsInViewport(textBox);
+    transaction.dirtyViewport = m_objectTool->objectBoundsInViewport(textBox);
     transaction.active = true;
     m_textBoxFormatTransaction = transaction;
     if (m_textBoxFormatBar)
@@ -7106,7 +4462,7 @@ void DocumentViewport::applyTextBoxFormatPreview(
 
     const TextBoxState previous =
         m_textBoxFormatTransaction.lastAcceptedState;
-    const QRectF oldBounds = objectBoundsInViewport(textBox);
+    const QRectF oldBounds = m_objectTool->objectBoundsInViewport(textBox);
     textBox->applyState(previous);
 
     switch (change) {
@@ -7147,7 +4503,7 @@ void DocumentViewport::applyTextBoxFormatPreview(
         textBox->applyState(previous);
         if (m_textBoxFormatBar)
             m_textBoxFormatBar->setValues(previous);
-        showObjectGeometryFeedback(
+        m_objectTool->showObjectGeometryFeedback(
             tr("Text box cannot grow beyond the page"), oldBounds);
         updateInlineTextEditorGeometry();
         updateTextBoxFormatBarGeometry();
@@ -7161,7 +4517,7 @@ void DocumentViewport::applyTextBoxFormatPreview(
     m_textBoxFormatTransaction.dirtyViewport =
         m_textBoxFormatTransaction.dirtyViewport
             .united(oldBounds)
-            .united(objectBoundsInViewport(textBox));
+            .united(m_objectTool->objectBoundsInViewport(textBox));
     updateInlineTextEditorGeometry();
     updateTextBoxFormatBarGeometry();
     update(m_textBoxFormatTransaction.dirtyViewport
@@ -7178,7 +4534,7 @@ void DocumentViewport::markTextBoxFormatCommitted(
         m_document->markTileDirty(tileCoord);
     } else if (pageIndex >= 0) {
         m_document->markPageDirty(pageIndex);
-        m_pendingThumbnailPages.insert(pageIndex);
+        m_objectTool->markThumbnailDirty(pageIndex);
         emit pageModified(pageIndex);
     }
     emit documentModified();
@@ -7213,7 +4569,7 @@ void DocumentViewport::finishTextBoxFormatInteraction(bool accept)
         const Document::TileCoord oldTile = transaction.tileCoord;
         Document::TileCoord newTile = oldTile;
         if (m_document->isEdgeless()) {
-            relocateObjectsToCorrectTiles();
+            m_objectTool->relocateObjectsToCorrectTiles();
             int ignoredPage = -1;
             locateTextBoxObject(textBox, ignoredPage, newTile);
         }
@@ -7231,7 +4587,7 @@ void DocumentViewport::finishTextBoxFormatInteraction(bool accept)
     updateInlineTextEditorGeometry();
     updateTextBoxFormatBarGeometry();
     const QRectF dirty = transaction.dirtyViewport
-        .united(objectBoundsInViewport(textBox))
+        .united(m_objectTool->objectBoundsInViewport(textBox))
         .adjusted(-10.0, -10.0, 10.0, 10.0);
     update(dirty.toAlignedRect());
 }
@@ -7291,7 +4647,7 @@ QRectF DocumentViewport::inlineTextEditorRect(TextBoxObject* textBox) const
     if (!textBox)
         return QRectF();
 
-    const QRectF outer = objectBoundsInViewport(textBox);
+    const QRectF outer = m_objectTool->objectBoundsInViewport(textBox);
     if (outer.isEmpty())
         return QRectF();
 
@@ -7317,9 +4673,7 @@ void DocumentViewport::updateInlineTextEditorGeometry()
     if (!textBox) {
         m_inlineTextBoxEditor->hide();
         m_inlineEditSession.clear();
-        const bool hadSelection = !m_selectedObjects.isEmpty();
-        m_selectedObjects.clear();
-        m_hoveredObject = nullptr;
+        const bool hadSelection = m_objectTool->dropSelectionSilently();
         if (hadSelection)
             emit objectSelectionChanged();
         update();
@@ -7349,9 +4703,9 @@ void DocumentViewport::startInlineTextEdit(TextBoxObject* textBox,
             return;
         commitInlineTextEdit();
     }
-    if (!m_selectedObjects.contains(textBox)) {
-        deselectAllObjects();
-        selectObject(textBox, false);
+    if (!m_objectTool->selectedObjects().contains(textBox)) {
+        m_objectTool->deselectAllObjects();
+        m_objectTool->selectObject(textBox, false);
     }
 
     InlineTextEditSession session;
@@ -7417,9 +4771,7 @@ void DocumentViewport::handleInlineTextSourceChanged(
     if (!textBox) {
         m_inlineTextBoxEditor->hide();
         m_inlineEditSession.clear();
-        const bool hadSelection = !m_selectedObjects.isEmpty();
-        m_selectedObjects.clear();
-        m_hoveredObject = nullptr;
+        const bool hadSelection = m_objectTool->dropSelectionSilently();
         if (hadSelection)
             emit objectSelectionChanged();
         update();
@@ -7428,7 +4780,7 @@ void DocumentViewport::handleInlineTextSourceChanged(
 
     const QTextCursor cursorBeforeChange =
         m_inlineTextBoxEditor->takeCursorBeforeLastChange();
-    const QRectF oldBounds = objectBoundsInViewport(textBox);
+    const QRectF oldBounds = m_objectTool->objectBoundsInViewport(textBox);
     const TextBoxState previous =
         m_inlineEditSession.lastAcceptedState;
 
@@ -7456,7 +4808,7 @@ void DocumentViewport::handleInlineTextSourceChanged(
         restored.setPosition(position, QTextCursor::KeepAnchor);
         m_inlineTextBoxEditor->setText(previous.text, &restored);
         m_revertingInlineText = false;
-        showObjectGeometryFeedback(
+        m_objectTool->showObjectGeometryFeedback(
             tr("Text box cannot grow beyond the page"),
             oldBounds);
         updateInlineTextEditorGeometry();
@@ -7468,7 +4820,7 @@ void DocumentViewport::handleInlineTextSourceChanged(
     updateInlineTextEditorGeometry();
     updateTextBoxFormatBarGeometry();
     const QRectF dirty = oldBounds.united(
-        objectBoundsInViewport(textBox))
+        m_objectTool->objectBoundsInViewport(textBox))
         .adjusted(-8.0, -8.0, 8.0, 8.0);
     update(dirty.toAlignedRect());
 }
@@ -7482,7 +4834,7 @@ void DocumentViewport::markInlineTextEditCommitted()
         m_document->markTileDirty(m_inlineEditSession.tileCoord);
     } else if (m_inlineEditSession.pageIndex >= 0) {
         m_document->markPageDirty(m_inlineEditSession.pageIndex);
-        m_pendingThumbnailPages.insert(
+        m_objectTool->markThumbnailDirty(
             m_inlineEditSession.pageIndex);
         emit pageModified(m_inlineEditSession.pageIndex);
     }
@@ -7497,13 +4849,11 @@ void DocumentViewport::removeUncommittedInlineTextBox()
 
     TextBoxObject* textBox = resolveInlineTextBox();
     const QRectF dirty = textBox
-        ? objectBoundsInViewport(textBox)
+        ? m_objectTool->objectBoundsInViewport(textBox)
             .adjusted(-12.0, -12.0, 12.0, 12.0)
         : QRectF();
     const QString objectId = m_inlineEditSession.objectId;
-    m_selectedObjects.removeAll(textBox);
-    if (m_hoveredObject == textBox)
-        m_hoveredObject = nullptr;
+    m_objectTool->releaseObject(textBox);
 
     if (m_document->isEdgeless()) {
         Page* tile = m_document->getTile(
@@ -7538,9 +4888,7 @@ void DocumentViewport::endInlineTextEdit(bool commit,
         if (m_inlineTextBoxEditor)
             m_inlineTextBoxEditor->hide();
         m_inlineEditSession.clear();
-        const bool hadSelection = !m_selectedObjects.isEmpty();
-        m_selectedObjects.clear();
-        m_hoveredObject = nullptr;
+        const bool hadSelection = m_objectTool->dropSelectionSilently();
         if (hadSelection)
             emit objectSelectionChanged();
         update();
@@ -7565,7 +4913,7 @@ void DocumentViewport::endInlineTextEdit(bool commit,
             m_inlineEditSession.tileCoord;
         Document::TileCoord newTile = oldTile;
         if (m_document->isEdgeless()) {
-            relocateObjectsToCorrectTiles();
+            m_objectTool->relocateObjectsToCorrectTiles();
             if (const ObjectLocator::Location located =
                     m_objectLocator.locate(textBox->id)) {
                 newTile = located.tile;
@@ -7613,72 +4961,6 @@ void DocumentViewport::cancelInlineTextEdit()
     syncTextBoxFormatBar();
 }
 
-QRectF DocumentViewport::proposedTextBoxCreationRect(
-    const QPointF& startPoint, const QPointF& currentPoint,
-    int pageIndex) const
-{
-    const qreal horizontalDistance =
-        qAbs(currentPoint.x() - startPoint.x());
-    const bool clickCreation =
-        horizontalDistance < TextBoxObject::MINIMUM_WIDTH;
-    qreal width = clickCreation
-        ? TextBoxObject::DEFAULT_CREATION_WIDTH
-        : qMax(TextBoxObject::MINIMUM_WIDTH, horizontalDistance);
-
-    if (m_document && !m_document->isEdgeless() && pageIndex >= 0) {
-        const QSizeF pageSize = m_document->pageSizeAt(pageIndex);
-        if (pageSize.width() > 0.0)
-            width = qMin(width, pageSize.width());
-    }
-    width = qMax<qreal>(1.0, width);
-
-    TextBoxObject probe;
-    probe.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-    probe.fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
-    probe.fontColor = m_penTool->penColor();
-    probe.text.clear();
-    probe.size = QSizeF(width, 1.0);
-    probe.reflowToWidth(width);
-
-    const qreal left = clickCreation
-        ? startPoint.x() - width / 2.0
-        : qMin(startPoint.x(), currentPoint.x());
-    QPointF topLeft(left, startPoint.y() - probe.size.height() / 2.0);
-
-    if (m_document && !m_document->isEdgeless() && pageIndex >= 0) {
-        topLeft = ObjectConstraints::clampPosition(
-            topLeft, probe.size, m_document->pageSizeAt(pageIndex));
-    }
-    return QRectF(topLeft, probe.size);
-}
-
-QRectF DocumentViewport::proposedTextBoxCreationRectInViewport() const
-{
-    if (!m_document || !m_isCreatingTextBox)
-        return QRectF();
-
-    QPointF currentPoint;
-    if (m_document->isEdgeless()) {
-        currentPoint = viewportToDocument(m_input.lastPointerPos());
-        const QRectF documentRect = proposedTextBoxCreationRect(
-            m_textBoxCreateStartDoc, currentPoint, -1);
-        return QRectF(documentToViewport(documentRect.topLeft()),
-                      documentRect.size() * m_camera.zoom());
-    }
-
-    const PageHit hit = viewportToPage(m_input.lastPointerPos());
-    currentPoint =
-        hit.pageIndex == m_textBoxCreatePageIndex && hit.pageIndex >= 0
-        ? hit.pagePoint
-        : m_textBoxCreateStartDoc;
-    const QRectF pageRect = proposedTextBoxCreationRect(
-        m_textBoxCreateStartDoc, currentPoint, m_textBoxCreatePageIndex);
-    const QPointF documentTopLeft =
-        pagePosition(m_textBoxCreatePageIndex) + pageRect.topLeft();
-    return QRectF(documentToViewport(documentTopLeft),
-                  pageRect.size() * m_camera.zoom());
-}
-
 bool DocumentViewport::textBoxGeometryProposalAllowed(
     const TextBoxState& oldState, const TextBoxState& proposedState,
     int pageIndex) const
@@ -7704,17 +4986,6 @@ bool DocumentViewport::textBoxGeometryProposalAllowed(
             return false;
     }
     return true;
-}
-
-void DocumentViewport::showObjectGeometryFeedback(
-    const QString& message, const QRectF& anchorViewportRect)
-{
-    m_objectGeometryFeedbackText = message;
-    m_objectGeometryFeedbackAnchor = anchorViewportRect;
-    if (m_objectGeometryFeedbackTimer)
-        m_objectGeometryFeedbackTimer->start();
-    update(anchorViewportRect.adjusted(-16.0, -16.0, 260.0, 80.0)
-               .toAlignedRect());
 }
 
 QColor DocumentViewport::textBackdropForPage(const Page* page) const
@@ -7791,7 +5062,7 @@ void DocumentViewport::createTextBoxAtRect(int pageIndex, const QRectF& rect, co
         int activeLayer = m_edgelessActiveLayerIndex;
         int defaultAffinity = activeLayer - 1;
         textObj->setLayerAffinity(defaultAffinity);
-        textObj->zOrder = getNextZOrderForAffinity(targetTile, defaultAffinity);
+        textObj->zOrder = m_objectTool->getNextZOrderForAffinity(targetTile, defaultAffinity);
 
         targetTile->addObject(std::move(textObj));
     } else {
@@ -7805,19 +5076,19 @@ void DocumentViewport::createTextBoxAtRect(int pageIndex, const QRectF& rect, co
         int activeLayer = page->activeLayerIndex;
         int defaultAffinity = activeLayer - 1;
         textObj->setLayerAffinity(defaultAffinity);
-        textObj->zOrder = getNextZOrderForAffinity(page, defaultAffinity);
+        textObj->zOrder = m_objectTool->getNextZOrderForAffinity(page, defaultAffinity);
 
         const qreal pageWidth = qMax<qreal>(1.0, page->size.width());
         if (textObj->size.width() > pageWidth)
             textObj->reflowToWidth(pageWidth);
-        textObj->position = clampObjectPositionToPage(
+        textObj->position = m_objectTool->clampObjectPositionToPage(
             pageIndex, textObj->position, textObj->size);
 
         page->addObject(std::move(textObj));
     }
 
-    deselectAllObjects();
-    selectObject(rawPtr, false);
+    m_objectTool->deselectAllObjects();
+    m_objectTool->selectObject(rawPtr, false);
 
     update();
     startInlineTextEdit(rawPtr, true);
@@ -7835,14 +5106,14 @@ void DocumentViewport::activateLinkSlot(int slotIndex)
     }
     
     // Must have exactly one LinkObject selected
-    if (m_selectedObjects.size() != 1) {
+    if (m_objectTool->selectedObjects().size() != 1) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "activateLinkSlot: Need exactly one object selected";
         #endif
         return;
     }
     
-    LinkObject* link = dynamic_cast<LinkObject*>(m_selectedObjects[0]);
+    LinkObject* link = dynamic_cast<LinkObject*>(m_objectTool->selectedObjects()[0]);
     if (!link) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "activateLinkSlot: Selected object is not a LinkObject";
@@ -7910,14 +5181,14 @@ void DocumentViewport::addLinkToSlot(int slotIndex)
     // Phase C.5.3 (TEMPORARY): Simple menu UI for adding links to slots
     // This will be replaced with a proper subtoolbar in the future
     
-    if (m_selectedObjects.size() != 1) {
+    if (m_objectTool->selectedObjects().size() != 1) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "addLinkToSlot: Need exactly one object selected";
         #endif
         return;
     }
     
-    LinkObject* link = dynamic_cast<LinkObject*>(m_selectedObjects[0]);
+    LinkObject* link = dynamic_cast<LinkObject*>(m_objectTool->selectedObjects()[0]);
     if (!link) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "addLinkToSlot: Selected object is not a LinkObject";
@@ -8079,7 +5350,7 @@ void DocumentViewport::followPositionLink(LinkObject* source, int slotIndex)
 
     // Selecting the destination surfaces its bar with the return slot on it, so
     // the pairing is visible and the way back is one click.
-    selectObject(target, false);
+    m_objectTool->selectObject(target, false);
 }
 
 // ============================================================================
@@ -8304,14 +5575,14 @@ void DocumentViewport::clearLinkSlot(int slotIndex)
 {
     // Phase D: Clear a LinkObject slot content (called from LinkObjectBar)
     
-    if (m_selectedObjects.size() != 1) {
+    if (m_objectTool->selectedObjects().size() != 1) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "clearLinkSlot: Need exactly one object selected";
         #endif
         return;
     }
     
-    LinkObject* link = dynamic_cast<LinkObject*>(m_selectedObjects[0]);
+    LinkObject* link = dynamic_cast<LinkObject*>(m_objectTool->selectedObjects()[0]);
     if (!link) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "clearLinkSlot: Selected object is not a LinkObject";
@@ -8395,14 +5666,14 @@ void DocumentViewport::createMarkdownNoteForSlot(int slotIndex)
     // Phase M.2: Create a new markdown note for an empty LinkSlot
     
     // Validate selection - need exactly one LinkObject selected
-    if (m_selectedObjects.size() != 1) {
+    if (m_objectTool->selectedObjects().size() != 1) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "createMarkdownNoteForSlot: Need exactly one object selected";
         #endif
         return;
     }
     
-    LinkObject* link = dynamic_cast<LinkObject*>(m_selectedObjects[0]);
+    LinkObject* link = dynamic_cast<LinkObject*>(m_objectTool->selectedObjects()[0]);
     if (!link) {
         #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "createMarkdownNoteForSlot: Selected object is not a LinkObject";
@@ -8476,521 +5747,6 @@ void DocumentViewport::createMarkdownNoteForSlot(int slotIndex)
     update();
 }
 
-// ===== Object Z-Order (Phase O2.8) =====
-
-void DocumentViewport::bringSelectedToFront()
-{
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "bringSelectedToFront: called, selectedObjects count =" << m_selectedObjects.size();
-    #endif
-    if (!m_document || m_selectedObjects.isEmpty()) {
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "bringSelectedToFront: early return - document:" << (m_document != nullptr) 
-                 << "selectedObjects empty:" << m_selectedObjects.isEmpty();
-        #endif
-        return;
-    }
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "bringSelectedToFront: processing obj" << obj->id 
-                 << "current zOrder =" << obj->zOrder;
-        #endif
-        // Find the page/tile containing this object
-        Page* page = nullptr;
-        Document::TileCoord tileCoord = {0, 0};
-        
-        if (m_document->isEdgeless()) {
-            // Search loaded tiles for this object
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = m_document->page(m_currentPageIndex);
-        }
-        
-        if (!page) {
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "bringSelectedToFront: page not found for obj" << obj->id;
-            #endif
-            continue;
-        }
-        
-        // Find max zOrder among objects with same affinity
-        int affinity = obj->getLayerAffinity();
-        int maxZOrder = obj->zOrder;
-        
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "bringSelectedToFront: obj affinity =" << affinity 
-                 << "page has" << page->objects.size() << "objects";
-        #endif
-        for (const auto& otherObj : page->objects) {
-            if (otherObj.get() != obj && otherObj->getLayerAffinity() == affinity) {
-                #ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "  other obj" << otherObj->id << "zOrder =" << otherObj->zOrder;
-                #endif
-                maxZOrder = qMax(maxZOrder, otherObj->zOrder);
-            }
-        }
-        
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "bringSelectedToFront: maxZOrder found =" << maxZOrder;
-        #endif
-        
-        // Set zOrder to max + 1
-        if (obj->zOrder != maxZOrder + 1) {
-            int oldZOrder = obj->zOrder;
-            obj->zOrder = maxZOrder + 1;
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "bringSelectedToFront: changed zOrder from" << oldZOrder << "to" << obj->zOrder;
-            #endif
-            page->rebuildAffinityMap();  // Rebuild since zOrder changed
-            
-            if (m_document->isEdgeless()) {
-                m_document->markTileDirty(tileCoord);
-            } else {
-                m_document->markPageDirty(m_currentPageIndex);
-            }
-        } else {
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "bringSelectedToFront: zOrder unchanged (already at max+1)";
-            #endif
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-void DocumentViewport::sendSelectedToBack()
-{
-    if (!m_document || m_selectedObjects.isEmpty()) return;
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        // Find the page/tile containing this object
-        Page* page = nullptr;
-        Document::TileCoord tileCoord = {0, 0};
-        
-        if (m_document->isEdgeless()) {
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = m_document->page(m_currentPageIndex);
-        }
-        
-        if (!page) continue;
-        
-        // Find min zOrder among objects with same affinity
-        int affinity = obj->getLayerAffinity();
-        int minZOrder = obj->zOrder;
-        
-        for (const auto& otherObj : page->objects) {
-            if (otherObj.get() != obj && otherObj->getLayerAffinity() == affinity) {
-                minZOrder = qMin(minZOrder, otherObj->zOrder);
-            }
-        }
-        
-        // Set zOrder to min - 1
-        if (obj->zOrder != minZOrder - 1) {
-            obj->zOrder = minZOrder - 1;
-            page->rebuildAffinityMap();
-            
-            if (m_document->isEdgeless()) {
-                m_document->markTileDirty(tileCoord);
-            } else {
-                m_document->markPageDirty(m_currentPageIndex);
-            }
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-void DocumentViewport::bringSelectedForward()
-{
-    if (!m_document || m_selectedObjects.isEmpty()) return;
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        // Find the page/tile containing this object
-        Page* page = nullptr;
-        Document::TileCoord tileCoord = {0, 0};
-        
-        if (m_document->isEdgeless()) {
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = m_document->page(m_currentPageIndex);
-        }
-        
-        if (!page) continue;
-        
-        // Find the object with the next higher zOrder in same affinity group
-        int affinity = obj->getLayerAffinity();
-        InsertedObject* nextHigher = nullptr;
-        int nextHigherZOrder = INT_MAX;
-        
-        for (const auto& otherObj : page->objects) {
-            if (otherObj.get() != obj && 
-                otherObj->getLayerAffinity() == affinity &&
-                otherObj->zOrder > obj->zOrder &&
-                otherObj->zOrder < nextHigherZOrder) {
-                nextHigher = otherObj.get();
-                nextHigherZOrder = otherObj->zOrder;
-            }
-        }
-        
-        // Swap zOrders if found
-        if (nextHigher) {
-            int temp = obj->zOrder;
-            obj->zOrder = nextHigher->zOrder;
-            nextHigher->zOrder = temp;
-            page->rebuildAffinityMap();
-            
-            if (m_document->isEdgeless()) {
-                m_document->markTileDirty(tileCoord);
-            } else {
-                m_document->markPageDirty(m_currentPageIndex);
-            }
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-void DocumentViewport::sendSelectedBackward()
-{
-    if (!m_document || m_selectedObjects.isEmpty()) return;
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        // Find the page/tile containing this object
-        Page* page = nullptr;
-        Document::TileCoord tileCoord = {0, 0};
-        
-        if (m_document->isEdgeless()) {
-            if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = m_document->page(m_currentPageIndex);
-        }
-        
-        if (!page) continue;
-        
-        // Find the object with the next lower zOrder in same affinity group
-        int affinity = obj->getLayerAffinity();
-        InsertedObject* nextLower = nullptr;
-        int nextLowerZOrder = INT_MIN;
-        
-        for (const auto& otherObj : page->objects) {
-            if (otherObj.get() != obj && 
-                otherObj->getLayerAffinity() == affinity &&
-                otherObj->zOrder < obj->zOrder &&
-                otherObj->zOrder > nextLowerZOrder) {
-                nextLower = otherObj.get();
-                nextLowerZOrder = otherObj->zOrder;
-            }
-        }
-        
-        // Swap zOrders if found
-        if (nextLower) {
-            int temp = obj->zOrder;
-            obj->zOrder = nextLower->zOrder;
-            nextLower->zOrder = temp;
-            page->rebuildAffinityMap();
-            
-            if (m_document->isEdgeless()) {
-                m_document->markTileDirty(tileCoord);
-            } else {
-                m_document->markPageDirty(m_currentPageIndex);
-            }
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-// =============================================================================
-// Layer Affinity Shortcuts (Phase O3.5.2)
-// =============================================================================
-
-void DocumentViewport::increaseSelectedAffinity()
-{
-    if (!m_document || m_selectedObjects.isEmpty()) return;
-    
-    int maxAffinity = getMaxAffinity();
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "increaseSelectedAffinity: maxAffinity =" << maxAffinity;
-    #endif
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        int currentAffinity = obj->getLayerAffinity();
-        if (currentAffinity >= maxAffinity) {
-            qDebug() << "  obj" << obj->id << "already at max affinity" << currentAffinity;
-            continue;
-        }
-        
-        Document::TileCoord tileCoord = {0, 0};
-        Page* page = findPageContainingObject(obj, &tileCoord);
-        if (!page) continue;
-        
-        int oldAffinity = currentAffinity;
-        page->updateObjectAffinity(obj->id, currentAffinity + 1);
-        
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "  obj" << obj->id << "affinity:" << oldAffinity 
-                 << "->" << obj->getLayerAffinity();
-        #endif
-        
-        // Phase O3.5.3: Push undo entry for affinity change
-        pushObjectAffinityUndo(obj, oldAffinity);
-        
-        if (m_document->isEdgeless()) {
-            m_document->markTileDirty(tileCoord);
-        } else {
-            m_document->markPageDirty(m_currentPageIndex);
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-void DocumentViewport::decreaseSelectedAffinity()
-{
-    if (!m_document || m_selectedObjects.isEmpty()) return;
-    
-    const int minAffinity = -1;  // Background
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "decreaseSelectedAffinity: minAffinity =" << minAffinity;
-    #endif
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        int currentAffinity = obj->getLayerAffinity();
-        if (currentAffinity <= minAffinity) {
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "  obj" << obj->id << "already at min affinity" << currentAffinity;
-            #endif
-            continue;
-        }
-        
-        Document::TileCoord tileCoord = {0, 0};
-        Page* page = findPageContainingObject(obj, &tileCoord);
-        if (!page) continue;
-        
-        int oldAffinity = currentAffinity;
-        page->updateObjectAffinity(obj->id, currentAffinity - 1);
-        
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "  obj" << obj->id << "affinity:" << oldAffinity 
-                 << "->" << obj->getLayerAffinity();
-        #endif
-        // Phase O3.5.3: Push undo entry for affinity change
-        pushObjectAffinityUndo(obj, oldAffinity);
-        
-        if (m_document->isEdgeless()) {
-            m_document->markTileDirty(tileCoord);
-        } else {
-            m_document->markPageDirty(m_currentPageIndex);
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-void DocumentViewport::toggleImageAspectRatioLock()
-{
-    if (!m_document || m_selectedObjects.size() != 1) return;
-    
-    InsertedObject* obj = m_selectedObjects.first();
-    if (!obj || obj->type() != "image") return;
-    
-    auto* img = dynamic_cast<ImageObject*>(obj);
-    if (!img) return;
-    
-    bool oldLock = img->maintainAspectRatio;
-    QPointF oldPos = img->position;
-    QSizeF oldSize = img->size;
-    
-    if (!oldLock) {
-        // Locking: adjust width to match original aspect ratio, keeping height
-        img->maintainAspectRatio = true;
-        if (img->originalAspectRatio > 0.0) {
-            QPointF oldCenter = img->center();
-            img->size.setWidth(img->size.height() * img->originalAspectRatio);
-            img->position.setX(oldCenter.x() - img->size.width() / 2.0);
-            img->position.setY(oldCenter.y() - img->size.height() / 2.0);
-            
-            // Restoring the aspect ratio widens the image, which can push it
-            // past a page edge
-            int pageIndex = pageIndexForObject(obj);
-            if (pageIndex >= 0) {
-                img->size = ObjectConstraints::shrinkToFit(
-                    img->size, m_document->pageSizeAt(pageIndex));
-                // Re-derive from the centre: fitting the size would otherwise
-                // pin the top-left and undo the centring above
-                img->position = oldCenter - QPointF(img->size.width() / 2.0,
-                                                    img->size.height() / 2.0);
-                clampObjectToPage(img, pageIndex);
-            }
-        }
-    } else {
-        // Unlocking: just clear the flag, no size change
-        img->maintainAspectRatio = false;
-    }
-    
-    pushObjectResizeUndo(obj, oldPos, oldSize, obj->rotation, oldLock);
-    
-    if (m_document->isEdgeless()) {
-        Document::TileCoord tileCoord = {0, 0};
-        findPageContainingObject(obj, &tileCoord);
-        m_document->markTileDirty(tileCoord);
-    } else {
-        m_document->markPageDirty(m_currentPageIndex);
-    }
-    
-    emit objectSelectionChanged();
-    emit documentModified();
-    update();
-}
-
-void DocumentViewport::sendSelectedToBackground()
-{
-    if (!m_document || m_selectedObjects.isEmpty()) return;
-    
-    const int backgroundAffinity = -1;
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "sendSelectedToBackground: setting affinity to" << backgroundAffinity;
-    #endif
-    
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (!obj) continue;
-        
-        int currentAffinity = obj->getLayerAffinity();
-        if (currentAffinity == backgroundAffinity) {
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "  obj" << obj->id << "already at background";
-            #endif
-            continue;
-        }
-        
-        Document::TileCoord tileCoord = {0, 0};
-        Page* page = findPageContainingObject(obj, &tileCoord);
-        if (!page) continue;
-        
-        int oldAffinity = currentAffinity;
-        page->updateObjectAffinity(obj->id, backgroundAffinity);
-        
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "  obj" << obj->id << "affinity:" << oldAffinity 
-                 << "->" << backgroundAffinity;
-        #endif
-        // Phase O3.5.3: Push undo entry for affinity change
-        pushObjectAffinityUndo(obj, oldAffinity);
-        
-        if (m_document->isEdgeless()) {
-            m_document->markTileDirty(tileCoord);
-        } else {
-            m_document->markPageDirty(m_currentPageIndex);
-        }
-    }
-    
-    emit documentModified();
-    update();
-}
-
-// -----------------------------------------------------------------------------
-// Phase O4.1: Object Drag/Resize Performance Optimization
-// Same pattern as LassoController::captureSelectionBackground().
-// -----------------------------------------------------------------------------
-void DocumentViewport::captureObjectDragBackground()
-{
-    // Phase O4.1.3: Start throttle timer for drag updates
-    m_dragUpdateTimer.start();
-    
-    // The floating bars need no hiding here: grabOpaqueViewport() captures the
-    // canvas without its child widgets, so a bar that follows the object during
-    // the drag cannot leave a frozen copy at the drag origin.
-
-    // Temporarily disable selected object rendering
-    m_skipSelectedObjectRendering = true;
-    
-    // Capture the viewport (this triggers a paint without selected objects)
-    m_objectDragBackgroundSnapshot = grabOpaqueViewport();
-    m_objectDragSnapshotDpr = m_objectDragBackgroundSnapshot.devicePixelRatio();
-    
-    // Re-enable selected object rendering
-    m_skipSelectedObjectRendering = false;
-    
-    // Phase O4.1.2: Pre-render selected objects to cache at current zoom
-    // This is the key optimization - no image scaling needed during drag!
-    cacheSelectedObjectsForDrag();
-}
-
-// -----------------------------------------------------------------------------
-// Phase O4.1.2: Pre-render selected objects to cache at current zoom level
-// BF-Rotation: Renders at IDENTITY rotation (like lasso selection cache).
-// The rotation is applied when drawn, via quadToQuad in addSelectedObjectsOverlays().
-// -----------------------------------------------------------------------------
-void DocumentViewport::cacheSelectedObjectsForDrag()
-{
-    
-    if (m_selectedObjects.isEmpty() || !m_document) {
-        m_dragObjectRenderedCache = QPixmap();
-        return;
-    }
-    
-    // For now, only cache single object selection (most common case)
-    if (m_selectedObjects.size() != 1) {
-        m_dragObjectRenderedCache = QPixmap();
-        return;
-    }
-    
-    InsertedObject* obj = m_selectedObjects.first();
-    if (!obj || !obj->visible) {
-        m_dragObjectRenderedCache = QPixmap();
-        return;
-    }
-    
-    // Find and cache which page/tile contains this object
-    m_dragObjectPageIndex = -1;
-    m_dragObjectTileCoord = {0, 0};
-    
-    if (const ObjectLocator::Location located = m_objectLocator.locate(obj, m_currentPageIndex)) {
-        if (m_document->isEdgeless()) {
-            m_dragObjectTileCoord = located.tile;
-        } else {
-            m_dragObjectPageIndex = located.pageIndex;
-        }
-    }
-    
-    // The object alone, unrotated, at the current zoom (BF-Rotation: the
-    // drag overlay applies the rotation)
-    m_dragObjectRenderedCache =
-        OverlayCaches::renderObjectAtIdentity(obj, m_camera.zoom(), devicePixelRatioF());
-}
-
 bool DocumentViewport::handleEscapeKey()
 {
     // Handle Escape key for cancelling selections/states.
@@ -9031,29 +5787,9 @@ bool DocumentViewport::handleEscapeKey()
     return false;
 }
 
-bool DocumentViewport::legacyEscapeGesture()
-{
-    // Priority 1 (the lasso) is LassoController::escapeGesture().
-    // Priority 2: Cancel an in-progress ObjectSelect gesture.
-    if (m_currentTool == ToolType::ObjectSelect
-        && (m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject)) {
-        cancelObjectPointerGesture();
-        return true;
-    }
-
-    return false;
-}
-
 bool DocumentViewport::legacyEscapeSelection()
 {
-    // Priority 4: Deselect objects or clear object clipboard (ObjectSelect tool only)
-    if (m_currentTool == ToolType::ObjectSelect) {
-        if (hasSelectedObjects() || !s_objectClipboard.isEmpty()) {
-            cancelObjectSelectAction();
-            return true;
-        }
-    }
-    
+    // Priority 4 (objects) is ObjectSelectController::escapeSelection().
     // Priority 5: Cancel text selection (Highlighter tool only)
     // Note: Text selection is cleared when switching away from Highlighter tool.
     if (m_currentTool == ToolType::Highlighter) {
@@ -9083,17 +5819,6 @@ void DocumentViewport::legacyCopy()
 {
     // Copy behavior depends on current tool and selection state
     switch (m_currentTool) {
-        case ToolType::ObjectSelect:
-            // An annotation's copyable content is its text, not the object. The
-            // object itself carries link slots that mean nothing at a second
-            // location, which is why it has no object-copy path at all.
-            if (selectedLinkForBar()) {
-                copyAnnotationText();
-            } else if (hasSelectedObjects()) {
-                copySelectedObjects();
-            }
-            break;
-            
         case ToolType::Highlighter:
             // Tap-to-select clears the text selection, so these two are
             // normally exclusive; the annotation wins if an Adjust session has
@@ -9116,42 +5841,9 @@ void DocumentViewport::handleCutAction()
     controllerFor(m_currentTool)->cut();
 }
 
-void DocumentViewport::legacyCut()
-{
-    switch (m_currentTool) {
-        case ToolType::ObjectSelect:
-            // Gated the way the context menu's Cut is, so the key and the menu
-            // offer it on exactly the same selections. A link is excluded
-            // because cutting is an object operation and a link has none; its
-            // text is reachable through Copy.
-            if (!selectedLinkForBar() && hasSelectedObjects()) {
-                handleCopyAction();
-                handleDeleteAction();
-            }
-            break;
-            
-        default:
-            break;
-    }
-}
-
 void DocumentViewport::handlePasteAction()
 {
     controllerFor(m_currentTool)->paste();
-}
-
-void DocumentViewport::legacyPaste()
-{
-    // Paste behavior depends on current tool
-    switch (m_currentTool) {
-        case ToolType::ObjectSelect:
-            pasteForObjectSelect();
-            break;
-            
-        default:
-            // No paste action for other tools
-            break;
-    }
 }
 
 void DocumentViewport::handleDeleteAction()
@@ -9163,25 +5855,44 @@ void DocumentViewport::legacyDelete()
 {
     // Delete behavior depends on current tool and selection state
     switch (m_currentTool) {
-        case ToolType::ObjectSelect:
-            if (hasSelectedObjects()) {
-                deleteSelectedObjects();
-            }
-            break;
-            
         case ToolType::Highlighter:
             // An annotation selected by tapping its highlight is deletable here,
             // the same as it would be under ObjectSelect. With no annotation
             // selected there is nothing to delete: PDF text is not ours to
             // remove, and Escape is what drops a text selection.
             if (hasSelectedObjects()) {
-                deleteSelectedObjects();
+                m_objectTool->deleteSelectedObjects();
             }
             break;
             
         default:
             break;
     }
+}
+
+// ----- Object selection API (ObjectSelectController, R1 Task 6.1) -----
+
+const QList<InsertedObject*>& DocumentViewport::selectedObjects() const { return m_objectTool->selectedObjects(); }
+bool DocumentViewport::hasSelectedObjects() const { return m_objectTool->hasSelectedObjects(); }
+bool DocumentViewport::hasObjectsInClipboard() const { return ObjectSelectController::clipboardHasObjects(); }
+DocumentViewport::ObjectInsertMode DocumentViewport::objectInsertMode() const { return m_objectTool->insertMode(); }
+DocumentViewport::ObjectActionMode DocumentViewport::objectActionMode() const { return m_objectTool->actionMode(); }
+void DocumentViewport::setObjectInsertMode(ObjectInsertMode mode) { m_objectTool->setObjectInsertMode(mode); }
+void DocumentViewport::setObjectActionMode(ObjectActionMode mode) { m_objectTool->setObjectActionMode(mode); }
+void DocumentViewport::selectObject(InsertedObject* obj, bool addToSelection) { m_objectTool->selectObject(obj, addToSelection); }
+void DocumentViewport::cancelObjectSelectAction() { m_objectTool->cancelObjectSelectAction(); }
+void DocumentViewport::pasteForObjectSelect() { m_objectTool->pasteForObjectSelect(); }
+void DocumentViewport::bringSelectedToFront() { m_objectTool->bringSelectedToFront(); }
+void DocumentViewport::sendSelectedToBack() { m_objectTool->sendSelectedToBack(); }
+void DocumentViewport::bringSelectedForward() { m_objectTool->bringSelectedForward(); }
+void DocumentViewport::sendSelectedBackward() { m_objectTool->sendSelectedBackward(); }
+void DocumentViewport::increaseSelectedAffinity() { m_objectTool->increaseSelectedAffinity(); }
+void DocumentViewport::decreaseSelectedAffinity() { m_objectTool->decreaseSelectedAffinity(); }
+void DocumentViewport::toggleImageAspectRatioLock() { m_objectTool->toggleImageAspectRatioLock(); }
+void DocumentViewport::sendSelectedToBackground() { m_objectTool->sendSelectedToBackground(); }
+bool DocumentViewport::convertOcrTextToTextBox(OcrTextObject* ocr, bool startEditing)
+{
+    return m_objectTool->convertOcrTextToTextBox(ocr, startEditing);
 }
 
 // =========================================================================
@@ -9764,30 +6475,6 @@ void DocumentViewport::setHighlighterColor(const QColor& color)
     m_highlighterColor = color;
 }
 
-bool DocumentViewport::pointerOverUndraggableAnnotation(const QPointF& viewportPos) const
-{
-    if (m_currentTool != ToolType::ObjectSelect) return false;
-    // Mid-gesture the cursor belongs to whatever is being dragged.
-    if (m_isDraggingObjects || m_isResizingObject) return false;
-    if (m_selectedObjects.isEmpty()) return false;
-
-    InsertedObject* under = objectAtPoint(viewportToDocument(viewportPos));
-    if (!under || !isAnnotation(under)) return false;
-
-    // Selected ones only, which is where a drag would otherwise begin. Pressing
-    // an unselected annotation to select it works fine, so refusing there would
-    // be a lie about what the click does.
-    if (!m_selectedObjects.contains(under)) return false;
-
-    // And only when the whole selection is refused. In a mixed selection a
-    // press here still drags the movable members, so the gesture is not refused
-    // and advertising it as such would be the same kind of lie.
-    for (InsertedObject* obj : m_selectedObjects) {
-        if (obj && !isAnnotation(obj)) return false;
-    }
-    return true;
-}
-
 void DocumentViewport::updateHighlighterCursor()
 {
     controllerFor(m_currentTool)->updateCursor();
@@ -9795,17 +6482,6 @@ void DocumentViewport::updateHighlighterCursor()
 
 void DocumentViewport::legacyUpdateCursor()
 {
-    if (m_currentTool == ToolType::ObjectSelect) {
-        // The tool's only cursor distinction: annotations refuse to be dragged,
-        // and with no move cursor to withhold, saying so needs a cursor of its
-        // own. Reaches mouse users only - a pen or a finger shows no cursor -
-        // so the refusal itself is what carries the behaviour.
-        const QPointF pos = mapFromGlobal(QCursor::pos());
-        setCursor(pointerOverUndraggableAnnotation(pos) ? Qt::ForbiddenCursor
-                                                        : Qt::ArrowCursor);
-        return;
-    }
-    
     if (m_currentTool != ToolType::Highlighter) {
         setCursor(Qt::ArrowCursor);
         return;
@@ -9909,8 +6585,8 @@ void DocumentViewport::handlePointerPress_Highlighter(const PointerEvent& pe)
         // A previous highlight leaves its annotation selected so its controls are
         // reachable. Drop that selection now, or the bar would hover over the drag
         // that is about to start.
-        if (!m_selectedObjects.isEmpty()) {
-            deselectAllObjects();
+        if (!m_objectTool->selectedObjects().isEmpty()) {
+            m_objectTool->deselectAllObjects();
         }
     }
 
@@ -10233,10 +6909,6 @@ void DocumentViewport::snapSelectionToWords()
 }
 
 // =============================================================================
-// Pan Tool Handlers
-// =============================================================================
-
-// =============================================================================
 // Off-Page Pan
 // =============================================================================
 
@@ -10268,17 +6940,6 @@ bool DocumentViewport::toolClaimsOffPagePress(const PointerEvent& pe) const
 bool DocumentViewport::legacyClaimsOffPagePress(const PointerEvent& pe) const
 {
     switch (m_currentTool) {
-        case ToolType::ObjectSelect:
-            // The rotate handle sits above the object's top edge, so it is
-            // off-page by construction for an object at the top of a page.
-            if (m_selectedObjects.size() == 1
-                && objectHandleAtPoint(pe.viewportPos) != HandleHit::None) {
-                return true;
-            }
-            // Positions are clamped to the page, but rotation can push the
-            // visual bounds past the edge.
-            return objectAtPoint(viewportToDocument(pe.viewportPos)) != nullptr;
-
         case ToolType::Highlighter:
             return objectAtPoint(viewportToDocument(pe.viewportPos)) != nullptr;
 
@@ -10294,21 +6955,14 @@ void DocumentViewport::handleOffPagePanTap(Qt::KeyboardModifiers modifiers)
 
 void DocumentViewport::legacyOffPageTap(Qt::KeyboardModifiers modifiers)
 {
-    const bool shiftHeld = (modifiers & Qt::ShiftModifier);
-
+    Q_UNUSED(modifiers);
     switch (m_currentTool) {
-        case ToolType::ObjectSelect:
-            if (!shiftHeld && !m_selectedObjects.isEmpty()) {
-                deselectAllObjects();
-            }
-            break;
-
         case ToolType::Highlighter: {
             const bool hadTextSelection = m_textSelection.isValid();
             m_textSelection.clear();
             if (hadTextSelection) emit textSelectionChanged(false);
-            if (!m_selectedObjects.isEmpty()) {
-                deselectAllObjects();
+            if (!m_objectTool->selectedObjects().isEmpty()) {
+                m_objectTool->deselectAllObjects();
             }
             break;
         }
@@ -11225,7 +7879,7 @@ void DocumentViewport::commitHighlightAdjust()
             if (m_document->isEdgeless()) {
                 // Re-ranging moves the bounding box, which is the object's
                 // position, so the mark may now belong to a different tile.
-                relocateObjectsToCorrectTiles();
+                m_objectTool->relocateObjectsToCorrectTiles();
                 if (const ObjectLocator::Location located = m_objectLocator.locate(link->id)) {
                     newTile = located.tile;
                 }
@@ -11239,7 +7893,7 @@ void DocumentViewport::commitHighlightAdjust()
             markLinkContainerDirtyAndRefreshOutline(link);
             emit documentModified();
             if (!m_document->isEdgeless() && session.pageIndex >= 0) {
-                m_pendingThumbnailPages.insert(session.pageIndex);
+                m_objectTool->markThumbnailDirty(session.pageIndex);
                 emit pageModified(session.pageIndex);
             }
         }
@@ -11497,10 +8151,10 @@ bool DocumentViewport::deletePagesWithUndo(const QList<int>& indices)
     }
 
     // Clear any object selection first: removePage() frees the page's objects,
-    // and m_selectedObjects holds raw pointers into them that would otherwise
+    // and the object selection holds raw pointers into them that would otherwise
     // dangle (crash on the next paint / selection query).
     if (hasSelectedObjects()) {
-        deselectAllObjects();
+        m_objectTool->deselectAllObjects();
     }
 
     // Remove in descending index order so earlier removals don't shift the
@@ -11813,7 +8467,7 @@ void DocumentViewport::undo()
     if (action.type == UndoAction::PageInsert) {
         // Remove imported pages in descending index order (Plan B).
         if (hasSelectedObjects()) {
-            deselectAllObjects();
+            m_objectTool->deselectAllObjects();
         }
         QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
         std::sort(snaps.begin(), snaps.end(),
@@ -11846,7 +8500,7 @@ void DocumentViewport::undo()
                 break;
             }
             case UndoAction::ObjectInsert: {
-                deselectObjectById(action.objectId);
+                m_objectTool->deselectObjectById(action.objectId);
                 Page* c = getObjContainer(m_document, action, false);
                 if (c) {
                     c->removeObject(action.objectId);
@@ -12330,9 +8984,9 @@ void DocumentViewport::redo()
                 break;
             }
             case UndoAction::ObjectDelete: {
-                deselectObjectById(action.objectId);
-                if (m_hoveredObject && m_hoveredObject->id == action.objectId) {
-                    m_hoveredObject = nullptr;
+                m_objectTool->deselectObjectById(action.objectId);
+                if (m_objectTool->hoveredObject() && m_objectTool->hoveredObject()->id == action.objectId) {
+                    m_objectTool->clearHover();
                 }
                 Page* c = getObjContainer(m_document, action, false);
                 if (c) {
@@ -12727,128 +9381,6 @@ void DocumentViewport::pushObjectInsertUndo(InsertedObject* obj, int pageIndex,
     pushUndoAction(action);
 }
 
-void DocumentViewport::pushObjectDeleteUndo(InsertedObject* obj, int pageIndex,
-                                            Document::TileCoord tileCoord)
-{
-    if (!obj) return;
-
-    UndoAction action;
-    action.type = UndoAction::ObjectDelete;
-    if (auto* image = dynamic_cast<ImageObject*>(obj)) {
-        action.objectData = image->toJsonWithoutRecoveryData();
-        action.objectImageEncodedData = image->encodedAssetData();
-        action.objectImageFormat = image->assetFormat();
-        if (action.objectImageEncodedData.isEmpty()) {
-            action.objectImageSnapshot = image->pixmap().toImage();
-        }
-    } else {
-        action.objectData = obj->toJson();
-    }
-    action.objectId = obj->id;
-    if (m_document && m_document->isEdgeless()) {
-        action.objectTileCoord = tileCoord;
-    } else {
-        action.objectPageIndex = (pageIndex >= 0) ? pageIndex : m_currentPageIndex;
-    }
-    pushUndoAction(action);
-}
-
-void DocumentViewport::pushObjectMoveUndo(InsertedObject* obj, const QPointF& oldPos,
-                                          int pageIndex,
-                                          Document::TileCoord oldTile,
-                                          Document::TileCoord newTile,
-                                          int oldPageIndex,
-                                          int newPageIndex)
-{
-    if (!obj) return;
-
-    UndoAction action;
-    action.type = UndoAction::ObjectMove;
-    action.objectId = obj->id;
-    action.objectOldPosition = oldPos;
-    action.objectNewPosition = obj->position;
-    if (m_document && m_document->isEdgeless()) {
-        action.objectOldTile = oldTile;
-        action.objectNewTile = newTile;
-        action.objectTileCoord = newTile;
-    } else {
-        int idx = (pageIndex >= 0) ? pageIndex : m_currentPageIndex;
-        action.objectPageIndex = idx;
-        action.objectOldPageIndex = (oldPageIndex >= 0) ? oldPageIndex : idx;
-        action.objectNewPageIndex = (newPageIndex >= 0) ? newPageIndex : idx;
-    }
-    pushUndoAction(action);
-}
-
-void DocumentViewport::pushObjectResizeUndo(InsertedObject* obj,
-                                            const QPointF& oldPos,
-                                            const QSizeF& oldSize,
-                                            qreal oldRotation,
-                                            bool oldAspectLock,
-                                            const TextBoxState* oldTextBoxState)
-{
-    if (!obj) return;
-
-    UndoAction action;
-    action.type = UndoAction::ObjectResize;
-    action.objectId = obj->id;
-    if (auto* image = dynamic_cast<ImageObject*>(obj)) {
-        action.objectData = image->toJsonWithoutRecoveryData();
-    } else {
-        action.objectData = obj->toJson();
-    }
-    action.objectOldPosition = oldPos;
-    action.objectNewPosition = obj->position;
-    action.objectOldSize = oldSize;
-    action.objectNewSize = obj->size;
-    action.objectOldRotation = oldRotation;
-    action.objectNewRotation = obj->rotation;
-    action.objectOldAspectLock = oldAspectLock;
-    if (oldTextBoxState) {
-        if (auto* textBox = dynamic_cast<TextBoxObject*>(obj)) {
-            action.objectHasTextBoxState = true;
-            action.objectOldTextBoxState = *oldTextBoxState;
-            action.objectNewTextBoxState = textBox->captureState();
-        }
-    }
-    if (obj->type() == "image") {
-        if (auto* img = dynamic_cast<ImageObject*>(obj))
-            action.objectNewAspectLock = img->maintainAspectRatio;
-    } else {
-        action.objectNewAspectLock = oldAspectLock;
-    }
-    if (m_document && m_document->isEdgeless()) {
-        action.objectOldTile = m_dragObjectTileCoord;
-        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-            action.objectTileCoord = located.tile;
-            action.objectNewTile = located.tile;
-        }
-    } else {
-        action.objectPageIndex = m_resizeObjectPageIndex >= 0
-            ? m_resizeObjectPageIndex : m_currentPageIndex;
-    }
-    pushUndoAction(action);
-}
-
-void DocumentViewport::pushObjectAffinityUndo(InsertedObject* obj, int oldAffinity)
-{
-    if (!obj) return;
-
-    UndoAction action;
-    action.type = UndoAction::ObjectAffinityChange;
-    action.objectId = obj->id;
-    action.objectOldAffinity = oldAffinity;
-    action.objectNewAffinity = obj->getLayerAffinity();
-    if (m_document && m_document->isEdgeless()) {
-        if (const ObjectLocator::Location located = m_objectLocator.locate(obj->id)) {
-            action.objectTileCoord = located.tile;
-        }
-    } else {
-        action.objectPageIndex = m_currentPageIndex;
-    }
-    pushUndoAction(action);
-}
-
 void DocumentViewport::pushObjectTextEditUndo(
     TextBoxObject* obj, const TextBoxState& oldState,
     const TextBoxState& newState, int pageIndex,
@@ -12970,25 +9502,6 @@ void DocumentViewport::markLinkContainerDirty(int pageIndex,
     } else if (pageIndex >= 0) {
         m_document->markPageDirty(pageIndex);
         m_document->refreshLinkOutlineFor(pageIndex);
-    }
-}
-
-// -----------------------------------------------------------------------------
-// getMaxAffinity - Phase O3.5.3
-// Returns the maximum valid affinity value (layerCount - 1).
-// -----------------------------------------------------------------------------
-int DocumentViewport::getMaxAffinity() const
-{
-    if (!m_document) return 0;
-    
-    if (m_document->isEdgeless()) {
-        return m_document->edgelessLayerCount() - 1;
-    } else {
-        Page* page = m_document->page(m_currentPageIndex);
-        if (page) {
-            return page->layerCount() - 1;
-        }
-        return 0;
     }
 }
 

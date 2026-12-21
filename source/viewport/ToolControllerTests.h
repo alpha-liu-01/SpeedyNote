@@ -13,6 +13,7 @@
 
 #include "tools/EraserController.h"
 #include "tools/LassoController.h"
+#include "tools/ObjectSelectController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
 #include "../core/Document.h"
@@ -45,6 +46,13 @@ public:
             {"lasso: copy, paste in another view, cut", testLassoClipboard},
             {"lasso: recolour, and undo/redo keep the selection in step", testLassoRecolor},
             {"lasso: off-page claim and tap, escape mid-path", testLassoOffPageAndEscape},
+            {"objects: drag drawn as the snapshot frame, undoable", testObjectDrag},
+            {"objects: the shared selection draws under other tools", testObjectSelectionShared},
+            {"objects: tool switch drops the selection, except into Adjust", testObjectDeactivate},
+            {"objects: copy, paste and delete through the commands", testObjectCommands},
+            {"objects: mode signals carry the new mode", testObjectModeSignals},
+            {"objects: page refreshes wait for the selection to drop", testObjectDeferredPages},
+            {"objects: a removed object leaves selection and hover", testObjectRelease},
         };
         int passed = 0;
         int failed = 0;
@@ -295,7 +303,7 @@ private:
         eraser.m_lassoPageIndex = 0;
         eraser.m_lassoPath << QPointF(400, 300) << QPointF(500, 320) << QPointF(450, 380);
         // Within a slot the controllers keep a fixed order (pen, lasso,
-        // legacy, eraser): a straight line preview, were one in progress,
+        // objects, legacy, eraser): a straight line preview, were one in progress,
         // comes first, then the Lasso tool's own path
         LassoController& lasso = *f.view->m_lassoTool;
         lasso.m_isDrawingLasso = true;
@@ -306,7 +314,7 @@ private:
         image->size = QSizeF(80, 60);
         InsertedObject* obj = image.get();
         f.doc->page(0)->addObject(std::move(image));
-        f.view->m_selectedObjects.append(obj);
+        f.view->m_objectTool->m_selectedObjects.append(obj);
         PenController& pen = *f.view->m_penTool;
         pen.m_isDrawingStraightLine = true;
         pen.m_straightLinePageIndex = 0;
@@ -341,17 +349,17 @@ private:
               QStringLiteral("the lasso path is between the pen's and the eraser's (%1, %2, %3)")
                   .arg(straightLine).arg(lassoPath).arg(eraserPath));
         // The lasso selection's items, then the object selection's
-        OverlayList lassoItems, legacyItems;
+        OverlayList lassoItems, objectItems;
         lasso.contributeOverlays(lassoItems, ToolController::OverlaySlot::Selection);
-        f.view->legacyContributeOverlays(legacyItems, ToolController::OverlaySlot::Selection);
-        const int firstLegacy = selectionBlit + int(lassoItems.size());
-        check(!legacyItems.isEmpty() && firstLegacy < items.size()
-                  && items.at(firstLegacy).kind == legacyItems.first().kind
-                  && items.at(firstLegacy).polygon == legacyItems.first().polygon
-                  && items.at(firstLegacy).rect == legacyItems.first().rect,
+        f.view->m_objectTool->contributeOverlays(objectItems, ToolController::OverlaySlot::Selection);
+        const int firstObject = selectionBlit + int(lassoItems.size());
+        check(!objectItems.isEmpty() && firstObject < items.size()
+                  && items.at(firstObject).kind == objectItems.first().kind
+                  && items.at(firstObject).polygon == objectItems.first().polygon
+                  && items.at(firstObject).rect == objectItems.first().rect,
               "the object selection follows the lasso selection");
 
-        f.view->m_selectedObjects.clear();
+        f.view->m_objectTool->m_selectedObjects.clear();
         lasso.m_isDrawingLasso = false;
         lasso.m_lassoPath.clear();
         eraser.m_isDrawingLasso = false;
@@ -585,6 +593,166 @@ private:
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(200, 90)));
         check(!f.view->m_input.pointerActive() && !lasso.hasSelection(),
               "the release ends the sequence and selects nothing");
+        return true;
+    }
+
+    // ----- Objects -----
+
+    static InsertedObject* addImage(Fixture& f, QPointF pos, int page = 0)
+    {
+        auto image = std::make_unique<ImageObject>();
+        image->position = pos;
+        image->size = QSizeF(80, 60);
+        InsertedObject* obj = image.get();
+        f.doc->page(page)->addObject(std::move(image));
+        return obj;
+    }
+
+    static int objectOverlayCount(Fixture& f)
+    {
+        OverlayList items;
+        f.view->m_objectTool->contributeOverlays(items, ToolController::OverlaySlot::Selection);
+        return int(items.size());
+    }
+
+    static bool testObjectDrag()
+    {
+        Fixture f;
+        InsertedObject* obj = addImage(f, QPointF(200, 150));
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        ObjectSelectController& objects = *f.view->m_objectTool;
+        const int undoBefore = f.view->m_undoStack.size();
+
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(240, 180)));
+        check(objects.selectedObjects() == QList<InsertedObject*>{obj} && objects.m_isDraggingObjects,
+              "a press on the object selects it and starts a drag");
+        objects.m_dragUpdateTimer.invalidate();  // no 16 ms throttle in the test
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(290, 210)));
+        {
+            CanvasScene scene;
+            ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
+            f.view->buildScene(scene, f.view->rect(), sampler);
+            check(scene.snapshot.pixmap == &objects.m_objectDragBackgroundSnapshot,
+                  "frames during the drag are the snapshot");
+        }
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(290, 210)));
+        check(!objects.gestureInFlight() && !f.view->m_input.pointerActive(),
+              "the release ends the drag and the sequence");
+        check(QLineF(obj->position, QPointF(250, 180)).length() < 0.5,
+              QStringLiteral("moved by (50, 30): (%1, %2)").arg(obj->position.x()).arg(obj->position.y()));
+        check(f.view->m_undoStack.size() == undoBefore + 1, "one undo entry");
+        f.view->undo();
+        check(QLineF(obj->position, QPointF(200, 150)).length() < 0.5, "undo moves it back");
+        return true;
+    }
+
+    static bool testObjectSelectionShared()
+    {
+        Fixture f;
+        InsertedObject* obj = addImage(f, QPointF(200, 150));
+        f.view->setCurrentTool(ToolType::Highlighter);
+        check(objectOverlayCount(f) == 0, "nothing selected, nothing drawn under the Highlighter");
+        f.view->selectObject(obj);
+        check(objectOverlayCount(f) > 0, "a selection made under the Highlighter is drawn");
+        check(f.view->controllerFor(ToolType::Highlighter) != f.view->m_objectTool.get()
+                  && f.view->hasSelectedObjects(),
+              "the selection lives in the object controller, not the tool");
+        return true;
+    }
+
+    static bool testObjectDeactivate()
+    {
+        Fixture f;
+        InsertedObject* obj = addImage(f, QPointF(200, 150));
+        int selectionSignals = 0;
+        QObject::connect(f.view.get(), &DocumentViewport::objectSelectionChanged,
+                         [&]() { ++selectionSignals; });
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(obj);
+        const int afterSelect = selectionSignals;
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!f.view->hasSelectedObjects() && selectionSignals == afterSelect + 1,
+              "leaving ObjectSelect drops the selection, with a signal");
+
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(obj);
+        f.view->m_enteringAdjustMode = true;
+        f.view->setCurrentTool(ToolType::Highlighter);
+        f.view->m_enteringAdjustMode = false;
+        check(f.view->hasSelectedObjects(), "entering Adjust keeps it");
+        return true;
+    }
+
+    static bool testObjectCommands()
+    {
+        Fixture f;
+        ObjectSelectController::s_objectClipboard.clear();
+        InsertedObject* obj = addImage(f, QPointF(200, 150));
+        bool clipboardSignal = false;
+        QObject::connect(f.view.get(), &DocumentViewport::objectClipboardChanged,
+                         [&](bool has) { clipboardSignal = has; });
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(obj);
+        f.view->handleCopyAction();
+        check(f.view->hasObjectsInClipboard() && clipboardSignal, "copy fills the object clipboard");
+        // (handlePasteAction() first consults the system clipboard, which the
+        // offscreen platform does not provide; paste from the object clipboard)
+        f.view->m_objectTool->pasteObjects();
+        check(f.doc->page(0)->objectCount() == 2, "paste adds a copy");
+        f.view->handleDeleteAction();
+        check(f.doc->page(0)->objectCount() == 1, "delete removes the selected copy");
+        check(f.view->handleEscapeKey() && !f.view->hasObjectsInClipboard(),
+              "escape with nothing selected clears the object clipboard");
+        ObjectSelectController::s_objectClipboard.clear();
+        return true;
+    }
+
+    static bool testObjectModeSignals()
+    {
+        Fixture f;
+        QVector<int> insertModes, actionModes;
+        QObject::connect(f.view.get(), &DocumentViewport::objectInsertModeChanged,
+                         [&](DocumentViewport::ObjectInsertMode m) { insertModes.append(int(m)); });
+        QObject::connect(f.view.get(), &DocumentViewport::objectActionModeChanged,
+                         [&](DocumentViewport::ObjectActionMode m) { actionModes.append(int(m)); });
+        f.view->setObjectInsertMode(DocumentViewport::ObjectInsertMode::Link);
+        f.view->setObjectActionMode(DocumentViewport::ObjectActionMode::Create);
+        check(insertModes == QVector<int>{int(DocumentViewport::ObjectInsertMode::Link)}
+                  && f.view->objectInsertMode() == DocumentViewport::ObjectInsertMode::Link,
+              "insert mode signal carries Link");
+        check(actionModes == QVector<int>{int(DocumentViewport::ObjectActionMode::Create)}
+                  && f.view->objectActionMode() == DocumentViewport::ObjectActionMode::Create,
+              "action mode signal carries Create");
+        return true;
+    }
+
+    static bool testObjectDeferredPages()
+    {
+        Fixture f(3);
+        InsertedObject* obj = addImage(f, QPointF(200, 150));
+        QVector<int> modified;
+        QObject::connect(f.view.get(), &DocumentViewport::pageModified,
+                         [&](int page) { modified.append(page); });
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(obj);
+        f.view->m_objectTool->markThumbnailDirty(2);
+        check(modified.isEmpty(), "held while selected");
+        f.view->m_objectTool->deselectAllObjects();
+        check(modified == QVector<int>{2}, "sent when the selection drops");
+        return true;
+    }
+
+    static bool testObjectRelease()
+    {
+        Fixture f;
+        InsertedObject* obj = addImage(f, QPointF(200, 150));
+        ObjectSelectController& objects = *f.view->m_objectTool;
+        f.view->selectObject(obj);
+        objects.m_hoveredObject = obj;
+        check(objects.releaseObject(obj) && !objects.hasSelectedObjects()
+                  && objects.hoveredObject() == nullptr,
+              "released from selection and hover");
+        check(!objects.releaseObject(obj), "a second release changes nothing");
         return true;
     }
 };
