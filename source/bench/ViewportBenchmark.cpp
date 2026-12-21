@@ -12,6 +12,7 @@
 #include "../pdf/MuPdfLocks.h"
 #include "../layers/VectorLayer.h"
 #include "../strokes/VectorStroke.h"
+#include "WaylandPresentation.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -37,6 +38,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <functional>
+
+#ifdef Q_OS_LINUX
+#include <unistd.h>
+#endif
 #include <memory>
 
 #include <mupdf/fitz.h>
@@ -1251,6 +1258,569 @@ int runScaling(const QString& outDir, const QString& label)
     }
     out << md << Qt::endl;
     QDir(work).removeRecursively();  // the notebooks are large and regenerated each run
+    return 0;
+}
+
+// ============================================================================
+// --bench-pan (R3 Task 2.1): presented frames during pan and pinch
+// ============================================================================
+
+namespace {
+
+constexpr double kPanSeconds = 4.0;
+constexpr double kPinchSeconds = 4.0;
+constexpr double kPanSpeedPx = 1000.0;  // logical px per second on screen
+constexpr double kPinchScale = 1.8;     // out to 1.8x and back
+
+qint64 monoNs()
+{
+#ifdef Q_OS_LINUX
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);  // the clock wp_presentation reports in
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#else
+    static QElapsedTimer clock = [] { QElapsedTimer t; t.start(); return t; }();
+    return clock.nsecsElapsed();
+#endif
+}
+
+/// CPU time of the process or the calling thread in ns; -1 where unsupported.
+qint64 cpuNs(bool thread)
+{
+#ifdef Q_OS_LINUX
+    timespec ts;
+    clock_gettime(thread ? CLOCK_THREAD_CPUTIME_ID : CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#else
+    Q_UNUSED(thread)
+    return -1;
+#endif
+}
+
+/// The Wayland compositor's pid if it is ours to read (same user), else -1.
+qint64 findCompositorPid(QString* name)
+{
+#ifdef Q_OS_LINUX
+    static const char* const kNames[] = {"kwin_wayland", "gnome-shell", "sway", "weston",
+                                         "Hyprland", "labwc", "phoc", "mutter"};
+    const QStringList pids = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs);
+    for (const QString& pid : pids) {
+        bool ok = false;
+        const qint64 n = pid.toLongLong(&ok);
+        if (!ok) {
+            continue;
+        }
+        QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+        if (!comm.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QByteArray c = comm.readAll().trimmed();
+        for (const char* k : kNames) {
+            if (c == k && QFile::exists(QStringLiteral("/proc/%1/stat").arg(pid))) {
+                *name = QString::fromLatin1(c);
+                return n;
+            }
+        }
+    }
+#endif
+    Q_UNUSED(name)
+    return -1;
+}
+
+/// utime + stime of @p pid in ms; -1 if unreadable.
+double processCpuMs(qint64 pid)
+{
+#ifdef Q_OS_LINUX
+    if (pid <= 0) {
+        return -1.0;
+    }
+    QFile f(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!f.open(QIODevice::ReadOnly)) {
+        return -1.0;
+    }
+    const QByteArray s = f.readAll();
+    const int close = s.lastIndexOf(')');  // comm may contain spaces
+    const QList<QByteArray> fields = s.mid(close + 2).split(' ');
+    if (fields.size() < 13) {
+        return -1.0;
+    }
+    // After "pid (comm) ": field 3 is index 0, so utime (14) is 11, stime (15) is 12.
+    const double ticks = fields[11].toDouble() + fields[12].toDouble();
+    return ticks * 1000.0 / sysconf(_SC_CLK_TCK);
+#else
+    Q_UNUSED(pid)
+    return -1.0;
+#endif
+}
+
+// ----- Synthetic notebooks: handwriting-like ink -----------------------------
+
+/// One handwritten "word": a wavy, pressure-tapered polyline.
+VectorStroke wordStroke(QRandomGenerator& rng, QPointF origin, qreal width)
+{
+    VectorStroke s;
+    s.color = QColor(20, 30, 70);
+    s.baseThickness = 2.2;
+    const int n = 24 + rng.bounded(24);
+    const qreal amp = 5.0 + rng.bounded(7.0);
+    const qreal freq = 0.25 + rng.bounded(0.2);
+    for (int i = 0; i < n; ++i) {
+        StrokePoint pt;
+        pt.pos = QPointF(origin.x() + width * i / (n - 1),
+                         origin.y() + amp * std::sin(i * freq * M_PI) + rng.bounded(2.0) - 1.0);
+        pt.pressure = 0.55 + 0.45 * std::sin(i * M_PI / (n - 1));
+        s.points.append(pt);
+    }
+    s.updateBoundingBox();
+    return s;
+}
+
+/// A translucent highlighter-style stroke (exercises the translucent path).
+VectorStroke markerStroke(QRandomGenerator& rng, QPointF origin)
+{
+    VectorStroke s;
+    s.color = QColor(255, 220, 0, 110);
+    s.baseThickness = 18.0;
+    for (int i = 0; i < 20; ++i) {
+        StrokePoint pt;
+        pt.pos = origin + QPointF(i * 16.0, rng.bounded(3.0));
+        pt.pressure = 1.0;
+        s.points.append(pt);
+    }
+    s.updateBoundingBox();
+    return s;
+}
+
+/// Lines of words over @p area, plus three marker strokes.
+void fillInk(Page* page, QRandomGenerator& rng, QSizeF area)
+{
+    for (qreal y = 90; y < area.height() - 40; y += 32) {
+        qreal x = 60;
+        for (;;) {
+            const qreal w = 36 + rng.bounded(60.0);
+            if (x + w > area.width() - 50) {
+                break;
+            }
+            page->activeLayer()->addStroke(wordStroke(rng, QPointF(x, y), w));
+            x += w + 14 + rng.bounded(10.0);
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        page->activeLayer()->addStroke(
+            markerStroke(rng, QPointF(70, 120 + rng.bounded(area.height() - 240))));
+    }
+}
+
+/// "ink": 24 lined pages of dense handwriting. "edgeless": 3 x 6 dense tiles.
+QString buildPanNotebook(const QString& root, const QString& kind)
+{
+    const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
+    QDir(bundle).removeRecursively();
+    QRandomGenerator rng(20261221);  // fixed: identical notebooks every run
+    std::unique_ptr<Document> doc;
+    if (kind == QLatin1String("ink")) {
+        doc = Document::createNew(QStringLiteral("Pan ink"));
+        while (doc->pageCount() < 24) {
+            doc->addPage();
+        }
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            Page* page = doc->page(i);
+            page->backgroundType = Page::BackgroundType::Lines;
+            fillInk(page, rng, doc->pageSizeAt(i));
+            doc->markPageDirty(i);
+        }
+    } else {
+        doc = Document::createNew(QStringLiteral("Pan edgeless"), Document::Mode::Edgeless);
+        const qreal t = Document::EDGELESS_TILE_SIZE;
+        for (int ty = 0; ty < 6; ++ty) {
+            for (int tx = 0; tx < 3; ++tx) {
+                fillInk(doc->getOrCreateTile(tx, ty), rng, QSizeF(t, t));
+            }
+        }
+    }
+    return doc->saveBundle(bundle) ? bundle : QString();
+}
+
+// ----- Recording --------------------------------------------------------------
+
+struct PanFrame {
+    qint64 paintEndNs;
+    double paintMs;
+    qint64 inputSinceNs;  // oldest input this frame was the first to show; -1 none
+};
+
+struct PanPhase {
+    QString notebook;
+    QString name;
+    double zoom = 0.0;
+    qint64 beginNs = 0;
+    qint64 inputEndNs = 0;
+    int inputEvents = 0;
+    QVector<PanFrame> paints;  // index = feedback tag
+    QVector<WaylandPresentation::Result> feedback;
+    double appCpuMs = -1.0;         // active window only
+    double guiCpuMs = -1.0;
+    double compositorCpuMs = -1.0;
+};
+
+struct PanContext {
+    std::unique_ptr<WaylandPresentation> presentation;
+    PanPhase* phase = nullptr;
+    qint64 inputSinceNs = -1;
+    int inputHz = 120;
+    qint64 compositorPid = -1;
+};
+
+/**
+ * One measured gesture. Input arrives like a finger on a digitizer: a timer at
+ * inputHz, and each event moves by what the elapsed time says (step(t) gets the
+ * time since the start), so a slow renderer shows fewer, larger steps instead
+ * of a slower gesture. Then settles and collects presentation feedback.
+ */
+PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebook,
+                    const QString& name, double zoom, double seconds,
+                    const std::function<void(double)>& step,
+                    const std::function<void()>& begin, const std::function<void()>& end)
+{
+    PanPhase phase;
+    phase.notebook = notebook;
+    phase.name = name;
+    phase.zoom = zoom;
+    ctx.phase = &phase;
+    ctx.inputSinceNs = -1;
+
+    const double compositorStart = processCpuMs(ctx.compositorPid);
+    const qint64 appStart = cpuNs(false);
+    const qint64 guiStart = cpuNs(true);
+    phase.beginNs = monoNs();
+    begin();
+
+    QEventLoop loop;
+    QTimer timer;
+    timer.setTimerType(Qt::PreciseTimer);
+    timer.setInterval(std::max(1, 1000 / ctx.inputHz));
+    const qint64 start = monoNs();
+    QObject::connect(&timer, &QTimer::timeout, &loop, [&] {
+        const qint64 now = monoNs();
+        const double t = std::min(seconds, (now - start) / 1.0e9);
+        step(t);
+        ++phase.inputEvents;
+        if (ctx.inputSinceNs < 0) {
+            ctx.inputSinceNs = now;
+        }
+        if (t >= seconds) {
+            loop.quit();
+        }
+    });
+    timer.start();
+    loop.exec();
+    timer.stop();
+    end();
+    phase.inputEndNs = monoNs();
+    if (appStart >= 0) {
+        phase.appCpuMs = (cpuNs(false) - appStart) / 1.0e6;
+        phase.guiCpuMs = (cpuNs(true) - guiStart) / 1.0e6;
+    }
+    if (compositorStart >= 0) {
+        phase.compositorCpuMs = processCpuMs(ctx.compositorPid) - compositorStart;
+    }
+
+    // Settle: final content, then 200 ms without painting.
+    waitReady(vp, 5000);
+    QElapsedTimer quiet;
+    quiet.start();
+    int seen = phase.paints.size();
+    while (quiet.elapsed() < 200) {
+        pump(5);
+        if (phase.paints.size() != seen) {
+            seen = phase.paints.size();
+            quiet.restart();
+        }
+    }
+    // Every requested feedback answered (or 1 s).
+    if (ctx.presentation) {
+        QElapsedTimer wait;
+        wait.start();
+        while (ctx.presentation->pending() > 0 && wait.elapsed() < 1000) {
+            ctx.presentation->dispatch();
+            pump(5);
+        }
+        phase.feedback = ctx.presentation->take();
+    }
+    ctx.phase = nullptr;
+    return phase;
+}
+
+QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool havePresentation)
+{
+    const double activeMs = (p.inputEndNs - p.beginNs) / 1.0e6;
+    QVector<double> paintMs;
+    for (const PanFrame& f : p.paints) {
+        if (f.paintEndNs <= p.inputEndNs) {
+            paintMs.append(f.paintMs);
+        }
+    }
+
+    // Shown frames: presented commits of frames painted in the active window.
+    // Without wp_presentation, paint ends stand in (and say so).
+    QVector<qint64> shown;
+    QVector<double> latency;
+    QVector<double> refresh;
+    int discarded = 0;
+    if (havePresentation) {
+        for (const WaylandPresentation::Result& r : p.feedback) {
+            if (r.tag < 0 || r.tag >= p.paints.size()) {
+                continue;
+            }
+            const PanFrame& f = p.paints[r.tag];
+            if (f.paintEndNs > p.inputEndNs) {
+                continue;
+            }
+            if (!r.presented) {
+                ++discarded;
+                continue;
+            }
+            shown.append(r.presentNs);
+            if (r.refreshNs > 0) {
+                refresh.append(r.refreshNs / 1.0e6);
+            }
+            if (f.inputSinceNs >= 0) {
+                latency.append((r.presentNs - f.inputSinceNs) / 1.0e6);
+            }
+        }
+    } else {
+        for (const PanFrame& f : p.paints) {
+            if (f.paintEndNs <= p.inputEndNs) {
+                shown.append(f.paintEndNs);
+            }
+        }
+    }
+    std::sort(shown.begin(), shown.end());
+    const double period = refresh.isEmpty() ? fallbackRefreshMs : percentile(refresh, 0.5);
+    QVector<double> intervals;
+    int missed = 0;
+    for (int i = 1; i < shown.size(); ++i) {
+        const double ms = (shown[i] - shown[i - 1]) / 1.0e6;
+        intervals.append(ms);
+        if (period > 0) {
+            missed += std::max(0, static_cast<int>(std::lround(ms / period)) - 1);
+        }
+    }
+    const int frames = shown.size();
+    auto perFrame = [&](double ms) { return (ms >= 0 && frames > 0) ? ms / frames : -1.0; };
+
+    QJsonObject o;
+    o["notebook"] = p.notebook;
+    o["phase"] = p.name;
+    o["zoom"] = p.zoom;
+    o["active_ms"] = activeMs;
+    o["input_events"] = p.inputEvents;
+    o["paints"] = paintMs.size();
+    o["paints_per_s"] = activeMs > 0 ? paintMs.size() * 1000.0 / activeMs : 0.0;
+    o["paint_p50_ms"] = percentile(paintMs, 0.5);
+    o["paint_p95_ms"] = percentile(paintMs, 0.95);
+    o["shown"] = frames;
+    o["shown_fps"] = activeMs > 0 ? frames * 1000.0 / activeMs : 0.0;
+    o["interval_p50_ms"] = percentile(intervals, 0.5);
+    o["interval_p95_ms"] = percentile(intervals, 0.95);
+    o["interval_p99_ms"] = percentile(intervals, 0.99);
+    o["refresh_ms"] = period;
+    o["missed_vsyncs"] = missed;
+    o["discarded"] = discarded;
+    o["latency_p50_ms"] = percentile(latency, 0.5);
+    o["latency_p95_ms"] = percentile(latency, 0.95);
+    o["app_cpu_ms_per_frame"] = perFrame(p.appCpuMs);
+    o["gui_cpu_ms_per_frame"] = perFrame(p.guiCpuMs);
+    o["compositor_cpu_ms_per_frame"] = perFrame(p.compositorCpuMs);
+    o["compositor_cpu_pct"] = (p.compositorCpuMs >= 0 && activeMs > 0) ? 100.0 * p.compositorCpuMs / activeMs : -1.0;
+    return o;
+}
+
+} // namespace
+
+int runPan(const QString& specs, const QString& outDir, const QString& label)
+{
+    QTextStream out(stdout);
+    const QString dirPath = outDir.isEmpty() ? QStringLiteral("bench-pan") : outDir;
+    QDir().mkpath(dirPath);
+    const QDir dir(dirPath);
+    const QString work = dir.filePath(QStringLiteral("notebooks"));
+    QDir().mkpath(work);
+
+    PanContext ctx;
+    ctx.inputHz = qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_INPUT_HZ");
+    if (ctx.inputHz <= 0) {
+        ctx.inputHz = 120;
+    }
+    QString compositor;
+    ctx.compositorPid = findCompositorPid(&compositor);
+
+    QJsonArray phases;
+    QJsonObject env;
+    bool havePresentation = false;
+
+    for (const QString& spec : specs.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        // ----- Open the notebook -----
+        std::unique_ptr<Document> doc;
+        QString name = spec;
+        const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("edgeless");
+        if (synthetic) {
+            QElapsedTimer t;
+            t.start();
+            const QString bundle = buildPanNotebook(work, spec);
+            out << "pan: built " << spec << " in " << t.elapsed() << " ms" << Qt::endl;
+            doc = bundle.isEmpty() ? nullptr : Document::loadBundle(bundle);
+        } else if (spec.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)) {
+            const QFileInfo info(spec);
+            name = info.completeBaseName();
+            doc = Document::createForPdf(name, info.absoluteFilePath());
+        } else {
+            name = QFileInfo(spec).completeBaseName();
+            doc = Document::loadBundle(spec);
+        }
+        if (!doc) {
+            out << "pan: could not open " << spec << Qt::endl;
+            return 3;
+        }
+
+        DocumentViewport vp;
+        vp.setWindowTitle(QStringLiteral("SpeedyNote pan benchmark"));
+        vp.setDocument(doc.get());
+        vp.showFullScreen();
+        QElapsedTimer expose;
+        expose.start();
+        while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && expose.elapsed() < 10000) {
+            pump(5);
+        }
+        waitReady(vp);
+        pump(500);
+
+        ctx.presentation = WaylandPresentation::create(vp.windowHandle());
+        havePresentation = ctx.presentation != nullptr;
+        vp.setPerfFrameSink([&ctx](const ViewportPerfMonitor::FrameRecord& r) {
+            if (!ctx.phase) {
+                return;
+            }
+            const qint64 tag = ctx.phase->paints.size();
+            ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs});
+            ctx.inputSinceNs = -1;
+            if (ctx.presentation) {
+                ctx.presentation->request(tag);  // Qt commits right after paintEvent
+            }
+        });
+        vp.startBenchmark();
+
+        // Where to measure: body text for PDFs, a written page, the tile grid.
+        QPointF anchor;
+        if (doc->isEdgeless()) {
+            anchor = QPointF(1.5 * Document::EDGELESS_TILE_SIZE, 900.0);
+        } else if (synthetic) {
+            anchor = vp.pageRect(1).center();
+        } else {
+            const int startPage = pickStartPage(*doc);
+            vp.scrollToPage(startPage);
+            waitReady(vp);
+            anchor = contentAnchor(*doc, vp, startPage);
+        }
+
+        const QPointF centre = QRectF(vp.rect()).center();
+        for (const double zoom : {1.0, 3.0}) {
+            auto prepare = [&] {
+                centreOn(vp, anchor);
+                vp.benchmarkZoomAt(zoom, centre);
+                waitReady(vp);
+                pump(400);
+            };
+
+            prepare();
+            double prevT = 0.0;
+            phases.append(panPhaseJson(runGesture(
+                vp, ctx, name, QStringLiteral("pan"), zoom, kPanSeconds,
+                [&](double t) {
+                    vp.updatePanGesture(QPointF(0.0, kPanSpeedPx * (t - prevT) / zoom));
+                    prevT = t;
+                },
+                [&] { vp.beginPanGesture(); }, [&] { vp.endPanGesture(); }),
+                1000.0 / std::max(1.0, vp.screen()->refreshRate()), havePresentation));
+
+            prepare();
+            double prevScale = 1.0;
+            phases.append(panPhaseJson(runGesture(
+                vp, ctx, name, QStringLiteral("pinch"), zoom, kPinchSeconds,
+                [&](double t) {
+                    const double half = kPinchSeconds / 2.0;
+                    const double s = std::pow(kPinchScale, (t < half ? t : kPinchSeconds - t) / half);
+                    vp.updateZoomGesture(s / prevScale, centre);
+                    prevScale = s;
+                },
+                [&] { vp.beginZoomGesture(centre); }, [&] { vp.endZoomGesture(); }),
+                1000.0 / std::max(1.0, vp.screen()->refreshRate()), havePresentation));
+            out << "pan: " << name << " " << qRound(zoom * 100) << "% done" << Qt::endl;
+        }
+
+        if (env.isEmpty()) {
+            QScreen* screen = vp.screen();
+            const qreal dpr = vp.devicePixelRatioF();
+            env["screen_px"] = screen ? QStringLiteral("%1x%2").arg(qRound(screen->size().width() * dpr))
+                                            .arg(qRound(screen->size().height() * dpr)) : QString();
+            env["dpr"] = dpr;
+            env["refresh_hz"] = screen ? screen->refreshRate() : 0.0;
+        }
+        vp.setPerfFrameSink({});
+        vp.stopBenchmark();
+        ctx.presentation.reset();
+        vp.hide();
+        pump(200);
+    }
+
+    env["label"] = label;
+    env["qt"] = QString::fromLatin1(qVersion());
+    env["platform"] = QGuiApplication::platformName();
+    env["renderer"] = qEnvironmentVariable("SPEEDYNOTE_RENDERER", QStringLiteral("cpu"));
+    env["shown_source"] = havePresentation ? QStringLiteral("wp_presentation") : QStringLiteral("paint end (no wp_presentation)");
+    env["input_hz"] = ctx.inputHz;
+    env["compositor"] = compositor;
+    env["os"] = QSysInfo::prettyProductName();
+    env["cpus"] = QThread::idealThreadCount();
+    env["date"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    env["peak_rss_mb"] = procStatusKb("VmHWM:") / 1024.0;
+
+    QJsonObject root;
+    root["env"] = env;
+    root["phases"] = phases;
+    QFile json(dir.filePath(QStringLiteral("pan.json")));
+    if (json.open(QIODevice::WriteOnly)) {
+        json.write(QJsonDocument(root).toJson());
+    }
+
+    QString md;
+    QTextStream s(&md);
+    s << "## " << label << ": --bench-pan\n\n"
+      << "Qt " << qVersion() << " · " << QGuiApplication::platformName() << " · renderer "
+      << env["renderer"].toString() << " · " << env["screen_px"].toString() << " @ DPR "
+      << fmt(env["dpr"].toDouble(), 2) << " · " << fmt(env["refresh_hz"].toDouble(), 0) << " Hz · input "
+      << ctx.inputHz << " Hz · shown frames from " << env["shown_source"].toString() << "\n\n"
+      << "| Notebook | Zoom | Phase | Shown fps | Interval p50 / p95 / p99 (ms) | Missed vsyncs | Discarded | Paints/s | Paint p50 / p95 (ms) | Latency p50 / p95 (ms) | CPU ms/frame app / GUI / " << (compositor.isEmpty() ? QStringLiteral("compositor") : compositor) << " | Compositor CPU % |\n"
+      << "|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    for (const QJsonValue& v : phases) {
+        const QJsonObject o = v.toObject();
+        auto ms = [&](const char* k) { const double x = o[k].toDouble(); return x < 0 ? QStringLiteral("—") : fmt(x); };
+        s << "| " << o["notebook"].toString() << " | " << qRound(o["zoom"].toDouble() * 100) << "% | "
+          << o["phase"].toString() << " | " << fmt(o["shown_fps"].toDouble()) << " | "
+          << fmt(o["interval_p50_ms"].toDouble()) << " / " << fmt(o["interval_p95_ms"].toDouble()) << " / "
+          << fmt(o["interval_p99_ms"].toDouble()) << " | " << o["missed_vsyncs"].toInt() << " | "
+          << o["discarded"].toInt() << " | " << fmt(o["paints_per_s"].toDouble()) << " | "
+          << fmt(o["paint_p50_ms"].toDouble()) << " / " << fmt(o["paint_p95_ms"].toDouble()) << " | "
+          << fmt(o["latency_p50_ms"].toDouble()) << " / " << fmt(o["latency_p95_ms"].toDouble()) << " | "
+          << ms("app_cpu_ms_per_frame") << " / " << ms("gui_cpu_ms_per_frame") << " / "
+          << ms("compositor_cpu_ms_per_frame") << " | " << ms("compositor_cpu_pct") << " |\n";
+    }
+    QFile summary(dir.filePath(QStringLiteral("summary.md")));
+    if (summary.open(QIODevice::WriteOnly)) {
+        summary.write(md.toUtf8());
+    }
+    out << md << Qt::endl;
+    QDir(work).removeRecursively();
     return 0;
 }
 

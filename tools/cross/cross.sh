@@ -6,6 +6,7 @@
 #   tools/cross/cross.sh bundle            bundle the binary with its libraries
 #   tools/cross/cross.sh deploy            copy the bundle to the device (SN_DEVICE=user@host)
 #   tools/cross/cross.sh smoke             build, bundle and deploy tools/cross/smoke
+#   tools/cross/cross.sh probe             build, bundle and deploy tools/gpu-probe
 #   tools/cross/cross.sh shell             a shell in the cross image
 #
 # Environment:
@@ -53,13 +54,15 @@ case "$cmd" in
     deploy)
         deploy_dir "$OUT/bundle" "$DEVICE_DIR"
         ;;
-    smoke)
-        run sh -c "cmake -S /src/tools/cross/smoke -B /out/smoke-build -G Ninja \
+    smoke|probe)
+        if [ "$cmd" = smoke ]; then dir=tools/cross/smoke; exe=sn-cross-smoke
+        else dir=tools/gpu-probe; exe=sn-gpu-probe; fi
+        run sh -c "cmake -S /src/$dir -B /out/$cmd-build -G Ninja \
                      -DCMAKE_TOOLCHAIN_FILE=/src/tools/cross/aarch64-alpine.cmake \
-                     -DCMAKE_BUILD_TYPE=Release && cmake --build /out/smoke-build"
-        run bash /src/tools/cross/bundle-acer.sh /out/smoke-build/sn-cross-smoke /out/smoke-bundle \
-            "$DEVICE_DIR-smoke"
-        deploy_dir "$OUT/smoke-bundle" "$DEVICE_DIR-smoke"
+                     -DCMAKE_BUILD_TYPE=Release && cmake --build /out/$cmd-build"
+        run bash /src/tools/cross/bundle-acer.sh "/out/$cmd-build/$exe" "/out/$cmd-bundle" \
+            "$DEVICE_DIR-$cmd"
+        if [ -n "${SN_DEVICE:-}" ]; then deploy_dir "$OUT/$cmd-bundle" "$DEVICE_DIR-$cmd"; fi
         ;;
     shell)
         docker run --rm -it --platform linux/amd64 \

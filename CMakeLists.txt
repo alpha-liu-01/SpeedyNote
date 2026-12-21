@@ -1709,3 +1709,53 @@ elseif(UNIX AND NOT ANDROID)
         endif()
     endif()
 endif()
+
+# --bench-pan shown-frame timestamps (R3.2): Wayland wp_presentation feedback.
+# Benchmark builds on Linux only; needs wayland-client, wayland-scanner, the
+# presentation-time protocol XML and Qt's private Gui headers (for the
+# window's wl_surface). Without them the benchmark falls back to paint times.
+if(ENABLE_BENCHMARK AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
+    pkg_check_modules(SN_WAYLAND_CLIENT QUIET wayland-client)
+    find_program(SN_WAYLAND_SCANNER wayland-scanner)
+    find_file(SN_PRESENTATION_XML presentation-time.xml
+              PATHS /usr/share/wayland-protocols/stable/presentation-time)
+    find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS GuiPrivate)
+    # Some distros ship GuiPrivate's CMake config without the headers
+    # (they are a separate -private-dev package): check the headers exist.
+    set(_sn_gui_private_ok FALSE)
+    if(TARGET Qt${QT_VERSION_MAJOR}::GuiPrivate)
+        # The include dirs are generator expressions; pull the paths out.
+        get_target_property(_sn_gp_inc Qt${QT_VERSION_MAJOR}::GuiPrivate INTERFACE_INCLUDE_DIRECTORIES)
+        string(REGEX MATCHALL "/[^>;]+" _sn_gp_paths "${_sn_gp_inc}")
+        foreach(_d IN LISTS _sn_gp_paths)
+            if(EXISTS "${_d}/qpa/qplatformnativeinterface.h")
+                set(_sn_gui_private_ok TRUE)
+            endif()
+        endforeach()
+    endif()
+    if(SN_WAYLAND_CLIENT_FOUND AND SN_WAYLAND_SCANNER AND SN_PRESENTATION_XML
+       AND _sn_gui_private_ok)
+        set(_sn_wp_dir "${CMAKE_CURRENT_BINARY_DIR}/wayland-protocols")
+        file(MAKE_DIRECTORY "${_sn_wp_dir}")
+        add_custom_command(
+            OUTPUT "${_sn_wp_dir}/presentation-time-client-protocol.h"
+                   "${_sn_wp_dir}/presentation-time-protocol.c"
+            COMMAND ${SN_WAYLAND_SCANNER} client-header "${SN_PRESENTATION_XML}"
+                    "${_sn_wp_dir}/presentation-time-client-protocol.h"
+            COMMAND ${SN_WAYLAND_SCANNER} private-code "${SN_PRESENTATION_XML}"
+                    "${_sn_wp_dir}/presentation-time-protocol.c"
+            DEPENDS "${SN_PRESENTATION_XML}")
+        target_sources(speedynote PRIVATE
+            source/bench/WaylandPresentation.cpp
+            "${_sn_wp_dir}/presentation-time-client-protocol.h"
+            "${_sn_wp_dir}/presentation-time-protocol.c")
+        target_include_directories(speedynote PRIVATE "${_sn_wp_dir}" ${SN_WAYLAND_CLIENT_INCLUDE_DIRS})
+        target_link_libraries(speedynote ${SN_WAYLAND_CLIENT_LIBRARIES}  # plain signature, as the Linux block above
+                              Qt${QT_VERSION_MAJOR}::GuiPrivate)
+        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_BENCH_WAYLAND)
+        message(STATUS "Canvas benchmark: Wayland presentation feedback ENABLED")
+    else()
+        message(STATUS "Canvas benchmark: Wayland presentation feedback not available "
+                       "(needs wayland-client, wayland-scanner, wayland-protocols, Qt GuiPrivate)")
+    endif()
+endif()

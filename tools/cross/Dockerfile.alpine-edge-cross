@@ -33,7 +33,7 @@ RUN mkdir -p /sysroot/etc/apk/keys \
         musl-dev gcc libstdc++-dev linux-headers \
         qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtbase-wayland qt6-qtsvg-dev qt6-qtwayland \
         qt6-qtshadertools-dev \
-        mupdf-dev mujs-dev
+        mupdf-dev mujs-dev wayland-dev wayland-protocols
 
 COPY aarch64-alpine.cmake /opt/cross/aarch64-alpine.cmake
 

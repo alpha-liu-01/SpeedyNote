@@ -12,7 +12,7 @@ BUILD=${BUILD:-/build}
 export CCACHE_DIR=${CCACHE_DIR:-/ccache}
 export CCACHE_BASEDIR=${SRC}
 
-if [ ! -f "$BUILD/build.ninja" ]; then
+if [ ! -f "$BUILD/CMakeCache.txt" ]; then
     # -gline-tables-only: enough for perf and addr2line on the device, and
     # keeps the binary small enough to copy on every iteration.
     cmake -S "$SRC" -B "$BUILD" -G Ninja \

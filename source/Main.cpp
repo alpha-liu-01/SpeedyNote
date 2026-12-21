@@ -1337,6 +1337,7 @@ int main(int argc, char* argv[])
     QString benchLabel = QStringLiteral("bench");
     int benchSoakSeconds = 0;
     bool benchScaling = false;
+    QString benchPan;
 #endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
@@ -1417,6 +1418,8 @@ int main(int argc, char* argv[])
             benchSoakSeconds = QString::fromLocal8Bit(argv[++i]).toInt();
         } else if (arg == "--bench-scaling") {
             benchScaling = true;
+        } else if (arg == "--bench-pan" && i + 1 < argc) {
+            benchPan = QString::fromLocal8Bit(argv[++i]);
         }
 #endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
@@ -1429,6 +1432,9 @@ int main(int argc, char* argv[])
     // single-instance check so an installed SpeedyNote cannot swallow it.
     if (benchScaling) {
         return ViewportBenchmark::runScaling(benchOut, benchLabel);
+    }
+    if (!benchPan.isEmpty()) {
+        return ViewportBenchmark::runPan(benchPan, benchOut, benchLabel);
     }
     if (!benchPdf.isEmpty() && benchSoakSeconds > 0) {
         return ViewportBenchmark::runSoak(benchPdf, benchOut, benchLabel, benchSoakSeconds);
