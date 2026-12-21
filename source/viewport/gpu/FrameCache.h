@@ -1,0 +1,91 @@
+#pragma once
+
+// ============================================================================
+// FrameCache - GPU resources by key, evicted least recently drawn first (R3)
+// ============================================================================
+// Bounded by a byte budget, never by the number of pages. What the current
+// frame uses is never evicted, so a view larger than the budget overshoots it
+// instead of thrashing.
+// ============================================================================
+
+#include <QtGlobal>
+
+#include <algorithm>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+template <typename Key, typename Value>
+class FrameCache {
+public:
+    void nextFrame() { ++m_frame; }
+
+    /// The entry, marked as used in this frame; null if there is none.
+    Value* find(const Key& key)
+    {
+        const auto it = m_entries.find(key);
+        if (it == m_entries.end()) {
+            return nullptr;
+        }
+        it->second.frame = m_frame;
+        return &it->second.value;
+    }
+
+    Value& insert(const Key& key, Value value, qint64 bytes)
+    {
+        remove(key);
+        m_bytes += bytes;
+        return m_entries.emplace(key, Entry{std::move(value), bytes, m_frame}).first->second.value;
+    }
+
+    void remove(const Key& key)
+    {
+        const auto it = m_entries.find(key);
+        if (it != m_entries.end()) {
+            m_bytes -= it->second.bytes;
+            m_entries.erase(it);
+        }
+    }
+
+    /// Drops entries until @p budget bytes are left; @p dropped sees each.
+    template <typename F>
+    void trim(qint64 budget, F&& dropped)
+    {
+        if (m_bytes <= budget) {
+            return;
+        }
+        std::vector<std::pair<quint64, Key>> unused;
+        for (const auto& [key, entry] : m_entries) {
+            if (entry.frame != m_frame) {
+                unused.emplace_back(entry.frame, key);
+            }
+        }
+        std::sort(unused.begin(), unused.end());
+        for (const auto& [frame, key] : unused) {
+            if (m_bytes <= budget) {
+                break;
+            }
+            dropped(m_entries.find(key)->second.value);
+            remove(key);
+        }
+    }
+
+    void clear()
+    {
+        m_entries.clear();
+        m_bytes = 0;
+    }
+
+    qint64 bytes() const { return m_bytes; }
+    int count() const { return int(m_entries.size()); }
+
+private:
+    struct Entry {
+        Value value;
+        qint64 bytes = 0;
+        quint64 frame = 0;
+    };
+    std::unordered_map<Key, Entry> m_entries;
+    qint64 m_bytes = 0;
+    quint64 m_frame = 0;
+};

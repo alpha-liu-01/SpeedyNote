@@ -1349,6 +1349,7 @@ int main(int argc, char* argv[])
     int benchSoakSeconds = 0;
     bool benchScaling = false;
     QString benchPan;
+    bool benchInk = false;
 #endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
@@ -1435,6 +1436,8 @@ int main(int argc, char* argv[])
             benchScaling = true;
         } else if (arg == "--bench-pan" && i + 1 < argc) {
             benchPan = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-ink") {
+            benchInk = true;
         }
 #endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
@@ -1447,6 +1450,14 @@ int main(int argc, char* argv[])
     // single-instance check so an installed SpeedyNote cannot swallow it.
     if (benchScaling) {
         return ViewportBenchmark::runScaling(benchOut, benchLabel);
+    }
+    if (benchInk) {
+#ifdef SPEEDYNOTE_GPU_CANVAS
+        return ViewportBenchmark::runInk(benchOut, benchLabel);
+#else
+        printf("--bench-ink needs a build with the GPU canvas\n");
+        return 1;
+#endif
     }
     if (!benchPan.isEmpty()) {
         return ViewportBenchmark::runPan(benchPan, benchOut, benchLabel);

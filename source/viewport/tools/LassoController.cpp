@@ -1434,7 +1434,13 @@ void LassoController::addLassoPathOverlay(OverlayList& out)
         return isEdgeless ? camera().documentToViewport(pt) : camera().documentToViewport(pt + pageOrigin);
     });
 
-    out << Overlay::pixmapAt(&m_lassoPathCache.pixmap(), QPointF(0, 0), true, false);
+    OverlayItem item = Overlay::pixmapAt(&m_lassoPathCache.pixmap(), QPointF(0, 0), true, false);
+    item.path = &m_lassoPath;
+    item.pathTransform = QTransform::fromScale(camera().zoom(), camera().zoom());
+    item.pathTransform.translate(pageOrigin.x() - camera().pan().x(),
+                                 pageOrigin.y() - camera().pan().y());
+    item.pen = LassoPathCache::pen();
+    out << item;
 }
 
 void LassoController::addLassoSelectionOverlays(OverlayList& out)

@@ -209,5 +209,6 @@ private:
 
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;
+    friend class GpuGoldenTests;
     friend class ToolControllerTests;
 };

@@ -6,7 +6,8 @@
 // compositor actually showed (Wayland wp_presentation; elsewhere the render
 // callbacks stand in).
 //
-//   sn-gpu-probe --mode <raster|quad|ink|painter|painter-nocache|painter-stroke>
+//   sn-gpu-probe --mode <raster|quad|ink|painter|painter-nocache|painter-stroke|
+//                        painter-empty|painter-fill|painter-brush|painter-layers>
 //                [--seconds 6] [--strokes 1500]   (strokes per screen)
 //
 //   raster           QWidget + QPainter blitting a full-screen image (today's
@@ -22,6 +23,13 @@
 //   painter-nocache  the same, re-tessellated every frame (pure immediate mode)
 //   painter-stroke   diagnostic: the centrelines stroked at a constant width
 //                    (convex strips, no stencil fill), cached
+//
+// Where Canvas Painter's fixed cost per frame comes from (R3.5), no strokes:
+//   painter-empty    clears the screen, draws nothing
+//   painter-fill     one full-screen fillRect: its shader without a texture
+//   painter-brush    the same fill with a minimal custom brush shader
+//   painter          with --strokes 0: the full-screen image as well
+//   painter-layers   four full-screen fills: the cost per covered pixel
 //
 // Prints one result line and a JSON object to stdout.
 // ============================================================================
@@ -44,7 +52,9 @@
 
 #ifdef PROBE_HAVE_CANVAS_PAINTER
 #include <QCanvasPainter>
+#include <QCanvasCustomBrush>
 #include <QCanvasPainterWidget>
+#include <QVector4D>
 #include <QCanvasPath>
 #endif
 
@@ -596,6 +606,8 @@ private:
 class PainterView : public QCanvasPainterWidget {
 public:
     PainterView(bool cached, bool strokeMode) : m_cached(cached), m_strokeMode(strokeMode) {}
+    /// Diagnostic modes: @p fills full-screen fills instead of the scene.
+    PainterView(int fills, bool customBrush) : m_fills(fills), m_customBrush(customBrush) {}
 
 protected:
     void initializeResources(QCanvasPainter* p) override
@@ -604,6 +616,12 @@ protected:
         if (QRhi* r = rhi()) {
             g_probe->rhiBackend = QString::fromLatin1(r->backendName());
             g_probe->rhiDevice = QString::fromUtf8(r->driverInfo().deviceName);
+        }
+        if (m_fills >= 0) {
+            if (m_customBrush) {
+                m_brush.setFragmentShader(QStringLiteral(":/flat.frag.qsb"));
+            }
+            return;
         }
         m_paper = p->addImage(sc.paper);
         // One path per band, like a cached (page, layer): one group each.
@@ -632,6 +650,21 @@ protected:
         const qreal off = pr.offset() * inv;
         const qreal periodL = sc.period * inv;
         const qreal w = sc.screen.width() * inv;
+        if (m_fills >= 0) {
+            // The colour moves, so no frame can be skipped as unchanged
+            const int c = int(off) % 64;
+            for (int i = 0; i < m_fills; ++i) {
+                if (m_customBrush) {
+                    m_brush.setData1(QVector4D(0.95f, 0.95f, c / 255.0f + 0.7f, 1.0f));
+                    p->setFillStyle(m_brush);
+                } else {
+                    p->setFillStyle(QColor(240, 240, 180 + c, i ? 128 : 255));
+                }
+                p->fillRect(0, 0, w, sc.screen.height() * inv);
+            }
+            pr.frame();
+            return;
+        }
         p->drawImage(m_paper, 0, -off, w, periodL);
         p->drawImage(m_paper, 0, -off + periodL, w, periodL);
         p->setFillStyle(QColor(20, 30, 70));
@@ -658,8 +691,11 @@ protected:
     }
 
 private:
-    bool m_cached;
-    bool m_strokeMode;
+    bool m_cached = false;
+    bool m_strokeMode = false;
+    int m_fills = -1;
+    bool m_customBrush = false;
+    QCanvasCustomBrush m_brush;
     QCanvasImage m_paper;
     QVector<QCanvasPath> m_paths;
 };
@@ -681,10 +717,6 @@ int main(int argc, char** argv)
         else if (args[i] == QLatin1String("--strokes") && i + 1 < args.size()) strokes = args[++i].toInt();
     }
 
-    QScreen* screen = QGuiApplication::primaryScreen();
-    const qreal dpr = screen->devicePixelRatio();
-    probe.scene.build((QSizeF(screen->size()) * dpr).toSize(), dpr, strokes);
-
     QWidget* view = nullptr;
     if (probe.mode == QLatin1String("raster")) view = new RasterView;
     else if (probe.mode == QLatin1String("quad")) view = new RhiView(false);
@@ -693,13 +725,27 @@ int main(int argc, char** argv)
     else if (probe.mode == QLatin1String("painter")) view = new PainterView(true, false);
     else if (probe.mode == QLatin1String("painter-nocache")) view = new PainterView(false, false);
     else if (probe.mode == QLatin1String("painter-stroke")) view = new PainterView(true, true);
+    else if (probe.mode == QLatin1String("painter-empty")) view = new PainterView(0, false);
+    else if (probe.mode == QLatin1String("painter-fill")) view = new PainterView(1, false);
+    else if (probe.mode == QLatin1String("painter-brush")) view = new PainterView(1, true);
+    else if (probe.mode == QLatin1String("painter-layers")) view = new PainterView(4, false);
 #endif
     if (!view) {
         std::fprintf(stderr, "unknown or unavailable mode: %s\n", qPrintable(probe.mode));
         return 2;
     }
     probe.view = view;
+    // With fractional scaling the screen reports the next whole ratio; only a
+    // window on it knows the real one. So size the scene after showing one.
+    QWidget plain;
+    plain.showFullScreen();
+    for (QElapsedTimer t = [] { QElapsedTimer e; e.start(); return e; }(); t.elapsed() < 800;) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    const qreal dpr = plain.devicePixelRatioF();
+    probe.scene.build((QSizeF(plain.size()) * dpr).toSize(), dpr, strokes);
     view->showFullScreen();
+    plain.hide();
 
     // Presentation feedback once the window has a surface; then start drawing.
     QTimer::singleShot(800, view, [&] {

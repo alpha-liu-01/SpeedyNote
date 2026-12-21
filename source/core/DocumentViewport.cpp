@@ -1731,6 +1731,7 @@ void DocumentViewport::renderFrame(CanvasRenderer& renderer, const RenderTarget&
     const bool liveGesture = m_gesture.isActive() && !renderer.supportsSnapshots();
     if (liveGesture) {
         m_camera.showGesture(m_gesture.view);
+        m_liveGestureFrame = true;
     }
 
     // R1 Phase 3: describe the frame, then draw it. The scene refers to
@@ -1742,6 +1743,7 @@ void DocumentViewport::renderFrame(CanvasRenderer& renderer, const RenderTarget&
     m_scene.reset();
 
     if (liveGesture) {
+        m_liveGestureFrame = false;
         m_camera.setZoom(zoom);
         m_camera.setPan(pan);
     }
@@ -5511,6 +5513,13 @@ qreal DocumentViewport::minZoomForEdgeless() const
     //
     // Memory: 9 tiles × ~4MB each = ~36MB stroke cache at zoom 1.0, DPR 1.0
     
+    // The GPU renderers keep no pixmap per tile. Until R4.8 settles their
+    // limits, the cap can be lifted to measure without it (R3.5).
+    static const bool noCap = qEnvironmentVariableIntValue("SPEEDYNOTE_EDGELESS_NO_MIN_ZOOM") != 0;
+    if (noCap && m_surface) {
+        return MIN_ZOOM;
+    }
+
     constexpr qreal maxVisibleSize = 2.0 * Document::EDGELESS_TILE_SIZE;  // 2048
     
     // Use logical pixels (Qt handles DPI automatically)

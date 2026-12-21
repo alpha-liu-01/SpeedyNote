@@ -106,6 +106,8 @@ public:
     void update(const QPolygonF& path, const std::function<QPointF(const QPointF&)>& toViewport);
 
     const QPixmap& pixmap() const { return m_pixmap; }
+    /// The line's pen, with the dash pattern at its start.
+    static QPen pen();
 
 private:
     QPixmap m_pixmap;

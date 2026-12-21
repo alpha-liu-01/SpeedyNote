@@ -148,6 +148,22 @@ QImage OffscreenCanvas::render(CanvasBackend backend, QSize pixels, qreal dpr,
                                const QColor& clearColor,
                                const std::function<void(const RenderTarget&)>& draw)
 {
+    return renderFrame(backend, pixels, dpr, clearColor, draw, QRect(QPoint(0, 0), pixels));
+}
+
+bool OffscreenCanvas::renderOnly(CanvasBackend backend, QSize pixels, qreal dpr,
+                                 const QColor& clearColor,
+                                 const std::function<void(const RenderTarget&)>& draw)
+{
+    // Reading back a single pixel waits for the frame on every API.
+    return !renderFrame(backend, pixels, dpr, clearColor, draw, QRect(0, 0, 1, 1)).isNull();
+}
+
+QImage OffscreenCanvas::renderFrame(CanvasBackend backend, QSize pixels, qreal dpr,
+                                    const QColor& clearColor,
+                                    const std::function<void(const RenderTarget&)>& draw,
+                                    QRect readBack)
+{
     if (!d->resize(pixels)) {
         printf("  could not create the offscreen target\n");
         return QImage();
@@ -194,7 +210,9 @@ QImage OffscreenCanvas::render(CanvasBackend backend, QSize pixels, qreal dpr,
     QRhiReadbackResult readback;
     if (drawn) {
         QRhiResourceUpdateBatch* updates = d->rhi->nextResourceUpdateBatch();
-        updates->readBackTexture(QRhiReadbackDescription(d->texture.get()), &readback);
+        QRhiReadbackDescription what(d->texture.get());
+        what.setRect(readBack);
+        updates->readBackTexture(what, &readback);
         cb->resourceUpdate(updates);
     }
     d->rhi->endOffscreenFrame();  // waits, so the readback is complete

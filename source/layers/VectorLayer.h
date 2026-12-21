@@ -20,6 +20,8 @@
 #include <QPixmap>
 #include <QtMath>
 
+#include <atomic>
+
 /**
  * @brief A single vector layer containing strokes.
  * 
@@ -187,6 +189,17 @@ public:
      * @brief Check if layer has any strokes.
      */
     bool isEmpty() const { return m_strokes.isEmpty(); }
+
+    /**
+     * @brief Identifies the stroke content, for caches kept outside the layer.
+     *
+     * Never repeats in the process: two layers have the same revision only if
+     * one is an unmodified copy of the other, so a cache entry with a matching
+     * revision is current even if the layer's address was reused. It changes
+     * wherever the pixmap caches below are told about a change, so code that
+     * edits strokes() directly has to report it as it always had to.
+     */
+    quint64 revision() const { return m_revision; }
     
     /**
      * @brief Clear all strokes from this layer.
@@ -649,6 +662,7 @@ public:
      * Used by removeStroke() and clear(). addStroke() uses incremental updates instead.
      */
     void invalidateStrokeCache() {
+        m_revision = nextRevision();
         m_strokeCacheDirty = true;
         m_pendingStrokeStart = -1;  // Incremental update no longer possible
         // The focus cache is sourced from the same stroke list, so any
@@ -1023,6 +1037,12 @@ public:
 
 private:
     QVector<VectorStroke> m_strokes;  ///< All strokes in this layer
+
+    static quint64 nextRevision() {
+        static std::atomic<quint64> last{0};  // layers also load on worker threads
+        return ++last;
+    }
+    quint64 m_revision = nextRevision();  ///< See revision()
     
     // ===== Curve Smoothing =====
     
@@ -1142,6 +1162,7 @@ private:
      * stays dirty — the new stroke will be included in the next full rebuild.
      */
     void markStrokePending() {
+        m_revision = nextRevision();
         if (!m_strokeCacheDirty && !m_strokeCache.isNull()) {
             // Cache is valid — mark for incremental update
             if (m_pendingStrokeStart < 0) {
@@ -1257,6 +1278,7 @@ private:
      * Falls back to full invalidation if the cache is already dirty.
      */
     void patchCacheAfterRemoval(const QRectF& removedBounds) {
+        m_revision = nextRevision();
         // Patch (or invalidate) the focus cache regardless of capped-cache
         // state - the two caches are independent.
         patchFocusCacheAfterRemoval(removedBounds);

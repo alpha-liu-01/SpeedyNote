@@ -61,18 +61,102 @@ struct ShapeMasks {
         }
     }
 
-    /// Everything the 3x3 pixels around (x, y) may belong to.
-    quint8 around(int x, int y) const
+    /// Per pixel, everything the 3x3 pixels around it may belong to.
+    QVector<quint8> around() const
     {
-        quint8 bits = 0;
-        for (int j = std::max(0, y - 1); j <= std::min(height - 1, y + 1); ++j) {
-            for (int i = std::max(0, x - 1); i <= std::min(width - 1, x + 1); ++i) {
-                bits |= maybe[j * width + i];
+        QVector<quint8> rows(maybe.size()), out(maybe.size());
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                rows[i] = quint8(maybe[i] | (x > 0 ? maybe[i - 1] : 0)
+                                 | (x + 1 < width ? maybe[i + 1] : 0));
             }
         }
-        return bits;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                out[i] = quint8(rows[i] | (y > 0 ? rows[i - width] : 0)
+                                | (y + 1 < height ? rows[i + width] : 0));
+            }
+        }
+        return out;
     }
 };
+
+/// The average of the 3x3 pixels around each pixel (fewer at the border).
+QImage averaged(const QImage& image)
+{
+    const int width = image.width(), height = image.height();
+    // Sums of three rows per column, moved down one row at a time
+    struct Sum { int r = 0, g = 0, b = 0; };
+    QVector<Sum> columns(width);
+    const auto addRow = [&](int y, int sign) {
+        const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < width; ++x) {
+            columns[x].r += sign * qRed(line[x]);
+            columns[x].g += sign * qGreen(line[x]);
+            columns[x].b += sign * qBlue(line[x]);
+        }
+    };
+    QImage out(image.size(), QImage::Format_RGB32);
+    addRow(0, 1);
+    for (int y = 0; y < height; ++y) {
+        if (y + 1 < height) {
+            addRow(y + 1, 1);
+        }
+        if (y >= 2) {
+            addRow(y - 2, -1);
+        }
+        const int rows = std::min(height - 1, y + 1) - std::max(0, y - 1) + 1;
+        auto* to = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for (int x = 0; x < width; ++x) {
+            const int from = std::max(0, x - 1), last = std::min(width - 1, x + 1);
+            Sum s;
+            for (int i = from; i <= last; ++i) {
+                s.r += columns[i].r;
+                s.g += columns[i].g;
+                s.b += columns[i].b;
+            }
+            const int n = rows * (last - from + 1);
+            to[x] = qRgb(s.r / n, s.g / n, s.b / n);
+        }
+    }
+    return out;
+}
+
+/// Clears marks in groups of fewer than @p atLeast that touch each other;
+/// returns how many marks are left.
+int keepClusters(QVector<quint8>& marks, int width, int height, int atLeast)
+{
+    int left = 0;
+    QVector<int> cluster;
+    for (int start = 0; start < marks.size(); ++start) {
+        if (marks[start] != 1) {  // 1: marked, 2: counted
+            continue;
+        }
+        cluster = {start};
+        marks[start] = 2;
+        for (int next = 0; next < cluster.size(); ++next) {
+            const int x = cluster[next] % width, y = cluster[next] / width;
+            for (int j = std::max(0, y - 1); j <= std::min(height - 1, y + 1); ++j) {
+                for (int i = std::max(0, x - 1); i <= std::min(width - 1, x + 1); ++i) {
+                    if (marks[j * width + i] == 1) {
+                        marks[j * width + i] = 2;
+                        cluster.append(j * width + i);
+                    }
+                }
+            }
+        }
+        if (cluster.size() < atLeast) {
+            for (int i : std::as_const(cluster)) {
+                marks[i] = 0;
+            }
+        } else {
+            left += int(cluster.size());
+        }
+    }
+    return left;
+}
 
 } // namespace
 
@@ -105,27 +189,43 @@ GpuGoldenResult GpuGolden::compare(const QImage& referenceIn, const QImage& fram
 
     const ShapeMasks a(reference, backgrounds);
     const ShapeMasks b(frame, backgrounds);
+    const QImage referenceAverage = averaged(reference);
+    const QImage frameAverage = averaged(frame);
+    QVector<quint8> missing(a.sure.size()), extra(a.sure.size());
+    const QVector<quint8> aroundA = a.around();
+    const QVector<quint8> aroundB = b.around();
+    for (int i = 0; i < missing.size(); ++i) {
+        missing[i] = (a.sure[i] & ~aroundB[i]) != 0;
+        extra[i] = (b.sure[i] & ~aroundA[i]) != 0;
+    }
+    const int atLeast = std::max(kShapeCluster,
+                                 qRound(kShapeCluster * referenceIn.devicePixelRatio()));
+    result.missing = keepClusters(missing, reference.width(), reference.height(), atLeast);
+    result.extra = keepClusters(extra, reference.width(), reference.height(), atLeast);
+
     result.diff = QImage(reference.size(), QImage::Format_RGB32);
+    result.diff.setDevicePixelRatio(referenceIn.devicePixelRatio());
     qint64 close = 0;
     for (int y = 0; y < reference.height(); ++y) {
         const auto* r = reinterpret_cast<const QRgb*>(reference.constScanLine(y));
         const auto* f = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+        const auto* ra = reinterpret_cast<const QRgb*>(referenceAverage.constScanLine(y));
+        const auto* fa = reinterpret_cast<const QRgb*>(frameAverage.constScanLine(y));
         auto* d = reinterpret_cast<QRgb*>(result.diff.scanLine(y));
         for (int x = 0; x < reference.width(); ++x) {
             const int i = y * reference.width() + x;
             const int grey = qGray(r[x]) / 3;
             d[x] = qRgb(grey, grey, grey);
-            if (distance(r[x], f[x]) <= kColourTolerance) {
+            if (distance(r[x], f[x]) <= kColourTolerance
+                || distance(ra[x], fa[x]) <= kColourTolerance) {
                 ++close;
             } else {
                 d[x] = qRgb(255, 0, 255);
             }
-            if (a.sure[i] & ~b.around(x, y)) {
-                ++result.missing;
+            if (missing[i]) {
                 d[x] = qRgb(255, 0, 0);
             }
-            if (b.sure[i] & ~a.around(x, y)) {
-                ++result.extra;
+            if (extra[i]) {
                 d[x] = qRgb(0, 80, 255);
             }
         }

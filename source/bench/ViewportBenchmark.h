@@ -60,4 +60,16 @@ int runScaling(const QString& outDir, const QString& label);
 /// compositor. Writes pan.json and summary.md.
 int runPan(const QString& specs, const QString& outDir, const QString& label);
 
+#ifdef SPEEDYNOTE_GPU_CANVAS
+/// R3.5: what ink costs each renderer, without a compositor or vsync.
+///
+///   speedynote --bench-ink [--bench-out <dir>] [--bench-label <name>]
+///
+/// Draws 2048 x 1536 px frames offscreen on the real GPU and times each until
+/// the GPU has finished: rebuilding a dense page after an edit; strokes that
+/// look the same on screen at 20%, 100% and 1000%; a dense edgeless canvas at
+/// 10%; and a lasso path being drawn. Writes ink.json and ink.md.
+int runInk(const QString& outDir, const QString& label);
+#endif
+
 } // namespace ViewportBenchmark

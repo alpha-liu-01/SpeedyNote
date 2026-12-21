@@ -16,6 +16,11 @@ target_link_libraries(sn-gpu-probe PRIVATE Qt6::Widgets Qt6::GuiPrivate)
 if(TARGET Qt6::CanvasPainter)
     target_link_libraries(sn-gpu-probe PRIVATE Qt6::CanvasPainter)
     target_compile_definitions(sn-gpu-probe PRIVATE PROBE_HAVE_CANVAS_PAINTER)
+    if(COMMAND qt_add_custom_brush_shaders)
+        qt_add_custom_brush_shaders(sn-gpu-probe "probe_brush" PREFIX "/" FILES flat.frag)
+    else()  # its name in Qt 6.11
+        qc_add_shaders(sn-gpu-probe "probe_brush" PREFIX "/" FILES flat.frag)
+    endif()
     message(STATUS "Canvas Painter modes: enabled")
 endif()
 

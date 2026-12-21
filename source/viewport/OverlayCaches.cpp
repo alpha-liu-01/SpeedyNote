@@ -218,6 +218,13 @@ bool LassoPathCache::needsReset(qreal zoom, QPointF pan) const
     return m_pixmap.isNull() || !qFuzzyCompare(m_zoom, zoom) || m_pan != pan;
 }
 
+QPen LassoPathCache::pen()
+{
+    QPen pen(QColor(0, 120, 215), 1.5, Qt::DashLine);
+    pen.setCosmetic(true);  // Constant width regardless of transform
+    return pen;
+}
+
 void LassoPathCache::update(const QPolygonF& path,
                             const std::function<QPointF(const QPointF&)>& toViewport)
 {
@@ -236,8 +243,7 @@ void LassoPathCache::update(const QPolygonF& path,
 
         // Qt's DashLine is [4, 2] in pen-width units, so a 1.5 px pen gives a
         // [6, 3] px pattern; the offset (also in pen widths) continues it.
-        QPen lassoPen(QColor(0, 120, 215), 1.5, Qt::DashLine);
-        lassoPen.setCosmetic(true);  // Constant width regardless of transform
+        QPen lassoPen = pen();
         lassoPen.setDashOffset(m_pathLength / 1.5);
         cachePainter.setPen(lassoPen);
 

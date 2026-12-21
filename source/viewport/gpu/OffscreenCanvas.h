@@ -35,8 +35,15 @@ public:
     QImage render(CanvasBackend backend, QSize pixels, qreal dpr, const QColor& clearColor,
                   const std::function<void(const RenderTarget&)>& draw);
 
+    /// The same without the picture: returns when the GPU has finished the
+    /// frame. False if it could not be drawn.
+    bool renderOnly(CanvasBackend backend, QSize pixels, qreal dpr, const QColor& clearColor,
+                    const std::function<void(const RenderTarget&)>& draw);
+
 private:
     OffscreenCanvas();
     struct Private;
+    QImage renderFrame(CanvasBackend backend, QSize pixels, qreal dpr, const QColor& clearColor,
+                       const std::function<void(const RenderTarget&)>& draw, QRect readBack);
     std::unique_ptr<Private> d;
 };

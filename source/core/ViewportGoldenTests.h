@@ -47,6 +47,8 @@
 #include <memory>
 
 class ViewportGoldenTests {
+    friend class GpuGoldenTests;  // renders the same scenes with the GPU renderers
+
 public:
     static bool runAllTests()
     {
@@ -65,35 +67,7 @@ public:
             return false;
         }
 
-        struct Scene {
-            const char* name;
-            std::function<QImage()> render;
-        };
-        const Scene scenes[] = {
-            {"paged_light", [] { return pagedScene(false, LayoutMode::SingleColumn, 1.0); }},
-            {"paged_dark", [] { return pagedScene(true, LayoutMode::SingleColumn, 1.0); }},
-            {"two_column_zoomed_out", [] { return pagedScene(false, LayoutMode::TwoColumn, 0.4); }},
-            {"pdf_light", [&] { return pdfScene(shapesPdf, false); }},
-            {"pdf_dark", [&] { return pdfScene(shapesPdf, true); }},
-            {"edgeless", [] { return edgelessScene(); }},
-            {"lasso_selection", [] { return lassoScene(); }},
-            {"object_selection", [] { return objectSelectionScene(); }},
-            {"text_selection", [&] { return textSelectionScene(textPdf); }},
-            {"live_stroke", [] { return liveStrokeScene(); }},
-            // R1 Phase 3: every overlay and snapshot path the renderer took over
-            {"overlays_paged", [] { return pagedOverlaysScene(); }},
-            {"overlays_edgeless", [] { return edgelessOverlaysScene(); }},
-            {"object_feedback", [] { return objectFeedbackScene(); }},
-            {"textbox_selection", [] { return textBoxSelectionScene(); }},
-            {"text_adjust", [] { return textAdjustScene(); }},
-            {"lasso_zoomed", [] { return lassoZoomedScene(); }},
-            {"live_marker", [] { return liveMarkerScene(); }},
-            {"gesture_zoom", [] { return gestureScene(true); }},
-            {"gesture_pan", [] { return gestureScene(false); }},
-            {"selection_transform", [] { return selectionTransformScene(); }},
-            {"object_drag", [] { return objectDragScene(false); }},
-            {"object_drag_multi", [] { return objectDragScene(true); }},
-        };
+        const QVector<Scene> scenes = allScenes(shapesPdf, textPdf);
 
         const QString dir = goldenDir();
         QDir().mkpath(dir);
@@ -134,6 +108,40 @@ public:
     }
 
 private:
+    struct Scene {
+        const char* name;
+        std::function<QImage()> render;
+    };
+
+    static QVector<Scene> allScenes(const QString& shapesPdf, const QString& textPdf)
+    {
+        return {
+            {"paged_light", [] { return pagedScene(false, LayoutMode::SingleColumn, 1.0); }},
+            {"paged_dark", [] { return pagedScene(true, LayoutMode::SingleColumn, 1.0); }},
+            {"two_column_zoomed_out", [] { return pagedScene(false, LayoutMode::TwoColumn, 0.4); }},
+            {"pdf_light", [=] { return pdfScene(shapesPdf, false); }},
+            {"pdf_dark", [=] { return pdfScene(shapesPdf, true); }},
+            {"edgeless", [] { return edgelessScene(); }},
+            {"lasso_selection", [] { return lassoScene(); }},
+            {"object_selection", [] { return objectSelectionScene(); }},
+            {"text_selection", [=] { return textSelectionScene(textPdf); }},
+            {"live_stroke", [] { return liveStrokeScene(); }},
+            // R1 Phase 3: every overlay and snapshot path the renderer took over
+            {"overlays_paged", [] { return pagedOverlaysScene(); }},
+            {"overlays_edgeless", [] { return edgelessOverlaysScene(); }},
+            {"object_feedback", [] { return objectFeedbackScene(); }},
+            {"textbox_selection", [] { return textBoxSelectionScene(); }},
+            {"text_adjust", [] { return textAdjustScene(); }},
+            {"lasso_zoomed", [] { return lassoZoomedScene(); }},
+            {"live_marker", [] { return liveMarkerScene(); }},
+            {"gesture_zoom", [] { return gestureScene(true); }},
+            {"gesture_pan", [] { return gestureScene(false); }},
+            {"selection_transform", [] { return selectionTransformScene(); }},
+            {"object_drag", [] { return objectDragScene(false); }},
+            {"object_drag_multi", [] { return objectDragScene(true); }},
+        };
+    }
+
     static QString goldenDir()
     {
         const QString overridden = qEnvironmentVariable("SPEEDYNOTE_GOLDEN_DIR");
@@ -277,7 +285,13 @@ private:
         }
     }
 
-    static QImage shot(DocumentViewport& view) { return view.grab().toImage(); }
+    /// When set, a scene hands its view to this instead of grabbing it.
+    static inline std::function<QImage(DocumentViewport&)> s_shot;
+
+    static QImage shot(DocumentViewport& view)
+    {
+        return s_shot ? s_shot(view) : view.grab().toImage();
+    }
 
     static QImage pagedScene(bool dark, LayoutMode layout, qreal zoom)
     {

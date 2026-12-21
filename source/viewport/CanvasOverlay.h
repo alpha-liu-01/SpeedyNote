@@ -72,6 +72,11 @@ struct OverlayItem {
     int textFlags = 0;
     const QPixmap* pixmap = nullptr;  ///< Not owned; alive for the frame
     QRectF source;                    ///< Pixmap source rect, null = whole pixmap
+    /// Pixmap items that cache a line being drawn (the lasso path): the same
+    /// line as geometry, with its pen in `pen`, for renderers that draw it
+    /// themselves. Not owned; alive for the frame.
+    const QPolygonF* path = nullptr;
+    QTransform pathTransform;         ///< path to viewport pixels
     QVector<VectorStroke> strokes;
     const InsertedObject* object = nullptr;  ///< Not owned; alive for the frame
 };

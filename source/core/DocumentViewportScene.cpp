@@ -287,10 +287,12 @@ void DocumentViewport::planPdfBackground(SceneContainer& sc)
         return;  // not resolvable: page colour only
     }
 
-    // Gesture snapshots only look up; while scrolling only the cheap base
-    // image is requested; once settled, exact tiles and the prefetch ring.
+    // Gesture snapshots only look up; while scrolling, or in a gesture that is
+    // drawn live (GPU), only the cheap base image is requested; once settled,
+    // exact tiles and the prefetch ring.
     using Policy = PdfTileCache::RequestPolicy;
-    const Policy policy = m_gesture.isActive() ? Policy::None
+    const Policy policy = m_liveGestureFrame   ? Policy::BaseOnly
+                        : m_gesture.isActive() ? Policy::None
                         : isScrolling()        ? Policy::BaseOnly
                                                : Policy::Full;
     sc.pdfPlan = PdfTileCache::instance().planPage(

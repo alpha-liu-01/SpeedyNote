@@ -118,6 +118,7 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
+    friend class GpuInkBench;          // R3.5 --bench-ink
     
 public:
     // ===== Handle Hit Types (for lasso selection) =====
@@ -2840,6 +2841,7 @@ private:
     CanvasScene m_scene;                        ///< Reused every frame
     std::unique_ptr<CanvasRenderer> m_renderer; ///< QPainterCanvasRenderer
     CanvasSurface* m_surface = nullptr;         ///< Child widget; null on the CPU
+    bool m_liveGestureFrame = false;            ///< Drawing a gesture without a snapshot
     QVector<CanvasContainer> m_containerScratch;  ///< Reused for visibleContainers()
     
     // ===== PDF tiles (R2) =====

@@ -4,6 +4,8 @@
 
 #include "ViewportBenchmark.h"
 
+#include "SyntheticInk.h"
+
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
@@ -99,6 +101,16 @@ void pump(int ms)
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+}
+
+/// Full screen, and already that size before the compositor's reply. Left to
+/// itself, Qt fits an unsized window around its children, and the viewport's
+/// add-page button is below the last page: every page would be visible until
+/// the reply arrives.
+void showSized(DocumentViewport& vp)
+{
+    vp.resize(vp.screen()->size());
+    vp.showFullScreen();
 }
 
 struct Phase {
@@ -418,7 +430,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
         return 3;
     }
     vp.setDocument(doc.get());
-    vp.showFullScreen();
+    showSized(vp);
     QElapsedTimer exposeTimer;
     exposeTimer.start();
     while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
@@ -603,7 +615,7 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
     DocumentViewport vp;
     vp.setWindowTitle(QStringLiteral("SpeedyNote soak"));
     vp.setDocument(doc.get());
-    vp.showFullScreen();
+    showSized(vp);
     QElapsedTimer exposeTimer;
     exposeTimer.start();
     while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
@@ -1353,63 +1365,7 @@ double processCpuMs(qint64 pid)
 #endif
 }
 
-// ----- Synthetic notebooks: handwriting-like ink -----------------------------
-
-/// One handwritten "word": a wavy, pressure-tapered polyline.
-VectorStroke wordStroke(QRandomGenerator& rng, QPointF origin, qreal width)
-{
-    VectorStroke s;
-    s.color = QColor(20, 30, 70);
-    s.baseThickness = 2.2;
-    const int n = 24 + rng.bounded(24);
-    const qreal amp = 5.0 + rng.bounded(7.0);
-    const qreal freq = 0.25 + rng.bounded(0.2);
-    for (int i = 0; i < n; ++i) {
-        StrokePoint pt;
-        pt.pos = QPointF(origin.x() + width * i / (n - 1),
-                         origin.y() + amp * std::sin(i * freq * M_PI) + rng.bounded(2.0) - 1.0);
-        pt.pressure = 0.55 + 0.45 * std::sin(i * M_PI / (n - 1));
-        s.points.append(pt);
-    }
-    s.updateBoundingBox();
-    return s;
-}
-
-/// A translucent highlighter-style stroke (exercises the translucent path).
-VectorStroke markerStroke(QRandomGenerator& rng, QPointF origin)
-{
-    VectorStroke s;
-    s.color = QColor(255, 220, 0, 110);
-    s.baseThickness = 18.0;
-    for (int i = 0; i < 20; ++i) {
-        StrokePoint pt;
-        pt.pos = origin + QPointF(i * 16.0, rng.bounded(3.0));
-        pt.pressure = 1.0;
-        s.points.append(pt);
-    }
-    s.updateBoundingBox();
-    return s;
-}
-
-/// Lines of words over @p area, plus three marker strokes.
-void fillInk(Page* page, QRandomGenerator& rng, QSizeF area)
-{
-    for (qreal y = 90; y < area.height() - 40; y += 32) {
-        qreal x = 60;
-        for (;;) {
-            const qreal w = 36 + rng.bounded(60.0);
-            if (x + w > area.width() - 50) {
-                break;
-            }
-            page->activeLayer()->addStroke(wordStroke(rng, QPointF(x, y), w));
-            x += w + 14 + rng.bounded(10.0);
-        }
-    }
-    for (int k = 0; k < 3; ++k) {
-        page->activeLayer()->addStroke(
-            markerStroke(rng, QPointF(70, 120 + rng.bounded(area.height() - 240))));
-    }
-}
+// ----- Synthetic notebooks -----------------------------------------------------
 
 /// "ink": 24 lined pages of dense handwriting. "edgeless": 3 x 6 dense tiles.
 QString buildPanNotebook(const QString& root, const QString& kind)
@@ -1426,7 +1382,7 @@ QString buildPanNotebook(const QString& root, const QString& kind)
         for (int i = 0; i < doc->pageCount(); ++i) {
             Page* page = doc->page(i);
             page->backgroundType = Page::BackgroundType::Lines;
-            fillInk(page, rng, doc->pageSizeAt(i));
+            SyntheticInk::fill(page, rng, doc->pageSizeAt(i));
             doc->markPageDirty(i);
         }
     } else {
@@ -1434,7 +1390,7 @@ QString buildPanNotebook(const QString& root, const QString& kind)
         const qreal t = Document::EDGELESS_TILE_SIZE;
         for (int ty = 0; ty < 6; ++ty) {
             for (int tx = 0; tx < 3; ++tx) {
-                fillInk(doc->getOrCreateTile(tx, ty), rng, QSizeF(t, t));
+                SyntheticInk::fill(doc->getOrCreateTile(tx, ty), rng, QSizeF(t, t));
             }
         }
     }
@@ -1686,7 +1642,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         DocumentViewport vp;
         vp.setWindowTitle(QStringLiteral("SpeedyNote pan benchmark"));
         vp.setDocument(doc.get());
-        vp.showFullScreen();
+        showSized(vp);
         QElapsedTimer expose;
         expose.start();
         while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && expose.elapsed() < 10000) {

@@ -1715,7 +1715,8 @@ endif()
 # minor version it was built with.
 if(SN_GPU_CANVAS)
     target_sources(speedynote PRIVATE
-        source/viewport/gpu/PaperRects.cpp
+        source/viewport/gpu/SceneBackground.cpp
+        source/viewport/gpu/InkRibbon.cpp
         source/viewport/gpu/RhiMeshRenderer.cpp
         source/viewport/gpu/RhiCanvasSurface.cpp)
     qt_add_shaders(speedynote "gpu_canvas_shaders"
@@ -1725,20 +1726,39 @@ if(SN_GPU_CANVAS)
             source/viewport/gpu/shaders/solid.vert
             source/viewport/gpu/shaders/solid.frag
             source/viewport/gpu/shaders/image.vert
-            source/viewport/gpu/shaders/image.frag)
+            source/viewport/gpu/shaders/image.frag
+            source/viewport/gpu/shaders/ink.vert
+            source/viewport/gpu/shaders/ink.frag
+            source/viewport/gpu/shaders/inkcore.frag)
     set(_sn_gpu_libs Qt6::GuiPrivate)
     target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_GPU_CANVAS)
     if(SN_CANVAS_PAINTER)
         target_sources(speedynote PRIVATE
             source/viewport/gpu/CanvasPainterRenderer.cpp
-            source/viewport/gpu/PainterCanvasSurface.cpp)
+            source/viewport/gpu/PainterCanvasSurface.cpp
+            source/viewport/gpu/DashPath.cpp)
+        set(_sn_brush_args speedynote "gpu_canvas_brushes"
+            PREFIX "/gpu"
+            BASE "source/viewport/gpu/shaders"
+            FILES
+                source/viewport/gpu/shaders/painter_fill.frag
+                source/viewport/gpu/shaders/painter_image.frag)
+        if(COMMAND qt_add_custom_brush_shaders)
+            qt_add_custom_brush_shaders(${_sn_brush_args})
+        else()  # its name in Qt 6.11
+            qc_add_shaders(${_sn_brush_args})
+        endif()
         list(APPEND _sn_gpu_libs Qt6::CanvasPainter)
         target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_CANVAS_PAINTER)
     endif()
     if(ENABLE_DEBUG_OUTPUT)  # --test-gpu-golden
-        target_sources(speedynote PRIVATE
-            source/viewport/gpu/GpuGoldenCompare.cpp
-            source/viewport/gpu/OffscreenCanvas.cpp)
+        target_sources(speedynote PRIVATE source/viewport/gpu/GpuGoldenCompare.cpp)
+    endif()
+    if(ENABLE_BENCHMARK)  # --bench-ink
+        target_sources(speedynote PRIVATE source/bench/GpuInkBench.cpp)
+    endif()
+    if(ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK)
+        target_sources(speedynote PRIVATE source/viewport/gpu/OffscreenCanvas.cpp)
     endif()
     # Match the signature each platform's block above used.
     if(IOS OR ANDROID OR OHOS)

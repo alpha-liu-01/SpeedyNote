@@ -1,0 +1,89 @@
+// ============================================================================
+// InkRibbon - Implementation
+// ============================================================================
+
+#include "InkRibbon.h"
+
+#include "../../layers/VectorLayer.h"
+
+#include <cmath>
+
+namespace {
+
+/// Whether the points between @p a and @p b lie on the straight, evenly
+/// tapering ribbon from one to the other.
+bool isStraight(const QVector<InkPoint>& points, int a, int b)
+{
+    const QPointF from = points[a].pos;
+    const QPointF chord = points[b].pos - from;
+    const qreal length2 = QPointF::dotProduct(chord, chord);
+    if (length2 <= 0.0) {
+        return false;
+    }
+    for (int i = a + 1; i < b; ++i) {
+        const QPointF d = points[i].pos - from;
+        const qreal t = QPointF::dotProduct(d, chord) / length2;
+        if (t < 0.0 || t > 1.0) {
+            return false;  // doubles back
+        }
+        const QPointF off = d - chord * t;
+        const qreal width = points[a].halfWidth
+                            + (points[b].halfWidth - points[a].halfWidth) * t;
+        if (std::hypot(off.x(), off.y()) + std::abs(points[i].halfWidth - width)
+            > InkRibbon::kTolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void InkRibbon::build(const VectorStroke& stroke, QVector<InkPoint>& out)
+{
+    out.clear();
+    const VectorLayer::StrokePolygonResult shape = VectorLayer::buildStrokePolygon(stroke);
+    if (shape.isSinglePoint) {
+        out.append({shape.startCapCenter, QPointF(0, 1), shape.startCapRadius});
+        return;
+    }
+
+    // The polygon is the left edge forwards, then the right edge backwards.
+    const QPolygonF& polygon = shape.polygon;
+    const int count = int(polygon.size() / 2);
+    QVector<InkPoint> all;
+    all.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        const QPointF left = polygon[i];
+        const QPointF right = polygon[2 * count - 1 - i];
+        const QPointF half = (left - right) / 2.0;
+        const qreal width = std::hypot(half.x(), half.y());
+        all.append({(left + right) / 2.0, width > 0 ? half / width : QPointF(0, 1), width});
+    }
+
+    // Greedy: keep a point only where a straight piece can't go on. The look-back
+    // is bounded, so this is O(points).
+    constexpr int kMaxSkip = 16;
+    int kept = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i == 0 || i == count - 1 || i + 1 - kept > kMaxSkip || !isStraight(all, kept, i + 1)) {
+            out.append(all[i]);
+            kept = i;
+        }
+    }
+}
+
+QRectF InkRibbon::bounds(const VectorStroke& stroke)
+{
+    const qreal reach = stroke.maxHalfWidth();
+    return stroke.boundingBox.adjusted(-reach, -reach, reach, reach);
+}
+
+size_t InkRibbon::exclusionKey(const QSet<QString>& ids)
+{
+    size_t key = 0;
+    for (const QString& id : ids) {
+        key += qHash(id, size_t(0x9e3779b9)) | 1u;  // order-independent
+    }
+    return key;
+}
