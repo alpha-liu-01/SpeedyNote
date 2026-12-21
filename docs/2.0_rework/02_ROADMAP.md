@@ -111,7 +111,10 @@ structure would mean rewriting the same code twice.
     - Phase 6 is done: ObjectSelect, text boxes, links and the Highlighter have
       their own controllers, the legacy controller is gone, and an object-id
       index replaced the per-frame walks over loaded pages. The viewport is
-      down to about 5.5k lines; Phase 7 is acceptance.
+      down to about 5.5k lines.
+    - **R1 is complete** (Phase 7, acceptance): dead code removed, TSan run
+      (three races fixed in the PDF worker code), and a contributor map of the
+      canvas in [`docs/VIEWPORT_ARCHITECTURE.md`](../VIEWPORT_ARCHITECTURE.md).
 - **N1**: page-count independence of the document layer, without a format change.
   - **Close:** `needsMaterialization` and `cleanupOrphanedAssets` walk every page.
   - **Open:** the link-marker build parses every page file.

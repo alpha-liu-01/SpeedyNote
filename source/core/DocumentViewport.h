@@ -93,33 +93,6 @@ class LinkObject;
 struct LinkSlot;
 
 /**
- * @brief State for multi-touch gesture recognition (Task 1.3.8 stub).
- * 
- * Full implementation comes in Phase 2/4.
- */
-struct GestureState {
-    enum Type { None, Pan, PinchZoom, TwoFingerTap };
-    Type activeGesture = None;
-    
-    QPointF panDelta;         ///< Accumulated pan delta
-    qreal zoomFactor = 1.0;   ///< Pinch zoom factor
-    QPointF zoomCenter;       ///< Center point of pinch
-    
-    // Inertia scrolling (future)
-    QPointF velocity;
-    bool inertiaActive = false;
-    
-    void reset() {
-        activeGesture = None;
-        panDelta = QPointF();
-        zoomFactor = 1.0;
-        zoomCenter = QPointF();
-        velocity = QPointF();
-        inertiaActive = false;
-    }
-};
-
-/**
  * @brief The main canvas widget for displaying and interacting with documents.
  * 
  * DocumentViewport handles:
@@ -775,16 +748,6 @@ public:
      * @brief Stop collecting paint statistics and discard the samples.
      */
     void stopBenchmark();
-    
-    /**
-     * @brief Get the overall repaint rate.
-     * @return Paints per second across all frame kinds, 0 when not measuring.
-     *
-     * Prefer perfStats() for anything diagnostic: this figure mixes cheap
-     * partial stroke updates with expensive full-viewport frames and so is
-     * only useful as a coarse "is anything repainting" indicator.
-     */
-    int getPaintRate() const;
     
     /**
      * @brief Check if performance instrumentation is currently active.
@@ -1714,12 +1677,6 @@ public slots:
     void goBackPosition();
     
     /**
-     * @brief Check if there's position history to go back to.
-     * @return True if position history stack is not empty.
-     */
-    bool hasPositionHistory() const;
-    
-    /**
      * @brief Get the current viewport center position in document coordinates.
      * @return The document position at the center of the viewport.
      * 
@@ -1785,11 +1742,6 @@ public slots:
      * @brief Zoom to 100% (actual size) and recenter.
      */
     void zoomToActualSize();
-    
-    /**
-     * @brief Scroll to the home position (origin).
-     */
-    void scrollToHome();
     
     /**
      * @brief Set horizontal scroll position as a fraction (0.0 to 1.0).
@@ -2430,7 +2382,6 @@ private:
     /// Event normalisation and routing, and the pointer-sequence state
     /// (active, source, last position, hardware eraser). R1 Phase 2.
     InputRouter m_input{*this};
-    GestureState m_gestureState;        ///< Multi-touch gesture state
     bool m_pointerInViewport = false;   ///< True when pointer is hovering inside viewport (for eraser cursor)
     QTimer* m_tabletHoverTimer = nullptr; ///< Timer to detect when tablet stylus leaves (no events = left)
 
@@ -2755,13 +2706,6 @@ private:
      *                   restores it onto the correct layer (defaults to active layer).
      */
     void pushPageStrokeUndo(int pageIndex, UndoAction::Type type, const VectorStroke& stroke, int layerIndex);
-    
-    /**
-     * @brief Convenience: push a multi-stroke undo on a given page (paged mode).
-     * @param layerIndex Layer the strokes were added to/removed from, so undo/redo
-     *                   restores them onto the correct layer.
-     */
-    void pushPageStrokesUndo(int pageIndex, UndoAction::Type type, const QVector<VectorStroke>& strokes, int layerIndex);
     
     /**
      * @brief Trim undo stack to MAX_UNDO_ACTIONS if exceeded.

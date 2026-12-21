@@ -163,7 +163,9 @@ struct PdfOutlineItem {
  * already in progress attach()es its own abort flag for the duration of the
  * render, so cancel() also raises that flag. For MuPDF this is
  * fz_cookie::abort, which MuPDF documents as "set from another thread to abort
- * the operation" and polls while interpreting the page.
+ * the operation" and polls while interpreting the page. The backend's own code
+ * asks isCancelled() rather than reading that flag: cancel() writes it from
+ * another thread, under this token's mutex.
  */
 class PdfRenderCancel {
 public:

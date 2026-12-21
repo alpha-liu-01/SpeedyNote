@@ -491,6 +491,13 @@ void MuPdfProvider::trimStore() const
 
 struct MuPdfProvider::RenderCookie {
     fz_cookie cookie = {};
+    /// The token whose cancel() raises cookie.abort (while attached), or null.
+    const PdfRenderCancel* token = nullptr;
+
+    /// The render was cancelled. Asks the token, under its mutex, instead of
+    /// reading cookie.abort: cancel() writes that field from another thread,
+    /// and only MuPDF itself polls it (its documented contract).
+    bool aborted() const { return token && token->isCancelled(); }
 };
 
 void MuPdfProvider::clearDisplayListsLocked() const
@@ -619,7 +626,7 @@ void MuPdfProvider::prewarmImagesLocked(fz_display_list* list, int pageIndex, fl
                    << "-" << fz_caught_message(ctx);
         return;
     }
-    if (!(rc && rc->cookie.abort)) {
+    if (!(rc && rc->aborted())) {
         m_prewarmedPage = pageIndex;
         m_prewarmedScale = scale;
     }
@@ -673,7 +680,7 @@ fz_display_list* MuPdfProvider::displayListLocked(int pageIndex, QRectF* boundsP
         return nullptr;
     }
 
-    if (rc && rc->cookie.abort) {
+    if (rc && rc->aborted()) {
         fz_drop_display_list(m_ctx, list);
         return nullptr;
     }
@@ -765,6 +772,7 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
     if (cancel && !cancel->attach(&rc.cookie.abort)) {
         return QImage();  // Cancelled before it started.
     }
+    rc.token = cancel;
     struct DetachOnExit {
         PdfRenderCancel* token;
         ~DetachOnExit() { if (token) token->detach(); }
@@ -796,7 +804,7 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
     prewarmImagesLocked(list, req.pageIndex, s, static_cast<float>(pageBox.x0),
                         static_cast<float>(pageBox.y0), &rc);
     const double prewarmMs = stepTimer.nsecsElapsed() / 1.0e6 - prewarmStart;
-    if (rc.cookie.abort) {
+    if (rc.aborted()) {
         fz_drop_display_list(m_ctx, list);
         return QImage();
     }
@@ -849,7 +857,7 @@ QImage MuPdfProvider::renderTile(const PdfTileRequest& req, PdfRenderCancel* can
         return QImage();
     }
 
-    if (rc.cookie.abort) {
+    if (rc.aborted()) {
         return QImage();  // Cancelled mid-render: the image is incomplete.
     }
     if (tileTraceOn()) {

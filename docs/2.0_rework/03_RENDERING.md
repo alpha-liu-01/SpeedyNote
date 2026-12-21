@@ -70,6 +70,23 @@ The interface is deliberately **narrow**: `beginFrame(scene)`, `drawPage`, `draw
 `drawLiveStroke`, `drawOverlays` and `endFrame`. Hit-testing, tools and undo never
 touch the renderer.
 
+**Status (Dec 2026): the CPU half of this diagram is built (R1).** The contributor
+map is [`VIEWPORT_ARCHITECTURE.md`](../VIEWPORT_ARCHITECTURE.md). As built:
+- **Host:** `DocumentViewport` is the thin host (about 5.5k lines, from 20k).
+- **Input and camera:** `InputRouter` and `ViewportCamera` live in
+  `source/viewport/`. The touch gesture handler is unchanged and still drives
+  the camera through the viewport; vsync pacing is R5.
+- **Tools:** one controller per tool (Pen/Marker, Eraser, Pan, Lasso,
+  ObjectSelect, Highlighter), plus text box and link controllers that the
+  object tools share.
+- **Scene and renderer:** `CanvasScene` and `QPainterCanvasRenderer` are built.
+  The renderer's calls are `beginFrame`, `drawContainers` (all visible pages or
+  tiles at once, since edgeless z-order runs across tiles), `drawLiveStroke`,
+  `drawOverlays` and `endFrame`, plus `drawCachedFrame` for the snapshot paths a
+  CPU renderer needs.
+- **Services:** `PdfTileCache` is built (R2). The stroke-geometry and
+  object-texture caches belong to the GPU renderer (R3/R4).
+
 ## 4. GPU technology choice
 
 | Option | What it is | Pros | Cons |
@@ -188,7 +205,7 @@ active backend.
 |---|---|---|---|
 | R0 | **Device benchmark matrix.** Use DebugOverlay on a 120 Hz Android tablet, an iPad, a Celeron N4000, a Z3735F, an M-series Mac and a mid-range Windows laptop. Use three fixed test notebooks: dense ink, a 300-page PDF, and edgeless. | S | A baseline table is committed. Confirm PAINT-BOUND vs PRESENT-BOUND on Android. |
 | R2 | **PdfTileCache** (§5) on the CPU renderer. **Goes first** (Dec 2026): it is a standalone app-wide module in `source/pdf/`, so it doesn't depend on R1. The provider region render (`5c836bc`, from PR #385) has landed; the design Q&A is answered and the plan is ready. | M | No GUI-thread PDF renders. Text is sharp at 400% zoom on a DPR-2 screen. Memory stays within budget. No page is ever blank (the base level is always drawn). |
-| R1 | **Split DocumentViewport** into InputRouter, ToolControllers, ViewportCamera and CanvasScene behind a `CanvasRenderer` interface, with the CPU renderer as the only implementation. No visual change. | L | All `DocumentViewportTests` pass. Frame times are within ±5% of R0. |
+| R1 | **Split DocumentViewport** into InputRouter, ToolControllers, ViewportCamera and CanvasScene behind a `CanvasRenderer` interface, with the CPU renderer as the only implementation. No visual change. **Done (Dec 2026).** | L | All `DocumentViewportTests` pass. Frame times are within ±5% of R0. |
 | R3 | **GPU spike.** Use a `QCanvasPainterWidget` host to render the dense-ink and PDF notebooks read-only, with pan and zoom. | M | **Decision:** Canvas Painter for ink, or a retained QRhi mesh pass. Record p95 frame times on the 120 Hz tablet and the N4000. |
 | R4 | **GpuCanvasRenderer, full feature parity**: ink, layers, objects, overlays, live stroke, edgeless tiles, dark mode, selection transforms. | XL | Feature checklist complete. Golden-image comparison against the CPU renderer within tolerance. |
 | R5 | **Vsync-paced gestures and inertia**, with snapshot paths removed on the GPU backend. | S | p95 under 8.3 ms during pan and pinch on the 120 Hz tablet. |

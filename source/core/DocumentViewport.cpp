@@ -1205,11 +1205,6 @@ void DocumentViewport::goBackPosition()
 #endif
 }
 
-bool DocumentViewport::hasPositionHistory() const
-{
-    return !m_edgelessPositionHistory.isEmpty();
-}
-
 bool DocumentViewport::syncPositionToDocument()
 {
     // Only applies to edgeless mode
@@ -1408,13 +1403,6 @@ void DocumentViewport::zoomToActualSize()
     
     // Recenter content for paged documents (no-op for edgeless)
     recenterHorizontally();
-}
-
-void DocumentViewport::scrollToHome()
-{
-    setPanOffset(QPointF(0, 0));
-    m_currentPageIndex = 0;
-    emit currentPageChanged(m_currentPageIndex);
 }
 
 void DocumentViewport::setHorizontalScrollFraction(qreal fraction)
@@ -3879,25 +3867,6 @@ void DocumentViewport::pushPageStrokeUndo(int pageIndex, UndoAction::Type type, 
     emit strokesChanged();
 }
 
-void DocumentViewport::pushPageStrokesUndo(int pageIndex, UndoAction::Type type, const QVector<VectorStroke>& strokes, int layerIndex)
-{
-    UndoAction action;
-    action.type = type;
-    action.layerIndex = layerIndex;
-    for (const auto& s : strokes) {
-        UndoAction::StrokeSegment seg;
-        seg.pageIndex = pageIndex;
-        seg.stroke = s;
-        action.segments.append(seg);
-    }
-    pushUndoAction(action);
-    if (!m_document->isEdgeless()) {
-        emit pageModified(pageIndex);
-        m_ocrDirtyPages.insert(pageIndex);
-    }
-    emit strokesChanged();
-}
-
 void DocumentViewport::clearUndoStacksFrom(int pageIndex)
 {
     bool hadUndo = canUndo();
@@ -5336,11 +5305,6 @@ DocumentViewport::BlankEpisodes DocumentViewport::benchmarkTakeBlankEpisodes()
     return result;
 }
 #endif
-
-int DocumentViewport::getPaintRate() const
-{
-    return m_perf.stats(ViewportPerfMonitor::Bucket::All).frames;
-}
 
 DocumentViewport::PerfContext DocumentViewport::perfContext() const
 {

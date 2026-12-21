@@ -149,11 +149,13 @@ struct ScanResult {
 inline ScanResult scan(PdfSearchEngine& engine, const QString& text)
 {
     ScanResult result;
+    // The engine as context: the signals come from its scan thread, and this
+    // queues the lambdas onto this (the engine's) thread, where result is read.
     QMetaObject::Connection c1 = QObject::connect(
-        &engine, &PdfSearchEngine::pageScanned,
+        &engine, &PdfSearchEngine::pageScanned, &engine,
         [&result](int page, const QVector<PdfSearchMatch>&) { result.pages.insert(page); });
     QMetaObject::Connection c2 = QObject::connect(
-        &engine, &PdfSearchEngine::scanComplete,
+        &engine, &PdfSearchEngine::scanComplete, &engine,
         [&result](int total) { result.total = total; result.completed = true; });
     engine.scanAllPages(text, false, false);
     QElapsedTimer timer;
@@ -238,7 +240,7 @@ inline bool runAllTests()
         bool found = false;
         int foundPage = -1;
         QMetaObject::Connection c = QObject::connect(
-            &engine, &PdfSearchEngine::matchFound,
+            &engine, &PdfSearchEngine::matchFound, &engine,
             [&](const PdfSearchMatch& m, const QVector<PdfSearchMatch>&) { found = true; foundPage = m.pageIndex; });
         engine.findNext(QStringLiteral("needle"), false, false, 1, -1);
         QElapsedTimer timer;

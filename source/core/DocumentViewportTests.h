@@ -983,21 +983,6 @@ public:
             return false;
         }
         
-        // Test GestureState
-        GestureState gs;
-        gs.activeGesture = GestureState::PinchZoom;
-        gs.zoomFactor = 1.5;
-        gs.reset();
-        
-        if (gs.activeGesture != GestureState::None) {
-            printf("FAILED: GestureState reset failed\n");
-            return false;
-        }
-        if (!qFuzzyCompare(gs.zoomFactor, 1.0)) {
-            printf("FAILED: GestureState zoomFactor reset failed\n");
-            return false;
-        }
-        
         printf("PASSED\n");
         return true;
     }
