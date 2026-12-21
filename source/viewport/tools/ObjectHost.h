@@ -97,7 +97,7 @@ public:
                                             const QString& description,
                                             const QColor& color) = 0;
 
-    // ----- Highlighter (Task 6.4) -----
+    // ----- Highlighter (HighlighterController, Task 6.4) -----
     virtual void commitHighlightAdjust() = 0;
     /// Start adjusting the selected annotation's highlight; false if there is
     /// nothing to adjust.
@@ -116,4 +116,6 @@ public:
     /// The tool is switching to the Highlighter to adjust the selected
     /// annotation (the selection must survive the switch).
     virtual bool enteringAdjustMode() const = 0;
+    /// A text selection was finalized (textSelected()).
+    virtual void notifyTextSelected(const QString& text) = 0;
 };

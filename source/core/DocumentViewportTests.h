@@ -14,6 +14,7 @@
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
 #include "../viewport/tools/LinkController.h"
+#include "../viewport/tools/HighlighterController.h"
 #include "DarkModeUtils.h"
 #include "Document.h"
 #include "ObjectConstraints.h"
@@ -3445,22 +3446,22 @@ public:
         viewport.m_undoStack.clear();
         viewport.m_redoStack.clear();
         viewport.setCurrentTool(ToolType::Highlighter);
-        viewport.m_autoHighlightStyle = DocumentViewport::HighlightStyle::Cover;
-        viewport.m_textSelection.clear();
-        viewport.m_textSelection.source =
-            DocumentViewport::TextSelection::Source::Ocr;
-        viewport.m_textSelection.pageIndex = 0;
-        viewport.m_textSelection.startBoxIndex = 0;
-        viewport.m_textSelection.endBoxIndex = 0;
-        viewport.m_textSelection.selectedText = QStringLiteral("three lines");
-        viewport.m_textSelection.highlightRects = {
+        viewport.m_highlighter->m_autoHighlightStyle = DocumentViewport::HighlightStyle::Cover;
+        viewport.m_highlighter->m_textSelection.clear();
+        viewport.m_highlighter->m_textSelection.source =
+            HighlighterController::TextSelection::Source::Ocr;
+        viewport.m_highlighter->m_textSelection.pageIndex = 0;
+        viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
+        viewport.m_highlighter->m_textSelection.endBoxIndex = 0;
+        viewport.m_highlighter->m_textSelection.selectedText = QStringLiteral("three lines");
+        viewport.m_highlighter->m_textSelection.highlightRects = {
             QRectF(100.0, 400.0, 200.0, 14.0),
             QRectF(100.0, 420.0, 200.0, 14.0),
             QRectF(100.0, 440.0, 200.0, 14.0)
         };
         const int strokesBefore =
             page->activeLayer() ? page->activeLayer()->strokes().size() : -1;
-        LinkObject* annotation = viewport.commitHighlightAnnotation();
+        LinkObject* annotation = viewport.m_highlighter->commitHighlightAnnotation();
         if (!annotation)
             return fail("cover highlight did not commit an annotation");
         if (page->activeLayer()
@@ -3528,17 +3529,17 @@ public:
         auto commitOcrHighlight = [](DocumentViewport& vp, int pageIndex,
                                      const QVector<QRectF>& rects,
                                      const QString& text) -> LinkObject* {
-            vp.m_textSelection.clear();
-            vp.m_textSelection.source =
-                DocumentViewport::TextSelection::Source::Ocr;
-            vp.m_textSelection.pageIndex = pageIndex;
-            vp.m_textSelection.startBoxIndex = 0;
-            vp.m_textSelection.startCharIndex = 0;
-            vp.m_textSelection.endBoxIndex = 0;
-            vp.m_textSelection.endCharIndex = text.size();
-            vp.m_textSelection.selectedText = text;
-            vp.m_textSelection.highlightRects = rects;
-            return vp.commitHighlightAnnotation();
+            vp.m_highlighter->m_textSelection.clear();
+            vp.m_highlighter->m_textSelection.source =
+                HighlighterController::TextSelection::Source::Ocr;
+            vp.m_highlighter->m_textSelection.pageIndex = pageIndex;
+            vp.m_highlighter->m_textSelection.startBoxIndex = 0;
+            vp.m_highlighter->m_textSelection.startCharIndex = 0;
+            vp.m_highlighter->m_textSelection.endBoxIndex = 0;
+            vp.m_highlighter->m_textSelection.endCharIndex = text.size();
+            vp.m_highlighter->m_textSelection.selectedText = text;
+            vp.m_highlighter->m_textSelection.highlightRects = rects;
+            return vp.m_highlighter->commitHighlightAnnotation();
         };
 
         // ===== Paged: the mark stays on its text =====
@@ -3548,7 +3549,7 @@ public:
             viewport.resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Underline;
             Page* page = doc->page(0);
             if (!page)
@@ -3650,7 +3651,7 @@ public:
             viewport.resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             // Starts in tile (0,0) and runs well past its 1024pt right edge.
@@ -3838,19 +3839,19 @@ public:
         auto commitMark = [&](const QVector<QRectF>& rects,
                               const QString& text) -> LinkObject* {
             viewport.setCurrentTool(ToolType::Highlighter);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Underline;
-            viewport.m_textSelection.clear();
-            viewport.m_textSelection.source =
-                DocumentViewport::TextSelection::Source::Ocr;
-            viewport.m_textSelection.pageIndex = 0;
-            viewport.m_textSelection.startBoxIndex = 0;
-            viewport.m_textSelection.startCharIndex = 0;
-            viewport.m_textSelection.endBoxIndex = 0;
-            viewport.m_textSelection.endCharIndex = text.size();
-            viewport.m_textSelection.selectedText = text;
-            viewport.m_textSelection.highlightRects = rects;
-            return viewport.commitHighlightAnnotation();
+            viewport.m_highlighter->m_textSelection.clear();
+            viewport.m_highlighter->m_textSelection.source =
+                HighlighterController::TextSelection::Source::Ocr;
+            viewport.m_highlighter->m_textSelection.pageIndex = 0;
+            viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
+            viewport.m_highlighter->m_textSelection.startCharIndex = 0;
+            viewport.m_highlighter->m_textSelection.endBoxIndex = 0;
+            viewport.m_highlighter->m_textSelection.endCharIndex = text.size();
+            viewport.m_highlighter->m_textSelection.selectedText = text;
+            viewport.m_highlighter->m_textSelection.highlightRects = rects;
+            return viewport.m_highlighter->commitHighlightAnnotation();
         };
 
         // Drag a selected object from the centre of the given page-space rect,
@@ -3997,7 +3998,7 @@ public:
         // dependent on a real engine.
         auto seedOcrBlock = [](DocumentViewport& vp, const QString& text,
                                const QRectF& blockRect) {
-            DocumentViewport::OcrBlockRef ref;
+            HighlighterController::OcrBlockRef ref;
             ref.text = text;
             ref.blockRect = blockRect;
             const qreal charWidth = blockRect.width() / text.length();
@@ -4006,29 +4007,29 @@ public:
                                             blockRect.top(), charWidth,
                                             blockRect.height()));
             }
-            vp.m_ocrBlockCache.clear();
-            vp.m_ocrBlockCache.append(ref);
-            vp.m_lastOcrHitBlockIndex = -1;
+            vp.m_highlighter->m_ocrBlockCache.clear();
+            vp.m_highlighter->m_ocrBlockCache.append(ref);
+            vp.m_highlighter->m_lastOcrHitBlockIndex = -1;
             // Makes loadOcrBlocksForPage() a no-op so the synthetic cache stands.
-            vp.m_ocrBlockCachePageIndex = 0;
+            vp.m_highlighter->m_ocrBlockCachePageIndex = 0;
             if (vp.m_document && vp.m_document->isEdgeless())
-                vp.m_ocrBlockCacheTileVersion = vp.m_document->tileLoadVersion();
+                vp.m_highlighter->m_ocrBlockCacheTileVersion = vp.m_document->tileLoadVersion();
         };
 
         auto commitOcrHighlight = [](DocumentViewport& vp, int pageIndex,
                                      const QVector<QRectF>& rects,
                                      const QString& text) -> LinkObject* {
-            vp.m_textSelection.clear();
-            vp.m_textSelection.source =
-                DocumentViewport::TextSelection::Source::Ocr;
-            vp.m_textSelection.pageIndex = pageIndex;
-            vp.m_textSelection.startBoxIndex = 0;
-            vp.m_textSelection.startCharIndex = 0;
-            vp.m_textSelection.endBoxIndex = 0;
-            vp.m_textSelection.endCharIndex = text.size();
-            vp.m_textSelection.selectedText = text;
-            vp.m_textSelection.highlightRects = rects;
-            return vp.commitHighlightAnnotation();
+            vp.m_highlighter->m_textSelection.clear();
+            vp.m_highlighter->m_textSelection.source =
+                HighlighterController::TextSelection::Source::Ocr;
+            vp.m_highlighter->m_textSelection.pageIndex = pageIndex;
+            vp.m_highlighter->m_textSelection.startBoxIndex = 0;
+            vp.m_highlighter->m_textSelection.startCharIndex = 0;
+            vp.m_highlighter->m_textSelection.endBoxIndex = 0;
+            vp.m_highlighter->m_textSelection.endCharIndex = text.size();
+            vp.m_highlighter->m_textSelection.selectedText = text;
+            vp.m_highlighter->m_textSelection.highlightRects = rects;
+            return vp.m_highlighter->commitHighlightAnnotation();
         };
 
         // ===== Endpoints come from the rects: PDF word boxes =====
@@ -4054,11 +4055,11 @@ public:
                 }
                 return box;
             };
-            viewport.m_textBoxCache = {makeBox(QStringLiteral("Alpha"), 100.0),
+            viewport.m_highlighter->m_textBoxCache = {makeBox(QStringLiteral("Alpha"), 100.0),
                                        makeBox(QStringLiteral("Beta"), 150.0),
                                        makeBox(QStringLiteral("Gamma"), 190.0)};
-            viewport.m_textBoxCachePageIndex = 0;
-            viewport.m_lastHitBoxIndex = -1;
+            viewport.m_highlighter->m_textBoxCachePageIndex = 0;
+            viewport.m_highlighter->m_lastHitBoxIndex = -1;
 
             // A mark covering "Alpha Beta": PDF x 100..182, converted to the page
             // coordinates the region actually stores.
@@ -4077,10 +4078,10 @@ public:
             LinkObject* pdfMark = mark.get();
             page->addObject(std::move(mark));
 
-            DocumentViewport::TextSelection derived;
-            if (!viewport.deriveRegionEndpoints(pdfMark, derived))
+            HighlighterController::TextSelection derived;
+            if (!viewport.m_highlighter->deriveRegionEndpoints(pdfMark, derived))
                 return fail("PDF endpoint derivation failed outright");
-            if (derived.source != DocumentViewport::TextSelection::Source::Pdf)
+            if (derived.source != HighlighterController::TextSelection::Source::Pdf)
                 return fail("derived selection lost its PDF source");
             if (derived.startBoxIndex != 0 || derived.startCharIndex != 0)
                 return fail("PDF start endpoint did not land on the first word");
@@ -4091,14 +4092,14 @@ public:
             // emits one box per word.
             int boxIndex = 1;
             int charIndex = 1;
-            viewport.snapEndpointToWord(
-                DocumentViewport::TextSelection::Source::Pdf, boxIndex,
+            viewport.m_highlighter->snapEndpointToWord(
+                HighlighterController::TextSelection::Source::Pdf, boxIndex,
                 charIndex, false);
             if (charIndex != 3)
                 return fail("PDF end snap did not reach the end of the word");
             charIndex = 2;
-            viewport.snapEndpointToWord(
-                DocumentViewport::TextSelection::Source::Pdf, boxIndex,
+            viewport.m_highlighter->snapEndpointToWord(
+                HighlighterController::TextSelection::Source::Pdf, boxIndex,
                 charIndex, true);
             if (charIndex != 0)
                 return fail("PDF start snap did not reach the start of the word");
@@ -4128,10 +4129,10 @@ public:
             LinkObject* ocrMark = mark.get();
             page->addObject(std::move(mark));
 
-            DocumentViewport::TextSelection derived;
-            if (!viewport.deriveRegionEndpoints(ocrMark, derived))
+            HighlighterController::TextSelection derived;
+            if (!viewport.m_highlighter->deriveRegionEndpoints(ocrMark, derived))
                 return fail("OCR endpoint derivation failed outright");
-            if (derived.source != DocumentViewport::TextSelection::Source::Ocr)
+            if (derived.source != HighlighterController::TextSelection::Source::Ocr)
                 return fail("derived selection lost its OCR source");
             if (derived.startBoxIndex != 0 || derived.startCharIndex != 6)
                 return fail("OCR start endpoint missed the start of the word");
@@ -4139,20 +4140,20 @@ public:
                 return fail("OCR end endpoint missed the end of the word");
 
             // An OCR block is a paragraph, so snapping has to scan its text.
-            viewport.m_textSelection = derived;
-            viewport.m_textSelection.startCharIndex = 7;
-            viewport.m_textSelection.endCharIndex = 8;
-            viewport.snapSelectionToWords();
-            if (viewport.m_textSelection.startCharIndex != 6
-                || viewport.m_textSelection.endCharIndex != 10)
+            viewport.m_highlighter->m_textSelection = derived;
+            viewport.m_highlighter->m_textSelection.startCharIndex = 7;
+            viewport.m_highlighter->m_textSelection.endCharIndex = 8;
+            viewport.m_highlighter->snapSelectionToWords();
+            if (viewport.m_highlighter->m_textSelection.startCharIndex != 6
+                || viewport.m_highlighter->m_textSelection.endCharIndex != 10)
                 return fail("OCR snapping did not expand to the whole word");
 
             // A backwards range snaps outward the other way round.
-            viewport.m_textSelection.startCharIndex = 8;
-            viewport.m_textSelection.endCharIndex = 7;
-            viewport.snapSelectionToWords();
-            if (viewport.m_textSelection.startCharIndex != 10
-                || viewport.m_textSelection.endCharIndex != 6)
+            viewport.m_highlighter->m_textSelection.startCharIndex = 8;
+            viewport.m_highlighter->m_textSelection.endCharIndex = 7;
+            viewport.m_highlighter->snapSelectionToWords();
+            if (viewport.m_highlighter->m_textSelection.startCharIndex != 10
+                || viewport.m_highlighter->m_textSelection.endCharIndex != 6)
                 return fail("a backwards range snapped the wrong ends outward");
 
             viewport.setDocument(nullptr);
@@ -4170,14 +4171,14 @@ public:
 
             int boxIndex = 0;
             int charIndex = 2;
-            viewport.snapEndpointToWord(
-                DocumentViewport::TextSelection::Source::Ocr, boxIndex,
+            viewport.m_highlighter->snapEndpointToWord(
+                HighlighterController::TextSelection::Source::Ocr, boxIndex,
                 charIndex, true);
             if (charIndex != 2)
                 return fail("CJK start snap swallowed neighbouring glyphs");
             charIndex = 3;
-            viewport.snapEndpointToWord(
-                DocumentViewport::TextSelection::Source::Ocr, boxIndex,
+            viewport.m_highlighter->snapEndpointToWord(
+                HighlighterController::TextSelection::Source::Ocr, boxIndex,
                 charIndex, false);
             if (charIndex != 3)
                 return fail("CJK end snap swallowed neighbouring glyphs");
@@ -4193,7 +4194,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             const QString text = QStringLiteral("hello world here");
@@ -4216,16 +4217,16 @@ public:
                 return fail("could not enter Adjust on a selected highlight");
             if (!viewport.isAdjustingHighlight())
                 return fail("Adjust session did not report itself active");
-            if (!viewport.m_adjustSession.endpointsResolved)
+            if (!viewport.m_highlighter->m_adjustSession.endpointsResolved)
                 return fail("Adjust could not recover the covered range");
 
             // Three tweaks in a row, each written straight into the mark.
             auto retarget = [&](int startChar, int endChar) {
-                viewport.m_textSelection.startCharIndex = startChar;
-                viewport.m_textSelection.endCharIndex = endChar;
-                viewport.snapSelectionToWords();
-                viewport.updateSelectedTextAndRects();
-                return viewport.applyAdjustedRangeToRegion();
+                viewport.m_highlighter->m_textSelection.startCharIndex = startChar;
+                viewport.m_highlighter->m_textSelection.endCharIndex = endChar;
+                viewport.m_highlighter->snapSelectionToWords();
+                viewport.m_highlighter->updateSelectedTextAndRects();
+                return viewport.m_highlighter->applyAdjustedRangeToRegion();
             };
             if (!retarget(0, 10))
                 return fail("first Adjust tweak did not reach the region");
@@ -4298,7 +4299,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             const QString text = QStringLiteral("hello world here");
@@ -4346,7 +4347,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
             Page* page = doc->page(0);
             if (!page)
@@ -4372,16 +4373,16 @@ public:
             // selectable from another, exactly like every other object.
             const int trueAffinity = mark->getLayerAffinity();
             mark->setLayerAffinity(trueAffinity + 1);
-            viewport.handlePointerPress_Highlighter(pe);
+            viewport.m_highlighter->press(pe);
             if (!viewport.selectedObjects().isEmpty())
                 return fail("a tap crossed the layer-affinity filter");
 
             mark->setLayerAffinity(trueAffinity);
-            viewport.handlePointerPress_Highlighter(pe);
+            viewport.m_highlighter->press(pe);
             if (viewport.selectedObjects().size() != 1
                 || viewport.selectedObjects().first() != mark)
                 return fail("a tap on a highlight did not select it");
-            if (viewport.m_textSelection.isSelecting)
+            if (viewport.m_highlighter->m_textSelection.isSelecting)
                 return fail("tap-to-select also started a text selection");
 
             viewport.setDocument(nullptr);
@@ -4396,7 +4397,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             // A block living in tile (1,0), addressed in document space as the
@@ -4415,8 +4416,8 @@ public:
                 return fail("edgeless mark was not rebased tile-local");
             seedOcrBlock(viewport, text, blockRect);
 
-            DocumentViewport::TextSelection derived;
-            if (!viewport.deriveRegionEndpoints(mark, derived))
+            HighlighterController::TextSelection derived;
+            if (!viewport.m_highlighter->deriveRegionEndpoints(mark, derived))
                 return fail("edgeless endpoint derivation failed");
             if (derived.startCharIndex != 6 || derived.endCharIndex != 10)
                 return fail("edgeless derivation ignored the tile origin");
@@ -4425,11 +4426,11 @@ public:
             // edgeless culling would clip a mark that now spans further.
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust in edgeless mode");
-            viewport.m_textSelection.startCharIndex = 0;
-            viewport.m_textSelection.endCharIndex = 15;
-            viewport.snapSelectionToWords();
-            viewport.updateSelectedTextAndRects();
-            if (!viewport.applyAdjustedRangeToRegion())
+            viewport.m_highlighter->m_textSelection.startCharIndex = 0;
+            viewport.m_highlighter->m_textSelection.endCharIndex = 15;
+            viewport.m_highlighter->snapSelectionToWords();
+            viewport.m_highlighter->updateSelectedTextAndRects();
+            if (!viewport.m_highlighter->applyAdjustedRangeToRegion())
                 return fail("the edgeless tweak did not reach the region");
             viewport.commitHighlightAdjust();
             if (doc->maxObjectExtent() < 160)
@@ -4454,7 +4455,7 @@ public:
         // split, so indices are arithmetic rather than engine-dependent.
         auto seedOcrBlock = [](DocumentViewport& vp, const QString& text,
                                const QRectF& blockRect) {
-            DocumentViewport::OcrBlockRef ref;
+            HighlighterController::OcrBlockRef ref;
             ref.text = text;
             ref.blockRect = blockRect;
             const qreal charWidth = blockRect.width() / text.length();
@@ -4463,34 +4464,34 @@ public:
                                             blockRect.top(), charWidth,
                                             blockRect.height()));
             }
-            vp.m_ocrBlockCache.clear();
-            vp.m_ocrBlockCache.append(ref);
-            vp.m_lastOcrHitBlockIndex = -1;
-            vp.m_ocrBlockCachePageIndex = 0;
+            vp.m_highlighter->m_ocrBlockCache.clear();
+            vp.m_highlighter->m_ocrBlockCache.append(ref);
+            vp.m_highlighter->m_lastOcrHitBlockIndex = -1;
+            vp.m_highlighter->m_ocrBlockCachePageIndex = 0;
             if (vp.m_document && vp.m_document->isEdgeless())
-                vp.m_ocrBlockCacheTileVersion = vp.m_document->tileLoadVersion();
+                vp.m_highlighter->m_ocrBlockCacheTileVersion = vp.m_document->tileLoadVersion();
         };
 
         auto seedSelection = [](DocumentViewport& vp, int pageIndex,
                                 const QVector<QRectF>& rects,
                                 const QString& text) {
-            vp.m_textSelection.clear();
-            vp.m_textSelection.source =
-                DocumentViewport::TextSelection::Source::Ocr;
-            vp.m_textSelection.pageIndex = pageIndex;
-            vp.m_textSelection.startBoxIndex = 0;
-            vp.m_textSelection.startCharIndex = 0;
-            vp.m_textSelection.endBoxIndex = 0;
-            vp.m_textSelection.endCharIndex = text.size();
-            vp.m_textSelection.selectedText = text;
-            vp.m_textSelection.highlightRects = rects;
+            vp.m_highlighter->m_textSelection.clear();
+            vp.m_highlighter->m_textSelection.source =
+                HighlighterController::TextSelection::Source::Ocr;
+            vp.m_highlighter->m_textSelection.pageIndex = pageIndex;
+            vp.m_highlighter->m_textSelection.startBoxIndex = 0;
+            vp.m_highlighter->m_textSelection.startCharIndex = 0;
+            vp.m_highlighter->m_textSelection.endBoxIndex = 0;
+            vp.m_highlighter->m_textSelection.endCharIndex = text.size();
+            vp.m_highlighter->m_textSelection.selectedText = text;
+            vp.m_highlighter->m_textSelection.highlightRects = rects;
         };
 
         auto commitOcrHighlight = [&](DocumentViewport& vp, int pageIndex,
                                       const QVector<QRectF>& rects,
                                       const QString& text) -> LinkObject* {
             seedSelection(vp, pageIndex, rects, text);
-            return vp.commitHighlightAnnotation();
+            return vp.m_highlighter->commitHighlightAnnotation();
         };
 
         const QString text = QStringLiteral("hello world here");
@@ -4505,7 +4506,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             seedOcrBlock(viewport, text, blockRect);
@@ -4644,7 +4645,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
 
             seedOcrBlock(viewport, text, blockRect);
@@ -4667,11 +4668,11 @@ public:
             if (viewport.m_undoStack.size() != stackAfterCommit)
                 return fail("a mid-session recolour pushed its own entry");
 
-            viewport.m_textSelection.startCharIndex = 0;
-            viewport.m_textSelection.endCharIndex = 10;
-            viewport.snapSelectionToWords();
-            viewport.updateSelectedTextAndRects();
-            if (!viewport.applyAdjustedRangeToRegion())
+            viewport.m_highlighter->m_textSelection.startCharIndex = 0;
+            viewport.m_highlighter->m_textSelection.endCharIndex = 10;
+            viewport.m_highlighter->snapSelectionToWords();
+            viewport.m_highlighter->updateSelectedTextAndRects();
+            if (!viewport.m_highlighter->applyAdjustedRangeToRegion())
                 return fail("the fold-in tweak did not reach the region");
 
             viewport.commitHighlightAdjust();
@@ -4714,7 +4715,7 @@ public:
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
-            viewport.m_autoHighlightStyle =
+            viewport.m_highlighter->m_autoHighlightStyle =
                 DocumentViewport::HighlightStyle::Cover;
             Page* page = doc->page(0);
             if (!page)
@@ -4738,20 +4739,20 @@ public:
             seedOcrBlock(viewport, text, blockRect);
             viewport.setHighlightOnRelease(false);
             seedSelection(viewport, 0, markRects, QStringLiteral("world"));
-            viewport.m_textSelection.isSelecting = true;
-            viewport.handlePointerRelease_Highlighter(pe);
+            viewport.m_highlighter->m_textSelection.isSelecting = true;
+            viewport.m_highlighter->release(pe);
 
             if (countLinks(page) != 0)
                 return fail("select-only mode still created an annotation");
-            if (!viewport.m_textSelection.isValid()
-                || viewport.m_textSelection.selectedText.isEmpty())
+            if (!viewport.m_highlighter->m_textSelection.isValid()
+                || viewport.m_highlighter->m_textSelection.selectedText.isEmpty())
                 return fail("select-only mode discarded the text to copy");
 
             seedOcrBlock(viewport, text, blockRect);
             viewport.setHighlightOnRelease(true);
             seedSelection(viewport, 0, markRects, QStringLiteral("world"));
-            viewport.m_textSelection.isSelecting = true;
-            viewport.handlePointerRelease_Highlighter(pe);
+            viewport.m_highlighter->m_textSelection.isSelecting = true;
+            viewport.m_highlighter->release(pe);
 
             if (countLinks(page) != 1)
                 return fail("highlight mode did not commit exactly one mark");
@@ -5015,16 +5016,16 @@ public:
         // A bare text selection is the other half of the merged Copy button.
         viewport.setCurrentTool(ToolType::Highlighter);
         viewport.m_objectTool->clearObjectSelection();
-        viewport.m_textSelection.clear();
-        viewport.m_textSelection.source =
-            DocumentViewport::TextSelection::Source::Ocr;
-        viewport.m_textSelection.pageIndex = 0;
-        viewport.m_textSelection.startBoxIndex = 0;
-        viewport.m_textSelection.startCharIndex = 0;
-        viewport.m_textSelection.endBoxIndex = 0;
-        viewport.m_textSelection.endCharIndex = 11;
-        viewport.m_textSelection.selectedText = QStringLiteral("loose words");
-        viewport.m_textSelection.highlightRects = {QRectF(60.0, 300.0, 100.0, 14.0)};
+        viewport.m_highlighter->m_textSelection.clear();
+        viewport.m_highlighter->m_textSelection.source =
+            HighlighterController::TextSelection::Source::Ocr;
+        viewport.m_highlighter->m_textSelection.pageIndex = 0;
+        viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
+        viewport.m_highlighter->m_textSelection.startCharIndex = 0;
+        viewport.m_highlighter->m_textSelection.endBoxIndex = 0;
+        viewport.m_highlighter->m_textSelection.endCharIndex = 11;
+        viewport.m_highlighter->m_textSelection.selectedText = QStringLiteral("loose words");
+        viewport.m_highlighter->m_textSelection.highlightRects = {QRectF(60.0, 300.0, 100.0, 14.0)};
         clipboard->setText(objectsBefore);
         viewport.handleCopyAction();
         if (clipboard->text() != QStringLiteral("loose words"))
@@ -5224,29 +5225,29 @@ public:
         const QPoint offMark =
             viewport.documentToViewport(pageOrigin + QPointF(60.0, 600.0)).toPoint();
 
-        if (viewport.prepareAnnotationContextMenu(onMark) != mark)
+        if (viewport.m_highlighter->prepareAnnotationContextMenu(onMark) != mark)
             return fail("a right-click on the mark found no annotation");
         if (viewport.m_objectTool->m_selectedObjects.size() != 1
             || viewport.m_objectTool->m_selectedObjects.first() != mark)
             return fail("the right-click did not select the annotation");
 
-        if (viewport.prepareAnnotationContextMenu(offMark))
+        if (viewport.m_highlighter->prepareAnnotationContextMenu(offMark))
             return fail("a right-click on bare page found an annotation");
         if (viewport.m_objectTool->m_selectedObjects.size() != 1)
             return fail("a miss disturbed the existing selection");
 
         // ===== A text selection gets its own one-entry menu =====
         viewport.m_objectTool->deselectAllObjects();
-        viewport.m_textSelection.clear();
-        viewport.m_textSelection.source =
-            DocumentViewport::TextSelection::Source::Ocr;
-        viewport.m_textSelection.pageIndex = 0;
-        viewport.m_textSelection.startBoxIndex = 0;
-        viewport.m_textSelection.startCharIndex = 0;
-        viewport.m_textSelection.endBoxIndex = 0;
-        viewport.m_textSelection.endCharIndex = 11;
-        viewport.m_textSelection.selectedText = QStringLiteral("loose words");
-        viewport.m_textSelection.highlightRects = {QRectF(60.0, 300.0, 100.0, 14.0)};
+        viewport.m_highlighter->m_textSelection.clear();
+        viewport.m_highlighter->m_textSelection.source =
+            HighlighterController::TextSelection::Source::Ocr;
+        viewport.m_highlighter->m_textSelection.pageIndex = 0;
+        viewport.m_highlighter->m_textSelection.startBoxIndex = 0;
+        viewport.m_highlighter->m_textSelection.startCharIndex = 0;
+        viewport.m_highlighter->m_textSelection.endBoxIndex = 0;
+        viewport.m_highlighter->m_textSelection.endCharIndex = 11;
+        viewport.m_highlighter->m_textSelection.selectedText = QStringLiteral("loose words");
+        viewport.m_highlighter->m_textSelection.highlightRects = {QRectF(60.0, 300.0, 100.0, 14.0)};
         {
             QMenu menu;
             viewport.populateTextSelectionContextMenu(menu);
@@ -5260,16 +5261,16 @@ public:
 
         // A bare tap on text leaves a zero-length selection that isValid()
         // accepts, and Copy must not be offered for it.
-        viewport.m_textSelection.selectedText.clear();
-        if (viewport.m_textSelection.isValid()
-            && !viewport.m_textSelection.selectedText.isEmpty())
+        viewport.m_highlighter->m_textSelection.selectedText.clear();
+        if (viewport.m_highlighter->m_textSelection.isValid()
+            && !viewport.m_highlighter->m_textSelection.selectedText.isEmpty())
             return fail("a zero-length selection still looked copyable");
 
         // Selecting an annotation drops the text selection, and the shared
         // helper is what both the tap and the right-click rely on for that.
-        viewport.m_textSelection.selectedText = QStringLiteral("loose words");
-        viewport.selectAnnotation(mark);
-        if (viewport.m_textSelection.isValid())
+        viewport.m_highlighter->m_textSelection.selectedText = QStringLiteral("loose words");
+        viewport.m_highlighter->selectAnnotation(mark);
+        if (viewport.m_highlighter->m_textSelection.isValid())
             return fail("selecting an annotation kept the text selection");
 
         printf("PASSED\n");

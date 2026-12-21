@@ -20,6 +20,7 @@
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
+#include "../viewport/tools/HighlighterController.h"
 #include "../viewport/tools/PenController.h"
 
 #include <cmath>
@@ -187,7 +188,7 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
 
         sc.overlayBegin = scene.containerOverlays.size();
         if (m_currentTool == ToolType::Highlighter) {
-            addTextSelectionOverlays(scene.containerOverlays, c.pageIndex);
+            m_highlighter->addTextSelectionOverlays(scene.containerOverlays, c.pageIndex);
         }
         addSearchMatchOverlays(scene.containerOverlays, c.pageIndex);
         sc.overlayEnd = scene.containerOverlays.size();
@@ -269,7 +270,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     // Document-space overlays. The text selection cache holds document-space
     // rects, so the view transform maps them; pageIndex -1 means edgeless.
     if (m_currentTool == ToolType::Highlighter) {
-        addTextSelectionOverlays(scene.documentOverlays, -1);
+        m_highlighter->addTextSelectionOverlays(scene.documentOverlays, -1);
     }
     addSearchMatchOverlaysEdgeless(scene.documentOverlays);
     if (m_showTileBoundaries) {
@@ -310,55 +311,6 @@ void DocumentViewport::planPdfBackground(SceneContainer& sc)
 // ============================================================================
 // Eraser cursor, text selection, search matches, tile grid
 // ============================================================================
-
-void DocumentViewport::addTextSelectionOverlays(OverlayList& out, int pageIndex) const
-{
-    // A selection, or one being made
-    if (m_textSelection.highlightRects.isEmpty() && !m_textSelection.isSelecting) {
-        return;
-    }
-
-    // Edgeless selections use document coordinates and span tiles, so the
-    // page match is skipped; paged, only the selection's own page draws it.
-    const bool edgelessRender = (pageIndex < 0);
-    if (!edgelessRender && m_textSelection.pageIndex != pageIndex) {
-        return;
-    }
-
-    // Windows selection blue with transparency
-    const QColor selectionColor(0, 120, 215, 100);
-
-    // PDF-source rects are in PDF coordinates (scaled), OCR-source rects in
-    // page coordinates (as they are)
-    const bool ocrSelection = (m_textSelection.source == TextSelection::Source::Ocr);
-    auto toPageRect = [ocrSelection](const QRectF& rect) {
-        if (ocrSelection) {
-            return rect;
-        }
-        return QRectF(rect.x() * PDF_TO_PAGE_SCALE, rect.y() * PDF_TO_PAGE_SCALE,
-                      rect.width() * PDF_TO_PAGE_SCALE,
-                      rect.height() * PDF_TO_PAGE_SCALE);
-    };
-
-    for (const QRectF& rect : m_textSelection.highlightRects) {
-        out << Overlay::rect(toPageRect(rect), Qt::NoPen, selectionColor);
-    }
-
-    // Adjust mode: carets at both ends, so it is obvious which edges a tap can
-    // move. The rects come in reading order, so the first rect's left edge is
-    // the start and the last rect's right edge the end.
-    if (m_adjustSession.active && !m_textSelection.highlightRects.isEmpty()) {
-        const QRectF startRect = toPageRect(m_textSelection.highlightRects.first());
-        const QRectF endRect = toPageRect(m_textSelection.highlightRects.last());
-
-        QPen caretPen(QColor(0, 90, 190));
-        // Constant on-screen thickness: the painter carries the page transform
-        caretPen.setWidthF(m_camera.zoom() > 0.0 ? 2.0 / m_camera.zoom() : 2.0);
-        caretPen.setCapStyle(Qt::FlatCap);
-        out << Overlay::line(QLineF(startRect.topLeft(), startRect.bottomLeft()), caretPen);
-        out << Overlay::line(QLineF(endRect.topRight(), endRect.bottomRight()), caretPen);
-    }
-}
 
 void DocumentViewport::addSearchMatchOverlays(OverlayList& out, int pageIndex) const
 {

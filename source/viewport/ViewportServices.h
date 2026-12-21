@@ -39,6 +39,10 @@ enum class ViewportEvent {
     TextBoxLayoutCommitted,       ///< textBoxLayoutCommitted()
     LinkObjectListMayHaveChanged, ///< linkObjectListMayHaveChanged()
     LinkSlotsChanged,             ///< linkSlotsChanged()
+    TextSelectionChanged,         ///< textSelectionChanged(a text selection exists)
+    AutoHighlightStyleChanged,    ///< autoHighlightStyleChanged(the current style)
+    HighlightOnReleaseChanged,    ///< highlightOnReleaseChanged(the current setting)
+    HighlighterModeChanged,       ///< highlighterModeChanged(the current mode)
 };
 
 class ViewportServices {
@@ -51,6 +55,9 @@ public:
     /// The pointer sequence (active, source, position, eraser end).
     virtual InputRouter& input() = 0;
     virtual ToolType currentTool() const = 0;
+    /// Switch tools (Adjust enters the Highlighter). The current tool's
+    /// controller is deactivated first, as for any tool change.
+    virtual void selectTool(ToolType tool) = 0;
     /// The page the view is on (paged mode; paste targets it).
     virtual int currentPage() const = 0;
     /// Logical viewport rect, (0, 0, width, height).

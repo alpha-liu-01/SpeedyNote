@@ -23,6 +23,7 @@
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/PenController.h"
+#include "../viewport/tools/HighlighterController.h"
 #include "Document.h"
 #include "Page.h"
 #include "../layers/VectorLayer.h"
@@ -455,7 +456,7 @@ private:
             view.handlePointerEvent(pointer(view, PointerEvent::Move, from + (to - from) * (s / 10.0)));
         }
         // Shot taken mid-drag: the selection overlay, before any annotation.
-        const QImage image = view.m_textSelection.isValid() ? shot(view) : QImage();
+        const QImage image = view.m_highlighter->m_textSelection.isValid() ? shot(view) : QImage();
         view.handlePointerEvent(pointer(view, PointerEvent::Release, to));
         return image;
     }
@@ -555,8 +556,8 @@ private:
         view.setCurrentTool(ToolType::Highlighter);
 
         view.m_showTileBoundaries = true;
-        view.m_textSelection.source = DocumentViewport::TextSelection::Source::Ocr;
-        view.m_textSelection.highlightRects = {QRectF(tile - 320, 300, 260, 26),
+        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ocr;
+        view.m_highlighter->m_textSelection.highlightRects = {QRectF(tile - 320, 300, 260, 26),
                                                QRectF(tile - 320, 332, 420, 26)};
         PdfSearchMatch match;
         match.source = PdfSearchMatch::OcrTextTile;  // tile-local
@@ -630,13 +631,13 @@ private:
         DocumentViewport& view = *f.view;
         frame(view, 1.0, QPointF(-20, -20));
         view.setCurrentTool(ToolType::Highlighter);
-        view.m_textSelection.source = DocumentViewport::TextSelection::Source::Ocr;
-        view.m_textSelection.pageIndex = 0;
-        view.m_textSelection.highlightRects = {QRectF(80, 100, 300, 24),
+        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ocr;
+        view.m_highlighter->m_textSelection.pageIndex = 0;
+        view.m_highlighter->m_textSelection.highlightRects = {QRectF(80, 100, 300, 24),
                                                QRectF(80, 130, 200, 24)};
-        view.m_adjustSession.active = true;
+        view.m_highlighter->m_adjustSession.active = true;
         const QImage image = shot(view);
-        view.m_adjustSession.active = false;
+        view.m_highlighter->m_adjustSession.active = false;
         return image;
     }
 

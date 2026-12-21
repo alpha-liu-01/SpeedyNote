@@ -16,6 +16,7 @@
 #include "tools/ObjectSelectController.h"
 #include "tools/TextBoxController.h"
 #include "tools/LinkController.h"
+#include "tools/HighlighterController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
 #include "../core/Document.h"
@@ -66,6 +67,10 @@ public:
             {"links: pairing two slots announces the slot change", testLinkPairing},
             {"links: deleting the origin drops a half-made link", testLinkGoingAway},
             {"links: warnings reach userWarning", testLinkWarning},
+            {"highlighter: every tool has its own controller", testHighlighterMapped},
+            {"highlighter: settings signals carry the new value", testHighlighterSettings},
+            {"highlighter: escape and tool switch drop the text selection", testHighlighterSelectionSignals},
+            {"highlighter: a finalized selection reaches textSelected", testHighlighterTextSelected},
         };
         int passed = 0;
         int failed = 0;
@@ -689,9 +694,9 @@ private:
 
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->selectObject(obj);
-        f.view->m_enteringAdjustMode = true;
+        f.view->m_highlighter->m_enteringAdjustMode = true;
         f.view->setCurrentTool(ToolType::Highlighter);
-        f.view->m_enteringAdjustMode = false;
+        f.view->m_highlighter->m_enteringAdjustMode = false;
         check(f.view->hasSelectedObjects(), "entering Adjust keeps it");
         return true;
     }
@@ -948,6 +953,98 @@ private:
         f.view->m_links->beginPositionLinkPairing(&stray, 0);
         check(warnings.size() == 1 && !f.view->isPairingPositionLink(),
               "the refusal is reported and nothing is armed");
+        return true;
+    }
+
+    // ----- Highlighter -----
+
+    /// A selection valid enough for the signals (no text boxes behind it).
+    static void fakeTextSelection(HighlighterController& h, const QString& text = QStringLiteral("abc"))
+    {
+        h.m_textSelection.pageIndex = 0;
+        h.m_textSelection.startBoxIndex = 0;
+        h.m_textSelection.endBoxIndex = 0;
+        h.m_textSelection.selectedText = text;
+    }
+
+    static bool testHighlighterMapped()
+    {
+        Fixture f;
+        const ToolType tools[] = {ToolType::Pen, ToolType::Marker, ToolType::Eraser, ToolType::Highlighter,
+                                  ToolType::Lasso, ToolType::ObjectSelect, ToolType::Pan};
+        QSet<ToolController*> seen;
+        for (ToolType t : tools) {
+            ToolController* c = f.view->controllerFor(t);
+            check(c != nullptr, "every tool maps to a controller");
+            seen.insert(c);
+        }
+        check(seen.size() == 6, "six controllers (pen and marker share one)");
+        check(f.view->controllerFor(ToolType::Highlighter) == f.view->m_highlighter.get(),
+              "the Highlighter's is HighlighterController");
+        return true;
+    }
+
+    static bool testHighlighterSettings()
+    {
+        Fixture f;
+        QVector<int> modes, styles;
+        QVector<bool> releases;
+        QObject::connect(f.view.get(), &DocumentViewport::highlighterModeChanged,
+                         [&](DocumentViewport::HighlighterMode m) { modes.append(int(m)); });
+        QObject::connect(f.view.get(), &DocumentViewport::autoHighlightStyleChanged,
+                         [&](DocumentViewport::HighlightStyle st) { styles.append(int(st)); });
+        QObject::connect(f.view.get(), &DocumentViewport::highlightOnReleaseChanged,
+                         [&](bool on) { releases.append(on); });
+        f.view->setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
+        f.view->setAutoHighlightStyle(DocumentViewport::HighlightStyle::Underline);
+        f.view->setHighlightOnRelease(false);
+        f.view->setHighlighterColor(QColor(1, 2, 3, 128));
+        check(modes == QVector<int>{int(DocumentViewport::HighlighterMode::Ocr)}
+                  && f.view->highlighterMode() == DocumentViewport::HighlighterMode::Ocr,
+              "mode signal carries Ocr");
+        check(styles == QVector<int>{int(DocumentViewport::HighlightStyle::Underline)}
+                  && f.view->autoHighlightStyle() == DocumentViewport::HighlightStyle::Underline,
+              "style signal carries Underline");
+        check(releases == QVector<bool>{false} && !f.view->highlightOnRelease(),
+              "highlight-on-release signal carries false");
+        check(f.view->highlighterColor() == QColor(1, 2, 3, 128), "colour round-trips");
+        return true;
+    }
+
+    static bool testHighlighterSelectionSignals()
+    {
+        Fixture f;
+        QVector<bool> changes;
+        QObject::connect(f.view.get(), &DocumentViewport::textSelectionChanged,
+                         [&](bool has) { changes.append(has); });
+        f.view->setCurrentTool(ToolType::Highlighter);
+        HighlighterController& h = *f.view->m_highlighter;
+        fakeTextSelection(h);
+        check(f.view->hasTextSelection(), "a selection exists");
+        check(f.view->handleEscapeKey() && !f.view->hasTextSelection()
+                  && changes == QVector<bool>{false},
+              "escape drops it and announces false");
+        fakeTextSelection(h);
+        f.view->setCurrentTool(ToolType::Pen);
+        check(!f.view->hasTextSelection() && changes == (QVector<bool>{false, false}),
+              "leaving the tool drops it and announces false");
+        return true;
+    }
+
+    static bool testHighlighterTextSelected()
+    {
+        Fixture f;
+        QStringList texts;
+        QVector<bool> changes;
+        QObject::connect(f.view.get(), &DocumentViewport::textSelected,
+                         [&](const QString& t) { texts.append(t); });
+        QObject::connect(f.view.get(), &DocumentViewport::textSelectionChanged,
+                         [&](bool has) { changes.append(has); });
+        HighlighterController& h = *f.view->m_highlighter;
+        fakeTextSelection(h, QStringLiteral("hello world"));
+        h.finalizeTextSelection();
+        check(texts == QStringList{QStringLiteral("hello world")}, "textSelected carries the text");
+        check(changes == QVector<bool>{true}, "textSelectionChanged announces true");
         return true;
     }
 };

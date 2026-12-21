@@ -97,6 +97,12 @@ enum class PdfLinkType {
     Browse          ///< Browse action
 };
 
+/// PDF points (72 per inch) and page units (96 per inch).
+namespace PdfUnits {
+constexpr qreal kPdfToPage = 96.0 / 72.0;
+constexpr qreal kPageToPdf = 72.0 / 96.0;
+}  // namespace PdfUnits
+
 /**
  * @brief Simple data struct for a link in a PDF page.
  */

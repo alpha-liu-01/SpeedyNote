@@ -900,7 +900,6 @@ set(CORE_SOURCES
     source/viewport/ContentResidency.cpp
     source/viewport/ObjectLocator.cpp
     source/viewport/tools/StrokeTiles.cpp
-    source/viewport/tools/LegacyToolController.cpp
     source/viewport/tools/PanController.cpp
     source/viewport/tools/PenController.cpp
     source/viewport/tools/EraserController.cpp
@@ -908,6 +907,7 @@ set(CORE_SOURCES
     source/viewport/tools/ObjectSelectController.cpp
     source/viewport/tools/TextBoxController.cpp
     source/viewport/tools/LinkController.cpp
+    source/viewport/tools/HighlighterController.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp
