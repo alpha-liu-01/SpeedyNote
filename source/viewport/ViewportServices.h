@@ -38,6 +38,7 @@ enum class ViewportEvent {
     ObjectClipboardChanged,       ///< objectClipboardChanged(the object clipboard has content)
     TextBoxLayoutCommitted,       ///< textBoxLayoutCommitted()
     LinkObjectListMayHaveChanged, ///< linkObjectListMayHaveChanged()
+    LinkSlotsChanged,             ///< linkSlotsChanged()
 };
 
 class ViewportServices {
@@ -98,6 +99,13 @@ public:
     /// background of a snapshot frame. Paints synchronously, so overlays the
     /// caller wants left out must be off before the call.
     virtual QPixmap grabViewport() = 0;
+
+    // ----- Navigation (links follow their targets) -----
+    virtual void navigateToPosition(QString pageUuid, QPointF position) = 0;
+    virtual void navigateToEdgelessPosition(int tileX, int tileY, QPointF docPosition) = 0;
+    virtual void scrollToPage(int pageIndex) = 0;
+    /// Remember the current position, so going back returns here.
+    virtual void pushPositionHistory() = 0;
 
     // ----- View gestures (the Pan tool drives them) -----
     virtual void beginPanGesture() = 0;

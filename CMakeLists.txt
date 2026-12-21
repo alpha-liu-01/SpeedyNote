@@ -907,6 +907,7 @@ set(CORE_SOURCES
     source/viewport/tools/LassoController.cpp
     source/viewport/tools/ObjectSelectController.cpp
     source/viewport/tools/TextBoxController.cpp
+    source/viewport/tools/LinkController.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp

@@ -58,7 +58,6 @@ class QContextMenuEvent;
 class QMenu;
 class ActionBarButton;
 class ImageObject;
-class LinkObjectBar;
 class OcrTextObject;
 class LegacyToolController;
 class PanController;
@@ -67,6 +66,7 @@ class EraserController;
 class LassoController;
 class ObjectSelectController;
 class TextBoxController;
+class LinkController;
 
 
 #include <QWidget>
@@ -765,37 +765,6 @@ public:
      */
     void forgetObject(const QString& objectId);
 
-    /**
-     * @brief Mark the page/tile that contains @p link as dirty AND refresh
-     *        its persistent link-outline cache entry.
-     *
-     * Centralises the dirty-mark + outline-cache-refresh sequence used by
-     * every code path that mutates a LinkObject's markdown slot
-     * (createMarkdownNoteForSlot, clearLinkSlot, activateLinkSlot's broken-
-     * reference auto-clear). Keeping these three steps in one place prevents
-     * the "(missing note)" sidebar drift that occurred when one code path
-     * forgot to refresh the outline cache.
-     *
-     * No-op if @p link, m_document, or the containing page cannot be
-     * resolved. Does NOT emit any signals — callers decide whether to emit
-     * documentModified() / linkObjectListMayHaveChanged().
-     */
-    void markLinkContainerDirtyAndRefreshOutline(LinkObject* link);
-
-    /**
-     * @brief The same dirty-mark and outline refresh, for a known container.
-     *
-     * The overload above locates the container with findPageContainingObject(),
-     * which in paged mode answers "the current page" without checking. Position
-     * link pairing writes to an object on whichever page the link was started
-     * from, so it has to name the container or it would mark the wrong page
-     * dirty and lose the edit.
-     *
-     * @param pageIndex Notebook page index; ignored in edgeless mode.
-     * @param tileCoord Owning tile; ignored in paged mode.
-     */
-    void markLinkContainerDirty(int pageIndex, Document::TileCoord tileCoord);
-
     // ===== Layer Management (Phase 5) =====
     
     /**
@@ -1084,7 +1053,7 @@ public:
      *
      * @return false when there is no single selected annotation with a region.
      */
-    bool beginHighlightAdjust();
+    bool beginHighlightAdjust() override;
 
     /// Exit Adjust, keeping the new range as one undo entry.
     void commitHighlightAdjust() override;
@@ -1100,37 +1069,6 @@ public:
      */
     void refreshLinkObjectBar();
 
-    /**
-     * @brief Apply a new icon color to the selected LinkObject.
-     *
-     * For standalone link icons only. When the annotation carries a highlight
-     * the badge tint is derived from the mark's colour instead, so it is set
-     * through setSelectedLinkRegionColor().
-     */
-    void setSelectedLinkColor(const QColor& color);
-
-    /**
-     * @brief Recolour the selected annotation's highlight.
-     * @param color Opaque as picked; stored at HighlightRegion::DEFAULT_OPACITY.
-     *
-     * Also re-derives the badge tint, so a green mark stops wearing the badge
-     * of the yellow it used to be. Undoable through ObjectRegionChange with the
-     * geometry unchanged, unless an Adjust session is live on this object, in
-     * which case it folds into that session's single entry.
-     */
-    void setSelectedLinkRegionColor(const QColor& color);
-
-    /**
-     * @brief Restyle the selected annotation's highlight.
-     * @param style A HighlightRegion::Style value as an int.
-     */
-    void setSelectedLinkRegionStyle(int style);
-
-    /**
-     * @brief Apply a new description to the selected LinkObject.
-     */
-    void setSelectedLinkDescription(const QString& description);
-    
     /**
      * @brief Check if a lasso selection exists.
      * @return True if there is an active lasso selection.
@@ -1402,41 +1340,13 @@ public:
      */
     void activateLinkSlot(int slotIndex);
     
-    /**
-     * @brief Show menu to add a link to an empty slot.
-     * @param slotIndex The slot index (0-2) to populate.
-     * 
-     * Phase C.5.3 (TEMPORARY): Shows a simple QMenu with options to add
-     * Position, URL, or Markdown links. URL uses QInputDialog for input.
-     * This is a temporary UI until a proper subtoolbar is implemented.
-     */
-    void addLinkToSlot(int slotIndex);
-    
     // ===== Position link pairing =====
 
     /// True while a position link is half-made, waiting for its other end.
-    bool isPairingPositionLink() const { return m_positionPairing.active; }
-
-    /**
-     * @brief Arm a position link on the selected annotation's empty slot.
-     *
-     * Deliberately not a canvas mode: between arming and finishing, every
-     * gesture is ordinary navigation and selection. That is what makes the
-     * two-step pairing usable where a "tap the destination" mode is not, since
-     * the bar carrying the only cancel affordance scrolls away with its object.
-     */
-    void beginPositionLinkPairing(LinkObject* origin, int slotIndex);
+    bool isPairingPositionLink() const;
 
     /// Drop a half-made link. Nothing is written, so nothing is lost.
     void cancelPositionLinkPairing() override;
-
-    /**
-     * @brief Finish the armed link, spending a slot at each end.
-     *
-     * Both slots become Position links pointing at each other, so either end
-     * navigates to the other. Rejects linking an object to itself.
-     */
-    void completePositionLinkPairing(LinkObject* target, int targetSlotIndex);
 
     /**
      * @brief The armed origin's description, for menu labels.
@@ -1444,31 +1354,8 @@ public:
      * Captured when arming so building the menu never has to reload the
      * origin's page, which is normally evicted by the time the user gets here.
      */
-    QString pairingOriginDescription() const { return m_positionPairing.originDescription; }
+    QString pairingOriginDescription() const;
 
-    /// Whether @p link is the armed origin, and if so which slot is armed.
-    bool isPairingOrigin(const LinkObject* link, int* slotIndex = nullptr) const;
-
-    /**
-     * @brief Clear the content of a LinkObject slot.
-     * @param slotIndex The slot index (0-2) to clear.
-     * 
-     * Phase D: Called from LinkObjectBar after long-press delete
-     * confirmation. Clears the slot content (Position/URL/Markdown) without
-     * deleting the entire LinkObject.
-     */
-    void clearLinkSlot(int slotIndex);
-    
-    /**
-     * @brief Create a new markdown note for the specified slot.
-     * @param slotIndex Slot index (0-2).
-     * 
-     * Phase M.2: Requires a LinkObject to be selected with an empty slot
-     * at slotIndex. Creates note file in assets/notes/ and updates slot
-     * reference. Emits requestOpenMarkdownNote on success.
-     */
-    void createMarkdownNoteForSlot(int slotIndex);
-    
     /**
      * @brief Create an empty LinkObject at the specified page position.
      * @param pageIndex Index of the page to add the LinkObject to.
@@ -1620,99 +1507,6 @@ public:
         }
     };
 
-    /**
-     * @brief One half-made position link, waiting for its other end.
-     *
-     * In-memory only and never serialized: a link that was never finished is
-     * not a fact about the document. Per-viewport, like AdjustSession, so the
-     * gesture belongs to the view the user started it in.
-     */
-    struct PositionLinkPairing {
-        QString originObjectId;
-        int originSlotIndex = -1;
-        /// Container captured while the origin was still loaded. Finding the
-        /// other end means navigating away, which normally evicts that page, so
-        /// the id alone would not be enough to resolve the origin again.
-        bool originIsEdgeless = false;
-        QString originPageUuid;
-        Document::TileCoord originTileCoord = {0, 0};
-        /// Snapshotted so the menu label costs no page load.
-        QString originDescription;
-        bool active = false;
-
-        void clear() {
-            originObjectId.clear();
-            originSlotIndex = -1;
-            originIsEdgeless = false;
-            originPageUuid.clear();
-            originTileCoord = {0, 0};
-            originDescription.clear();
-            active = false;
-        }
-    };
-
-    /**
-     * @brief Reload the armed origin, lazily loading its container.
-     * @param pageIndex Receives the origin's page index (paged mode).
-     * @param tileCoord Receives the origin's tile (edgeless mode).
-     * @return nullptr when the origin or its container has gone away.
-     */
-    LinkObject* resolvePairingOrigin(int* pageIndex = nullptr,
-                                     Document::TileCoord* tileCoord = nullptr);
-
-    /**
-     * @brief Point @p slot at @p target, which lives in the given container.
-     *
-     * Writes all three representations the design calls for: the object id,
-     * which survives the target being dragged, the coordinate that navigation
-     * actually runs off, and the far slot index that makes the pairing
-     * releasable from either end. The coordinate is the object's centre rather
-     * than its top-left, matching MainWindow::navigateToLinkObject, so a
-     * highlight lands centred on its mark rather than on the corner of its
-     * bounding box.
-     *
-     * @param targetSlotIndex The partner slot on @p target, or -1 for a one-way
-     *        link to an object that holds no return path.
-     */
-    void setPositionTarget(LinkSlot& slot, const LinkObject* target,
-                           int targetSlotIndex,
-                           const QString& pageUuid,
-                           Document::TileCoord tileCoord) const;
-
-    /**
-     * @brief Resolve a position slot's partner, if it genuinely points back.
-     *
-     * Both halves of a pairing name each other by object *and* slot, and this
-     * only succeeds when that agreement holds in both directions. Anything
-     * less is treated as a one-way link and left alone, so a slot the user has
-     * since re-pointed by hand is never collateral damage.
-     *
-     * @param partnerSlotIndex Receives the partner's slot index.
-     * @param partnerPageIndex Receives the partner's page index (paged mode).
-     * @param partnerTile Receives the partner's tile (edgeless mode).
-     * @return nullptr when the slot has no verified partner.
-     */
-    LinkObject* resolvePositionLinkPartner(const LinkObject* source, int slotIndex,
-                                           int* partnerSlotIndex,
-                                           int* partnerPageIndex,
-                                           Document::TileCoord* partnerTile);
-
-    /**
-     * @brief Jump to a position slot's destination.
-     *
-     * Navigation runs off the stored coordinate, which always resolves and
-     * which in paged mode is what pulls the destination page into memory. When
-     * the slot also names a target object, it is then looked up on the
-     * container we landed on, so a target that has been dragged is re-aimed
-     * and the stale coordinate repaired. A target that moved to a different
-     * container is deliberately not chased: that would need an id-to-location
-     * index edgeless mode does not have, so such a link degrades to landing
-     * where its target used to be.
-     */
-    void followPositionLink(LinkObject* source, int slotIndex);
-
-    /// Document units of drift before a position slot's coordinate is rewritten.
-    static constexpr qreal POSITION_LINK_DRIFT_SLOP = 1.0;
 
     /// Resolve the session's target, or nullptr if it went away.
     LinkObject* resolveAdjustTarget() const;
@@ -1783,20 +1577,18 @@ public:
     /// different answer.
     void copyAnnotationText() override;
 
-    void ensureLinkObjectBar();
-    void syncLinkObjectBar();
     void updateLinkObjectBarGeometry() override;
     void closeLinkObjectBarPopups(bool acceptPreview) override;
 
     /// The selected annotation when it carries an editable highlight.
-    LinkObject* selectedHighlightForAppearance() const;
+    LinkObject* selectedHighlightForAppearance() const override;
 
     /// Shared tail of a region recolour or restyle: re-derive the badge tint,
     /// refresh the caches, and record one undo entry unless an Adjust session
     /// is live to absorb it.
     void finishRegionAppearanceChange(LinkObject* link,
                                       const HighlightRegion& oldRegion,
-                                      const QColor& oldIconColor);
+                                      const QColor& oldIconColor) override;
 
     void finishTextBoxFormatInteraction(bool accept) override;
     void closeTextBoxFormatPopups(bool acceptPreview) override;
@@ -1953,7 +1745,7 @@ public slots:
      * @brief Scroll to make a specific page visible.
      * @param pageIndex 0-based page index.
      */
-    void scrollToPage(int pageIndex);
+    void scrollToPage(int pageIndex) override;
     
     /**
      * @brief Scroll to a specific position on a page using normalized coordinates.
@@ -1998,7 +1790,7 @@ public slots:
      * locations. Scrolls to the page and centers the view on the position.
      * No-op if page UUID not found.
      */
-    void navigateToPosition(QString pageUuid, QPointF position);
+    void navigateToPosition(QString pageUuid, QPointF position) override;
     
     /**
      * @brief Navigate to a specific position in an edgeless document.
@@ -2012,7 +1804,7 @@ public slots:
      * Note: docPosition is passed by VALUE because tile eviction during
      * update() can destroy the source object, invalidating any reference.
      */
-    void navigateToEdgelessPosition(int tileX, int tileY, QPointF docPosition);
+    void navigateToEdgelessPosition(int tileX, int tileY, QPointF docPosition) override;
     
     // ===== Edgeless Position History (Phase 4) =====
     
@@ -2749,10 +2541,6 @@ private:
     int m_textBoxCachePageIndex = -1;
     mutable int m_lastHitBoxIndex = -1;  ///< PERF: Spatial locality hint for findCharacterAtPoint
     
-    // Link cache (loaded on-demand for current page) - Phase D.1
-    QVector<PdfLink> m_linkCache;
-    int m_linkCachePageIndex = -1;
-
     // ============================================================================
     // OCR Highlighter Cache (parallel to PDF text-box cache)
     // ============================================================================
@@ -2808,7 +2596,6 @@ private:
     // ===== Object Selection (Phase O2) =====
     
     AdjustSession m_adjustSession;
-    PositionLinkPairing m_positionPairing;
     /**
      * @brief Suppresses setCurrentTool()'s leave-ObjectSelect deselect.
      *
@@ -2820,10 +2607,6 @@ private:
     QPointF m_adjustGestureStart;
     /// True until the Adjust gesture moves far enough to count as a drag.
     bool m_adjustGestureIsTap = false;
-    /// Floating controls for the selected LinkObject (color, description, 3
-    /// slots). Created lazily, one per viewport, and anchored to the object.
-    LinkObjectBar* m_linkObjectBar = nullptr;
-
     // ===== Add-page affordance =====
     /// Anchored below the last page in paged mode so appending a page does not
     /// require the page panel or a keyboard. Created lazily, one per viewport.
@@ -2918,7 +2701,7 @@ private:
      * Called before navigation jumps (origin, link slots, etc.)
      * to enable "go back" functionality.
      */
-    void pushPositionHistory();
+    void pushPositionHistory() override;
     
     // ===== Performance Instrumentation State =====
     ViewportPerfMonitor m_perf;                       ///< Per-frame paint statistics
@@ -3228,31 +3011,6 @@ private:
     // ===== PDF Link Support (Phase D.1) =====
     
     /**
-     * @brief Load PDF links for a page into cache.
-     * @param pageIndex The page to load links for.
-     */
-    void loadLinksForPage(int pageIndex);
-    
-    /**
-     * @brief Clear the link cache.
-     */
-    void clearLinkCache();
-    
-    /**
-     * @brief Find a PDF link at the given page position.
-     * @param pagePos Position in page coordinates (96 DPI).
-     * @param pageIndex The page to search.
-     * @return Pointer to the link if found, nullptr otherwise.
-     */
-    const PdfLink* findLinkAtPoint(const QPointF& pagePos, int pageIndex);
-    
-    /**
-     * @brief Activate a PDF link (navigate or open URL).
-     * @param link The link to activate.
-     */
-    void activatePdfLink(const PdfLink& link, int fromPageIndex);
-    
-    /**
      * @brief Update cursor based on hover state over PDF links.
      * @param viewportPos Current pointer position in viewport coordinates.
      */
@@ -3462,6 +3220,7 @@ private:
     std::unique_ptr<LassoController> m_lassoTool;
     std::unique_ptr<ObjectSelectController> m_objectTool;
     std::unique_ptr<TextBoxController> m_textBoxes;  ///< Not a tool: text box editing (R1 Task 6.2)
+    std::unique_ptr<LinkController> m_links;         ///< Not a tool: link objects and PDF links (R1 Task 6.3)
     ToolController* m_pointerOwner = nullptr;  ///< Controller of the sequence in flight
 
     ToolController* controllerFor(ToolType tool) const;
@@ -3518,6 +3277,11 @@ private:
     bool positionPairingActive() const override;
     QString positionPairingOriginId() const override;
     bool enteringAdjustMode() const override;
+    void warnUser(const QString& message) override;
+    void openMarkdownNote(const QString& noteId, const QString& linkObjectId) override;
+    void notifyLinkObjectAppearance(const QString& linkObjectId, const QString& description,
+                                    const QColor& color) override;
+    QString highlightAdjustObjectId() const override;
 
     // UndoSink
     void push(const UndoAction& action) override;

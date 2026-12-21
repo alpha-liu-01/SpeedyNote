@@ -13,6 +13,7 @@
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
+#include "../viewport/tools/LinkController.h"
 #include "DarkModeUtils.h"
 #include "Document.h"
 #include "ObjectConstraints.h"
@@ -3333,7 +3334,7 @@ public:
         LinkObject* link = linkPtr.get();
         page->addObject(std::move(linkPtr));
 
-        if (viewport.m_linkObjectBar)
+        if (viewport.m_links->m_linkObjectBar)
             return fail("link bar was built before anything selected it");
 
         // An annotation with all 3 slots empty has nothing worth opening, so it
@@ -3342,21 +3343,21 @@ public:
             return fail("slotless annotation produced a scroll-bar marker");
 
         viewport.selectObject(link, false);
-        if (!viewport.m_linkObjectBar
-            || viewport.m_linkObjectBar->isHidden()
-            || viewport.m_linkObjectBar->parentWidget() != &viewport)
+        if (!viewport.m_links->m_linkObjectBar
+            || viewport.m_links->m_linkObjectBar->isHidden()
+            || viewport.m_links->m_linkObjectBar->parentWidget() != &viewport)
             return fail("single selected LinkObject did not show owned bar");
 
         const QRect inset(8, 8, viewport.width() - 16, viewport.height() - 16);
-        if (!inset.contains(viewport.m_linkObjectBar->geometry()))
+        if (!inset.contains(viewport.m_links->m_linkObjectBar->geometry()))
             return fail("link bar was not clamped to viewport");
 
         auto* colorButton =
-            viewport.m_linkObjectBar->findChild<ColorPresetButton*>();
+            viewport.m_links->m_linkObjectBar->findChild<ColorPresetButton*>();
         const auto slotButtons =
-            viewport.m_linkObjectBar->findChildren<LinkSlotButton*>();
+            viewport.m_links->m_linkObjectBar->findChildren<LinkSlotButton*>();
         auto* descriptionEdit =
-            viewport.m_linkObjectBar->findChild<QLineEdit*>();
+            viewport.m_links->m_linkObjectBar->findChild<QLineEdit*>();
         if (!colorButton || !descriptionEdit
             || slotButtons.size() != LinkObject::SLOT_COUNT)
             return fail("link bar was missing its controls");
@@ -3374,13 +3375,13 @@ public:
         if (doc->pageLinkMarkers().size() != 1)
             return fail("annotation with a filled slot produced no marker");
 
-        const QRect initialGeometry = viewport.m_linkObjectBar->geometry();
+        const QRect initialGeometry = viewport.m_links->m_linkObjectBar->geometry();
         viewport.setZoomLevel(1.4);
-        if (viewport.m_linkObjectBar->geometry() == initialGeometry)
+        if (viewport.m_links->m_linkObjectBar->geometry() == initialGeometry)
             return fail("link bar did not track zoom");
 
         viewport.m_objectTool->captureObjectDragBackground();
-        if (viewport.m_linkObjectBar->isHidden()
+        if (viewport.m_links->m_linkObjectBar->isHidden()
             || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull())
             return fail("drag capture did not restore the live link bar");
         viewport.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
@@ -3389,12 +3390,12 @@ public:
         viewport.setZoomLevel(1.0);
         link->position = QPointF(0.0, 0.0);
         viewport.updateLinkObjectBarGeometry();
-        if (!inset.contains(viewport.m_linkObjectBar->geometry()))
+        if (!inset.contains(viewport.m_links->m_linkObjectBar->geometry()))
             return fail("top-left annotation overflowed the viewport");
         viewport.resize(420, 700);
         viewport.updateLinkObjectBarGeometry();
         if (!QRect(8, 8, viewport.width() - 16, viewport.height() - 16)
-                 .contains(viewport.m_linkObjectBar->geometry()))
+                 .contains(viewport.m_links->m_linkObjectBar->geometry()))
             return fail("narrow viewport did not clamp the link bar");
         viewport.resize(1100, 820);
         link->position = QPointF(180.0, 250.0);
@@ -3409,7 +3410,7 @@ public:
         QApplication::processEvents();
         viewport.updateLinkObjectBarGeometry();
         if (!viewport.pointerOverViewportWidget(
-                QRectF(viewport.m_linkObjectBar->geometry()).center()))
+                QRectF(viewport.m_links->m_linkObjectBar->geometry()).center()))
             return fail("link bar area was not excluded from canvas input");
         viewport.hide();
 
@@ -3418,21 +3419,21 @@ public:
         OcrTextObject* ocrRaw = ocr.get();
         page->addObject(std::move(ocr));
         viewport.selectObject(ocrRaw, false);
-        if (!viewport.m_linkObjectBar->isHidden())
+        if (!viewport.m_links->m_linkObjectBar->isHidden())
             return fail("OCR object incorrectly showed the link bar");
         viewport.selectObject(link, false);
         viewport.selectObject(ocrRaw, true);
-        if (!viewport.m_linkObjectBar->isHidden())
+        if (!viewport.m_links->m_linkObjectBar->isHidden())
             return fail("multi-selection incorrectly showed the link bar");
         viewport.m_objectTool->deselectAllObjects();
-        if (!viewport.m_linkObjectBar->isHidden())
+        if (!viewport.m_links->m_linkObjectBar->isHidden())
             return fail("deselecting left the link bar visible");
 
         viewport.selectObject(link, false);
         QSignalSpy appearanceSpy(
             &viewport, &DocumentViewport::linkObjectAppearanceChanged);
-        viewport.setSelectedLinkDescription(QStringLiteral("edited"));
-        viewport.setSelectedLinkColor(QColor(200, 30, 40));
+        viewport.m_links->setSelectedLinkDescription(QStringLiteral("edited"));
+        viewport.m_links->setSelectedLinkColor(QColor(200, 30, 40));
         if (link->description != QStringLiteral("edited")
             || link->iconColor != QColor(200, 30, 40)
             || appearanceSpy.count() != 2)
@@ -3493,7 +3494,7 @@ public:
                    != QLatin1String("link")
             || viewport.m_objectTool->m_selectedObjects.first() == link)
             return fail("highlight commit did not select its own annotation");
-        if (viewport.m_linkObjectBar->isHidden())
+        if (viewport.m_links->m_linkObjectBar->isHidden())
             return fail("highlight commit did not surface the link bar");
 
         viewport.undo();
@@ -3628,12 +3629,12 @@ public:
             if (!doc->pageLinkMarkers().isEmpty())
                 return fail("auto-described highlights ticked the scroll bar");
             viewport.selectObject(edgeMark, false);
-            viewport.setSelectedLinkDescription(QStringLiteral("mine"));
+            viewport.m_links->setSelectedLinkDescription(QStringLiteral("mine"));
             if (!edgeMark->descriptionUserEdited)
                 return fail("typing a description did not record the edit");
             if (doc->pageLinkMarkers().size() != 1)
                 return fail("a user-written description produced no marker");
-            viewport.setSelectedLinkDescription(QString());
+            viewport.m_links->setSelectedLinkDescription(QString());
             if (edgeMark->descriptionUserEdited
                 || !doc->pageLinkMarkers().isEmpty())
                 return fail("clearing the description did not give up the marker");
@@ -4322,8 +4323,8 @@ public:
 
             // The bar's toggle is the visible state of the session.
             viewport.refreshLinkObjectBar();
-            auto* adjustToggle = viewport.m_linkObjectBar
-                ? viewport.m_linkObjectBar->findChild<SubToolbarToggle*>(
+            auto* adjustToggle = viewport.m_links->m_linkObjectBar
+                ? viewport.m_links->m_linkObjectBar->findChild<SubToolbarToggle*>(
                       QStringLiteral("linkAdjustToggle"))
                 : nullptr;
             if (!adjustToggle)
@@ -4520,7 +4521,7 @@ public:
             const int stackAfterCommit = viewport.m_undoStack.size();
 
             // The bar hands over an opaque colour; the mark is stored at 50%.
-            viewport.setSelectedLinkRegionColor(QColor(0, 200, 0));
+            viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
 
             if (mark->region.color.alpha() != HighlightRegion::DEFAULT_OPACITY)
                 return fail("a recolour did not store the default opacity");
@@ -4537,7 +4538,7 @@ public:
                 return fail("a recolour pushed the wrong undo type");
 
             // Re-picking the same colour is not a change.
-            viewport.setSelectedLinkRegionColor(QColor(0, 200, 0));
+            viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
             if (viewport.m_undoStack.size() != stackAfterCommit + 1)
                 return fail("re-picking the same colour pushed an entry");
 
@@ -4561,14 +4562,14 @@ public:
             // ===== Style, driven through the bar's dropdown =====
             viewport.selectObject(mark, false);
             viewport.refreshLinkObjectBar();
-            auto* styleButton = viewport.m_linkObjectBar
-                ? viewport.m_linkObjectBar->findChild<QToolButton*>(
+            auto* styleButton = viewport.m_links->m_linkObjectBar
+                ? viewport.m_links->m_linkObjectBar->findChild<QToolButton*>(
                       QStringLiteral("linkRegionStyle"))
                 : nullptr;
             if (!styleButton)
                 return fail("the bar has no highlight style dropdown");
             if (!styleButton->isVisible() && !styleButton->isVisibleTo(
-                    viewport.m_linkObjectBar))
+                    viewport.m_links->m_linkObjectBar))
                 return fail("the style dropdown is hidden for a highlight");
             if (!styleButton->menu()
                 || styleButton->menu()->actions().size() != 3)
@@ -4609,24 +4610,24 @@ public:
             viewport.selectObject(icon, false);
             viewport.refreshLinkObjectBar();
 
-            auto* styleButton = viewport.m_linkObjectBar
-                ? viewport.m_linkObjectBar->findChild<QToolButton*>(
+            auto* styleButton = viewport.m_links->m_linkObjectBar
+                ? viewport.m_links->m_linkObjectBar->findChild<QToolButton*>(
                       QStringLiteral("linkRegionStyle"))
                 : nullptr;
             if (!styleButton)
                 return fail("the bar lost its style dropdown");
-            if (styleButton->isVisibleTo(viewport.m_linkObjectBar))
+            if (styleButton->isVisibleTo(viewport.m_links->m_linkObjectBar))
                 return fail("the style dropdown showed for an icon-only link");
 
             const int stackBefore = viewport.m_undoStack.size();
-            viewport.setSelectedLinkColor(QColor(10, 20, 30));
+            viewport.m_links->setSelectedLinkColor(QColor(10, 20, 30));
             if (icon->iconColor != QColor(10, 20, 30))
                 return fail("an icon-only link did not take the new tint");
             if (viewport.m_undoStack.size() != stackBefore)
                 return fail("a badge-tint edit became undoable");
 
             // The region path must refuse an annotation with no mark.
-            viewport.setSelectedLinkRegionColor(QColor(0, 200, 0));
+            viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
             if (icon->region.color.isValid())
                 return fail("an icon-only link accepted a mark colour");
             if (viewport.m_undoStack.size() != stackBefore)
@@ -4660,7 +4661,7 @@ public:
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust for the fold-in case");
 
-            viewport.setSelectedLinkRegionColor(QColor(0, 0, 255));
+            viewport.m_links->setSelectedLinkRegionColor(QColor(0, 0, 255));
             if (mark->region.color.blue() != 255)
                 return fail("a mid-session recolour did not reach the mark");
             if (viewport.m_undoStack.size() != stackAfterCommit)
@@ -4692,7 +4693,7 @@ public:
 
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust for the Esc case");
-            viewport.setSelectedLinkRegionColor(QColor(255, 0, 0));
+            viewport.m_links->setSelectedLinkRegionColor(QColor(255, 0, 0));
             if (mark->region.color == beforeEsc)
                 return fail("the Esc-case recolour changed nothing to revert");
             if (!viewport.handleEscapeKey())
@@ -4808,13 +4809,13 @@ public:
         if (viewport.isPairingPositionLink())
             return fail("a pairing was armed before anything started one");
 
-        viewport.beginPositionLinkPairing(origin, 0);
+        viewport.m_links->beginPositionLinkPairing(origin, 0);
         if (!viewport.isPairingPositionLink())
             return fail("arming the origin did not take");
         int armedSlot = -1;
-        if (!viewport.isPairingOrigin(origin, &armedSlot) || armedSlot != 0)
+        if (!viewport.m_links->isPairingOrigin(origin, &armedSlot) || armedSlot != 0)
             return fail("armed slot was not reported back");
-        if (viewport.isPairingOrigin(target))
+        if (viewport.m_links->isPairingOrigin(target))
             return fail("the target was mistaken for the origin");
         if (viewport.pairingOriginDescription() != QStringLiteral("chapter one"))
             return fail("origin description was not captured for the menu");
@@ -4828,7 +4829,7 @@ public:
         // invisible. It is still Empty on disk, so the bar applies the state.
         viewport.selectObject(origin, false);
         const auto slotButtons =
-            viewport.m_linkObjectBar->findChildren<LinkSlotButton*>();
+            viewport.m_links->m_linkObjectBar->findChildren<LinkSlotButton*>();
         if (slotButtons.size() != LinkObject::SLOT_COUNT)
             return fail("link bar was missing its slot buttons");
         if (slotButtons[0]->state() != LinkSlotState::PendingOrigin)
@@ -4837,7 +4838,7 @@ public:
             return fail("pending state leaked onto another slot");
 
         // Linking an object to itself would navigate nowhere.
-        viewport.completePositionLinkPairing(origin, 1);
+        viewport.m_links->completePositionLinkPairing(origin, 1);
         if (!origin->linkSlots[1].isEmpty() || !viewport.isPairingPositionLink())
             return fail("a self-link was allowed");
 
@@ -4849,7 +4850,7 @@ public:
         viewport.selectObject(target, false);
         if (viewport.currentPageIndex() == 0)
             return fail("pairing test never left the origin's page");
-        viewport.completePositionLinkPairing(target, 2);
+        viewport.m_links->completePositionLinkPairing(target, 2);
 
         if (viewport.isPairingPositionLink())
             return fail("pairing stayed armed after finishing");
@@ -4891,19 +4892,19 @@ public:
         // directions. Probing the resolver directly keeps the pair intact for
         // the teardown below.
         int probeSlot = -1;
-        if (!viewport.resolvePositionLinkPartner(origin, 0, &probeSlot,
+        if (!viewport.m_links->resolvePositionLinkPartner(origin, 0, &probeSlot,
                                                 nullptr, nullptr)
             || probeSlot != 2)
             return fail("a genuine pairing was not recognised as one");
 
         target->linkSlots[2].targetSlotIndex = 1;  // names the wrong slot now
-        if (viewport.resolvePositionLinkPartner(origin, 0, nullptr, nullptr,
+        if (viewport.m_links->resolvePositionLinkPartner(origin, 0, nullptr, nullptr,
                                                nullptr))
             return fail("a back-reference to the wrong slot counted as a pair");
         target->linkSlots[2].targetSlotIndex = 0;
 
         target->linkSlots[2].targetObjectId = QStringLiteral("somebody-else");
-        if (viewport.resolvePositionLinkPartner(origin, 0, nullptr, nullptr,
+        if (viewport.m_links->resolvePositionLinkPartner(origin, 0, nullptr, nullptr,
                                                nullptr))
             return fail("a back-reference to another object counted as a pair");
         target->linkSlots[2].targetObjectId = origin->id;
@@ -4912,7 +4913,7 @@ public:
         // page, which is exactly why leaving it behind would strand a slot the
         // user cannot see and would not remember.
         viewport.selectObject(origin, false);
-        viewport.clearLinkSlot(0);
+        viewport.m_links->clearLinkSlot(0);
         if (!origin->linkSlots[0].isEmpty())
             return fail("clearing a paired slot left the near end filled");
         if (!target->linkSlots[2].isEmpty())
@@ -4923,13 +4924,13 @@ public:
         target->linkSlots[1].type = LinkSlot::Type::Position;
         target->linkSlots[1].targetPageUuid = pageA->uuid;
         target->linkSlots[1].targetPosition = QPointF(10.0, 20.0);
-        if (viewport.resolvePositionLinkPartner(target, 1, nullptr, nullptr,
+        if (viewport.m_links->resolvePositionLinkPartner(target, 1, nullptr, nullptr,
                                                nullptr))
             return fail("a coordinate-only link claimed a partner");
         target->linkSlots[1].clear();
 
         // Cancelling puts everything back with nothing written.
-        viewport.beginPositionLinkPairing(origin, 1);
+        viewport.m_links->beginPositionLinkPairing(origin, 1);
         if (!viewport.isPairingPositionLink())
             return fail("could not arm a second link");
         viewport.cancelPositionLinkPairing();
@@ -4938,7 +4939,7 @@ public:
 
         // Esc is the keyboard route to the same place, and it outranks
         // deselection so the more specific state goes first.
-        viewport.beginPositionLinkPairing(origin, 1);
+        viewport.m_links->beginPositionLinkPairing(origin, 1);
         if (!viewport.handleEscapeKey())
             return fail("Esc did not consume the armed pairing");
         if (viewport.isPairingPositionLink())
@@ -4946,7 +4947,7 @@ public:
 
         // Deleting the armed origin leaves no other end to write, so the
         // pairing must not outlive it.
-        viewport.beginPositionLinkPairing(origin, 1);
+        viewport.m_links->beginPositionLinkPairing(origin, 1);
         viewport.selectObject(origin, false);
         viewport.m_objectTool->deleteSelectedObjects();
         if (viewport.isPairingPositionLink())

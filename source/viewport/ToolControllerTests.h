@@ -15,6 +15,7 @@
 #include "tools/LassoController.h"
 #include "tools/ObjectSelectController.h"
 #include "tools/TextBoxController.h"
+#include "tools/LinkController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
 #include "../core/Document.h"
@@ -22,6 +23,7 @@
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
+#include "../objects/LinkObject.h"
 #include "../objects/TextBoxObject.h"
 
 #include <QCoreApplication>
@@ -59,6 +61,11 @@ public:
             {"text boxes: the box being edited is left out of its page", testTextBoxSuppressed},
             {"text boxes: editor signals stop when the controller goes", testTextBoxDisconnect},
             {"text boxes: deleting the edited box ends the edit, no commit", testTextBoxGoingAway},
+            {"links: a fresh controller has the viewport's dark mode", testLinkDarkMode},
+            {"links: link bar signals stop when the controller goes", testLinkDisconnect},
+            {"links: pairing two slots announces the slot change", testLinkPairing},
+            {"links: deleting the origin drops a half-made link", testLinkGoingAway},
+            {"links: warnings reach userWarning", testLinkWarning},
         };
         int passed = 0;
         int failed = 0;
@@ -259,12 +266,12 @@ private:
             f.view->handlePointerEvent(f.event(PointerEvent::Move, corners[c]));
         }
         f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
-        f.view->m_positionPairing.active = true;
+        f.view->m_links->m_positionPairing.active = true;
 
         check(f.view->handleEscapeKey(), "first escape is handled");
-        check(!f.view->m_lassoTool->m_lassoSelection.isValid() && f.view->m_positionPairing.active,
+        check(!f.view->m_lassoTool->m_lassoSelection.isValid() && f.view->m_links->m_positionPairing.active,
               "the lasso selection goes before the pairing");
-        check(f.view->handleEscapeKey() && !f.view->m_positionPairing.active,
+        check(f.view->handleEscapeKey() && !f.view->m_links->m_positionPairing.active,
               "the second escape ends the pairing");
         check(!f.view->handleEscapeKey(), "nothing left to cancel");
 
@@ -276,8 +283,8 @@ private:
         f.doc->page(0)->addObject(std::move(image));
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->selectObject(obj, false);
-        f.view->m_positionPairing.active = true;
-        check(f.view->handleEscapeKey() && !f.view->m_positionPairing.active
+        f.view->m_links->m_positionPairing.active = true;
+        check(f.view->handleEscapeKey() && !f.view->m_links->m_positionPairing.active
                   && f.view->hasSelectedObjects(),
               "the pairing goes before the object selection");
         check(f.view->handleEscapeKey() && !f.view->hasSelectedObjects(),
@@ -847,6 +854,100 @@ private:
         f.view->m_textBoxes->objectGoingAway(box->id);
         check(!f.view->m_textBoxes->inlineEditActive(), "the edit ended");
         check(f.view->m_undoStack.size() == undoBefore, "and pushed no undo entry");
+        return true;
+    }
+
+    // ----- Links -----
+
+    static LinkObject* addLink(Fixture& f, QPointF pos, int page = 0)
+    {
+        auto link = std::make_unique<LinkObject>();
+        link->position = pos;
+        link->size = QSizeF(LinkObject::ICON_SIZE, LinkObject::ICON_SIZE);
+        link->description = QStringLiteral("link on page %1").arg(page);
+        LinkObject* raw = link.get();
+        f.doc->page(page)->addObject(std::move(link));
+        return raw;
+    }
+
+    static bool testLinkDarkMode()
+    {
+        Fixture f;
+        check(f.view->m_links->m_isDarkMode == f.view->m_isDarkMode,
+              "the controller starts with the viewport's theme");
+        f.view->setDarkMode(!f.view->m_isDarkMode);
+        check(f.view->m_links->m_isDarkMode == f.view->m_isDarkMode, "and follows it");
+        return true;
+    }
+
+    static bool testLinkDisconnect()
+    {
+        Fixture f;
+        LinkObject* link = addLink(f, QPointF(100, 100));
+        f.view->show();
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(link);  // shows the link bar
+        const QList<QMetaObject::Connection> connections = f.view->m_links->m_widgetConnections;
+        check(!connections.isEmpty() && f.view->m_links->m_linkObjectBar,
+              "the link bar exists and is connected");
+        f.view->m_links.reset();
+        bool allCut = true;
+        for (const QMetaObject::Connection& c : connections) {
+            if (QObject::disconnect(c)) allCut = false;
+        }
+        check(allCut, "every link bar connection was cut with the controller");
+        f.view->m_links = std::make_unique<LinkController>(
+            f.view->services(), f.view->objectHost(), *f.view->m_objectTool);
+        return true;
+    }
+
+    static bool testLinkPairing()
+    {
+        Fixture f(2);
+        LinkObject* origin = addLink(f, QPointF(100, 100), 0);
+        LinkObject* target = addLink(f, QPointF(200, 200), 1);
+        int slotSignals = 0;
+        QObject::connect(f.view.get(), &DocumentViewport::linkSlotsChanged,
+                         [&]() { ++slotSignals; });
+        LinkController& links = *f.view->m_links;
+        links.beginPositionLinkPairing(origin, 0);
+        check(f.view->isPairingPositionLink()
+                  && f.view->pairingOriginDescription() == origin->description,
+              "pairing armed from the origin");
+        links.completePositionLinkPairing(target, 0);
+        check(!f.view->isPairingPositionLink(), "completing ends the pairing");
+        check(origin->linkSlots[0].type == LinkSlot::Type::Position
+                  && target->linkSlots[0].type == LinkSlot::Type::Position
+                  && origin->linkSlots[0].targetObjectId == target->id
+                  && target->linkSlots[0].targetObjectId == origin->id,
+              "both slots point at each other");
+        check(slotSignals >= 1, "linkSlotsChanged announced it");
+        return true;
+    }
+
+    static bool testLinkGoingAway()
+    {
+        Fixture f;
+        LinkObject* origin = addLink(f, QPointF(100, 100));
+        f.view->m_links->beginPositionLinkPairing(origin, 0);
+        check(f.view->isPairingPositionLink(), "pairing armed");
+        f.view->m_links->objectGoingAway(QStringLiteral("some-other-object"));
+        check(f.view->isPairingPositionLink(), "another object going away changes nothing");
+        f.view->m_links->objectGoingAway(origin->id);
+        check(!f.view->isPairingPositionLink(), "the origin going away drops it");
+        return true;
+    }
+
+    static bool testLinkWarning()
+    {
+        Fixture f;
+        LinkObject stray;  // not in the document: nowhere to come back to
+        QStringList warnings;
+        QObject::connect(f.view.get(), &DocumentViewport::userWarning,
+                         [&](const QString& message) { warnings.append(message); });
+        f.view->m_links->beginPositionLinkPairing(&stray, 0);
+        check(warnings.size() == 1 && !f.view->isPairingPositionLink(),
+              "the refusal is reported and nothing is armed");
         return true;
     }
 };

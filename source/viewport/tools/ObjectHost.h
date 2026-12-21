@@ -22,6 +22,7 @@
 #include <QString>
 
 class InsertedObject;
+struct HighlightRegion;
 class LinkObject;
 class QWidget;
 class Page;
@@ -74,7 +75,7 @@ public:
     /// A double-click asks to convert an OCR object into a text box.
     virtual void requestOcrConversion(InsertedObject* obj) = 0;
 
-    // ----- Links (Task 6.3) -----
+    // ----- Links (LinkController, Task 6.3) -----
     virtual void closeLinkObjectBarPopups(bool acceptPreview) = 0;
     virtual void updateLinkObjectBarGeometry() = 0;
     virtual void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos,
@@ -87,9 +88,29 @@ public:
     virtual LinkObject* selectedLinkForBar() const = 0;
     /// Copy the selected annotation's note text to the system clipboard.
     virtual void copyAnnotationText() = 0;
+    /// Tell the user something did not work (userWarning()).
+    virtual void warnUser(const QString& message) = 0;
+    /// Ask the app to open a link slot's markdown note (requestOpenMarkdownNote()).
+    virtual void openMarkdownNote(const QString& noteId, const QString& linkObjectId) = 0;
+    /// A link's description or colour changed (linkObjectAppearanceChanged()).
+    virtual void notifyLinkObjectAppearance(const QString& linkObjectId,
+                                            const QString& description,
+                                            const QColor& color) = 0;
 
     // ----- Highlighter (Task 6.4) -----
     virtual void commitHighlightAdjust() = 0;
+    /// Start adjusting the selected annotation's highlight; false if there is
+    /// nothing to adjust.
+    virtual bool beginHighlightAdjust() = 0;
+    /// The annotation being adjusted, or empty.
+    virtual QString highlightAdjustObjectId() const = 0;
+    /// The selected annotation whose highlight colour or style the link bar
+    /// edits, or null.
+    virtual LinkObject* selectedHighlightForAppearance() const = 0;
+    /// Record an appearance change of @p link's highlight (undo, repaint).
+    virtual void finishRegionAppearanceChange(LinkObject* link,
+                                              const HighlightRegion& oldRegion,
+                                              const QColor& oldIconColor) = 0;
     virtual void discardHighlightAdjust() = 0;
     virtual void invalidateOcrBlockCache(int pageIndex = -1) = 0;
     /// The tool is switching to the Highlighter to adjust the selected
