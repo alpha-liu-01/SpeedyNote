@@ -746,7 +746,9 @@ MainWindow::MainWindow(QWidget *parent)
     QTimer::singleShot(500, this, [this]() {
         QInputMethod *inputMethod = QGuiApplication::inputMethod();
         if (inputMethod) {
+#ifndef Q_OS_ANDROID  // see setupUi(): show() on Android opens the soft keyboard
             inputMethod->show();
+#endif
             inputMethod->reset();
         }
     });
@@ -762,7 +764,16 @@ void MainWindow::setupUi() {
     // Ensure IME is properly enabled for the application
     QInputMethod *inputMethod = QGuiApplication::inputMethod();
     if (inputMethod) {
+#ifndef Q_OS_ANDROID
+        // Not on Android: there show() asks the system to open the soft keyboard
+        // with nothing to type into. The keyboard then queries Qt's input
+        // connection from the Android UI thread while this window gets its
+        // first GL surface, and Qt 6.10/6.11 abort on that ("Failed to acquire
+        // deadlock protector for QAndroidPlatformOpenGLWindow::eglSurface()
+        // while already locked by QAndroidInputContext::runOnQtThread()").
+        // Text fields still open the keyboard on focus (see eventFilter).
         inputMethod->show();
+#endif
         inputMethod->reset();
     }
     
