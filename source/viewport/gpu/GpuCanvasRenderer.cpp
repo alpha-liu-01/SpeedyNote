@@ -21,8 +21,7 @@ namespace {
 
 using Srb = QRhiShaderResourceBinding;
 
-// Two or three screens of content; what is on screen is never evicted.
-constexpr qint64 kInkBudget = 64ll << 20;
+// As GpuCanvasRenderer::m_inkBudget
 constexpr qint64 kImageBudget = 64ll << 20;
 
 /// Ink in buffers, per frame: more of what jobs finished waits for the next one.
@@ -34,6 +33,10 @@ constexpr qint64 kMeshingPerFrameNs = 3'000'000;
 /// After this many edits a layer is meshed as a whole again, in the background:
 /// by then it is in many small pieces.
 constexpr int kMaxEdits = 32;
+
+/// Frames a texture for a translucent layer is kept without being used: such a
+/// layer may come and go while pages scroll by.
+constexpr quint64 kKeepApart = 120;
 
 QShader loadShader(const char* name)
 {
@@ -51,6 +54,10 @@ void GpuCanvasRenderer::releaseResources()
 {
     stopJobs();
     m_pipelines = Pipelines();
+    m_apart.clear();
+    m_apartSize = QSize();
+    m_apartStencil.reset();
+    m_apartPass.reset();
     m_ink.clear();
     m_uploads.clear();
     m_textures.clear();
@@ -130,7 +137,8 @@ bool GpuCanvasRenderer::ensurePipelines()
         m_passSamples = m_target.rt->sampleCount();
         m_failed = false;
     }
-    if (m_pipelines.solid || m_failed) {
+    const bool apart = m_apartPass && !m_pipelines.apart.opaque;
+    if ((m_pipelines.solid && !apart) || m_failed) {
         return !m_failed;
     }
 
@@ -148,6 +156,8 @@ bool GpuCanvasRenderer::ensurePipelines()
 
     enum class Blend { Over, Off };
     enum class Stencil { Off, OncePerStroke, Clear };
+    int samples = m_passSamples;
+    QRhiGraphicsPipeline::Flags flags;
     const auto make = [&](const char* vertex, const char* fragment,
                           const QRhiVertexInputLayout& layout, QRhiShaderResourceBindings* bindings,
                           Stencil stencil, Blend mode = Blend::Over) {
@@ -156,6 +166,7 @@ bool GpuCanvasRenderer::ensurePipelines()
                             {QRhiShaderStage::Fragment, loadShader(fragment)}});
         p->setVertexInputLayout(layout);
         p->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+        p->setFlags(flags);
         QRhiGraphicsPipeline::TargetBlend blend;  // premultiplied source-over
         blend.enable = mode == Blend::Over;
         blend.srcColor = QRhiGraphicsPipeline::One;
@@ -168,7 +179,7 @@ bool GpuCanvasRenderer::ensurePipelines()
                 // A pixel already marked with this stroke's reference is done.
                 op.compareOp = QRhiGraphicsPipeline::NotEqual;
                 op.passOp = QRhiGraphicsPipeline::Replace;
-                p->setFlags(QRhiGraphicsPipeline::UsesStencilRef);
+                p->setFlags(flags | QRhiGraphicsPipeline::UsesStencilRef);
             } else {
                 op.compareOp = QRhiGraphicsPipeline::Always;
                 op.passOp = QRhiGraphicsPipeline::StencilZero;
@@ -179,7 +190,7 @@ bool GpuCanvasRenderer::ensurePipelines()
             p->setStencilBack(op);
         }
         p->setTargetBlends({blend});
-        p->setSampleCount(m_passSamples);
+        p->setSampleCount(samples);
         p->setShaderResourceBindings(bindings);
         p->setRenderPassDescriptor(pass);
         if (!p->create()) {
@@ -190,15 +201,33 @@ bool GpuCanvasRenderer::ensurePipelines()
     };
     QRhiShaderResourceBindings* solidSrb = m_solidBindings.get();
     QRhiShaderResourceBindings* inkSrb = m_inkBindings.get();
+    const auto makeInk = [&] {
+        InkPipelines p;
+        p.stencilClear = make("solid.vert", "solid.frag", rects, solidSrb, Stencil::Clear);
+        flags = QRhiGraphicsPipeline::UsesScissor;
+        p.opaque = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::Off);
+        p.core = make("ink.vert", "inkcore.frag", ink, inkSrb, Stencil::OncePerStroke);
+        p.edge = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::OncePerStroke);
+        flags = {};
+        return p;
+    };
+    if (apart) {
+        pass = m_apartPass.get();
+        samples = 1;
+        m_pipelines.apart = makeInk();
+        pass = m_target.rt->renderPassDescriptor();
+        samples = m_passSamples;
+    }
+    if (m_pipelines.solid) {
+        return !m_failed;
+    }
     m_pipelines.flat = make("flat.vert", "flat.frag", rects, solidSrb, Stencil::Off, Blend::Off);
     m_pipelines.solid = make("solid.vert", "solid.frag", rects, solidSrb, Stencil::Off);
-    m_pipelines.stencilClear = make("solid.vert", "solid.frag", rects, solidSrb, Stencil::Clear);
     m_pipelines.image = make("image.vert", "image.frag", rects, m_imageLayout.get(), Stencil::Off);
     m_pipelines.opaqueImage =
         make("image.vert", "image.frag", rects, m_imageLayout.get(), Stencil::Off, Blend::Off);
-    m_pipelines.ink = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::Off);
-    m_pipelines.inkCore = make("ink.vert", "inkcore.frag", ink, inkSrb, Stencil::OncePerStroke);
-    m_pipelines.inkEdge = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::OncePerStroke);
+    m_pipelines.layer = make("layer.vert", "layer.frag", rects, m_imageLayout.get(), Stencil::Off);
+    m_pipelines.ink = makeInk();
     return !m_failed;
 }
 
@@ -224,7 +253,11 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_images.clear();
     m_overlayImages.clear();
     m_placements.clear();
+    m_containerPx.clear();
     m_inkDraws.clear();
+    for (ApartLayer& layer : m_apart) {
+        layer.draws.clear();
+    }
     m_refined = m_needsFrame = false;
     ++m_frame;
     m_uploaded = m_meshingNs = 0;
@@ -410,7 +443,7 @@ void GpuCanvasRenderer::updateInk(LayerInk& ink, QVector<VectorStroke> strokes, 
 GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::storeInk(const VectorLayer& layer, LayerInk ink)
 {
     const qint64 bytes = ink.bytes;
-    return &m_ink.insert(&layer, std::move(ink), bytes);
+    return &m_ink.insert(layer.instance(), std::move(ink), bytes);
 }
 
 void GpuCanvasRenderer::startJob(const VectorLayer& layer, const QSet<QString>* excluded,
@@ -435,7 +468,7 @@ void GpuCanvasRenderer::startJob(const VectorLayer& layer, const QSet<QString>* 
     } else {
         work();
     }
-    m_jobs.insert(&layer, std::move(job));
+    m_jobs.insert(layer.instance(), std::move(job));
 }
 
 void GpuCanvasRenderer::stopJobs()
@@ -457,8 +490,8 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
     const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
     const qreal tolerance = std::max(pixels / (m_zoom * m_target.dpr), InkRibbon::kMinTolerance);
 
-    LayerInk* ink = m_ink.find(&layer);
-    if (const auto job = m_jobs.find(&layer); job != m_jobs.end()) {
+    LayerInk* ink = m_ink.find(layer.instance());
+    if (const auto job = m_jobs.find(layer.instance()); job != m_jobs.end()) {
         job->frame = m_frame;
         // Edited while its first mesh is still in the making: wait for that,
         // or the edit would not show.
@@ -479,7 +512,7 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
             }
         }
     }
-    const bool working = m_jobs.contains(&layer);
+    const bool working = m_jobs.contains(layer.instance());
 
     if (!ink) {
         const bool atOnce = !m_wake || (inView && layer.strokeCount() <= kSmallLayer
@@ -506,7 +539,7 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
         updateInk(*ink, InkMesh::strokesOf(layer, excluded), tolerance);
         ink->revision = layer.revision();
         ink->exclusion = exclusion;
-        m_ink.resize(&layer, ink->bytes);
+        m_ink.resize(layer.instance(), ink->bytes);
     }
 
     // Angular after zooming in, or in pieces after many edits: mesh it anew.
@@ -524,8 +557,8 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
     } else {
         m_refined = true;
         startJob(layer, excluded, tolerance);
-        ink = storeInk(layer, uploadInk(*m_jobs.constFind(&layer)));
-        m_jobs.remove(&layer);
+        ink = storeInk(layer, uploadInk(*m_jobs.constFind(layer.instance())));
+        m_jobs.remove(layer.instance());
     }
     return ink;
 }
@@ -537,15 +570,23 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
     if (!m_wake || !m_zoomSettled) {
         return;
     }
+    // Finding an entry keeps it; what is neither in view nor near makes room, or
+    // a full cache would leave none for new layers.
+    for (const Page* page : scene.upcoming) {
+        for (int i = 0; i < page->layerCount(); ++i) {
+            m_ink.find(page->layer(i)->instance());
+        }
+    }
+    const qint64 budget = m_inkBudget * 3 / 4;
+    m_ink.trim(budget, [](LayerInk&) {});
     for (const Page* page : scene.upcoming) {
         for (int i = 0; i < page->layerCount(); ++i) {
             const VectorLayer* layer = page->layer(i);
-            if (!layer || !layer->visible || layer->isEmpty()) {
+            if (!layer->visible || layer->isEmpty()) {
                 continue;
             }
-            if (m_ink.find(layer) == nullptr && !m_jobs.contains(layer)
-                && (m_jobs.size() >= canvasWorkers().maxThreadCount()
-                    || m_ink.bytes() > kInkBudget * 3 / 4)) {
+            if (!m_ink.find(layer->instance()) && !m_jobs.contains(layer->instance())
+                && (m_jobs.size() >= canvasWorkers().maxThreadCount() || m_ink.bytes() > budget)) {
                 return;
             }
             inkOf(*layer, nullptr, false);
@@ -553,41 +594,146 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
     }
 }
 
-void GpuCanvasRenderer::addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex,
-                             bool lassoLayer, int placement)
+/// The texture for the @p index-th layer to be blended in, or null if there is
+/// no memory for it.
+GpuCanvasRenderer::ApartLayer* GpuCanvasRenderer::apartLayer(int index)
 {
-    const VectorLayer* layer = sc.container.content->layer(layerIndex);
-    if (!layer || !layer->visible || layer->isEmpty()) {
+    const QSize size = m_target.rt->pixelSize();
+    if (m_apartSize != size) {
+        m_apart.clear();
+        m_apartSize = size;
+        m_apartStencil.reset(m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, size));
+        if (!m_apartStencil->create()) {
+            m_apartSize = QSize();
+            return nullptr;
+        }
+    }
+    if (index == int(m_apart.size())) {
+        ApartLayer layer;
+        layer.texture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                                              QRhiTexture::RenderTarget));
+        if (!layer.texture->create()) {
+            return nullptr;
+        }
+        QRhiTextureRenderTargetDescription description{QRhiColorAttachment(layer.texture.get())};
+        description.setDepthStencilBuffer(m_apartStencil.get());
+        layer.target.reset(m_rhi->newTextureRenderTarget(description));
+        if (!m_apartPass) {
+            m_apartPass.reset(layer.target->newCompatibleRenderPassDescriptor());
+        }
+        layer.target->setRenderPassDescriptor(m_apartPass.get());
+        layer.bindings.reset(m_rhi->newShaderResourceBindings());
+        layer.bindings->setBindings(
+            {projectionBinding(),
+             Srb::sampledTexture(1, Srb::FragmentStage, layer.texture.get(), m_sampler.get())});
+        if (!layer.target->create() || !layer.bindings->create()) {
+            return nullptr;
+        }
+        m_apart.push_back(std::move(layer));
+    }
+    ApartLayer& layer = m_apart.at(size_t(index));
+    layer.frame = m_frame;
+    return &layer;
+}
+
+/// One layer's ink of containers [@p begin, @p end), as a whole if it is
+/// translucent: then into texture number @p apart, which is counted up.
+void GpuCanvasRenderer::addLayer(const CanvasScene& scene, int layerIndex, int begin, int end,
+                                 int& apart)
+{
+    // The tiles of an edgeless canvas share their layers' settings
+    qreal opacity = -1.0;
+    for (int i = begin; i < end && opacity < 0.0; ++i) {
+        const Page* page = scene.containers.at(i).container.content;
+        const VectorLayer* layer = page ? page->layer(layerIndex) : nullptr;
+        if (layer && layer->visible && !layer->isEmpty()) {
+            opacity = std::clamp(layer->opacity, 0.0, 1.0);
+        }
+    }
+    if (opacity <= 0.0) {
         return;
     }
+    ApartLayer* whole = opacity < 1.0 ? apartLayer(apart) : nullptr;
+    QRect touched;
+    for (int i = begin; i < end; ++i) {
+        touched |= addInk(scene, i, layerIndex, whole ? whole->draws : m_inkDraws);
+    }
+    if (!whole || touched.isEmpty()) {
+        return;
+    }
+    m_inkDraws.append({nullptr, quint32(m_instances.size()), 1, apart, false, QRect()});
+    ++apart;
+    m_instances.append(Instance{
+        {float(touched.left()), float(touched.top()), float(touched.right() + 1),
+         float(touched.bottom() + 1)},
+        {1.0f / float(m_apartSize.width()), 1.0f / float(m_apartSize.height()), float(opacity),
+         m_rhi->isYUpInFramebuffer() ? 1.0f : 0.0f}});
+}
+
+/// Records one layer of one container in @p out. Returns the pixels it may
+/// touch.
+QRect GpuCanvasRenderer::addInk(const CanvasScene& scene, int container, int layerIndex,
+                                QVector<InkDraw>& out)
+{
+    const SceneContainer& sc = scene.containers.at(container);
+    const bool paged = scene.mode == CanvasScene::Mode::Paged;
+    const VectorLayer* layer =
+        sc.container.content ? sc.container.content->layer(layerIndex) : nullptr;
+    if (!layer || !layer->visible || layer->isEmpty()) {
+        return QRect();
+    }
+    const bool lasso = layerIndex == (paged ? sc.lassoLayer : scene.edgeless.lassoLayer);
     const QSet<QString>* excluded =
-        lassoLayer && !scene.lassoExcludedIds.isEmpty() ? &scene.lassoExcludedIds : nullptr;
+        lasso && !scene.lassoExcludedIds.isEmpty() ? &scene.lassoExcludedIds : nullptr;
     const LayerInk* ink = inkOf(*layer, excluded, true);
     if (!ink) {
         // Tiles beyond the edge are only there for strokes that reach in
-        if (scene.mode == CanvasScene::Mode::Paged || sc.drawBackground) {
+        if (paged || sc.drawBackground) {
             ++m_pendingLayers;
         }
-        return;
+        return QRect();
     }
 
-    const qreal margin = 2.0 / scene.zoom;
-    const QRectF view = QRectF(scene.pan - sc.container.originDoc,
-                               QSizeF(scene.viewportRect.size()) / scene.zoom)
-                            .adjusted(-margin, -margin, margin, margin);
+    // A page ends the ink on it. Tiles don't, or a thick stroke along an edge
+    // would be cut; but a translucent stroke that crosses an edge is in both
+    // tiles, with the piece across it twice, and must not be blended twice.
+    const QRect whole(QPoint(0, 0), m_target.rt->pixelSize());
+    const QRect own = m_containerPx.at(container);
+    const QSizeF tile = sc.container.content->size;
+    const qreal scale = scene.zoom * scene.devicePixelRatio;
+    const QPointF origin = SceneBackground::originPx(scene, sc);
+    QRect touched;
     for (const InkRun& run : ink->runs) {
-        if (run.count == 0 || !run.bounds.intersects(view)) {
+        if (run.count == 0) {
             continue;
         }
-        InkDraw* last = m_inkDraws.isEmpty() ? nullptr : &m_inkDraws.last();
+        QRect clip = paged ? own & whole : whole;
+        if (!paged && run.translucent) {
+            // Only on the sides it crosses: the others would cut it
+            clip.setCoords(run.points.left() < 0 ? std::max(clip.left(), own.left()) : clip.left(),
+                           run.points.top() < 0 ? std::max(clip.top(), own.top()) : clip.top(),
+                           run.points.right() >= tile.width() ? std::min(clip.right(), own.right())
+                                                              : clip.right(),
+                           run.points.bottom() >= tile.height()
+                               ? std::min(clip.bottom(), own.bottom()) : clip.bottom());
+        }
+        const QRect pixels = QRectF(origin + run.bounds.topLeft() * scale, run.bounds.size() * scale)
+                                 .adjusted(-1, -1, 1, 1)
+                                 .toAlignedRect()
+            & clip;
+        if (pixels.isEmpty()) {
+            continue;
+        }
+        touched |= pixels;
+        InkDraw* last = out.isEmpty() ? nullptr : &out.last();
         if (last && !run.translucent && !last->translucent
             && last->vertices == run.vertices.get() && last->first + last->count == run.first) {
-            last->count += run.count;
+            last->count += run.count;  // the same layer, so the same clip
         } else {
-            m_inkDraws.append({run.vertices.get(), run.first, run.count, placement,
-                               run.translucent});
+            out.append({run.vertices.get(), run.first, run.count, container, run.translucent, clip});
         }
     }
+    return touched;
 }
 
 void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
@@ -646,25 +792,23 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
         p.pixelsPerUnit = float(scale);
         p.padding = 0.0f;
         m_placements.append(p);
+        m_containerPx.append(SceneBackground::contentPx(scene, sc));
         if (sc.container.content) {
             maxLayers = std::max(maxLayers, int(sc.container.content->layerCount()));
         }
     }
+    const int count = int(scene.containers.size());
+    int apart = 0;
     if (scene.mode == CanvasScene::Mode::Edgeless) {
         for (int layer = 0; layer < maxLayers; ++layer) {
-            for (int i = 0; i < scene.containers.size(); ++i) {
-                const SceneContainer& sc = scene.containers.at(i);
-                if (sc.container.content && layer < sc.container.content->layerCount()) {
-                    addInk(scene, sc, layer, layer == scene.edgeless.lassoLayer, i);
-                }
-            }
+            addLayer(scene, layer, 0, count, apart);
         }
     } else {
-        for (int i = 0; i < scene.containers.size(); ++i) {
-            const SceneContainer& sc = scene.containers.at(i);
-            for (int layer = 0; sc.container.content && layer < sc.container.content->layerCount();
-                 ++layer) {
-                addInk(scene, sc, layer, layer == sc.lassoLayer, i);
+        for (int i = 0; i < count; ++i) {
+            const Page* page = scene.containers.at(i).container.content;
+            apart = 0;  // pages don't overlap, so they can share the textures
+            for (int layer = 0; page && layer < page->layerCount(); ++layer) {
+                addLayer(scene, layer, i, i + 1, apart);
             }
         }
     }
@@ -732,15 +876,21 @@ void GpuCanvasRenderer::endFrame()
     }
 
     QRhiCommandBuffer* cb = m_target.cb;
-    cb->beginPass(m_target.rt, m_clearColor, {1.0f, 0}, batch);
     m_updates = nullptr;
 
     const QRhiGraphicsPipeline* bound = nullptr;
+    QRect clip;
+    const auto beginPass = [&](QRhiRenderTarget* target, const QColor& clear) {
+        cb->beginPass(target, clear, {1.0f, 0}, batch);
+        batch = nullptr;  // the first pass takes it
+        bound = nullptr;
+    };
     const auto bind = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
         if (bound != pipeline.get()) {
             cb->setGraphicsPipeline(pipeline.get());
             cb->setViewport({0, 0, float(pixels.width()), float(pixels.height())});
             bound = pipeline.get();
+            clip = QRect();
         }
     };
     const auto drawRects = [&](QRhiShaderResourceBindings* bindings, int first, int count) {
@@ -767,18 +917,21 @@ void GpuCanvasRenderer::endFrame()
         }
     };
 
-    if (ready) {
-        if (m_flatCount > 0) {
-            bind(m_pipelines.flat);
-            drawRects(m_solidBindings.get(), 0, m_flatCount);
-        }
-        drawSolids(m_flatCount, m_paperCount - m_flatCount);
-        drawImages(m_images);
-
-        int stencilRef = 0;
-        for (const InkDraw& draw : std::as_const(m_inkDraws)) {
-            const auto drawInk = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
+    const auto drawInk = [&](const QVector<InkDraw>& draws, const InkPipelines& pipelines) {
+        int stencilRef = 0;  // each pass begins with a clear stencil
+        for (const InkDraw& draw : draws) {
+            if (!draw.vertices) {
+                bind(m_pipelines.layer);
+                drawRects(m_apart.at(size_t(draw.placement)).bindings.get(), int(draw.first), 1);
+                continue;
+            }
+            const auto drawWith = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
                 bind(pipeline);
+                if (clip != draw.clip) {
+                    clip = draw.clip;
+                    cb->setScissor({clip.x(), pixels.height() - clip.y() - clip.height(),
+                                    clip.width(), clip.height()});
+                }
                 if (draw.translucent) {
                     cb->setStencilRef(quint32(stencilRef));
                 }
@@ -789,26 +942,51 @@ void GpuCanvasRenderer::endFrame()
                 cb->draw(draw.count, 1, draw.first);
             };
             if (!draw.translucent) {
-                drawInk(m_pipelines.ink);
+                drawWith(pipelines.opaque);
                 continue;
             }
             // Each stroke marks its pixels with its own reference value, so it
             // blends once per pixel however often it crosses itself.
             if (++stencilRef > 255) {
-                bind(m_pipelines.stencilClear);
+                bind(pipelines.stencilClear);
                 drawRects(m_solidBindings.get(), fullRect, 1);
                 stencilRef = 1;
             }
-            drawInk(m_pipelines.inkCore);
-            drawInk(m_pipelines.inkEdge);
+            drawWith(pipelines.core);
+            drawWith(pipelines.edge);
         }
+    };
 
+    for (const ApartLayer& layer : m_apart) {
+        if (ready && !layer.draws.isEmpty()) {
+            beginPass(layer.target.get(), Qt::transparent);
+            drawInk(layer.draws, m_pipelines.apart);
+            cb->endPass();
+        }
+    }
+
+    beginPass(m_target.rt, m_clearColor);
+    if (ready) {
+        if (m_flatCount > 0) {
+            bind(m_pipelines.flat);
+            drawRects(m_solidBindings.get(), 0, m_flatCount);
+        }
+        drawSolids(m_flatCount, m_paperCount - m_flatCount);
+        drawImages(m_images);
+        drawInk(m_inkDraws, m_pipelines.ink);
         drawSolids(m_borderFirst, m_borderCount);
         drawImages(m_overlayImages);
     }
     cb->endPass();
 
-    m_ink.trim(kInkBudget, [](LayerInk&) {});
+    while (!m_apart.empty() && m_frame - m_apart.back().frame > kKeepApart) {
+        m_apart.pop_back();
+    }
+    if (m_apart.empty()) {
+        m_apartStencil.reset();
+        m_apartSize = QSize();
+    }
+    m_ink.trim(m_inkBudget, [](LayerInk&) {});
     // Finished, but nothing asked for it: scrolled past
     for (auto job = m_jobs.begin(); job != m_jobs.end();) {
         job = job->frame != m_frame && job->result->done ? m_jobs.erase(job) : std::next(job);

@@ -49,7 +49,8 @@ int runScaling(const QString& outDir, const QString& label);
 ///
 ///   speedynote --bench-pan <spec>[,<spec>...] [--bench-out <dir>] [--bench-label <name>]
 ///
-/// A spec is "ink" (24 synthetic pages of dense handwriting), "edgeless" (3 x 6
+/// A spec is "ink" (24 synthetic pages of dense handwriting), "layers" (the same,
+/// half of it in a layer of half opacity), "edgeless" (3 x 6
 /// synthetic dense tiles), a .pdf, or a .snb bundle. Per notebook, at 100% and
 /// 300%: a 4 s pan at 1000 logical px/s and a 4 s pinch out to 1.8x and back.
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default

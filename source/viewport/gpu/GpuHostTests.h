@@ -429,11 +429,13 @@ private:
             do {
                 pump(50);
             } while (t.elapsed() < 5000
-                     && (!view->m_loader->idle() || ink.pendingLayers() > 0));
+                     && (!view->m_loader->idle() || ink.pendingLayers() > 0 || ink.isMeshing()));
             pump(50);
         };
         settle();
         check(framesWithPaper > 0, "paper shows until the first page is there");
+        // Full by the end of the pan
+        ink.setInkBudget(2 * ink.inkBytes());
 
         const qint64 before = ink.strokesMeshedInFrames();
         const qreal target = view->pagePosition(6).y();
@@ -451,12 +453,30 @@ private:
         check(doc->loadedPageIndices().size() <= 8 && most <= 10,
               "and the ones far behind are let go");
 
+        // One page further, which is meshed ahead although the cache is full
+        const QPointF back = view->panOffset();
+        framesWithPaper = 0;
+        const int next = view->visiblePages().last() + 1;
+        view->setPanOffset(view->pagePosition(next)
+                           + QPointF(0, doc->pageSizeAt(next).height()
+                                            - view->height() / view->m_camera.zoom()));
+        pump(30);
+        check(framesWithPaper == 0 && view->visiblePages().last() == next,
+              "the next page is ready also when the cache is full");
+        view->setPanOffset(back);
+        settle();
+
         // An edit shows at once, also while the layer is being meshed
         const int here = view->visiblePages().last();
         VectorLayer* layer = doc->page(here)->activeLayer();
         ink.releaseResources();
-        view->update();
-        pump(1);
+        view->m_surface->requestFrame();
+        QElapsedTimer waited;
+        waited.start();
+        while (!ink.isMeshing() && waited.elapsed() < 2000) {
+            pump(1);
+        }
+        check(ink.isMeshing(), "a layer is being meshed");
         VectorStroke mark;
         mark.color = Qt::red;
         mark.baseThickness = 60;

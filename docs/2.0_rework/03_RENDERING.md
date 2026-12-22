@@ -122,8 +122,8 @@ Celeron N4000:
 - **Antialiasing (built in R3).** Analytic, from the distance to the centreline; no MSAA.
 - **Translucent markers and highlighters (built in R3).** A stencil reference per stroke,
   so each pixel is blended at most once per stroke.
-- **Layer opacity**, which is stored but currently ignored, becomes cheap: render the
-  layer to an offscreen target and composite it with alpha.
+- **Layer opacity (built in R4).** A layer below 100% is drawn to an offscreen target and
+  composited with alpha. The CPU canvas still ignores the stored value, and no UI sets it.
 - **Live stroke.** Append vertices to a dynamic buffer as points arrive. The
   viewport-sized `m_currentStrokeCache` pixmap is no longer needed.
 

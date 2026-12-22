@@ -200,6 +200,10 @@ public:
      * edits strokes() directly has to report it as it always had to.
      */
     quint64 revision() const { return m_revision; }
+
+    /// Tells this layer from every other one there has been. Its address does
+    /// not: a page that is loaded may get the memory of one that was let go.
+    quint64 instance() const { return m_instance; }
     
     /**
      * @brief Clear all strokes from this layer.
@@ -1043,6 +1047,7 @@ private:
         return ++last;
     }
     quint64 m_revision = nextRevision();  ///< See revision()
+    quint64 m_instance = nextRevision();  ///< See instance()
     
     // ===== Curve Smoothing =====
     

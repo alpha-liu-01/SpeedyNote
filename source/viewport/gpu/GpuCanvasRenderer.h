@@ -10,6 +10,9 @@
 // change uniforms, except that a layer meshed for a smaller zoom gets a finer
 // mesh once the zoom has settled.
 //
+// A layer with an opacity below 1 is drawn into a texture of its own first, in
+// a pass before the main one, so that its strokes don't show through each other.
+//
 // A layer seen for the first time is meshed in the background and shows its
 // paper until then; what a pan may show next is meshed ahead. An edit shows in
 // the next frame, always: only the runs it touched are meshed again, at once.
@@ -32,6 +35,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <vector>
 
 class GpuCanvasRenderer final : public CanvasRenderer {
 public:
@@ -57,12 +61,20 @@ public:
     bool needsFrame() const { return m_needsFrame; }
 
     int pendingLayers() const override { return m_pendingLayers; }
+    /// Ink is being meshed, for this view or ahead of the next.
+    bool isMeshing() const { return !m_jobs.isEmpty(); }
     /// Strokes meshed while a frame waited for them, ever.
     qint64 strokesMeshedInFrames() const { return m_strokesMeshed; }
 
+    void setInkBudget(qint64 bytes) { m_inkBudget = bytes; }  // for tests
+
     /// Memory held for ink and images, for the benchmark.
     qint64 inkBytes() const { return m_ink.bytes(); }
-    qint64 imageBytes() const { return m_textures.bytes(); }
+    qint64 imageBytes() const
+    {
+        return m_textures.bytes()
+            + 4ll * m_apartSize.width() * m_apartSize.height() * qint64(m_apart.size());
+    }
 
 private:
     /// Per-instance data of rectangles and images, in device pixels. For
@@ -108,11 +120,20 @@ private:
         quint64 frame = 0;                     ///< Last one that wanted it
     };
     struct InkDraw {
-        QRhiBuffer* vertices;
-        quint32 first;
+        QRhiBuffer* vertices;      ///< Null: blend in what m_apart[placement] holds
+        quint32 first;             ///< Vertex, or then the instance
         quint32 count;
         int placement;
         bool translucent;
+        QRect clip;                ///< Device pixels
+    };
+    /// A texture as large as the view, for a layer to be blended in as a whole.
+    struct ApartLayer {
+        std::unique_ptr<QRhiTexture> texture;
+        std::unique_ptr<QRhiTextureRenderTarget> target;
+        std::unique_ptr<QRhiShaderResourceBindings> bindings;
+        QVector<InkDraw> draws;    ///< This frame's
+        quint64 frame = 0;         ///< Last one that used it
     };
     struct Texture {
         std::unique_ptr<QRhiTexture> texture;
@@ -123,9 +144,13 @@ private:
         int instance;
         bool opaque;
     };
+    struct InkPipelines {
+        std::unique_ptr<QRhiGraphicsPipeline> opaque, core, edge, stencilClear;
+    };
     struct Pipelines {
-        std::unique_ptr<QRhiGraphicsPipeline> flat, solid, image, opaqueImage, ink, inkCore,
-            inkEdge, stencilClear;
+        std::unique_ptr<QRhiGraphicsPipeline> flat, solid, image, opaqueImage, layer;
+        InkPipelines ink;
+        InkPipelines apart;        ///< For the passes of m_apart
     };
 
     void ensureResources();
@@ -137,8 +162,9 @@ private:
     void addPaper(const QVector<SolidRect>& rects);
     void addSolids(const QVector<SolidRect>& rects);
     void addImage(const SceneImage& image, QVector<ImageDraw>& out);
-    void addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex, bool lassoLayer,
-                int placement);
+    void addLayer(const CanvasScene& scene, int layerIndex, int begin, int end, int& apart);
+    QRect addInk(const CanvasScene& scene, int container, int layerIndex, QVector<InkDraw>& out);
+    ApartLayer* apartLayer(int index);
     LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView);
     void prepareInk(const CanvasScene& scene);
     LayerInk* storeInk(const VectorLayer& layer, LayerInk ink);
@@ -158,7 +184,8 @@ private:
     int m_paperCount = 0;            ///< Up to here: its edges and the patterns
     int m_borderFirst = 0, m_borderCount = 0;
     QVector<ImageDraw> m_images, m_overlayImages;
-    QVector<Placement> m_placements;
+    QVector<Placement> m_placements;       ///< One per container, as m_containerPx
+    QVector<QRect> m_containerPx;          ///< Whole device pixels
     QVector<InkDraw> m_inkDraws;
     /// Kept until the next frame, even if replaced in this one: Direct3D 11
     /// uploads when the frame is submitted, and would use a freed buffer.
@@ -176,7 +203,7 @@ private:
 
     // ----- Work in the background -----
     std::function<void()> m_wake;    ///< Null: everything at once
-    QHash<const VectorLayer*, InkJob> m_jobs;
+    QHash<quint64, InkJob> m_jobs;   ///< By VectorLayer::instance()
     quint64 m_frame = 0;
     qint64 m_uploaded = 0;           ///< Ink bytes this frame took from jobs
     qint64 m_meshingNs = 0;          ///< Spent on small new layers this frame
@@ -184,7 +211,9 @@ private:
     qint64 m_strokesMeshed = 0;
 
     // ----- Content caches -----
-    FrameCache<const VectorLayer*, LayerInk> m_ink;
+    /// Two or three screens of content; what is on screen is never evicted.
+    qint64 m_inkBudget = 64ll << 20;
+    FrameCache<quint64, LayerInk> m_ink;     ///< By VectorLayer::instance()
     FrameCache<qint64, Texture> m_textures;  ///< By QPixmap::cacheKey()
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;
@@ -192,6 +221,10 @@ private:
 
     // ----- GPU resources, all from m_rhi -----
     QRhi* m_rhi = nullptr;
+    std::vector<ApartLayer> m_apart; ///< In use, or lately: one per layer to blend
+    QSize m_apartSize;
+    std::unique_ptr<QRhiRenderBuffer> m_apartStencil;
+    std::unique_ptr<QRhiRenderPassDescriptor> m_apartPass;
     QVector<quint32> m_passFormat;   ///< The render pass the pipelines fit
     int m_passSamples = 0;
     bool m_cornersUploaded = false;

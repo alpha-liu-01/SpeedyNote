@@ -7,6 +7,7 @@
 #include "InkRibbon.h"
 #include "../../layers/VectorLayer.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -63,6 +64,14 @@ void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, q
             run.stroke = i;
             run.first = quint32(vertices.size());
             run.translucent = translucent;
+            if (translucent && !stroke.points.isEmpty()) {
+                QPointF low = stroke.points.first().pos, high = low;
+                for (const StrokePoint& p : stroke.points) {
+                    low = {std::min(low.x(), p.pos.x()), std::min(low.y(), p.pos.y())};
+                    high = {std::max(high.x(), p.pos.x()), std::max(high.y(), p.pos.y())};
+                }
+                run.points = QRectF(low, high);
+            }
             runs.append(run);
         }
         Run& run = runs.last();

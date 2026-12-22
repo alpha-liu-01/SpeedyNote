@@ -1369,14 +1369,15 @@ double processCpuMs(qint64 pid)
 
 // ----- Synthetic notebooks -----------------------------------------------------
 
-/// "ink": 24 lined pages of dense handwriting. "edgeless": 3 x 6 dense tiles.
+/// "ink": 24 lined pages of dense handwriting. "layers": the same, with every
+/// other stroke in a layer of half opacity. "edgeless": 3 x 6 dense tiles.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
     QDir(bundle).removeRecursively();
     QRandomGenerator rng(20261221);  // fixed: identical notebooks every run
     std::unique_ptr<Document> doc;
-    if (kind == QLatin1String("ink")) {
+    if (kind != QLatin1String("edgeless")) {
         doc = Document::createNew(QStringLiteral("Pan ink"));
         while (doc->pageCount() < 24) {
             doc->addPage();
@@ -1385,6 +1386,15 @@ QString buildPanNotebook(const QString& root, const QString& kind)
             Page* page = doc->page(i);
             page->backgroundType = Page::BackgroundType::Lines;
             SyntheticInk::fill(page, rng, doc->pageSizeAt(i));
+            if (kind == QLatin1String("layers")) {
+                const QVector<VectorStroke> strokes = page->layer(0)->strokes();
+                VectorLayer* second = page->addLayer(QStringLiteral("Second"));
+                second->opacity = 0.5;
+                page->layer(0)->clear();
+                for (int k = 0; k < strokes.size(); ++k) {
+                    (k % 2 ? second : page->layer(0))->addStroke(strokes.at(k));
+                }
+            }
             doc->markPageDirty(i);
         }
     } else {
@@ -1686,7 +1696,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         // ----- Open the notebook -----
         std::unique_ptr<Document> doc;
         QString name = spec;
-        const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("edgeless");
+        const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
+            || spec == QLatin1String("edgeless");
         if (synthetic) {
             QElapsedTimer t;
             t.start();

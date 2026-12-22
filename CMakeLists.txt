@@ -1726,6 +1726,8 @@ if(SN_GPU_CANVAS)
             source/viewport/gpu/shaders/flat.frag
             source/viewport/gpu/shaders/image.vert
             source/viewport/gpu/shaders/image.frag
+            source/viewport/gpu/shaders/layer.vert
+            source/viewport/gpu/shaders/layer.frag
             source/viewport/gpu/shaders/ink.vert
             source/viewport/gpu/shaders/ink.frag
             source/viewport/gpu/shaders/inkcore.frag)

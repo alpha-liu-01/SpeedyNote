@@ -48,6 +48,11 @@ void appendLines(const CanvasScene& scene, const QRectF& doc, qreal spacing, boo
     }
 }
 
+QPointF snapPx(const QPointF& p)
+{
+    return QPointF(std::floor(p.x() + 0.5), std::floor(p.y() + 0.5));
+}
+
 /// Pages only.
 QSizeF pageSize(const SceneContainer& sc)
 {
@@ -70,13 +75,29 @@ QPointF SceneBackground::originPx(const CanvasScene& scene, const SceneContainer
     const qreal scale = scene.zoom * scene.devicePixelRatio;
     // Halves go up, as QPainter places pixmaps; also for negative positions, so
     // a steady pan moves in steady steps.
-    const auto snap = [](const QPointF& p) {
-        return QPointF(std::floor(p.x() + 0.5), std::floor(p.y() + 0.5));
-    };
     if (scene.mode == CanvasScene::Mode::Edgeless) {
-        return snap(-scene.pan * scale) + sc.container.originDoc * scale;
+        return snapPx(-scene.pan * scale) + sc.container.originDoc * scale;
     }
-    return snap((sc.container.originDoc - scene.pan) * scale);
+    return snapPx((sc.container.originDoc - scene.pan) * scale);
+}
+
+QRect SceneBackground::contentPx(const CanvasScene& scene, const SceneContainer& sc)
+{
+    const qreal scale = scene.zoom * scene.devicePixelRatio;
+    QPointF from = originPx(scene, sc);
+    QPointF to;
+    if (scene.mode == CanvasScene::Mode::Edgeless) {
+        // The next tile's origin, by the same formula
+        SceneContainer next;
+        next.container.originDoc = sc.container.originDoc
+            + QPointF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE);
+        to = snapPx(originPx(scene, next));
+        from = snapPx(from);
+    } else {
+        const QSizeF size = pageSize(sc) * scale;
+        to = snapPx(from + QPointF(size.width(), size.height()));
+    }
+    return QRect(from.toPoint(), QSize(int(to.x() - from.x()), int(to.y() - from.y())));
 }
 
 void SceneBackground::appendPaper(const CanvasScene& scene, QVector<SolidRect>& out)

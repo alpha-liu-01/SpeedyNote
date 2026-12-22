@@ -11,6 +11,7 @@
 #include <QImage>
 #include <QLineF>
 #include <QPixmap>
+#include <QRect>
 #include <QRectF>
 #include <QVector>
 
@@ -43,6 +44,10 @@ namespace SceneBackground {
 /// for edgeless the whole canvas at once (tiles must not shift against each
 /// other, strokes run across them).
 QPointF originPx(const CanvasScene& scene, const SceneContainer& sc);
+
+/// Where a container's content goes, in whole device pixels: neighbouring tiles
+/// share every edge, so each pixel belongs to one of them.
+QRect contentPx(const CanvasScene& scene, const SceneContainer& sc);
 
 /// Page paper, or the visible edgeless tiles' backgrounds.
 void appendPaper(const CanvasScene& scene, QVector<SolidRect>& out);

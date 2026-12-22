@@ -39,6 +39,7 @@ struct InkMesh {
         quint32 count = 0;
         QRectF bounds;             ///< Container units
         bool translucent = false;  ///< A single stroke
+        QRectF points;             ///< Translucent only: where its points are
     };
 
     /// Strokes per run: how much an edit costs, and how finely ink is culled.

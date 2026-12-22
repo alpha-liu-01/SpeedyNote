@@ -19,6 +19,8 @@
 //   SPEEDYNOTE_GPU_TEST_VALIDATE=1                  Vulkan validation / D3D debug layer
 //   SPEEDYNOTE_GPU_GOLDEN_OUT=<dir>                 frames of failures; with
 //   SPEEDYNOTE_GPU_GOLDEN_KEEP=1                    of every scene
+//   SPEEDYNOTE_GPU_GOLDEN_PART=own|shared           half of the suite, to run
+//                                                   the halves side by side
 //   QT_SCALE_FACTOR=2                               another device pixel ratio
 //
 // ============================================================================
@@ -28,14 +30,18 @@
 #include "../../core/Page.h"
 #include "../../core/ViewportGoldenTests.h"
 #include "../QPainterCanvasRenderer.h"
+#include "../tools/StrokeTiles.h"
 #include "GpuGoldenCompare.h"
 #include "OffscreenCanvas.h"
 #include "GpuCanvasRenderer.h"
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QHash>
+#include <QMap>
 #include <QRandomGenerator>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include <algorithm>
 #include <cstdio>
@@ -58,6 +64,32 @@ public:
         }
         printf("  %s\n", qPrintable(canvas->deviceName()));
 
+        const QString part = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_PART");
+        bool ok = true;
+        if (part != QLatin1String("shared")) {
+            ok &= ownScenes(*canvas);
+        }
+        if (part != QLatin1String("own")) {
+            GpuCanvasRenderer renderer;
+            ok &= sharedScenes(*canvas, renderer);
+            renderer.releaseResources();
+        }
+        printf("%s\n", ok ? "=== GPU golden frames: PASSED ===" : "=== GPU golden frames: FAILED ===");
+        return ok;
+    }
+
+private:
+    struct Scene {
+        const char* name;
+        std::unique_ptr<Document> doc;  // outlives the view
+        std::unique_ptr<DocumentViewport> view;
+        QVector<QColor> paper;          // flat colours besides the canvas
+        bool exactReference = false;    // see exactFrame()
+        QImage reference;               // if not of the same document
+    };
+
+    static bool ownScenes(OffscreenCanvas& canvas)
+    {
         std::vector<Scene> scenes;
         scenes.push_back(emptyScene());
         scenes.push_back(paperScene("paper", 1.0, QPointF(-20, -20)));
@@ -77,19 +109,30 @@ public:
         scenes.push_back(inkScene("ink_other_size", 1.0, QSize(520, 680)));
         scenes.push_back(markerScene("marker_loops", 1.0, false));
         scenes.push_back(markerScene("marker_loops_250", 2.5, false));
+        const size_t firstLayers = scenes.size();
+        scenes.push_back(layerScene("layers", 1.0, QPointF(-40, -40)));
+        // Two pages next to each other, whose layers share a texture
+        scenes.push_back(layerScene("layers_two_pages", 0.4, QPointF(-100, -100)));
+        scenes.push_back(layerScene("layers_other_size", 1.0, QPointF(-40, -40), QSize(520, 680)));
+        const size_t firstTiles = scenes.size();
+        for (const auto& [name, zoom] : {std::pair{"tiles", 1.0}, std::pair{"tiles_150", 1.5}}) {
+            scenes.push_back(tileScene(name, zoom, false));
+        }
+        scenes.push_back(tileScene("tiles_layer", 1.0, true));
 
         bool ok = true;
         // One renderer for all scenes, as in the app: cached resources must
         // survive changing content.
         GpuCanvasRenderer renderer;
         for (const Scene& scene : scenes) {
-            const GpuGoldenResult r = check(*canvas, renderer, scene, true);
+            const GpuGoldenResult r = check(canvas, renderer, scene, true);
             printf("  %s %-18s %s\n", r.ok() ? "PASS" : "FAIL", scene.name,
                    qPrintable(r.summary()));
             ok &= r.ok();
         }
         const Scene& paper = scenes[1];
         const Scene& ink = scenes[firstInk];
+        const Scene& layers = scenes[firstLayers];
         // Each fault must fail the check that is there to catch it.
         struct Broken {
             Fault fault;
@@ -102,36 +145,30 @@ public:
               Broken{Fault::NoPaper, "no_paper", paper, &GpuGoldenResult::shapeOk},
               Broken{Fault::Tinted, "tinted", paper, &GpuGoldenResult::colourOk},
               Broken{Fault::Shifted, "shifted ink", ink, &GpuGoldenResult::shapeOk},
-              Broken{Fault::NoInk, "no_ink", ink, &GpuGoldenResult::shapeOk}}) {
+              Broken{Fault::NoInk, "no_ink", ink, &GpuGoldenResult::shapeOk},
+              Broken{Fault::NoOpacity, "no_opacity", layers, &GpuGoldenResult::colourOk}}) {
             BrokenRenderer broken(renderer, b.fault);
-            const GpuGoldenResult r = check(*canvas, broken, b.scene, false);
+            const GpuGoldenResult r = check(canvas, broken, b.scene, false);
             const bool caught = !(r.*b.caughtBy);
             printf("  %s broken: %-10s %s\n", caught ? "PASS" : "FAIL (not caught)", b.name,
                    qPrintable(r.summary()));
             ok &= caught;
         }
-        ok &= refinementTest(*canvas);
-        ok &= editTest(*canvas);
-        ok &= sharedScenes(*canvas, renderer);
+        ok &= refinementTest(canvas);
+        ok &= editTest(canvas);
+        ok &= sameAddressTest(canvas);
+        ok &= layerTest(canvas);
+        ok &= tileEdgeTest(canvas);
         renderer.releaseResources();
         ok &= comparisonTests();
         ok &= compoundingTest();
-        printf("%s\n", ok ? "=== GPU golden frames: PASSED ===" : "=== GPU golden frames: FAILED ===");
+        ok &= tileOverlapTest(scenes[firstTiles]);
         return ok;
     }
 
-private:
-    struct Scene {
-        const char* name;
-        std::unique_ptr<Document> doc;  // outlives the view
-        std::unique_ptr<DocumentViewport> view;
-        QVector<QColor> paper;          // flat colours besides the canvas
-        bool exactReference = false;    // see exactFrame()
-    };
-
     // ----- Broken on purpose -----
 
-    enum class Fault { Shifted, NoPaper, Tinted, NoInk };
+    enum class Fault { Shifted, NoPaper, Tinted, NoInk, NoOpacity };
 
     /// Hands the wrapped renderer a damaged scene.
     class BrokenRenderer final : public CanvasRenderer {
@@ -156,20 +193,42 @@ private:
                     }
                 }
                 break;
+            case Fault::NoOpacity: setOpacities(1.0); break;
             }
             m_inner.beginFrame(m_scene, target);
         }
         void drawContainers(const CanvasScene&) override { m_inner.drawContainers(m_scene); }
         void drawLiveStroke(const LiveStroke& s) override { m_inner.drawLiveStroke(s); }
         void drawOverlays(const OverlayList& o) override { m_inner.drawOverlays(o); }
-        void endFrame() override { m_inner.endFrame(); }
+        void endFrame() override
+        {
+            m_inner.endFrame();
+            if (m_fault == Fault::NoOpacity) {
+                setOpacities(-1.0);
+            }
+        }
         bool supportsSnapshots() const override { return m_inner.supportsSnapshots(); }
         void drawCachedFrame(const SnapshotFrame& f) override { m_inner.drawCachedFrame(f); }
 
     private:
+        /// Of every layer; below 0 puts back what it was.
+        void setOpacities(qreal opacity)
+        {
+            for (const SceneContainer& sc : std::as_const(m_scene.containers)) {
+                for (int i = 0; i < sc.container.content->layerCount(); ++i) {
+                    VectorLayer* layer = sc.container.content->layer(i);
+                    if (opacity >= 0.0) {
+                        m_opacities.insert(layer, layer->opacity);
+                    }
+                    layer->opacity = opacity >= 0.0 ? opacity : m_opacities.value(layer);
+                }
+            }
+        }
+
         CanvasRenderer& m_inner;
         Fault m_fault;
         CanvasScene m_scene;
+        QHash<VectorLayer*, qreal> m_opacities;
     };
 
     // ----- The shared scenes, reduced to what is drawn so far -----
@@ -366,6 +425,250 @@ private:
         return s;
     }
 
+    static VectorStroke wave(QPointF from, QPointF to, qreal thickness, QColor colour,
+                             qreal amplitude = 6.0)
+    {
+        VectorStroke s;
+        s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        s.color = colour;
+        s.baseThickness = thickness;
+        const int points = 40;
+        for (int i = 0; i <= points; ++i) {
+            StrokePoint pt;
+            pt.pos = from + (to - from) * i / points + QPointF(0, amplitude * std::sin(i * 0.7));
+            pt.pressure = 1.0;
+            s.points.append(pt);
+        }
+        s.updateBoundingBox();
+        return s;
+    }
+
+    /// Two pages with layers of several opacities, one hidden, whose strokes
+    /// cross within a layer and between layers, and run past the paper.
+    static Scene layerScene(const char* name, qreal zoom, QPointF pan, QSize size = QSize())
+    {
+        Scene s{name, Document::createNew(QStringLiteral("GpuGoldenLayers")), nullptr,
+                {QColor(Qt::white)}};
+        s.doc->addPage();
+        // With the gap of 20, whole device pixels at every scale tested
+        for (int p = 0; p < 2; ++p) {
+            s.doc->setPageSize(p, QSizeF(780, 1060));
+        }
+        const qreal opacities[] = {1.0, 0.5, 1.0, 0.3, 1.0};
+        const QColor colours[] = {QColor(20, 30, 70), QColor(200, 20, 20), QColor(0, 110, 60),
+                                  QColor(0, 60, 220), QColor(255, 160, 0)};
+        for (int p = 0; p < 2; ++p) {
+            Page* page = s.doc->page(p);
+            page->backgroundType = Page::BackgroundType::None;
+            page->backgroundColor = Qt::white;
+            const qreal width = page->size.width();
+            for (int i = 0; i < 5; ++i) {
+                VectorLayer* layer = i < page->layerCount() ? page->layer(i)
+                                                            : page->addLayer(QStringLiteral("L"));
+                layer->opacity = opacities[(i + p) % 5];
+                layer->visible = i != 4 || p == 1;
+                for (int k = 0; k < 4; ++k) {
+                    const qreal x = 60 + 90 * i + 40 * p;
+                    layer->addStroke(wave({x, 40.0 + 130 * k}, {x + 260, 120.0 + 130 * k}, 26,
+                                          colours[i]));
+                    layer->addStroke(wave({x + 200, 30.0 + 130 * k}, {x + 30, 140.0 + 130 * k}, 14,
+                                          colours[(i + 1) % 5]));
+                }
+                // A highlighter within the layer, and one off the paper
+                layer->addStroke(wave({30, 90.0 + 100 * i}, {width - 40, 90.0 + 100 * i}, 24,
+                                      QColor(255, 220, 0, 110)));
+                layer->addStroke(wave({40, 560.0 + 12 * i}, {-60, 560.0 + 12 * i}, 8, colours[i]));
+            }
+        }
+        s.view = makeView(s.doc.get());
+        s.view->setLayoutMode(LayoutMode::TwoColumn);
+        if (size.isValid()) {
+            s.view->resize(size);
+        }
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(pan);
+        s.exactReference = true;
+        return s;
+    }
+
+    /// Markers and pens across the corner of four edgeless tiles, stored as the
+    /// tools store them, in pieces that overlap at the edges; or @p whole, which
+    /// is what they should look like.
+    static Scene tileScene(const char* name, qreal zoom, bool translucentLayer, bool whole = false)
+    {
+        Scene s{name, Document::createNew(QStringLiteral("GpuGoldenTiles"), Document::Mode::Edgeless),
+                nullptr, {QColor(Qt::white)}};
+        s.doc->defaultBackgroundType = Page::BackgroundType::None;
+        s.doc->defaultBackgroundColor = Qt::white;
+        s.doc->addEdgelessLayer(QStringLiteral("Second"));
+        const qreal edge = Document::EDGELESS_TILE_SIZE;
+        const auto add = [&](const VectorStroke& stroke, int layer) {
+            if (whole) {
+                s.doc->getOrCreateTile(0, 0)->layer(layer)->addStroke(stroke);
+            } else {
+                StrokeTiles::addToEdgelessTiles(s.doc.get(), stroke, layer);
+            }
+        };
+        for (int i = 0; i < 8; ++i) {
+            const qreal at = edge - 240 + 62 * i;  // number 4 runs along the edge
+            add(wave({edge - 200, at}, {edge + 200, at}, 34, QColor(255, 200, 0, 120), 2), 0);
+            // Of a width with sharp sides at most scales: opaque pieces are
+            // not clipped, and soft sides get darker where two overlap.
+            add(wave({at, edge - 150}, {at, edge + 150}, 8, QColor(20, 30, 70)), 1);
+        }
+        for (Page* tile : tilesOf(*s.doc)) {
+            tile->backgroundType = Page::BackgroundType::None;
+            tile->backgroundColor = Qt::white;
+        }
+        if (translucentLayer) {
+            s.doc->setEdgelessLayerOpacity(0, 0.6);
+            s.doc->setEdgelessLayerOpacity(1, 0.4);
+        }
+        s.view = makeView(s.doc.get());
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(QPointF(edge, edge) - QPointF(400, 280) / zoom);
+        s.exactReference = true;
+        if (!whole) {
+            const Scene ideal = tileScene(name, zoom, translucentLayer, true);
+            s.reference = layeredFrame(*ideal.view, *ideal.doc, false);
+        }
+        return s;
+    }
+
+    static QVector<Page*> tilesOf(Document& doc)
+    {
+        QVector<Page*> tiles;
+        for (const Document::TileCoord& coord : doc.allLoadedTileCoords()) {
+            tiles.append(doc.getTile(coord.first, coord.second));
+        }
+        return tiles;
+    }
+
+    static QImage gpuFrame(OffscreenCanvas& canvas, CanvasRenderer& renderer, DocumentViewport& view)
+    {
+        const qreal dpr = view.devicePixelRatioF();
+        return canvas.render((QSizeF(view.size()) * dpr).toSize(), dpr,
+                             [&](const RenderTarget& target) {
+                                 view.renderFrame(renderer, target, view.rect());
+                             });
+    }
+
+    /// A layer's opacity and visibility take effect at once and mesh nothing
+    /// again; the textures they need go when they are no longer used.
+    static bool layerTest(OffscreenCanvas& canvas)
+    {
+        const Scene scene = layerScene("layer_settings", 1.0, QPointF(-40, -40));
+        Page* page = scene.doc->page(0);
+        GpuCanvasRenderer renderer;
+        QImage before = gpuFrame(canvas, renderer, *scene.view);
+        const qint64 meshed = renderer.strokesMeshedInFrames();
+        const auto allOpaque = [&] {
+            for (int p = 0; p < 2; ++p) {
+                for (int i = 0; i < 5; ++i) {
+                    scene.doc->page(p)->layer(i)->opacity = 1.0;
+                }
+            }
+        };
+        struct Change {
+            const char* name;
+            std::function<void()> apply;
+        };
+        bool ok = true;
+        for (const Change& c : {Change{"fainter", [&] { page->layer(1)->opacity = 0.2; }},
+                                Change{"invisible", [&] { page->layer(1)->opacity = 0.0; }},
+                                Change{"hidden", [&] { page->layer(0)->visible = false; }},
+                                Change{"back", [&] {
+                                           page->layer(0)->visible = true;
+                                           page->layer(1)->opacity = 0.7;
+                                       }},
+                                Change{"opaque", allOpaque}}) {
+            c.apply();
+            const QImage after = gpuFrame(canvas, renderer, *scene.view);
+            GpuCanvasRenderer fresh;
+            const bool same = after == gpuFrame(canvas, fresh, *scene.view);
+            fresh.releaseResources();
+            const bool changed = after != before;
+            if (!same || !changed) {
+                printf("  FAIL layer: %-16s %s, %s\n", c.name, same ? "right" : "WRONG PICTURE",
+                       changed ? "changed" : "NO CHANGE");
+                ok = false;
+            }
+            before = after;
+        }
+        const qint64 held = renderer.imageBytes();
+        scene.view->resize(120, 80);  // many frames, so small ones
+        for (int i = 0; i < 125; ++i) {
+            (void)gpuFrame(canvas, renderer, *scene.view);
+        }
+        const qint64 left = renderer.imageBytes();
+        const qint64 again = renderer.strokesMeshedInFrames() - meshed;
+        ok &= held > 0 && left == 0 && again == 0;
+        printf("  %s layer settings: %lld KB of textures, then %lld; %lld strokes meshed again\n",
+               ok ? "PASS" : "FAIL", (long long)held / 1024, (long long)left / 1024,
+               (long long)again);
+        renderer.releaseResources();
+        return ok;
+    }
+
+    /// A highlighter that winds along a tile's edge is in many pieces, which
+    /// cross the edge at every angle: nowhere may it be blended twice.
+    static bool tileEdgeTest(OffscreenCanvas& canvas)
+    {
+        auto doc = Document::createNew(QStringLiteral("GpuGoldenEdge"), Document::Mode::Edgeless);
+        doc->defaultBackgroundType = Page::BackgroundType::None;
+        doc->defaultBackgroundColor = Qt::white;
+        VectorStroke s;
+        s.color = QColor(0, 0, 0, 100);
+        s.baseThickness = 30;
+        for (int i = 0; i <= 100; ++i) {
+            StrokePoint pt;
+            pt.pos = QPointF(Document::EDGELESS_TILE_SIZE + 60 * std::sin(i * 0.2), 200 + 5 * i);
+            pt.pressure = 1.0;
+            s.points.append(pt);
+        }
+        s.updateBoundingBox();
+        const auto pieces = StrokeTiles::addToEdgelessTiles(doc.get(), s, 0);
+        for (Page* tile : tilesOf(*doc)) {
+            tile->backgroundType = Page::BackgroundType::None;
+            tile->backgroundColor = Qt::white;
+        }
+        const auto view = makeView(doc.get());
+        view->setZoomLevel(1.0);
+        view->setPanOffset(QPointF(Document::EDGELESS_TILE_SIZE - 400, 160));
+        GpuCanvasRenderer renderer;
+        const QImage frame = gpuFrame(canvas, renderer, *view).convertToFormat(QImage::Format_RGB32);
+        renderer.releaseResources();
+        int inked = 0, twice = 0;
+        for (int y = 0; y < frame.height(); ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+            for (int x = 0; x < frame.width(); ++x) {
+                inked += qRed(line[x]) < 250;
+                twice += qRed(line[x]) < 153;  // 155 is the marker on white
+            }
+        }
+        const bool ok = pieces.size() > 5 && inked > 10000 && twice == 0;
+        printf("  %s a highlighter along a tile's edge: %d pieces, %d of %d pixels blended twice\n",
+               ok ? "PASS" : "FAIL", int(pieces.size()), twice, inked);
+        return ok;
+    }
+
+    /// The tile scenes must be able to fail on markers blended twice where the
+    /// pieces overlap, and on markers cut at an edge.
+    static bool tileOverlapTest(const Scene& tiles)
+    {
+        bool ok = true;
+        for (const bool cut : {false, true}) {
+            const GpuGoldenResult r =
+                GpuGolden::compare(tiles.reference, exactFrame(*tiles.view, cut),
+                                   {QColor(Qt::white), tiles.view->m_backgroundColor});
+            const bool caught = !(cut ? r.shapeOk : r.colourOk);
+            printf("  %s compare: %-20s %s\n", caught ? "PASS" : "FAIL (not caught)",
+                   cut ? "cut at tile edges" : "doubled at tile edges", qPrintable(r.summary()));
+            ok &= caught;
+        }
+        return ok;
+    }
+
     /// Zooming in on ink meshed for a small zoom: soon as good as a new mesh,
     /// and then no more frames are asked for.
     static bool refinementTest(OffscreenCanvas& canvas)
@@ -531,6 +834,44 @@ private:
         return ok;
     }
 
+    /// A page that is loaded into the memory of one let go is new, not an edit
+    /// of the other: no frame waits for its ink.
+    static bool sameAddressTest(OffscreenCanvas& canvas)
+    {
+        const Scene scene = inkScene("same_address", 1.0);
+        const Scene other = inkScene("other", 1.0);
+        VectorLayer* layer = scene.doc->page(0)->activeLayer();
+        GpuCanvasRenderer renderer;
+        renderer.setBackground([] {});
+        const auto settle = [&] {
+            QImage frame;
+            for (int i = 0; i < 500 && (i == 0 || renderer.pendingLayers() > 0); ++i) {
+                frame = gpuFrame(canvas, renderer, *scene.view);
+                QThread::msleep(2);
+            }
+            return frame;
+        };
+        settle();
+        const qint64 meshed = renderer.strokesMeshedInFrames();
+        VectorLayer loaded;
+        for (VectorStroke s : other.doc->page(0)->activeLayer()->strokes()) {
+            s.color = QColor(150, 0, 150);
+            loaded.addStroke(s);
+        }
+        *layer = loaded;
+        (void)gpuFrame(canvas, renderer, *scene.view);
+        const bool waits = renderer.strokesMeshedInFrames() != meshed;
+        const QImage frame = settle();
+        GpuCanvasRenderer fresh;
+        const bool right = frame == gpuFrame(canvas, fresh, *scene.view);
+        fresh.releaseResources();
+        renderer.releaseResources();
+        printf("  %s a new layer at an old one's address: %s, %s\n",
+               !waits && right ? "PASS" : "FAIL", waits ? "MESHED IN THE FRAME" : "in the background",
+               right ? "right" : "WRONG PICTURE");
+        return !waits && right;
+    }
+
     /// The marker scenes must be able to fail on a darkened crossing.
     static bool compoundingTest()
     {
@@ -608,7 +949,9 @@ private:
     {
         DocumentViewport& view = *scene.view;
         const QImage reference =
-            scene.exactReference ? exactFrame(view) : view.grab().toImage();
+            !scene.reference.isNull() ? scene.reference
+            : scene.exactReference    ? layeredFrame(view, *scene.doc)
+                                      : view.grab().toImage();
         const QImage frame = canvas.render(
             reference.size(), reference.devicePixelRatio(),
             [&](const RenderTarget& target) { view.renderFrame(renderer, target, view.rect()); });
@@ -621,21 +964,80 @@ private:
         return r;
     }
 
+    /// exactFrame() with the opacity of the layers, which the CPU renderer
+    /// ignores. What a layer adds is in proportion to its opacity, so that is a
+    /// mix of the pictures with and without it.
+    static QImage layeredFrame(DocumentViewport& view, Document& doc, bool clipped = true)
+    {
+        QVector<Page*> pages;
+        if (doc.isEdgeless()) {
+            pages = tilesOf(doc);
+        } else {
+            for (int i = 0; i < doc.pageCount(); ++i) {
+                pages.append(doc.page(i));
+            }
+        }
+        // Those of one opacity together: they are on different pages, or on
+        // tiles of one canvas, so none is on top of another.
+        QMap<qreal, QVector<VectorLayer*>> translucent;
+        for (Page* page : std::as_const(pages)) {
+            for (int i = 0; i < page->layerCount(); ++i) {
+                VectorLayer* layer = page->layer(i);
+                if (layer->visible && layer->opacity < 1.0) {
+                    translucent[layer->opacity].append(layer);
+                }
+            }
+        }
+        return mixLayers(view, translucent.values(), clipped);
+    }
+
+    static QImage mixLayers(DocumentViewport& view, QList<QVector<VectorLayer*>> translucent,
+                            bool clipped)
+    {
+        if (translucent.isEmpty()) {
+            return exactFrame(view, clipped);
+        }
+        const QVector<VectorLayer*> layers = translucent.takeLast();
+        QImage with = mixLayers(view, translucent, clipped);
+        for (VectorLayer* layer : layers) {
+            layer->visible = false;
+        }
+        const QImage without = mixLayers(view, translucent, clipped);
+        for (VectorLayer* layer : layers) {
+            layer->visible = true;
+        }
+        const qreal a = layers.first()->opacity;
+        for (int y = 0; y < with.height(); ++y) {
+            auto* to = reinterpret_cast<QRgb*>(with.scanLine(y));
+            const auto* from = reinterpret_cast<const QRgb*>(without.constScanLine(y));
+            for (int x = 0; x < with.width(); ++x) {
+                const auto mix = [a](int w, int o) { return qRound(a * w + (1 - a) * o); };
+                to[x] = qRgb(mix(qRed(to[x]), qRed(from[x])), mix(qGreen(to[x]), qGreen(from[x])),
+                             mix(qBlue(to[x]), qBlue(from[x])));
+            }
+        }
+        return with;
+    }
+
     /// The CPU renderer's picture without its caches: vectors drawn at four
     /// times the resolution and averaged. In normal frames it puts translucent
     /// strokes and the high-zoom cache up to half a pixel off, which shows
     /// against a renderer that does not. Needs a view on whole device pixels.
-    static QImage exactFrame(DocumentViewport& view)
+    /// @p clipped  Ink ends where its page or tile does, as the caches cut it.
+    static QImage exactFrame(DocumentViewport& view, bool clipped = true)
     {
         class DirectRenderer final : public CanvasRenderer {
         public:
+            bool clipped = true;
             void beginFrame(const CanvasScene& scene, const RenderTarget& target) override
             {
                 m_scene = scene;
                 m_scene.devicePixelRatio = target.paintDevice->devicePixelRatio();
                 for (SceneContainer& sc : m_scene.containers) {
                     sc.tier = VectorLayer::RenderTier::Direct;
-                    sc.focusRect = QRectF(-1e5, -1e5, 2e5, 2e5);
+                    sc.focusRect = clipped && sc.container.content
+                        ? QRectF(QPointF(0, 0), sc.container.content->size)
+                        : QRectF(-1e5, -1e5, 2e5, 2e5);
                 }
                 m_cpu.beginFrame(m_scene, target);
             }
@@ -658,6 +1060,7 @@ private:
         QImage large(pixels * scale, QImage::Format_RGB32);
         large.setDevicePixelRatio(dpr * scale);
         DirectRenderer direct;
+        direct.clipped = clipped;
         view.renderFrame(direct, RenderTarget::forPaintDevice(&large), view.rect());
 
         QImage frame(pixels, QImage::Format_RGB32);
