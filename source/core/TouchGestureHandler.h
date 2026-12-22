@@ -13,13 +13,14 @@
 // It calls back to DocumentViewport's deferred gesture APIs for smooth rendering.
 // ============================================================================
 
+#include "../viewport/PanMomentum.h"
+
 #include <QObject>
 #include <QPointF>
 #include <QVector>
 #include <QSet>
 #include <QHash>
 #include <QElapsedTimer>
-#include <QTimer>
 
 // Forward declarations
 class QTouchEvent;
@@ -66,7 +67,8 @@ public:
      * @brief Reset all gesture state.
      * 
      * Call this when the viewport is hidden, document changes, or app resumes.
-     * Clears all tracking state, stops inertia, and ends any active gestures.
+     * Clears all tracking state. The viewport's own gesture, a coasting page
+     * included, is left to the caller.
      */
     void reset();
     
@@ -85,16 +87,9 @@ public:
     
     /**
      * @brief Check if a touch gesture is currently active.
-     * Includes active pan, pinch, or inertia animation.
+     * Includes active pan, pinch, or a page coasting on after a flick.
      */
-    bool isActive() const { return m_panActive || m_pinchActive || (m_inertiaTimer && m_inertiaTimer->isActive()); }
-
-private slots:
-    /**
-     * @brief Handle inertia animation frame.
-     * Called by m_inertiaTimer to apply friction and update pan position.
-     */
-    void onInertiaFrame();
+    bool isActive() const;
 
 private:
     // ===== Viewport Reference =====
@@ -127,16 +122,7 @@ private:
     static constexpr qreal ZOOM_SMOOTHING_FACTOR = 0.4;
     
     // ===== Velocity Tracking for Inertia =====
-    QVector<QPointF> m_velocitySamples;      ///< Recent velocity samples (pixels/ms) for averaging
-    QElapsedTimer m_velocityTimer;           ///< Timer for velocity calculation
-    static constexpr int MAX_VELOCITY_SAMPLES = 5;  ///< Max samples to keep
-    
-    // ===== Inertia Animation =====
-    QTimer* m_inertiaTimer = nullptr;        ///< Timer for inertia animation frames
-    QPointF m_inertiaVelocity;               ///< Current inertia velocity (doc coords/ms)
-    static constexpr qreal INERTIA_FRICTION = 0.92;     ///< Velocity multiplier per frame (lower = more resistance)
-    static constexpr qreal INERTIA_MIN_VELOCITY = 0.05; ///< Stop threshold (doc coords/ms)
-    static constexpr int INERTIA_INTERVAL_MS = 16;      ///< ~60 FPS
+    FlickVelocity m_flick;  ///< Of the panning finger; the viewport does the coasting
     
     // ===== Multi-touch Tracking =====
     int m_activeTouchPoints = 0;             ///< Number of active touch points (derived from tracked IDs)
@@ -154,9 +140,10 @@ private:
     
     /**
      * @brief End the current touch pan gesture.
-     * @param startInertia If true, start inertia animation if velocity is sufficient.
+     * @param velocity What the page coasts on with (viewport pixels per ms), if it
+     *        is fast enough. None: the page stops here.
      */
-    void endTouchPan(bool startInertia);
+    void endTouchPan(QPointF velocity = QPointF());
     
     /**
      * @brief End the current pinch-to-zoom gesture.

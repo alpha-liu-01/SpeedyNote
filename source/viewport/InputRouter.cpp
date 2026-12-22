@@ -118,6 +118,7 @@ void InputRouter::mousePress(QMouseEvent* event)
     // Child-widget presses stay in the editor. Any press delivered to the
     // canvas is an explicit outside click and commits the current session.
     m_host.dismissEditorsForCanvasPress();
+    m_host.stopCoasting();  // before anything looks at what is below the pointer
 
     // Middle mouse button: start pan gesture (independent of active tool)
     if (event->button() == Qt::MiddleButton) {
@@ -284,6 +285,7 @@ void InputRouter::tablet(QTabletEvent* event)
         case QEvent::TabletPress:
             type = PointerEvent::Press;
             m_host.dismissEditorsForCanvasPress();
+            m_host.stopCoasting();  // before anything looks at what is below the pen
             break;
         case QEvent::TabletMove:
             type = PointerEvent::Move;

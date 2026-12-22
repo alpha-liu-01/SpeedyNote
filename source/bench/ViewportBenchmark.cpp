@@ -37,6 +37,8 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointingDevice>
+#include <QtGui/qtestsupport_gui.h>
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QSysInfo>
@@ -64,6 +66,11 @@
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #error "ENABLE_BENCHMARK requires Qt 6"
 #endif
+
+// How QTest delivers touches: as if they came from the window system
+Q_GUI_EXPORT bool qt_handleTouchEventv2(QWindow* window, const QPointingDevice* device,
+                                        const QList<QEventPoint>& points,
+                                        Qt::KeyboardModifiers mods);
 
 namespace ViewportBenchmark {
 namespace {
@@ -1318,6 +1325,10 @@ constexpr double kPanSeconds = 4.0;
 constexpr double kPinchSeconds = 4.0;
 constexpr double kPanSpeedPx = 1000.0;  // logical px per second on screen
 constexpr double kPinchScale = 1.8;     // out to 1.8x and back
+constexpr double kFlings = 6;           // up and down in turns
+constexpr double kFlingSeconds = 1.2;   // from one to the next
+constexpr double kFlingTouch = 0.12;    // the finger is down
+constexpr double kFlingSpeedPx = 2000.0;
 constexpr double kWriteSeconds = 4.0;
 constexpr double kWordSeconds = 0.5;    // then the pen is lifted for a fifth of that
 
@@ -1536,6 +1547,7 @@ struct PanFrame {
     qint64 flushedNs = -1;   // back in the event loop: swapped, any wait included
     int rasterPaints = 0;    // widgets repainted into the backing store with it
     int pending = 0;         // pages, tiles, layers in view shown as bare paper
+    double panY = 0.0;
 };
 
 /// Notes when the window's updates begin and what else they repaint.
@@ -1576,6 +1588,7 @@ struct PanPhase {
     int inputEvents = 0;
     QVector<PanFrame> paints;  // index = feedback tag
     QVector<WaylandPresentation::Result> feedback;
+    QVector<QPair<qint64, double>> lifts;  // flings: when the finger left, and the pan then
     double appCpuMs = -1.0;         // active window only
     double guiCpuMs = -1.0;
     double compositorCpuMs = -1.0;
@@ -1692,9 +1705,84 @@ QString frameCsv(const PanPhase& p)
             + ms(f.inputSinceNs) + ',' + ms(f.updateNs) + ',' + ms(f.paintEndNs) + ','
             + QString::number(f.paintMs, 'f', 2) + ',' + ms(f.flushedNs) + ','
             + ms(shown.value(i, -1)) + ',' + QString::number(f.rasterPaints) + ','
-            + QString::number(f.pending) + '\n';
+            + QString::number(f.pending) + ',' + QString::number(f.panY, 'f', 3) + '\n';
     }
     return out;
+}
+
+/// How evenly pages coasted. The friction is known, so the pan a frame showed tells
+/// what moment of the movement it is of. How much later it was on the screen should
+/// be the same for every frame; what differs is seen as judder.
+void addCoasting(QJsonObject& o, const PanPhase& p, double refreshMs)
+{
+    constexpr double kTau = 191.89, kReach = 184.0;  // PanMomentum: ms, and ms at full speed
+    QHash<int, qint64> presented;
+    for (const WaylandPresentation::Result& r : p.feedback) {
+        if (r.presented && r.tag >= 0) {
+            presented.insert(int(r.tag), r.presentNs);
+        }
+    }
+    QVector<double> offMs, offPx, reach, durations;
+    int frames = 0, missed = 0, paints = 0;
+    for (int i = 0; i < p.lifts.size(); ++i) {
+        const auto [liftNs, from] = p.lifts[i];
+        // Until the finger is down again
+        const qint64 untilNs = liftNs + qint64((kFlingSeconds - kFlingTouch - 0.03) * 1e9);
+        QVector<QPair<qint64, double>> shown;
+        double rest = from;
+        qint64 lastMoveNs = liftNs;
+        for (int k = 0; k < p.paints.size(); ++k) {
+            const PanFrame& f = p.paints[k];
+            if (f.paintEndNs <= liftNs || f.paintEndNs >= untilNs) {
+                continue;
+            }
+            if (f.panY != rest) {
+                lastMoveNs = f.paintEndNs;
+                ++paints;
+            }
+            rest = f.panY;
+            if (p.feedback.isEmpty() || presented.contains(k)) {
+                shown.append({presented.value(k, f.paintEndNs), f.panY});
+            }
+        }
+        const double way = std::abs(rest - from) + kReach * 0.05;  // what is left at the end
+        reach.append(std::abs(rest - from) * p.zoom);
+        durations.append((lastMoveNs - liftNs) / 1e6);
+        QVector<QPair<double, double>> late;  // ms, and px per ms at that moment
+        qint64 before = 0;
+        for (const auto& [atNs, pan] : shown) {
+            const double done = std::abs(pan - from) / way;
+            if (done <= 0.0 || done > 0.97 || pan == rest) {
+                continue;
+            }
+            const double t = -kTau * std::log(1.0 - done);
+            late.append({(atNs - liftNs) / 1e6 - t, way * p.zoom / kTau * std::exp(-t / kTau)});
+            if (before) {
+                missed += std::max(0, int(std::lround((atNs - before) / 1e6 / refreshMs)) - 1);
+            }
+            before = atNs;
+            ++frames;
+        }
+        QVector<double> sorted;
+        for (const auto& l : late) {
+            sorted.append(l.first);
+        }
+        const double middle = percentile(sorted, 0.5);
+        for (const auto& l : late) {
+            offMs.append(std::abs(l.first - middle));
+            offPx.append(std::abs(l.first - middle) * l.second);
+        }
+    }
+    o["coast_frames"] = frames;
+    o["coast_paints"] = paints;
+    o["coast_missed_vsyncs"] = missed;
+    o["coast_off_p50_ms"] = percentile(offMs, 0.5);
+    o["coast_off_p95_ms"] = percentile(offMs, 0.95);
+    o["coast_off_p95_px"] = percentile(offPx, 0.95);
+    o["coast_way_px"] = percentile(reach, 0.5);
+    o["coast_way_min_px"] = percentile(reach, 0.0);
+    o["coast_way_max_px"] = percentile(reach, 1.0);
+    o["coast_ms"] = percentile(durations, 0.5);
 }
 
 QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool havePresentation)
@@ -1793,6 +1881,9 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
     o["gui_cpu_ms_per_frame"] = perFrame(p.guiCpuMs);
     o["compositor_cpu_ms_per_frame"] = perFrame(p.compositorCpuMs);
     o["compositor_cpu_pct"] = (p.compositorCpuMs >= 0 && activeMs > 0) ? 100.0 * p.compositorCpuMs / activeMs : -1.0;
+    if (!p.lifts.isEmpty()) {
+        addCoasting(o, p, period);
+    }
     return o;
 }
 
@@ -1885,7 +1976,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             const qint64 tag = ctx.phase->paints.size();
             const int pending = vp.benchmarkPending();
             ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs,
-                                      watch.updateNs, -1, watch.rasterPaints, pending});
+                                      watch.updateNs, -1, watch.rasterPaints, pending,
+                                      vp.benchmarkShownPan().y()});
             QMetaObject::invokeMethod(&watch, [&ctx, &watch, phase = ctx.phase, tag] {
                 if (ctx.phase == phase) {
                     phase->paints[tag].flushedNs = monoNs();
@@ -2091,6 +2183,53 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 vp.setCurrentTool(ToolType::Pan);
                 pump(200);
             }
+            // A finger that flicks the page, which then coasts to a stop
+            if (wanted.contains(QLatin1String("fling"))) {
+                static const QPointingDevice* screen = QTest::createTouchDevice();
+                prepare();
+                vp.setTouchGestureMode(TouchGestureMode::Full);
+                int touching = -1;  // which fling the finger is down for
+                double lastY = 0.0;
+                const auto finger = [&](QEventPoint::State state, double y) {
+                    const QPointF at(centre.x(), y);
+                    qt_handleTouchEventv2(vp.windowHandle(), screen,
+                                          {QEventPoint(1, state, at, vp.mapToGlobal(at))},
+                                          Qt::NoModifier);
+                    lastY = y;
+                };
+                QVector<QPair<qint64, double>> lifts;
+                record(runGesture(
+                    vp, ctx, name, QStringLiteral("fling"), zoom, kFlings * kFlingSeconds,
+                    [&](double t) {
+                        const int i = std::min(int(t / kFlingSeconds), int(kFlings) - 1);
+                        const double in = t - i * kFlingSeconds, side = i % 2 ? 1.0 : -1.0;
+                        const double y = centre.y() + side * kFlingSpeedPx * (in - kFlingTouch / 2);
+                        ctx.idle = in >= kFlingTouch;
+                        if (!ctx.idle) {
+                            finger(touching == i ? QEventPoint::Updated : QEventPoint::Pressed, y);
+                            touching = i;
+                        } else if (lifts.size() == i) {
+                            lifts.append({monoNs(), vp.benchmarkShownPan().y()});
+                            finger(QEventPoint::Released, lastY);
+                        }
+                    },
+                    [] {}, [] {}));
+                ctx.idle = false;
+                lastPhase.lifts = lifts;
+                phases.removeLast();
+                phases.append(panPhaseJson(lastPhase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
+                                           havePresentation));
+                const QJsonObject o = phases.last().toObject();
+                out << "fling: " << name << " " << qRound(zoom * 100) << "%: coasted "
+                    << fmt(o["coast_way_px"].toDouble()) << " px (" << fmt(o["coast_way_min_px"].toDouble())
+                    << "-" << fmt(o["coast_way_max_px"].toDouble()) << ") in " << fmt(o["coast_ms"].toDouble())
+                    << " ms; " << o["coast_frames"].toInt() << " frames shown of "
+                    << o["coast_paints"].toInt() << " painted, " << o["coast_missed_vsyncs"].toInt()
+                    << " refreshes missed; off by p50 " << fmt(o["coast_off_p50_ms"].toDouble(), 2)
+                    << " / p95 " << fmt(o["coast_off_p95_ms"].toDouble(), 2) << " ms, p95 "
+                    << fmt(o["coast_off_p95_px"].toDouble(), 2) << " px" << Qt::endl;
+                vp.setTouchGestureMode(TouchGestureMode::Disabled);
+            }
             if (!wanted.contains(QLatin1String("pan"))) {
                 continue;
             }
@@ -2153,7 +2292,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     QFile csv(dir.filePath(QStringLiteral("frames.csv")));
     if (csv.open(QIODevice::WriteOnly)) {
         csv.write("notebook,zoom,phase,frame,input_ms,update_ms,paint_end_ms,paint_ms,flushed_ms,"
-                  "shown_ms,raster_paints,pending\n");
+                  "shown_ms,raster_paints,pending,pan_y\n");
         csv.write(frameRows.toUtf8());
     }
     QFile json(dir.filePath(QStringLiteral("pan.json")));

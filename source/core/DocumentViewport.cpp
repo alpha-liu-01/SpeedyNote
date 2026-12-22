@@ -156,6 +156,15 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_gestureTimeoutTimer = new QTimer(this);
     m_gestureTimeoutTimer->setSingleShot(true);
     connect(m_gestureTimeoutTimer, &QTimer::timeout, this, &DocumentViewport::onGestureTimeout);
+    m_coastTimer = new QTimer(this);
+    m_coastTimer->setSingleShot(true);
+    m_coastTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_coastTimer, &QTimer::timeout, this, [this] {
+        if (m_gesture.coasting) {
+            coast();
+            update();
+        }
+    });
     
     // Touch gesture handler (encapsulates pan/zoom/tap logic)
     m_touchHandler = new TouchGestureHandler(this, this);
@@ -554,6 +563,7 @@ void DocumentViewport::setSkipImageMasking(bool skip)
 
 void DocumentViewport::setLayoutMode(LayoutMode mode)
 {
+    stopCoasting();
     if (m_camera.layoutMode() == mode) {
         return;
     }
@@ -801,6 +811,7 @@ void DocumentViewport::setEraserMode(EraserMode mode)
 
 void DocumentViewport::setZoomLevel(qreal zoom)
 {
+    stopCoasting();
     // Clamp to valid range
     zoom = qBound(minZoom(), zoom, MAX_ZOOM);
     
@@ -844,6 +855,7 @@ void DocumentViewport::setZoomLevel(qreal zoom)
 
 void DocumentViewport::setPanOffset(QPointF offset, bool steppedScroll)
 {
+    stopCoasting();
     // Pan in flight: suspend the focus cache (see setZoomLevel for rationale).
     if (m_focusRebuildTimer) {
         m_focusCacheSuspended = true;
@@ -908,6 +920,7 @@ void DocumentViewport::onScrollSettled()
 
 void DocumentViewport::scrollToPage(int pageIndex)
 {
+    stopCoasting();
     if (!m_document || m_document->pageCount() == 0) return;
     
     pageIndex = qBound(0, pageIndex, m_document->pageCount() - 1);
@@ -936,6 +949,7 @@ void DocumentViewport::scrollToPage(int pageIndex)
 
 void DocumentViewport::scrollToPositionOnPage(int pageIndex, QPointF normalizedPosition)
 {
+    stopCoasting();
     // Phase E.2: Scroll to a specific position within a page using normalized coordinates
     // Used by OutlinePanel for PDF outline navigation
     //
@@ -1283,11 +1297,13 @@ bool DocumentViewport::applyRestoredEdgelessPosition()
 
 void DocumentViewport::scrollBy(QPointF delta, bool steppedScroll)
 {
+    stopCoasting();
     setPanOffset(m_camera.pan() + delta, steppedScroll);
 }
 
 void DocumentViewport::zoomToFit()
 {
+    stopCoasting();  // the page it is on now counts
     if (!m_document || m_document->pageCount() == 0) {
         setZoomLevel(1.0);
         return;
@@ -1339,6 +1355,7 @@ void DocumentViewport::zoomToFit()
 
 void DocumentViewport::zoomToWidth()
 {
+    stopCoasting();  // the page it is on now counts
     if (!m_document || m_document->pageCount() == 0) {
         setZoomLevel(1.0);
         return;
@@ -1415,6 +1432,7 @@ void DocumentViewport::zoomToActualSize()
 
 void DocumentViewport::setHorizontalScrollFraction(qreal fraction)
 {
+    stopCoasting();
     if (m_camera.setHorizontalScrollFraction(fraction)) {
         emit panChanged(m_camera.pan());
         update();
@@ -1425,6 +1443,7 @@ void DocumentViewport::setHorizontalScrollFraction(qreal fraction)
 
 void DocumentViewport::setVerticalScrollFraction(qreal fraction)
 {
+    stopCoasting();
     if (m_camera.setVerticalScrollFraction(fraction)) {
         updateCurrentPageIndex();
         emit panChanged(m_camera.pan());
@@ -1708,6 +1727,7 @@ void DocumentViewport::paintEvent(QPaintEvent* event)
         return;
     }
     renderFrame(*m_renderer, RenderTarget::forPaintDevice(this), event->rect());
+    coastOn();
 }
 
 void DocumentViewport::renderFrame(CanvasRenderer& renderer, const RenderTarget& target,
@@ -1767,7 +1787,9 @@ void DocumentViewport::createCanvasSurface()
     });
     m_residency.setUsesStrokeCaches(false);
     m_surface->onFrame = [this](const RenderTarget& target) {
+        coast();
         renderFrame(m_surface->renderer(), target, rect());
+        coastOn();
     };
     m_surface->onFailed = [this] {
         // Reported from inside a paint: drop the surface once it is over.
@@ -2575,6 +2597,7 @@ QPointF DocumentViewport::viewportCenter() const
 
 void DocumentViewport::zoomAtPoint(qreal newZoom, QPointF viewportPt)
 {
+    stopCoasting();
     // The camera keeps the document point under viewportPt fixed and clamps.
     const qreal oldZoom = m_camera.zoom();
     if (!m_camera.zoomAt(newZoom, viewportPt)) {
@@ -2599,6 +2622,7 @@ void DocumentViewport::zoomAtPoint(qreal newZoom, QPointF viewportPt)
 
 void DocumentViewport::beginZoomGesture(QPointF centerPoint)
 {
+    stopCoasting();
     if (m_gesture.isActive()) {
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[DocumentViewport] beginZoomGesture BLOCKED - already active!"
@@ -2636,6 +2660,7 @@ void DocumentViewport::beginZoomGesture(QPointF centerPoint)
 
 void DocumentViewport::updateZoomGesture(qreal scaleFactor, QPointF centerPoint)
 {
+    stopCoasting();
     // Auto-begin gesture if not already active
     if (!m_gesture.isActive()) {
         beginZoomGesture(centerPoint);
@@ -2794,6 +2819,70 @@ void DocumentViewport::endPanGesture()
     } else if (m_loader) {
         preloadStrokeCaches();  // only evicts: the pan itself loaded pages
     }
+}
+
+void DocumentViewport::coastPanGesture(QPointF velocity)
+{
+    if (m_gesture.view.type != ViewGesture::Pan) {
+        return;  // Not in pan gesture
+    }
+    if (!m_gesture.momentum.start(velocity)) {
+        endPanGesture();
+        return;
+    }
+    m_gesture.coasting = true;
+    m_coastClock.start();
+    m_coastMs = 0.0;
+    m_coastFrameMs = 0.0;
+    update();
+}
+
+void DocumentViewport::stopCoasting()
+{
+    if (m_gesture.coasting) {
+        endPanGesture();
+    }
+}
+
+void DocumentViewport::coast()
+{
+    if (!m_gesture.momentum.active()) {
+        return;
+    }
+    const qreal now = m_coastClock.nsecsElapsed() / 1.0e6;
+    ViewportCamera::updatePanGesture(m_gesture.view, m_gesture.momentum.advance(now - m_coastMs));
+    m_coastMs = now;
+    m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
+}
+
+void DocumentViewport::coastOn()
+{
+    if (!m_gesture.coasting) {
+        return;
+    }
+    if (!m_gesture.momentum.active()) {
+        // This frame showed the page at rest. Not from inside a paint: ending the
+        // gesture tells the rest of the window.
+        QTimer::singleShot(0, this, [this] {
+            if (m_gesture.coasting && !m_gesture.momentum.active()) {
+                endPanGesture();
+            }
+        });
+        return;
+    }
+    if (m_surface) {
+        update();  // comes when the display is ready for it
+        return;
+    }
+    // Qt paints a raster window as often as it is asked to, so ask once per refresh
+    if (m_coastTimer->isActive()) {
+        return;  // a repaint in between
+    }
+    const qreal rate = screen() ? screen()->refreshRate() : 0.0;
+    m_coastFrameMs += 1000.0 / (rate >= 20.0 && rate <= 500.0 ? rate : 60.0);
+    const qreal now = m_coastClock.nsecsElapsed() / 1.0e6;
+    m_coastFrameMs = qMax(m_coastFrameMs, now);  // late: not two in a row to catch up
+    m_coastTimer->start(qRound(m_coastFrameMs - now));
 }
 
 void DocumentViewport::onGestureTimeout()

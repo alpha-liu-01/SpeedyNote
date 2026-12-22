@@ -185,11 +185,10 @@ It can ship before any GPU work.
 
 ## 6. Frame pacing and gestures
 
-- **Drive animation from the display, not a 16 ms QTimer.** On the GPU path,
-  `QRhiWidget` frames follow the swapchain. Drive inertia and animated zoom from frame
-  timestamps (`QWidget::update()` → `UpdateRequest` → measure Δt), not a fixed tick.
-  This fixes judder on 90, 120 and 144 Hz panels. The `INERTIA_INTERVAL_MS = 16`
-  constant goes away.
+- **Animation follows the display (built in R5).** A flicked page coasts by the time that
+  passed since the last frame (`PanMomentum`), so it goes the same way at 60, 90, 120 and
+  144 Hz and when frames are missed. On the GPU canvas each frame asks for the next. Qt does
+  not pace a raster window, so the CPU canvas asks once per refresh of the screen.
 - **Real-time gestures.** With geometry and tiles on the GPU, panning and zooming
   only changes the camera transform. The snapshot bitmap trick
   (`grabOpaqueViewport`), the blank revealed areas and the blurry pinch all go away.

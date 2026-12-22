@@ -30,6 +30,7 @@ enum class TouchGestureMode {
 #include "Page.h"
 #include "ToolType.h"
 #include "ViewportPerfMonitor.h"
+#include "../viewport/PanMomentum.h"
 #include "../objects/HighlightRegion.h"
 #include "../objects/TextBoxObject.h"
 #include "../strokes/VectorStroke.h"
@@ -787,6 +788,12 @@ public:
     /// Pages, tiles and layers in view that the last frame showed only the paper
     /// of, because they were still being loaded or meshed.
     int benchmarkPending() const { return m_benchPending; }
+
+    /// The pan the last frame showed, also within a gesture.
+    QPointF benchmarkShownPan() const
+    {
+        return m_gesture.isActive() ? m_gesture.view.targetPan : m_camera.pan();
+    }
 
     /// True when every visible PDF page is drawn at its final resolution
     /// (nothing better is pending), per the PdfTileCache plans.
@@ -1861,6 +1868,22 @@ public slots:
      * If not in a gesture, this call is ignored.
      */
     void endPanGesture() override;
+
+    /**
+     * @brief End the pan gesture with a flick: the page coasts on and slows down.
+     * @param velocity Document units per ms. Too slow, and the gesture ends now.
+     *
+     * The gesture goes on until the page is at rest, or until anything else
+     * takes over the view (stopCoasting()). Each frame moves the page by the
+     * time that has passed and asks for the next one.
+     */
+    void coastPanGesture(QPointF velocity);
+
+    /// If the page is coasting, let it rest where it is now.
+    void stopCoasting();
+
+    /// Whether a flicked page is still moving.
+    bool isCoasting() const { return m_gesture.coasting; }
     
     /**
      * @brief Check if a pan gesture is currently active.
@@ -2461,17 +2484,31 @@ private:
         ViewGesture view;                            ///< R1: zoom/pan math, applied by the camera
         QPixmap cachedFrame;                         ///< Viewport snapshot for fast transform
         qreal frameDevicePixelRatio = 1.0;           ///< Device pixel ratio when frame was captured
+        PanMomentum momentum;                        ///< Moves the pan after a flick
+        bool coasting = false;                       ///< It does, or has just come to rest
         
         bool isActive() const { return view.active(); }
         
         void reset() {
             view = ViewGesture();
             cachedFrame = QPixmap();
+            momentum.stop();
+            coasting = false;
         }
     };
     ViewportGestureState m_gesture;
     QTimer* m_gestureTimeoutTimer = nullptr;  ///< Fallback gesture end detection
     static constexpr int GESTURE_TIMEOUT_MS = 3000;  ///< Timeout for gesture end fallback (3s)
+
+    // ----- Coasting after a flick -----
+    QElapsedTimer m_coastClock;            ///< Since the page was let go
+    qreal m_coastMs = 0.0;                 ///< Up to when the pan has been moved
+    qreal m_coastFrameMs = 0.0;            ///< CPU canvas: when the next frame is due
+    QTimer* m_coastTimer = nullptr;        ///< CPU canvas: Qt doesn't pace its frames
+    /// Move the pan to where the page is now. Before a frame is drawn, not within.
+    void coast();
+    /// After a frame: ask for the next one, or end the gesture.
+    void coastOn();
     
     /**
      * @brief Handle gesture timeout.

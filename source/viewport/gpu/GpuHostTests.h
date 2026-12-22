@@ -54,6 +54,7 @@ public:
         testLoading();
         testPdfPan();
         testObjectPan();
+        testCoasting();
         testTextAhead();
         testMemory();
         testLasso();
@@ -789,6 +790,79 @@ private:
                    (long long)(gpu.picturesMadeInFrames() - made));
         }
         canvasWorkers().setMaxThreadCount(threads);
+    }
+
+    /// A flicked page: every frame moves it and asks for the next.
+    static void testCoasting()
+    {
+        printf(" coasting\n");
+        const std::unique_ptr<Document> doc = paperDocument();
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        auto view = std::make_unique<DocumentViewport>();
+        CanvasSurface::prepareWindow(view.get());
+        view->resize(700, 600);
+        view->setDocument(doc.get());
+        view->show();
+        pump(300);
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        QVector<qreal> shown;
+        view->m_surface->onFrame = [&, draw = view->m_surface->onFrame](const RenderTarget& t) {
+            draw(t);
+            shown.append(view->isGestureActive() ? view->m_gesture.view.targetPan.y()
+                                                 : view->panOffset().y());
+        };
+        const QPointF velocity(0, 1.5);
+        const qreal way = 184.0 * (1.5 - PanMomentum::MIN_VELOCITY);
+        const auto rest = [&] {
+            QElapsedTimer t;
+            t.start();
+            while (view->isGestureActive() && t.elapsed() < 4000) {
+                pump(5);
+            }
+            return t.elapsed();
+        };
+        const auto fling = [&] {
+            view->setZoomLevel(1.0);
+            view->setPanOffset(QPointF(0, 200));
+            pump();
+            shown.clear();
+            view->beginPanGesture();
+            view->coastPanGesture(velocity);
+        };
+
+        fling();
+        const qint64 ms = rest();
+        bool forward = shown.size() > 5;
+        for (int i = 1; i < shown.size(); ++i) {
+            forward = forward && shown[i] >= shown[i - 1];
+        }
+        printf("       %d frames in %lld ms\n", int(shown.size()), (long long)ms);
+        check(forward && ms > 500 && ms < 1500, "the page moves on with every frame, for a while");
+        check(std::abs(view->panOffset().y() - 200.0 - way) < 0.01, "to where the flick takes it");
+        pump();
+        shown.clear();
+        pump();
+        check(shown.isEmpty(), "and then nothing is drawn any more");
+
+        fling();
+        pump(100);
+        view->hide();
+        check(!view->isGestureActive(), "it stops when the view is hidden");
+        // Shown again at once, KWin can still have the last frame of a slow GPU, and
+        // closes the connection ("xdg_surface must not have a buffer at creation")
+        pump(300);
+        view->show();
+        pump(300);
+
+        fling();
+        pump(100);
+        static_cast<GpuCanvasRenderer&>(view->m_surface->renderer()).setFailed();
+        rest();
+        check(!view->m_surface && std::abs(view->panOffset().y() - 200.0 - way) < 0.01,
+              "and goes on if the CPU has to take over");
     }
 
     /// What a tab that is not in front keeps, and what happens to a canvas that the

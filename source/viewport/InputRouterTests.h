@@ -18,9 +18,11 @@
 
 #include <QApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
+#include <QScreen>
 #include <QTabletEvent>
 #include <QTest>
 #include <QTouchEvent>
@@ -47,6 +49,8 @@ public:
             {"stylus hover tracks the eraser cursor only", testTabletHover},
             {"touch: touchpad, cooldown, child latch", testTouchFiltering},
             {"native pinch: delta and ratio forms", testNativePinch},
+            {"a flicked page coasts to a stop", testFlick},
+            {"whatever comes while it coasts gets the view", testFlickInterrupted},
         };
         int passed = 0;
         int failed = 0;
@@ -511,6 +515,223 @@ private:
               QStringLiteral("ratio 1.1 zooms by 1.1: %1").arg(f.view->zoomLevel()));
 
         check(!gesture(Qt::RotateNativeGesture, 5.0), "other native gestures are left to Qt");
+#endif
+        return true;
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    /// A finger on a touchscreen, in real time.
+    struct Finger {
+        DocumentViewport& view;
+        std::unique_ptr<QPointingDevice> device{QTest::createTouchDevice()};
+
+        explicit Finger(Fixture& f) : view(*f.view)
+        {
+            view.setTouchGestureMode(TouchGestureMode::Full);
+            // A new document is fitted to the view once the window has its size
+            QTest::qWaitForWindowExposed(&view);
+            QTest::qWait(150);
+            f.router().m_touchCooldownActive = false;
+            view.setZoomLevel(1.0);
+            view.setPanOffset(QPointF());
+        }
+        void down(QPoint p) { QTest::touchEvent(&view, device.get()).press(0, p, &view); at = p; }
+        void move(QPoint p) { QTest::touchEvent(&view, device.get()).move(0, p, &view); at = p; }
+        void up() { QTest::touchEvent(&view, device.get()).release(0, at, &view); }
+        /// Up by 160 pixels in some 80 ms.
+        void flick()
+        {
+            down(QPoint(400, 450));
+            for (int i = 1; i <= 10; ++i) {
+                QTest::qWait(8);
+                move(QPoint(400, 450 - 16 * i));
+            }
+            up();
+        }
+        QPoint at;
+    };
+    static void tablet(DocumentViewport& view, QEvent::Type type, QPointF pos)
+    {
+        const bool down = type != QEvent::TabletRelease;
+        QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos,
+                        view.mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0, 0.0, 0,
+                        Qt::NoModifier, type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
+                        down ? Qt::LeftButton : Qt::NoButton);
+        QApplication::sendEvent(&view, &ev);
+    }
+    static QPointF shownPan(const DocumentViewport& view)
+    {
+        return view.isGestureActive() ? view.m_gesture.view.targetPan : view.panOffset();
+    }
+#endif
+
+    static bool testFlick()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        Finger finger(f);
+        const qreal start = f.view->panOffset().y();
+        finger.flick();
+        const qreal lifted = shownPan(*f.view).y();
+        // It may have coasted for a moment already
+        check(lifted > start + 159.9 && lifted < start + 220.0,
+              QStringLiteral("the page follows the finger: %1 to %2").arg(start).arg(lifted));
+        check(f.view->isGestureActive(), "and goes on");
+
+        QElapsedTimer t;
+        t.start();
+        qreal last = lifted;
+        int moves = 0;
+        struct Paints final : QObject {
+            int count = 0;
+            bool eventFilter(QObject*, QEvent* e) override
+            {
+                count += e->type() == QEvent::Paint ? 1 : 0;
+                return false;
+            }
+        } paints;
+        f.view->installEventFilter(&paints);
+        while (f.view->isGestureActive() && t.elapsed() < 3000) {
+            QTest::qWait(1);
+            const qreal y = shownPan(*f.view).y();
+            check(y >= last, "never back");
+            moves += y > last ? 1 : 0;
+            last = y;
+        }
+        // At 2 px/ms: 184 * (2 - 0.05) = 359 in 708 ms. How long the waits really
+        // took is not in the test's hands.
+        const qreal way = f.view->panOffset().y() - lifted;
+        check(way > 120.0 && way < 450.0, QStringLiteral("coasted by %1").arg(way));
+        check(t.elapsed() > 350 && t.elapsed() < 1200,
+              QStringLiteral("for %1 ms").arg(t.elapsed()));
+        check(moves > 10, QStringLiteral("in %1 steps").arg(moves));
+        // Qt doesn't hold a widget back that asks for a repaint in each one
+        const qreal refreshes = t.elapsed() * f.view->screen()->refreshRate() / 1000.0;
+        check(paints.count < 1.1 * refreshes + 4,
+              QStringLiteral("%1 paints in %2 refreshes").arg(paints.count).arg(refreshes));
+        const QPointF rest = f.view->panOffset();
+        QTest::qWait(100);
+        check(!f.view->isGestureActive() && f.view->panOffset() == rest, "and stays there");
+
+        // Held still before it lifts
+        finger.down(QPoint(400, 450));
+        for (int i = 1; i <= 5; ++i) {
+            QTest::qWait(8);
+            finger.move(QPoint(400, 450 - 16 * i));
+        }
+        QTest::qWait(150);
+        finger.up();
+        check(!f.view->isGestureActive(), "a finger that rested does not flick");
+        check(near(f.view->panOffset().y(), rest.y() + 80.0),
+              QStringLiteral("the page stays below it: %1 to %2")
+                  .arg(rest.y()).arg(f.view->panOffset().y()));
+#endif
+        return true;
+    }
+
+    static bool testFlickInterrupted()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        const auto coasting = [](Fixture& f, Finger& finger) {
+            finger.flick();
+            QTest::qWait(60);
+            check(f.view->isGestureActive(), "it coasts");
+        };
+        {
+            // The pen writes where it touches the page, and the page holds still
+            Fixture f;
+            Finger finger(f);
+            f.view->setCurrentTool(ToolType::Pen);
+            coasting(f, finger);
+            const QPointF pan = shownPan(*f.view);
+            const QPointF pen(300, 300);
+            tablet(*f.view, QEvent::TabletPress, pen);
+            check(!f.view->isGestureActive(), "the pen stops the page");
+            for (int i = 1; i <= 5; ++i) {
+                tablet(*f.view, QEvent::TabletMove, pen + QPointF(4 * i, 0));
+                QTest::qWait(10);
+            }
+            tablet(*f.view, QEvent::TabletRelease, pen + QPointF(20, 0));
+            QTest::qWait(50);
+            check(QLineF(f.view->panOffset(), pan).length() < 60.0,
+                  QStringLiteral("where it was: %1, not %2").arg(str(f.view->panOffset()), str(pan)));
+            int strokes = 0;
+            for (int i = 0; i < f.doc->pageCount(); ++i) {
+                for (const VectorStroke& s : f.doc->page(i)->activeLayer()->strokes()) {
+                    ++strokes;
+                    const QPointF at = f.view->documentToViewport(f.view->pagePosition(i)
+                                                                  + s.points.first().pos);
+                    check(QLineF(at, pen).length() < 1.0,
+                          QStringLiteral("the stroke is at %1, the pen was at %2").arg(str(at), str(pen)));
+                }
+            }
+            check(strokes == 1, QStringLiteral("%1 strokes").arg(strokes));
+        }
+        const auto goesTo = [&](const QString& what, const std::function<void(Fixture&)>& go) {
+            // Without a flick before it, and with one
+            Fixture still;
+            Finger finger(still);
+            go(still);
+            const QPointF there = still.view->panOffset();
+            still.view->setZoomLevel(1.0);
+            still.view->setPanOffset(QPointF());
+            coasting(still, finger);
+            go(still);
+            QTest::qWait(60);
+            check(!still.view->isGestureActive(), what + QStringLiteral(" stops the page"));
+            check(near(still.view->panOffset().y(), there.y()),
+                  QStringLiteral("%1 goes to %2, not %3")
+                      .arg(what, str(there), str(still.view->panOffset())));
+        };
+        goesTo(QStringLiteral("a page jump"), [](Fixture& f) { f.view->scrollToPage(3); });
+        goesTo(QStringLiteral("the scroll bar"),
+               [](Fixture& f) { f.view->setVerticalScrollFraction(0.7); });
+        goesTo(QStringLiteral("a link"), [](Fixture& f) {
+            f.view->scrollToPositionOnPage(2, QPointF(-1, 0.5));
+        });
+        {
+            Fixture f;
+            Finger finger(f);
+            coasting(f, finger);
+            const qreal pan = shownPan(*f.view).y();
+            wheel(*f.view, QPoint(0, 120));  // back by s_wheelScrollSpeed
+            QTest::qWait(60);
+            check(!f.view->isGestureActive() && f.view->panOffset().y() < pan + 60.0,
+                  "the wheel stops it");
+        }
+        {
+            // Another document in the same view
+            Fixture f;
+            Finger finger(f);
+            coasting(f, finger);
+            std::unique_ptr<Document> other = Document::createNew(QStringLiteral("Other"));
+            while (other->pageCount() < 5) {
+                other->addPage();
+            }
+            f.view->setDocument(other.get());
+            QTest::qWait(60);
+            check(!f.view->isGestureActive(), "another document stops it");
+            const QPointF pan = f.view->panOffset();
+            f.view->setDocument(f.doc.get());
+            f.view->setDocument(other.get());  // now with nothing going on
+            QTest::qWait(60);
+            check(f.view->panOffset() == pan,
+                  QStringLiteral("and opens where it should: %1, not %2")
+                      .arg(str(f.view->panOffset()), str(pan)));
+            f.view->setDocument(f.doc.get());
+        }
+        {
+            // A second touch holds the page
+            Fixture f;
+            Finger finger(f);
+            coasting(f, finger);
+            finger.down(QPoint(400, 300));
+            const QPointF pan = shownPan(*f.view);
+            QTest::qWait(60);
+            check(shownPan(*f.view) == pan, "a finger holds it");
+            finger.up();
+            check(!f.view->isGestureActive(), "and lets it rest");
+        }
 #endif
         return true;
     }

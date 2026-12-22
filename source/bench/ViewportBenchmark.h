@@ -57,6 +57,9 @@ int runScaling(const QString& outDir, const QString& label);
 /// measures a pen instead: 4 s of words, and 4 s of one long stroke.
 /// "object", "resize" and "select" drag an image, the edge of a text box ("objects")
 /// or a lasso selection, and say how long picking it up and putting it down take.
+/// "fling" flicks the page with real touch events, up and down in turns, and says
+/// how evenly it coasts: how far each shown frame is off from where the page should
+/// be at that moment.
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland
 /// wp_presentation feedback (whether and when the compositor displayed each

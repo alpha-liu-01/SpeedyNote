@@ -9,6 +9,7 @@
 // the renderer, so nothing here depends on it.
 // ============================================================================
 
+#include "PanMomentum.h"
 #include "ViewportCamera.h"
 #include "../core/Document.h"
 #include "../core/Page.h"
@@ -43,6 +44,8 @@ public:
             {"page gap and mode invalidate", testGapAndModeInvalidate},
             {"incremental layout equals full rebuild", testIncrementalLayoutMatchesFull},
             {"gesture frame matches the applied view", testGestureFrameMatchesResult},
+            {"coasting: the same way at every frame rate", testMomentum},
+            {"flick speed: bunched, sparse and stopped fingers", testFlickVelocity},
         };
         int passed = 0;
         int failed = 0;
@@ -564,6 +567,125 @@ private:
             inc.invalidateLayoutFrom(doc->pageCount());
             compare(QStringLiteral("remove last"));
         }
+        return true;
+    }
+
+    static bool testMomentum()
+    {
+        const QPointF velocity(0.6, -1.8);
+        // As the 16 ms timer before R5 did it
+        QPointF timer, v = velocity;
+        QVector<QPointF> timerWay;
+        for (;;) {
+            v *= 0.92;
+            if (std::hypot(v.x(), v.y()) < PanMomentum::MIN_VELOCITY) {
+                break;
+            }
+            timerWay.append(timer += v * 16.0);
+        }
+        // Frames of 60, 90, 120 and 144 Hz, of a slow device, and any others
+        QRandomGenerator rng(5);
+        const QVector<std::pair<QString, std::function<qreal()>>> screens = {
+            {QStringLiteral("60 Hz"), [] { return 1000.0 / 60; }},
+            {QStringLiteral("90 Hz"), [] { return 1000.0 / 90; }},
+            {QStringLiteral("120 Hz"), [] { return 1000.0 / 120; }},
+            {QStringLiteral("144 Hz"), [] { return 1000.0 / 144; }},
+            {QStringLiteral("20 Hz"), [] { return 50.0; }},
+            {QStringLiteral("60 Hz, some missed"), [&] { return (1 + rng.bounded(3)) * 1000.0 / 60; }},
+            {QStringLiteral("any"), [&] { return rng.bounded(40.0); }},
+        };
+        QPointF end;
+        qreal duration = 0.0;
+        for (const auto& [name, next] : screens) {
+            PanMomentum m;
+            check(m.start(velocity), name + QStringLiteral(": starts"));
+            QPointF pan;
+            qreal ms = 0.0;
+            bool forward = true;
+            while (m.active() && ms < 5000.0) {
+                const qreal dt = next();
+                const QPointF step = m.advance(dt);
+                forward = forward && QPointF::dotProduct(step, velocity) >= 0.0;
+                pan += step;
+                ms += dt;
+            }
+            check(forward, name + QStringLiteral(": never backwards"));
+            check(m.advance(16.0).isNull(), name + QStringLiteral(": at rest it stays there"));
+            if (duration == 0.0) {
+                end = pan;
+                duration = ms;
+            }
+            check(near(pan.x(), end.x()) && near(pan.y(), end.y()),
+                  QStringLiteral("%1: ends at %2, not %3").arg(name, str(pan), str(end)));
+            check(std::abs(ms - duration) < 51.0,
+                  QStringLiteral("%1: takes %2 ms, not %3").arg(name).arg(ms).arg(duration));
+        }
+        // The timer dropped its last, too slow step
+        check(QLineF(end, timer).length() < 16.0 * PanMomentum::MIN_VELOCITY,
+              QStringLiteral("ends at %1, the timer at %2").arg(str(end), str(timer)));
+        PanMomentum m;
+        m.start(velocity);
+        QPointF pan;
+        for (int i = 0; i < timerWay.size(); ++i) {
+            pan += m.advance(16.0);
+            check(QLineF(pan, timerWay[i]).length() < 1e-3,
+                  QStringLiteral("at %1 ms at %2, the timer at %3")
+                      .arg(16 * (i + 1)).arg(str(pan), str(timerWay[i])));
+        }
+
+        check(!m.start(QPointF(0.03, 0.03)) && !m.active(), "too slow to coast");
+        check(m.advance(16.0).isNull(), "and does not move");
+        m.start(velocity);
+        check(m.advance(-5.0).isNull(), "a clock that goes back moves nothing");
+        PanMomentum other;
+        other.start(velocity);
+        check(near(m.advance(3000.0).y(), other.advance(100.0).y()) && m.active(),
+              "a stall continues the movement");
+        m.stop();
+        check(!m.active() && m.advance(16.0).isNull(), "stopped");
+        return true;
+    }
+
+    static bool testFlickVelocity()
+    {
+        // Two pixels per ms upwards. What time each event has is up to the caller.
+        const auto flick = [](int count, qreal hz, const std::function<qint64(qreal)>& stamp) {
+            FlickVelocity f;
+            for (int i = 0; i < count; ++i) {
+                const qreal t = i * 1000.0 / hz;
+                f.add(1000 + stamp(t), QPointF(0, -2.0 * t));
+            }
+            return -f.at(1000 + stamp((count - 1) * 1000.0 / hz) + 2).y();
+        };
+        const auto exact = [](qreal t) { return qRound64(t); };
+        // Read once per frame, 1 ms after another: what the GUI thread sees while it draws
+        const auto bunched = [](qreal frame) {
+            return [frame](qreal t) { return qint64(std::ceil(t / frame) * frame + std::fmod(t, frame) / 8); };
+        };
+        for (const qreal hz : {60.0, 120.0, 240.0, 480.0}) {
+            const int count = int(0.15 * hz);
+            const qreal fine = flick(count, hz, exact);
+            check(std::abs(fine - 2.0) < 0.1, QStringLiteral("%1 Hz: %2").arg(hz).arg(fine));
+            for (const qreal frame : {16.7, 33.3}) {
+                const qreal v = flick(count, hz, bunched(frame));
+                check(v > 1.3 && v < 3.0,
+                      QStringLiteral("%1 Hz in bunches of %2 ms: %3").arg(hz).arg(frame).arg(v));
+            }
+        }
+        FlickVelocity f;
+        check(f.at(1000).isNull(), "no finger, no speed");
+        f.add(1000, QPointF(0, 0));
+        check(f.at(1001).isNull(), "a tap has none");
+        f.add(1000, QPointF(0, -8));
+        check(f.at(1001).isNull(), "nor two places at one time");
+        f.add(1008, QPointF(0, -16));
+        check(near(f.at(1009).y(), -2.0), "a short flick counts");
+        check(f.at(1400).isNull(), "a finger that rests before it lifts");
+        f.add(1400, QPointF(0, -17));
+        f.add(1408, QPointF(0, -17));
+        check(near(f.at(1410).y(), 0.0), "what was before the rest is forgotten");
+        f.clear();
+        check(f.at(1410).isNull(), "cleared");
         return true;
     }
 };

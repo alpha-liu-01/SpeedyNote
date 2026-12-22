@@ -5,7 +5,7 @@
 #include <QLineF>
 #include <QDateTime>
 #include <QDebug>
-#include <cmath>  // For std::sqrt, std::abs
+#include <cmath>  // For std::abs
 
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
@@ -112,25 +112,26 @@ bool getNativeTouchPositions(QPointF& pos1, QPointF& pos2)
 }  // anonymous namespace
 #endif  // Q_OS_IOS
 
+/// When the finger was there, in ms. Only differences count.
+static qint64 eventTime(const QTouchEvent* event)
+{
+    const qint64 stamp = qint64(event->timestamp());
+    return stamp > 0 ? stamp : QDateTime::currentMSecsSinceEpoch();
+}
+
 // ===== Constructor =====
 
 TouchGestureHandler::TouchGestureHandler(DocumentViewport* viewport, QObject* parent)
     : QObject(parent)
     , m_viewport(viewport)
 {
-    // Inertia animation timer
-    m_inertiaTimer = new QTimer(this);
-    m_inertiaTimer->setTimerType(Qt::PreciseTimer);
-    connect(m_inertiaTimer, &QTimer::timeout, this, &TouchGestureHandler::onInertiaFrame);
 }
 
-TouchGestureHandler::~TouchGestureHandler()
+TouchGestureHandler::~TouchGestureHandler() = default;
+
+bool TouchGestureHandler::isActive() const
 {
-    // Stop inertia timer to prevent callbacks after destruction
-    if (m_inertiaTimer) {
-        m_inertiaTimer->stop();
-        m_inertiaTimer->disconnect();
-    }
+    return m_panActive || m_pinchActive || m_viewport->isCoasting();
 }
 
 // ===== Reset =====
@@ -141,13 +142,8 @@ void TouchGestureHandler::reset()
     qDebug() << "[TouchGestureHandler] reset() called"
              << "panActive:" << m_panActive
              << "pinchActive:" << m_pinchActive
-             << "inertiaActive:" << (m_inertiaTimer && m_inertiaTimer->isActive());
+             << "coasting:" << m_viewport->isCoasting();
 #endif
-    
-    // Stop inertia timer
-    if (m_inertiaTimer && m_inertiaTimer->isActive()) {
-        m_inertiaTimer->stop();
-    }
     
     // Clear gesture state (don't call endTouchPan/endTouchPinch as viewport may be in invalid state)
     m_panActive = false;
@@ -162,9 +158,7 @@ void TouchGestureHandler::reset()
     m_zoomActivated = false;
     m_smoothedScale = 1.0;
     
-    // Clear velocity samples
-    m_velocitySamples.clear();
-    m_inertiaVelocity = QPointF();
+    m_flick.clear();
     
     // Clear tracking state
     m_activeTouchPoints = 0;
@@ -184,17 +178,12 @@ void TouchGestureHandler::setMode(TouchGestureMode mode)
         return;
     }
     
-    // Stop inertia timer if running (critical: must happen before mode change)
-    // Without this, inertia would continue even after mode changes to Disabled
-    if (m_inertiaTimer && m_inertiaTimer->isActive()) {
-        m_inertiaTimer->stop();
-        m_viewport->endPanGesture();
-        m_velocitySamples.clear();
-    }
+    // A flicked page must not coast on in the new mode
+    m_viewport->stopCoasting();
     
     // End any active gesture when mode changes
     if (m_panActive) {
-        endTouchPan(false);  // No inertia when mode changes
+        endTouchPan();
     }
     if (m_pinchActive) {
         endTouchPinch();
@@ -277,12 +266,6 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
         m_lastTouchPositions.clear();
         m_touchIdLastSeenTime.clear();
         m_activeTouchPoints = 0;
-        
-        // Stop inertia if running (must happen first)
-        if (m_inertiaTimer && m_inertiaTimer->isActive()) {
-        m_inertiaTimer->stop();
-            m_velocitySamples.clear();
-        }
         
         // Clear handler's gesture flags
         m_panActive = false;
@@ -413,13 +396,6 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
     }
 #endif
     
-    // ===== Interrupt inertia on any new touch =====
-    if (event->type() == QEvent::TouchBegin && m_inertiaTimer->isActive()) {
-        m_inertiaTimer->stop();
-        m_viewport->endPanGesture();  // Finalize the inertia pan
-        m_velocitySamples.clear();
-    }
-    
     // ===== TouchBegin =====
     if (event->type() == QEvent::TouchBegin) {
 #ifdef SPEEDYNOTE_DEBUG
@@ -436,8 +412,8 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             m_pinchActive = false;  // Ensure clean state
             
             // Start velocity tracking
-            m_velocitySamples.clear();
-            m_velocityTimer.start();
+            m_flick.clear();
+            m_flick.add(eventTime(event), m_lastPos);
             
             // Begin deferred pan gesture (captures frame for smooth scrolling)
             m_viewport->beginPanGesture();
@@ -477,7 +453,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             
             // Suspend any active gesture (will resume if fingers reduce)
             if (m_panActive) {
-                endTouchPan(false);
+                endTouchPan();
             }
             if (m_pinchActive) {
                 endTouchPinch();
@@ -500,7 +476,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
     
             // Suspend any active gesture while 3+ fingers are down
             if (m_panActive) {
-                endTouchPan(false);
+                endTouchPan();
             }
             if (m_pinchActive) {
                 endTouchPinch();
@@ -550,8 +526,8 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             m_lastPos = SN_TP_POS(point);
             m_panActive = true;
             
-            m_velocitySamples.clear();
-            m_velocityTimer.start();
+            m_flick.clear();
+            m_flick.add(eventTime(event), m_lastPos);
             m_viewport->beginPanGesture();
             
             event->accept();
@@ -573,20 +549,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             QPointF currentPos = SN_TP_POS(point);
             QPointF delta = currentPos - m_lastPos;
             
-            // Track velocity for inertia (pixels per ms, negated for correct direction)
-            qint64 elapsed = m_velocityTimer.elapsed();
-            if (elapsed > 0) {
-                // Negate velocity to match pan direction convention
-                // Y-axis only mode: zero out X velocity
-                qreal vx = (m_mode == TouchGestureMode::YAxisOnly) ? 0.0 : -delta.x() / elapsed;
-                qreal vy = -delta.y() / elapsed;
-                
-                m_velocitySamples.append(QPointF(vx, vy));
-                if (m_velocitySamples.size() > MAX_VELOCITY_SAMPLES) {
-                    m_velocitySamples.removeFirst();
-                }
-                m_velocityTimer.restart();
-            }
+            m_flick.add(eventTime(event), currentPos);
             
             // Convert pixel delta to document coords and NEGATE
             // When finger moves UP (negative delta.y), we want content to move UP
@@ -615,16 +578,11 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
                      << "trackedIds:" << m_trackedTouchIds.size()
                      << "viewportGestureActive:" << m_viewport->isGestureActive();
 #endif
-            // Stop any running inertia first
-            if (m_inertiaTimer->isActive()) {
-                m_inertiaTimer->stop();
-                m_viewport->endPanGesture();
-                m_velocitySamples.clear();
-            }
+            m_viewport->stopCoasting();
             
             // Transition from pan to pinch
             if (m_panActive) {
-                endTouchPan(false);  // No inertia when transitioning to pinch
+                endTouchPan();
             }
             
             const auto& p1 = *activePoints[0];
@@ -791,8 +749,9 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
                 
         // TG.2.3: End pan gesture
         if (m_panActive) {
-            // Start inertia only on normal end (not cancel)
-            endTouchPan(event->type() != QEvent::TouchCancel);
+            // Coast on only after a normal end (not a cancel)
+            endTouchPan(event->type() == QEvent::TouchCancel ? QPointF()
+                                                             : m_flick.at(eventTime(event)));
         }
         
         if (m_pinchActive) {
@@ -833,46 +792,24 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
 
 // ===== Gesture End Helpers =====
 
-void TouchGestureHandler::endTouchPan(bool startInertia)
+void TouchGestureHandler::endTouchPan(QPointF velocity)
 {
     if (!m_panActive) {
         return;
     }
     
     m_panActive = false;
+    m_flick.clear();
     
-    // TG.3: Calculate average velocity and potentially start inertia
-        if (startInertia && !m_velocitySamples.isEmpty()) {
-        // Calculate average velocity from recent samples (pixels per ms)
-            QPointF avgVelocity(0, 0);
-        for (const QPointF& velocity : m_velocitySamples) {
-            avgVelocity += velocity;
-            }
-            avgVelocity /= m_velocitySamples.size();
-            
-        // Convert velocity from pixels/ms to document coords/ms
-        m_inertiaVelocity = avgVelocity / m_viewport->zoomLevel();
-        
-        // Y-axis only mode: zero out X inertia
-        if (m_mode == TouchGestureMode::YAxisOnly) {
-            m_inertiaVelocity.setX(0);
-        }
-        
-        // Check minimum velocity threshold (in document coords/ms)
-        qreal speed = std::sqrt(m_inertiaVelocity.x() * m_inertiaVelocity.x() +
-                                m_inertiaVelocity.y() * m_inertiaVelocity.y());
-            
-            if (speed > INERTIA_MIN_VELOCITY) {
-            // Start inertia animation (keep using deferred pan)
-            m_inertiaTimer->start(INERTIA_INTERVAL_MS);
-            m_velocitySamples.clear();
-            return;  // Don't end pan gesture yet - inertia will use it
-            }
-        }
-        
-    // No inertia - end pan gesture immediately
-        m_viewport->endPanGesture();
-    m_velocitySamples.clear();
+    // The page follows the finger, so the pan goes the other way. In document
+    // units, as the pan is.
+    velocity = -velocity / m_viewport->zoomLevel();
+    if (m_mode == TouchGestureMode::YAxisOnly) {
+        velocity.setX(0);
+    }
+
+    // Ends the pan, now or when the page has come to rest
+    m_viewport->coastPanGesture(velocity);
 }
 
 void TouchGestureHandler::endTouchPinch()
@@ -892,30 +829,6 @@ void TouchGestureHandler::on3FingerTap()
     #endif
 }
 
-// ===== Inertia Animation =====
-
-void TouchGestureHandler::onInertiaFrame()
-{
-    // Apply friction to velocity
-    m_inertiaVelocity *= INERTIA_FRICTION;
-    
-    // Check if velocity is below threshold
-    qreal speed = std::sqrt(m_inertiaVelocity.x() * m_inertiaVelocity.x() + 
-                            m_inertiaVelocity.y() * m_inertiaVelocity.y());
-    
-    if (speed < INERTIA_MIN_VELOCITY) {
-        // Stop inertia animation
-        m_inertiaTimer->stop();
-        m_viewport->endPanGesture();
-        m_velocitySamples.clear();
-        return;
-    }
-    
-    // Apply velocity as pan delta (velocity is in doc coords per ms, interval is in ms)
-    QPointF panDelta = m_inertiaVelocity * INERTIA_INTERVAL_MS;
-    m_viewport->updatePanGesture(panDelta);
-}
-
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
 // ===== Native Platform Two-Finger Gesture Handler =====
 
@@ -929,15 +842,10 @@ bool TouchGestureHandler::handleTwoFingerGestureNative(QTouchEvent* event,
     if (!m_pinchActive) {
         // Transition from pan to pinch (or start fresh pinch)
         if (m_panActive) {
-            endTouchPan(false);  // No inertia when transitioning
+            endTouchPan();
         }
         
-        // Stop inertia if running
-        if (m_inertiaTimer && m_inertiaTimer->isActive()) {
-            m_inertiaTimer->stop();
-            m_viewport->endPanGesture();
-            m_velocitySamples.clear();
-        }
+        m_viewport->stopCoasting();
         
         m_pinchActive = true;
         m_pinchStartDistance = distance;
