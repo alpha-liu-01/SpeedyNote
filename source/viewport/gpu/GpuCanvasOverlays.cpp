@@ -216,6 +216,8 @@ void GpuCanvasRenderer::addOverlays(const OverlayList& items, int begin, int end
         const OverlayItem& item = items.at(i);
         if (item.kind == OverlayItem::Kind::Strokes) {
             addSelectedStrokes(item, toPixels);
+        } else if (item.kind == OverlayItem::Kind::Object) {
+            addLiftedObject(item, toPixels);
         } else if (!addShapes(item, item.transform * toPixels)) {
             addLabel(item, item.transform * toPixels);
         }
@@ -322,7 +324,7 @@ bool GpuCanvasRenderer::addShapes(const OverlayItem& item, const QTransform& t)
     }
     case Kind::Text:
     case Kind::Pixmap:   // see wantsOverlayPixmaps()
-    case Kind::Object:   // only comes with a snapshot
+    case Kind::Object:
     case Kind::Strokes:
         break;
     }

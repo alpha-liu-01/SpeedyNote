@@ -167,6 +167,10 @@ It can ship before any GPU work.
 - **Overlays on the GPU (built in R4)** are geometry: boxes, circles and dashed lines share one shader and are
   sent again with each frame, and selected strokes are meshed once and then moved by a matrix. A GPU renderer asks for
   them that way (`CanvasRenderer::wantsOverlayPixmaps`); the CPU keeps its pixmap caches.
+- **Dragging on the GPU (built in R4)** takes no snapshot of the canvas. Selected strokes are drawn with a transform.
+  Objects leave their page as soon as they have moved, and are drawn over the canvas until they are put down, so they can
+  go to another page or out of the view of their own. A text box that is resized is laid out anew once per frame; where
+  painting it takes more than 4 ms, it is painted smaller and stretched until the pen rests.
 - **Zooming out (built in R4).** The GPU canvas shows at most 5 edgeless tiles along the longer side of the view, 36
   in all; the CPU canvas, which keeps a picture of each, 2. No more than 100 tiles stay loaded. The budget is
   200,000 ink vertices on the screen (a Mali-T860 is below 60 fps from about there); the debug overlay tells when a view

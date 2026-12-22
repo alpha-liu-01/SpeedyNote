@@ -183,6 +183,15 @@ private:
     /// P1: the path, drawn incrementally at viewport resolution
     LassoPathCache m_lassoPathCache;
 
+    /// The selected strokes before startSelectionTransform() moved their points,
+    /// and since: a GPU has triangles of the first and only needs to move them.
+    /// Any other change to them leaves @p after behind, and this has no use then.
+    struct MovedStrokes {
+        QVector<VectorStroke> before, after;
+        QPointF by;
+    };
+    MovedStrokes m_movedStrokes;
+
     // ----- P3: the selected strokes, rendered once per zoom -----
     QPixmap m_selectionStrokeCache;      ///< Strokes rendered at identity transform
     bool m_selectionCacheDirty = true;

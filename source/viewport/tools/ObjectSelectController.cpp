@@ -206,6 +206,8 @@ void ObjectSelectController::press(const PointerEvent& pe)
             m_hasResizeTextBoxState = false;
             m_textBoxResizeActivated = false;
             m_textBoxResizeChanged = false;
+            m_waitingResize.reset();
+            m_resizeStepShown = true;
             if (obj->type() == QLatin1String("textbox")
                 && (handle == HandleHit::Left || handle == HandleHit::Right)) {
                 auto* textBox = static_cast<TextBoxObject*>(obj);
@@ -430,17 +432,17 @@ void ObjectSelectController::move(const PointerEvent& pe)
     
     // Phase O3.1.3: Handle resize drag
     if (m_isResizingObject) {
-        // Phase O4.1.3: Throttle ALL resize/rotate processing to ~60fps
-        // This prevents excessive computation, not just excessive repaints
-        if (m_dragUpdateTimer.isValid() && 
-            m_dragUpdateTimer.elapsed() < DRAG_UPDATE_INTERVAL_MS) {
-            return;  // Skip this event entirely - too soon since last update
+        // Phase O4.1.3: Throttle ALL resize/rotate processing, because a step
+        // can lay out text: to one per frame, or to ~60fps with a snapshot
+        m_waitingResize = pe.viewportPos;
+        if (m_services.overlaysAsGeometry()
+                ? !m_resizeStepShown
+                : m_dragUpdateTimer.isValid()
+                    && m_dragUpdateTimer.elapsed() < DRAG_UPDATE_INTERVAL_MS) {
+            return;  // The next step, the next frame or the release applies it
         }
         m_dragUpdateTimer.restart();
-        
-        // Calculate new size based on handle being dragged
-        updateObjectResize(pe.viewportPos);
-        m_services.requestRepaint();
+        applyWaitingResize();
         return;
     }
     
@@ -505,6 +507,7 @@ void ObjectSelectController::release(const PointerEvent& pe)
     
     // Phase O3.1.3: Finalize resize/rotate operation
     if (m_isResizingObject) {
+        applyWaitingResize();
         InsertedObject* obj = m_selectedObjects.isEmpty() ? nullptr : m_selectedObjects.first();
         // Check if any transform property changed (position, size, or rotation)
         bool changed = m_hasResizeTextBoxState
@@ -783,7 +786,22 @@ void ObjectSelectController::contributeOverlays(OverlayList& out, OverlaySlot sl
     if (slot == OverlaySlot::Selection
         && (m_services.currentTool() == ToolType::ObjectSelect || !m_selectedObjects.isEmpty())
         && !m_skipSelectedObjectRendering) {
-        addObjectSelectionOverlays(out);
+        if (selectionIsLifted()) {
+            addSelectedObjectsOverlays(out);
+        } else {
+            addObjectSelectionOverlays(out);
+        }
+    }
+    if (slot == OverlaySlot::Selection && m_isResizingObject && !m_resizeStepShown) {
+        m_resizeStepShown = true;
+        if (m_waitingResize) {
+            // Not here: laying out text and moving bars has no place in a paint
+            QTimer::singleShot(0, m_services.hostWidget(), [this] {
+                if (m_waitingResize && m_isResizingObject) {
+                    applyWaitingResize();
+                }
+            });
+        }
     }
 }
 
@@ -1114,6 +1132,7 @@ void ObjectSelectController::cancelObjectPointerGesture()
     m_textBoxResizeChanged = false;
     m_objectOriginalPositions.clear();
     m_objectOriginalPageIndices.clear();
+    m_waitingResize.reset();
     m_objectDragBackgroundSnapshot = QPixmap();
     m_dragObjectRenderedCache = QPixmap();
     m_services.abortPointerSequence();
@@ -1230,8 +1249,9 @@ void ObjectSelectController::updateObjectDrag(const QPointF& totalDelta)
     
     // Phase O4.1.3: Throttle updates to ~60fps
     // High-DPI mice/tablets can send 100s of events per second.
-    // Only trigger repaint if enough time has passed since last update.
-    if (!m_dragUpdateTimer.isValid() || 
+    // Only trigger repaint if enough time has passed since last update. A
+    // canvas with a surface does that itself: one frame per refresh.
+    if (m_services.overlaysAsGeometry() || !m_dragUpdateTimer.isValid() ||
         m_dragUpdateTimer.elapsed() >= DRAG_UPDATE_INTERVAL_MS) {
         m_dragUpdateTimer.restart();
         m_services.requestRepaint();
@@ -3426,8 +3446,9 @@ bool ObjectSelectController::contributeSnapshotFrame(SnapshotFrame& snapshot, Ov
 
 void ObjectSelectController::contributeSceneExclusions(CanvasScene& scene) const
 {
-    // Selected objects are left out while a drag background is captured (O4.1)
-    if (!m_skipSelectedObjectRendering) {
+    // Selected objects are left out while a drag background is captured (O4.1),
+    // and while addSelectedObjectsOverlays() draws them over the canvas
+    if (!m_skipSelectedObjectRendering && !selectionIsLifted()) {
         return;
     }
     scene.excludeSelectedObjects = true;
@@ -3435,8 +3456,41 @@ void ObjectSelectController::contributeSceneExclusions(CanvasScene& scene) const
         if (obj) {
             scene.excludedObjectIds.insert(obj->id);
         }
-        scene.excludedObjects.append(obj);
+        scene.excludedObjects.insert(obj);
     }
+}
+
+bool ObjectSelectController::selectionIsLifted() const
+{
+    // With a snapshot contributeSnapshotFrame() has them. Before they moved, they
+    // stay under what is drawn on them: a tap must not flash an image over its
+    // annotations.
+    if (!m_objectDragBackgroundSnapshot.isNull() || m_selectedObjects.isEmpty()
+        || m_host.inlineEditActive()) {
+        return false;
+    }
+    if (m_isResizingObject) {
+        const InsertedObject* obj = m_selectedObjects.first();
+        return obj && (obj->position != m_resizeOriginalPosition
+                       || obj->size != m_resizeOriginalSize
+                       || obj->rotation != m_resizeOriginalRotation);
+    }
+    return m_isDraggingObjects
+        && std::any_of(m_selectedObjects.cbegin(), m_selectedObjects.cend(),
+                       [this](const InsertedObject* obj) {
+                           return obj && m_objectOriginalPositions.value(obj->id, obj->position)
+                                             != obj->position;
+                       });
+}
+
+void ObjectSelectController::applyWaitingResize()
+{
+    if (m_waitingResize && m_isResizingObject) {
+        updateObjectResize(*m_waitingResize);
+        m_resizeStepShown = false;
+        m_services.requestRepaint();
+    }
+    m_waitingResize.reset();
 }
 
 // Phase O4.1: Object drag/resize performance. Same pattern as
@@ -3501,6 +3555,11 @@ void ObjectSelectController::cacheSelectedObjectsForDrag()
         }
     }
     
+    if (m_objectDragBackgroundSnapshot.isNull()) {
+        m_dragObjectRenderedCache = QPixmap();  // only goes with a snapshot
+        return;
+    }
+
     // The object alone, unrotated, at the current zoom (BF-Rotation: the
     // drag overlay applies the rotation)
     m_dragObjectRenderedCache =
@@ -3872,8 +3931,16 @@ void ObjectSelectController::addSelectedObjectsOverlays(OverlayList& out)
         // Multi-selection or no cache: the objects themselves
         if (m_selectedObjects.isEmpty()) return;
 
-        for (InsertedObject* obj : m_selectedObjects) {
-            if (!obj || !obj->visible) continue;
+        // In the order they have on a page, not the one they were selected in
+        QList<InsertedObject*> objects = m_selectedObjects;
+        objects.removeAll(nullptr);
+        std::stable_sort(objects.begin(), objects.end(),
+                         [](const InsertedObject* a, const InsertedObject* b) {
+                             return std::pair(a->getLayerAffinity(), a->zOrder)
+                                 < std::pair(b->getLayerAffinity(), b->zOrder);
+                         });
+        for (InsertedObject* obj : std::as_const(objects)) {
+            if (!obj->visible) continue;
 
             // BF.4: the page/tile ORIGIN only; render() applies obj->position
             // (the locator never loads a page or tile)

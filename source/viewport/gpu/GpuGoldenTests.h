@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -191,6 +192,7 @@ private:
         ok &= objectLoadingTest(canvas);
         ok &= objectLayoutTest(canvas);
         ok &= objectBudgetTest(canvas);
+        ok &= liftedTest(canvas);
         ok &= tileEdgeTest(canvas);
         ok &= selectionTest(canvas);
         ok &= overlayTest(canvas);
@@ -2193,6 +2195,165 @@ private:
         printf("  %s with room for two pictures, the next one is ready ahead\n",
                ready ? "PASS" : "FAIL");
         return ready;
+    }
+
+    /// Objects while they are dragged: over the canvas, but nothing else about them
+    /// changes, and no picture is made again.
+    static bool liftedTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        const auto check = [&ok](bool pass, const QString& what) {
+            printf("  %s lifted: %s\n", pass ? "PASS" : "FAIL", qPrintable(what));
+            ok &= pass;
+        };
+        const auto onlyObjects = [](OverlayList& items) {
+            items.removeIf([](const OverlayItem& item) {
+                return item.kind != OverlayItem::Kind::Object;
+            });
+        };
+        const QPointF moved(37.3, 21.7);
+        for (const auto& [name, zoom, edgeless, turned] :
+             {std::tuple{"lifted_page", 1.0, false, false},
+              std::tuple{"lifted_page_160", 1.6, false, false},
+              std::tuple{"lifted_page_50", 0.5, false, false},
+              std::tuple{"lifted_tiles", 1.0, true, false},
+              std::tuple{"lifted_tiles_113", 1.13, true, false},
+              std::tuple{"lifted_turned", 1.0, false, true}}) {
+            const Scene s = turned ? turnedScene(name, zoom) : objectScene(name, zoom, edgeless);
+            s.view->setPanOffset(s.view->panOffset() + QPointF(0.37, 0.71));
+            // Without ink, on top of everything looks like on the page
+            ObjectSelectController& tool = *s.view->m_objectTool;
+            QList<InsertedObject*> objects;
+            for (Page* page : edgeless ? tilesOf(*s.doc) : QVector<Page*>{s.doc->page(0)}) {
+                for (int i = 0; i < page->layerCount(); ++i) {
+                    page->layer(i)->clear();
+                }
+                for (const auto& object : page->objects) {
+                    objects.prepend(object.get());
+                }
+            }
+            GpuCanvasRenderer renderer;
+            ContentRenderer content(renderer);
+            content.changeOverlays = onlyObjects;
+            const QImage before = gpuFrame(canvas, content, *s.view);
+            const qint64 made = renderer.picturesMadeInFrames();
+            // Recognized text has its words at places of their own on the page
+            const auto ocr = std::count_if(objects.cbegin(), objects.cend(), [](const auto* o) {
+                return o->type() == QLatin1String("ocr_text");
+            });
+            const auto lift = [&](const QPointF& by) {
+                tool.m_selectedObjects = objects;
+                for (InsertedObject* object : std::as_const(objects)) {
+                    tool.m_objectOriginalPositions[object->id] = object->position - by;
+                }
+                tool.m_isDraggingObjects = true;
+            };
+            const auto putDown = [&] {
+                tool.m_isDraggingObjects = false;
+                tool.m_objectOriginalPositions.clear();
+                tool.m_selectedObjects.clear();
+            };
+            lift(moved);
+            int lifted = 0;
+            content.changeOverlays = [&](OverlayList& items) {
+                onlyObjects(items);
+                lifted = int(items.size());
+            };
+            const QImage inHand = gpuFrame(canvas, content, *s.view);
+            keepFrames(before, inHand, GpuGolden::compare(before, inHand, {QColor(Qt::white)}), name);
+            check(lifted > 5 && near(before, inHand, 1)
+                      && renderer.picturesMadeInFrames() == made,
+                  QStringLiteral("%1: taken, they stay where they are").arg(QLatin1String(name)));
+            for (InsertedObject* object : std::as_const(objects)) {
+                object->position += moved;
+            }
+            const QImage dragged = gpuFrame(canvas, content, *s.view);
+            putDown();
+            const QImage down = gpuFrame(canvas, content, *s.view);
+            check(dragged != inHand && near(dragged, down, 1),
+                  QStringLiteral("%1: put down, they stay where they were shown")
+                      .arg(QLatin1String(name)));
+            check(renderer.picturesMadeInFrames() <= made + ocr,
+                  QStringLiteral("%1: with the same pictures").arg(QLatin1String(name)));
+            renderer.releaseResources();
+        }
+
+        // Each step of a resize shows in its frame, although other pictures are
+        // made in the background
+        const Scene s = objectScene("lifted_resize", 1.0, false);
+        ObjectSelectController& tool = *s.view->m_objectTool;
+        TextBoxObject* text = nullptr;
+        for (const auto& object : s.doc->page(0)->objects) {
+            if (!text && object->type() == QLatin1String("textbox")) {
+                text = static_cast<TextBoxObject*>(object.get());
+            }
+        }
+        GpuCanvasRenderer renderer;
+        renderer.setBackground([] {});
+        const auto settle = [&] {
+            QElapsedTimer waited;
+            waited.start();
+            do {
+                QThread::msleep(5);
+                gpuFrame(canvas, renderer, *s.view);
+            } while ((renderer.needsFrame() || renderer.isPainting()
+                      || renderer.pendingLayers() > 0) && waited.elapsed() < 10'000);
+        };
+        settle();
+        tool.m_selectedObjects = {text};
+        tool.m_isResizingObject = true;
+        tool.m_resizeOriginalPosition = text->position;
+        tool.m_resizeOriginalSize = text->size;
+        tool.m_resizeOriginalRotation = text->rotation;
+        bool same = true;
+        renderer.setEditNs(1'000'000'000);
+        for (int i = 1; i <= 12; ++i) {
+            text->reflowToWidth(tool.m_resizeOriginalSize.width() - 5 * i);
+            const QImage step = gpuFrame(canvas, renderer, *s.view);
+            GpuCanvasRenderer fresh;
+            same &= tool.selectionIsLifted() && near(step, gpuFrame(canvas, fresh, *s.view), 1);
+            fresh.releaseResources();
+        }
+        check(same, QStringLiteral("a text box shows its new width at once"));
+
+        // Where that takes too long it is coarser, but there, and sharp in the end
+        settle();
+        renderer.setEditNs(1);
+        const QColor paper = Qt::white;
+        bool there = true, coarse = true;
+        qint64 least = std::numeric_limits<qint64>::max();  // others may come in between
+        const qreal scale = s.view->devicePixelRatioF();
+        for (int i = 1; i <= 12; ++i) {
+            // Never what it was: then it would be back on its page
+            text->reflowToWidth(tool.m_resizeOriginalSize.width() - 62 + 5 * i);
+            const QImage step = gpuFrame(canvas, renderer, *s.view);
+            least = std::min(least, renderer.picturesUploaded());
+            GpuCanvasRenderer fresh;
+            const QImage sharp = gpuFrame(canvas, fresh, *s.view);
+            fresh.releaseResources();
+            coarse &= !near(step, sharp, 1);
+            const QPointF px = s.view->pageToViewport(0, text->position + QPointF(8, 40)) * scale;
+            there &= step.pixelColor(px.toPoint()) == sharp.pixelColor(px.toPoint())
+                && step.pixelColor(px.toPoint()) != paper;
+        }
+        check(there, QStringLiteral("also where there is no time for all of it"));
+        const qreal whole = 4 * text->size.width() * text->size.height() * scale * scale;
+        check(coarse && least > 0 && least < whole * 0.75, QStringLiteral("then it is coarser"));
+        renderer.setRestMs(0);
+        settle();
+        GpuCanvasRenderer fresh;
+        const QImage rested = gpuFrame(canvas, renderer, *s.view);
+        const QImage sharp = gpuFrame(canvas, fresh, *s.view);
+        keepFrames(sharp, rested, GpuGolden::compare(sharp, rested, {QColor(Qt::white)}),
+                   "lifted_rested");
+        // Some systems smooth letters a little differently from time to time (10 of 255
+        // on an N4000 at scale 2); stretched ones differ by more than 100
+        check(near(rested, sharp, 64), QStringLiteral("and sharp once the pen rests"));
+        fresh.releaseResources();
+        tool.m_isResizingObject = false;
+        tool.m_selectedObjects.clear();
+        renderer.releaseResources();
+        return ok;
     }
 
     /// A layer's opacity and visibility take effect at once and mesh nothing

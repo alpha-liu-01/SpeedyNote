@@ -563,6 +563,7 @@ void LassoController::clearSelection()
     bool hadSelection = m_lassoSelection.isValid();
     
     m_lassoSelection.clear();
+    m_movedStrokes = MovedStrokes();
     m_lassoPath.clear();
     m_isDrawingLasso = false;
     
@@ -937,6 +938,12 @@ void LassoController::startSelectionTransform(HandleHit handle, const QPointF& v
         m_lassoSelection.transformOrigin += m_lassoSelection.offset;
         
         // Translate stored strokes to match
+        const bool asGeometry = m_services.overlaysAsGeometry();
+        MovedStrokes& moved = m_movedStrokes;
+        if (!asGeometry || moved.after.constData() != m_lassoSelection.selectedStrokes.constData()) {
+            moved = {asGeometry ? m_lassoSelection.selectedStrokes : QVector<VectorStroke>(), {}, {}};
+        }
+        moved.after.clear();  // or the next line would copy them
         for (VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             for (StrokePoint& pt : stroke.points) {
                 pt.pos += m_lassoSelection.offset;
@@ -944,6 +951,11 @@ void LassoController::startSelectionTransform(HandleHit handle, const QPointF& v
             stroke.updateBoundingBox();
         }
         
+        if (asGeometry) {
+            moved.after = m_lassoSelection.selectedStrokes;
+            moved.by += m_lassoSelection.offset;
+        }
+
         // Reset offset only (rotation and scale remain)
         m_lassoSelection.offset = QPointF(0, 0);
         
@@ -1506,6 +1518,12 @@ void LassoController::addLassoSelectionOverlays(OverlayList& out)
         strokes.kind = OverlayItem::Kind::Strokes;
         strokes.strokes = m_lassoSelection.selectedStrokes;
         strokes.strokesTransform = selectionTransform;
+        if (const MovedStrokes& moved = m_movedStrokes; !moved.before.isEmpty()
+            && moved.after.constData() == strokes.strokes.constData()) {
+            strokes.strokes = moved.before;
+            strokes.strokesTransform =
+                QTransform::fromTranslate(moved.by.x(), moved.by.y()) * selectionTransform;
+        }
         strokes.transform = camera().toViewport(pageOrigin);
         out << strokes;
     }

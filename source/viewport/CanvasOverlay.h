@@ -18,8 +18,8 @@
 //
 // Pixmap items carry the caches that let the CPU draw less per frame. A GPU
 // renderer gets what they show instead, as Path and Strokes items: the producers
-// ask ViewportServices::overlaysAsGeometry(). Object items only come with a
-// snapshot frame, which a GPU renderer does not take.
+// ask ViewportServices::overlaysAsGeometry(). Object items are objects being
+// dragged, on top of everything until they are put down.
 // ============================================================================
 
 #include "../strokes/VectorStroke.h"

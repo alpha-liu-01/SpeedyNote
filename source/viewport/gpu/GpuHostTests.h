@@ -17,6 +17,7 @@
 #include "../../objects/ObjectPictureTests.h"
 #include "../CanvasWorkers.h"
 #include "../tools/LassoController.h"
+#include "../tools/ObjectSelectController.h"
 #include "GpuGoldenCompare.h"
 #include "GpuCanvasRenderer.h"
 #include "../../bench/SyntheticInk.h"
@@ -54,6 +55,7 @@ public:
         testPdfPan();
         testObjectPan();
         testLasso();
+        testObjectDrag();
         testWriting();
         testZoomedOut();
         testSelection();
@@ -846,10 +848,222 @@ private:
         check(lasso.m_selectionStrokeCache.isNull() && lasso.m_selectionBackgroundSnapshot.isNull(),
               "nor is there a picture of them");
         pen(PointerEvent::Release, QPointF(200, 180));
+
+        // Taken again, twice, once after they were given another colour
+        const QRectF third(115, 205, 165, 10), fourth(115, 235, 165, 10);
+        pen(PointerEvent::Press, QPointF(200, 180));
+        pump();
+        pen(PointerEvent::Move, QPointF(200, 210));
+        pump();
+        // (half a pixel further at some scales: a row of theirs more or less)
+        check(std::abs(count(third, Qt::black) - black) <= black / 7
+                  && count(QRectF(140, 175, 40, 10), Qt::black) == 0
+                  && ink.strokesMeshedInFrames() == meshed,
+              "taken again, they are not meshed again");
+        pen(PointerEvent::Release, QPointF(200, 210));
+        lasso.recolorSelection(Qt::red);
+        pump();
+        check(count(third, Qt::red) > black * 0.7, "moved, they can get another colour");
+        pen(PointerEvent::Press, QPointF(200, 210));
+        pen(PointerEvent::Move, QPointF(200, 240));
+        pump();
+        // Without the dashes of their box, that are in the middle of them
+        check(count(fourth, Qt::red) > black * 0.7 && count(third, Qt::red) == 0
+                  && count(QRectF(140, 205, 40, 10), Qt::black) == 0,
+              "and a new colour goes with them");
+        lasso.recolorSelection(Qt::black);
+        pump();
+        pen(PointerEvent::Release, QPointF(200, 240));
         lasso.applySelectionTransform();
         pump();
-        check(!lasso.hasSelection() && std::abs(count(below, Qt::black) - black) <= black / 20,
+        check(!lasso.hasSelection() && std::abs(count(fourth, Qt::black) - black) <= black / 20
+                  && count(QRectF(140, 205, 40, 10), Qt::black) == 0,
               "put down, they are where they were shown");
+    }
+
+    /// Objects moved, resized and turned with the pen: always on top, wherever they
+    /// are taken, and without a picture made for it.
+    static void testObjectDrag()
+    {
+        printf(" object drag\n");
+        const std::unique_ptr<Document> doc = paperDocument();
+        const auto add = [&](int page, const QRectF& at, const QColor& colour) {
+            QImage picture(400, 300, QImage::Format_RGB32);
+            picture.fill(colour);
+            auto image = std::make_unique<ImageObject>();
+            image->setPixmap(QPixmap::fromImage(picture));
+            image->position = at.topLeft();
+            image->size = at.size();
+            ImageObject* object = image.get();
+            doc->page(page)->addObject(std::move(image));
+            return object;
+        };
+        ImageObject* red = add(0, QRectF(100, 60, 200, 150), QColor(200, 0, 0));
+        ImageObject* green = add(0, QRectF(350, 60, 200, 150), QColor(0, 160, 0));
+        red->zOrder = 1;
+        red->maintainAspectRatio = false;
+        green->zOrder = 2;
+        const QSizeF size = doc->pageSizeAt(0);
+        add(1, QRectF(20, 20, size.width() - 40, 500), QColor(0, 0, 200));
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(800, 700);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        layout->addWidget(view);
+        window.show();
+        pump(300);
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        // The end of the first page and the beginning of the second
+        view->setZoomLevel(1.0);
+        for (ImageObject* object : {red, green}) {
+            object->position.ry() += size.height() - 300;
+        }
+        const qreal second = view->pagePosition(1).y() - view->pagePosition(0).y();
+        const QPointF pan = view->pagePosition(0) + QPointF(0, size.height() - 260);
+        view->setPanOffset(pan);
+        printf("       in a view of %d x %d\n", view->width(), view->height());
+        view->setCurrentTool(ToolType::ObjectSelect);
+        pump(300);
+        ObjectSelectController& objects = *view->m_objectTool;
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        /// @p at: on the first page, also below its end
+        const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
+            PointerEvent pe;
+            pe.type = type;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = view->pageToViewport(0, at);
+            pe.button = Qt::LeftButton;
+            pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+            pe.pressure = 1.0;
+            pe.pageHit = view->viewportToPage(pe.viewportPos);
+            view->handlePointerEvent(pe);
+        };
+        const auto colourAt = [&](const QPointF& at) {
+            const QPointF px = view->pageToViewport(0, at) * view->devicePixelRatioF();
+            return surfaceFrame(*view).pixelColor(px.toPoint());
+        };
+        const auto isRed = [&](const QPointF& at) {
+            const QColor c = colourAt(at);
+            return c.red() > 180 && c.green() < 30 && c.blue() < 30;
+        };
+        const auto drag = [&](const QPointF& from, const QPointF& to) {
+            for (int i = 1; i <= 12; ++i) {
+                pen(PointerEvent::Move, from + (to - from) * i / 12.0);
+                pump(10);
+            }
+            pump();
+        };
+
+        const QPointF start = red->position + QPointF(60, 75);
+        const QPointF off(100, 75);  // from its corner to its centre
+        check(isRed(start), "an object is on its page");
+        const qint64 made = gpu.picturesMadeInFrames();
+        qint64 uploaded = 0;
+        const auto draw = view->m_surface->onFrame;
+        view->m_surface->onFrame = [&](const RenderTarget& target) {
+            draw(target);
+            uploaded += gpu.picturesUploaded();
+        };
+        pen(PointerEvent::Press, start);
+        const QPointF over = green->position - red->position + QPointF(20, 0);
+        drag(start, start + over);
+        check(isRed(red->position + off) && red->position.x() > 300
+                  && !isRed(start - QPointF(30, 0)),
+              "dragged, it is over the others");
+        const QPointF next(250, second + 100);  // in view also on a small screen
+        drag(start + over, next);
+        check(isRed(red->position + off) && red->position.y() > second,
+              "and over what is on the next page");
+        view->setPanOffset(pan + QPointF(0, 340));
+        pump();
+        check(view->visiblePages().first() == 1 && isRed(red->position + off),
+              "also when its own page has left the view");
+        view->setPanOffset(pan);
+        pump();
+        printf("       %d pictures made, %d KB uploaded\n",
+               int(gpu.picturesMadeInFrames() - made), int(uploaded / 1024));
+        check(gpu.picturesMadeInFrames() == made && uploaded == 0,
+              "no frame of it made or uploaded a picture");
+        check(objects.m_objectDragBackgroundSnapshot.isNull()
+                  && objects.m_dragObjectRenderedCache.isNull(),
+              "and none was made for the CPU canvas");
+        const QImage held = surfaceFrame(*view);
+        const QPointF put = red->position;
+        pen(PointerEvent::Release, next);
+        pump();
+        const QPointF landed = red->position + QPointF(0, second);
+        check(doc->page(1)->objectCount() == 2 && (landed - put).manhattanLength() < 1.0
+                  && samePicture(held, surfaceFrame(*view), *view),
+              "put down on the next page, it is where it was shown");
+        view->m_surface->onFrame = draw;
+
+        // Not only the steps that come some time after the last one. Two frames
+        // are never that close, so what is shown is the last step in the end.
+        QPointF drawnAt;
+        QSizeF drawnSize;
+        int frames = 0;
+        view->m_surface->onFrame = [&](const RenderTarget& target) {
+            draw(target);
+            drawnAt = red->position;
+            drawnSize = red->size;
+            ++frames;
+        };
+        const QPointF from = landed + off;
+        pen(PointerEvent::Press, from);
+        bool follows = true;
+        for (int i = 1; i <= 10; ++i) {
+            pen(PointerEvent::Move, from - QPointF(6 * i, 0));
+            const int shown = frames;
+            for (int k = 0; k < 10 && frames == shown; ++k) {
+                pump(1);
+            }
+            pen(PointerEvent::Move, from - QPointF(6 * i + 3, 0));
+            for (int k = 0; k < 50 && drawnAt != red->position; ++k) {
+                pump(10);
+            }
+            follows &= drawnAt == red->position && red->position.x() < put.x() - 6 * i;
+        }
+        pen(PointerEvent::Release, from - QPointF(63, 0));
+        check(follows, "each step is shown");
+
+        // A resize can lay out text, so it does one step per frame, and the last one
+        pump();
+        const QPointF corner = red->position + QPointF(200, 150 + second);
+        pen(PointerEvent::Press, corner);
+        check(objects.m_isResizingObject, "its corner resizes it");
+        const QSizeF whole = red->size;
+        int steps = 0;
+        const int before = frames;
+        bool ends = true;
+        for (int i = 1; i <= 10; ++i) {
+            for (int k = 0; k < 8; ++k) {
+                const QSizeF last = red->size;
+                pen(PointerEvent::Move, corner - QPointF(i, i) * 4 - QPointF(k, k) / 4.0);
+                steps += red->size != last ? 1 : 0;
+            }
+            // Two frames: the first step's, then that of the last
+            for (int k = 0; k < 50 && (objects.m_waitingResize || drawnSize != red->size); ++k) {
+                pump(10);
+            }
+            const qreal reach = whole.width() / 2 - 4 * i - 1.75;
+            ends &= drawnSize == red->size && std::abs(red->size.width() / 2 - reach) < 0.01;
+        }
+        check(steps <= frames - before && steps < 40, "with one step per frame");
+        check(ends, "of which the last is shown");
+        pen(PointerEvent::Move, corner - QPointF(50, 50));
+        pen(PointerEvent::Move, corner - QPointF(60, 60));
+        pen(PointerEvent::Release, corner - QPointF(60, 60));
+        check(std::abs(red->size.width() / 2 - (whole.width() / 2 - 60)) < 0.01,
+              "and none is lost when the pen is lifted at once");
+        view->m_surface->onFrame = draw;
     }
 
     /// A pen that writes: every frame shows how far it got, and stays cheap.

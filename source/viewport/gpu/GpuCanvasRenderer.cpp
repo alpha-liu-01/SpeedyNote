@@ -333,6 +333,7 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_retired.clear();
     m_clearColor = scene.backgroundColor;
     m_instances.clear();
+    m_picturesAheadOf = nullptr;
     m_flatCount = 0;
     m_steps.clear();
     m_images.clear();
@@ -1181,6 +1182,7 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
         m_lastMove.start();
     }
     m_pan = asked.pan;
+    m_edgeless = asked.mode == CanvasScene::Mode::Edgeless;
     const CanvasScene& scene = preparePdf(asked);
     if (scene.mode == CanvasScene::Mode::Empty) {
         if (m_emptyImage.isNull() || m_emptyViewport != scene.viewportRect
@@ -1265,7 +1267,7 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
     keepSelectedInk(!scene.lassoExcludedIds.isEmpty());
     prepareInk(scene);
     preparePdfAhead(scene);
-    preparePicturesAhead(scene);
+    m_picturesAheadOf = &scene;
 }
 
 // ============================================================================
@@ -1274,6 +1276,11 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
 
 void GpuCanvasRenderer::endFrame()
 {
+    if (m_picturesAheadOf) {
+        // Not before the overlays: a dragged object is one, and comes first
+        preparePicturesAhead(*m_picturesAheadOf);
+        m_picturesAheadOf = nullptr;
+    }
     const QSize pixels = m_target.rt->pixelSize();
 
     // Covers everything, for the stencil clear

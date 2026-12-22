@@ -11,7 +11,8 @@
 // A picture seen for the first time is made in the background, unless it is
 // small, and so is one for another zoom: until then the old one is stretched.
 // But a picture that changes on screen was edited, and the edit must show in
-// this frame.
+// this frame. A text box that is resized changes in each, so if that takes long,
+// it is drawn smaller and stretched until the pen rests.
 // ============================================================================
 
 #include "GpuCanvasRenderer.h"
@@ -40,6 +41,9 @@ constexpr quint64 kPaperKey = quint64(1) << 62;
 /// New pictures up to this many pixels are made at once if there is time.
 constexpr qint64 kSmallPicture = 256 * 1024;
 constexpr qint64 kPaintingPerFrameNs = 3'000'000;
+/// What painting a pixel of a text box costs, until it was measured: between an
+/// N4000 and the Cortex-A72 of an RK3399.
+constexpr qreal kNsPerPixel = 25.0;
 /// Cells this close to the view are made too, in device pixels.
 constexpr qreal kReach = 256.0;
 /// Frames a cell is kept without being in view.
@@ -108,19 +112,23 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
                 && (paged ? scene.excludedObjectIds.contains(object->id)
                           : scene.excludedObjects.contains(object));
             if (object->visible && !excluded) {
-                addObject(scene, i, *object);
+                const SceneContainer& sc = scene.containers.at(i);
+                addObject(*object, SceneBackground::originPx(scene, sc),
+                          scene.zoom * scene.devicePixelRatio,
+                          !sc.suppressedTextObjectId.isEmpty()
+                              && sc.suppressedTextObjectId == object->id
+                              && object->type() == QLatin1String("textbox"),
+                          false);
             }
         }
     }
     addSolidStep();
 }
 
-void GpuCanvasRenderer::addObject(const CanvasScene& scene, int container,
-                                  const InsertedObject& object)
+/// @p origin: of its page or tile, in device pixels. @p scale: pixels per page unit.
+void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& origin, qreal scale,
+                                  bool suppressText, bool lifted)
 {
-    const SceneContainer& sc = scene.containers.at(container);
-    const qreal scale = scene.zoom * scene.devicePixelRatio;
-    const QPointF origin = SceneBackground::originPx(scene, sc);
     const QRectF bounds = object.pictureBounds();
 
     PicturePlace place;
@@ -134,13 +142,13 @@ void GpuCanvasRenderer::addObject(const CanvasScene& scene, int container,
         return;
     }
     if (const auto* link = dynamic_cast<const LinkObject*>(&object)) {
-        addLink(scene, container, *link);
+        addLink(*link, origin, scale);
         return;
     }
 
     PictureRequest request = requestFor(object, scale, origin);
-    request.suppressText = !sc.suppressedTextObjectId.isEmpty()
-        && sc.suppressedTextObjectId == object.id && object.type() == QLatin1String("textbox");
+    request.suppressText = suppressText;
+    request.lifted = lifted;
     request.content = qHashMulti(request.content, request.suppressText);
 
     // The units of an image are its pixels; others have the page's, from the
@@ -163,6 +171,23 @@ void GpuCanvasRenderer::addObject(const CanvasScene& scene, int container,
         && !static_cast<const ImageObject&>(object).pixmap().hasAlphaChannel();
 
     showPicture(request, place, scale);
+}
+
+/// An object that is dragged. Its own page may not be in view any more.
+void GpuCanvasRenderer::addLiftedObject(const OverlayItem& item, const QTransform& toPixels)
+{
+    if (!item.object) {
+        return;
+    }
+    // Where its page or tile would have it: see SceneBackground::originPx()
+    const QTransform t = item.transform * toPixels;
+    const QPointF exact(t.dx(), t.dy());
+    const QPointF ofTile = m_edgeless ? exact + m_pan * t.m11() : QPointF();
+    const QPointF view = exact - ofTile;
+    addObject(*item.object,
+              QPointF(std::floor(view.x() + 0.5), std::floor(view.y() + 0.5)) + ofTile, t.m11(),
+              false, true);
+    addSolidStep();
 }
 
 /// Draws the picture at @p place, or as much of it as there is. @p scale: pixels
@@ -209,11 +234,9 @@ void GpuCanvasRenderer::showPicture(PictureRequest& request, PicturePlace place,
 }
 
 /// Highlights, which are rectangles or rows of dots, and the badge.
-void GpuCanvasRenderer::addLink(const CanvasScene& scene, int container, const LinkObject& link)
+void GpuCanvasRenderer::addLink(const LinkObject& link, const QPointF& origin, qreal scale)
 {
     using Style = HighlightRegion::Style;
-    const qreal scale = scene.zoom * scene.devicePixelRatio;
-    const QPointF origin = SceneBackground::originPx(scene, scene.containers.at(container));
     const QPointF at = origin + link.position * scale;
     const HighlightRegion& region = link.region;
 
@@ -257,16 +280,13 @@ void GpuCanvasRenderer::addLink(const CanvasScene& scene, int container, const L
         }
         if (dots->vertices) {
             addSolidStep();
-            Placement placement = m_placements.at(container);  // from the link's position on
-            placement.origin[0] += float(link.position.x()) * placement.unit[0];
-            placement.origin[1] += float(link.position.y()) * placement.unit[1];
             const int first = int(m_inkDraws.size());
             for (const InkMesh::Run& run : std::as_const(dots->made.mesh.runs)) {
                 m_inkDraws.append({dots->vertices.get(), run.first, run.count,
                                    int(m_placements.size()), false,
                                    QRect(QPoint(0, 0), m_target.rt->pixelSize())});
             }
-            m_placements.append(placement);
+            m_placements.append(placementAt(at, scale));
             addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);
         }
     }
@@ -455,7 +475,8 @@ bool GpuCanvasRenderer::uploadPicture(PictureCell& cell, bool ahead)
     }
     int rows = pixels.height() - texture.rows;
     if (m_wake) {
-        rows = std::min(rows, int(std::max<qint64>(0, room) / rowBytes));
+        // An edit has room without end: more rows than an int can count
+        rows = int(std::min<qint64>(rows, std::max<qint64>(0, room) / rowBytes));
     }
     if (rows > 0) {
         uploadRows(texture, pixels, rows);
@@ -468,6 +489,26 @@ bool GpuCanvasRenderer::uploadPicture(PictureCell& cell, bool ahead)
     }
     cell.pixels = QImage();
     return true;
+}
+
+/// The scale at which a text box that is resized can be painted in each frame. It
+/// stays the same as long as that works out, or the text would flicker.
+qreal GpuCanvasRenderer::editScale(const Picture& picture, const PictureRequest& request) const
+{
+    const QSizeF size = request.levels.whole.bounds.size();
+    const qreal nsPerPixel = picture.nsPerPixel > 0.0 ? picture.nsPerPixel : kNsPerPixel;
+    const auto ns = [&](qreal scale) {
+        return nsPerPixel * size.width() * size.height() * scale * scale;
+    };
+    if (picture.edited.isValid() && picture.editScale <= request.scale
+        && ns(picture.editScale) < 1.5 * m_editNs
+        && (ns(picture.editScale) > 0.4 * m_editNs || picture.editScale == request.scale)) {
+        return picture.editScale;
+    }
+    // Still legible: text is, at about 100% on an ordinary screen
+    const qreal least = std::min(request.scale, std::max(0.75, request.scale / 4.0));
+    const qreal affordable = std::sqrt(m_editNs / ns(1.0));
+    return affordable >= request.scale ? request.scale : std::max(least, affordable);
 }
 
 /// The picture, as far as it is there, or null if nothing of it can be drawn.
@@ -519,6 +560,19 @@ GpuCanvasRenderer::preparePicture(PictureRequest& request)
         Picture made;
         made.content = request.content;
         picture = &m_pictures.insert(request.key, std::move(made), 0);
+    }
+    if (m_wake && request.lifted && edited && !request.image && !m_zooming) {
+        picture->editScale = editScale(*picture, request);
+        picture->edited.start();
+    }
+    if (picture->edited.isValid()) {
+        if (!inView || m_zooming || picture->edited.elapsed() >= m_restMs) {
+            picture->edited.invalidate();
+        } else if (picture->editScale < request.scale) {
+            request.levels = PictureLevels::ofPainted(request.levels.whole.bounds,
+                                                      picture->editScale);
+            m_needsFrame = true;  // sharp once the pen rests
+        }
     }
     if (inView) {
         if (picture->seen != m_frame) {
@@ -616,7 +670,11 @@ GpuCanvasRenderer::preparePicture(PictureRequest& request)
                 ++m_picturesMade;
             }
             takePieces(*picture, now);
-            m_meshingNs += timer.nsecsElapsed();
+            const qint64 ns = timer.nsecsElapsed();
+            m_meshingNs += ns;
+            if (pixels > 0) {
+                picture->nsPerPixel = qreal(ns) / qreal(pixels);
+            }
             m_needsFrame |= now.pieces.size() < missing.size();
         } else if (!picture->job) {
             startPictureJob(*picture, request, std::move(missing));

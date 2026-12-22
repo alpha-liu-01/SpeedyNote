@@ -106,6 +106,7 @@ public:
     /// Objects are being drawn, for this view or ahead of the next.
     bool isPainting() const { return !m_pictureJobs.isEmpty(); }
     void setPictureBudget(qint64 bytes) { m_pictureBudget = bytes; }  // for tests
+    void setEditNs(qint64 ns) { m_editNs = ns; }                      // for tests
 
     /// Memory held for ink and images, for the benchmark.
     qint64 inkBytes() const { return m_ink.bytes(); }
@@ -270,6 +271,9 @@ private:
         /// Images: the sharpest cells wanted in this frame and the one before.
         /// Several objects can show the same image, each at its own size.
         qreal wanted = 0.0, wantedBefore = 0.0;
+        /// Painted ones that change with every frame: see editScale().
+        QElapsedTimer edited;
+        qreal editScale = 0.0, nsPerPixel = 0.0;
     };
     struct PictureRequest {
         quint64 key = 0;
@@ -280,6 +284,7 @@ private:
         bool image = false;        ///< Then the key is that of its size, too
         const InsertedObject* object = nullptr;
         bool suppressText = false;
+        bool lifted = false;       ///< It is dragged or resized
         std::shared_ptr<const PageBackground> paper;  ///< Or this one's item:
         int item = 0;
     };
@@ -329,8 +334,10 @@ private:
     QRect addInk(const CanvasScene& scene, int container, int layerIndex, QVector<InkDraw>& out);
     ApartLayer* apartLayer(int index);
     void addObjects(const CanvasScene& scene, int affinity, int begin, int end);
-    void addObject(const CanvasScene& scene, int container, const InsertedObject& object);
-    void addLink(const CanvasScene& scene, int container, const LinkObject& link);
+    void addObject(const InsertedObject& object, const QPointF& origin, qreal scale,
+                   bool suppressText, bool lifted);
+    void addLiftedObject(const OverlayItem& item, const QTransform& toPixels);
+    void addLink(const LinkObject& link, const QPointF& origin, qreal scale);
     void addPainted(const CanvasScene& scene, int container,
                     const std::shared_ptr<const PageBackground>& paper, int item);
     void showPicture(PictureRequest& request, PicturePlace place, qreal scale);
@@ -338,6 +345,7 @@ private:
                               const QPointF& origin) const;
     static PictureSource sourceOf(const PictureRequest& request, const InsertedObject* object);
     const Picture* preparePicture(PictureRequest& request);
+    qreal editScale(const Picture& picture, const PictureRequest& request) const;
     void takePieces(Picture& picture, PictureJob& job);
     void startPictureJob(Picture& picture, const PictureRequest& request,
                          QVector<PictureJob::Piece> pieces);
@@ -403,9 +411,13 @@ private:
 
     // ----- Motion -----
     QPointF m_pan;                   ///< The last frame's
+    bool m_edgeless = false;
+    /// Until the end of the frame, for preparePicturesAhead().
+    const CanvasScene* m_picturesAheadOf = nullptr;
     QElapsedTimer m_lastMove;        ///< When a frame last showed another view than the one before
     bool m_moving = false;           ///< They keep doing so: not just a jump
     qint64 m_restMs = 100;           ///< Without that for so long, it stands still
+    qint64 m_editNs = 4'000'000;     ///< For painting a text box that is resized, per frame
     qint64 m_pdfUploaded = 0;        ///< Bytes, this frame
     bool m_picturesWait = false;     ///< There are some with nothing to show that wait for room,
     bool m_picturesWaited = false;   ///< and in the frame before

@@ -146,11 +146,12 @@ struct CanvasScene {
     QVector<SceneContainer> containers;
     /// Lasso-selected stroke ids, excluded from their source layer.
     QSet<QString> lassoExcludedIds;
-    /// Selected objects left out while a drag background is captured: by id
-    /// for pages, by identity for tiles (as the two paths always did).
+    /// Selected objects left out while a drag background is captured, or while
+    /// they are among viewportOverlays: by id for pages, by identity for tiles
+    /// (as the two paths always did).
     bool excludeSelectedObjects = false;
     QSet<QString> excludedObjectIds;
-    QVector<const InsertedObject*> excludedObjects;
+    QSet<const InsertedObject*> excludedObjects;
     EdgelessSceneInfo edgeless;
     /// Containers in view that are still being loaded.
     int pendingContainers = 0;

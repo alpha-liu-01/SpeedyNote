@@ -29,6 +29,7 @@
 #include <QTimer>
 
 #include <memory>
+#include <optional>
 
 class ImageObject;
 class InsertedObject;
@@ -117,7 +118,7 @@ public:
     /// objects and the objects where they are now. False otherwise.
     bool contributeSnapshotFrame(SnapshotFrame& snapshot, OverlayList& overlays);
     /// Leave the selected objects out of the containers while their drag
-    /// background is captured.
+    /// background is captured, or while they are lifted.
     void contributeSceneExclusions(CanvasScene& scene) const;
 
     // ----- Selecting -----
@@ -486,6 +487,17 @@ private:
     void captureObjectDragBackground();
 
     /**
+     * @brief Whether the selected objects are drawn over the canvas, not on their pages.
+     *
+     * Without a snapshot, once a drag or resize has changed something: they can
+     * be taken onto the next page, or out of the view of their own.
+     */
+    bool selectionIsLifted() const;
+
+    /// Apply the resize step that waits, if there is one.
+    void applyWaitingResize();
+
+    /**
      * @brief Pre-render selected objects to cache at current zoom level.
      */
     void cacheSelectedObjectsForDrag();
@@ -761,6 +773,13 @@ private:
      */
     QPointF m_dragObjectCacheOrigin;
 
+    /// The last resize step, if it has not been applied yet.
+    std::optional<QPointF> m_waitingResize;
+
+    /// A frame has shown the resize step applied last (canvases without a
+    /// snapshot: one step per frame).
+    bool m_resizeStepShown = true;
+
     /**
      * @brief Page index or tile coord where the dragged object lives.
      * 
@@ -806,6 +825,7 @@ private:
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;
     friend class GpuGoldenTests;
+    friend class GpuHostTests;
     friend class ToolControllerTests;
     friend class ObjectLocatorTests;
 };

@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <functional>
 
@@ -1912,7 +1913,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             anchor = contentAnchor(*doc, vp, startPage);
         }
 
+        PanPhase lastPhase;
         const auto record = [&](const PanPhase& phase) {
+            lastPhase = phase;
             frameRows += frameCsv(phase);
             phases.append(panPhaseJson(phase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
                                        havePresentation));
@@ -1985,6 +1988,108 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                     }));
                 ctx.idle = false;
                 vp.setCurrentTool(ToolType::Pan);
+            }
+
+            // An object or a lasso selection taken in circles by the pen, some 500
+            // px/s, and the right edge of the first text box moved to and fro
+            for (const char* what : {"object", "resize", "select"}) {
+                if (!wanted.contains(QLatin1String(what)) || doc->isEdgeless()) {
+                    continue;
+                }
+                prepare();
+                const bool lasso = !std::strcmp(what, "select");
+                const bool resize = !std::strcmp(what, "resize");
+                const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
+                    vp.benchmarkPointer(scalingPointer(vp, type, at));
+                };
+                const int pageIndex = 1;
+                const InsertedObject* object = nullptr;
+                for (const auto& o : doc->page(pageIndex)->objects) {
+                    if (!object && o->type() == QLatin1String(resize ? "textbox" : "image")) {
+                        object = o.get();
+                    }
+                }
+                if (!lasso && !object) {
+                    continue;
+                }
+                const QPointF grab = centre;
+                QPointF beside;
+                if (lasso) {
+                    // Around most of the page that is in view
+                    vp.setCurrentTool(ToolType::Lasso);
+                    const QRectF page = vp.pageRect(pageIndex);
+                    const QRectF seen = QRectF(vp.documentToViewport(page.topLeft()),
+                                               vp.documentToViewport(page.bottomRight()))
+                                            .intersected(QRectF(vp.rect()));
+                    const qreal in = seen.width() * 0.03;
+                    const QRectF ring = seen.adjusted(in, in, -in, -in);
+                    beside = seen.topLeft() + QPointF(in, in) / 4.0;
+                    pen(PointerEvent::Press, ring.topLeft());
+                    for (const QPointF& corner : {ring.topRight(), ring.bottomRight(),
+                                                  ring.bottomLeft(), ring.topLeft()}) {
+                        pen(PointerEvent::Move, corner);
+                    }
+                    pen(PointerEvent::Release, ring.topLeft());
+                } else {
+                    vp.setCurrentTool(ToolType::ObjectSelect);
+                    const QRectF at(object->position, object->size);
+                    const QPointF inside = vp.pagePosition(pageIndex) + at.center();
+                    // Its middle, or that of its right edge, to the middle of the view
+                    centreOn(vp, resize ? inside + QPointF(at.width() / 2, 0) : inside);
+                    waitReady(vp);
+                    if (resize) {
+                        const QPointF tap = centre - QPointF(60, 0);  // selects it
+                        pen(PointerEvent::Press, tap);
+                        pen(PointerEvent::Release, tap);
+                    }
+                }
+                pump(500);  // so that the next press is no double click
+                if (lasso && !vp.hasLassoSelection()) {
+                    out << "pan: nothing selected" << Qt::endl;
+                }
+                if (lasso) {
+                    // Moved before: then its strokes are not where they were meshed
+                    pen(PointerEvent::Press, grab);
+                    pen(PointerEvent::Move, grab + QPointF(20, 20));
+                    pen(PointerEvent::Release, grab + QPointF(20, 20));
+                    pump(200);
+                }
+                double grabMs = 0.0, dropMs = 0.0;
+                const auto timed = [](double* ms, const std::function<void()>& f) {
+                    QElapsedTimer timer;
+                    timer.start();
+                    f();
+                    *ms = timer.nsecsElapsed() / 1.0e6;
+                };
+                QPointF last = grab;
+                record(runGesture(
+                    vp, ctx, name, QString::fromLatin1(what), zoom, kWriteSeconds,
+                    [&](double t) {
+                        const double r = std::min(vp.width(), vp.height()) * 0.12;
+                        last = resize ? grab - QPointF(r * (1 - std::cos(4 * t)), 0)
+                                      : grab + QPointF(r * std::sin(4 * t), r * (1 - std::cos(4 * t)));
+                        pen(PointerEvent::Move, last);
+                    },
+                    [&] { timed(&grabMs, [&] { pen(PointerEvent::Press, grab); }); },
+                    [&] {
+                        pen(PointerEvent::Release, last);
+                        if (lasso) {  // a tap on the paper beside it puts it down
+                            timed(&dropMs, [&] { pen(PointerEvent::Press, beside); });
+                            pen(PointerEvent::Release, beside);
+                        }
+                    }));
+                double most = 0.0;
+                const PanPhase& done = lastPhase;
+                for (const PanFrame& f : done.paints) {
+                    most = std::max(most, f.paintMs);
+                }
+                out << "pan: " << name << " " << what << " " << qRound(zoom * 100) << "%: taken in "
+                    << fmt(grabMs) << " ms, put down in " << fmt(dropMs) << " ms, longest paints: first "
+                    << fmt(done.paints.isEmpty() ? 0.0 : done.paints.first().paintMs) << ", last "
+                    << fmt(done.paints.isEmpty() ? 0.0 : done.paints.last().paintMs) << ", any "
+                    << fmt(most) << Qt::endl;
+                vp.setCurrentTool(ToolType::Pan);
+                pump(200);
             }
             if (!wanted.contains(QLatin1String("pan"))) {
                 continue;
