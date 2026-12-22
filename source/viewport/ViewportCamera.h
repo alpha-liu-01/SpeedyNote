@@ -245,9 +245,10 @@ public:
     /// Starts a gesture from the current zoom and pan. @p centerPoint is the
     /// zoom centre (viewport coordinates); pan gestures ignore it.
     ViewGesture beginGesture(ViewGesture::Type type, QPointF centerPoint = QPointF()) const;
-    /// Pinch step: multiplies the target zoom by @p scaleFactor (bounded to the
-    /// zoom limits) and pans with the centre's movement since the start.
-    static void updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint);
+    /// Pinch step: multiplies the target zoom by @p scaleFactor (bounded to
+    /// [@p minZoom, MAX_ZOOM]) and pans with the centre's movement since the start.
+    static void updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint,
+                                  qreal minZoom = MIN_ZOOM);
     /// Pan step: adds @p panDelta (document units) to the target pan, unclamped.
     static void updatePanGesture(ViewGesture& gesture, QPointF panDelta);
     /// Where the snapshot taken at the start belongs now, in viewport

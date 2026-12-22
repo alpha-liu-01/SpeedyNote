@@ -44,12 +44,17 @@ public:
         const QDir dir(outDir.isEmpty() ? QStringLiteral("bench-ink") : outDir);
         dir.mkpath(QStringLiteral("."));
 
-        if (qEnvironmentVariable("SPEEDYNOTE_BENCH_INK") != QLatin1String("overlays")) {
+        const QString only = qEnvironmentVariable("SPEEDYNOTE_BENCH_INK");
+        if (only.isEmpty()) {
             bench.rebuild();
             bench.zoomLevels();
+        }
+        if (only != QLatin1String("overlays")) {
             bench.overview();
         }
-        bench.overlays();
+        if (only != QLatin1String("overview")) {
+            bench.overlays();
+        }
         return bench.report(dir, label) ? 0 : 3;
     }
 
@@ -259,7 +264,7 @@ private:
     /// extra_ms: the first frame, which builds everything.
     void overview()
     {
-        for (const int side : {4, 8}) {
+        for (const int side : {4, 6, 8}) {
             auto doc = Document::createNew(QStringLiteral("InkBench"), Document::Mode::Edgeless);
             const qreal t = Document::EDGELESS_TILE_SIZE;
             QRandomGenerator rng(3);
@@ -271,11 +276,17 @@ private:
                     strokes += tile->activeLayer()->strokeCount();
                 }
             }
-            auto view = makeView(doc.get(), 0.1, QPointF(-1000, -1000));
+            // Six across is what five of them can touch: the GPU canvas's limit
+            const qreal zoom = side == 6 ? 0.2 : 0.1;
+            auto view = makeView(doc.get(), zoom,
+                                 side == 6 ? QPointF(512, 512) : QPointF(-1000, -1000));
             for (const Renderer& r : renderers(false)) {
                 const Cost first = drawFrame(*view, r.gpu, *r.renderer);
-                add("overview", r.name, QStringLiteral("%1 x %1 tiles at 10%").arg(side), strokes,
-                    panCost(*view, r, 12), first.frameMs, inkMegabytes(r));
+                const Cost cost = panCost(*view, r, 12);
+                add("overview", r.name,
+                    QStringLiteral("%1 x %1 tiles at %2%, %3k vertices").arg(side)
+                        .arg(qRound(zoom * 100)).arg(r.renderer->inkVertices() / 1000),
+                    strokes, cost, first.frameMs, inkMegabytes(r));
             }
         }
     }

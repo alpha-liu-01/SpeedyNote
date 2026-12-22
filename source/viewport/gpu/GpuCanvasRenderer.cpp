@@ -1307,6 +1307,7 @@ void GpuCanvasRenderer::endFrame()
 
     QRhiCommandBuffer* cb = m_target.cb;
     m_updates = nullptr;
+    m_inkVertices = 0;
 
     const QRhiGraphicsPipeline* bound = nullptr;
     QRect clip;
@@ -1388,6 +1389,7 @@ void GpuCanvasRenderer::endFrame()
                 const QRhiCommandBuffer::VertexInput input(draw.vertices, 0);
                 cb->setVertexInput(0, 1, &input);
                 cb->draw(draw.count, 1, draw.first);
+                m_inkVertices += draw.count;
             };
             if (!draw.translucent) {
                 drawWith(use.opaque, draw);

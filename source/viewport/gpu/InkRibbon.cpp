@@ -15,22 +15,23 @@ namespace {
 bool isStraight(const QVector<InkPoint>& points, int a, int b, qreal tolerance)
 {
     const QPointF from = points[a].pos;
-    const QPointF chord = points[b].pos - from;
-    const qreal length2 = QPointF::dotProduct(chord, chord);
-    if (length2 <= 0.0) {
+    QPointF along = points[b].pos - from;
+    const qreal length = std::sqrt(QPointF::dotProduct(along, along));
+    if (length <= 0.0) {
         return false;
     }
+    along /= length;
+    const qreal startWidth = points[a].halfWidth;
+    const qreal taper = (points[b].halfWidth - startWidth) / length;
     for (int i = a + 1; i < b; ++i) {
         const QPointF d = points[i].pos - from;
-        const qreal t = QPointF::dotProduct(d, chord) / length2;
-        if (t < 0.0 || t > 1.0) {
+        const qreal t = QPointF::dotProduct(d, along);
+        if (t < 0.0 || t > length) {
             return false;  // doubles back
         }
-        const QPointF off = d - chord * t;
-        const qreal width = points[a].halfWidth
-                            + (points[b].halfWidth - points[a].halfWidth) * t;
-        if (std::hypot(off.x(), off.y()) + std::abs(points[i].halfWidth - width)
-            > tolerance) {
+        const qreal off = d.x() * along.y() - d.y() * along.x();
+        const qreal width = startWidth + taper * t;
+        if (std::abs(off) + std::abs(points[i].halfWidth - width) > tolerance) {
             return false;
         }
     }

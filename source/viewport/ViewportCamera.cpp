@@ -878,11 +878,12 @@ ViewGesture ViewportCamera::beginGesture(ViewGesture::Type type, QPointF centerP
     return g;
 }
 
-void ViewportCamera::updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint)
+void ViewportCamera::updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint,
+                                       qreal minZoom)
 {
     // Multiplicative for a smooth feel
     gesture.targetZoom *= scaleFactor;
-    gesture.targetZoom = qBound(MIN_ZOOM, gesture.targetZoom, MAX_ZOOM);
+    gesture.targetZoom = qBound(minZoom, gesture.targetZoom, MAX_ZOOM);
     gesture.zoomCenter = centerPoint;
 
     // The centre's movement in viewport pixels, in document units at the

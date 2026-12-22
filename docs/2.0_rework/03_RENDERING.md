@@ -167,6 +167,12 @@ It can ship before any GPU work.
 - **Overlays on the GPU (built in R4)** are geometry: boxes, circles and dashed lines share one shader and are
   sent again with each frame, and selected strokes are meshed once and then moved by a matrix. A GPU renderer asks for
   them that way (`CanvasRenderer::wantsOverlayPixmaps`); the CPU keeps its pixmap caches.
+- **Zooming out (built in R4).** The GPU canvas shows at most 5 edgeless tiles along the longer side of the view, 36
+  in all; the CPU canvas, which keeps a picture of each, 2. No more than 100 tiles stay loaded. The budget is
+  200,000 ink vertices on the screen (a Mali-T860 is below 60 fps from about there); the debug overlay tells when a view
+  has more.
+- **Reading strokes (built in R4).** Points are nearly all of a page's or tile's JSON, and are read directly from the
+  text; Qt's parser gets the rest, and any list of points not written the usual way.
 - **No instanced draws.** Mesa's driver for the Mali-T860 takes about 15 µs per instance, so rectangles, images and
   shapes are sent as indexed triangles.
 - **Export is unaffected.** `MuPdfExporter` keeps its own path.

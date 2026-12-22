@@ -137,6 +137,7 @@ private:
             scenes.push_back(tileScene(name, zoom, false));
         }
         scenes.push_back(tileScene("tiles_layer", 1.0, true));
+        scenes.push_back(overviewScene());
         for (const auto& [name, zoom] : {std::pair{"objects", 1.0}, std::pair{"objects_40", 0.4},
                                          std::pair{"objects_160", 1.6},
                                          std::pair{"objects_300", 3.0}}) {
@@ -985,6 +986,36 @@ private:
             const Scene ideal = tileScene(name, zoom, translucentLayer, true);
             s.reference = layeredFrame(*ideal.view, *ideal.doc, false);
         }
+        return s;
+    }
+
+    /// Written tiles with lined and other paper, zoomed out as far as the GPU canvas
+    /// goes: five of them across.
+    static Scene overviewScene()
+    {
+        Scene s{"tiles_overview",
+                Document::createNew(QStringLiteral("GpuGoldenOverview"), Document::Mode::Edgeless),
+                nullptr, {QColor(Qt::white), QColor(255, 244, 214)}};
+        const qreal side = Document::EDGELESS_TILE_SIZE;
+        QRandomGenerator rng(11);
+        for (int y = 0; y < 6; ++y) {
+            for (int x = 0; x < 7; ++x) {
+                Page* tile = s.doc->getOrCreateTile(x, y);
+                tile->backgroundType = (x + y) % 3 ? Page::BackgroundType::Lines
+                                                   : Page::BackgroundType::None;
+                tile->backgroundColor = (x + y) % 2 ? QColor(Qt::white) : QColor(255, 244, 214);
+                for (int row = 0; row < 7; ++row) {
+                    const qreal at = 90 + 130 * row, from = 60 + rng.bounded(80.0);
+                    tile->activeLayer()->addStroke(wave({from, at}, {from + 700, at + 20}, 12,
+                                                        QColor(20, 30, 70)));
+                }
+            }
+        }
+        s.view = makeView(s.doc.get());
+        s.view->m_showTileBoundaries = false;
+        const qreal zoom = s.view->width() / (5 * side);
+        s.view->m_camera.setZoom(zoom);  // the reference view has the CPU canvas's limit
+        s.view->m_camera.setPan(QPointF(0.4, 0.3) * side);
         return s;
     }
 

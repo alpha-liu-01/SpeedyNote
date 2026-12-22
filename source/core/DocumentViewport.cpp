@@ -800,13 +800,8 @@ void DocumentViewport::setEraserMode(EraserMode mode)
 
 void DocumentViewport::setZoomLevel(qreal zoom)
 {
-    // Apply mode-specific minimum zoom
-    qreal minZ = (m_document && m_document->isEdgeless()) 
-                 ? minZoomForEdgeless() 
-                 : MIN_ZOOM;
-    
     // Clamp to valid range
-    zoom = qBound(minZ, zoom, MAX_ZOOM);
+    zoom = qBound(minZoom(), zoom, MAX_ZOOM);
     
     if (qFuzzyCompare(m_camera.zoom(), zoom)) {
         return;
@@ -1765,7 +1760,10 @@ void DocumentViewport::createCanvasSurface()
     if (!m_surface) {
         return;
     }
-    m_loader = std::make_unique<ContentLoader>([this] { update(); });
+    m_loader = std::make_unique<ContentLoader>([this] {
+        boundLoadedTiles();
+        update();
+    });
     m_residency.setUsesStrokeCaches(false);
     m_surface->onFrame = [this](const RenderTarget& target) {
         renderFrame(m_surface->renderer(), target, rect());
@@ -1782,6 +1780,7 @@ void DocumentViewport::createCanvasSurface()
             delete surface;
             m_loader.reset();
             m_residency.setUsesStrokeCaches(true);
+            enforceMinZoom();  // this one can't be zoomed out as far
             update();
         });
     };
@@ -2083,6 +2082,9 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     // Keep the document point that was at the old centre at the new centre
     // (the camera clamps to the new bounds).
     m_camera.keepCenterAcrossResize(QSizeF(event->oldSize()));
+    if (m_surface) {
+        enforceMinZoom();  // a larger view would show more tiles
+    }
     
     // Re-center horizontally if content is narrower than viewport
     // This fixes the issue where sidebar toggle causes page shift:
@@ -2646,7 +2648,10 @@ void DocumentViewport::updateZoomGesture(qreal scaleFactor, QPointF centerPoint)
 #endif
     
     // Accumulate zoom and pan with the centre's movement
-    ViewportCamera::updateZoomGesture(m_gesture.view, scaleFactor, centerPoint);
+    // The CPU canvas scales a picture and ends at the limit; what is drawn live
+    // must not go past it, or it would have to load all that comes into view.
+    ViewportCamera::updateZoomGesture(m_gesture.view, scaleFactor, centerPoint,
+                                      m_surface ? minZoom() : MIN_ZOOM);
     
     // Restart timeout timer (each event resets the timeout)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -2669,17 +2674,13 @@ void DocumentViewport::endZoomGesture()
     // Stop timeout timer
     m_gestureTimeoutTimer->stop();
     
-    // Get final zoom level with mode-specific min zoom
-    qreal minZ = (m_document && m_document->isEdgeless()) 
-                 ? minZoomForEdgeless() 
-                 : MIN_ZOOM;
     // Clear gesture state BEFORE applying zoom (to avoid recursion in paintEvent)
     const ViewGesture finished = m_gesture.view;
     m_gesture.reset();
     
     // Apply the final zoom and pan: zoom kept around the centre plus the
     // centre's pan, then clamped.
-    m_camera.applyGesture(finished, minZ);
+    m_camera.applyGesture(finished, minZoom());
     
     // R2: no cache clear (the old path re-rendered every page here, even when
     // the pinch ended at the starting zoom). Old-scale tiles stand in until
@@ -2701,6 +2702,12 @@ void DocumentViewport::endZoomGesture()
     
     // Visible pages may have changed: queue the neighbours' base images.
     requestNeighbourPdfBases();
+
+    // Zoomed out, there were many more pages or tiles in view
+    if (m_loader) {
+        preloadStrokeCaches();  // only evicts
+        evictDistantTiles();
+    }
 }
 
 void DocumentViewport::beginPanGesture()
@@ -3068,9 +3075,23 @@ void DocumentViewport::evictDistantTiles()
         }
         return selectionChanged;
     };
-    if (m_residency.evictDistantTiles(m_document, visibleRect(), m_camera.zoom(),
-                                      devicePixelRatioF(), hooks)) {
+    // The GPU canvas shows a gesture's view, not yet the camera's, and loads a ring
+    // around the tiles it draws, which includes those that objects reach in from.
+    const bool live = m_loader && m_gesture.isActive();
+    const qreal reach = !m_loader ? 0.0
+        : Document::EDGELESS_TILE_SIZE
+            + qMax<qreal>(EDGELESS_STROKE_MARGIN, m_document->maxObjectExtent());
+    if (m_residency.evictDistantTiles(m_document, live ? m_lastView : visibleRect(),
+                                      m_camera.zoom(), devicePixelRatioF(), hooks, reach)) {
         emit objectSelectionChanged();
+    }
+}
+
+void DocumentViewport::boundLoadedTiles()
+{
+    if (m_document && m_document->isEdgeless()
+        && m_document->tileCount() > ContentResidency::kMostTiles) {
+        evictDistantTiles();
     }
 }
 
@@ -5467,6 +5488,8 @@ DocumentViewport::PerfContext DocumentViewport::perfContext() const
         return ctx;
     }
     
+    ctx.inkVertices = activeRenderer().inkVertices();
+
     // Reproduce the tier the scene build would pick for the content
     // the user is currently looking at.
     QSizeF tileSize;
@@ -5534,34 +5557,22 @@ DocumentViewport::chooseRenderTier(const QSizeF& tileSize,
     return m_focusCacheSuspended ? Tier::Direct : Tier::Focus;
 }
 
-qreal DocumentViewport::minZoomForEdgeless() const
+qreal DocumentViewport::minZoom() const
 {
-    // ========== EDGELESS MIN ZOOM CALCULATION ==========
-    // With 1024x1024 tiles, a 1920x1080 viewport can show up to:
-    //   - Best case (aligned): 2x2 = 4 tiles
-    //   - Worst case (straddling): 3x3 = 9 tiles
-    //
-    // This limit prevents zooming out so far that too many tiles are visible.
-    // We allow ~2 tiles worth of document space per viewport dimension.
-    // At worst case (pan straddling tile boundaries), this means up to 9 tiles.
-    //
-    // Memory: 9 tiles × ~4MB each = ~36MB stroke cache at zoom 1.0, DPR 1.0
-    
-    // The GPU renderers keep no pixmap per tile. Until R4.8 settles their
-    // limits, the cap can be lifted to measure without it (R3.5).
-    static const bool noCap = qEnvironmentVariableIntValue("SPEEDYNOTE_EDGELESS_NO_MIN_ZOOM") != 0;
-    if (noCap && m_surface) {
+    if (!m_document || !m_document->isEdgeless()) {
         return MIN_ZOOM;
     }
+    // In logical pixels (Qt handles DPI automatically). A view n tiles across
+    // touches n + 1 of them when it lies between two.
+    const qreal most = m_residency.tilesAcross() * Document::EDGELESS_TILE_SIZE;
+    return qMax(qMax(width(), height()) / most, MIN_ZOOM);
+}
 
-    constexpr qreal maxVisibleSize = 2.0 * Document::EDGELESS_TILE_SIZE;  // 2048
-    
-    // Use logical pixels (Qt handles DPI automatically)
-    qreal minZoomX = static_cast<qreal>(width()) / maxVisibleSize;
-    qreal minZoomY = static_cast<qreal>(height()) / maxVisibleSize;
-    
-    // Take the larger (more restrictive) value, with 10% floor
-    return qMax(qMax(minZoomX, minZoomY), 0.1);
+void DocumentViewport::enforceMinZoom()
+{
+    if (m_camera.zoom() < minZoom() && !qFuzzyCompare(m_camera.zoom(), minZoom())) {
+        zoomAtPoint(minZoom(), QRectF(rect()).center());
+    }
 }
 
 

@@ -512,9 +512,12 @@ struct VectorStroke {
     /**
      * @brief Deserialize from JSON.
      * @param obj JSON object containing stroke data.
+     * @param lists Points read before: "points" may be an index into these,
+     *              which are moved from (see ContainerFile).
      * @return VectorStroke with values from JSON (bounding box auto-calculated).
      */
-    static VectorStroke fromJson(const QJsonObject& obj) {
+    static VectorStroke fromJson(const QJsonObject& obj,
+                                 QVector<QVector<StrokePoint>>* lists = nullptr) {
         VectorStroke stroke;
         stroke.id = obj["id"].toString();
         stroke.color = QColor(obj["color"].toString());
@@ -525,9 +528,15 @@ struct VectorStroke {
             stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         }
         
-        QJsonArray pointsArray = obj["points"].toArray();
-        for (const auto& val : pointsArray) {
-            stroke.points.append(StrokePoint::fromJson(val.toObject()));
+        const QJsonValue points = obj["points"];
+        if (const int list = points.toInt(-1); lists && list >= 0 && list < lists->size()) {
+            stroke.points = std::move((*lists)[list]);
+        } else {
+            const QJsonArray pointsArray = points.toArray();
+            stroke.points.reserve(pointsArray.size());
+            for (const auto& val : pointsArray) {
+                stroke.points.append(StrokePoint::fromJson(val.toObject()));
+            }
         }
         stroke.updateBoundingBox();
         return stroke;

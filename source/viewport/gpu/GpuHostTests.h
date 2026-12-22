@@ -15,6 +15,7 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
 #include "../../objects/ObjectPictureTests.h"
+#include "../CanvasWorkers.h"
 #include "../tools/LassoController.h"
 #include "GpuGoldenCompare.h"
 #include "GpuCanvasRenderer.h"
@@ -28,6 +29,7 @@
 #include <QPdfWriter>
 #include <QRhiWidget>
 #include <QScreen>
+#include <QSemaphore>
 #include <QRandomGenerator>
 #include <QStackedWidget>
 #include <QTemporaryDir>
@@ -53,6 +55,7 @@ public:
         testObjectPan();
         testLasso();
         testWriting();
+        testZoomedOut();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -477,6 +480,11 @@ private:
         // An edit shows at once, also while the layer is being meshed
         const int here = view->visiblePages().last();
         VectorLayer* layer = doc->page(here)->activeLayer();
+        QSemaphore workersHeld;  // or a fast machine is done before it is seen
+        const int workers = canvasWorkers().maxThreadCount();
+        for (int i = 0; i < workers; ++i) {
+            canvasWorkers().start([&workersHeld] { workersHeld.acquire(); });
+        }
         ink.releaseResources();
         view->m_surface->requestFrame();
         QElapsedTimer waited;
@@ -496,6 +504,7 @@ private:
         }
         mark.updateBoundingBox();
         layer->addStroke(mark);
+        workersHeld.release(workers);
         const QImage frame = surfaceFrame(*view);
         const QPointF at = view->documentToViewport(view->pagePosition(here)
                                                     + QPointF(320, centre.y()));
@@ -938,6 +947,152 @@ private:
         check(!view->m_surface && samePicture(view->grab().toImage(), gone, *view),
               "after a GPU failure the CPU goes on with the stroke");
         pen(PointerEvent::Release, place(200) + QPointF(0, 200));
+    }
+
+    /// An edgeless canvas from disk, zoomed out as far as it goes and panned: how
+    /// many tiles that shows, and how many it loads.
+    static void testZoomedOut()
+    {
+        printf(" zoomed out\n");
+        constexpr int kSide = 20;
+        const qreal tile = Document::EDGELESS_TILE_SIZE;
+        QTemporaryDir dir;
+        const QString bundle = dir.filePath(QStringLiteral("tiles.snb"));
+        {
+            auto doc = Document::createNew(QStringLiteral("GpuHostTiles"), Document::Mode::Edgeless);
+            for (int i = 0; i < kSide * kSide; ++i) {
+                VectorStroke stroke;
+                stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                stroke.color = Qt::black;
+                stroke.baseThickness = 90;
+                for (int k = 0; k < 5; ++k) {
+                    StrokePoint p;
+                    p.pos = QPointF(300 + 100 * k, 512);
+                    stroke.points.append(p);
+                }
+                stroke.updateBoundingBox();
+                doc->getOrCreateTile(i % kSide, i / kSide)->activeLayer()->addStroke(stroke);
+            }
+            check(doc->saveBundle(bundle), "400 tiles on disk");
+        }
+        const std::unique_ptr<Document> doc = Document::loadBundle(bundle);
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(900, 700);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        layout->addWidget(view);
+        window.show();
+        pump(300);
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        const auto draw = view->m_surface->onFrame;
+        int loaded = 0;
+        qreal least = 1.0;  // zoom, as drawn
+        view->m_surface->onFrame = [&](const RenderTarget& target) {
+            loaded = std::max(loaded, doc->tileCount());
+            draw(target);
+            least = std::min(least, view->m_gesture.isActive() ? view->m_gesture.view.targetZoom
+                                                               : view->m_camera.zoom());
+        };
+        const auto settle = [&] {
+            QElapsedTimer t;
+            t.start();
+            do {
+                pump(40);
+            } while (t.elapsed() < 5000
+                     && (!view->m_loader->idle() || gpu.pendingLayers() > 0 || gpu.isMeshing()));
+            pump(40);
+        };
+        // Tiles in view, and those of them whose stroke is on the screen
+        const auto inView = [&](int* shown) {
+            const QRectF seen = view->visibleRect();
+            const QImage frame = surfaceFrame(*view);
+            int n = 0;
+            *shown = 0;
+            for (int y = int(std::floor(seen.top() / tile)); y * tile < seen.bottom(); ++y) {
+                for (int x = int(std::floor(seen.left() / tile)); x * tile < seen.right(); ++x) {
+                    ++n;
+                    const QPointF at = view->documentToViewport(QPointF(x + 0.5, y + 0.5) * tile)
+                        * view->devicePixelRatioF();
+                    const bool there = x >= 0 && y >= 0 && x < kSide && y < kSide;
+                    *shown += !frame.rect().contains(at.toPoint()) || !there
+                        || frame.pixelColor(at.toPoint()).lightness() < 60 ? 1 : 0;
+                }
+            }
+            return n;
+        };
+
+        view->setZoomLevel(1.0);
+        view->setPanOffset(QPointF(8.2, 8.3) * tile);
+        settle();
+        const QPointF centre = QRectF(view->rect()).center();
+        const qreal floor = std::max(view->width(), view->height()) / (5.0 * tile);
+        for (int i = 0; i < 60; ++i) {
+            view->updateZoomGesture(0.93, centre);
+            pump(8);
+        }
+        check(least >= floor * 0.999, "a pinch stops at five tiles across, also while it goes on");
+        const QRectF seen = view->m_lastView;
+        view->endZoomGesture();
+        settle();
+        check(std::abs(view->zoomLevel() - floor) < 1e-6
+                  && (view->visibleRect().center() - seen.center()).manhattanLength() < 2.0,
+              "and nothing jumps when it ends");
+        int shown = 0;
+        const int first = inView(&shown);
+        check(first <= 36 && shown == first, "no more than 36 tiles are in view, all of them drawn");
+
+        // One long pan, without the pause in which distant tiles used to be let go
+        int most = 0, blank = 0;
+        for (int i = 0; i < 160; ++i) {
+            const QPointF way = i < 80 ? QPointF(-0.09, -0.08) : QPointF(0.09, 0.1);
+            view->updatePanGesture(way * tile);
+            pump(8);
+            most = std::max(most, inView(&shown));
+            blank += shown < most ? 1 : 0;
+        }
+        view->endPanGesture();
+        settle();
+        const int last = inView(&shown);
+        check(most <= 36 && shown == last, "nor after a long pan");
+        printf("       at most %d tiles in view, %d loaded\n", most, loaded);
+        check(loaded > 36 && loaded <= ContentResidency::kMostTiles + 3,  // the readers' last ones
+              "tiles are let go while it lasts");
+
+        // Back in: most of them are not needed
+        for (int i = 0; i < 40; ++i) {
+            view->updateZoomGesture(1.08, centre);
+            pump(4);
+        }
+        view->endZoomGesture();
+        settle();
+        check(doc->tileCount() <= 36, "zoomed in again, few tiles stay loaded");
+
+        // A larger window doesn't show more tiles
+        view->setZoomLevel(0.01);
+        window.resize(1300, 700);
+        settle();
+        check(std::abs(view->zoomLevel() - view->width() / (5.0 * tile)) < 1e-6
+                  && inView(&shown) <= 36,
+              "a larger window zooms in");
+
+        // The CPU canvas, with a picture per tile, stays at two across
+        view->m_surface->onFrame = draw;
+        view->m_surface->onFailed();
+        pump(300);
+        check(!view->m_surface && std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
+              "after a GPU failure the CPU's limit holds");
+        view->setZoomLevel(0.01);
+        check(std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
+              "which is two tiles across");
     }
 
     static void testSelection()

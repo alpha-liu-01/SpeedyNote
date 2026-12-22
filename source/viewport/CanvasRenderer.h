@@ -46,6 +46,11 @@ public:
     /// are still being prepared. None on the CPU.
     virtual int pendingLayers() const { return 0; }
 
+    /// Vertices of ink that the last frame drew, and how many are too much for a slow
+    /// GPU: 200,000 take a Mali-T860 7 ms (R3 gate). None on the CPU.
+    virtual qint64 inkVertices() const { return 0; }
+    static constexpr qint64 kInkVertexBudget = 200'000;
+
     /// Drop everything made with the target's QRhi, which is going away. The
     /// next frame recreates it. Nothing to do on the CPU.
     virtual void releaseResources() {}

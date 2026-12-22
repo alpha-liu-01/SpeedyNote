@@ -561,9 +561,11 @@ public:
     /**
      * @brief Deserialize layer from JSON.
      * @param obj JSON object containing layer data.
+     * @param points Read before, see VectorStroke::fromJson().
      * @return VectorLayer with values from JSON.
      */
-    static VectorLayer fromJson(const QJsonObject& obj) {
+    static VectorLayer fromJson(const QJsonObject& obj,
+                                QVector<QVector<StrokePoint>>* points = nullptr) {
         VectorLayer layer;
         layer.id = obj["id"].toString();
         layer.name = obj["name"].toString("Layer");
@@ -578,7 +580,7 @@ public:
         
         QJsonArray strokesArray = obj["strokes"].toArray();
         for (const auto& val : strokesArray) {
-            layer.m_strokes.append(VectorStroke::fromJson(val.toObject()));
+            layer.m_strokes.append(VectorStroke::fromJson(val.toObject(), points));
         }
         
         return layer;

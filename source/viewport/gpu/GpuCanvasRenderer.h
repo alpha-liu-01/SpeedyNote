@@ -84,6 +84,7 @@ public:
     bool needsFrame() const { return m_needsFrame; }
 
     int pendingLayers() const override { return m_pendingLayers; }
+    qint64 inkVertices() const override { return m_inkVertices; }
     /// Ink is being meshed, for this view or ahead of the next.
     bool isMeshing() const { return !m_jobs.isEmpty(); }
     /// Strokes meshed while a frame waited for them, ever.
@@ -431,6 +432,7 @@ private:
     int m_pendingLayers = 0;
     qint64 m_strokesMeshed = 0;
     qint64 m_liveUploaded = 0;
+    qint64 m_inkVertices = 0;
 
     // ----- Content caches -----
     /// Two or three screens of content; what is on screen is never evicted.

@@ -2,6 +2,7 @@
 #include "../core/DocumentViewport.h"
 #include "../core/Document.h"
 #include "../pdf/PdfTileCache.h"
+#include "../viewport/CanvasRenderer.h"
 #include <QPainter>
 #include <QMouseEvent>
 #include <QFontMetrics>
@@ -168,6 +169,11 @@ void DebugOverlay::updateInfo()
     
     // Driver strings go on for long; the renderer, API and GPU come first.
     m_cachedText += QStringLiteral("\nCanvas:  %1").arg(m_viewport->canvasRendererName().left(50));
+    if (const qint64 ink = m_viewport->perfContext().inkVertices;
+        ink > CanvasRenderer::kInkVertexBudget) {
+        m_cachedText += QStringLiteral("\nInk:     %1k vertices, more than %2k is slow on weak GPUs")
+                            .arg(ink / 1000).arg(CanvasRenderer::kInkVertexBudget / 1000);
+    }
     m_cachedText += "\n" + generatePerfInfo();
     
     // Append custom sections
@@ -265,6 +271,7 @@ QSize DebugOverlay::perfModeSize() const
         "Layout: Single Column | Content: 999999x999999\n"
         "Tool: Object[Text/Create] (HW Eraser) | Undo:Y Redo:Y\n"
         "Canvas:  GPU / OpenGL / WWWWWWWWWWWWWWWWWWWWWWWW\n"
+        "Ink:     9999k vertices, more than 999k is slow on weak GPUs\n"
         "Pan:     9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"
         "Compose: 9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"
         "Partial: 9999.9 fps | paint 9999.9ms avg, 9999.9 p95, 9999.9 max (99s ago)\n"

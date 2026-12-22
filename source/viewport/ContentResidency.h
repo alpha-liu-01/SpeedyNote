@@ -48,6 +48,19 @@ public:
      */
     void setUsesStrokeCaches(bool on) { m_usesStrokeCaches = on; }
 
+    /**
+     * @brief Tiles an edgeless canvas shows along one side of the view at most:
+     *        what limits zooming out. Not a whole number of tiles in view, so it
+     *        touches one more.
+     *
+     * With stroke caches each tile costs a pixmap. Without, it is what has to be
+     * loaded that counts (R3 gate).
+     */
+    int tilesAcross() const { return m_usesStrokeCaches ? 2 : 5; }
+    /// The most tiles evictDistantTiles() leaves, wherever the view is, without
+    /// stroke caches: those in view and the widest window around them.
+    static constexpr int kMostTiles = (5 + 1 + 2 * 2) * (5 + 1 + 2 * 2);
+
     struct PageHooks {
         /// A page that must stay loaded (the inline editor's).
         std::function<bool(int pageIndex)> isPinned;
@@ -81,10 +94,12 @@ public:
     /**
      * @brief Edgeless lazy documents: evict the loaded tiles outside the view
      *        plus the keep margin.
+     * @param reach How far from the view the frames use tiles, in document units.
+     *        Those stay in any case, or they would be loaded again at once.
      * @return true if any willEvict hook reported a selection change.
      */
     bool evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom, qreal dpr,
-                           const TileHooks& hooks);
+                           const TileHooks& hooks, qreal reach = 0.0);
 
     /**
      * @brief Free focus caches no tile or page would pick at this zoom.

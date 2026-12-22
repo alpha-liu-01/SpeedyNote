@@ -849,6 +849,7 @@ public:
         qreal devicePixelRatio = 1.0;
         qreal screenRefreshRate = 0.0;  ///< Panel refresh rate in Hz, 0 if unknown
         QString strokeCacheTier;    ///< Capped / Focus / Direct for the visible page
+        qint64 inkVertices = 0;     ///< GPU canvas: what the last frame drew of ink
     };
 
     /**
@@ -2858,6 +2859,7 @@ private:
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.
     std::unique_ptr<ContentLoader> m_loader;
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
+    QRectF m_lastView;                          ///< The same, also within a gesture
     QPointF m_viewMotion;                       ///< Where the view last moved, unit length
     bool m_liveGestureFrame = false;            ///< Drawing a gesture without a snapshot
     QVector<CanvasContainer> m_containerScratch;  ///< Reused for visibleContainers()
@@ -2925,8 +2927,16 @@ private:
                                              QRectF* outFocusRect) const;
     
     /**
-     * @brief Calculate minimum zoom for edgeless mode.
-     * @return Min zoom to ensure at most ~9 tiles (3x3 worst case) are visible.
+     * @brief How far this document can be zoomed out now.
+     *
+     * Edgeless: so far that at most ContentResidency::tilesAcross() tiles fit along
+     * the longer side of the view: 2 on the CPU canvas (9 tiles in view at worst),
+     * 5 on the GPU canvas (36).
      */
-    qreal minZoomForEdgeless() const;
+    qreal minZoom() const;
+    /// Zoom in around the centre if the view shows more than minZoom() allows.
+    void enforceMinZoom();
+    /// Tiles have been loaded: let go of distant ones if there are too many, also
+    /// in the middle of a pan. GPU canvas only.
+    void boundLoadedTiles();
 };

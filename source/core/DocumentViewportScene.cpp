@@ -309,6 +309,7 @@ void DocumentViewport::trackViewMotion()
         m_viewMotion = moved / length;
     }
     m_lastViewCentre = centre;
+    m_lastView = visibleRect();
 }
 
 QVector<int> DocumentViewport::pagesBeside(int first, int last) const

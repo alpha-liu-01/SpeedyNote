@@ -114,12 +114,11 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
 }
 
 bool ContentResidency::evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom,
-                                         qreal dpr, const TileHooks& hooks)
+                                         qreal dpr, const TileHooks& hooks, qreal reach)
 {
-    const int keep = keepMarginInUse(zoom * dpr);
     const int tileSize = Document::EDGELESS_TILE_SIZE;
-    const QRectF keepRect = viewRect.adjusted(-keep * tileSize, -keep * tileSize,
-                                              keep * tileSize, keep * tileSize);
+    const qreal keep = qMax<qreal>(keepMarginInUse(zoom * dpr) * tileSize, reach);
+    const QRectF keepRect = viewRect.adjusted(-keep, -keep, keep, keep);
 
     // O(loaded tiles), bounded the same way as the paged loaded set
     const QVector<Document::TileCoord> loadedTiles = doc->allLoadedTileCoords();

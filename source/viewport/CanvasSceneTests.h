@@ -51,6 +51,7 @@ public:
             {"lazy pages: eviction honours the pin and hooks", testLazyPageEviction},
             {"lazy tiles: eviction honours the pin and hooks", testLazyTileEviction},
             {"without stroke caches the window ignores the zoom", testWindowWithoutCaches},
+            {"stroke points read past the JSON parser", testStrokePoints},
             {"adopting a page read elsewhere", testAdoption},
             {"content loads in the background, visible first, bounded", testBackgroundLoading},
             {"overlay items restore the painter state", testOverlayItemIsolation},
@@ -356,6 +357,115 @@ private:
     }
 
     // ----- Loading -----
+
+    /// ContainerFile reads points itself. Whatever the file holds, the result is
+    /// what QJsonDocument would have made of it.
+    static bool testStrokePoints()
+    {
+        bool ok = true;
+        const auto check = [&](bool condition, const QString& what) {
+            if (!condition) {
+                printf("  FAIL: %s\n", qPrintable(what));
+                ok = false;
+            }
+        };
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath(QStringLiteral("pages"));
+        ContainerRequest request;
+        request.bundlePath = dir.path();
+        request.uuid = QStringLiteral("p");
+        const auto read = [&](const QByteArray& json) {
+            QFile file(request.pathStem() + QStringLiteral(".json"));
+            if (file.open(QIODevice::WriteOnly)) {
+                file.write(json);
+            }
+            file.close();
+            return ContainerFile::read(request);
+        };
+        const auto same = [&](const QByteArray& json, const QString& what, int strokes) {
+            const ContainerFile file = read(json);
+            const QJsonObject whole = QJsonDocument::fromJson(json).object();
+            const QJsonArray layers = whole.value(QStringLiteral("layers")).toArray();
+            check(file.status == ContainerFile::Status::Ok && !whole.isEmpty()
+                      && int(file.layers.size()) == layers.size(), what + ": read");
+            int count = 0;
+            for (int l = 0; l < std::min<int>(layers.size(), int(file.layers.size())); ++l) {
+                const VectorLayer expected = VectorLayer::fromJson(layers.at(l).toObject());
+                const QVector<VectorStroke>& a = expected.strokes();
+                const QVector<VectorStroke>& b = file.layers[size_t(l)]->strokes();
+                check(a.size() == b.size(), what + ": as many strokes");
+                for (int i = 0; i < std::min(a.size(), b.size()); ++i, ++count) {
+                    check(a[i].id == b[i].id && a[i].color == b[i].color
+                              && a[i].baseThickness == b[i].baseThickness
+                              && a[i].boundingBox == b[i].boundingBox, what + ": the stroke");
+                    check(std::equal(a[i].points.cbegin(), a[i].points.cend(),
+                                     b[i].points.cbegin(), b[i].points.cend(),
+                                     [](const StrokePoint& p, const StrokePoint& q) {
+                                         return p.pos.x() == q.pos.x() && p.pos.y() == q.pos.y()
+                                             && p.pressure == q.pressure
+                                             && p.timestamp == q.timestamp;
+                                     }), what + ": its points");
+                }
+            }
+            check(count == strokes, what + ": every stroke");
+            for (const QString& key : whole.keys()) {
+                check(key == QLatin1String("layers") || file.json.value(key) == whole.value(key),
+                      what + ": the rest");
+            }
+        };
+
+        // As saved
+        Page page;
+        page.addLayer(QStringLiteral("Second"));
+        QRandomGenerator rng(5);
+        for (int i = 0; i < 60; ++i) {
+            VectorStroke stroke;
+            stroke.id = QStringLiteral("s%1").arg(i);
+            stroke.color = QColor(i, 40, 90, i % 5 ? 255 : 120);
+            stroke.baseThickness = 0.5 + rng.bounded(9.0);
+            for (int k = 0; k < i; ++k) {
+                StrokePoint point;
+                point.pos = i % 7 ? QPointF(rng.bounded(2000.0) - 500.0, rng.bounded(1e-5))
+                                  : QPointF(k, -k);
+                point.pressure = rng.bounded(1.0);
+                point.timestamp = i % 3 ? 0 : 1766400000000 + k;
+                stroke.points.append(point);
+            }
+            stroke.updateBoundingBox();
+            page.layer(i % 2)->addStroke(stroke);
+        }
+        const QJsonDocument saved(page.toJson());
+        same(saved.toJson(QJsonDocument::Compact), QStringLiteral("a saved page"), 60);
+        same(saved.toJson(QJsonDocument::Indented), QStringLiteral("an indented one"), 60);
+
+        // One stroke that is written in some other way, between two that are not
+        const QByteArray plain = R"({"id":"a","points":[{"p":1,"x":1,"y":2},{"x":3.5e2,"y":-4E-1}]})";
+        for (const char* odd :
+             {R"([])", R"([{}])", R"([ {"x":1,"y":2}])", R"([{"x":1,"y":2} ])",
+              R"([{"x":"1","y":2}])", R"([{"x":null,"y":2,"p":true}])", R"([{"x":1,"y":2,"z":3}])",
+              R"([{"y":2,"x":1,"x":5}])", R"([{"x":1,"y":2},7])", R"([[1,2],[3,4]])", R"("text")",
+              R"([{"pos":{"x":1},"points":[{"x":1,"y":2}]}])", R"({})"}) {
+            same(R"({"layers":[{"id":"l","strokes":[)" + plain + R"(,{"id":"b","points":)" + odd
+                     + "}," + plain + R"(]}],"title":"\"points\":[{\"x\":1}]"})",
+                 QLatin1String(odd), 3);
+        }
+        // Points of something else, in either order
+        const QByteArray object = R"("objects":[{"points":[{"x":1,"y":2}],"type":"later"}])";
+        const QByteArray layers = R"("layers":[{"id":"l","strokes":[)" + plain + "]}]";
+        same("{" + layers + "," + object + "}", QStringLiteral("objects last"), 1);
+        same("{" + object + "," + layers + "}", QStringLiteral("objects first"), 1);
+
+        for (const QByteArray& damaged : {QByteArray(R"([{"x":1,"y":2},])"),
+                                          QByteArray(R"([{"x":1,"y":2,}])"),
+                                          QByteArray(R"([{"x":nan,"y":2}])"),
+                                          QByteArray(R"([{"x":1e999,"y":2}])"),
+                                          QByteArray(R"([{"x":1,"y":2})")}) {
+            check(read(R"({"layers":[{"id":"l","strokes":[{"id":"b","points":)" + damaged
+                       + "}]}]}").status == ContainerFile::Status::Broken,
+                  QStringLiteral("damaged: ") + QString::fromLatin1(damaged));
+        }
+        return ok;
+    }
 
     static bool testAdoption()
     {

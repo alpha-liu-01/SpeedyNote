@@ -51,8 +51,8 @@ int runScaling(const QString& outDir, const QString& label);
 ///
 /// A spec is "ink" (24 synthetic pages of dense handwriting), "layers" (the same,
 /// half of it in a layer of half opacity), "template" (on isometric dot paper),
-/// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles), a
-/// .pdf, or a .snb bundle. Per notebook, at 100% and 300%: a 4 s pan at 1000 logical
+/// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles),
+/// "overview" (8 x 26 of them, only at the lowest zoom), a .pdf, or a .snb bundle. Per notebook, at 100% and 300%: a 4 s pan at 1000 logical
 /// px/s and a 4 s pinch out to 1.8x and back. SPEEDYNOTE_BENCH_PHASES=write,stroke
 /// measures a pen instead: 4 s of words, and 4 s of one long stroke.
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
@@ -73,7 +73,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label);
 /// look the same on screen at 20%, 100% and 1000%; a dense edgeless canvas at
 /// 10%; and overlays that change with every frame. Writes ink.json and ink.md.
 /// SPEEDYNOTE_BENCH_INK=overlays: only the last, which includes the stroke being
-/// drawn.
+/// drawn. SPEEDYNOTE_BENCH_INK=overview: only the edgeless canvas.
 int runInk(const QString& outDir, const QString& label);
 #endif
 

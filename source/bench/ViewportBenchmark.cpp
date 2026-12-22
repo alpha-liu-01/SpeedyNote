@@ -1034,6 +1034,8 @@ const OpSpec kOps[] = {
     {"scroll_paint_p95", "R1"},
     {"navigate_far", "R1"},
     {"draw_stroke", "R1"},
+    {"zoom_to_floor", "R1"},      // edgeless: as far out as it goes, until all is loaded
+    {"floor_paint_p95", "R1"},    // and a pan there
     {"save_after_stroke", "S1"},
     {"insert_page", "N1"},
     {"move_page", "N1"},
@@ -1165,6 +1167,29 @@ int runScaling(const QString& outDir, const QString& label)
                 vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Release, b));
                 vp->repaint();
                 samples["draw_stroke"].append(t.nsecsElapsed() / 1e6);
+
+                if (edgeless) {
+                    // Tiles 2 to 8 at every N, the rows above and below empty
+                    t.restart();
+                    vp->setZoomLevel(0.01);
+                    vp->setPanOffset(QPointF(2.2 * 1024.0, -1024.0));
+                    vp->repaint();
+                    while (vp->benchmarkPending() > 0 && t.elapsed() < 10000) {
+                        pump(1);
+                    }
+                    samples["zoom_to_floor"].append(t.nsecsElapsed() / 1e6);
+                    rec.begin(QStringLiteral("floor"), vp->zoomLevel());
+                    sendWheel(*vp, 0, Qt::ScrollBegin);
+                    for (int i = 0; i < 30; ++i) {
+                        sendWheel(*vp, i < 15 ? -12 : 12, Qt::ScrollUpdate);
+                        pump(16);
+                    }
+                    sendWheel(*vp, 0, Qt::ScrollEnd);
+                    rec.inputEnded();
+                    rec.end(waitSettled(*vp, rec));
+                    samples["floor_paint_p95"].append(
+                        phaseJson(rec.phases().last())["paint_p95_ms"].toDouble());
+                }
 
                 t.restart();
                 doc->saveBundle(bundle);
@@ -1454,14 +1479,15 @@ void addPanObjects(Page* page, int number)
 /// "ink": 24 lined pages of dense handwriting. "layers": the same, with every
 /// other stroke in a layer of half opacity. "template": the same as "ink" on
 /// isometric dot paper. "objects": a large image, a long text box, highlights and
-/// a little ink on each page. "edgeless": 3 x 6 dense tiles.
+/// a little ink on each page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
     QDir(bundle).removeRecursively();
     QRandomGenerator rng(20261221);  // fixed: identical notebooks every run
     std::unique_ptr<Document> doc;
-    if (kind != QLatin1String("edgeless")) {
+    const bool overview = kind == QLatin1String("overview");
+    if (!overview && kind != QLatin1String("edgeless")) {
         doc = Document::createNew(QStringLiteral("Pan ink"));
         while (doc->pageCount() < 24) {
             doc->addPage();
@@ -1490,8 +1516,8 @@ QString buildPanNotebook(const QString& root, const QString& kind)
     } else {
         doc = Document::createNew(QStringLiteral("Pan edgeless"), Document::Mode::Edgeless);
         const qreal t = Document::EDGELESS_TILE_SIZE;
-        for (int ty = 0; ty < 6; ++ty) {
-            for (int tx = 0; tx < 3; ++tx) {
+        for (int ty = 0; ty < (overview ? 26 : 6); ++ty) {
+            for (int tx = 0; tx < (overview ? 8 : 3); ++tx) {
                 SyntheticInk::fill(doc->getOrCreateTile(tx, ty), rng, QSizeF(t, t));
             }
         }
@@ -1800,7 +1826,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         PageBackground::testTemplate = spec == QLatin1String("template") ? dotPaper : nullptr;
         const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
             || spec == QLatin1String("template") || spec == QLatin1String("objects")
-            || spec == QLatin1String("edgeless");
+            || spec == QLatin1String("edgeless") || spec == QLatin1String("overview");
+        // As far out as the canvas goes; a bundle built before has the name, too
+        const bool overview = name.contains(QLatin1String("overview"));
         if (synthetic) {
             QElapsedTimer t;
             t.start();
@@ -1873,7 +1901,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         // Where to measure: body text for PDFs, a written page, the tile grid.
         QPointF anchor;
         if (doc->isEdgeless()) {
-            anchor = QPointF(1.5 * Document::EDGELESS_TILE_SIZE, 900.0);
+            anchor = overview ? QPointF(4.0, 3.0) * Document::EDGELESS_TILE_SIZE
+                              : QPointF(1.5 * Document::EDGELESS_TILE_SIZE, 900.0);
         } else if (synthetic) {
             anchor = vp.pageRect(1).center();
         } else {
@@ -1892,7 +1921,11 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         const QStringList wanted = qEnvironmentVariable("SPEEDYNOTE_BENCH_PHASES",
                                                         QStringLiteral("pan,pinch"))
                                        .split(QLatin1Char(','));
-        for (const double zoom : {1.0, 3.0}) {
+        vp.setZoomLevel(0.01);
+        const QVector<double> zooms = overview ? QVector<double>{vp.zoomLevel()}
+                                               : QVector<double>{1.0, 3.0};
+        vp.setZoomLevel(1.0);
+        for (const double zoom : zooms) {
             auto prepare = [&] {
                 centreOn(vp, anchor);
                 vp.benchmarkZoomAt(zoom, centre);
