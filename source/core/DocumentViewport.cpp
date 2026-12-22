@@ -516,9 +516,6 @@ void DocumentViewport::setDarkMode(bool dark)
     if (m_addPageButton)
         m_addPageButton->setDarkMode(dark);
     updateAddPageButtonGeometry();
-    if (m_surface) {
-        m_surface->setClearColor(m_backgroundColor);
-    }
 
     // Trigger repaint
     update();
@@ -1760,7 +1757,6 @@ void DocumentViewport::createCanvasSurface()
     if (!m_surface) {
         return;
     }
-    m_surface->setClearColor(m_backgroundColor);
     m_surface->onFrame = [this](const RenderTarget& target) {
         renderFrame(m_surface->renderer(), target, rect());
     };

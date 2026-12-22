@@ -13,7 +13,7 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 |---|---|
 | [01_OVERVIEW.md](01_OVERVIEW.md) | How the 1.6.3 codebase works today, and *why* each complaint happens (with code references) |
 | [02_ROADMAP.md](02_ROADMAP.md) | **Start here for the plan.** Phases, releases, the Qt baseline, quick wins for 1.x, release criteria, cut lines, risks, open decisions |
-| [03_RENDERING.md](03_RENDERING.md) | Workstream R: GPU canvas (Qt Canvas Painter / QRhi), vector-first ink, tiled PDF, frame pacing |
+| [03_RENDERING.md](03_RENDERING.md) | Workstream R: GPU canvas (QRhi), vector-first ink, tiled PDF, frame pacing |
 | [04_UI_AND_PLATFORM.md](04_UI_AND_PLATFORM.md) | Workstream U: style-library survey and verdicts, design system, the QML question, adaptive layout, per-platform polish |
 | [05_OCR.md](05_OCR.md) | Workstream O: why Linux OCR is worse, the eval harness, preprocessing fixes, LM decoding, model candidates |
 | [06_SYNC.md](06_SYNC.md) | Workstream S: a sync-safe bundle format v4, the merge model, folder sync and WebDAV |

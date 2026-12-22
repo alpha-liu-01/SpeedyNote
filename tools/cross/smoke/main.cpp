@@ -1,6 +1,5 @@
 // Cross-build smoke test (R3.1): proves the bundled Qt runs on the device,
-// that a QRhiWidget gets a GPU backend, and (if built with it) that Canvas
-// Painter works. Prints the backend and the frame interval over 180 frames,
+// and that a QRhiWidget gets a GPU backend. Prints the backend and the frame interval over 180 frames,
 // then exits. Not shipped.
 
 #include <QApplication>
@@ -15,11 +14,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <vector>
-
-#ifdef SN_HAVE_CANVAS_PAINTER
-#include <QCanvasPainter>
-#include <QCanvasPainterWidget>
-#endif
 
 namespace {
 
@@ -65,30 +59,6 @@ protected:
     }
 };
 
-#ifdef SN_HAVE_CANVAS_PAINTER
-class PainterWidget : public QCanvasPainterWidget {
-public:
-    std::vector<qint64> frames;
-    QElapsedTimer clock;
-
-protected:
-    void paint(QCanvasPainter* p) override
-    {
-        if (!clock.isValid())
-            clock.start();
-        const float w = width(), h = height();
-        const float x = (frames.size() % 60) / 60.0f * (w - 40);
-        p->setFillStyle(QColor(240, 240, 235));
-        p->fillRect(0, 0, w, h);
-        p->setFillStyle(QColor(30, 90, 200));
-        p->fillRect(x, h * 0.25f, 40, h * 0.5f);
-        frames.push_back(clock.nsecsElapsed());
-        if (frames.size() < kFrames)
-            update();
-    }
-};
-#endif
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -100,19 +70,10 @@ int main(int argc, char** argv)
     auto* layout = new QHBoxLayout(&window);
     auto* clear = new ClearWidget;
     layout->addWidget(clear, 1);
-#ifdef SN_HAVE_CANVAS_PAINTER
-    auto* painter = new PainterWidget;
-    layout->addWidget(painter, 1);
-#endif
     window.showMaximized();
 
     QTimer::singleShot(8000, &app, [&] {
         report("QRhiWidget clear", clear->frames);
-#ifdef SN_HAVE_CANVAS_PAINTER
-        report("QCanvasPainterWidget", painter->frames);
-#else
-        std::printf("Canvas Painter: not built\n");
-#endif
         app.quit();
     });
     return app.exec();

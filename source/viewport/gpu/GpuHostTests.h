@@ -8,7 +8,7 @@
 //                                        Vulkan, D3D11 or Metal; Xvfb will do)
 //
 // What --test-gpu-golden cannot see from offscreen: the surface inside a real
-// window, for every GPU backend in the build.
+// window.
 // ============================================================================
 
 #include "../../core/Document.h"
@@ -17,8 +17,12 @@
 #include "GpuGoldenCompare.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QGuiApplication>
+#include <QPainter>
 #include <QRhiWidget>
+#include <QScreen>
 #include <QStackedWidget>
 #include <QThread>
 #include <QVBoxLayout>
@@ -35,10 +39,7 @@ public:
         printf("\n=== GPU canvas host (R3) ===\n");
         const QByteArray before = qgetenv("SPEEDYNOTE_RENDERER");
         s_failures = 0;
-        testBackend("rhi", CanvasBackend::Rhi);
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-        testBackend("painter", CanvasBackend::Painter);
-#endif
+        testSurface();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -96,19 +97,28 @@ private:
 
     static bool samePicture(const QImage& a, const QImage& b, const DocumentViewport& view)
     {
+        // With fractional scaling the last row and column can be part of a
+        // pixel, which QWidget::grab() leaves half transparent.
+        const qreal dpr = view.devicePixelRatioF();
+        const QRect whole(0, 0, int(view.width() * dpr + 0.001), int(view.height() * dpr + 0.001));
         const GpuGoldenResult r = GpuGolden::compare(
-            a, b, {view.m_backgroundColor, QColor(Qt::white), QColor(255, 244, 214)});
+            a.copy(whole), b.copy(whole), {view.m_backgroundColor, QColor(Qt::white), QColor(255, 244, 214)});
         if (!r.ok()) {
             printf("       %s\n", qPrintable(r.summary()));
+            const QString out = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_OUT");
+            if (!out.isEmpty() && QDir().mkpath(out)) {
+                a.save(out + "/host_expected.png");
+                b.save(out + "/host_actual.png");
+            }
         }
         return r.ok();
     }
 
-    static void testBackend(const char* name, CanvasBackend backend)
+    static void testSurface()
     {
-        printf(" %s\n", name);
-        qputenv("SPEEDYNOTE_RENDERER", name);
-        check(requestedCanvasBackend() == backend, "SPEEDYNOTE_RENDERER selects it");
+        printf(" surface\n");
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        check(requestedCanvasBackend() == CanvasBackend::Gpu, "SPEEDYNOTE_RENDERER selects it");
 
         const std::unique_ptr<Document> docA = paperDocument();
         const std::unique_ptr<Document> docB = paperDocument();
@@ -173,7 +183,7 @@ private:
             tabs->setCurrentWidget(a);
             delete cpu;
         }
-        qputenv("SPEEDYNOTE_RENDERER", name);
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
 
         // ----- Frames -----
         pump();
@@ -200,6 +210,48 @@ private:
                          > a->children().indexOf(a->m_surface->widget()),
               "overlay widgets are above the surface");
         delete overlay;
+
+        // ----- Other widgets repainting with the canvas -----
+        // Qt would paint and upload everything under the canvas with them, seen
+        // here by the neighbour being painted (FramePacer).
+        auto* moving = new Overlay(a, QRect(20, 20, 60, 40));
+        auto* still = new Overlay(a, QRect(200, 20, 60, 40));
+        a->setPanOffset(QPointF(-100, 0));
+        pump(300);
+        *framesA = moving->paints = still->paints = 0;
+        moving->update();
+        a->update();
+        pump();
+        a->update();  // whichever asks first
+        moving->update();
+        pump();
+        moving->colour = QColor(200, 30, 30);
+        moving->update();
+        pump();
+        check(*framesA == 2 && moving->paints == 3 && still->paints == 0,
+              "a widget repainting with the canvas costs no more than itself");
+        if (*framesA != 2 || moving->paints != 3 || still->paints != 0) {
+            printf("       %d frames, %d and %d paints\n", *framesA, moving->paints, still->paints);
+        }
+        if (QGuiApplication::platformName() == QLatin1String("xcb")) {
+            const QImage screen = window.screen()->grabWindow(window.winId()).toImage();
+            const QImage frame = surfaceFrame(*a);
+            const auto onScreen = [&](QPoint p) {
+                return screen.pixelColor((QPointF(p) * a->devicePixelRatioF()).toPoint());
+            };
+            const QPoint page(a->width() / 2, a->height() / 2);
+            check(onScreen(QPoint(50, 40)) == moving->colour
+                      && onScreen(QPoint(230, 40)) == still->colour
+                      && onScreen(page) == frame.pixelColor((QPointF(page)
+                                                             * a->devicePixelRatioF()).toPoint())
+                      && onScreen(page) != onScreen(QPoint(5, page.y())),
+                  "and the screen shows both");
+        }
+        delete moving;
+        delete still;
+        a->setZoomLevel(0.8);
+        a->setPanOffset(QPointF(-100, 700));
+        pump();
 
         // ----- Gestures: live frames, no snapshot -----
         a->beginPanGesture();
@@ -255,6 +307,25 @@ private:
         printf("       without prepareWindow, the first tab: %s\n",
                qPrintable(firstTabWithoutPrimer(docA.get())));
     }
+
+    /// An ordinary widget above the canvas that counts its paints.
+    class Overlay : public QWidget {
+    public:
+        Overlay(QWidget* parent, const QRect& where) : QWidget(parent)
+        {
+            setGeometry(where);
+            show();
+        }
+        QColor colour{30, 90, 200};
+        int paints = 0;
+
+    protected:
+        void paintEvent(QPaintEvent*) override
+        {
+            ++paints;
+            QPainter(this).fillRect(rect(), colour);
+        }
+    };
 
     /// Notes a window's native surface going away and coming back.
     class SurfaceWatch : public QObject {

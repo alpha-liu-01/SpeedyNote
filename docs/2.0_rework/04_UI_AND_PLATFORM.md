@@ -86,7 +86,7 @@ Keep stylus-specific glyphs (pen, marker, highlighter, lasso) as custom SVGs.
 ## 4. Should parts of the UI move to QML?
 
 **Recommendation: no QML migration in 2.0.** Stay on Widgets, plus the
-QRhi or Canvas Painter canvas.
+QRhi canvas.
 
 | Concern | Assessment |
 |---|---|

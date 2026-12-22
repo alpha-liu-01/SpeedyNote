@@ -1,7 +1,7 @@
 #!/bin/bash
 # Host-side entry point for aarch64 musl cross builds (R3.1).
 #
-#   tools/cross/cross.sh image             build the cross image (Qt 6.12 + qtcanvaspainter)
+#   tools/cross/cross.sh image             build the cross image (Qt 6.12)
 #   tools/cross/cross.sh build [cmake args] incremental SpeedyNote build
 #   tools/cross/cross.sh bundle            bundle the binary with its libraries
 #   tools/cross/cross.sh deploy            copy the bundle to the device (SN_DEVICE=user@host)

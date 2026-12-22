@@ -6,30 +6,16 @@
 // compositor actually showed (Wayland wp_presentation; elsewhere the render
 // callbacks stand in).
 //
-//   sn-gpu-probe --mode <raster|quad|ink|painter|painter-nocache|painter-stroke|
-//                        painter-empty|painter-fill|painter-brush|painter-layers>
-//                [--seconds 6] [--strokes 1500]   (strokes per screen)
+//   sn-gpu-probe --mode <raster|quad|ink> [--seconds 6] [--strokes 1500]   (strokes per screen)
 //
 //   raster           QWidget + QPainter blitting a full-screen image (today's
 //                    gesture path: a CPU copy per frame, shm to the compositor)
 //   quad             QRhiWidget drawing that image as one textured quad
-//   ink              quad + N handwriting strokes per screen as raw QRhi ribbon
+//   ink              quad + N handwriting strokes per screen as QRhi ribbon
 //                    meshes (static vertex buffer, analytic 1 px fringe AA)
-//   painter          QCanvasPainterWidget: image + the same strokes as filled
-//                    paths, one cached path group per band
 //
 // Strokes sit in bands a quarter screen tall (the stand-in for pages/tiles);
 // bands off screen are skipped, as a real renderer culls pages.
-//   painter-nocache  the same, re-tessellated every frame (pure immediate mode)
-//   painter-stroke   diagnostic: the centrelines stroked at a constant width
-//                    (convex strips, no stencil fill), cached
-//
-// Where Canvas Painter's fixed cost per frame comes from (R3.5), no strokes:
-//   painter-empty    clears the screen, draws nothing
-//   painter-fill     one full-screen fillRect: its shader without a texture
-//   painter-brush    the same fill with a minimal custom brush shader
-//   painter          with --strokes 0: the full-screen image as well
-//   painter-layers   four full-screen fills: the cost per covered pixel
 //
 // Prints one result line and a JSON object to stdout.
 // ============================================================================
@@ -49,14 +35,6 @@
 #include <QWidget>
 #include <QWindow>
 #include <rhi/qrhi.h>
-
-#ifdef PROBE_HAVE_CANVAS_PAINTER
-#include <QCanvasPainter>
-#include <QCanvasCustomBrush>
-#include <QCanvasPainterWidget>
-#include <QVector4D>
-#include <QCanvasPath>
-#endif
 
 #include "WaylandPresentation.h"
 
@@ -413,7 +391,7 @@ private:
     QImage m_paper;
 };
 
-// ----- Modes 2 and 3: raw QRhi -------------------------------------------------
+// ----- Modes 2 and 3: QRhi -------------------------------------------------
 
 QShader loadShader(const QString& name)
 {
@@ -600,107 +578,6 @@ private:
     QVector<quint32> m_chunkFirstIndex;
 };
 
-// ----- Mode 4: Canvas Painter -----------------------------------------------------
-
-#ifdef PROBE_HAVE_CANVAS_PAINTER
-class PainterView : public QCanvasPainterWidget {
-public:
-    PainterView(bool cached, bool strokeMode) : m_cached(cached), m_strokeMode(strokeMode) {}
-    /// Diagnostic modes: @p fills full-screen fills instead of the scene.
-    PainterView(int fills, bool customBrush) : m_fills(fills), m_customBrush(customBrush) {}
-
-protected:
-    void initializeResources(QCanvasPainter* p) override
-    {
-        const Scene& sc = g_probe->scene;
-        if (QRhi* r = rhi()) {
-            g_probe->rhiBackend = QString::fromLatin1(r->backendName());
-            g_probe->rhiDevice = QString::fromUtf8(r->driverInfo().deviceName);
-        }
-        if (m_fills >= 0) {
-            if (m_customBrush) {
-                m_brush.setFragmentShader(QStringLiteral(":/flat.frag.qsb"));
-            }
-            return;
-        }
-        m_paper = p->addImage(sc.paper);
-        // One path per band, like a cached (page, layer): one group each.
-        const qreal inv = 1.0 / sc.dpr;
-        for (const Scene::Chunk& ch : sc.chunks) {
-            QCanvasPath path;
-            for (int k = ch.first; k < ch.first + ch.count; ++k) {
-                const QPolygonF& o = m_strokeMode ? sc.centrelines[k] : sc.outlines[k];
-                path.moveTo(o[0] * inv);
-                for (int j = 1; j < o.size(); ++j) {
-                    path.lineTo(o[j] * inv);
-                }
-                if (!m_strokeMode) {
-                    path.closePath();
-                }
-            }
-            m_paths.append(path);
-        }
-    }
-
-    void paint(QCanvasPainter* p) override
-    {
-        Probe& pr = *g_probe;
-        const Scene& sc = pr.scene;
-        const qreal inv = 1.0 / sc.dpr;
-        const qreal off = pr.offset() * inv;
-        const qreal periodL = sc.period * inv;
-        const qreal w = sc.screen.width() * inv;
-        if (m_fills >= 0) {
-            // The colour moves, so no frame can be skipped as unchanged
-            const int c = int(off) % 64;
-            for (int i = 0; i < m_fills; ++i) {
-                if (m_customBrush) {
-                    m_brush.setData1(QVector4D(0.95f, 0.95f, c / 255.0f + 0.7f, 1.0f));
-                    p->setFillStyle(m_brush);
-                } else {
-                    p->setFillStyle(QColor(240, 240, 180 + c, i ? 128 : 255));
-                }
-                p->fillRect(0, 0, w, sc.screen.height() * inv);
-            }
-            pr.frame();
-            return;
-        }
-        p->drawImage(m_paper, 0, -off, w, periodL);
-        p->drawImage(m_paper, 0, -off + periodL, w, periodL);
-        p->setFillStyle(QColor(20, 30, 70));
-        p->setStrokeStyle(QColor(20, 30, 70));
-        p->setLineWidth(2.2);
-        p->setLineCap(QCanvasPainter::LineCap::Round);
-        p->setLineJoin(QCanvasPainter::LineJoin::Round);
-        for (int c = 0; c < 2; ++c) {
-            const qreal dyPx = (-off + c * periodL) * sc.dpr;
-            p->save();
-            p->translate(0, -off + c * periodL);
-            for (int i = 0; i < m_paths.size(); ++i) {
-                if (sc.visible(sc.chunks[i], dyPx)) {
-                    if (m_strokeMode) {
-                        p->stroke(m_paths[i], m_cached ? i : -1);
-                    } else {
-                        p->fill(m_paths[i], m_cached ? i : -1);
-                    }
-                }
-            }
-            p->restore();
-        }
-        pr.frame();
-    }
-
-private:
-    bool m_cached = false;
-    bool m_strokeMode = false;
-    int m_fills = -1;
-    bool m_customBrush = false;
-    QCanvasCustomBrush m_brush;
-    QCanvasImage m_paper;
-    QVector<QCanvasPath> m_paths;
-};
-#endif
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -721,15 +598,6 @@ int main(int argc, char** argv)
     if (probe.mode == QLatin1String("raster")) view = new RasterView;
     else if (probe.mode == QLatin1String("quad")) view = new RhiView(false);
     else if (probe.mode == QLatin1String("ink")) view = new RhiView(true);
-#ifdef PROBE_HAVE_CANVAS_PAINTER
-    else if (probe.mode == QLatin1String("painter")) view = new PainterView(true, false);
-    else if (probe.mode == QLatin1String("painter-nocache")) view = new PainterView(false, false);
-    else if (probe.mode == QLatin1String("painter-stroke")) view = new PainterView(true, true);
-    else if (probe.mode == QLatin1String("painter-empty")) view = new PainterView(0, false);
-    else if (probe.mode == QLatin1String("painter-fill")) view = new PainterView(1, false);
-    else if (probe.mode == QLatin1String("painter-brush")) view = new PainterView(1, true);
-    else if (probe.mode == QLatin1String("painter-layers")) view = new PainterView(4, false);
-#endif
     if (!view) {
         std::fprintf(stderr, "unknown or unavailable mode: %s\n", qPrintable(probe.mode));
         return 2;

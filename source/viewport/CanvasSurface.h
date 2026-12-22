@@ -8,13 +8,12 @@
 // surface owns the renderer and asks the host for each frame. Without one, the
 // viewport paints itself with QPainterCanvasRenderer.
 //
-// This interface and its factory are always built; the surfaces themselves
-// (gpu/) only with the SPEEDYNOTE_GPU_CANVAS CMake switch.
+// This interface and its factory are always built; the surface itself (gpu/)
+// only with the SPEEDYNOTE_GPU_CANVAS CMake switch.
 // ============================================================================
 
 #include "RenderTarget.h"
 
-#include <QColor>
 #include <QString>
 
 #include <functional>
@@ -23,13 +22,12 @@ class CanvasRenderer;
 class QWidget;
 
 enum class CanvasBackend {
-    Cpu,      ///< QPainterCanvasRenderer, no surface
-    Painter,  ///< Qt Canvas Painter
-    Rhi,      ///< Raw QRhi meshes
+    Cpu,  ///< QPainterCanvasRenderer, no surface
+    Gpu,  ///< GpuCanvasRenderer in a GpuCanvasSurface
 };
 
-/// The backend from SPEEDYNOTE_RENDERER (cpu, painter or rhi; default cpu).
-/// Falls back to Cpu, with a warning, when this build lacks the one asked for.
+/// The backend from SPEEDYNOTE_RENDERER (cpu or gpu; default cpu). Falls back
+/// to Cpu, with a warning, when this build has no GPU canvas.
 CanvasBackend requestedCanvasBackend();
 
 class CanvasSurface {
@@ -56,10 +54,7 @@ public:
     /// Schedule a full frame. Requests before the next frame are merged, and a
     /// hidden surface does not render.
     virtual void requestFrame() = 0;
-    /// Colour around the pages, for surfaces that clear before the frame.
-    virtual void setClearColor(const QColor& color) = 0;
-    /// "Canvas Painter / OpenGL / <device>"; the device is known after the
-    /// first frame.
+    /// "GPU / OpenGL / <device>"; the device is known after the first frame.
     virtual QString backendName() const = 0;
 
     /// Draws one frame into the target with renderer(). Set by the host.

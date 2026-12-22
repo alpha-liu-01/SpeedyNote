@@ -13,12 +13,6 @@
 #include <QVulkanInstance>
 #endif
 
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-#include <QCanvasPainter>
-#include <QCanvasPainterFactory>
-#include <QCanvasRhiPaintDriver>
-#endif
-
 #include <cmath>
 #include <cstdio>
 
@@ -34,9 +28,6 @@ struct OffscreenCanvas::Private {
     std::unique_ptr<QRhiRenderBuffer> depthStencil;
     std::unique_ptr<QRhiTextureRenderTarget> target;
     std::unique_ptr<QRhiRenderPassDescriptor> pass;
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-    std::unique_ptr<QCanvasPainterFactory> painterFactory;
-#endif
 
     bool createRhi(const QString& api);
     bool resize(QSize pixels);
@@ -93,7 +84,7 @@ bool OffscreenCanvas::Private::resize(QSize pixels)
     pass.reset();
     texture.reset(rhi->newTexture(QRhiTexture::RGBA8, pixels, 1,
                                   QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
-    // Canvas Painter fills through the stencil buffer, as QRhiWidget provides.
+    // For translucent strokes; QRhiWidget has one too.
     depthStencil.reset(rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, pixels));
     if (!texture->create() || !depthStencil->create()) {
         return false;
@@ -144,23 +135,20 @@ QString OffscreenCanvas::deviceName() const
                                          QString::fromUtf8(d->rhi->driverInfo().deviceName));
 }
 
-QImage OffscreenCanvas::render(CanvasBackend backend, QSize pixels, qreal dpr,
-                               const QColor& clearColor,
+QImage OffscreenCanvas::render(QSize pixels, qreal dpr,
                                const std::function<void(const RenderTarget&)>& draw)
 {
-    return renderFrame(backend, pixels, dpr, clearColor, draw, QRect(QPoint(0, 0), pixels));
+    return renderFrame(pixels, dpr, draw, QRect(QPoint(0, 0), pixels));
 }
 
-bool OffscreenCanvas::renderOnly(CanvasBackend backend, QSize pixels, qreal dpr,
-                                 const QColor& clearColor,
+bool OffscreenCanvas::renderOnly(QSize pixels, qreal dpr,
                                  const std::function<void(const RenderTarget&)>& draw)
 {
     // Reading back a single pixel waits for the frame on every API.
-    return !renderFrame(backend, pixels, dpr, clearColor, draw, QRect(0, 0, 1, 1)).isNull();
+    return !renderFrame(pixels, dpr, draw, QRect(0, 0, 1, 1)).isNull();
 }
 
-QImage OffscreenCanvas::renderFrame(CanvasBackend backend, QSize pixels, qreal dpr,
-                                    const QColor& clearColor,
+QImage OffscreenCanvas::renderFrame(QSize pixels, qreal dpr,
                                     const std::function<void(const RenderTarget&)>& draw,
                                     QRect readBack)
 {
@@ -178,43 +166,15 @@ QImage OffscreenCanvas::renderFrame(CanvasBackend backend, QSize pixels, qreal d
         printf("  could not begin an offscreen frame\n");
         return QImage();
     }
-    bool drawn = false;
-    if (backend == CanvasBackend::Rhi) {
-        target.cb = cb;
-        draw(target);
-        drawn = true;
-    }
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-    if (backend == CanvasBackend::Painter) {
-        if (!d->painterFactory) {
-            d->painterFactory = std::make_unique<QCanvasPainterFactory>();
-        }
-        if (!d->painterFactory->isValid()) {
-            d->painterFactory->create(d->rhi.get());
-        }
-        if (d->painterFactory->isValid()) {
-            QCanvasRhiPaintDriver* driver = d->painterFactory->paintDriver();
-            driver->resetForNewFrame();
-            const QSize logical(qRound(pixels.width() / dpr), qRound(pixels.height() / dpr));
-            driver->beginPaint(cb, d->target.get(), clearColor, logical, dpr);
-            target.painter = d->painterFactory->painter();
-            draw(target);
-            driver->endPaint();
-            drawn = true;
-        }
-    }
-#else
-    Q_UNUSED(clearColor)
-#endif
+    target.cb = cb;
+    draw(target);
 
     QRhiReadbackResult readback;
-    if (drawn) {
-        QRhiResourceUpdateBatch* updates = d->rhi->nextResourceUpdateBatch();
-        QRhiReadbackDescription what(d->texture.get());
-        what.setRect(readBack);
-        updates->readBackTexture(what, &readback);
-        cb->resourceUpdate(updates);
-    }
+    QRhiResourceUpdateBatch* updates = d->rhi->nextResourceUpdateBatch();
+    QRhiReadbackDescription what(d->texture.get());
+    what.setRect(readBack);
+    updates->readBackTexture(what, &readback);
+    cb->resourceUpdate(updates);
     d->rhi->endOffscreenFrame();  // waits, so the readback is complete
     if (readback.data.isEmpty()) {
         return QImage();

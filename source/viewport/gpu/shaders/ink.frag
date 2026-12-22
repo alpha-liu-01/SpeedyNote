@@ -2,8 +2,8 @@
 // Coverage of a pixel by a band as wide as the stroke, so lines thinner than a
 // pixel fade instead of breaking up.
 layout(location = 0) in vec2 v_local;
-layout(location = 1) in float v_halfWidth;
-layout(location = 2) in vec4 v_color;
+layout(location = 1) in mediump float v_halfWidth;
+layout(location = 2) in mediump vec4 v_color;
 layout(location = 0) out vec4 fragColor;
 void main()
 {

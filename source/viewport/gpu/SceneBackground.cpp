@@ -48,6 +48,15 @@ void appendLines(const CanvasScene& scene, const QRectF& doc, qreal spacing, boo
     }
 }
 
+/// Whether PDF images cover the visible part of the page (see appendImages()).
+/// They are always opaque.
+bool pdfCoversPage(const SceneContainer& sc)
+{
+    const PdfTileCache::DrawPlan& plan = sc.pdfPlan;
+    return sc.hasPdfPlan
+        && (!plan.base.isNull() || (!plan.exact.isEmpty() && plan.missing.isEmpty()));
+}
+
 } // namespace
 
 QPointF SceneBackground::originPx(const CanvasScene& scene, const SceneContainer& sc)
@@ -71,7 +80,7 @@ void SceneBackground::appendPaper(const CanvasScene& scene, QVector<SolidRect>& 
             if (sc.container.content) {
                 out.append({toViewport(scene, QRectF(sc.container.originDoc,
                                                      sc.container.content->size)),
-                            sc.paperColor});
+                            sc.paperColor, pdfCoversPage(sc)});
             }
         }
     } else if (scene.mode == CanvasScene::Mode::Edgeless) {

@@ -12,7 +12,7 @@ namespace {
 
 /// Whether the points between @p a and @p b lie on the straight, evenly
 /// tapering ribbon from one to the other.
-bool isStraight(const QVector<InkPoint>& points, int a, int b)
+bool isStraight(const QVector<InkPoint>& points, int a, int b, qreal tolerance)
 {
     const QPointF from = points[a].pos;
     const QPointF chord = points[b].pos - from;
@@ -30,7 +30,7 @@ bool isStraight(const QVector<InkPoint>& points, int a, int b)
         const qreal width = points[a].halfWidth
                             + (points[b].halfWidth - points[a].halfWidth) * t;
         if (std::hypot(off.x(), off.y()) + std::abs(points[i].halfWidth - width)
-            > InkRibbon::kTolerance) {
+            > tolerance) {
             return false;
         }
     }
@@ -39,7 +39,7 @@ bool isStraight(const QVector<InkPoint>& points, int a, int b)
 
 } // namespace
 
-void InkRibbon::build(const VectorStroke& stroke, QVector<InkPoint>& out)
+void InkRibbon::build(const VectorStroke& stroke, qreal tolerance, QVector<InkPoint>& out)
 {
     out.clear();
     const VectorLayer::StrokePolygonResult shape = VectorLayer::buildStrokePolygon(stroke);
@@ -66,7 +66,8 @@ void InkRibbon::build(const VectorStroke& stroke, QVector<InkPoint>& out)
     constexpr int kMaxSkip = 16;
     int kept = 0;
     for (int i = 0; i < count; ++i) {
-        if (i == 0 || i == count - 1 || i + 1 - kept > kMaxSkip || !isStraight(all, kept, i + 1)) {
+        if (i == 0 || i == count - 1 || i + 1 - kept > kMaxSkip
+            || !isStraight(all, kept, i + 1, tolerance)) {
             out.append(all[i]);
             kept = i;
         }

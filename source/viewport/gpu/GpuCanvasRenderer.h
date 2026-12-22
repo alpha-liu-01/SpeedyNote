@@ -1,14 +1,14 @@
 #pragma once
 
 // ============================================================================
-// RhiMeshRenderer - CanvasRenderer on raw QRhi (R3)
+// GpuCanvasRenderer - CanvasRenderer on QRhi (R3)
 // ============================================================================
-// One of the two GPU candidates of the R3 bake-off. Draws paper, patterns, PDF
-// tiles and ink; of the overlays only the lasso path. Objects and the other
-// overlays come in R4.
+// Draws paper, patterns, PDF tiles and ink; of the overlays only the lasso
+// path. Objects and the other overlays come in R4.
 //
 // Ink is one static vertex buffer per layer, in container units, rebuilt when
-// the layer's revision changes. Pan and zoom only change uniforms.
+// the layer's revision changes. Pan and zoom only change uniforms, except that a
+// layer meshed for a smaller zoom gets a finer mesh once the zoom has settled.
 //
 // The draw calls below only record: QRhi wants every upload before the render
 // pass begins, so endFrame() uploads, begins the pass, draws and ends it.
@@ -22,7 +22,7 @@
 
 #include <memory>
 
-class RhiMeshRenderer final : public CanvasRenderer {
+class GpuCanvasRenderer final : public CanvasRenderer {
 public:
     void beginFrame(const CanvasScene& scene, const RenderTarget& target) override;
     void drawContainers(const CanvasScene& scene) override;
@@ -34,6 +34,9 @@ public:
     void drawCachedFrame(const SnapshotFrame&) override {}
 
     void releaseResources() override;
+
+    /// The last frame left something to improve: draw another.
+    bool needsFrame() const { return m_needsFrame; }
 
     /// Memory held for ink and images, for the benchmark.
     qint64 inkBytes() const { return m_ink.bytes(); }
@@ -48,8 +51,11 @@ private:
     };
     /// Where one container's ink goes (std140, see ink.vert).
     struct Placement {
-        float mvp[16];
-        float place[4];
+        float unit[2];        ///< Clip space per container unit
+        float origin[2];      ///< Clip space
+        float pixel[2];       ///< Clip space per device pixel
+        float pixelsPerUnit;
+        float padding;
     };
     /// Part of a layer that is drawn or culled as one.
     struct InkRun {
@@ -61,6 +67,7 @@ private:
     struct LayerInk {
         quint64 revision = 0;
         size_t exclusion = 0;
+        qreal tolerance = 0.0;                 ///< Document units (InkRibbon)
         std::unique_ptr<QRhiBuffer> vertices;  ///< Null: nothing to draw
         QVector<InkRun> runs;
     };
@@ -78,21 +85,25 @@ private:
     struct ImageDraw {
         QRhiShaderResourceBindings* bindings;
         int instance;
+        bool opaque;
     };
     struct Pipelines {
-        std::unique_ptr<QRhiGraphicsPipeline> solid, image, ink, inkCore, inkEdge, stencilClear;
+        std::unique_ptr<QRhiGraphicsPipeline> flat, solid, image, opaqueImage, ink, inkCore,
+            inkEdge, stencilClear;
     };
 
     void ensureResources();
+    QRhiShaderResourceBinding projectionBinding() const;
     bool ensurePipelines();
     void ensureDynamicBuffer(std::unique_ptr<QRhiBuffer>& buffer, QRhiBuffer::UsageFlags usage,
                              quint32 bytes);
     QRhiResourceUpdateBatch* updates();
+    void addPaper(const QVector<SolidRect>& rects);
     void addSolids(const QVector<SolidRect>& rects);
     void addImage(const SceneImage& image, QVector<ImageDraw>& out);
     void addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex, bool lassoLayer,
                 int placement);
-    LayerInk buildInk(const VectorLayer& layer, const QSet<QString>* excluded);
+    LayerInk buildInk(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
 
     // ----- This frame -----
     RenderTarget m_target;
@@ -100,15 +111,22 @@ private:
     QColor m_clearColor;
     QRhiResourceUpdateBatch* m_updates = nullptr;
     QVector<Instance> m_instances;
-    int m_paperCount = 0;            ///< Instances [0, m_paperCount): paper and patterns
+    int m_flatCount = 0;             ///< Instances [0, m_flatCount): opaque paper
+    int m_paperCount = 0;            ///< Up to here: its edges and the patterns
     int m_borderFirst = 0, m_borderCount = 0;
     QVector<ImageDraw> m_images, m_overlayImages;
     QVector<Placement> m_placements;
     QVector<InkDraw> m_inkDraws;
     // Scratch, for their capacity
-    QVector<SolidRect> m_rects;
+    QVector<SolidRect> m_rects, m_paper;
     QVector<PatternLine> m_lines;
     QVector<SceneImage> m_sceneImages;
+
+    // ----- Ink detail -----
+    qreal m_zoom = 0.0;              ///< The last frame's until ink is drawn
+    bool m_zoomSettled = false;
+    bool m_refined = false;          ///< One layer per frame gets a finer mesh
+    bool m_needsFrame = false;
 
     // ----- Content caches -----
     FrameCache<const VectorLayer*, LayerInk> m_ink;

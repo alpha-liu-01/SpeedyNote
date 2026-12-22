@@ -225,7 +225,7 @@ helps with rows 3–6.
    - The U1 `AppState`, `ToolState` and `Settings` models are UI-agnostic QObjects with
      `Q_PROPERTY`s, so QML could bind to them directly.
    - The GPU renderer keeps its host-specific code in a thin adapter, so it can run in
-     either `QCanvasPainterWidget` or `QCanvasPainterItem`.
+     either `QRhiWidget` or `QQuickRhiItem`.
    - The launcher models are already `QAbstractItemModel`s.
 3. **Revisit after 2.0 with evidence.** If Android feedback still says "doesn't feel
    like an Android app", *and* the complaints are about rows 3–5 (scrolling, text

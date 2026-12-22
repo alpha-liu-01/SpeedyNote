@@ -7,10 +7,10 @@
 //   speedynote --test-gpu-golden
 //
 // Renders each scene twice from the same viewport: with QPainterCanvasRenderer
-// (whose own frames --test-viewport-golden pins to the byte) and with every GPU
-// renderer in the build, offscreen, and compares the two with GpuGoldenCompare.
-// Then it repeats some scenes with deliberately broken renderers, which must
-// fail: a check that cannot fail proves nothing.
+// (whose own frames --test-viewport-golden pins to the byte) and offscreen with
+// GpuCanvasRenderer, and compares the two with GpuGoldenCompare. Then it repeats
+// some scenes with a deliberately broken renderer, which must fail: a check that
+// cannot fail proves nothing.
 //
 // The scenes of ViewportGoldenTests run too, reduced to what the renderers draw
 // so far: paper, patterns, PDF, ink and the lasso path (ContentRenderer). The
@@ -19,7 +19,6 @@
 //   SPEEDYNOTE_GPU_TEST_VALIDATE=1                  Vulkan validation / D3D debug layer
 //   SPEEDYNOTE_GPU_GOLDEN_OUT=<dir>                 frames of failures; with
 //   SPEEDYNOTE_GPU_GOLDEN_KEEP=1                    of every scene
-//   SPEEDYNOTE_GPU_GOLDEN_ONLY=rhi|painter          one renderer (to run them side by side)
 //   QT_SCALE_FACTOR=2                               another device pixel ratio
 //
 // ============================================================================
@@ -31,10 +30,7 @@
 #include "../QPainterCanvasRenderer.h"
 #include "GpuGoldenCompare.h"
 #include "OffscreenCanvas.h"
-#include "RhiMeshRenderer.h"
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-#include "CanvasPainterRenderer.h"
-#endif
+#include "GpuCanvasRenderer.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -62,24 +58,6 @@ public:
         }
         printf("  %s\n", qPrintable(canvas->deviceName()));
 
-        std::vector<Candidate> candidates;
-        candidates.push_back({"rhi", CanvasBackend::Rhi, std::make_unique<RhiMeshRenderer>()});
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-        candidates.push_back({"painter", CanvasBackend::Painter,
-                              std::make_unique<CanvasPainterRenderer>(), true});
-#endif
-
-        const QByteArray only = qgetenv("SPEEDYNOTE_GPU_GOLDEN_ONLY");
-        if (!only.isEmpty()) {
-            candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
-                                            [&](const Candidate& c) { return only != c.name; }),
-                             candidates.end());
-            if (candidates.empty()) {
-                printf("=== GPU golden frames: FAILED (no renderer %s) ===\n", only.constData());
-                return false;
-            }
-        }
-
         std::vector<Scene> scenes;
         scenes.push_back(emptyScene());
         scenes.push_back(paperScene("paper", 1.0, QPointF(-20, -20)));
@@ -95,47 +73,46 @@ public:
                                          std::pair{"ink_900", 9.0}}) {
             scenes.push_back(inkScene(name, zoom));
         }
+        // Another size: nothing may keep the projection of the frame before.
+        scenes.push_back(inkScene("ink_other_size", 1.0, QSize(520, 680)));
         scenes.push_back(markerScene("marker_loops", 1.0, false));
         scenes.push_back(markerScene("marker_loops_250", 2.5, false));
 
         bool ok = true;
-        // One renderer per backend for all scenes, as in the app: cached
-        // resources must survive changing content.
-        for (Candidate& c : candidates) {
-            for (const Scene& scene : scenes) {
-                const GpuGoldenResult r = check(*canvas, c.backend, *c.renderer, scene, c.name);
-                const QLatin1String v(verdict(c, scene.name, r));
-                printf("  %s %-8s %-18s %s\n", v.data(), c.name, scene.name,
-                       qPrintable(r.summary()));
-                ok &= v != QLatin1String("FAIL");
-            }
-            const Scene& paper = scenes[1];
-            const Scene& ink = scenes[firstInk];
-            // Each fault must fail the check that is there to catch it.
-            struct Broken {
-                Fault fault;
-                const char* name;
-                const Scene& scene;
-                bool GpuGoldenResult::*caughtBy;
-            };
-            for (const Broken& b :
-                 {Broken{Fault::Shifted, "shifted", paper, &GpuGoldenResult::shapeOk},
-                  Broken{Fault::NoPaper, "no_paper", paper, &GpuGoldenResult::shapeOk},
-                  Broken{Fault::Tinted, "tinted", paper, &GpuGoldenResult::colourOk},
-                  Broken{Fault::Shifted, "shifted ink", ink, &GpuGoldenResult::shapeOk},
-                  Broken{Fault::NoInk, "no_ink", ink, &GpuGoldenResult::shapeOk}}) {
-                BrokenRenderer broken(*c.renderer, b.fault);
-                const GpuGoldenResult r = check(*canvas, c.backend, broken, b.scene, nullptr);
-                const bool caught = !(r.*b.caughtBy);
-                printf("  %s %-8s broken: %-10s %s\n", caught ? "PASS" : "FAIL (not caught)",
-                       c.name, b.name, qPrintable(r.summary()));
-                ok &= caught;
-            }
+        // One renderer for all scenes, as in the app: cached resources must
+        // survive changing content.
+        GpuCanvasRenderer renderer;
+        for (const Scene& scene : scenes) {
+            const GpuGoldenResult r = check(*canvas, renderer, scene, true);
+            printf("  %s %-18s %s\n", r.ok() ? "PASS" : "FAIL", scene.name,
+                   qPrintable(r.summary()));
+            ok &= r.ok();
         }
-        ok &= sharedScenes(*canvas, candidates);
-        for (Candidate& c : candidates) {
-            c.renderer->releaseResources();
+        const Scene& paper = scenes[1];
+        const Scene& ink = scenes[firstInk];
+        // Each fault must fail the check that is there to catch it.
+        struct Broken {
+            Fault fault;
+            const char* name;
+            const Scene& scene;
+            bool GpuGoldenResult::*caughtBy;
+        };
+        for (const Broken& b :
+             {Broken{Fault::Shifted, "shifted", paper, &GpuGoldenResult::shapeOk},
+              Broken{Fault::NoPaper, "no_paper", paper, &GpuGoldenResult::shapeOk},
+              Broken{Fault::Tinted, "tinted", paper, &GpuGoldenResult::colourOk},
+              Broken{Fault::Shifted, "shifted ink", ink, &GpuGoldenResult::shapeOk},
+              Broken{Fault::NoInk, "no_ink", ink, &GpuGoldenResult::shapeOk}}) {
+            BrokenRenderer broken(renderer, b.fault);
+            const GpuGoldenResult r = check(*canvas, broken, b.scene, false);
+            const bool caught = !(r.*b.caughtBy);
+            printf("  %s broken: %-10s %s\n", caught ? "PASS" : "FAIL (not caught)", b.name,
+                   qPrintable(r.summary()));
+            ok &= caught;
         }
+        ok &= refinementTest(*canvas);
+        ok &= sharedScenes(*canvas, renderer);
+        renderer.releaseResources();
         ok &= comparisonTests();
         ok &= compoundingTest();
         printf("%s\n", ok ? "=== GPU golden frames: PASSED ===" : "=== GPU golden frames: FAILED ===");
@@ -143,30 +120,6 @@ public:
     }
 
 private:
-    struct Candidate {
-        const char* name;
-        CanvasBackend backend;
-        std::unique_ptr<CanvasRenderer> renderer;
-        /// Strokes near a pixel wide come out harder-edged than they should
-        /// (CanvasPainterRenderer, thinStrokeOpacity()): scenes full of them
-        /// may miss the tolerance by a little.
-        bool thinInkLimit = false;
-    };
-
-    /// PASS, FAIL, or KNOWN for the one accepted deviation.
-    static const char* verdict(const Candidate& c, const char* scene, const GpuGoldenResult& r)
-    {
-        if (r.ok()) {
-            return "PASS";
-        }
-        const QLatin1String name(scene);
-        const bool thinInk = name == QLatin1String("ink") || name == QLatin1String("ink_30")
-            || name == QLatin1String("two_column_zoomed_out");
-        const bool close = r.colourPercent >= 98.8
-            && r.missing + r.extra <= 60 * std::max(1.0, r.diff.devicePixelRatio());
-        return c.thinInkLimit && thinInk && close ? "KNOWN" : "FAIL";
-    }
-
     struct Scene {
         const char* name;
         std::unique_ptr<Document> doc;  // outlives the view
@@ -275,7 +228,7 @@ private:
         CanvasScene m_scene;
     };
 
-    static bool sharedScenes(OffscreenCanvas& canvas, std::vector<Candidate>& candidates)
+    static bool sharedScenes(OffscreenCanvas& canvas, GpuCanvasRenderer& renderer)
     {
         QTemporaryDir fixtures;
         const QString shapesPdf = fixtures.filePath(QStringLiteral("shapes.pdf"));
@@ -302,26 +255,23 @@ private:
             ContentRenderer content(cpu);
             view.renderFrame(content, RenderTarget::forPaintDevice(&reference), view.rect());
 
-            for (Candidate& c : candidates) {
-                ContentRenderer gpuContent(*c.renderer);
-                const auto render = [&](CanvasRenderer& renderer) {
-                    return canvas.render(c.backend, whole.size(), whole.devicePixelRatio(),
-                                         view.m_backgroundColor, [&](const RenderTarget& target) {
-                                             view.renderFrame(renderer, target, view.rect());
-                                         });
-                };
-                const QImage frame = render(gpuContent);
-                QVector<QColor> flat = content.papers;
-                flat.append(view.m_backgroundColor);
-                const GpuGoldenResult r = GpuGolden::compare(reference, frame, flat);
-                const GpuGoldenResult all = GpuGolden::compare(whole, render(*c.renderer), flat);
-                const QLatin1String v(verdict(c, name, r));
-                printf("  %s %-8s %-22s %s [whole frame %.2f%%]\n", v.data(), c.name, name,
-                       qPrintable(r.summary()), all.colourPercent);
-                keepFrames(reference, frame, r, name, c.name);
-                ok &= v != QLatin1String("FAIL");
-                ++compared;
-            }
+            ContentRenderer gpuContent(renderer);
+            const auto render = [&](CanvasRenderer& r) {
+                return canvas.render(whole.size(), whole.devicePixelRatio(),
+                                     [&](const RenderTarget& target) {
+                                         view.renderFrame(r, target, view.rect());
+                                     });
+            };
+            const QImage frame = render(gpuContent);
+            QVector<QColor> flat = content.papers;
+            flat.append(view.m_backgroundColor);
+            const GpuGoldenResult r = GpuGolden::compare(reference, frame, flat);
+            const GpuGoldenResult all = GpuGolden::compare(whole, render(renderer), flat);
+            printf("  %s %-22s %s [whole frame %.2f%%]\n", r.ok() ? "PASS" : "FAIL", name,
+                   qPrintable(r.summary()), all.colourPercent);
+            keepFrames(reference, frame, r, name);
+            ok &= r.ok();
+            ++compared;
             return reference;
         };
         for (const ViewportGoldenTests::Scene& scene :
@@ -341,7 +291,7 @@ private:
 
     /// A page of handwriting with crossing colours (their order shows), dots
     /// and hairlines, on lined paper.
-    static Scene inkScene(const char* name, qreal zoom)
+    static Scene inkScene(const char* name, qreal zoom, QSize size = QSize())
     {
         Scene s{name, Document::createNew(QStringLiteral("GpuGoldenInk")), nullptr,
                 {QColor(Qt::white)}};
@@ -366,6 +316,9 @@ private:
             page->activeLayer()->addStroke(stroke);
         }
         s.view = makeView(s.doc.get());
+        if (size.isValid()) {
+            s.view->resize(size);
+        }
         s.view->setZoomLevel(zoom);
         // Multiples of 40 logical pixels are whole at every scale tested
         s.view->setPanOffset((zoom > 2 ? QPointF(1840, 2280) : QPointF(-40, -40)) / zoom);
@@ -410,6 +363,30 @@ private:
         s.view->setPanOffset(QPointF(-40, -40) / zoom);
         s.exactReference = true;
         return s;
+    }
+
+    /// Zooming in on ink meshed for a small zoom: soon as good as a new mesh,
+    /// and then no more frames are asked for.
+    static bool refinementTest(OffscreenCanvas& canvas)
+    {
+        const Scene scene = inkScene("ink_refined", 0.1);
+        GpuCanvasRenderer renderer;
+        (void)check(canvas, renderer, scene, false);
+        const qint64 coarse = renderer.inkBytes();
+        scene.view->setZoomLevel(9.0);
+        scene.view->setPanOffset(QPointF(1840, 2280) / 9.0);
+        GpuGoldenResult r = check(canvas, renderer, scene, false);
+        int frames = 1;
+        while (renderer.needsFrame() && frames < 10) {
+            r = check(canvas, renderer, scene, true);
+            ++frames;
+        }
+        const bool ok = r.ok() && frames == 2 && renderer.inkBytes() > coarse;
+        printf("  %s %-18s %s, %d frames, %lld -> %lld KB\n", ok ? "PASS" : "FAIL", scene.name,
+               qPrintable(r.summary()), frames, (long long)coarse / 1024,
+               (long long)renderer.inkBytes() / 1024);
+        renderer.releaseResources();
+        return ok;
     }
 
     /// The marker scenes must be able to fail on a darkened crossing.
@@ -483,21 +460,21 @@ private:
 
     // ----- Comparison -----
 
-    /// @p label null: don't write images (an expected failure).
-    static GpuGoldenResult check(OffscreenCanvas& canvas, CanvasBackend backend,
-                                 CanvasRenderer& renderer, const Scene& scene, const char* label)
+    /// @p keep  Write the pictures of a failure; not for expected ones.
+    static GpuGoldenResult check(OffscreenCanvas& canvas, CanvasRenderer& renderer,
+                                 const Scene& scene, bool keep)
     {
         DocumentViewport& view = *scene.view;
         const QImage reference =
             scene.exactReference ? exactFrame(view) : view.grab().toImage();
         const QImage frame = canvas.render(
-            backend, reference.size(), reference.devicePixelRatio(), view.m_backgroundColor,
+            reference.size(), reference.devicePixelRatio(),
             [&](const RenderTarget& target) { view.renderFrame(renderer, target, view.rect()); });
         QVector<QColor> flat = scene.paper;
         flat.append(view.m_backgroundColor);
         const GpuGoldenResult r = GpuGolden::compare(reference, frame, flat);
-        if (label) {
-            keepFrames(reference, frame, r, scene.name, label);
+        if (keep) {
+            keepFrames(reference, frame, r, scene.name);
         }
         return r;
     }
@@ -566,7 +543,7 @@ private:
 
     /// Writes the pictures of a failed comparison, or of all if asked to.
     static void keepFrames(const QImage& reference, const QImage& frame, const GpuGoldenResult& r,
-                           const char* scene, const char* label)
+                           const char* scene)
     {
         if (r.ok() && qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_GOLDEN_KEEP") == 0) {
             return;
@@ -576,8 +553,7 @@ private:
             out = QDir::temp().filePath(QStringLiteral("speedynote-gpu-golden"));
         }
         QDir().mkpath(out);
-        const QString base = QDir(out).filePath(
-            QStringLiteral("%1.%2").arg(QLatin1String(scene), QLatin1String(label)));
+        const QString base = QDir(out).filePath(QLatin1String(scene));
         reference.save(base + QStringLiteral(".cpu.png"));
         frame.save(base + QStringLiteral(".gpu.png"));
         r.diff.save(base + QStringLiteral(".diff.png"));

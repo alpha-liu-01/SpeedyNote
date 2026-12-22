@@ -567,6 +567,9 @@ static void applyAndroidFonts(QApplication& app)
 
 // Test includes (desktop debug builds only)
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
+// windows.h defines these as (empty) macros; the tests use them as names.
+#undef near
+#undef far
 #include "core/PageTests.h"
 #include "core/DocumentTests.h"
 #include "core/NotebookLibraryTests.h"
@@ -695,6 +698,28 @@ static void enableDebugConsole()
     FreeConsole();
 #endif
 }
+
+#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG)
+/// Keeps a benchmark or test build away from an installed SpeedyNote's settings
+/// when SPEEDYNOTE_ISOLATED=1 (tools/w737). Linux has XDG_CONFIG_HOME for this;
+/// here QSettings goes to HKEY_CURRENT_USER, which is redirected for this
+/// process to a key of its own.
+static void isolateSettings()
+{
+    if (qEnvironmentVariableIntValue("SPEEDYNOTE_ISOLATED") == 0) {
+        return;
+    }
+    QStandardPaths::setTestModeEnabled(true);
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\SpeedyNote-bench", 0, nullptr, 0,
+                        KEY_ALL_ACCESS, nullptr, &key, nullptr) != ERROR_SUCCESS
+        || RegOverridePredefKey(HKEY_CURRENT_USER, key) != ERROR_SUCCESS) {
+        fprintf(stderr, "Could not isolate the settings\n");
+        exit(1);
+    }
+    RegCloseKey(key);
+}
+#endif
 #endif // Q_OS_WIN
 
 // ============================================================================
@@ -1249,6 +1274,9 @@ int main(int argc, char* argv[])
 
 #ifdef Q_OS_WIN
     enableDebugConsole();
+#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG)
+    isolateSettings();
+#endif
 #endif
 
     // ========== GUI Mode ==========

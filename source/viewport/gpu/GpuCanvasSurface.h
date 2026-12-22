@@ -1,22 +1,21 @@
 #pragma once
 
 // ============================================================================
-// RhiCanvasSurface - CanvasSurface on QRhiWidget, drawn by RhiMeshRenderer (R3)
+// GpuCanvasSurface - CanvasSurface on QRhiWidget, drawn by GpuCanvasRenderer (R3)
 // ============================================================================
 
 #include "../CanvasSurface.h"
-#include "RhiMeshRenderer.h"
+#include "GpuCanvasRenderer.h"
 
 #include <QRhiWidget>
 
-class RhiCanvasSurface final : public QRhiWidget, public CanvasSurface {
+class GpuCanvasSurface final : public QRhiWidget, public CanvasSurface {
 public:
-    explicit RhiCanvasSurface(QWidget* parent);
+    explicit GpuCanvasSurface(QWidget* parent);
 
     QWidget* widget() override { return this; }
     CanvasRenderer& renderer() override { return m_renderer; }
-    void requestFrame() override { update(); }
-    void setClearColor(const QColor&) override {}  // the scene carries it
+    void requestFrame() override;
     QString backendName() const override;
 
 protected:
@@ -25,6 +24,6 @@ protected:
     void releaseResources() override;
 
 private:
-    RhiMeshRenderer m_renderer;
+    GpuCanvasRenderer m_renderer;
     QString m_device;
 };

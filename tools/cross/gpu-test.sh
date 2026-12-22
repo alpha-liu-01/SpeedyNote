@@ -2,8 +2,8 @@
 # Builds SpeedyNote for x86_64 and runs the GPU suites on Mesa's software
 # drivers. Runs inside the speedynote-gpu-test image; see cross.sh gpu-test.
 #
-# Every suite x API x scale runs at the same time (the golden suite once per
-# renderer), each with its own settings, X server and log. Logs, and the frames
+# Every suite x API x scale runs at the same time, each with its own settings, X
+# server and log. Logs, and the frames
 # of failing scenes, go to /out/gpu-test/results.
 set -u
 
@@ -23,26 +23,23 @@ cmake --build "$BUILD" --parallel "$(nproc)" || exit 1
 rm -rf "$RESULTS"
 mkdir -p "$RESULTS"
 
-run() {  # <X display> <suite> <api> <scale> [renderer]
-    local out="$RESULTS/$2${5:+-$5}-$3-$4x" home
+run() {  # <X display> <suite> <api> <scale>
+    local out="$RESULTS/$2-$3-$4x" home
     home=$(mktemp -d)
     mkdir -p "$out" "$home/config" "$home/data"
     HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_RUNTIME_DIR=$home \
     LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 \
     SPEEDYNOTE_GPU_TEST_API=$3 SPEEDYNOTE_GPU_TEST_VALIDATE=1 SPEEDYNOTE_GPU_GOLDEN_OUT=$out \
-    SPEEDYNOTE_GPU_GOLDEN_ONLY=${5:-} \
         timeout 180 xvfb-run -n "$1" -e "$out/xvfb.txt" -s "-screen 0 2000x1600x24" \
         "$BUILD/speedynote" "--test-$2" > "$out/log.txt" 2>&1
     echo $? > "$out/rc"
 }
 
 display=80  # incremented outside the background jobs, whose changes are lost
-for scale in 1 1.25 2; do
+for scale in 1 1.25 1.5 2; do
     for api in gl vulkan; do
-        for renderer in rhi painter; do
-            display=$((display + 1))
-            run $display gpu-golden $api $scale $renderer &
-        done
+        display=$((display + 1))
+        run $display gpu-golden $api $scale &
     done
     display=$((display + 1))
     run $display gpu-host gl $scale &

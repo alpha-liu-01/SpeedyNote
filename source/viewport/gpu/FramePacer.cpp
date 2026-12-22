@@ -1,0 +1,158 @@
+// ============================================================================
+// FramePacer - Implementation
+// ============================================================================
+
+#include "FramePacer.h"
+
+#include <QCoreApplication>
+#include <QEvent>
+#include <QGuiApplication>
+#include <QPaintEvent>
+#include <QWidget>
+
+#include <utility>
+
+namespace {
+
+constexpr int kWatchdogMs = 250;
+
+bool pacingUseful()
+{
+    static const bool useful = QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
+        && qEnvironmentVariable("SPEEDYNOTE_FRAME_PACING") != QLatin1String("0");
+    return useful;
+}
+
+} // namespace
+
+FramePacer* FramePacer::of(QWidget* window)
+{
+    if (!window || !window->windowHandle()) {
+        return nullptr;
+    }
+    const QObjectList children = window->children();
+    for (QObject* child : children) {
+        if (auto* pacer = dynamic_cast<FramePacer*>(child)) {
+            if (pacer->m_handle == window->windowHandle()) {
+                return pacer;
+            }
+            delete pacer;  // the native window was recreated
+        }
+    }
+    return new FramePacer(window);
+}
+
+FramePacer::FramePacer(QWidget* window)
+    : QObject(window)
+    , m_window(window)
+    , m_handle(window->windowHandle())
+    , m_paced(pacingUseful())
+{
+    m_watchdog.setSingleShot(true);
+    m_watchdog.setInterval(kWatchdogMs);
+    connect(&m_watchdog, &QTimer::timeout, this, [this] { giveUp(); });
+    m_window->installEventFilter(this);
+    m_handle->installEventFilter(this);
+}
+
+void FramePacer::requestFrame(QWidget* canvas)
+{
+    if (!m_canvases.contains(canvas)) {
+        m_canvases.append(canvas);
+    }
+    if (!m_posted) {
+        m_posted = true;
+        QCoreApplication::postEvent(m_window, new QEvent(QEvent::UpdateRequest),
+                                    Qt::LowEventPriority);  // as Qt does
+    }
+}
+
+bool FramePacer::eventFilter(QObject* object, QEvent* event)
+{
+    if (object == m_window && event->type() == QEvent::UpdateRequest && !m_updating) {
+        if (m_inFlight) {
+            m_held = true;  // what is dirty stays dirty
+        } else {
+            update();
+        }
+        return true;
+    }
+    if (object == m_handle) {
+        if (event->type() == QEvent::UpdateRequest && m_requested) {
+            // The answer to our request. QWidgetWindow would repaint the whole
+            // window for it.
+            m_requested = false;
+            if (!m_outdated) {
+                frameTaken();
+            } else {
+                m_outdated = false;
+                if (m_inFlight) {
+                    framePainted();
+                }
+            }
+            return true;
+        }
+        if (event->type() == QEvent::Expose) {
+            giveUp();  // hidden or shown again: don't wait for an old frame
+        }
+    }
+    return false;
+}
+
+/// Paints and shows one frame.
+void FramePacer::update()
+{
+    m_posted = m_held = false;
+    // Ours and Qt's may both be in the queue
+    QCoreApplication::removePostedEvents(m_window, QEvent::UpdateRequest);
+    if (m_paced) {
+        m_inFlight = true;
+        QMetaObject::invokeMethod(this, [this] { framePainted(); }, Qt::QueuedConnection);
+    }
+    m_updating = true;
+    const QVector<QPointer<QWidget>> canvases = std::exchange(m_canvases, {});
+    for (const QPointer<QWidget>& canvas : canvases) {
+        // Hidden ones render when they are shown
+        if (canvas && canvas->isVisible() && canvas->updatesEnabled()
+            && canvas->window() == m_window) {
+            // As QRhiWidget itself does when resized
+            QPaintEvent paint(canvas->rect());
+            QCoreApplication::sendEvent(canvas, &paint);
+        }
+    }
+    QEvent update(QEvent::UpdateRequest);
+    QCoreApplication::sendEvent(m_window, &update);
+    m_updating = false;
+}
+
+/// Runs once an update has painted and swapped, and asks to be told when the
+/// compositor wants the next frame. With nothing swapped, that is right away.
+void FramePacer::framePainted()
+{
+    if (!m_handle || !m_inFlight) {
+        return;
+    }
+    m_watchdog.start();
+    if (!m_requested) {
+        m_requested = true;
+        m_handle->requestUpdate();
+    }
+}
+
+/// Lets updates through although the compositor has not answered. The answer
+/// may still come; taken for the next frame's, it would leave the pacer one
+/// frame ahead from then on.
+void FramePacer::giveUp()
+{
+    m_outdated = m_requested;
+    frameTaken();
+}
+
+void FramePacer::frameTaken()
+{
+    m_watchdog.stop();
+    m_inFlight = false;
+    if (m_held) {
+        update();
+    }
+}

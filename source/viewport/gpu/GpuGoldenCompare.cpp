@@ -34,11 +34,11 @@ struct ShapeMasks {
           width(image.width()), height(image.height())
     {
         const quint8 ink = quint8(1u << backgrounds.size());
-        QVector<int> far(backgrounds.size(), kFar);
+        QVector<int> reach(backgrounds.size(), kFar);
         for (int b = 0; b < backgrounds.size(); ++b) {
             for (int o = 0; o < backgrounds.size(); ++o) {
                 if (o != b) {
-                    far[b] = std::clamp(distance(backgrounds[b], backgrounds[o]) / 2, kNear, far[b]);
+                    reach[b] = std::clamp(distance(backgrounds[b], backgrounds[o]) / 2, kNear, reach[b]);
                 }
             }
         }
@@ -51,7 +51,7 @@ struct ShapeMasks {
                     const int d = distance(line[x], backgrounds[b]);
                     nearest = std::min(nearest, d);
                     if (d <= kNear) s |= quint8(1u << b);
-                    if (d <= far[b]) m |= quint8(1u << b);
+                    if (d <= reach[b]) m |= quint8(1u << b);
                 }
                 if (nearest > kFar) s |= ink;
                 if (nearest > kNear) m |= ink;

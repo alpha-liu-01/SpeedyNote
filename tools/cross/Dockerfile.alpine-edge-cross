@@ -2,7 +2,7 @@
 #
 # Host side (x86_64): clang, lld, cmake and the Qt 6.12 host tools (moc, uic,
 # rcc, qsb, lrelease) from Alpine edge. Target side: an aarch64 Alpine edge
-# sysroot in /sysroot with Qt 6.12, MuPDF and our own qtcanvaspainter build.
+# sysroot in /sysroot with Qt 6.12 and MuPDF.
 # Host tools and target libraries come from the same Qt release.
 #
 #   docker build --platform linux/amd64 -t speedynote-cross-aarch64 \
@@ -36,11 +36,6 @@ RUN mkdir -p /sysroot/etc/apk/keys \
         mupdf-dev mujs-dev wayland-dev wayland-protocols
 
 COPY aarch64-alpine.cmake /opt/cross/aarch64-alpine.cmake
-
-# ---- qtcanvaspainter for the sysroot (Alpine has no package) -----------------
-# Built for the host too, in case the module's build needs its own host tools.
-COPY build-canvaspainter.sh /opt/cross/build-canvaspainter.sh
-RUN QT_VERSION=${QT_VERSION} sh /opt/cross/build-canvaspainter.sh
 
 # build-speedynote.sh and bundle-acer.sh run from the mounted source tree
 # (/src/tools/cross), so editing them needs no image rebuild.

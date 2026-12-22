@@ -1,13 +1,14 @@
 // ============================================================================
-// RhiMeshRenderer - Implementation
+// GpuCanvasRenderer - Implementation
 // ============================================================================
 
-#include "RhiMeshRenderer.h"
+#include "GpuCanvasRenderer.h"
 
 #include "InkRibbon.h"
 
 #include <QFile>
 #include <QMatrix4x4>
+#include <QVector2D>
 #include <qfloat16.h>
 
 #include <algorithm>
@@ -78,7 +79,7 @@ void appendStroke(const QVector<InkPoint>& ribbon, const QColor& color, QVector<
 // Resources
 // ============================================================================
 
-void RhiMeshRenderer::releaseResources()
+void GpuCanvasRenderer::releaseResources()
 {
     m_pipelines = Pipelines();
     m_ink.clear();
@@ -98,7 +99,12 @@ void RhiMeshRenderer::releaseResources()
     m_rhi = nullptr;
 }
 
-void RhiMeshRenderer::ensureResources()
+QRhiShaderResourceBinding GpuCanvasRenderer::projectionBinding() const
+{
+    return Srb::uniformBufferWithDynamicOffset(0, Srb::VertexStage, m_uniforms.get(), 64);
+}
+
+void GpuCanvasRenderer::ensureResources()
 {
     if (m_rhi != m_target.rhi) {
         releaseResources();
@@ -116,18 +122,21 @@ void RhiMeshRenderer::ensureResources()
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
     m_sampler->create();
     m_solidBindings.reset(m_rhi->newShaderResourceBindings());
-    m_solidBindings->setBindings({Srb::uniformBuffer(0, Srb::VertexStage, m_uniforms.get())});
+    // With a dynamic offset, always 0, because Qt then sets the uniforms on every
+    // use. Its OpenGL backend otherwise leaves a second pipeline with the matrix
+    // of an earlier offscreen frame (QRhi::beginOffscreenFrame, Qt 6.11 and 6.12).
+    m_solidBindings->setBindings({projectionBinding()});
     m_solidBindings->create();
     m_layoutTexture.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
     m_layoutTexture->create();
     m_imageLayout.reset(m_rhi->newShaderResourceBindings());
     m_imageLayout->setBindings(
-        {Srb::uniformBuffer(0, Srb::VertexStage, m_uniforms.get()),
+        {projectionBinding(),
          Srb::sampledTexture(1, Srb::FragmentStage, m_layoutTexture.get(), m_sampler.get())});
     m_imageLayout->create();
 }
 
-void RhiMeshRenderer::ensureDynamicBuffer(std::unique_ptr<QRhiBuffer>& buffer,
+void GpuCanvasRenderer::ensureDynamicBuffer(std::unique_ptr<QRhiBuffer>& buffer,
                                           QRhiBuffer::UsageFlags usage, quint32 bytes)
 {
     if (bytes == 0 || (buffer && buffer->size() >= bytes)) {
@@ -139,7 +148,7 @@ void RhiMeshRenderer::ensureDynamicBuffer(std::unique_ptr<QRhiBuffer>& buffer,
     buffer->create();
 }
 
-bool RhiMeshRenderer::ensurePipelines()
+bool GpuCanvasRenderer::ensurePipelines()
 {
     // Pipelines depend on the render pass format, which can change with the
     // window (another screen, another target).
@@ -167,17 +176,18 @@ bool RhiMeshRenderer::ensurePipelines()
                        {0, 1, QRhiVertexInputAttribute::Half4, offsetof(InkVertex, shape)},
                        {0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(InkVertex, color)}});
 
+    enum class Blend { Over, Off };
     enum class Stencil { Off, OncePerStroke, Clear };
     const auto make = [&](const char* vertex, const char* fragment,
                           const QRhiVertexInputLayout& layout, QRhiShaderResourceBindings* bindings,
-                          Stencil stencil) {
+                          Stencil stencil, Blend mode = Blend::Over) {
         std::unique_ptr<QRhiGraphicsPipeline> p(m_rhi->newGraphicsPipeline());
         p->setShaderStages({{QRhiShaderStage::Vertex, loadShader(vertex)},
                             {QRhiShaderStage::Fragment, loadShader(fragment)}});
         p->setVertexInputLayout(layout);
         p->setTopology(QRhiGraphicsPipeline::TriangleStrip);
         QRhiGraphicsPipeline::TargetBlend blend;  // premultiplied source-over
-        blend.enable = true;
+        blend.enable = mode == Blend::Over;
         blend.srcColor = QRhiGraphicsPipeline::One;
         blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
         blend.srcAlpha = QRhiGraphicsPipeline::One;
@@ -203,23 +213,26 @@ bool RhiMeshRenderer::ensurePipelines()
         p->setShaderResourceBindings(bindings);
         p->setRenderPassDescriptor(pass);
         if (!p->create()) {
-            qWarning() << "RhiMeshRenderer: could not create the" << fragment << "pipeline";
+            qWarning() << "GpuCanvasRenderer: could not create the" << fragment << "pipeline";
             m_failed = true;
         }
         return p;
     };
     QRhiShaderResourceBindings* solidSrb = m_solidBindings.get();
     QRhiShaderResourceBindings* inkSrb = m_inkBindings.get();
+    m_pipelines.flat = make("flat.vert", "flat.frag", rects, solidSrb, Stencil::Off, Blend::Off);
     m_pipelines.solid = make("solid.vert", "solid.frag", rects, solidSrb, Stencil::Off);
     m_pipelines.stencilClear = make("solid.vert", "solid.frag", rects, solidSrb, Stencil::Clear);
     m_pipelines.image = make("image.vert", "image.frag", rects, m_imageLayout.get(), Stencil::Off);
+    m_pipelines.opaqueImage =
+        make("image.vert", "image.frag", rects, m_imageLayout.get(), Stencil::Off, Blend::Off);
     m_pipelines.ink = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::Off);
     m_pipelines.inkCore = make("ink.vert", "inkcore.frag", ink, inkSrb, Stencil::OncePerStroke);
     m_pipelines.inkEdge = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::OncePerStroke);
     return !m_failed;
 }
 
-QRhiResourceUpdateBatch* RhiMeshRenderer::updates()
+QRhiResourceUpdateBatch* GpuCanvasRenderer::updates()
 {
     if (!m_updates) {
         m_updates = m_rhi->nextResourceUpdateBatch();
@@ -231,16 +244,17 @@ QRhiResourceUpdateBatch* RhiMeshRenderer::updates()
 // Recording
 // ============================================================================
 
-void RhiMeshRenderer::beginFrame(const CanvasScene& scene, const RenderTarget& target)
+void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget& target)
 {
     m_target = target;
     m_clearColor = scene.backgroundColor;
     m_instances.clear();
-    m_paperCount = m_borderFirst = m_borderCount = 0;
+    m_flatCount = m_paperCount = m_borderFirst = m_borderCount = 0;
     m_images.clear();
     m_overlayImages.clear();
     m_placements.clear();
     m_inkDraws.clear();
+    m_refined = m_needsFrame = false;
     ensureResources();
     m_ink.nextFrame();
     m_textures.nextFrame();
@@ -249,7 +263,45 @@ void RhiMeshRenderer::beginFrame(const CanvasScene& scene, const RenderTarget& t
     m_projection.ortho(0, pixels.width(), pixels.height(), 0, -1, 1);
 }
 
-void RhiMeshRenderer::addSolids(const QVector<SolidRect>& rects)
+/// The whole pixels of the paper as flat rectangles, then its edges, which may
+/// cover pixels in part, as solids. A full-screen layer with the solid shader
+/// is more than the slowest GPUs can afford (Mali-T860).
+void GpuCanvasRenderer::addPaper(const QVector<SolidRect>& rects)
+{
+    const qreal dpr = m_target.dpr;
+    m_rects.clear();
+    for (const SolidRect& r : rects) {
+        const QRectF px(r.rect.topLeft() * dpr, r.rect.size() * dpr);
+        QRectF inner(QPointF(std::ceil(px.left()), std::ceil(px.top())),
+                     QPointF(std::floor(px.right()), std::floor(px.bottom())));
+        if (r.hidden) {
+            inner.adjust(2, 2, -2, -2);
+        }
+        if (r.color.alpha() < 255 || inner.width() <= 0 || inner.height() <= 0) {
+            m_rects.append(r);
+            continue;
+        }
+        if (!r.hidden) {
+            m_instances.append(Instance{
+                {float(inner.left()), float(inner.top()), float(inner.right()),
+                 float(inner.bottom())},
+                {r.color.redF(), r.color.greenF(), r.color.blueF(), 1.0f}});
+        }
+        const auto edge = [&](qreal left, qreal top, qreal right, qreal bottom) {
+            if (right > left && bottom > top) {
+                m_rects.append({QRectF(QPointF(left, top) / dpr, QPointF(right, bottom) / dpr),
+                                r.color});
+            }
+        };
+        edge(px.left(), px.top(), px.right(), inner.top());
+        edge(px.left(), inner.bottom(), px.right(), px.bottom());
+        edge(px.left(), inner.top(), inner.left(), inner.bottom());
+        edge(inner.right(), inner.top(), px.right(), inner.bottom());
+    }
+    m_flatCount = int(m_instances.size());
+}
+
+void GpuCanvasRenderer::addSolids(const QVector<SolidRect>& rects)
 {
     const qreal dpr = m_target.dpr;
     for (const SolidRect& r : rects) {
@@ -261,7 +313,7 @@ void RhiMeshRenderer::addSolids(const QVector<SolidRect>& rects)
     }
 }
 
-void RhiMeshRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& out)
+void GpuCanvasRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& out)
 {
     const QSize size = image.pixmap.size();
     if (size.isEmpty()) {
@@ -284,7 +336,7 @@ void RhiMeshRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& out)
         texture.texture->create();
         texture.bindings.reset(m_rhi->newShaderResourceBindings());
         texture.bindings->setBindings(
-            {Srb::uniformBuffer(0, Srb::VertexStage, m_uniforms.get()),
+            {projectionBinding(),
              Srb::sampledTexture(1, Srb::FragmentStage, texture.texture.get(), m_sampler.get())});
         texture.bindings->create();
         updates()->uploadTexture(texture.texture.get(), pixels);
@@ -293,14 +345,14 @@ void RhiMeshRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& out)
     }
     const QRectF& t = image.target;
     const QRectF& s = image.source;
-    out.append({entry->bindings.get(), int(m_instances.size())});
+    out.append({entry->bindings.get(), int(m_instances.size()), !image.pixmap.hasAlphaChannel()});
     m_instances.append(Instance{
         {float(t.left()), float(t.top()), float(t.right()), float(t.bottom())},
         {float(s.left()), float(s.top()), float(s.right()), float(s.bottom())}});
 }
 
-RhiMeshRenderer::LayerInk RhiMeshRenderer::buildInk(const VectorLayer& layer,
-                                                    const QSet<QString>* excluded)
+GpuCanvasRenderer::LayerInk GpuCanvasRenderer::buildInk(const VectorLayer& layer,
+                                                    const QSet<QString>* excluded, qreal tolerance)
 {
     LayerInk ink;
     QVector<InkVertex> vertices;
@@ -310,7 +362,7 @@ RhiMeshRenderer::LayerInk RhiMeshRenderer::buildInk(const VectorLayer& layer,
         if (excluded && excluded->contains(stroke.id)) {
             continue;
         }
-        InkRibbon::build(stroke, ribbon);
+        InkRibbon::build(stroke, tolerance, ribbon);
         if (ribbon.isEmpty()) {
             continue;
         }
@@ -336,7 +388,7 @@ RhiMeshRenderer::LayerInk RhiMeshRenderer::buildInk(const VectorLayer& layer,
     return ink;
 }
 
-void RhiMeshRenderer::addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex,
+void GpuCanvasRenderer::addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex,
                              bool lassoLayer, int placement)
 {
     const VectorLayer* layer = sc.container.content->layer(layerIndex);
@@ -348,10 +400,23 @@ void RhiMeshRenderer::addInk(const CanvasScene& scene, const SceneContainer& sc,
     const size_t exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
 
     LayerInk* ink = m_ink.find(layer);
-    if (!ink || ink->revision != layer->revision() || ink->exclusion != exclusion) {
-        LayerInk built = buildInk(*layer, excluded);
+    const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
+    const qreal tolerance =
+        std::max(pixels / (m_zoom * m_target.dpr), InkRibbon::kMinTolerance);
+    bool stale = !ink || ink->revision != layer->revision() || ink->exclusion != exclusion;
+    if (!stale && ink->tolerance > tolerance * InkRibbon::kMaxExcess) {
+        // Slightly angular for now: not worth a hitch in the middle of a zoom.
+        if (m_zoomSettled && !m_refined) {
+            m_refined = stale = true;
+        } else {
+            m_needsFrame = true;
+        }
+    }
+    if (stale) {
+        LayerInk built = buildInk(*layer, excluded, tolerance);
         built.revision = layer->revision();
         built.exclusion = exclusion;
+        built.tolerance = tolerance;
         const qint64 bytes = built.vertices ? built.vertices->size() : 0;
         ink = &m_ink.insert(layer, std::move(built), bytes);
     }
@@ -375,7 +440,7 @@ void RhiMeshRenderer::addInk(const CanvasScene& scene, const SceneContainer& sc,
     }
 }
 
-void RhiMeshRenderer::drawContainers(const CanvasScene& scene)
+void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
 {
     if (scene.mode == CanvasScene::Mode::Empty) {
         if (m_emptyImage.isNull() || m_emptyViewport != scene.viewportRect
@@ -390,9 +455,10 @@ void RhiMeshRenderer::drawContainers(const CanvasScene& scene)
         return;
     }
 
-    m_rects.clear();
+    m_paper.clear();
     m_lines.clear();
-    SceneBackground::appendPaper(scene, m_rects);
+    SceneBackground::appendPaper(scene, m_paper);
+    addPaper(m_paper);
     SceneBackground::appendPattern(scene, m_lines);
     for (const PatternLine& l : std::as_const(m_lines)) {
         const bool vertical = l.line.x1() == l.line.x2();
@@ -412,16 +478,23 @@ void RhiMeshRenderer::drawContainers(const CanvasScene& scene)
 
     // Ink. Pages one after the other; edgeless layer by layer across all
     // tiles, because strokes reach over tile edges.
-    const float scale = float(scene.zoom * scene.devicePixelRatio);
+    const qreal scale = scene.zoom * scene.devicePixelRatio;
+    m_zoomSettled = scene.zoom == m_zoom;
+    m_zoom = scene.zoom;
+    // The projection only scales and moves
+    const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
     int maxLayers = 0;
     for (const SceneContainer& sc : scene.containers) {
         const QPointF origin = SceneBackground::originPx(scene, sc);
         Placement p;
-        std::memcpy(p.mvp, m_projection.constData(), sizeof(p.mvp));
-        p.place[0] = float(origin.x());
-        p.place[1] = float(origin.y());
-        p.place[2] = scale;
-        p.place[3] = 0.0f;
+        p.unit[0] = perPixel.x() * float(scale);
+        p.unit[1] = perPixel.y() * float(scale);
+        p.origin[0] = float(origin.x()) * perPixel.x() + m_projection(0, 3);
+        p.origin[1] = float(origin.y()) * perPixel.y() + m_projection(1, 3);
+        p.pixel[0] = perPixel.x();
+        p.pixel[1] = perPixel.y();
+        p.pixelsPerUnit = float(scale);
+        p.padding = 0.0f;
         m_placements.append(p);
         if (sc.container.content) {
             maxLayers = std::max(maxLayers, int(sc.container.content->layerCount()));
@@ -453,7 +526,7 @@ void RhiMeshRenderer::drawContainers(const CanvasScene& scene)
     m_borderCount = int(m_instances.size()) - m_borderFirst;
 }
 
-void RhiMeshRenderer::drawOverlays(const OverlayList& overlays)
+void GpuCanvasRenderer::drawOverlays(const OverlayList& overlays)
 {
     // R3.5: only the lasso path, as the texture QPainter keeps of it.
     for (const OverlayItem& item : overlays) {
@@ -470,7 +543,7 @@ void RhiMeshRenderer::drawOverlays(const OverlayList& overlays)
 // Drawing
 // ============================================================================
 
-void RhiMeshRenderer::endFrame()
+void GpuCanvasRenderer::endFrame()
 {
     const QSize pixels = m_target.rt->pixelSize();
 
@@ -519,7 +592,8 @@ void RhiMeshRenderer::endFrame()
         }
     };
     const auto drawRects = [&](QRhiShaderResourceBindings* bindings, int first, int count) {
-        cb->setShaderResources(bindings);
+        const QRhiCommandBuffer::DynamicOffset offset(0, 0);
+        cb->setShaderResources(bindings, 1, &offset);
         // The first instance goes in as a buffer offset: OpenGL ES has no
         // base-instance draws.
         const QRhiCommandBuffer::VertexInput inputs[] = {
@@ -536,13 +610,17 @@ void RhiMeshRenderer::endFrame()
     };
     const auto drawImages = [&](const QVector<ImageDraw>& images) {
         for (const ImageDraw& image : images) {
-            bind(m_pipelines.image);
+            bind(image.opaque ? m_pipelines.opaqueImage : m_pipelines.image);
             drawRects(image.bindings, image.instance, 1);
         }
     };
 
     if (ready) {
-        drawSolids(0, m_paperCount);
+        if (m_flatCount > 0) {
+            bind(m_pipelines.flat);
+            drawRects(m_solidBindings.get(), 0, m_flatCount);
+        }
+        drawSolids(m_flatCount, m_paperCount - m_flatCount);
         drawImages(m_images);
 
         int stencilRef = 0;
@@ -571,11 +649,6 @@ void RhiMeshRenderer::endFrame()
             }
             drawInk(m_pipelines.inkCore);
             drawInk(m_pipelines.inkEdge);
-        }
-        if (stencilRef != 0) {
-            // OpenGL keeps the value past the pass, and Canvas Painter relies
-            // on it being 0.
-            cb->setStencilRef(0);
         }
 
         drawSolids(m_borderFirst, m_borderCount);

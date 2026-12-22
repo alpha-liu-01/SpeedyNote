@@ -14,7 +14,7 @@ OCR engines, the CLI and the test suites all carry over. What changes:
 
 | Complaint | 2.0 answer | Workstream |
 |---|---|---|
-| Low frame rate on high-DPI / 120 Hz Android | GPU canvas (QRhi / Qt Canvas Painter) with ink as retained GPU geometry, a tiled PDF pyramid, and vsync-paced gestures. The CPU renderer stays as a fallback. | [R: Rendering](03_RENDERING.md) |
+| Low frame rate on high-DPI / 120 Hz Android | GPU canvas (QRhi) with ink as retained GPU geometry, a tiled PDF pyramid, and vsync-paced gestures. The CPU renderer stays as a fallback. | [R: Rendering](03_RENDERING.md) |
 | UI looks dated, especially on mobile | A design system (tokens, SVG icons, ThemeManager), a redesigned canvas chrome, adaptive layouts, and a modern QStyle for standard widgets. **Stays on Qt Widgets.** | [U: UI & Platform](04_UI_AND_PLATFORM.md) |
 | Linux OCR accuracy | An eval harness, preprocessing fixes, LM decoding, and model upgrades chosen by measurement. A portable engine for Android without GMS and for HarmonyOS. | [O: OCR](05_OCR.md) |
 | No GUI sync | Sync-safe bundle format v4, page-level 3-way merge, folder-sync support, then built-in WebDAV. Experimental in 2.0. | [S: Sync](06_SYNC.md) |
@@ -34,17 +34,15 @@ compare items with each other, not as promises.
 
 | | 1.x (now) | 2.0 (proposed) |
 |---|---|---|
-| Qt for official builds | 6.9.3 (Android, iOS, macOS); Linux ≥ 6.4 | **Qt 6.12 LTS** everywhere (released 30 Sep 2026, 5-year LTS; Canvas Painter core API is out of tech preview; **HarmonyOS is an official LTS platform**) |
+| Qt for official builds | 6.9.3 (Android, iOS, macOS); Linux ≥ 6.4 | **Qt 6.12 LTS** everywhere (released 30 Sep 2026, 5-year LTS; **HarmonyOS is an official LTS platform**) |
 | Minimum Qt for distro builds | 6.4 | 6.8 (Qlementine's floor, if adopted). The GPU canvas is compiled only on Qt 6.11 or newer; older Qt gets the CPU renderer. |
 | Qt5 / Windows 7 / 32-bit | Supported | **Dropped from 2.0.** Served by a `release/1.x` maintenance branch (bug fixes and format-compatible backports only). |
-| New Qt modules | none | none required (Canvas Painter on 6.11+). **No QML in 2.0.** |
+| New Qt modules | none | Qt ShaderTools, at build time only and only for the GPU canvas. **No QML in 2.0.** |
 
-**Gate for adopting Qt 6.12 on Android:** retest the Qt 6.10 OpenGL deadlock that
-pinned Android to 6.9.3 (`docs/ANDROID_BUG_TRACKING.md`), on both the GLES and the
-Vulkan QRhi back-ends. If it still reproduces, upstream it with a reproducer. Until it
-is fixed, Android stays on 6.9.3. A GPU canvas is still possible there through raw
-`QRhiWidget` (Qt 6.7+), but not through Canvas Painter, which needs 6.11+. This is
-another reason the R3 spike should keep the raw-QRhi option open.
+**Qt 6.12 on Android (done, Dec 2026):** the hang that pinned Android to 6.9.3 was not
+an OpenGL deadlock. Newer Qt versions abort when the soft keyboard is forced open while
+the window is being created. SpeedyNote no longer does that, and the Android build moves
+to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
 
 ## 3. Phases
 
@@ -77,7 +75,7 @@ another reason the R3 spike should keep the raw-QRhi option open.
 Why this comes first: both the GPU canvas and the UI redesign must cut through
 `DocumentViewport` (26k lines) and `MainWindow` (11k lines). Doing that on today's
 structure would mean rewriting the same code twice.
-- **R2 (first, in progress since Dec 2026)**: tiled PDF rendering on the CPU renderer.
+- **R2 (first; done, Dec 2026)**: tiled PDF rendering on the CPU renderer.
   This is the **first user-visible win**: sharp PDFs at any zoom, bounded RAM, and no
   GUI-thread PDF renders.
   - **Why it can go before R1:** R2 is renderer-independent. It is built as a
@@ -89,12 +87,12 @@ structure would mean rewriting the same code twice.
   - **Status:**
     - The provider-level region render and the `fz_device` leak fix were taken from PR
       #385 (MeJinx) as `5c836bc`. The rest of that PR is superseded by R2.
-    - The design Q&A is answered and the implementation plan is ready (private plan docs).
+    - Built and accepted.
 - **R1**: split DocumentViewport into InputRouter, ToolControllers, ViewportCamera,
   CanvasScene and the `CanvasRenderer` interface, with the CPU renderer behind it.
   - **Rule:** per-frame and per-event work must never depend on the number of
     pages. A scaling benchmark (10, 1,000 and 5,000 pages) is part of the gate.
-  - **Status:** in progress.
+  - **Status:** done (Dec 2026).
     - Phase 0 (baselines, scaling benchmark, golden frames) is done.
     - Phase 1 is done: the `ViewportCamera` extraction, with incremental layout.
     - Phase 2 is done: the `InputRouter` extraction (event normalisation,
@@ -136,9 +134,14 @@ structure would mean rewriting the same code twice.
   changes.
 
 ### Phase 2: GPU canvas
-- **R3 (decision gate)**: the Canvas Painter spike. It decides *Canvas Painter for ink*
-  versus a *retained QRhi mesh pass*, based on p95 frame time on a 120 Hz tablet with
-  a dense page, and on the Celeron N4000.
+- **R3 (decision gate, decided Dec 2026)**: the read-only canvas was built twice, on
+  Qt Canvas Painter and on raw QRhi, and measured on the slowest tablets we have.
+  **Raw QRhi won clearly**; Canvas Painter costs several times more per stroke and per
+  pixel, and is removed. See [03 §4](03_RENDERING.md#4-gpu-technology-choice).
+  - **Gate devices:** an Acer Chromebook Tab 10 (RK3399, Mali-T860, 2048 × 1536, Linux
+    and Android), a Celeron N4000 tablet for "no worse than the CPU path", and a
+    Samsung W737 (Windows on ARM, D3D11) for "no regression". No 120 Hz device is
+    available, so the 120 Hz goal in §5 is unverified for now.
 - **R4**: GpuCanvasRenderer at feature parity, verified with golden-image comparison
   against the CPU renderer.
 - **R5**: vsync-paced gestures and inertia.
@@ -214,8 +217,8 @@ tests, or the version history that has to ship with any sync.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | The R1 refactor of a 26k-line class introduces subtle input or tool regressions | High | Keep `DocumentViewportTests` green at every commit. Ship alpha1 before the visual changes. Make small, mechanical moves first. |
-| Canvas Painter API churn (no compatibility guarantee) | Medium | Isolate it behind `GpuCanvasRenderer`. Pin the Qt version per release. |
-| Android Qt GL bugs (the 6.10 deadlock history) | High | Retest in Phase 0. Try the Vulkan back-end. Keep the CPU fallback and Android on its own Qt pin if needed. |
+| `qrhi.h` is semi-public (no compatibility guarantee between Qt minor versions) | Medium | Isolate it behind `GpuCanvasRenderer`. Pin the Qt version per release. |
+| Android Qt GL bugs (6.10 and 6.11 aborted at startup; solved in R3.3) | Medium | Try the Vulkan back-end if new ones appear. Keep the CPU fallback and Android on its own Qt pin if needed. |
 | The GPU path is slower than the tuned CPU path on Bay Trail and Celeron iGPUs | Medium | Per-device default from R3 measurements. The CPU renderer stays first-class. |
 | One maintainer, six platforms | High | Phase gates. Cut lines (§6). Keep the 1.x branch narrow (fixes only). |
 | Sync data loss | Critical | Version history first. Merge property tests. Experimental label. Never silently drop. |
@@ -225,8 +228,8 @@ tests, or the version history that has to ship with any sync.
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Drop Qt5, Windows 7 and 32-bit from 2.0, served by a 1.x branch | **Yes, with a longer-lived 1.x branch.** x86_32 has 246 downloads (≈ 10% of Windows, more than all of macOS), so commit to 1.x bug-fix releases for a stated period, e.g. 12 months after 2.0. **Android arm32 (≈ 7% of Android) is *not* dropped.** It is Qt 6 and needs the CPU renderer. |
-| D2 | Qt 6.12 LTS as the official baseline on all platforms | **Yes**, pending the Android deadlock retest |
-| D3 | Canvas Painter vs raw QRhi for ink | **Decide at the R3 gate** from measurements |
+| D2 | Qt 6.12 LTS as the official baseline on all platforms | **Yes.** The Android hang is solved (§2) |
+| D3 | Canvas Painter vs raw QRhi for ink | **Decided (Dec 2026): raw QRhi**, for the whole canvas ([03 §4](03_RENDERING.md#4-gpu-technology-choice)) |
 | D4 | QML in 2.0? | **No.** Maybe a QML Launcher experiment in 2.x. |
 | D5 | Standard-widget style | **Spike Qlementine**; otherwise build our own `QProxyStyle`. **No Fluent libraries.** |
 | D6 | Design language | A Plasma/Breeze-inspired neutral look plus iPad note-app conventions. Finalized in U0 mockups. This is the maintainer's preference, and it costs nothing extra because it is the default for every platform. Plasma desktop integration and mobile Linux ride on shared work ([07 §9](07_PLATFORMS.md#9-the-plasma-look-and-mobile-linux-maintainers-wish-at-low-cost)). |

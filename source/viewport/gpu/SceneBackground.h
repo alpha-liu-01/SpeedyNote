@@ -3,8 +3,7 @@
 // ============================================================================
 // SceneBackground - what lies under a scene's ink, as rects, lines and images
 // ============================================================================
-// Shared by both GPU renderers (R3), so they differ in how they draw and not in
-// what. R4.3 replaces the paper and pattern part with the renderer-neutral
+// What GpuCanvasRenderer draws there (R3), kept apart from how. R4.3 replaces the paper and pattern part with the renderer-neutral
 // PageBackground primitives. All functions are O(visible containers).
 // ============================================================================
 
@@ -21,6 +20,8 @@ struct SceneContainer;
 struct SolidRect {
     QRectF rect;   ///< Viewport coordinates, logical pixels
     QColor color;
+    /// Paper only: opaque images hide it, except along its edges.
+    bool hidden = false;
 };
 
 /// A ruled or grid line, one logical pixel wide at every zoom.

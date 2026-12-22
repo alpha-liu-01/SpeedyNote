@@ -8,6 +8,7 @@
 
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
+#include "../ui/widgets/ViewportScrollBar.h"
 #include "../core/Page.h"
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfTileCache.h"
@@ -47,6 +48,7 @@
 #include <unistd.h>
 #endif
 #include <memory>
+#include <vector>
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -1403,6 +1405,38 @@ struct PanFrame {
     qint64 paintEndNs;
     double paintMs;
     qint64 inputSinceNs;  // oldest input this frame was the first to show; -1 none
+    qint64 updateNs = -1;    // the window's UpdateRequest that painted it
+    qint64 flushedNs = -1;   // back in the event loop: swapped, any wait included
+    int rasterPaints = 0;    // widgets repainted into the backing store with it
+};
+
+/// Notes when the window's updates begin and what else they repaint.
+class UpdateWatch final : public QObject {
+public:
+    UpdateWatch(QWidget* window, QWidget* surface) : m_window(window), m_surface(surface)
+    {
+        qApp->installEventFilter(this);
+    }
+    qint64 updateNs = -1;
+    int rasterPaints = 0;
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        // A GPU canvas paints just before the window's update (FramePacer).
+        if (m_surface ? e->type() == QEvent::Paint && o == m_surface
+                      : e->type() == QEvent::UpdateRequest && o == m_window) {
+            updateNs = monoNs();
+            rasterPaints = 0;
+        } else if (e->type() == QEvent::Paint && o != m_surface && o->isWidgetType()) {
+            ++rasterPaints;
+        }
+        return false;
+    }
+
+private:
+    QWidget* m_window;
+    QWidget* m_surface;
 };
 
 struct PanPhase {
@@ -1505,6 +1539,32 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
     }
     ctx.phase = nullptr;
     return phase;
+}
+
+/// One line per frame of the active window; times in ms from its start.
+QString frameCsv(const PanPhase& p)
+{
+    QHash<qint64, qint64> shown;
+    for (const WaylandPresentation::Result& r : p.feedback) {
+        if (r.presented) {
+            shown.insert(r.tag, r.presentNs);
+        }
+    }
+    const auto ms = [&](qint64 ns) {
+        return ns < 0 ? QString() : QString::number((ns - p.beginNs) / 1.0e6, 'f', 2);
+    };
+    QString out;
+    for (int i = 0; i < p.paints.size(); ++i) {
+        const PanFrame& f = p.paints[i];
+        if (f.paintEndNs > p.inputEndNs) {
+            break;
+        }
+        out += QStringLiteral("%1,%2,%3,%4,").arg(p.notebook).arg(p.zoom).arg(p.name).arg(i)
+            + ms(f.inputSinceNs) + ',' + ms(f.updateNs) + ',' + ms(f.paintEndNs) + ','
+            + QString::number(f.paintMs, 'f', 2) + ',' + ms(f.flushedNs) + ','
+            + ms(shown.value(i, -1)) + ',' + QString::number(f.rasterPaints) + '\n';
+    }
+    return out;
 }
 
 QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool havePresentation)
@@ -1612,6 +1672,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     ctx.compositorPid = findCompositorPid(&compositor);
 
     QJsonArray phases;
+    QString frameRows;
     QJsonObject env;
     bool havePresentation = false;
 
@@ -1642,6 +1703,20 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         DocumentViewport vp;
         vp.setWindowTitle(QStringLiteral("SpeedyNote pan benchmark"));
         vp.setDocument(doc.get());
+        // An ordinary widget over the canvas that repaints with every frame, as
+        // when MainWindow's scroll bar is dragged.
+        std::unique_ptr<ViewportScrollBar> bar;
+        QTimer barTimer;
+        if (qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SCROLLBAR") != 0) {
+            bar = std::make_unique<ViewportScrollBar>(Qt::Vertical,
+                                                      ViewportScrollBar::DockEdge::Right, &vp);
+            const QSize size = vp.screen()->size();
+            bar->setGeometry(size.width() - 28, 0, 24, size.height());
+            QObject::connect(&barTimer, &QTimer::timeout, bar.get(), [&bar] {
+                bar->setFraction(std::fmod(bar->fraction() + 0.002, 1.0));
+            });
+            barTimer.start(8);
+        }
         showSized(vp);
         QElapsedTimer expose;
         expose.start();
@@ -1653,12 +1728,20 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
 
         ctx.presentation = WaylandPresentation::create(vp.windowHandle());
         havePresentation = ctx.presentation != nullptr;
-        vp.setPerfFrameSink([&ctx](const ViewportPerfMonitor::FrameRecord& r) {
+        UpdateWatch watch(&vp, vp.findChild<QWidget*>(QStringLiteral("canvasSurface")));
+        vp.setPerfFrameSink([&ctx, &watch](const ViewportPerfMonitor::FrameRecord& r) {
             if (!ctx.phase) {
                 return;
             }
             const qint64 tag = ctx.phase->paints.size();
-            ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs});
+            ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs,
+                                      watch.updateNs, -1, watch.rasterPaints});
+            QMetaObject::invokeMethod(&watch, [&ctx, &watch, phase = ctx.phase, tag] {
+                if (ctx.phase == phase) {
+                    phase->paints[tag].flushedNs = monoNs();
+                    phase->paints[tag].rasterPaints = watch.rasterPaints;
+                }
+            }, Qt::QueuedConnection);
             ctx.inputSinceNs = -1;
             if (ctx.presentation) {
                 ctx.presentation->request(tag);  // Qt commits right after paintEvent
@@ -1679,6 +1762,11 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             anchor = contentAnchor(*doc, vp, startPage);
         }
 
+        const auto record = [&](const PanPhase& phase) {
+            frameRows += frameCsv(phase);
+            phases.append(panPhaseJson(phase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
+                                       havePresentation));
+        };
         const QPointF centre = QRectF(vp.rect()).center();
         for (const double zoom : {1.0, 3.0}) {
             auto prepare = [&] {
@@ -1690,18 +1778,17 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
 
             prepare();
             double prevT = 0.0;
-            phases.append(panPhaseJson(runGesture(
+            record(runGesture(
                 vp, ctx, name, QStringLiteral("pan"), zoom, kPanSeconds,
                 [&](double t) {
                     vp.updatePanGesture(QPointF(0.0, kPanSpeedPx * (t - prevT) / zoom));
                     prevT = t;
                 },
-                [&] { vp.beginPanGesture(); }, [&] { vp.endPanGesture(); }),
-                1000.0 / std::max(1.0, vp.screen()->refreshRate()), havePresentation));
+                [&] { vp.beginPanGesture(); }, [&] { vp.endPanGesture(); }));
 
             prepare();
             double prevScale = 1.0;
-            phases.append(panPhaseJson(runGesture(
+            record(runGesture(
                 vp, ctx, name, QStringLiteral("pinch"), zoom, kPinchSeconds,
                 [&](double t) {
                     const double half = kPinchSeconds / 2.0;
@@ -1709,8 +1796,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                     vp.updateZoomGesture(s / prevScale, centre);
                     prevScale = s;
                 },
-                [&] { vp.beginZoomGesture(centre); }, [&] { vp.endZoomGesture(); }),
-                1000.0 / std::max(1.0, vp.screen()->refreshRate()), havePresentation));
+                [&] { vp.beginZoomGesture(centre); }, [&] { vp.endZoomGesture(); }));
             out << "pan: " << name << " " << qRound(zoom * 100) << "% done" << Qt::endl;
         }
 
@@ -1721,6 +1807,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                                             .arg(qRound(screen->size().height() * dpr)) : QString();
             env["dpr"] = dpr;
             env["refresh_hz"] = screen ? screen->refreshRate() : 0.0;
+            env["canvas"] = vp.canvasRendererName();  // the CPU if the GPU failed
         }
         vp.setPerfFrameSink({});
         vp.stopBenchmark();
@@ -1744,6 +1831,12 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     QJsonObject root;
     root["env"] = env;
     root["phases"] = phases;
+    QFile csv(dir.filePath(QStringLiteral("frames.csv")));
+    if (csv.open(QIODevice::WriteOnly)) {
+        csv.write("notebook,zoom,phase,frame,input_ms,update_ms,paint_end_ms,paint_ms,flushed_ms,"
+                  "shown_ms,raster_paints\n");
+        csv.write(frameRows.toUtf8());
+    }
     QFile json(dir.filePath(QStringLiteral("pan.json")));
     if (json.open(QIODevice::WriteOnly)) {
         json.write(QJsonDocument(root).toJson());
@@ -1753,7 +1846,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     QTextStream s(&md);
     s << "## " << label << ": --bench-pan\n\n"
       << "Qt " << qVersion() << " · " << QGuiApplication::platformName() << " · renderer "
-      << env["renderer"].toString() << " · " << env["screen_px"].toString() << " @ DPR "
+      << env["canvas"].toString() << " · " << env["screen_px"].toString() << " @ DPR "
       << fmt(env["dpr"].toDouble(), 2) << " · " << fmt(env["refresh_hz"].toDouble(), 0) << " Hz · input "
       << ctx.inputHz << " Hz · shown frames from " << env["shown_source"].toString() << "\n\n"
       << "| Notebook | Zoom | Phase | Shown fps | Interval p50 / p95 / p99 (ms) | Missed vsyncs | Discarded | Paints/s | Paint p50 / p95 (ms) | Latency p50 / p95 (ms) | CPU ms/frame app / GUI / " << (compositor.isEmpty() ? QStringLiteral("compositor") : compositor) << " | Compositor CPU % |\n"

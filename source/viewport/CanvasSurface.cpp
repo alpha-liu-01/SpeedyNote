@@ -5,10 +5,7 @@
 #include "CanvasSurface.h"
 
 #ifdef SPEEDYNOTE_GPU_CANVAS
-#include "gpu/RhiCanvasSurface.h"
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-#include "gpu/PainterCanvasSurface.h"
-#endif
+#include "gpu/GpuCanvasSurface.h"
 #endif
 
 #include <QDebug>
@@ -21,14 +18,9 @@ CanvasBackend requestedCanvasBackend()
         return CanvasBackend::Cpu;
     }
 #ifdef SPEEDYNOTE_GPU_CANVAS
-    if (name == QLatin1String("rhi")) {
-        return CanvasBackend::Rhi;
+    if (name == QLatin1String("gpu")) {
+        return CanvasBackend::Gpu;
     }
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-    if (name == QLatin1String("painter")) {
-        return CanvasBackend::Painter;
-    }
-#endif
 #endif
     static bool warned = false;
     if (!warned) {
@@ -43,19 +35,15 @@ CanvasSurface* CanvasSurface::create(CanvasBackend backend, QWidget* host)
 {
     CanvasSurface* surface = nullptr;
 #ifdef SPEEDYNOTE_GPU_CANVAS
-    if (backend == CanvasBackend::Rhi) {
-        surface = new RhiCanvasSurface(host);
+    if (backend == CanvasBackend::Gpu) {
+        surface = new GpuCanvasSurface(host);
     }
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-    if (backend == CanvasBackend::Painter) {
-        surface = new PainterCanvasSurface(host);
-    }
-#endif
 #else
     Q_UNUSED(backend)
 #endif
     if (surface) {
         QWidget* w = surface->widget();
+        w->setObjectName(QStringLiteral("canvasSurface"));
         // Input goes to the host as if the surface were not there.
         w->setAttribute(Qt::WA_TransparentForMouseEvents);
         w->setFocusPolicy(Qt::NoFocus);

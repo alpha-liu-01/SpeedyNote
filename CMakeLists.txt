@@ -934,15 +934,14 @@ function(sn_check_gui_private header out)
 endfunction()
 
 # ============================================================================
-# GPU canvas (R3): the renderers in source/viewport/gpu/
+# GPU canvas (R3): the renderer in source/viewport/gpu/
 # ============================================================================
-# AUTO builds them when Qt is new enough and has what they need; ON makes
-# anything missing an error; OFF leaves them out. The CPU renderer is always
+# AUTO builds it when Qt is new enough and has what it needs; ON makes
+# anything missing an error; OFF leaves it out. The CPU renderer is always
 # built, and SPEEDYNOTE_RENDERER picks one at run time.
-set(SPEEDYNOTE_GPU_CANVAS AUTO CACHE STRING "Build the GPU canvas renderers (AUTO, ON, OFF)")
+set(SPEEDYNOTE_GPU_CANVAS AUTO CACHE STRING "Build the GPU canvas (AUTO, ON, OFF)")
 set_property(CACHE SPEEDYNOTE_GPU_CANVAS PROPERTY STRINGS AUTO ON OFF)
 set(SN_GPU_CANVAS FALSE)
-set(SN_CANVAS_PAINTER FALSE)
 if(SPEEDYNOTE_GPU_CANVAS)  # AUTO and ON
     set(_sn_gpu_missing "")
     if(USE_QT5 OR Qt6_VERSION VERSION_LESS 6.11)
@@ -958,13 +957,7 @@ if(SPEEDYNOTE_GPU_CANVAS)  # AUTO and ON
     endif()
     if(_sn_gpu_missing STREQUAL "")
         set(SN_GPU_CANVAS TRUE)
-        find_package(Qt6 QUIET COMPONENTS CanvasPainter)
-        if(TARGET Qt6::CanvasPainter)
-            set(SN_CANVAS_PAINTER TRUE)
-            message(STATUS "GPU canvas: ON (raw QRhi, Canvas Painter)")
-        else()
-            message(STATUS "GPU canvas: ON (raw QRhi; Qt Canvas Painter not found)")
-        endif()
+        message(STATUS "GPU canvas: ON")
     elseif(SPEEDYNOTE_GPU_CANVAS STREQUAL "AUTO")
         message(STATUS "GPU canvas: OFF (${_sn_gpu_missing})")
     else()
@@ -1717,40 +1710,23 @@ if(SN_GPU_CANVAS)
     target_sources(speedynote PRIVATE
         source/viewport/gpu/SceneBackground.cpp
         source/viewport/gpu/InkRibbon.cpp
-        source/viewport/gpu/RhiMeshRenderer.cpp
-        source/viewport/gpu/RhiCanvasSurface.cpp)
+        source/viewport/gpu/GpuCanvasRenderer.cpp
+        source/viewport/gpu/GpuCanvasSurface.cpp
+        source/viewport/gpu/FramePacer.cpp)
     qt_add_shaders(speedynote "gpu_canvas_shaders"
         PREFIX "/gpu"
         BASE "source/viewport/gpu/shaders"
         FILES
             source/viewport/gpu/shaders/solid.vert
             source/viewport/gpu/shaders/solid.frag
+            source/viewport/gpu/shaders/flat.vert
+            source/viewport/gpu/shaders/flat.frag
             source/viewport/gpu/shaders/image.vert
             source/viewport/gpu/shaders/image.frag
             source/viewport/gpu/shaders/ink.vert
             source/viewport/gpu/shaders/ink.frag
             source/viewport/gpu/shaders/inkcore.frag)
-    set(_sn_gpu_libs Qt6::GuiPrivate)
     target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_GPU_CANVAS)
-    if(SN_CANVAS_PAINTER)
-        target_sources(speedynote PRIVATE
-            source/viewport/gpu/CanvasPainterRenderer.cpp
-            source/viewport/gpu/PainterCanvasSurface.cpp
-            source/viewport/gpu/DashPath.cpp)
-        set(_sn_brush_args speedynote "gpu_canvas_brushes"
-            PREFIX "/gpu"
-            BASE "source/viewport/gpu/shaders"
-            FILES
-                source/viewport/gpu/shaders/painter_fill.frag
-                source/viewport/gpu/shaders/painter_image.frag)
-        if(COMMAND qt_add_custom_brush_shaders)
-            qt_add_custom_brush_shaders(${_sn_brush_args})
-        else()  # its name in Qt 6.11
-            qc_add_shaders(${_sn_brush_args})
-        endif()
-        list(APPEND _sn_gpu_libs Qt6::CanvasPainter)
-        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_CANVAS_PAINTER)
-    endif()
     if(ENABLE_DEBUG_OUTPUT)  # --test-gpu-golden
         target_sources(speedynote PRIVATE source/viewport/gpu/GpuGoldenCompare.cpp)
     endif()
@@ -1762,9 +1738,9 @@ if(SN_GPU_CANVAS)
     endif()
     # Match the signature each platform's block above used.
     if(IOS OR ANDROID OR OHOS)
-        target_link_libraries(speedynote PRIVATE ${_sn_gpu_libs})
+        target_link_libraries(speedynote PRIVATE Qt6::GuiPrivate)
     else()
-        target_link_libraries(speedynote ${_sn_gpu_libs})
+        target_link_libraries(speedynote Qt6::GuiPrivate)
     endif()
 endif()
 

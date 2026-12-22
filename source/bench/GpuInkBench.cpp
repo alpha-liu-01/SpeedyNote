@@ -1,5 +1,5 @@
 // ============================================================================
-// GpuInkBench - --bench-ink: what ink costs each renderer (R3.5)
+// GpuInkBench - --bench-ink: what ink costs (R3.5)
 // ============================================================================
 // See ViewportBenchmark.h. Frames go to a texture and are timed until the GPU
 // has finished them, CPU and GPU one after the other: a cost to compare, not a
@@ -14,10 +14,7 @@
 #include "../core/DocumentViewport.h"
 #include "../viewport/QPainterCanvasRenderer.h"
 #include "../viewport/gpu/OffscreenCanvas.h"
-#include "../viewport/gpu/RhiMeshRenderer.h"
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-#include "../viewport/gpu/CanvasPainterRenderer.h"
-#endif
+#include "../viewport/gpu/GpuCanvasRenderer.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -59,7 +56,7 @@ private:
 
     struct Renderer {
         QString name;
-        CanvasBackend backend;
+        bool gpu;
         std::unique_ptr<CanvasRenderer> renderer;
     };
 
@@ -68,19 +65,11 @@ private:
     {
         std::vector<Renderer> all;
         if (withCpu) {
-            all.push_back({QStringLiteral("cpu"), CanvasBackend::Cpu,
+            all.push_back({QStringLiteral("cpu"), false,
                            std::make_unique<QPainterCanvasRenderer>()});
         }
-        all.push_back({QStringLiteral("rhi"), CanvasBackend::Rhi,
-                       std::make_unique<RhiMeshRenderer>()});
-#ifdef SPEEDYNOTE_CANVAS_PAINTER
-        for (const bool cached : {true, false}) {
-            auto painter = std::make_unique<CanvasPainterRenderer>();
-            painter->setInkCached(cached);
-            all.push_back({cached ? QStringLiteral("painter") : QStringLiteral("painter-nocache"),
-                           CanvasBackend::Painter, std::move(painter)});
-        }
-#endif
+        all.push_back({QStringLiteral("gpu"), true,
+                       std::make_unique<GpuCanvasRenderer>()});
         return all;
     }
 
@@ -100,23 +89,22 @@ private:
 #endif
     }
 
-    Cost drawFrame(DocumentViewport& view, CanvasBackend backend, CanvasRenderer& renderer)
+    Cost drawFrame(DocumentViewport& view, bool gpu, CanvasRenderer& renderer)
     {
         const qreal dpr = view.devicePixelRatioF();
         QElapsedTimer timer;
         const double cpu = threadCpuMs();
         timer.start();
-        if (backend == CanvasBackend::Cpu) {
+        if (!gpu) {
             if (m_image.isNull()) {
                 m_image = QImage(kPixels, QImage::Format_RGB32);
                 m_image.setDevicePixelRatio(dpr);
             }
             view.renderFrame(renderer, RenderTarget::forPaintDevice(&m_image), view.rect());
         } else {
-            m_canvas->renderOnly(backend, kPixels, dpr, view.m_backgroundColor,
-                                 [&](const RenderTarget& target) {
-                                     view.renderFrame(renderer, target, view.rect());
-                                 });
+            m_canvas->renderOnly(kPixels, dpr, [&](const RenderTarget& target) {
+                view.renderFrame(renderer, target, view.rect());
+            });
         }
         return {timer.nsecsElapsed() / 1.0e6, threadCpuMs() - cpu};
     }
@@ -140,7 +128,7 @@ private:
         total.start();
         for (int i = 0; i < kWarmUp + frames; ++i) {
             view.m_camera.setPan(start + QPointF(0, i % 8) / view.m_camera.zoom());
-            const Cost cost = drawFrame(view, r.backend, *r.renderer);
+            const Cost cost = drawFrame(view, r.gpu, *r.renderer);
             if (i >= kWarmUp) {
                 costs.append(cost);
             }
@@ -187,8 +175,8 @@ private:
 
     static double inkMegabytes(const Renderer& r)
     {
-        const auto* rhi = dynamic_cast<const RhiMeshRenderer*>(r.renderer.get());
-        return rhi ? rhi->inkBytes() / 1048576.0 : -1.0;
+        const auto* gpu = dynamic_cast<const GpuCanvasRenderer*>(r.renderer.get());
+        return gpu ? gpu->inkBytes() / 1048576.0 : -1.0;
     }
 
     /// @p count words that cover an area of @p size, which a screen shows at
@@ -226,8 +214,8 @@ private:
                 QVector<Cost> after;
                 for (int i = 0; i < 12; ++i) {
                     page->activeLayer()->invalidateStrokeCache();
-                    after.append(drawFrame(*view, r.backend, *r.renderer));
-                    drawFrame(*view, r.backend, *r.renderer);
+                    after.append(drawFrame(*view, r.gpu, *r.renderer));
+                    drawFrame(*view, r.gpu, *r.renderer);
                 }
                 add("rebuild", r.name, QStringLiteral("one page"), strokes, steady,
                     median(after).frameMs - steady.frameMs, inkMegabytes(r));
@@ -282,7 +270,7 @@ private:
             }
             auto view = makeView(doc.get(), 0.1, QPointF(-1000, -1000));
             for (const Renderer& r : renderers(false)) {
-                const Cost first = drawFrame(*view, r.backend, *r.renderer);
+                const Cost first = drawFrame(*view, r.gpu, *r.renderer);
                 add("overview", r.name, QStringLiteral("%1 x %1 tiles at 10%").arg(side), strokes,
                     panCost(*view, r, 12), first.frameMs, inkMegabytes(r));
             }
@@ -333,7 +321,7 @@ private:
                 lasso.item = Overlay::pixmapAt(&cache.pixmap(), QPointF(0, 0), true, false);
                 lasso.item.path = &path;
                 lasso.item.pen = LassoPathCache::pen();
-                const Cost cost = drawFrame(*view, r.backend, lasso);
+                const Cost cost = drawFrame(*view, r.gpu, lasso);
                 if (i >= kWarmUp) {
                     costs.append(cost);
                 }
