@@ -32,7 +32,9 @@ public:
         QVector<VectorStroke> selectedStrokes;  ///< Copies of selected strokes
         QVector<int> originalIndices;            ///< Indices in the layer (legacy, unused)
         int sourcePageIndex = -1;                ///< Source page (paged mode)
-        std::pair<int, int> sourceTileCoord = {0, 0};  ///< First source tile (edgeless mode)
+        /// Edgeless mode: the tiles they are in. Those may be unloaded by the time
+        /// the selection is put down.
+        QVector<std::pair<int, int>> sourceTiles;
         int sourceLayerIndex = 0;
 
         QRectF boundingBox;                      ///< Selection bounding box
@@ -66,7 +68,7 @@ public:
             selectedStrokes.clear();
             originalIndices.clear();
             sourcePageIndex = -1;
-            sourceTileCoord = {0, 0};
+            sourceTiles.clear();
             sourceLayerIndex = 0;
             boundingBox = QRectF();
             transformOrigin = QPointF();

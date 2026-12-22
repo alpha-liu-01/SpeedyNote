@@ -656,12 +656,12 @@ inline bool testHighlightAnnotationExport()
     fz_always(ctx) {
         if (pdfPage) fz_drop_page(ctx, reinterpret_cast<fz_page*>(pdfPage));
         if (pdf) pdf_drop_document(ctx, pdf);
-        fz_drop_context(ctx);
     }
     fz_catch(ctx) {
         qDebug() << "FAIL: could not reopen the exported PDF:" << fz_caught_message(ctx);
         success = false;
     }
+    fz_drop_context(ctx);
     
     QFile::remove(outPath);
     

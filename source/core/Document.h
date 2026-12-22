@@ -1546,6 +1546,7 @@ public:
      * avoiding O(n) iterations through potentially thousands of pages.
      */
     QVector<int> loadedPageIndices() const;
+    int loadedPageCount() const { return int(m_loadedPages.size()); }
     
     /**
      * @brief Get the UUID of a page by index.

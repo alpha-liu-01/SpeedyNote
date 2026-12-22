@@ -2860,6 +2860,7 @@ private:
     std::unique_ptr<ContentLoader> m_loader;
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
     QRectF m_lastView;                          ///< The same, also within a gesture
+    QPair<int, int> m_lastPages{0, -1};         ///< First and last page of that
     QPointF m_viewMotion;                       ///< Where the view last moved, unit length
     bool m_liveGestureFrame = false;            ///< Drawing a gesture without a snapshot
     QVector<CanvasContainer> m_containerScratch;  ///< Reused for visibleContainers()
@@ -2936,7 +2937,10 @@ private:
     qreal minZoom() const;
     /// Zoom in around the centre if the view shows more than minZoom() allows.
     void enforceMinZoom();
-    /// Tiles have been loaded: let go of distant ones if there are too many, also
-    /// in the middle of a pan. GPU canvas only.
-    void boundLoadedTiles();
+    /// Pages or tiles have been loaded: let go of distant ones if there are too many,
+    /// also in the middle of a pan. GPU canvas only.
+    void boundLoadedContent();
+    /// Lets go of the pages far from these.
+    void keepPagesAround(int first, int last);
+    void forgetObjects();
 };

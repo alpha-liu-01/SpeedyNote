@@ -379,8 +379,7 @@ void LassoController::deleteSelection()
     undoAction.layerIndex = m_lassoSelection.sourceLayerIndex;
 
     if (document()->isEdgeless()) {
-        auto tiles = document()->allLoadedTileCoords();
-        for (const auto& coord : tiles) {
+        for (const auto& coord : std::as_const(m_lassoSelection.sourceTiles)) {
             Page* tile = document()->getTile(coord.first, coord.second);
             if (!tile || m_lassoSelection.sourceLayerIndex >= tile->layerCount()) continue;
             VectorLayer* layer = tile->layer(m_lassoSelection.sourceLayerIndex);
@@ -493,7 +492,7 @@ void LassoController::recolorSelection(const QColor& newColor)
     };
 
     if (document()->isEdgeless()) {
-        for (const auto& coord : document()->allLoadedTileCoords()) {
+        for (const auto& coord : std::as_const(m_lassoSelection.sourceTiles)) {
             Page* tile = document()->getTile(coord.first, coord.second);
             if (!tile || action.layerIndex >= tile->layerCount()) continue;
             if (applyToLayer(tile->layer(action.layerIndex), -1, coord))
@@ -657,11 +656,8 @@ void LassoController::finalizeLassoSelection()
                     // Store the document-coordinate version for rendering
                     m_lassoSelection.selectedStrokes.append(docStroke);
                     m_lassoSelection.originalIndices.append(i);
-                    // For edgeless, we store the tile coord; for simplicity,
-                    // just store the first tile's coord (cross-tile selection is complex)
-                    if (m_lassoSelection.sourceTileCoord == std::pair<int,int>(0,0) && 
-                        m_lassoSelection.selectedStrokes.size() == 1) {
-                        m_lassoSelection.sourceTileCoord = coord;
+                    if (!m_lassoSelection.sourceTiles.contains(coord)) {
+                        m_lassoSelection.sourceTiles.append(coord);
                     }
                 }
             }
@@ -1201,8 +1197,7 @@ void LassoController::applySelectionTransform()
 
     if (document()->isEdgeless()) {
         // ========== EDGELESS MODE ==========
-        auto tiles = document()->allLoadedTileCoords();
-        for (const auto& coord : tiles) {
+        for (const auto& coord : std::as_const(m_lassoSelection.sourceTiles)) {
             Page* tile = document()->getTile(coord.first, coord.second);
             if (!tile || m_lassoSelection.sourceLayerIndex >= tile->layerCount()) continue;
             VectorLayer* layer = tile->layer(m_lassoSelection.sourceLayerIndex);

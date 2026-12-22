@@ -11,6 +11,7 @@
 // and which pages and tiles the residency service keeps.
 // ============================================================================
 
+#include "CpuCanvas.h"
 #include "CanvasContainer.h"
 #include "ContentResidency.h"
 #include "QPainterCanvasRenderer.h"
@@ -54,6 +55,7 @@ public:
             {"stroke points read past the JSON parser", testStrokePoints},
             {"adopting a page read elsewhere", testAdoption},
             {"content loads in the background, visible first, bounded", testBackgroundLoading},
+            {"pages: a pan that goes on lets go of what it passed", testLongPan},
             {"overlay items restore the painter state", testOverlayItemIsolation},
         };
         int passed = 0;
@@ -181,6 +183,7 @@ private:
 
     static bool testSceneResetAfterFrame()
     {
+        const CpuCanvas cpu;  // the GPU canvas has no live-stroke pixmap
         auto doc = strokedDoc(2);
         DocumentViewport view;
         view.resize(800, 600);
@@ -653,6 +656,65 @@ private:
         canvasWorkers().waitForDone();
         QCoreApplication::processEvents();
         check(arrivals == 0 && doc->tileCount() == 0, "a closed document gets nothing");
+        view.m_loader.reset();
+        return true;
+    }
+
+    static bool testLongPan()
+    {
+        QTemporaryDir dir;
+        auto doc = Document::createNew(QStringLiteral("LongPan"));
+        while (doc->pageCount() < 60) {
+            doc->addPage();
+        }
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            doc->page(i)->activeLayer()->addStroke(stroke(QPointF(50, 50), QPointF(400, 300)));
+            doc->markPageDirty(i);
+        }
+        check(doc->saveBundle(dir.filePath(QStringLiteral("pan.snb"))), "bundle saved");
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            doc->evictPage(i);
+        }
+
+        DocumentViewport view;
+        view.resize(800, 600);
+        view.m_loader = std::make_unique<ContentLoader>([&] { view.boundLoadedContent(); });
+        view.m_residency.setUsesStrokeCaches(false);
+        view.setDocument(doc.get());
+        view.show();  // or it takes no gestures
+        view.setUpdatesEnabled(false);  // its own frames are of the CPU canvas
+        QCoreApplication::processEvents();  // it fits the width first
+        view.setZoomLevel(0.5);
+        struct Frame final : CanvasRenderer {
+            void beginFrame(const CanvasScene&, const RenderTarget&) override {}
+            void drawContainers(const CanvasScene&) override {}
+            void drawLiveStroke(const LiveStroke&) override {}
+            void drawOverlays(const OverlayList&) override {}
+            void endFrame() override {}
+            bool supportsSnapshots() const override { return false; }
+            void drawCachedFrame(const SnapshotFrame&) override {}
+        } frame;
+        view.beginPanGesture();
+        view.m_gesture.cachedFrame = QPixmap();  // the GPU canvas takes none
+        int most = 0;
+        const qreal end = view.pagePosition(50).y();
+        for (int step = 0; step < 100; ++step) {
+            view.updatePanGesture(QPointF(0, end / 100));
+            QElapsedTimer timer;
+            timer.start();
+            do {
+                view.renderFrame(frame, RenderTarget(), view.rect());
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            } while (!view.m_loader->idle() && timer.elapsed() < 5000);
+            most = std::max(most, doc->loadedPageCount());
+        }
+        const int last = view.m_lastPages.second;
+        check(last >= 45, QStringLiteral("the pan passed %1 pages").arg(last));
+        check(most <= 4 + ContentResidency::kMostPagesAround + 3,  // in view, around, being read
+              QStringLiteral("with at most %1 loaded").arg(most));
+        check(doc->isPageLoaded(last), "those in view stay");
+        view.endPanGesture();
+        view.setDocument(nullptr);
         view.m_loader.reset();
         return true;
     }

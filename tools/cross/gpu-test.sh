@@ -3,9 +3,10 @@
 # drivers. Runs inside the speedynote-gpu-test image; see cross.sh gpu-test.
 #
 # Every suite x API x scale runs at the same time, each with its own settings, X
-# server and log. Logs, and the frames
+# server and log; then the other suites, with each renderer. Logs, and the frames
 # of failing scenes, go to /out/gpu-test/results.
 set -u
+cd /src || exit 1
 
 SRC=/src
 BUILD=/out/gpu-test/build
@@ -23,12 +24,12 @@ cmake --build "$BUILD" --parallel "$(nproc)" || exit 1
 rm -rf "$RESULTS"
 mkdir -p "$RESULTS"
 
-run() {  # <X display> <suite> <api> <scale>
-    local out="$RESULTS/$2-$3-$4x" home
+run() {  # <X display> <suite> <api> <scale> [renderer]
+    local out="$RESULTS/$2-$3-$4x${5:+-$5}" home
     home=$(mktemp -d)
-    mkdir -p "$out" "$home/config" "$home/data"
-    HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_RUNTIME_DIR=$home \
-    LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 \
+    mkdir -p "$out" "$home/config" "$home/data" "$home/tmp"
+    HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_RUNTIME_DIR=$home TMPDIR=$home/tmp \
+    LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 SPEEDYNOTE_RENDERER=${5:-} \
     SPEEDYNOTE_GPU_TEST_API=$3 SPEEDYNOTE_GPU_TEST_VALIDATE=1 SPEEDYNOTE_GPU_GOLDEN_OUT=$out \
         timeout 180 xvfb-run -n "$1" -e "$out/xvfb.txt" -s "-screen 0 2000x1600x24" \
         "$BUILD/speedynote" "--test-$2" > "$out/log.txt" 2>&1
@@ -45,6 +46,20 @@ for scale in 1 1.25 1.5 2; do
     run $display gpu-host gl $scale &
 done
 wait
+
+# Recording frames (cross.sh gpu-record) is about the goldens only
+if [ -z "${SPEEDYNOTE_GEN_GOLDEN:-}" ]; then
+    # The other suites, with each renderer in a real window system
+    for suite in canvas-scene document input-router linkobject object-locator objectpicture page \
+                 pdf-tiles pdfexporter pdfsearch textboxobject tool-controllers viewport-camera \
+                 viewport-unit; do
+        for renderer in cpu gpu; do
+            display=$((display + 1))
+            run $display $suite gl 1 $renderer &
+        done
+    done
+    wait
+fi
 
 failed=0
 for out in "$RESULTS"/*/; do

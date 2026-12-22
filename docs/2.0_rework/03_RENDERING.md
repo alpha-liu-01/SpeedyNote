@@ -175,6 +175,8 @@ It can ship before any GPU work.
   in all; the CPU canvas, which keeps a picture of each, 2. No more than 100 tiles stay loaded. The budget is
   200,000 ink vertices on the screen (a Mali-T860 is below 60 fps from about there); the debug overlay tells when a view
   has more.
+- **Tabs (built in R4).** Every tab has a renderer with caches of its own. One that is hidden keeps only what its last
+  frame showed, so that it is there at once when the tab comes back.
 - **Reading strokes (built in R4).** Points are nearly all of a page's or tile's JSON, and are read directly from the
   text; Qt's parser gets the rest, and any list of points not written the usual way.
 - **No instanced draws.** Mesa's driver for the Mali-T860 takes about 15 µs per instance, so rectangles, images and
@@ -234,7 +236,7 @@ active backend.
 | R2 | **PdfTileCache** (§5) on the CPU renderer. **Goes first** (Dec 2026): it is a standalone app-wide module in `source/pdf/`, so it doesn't depend on R1. The provider region render (`5c836bc`, from PR #385) has landed; the design Q&A is answered and the plan is ready. | M | No GUI-thread PDF renders. Text is sharp at 400% zoom on a DPR-2 screen. Memory stays within budget. No page is ever blank (the base level is always drawn). |
 | R1 | **Split DocumentViewport** into InputRouter, ToolControllers, ViewportCamera and CanvasScene behind a `CanvasRenderer` interface, with the CPU renderer as the only implementation. No visual change. **Done (Dec 2026).** | L | All `DocumentViewportTests` pass. Frame times are within ±5% of R0. |
 | R3 | **GPU spike**, read-only, on Canvas Painter and on raw QRhi. **Done (Dec 2026): raw QRhi.** | M | See §4. |
-| R4 | **GpuCanvasRenderer, full feature parity**: ink, layers, objects, overlays, live stroke, edgeless tiles, dark mode, selection transforms. | XL | Feature checklist complete. Golden-image comparison against the CPU renderer within tolerance. |
+| R4 | **GpuCanvasRenderer, full feature parity**: ink, layers, objects, overlays, live stroke, edgeless tiles, dark mode, selection transforms. **Done (Dec 2026).** | XL | Feature checklist complete. Golden-image comparison against the CPU renderer within tolerance. |
 | R5 | **Vsync-paced gestures and inertia**, with snapshot paths removed on the GPU backend. | S | p95 under 8.3 ms during pan and pinch on the 120 Hz tablet. |
 | R6 | **Defaults and fallback** wiring (§7), plus a crash-safe automatic fallback. | S | GPU on by default on mobile and macOS. |
 

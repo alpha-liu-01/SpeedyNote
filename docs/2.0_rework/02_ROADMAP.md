@@ -142,8 +142,8 @@ structure would mean rewriting the same code twice.
     and Android), a Celeron N4000 tablet for "no worse than the CPU path", and a
     Samsung W737 (Windows on ARM, D3D11) for "no regression". No 120 Hz device is
     available, so the 120 Hz goal in §5 is unverified for now.
-- **R4**: GpuCanvasRenderer at feature parity, verified with golden-image comparison
-  against the CPU renderer.
+- **R4** (done Dec 2026): GpuCanvasRenderer at feature parity, verified with golden-image
+  comparison against the CPU renderer. Opt-in (`SPEEDYNOTE_RENDERER=gpu`) until R6.
 - **R5**: vsync-paced gestures and inertia.
 - **R6**: backend defaults and automatic fallback.
 - **Release 2.0-alpha2**: GPU canvas on by default on Android, iOS and macOS; opt-in on

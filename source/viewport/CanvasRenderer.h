@@ -55,6 +55,10 @@ public:
     /// next frame recreates it. Nothing to do on the CPU.
     virtual void releaseResources() {}
 
+    /// The canvas was hidden: keep only what its last frame showed, so that it is
+    /// there at once when the canvas comes back. Not to be called in a frame.
+    virtual void trimToView() {}
+
     /// One complete frame.
     void renderScene(const CanvasScene& scene, const RenderTarget& target)
     {

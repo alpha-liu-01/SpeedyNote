@@ -277,6 +277,7 @@ void DocumentViewport::setDocument(Document* doc)
         return;
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
+    m_lastPages = {0, -1};
     if (m_loader) {
         m_loader->clear();
     }
@@ -1761,7 +1762,7 @@ void DocumentViewport::createCanvasSurface()
         return;
     }
     m_loader = std::make_unique<ContentLoader>([this] {
-        boundLoadedTiles();
+        boundLoadedContent();
         update();
     });
     m_residency.setUsesStrokeCaches(false);
@@ -2436,6 +2437,9 @@ void DocumentViewport::hideEvent(QHideEvent* event)
     
     // Release stroke cache when hidden (reclaim memory while not visible)
     m_penTool->releaseCaches();
+    if (m_surface) {
+        m_surface->renderer().trimToView();
+    }
     
     QWidget::hideEvent(event);
 }
@@ -2986,6 +2990,9 @@ void DocumentViewport::onPdfTilesReady(const QString& pdfPath, int pdfPage)
         return;
     }
     for (int pageIndex : visiblePages()) {
+        if (m_loader && m_document->pageNeedsFile(pageIndex)) {
+            continue;  // the loader has it, and asks for a frame when it is there
+        }
         const PdfPageRef ref = pdfPageRefFor(m_document->page(pageIndex));
         if (ref.pdfPage == pdfPage && ref.pdfPath == pdfPath) {
             // Repaint just that page.
@@ -3027,10 +3034,13 @@ void DocumentViewport::preloadStrokeCaches()
         return;
     }
     const QVector<int> visible = visiblePages();
-    if (visible.isEmpty()) {
-        return;
+    if (!visible.isEmpty()) {
+        keepPagesAround(visible.first(), visible.last());
     }
+}
 
+void DocumentViewport::keepPagesAround(int first, int last)
+{
     ContentResidency::PageHooks hooks;
     hooks.isPinned = [this](int pageIndex) {
         return !m_textBoxes->editedObjectOnPage(m_document, pageIndex).isEmpty();
@@ -3050,8 +3060,7 @@ void DocumentViewport::preloadStrokeCaches()
             emit objectSelectionChanged();
         }
     };
-    m_residency.updatePaged(m_document, visible.first(), visible.last(),
-                            m_camera.zoom(), devicePixelRatioF(), hooks);
+    m_residency.updatePaged(m_document, first, last, m_camera.zoom(), devicePixelRatioF(), hooks);
 }
 
 void DocumentViewport::evictDistantTiles()
@@ -3087,11 +3096,20 @@ void DocumentViewport::evictDistantTiles()
     }
 }
 
-void DocumentViewport::boundLoadedTiles()
+void DocumentViewport::boundLoadedContent()
 {
-    if (m_document && m_document->isEdgeless()
-        && m_document->tileCount() > ContentResidency::kMostTiles) {
-        evictDistantTiles();
+    if (!m_document) {
+        return;
+    }
+    if (m_document->isEdgeless()) {
+        if (m_document->tileCount() > ContentResidency::kMostTiles) {
+            evictDistantTiles();
+        }
+    } else if (m_lastPages.second >= m_lastPages.first
+               && m_document->loadedPageCount()
+                   > m_lastPages.second - m_lastPages.first + 1 + ContentResidency::kMostPagesAround) {
+        // Those of the last frame: the camera itself stays where a gesture began
+        keepPagesAround(m_lastPages.first, m_lastPages.second);
     }
 }
 
@@ -4091,12 +4109,7 @@ bool DocumentViewport::deletePagesWithUndo(const QList<int>& indices)
         return false;
     }
 
-    // Clear any object selection first: removePage() frees the page's objects,
-    // and the object selection holds raw pointers into them that would otherwise
-    // dangle (crash on the next paint / selection query).
-    if (hasSelectedObjects()) {
-        m_objectTool->deselectAllObjects();
-    }
+    forgetObjects();
 
     // Remove in descending index order so earlier removals don't shift the
     // indices of pages we have yet to remove.
@@ -4371,6 +4384,16 @@ static QSet<int> collectAffectedPages(const UndoAction& action)
     return pages;
 }
 
+/// Before pages are removed: Document::removePage() frees their objects, and the
+/// selection and the hover point to those.
+void DocumentViewport::forgetObjects()
+{
+    if (hasSelectedObjects()) {
+        m_objectTool->deselectAllObjects();
+    }
+    m_objectTool->clearHover();
+}
+
 void DocumentViewport::undo()
 {
     m_textBoxes->closeTextBoxFormatPopups(true);
@@ -4404,9 +4427,7 @@ void DocumentViewport::undo()
 
     if (action.type == UndoAction::PageInsert) {
         // Remove imported pages in descending index order (Plan B).
-        if (hasSelectedObjects()) {
-            m_objectTool->deselectAllObjects();
-        }
+        forgetObjects();
         QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
         std::sort(snaps.begin(), snaps.end(),
                   [](const UndoAction::DeletedPageSnapshot& a,
@@ -4843,6 +4864,7 @@ void DocumentViewport::redo()
 
     if (action.type == UndoAction::PageDelete) {
         // Re-remove pages in descending index order (Plan A2).
+        forgetObjects();
         QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
         std::sort(snaps.begin(), snaps.end(),
                   [](const UndoAction::DeletedPageSnapshot& a,

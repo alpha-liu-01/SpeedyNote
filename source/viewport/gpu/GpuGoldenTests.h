@@ -21,6 +21,9 @@
 //   SPEEDYNOTE_GPU_GOLDEN_KEEP=1                    of every scene
 //   SPEEDYNOTE_GPU_GOLDEN_PART=own|live|shared      a part of the suite, to run
 //                                                   them side by side
+//   SPEEDYNOTE_GEN_GOLDEN=1                         record the GPU's frames, which
+//                                                   GpuFrameRecord compares later
+//                                                   ones with
 //   QT_SCALE_FACTOR=2                               another device pixel ratio
 //
 // ============================================================================
@@ -34,6 +37,7 @@
 #include "../../objects/ObjectPictureTests.h"
 #include "../QPainterCanvasRenderer.h"
 #include "../tools/StrokeTiles.h"
+#include "GpuFrameRecord.h"
 #include "GpuGoldenCompare.h"
 #include "OffscreenCanvas.h"
 #include "GpuCanvasRenderer.h"
@@ -68,6 +72,8 @@ public:
             return false;
         }
         printf("  %s\n", qPrintable(canvas->deviceName()));
+        GpuFrameRecord record(canvas->deviceName());
+        s_record = &record;
 
         const QString part = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_PART");
         bool ok = true;
@@ -83,11 +89,15 @@ public:
             ok &= sharedScenes(*canvas, renderer);
             renderer.releaseResources();
         }
+        s_record = nullptr;
+        ok &= record.finish();
         printf("%s\n", ok ? "=== GPU golden frames: PASSED ===" : "=== GPU golden frames: FAILED ===");
         return ok;
     }
 
 private:
+    static inline GpuFrameRecord* s_record = nullptr;
+
     struct Scene {
         const char* name;
         std::unique_ptr<Document> doc;  // outlives the view
@@ -1366,6 +1376,22 @@ private:
             }
             check(right == asked,
                   QStringLiteral("%1: moved, turned, scaled%2").arg(QLatin1String(name), wrong));
+            // Each step of this is meshed anew. What it replaces must not count on,
+            // or the budget has no room left for the pages nearby.
+            for (int step = 0; step < 40; ++step) {
+                selection.scaleX = 1.5 + 0.01 * step;
+                selection.scaleY = 0.6;
+                gpuFrame(canvas, strokes, *s.view);
+            }
+            GpuCanvasRenderer fresh;
+            ContentRenderer freshStrokes(fresh);
+            freshStrokes.changeOverlays = onlyStrokes;
+            gpuFrame(canvas, freshStrokes, *s.view);
+            check(renderer.inkBytes() <= 3 * fresh.inkBytes(),
+                  QStringLiteral("%1: %2 KB of ink after stretching, %3 KB made at once")
+                      .arg(QLatin1String(name)).arg(renderer.inkBytes() / 1024)
+                      .arg(fresh.inkBytes() / 1024));
+            fresh.releaseResources();
             renderer.releaseResources();
         }
 
@@ -2889,11 +2915,13 @@ private:
         return frame;
     }
 
-    /// Writes the pictures of a failed comparison, or of all if asked to.
+    /// Every frame of the suite comes by here. Writes the pictures of a failed
+    /// comparison, or of all if asked to.
     static void keepFrames(const QImage& reference, const QImage& frame, const GpuGoldenResult& r,
                            const char* scene)
     {
-        if (r.ok() && qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_GOLDEN_KEEP") == 0) {
+        const bool same = !s_record || s_record->check(scene, frame);
+        if (r.ok() && same && qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_GOLDEN_KEEP") == 0) {
             return;
         }
         QString out = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_OUT");

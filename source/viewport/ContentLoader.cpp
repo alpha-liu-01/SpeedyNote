@@ -15,6 +15,9 @@
 
 namespace {
 
+/// Shared, because futures hand out copies and a ContainerFile has none.
+using Result = std::shared_ptr<ContainerFile>;
+
 bool contains(const QVector<ContainerRequest>& list, const ContainerRequest& request)
 {
     return std::any_of(list.cbegin(), list.cend(), [&](const ContainerRequest& r) {
@@ -43,6 +46,11 @@ void ContentLoader::clear()
     m_wanted.clear();
     m_reading.clear();
     m_failed.clear();
+    for (QObject* child : children()) {  // nothing else is made a child
+        auto* watcher = static_cast<QFutureWatcher<Result>*>(child);
+        watcher->future().cancel();  // if it has not started
+        watcher->future().waitForFinished();
+    }
 }
 
 void ContentLoader::readNext()
@@ -59,8 +67,6 @@ void ContentLoader::readNext()
         }
         m_reading.append(request);
 
-        // Shared, because futures hand out copies and a ContainerFile has none.
-        using Result = std::shared_ptr<ContainerFile>;
         auto* watcher = new QFutureWatcher<Result>(this);
         connect(watcher, &QFutureWatcher<Result>::finished, this,
                 [this, watcher, request, generation = m_generation] {

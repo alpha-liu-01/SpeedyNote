@@ -54,6 +54,8 @@ public:
         testLoading();
         testPdfPan();
         testObjectPan();
+        testTextAhead();
+        testMemory();
         testLasso();
         testObjectDrag();
         testWriting();
@@ -730,6 +732,145 @@ private:
         const auto idle = countFrames(*view);
         pump(300);
         check(*idle == 0, "and then there is nothing left to do");
+    }
+
+    /// The next page has more text boxes than there are threads: all are there before
+    /// anything moves, also when frames come only as jobs finish.
+    static void testTextAhead()
+    {
+        printf(" text ahead\n");
+        auto doc = paperDocument();
+        for (int i = 0; i < 12; ++i) {
+            auto text = std::make_unique<TextBoxObject>();
+            text->text = QStringLiteral("Box number %1\nwith a second line").arg(i);
+            text->fontSize = 14;
+            text->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+            text->reflowToWidth(160);
+            text->position = QPointF(40 + 200 * (i % 3), 60 + 150 * (i / 3));
+            doc->page(3)->addObject(std::move(text));  // not in view at first
+        }
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        const int threads = canvasWorkers().maxThreadCount();
+        canvasWorkers().setMaxThreadCount(1);
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        layout->addWidget(view);
+        window.show();
+        pump(300);
+        view->setZoomLevel(0.8);
+        view->setPanOffset(view->pagePosition(2));
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        const auto frames = countFrames(*view);
+        int before = -1;
+        for (int i = 0; i < 40 && before != *frames; ++i) {  // until nothing goes on
+            before = *frames;
+            pump(150);
+        }
+        printf("       %d frames, %lld KB of pictures\n", *frames,
+               (long long)gpu.pictureBytes() / 1024);
+        const qint64 made = gpu.picturesMadeInFrames();
+        int gaps = 0;
+        view->m_surface->onFrame = [&, draw = view->m_surface->onFrame](const RenderTarget& t) {
+            draw(t);
+            gaps += gpu.pendingLayers();
+        };
+        view->setPanOffset(view->pagePosition(3));
+        pump(200);
+        check(gaps == 0 && gpu.picturesMadeInFrames() == made,
+              "the text of the next page was there before");
+        if (gaps > 0 || gpu.picturesMadeInFrames() != made) {
+            printf("       %d missing, %lld made in a frame\n", gaps,
+                   (long long)(gpu.picturesMadeInFrames() - made));
+        }
+        canvasWorkers().setMaxThreadCount(threads);
+    }
+
+    /// What a tab that is not in front keeps, and what happens to a canvas that the
+    /// GPU refuses.
+    static void testMemory()
+    {
+        printf(" memory\n");
+        auto doc = Document::createNew(QStringLiteral("GpuHostMemory"));
+        while (doc->pageCount() < 8) {
+            doc->addPage();
+        }
+        QRandomGenerator rng(4);
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            doc->page(i)->backgroundType = Page::BackgroundType::None;
+            SyntheticInk::fill(doc->page(i), rng, doc->pageSizeAt(i));
+            auto image = std::make_unique<ImageObject>();
+            image->setPixmap(QPixmap::fromImage(ObjectPictureTests::picture(QSize(800, 500), false)));
+            image->position = QPointF(40, 40);
+            image->size = QSizeF(640, 400);
+            doc->page(i)->addObject(std::move(image));
+        }
+        const std::unique_ptr<Document> other = paperDocument();
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* tabs = new QStackedWidget(&window);
+        layout->addWidget(tabs);
+        auto* view = new DocumentViewport(tabs);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        auto* second = new DocumentViewport(tabs);
+        second->setDocument(other.get());
+        tabs->addWidget(view);
+        tabs->addWidget(second);
+        window.show();
+        pump(300);
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        const auto held = [&] { return gpu.inkBytes() + gpu.imageBytes(); };
+        const auto settle = [&] {
+            QElapsedTimer t;
+            t.start();
+            do {
+                pump(60);
+            } while (t.elapsed() < 8000 && (gpu.pendingLayers() > 0 || gpu.isMeshing()
+                                            || gpu.isPainting() || gpu.needsFrame()));
+        };
+        for (int page = 0; page < doc->pageCount(); ++page) {
+            view->setPanOffset(view->pagePosition(page));
+            settle();
+        }
+        const qint64 before = held();
+        tabs->setCurrentWidget(second);
+        pump();
+        const qint64 hidden = held();
+        printf("       %lld KB in front, %lld KB behind another tab\n", (long long)before / 1024,
+               (long long)hidden / 1024);
+        check(hidden > 0 && hidden < before / 2, "a hidden tab keeps only what it showed");
+        int gaps = 0;
+        const qint64 meshed = gpu.strokesMeshedInFrames();
+        view->m_surface->onFrame = [&, draw = view->m_surface->onFrame](const RenderTarget& t) {
+            draw(t);
+            gaps += gpu.pendingLayers();
+        };
+        tabs->setCurrentWidget(view);
+        pump();
+        check(gaps == 0 && gpu.strokesMeshedInFrames() == meshed,
+              "which is there at once when it comes back");
+
+        gpu.setFailed();
+        view->update();
+        pump(300);
+        check(!view->m_surface && second->m_surface,
+              "a canvas whose shaders the GPU refuses goes to the CPU");
+        const QImage cpu = view->grab().toImage();
+        const QPointF margin = view->documentToViewport(
+            view->pagePosition(doc->pageCount() - 1) + QPointF(8, 60)) * view->devicePixelRatioF();
+        check(cpu.rect().contains(margin.toPoint())
+                  && cpu.pixelColor(margin.toPoint()) == doc->page(doc->pageCount() - 1)->backgroundColor,
+              "which draws it");
     }
 
     /// What the view's surface would show with a renderer that knows nothing yet

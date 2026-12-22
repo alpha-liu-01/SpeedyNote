@@ -61,6 +61,11 @@ public:
     /// stroke caches: those in view and the widest window around them.
     static constexpr int kMostTiles = (5 + 1 + 2 * 2) * (5 + 1 + 2 * 2);
 
+    /// Pages around those in view that may be loaded before a pan that goes on
+    /// lets go of some: more than what updatePaged() keeps, so it isn't at it all
+    /// the time.
+    static constexpr int kMostPagesAround = 12;
+
     struct PageHooks {
         /// A page that must stay loaded (the inline editor's).
         std::function<bool(int pageIndex)> isPinned;

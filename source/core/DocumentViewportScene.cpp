@@ -348,6 +348,7 @@ void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> m
             first = std::min(first, c.pageIndex);
             last = std::max(last, c.pageIndex);
         }
+        m_lastPages = {first, last};
         qint64 pdfBytes = 0;
         for (const int index : pagesBeside(first, last)) {
             if (m_document->pageNeedsFile(index)) {

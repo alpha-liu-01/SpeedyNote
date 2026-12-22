@@ -93,6 +93,24 @@ void GpuCanvasRenderer::releaseResources()
     m_rhi = nullptr;
 }
 
+/// Every tab has a renderer, and only the one in front draws frames, which is when
+/// caches are held to their budgets.
+void GpuCanvasRenderer::trimToView()
+{
+    m_apart.clear();
+    m_apartStencil.reset();
+    m_apartSize = QSize();
+    m_live = LiveInk();
+    m_uploads.clear();
+    m_retired.clear();
+    m_ink.trim(0, [](LayerInk&) {});
+    m_patterns.trim(0, [](Pattern&) {});
+    m_textures.trim(0, [](Texture&) {});
+    m_labels.trim(0, [](QPixmap&) {});
+    m_pictures.trim(0, [](Picture&) {});
+    m_pdf.removeUnused([](qint64) { return true; });
+}
+
 QRhiShaderResourceBinding GpuCanvasRenderer::projectionBinding() const
 {
     return Srb::uniformBufferWithDynamicOffset(0, Srb::VertexStage, m_uniforms.get(), 64);
@@ -765,9 +783,17 @@ void GpuCanvasRenderer::updateInk(LayerInk& ink, QVector<VectorStroke> strokes, 
         for (const int i : std::as_const(fresh)) {
             runs[i].vertices = buffer;
         }
-        ink.bytes += buffer->size();
     }
     ink.runs = std::move(runs);
+    // A buffer lives as long as one of its runs
+    QSet<const QRhiBuffer*> buffers;
+    ink.bytes = 0;
+    for (const InkRun& run : std::as_const(ink.runs)) {
+        if (run.vertices && !buffers.contains(run.vertices.get())) {
+            buffers.insert(run.vertices.get());
+            ink.bytes += run.vertices->size();
+        }
+    }
     ink.strokes = std::move(strokes);
     ++ink.edits;
 }
@@ -781,8 +807,7 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::storeInk(const VectorLayer& laye
 void GpuCanvasRenderer::startJob(const VectorLayer& layer, const QSet<QString>* excluded,
                                  qreal tolerance)
 {
-    startJob(layer.instance(), layer.revision(),
-             excluded ? InkRibbon::exclusionKey(*excluded) : 0,
+    startJob(layer.instance(), layer.revision(), excluded ? m_exclusion : 0,
              InkMesh::strokesOf(layer, excluded), tolerance);
 }
 
@@ -820,11 +845,11 @@ void GpuCanvasRenderer::stopJobs()
         job.future.waitForFinished();
     }
     m_jobs.clear();
-    for (QFuture<void>& job : m_pictureJobs) {
-        job.cancel();
+    for (RunningPictures& running : m_pictureJobs) {
+        running.future.cancel();
     }
-    for (QFuture<void>& job : m_pictureJobs) {
-        job.waitForFinished();
+    for (RunningPictures& running : m_pictureJobs) {
+        running.future.waitForFinished();
     }
     m_pictureJobs.clear();
 }
@@ -840,7 +865,7 @@ qreal GpuCanvasRenderer::inkTolerance(qreal pixelsPerUnit) const
 GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
                                                       const QSet<QString>* excluded, bool inView)
 {
-    const size_t exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
+    const size_t exclusion = excluded ? m_exclusion : 0;
     const qreal tolerance = inkTolerance(m_zoom * m_target.dpr);
 
     LayerInk* ink = m_ink.find(layer.instance());
@@ -932,6 +957,10 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
     }
     const qint64 budget = m_inkBudget * 3 / 4;
     m_ink.trim(budget, [](LayerInk&) {});
+    const auto busy = [this] {
+        return std::count_if(m_jobs.cbegin(), m_jobs.cend(),
+                             [](const InkJob& job) { return !job.result->done; });
+    };
     for (const Page* page : scene.upcoming) {
         for (int i = 0; i < page->layerCount(); ++i) {
             const VectorLayer* layer = page->layer(i);
@@ -939,8 +968,8 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
                 continue;
             }
             if (!m_ink.find(layer->instance()) && !m_jobs.contains(layer->instance())
-                && (m_jobs.size() >= canvasWorkers().maxThreadCount() || m_ink.bytes() > budget)) {
-                return;
+                && (busy() >= canvasWorkers().maxThreadCount() || m_ink.bytes() > budget)) {
+                continue;  // one after it may be done
             }
             inkOf(*layer, nullptr, false);
         }
@@ -1206,6 +1235,7 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
     }
     m_zoom = scene.zoom;
 
+    m_exclusion = InkRibbon::exclusionKey(scene.lassoExcludedIds);
     addPlacements(scene);
     m_paper.clear();
     SceneBackground::appendPaper(scene, m_paper);
@@ -1466,14 +1496,16 @@ void GpuCanvasRenderer::endFrame()
     if (m_live.frame != m_frame) {
         m_live = LiveInk();  // put down, or given up
     }
-    // Finished, but nothing asked for it: scrolled past
+    // Finished, but nothing asked for it: scrolled past. Not when it only is done, or
+    // stopJobs() would not wait for it to have called m_wake.
     for (auto job = m_jobs.begin(); job != m_jobs.end();) {
-        job = job->frame != m_frame && job->result->done ? m_jobs.erase(job) : std::next(job);
+        job = job->frame != m_frame && job->future.isFinished() ? m_jobs.erase(job)
+                                                                : std::next(job);
     }
     m_patterns.trim(kPatternBudget, [](Pattern&) {});
     m_textures.trim(kImageBudget, [](Texture&) {});
     m_pictures.trim(m_pictureBudget, [](Picture&) {});
-    m_pictureJobs.removeIf([](const QFuture<void>& job) { return job.isFinished(); });
+    m_pictureJobs.removeIf([](const RunningPictures& r) { return r.future.isFinished(); });
     // What the tile cache let go, for its budget or because the PDF changed
     if (const PdfTileCache* cache = PdfTileCache::existingInstance();
         cache && cache->removals() != m_pdfRemovals) {

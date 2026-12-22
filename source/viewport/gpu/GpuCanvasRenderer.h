@@ -79,6 +79,10 @@ public:
     void drawCachedFrame(const SnapshotFrame&) override {}
 
     void releaseResources() override;
+    void trimToView() override;
+    /// The GPU does not take the shaders: nothing would show.
+    bool failed() const { return m_failed; }
+    void setFailed() { m_failed = true; }  // for tests
 
     /// The last frame left something to improve: draw another.
     bool needsFrame() const { return m_needsFrame; }
@@ -260,6 +264,10 @@ private:
         bool outgrown = false;     ///< Nothing drawn: its layout needs another size
         std::atomic<bool> done{false};
     };
+    struct RunningPictures {
+        std::shared_ptr<PictureJob> job;
+        QFuture<void> future;
+    };
     struct Picture {
         size_t content = 0;        ///< What it shows, as InsertedObject::pictureKey()
         /// Shown. The cells lie over the whole, which fills in for missing ones.
@@ -407,6 +415,7 @@ private:
     QVector<SceneImage> m_sceneImages;
     QVector<QPointF> m_linePoints;
     QVector<Instance> m_expanded;    ///< m_instances, as they are uploaded
+    size_t m_exclusion = 0;          ///< Of the strokes the scene leaves out: a key for them
     CanvasScene m_shown;             ///< The scene less the PDF images still to upload
 
     // ----- Motion -----
@@ -439,7 +448,7 @@ private:
     quint64 m_frame = 0;
     qint64 m_uploaded = 0;           ///< Ink bytes this frame took from jobs
     qint64 m_meshingNs = 0;          ///< Spent on small new layers and objects this frame
-    QVector<QFuture<void>> m_pictureJobs;
+    QVector<RunningPictures> m_pictureJobs;
     qint64 m_picturesMade = 0;
     int m_pendingLayers = 0;
     qint64 m_strokesMeshed = 0;
@@ -474,7 +483,8 @@ private:
     /// Rectangles that m_corners and m_cornerIndices are for. More than fit
     /// 16-bit indices take several draws.
     int m_cornersFor = 0;
-    static constexpr int kMostCorners = 16384;
+    /// One less than fit, as the largest index means something else to OpenGL.
+    static constexpr int kMostCorners = 16383;
     bool m_failed = false;           ///< A pipeline could not be created
     std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer,
         m_liveTail;

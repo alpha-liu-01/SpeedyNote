@@ -11,6 +11,7 @@
 // state the Pen, Pan and Eraser controllers now own.
 // ============================================================================
 
+#include "CpuCanvas.h"
 #include "tools/EraserController.h"
 #include "tools/LassoController.h"
 #include "tools/ObjectSelectController.h"
@@ -29,6 +30,7 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QTemporaryDir>
 
 #include <functional>
 #include <memory>
@@ -58,6 +60,8 @@ public:
             {"objects: mode signals carry the new mode", testObjectModeSignals},
             {"objects: page refreshes wait for the selection to drop", testObjectDeferredPages},
             {"objects: a removed object leaves selection and hover", testObjectRelease},
+            {"objects: removing pages again drops the selection", testObjectPageRedo},
+            {"lasso: strokes in tiles that were unloaded since", testLassoUnloadedTiles},
             {"text boxes: a fresh controller has the viewport's dark mode", testTextBoxDarkMode},
             {"text boxes: the box being edited is left out of its page", testTextBoxSuppressed},
             {"text boxes: editor signals stop when the controller goes", testTextBoxDisconnect},
@@ -302,6 +306,7 @@ private:
 
     static bool testOverlaySlotOrder()
     {
+        const CpuCanvas cpu;  // the paths and the selection come as pixmaps, told apart here
         Fixture f;
         f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
         f.view->setCurrentTool(ToolType::Lasso);
@@ -493,14 +498,17 @@ private:
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(200, 110)));
         check(lasso.m_isTransformingSelection && lasso.m_transformHandle == LassoController::HandleHit::Inside,
               "a press inside the box starts a move");
-        check(!lasso.m_selectionBackgroundSnapshot.isNull(), "the background was captured");
+        const bool snapshots = f.view->activeRenderer().supportsSnapshots();
+        check(lasso.m_selectionBackgroundSnapshot.isNull() != snapshots,
+              "the background was captured, if this canvas needs it");
         f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(250, 190)));
         {
             CanvasScene scene;
             ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
             f.view->buildScene(scene, f.view->rect(), sampler);
-            check(scene.snapshot.pixmap == &lasso.m_selectionBackgroundSnapshot,
-                  "frames during the drag are the snapshot");
+            check(scene.snapshot.pixmap
+                      == (snapshots ? &lasso.m_selectionBackgroundSnapshot : nullptr),
+                  "frames during the drag are the snapshot, or none");
         }
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(250, 190)));
         check(!lasso.m_isTransformingSelection && !f.view->m_input.pointerActive(),
@@ -569,7 +577,9 @@ private:
         lassoAround(f, QRectF(80, 80, 240, 60));
         LassoController& lasso = *f.view->m_lassoTool;
         f.view->grab();
-        check(!lasso.m_selectionCacheDirty, "the selection cache is built");
+        // The GPU canvas draws the strokes themselves
+        check(lasso.m_selectionCacheDirty == f.view->overlaysAsGeometry(),
+              "the selection cache is built, if this canvas uses it");
 
         const QColor red(255, 0, 0);
         f.view->recolorLassoSelection(red);
@@ -653,8 +663,10 @@ private:
             CanvasScene scene;
             ViewportPerfMonitor::FrameSampler sampler(f.view->m_perf, f.view->rect(), f.view->size(), 1.0);
             f.view->buildScene(scene, f.view->rect(), sampler);
-            check(scene.snapshot.pixmap == &objects.m_objectDragBackgroundSnapshot,
-                  "frames during the drag are the snapshot");
+            check(scene.snapshot.pixmap
+                      == (f.view->activeRenderer().supportsSnapshots()
+                              ? &objects.m_objectDragBackgroundSnapshot : nullptr),
+                  "frames during the drag are the snapshot, or none");
         }
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(290, 210)));
         check(!objects.gestureInFlight() && !f.view->m_input.pointerActive(),
@@ -774,6 +786,79 @@ private:
                   && objects.hoveredObject() == nullptr,
               "released from selection and hover");
         check(!objects.releaseObject(obj), "a second release changes nothing");
+        return true;
+    }
+
+    static bool testObjectPageRedo()
+    {
+        Fixture f(3);
+        addImage(f, QPointF(200, 150), 1);
+        ObjectSelectController& objects = *f.view->m_objectTool;
+        check(f.view->deletePagesWithUndo({1}), "a page is deleted");
+        f.view->undo();
+        InsertedObject* restored = f.doc->page(1)->objects.front().get();
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(restored);
+        objects.m_hoveredObject = restored;
+        f.view->redo();
+        check(f.doc->pageCount() == 2 && !objects.hasSelectedObjects()
+                  && objects.hoveredObject() == nullptr,
+              "deleting it again leaves no pointer to its objects");
+        f.view->grab();
+        return true;
+    }
+
+    static bool testLassoUnloadedTiles()
+    {
+        QTemporaryDir dir;
+        const auto count = [](Document& doc, const QColor& colour = QColor()) {
+            int strokes = 0;
+            for (int x = 0; x < 5; ++x) {
+                if (const Page* tile = doc.getTile(x, 0)) {
+                    for (const VectorStroke& s : tile->layer(0)->strokes()) {
+                        strokes += !colour.isValid() || s.color == colour ? 1 : 0;
+                    }
+                }
+            }
+            return strokes;
+        };
+        enum { Move, Recolour, Delete };
+        for (const int what : {Move, Recolour, Delete}) {
+            auto doc = Document::createNew(QStringLiteral("Lasso"), Document::Mode::Edgeless);
+            for (const int x : {0, 3}) {
+                VectorStroke stroke = line(QPointF(100, 100), QPointF(300, 120));
+                stroke.id = QString::number(x + 1);
+                doc->getOrCreateTile(x, 0)->activeLayer()->addStroke(stroke);
+                doc->markTileDirty({x, 0});
+            }
+            check(doc->saveBundle(dir.filePath(QStringLiteral("%1.snb").arg(what))), "saved");
+            DocumentViewport view;
+            view.resize(800, 600);
+            view.setDocument(doc.get());
+            LassoController& lasso = *view.m_lassoTool;
+            const QRectF around(50, 50, 4000, 200);
+            lasso.m_lassoPath = QPolygonF({around.topLeft(), around.topRight(),
+                                           around.bottomRight(), around.bottomLeft()});
+            lasso.finalizeLassoSelection();
+            check(lasso.selection().selectedStrokes.size() == 2, "both strokes are selected");
+            doc->evictTile({3, 0});
+            if (what == Move) {
+                lasso.m_lassoSelection.offset = QPointF(40, 300);
+                lasso.applySelectionTransform();
+                check(count(*doc) == 2, "moving them leaves no copy behind");
+            } else if (what == Recolour) {
+                lasso.recolorSelection(QColor(255, 0, 0));
+                check(count(*doc, QColor(255, 0, 0)) == 2, "both are recoloured");
+            } else {
+                lasso.deleteSelection();
+                check(count(*doc) == 0, "both are deleted");
+            }
+            if (what != Recolour) {
+                view.undo();
+                check(count(*doc) == 2, "and undo brings both back");
+            }
+            view.setDocument(nullptr);
+        }
         return true;
     }
 

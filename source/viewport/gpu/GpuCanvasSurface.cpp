@@ -44,7 +44,11 @@ void GpuCanvasSurface::render(QRhiCommandBuffer* cb)
     target.rt = renderTarget();
     target.dpr = devicePixelRatioF();
     onFrame(target);
-    if (m_renderer.needsFrame()) {
+    if (m_renderer.failed()) {
+        if (onFailed) {
+            onFailed();
+        }
+    } else if (m_renderer.needsFrame()) {
         requestFrame();
     }
 }

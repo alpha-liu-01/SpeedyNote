@@ -3676,6 +3676,7 @@ bool Document::saveTile(TileCoord coord)
     // Update state
     m_dirtyTiles.erase(coord);
     m_tileIndex.insert(coord);
+    m_deletedTiles.erase(coord);  // it was emptied and has content again
 
     // Outline cache: in-memory tile is authoritative and now saved.
     refreshLinkOutlineFor(coord);

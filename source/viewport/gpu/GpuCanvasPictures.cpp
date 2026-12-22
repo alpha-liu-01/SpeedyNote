@@ -432,7 +432,7 @@ void GpuCanvasRenderer::startPictureJob(Picture& picture, const PictureRequest& 
     }
     const PictureSource source = sourceOf(request, copy ? copy.get() : request.object);
     const bool bgra = usesBgra();
-    m_pictureJobs.append(QtConcurrent::run(
+    m_pictureJobs.append({job, QtConcurrent::run(
         &canvasWorkers(),
         [job, copy, source, bgra, suppressed = request.suppressText, wake = m_wake] {
             if (copy && !suppressed) {
@@ -448,7 +448,7 @@ void GpuCanvasRenderer::startPictureJob(Picture& picture, const PictureRequest& 
             }
             job->done = true;
             wake();
-        }));
+        })});
 }
 
 /// Uploads @p cell, or as much of it as this frame has room for. True once it
@@ -899,7 +899,9 @@ void GpuCanvasRenderer::preparePicturesAhead(const CanvasScene& scene)
                 continue;  // in view
             }
             if (!m_pictures.contains(request.key)) {
-                if (m_pictureJobs.size() >= canvasWorkers().maxThreadCount()) {
+                if (std::count_if(m_pictureJobs.cbegin(), m_pictureJobs.cend(),
+                                  [](const RunningPictures& r) { return !r.job->done; })
+                    >= canvasWorkers().maxThreadCount()) {
                     continue;
                 }
                 const PictureLevel& whole = request.levels.whole;

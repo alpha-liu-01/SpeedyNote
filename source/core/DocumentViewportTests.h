@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "../viewport/CpuCanvas.h"
 #include "DocumentViewport.h"
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
@@ -2297,6 +2298,7 @@ public:
             || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
             return fail("paged overflow was not rejected atomically");
         viewport.m_textBoxes->cancelInlineTextEdit();
+        box->position.setY(140.0);  // room for what follows, whatever the font
 
         viewport.startInlineTextEdit(box, false);
         viewport.m_textBoxes->m_inlineTextBoxEditor->editor()->moveCursor(
@@ -2525,7 +2527,8 @@ public:
         // visibility cannot change the result.
         viewport.m_objectTool->captureObjectDragBackground();
         if (viewport.m_textBoxes->m_textBoxFormatBar->isHidden()
-            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull())
+            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull()
+                == viewport.activeRenderer().supportsSnapshots())
             return fail("drag capture disturbed the live format bar");
         viewport.m_textBoxes->m_textBoxFormatBar->hide();
         viewport.m_objectTool->m_skipSelectedObjectRendering = true;
@@ -3368,7 +3371,8 @@ public:
 
         viewport.m_objectTool->captureObjectDragBackground();
         if (viewport.m_links->m_linkObjectBar->isHidden()
-            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull())
+            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull()
+                == viewport.activeRenderer().supportsSnapshots())
             return fail("drag capture did not restore the live link bar");
         viewport.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
         viewport.m_objectTool->m_dragObjectRenderedCache = QPixmap();
@@ -5916,6 +5920,7 @@ public:
             return false;
         };
 
+        const CpuCanvas cpu;  // the GPU canvas takes no snapshots
         auto doc = Document::createNew("Snapshot children");
         doc->addPage();
 

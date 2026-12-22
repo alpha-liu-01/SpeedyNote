@@ -25,11 +25,13 @@ class ContentLoader : public QObject {
 public:
     /// @p arrived is called after content was added to the document.
     explicit ContentLoader(std::function<void()> arrived);
+    ~ContentLoader() override { clear(); }
 
     /// Load these, in this order, instead of what was asked for before.
     void want(Document* document, QVector<ContainerRequest> requests);
 
-    /// Forget everything; no answer reaches the document any more.
+    /// Forget everything; no answer reaches the document any more, and no file of it
+    /// is open: Windows can't delete a bundle with one.
     void clear();
 
     bool idle() const { return m_reading.isEmpty(); }
