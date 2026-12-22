@@ -15,6 +15,8 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
 #include "GpuGoldenCompare.h"
+#include "GpuCanvasRenderer.h"
+#include "../../bench/SyntheticInk.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -23,7 +25,9 @@
 #include <QPainter>
 #include <QRhiWidget>
 #include <QScreen>
+#include <QRandomGenerator>
 #include <QStackedWidget>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -40,6 +44,7 @@ public:
         const QByteArray before = qgetenv("SPEEDYNOTE_RENDERER");
         s_failures = 0;
         testSurface();
+        testLoading();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -363,6 +368,131 @@ private:
                               "canvas on %5")
             .arg(watch.events).arg(int(type)).arg(int(window.windowHandle()->surfaceType()))
             .arg(*frames).arg(view->canvasRendererName());
+    }
+
+    /// A pan over pages that are still on disk, with dense ink: no frame loads
+    /// or meshes, paper shows meanwhile, and in the end the picture is right.
+    static void testLoading()
+    {
+        printf(" loading\n");
+        QTemporaryDir dir;
+        const QString bundle = dir.filePath(QStringLiteral("loading.snb"));
+        {
+            auto doc = Document::createNew(QStringLiteral("GpuHostInk"));
+            while (doc->pageCount() < 10) {
+                doc->addPage();
+            }
+            QRandomGenerator rng(4);
+            for (int i = 0; i < doc->pageCount(); ++i) {
+                doc->page(i)->backgroundType = Page::BackgroundType::None;
+                SyntheticInk::fill(doc->page(i), rng, doc->pageSizeAt(i));
+                doc->markPageDirty(i);
+            }
+            check(doc->saveBundle(bundle), "a notebook on disk");
+        }
+        const std::unique_ptr<Document> doc = Document::loadBundle(bundle);
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        auto& ink = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        int framesWithPaper = 0;
+        int most = 0;  // pages in memory
+        view->m_surface->onFrame = [&, draw = view->m_surface->onFrame](const RenderTarget& t) {
+            const auto needsFile = [&] {
+                for (const int i : view->visiblePages()) {
+                    if (doc->pageNeedsFile(i)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            const bool missing = needsFile();
+            draw(t);
+            framesWithPaper += missing || ink.pendingLayers() > 0 ? 1 : 0;
+            most = std::max(most, int(doc->loadedPageIndices().size()));
+        };
+        layout->addWidget(view);
+        window.show();
+        const auto settle = [&] {
+            QElapsedTimer t;
+            t.start();
+            do {
+                pump(50);
+            } while (t.elapsed() < 5000
+                     && (!view->m_loader->idle() || ink.pendingLayers() > 0));
+            pump(50);
+        };
+        settle();
+        check(framesWithPaper > 0, "paper shows until the first page is there");
+
+        const qint64 before = ink.strokesMeshedInFrames();
+        const qreal target = view->pagePosition(6).y();
+        view->beginPanGesture();
+        const qreal step = target * view->m_camera.zoom() / 40;
+        for (int i = 0; i < 40; ++i) {
+            view->updatePanGesture(QPointF(0, step / view->m_camera.zoom()));
+            pump(8);
+        }
+        view->endPanGesture();
+        settle();
+        check(ink.strokesMeshedInFrames() == before, "no frame of the pan meshed ink");
+        check(doc->isPageLoaded(view->visiblePages().last()) && view->visiblePages().last() >= 6,
+              "the pan reached pages that were on disk");
+        check(doc->loadedPageIndices().size() <= 8 && most <= 10,
+              "and the ones far behind are let go");
+
+        // An edit shows at once, also while the layer is being meshed
+        const int here = view->visiblePages().last();
+        VectorLayer* layer = doc->page(here)->activeLayer();
+        ink.releaseResources();
+        view->update();
+        pump(1);
+        VectorStroke mark;
+        mark.color = Qt::red;
+        mark.baseThickness = 60;
+        const QPointF centre = view->visibleRect().center() - view->pagePosition(here);
+        for (int i = 0; i < 5; ++i) {
+            StrokePoint pt;
+            pt.pos = QPointF(200 + 60 * i, centre.y());
+            mark.points.append(pt);
+        }
+        mark.updateBoundingBox();
+        layer->addStroke(mark);
+        const QImage frame = surfaceFrame(*view);
+        const QPointF at = view->documentToViewport(view->pagePosition(here)
+                                                    + QPointF(320, centre.y()));
+        check(frame.pixelColor((at * view->devicePixelRatioF()).toPoint()) == QColor(Qt::red),
+              "a stroke shows in the next frame, also on a layer still being meshed");
+        settle();
+
+        const QImage shown = surfaceFrame(*view);
+        GpuCanvasRenderer fresh;
+        check(ink.pendingLayers() == 0 && shown == freshFrame(*view, fresh),
+              "in the end the picture is the one made all at once");
+    }
+
+    /// What the view's surface would show with a renderer that knows nothing yet
+    /// and does everything at once.
+    static QImage freshFrame(DocumentViewport& view, GpuCanvasRenderer& renderer)
+    {
+        const auto draw = view.m_surface->onFrame;
+        view.m_surface->onFrame = [&](const RenderTarget& target) {
+            view.renderFrame(renderer, target, view.rect());
+        };
+        const QImage frame = surfaceFrame(view);
+        view.m_surface->onFrame = draw;
+        renderer.releaseResources();
+        return frame;
     }
 
     static void testSelection()

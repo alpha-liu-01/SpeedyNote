@@ -39,6 +39,15 @@ public:
      */
     static int keepMargin(qreal effectiveScale);
 
+    /**
+     * @brief Whether layers keep the CPU renderer's stroke caches (default).
+     *
+     * Without them the window is always the widest one: what it keeps does not
+     * grow with the zoom, and the next pages are loaded ahead of a pan
+     * (ContentLoader), which would be in vain if they were let go again.
+     */
+    void setUsesStrokeCaches(bool on) { m_usesStrokeCaches = on; }
+
     struct PageHooks {
         /// A page that must stay loaded (the inline editor's).
         std::function<bool(int pageIndex)> isPinned;
@@ -48,7 +57,8 @@ public:
 
     /**
      * @brief Paged documents: let go of what is outside the keep window, then
-     *        build the caches of the visible pages +-1 inside it.
+     *        build the caches of the visible pages +-1 inside it (with
+     *        stroke caches in use).
      *
      * Lazy documents evict whole pages (saving dirty ones); resident documents
      * free the pages' stroke caches.
@@ -90,6 +100,12 @@ public:
     void clear() { m_mayHoldCaches.clear(); }
 
 private:
+    int keepMarginInUse(qreal effectiveScale) const
+    {
+        return m_usesStrokeCaches ? keepMargin(effectiveScale) : keepMargin(1.0);
+    }
+
+    bool m_usesStrokeCaches = true;
     /// Resident documents: uuids of pages that may hold a stroke cache.
     QSet<QString> m_mayHoldCaches;
 

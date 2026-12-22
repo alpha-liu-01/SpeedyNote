@@ -23,7 +23,11 @@
 #include "../viewport/tools/HighlighterController.h"
 #include "../viewport/tools/PenController.h"
 
+#include <algorithm>
 #include <cmath>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 // ============================================================================
 // Scene build
@@ -144,8 +148,21 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
     const QPointF pan = m_camera.pan();
     const QRectF viewRect = visibleRect();
 
+    QVector<ContainerRequest> missing;
+
     m_camera.visibleContainers(m_containerScratch);
     for (CanvasContainer c : std::as_const(m_containerScratch)) {
+        if (m_loader && m_document->pageNeedsFile(c.pageIndex)) {
+            missing.append(m_document->pageRequest(c.pageIndex));
+            SceneContainer sc;
+            sc.container = c;
+            sc.pendingSize = m_document->pageSizeAt(c.pageIndex);
+            sc.paperColor = m_document->isPdfPageAt(c.pageIndex)
+                ? pdfPaperColor() : m_document->defaultBackgroundColor;
+            scene.containers.append(std::move(sc));
+            ++scene.pendingContainers;
+            continue;
+        }
         Page* page = m_document->page(c.pageIndex);
         if (!page) continue;
 
@@ -193,6 +210,7 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
 
         scene.containers.append(std::move(sc));
     }
+    loadAhead(scene, std::move(missing));
 }
 
 void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
@@ -235,14 +253,23 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     const int minVisibleTy = static_cast<int>(std::floor(viewRect.top() / tileSize));
     const int maxVisibleTy = static_cast<int>(std::floor(viewRect.bottom() / tileSize));
 
+    QVector<ContainerRequest> missing;
     for (CanvasContainer c : std::as_const(m_containerScratch)) {
         // Existing tiles use their own settings; empty coordinates the defaults
-        c.content = m_document->getTile(c.tile.first, c.tile.second);
+        bool pending = false;
+        if (m_loader && !m_document->isTileLoaded(c.tile) && m_document->isLazyLoadEnabled()
+            && m_document->tileExistsOnDisk(c.tile)) {
+            missing.append(m_document->tileRequest(c.tile));  // so do these, meanwhile
+            pending = true;
+        } else {
+            c.content = m_document->getTile(c.tile.first, c.tile.second);
+        }
 
         SceneContainer sc;
         sc.container = c;
         sc.drawBackground = c.tile.first >= minVisibleTx && c.tile.first <= maxVisibleTx
                          && c.tile.second >= minVisibleTy && c.tile.second <= maxVisibleTy;
+        scene.pendingContainers += pending && sc.drawBackground ? 1 : 0;
         if (c.content) {
             sc.tier = chooseRenderTier(c.content->size, fullView.translated(-c.originDoc),
                                        &sc.focusRect);
@@ -272,6 +299,113 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     if (m_showTileBoundaries) {
         addTileBoundaryOverlays(scene.documentOverlays, viewRect);
     }
+    loadAhead(scene, std::move(missing));
+}
+
+void DocumentViewport::trackViewMotion()
+{
+    const QPointF centre = visibleRect().center();
+    const QPointF moved = centre - m_lastViewCentre;
+    const qreal length = std::hypot(moved.x(), moved.y());
+    // Not the rounding of a zoom around the centre
+    if (length * m_camera.zoom() > 0.5) {
+        m_viewMotion = moved / length;
+    }
+    m_lastViewCentre = centre;
+}
+
+/// Asks for what the frame lacks (@p missing), then for one page, row or ring
+/// of tiles around it, first where the view is heading.
+void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> missing)
+{
+    if (!m_loader) {
+        return;
+    }
+    trackViewMotion();
+    if (m_containerScratch.isEmpty()) {
+        m_loader->want(m_document, std::move(missing));
+        return;
+    }
+
+    if (!m_document->isEdgeless()) {
+        int first = m_containerScratch.first().pageIndex;
+        int last = first;
+        for (const CanvasContainer& c : std::as_const(m_containerScratch)) {
+            first = std::min(first, c.pageIndex);
+            last = std::max(last, c.pageIndex);
+        }
+        const int reach = m_camera.layoutMode() == LayoutMode::TwoColumn ? 2 : 1;
+        const auto consider = [&](int index) {
+            if (index < 0 || index >= m_document->pageCount()) {
+                return;
+            }
+            if (m_document->pageNeedsFile(index)) {
+                missing.append(m_document->pageRequest(index));
+            } else if (m_document->isPageLoaded(index)) {
+                scene.upcoming.append(m_document->page(index));
+            }
+        };
+        const bool backwards = m_viewMotion.y() < 0;
+        for (const bool before : {backwards, !backwards}) {
+            for (int i = 1; i <= reach; ++i) {
+                consider(before ? first - i : last + i);
+            }
+        }
+    } else {
+        // Nearest first; what lies ahead counts as nearer.
+        const qreal tileSize = Document::EDGELESS_TILE_SIZE;
+        const auto rank = [&](const std::pair<int, int>& tile) {
+            const QPointF d = QPointF(tile.first + 0.5, tile.second + 0.5)
+                              - m_lastViewCentre / tileSize;
+            return std::hypot(d.x(), d.y()) - 0.7 * QPointF::dotProduct(d, m_viewMotion);
+        };
+        // Ranked once each: with -ffast-math the same tile's rank can come out
+        // differently in two places, and std::sort does not survive that.
+        const auto sortByRank = [&](auto& items, auto tileOf) {
+            std::vector<std::pair<qreal, qsizetype>> order;
+            order.reserve(items.size());
+            for (qsizetype i = 0; i < items.size(); ++i) {
+                order.emplace_back(rank(tileOf(items.at(i))), i);
+            }
+            std::sort(order.begin(), order.end());
+            std::decay_t<decltype(items)> sorted;
+            sorted.reserve(items.size());
+            for (const auto& entry : order) {
+                sorted.append(items.at(entry.second));
+            }
+            items = std::move(sorted);
+        };
+        sortByRank(missing, [](const ContainerRequest& r) { return r.tile; });
+
+        Document::TileCoord low = m_containerScratch.first().tile;
+        Document::TileCoord high = low;
+        for (const CanvasContainer& c : std::as_const(m_containerScratch)) {
+            low = {std::min(low.first, c.tile.first), std::min(low.second, c.tile.second)};
+            high = {std::max(high.first, c.tile.first), std::max(high.second, c.tile.second)};
+        }
+        QVector<Document::TileCoord> ring;
+        for (int ty = low.second - 1; ty <= high.second + 1; ++ty) {
+            for (int tx = low.first - 1; tx <= high.first + 1; ++tx) {
+                const Document::TileCoord tile(tx, ty);
+                const bool inView = tx >= low.first && tx <= high.first
+                                 && ty >= low.second && ty <= high.second;
+                if (!inView && (m_document->isTileLoaded(tile)
+                                || (m_document->isLazyLoadEnabled()
+                                    && m_document->tileExistsOnDisk(tile)))) {
+                    ring.append(tile);
+                }
+            }
+        }
+        sortByRank(ring, [](const Document::TileCoord& tile) { return tile; });
+        for (const Document::TileCoord& tile : std::as_const(ring)) {
+            if (m_document->isTileLoaded(tile)) {
+                scene.upcoming.append(m_document->getTile(tile.first, tile.second));
+            } else {
+                missing.append(m_document->tileRequest(tile));
+            }
+        }
+    }
+    m_loader->want(m_document, std::move(missing));
 }
 
 void DocumentViewport::planPdfBackground(SceneContainer& sc)

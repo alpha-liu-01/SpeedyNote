@@ -14,6 +14,11 @@ GpuCanvasSurface::GpuCanvasSurface(QWidget* parent)
             onFailed();
         }
     });
+    // From a worker thread. The renderer waits for its workers when it goes,
+    // and it goes before the QObject part of this does.
+    m_renderer.setBackground([this] {
+        QMetaObject::invokeMethod(this, [this] { requestFrame(); }, Qt::QueuedConnection);
+    });
 }
 
 QString GpuCanvasSurface::backendName() const

@@ -34,7 +34,7 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
     // next update does not evict what this one loaded (and re-decode every
     // image asset on the following stroke). At high zoom the margin is 0 and
     // only the visible pages are preloaded.
-    const int pageBuffer = keepMargin(effScale);
+    const int pageBuffer = keepMarginInUse(effScale);
     const int keepStart = qMax(0, firstVisible - pageBuffer);
     const int keepEnd = qMin(pageCount - 1, lastVisible + pageBuffer);
     const int preloadStart = qMax(qMax(0, firstVisible - 1), keepStart);
@@ -84,6 +84,10 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
         }
     }
 
+    if (!m_usesStrokeCaches) {
+        return;
+    }
+
     // Preload nearby pages (page() loads lazily if needed)
     for (int i = preloadStart; i <= preloadEnd; ++i) {
         Page* page = doc->page(i);
@@ -112,7 +116,7 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
 bool ContentResidency::evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom,
                                          qreal dpr, const TileHooks& hooks)
 {
-    const int keep = keepMargin(zoom * dpr);
+    const int keep = keepMarginInUse(zoom * dpr);
     const int tileSize = Document::EDGELESS_TILE_SIZE;
     const QRectF keepRect = viewRect.adjusted(-keep * tileSize, -keep * tileSize,
                                               keep * tileSize, keep * tileSize);

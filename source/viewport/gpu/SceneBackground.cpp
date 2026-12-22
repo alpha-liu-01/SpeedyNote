@@ -48,6 +48,12 @@ void appendLines(const CanvasScene& scene, const QRectF& doc, qreal spacing, boo
     }
 }
 
+/// Pages only.
+QSizeF pageSize(const SceneContainer& sc)
+{
+    return sc.container.content ? sc.container.content->size : sc.pendingSize;
+}
+
 /// Whether PDF images cover the visible part of the page (see appendImages()).
 /// They are always opaque.
 bool pdfCoversPage(const SceneContainer& sc)
@@ -77,11 +83,8 @@ void SceneBackground::appendPaper(const CanvasScene& scene, QVector<SolidRect>& 
 {
     if (scene.mode == CanvasScene::Mode::Paged) {
         for (const SceneContainer& sc : scene.containers) {
-            if (sc.container.content) {
-                out.append({toViewport(scene, QRectF(sc.container.originDoc,
-                                                     sc.container.content->size)),
-                            sc.paperColor, pdfCoversPage(sc)});
-            }
+            out.append({toViewport(scene, QRectF(sc.container.originDoc, pageSize(sc))),
+                        sc.paperColor, pdfCoversPage(sc)});
         }
     } else if (scene.mode == CanvasScene::Mode::Edgeless) {
         // Tiles abut: snapped to device pixels, neighbours share the same edge
@@ -192,14 +195,10 @@ void SceneBackground::appendBorders(const CanvasScene& scene, QVector<SolidRect>
     }
     const QColor border(180, 180, 180);  // As QPainterCanvasRenderer::drawPage
     for (const SceneContainer& sc : scene.containers) {
-        if (!sc.container.content) {
-            continue;
-        }
         // One logical pixel wide, centred on the page's edge. The bars overlap
         // in the corners: butted together, their antialiased ends would let
         // the paper show through.
-        const QRectF outer = toViewport(scene, QRectF(sc.container.originDoc,
-                                                      sc.container.content->size))
+        const QRectF outer = toViewport(scene, QRectF(sc.container.originDoc, pageSize(sc)))
                                  .adjusted(-0.5, -0.5, 0.5, 0.5);
         out.append({QRectF(outer.left(), outer.top(), outer.width(), 1.0), border});
         out.append({QRectF(outer.left(), outer.bottom() - 1.0, outer.width(), 1.0), border});

@@ -277,6 +277,9 @@ void DocumentViewport::setDocument(Document* doc)
         return;
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
+    if (m_loader) {
+        m_loader->clear();
+    }
 
     m_textBoxes->closeTextBoxFormatPopups(true);
     m_links->closeLinkObjectBarPopups(true);
@@ -1737,6 +1740,9 @@ void DocumentViewport::renderFrame(CanvasRenderer& renderer, const RenderTarget&
     // cache updates paint into unshared pixmaps.
     buildScene(m_scene, dirtyRect, perfSample);
     renderer.renderScene(m_scene, target);
+#ifdef SPEEDYNOTE_BENCH
+    m_benchPending = m_scene.pendingContainers + renderer.pendingLayers();
+#endif
     m_scene.reset();
 
     if (liveGesture) {
@@ -1757,6 +1763,8 @@ void DocumentViewport::createCanvasSurface()
     if (!m_surface) {
         return;
     }
+    m_loader = std::make_unique<ContentLoader>([this] { update(); });
+    m_residency.setUsesStrokeCaches(false);
     m_surface->onFrame = [this](const RenderTarget& target) {
         renderFrame(m_surface->renderer(), target, rect());
     };
@@ -1770,6 +1778,8 @@ void DocumentViewport::createCanvasSurface()
             QWidget* surface = m_surface->widget();
             m_surface = nullptr;
             delete surface;
+            m_loader.reset();
+            m_residency.setUsesStrokeCaches(true);
             update();
         });
     };
@@ -2768,6 +2778,8 @@ void DocumentViewport::endPanGesture()
     // Evict distant tiles if in edgeless mode
     if (m_document && m_document->isEdgeless()) {
         evictDistantTiles();
+    } else if (m_loader) {
+        preloadStrokeCaches();  // only evicts: the pan itself loaded pages
     }
 }
 
@@ -2948,6 +2960,9 @@ void DocumentViewport::requestNeighbourPdfBases()
     for (int i = first; i <= last; ++i) {
         if (visible.contains(i)) {
             continue;  // visible pages request their base while painting
+        }
+        if (m_loader && m_document->pageNeedsFile(i)) {
+            continue;  // not worth holding up the GUI for; the loader gets it
         }
         const PdfPageRef ref = pdfPageRefFor(m_document->page(i));
         if (ref.isValid()) {
@@ -3695,12 +3710,17 @@ QColor DocumentViewport::paperColorForPage(const Page* page) const
         // applyBackgroundSettings() used to stamp the notebook paper onto PDF
         // pages too, and saved bundles still carry that. Run the same transform
         // the raster gets so the fill and the page that lands on it agree.
-        return (m_isDarkMode && m_pdfDarkModeEnabled)
-            ? DarkModeUtils::invertColorLightness(QColor(Qt::white))
-            : QColor(Qt::white);
+        return pdfPaperColor();
     }
 
     return page->backgroundColor;
+}
+
+QColor DocumentViewport::pdfPaperColor() const
+{
+    return (m_isDarkMode && m_pdfDarkModeEnabled)
+        ? DarkModeUtils::invertColorLightness(QColor(Qt::white))
+        : QColor(Qt::white);
 }
 
 bool DocumentViewport::handleEscapeKey()

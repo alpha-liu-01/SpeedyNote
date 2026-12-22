@@ -26,6 +26,12 @@
 #include <QImage>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
+#include <QFile>
+
+#include "CanvasWorkers.h"
+
+#include <algorithm>
 
 #include <functional>
 #include <memory>
@@ -44,6 +50,9 @@ public:
             {"resident pages: caches freed outside the window", testResidentSweep},
             {"lazy pages: eviction honours the pin and hooks", testLazyPageEviction},
             {"lazy tiles: eviction honours the pin and hooks", testLazyTileEviction},
+            {"without stroke caches the window ignores the zoom", testWindowWithoutCaches},
+            {"adopting a page read elsewhere", testAdoption},
+            {"content loads in the background, visible first, bounded", testBackgroundLoading},
             {"overlay items restore the painter state", testOverlayItemIsolation},
         };
         int passed = 0;
@@ -326,6 +335,215 @@ private:
         check(doc->isTileLoaded({10, 0}), "the pinned tile stays");
         check(evicted.size() == 1 && evicted.count(t5), "willEvict ran for the evicted tile only");
         check(changed, "the hook's selection change is reported");
+        return true;
+    }
+
+    static bool testWindowWithoutCaches()
+    {
+        QTemporaryDir dir;
+        auto doc = strokedDoc(12);
+        check(doc->saveBundle(dir.filePath(QStringLiteral("window.snb"))), "bundle saved");
+        ContentResidency residency;
+        residency.setUsesStrokeCaches(false);
+        residency.updatePaged(doc.get(), 5, 5, 8.0, 2.0, {});
+        QVector<int> loaded = doc->loadedPageIndices();
+        std::sort(loaded.begin(), loaded.end());
+        check(loaded == QVector<int>({3, 4, 5, 6, 7}), "two pages each side stay at 1600%");
+        for (int i : loaded) {
+            check(!hasCache(*doc, i), "and none got a stroke cache");
+        }
+        return true;
+    }
+
+    // ----- Loading -----
+
+    static bool testAdoption()
+    {
+        using Adoption = Document::Adoption;
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("adopt.snb"));
+        auto doc = strokedDoc(4);
+        doc->page(1)->activeLayer()->strokes()[0].id = QStringLiteral("one");  // or loading makes one up
+        doc->page(1)->ocrTextBlocks.append(OcrTextBlock());
+        doc->page(1)->suppressedStrokeIds.insert(QStringLiteral("quiet"));
+        doc->markPageDirty(1);
+        check(doc->savePageOcr(doc->pageUuidAt(1), doc->page(1)) == false, "no bundle, no sidecar");
+        check(doc->saveBundle(path), "bundle saved");
+        check(doc->savePageOcr(doc->pageUuidAt(1), doc->page(1)), "sidecar saved");
+        const auto evictAll = [&] {
+            for (int i = 0; i < doc->pageCount(); ++i) {
+                doc->evictPage(i);
+            }
+        };
+        evictAll();
+        check(doc->pageNeedsFile(1), "an evicted page needs its file");
+
+        // Like the synchronous load
+        ContainerRequest request = doc->pageRequest(1);
+        check(doc->adopt(request, ContainerFile::read(request)) == Adoption::Loaded
+                  && doc->isPageLoaded(1) && !doc->pageNeedsFile(1), "a page is adopted");
+        const QJsonObject adopted = doc->page(1)->toJson();
+        check(doc->page(1)->suppressedStrokeIds.contains(QStringLiteral("quiet")),
+              "with its OCR sidecar");
+        evictAll();
+        const QJsonObject loaded = doc->page(1)->toJson();
+        for (const QString& key : loaded.keys()) {
+            check(loaded.value(key) == adopted.value(key),
+                  QStringLiteral("and equals the one page() loads: %1").arg(key));
+        }
+
+        // Never over content in memory, not even an unedited one
+        request = doc->pageRequest(1);
+        Page* inMemory = doc->page(1);
+        check(doc->adopt(request, ContainerFile::read(request)) == Adoption::Outdated
+                  && doc->page(1) == inMemory, "a page in memory stays");
+
+        // Read, then loaded, edited, saved and evicted before it is adopted
+        evictAll();
+        request = doc->pageRequest(1);
+        ContainerFile old = ContainerFile::read(request);
+        doc->page(1)->activeLayer()->addStroke(stroke(QPointF(10, 10), QPointF(90, 90)));
+        doc->markPageDirty(1);
+        doc->evictPage(1);
+        check(doc->adopt(request, std::move(old)) == Adoption::Outdated && !doc->isPageLoaded(1),
+              "an old state is not brought back");
+        check(doc->page(1)->activeLayer()->strokeCount() == 2, "the edit is there");
+
+        // Another bundle, a deleted page
+        evictAll();
+        request = doc->pageRequest(2);
+        ContainerFile elsewhere = ContainerFile::read(request);
+        check(doc->saveBundle(dir.filePath(QStringLiteral("copy.snb"))), "saved as a copy");
+        check(doc->adopt(request, std::move(elsewhere)) == Adoption::Outdated,
+              "not from the bundle left behind");
+        evictAll();
+        request = doc->pageRequest(2);
+        ContainerFile deleted = ContainerFile::read(request);
+        doc->removePage(2);
+        check(doc->adopt(request, std::move(deleted)) == Adoption::Outdated, "nor a deleted page");
+
+        // Files that are missing or broken fail as they do when loaded at once
+        ContainerRequest none = doc->pageRequest(1);
+        QFile::remove(none.pathStem() + QStringLiteral(".json"));
+        check(doc->adopt(none, ContainerFile::read(none)) == Adoption::Failed, "a missing file");
+        QFile broken(none.pathStem() + QStringLiteral(".json"));
+        check(broken.open(QIODevice::WriteOnly) && broken.write("{\"layers\": [") > 0, "damaged");
+        broken.close();
+        check(doc->adopt(none, ContainerFile::read(none)) == Adoption::Failed, "a damaged file");
+        return true;
+    }
+
+    static bool testBackgroundLoading()
+    {
+        QTemporaryDir dir;
+        auto doc = Document::createNew(QStringLiteral("Loading"), Document::Mode::Edgeless);
+        for (int ty = 0; ty < 9; ++ty) {
+            for (int tx = 0; tx < 9; ++tx) {
+                if (tx == 4 && ty == 3) {
+                    continue;  // a hole: nothing to load there
+                }
+                doc->getOrCreateTile(tx, ty)->activeLayer()->addStroke(
+                    stroke(QPointF(50, 50), QPointF(400, 300)));
+            }
+        }
+        check(doc->saveBundle(dir.filePath(QStringLiteral("loading.snb"))), "bundle saved");
+        for (const Document::TileCoord& c : doc->allLoadedTileCoords()) {
+            doc->evictTile(c);
+        }
+
+        DocumentViewport view;
+        view.resize(800, 600);
+        // As with a GPU surface, which this build may not have
+        int arrivals = 0;
+        view.m_loader = std::make_unique<ContentLoader>([&] { ++arrivals; });
+        view.m_residency.setUsesStrokeCaches(false);
+        view.setDocument(doc.get());
+        view.m_camera.setZoom(1.0);
+        view.m_camera.setPan(QPointF(4200, 4200));  // inside tile (4, 4)
+
+        struct Frame final : CanvasRenderer {
+            int pending = 0;
+            int shown = 0;
+            QVector<const Page*> upcoming;
+            void beginFrame(const CanvasScene& s, const RenderTarget&) override
+            {
+                pending = s.pendingContainers;
+                upcoming = s.upcoming;
+                shown = 0;
+                for (const SceneContainer& c : s.containers) {
+                    shown += c.container.content ? 1 : 0;
+                }
+            }
+            void drawContainers(const CanvasScene&) override {}
+            void drawLiveStroke(const LiveStroke&) override {}
+            void drawOverlays(const OverlayList&) override {}
+            void endFrame() override {}
+            bool supportsSnapshots() const override { return false; }
+            void drawCachedFrame(const SnapshotFrame&) override {}
+        } frame;
+        const auto draw = [&] { view.renderFrame(frame, RenderTarget(), view.rect()); };
+        const auto settle = [&] {
+            QElapsedTimer timer;
+            timer.start();
+            do {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                draw();
+            } while (!view.m_loader->idle() && timer.elapsed() < 5000);
+        };
+
+        draw();
+        const int inView = frame.pending;
+        check(inView > 0 && frame.shown == 0 && doc->tileCount() == 0,
+              "the first frame waits for nothing");
+        settle();
+        check(frame.pending == 0 && frame.shown == inView, "then its tiles are there");
+        check(doc->isTileLoaded({5, 5}) && doc->isTileLoaded({3, 4}), "and the ones around it");
+        check(frame.upcoming.size() == doc->tileCount() - inView, "which the renderer hears of");
+        const int around = doc->tileCount();
+        check(around <= 25, QStringLiteral("and no more than that (%1)").arg(around));
+
+        // Heading right, tiles on the right come before those on the left
+        for (int i = 0; i < 4; ++i) {
+            view.m_camera.setPan(view.m_camera.pan() + QPointF(5, 0));
+            draw();
+        }
+        for (const Document::TileCoord& c : doc->allLoadedTileCoords()) {
+            doc->evictTile(c);
+        }
+        view.m_loader->clear();
+        draw();
+        const auto& wanted = view.m_loader->m_wanted;
+        const auto placeOf = [&](std::pair<int, int> tile) {
+            for (int i = 0; i < wanted.size(); ++i) {
+                if (wanted.at(i).tile == tile) {
+                    return i;
+                }
+            }
+            return -1;  // being read already
+        };
+        check(placeOf({5, 4}) < placeOf({3, 4}), "what lies ahead loads first");
+
+        // A long way: residency lets go of what is behind
+        settle();
+        for (int step = 0; step < 6; ++step) {
+            view.m_camera.setPan(view.m_camera.pan() - QPointF(512, 512));
+            settle();
+            view.evictDistantTiles();
+        }
+        check(doc->tileCount() <= 36, QStringLiteral("%1 tiles in memory").arg(doc->tileCount()));
+
+        // Nothing arrives for a document that was closed
+        view.m_loader->clear();
+        for (const Document::TileCoord& c : doc->allLoadedTileCoords()) {
+            doc->evictTile(c);
+        }
+        draw();
+        view.setDocument(nullptr);
+        arrivals = 0;
+        canvasWorkers().waitForDone();
+        QCoreApplication::processEvents();
+        check(arrivals == 0 && doc->tileCount() == 0, "a closed document gets nothing");
+        view.m_loader.reset();
         return true;
     }
 

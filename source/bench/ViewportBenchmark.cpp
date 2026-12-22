@@ -1408,6 +1408,7 @@ struct PanFrame {
     qint64 updateNs = -1;    // the window's UpdateRequest that painted it
     qint64 flushedNs = -1;   // back in the event loop: swapped, any wait included
     int rasterPaints = 0;    // widgets repainted into the backing store with it
+    int pending = 0;         // pages, tiles, layers in view shown as bare paper
 };
 
 /// Notes when the window's updates begin and what else they repaint.
@@ -1562,7 +1563,8 @@ QString frameCsv(const PanPhase& p)
         out += QStringLiteral("%1,%2,%3,%4,").arg(p.notebook).arg(p.zoom).arg(p.name).arg(i)
             + ms(f.inputSinceNs) + ',' + ms(f.updateNs) + ',' + ms(f.paintEndNs) + ','
             + QString::number(f.paintMs, 'f', 2) + ',' + ms(f.flushedNs) + ','
-            + ms(shown.value(i, -1)) + ',' + QString::number(f.rasterPaints) + '\n';
+            + ms(shown.value(i, -1)) + ',' + QString::number(f.rasterPaints) + ','
+            + QString::number(f.pending) + '\n';
     }
     return out;
 }
@@ -1571,9 +1573,11 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
 {
     const double activeMs = (p.inputEndNs - p.beginNs) / 1.0e6;
     QVector<double> paintMs;
+    int incomplete = 0;
     for (const PanFrame& f : p.paints) {
         if (f.paintEndNs <= p.inputEndNs) {
             paintMs.append(f.paintMs);
+            incomplete += f.pending > 0 ? 1 : 0;
         }
     }
 
@@ -1641,6 +1645,8 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
     o["interval_p95_ms"] = percentile(intervals, 0.95);
     o["interval_p99_ms"] = percentile(intervals, 0.99);
     o["refresh_ms"] = period;
+    o["interval_max_ms"] = percentile(intervals, 1.0);
+    o["incomplete_frames"] = incomplete;
     o["missed_vsyncs"] = missed;
     o["discarded"] = discarded;
     o["latency_p50_ms"] = percentile(latency, 0.5);
@@ -1729,13 +1735,14 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         ctx.presentation = WaylandPresentation::create(vp.windowHandle());
         havePresentation = ctx.presentation != nullptr;
         UpdateWatch watch(&vp, vp.findChild<QWidget*>(QStringLiteral("canvasSurface")));
-        vp.setPerfFrameSink([&ctx, &watch](const ViewportPerfMonitor::FrameRecord& r) {
+        vp.setPerfFrameSink([&ctx, &watch, &vp](const ViewportPerfMonitor::FrameRecord& r) {
             if (!ctx.phase) {
                 return;
             }
             const qint64 tag = ctx.phase->paints.size();
+            const int pending = vp.benchmarkPending();
             ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs,
-                                      watch.updateNs, -1, watch.rasterPaints});
+                                      watch.updateNs, -1, watch.rasterPaints, pending});
             QMetaObject::invokeMethod(&watch, [&ctx, &watch, phase = ctx.phase, tag] {
                 if (ctx.phase == phase) {
                     phase->paints[tag].flushedNs = monoNs();
@@ -1834,7 +1841,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     QFile csv(dir.filePath(QStringLiteral("frames.csv")));
     if (csv.open(QIODevice::WriteOnly)) {
         csv.write("notebook,zoom,phase,frame,input_ms,update_ms,paint_end_ms,paint_ms,flushed_ms,"
-                  "shown_ms,raster_paints\n");
+                  "shown_ms,raster_paints,pending\n");
         csv.write(frameRows.toUtf8());
     }
     QFile json(dir.filePath(QStringLiteral("pan.json")));
@@ -1849,15 +1856,16 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
       << env["canvas"].toString() << " · " << env["screen_px"].toString() << " @ DPR "
       << fmt(env["dpr"].toDouble(), 2) << " · " << fmt(env["refresh_hz"].toDouble(), 0) << " Hz · input "
       << ctx.inputHz << " Hz · shown frames from " << env["shown_source"].toString() << "\n\n"
-      << "| Notebook | Zoom | Phase | Shown fps | Interval p50 / p95 / p99 (ms) | Missed vsyncs | Discarded | Paints/s | Paint p50 / p95 (ms) | Latency p50 / p95 (ms) | CPU ms/frame app / GUI / " << (compositor.isEmpty() ? QStringLiteral("compositor") : compositor) << " | Compositor CPU % |\n"
-      << "|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+      << "| Notebook | Zoom | Phase | Shown fps | Interval p50 / p95 / p99 / max (ms) | Missed vsyncs | Incomplete frames | Discarded | Paints/s | Paint p50 / p95 (ms) | Latency p50 / p95 (ms) | CPU ms/frame app / GUI / " << (compositor.isEmpty() ? QStringLiteral("compositor") : compositor) << " | Compositor CPU % |\n"
+      << "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     for (const QJsonValue& v : phases) {
         const QJsonObject o = v.toObject();
         auto ms = [&](const char* k) { const double x = o[k].toDouble(); return x < 0 ? QStringLiteral("—") : fmt(x); };
         s << "| " << o["notebook"].toString() << " | " << qRound(o["zoom"].toDouble() * 100) << "% | "
           << o["phase"].toString() << " | " << fmt(o["shown_fps"].toDouble()) << " | "
           << fmt(o["interval_p50_ms"].toDouble()) << " / " << fmt(o["interval_p95_ms"].toDouble()) << " / "
-          << fmt(o["interval_p99_ms"].toDouble()) << " | " << o["missed_vsyncs"].toInt() << " | "
+          << fmt(o["interval_p99_ms"].toDouble()) << " / " << fmt(o["interval_max_ms"].toDouble()) << " | "
+          << o["missed_vsyncs"].toInt() << " | " << o["incomplete_frames"].toInt() << " | "
           << o["discarded"].toInt() << " | " << fmt(o["paints_per_s"].toDouble()) << " | "
           << fmt(o["paint_p50_ms"].toDouble()) << " / " << fmt(o["paint_p95_ms"].toDouble()) << " | "
           << fmt(o["latency_p50_ms"].toDouble()) << " / " << fmt(o["latency_p95_ms"].toDouble()) << " | "

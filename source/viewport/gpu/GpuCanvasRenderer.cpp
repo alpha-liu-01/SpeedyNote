@@ -5,11 +5,13 @@
 #include "GpuCanvasRenderer.h"
 
 #include "InkRibbon.h"
+#include "../CanvasWorkers.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QMatrix4x4>
 #include <QVector2D>
-#include <qfloat16.h>
+#include <QtConcurrent>
 
 #include <algorithm>
 #include <cmath>
@@ -23,54 +25,20 @@ using Srb = QRhiShaderResourceBinding;
 constexpr qint64 kInkBudget = 64ll << 20;
 constexpr qint64 kImageBudget = 64ll << 20;
 
-struct InkVertex {
-    float centre[2];
-    qfloat16 shape[4];   ///< Outward direction, half-width, side (see ink.vert)
-    quint8 color[4];     ///< Premultiplied
-};
-static_assert(sizeof(InkVertex) == 20);
+/// Ink in buffers, per frame: more of what jobs finished waits for the next one.
+constexpr qint64 kUploadPerFrame = 2ll << 20;
+/// New layers this small are meshed at once, as long as a frame has spent less
+/// than this on them. A first stroke must not disappear when the pen lifts.
+constexpr int kSmallLayer = InkMesh::kRunStrokes;
+constexpr qint64 kMeshingPerFrameNs = 3'000'000;
+/// After this many edits a layer is meshed as a whole again, in the background:
+/// by then it is in many small pieces.
+constexpr int kMaxEdits = 32;
 
 QShader loadShader(const char* name)
 {
     QFile file(QStringLiteral(":/gpu/%1.qsb").arg(QLatin1String(name)));
     return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
-}
-
-/// One stroke as a triangle strip. The first and last vertex are doubled, so
-/// strokes that follow each other in the buffer make one strip.
-void appendStroke(const QVector<InkPoint>& ribbon, const QColor& color, QVector<InkVertex>& out)
-{
-    const float alpha = color.alphaF();
-    const auto byte = [alpha](float c) { return quint8(std::lround(c * alpha * 255.0f)); };
-    InkVertex v;
-    v.color[0] = byte(color.redF());
-    v.color[1] = byte(color.greenF());
-    v.color[2] = byte(color.blueF());
-    v.color[3] = quint8(color.alpha());
-
-    const auto pair = [&](const InkPoint& p, const QPointF& along, float code) {
-        v.centre[0] = float(p.pos.x());
-        v.centre[1] = float(p.pos.y());
-        v.shape[2] = qfloat16(float(p.halfWidth));
-        for (const float side : {1.0f, -1.0f}) {
-            const QPointF direction = p.normal * side + along;
-            v.shape[0] = qfloat16(float(direction.x()));
-            v.shape[1] = qfloat16(float(direction.y()));
-            v.shape[3] = qfloat16(side * code);
-            out.append(v);
-        }
-    };
-    const auto tangent = [](const InkPoint& p) { return QPointF(p.normal.y(), -p.normal.x()); };
-
-    const qsizetype start = out.size();
-    out.append(v);  // the doubled first vertex, filled in below
-    pair(ribbon.first(), -tangent(ribbon.first()), 3.0f);
-    for (const InkPoint& p : ribbon) {
-        pair(p, QPointF(), 1.0f);
-    }
-    pair(ribbon.last(), tangent(ribbon.last()), 3.0f);
-    out[start] = out[start + 1];
-    out.append(InkVertex(out.last()));
 }
 
 } // namespace
@@ -81,8 +49,10 @@ void appendStroke(const QVector<InkPoint>& ribbon, const QColor& color, QVector<
 
 void GpuCanvasRenderer::releaseResources()
 {
+    stopJobs();
     m_pipelines = Pipelines();
     m_ink.clear();
+    m_uploads.clear();
     m_textures.clear();
     m_solidBindings.reset();
     m_inkBindings.reset();
@@ -247,6 +217,7 @@ QRhiResourceUpdateBatch* GpuCanvasRenderer::updates()
 void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget& target)
 {
     m_target = target;
+    m_uploads.clear();  // the last frame was submitted
     m_clearColor = scene.backgroundColor;
     m_instances.clear();
     m_flatCount = m_paperCount = m_borderFirst = m_borderCount = 0;
@@ -255,6 +226,9 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_placements.clear();
     m_inkDraws.clear();
     m_refined = m_needsFrame = false;
+    ++m_frame;
+    m_uploaded = m_meshingNs = 0;
+    m_pendingLayers = 0;
     ensureResources();
     m_ink.nextFrame();
     m_textures.nextFrame();
@@ -351,41 +325,232 @@ void GpuCanvasRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& ou
         {float(s.left()), float(s.top()), float(s.right()), float(s.bottom())}});
 }
 
-GpuCanvasRenderer::LayerInk GpuCanvasRenderer::buildInk(const VectorLayer& layer,
-                                                    const QSet<QString>* excluded, qreal tolerance)
+// ----- Ink -----
+
+std::shared_ptr<QRhiBuffer> GpuCanvasRenderer::uploadVertices(const QVector<InkVertex>& vertices)
 {
-    LayerInk ink;
-    QVector<InkVertex> vertices;
-    QVector<InkPoint> ribbon;
-    int strokesInRun = 0;
-    for (const VectorStroke& stroke : layer.strokes()) {
-        if (excluded && excluded->contains(stroke.id)) {
-            continue;
-        }
-        InkRibbon::build(stroke, tolerance, ribbon);
-        if (ribbon.isEmpty()) {
-            continue;
-        }
-        const bool translucent = stroke.color.alpha() < 255;
-        if (ink.runs.isEmpty() || translucent || ink.runs.last().translucent
-            || strokesInRun >= InkRibbon::kChunkStrokes) {
-            ink.runs.append(InkRun{quint32(vertices.size()), 0, QRectF(), translucent});
-            strokesInRun = 0;
-        }
-        appendStroke(ribbon, stroke.color, vertices);
-        InkRun& run = ink.runs.last();
-        run.count = quint32(vertices.size()) - run.first;
-        run.bounds |= InkRibbon::bounds(stroke);
-        ++strokesInRun;
+    if (vertices.isEmpty()) {
+        return nullptr;
     }
-    if (!vertices.isEmpty()) {
-        const quint32 bytes = quint32(vertices.size() * sizeof(InkVertex));
-        ink.vertices.reset(
-            m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, bytes));
-        ink.vertices->create();
-        updates()->uploadStaticBuffer(ink.vertices.get(), vertices.constData());
+    std::shared_ptr<QRhiBuffer> buffer(
+        m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+                         quint32(vertices.size() * sizeof(InkVertex))));
+    buffer->create();
+    updates()->uploadStaticBuffer(buffer.get(), vertices.constData());
+    m_uploads.append(buffer);
+    return buffer;
+}
+
+GpuCanvasRenderer::LayerInk GpuCanvasRenderer::uploadInk(const InkJob& job)
+{
+    const InkMesh& mesh = job.result->mesh;
+    const std::shared_ptr<QRhiBuffer> buffer = uploadVertices(mesh.vertices);
+    LayerInk ink;
+    ink.revision = job.revision;
+    ink.exclusion = job.exclusion;
+    ink.tolerance = job.tolerance;
+    ink.strokes = job.strokes;
+    ink.bytes = buffer ? buffer->size() : 0;
+    ink.runs.reserve(mesh.runs.size());
+    for (const InkMesh::Run& run : mesh.runs) {
+        ink.runs.append(InkRun{run, buffer});
     }
     return ink;
+}
+
+/// Makes @p ink show @p strokes, meshing only what it does not have yet.
+void GpuCanvasRenderer::updateInk(LayerInk& ink, QVector<VectorStroke> strokes, qreal tolerance)
+{
+    const QVector<int> kept = InkMesh::keptRuns(ink.runs, ink.strokes, strokes);
+    if (std::all_of(kept.cbegin(), kept.cend(), [](int run) { return run < 0; })) {
+        ink.tolerance = tolerance;  // nothing coarser is left
+    }
+    tolerance = std::min(tolerance, ink.tolerance);
+    InkMesh added;
+    QVector<InkRun> runs;
+    QVector<int> fresh;  // which of runs are in added
+    const auto mesh = [&](int begin, int end) {
+        const qsizetype before = added.runs.size();
+        added.append(strokes, begin, end, tolerance);
+        for (qsizetype i = before; i < added.runs.size(); ++i) {
+            fresh.append(int(runs.size()));
+            runs.append(InkRun{added.runs.at(i), nullptr});
+        }
+        m_strokesMeshed += end - begin;
+    };
+    int pending = 0;  // first stroke not covered yet
+    for (int i = 0; i < strokes.size();) {
+        if (kept.at(i) < 0) {
+            ++i;
+            continue;
+        }
+        if (pending < i) {
+            mesh(pending, i);
+        }
+        InkRun run = ink.runs.at(kept.at(i));
+        run.stroke = i;
+        runs.append(run);
+        i += run.strokes;
+        pending = i;
+    }
+    if (pending < strokes.size()) {
+        mesh(pending, int(strokes.size()));
+    }
+    if (const std::shared_ptr<QRhiBuffer> buffer = uploadVertices(added.vertices)) {
+        for (const int i : std::as_const(fresh)) {
+            runs[i].vertices = buffer;
+        }
+        ink.bytes += buffer->size();
+    }
+    ink.runs = std::move(runs);
+    ink.strokes = std::move(strokes);
+    ++ink.edits;
+}
+
+GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::storeInk(const VectorLayer& layer, LayerInk ink)
+{
+    const qint64 bytes = ink.bytes;
+    return &m_ink.insert(&layer, std::move(ink), bytes);
+}
+
+void GpuCanvasRenderer::startJob(const VectorLayer& layer, const QSet<QString>* excluded,
+                                 qreal tolerance)
+{
+    InkJob job;
+    job.revision = layer.revision();
+    job.exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
+    job.tolerance = tolerance;
+    job.strokes = InkMesh::strokesOf(layer, excluded);
+    job.frame = m_frame;
+    job.result = std::make_shared<InkJob::Result>();
+    const auto work = [strokes = job.strokes, tolerance, result = job.result, wake = m_wake] {
+        result->mesh.append(strokes, 0, int(strokes.size()), tolerance);
+        result->done = true;
+        if (wake) {
+            wake();
+        }
+    };
+    if (m_wake) {
+        job.future = QtConcurrent::run(&canvasWorkers(), work);
+    } else {
+        work();
+    }
+    m_jobs.insert(&layer, std::move(job));
+}
+
+void GpuCanvasRenderer::stopJobs()
+{
+    for (InkJob& job : m_jobs) {
+        job.future.cancel();  // if it has not started
+    }
+    for (InkJob& job : m_jobs) {
+        job.future.waitForFinished();
+    }
+    m_jobs.clear();
+}
+
+/// The layer's ink, up to date, or null if there is none to draw yet.
+GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
+                                                      const QSet<QString>* excluded, bool inView)
+{
+    const size_t exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
+    const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
+    const qreal tolerance = std::max(pixels / (m_zoom * m_target.dpr), InkRibbon::kMinTolerance);
+
+    LayerInk* ink = m_ink.find(&layer);
+    if (const auto job = m_jobs.find(&layer); job != m_jobs.end()) {
+        job->frame = m_frame;
+        // Edited while its first mesh is still in the making: wait for that,
+        // or the edit would not show.
+        const bool edited = job->revision != layer.revision() || job->exclusion != exclusion;
+        const bool wait = !ink && edited && inView;
+        const bool room = m_uploaded == 0
+            || m_uploaded + qint64(job->result->done ? job->result->mesh.vertices.size() : 0)
+                       * qint64(sizeof(InkVertex)) <= kUploadPerFrame;
+        if (wait || (job->result->done && room)) {
+            job->future.waitForFinished();
+            ink = storeInk(layer, uploadInk(*job));
+            m_uploaded += ink->bytes;
+            m_jobs.erase(job);
+        } else {
+            m_needsFrame |= job->result->done;
+            if (!ink) {
+                return nullptr;
+            }
+        }
+    }
+    const bool working = m_jobs.contains(&layer);
+
+    if (!ink) {
+        const bool atOnce = !m_wake || (inView && layer.strokeCount() <= kSmallLayer
+                                        && m_meshingNs < kMeshingPerFrameNs);
+        if (!atOnce) {
+            startJob(layer, excluded, tolerance);
+            return nullptr;
+        }
+        QElapsedTimer timer;
+        timer.start();
+        LayerInk made;
+        updateInk(made, InkMesh::strokesOf(layer, excluded), tolerance);
+        made.edits = 0;
+        made.revision = layer.revision();
+        made.exclusion = exclusion;
+        m_meshingNs += timer.nsecsElapsed();
+        return storeInk(layer, std::move(made));
+    }
+
+    if (!inView) {
+        return ink;  // brought up to date when it comes into view
+    }
+    if (ink->revision != layer.revision() || ink->exclusion != exclusion) {
+        updateInk(*ink, InkMesh::strokesOf(layer, excluded), tolerance);
+        ink->revision = layer.revision();
+        ink->exclusion = exclusion;
+        m_ink.resize(&layer, ink->bytes);
+    }
+
+    // Angular after zooming in, or in pieces after many edits: mesh it anew.
+    // The old mesh is drawn until then.
+    const bool coarse = ink->tolerance > tolerance * InkRibbon::kMaxExcess;
+    if (working || (!coarse && ink->edits < kMaxEdits)) {
+        return ink;
+    }
+    if (coarse && !m_zoomSettled) {
+        m_needsFrame = true;  // it may have settled by the next frame
+    } else if (m_wake) {
+        startJob(layer, excluded, tolerance);
+    } else if (m_refined) {
+        m_needsFrame = true;  // one per frame
+    } else {
+        m_refined = true;
+        startJob(layer, excluded, tolerance);
+        ink = storeInk(layer, uploadInk(*m_jobs.constFind(&layer)));
+        m_jobs.remove(&layer);
+    }
+    return ink;
+}
+
+/// Meshes what a pan may show next, while there is little else to do and the
+/// budget has room: what is on screen comes first.
+void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
+{
+    if (!m_wake || !m_zoomSettled) {
+        return;
+    }
+    for (const Page* page : scene.upcoming) {
+        for (int i = 0; i < page->layerCount(); ++i) {
+            const VectorLayer* layer = page->layer(i);
+            if (!layer || !layer->visible || layer->isEmpty()) {
+                continue;
+            }
+            if (m_ink.find(layer) == nullptr && !m_jobs.contains(layer)
+                && (m_jobs.size() >= canvasWorkers().maxThreadCount()
+                    || m_ink.bytes() > kInkBudget * 3 / 4)) {
+                return;
+            }
+            inkOf(*layer, nullptr, false);
+        }
+    }
 }
 
 void GpuCanvasRenderer::addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex,
@@ -397,44 +562,29 @@ void GpuCanvasRenderer::addInk(const CanvasScene& scene, const SceneContainer& s
     }
     const QSet<QString>* excluded =
         lassoLayer && !scene.lassoExcludedIds.isEmpty() ? &scene.lassoExcludedIds : nullptr;
-    const size_t exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
-
-    LayerInk* ink = m_ink.find(layer);
-    const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
-    const qreal tolerance =
-        std::max(pixels / (m_zoom * m_target.dpr), InkRibbon::kMinTolerance);
-    bool stale = !ink || ink->revision != layer->revision() || ink->exclusion != exclusion;
-    if (!stale && ink->tolerance > tolerance * InkRibbon::kMaxExcess) {
-        // Slightly angular for now: not worth a hitch in the middle of a zoom.
-        if (m_zoomSettled && !m_refined) {
-            m_refined = stale = true;
-        } else {
-            m_needsFrame = true;
+    const LayerInk* ink = inkOf(*layer, excluded, true);
+    if (!ink) {
+        // Tiles beyond the edge are only there for strokes that reach in
+        if (scene.mode == CanvasScene::Mode::Paged || sc.drawBackground) {
+            ++m_pendingLayers;
         }
-    }
-    if (stale) {
-        LayerInk built = buildInk(*layer, excluded, tolerance);
-        built.revision = layer->revision();
-        built.exclusion = exclusion;
-        built.tolerance = tolerance;
-        const qint64 bytes = built.vertices ? built.vertices->size() : 0;
-        ink = &m_ink.insert(layer, std::move(built), bytes);
+        return;
     }
 
     const qreal margin = 2.0 / scene.zoom;
     const QRectF view = QRectF(scene.pan - sc.container.originDoc,
                                QSizeF(scene.viewportRect.size()) / scene.zoom)
                             .adjusted(-margin, -margin, margin, margin);
-    for (const InkRun& run : std::as_const(ink->runs)) {
-        if (!run.bounds.intersects(view)) {
+    for (const InkRun& run : ink->runs) {
+        if (run.count == 0 || !run.bounds.intersects(view)) {
             continue;
         }
         InkDraw* last = m_inkDraws.isEmpty() ? nullptr : &m_inkDraws.last();
         if (last && !run.translucent && !last->translucent
-            && last->vertices == ink->vertices.get() && last->first + last->count == run.first) {
+            && last->vertices == run.vertices.get() && last->first + last->count == run.first) {
             last->count += run.count;
         } else {
-            m_inkDraws.append({ink->vertices.get(), run.first, run.count, placement,
+            m_inkDraws.append({run.vertices.get(), run.first, run.count, placement,
                                run.translucent});
         }
     }
@@ -518,6 +668,8 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
             }
         }
     }
+
+    prepareInk(scene);
 
     m_rects.clear();
     SceneBackground::appendBorders(scene, m_rects);
@@ -657,6 +809,10 @@ void GpuCanvasRenderer::endFrame()
     cb->endPass();
 
     m_ink.trim(kInkBudget, [](LayerInk&) {});
+    // Finished, but nothing asked for it: scrolled past
+    for (auto job = m_jobs.begin(); job != m_jobs.end();) {
+        job = job->frame != m_frame && job->result->done ? m_jobs.erase(job) : std::next(job);
+    }
     m_textures.trim(kImageBudget, [](Texture&) {});
     m_target = RenderTarget();
 }

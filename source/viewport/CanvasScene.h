@@ -49,6 +49,9 @@ struct SceneContainer {
 
     // ----- Paged only -----
     QColor paperColor;
+    /// Set while the page is still being loaded (container.content is null):
+    /// its size, to show its paper. Only with a ContentLoader.
+    QSizeF pendingSize;
     /// Layer whose strokes are lasso-selected (drawn by the selection overlay,
     /// so excluded here), or -1.
     int lassoLayer = -1;
@@ -145,6 +148,11 @@ struct CanvasScene {
     QSet<QString> excludedObjectIds;
     QVector<const InsertedObject*> excludedObjects;
     EdgelessSceneInfo edgeless;
+    /// Containers in view that are still being loaded.
+    int pendingContainers = 0;
+    /// Not in view, but a pan may show them next: worth preparing. Loaded,
+    /// most likely first.
+    QVector<const Page*> upcoming;
 
     // ----- Overlays -----
     OverlayList containerOverlays;  ///< Container-local, see SceneContainer
@@ -165,6 +173,8 @@ struct CanvasScene {
         excludedObjectIds.clear();
         excludedObjects.clear();
         edgeless = EdgelessSceneInfo();
+        pendingContainers = 0;
+        upcoming.clear();
         containerOverlays.clear();
         documentOverlays.clear();
         liveStroke = LiveStroke();

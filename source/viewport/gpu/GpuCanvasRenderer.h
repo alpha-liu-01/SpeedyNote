@@ -6,9 +6,14 @@
 // Draws paper, patterns, PDF tiles and ink; of the overlays only the lasso
 // path. Objects and the other overlays come in R4.
 //
-// Ink is one static vertex buffer per layer, in container units, rebuilt when
-// the layer's revision changes. Pan and zoom only change uniforms, except that a
-// layer meshed for a smaller zoom gets a finer mesh once the zoom has settled.
+// Ink is static vertex buffers per layer, in container units. Pan and zoom only
+// change uniforms, except that a layer meshed for a smaller zoom gets a finer
+// mesh once the zoom has settled.
+//
+// A layer seen for the first time is meshed in the background and shows its
+// paper until then; what a pan may show next is meshed ahead. An edit shows in
+// the next frame, always: only the runs it touched are meshed again, at once.
+// Without setBackground() everything happens at once.
 //
 // The draw calls below only record: QRhi wants every upload before the render
 // pass begins, so endFrame() uploads, begins the pass, draws and ends it.
@@ -16,14 +21,27 @@
 
 #include "../CanvasRenderer.h"
 #include "FrameCache.h"
+#include "InkMesh.h"
 #include "SceneBackground.h"
 
 #include <rhi/qrhi.h>
 
+#include <QFuture>
+#include <QHash>
+
+#include <atomic>
+#include <functional>
 #include <memory>
 
 class GpuCanvasRenderer final : public CanvasRenderer {
 public:
+    ~GpuCanvasRenderer() override { stopJobs(); }
+
+    /// Allow work in the background. @p wake is called when some is done and a
+    /// frame would show it, from another thread, until this is destroyed or
+    /// its resources are released.
+    void setBackground(std::function<void()> wake) { m_wake = std::move(wake); }
+
     void beginFrame(const CanvasScene& scene, const RenderTarget& target) override;
     void drawContainers(const CanvasScene& scene) override;
     void drawLiveStroke(const LiveStroke&) override {}   // R4
@@ -37,6 +55,10 @@ public:
 
     /// The last frame left something to improve: draw another.
     bool needsFrame() const { return m_needsFrame; }
+
+    int pendingLayers() const override { return m_pendingLayers; }
+    /// Strokes meshed while a frame waited for them, ever.
+    qint64 strokesMeshedInFrames() const { return m_strokesMeshed; }
 
     /// Memory held for ink and images, for the benchmark.
     qint64 inkBytes() const { return m_ink.bytes(); }
@@ -57,19 +79,33 @@ private:
         float pixelsPerUnit;
         float padding;
     };
-    /// Part of a layer that is drawn or culled as one.
-    struct InkRun {
-        quint32 first = 0;
-        quint32 count = 0;
-        QRectF bounds;             ///< Container units
-        bool translucent = false;  ///< A single stroke
+    /// Runs keep the buffer they were uploaded in: a new layer has one for all,
+    /// and each edit adds a small one for the runs it replaced.
+    struct InkRun : InkMesh::Run {
+        std::shared_ptr<QRhiBuffer> vertices;  ///< Null: nothing to draw
     };
     struct LayerInk {
         quint64 revision = 0;
         size_t exclusion = 0;
         qreal tolerance = 0.0;                 ///< Document units (InkRibbon)
-        std::unique_ptr<QRhiBuffer> vertices;  ///< Null: nothing to draw
+        QVector<VectorStroke> strokes;         ///< What it shows; shares the page's points
         QVector<InkRun> runs;
+        int edits = 0;                         ///< Since all of it was meshed
+        qint64 bytes = 0;
+    };
+    /// A whole layer being meshed in the background.
+    struct InkJob {
+        struct Result {
+            InkMesh mesh;
+            std::atomic<bool> done{false};
+        };
+        std::shared_ptr<Result> result;
+        QFuture<void> future;
+        quint64 revision = 0;
+        size_t exclusion = 0;
+        qreal tolerance = 0.0;
+        QVector<VectorStroke> strokes;
+        quint64 frame = 0;                     ///< Last one that wanted it
     };
     struct InkDraw {
         QRhiBuffer* vertices;
@@ -103,7 +139,14 @@ private:
     void addImage(const SceneImage& image, QVector<ImageDraw>& out);
     void addInk(const CanvasScene& scene, const SceneContainer& sc, int layerIndex, bool lassoLayer,
                 int placement);
-    LayerInk buildInk(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
+    LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView);
+    void prepareInk(const CanvasScene& scene);
+    LayerInk* storeInk(const VectorLayer& layer, LayerInk ink);
+    LayerInk uploadInk(const InkJob& job);
+    void updateInk(LayerInk& ink, QVector<VectorStroke> strokes, qreal tolerance);
+    std::shared_ptr<QRhiBuffer> uploadVertices(const QVector<InkVertex>& vertices);
+    void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
+    void stopJobs();
 
     // ----- This frame -----
     RenderTarget m_target;
@@ -117,6 +160,9 @@ private:
     QVector<ImageDraw> m_images, m_overlayImages;
     QVector<Placement> m_placements;
     QVector<InkDraw> m_inkDraws;
+    /// Kept until the next frame, even if replaced in this one: Direct3D 11
+    /// uploads when the frame is submitted, and would use a freed buffer.
+    QVector<std::shared_ptr<QRhiBuffer>> m_uploads;
     // Scratch, for their capacity
     QVector<SolidRect> m_rects, m_paper;
     QVector<PatternLine> m_lines;
@@ -127,6 +173,15 @@ private:
     bool m_zoomSettled = false;
     bool m_refined = false;          ///< One layer per frame gets a finer mesh
     bool m_needsFrame = false;
+
+    // ----- Work in the background -----
+    std::function<void()> m_wake;    ///< Null: everything at once
+    QHash<const VectorLayer*, InkJob> m_jobs;
+    quint64 m_frame = 0;
+    qint64 m_uploaded = 0;           ///< Ink bytes this frame took from jobs
+    qint64 m_meshingNs = 0;          ///< Spent on small new layers this frame
+    int m_pendingLayers = 0;
+    qint64 m_strokesMeshed = 0;
 
     // ----- Content caches -----
     FrameCache<const VectorLayer*, LayerInk> m_ink;

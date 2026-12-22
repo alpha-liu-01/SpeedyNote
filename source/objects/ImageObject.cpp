@@ -267,10 +267,11 @@ bool ImageObject::loadImage(const QString& basePath)
         return false;
     }
     
-    QString path = fullPath(basePath);
-    
-    // Try to load the image
-    QImage image(path);
+    return adoptFileImage(QImage(fullPath(basePath)));
+}
+
+bool ImageObject::adoptFileImage(const QImage& image)
+{
     if (image.isNull()) {
         return false;
     }
@@ -280,7 +281,7 @@ bool ImageObject::loadImage(const QString& basePath)
     clearDisplayCache();
     m_encodedAssetData.clear();
 
-    // The file we just read exists, so the asset is confirmed persisted.
+    // The image was read from its file, so the asset is confirmed persisted.
     m_assetPersisted = true;
 
     // Update aspect ratio if this is the first load
@@ -411,18 +412,13 @@ void ImageObject::resizeToHeight(qreal newHeight)
 
 QString ImageObject::fullPath(const QString& basePath) const
 {
-    if (imagePath.isEmpty()) {
-        return QString();
-    }
-    
-    // Check if path is already absolute (legacy support)
-    QFileInfo info(imagePath);
-    if (info.isAbsolute()) {
-        return imagePath;
-    }
-    
-    // Resolve relative to base path
-    if (basePath.isEmpty()) {
+    return resolvePath(imagePath, basePath);
+}
+
+QString ImageObject::resolvePath(const QString& imagePath, const QString& basePath)
+{
+    // Absolute paths are legacy; without a base there is nothing to resolve
+    if (imagePath.isEmpty() || basePath.isEmpty() || QFileInfo(imagePath).isAbsolute()) {
         return imagePath;
     }
     

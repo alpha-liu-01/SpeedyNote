@@ -768,10 +768,21 @@ QJsonObject Page::toJson() const
 
 std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)
 {
+    std::vector<std::unique_ptr<VectorLayer>> layers;
+    const QJsonArray layersArray = obj["layers"].toArray();
+    for (const auto& val : layersArray) {
+        layers.push_back(std::make_unique<VectorLayer>(VectorLayer::fromJson(val.toObject())));
+    }
+    return fromJson(obj, std::move(layers));
+}
+
+std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
+                                     std::vector<std::unique_ptr<VectorLayer>> layers)
+{
     auto page = std::make_unique<Page>();
     
-    // Clear default layer (we'll load from JSON)
-    page->vectorLayers.clear();
+    // Replaces the default layer
+    page->vectorLayers = std::move(layers);
     
     // Identity
     // Phase C.0.1: Load UUID, or keep the generated one for legacy documents
@@ -801,14 +812,6 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)
     // Active layer
     page->activeLayerIndex = obj["activeLayerIndex"].toInt(0);
     
-    // Layers
-    QJsonArray layersArray = obj["layers"].toArray();
-    for (const auto& val : layersArray) {
-        page->vectorLayers.push_back(
-            std::make_unique<VectorLayer>(VectorLayer::fromJson(val.toObject()))
-        );
-    }
-    
     // Ensure at least one layer exists
     if (page->vectorLayers.empty()) {
         page->vectorLayers.push_back(std::make_unique<VectorLayer>("Layer 1"));
@@ -835,7 +838,7 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)
     return page;
 }
 
-int Page::loadImages(const QString& basePath)
+int Page::loadImages(const QString& basePath, const QHash<QString, QImage>& decoded)
 {
     if (basePath.isEmpty()) {
         #ifdef SPEEDYNOTE_DEBUG
@@ -851,7 +854,9 @@ int Page::loadImages(const QString& basePath)
         // loadAssets() returns true for objects without external assets (base class)
         // For ImageObject, it loads the pixmap from the assets folder
         if (!obj->isAssetLoaded()) {  // Only load if not already loaded
-            if (obj->loadAssets(basePath)) {
+            auto* image = decoded.isEmpty() ? nullptr : dynamic_cast<ImageObject*>(obj.get());
+            if ((image && image->adoptFileImage(decoded.value(image->fullPath(basePath))))
+                || obj->loadAssets(basePath)) {
                 loaded++;
 #ifdef SPEEDYNOTE_DEBUG
                 qDebug() << "Page::loadImages: Loaded asset for" << obj->type() 

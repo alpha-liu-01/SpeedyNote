@@ -113,6 +113,9 @@ public:
      * If imagePath is absolute, basePath is ignored.
      */
     bool loadImage(const QString& basePath = QString());
+
+    /// loadImage() for the content of this object's file, decoded elsewhere.
+    bool adoptFileImage(const QImage& image);
     
     /**
      * @brief Check if the image is loaded.
@@ -197,6 +200,9 @@ public:
      * If imagePath is absolute (legacy), returns it unchanged.
      */
     QString fullPath(const QString& basePath) const;
+
+    /// fullPath() for an image path that has no object yet. Any thread.
+    static QString resolvePath(const QString& imagePath, const QString& basePath);
     
     /**
      * @brief Save the image to the bundle's assets folder.

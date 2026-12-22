@@ -24,6 +24,7 @@
 #include <QPixmap>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QHash>
 #include <QSet>
 #include <vector>
 #include <memory>
@@ -453,6 +454,9 @@ public:
      * Note: Images in objects are not loaded - call loadImages() separately.
      */
     static std::unique_ptr<Page> fromJson(const QJsonObject& obj);
+    /// The same with the layers already made from it; ignores obj["layers"].
+    static std::unique_ptr<Page> fromJson(const QJsonObject& obj,
+                                          std::vector<std::unique_ptr<VectorLayer>> layers);
     
     /**
      * @brief Load all images in objects from disk.
@@ -462,7 +466,7 @@ public:
      * Phase O1.6: Images are stored in assets/images/ subdirectory.
      * Each ImageObject's fullPath() resolves against basePath/assets/images/.
      */
-    int loadImages(const QString& basePath);
+    int loadImages(const QString& basePath, const QHash<QString, QImage>& decoded = {});
     
     // ===== Factory Methods =====
     

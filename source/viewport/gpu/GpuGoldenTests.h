@@ -111,6 +111,7 @@ public:
             ok &= caught;
         }
         ok &= refinementTest(*canvas);
+        ok &= editTest(*canvas);
         ok &= sharedScenes(*canvas, renderer);
         renderer.releaseResources();
         ok &= comparisonTests();
@@ -385,6 +386,147 @@ private:
         printf("  %s %-18s %s, %d frames, %lld -> %lld KB\n", ok ? "PASS" : "FAIL", scene.name,
                qPrintable(r.summary()), frames, (long long)coarse / 1024,
                (long long)renderer.inkBytes() / 1024);
+
+        // New strokes are meshed for the zoom they are first seen at, even if
+        // the layer's old ones were meshed for a smaller one.
+        const Scene other = inkScene("ink_replaced", 0.1);
+        (void)check(canvas, renderer, other, false);
+        other.view->setZoomLevel(9.0);
+        other.view->setPanOffset(QPointF(1840, 2280) / 9.0);
+        VectorLayer* layer = other.doc->page(0)->activeLayer();
+        for (VectorStroke& s : layer->strokes()) {
+            s.points.detach();
+        }
+        layer->invalidateStrokeCache();
+        const GpuGoldenResult replaced = check(canvas, renderer, other, true);
+        const bool fine = replaced.ok() && !renderer.needsFrame();
+        printf("  %s %-18s %s\n", fine ? "PASS" : "FAIL", other.name,
+               qPrintable(replaced.summary()));
+        renderer.releaseResources();
+        return ok && fine;
+    }
+
+    /// A renderer that has followed every kind of edit draws the same picture,
+    /// to the pixel, as one that sees the layer for the first time, and meshes
+    /// only the runs an edit touched.
+    static bool editTest(OffscreenCanvas& canvas)
+    {
+        const Scene scene = inkScene("edits", 1.0);
+        VectorLayer* layer = scene.doc->page(0)->activeLayer();
+        const auto draw = [&](GpuCanvasRenderer& renderer) {
+            const QSize pixels = (QSizeF(scene.view->size()) * scene.view->devicePixelRatioF()).toSize();
+            return canvas.render(pixels, scene.view->devicePixelRatioF(),
+                                 [&](const RenderTarget& target) {
+                                     scene.view->renderFrame(renderer, target, scene.view->rect());
+                                 });
+        };
+        const auto line = [](qreal y, QColor colour = Qt::black) {
+            VectorStroke s;
+            s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            s.color = colour;
+            s.baseThickness = 4.0;
+            for (int i = 0; i < 12; ++i) {
+                StrokePoint pt;
+                pt.pos = QPointF(60 + 40 * i, y + 15 * std::sin(i));
+                s.points.append(pt);
+            }
+            s.updateBoundingBox();
+            return s;
+        };
+        // Strokes get ids; the scene's have none
+        for (VectorStroke& s : layer->strokes()) {
+            s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        }
+        layer->invalidateStrokeCache();
+
+        const int run = InkMesh::kRunStrokes;
+        QVector<VectorStroke> saved;
+        struct Edit {
+            const char* name;
+            int atMost;  ///< Strokes meshed again
+            std::function<void()> apply;
+        };
+        // Strokes 0-13 of every 26 are in view (see inkScene)
+        const Edit edits[] = {
+            {"add", 1, [&] { layer->addStroke(line(120)); }},
+            {"add highlighter", 1, [&] { layer->addStroke(line(160, QColor(255, 220, 0, 110))); }},
+            {"remove", run, [&] { layer->removeStroke(layer->strokes().at(104).id); }},
+            {"insert below", run + 1, [&] { layer->insertStroke(3, line(200, Qt::red)); }},
+            {"replace by two", run + 1, [&] {
+                 layer->replaceStroke(layer->strokes().at(150).id,
+                                      {line(240, Qt::blue), line(260, Qt::blue)});
+             }},
+            {"replace by none", run, [&] { layer->replaceStroke(layer->strokes().at(9).id, {}); }},
+            {"move in place", run, [&] {
+                 for (StrokePoint& pt : layer->strokes()[80].points) {
+                     pt.pos += QPointF(25, 40);
+                 }
+                 layer->strokes()[80].updateBoundingBox();
+                 layer->invalidateStrokeCache();
+             }},
+            {"recolour", run, [&] {
+                 layer->strokes()[30].color = QColor(200, 0, 200);
+                 layer->invalidateStrokeCache();
+             }},
+            {"thicker", run, [&] {
+                 layer->strokes()[31].baseThickness *= 3;
+                 layer->invalidateStrokeCache();
+             }},
+            {"scattered", 3 * run, [&] {
+                 for (const int i : {200, 110, 5}) {
+                     layer->removeStroke(layer->strokes().at(i).id);
+                 }
+             }},
+            {"reorder", 3 * run, [&] {
+                 const VectorStroke s = layer->strokes().at(180);
+                 layer->removeStroke(s.id);
+                 layer->insertStroke(12, s);
+             }},
+            {"paste 100", 100, [&] {
+                 for (int i = 0; i < 100; ++i) {
+                     layer->addStroke(line(100 + 4 * i, QColor(0, 90 + i, 60)));
+                 }
+             }},
+            {"clear", 0, [&] {
+                 saved = layer->strokes();
+                 layer->clear();
+             }},
+            {"load again", 1000, [&] {
+                 for (const VectorStroke& s : std::as_const(saved)) {
+                     layer->addStroke(s);
+                 }
+             }},
+            // Many small edits: past the point where the layer is meshed anew
+            {"40 strokes", 40, [&] { layer->addStroke(line(130)); }},
+        };
+
+        GpuCanvasRenderer renderer;
+        QImage before = draw(renderer);
+        bool ok = true;
+        for (const Edit& e : edits) {
+            const qint64 meshed = renderer.strokesMeshedInFrames();
+            const int times = e.atMost == 40 ? 40 : 1;
+            QImage after;
+            for (int i = 0; i < times; ++i) {
+                e.apply();
+                after = draw(renderer);
+            }
+            const qint64 again = renderer.strokesMeshedInFrames() - meshed;
+            GpuCanvasRenderer fresh;
+            const bool same = after == draw(fresh);
+            fresh.releaseResources();
+            const bool changed = after != before;
+            if (!same || !changed || again > e.atMost) {
+                printf("  FAIL edit: %-16s %s, %s, %lld strokes meshed (at most %d)\n", e.name,
+                       same ? "right" : "WRONG PICTURE", changed ? "changed" : "NO CHANGE",
+                       (long long)again, e.atMost);
+                ok = false;
+            }
+            before = after;
+        }
+        if (ok) {
+            printf("  PASS edits: %d kinds, each like a new mesh\n", int(std::size(edits)));
+        }
         renderer.releaseResources();
         return ok;
     }

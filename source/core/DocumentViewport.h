@@ -41,6 +41,7 @@ enum class TouchGestureMode {
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
+#include "../viewport/ContentLoader.h"
 #include "../viewport/ContentResidency.h"
 #include "../viewport/ObjectLocator.h"
 #include "../viewport/tools/SelectionHandles.h"
@@ -783,6 +784,10 @@ public:
         m_perf.setFrameSink(std::move(sink));
     }
 
+    /// Pages, tiles and layers in view that the last frame showed only the paper
+    /// of, because they were still being loaded or meshed.
+    int benchmarkPending() const { return m_benchPending; }
+
     /// True when every visible PDF page is drawn at its final resolution
     /// (nothing better is pending), per the PdfTileCache plans.
     bool benchmarkPdfVisibleReady() const;
@@ -1362,6 +1367,7 @@ public:
      * yet disagrees with the pages around it.
      */
     QColor paperColorForPage(const Page* page) const;
+    QColor pdfPaperColor() const;
 
     /**
      * @brief Find the page/tile holding @p objectId in the current document.
@@ -2382,6 +2388,7 @@ private:
     QHash<int, BlankEpisode> m_benchBlankOpen;  ///< page -> running episode
     QVector<BlankEpisode> m_benchBlankDone;     ///< finished episodes
     int m_benchTag = 0;
+    int m_benchPending = 0;
 #endif
 
     // ===== Scroll-activity gate (SP1) =====
@@ -2822,6 +2829,8 @@ private:
                     ViewportPerfMonitor::FrameSampler& perfSample);
     void buildPagedContainers(CanvasScene& scene);
     void buildEdgelessContainers(CanvasScene& scene);
+    void trackViewMotion();
+    void loadAhead(CanvasScene& scene, QVector<ContainerRequest> missing);
     /// Plan a page's PDF background with the PdfTileCache (which also queues
     /// the missing tiles for its workers).
     void planPdfBackground(SceneContainer& sc);
@@ -2841,6 +2850,10 @@ private:
     CanvasScene m_scene;                        ///< Reused every frame
     std::unique_ptr<CanvasRenderer> m_renderer; ///< QPainterCanvasRenderer
     CanvasSurface* m_surface = nullptr;         ///< Child widget; null on the CPU
+    /// Loads content for GPU frames, which never wait for it. Null on the CPU.
+    std::unique_ptr<ContentLoader> m_loader;
+    QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
+    QPointF m_viewMotion;                       ///< Where the view last moved, unit length
     bool m_liveGestureFrame = false;            ///< Drawing a gesture without a snapshot
     QVector<CanvasContainer> m_containerScratch;  ///< Reused for visibleContainers()
     

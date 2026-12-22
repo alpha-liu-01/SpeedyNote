@@ -3,7 +3,7 @@
 // ============================================================================
 // InkRibbon - a stroke's centreline and half-widths, ready to mesh (R3 Q3.2)
 // ============================================================================
-// GpuCanvasRenderer builds its geometry from this. It comes out of the same
+// InkMesh builds its geometry from this. It comes out of the same
 // VectorLayer::buildStrokePolygon() the CPU renderer fills, minus the points
 // that make no visible difference.
 // ============================================================================
@@ -23,9 +23,6 @@ struct InkPoint {
 };
 
 namespace InkRibbon {
-
-/// Strokes per separately drawn (and culled) part of a layer.
-constexpr int kChunkStrokes = 64;
 
 /// How far a simplified ribbon may be off when it is built, in device pixels at
 /// device pixel ratio 1. In proportion more on dense screens, whose pixels are

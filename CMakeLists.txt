@@ -974,6 +974,7 @@ endif()
 # Core document architecture
 set(CORE_SOURCES
     source/core/Page.cpp
+    source/core/ContainerFile.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp
@@ -983,6 +984,7 @@ set(CORE_SOURCES
     source/viewport/CanvasSurface.cpp
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
+    source/viewport/ContentLoader.cpp
     source/viewport/ObjectLocator.cpp
     source/viewport/tools/StrokeTiles.cpp
     source/viewport/tools/PanController.cpp
@@ -1710,6 +1712,7 @@ if(SN_GPU_CANVAS)
     target_sources(speedynote PRIVATE
         source/viewport/gpu/SceneBackground.cpp
         source/viewport/gpu/InkRibbon.cpp
+        source/viewport/gpu/InkMesh.cpp
         source/viewport/gpu/GpuCanvasRenderer.cpp
         source/viewport/gpu/GpuCanvasSurface.cpp
         source/viewport/gpu/FramePacer.cpp)

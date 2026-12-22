@@ -38,6 +38,16 @@ public:
         return m_entries.emplace(key, Entry{std::move(value), bytes, m_frame}).first->second.value;
     }
 
+    /// The entry for @p key now takes @p bytes.
+    void resize(const Key& key, qint64 bytes)
+    {
+        const auto it = m_entries.find(key);
+        if (it != m_entries.end()) {
+            m_bytes += bytes - it->second.bytes;
+            it->second.bytes = bytes;
+        }
+    }
+
     void remove(const Key& key)
     {
         const auto it = m_entries.find(key);
