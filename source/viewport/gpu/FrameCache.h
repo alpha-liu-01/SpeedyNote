@@ -18,7 +18,11 @@
 template <typename Key, typename Value>
 class FrameCache {
 public:
-    void nextFrame() { ++m_frame; }
+    void nextFrame()
+    {
+        ++m_frame;
+        m_used = 0;
+    }
 
     /// The entry, marked as used in this frame; null if there is none.
     Value* find(const Key& key)
@@ -27,7 +31,10 @@ public:
         if (it == m_entries.end()) {
             return nullptr;
         }
-        it->second.frame = m_frame;
+        if (it->second.frame != m_frame) {
+            it->second.frame = m_frame;
+            m_used += it->second.bytes;
+        }
         return &it->second.value;
     }
 
@@ -35,6 +42,7 @@ public:
     {
         remove(key);
         m_bytes += bytes;
+        m_used += bytes;
         return m_entries.emplace(key, Entry{std::move(value), bytes, m_frame}).first->second.value;
     }
 
@@ -44,6 +52,7 @@ public:
         const auto it = m_entries.find(key);
         if (it != m_entries.end()) {
             m_bytes += bytes - it->second.bytes;
+            m_used += it->second.frame == m_frame ? bytes - it->second.bytes : 0;
             it->second.bytes = bytes;
         }
     }
@@ -53,6 +62,7 @@ public:
         const auto it = m_entries.find(key);
         if (it != m_entries.end()) {
             m_bytes -= it->second.bytes;
+            m_used -= it->second.frame == m_frame ? it->second.bytes : 0;
             m_entries.erase(it);
         }
     }
@@ -99,9 +109,18 @@ public:
     {
         m_entries.clear();
         m_bytes = 0;
+        m_used = 0;
     }
 
     qint64 bytes() const { return m_bytes; }
+    /// Of the entries that this frame used so far.
+    qint64 usedBytes() const { return m_used; }
+    bool contains(const Key& key) const { return m_entries.count(key) > 0; }
+    bool isUsed(const Key& key) const
+    {
+        const auto it = m_entries.find(key);
+        return it != m_entries.end() && it->second.frame == m_frame;
+    }
     int count() const { return int(m_entries.size()); }
 
 private:
@@ -112,5 +131,6 @@ private:
     };
     std::unordered_map<Key, Entry> m_entries;
     qint64 m_bytes = 0;
+    qint64 m_used = 0;
     quint64 m_frame = 0;
 };

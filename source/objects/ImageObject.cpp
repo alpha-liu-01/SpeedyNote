@@ -183,6 +183,29 @@ void ImageObject::render(QPainter& painter, qreal zoom) const
     }
 }
 
+size_t ImageObject::pictureKey() const
+{
+    // An image is stretched into the size, the sign for a missing one is not
+    return cachedPixmap.isNull()
+        ? qHashMulti(0, size.width(), size.height(), imagePath.isEmpty())
+        : qHash(cachedPixmap.cacheKey());
+}
+
+QRectF ImageObject::pictureBounds() const
+{
+    // The sign for a missing image has a frame, half of it outside
+    const qreal frame = cachedPixmap.isNull() ? 1.0 : 0.0;
+    return boundingRect().adjusted(-frame, -frame, frame, frame);
+}
+
+std::unique_ptr<InsertedObject> ImageObject::pictureCopy() const
+{
+    auto copy = std::make_unique<ImageObject>(imagePath);
+    copyPictureTo(*copy);
+    copy->cachedPixmap = cachedPixmap;
+    return copy;
+}
+
 QJsonObject ImageObject::toJson() const
 {
     return toJsonImpl(true);

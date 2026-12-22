@@ -61,6 +61,9 @@ bool isSolid(const PageBackground::Item& item);
 void appendSolids(const CanvasScene& scene, const SceneContainer& sc,
                   const PageBackground::Item& item, QVector<SolidRect>& out);
 
+/// Whether PageBackground::paintOne() draws @p item, for a texture.
+bool isPainted(const PageBackground::Item& item);
+
 /// An Image item.
 void appendPictures(const CanvasScene& scene, const SceneContainer& sc,
                     const PageBackground::Item& item, QVector<SceneImage>& out);

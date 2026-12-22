@@ -64,7 +64,8 @@ PatternMesh PatternMesh::of(const PageBackground& background)
     for (const PageBackground::Item& item : background.items()) {
         Part part;
         part.firstRun = int(out.mesh.runs.size());
-        if (item.kind != Kind::Image && !SceneBackground::isSolid(item)) {
+        if (item.kind != Kind::Image && !SceneBackground::isSolid(item)
+            && !SceneBackground::isPainted(item)) {
             part.hairline = item.kind != Kind::Dot && item.width <= 0.0;
             const qreal half = part.hairline ? 0.5 : item.width / 2.0;
             QVector<QVector<InkPoint>> ribbons;

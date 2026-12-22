@@ -732,6 +732,45 @@ QString TextBoxObject::anchorAtLocalPoint(const QPointF& localPoint,
 // Rendering
 // ---------------------------------------------------------------------------
 
+size_t TextBoxObject::pictureKey() const
+{
+    return qHashMulti(0, text, fontFamily, fontSize, quint64(fontColor.rgba64()),
+                      quint64(backgroundColor.rgba64()), int(alignment), showBorder,
+                      textLayoutVersion, size.width(), size.height());
+}
+
+QRectF TextBoxObject::pictureBounds() const
+{
+    return boundingRect().adjusted(-1, -1, 1, 1);  // half of the border is outside
+}
+
+void TextBoxObject::copyTextTo(TextBoxObject& copy) const
+{
+    copyPictureTo(copy);
+    copy.text = text;
+    copy.fontFamily = fontFamily;
+    copy.fontSize = fontSize;
+    copy.fontColor = fontColor;
+    copy.backgroundColor = backgroundColor;
+    copy.alignment = alignment;
+    copy.showBorder = showBorder;
+    copy.textLayoutVersion = textLayoutVersion;
+}
+
+std::unique_ptr<InsertedObject> TextBoxObject::pictureCopy() const
+{
+    auto copy = std::make_unique<TextBoxObject>();
+    copyTextTo(*copy);
+    return copy;
+}
+
+void TextBoxObject::prepareLayout() const
+{
+    if (usesCurrentLayout() && !text.isEmpty()) {
+        ensureLayout();
+    }
+}
+
 static Qt::Alignment mapAlignment(TextAlignment a)
 {
     return horizontalAlignment(a);

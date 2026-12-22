@@ -13,8 +13,9 @@
 // cannot fail proves nothing.
 //
 // The scenes of ViewportGoldenTests run too, reduced to what the renderers draw
-// so far: paper, patterns, PDF, ink and the lasso path (ContentRenderer). The
-// whole frame is compared as well, for information only until R4.
+// so far: paper, patterns, PDF, ink, objects and the lasso path
+// (ContentRenderer). The whole frame is compared as well, for information only
+// until all of R4 is there.
 //   SPEEDYNOTE_GPU_TEST_API=gl|vulkan|d3d11|metal   the graphics API
 //   SPEEDYNOTE_GPU_TEST_VALIDATE=1                  Vulkan validation / D3D debug layer
 //   SPEEDYNOTE_GPU_GOLDEN_OUT=<dir>                 frames of failures; with
@@ -25,11 +26,13 @@
 //
 // ============================================================================
 
+#include "../ContentLoader.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
 #include "../../core/PageBackgroundTests.h"
 #include "../../core/ViewportGoldenTests.h"
+#include "../../objects/ObjectPictureTests.h"
 #include "../QPainterCanvasRenderer.h"
 #include "../tools/StrokeTiles.h"
 #include "GpuGoldenCompare.h"
@@ -115,6 +118,11 @@ private:
             scenes.push_back(templateScene(name, zoom, false));
         }
         scenes.push_back(templateScene("template_tiles", 1.0, true));
+        for (const auto& [name, zoom] : {std::pair{"template_text", 1.0},
+                                         std::pair{"template_text_40", 0.4},
+                                         std::pair{"template_text_300", 3.0}}) {
+            scenes.push_back(templateScene(name, zoom, false, true));
+        }
         const size_t firstLayers = scenes.size();
         scenes.push_back(layerScene("layers", 1.0, QPointF(-40, -40)));
         // Two pages next to each other, whose layers share a texture
@@ -125,6 +133,16 @@ private:
             scenes.push_back(tileScene(name, zoom, false));
         }
         scenes.push_back(tileScene("tiles_layer", 1.0, true));
+        for (const auto& [name, zoom] : {std::pair{"objects", 1.0}, std::pair{"objects_40", 0.4},
+                                         std::pair{"objects_160", 1.6},
+                                         std::pair{"objects_300", 3.0}}) {
+            scenes.push_back(objectScene(name, zoom, false));
+        }
+        scenes.push_back(objectScene("objects_tiles", 1.0, true));
+        scenes.push_back(turnedScene("objects_turned", 1.0));
+        scenes.push_back(turnedScene("objects_turned_250", 2.5));
+        scenes.push_back(largeScene("objects_large", 0.4));
+        scenes.push_back(largeScene("objects_large_400", 4.0));
 
         bool ok = true;
         // One renderer for all scenes, as in the app: cached resources must
@@ -164,6 +182,10 @@ private:
         ok &= editTest(canvas);
         ok &= sameAddressTest(canvas);
         ok &= layerTest(canvas);
+        ok &= objectEditTest(canvas);
+        ok &= objectLoadingTest(canvas);
+        ok &= objectLayoutTest(canvas);
+        ok &= objectBudgetTest(canvas);
         ok &= tileEdgeTest(canvas);
         renderer.releaseResources();
         PageBackground::testTemplate = nullptr;
@@ -240,8 +262,7 @@ private:
 
     // ----- The shared scenes, reduced to what is drawn so far -----
 
-    /// Passes on a scene without its objects and overlays, except the lasso
-    /// path. Applied to both sides, so the pictures show the same things.
+    /// Passes on a scene without its overlays, except the lasso path. Applied to both sides, so the pictures show the same things.
     class ContentRenderer final : public CanvasRenderer {
     public:
         explicit ContentRenderer(CanvasRenderer& inner) : m_inner(inner) {}
@@ -250,15 +271,16 @@ private:
             m_scene = scene;
             m_scene.containerOverlays.clear();
             m_scene.documentOverlays.clear();
-            m_scene.excludeSelectedObjects = true;
             for (SceneContainer& sc : m_scene.containers) {
                 sc.overlayBegin = sc.overlayEnd = 0;
+                if (scene.mode == CanvasScene::Mode::Paged) {
+                    // The GPU puts pages on whole pixels (SceneBackground::originPx).
+                    // The reference too, or small text would differ between them.
+                    sc.container.originDoc = scene.pan + SceneBackground::originPx(scene, sc)
+                        / (scene.zoom * scene.devicePixelRatio);
+                }
                 if (!sc.container.content) {
                     continue;
-                }
-                for (const auto& object : sc.container.content->objects) {
-                    m_scene.excludedObjectIds.insert(object->id);
-                    m_scene.excludedObjects.append(object.get());
                 }
                 const QColor paper = scene.mode == CanvasScene::Mode::Paged
                     ? sc.paperColor : sc.container.content->backgroundColor;
@@ -295,6 +317,11 @@ private:
         CanvasScene m_scene;
     };
 
+    /// Into images of the format that windows have, Qt on Windows draws text with
+    /// coloured edges (ClearType). Text in a texture can't have them: they need to
+    /// know what is behind.
+    static constexpr QImage::Format kReferenceFormat = QImage::Format_RGBA8888_Premultiplied;
+
     static bool sharedScenes(OffscreenCanvas& canvas, GpuCanvasRenderer& renderer)
     {
         QTemporaryDir fixtures;
@@ -316,7 +343,7 @@ private:
             view.m_lassoTool->m_selectionBackgroundSnapshot = QPixmap();
             view.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
 
-            QImage reference(whole.size(), QImage::Format_ARGB32_Premultiplied);
+            QImage reference(whole.size(), kReferenceFormat);
             reference.setDevicePixelRatio(whole.devicePixelRatio());
             QPainterCanvasRenderer cpu;
             ContentRenderer content(cpu);
@@ -513,7 +540,7 @@ private:
                 if (state.before) {
                     state.before(*s.view);
                 }
-                QImage reference(s.view->grab().size(), QImage::Format_ARGB32_Premultiplied);
+                QImage reference(s.view->grab().size(), kReferenceFormat);
                 reference.setDevicePixelRatio(s.view->devicePixelRatioF());
                 QPainterCanvasRenderer cpu;
                 PlanRenderer reduced(cpu, [&](const SceneContainer& sc, Plan& plan) {
@@ -624,7 +651,7 @@ private:
             s.view->notifyPdfChanged();
             QFile::remove(changed);
             (void)s.view->grab();
-            QImage reference(after.size(), QImage::Format_ARGB32_Premultiplied);
+            QImage reference(after.size(), kReferenceFormat);
             reference.setDevicePixelRatio(s.view->devicePixelRatioF());
             QPainterCanvasRenderer cpu;
             s.view->renderFrame(cpu, RenderTarget::forPaintDevice(&reference), s.view->rect());
@@ -750,9 +777,23 @@ private:
     }
 
     /// Paper with every kind of item a template can have, under some ink.
-    static Scene templateScene(const char* name, qreal zoom, bool edgeless)
+    /// @p painted: only text and filled shapes, against the CPU renderer's frame,
+    /// because the letters are not those of a larger picture made smaller.
+    /// Otherwise all but the text, against the exact frame: QPainter's thin
+    /// lines are paler where they are slanted.
+    static Scene templateScene(const char* name, qreal zoom, bool edgeless, bool painted = false)
     {
-        PageBackground::testTemplate = PageBackgroundTests::richTemplate;
+        // Told apart by the size, because templates are kept by size
+        constexpr qreal kPaintedWidth = 760;
+        PageBackground::testTemplate = [](const QSizeF& size) {
+            auto items = PageBackgroundTests::richTemplate(size);
+            items.removeIf([&](const PageBackground::Item& item) {
+                return size.width() == kPaintedWidth
+                    ? !SceneBackground::isPainted(item)
+                    : item.kind == PageBackground::Item::Kind::Text;
+            });
+            return items;
+        };
         Scene s{name,
                 Document::createNew(QStringLiteral("GpuGoldenTemplate"),
                                     edgeless ? Document::Mode::Edgeless : Document::Mode::Paged),
@@ -766,14 +807,17 @@ private:
         if (!edgeless) {
             s.doc->addPage();
             for (int p = 0; p < 2; ++p) {  // as in layerScene()
-                s.doc->setPageSize(p, QSizeF(780, 1060));
+                s.doc->setPageSize(p, QSizeF(painted ? kPaintedWidth : 780, 1060));
             }
         }
         s.view = makeView(s.doc.get());
         s.view->setZoomLevel(zoom);
-        s.view->setPanOffset(zoom > 2 ? QPointF(200, 1200) / zoom
+        s.view->setPanOffset(zoom > 2 ? QPointF(200, painted ? 480 : 1200) / zoom
                              : edgeless ? QPointF(-240, -200) : QPointF(-40, -40) / zoom);
-        s.exactReference = true;
+        s.exactReference = !painted;
+        if (painted) {
+            s.reference = contentFrame(*s.view);
+        }
         return s;
     }
 
@@ -926,6 +970,166 @@ private:
         return s;
     }
 
+    // ----- Objects -----
+
+    static InsertedObject* put(Page* page, std::unique_ptr<InsertedObject> object, QPointF at,
+                               int affinity = -1)
+    {
+        InsertedObject* raw = object.get();
+        if (auto* ocr = dynamic_cast<OcrTextObject*>(raw)) {
+            for (auto& word : ocr->wordSegments) {
+                word.boundingRect.translate(at - raw->position);
+                for (QRectF& r : word.charBoundingBoxes) {
+                    r.translate(at - raw->position);
+                }
+            }
+        }
+        raw->position = at;
+        raw->setLayerAffinity(affinity);
+        page->addObject(std::move(object));
+        return raw;
+    }
+
+    static void plainPaper(Page* page)
+    {
+        page->backgroundType = Page::BackgroundType::None;
+        page->backgroundColor = Qt::white;
+    }
+
+    /// The CPU renderer's frame without overlays, pages on whole pixels.
+    static QImage contentFrame(DocumentViewport& view)
+    {
+        QImage frame(view.grab().size(), kReferenceFormat);
+        frame.setDevicePixelRatio(view.devicePixelRatioF());
+        QPainterCanvasRenderer cpu;
+        ContentRenderer content(cpu);
+        view.renderFrame(content, RenderTarget::forPaintDevice(&frame), view.rect());
+        return frame;
+    }
+
+    /// Every kind of object, below, between and above two layers of ink. At places
+    /// that are whole pixels at every scale tested, where the CPU renderer does
+    /// not round an image to one.
+    static Scene objectScene(const char* name, qreal zoom, bool edgeless)
+    {
+        Scene s{name,
+                Document::createNew(QStringLiteral("GpuGoldenObjects"),
+                                    edgeless ? Document::Mode::Edgeless : Document::Mode::Paged),
+                nullptr, {QColor(Qt::white)}};
+        s.doc->defaultBackgroundType = Page::BackgroundType::None;
+        s.doc->defaultBackgroundColor = Qt::white;
+        if (edgeless) {
+            s.doc->addEdgelessLayer(QStringLiteral("Second"));
+        } else {
+            s.doc->setPageSize(0, QSizeF(780, 1060));
+            s.doc->page(0)->addLayer(QStringLiteral("Second"));
+        }
+        // On an edgeless canvas around the corner of four tiles
+        const qreal edge = Document::EDGELESS_TILE_SIZE;
+        const QPointF corner = edgeless ? QPointF(edge - 360, edge - 300) : QPointF(0, 0);
+        int i = 0;
+        for (auto& [what, object] : ObjectPictureTests::samples()) {
+            if (auto* link = dynamic_cast<LinkObject*>(object.get()); link && zoom < 1.0) {
+                // The CPU renderer makes the badge smaller without smoothing
+                link->descriptionUserEdited = false;
+                link->visible = !link->shouldShowIcon();
+            }
+            const QPointF at = corner + QPointF(40 + (i % 3) * 240, 20 + (i / 3) * 160);
+            const QPoint tile(edgeless ? int(at.x() / edge) : 0, edgeless ? int(at.y() / edge) : 0);
+            Page* page = edgeless ? s.doc->getOrCreateTile(tile.x(), tile.y()) : s.doc->page(0);
+            put(page, std::move(object), at - QPointF(tile) * edge, i % 3 - 1);
+            ++i;
+        }
+        Page* page = edgeless ? s.doc->getOrCreateTile(0, 0) : s.doc->page(0);
+        for (int row = 0; row < (edgeless ? 2 : 6); ++row) {  // that is all of the tile
+            const qreal y = 60 + 160 * row;
+            page->layer(row % 2)->addStroke(
+                wave(corner + QPointF(30, y), corner + QPointF(edgeless ? 330 : 750, y), 5,
+                     row % 2 ? QColor(20, 110, 60) : QColor(20, 30, 70)));
+        }
+        // Over each other, added in another order than they are drawn in
+        for (const int z : {3, 1, 2}) {
+            auto image = std::make_unique<ImageObject>();
+            QImage flat(20, 20, QImage::Format_RGB32);
+            flat.fill(QColor::fromHsv(z * 90, 200, 220));
+            image->setPixmap(QPixmap::fromImage(flat));
+            image->size = QSizeF(60, 40);
+            image->zOrder = z;
+            put(page, std::move(image), corner + QPointF(540 + 20 * z, 780 + 15 * z), 1);
+        }
+        if (edgeless) {
+            for (Page* tile : tilesOf(*s.doc)) {
+                plainPaper(tile);
+            }
+        } else {
+            plainPaper(page);
+        }
+        if (edgeless) {
+            s.doc->recalculateMaxObjectExtent();
+        }
+        s.view = makeView(s.doc.get());
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(edgeless ? corner + QPointF(-40, -40) + QPointF(0, 40)
+                             : zoom > 2 ? QPointF(200, 1000) / zoom : QPointF(-40, -40) / zoom);
+        s.reference = contentFrame(*s.view);
+        return s;
+    }
+
+    /// The same kinds, turned.
+    static Scene turnedScene(const char* name, qreal zoom)
+    {
+        Scene s{name, Document::createNew(QStringLiteral("GpuGoldenTurned")), nullptr,
+                {QColor(Qt::white)}};
+        s.doc->setPageSize(0, QSizeF(780, 1060));
+        Page* page = s.doc->page(0);
+        plainPaper(page);
+        // Upside down, text is only comparable by eye: its glyphs are rounded to
+        // whole pixels from the other side
+        const qreal angles[] = {180, -40, 45, 90, -25, 10};
+        int i = 0;
+        for (auto& [what, object] : ObjectPictureTests::samples()) {
+            if (i < 6) {
+                InsertedObject* o =
+                    put(page, std::move(object), QPointF(60 + (i % 3) * 240, 80 + (i / 3) * 220));
+                o->rotation = angles[i++];
+            }
+        }
+        s.view = makeView(s.doc.get());
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(zoom > 2 ? QPointF(80, 160) / zoom : QPointF(-40, -40));
+        s.reference = contentFrame(*s.view);
+        return s;
+    }
+
+    /// An image and a text too large for one texture when seen from close up.
+    static Scene largeScene(const char* name, qreal zoom)
+    {
+        Scene s{name, Document::createNew(QStringLiteral("GpuGoldenLarge")), nullptr,
+                {QColor(Qt::white)}};
+        s.doc->setPageSize(0, QSizeF(1400, 1060));
+        Page* page = s.doc->page(0);
+        plainPaper(page);
+        auto image = std::make_unique<ImageObject>();
+        image->setPixmap(QPixmap::fromImage(
+            ObjectPictureTests::picture(QSize(3601, 2700), true)));
+        image->size = QSizeF(600, 450);
+        put(page, std::move(image), QPointF(40, 20));
+        auto text = std::make_unique<TextBoxObject>();
+        for (int i = 0; i < 24; ++i) {
+            text->text += QStringLiteral("%1. A line of a long text that fills the page, *word* by "
+                                         "word, and goes on until the box ends.\n").arg(i);
+        }
+        text->fontSize = 15;
+        text->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+        text->reflowToWidth(700);
+        put(page, std::move(text), QPointF(660, 20));
+        s.view = makeView(s.doc.get());
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(zoom > 2 ? QPointF(2280, 400) / zoom : QPointF(-40, -40) / zoom);
+        s.reference = contentFrame(*s.view);
+        return s;
+    }
+
     static QVector<Page*> tilesOf(Document& doc)
     {
         QVector<Page*> tiles;
@@ -942,6 +1146,362 @@ private:
                              [&](const RenderTarget& target) {
                                  view.renderFrame(renderer, target, view.rect());
                              });
+    }
+
+    /// Whatever is done to an object, the next frame shows it, and nothing else
+    /// is drawn again.
+    static bool objectEditTest(OffscreenCanvas& canvas)
+    {
+        const Scene scene = objectScene("object_edits", 0.5, false);
+        Page* page = scene.doc->page(0);
+        TextBoxObject* text = nullptr;
+        ImageObject* image = nullptr;
+        LinkObject* dotted = nullptr;
+        for (const auto& object : page->objects) {
+            if (!text && object->type() == QLatin1String("textbox")) {
+                text = static_cast<TextBoxObject*>(object.get());
+            } else if (!image && object->type() == QLatin1String("image")) {
+                image = static_cast<ImageObject*>(object.get());
+            } else if (auto* link = dynamic_cast<LinkObject*>(object.get());
+                       link && link->region.style == HighlightRegion::Style::DottedUnderline) {
+                dotted = link;
+            }
+        }
+        std::unique_ptr<InsertedObject> taken;
+        struct Edit {
+            const char* name;
+            int made;  ///< Pictures drawn for it, at most
+            std::function<void()> apply;
+        };
+        const Edit edits[] = {
+            {"text", 1, [&] { text->text += QStringLiteral(" more"); text->reflowToWidth(220); }},
+            {"text colour", 1, [&] { text->fontColor = Qt::red; }},
+            {"text box moved", 0, [&] { text->position += QPointF(12, 8); }},
+            {"text box turned", 1, [&] { text->rotation = 20; }},
+            {"text box narrower", 1, [&] { text->rotation = 0; text->reflowToWidth(150); }},
+            {"text box hidden", 0, [&] { text->visible = false; }},
+            {"text box shown", 0, [&] { text->visible = true; }},
+            {"text box above the ink", 0, [&] { page->updateObjectAffinity(text->id, 1); }},
+            {"image larger", 1, [&] { image->size *= 1.2; }},
+            {"another image", 1, [&] {
+                 const QSizeF size = image->size;
+                 image->setPixmap(QPixmap::fromImage(
+                     ObjectPictureTests::picture(QSize(90, 90), true)));
+                 image->size = size;
+             }},
+            {"image below another", 0, [&] {
+                 page->updateObjectAffinity(image->id, 0);  // that of the other
+                 image->position += QPointF(190, 0);
+                 image->zOrder = -1;
+             }},
+            {"image above it", 0, [&] { image->zOrder = 50; }},
+            {"highlight colour", 0, [&] { dotted->region.color = QColor(0, 90, 200, 128); }},
+            {"highlight badge", 0, [&] { dotted->descriptionUserEdited = true; }},
+            {"deleted", 0, [&] { taken = page->extractObject(text->id); }},
+            {"back", 0, [&] { page->addObject(std::move(taken)); }},
+            {"layer hidden", 0, [&] { page->layer(0)->visible = false; }},
+        };
+        GpuCanvasRenderer renderer;
+        QImage before = gpuFrame(canvas, renderer, *scene.view);
+        bool ok = true;
+        for (const Edit& e : edits) {
+            const qint64 made = renderer.picturesMadeInFrames();
+            e.apply();
+            const QImage after = gpuFrame(canvas, renderer, *scene.view);
+            const qint64 again = renderer.picturesMadeInFrames() - made;
+            GpuCanvasRenderer fresh;
+            const bool same = GpuGolden::compare(gpuFrame(canvas, fresh, *scene.view), after,
+                                                 {QColor(Qt::white)}).ok();
+            fresh.releaseResources();
+            const bool changed = after != before;
+            if (!same || !changed || again > e.made) {
+                printf("  FAIL object edit: %-16s %s, %s, %lld pictures made (at most %d)\n", e.name,
+                       same ? "right" : "WRONG PICTURE", changed ? "changed" : "NO CHANGE",
+                       (long long)again, e.made);
+                ok = false;
+            }
+            before = after;
+        }
+        if (ok) {
+            printf("  PASS object edits: %d kinds\n", int(std::size(edits)));
+        }
+        renderer.releaseResources();
+        return ok;
+    }
+
+    /// Objects with a background to work in: what comes when, how much a frame
+    /// uploads, what is kept.
+    static bool objectLoadingTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        const auto check = [&ok](bool pass, const char* what) {
+            printf("  %s objects: %s\n", pass ? "PASS" : "FAIL", what);
+            ok &= pass;
+        };
+        const Scene s = largeScene("objects_loading", 0.4);
+        DocumentViewport& view = *s.view;
+        TextBoxObject* text = nullptr;
+        ImageObject* image = nullptr;
+        for (const auto& object : s.doc->page(0)->objects) {
+            text = text ? text : dynamic_cast<TextBoxObject*>(object.get());
+            image = image ? image : dynamic_cast<ImageObject*>(object.get());
+        }
+        GpuCanvasRenderer renderer;
+        std::atomic<int> woken{0};
+        renderer.setBackground([&woken] { ++woken; });
+        const auto draw = [&] { return gpuFrame(canvas, renderer, view); };
+        const auto right = [&](const QImage& frame) {
+            GpuCanvasRenderer fresh;
+            const QImage made = gpuFrame(canvas, fresh, view);
+            fresh.releaseResources();
+            if (frame != made) {
+                const GpuGoldenResult r = GpuGolden::compare(made, frame, {QColor(Qt::white)});
+                printf("       differs: %s\n", qPrintable(r.summary()));
+                keepFrames(made, frame, r, "objects_loading");
+            }
+            return frame == made;
+        };
+        int frames = 0;
+        const auto settle = [&] {
+            QImage frame;
+            QElapsedTimer timer;
+            timer.start();
+            frames = 0;
+            do {
+                QThread::msleep(2);
+                frame = draw();
+                ++frames;
+            } while (timer.elapsed() < 20000
+                     && (renderer.pendingLayers() > 0 || renderer.isPainting()
+                         || renderer.needsFrame()));
+            return frame;
+        };
+
+        (void)draw();
+        const qint64 atOnce = renderer.picturesMadeInFrames();  // the text, being small
+        check(renderer.pendingLayers() + atOnce == 2 && renderer.pendingLayers() >= 1,
+              "no frame waits for a new large one");
+        check(right(settle()) && woken > 0 && renderer.picturesMadeInFrames() == atOnce,
+              "it comes from the background");
+        const qint64 small = renderer.pictureBytes();
+
+        // ----- Zoom -----
+        renderer.setRestMs(60000);
+        const qint64 sizes = renderer.picturesMadeInFrames();
+        int made = 0;
+        woken = 0;
+        for (int i = 0; i <= 60; ++i) {
+            // Not to a scale it gets drawn at on the way: it would stay at that
+            // one, whose glyphs may be rounded to other pixels
+            view.setZoomLevel(0.4 * std::pow(2.1, i / 60.0));
+            (void)draw();
+            QThread::msleep(5);
+        }
+        made = woken;
+        printf("       %d pictures made\n", made);
+        // The text at up to three scales, the image at up to two
+        check(made >= 1 && made <= 5 && renderer.picturesMadeInFrames() == sizes
+                  && renderer.pendingLayers() == 0 && renderer.needsFrame(),
+              "zooming to twice the size makes a new picture only now and then");
+        renderer.setRestMs(0);
+        check(right(settle()), "and at rest there is a sharp one");
+        renderer.setRestMs(100);
+
+        // ----- An edit while the picture is being made -----
+        view.setZoomLevel(4.0);
+        view.setPanOffset(QPointF(2280, 400) / 4.0);
+        const auto redIn = [](const QImage& frame) {
+            int red = 0;
+            for (int y = 0; y < frame.height(); ++y) {
+                for (int x = 0; x < frame.width(); ++x) {
+                    const QRgb p = frame.pixel(x, y);
+                    red += qRed(p) > 150 && qGreen(p) < 80 && qBlue(p) < 80 ? 1 : 0;
+                }
+            }
+            return red;
+        };
+        const int redBefore = redIn(draw());  // the image may have some, too
+        text->fontColor = QColor(200, 0, 0);
+        const int redAfter = redIn(draw());
+        check(redAfter > redBefore + 50, "an edit shows in the next frame, also of a large one");
+        check(right(settle()), "from close up they are as sharp as the CPU draws them");
+        const qint64 large = renderer.pictureBytes();
+
+        // ----- The same image at two sizes -----
+        for (const qreal width : {60.0, 300.0}) {
+            auto other = std::make_unique<ImageObject>();
+            other->setPixmap(image->pixmap());
+            other->size = QSizeF(width, width * 0.75);
+            put(s.doc->page(0), std::move(other), QPointF(width == 60 ? 580 : 600, 110));
+        }
+        const bool settled = right(settle());
+        const int needed = frames;
+        const int jobs = woken;
+        for (int i = 0; i < 150; ++i) {  // longer than anything out of view is kept
+            (void)draw();
+        }
+        check(settled && needed < 200 && !renderer.isPainting() && !renderer.needsFrame()
+                  && woken == jobs,
+              "the same image at three sizes, and then there is nothing left to do");
+        for (int i = 0; i < 2; ++i) {
+            Page* page = s.doc->page(0);
+            page->extractObject(page->objects.back()->id);
+        }
+        (void)settle();
+
+        // ----- Moving -----
+        renderer.setRestMs(60000);
+        const qint64 before = renderer.picturesMadeInFrames();
+        qint64 most = 0;
+        bool holes = false;
+        for (int i = 0; i < 150; ++i) {
+            view.setPanOffset(QPointF(2280 - 14 * i, 400 + 10 * i) / 4.0);
+            (void)draw();
+            QThread::msleep(2);
+            if (i > 1) {  // the first ones may be a jump
+                most = std::max(most, renderer.picturesUploaded());
+                holes |= renderer.pendingLayers() > 0;
+            }
+        }
+        check(most > 0 && most <= GpuCanvasRenderer::pdfPiece(),
+              "a pan uploads one piece per frame");
+        check(!holes && renderer.picturesMadeInFrames() == before,
+              "without a gap, and without drawing in a frame");
+        renderer.setRestMs(100);
+        check(right(settle()), "and ends with the right picture");
+
+        // ----- Memory -----
+        view.setZoomLevel(0.4);
+        view.setPanOffset(QPointF(-100, -100));
+        (void)settle();
+        printf("       %lld KB, %lld KB from close up, then %lld KB\n", (long long)small / 1024,
+               (long long)large / 1024, (long long)renderer.pictureBytes() / 1024);
+        renderer.setPictureBudget(1);
+        (void)settle();
+        check(renderer.pictureBytes() <= small * 5 / 4,
+              "over the budget, what is only for close up is let go");
+        // The same image many times takes no more
+        qint64 one = 0;
+        for (int i = 0; i < 20; ++i) {
+            auto more = std::make_unique<ImageObject>();
+            more->setPixmap(image->pixmap());
+            more->size = QSizeF(60, 45);
+            put(s.doc->page(0), std::move(more), QPointF(40 + 62 * i, 700));
+            if (i == 0) {
+                (void)settle();
+                one = renderer.pictureBytes();
+            }
+        }
+        check(right(settle()) && renderer.pictureBytes() == one,
+              "copies of an image share its texture");
+        (void)draw();
+        const bool kept = renderer.pictureBytes() == one;
+        for (const auto& object : s.doc->page(0)->objects) {
+            object->visible = false;
+        }
+        (void)draw();
+        check(kept && renderer.pictureBytes() == 0,
+              "and only what is in view is kept");
+        renderer.releaseResources();
+        return ok;
+    }
+
+    /// A text whose size follows from fonts this computer doesn't have gets the
+    /// size it needs here, as when the CPU renderer draws it.
+    static bool objectLayoutTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        for (const bool background : {false, true}) {
+            const Scene s = turnedScene("object_layout", 1.0);
+            TextBoxObject* text = nullptr;
+            for (const auto& object : s.doc->page(0)->objects) {
+                text = text ? text : dynamic_cast<TextBoxObject*>(object.get());
+            }
+            text->rotation = 0;
+            text->reflowToWidth(120);
+            const qreal needed = text->size.height();
+            text->size.setHeight(needed - 40);
+            GpuCanvasRenderer renderer;
+            if (background) {
+                renderer.setBackground([] {});
+                text->text += QString(3000, QLatin1Char(' '));  // not one of the small ones
+            }
+            QImage frame;
+            for (int i = 0; i < 400 && (i < 3 || renderer.pendingLayers() > 0
+                                        || renderer.needsFrame() || renderer.isPainting()); ++i) {
+                frame = gpuFrame(canvas, renderer, *s.view);
+                QThread::msleep(background ? 2 : 0);
+            }
+            GpuCanvasRenderer fresh;
+            const bool right = frame == gpuFrame(canvas, fresh, *s.view);
+            fresh.releaseResources();
+            renderer.releaseResources();
+            if (text->size.height() != needed || !right) {
+                printf("  FAIL a text box of the wrong height: %.0f instead of %.0f, %s\n",
+                       text->size.height(), needed, right ? "right" : "WRONG PICTURE");
+                ok = false;
+            }
+        }
+        if (ok) {
+            printf("  PASS a text box of the wrong height gets the one it needs\n");
+        }
+        return ok;
+    }
+
+    /// Pages whose pictures nearly fill the budget: the one that the view comes to
+    /// is ready when it does, instead of the one that it left being kept.
+    static bool objectBudgetTest(OffscreenCanvas& canvas)
+    {
+        const auto doc = Document::createNew(QStringLiteral("GpuGoldenBudget"));
+        while (doc->pageCount() < 5) {
+            doc->addPage();
+        }
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            plainPaper(doc->page(i));
+            auto image = std::make_unique<ImageObject>();
+            image->setPixmap(QPixmap::fromImage(
+                ObjectPictureTests::picture(QSize(800, 900 + i), false)));
+            image->size = image->pixmap().size();
+            put(doc->page(i), std::move(image), QPointF(0, 60));
+        }
+        const auto view = makeView(doc.get());
+        view->m_loader = std::make_unique<ContentLoader>([] {});  // as with a canvas surface
+        view->setZoomLevel(2.0);  // nothing but one page in view
+        GpuCanvasRenderer renderer;
+        renderer.setBackground([] {});
+        const auto show = [&](int page, qreal y = 200) {
+            view->setPanOffset(view->pagePosition(page) + QPointF(0, y));
+            (void)gpuFrame(canvas, renderer, *view);
+            return renderer.pendingLayers() == 0;
+        };
+        const auto settle = [&] {
+            for (int i = 0; i < 1000 && (i < 3 || renderer.pendingLayers() > 0
+                                         || renderer.needsFrame() || renderer.isPainting()); ++i) {
+                (void)gpuFrame(canvas, renderer, *view);
+                QThread::msleep(2);
+            }
+        };
+        (void)show(0);
+        settle();
+        const qint64 one = renderer.pictureBytes() / 2;  // it and the next
+        renderer.setPictureBudget(one * 2 + one / 8);  // for those near the view, 1.6
+        bool ready = one > 4ll * 800 * 900 - 1;
+        for (const int page : {1, 2, 3, 4, 3, 2, 1, 0}) {
+            ready &= show(page);
+            settle();
+            ready &= renderer.pictureBytes() <= one * 2 + one / 8;
+        }
+        // The page's edge is in view before the image on it
+        for (const int page : {1, 2, 3}) {
+            (void)show(page, 40 - view->height() / 2.0);
+            settle();
+            ready &= show(page);
+            settle();
+        }
+        renderer.releaseResources();
+        printf("  %s with room for two pictures, the next one is ready ahead\n",
+               ready ? "PASS" : "FAIL");
+        return ready;
     }
 
     /// A layer's opacity and visibility take effect at once and mesh nothing

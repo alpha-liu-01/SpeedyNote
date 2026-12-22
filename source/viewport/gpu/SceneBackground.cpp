@@ -133,6 +133,12 @@ bool SceneBackground::isSolid(const PageBackground::Item& item)
         || (item.kind == Kind::Line && item.isUpright());
 }
 
+bool SceneBackground::isPainted(const PageBackground::Item& item)
+{
+    using Kind = PageBackground::Item::Kind;
+    return item.kind == Kind::Shape || item.kind == Kind::Text;
+}
+
 void SceneBackground::appendSolids(const CanvasScene& scene, const SceneContainer& sc,
                                    const PageBackground::Item& item, QVector<SolidRect>& out)
 {

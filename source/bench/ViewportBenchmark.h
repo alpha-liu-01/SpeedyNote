@@ -51,7 +51,7 @@ int runScaling(const QString& outDir, const QString& label);
 ///
 /// A spec is "ink" (24 synthetic pages of dense handwriting), "layers" (the same,
 /// half of it in a layer of half opacity), "template" (on isometric dot paper),
-/// "edgeless" (3 x 6 synthetic dense tiles), a .pdf, or a .snb bundle. Per notebook, at 100% and
+/// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles), a .pdf, or a .snb bundle. Per notebook, at 100% and
 /// 300%: a 4 s pan at 1000 logical px/s and a 4 s pinch out to 1.8x and back.
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland

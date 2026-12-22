@@ -144,6 +144,10 @@ public:
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
     bool containsPoint(const QPointF& pt) const override;
+    size_t pictureKey() const override;
+    QRectF pictureBounds() const override;
+    qreal pictureRotation() const override { return 0.0; }
+    std::unique_ptr<InsertedObject> pictureCopy() const override;
     
     // LinkObject-specific methods
     int filledSlotCount() const;
@@ -186,6 +190,12 @@ public:
      * the annotation in the file with no way to reach it.
      */
     bool shouldShowIcon() const;
+    
+    /// Where render() puts the badge at 100 %: on whole units.
+    QRectF drawnIconRect() const { return QRectF(iconRect().topLeft().toPoint(), iconRect().size()); }
+    
+    /// The badge, @p size pixels wide. The last one is kept.
+    QPixmap icon(qreal size) const { return tintedIcon(iconColor, size); }
     
 private:
     /// Paint the highlight rects for the current style.

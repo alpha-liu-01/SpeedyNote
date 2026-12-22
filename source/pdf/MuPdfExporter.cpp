@@ -1625,6 +1625,8 @@ QByteArray backgroundItemOperators(const PageBackground::Item& item, const QColo
         break;
     case Kind::Rect:
     case Kind::Dot:
+    case Kind::Shape:
+    case Kind::Text:
         out = colorOperands(color) + "rg\n";
         break;
     case Kind::Image:
@@ -1632,6 +1634,8 @@ QByteArray backgroundItemOperators(const PageBackground::Item& item, const QColo
     }
     QPainterPath dot;
     dot.addEllipse(item.p1, item.radius, item.radius);
+    const bool filled = item.kind == Kind::Shape || item.kind == Kind::Text;
+    const QPainterPath fill = filled ? item.filledPath() : QPainterPath();
     item.forEach(QRectF(), [&](const QPointF& offset) {
         switch (item.kind) {
         case Kind::Line: {
@@ -1650,6 +1654,19 @@ QByteArray backgroundItemOperators(const PageBackground::Item& item, const QColo
         case Kind::Dot:
             out += pathOperators(dot.translated(offset)) + "f\n";
             break;
+        case Kind::Shape:
+        case Kind::Text: {
+            if (fill.isEmpty()) {
+                break;
+            }
+            const bool text = item.kind == Kind::Text;
+            const QRectF r = item.rect.translated(offset);
+            out += text ? "q " + operands({r.x(), r.y(), r.width(), r.height()}) + "re W n\n"
+                        : QByteArray();
+            out += pathOperators(fill.translated(offset))
+                + (fill.fillRule() == Qt::OddEvenFill ? "f*\n" : "f\n") + (text ? "Q\n" : "");
+            break;
+        }
         case Kind::Image:
             break;
         }

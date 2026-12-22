@@ -25,6 +25,14 @@ public:
 
     QString type() const override { return QStringLiteral("ocr_text"); }
     void render(QPainter& painter, qreal zoom) const override;
+    size_t pictureKey() const override;
+    QRectF pictureBounds() const override;
+    /// Words with places of their own are not turned.
+    qreal pictureRotation() const override
+    {
+        return wordSegments.isEmpty() || ocrLocked ? rotation : 0.0;
+    }
+    std::unique_ptr<InsertedObject> pictureCopy() const override;
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
 

@@ -158,6 +158,10 @@ It can ship before any GPU work.
   so there is one budget. Uploading is slow on weak GPUs (~7 ms per MB on a Mali-T860), so
   the next page's image and the tiles around the view go up ahead of a pan, at most 512 KB
   per frame.
+- **Objects on the GPU (built in R4)** follow the same rules, with a budget of their own (96 MB). Text is drawn by
+  QPainter in the background, at the exact scale of the screen once the zoom rests. Images are uploaded at the halved
+  size that is just larger than on the screen, not with mipmaps: Mesa's driver for the Mali-T860 copies a mipmapped
+  texture when it is first drawn (80-100 ms for 2000 × 1500 pixels).
 - **Export is unaffected.** `MuPdfExporter` keeps its own path.
 
 ## 6. Frame pacing and gestures

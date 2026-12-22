@@ -577,6 +577,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "core/DocumentViewportTests.h"
 #include "ui/ToolbarButtonTests.h"
 #include "objects/LinkObjectTests.h"
+#include "objects/ObjectPictureTests.h"
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
 #include "pdf/PdfTileTests.h"
@@ -1002,6 +1003,8 @@ static int runTests(const QString& testType)
         success = DocumentViewportTests::runUnitTests();
     } else if (testType == "linkobject") {
         success = LinkObjectTests::runAllTests();
+    } else if (testType == "objectpicture") {
+        success = ObjectPictureTests::runAllTests();
     } else if (testType == "textboxobject") {
         success = TextBoxObjectTests::runAllTests();
     } else if (testType == "pdfexporter") {
@@ -1412,6 +1415,8 @@ int main(int argc, char* argv[])
             runButtonVisualTest = true;
         } else if (arg == "--test-linkobject") {
             testToRun = "linkobject";
+        } else if (arg == "--test-objectpicture") {
+            testToRun = "objectpicture";
         } else if (arg == "--test-textboxobject") {
             testToRun = "textboxobject";
         } else if (arg == "--test-pdfexporter") {

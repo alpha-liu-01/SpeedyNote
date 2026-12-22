@@ -15,6 +15,9 @@
 //   Line   from p1 to p2. An upright one ends flat, a slanted one round.
 //   Path   the outline of a QPainterPath: curves, polygons, anything open or
 //          closed. Round ends and corners. Not filled.
+//   Shape  a QPainterPath, filled.
+//   Text   in a rectangle, wrapped at words, cut where it ends. The font's
+//          pixel size is in page units.
 //   Rect   filled.
 //   Dot    filled disc around p1.
 //   Image  a pixmap, scaled into rect.
@@ -32,18 +35,21 @@
 // Colours may be translucent. Where items overlap they blend, but one Path does
 // not blend with itself.
 //
-// Not there yet: filled paths, and text (which would be one). They need a
-// texture on the GPU, which comes with the objects (Task 4.5).
+// On the GPU, Shape and Text are textures, everything else is triangles. A small
+// one that is repeated costs next to nothing; one as large as the page takes as
+// much memory as an image of it, and is made anew after zooming.
 // ============================================================================
 
 #include "Page.h"
 
 #include <QColor>
+#include <QFont>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
+#include <QString>
 #include <QVector>
 
 #include <algorithm>
@@ -56,15 +62,18 @@ class QPainter;
 class PageBackground {
 public:
     struct Item {
-        enum class Kind { Line, Path, Rect, Dot, Image };
+        enum class Kind { Line, Path, Shape, Text, Rect, Dot, Image };
 
         Kind kind = Kind::Line;
         QColor color;
         qreal width = 0.0;         ///< Line and Path; 0: hairline
         QPointF p1, p2;            ///< Line; p1 is a Dot's centre
         qreal radius = 0.0;        ///< Dot
-        QRectF rect;               ///< Rect and Image
-        QPainterPath path;         ///< Path
+        QRectF rect;               ///< Rect, Image and Text
+        QPainterPath path;         ///< Path and Shape
+        QString text;              ///< Text
+        QFont font;
+        Qt::Alignment alignment = Qt::AlignLeft | Qt::AlignTop;
         QPixmap image;             ///< Image
 
         // The item is there columns x rows times, each this much further.
@@ -73,6 +82,9 @@ public:
 
         static Item line(QPointF from, QPointF to, const QColor& color, qreal width = 0.0);
         static Item outline(const QPainterPath& path, const QColor& color, qreal width = 0.0);
+        static Item shape(const QPainterPath& path, const QColor& color);
+        static Item label(const QString& text, const QRectF& rect, const QFont& font,
+                          const QColor& color, Qt::Alignment alignment = Qt::AlignLeft | Qt::AlignTop);
         static Item filled(const QRectF& rect, const QColor& color);
         static Item dot(QPointF centre, qreal radius, const QColor& color);
         static Item picture(const QPixmap& image, const QRectF& rect);
@@ -82,6 +94,9 @@ public:
         bool isUpright() const { return p1.x() == p2.x() || p1.y() == p2.y(); }  ///< Line
         /// What the first one covers, a hairline having no width.
         QRectF bounds() const;
+
+        /// Shape and Text: what is filled, the letters as outlines.
+        QPainterPath filledPath() const;
 
         /// Calls @p f with the offset of each one that may show in @p view
         /// (page units; null: everything), row by row.
@@ -149,6 +164,10 @@ public:
      */
     void paint(QPainter& painter, const QPointF& topLeft, qreal hairline,
                const QRectF& view = QRectF()) const;
+
+    /// The first of item number @p index where it is on the page, in page units.
+    /// Shape and Text only. Any thread.
+    void paintOne(QPainter& painter, int index) const;
 
     /// Fills @p rect with @p paper and draws the background of @p style on it.
     static void paintPaper(QPainter& painter, const QRectF& rect, const QColor& paper,

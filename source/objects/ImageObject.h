@@ -76,6 +76,13 @@ public:
      */
     void loadFromJson(const QJsonObject& obj) override;
     
+    /// The image itself is not in it: see pixmap(), which has a key of its own.
+    size_t pictureKey() const override;
+    QRectF pictureBounds() const override;
+    /// The sign for a missing one is not turned.
+    qreal pictureRotation() const override { return isLoaded() ? rotation : 0.0; }
+    std::unique_ptr<InsertedObject> pictureCopy() const override;
+    
     // ===== Asset Management Overrides (Phase O2.C) =====
     
     /**

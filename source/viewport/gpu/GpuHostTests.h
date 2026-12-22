@@ -14,6 +14,7 @@
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
+#include "../../objects/ObjectPictureTests.h"
 #include "GpuGoldenCompare.h"
 #include "GpuCanvasRenderer.h"
 #include "../../bench/SyntheticInk.h"
@@ -47,6 +48,7 @@ public:
         testSurface();
         testLoading();
         testPdfPan();
+        testObjectPan();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -610,6 +612,109 @@ private:
         pump(300);
         check(*idle == 0 && PdfTileCache::instance().stats().rendered == rendered,
               "and then neither the GPU nor the PDF threads have work");
+    }
+
+    /// A pan over pages with images and text boxes that are still on disk: each is
+    /// there before its page comes into view, and no frame makes one or uploads
+    /// more than a piece.
+    static void testObjectPan()
+    {
+        printf(" objects\n");
+        QTemporaryDir dir;
+        const QString bundle = dir.filePath(QStringLiteral("objects.snb"));
+        {
+            auto doc = Document::createNew(QStringLiteral("GpuHostObjects"));
+            while (doc->pageCount() < 8) {
+                doc->addPage();
+            }
+            for (int i = 0; i < doc->pageCount(); ++i) {
+                Page* page = doc->page(i);
+                page->backgroundType = Page::BackgroundType::None;
+                QImage picture = ObjectPictureTests::picture(QSize(1600, 1000), false);
+                QPainter(&picture).fillRect(0, 0, 100, 100, QColor::fromHsv(i * 45, 255, 200));
+                auto image = std::make_unique<ImageObject>();
+                image->setPixmap(QPixmap::fromImage(picture));
+                image->position = QPointF(40, 40);
+                image->size = QSizeF(640, 400);
+                page->addObject(std::move(image));
+                auto text = std::make_unique<TextBoxObject>();
+                for (int line = 0; line < 20; ++line) {
+                    text->text += QStringLiteral("%1. A *line* on page %2\n").arg(line + 1).arg(i);
+                }
+                text->fontSize = 16;
+                text->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+                text->reflowToWidth(600);
+                text->position = QPointF(40, 480);
+                page->addObject(std::move(text));
+                doc->markPageDirty(i);
+            }
+            check(doc->saveBundle(bundle), "a notebook on disk");
+        }
+        const std::unique_ptr<Document> doc = Document::loadBundle(bundle);
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        bool panning = false;
+        int frames = 0, withGaps = 0;
+        qint64 most = 0, uploaded = 0;
+        view->m_surface->onFrame = [&, draw = view->m_surface->onFrame](const RenderTarget& t) {
+            draw(t);
+            if (panning) {
+                ++frames;
+                withGaps += gpu.pendingLayers() > 0 ? 1 : 0;
+                most = std::max(most, gpu.picturesUploaded());
+                uploaded += gpu.picturesUploaded();
+            }
+        };
+        layout->addWidget(view);
+        window.show();
+        const auto settle = [&] {
+            QElapsedTimer t;
+            t.start();
+            do {
+                pump(100);
+            } while (t.elapsed() < 8000
+                     && (!view->m_loader->idle() || gpu.pendingLayers() > 0 || gpu.isPainting()
+                         || gpu.needsFrame()));
+        };
+        settle();
+        const qint64 made = gpu.picturesMadeInFrames();
+        panning = true;
+        view->beginPanGesture();
+        const qreal target = view->pagePosition(5).y();
+        for (int i = 0; i < 200; ++i) {
+            view->updatePanGesture(QPointF(0, target / 200));
+            pump(12);
+        }
+        panning = false;
+        view->endPanGesture();
+        printf("       %d frames, %d with something missing, %lld KB uploaded, at most %lld KB in "
+               "one\n",
+               frames, withGaps, (long long)uploaded / 1024, (long long)most / 1024);
+        check(view->visiblePages().last() >= 5 && uploaded > 3 * (800 * 500 * 4),
+              "the pan reached objects that were not on the GPU");
+        check(most <= GpuCanvasRenderer::pdfPiece(), "no frame of it uploaded more than a piece");
+        check(gpu.picturesMadeInFrames() == made, "none drew one");
+        check(withGaps == 0, "and none lacked one");
+        settle();
+        const QImage shown = surfaceFrame(*view);
+        GpuCanvasRenderer fresh;
+        check(shown == freshFrame(*view, fresh), "in the end the picture is the one made all at once");
+        pump(200);
+        const auto idle = countFrames(*view);
+        pump(300);
+        check(*idle == 0, "and then there is nothing left to do");
     }
 
     /// What the view's surface would show with a renderer that knows nothing yet

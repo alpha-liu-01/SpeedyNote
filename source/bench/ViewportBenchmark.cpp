@@ -15,6 +15,9 @@
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/MuPdfLocks.h"
 #include "../layers/VectorLayer.h"
+#include "../objects/ImageObject.h"
+#include "../objects/LinkObject.h"
+#include "../objects/TextBoxObject.h"
 #include "../strokes/VectorStroke.h"
 #include "WaylandPresentation.h"
 
@@ -26,10 +29,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineF>
+#include <QLinearGradient>
+#include <QPainter>
 #include <QPixmap>
 #include <QRandomGenerator>
 #include <QScreen>
@@ -1384,9 +1390,69 @@ QVector<PageBackground::Item> dotPaper(const QSizeF& size)
     return items;
 }
 
+/// A 3 megapixel image, 30 lines of text, two highlights and some handwriting.
+void addPanObjects(Page* page, int number)
+{
+    static QHash<int, QImage> pictures;  // few, because writing them takes longest
+    QImage& picture = pictures[number % 4];
+    if (picture.isNull()) {
+        picture = QImage(2000, 1500, QImage::Format_RGB32);
+        QPainter p(&picture);
+        QLinearGradient sky(0, 0, 2000, 1500);
+        sky.setColorAt(0, QColor::fromHsv(number * 80, 120, 240));
+        sky.setColorAt(1, QColor::fromHsv(number * 80 + 40, 200, 90));
+        p.fillRect(picture.rect(), sky);
+        p.setRenderHint(QPainter::Antialiasing);
+        for (int i = 0; i < 60; ++i) {
+            p.setPen(QPen(QColor::fromHsv((i * 37) % 360, 160, 200), 4));
+            p.drawEllipse(QPointF(1000, 750), 20.0 + 14 * i, 12.0 + 11 * i);
+        }
+    }
+    auto image = std::make_unique<ImageObject>();
+    image->setPixmap(QPixmap::fromImage(picture));
+    image->position = QPointF(60, 60);
+    image->size = QSizeF(560, 420);
+    page->addObject(std::move(image));
+    auto text = std::make_unique<TextBoxObject>();
+    for (int i = 0; i < 30; ++i) {
+        text->text += QStringLiteral("%1. Some **notes** about page %2, a line of text\n")
+                          .arg(i + 1).arg(number + 1);
+    }
+    text->fontSize = 14;
+    text->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+    text->reflowToWidth(560);
+    text->position = QPointF(60, 500);
+    page->addObject(std::move(text));
+    for (const HighlightRegion::Style style :
+         {HighlightRegion::Style::Cover, HighlightRegion::Style::DottedUnderline}) {
+        auto link = std::make_unique<LinkObject>();
+        const qreal y = style == HighlightRegion::Style::Cover ? 520 : 620;
+        link->setRegionFromPageRects({QRectF(80, y, 500, 18), QRectF(80, y + 20, 300, 18)});
+        link->region.style = style;
+        link->region.color = QColor(255, 200, 0, HighlightRegion::DEFAULT_OPACITY);
+        link->descriptionUserEdited = true;
+        page->addObject(std::move(link));
+    }
+    for (int row = 0; row < 12; ++row) {
+        VectorStroke stroke;
+        stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        stroke.color = QColor(20, 30, 70);
+        stroke.baseThickness = 2.2;
+        for (int k = 0; k < 200; ++k) {
+            StrokePoint pt;
+            pt.pos = QPointF(60 + 3 * k, 80 + 80 * row + 8 * std::sin(k * 0.5));
+            pt.pressure = 0.7;
+            stroke.points.append(pt);
+        }
+        stroke.updateBoundingBox();
+        page->activeLayer()->addStroke(stroke);
+    }
+}
+
 /// "ink": 24 lined pages of dense handwriting. "layers": the same, with every
 /// other stroke in a layer of half opacity. "template": the same as "ink" on
-/// isometric dot paper. "edgeless": 3 x 6 dense tiles.
+/// isometric dot paper. "objects": a large image, a long text box, highlights and
+/// a little ink on each page. "edgeless": 3 x 6 dense tiles.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
@@ -1402,6 +1468,11 @@ QString buildPanNotebook(const QString& root, const QString& kind)
             Page* page = doc->page(i);
             page->backgroundType = kind == QLatin1String("template")
                 ? Page::BackgroundType::Custom : Page::BackgroundType::Lines;
+            if (kind == QLatin1String("objects")) {
+                addPanObjects(page, i);
+                doc->markPageDirty(i);
+                continue;
+            }
             SyntheticInk::fill(page, rng, doc->pageSizeAt(i));
             if (kind == QLatin1String("layers")) {
                 const QVector<VectorStroke> strokes = page->layer(0)->strokes();
@@ -1715,7 +1786,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         QString name = spec;
         PageBackground::testTemplate = spec == QLatin1String("template") ? dotPaper : nullptr;
         const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
-            || spec == QLatin1String("template")
+            || spec == QLatin1String("template") || spec == QLatin1String("objects")
             || spec == QLatin1String("edgeless");
         if (synthetic) {
             QElapsedTimer t;

@@ -6,9 +6,13 @@
 
 #include "Document.h"
 
+#include <QFontMetricsF>
+#include <QGlyphRun>
 #include <QMutex>
 #include <QPainter>
 #include <QPen>
+#include <QRawFont>
+#include <QTextLayout>
 
 #include <atomic>
 #include <list>
@@ -105,6 +109,29 @@ PageBackground::Item PageBackground::Item::outline(const QPainterPath& path, con
     return item;
 }
 
+PageBackground::Item PageBackground::Item::shape(const QPainterPath& path, const QColor& color)
+{
+    Item item;
+    item.kind = Kind::Shape;
+    item.path = path;
+    item.color = color;
+    return item;
+}
+
+PageBackground::Item PageBackground::Item::label(const QString& text, const QRectF& rect,
+                                                 const QFont& font, const QColor& color,
+                                                 Qt::Alignment alignment)
+{
+    Item item;
+    item.kind = Kind::Text;
+    item.text = text;
+    item.rect = rect;
+    item.font = font;
+    item.color = color;
+    item.alignment = alignment;
+    return item;
+}
+
 PageBackground::Item PageBackground::Item::filled(const QRectF& rect, const QColor& color)
 {
     Item item;
@@ -154,13 +181,53 @@ QRectF PageBackground::Item::bounds() const
             .adjusted(-half, -half, half, half);
     case Kind::Path:
         return path.boundingRect().adjusted(-half, -half, half, half);
+    case Kind::Shape:
+        return path.boundingRect();
     case Kind::Dot:
         return QRectF(p1.x() - radius, p1.y() - radius, 2 * radius, 2 * radius);
+    case Kind::Text:
     case Kind::Rect:
     case Kind::Image:
         break;
     }
     return rect;
+}
+
+QPainterPath PageBackground::Item::filledPath() const
+{
+    if (kind != Kind::Text) {
+        return path;
+    }
+    // Lines where QPainter::drawText() puts them
+    QTextLayout layout(QString(text).replace(QLatin1Char('\n'), QChar::LineSeparator), font);
+    QTextOption option(alignment & Qt::AlignHorizontal_Mask);
+    option.setWrapMode(QTextOption::WordWrap);
+    layout.setTextOption(option);
+    const qreal leading = QFontMetricsF(font).leading();
+    qreal height = -leading;
+    layout.beginLayout();
+    for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+        line.setLineWidth(rect.width());
+        height += leading;
+        line.setPosition(QPointF(0, height));
+        height += line.height();
+    }
+    layout.endLayout();
+    const qreal spare = rect.height() - height;
+    const QPointF at = rect.topLeft()
+        + QPointF(0, alignment & Qt::AlignBottom    ? spare
+                      : alignment & Qt::AlignVCenter ? spare / 2.0 : 0.0);
+    QPainterPath out;
+    out.setFillRule(Qt::WindingFill);
+    for (const QGlyphRun& run : layout.glyphRuns()) {
+        const QRawFont raw = run.rawFont();
+        const QList<quint32> glyphs = run.glyphIndexes();
+        const QList<QPointF> positions = run.positions();
+        for (qsizetype i = 0; i < glyphs.size(); ++i) {
+            out.addPath(raw.pathForGlyph(glyphs.at(i)).translated(at + positions.at(i)));
+        }
+    }
+    return out;
 }
 
 // ============================================================================
@@ -232,6 +299,33 @@ std::shared_ptr<const PageBackground> PageBackground::of(const Style& style, con
 // QPainter
 // ============================================================================
 
+namespace {
+
+/// Shape and Text.
+void paintAt(QPainter& painter, const PageBackground::Item& item, const QPointF& offset)
+{
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    if (item.kind == PageBackground::Item::Kind::Shape) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(item.color);
+        painter.drawPath(item.path.translated(offset));  // of its own: any thread
+        return;
+    }
+    const QFont font = painter.font();
+    painter.setPen(item.color);
+    painter.setFont(item.font);
+    painter.drawText(item.rect.translated(offset), int(item.alignment) | Qt::TextWordWrap,
+                     item.text);
+    painter.setFont(font);
+}
+
+} // namespace
+
+void PageBackground::paintOne(QPainter& painter, int index) const
+{
+    paintAt(painter, m_items.at(index), QPointF(0, 0));
+}
+
 void PageBackground::paint(QPainter& painter, const QPointF& topLeft, qreal hairline,
                            const QRectF& view) const
 {
@@ -272,6 +366,12 @@ void PageBackground::paint(QPainter& painter, const QPointF& topLeft, qreal hair
             painter.setBrush(Qt::NoBrush);
             item.forEach(shown, [&](const QPointF& offset) {
                 painter.drawPath(item.path.translated(topLeft + offset));
+            });
+            break;
+        case Item::Kind::Shape:
+        case Item::Kind::Text:
+            item.forEach(shown, [&](const QPointF& offset) {
+                paintAt(painter, item, topLeft + offset);
             });
             break;
         case Item::Kind::Rect:

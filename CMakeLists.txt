@@ -1715,7 +1715,9 @@ if(SN_GPU_CANVAS)
         source/viewport/gpu/InkRibbon.cpp
         source/viewport/gpu/InkMesh.cpp
         source/viewport/gpu/PatternMesh.cpp
+        source/viewport/gpu/PictureSource.cpp
         source/viewport/gpu/GpuCanvasRenderer.cpp
+        source/viewport/gpu/GpuCanvasPictures.cpp
         source/viewport/gpu/GpuCanvasSurface.cpp
         source/viewport/gpu/FramePacer.cpp)
     qt_add_shaders(speedynote "gpu_canvas_shaders"
@@ -1728,6 +1730,8 @@ if(SN_GPU_CANVAS)
             source/viewport/gpu/shaders/flat.frag
             source/viewport/gpu/shaders/image.vert
             source/viewport/gpu/shaders/image.frag
+            source/viewport/gpu/shaders/picture.vert
+            source/viewport/gpu/shaders/picture.frag
             source/viewport/gpu/shaders/layer.vert
             source/viewport/gpu/shaders/layer.frag
             source/viewport/gpu/shaders/ink.vert

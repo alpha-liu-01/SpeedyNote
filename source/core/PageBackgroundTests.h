@@ -46,6 +46,30 @@ inline QVector<PageBackground::Item> richTemplate(const QSizeF& size)
     rings.addEllipse(QPointF(280, 700), 60, 60);
     rings.addEllipse(QPointF(340, 700), 60, 60);
     items << Item::outline(rings, QColor(0, 0, 0, 110), 16.0);
+    // A shape with a hole, half translucent, and a small one many times
+    QPainterPath star;
+    for (int i = 0; i < 5; ++i) {
+        const qreal angle = i * 4 * 3.14159265358979 / 5;
+        const QPointF p(500 + 70 * std::sin(angle), 710 - 70 * std::cos(angle));
+        i == 0 ? star.moveTo(p) : star.lineTo(p);
+    }
+    star.closeSubpath();
+    items << Item::shape(star, QColor(230, 150, 0, 150));
+    QPainterPath arrow;
+    arrow.addPolygon(QPolygonF({{170, 300}, {180, 306}, {170, 312}, {170, 300}}));
+    items << Item::shape(arrow, QColor(0, 110, 60)).repeated(1, 0, 6, 20);
+    QFont font;
+    font.setPixelSize(22);
+    items << Item::label(QStringLiteral("A title in the template"), QRectF(200, 6, 400, 30), font,
+                         QColor(40, 40, 120), Qt::AlignCenter);
+    font.setPixelSize(12);
+    items << Item::label(QStringLiteral("Several lines\nof text, wrapped at words"),
+                         QRectF(420, 220, 110, 90), font, Qt::black, Qt::AlignRight | Qt::AlignBottom);
+    items << Item::label(QStringLiteral("Date:"), QRectF(8, 200, 140, 20), font, Qt::black)
+                 .repeated(1, 0, 4, 100);
+    // Reaches over the paper's edge, which ends it
+    items << Item::label(QStringLiteral("Over the edge of the paper"), QRectF(w - 120, 830, 240, 20),
+                         font, Qt::black);
     return items;
 }
 
@@ -160,6 +184,16 @@ inline bool runAllTests()
             darkest = std::min(darkest, at(x, y).red());
         }
     }
+    check(at(500, 660).red() > at(500, 660).blue() + 60 && at(500, 710) == QColor(Qt::gray)
+              && at(173, 306) == QColor(0, 110, 60) && at(173, 406) == QColor(0, 110, 60),
+          "shapes are filled, except for their holes");
+    int written = 0;
+    for (int x = 8; x < 60; ++x) {
+        for (int y = 300; y < 320; ++y) {
+            written += at(x, y).value() < 100 ? 1 : 0;
+        }
+    }
+    check(written > 20, "and text is there each time it is repeated");
     check(darkest >= at(280, 640).red() - 1, "a path does not blend with itself");
 
     // ----- Repeats -----
