@@ -104,8 +104,14 @@ struct SnapshotFrame {
     bool active() const { return pixmap != nullptr; }
 };
 
-/// The stroke being drawn, from the live-stroke cache.
+/// The stroke being drawn: from the live-stroke cache, or the stroke itself for a
+/// renderer that takes overlays as geometry (CanvasRenderer::wantsOverlayPixmaps).
 struct LiveStroke {
+    const VectorStroke* stroke = nullptr;  ///< Not owned; alive for the frame
+    QTransform toViewport;                 ///< From its points to logical pixels
+    /// Near its points: where the page or tile begins that it was started on.
+    QPointF base;
+
     const QPixmap* cache = nullptr;  ///< Viewport-sized; not owned
     qreal opacity = 1.0;             ///< Stroke alpha, applied once at blit
     /// End cap: a disc at the newest point, drawn in the cache's own mapping.
@@ -115,7 +121,7 @@ struct LiveStroke {
     qreal endCapRadius = 0.0;
     QColor endCapColor;
 
-    bool active() const { return cache != nullptr; }
+    bool active() const { return cache || stroke; }
 };
 
 struct CanvasScene {

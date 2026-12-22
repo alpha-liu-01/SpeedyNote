@@ -9,12 +9,14 @@
 #include <algorithm>
 #include <cmath>
 
-namespace {
-
-/// One stroke as a triangle strip. The first and last vertex are doubled, so
-/// strokes that follow each other in the buffer make one strip.
-void appendStroke(const QVector<InkPoint>& ribbon, const QColor& color, QVector<InkVertex>& out)
+/// The first and last vertex are doubled, so strokes that follow each other in the
+/// buffer make one strip.
+void InkMesh::appendRibbon(const InkPoint* ribbon, int count, const QColor& color, bool starts,
+                           bool ends, QVector<InkVertex>& out)
 {
+    if (count <= 0) {
+        return;
+    }
     const float alpha = color.alphaF();
     const auto byte = [alpha](float c) { return quint8(std::lround(c * alpha * 255.0f)); };
     InkVertex v;
@@ -37,18 +39,21 @@ void appendStroke(const QVector<InkPoint>& ribbon, const QColor& color, QVector<
     };
     const auto tangent = [](const InkPoint& p) { return QPointF(p.normal.y(), -p.normal.x()); };
 
-    const qsizetype start = out.size();
-    out.append(v);  // the doubled first vertex, filled in below
-    pair(ribbon.first(), -tangent(ribbon.first()), 3.0f);
-    for (const InkPoint& p : ribbon) {
-        pair(p, QPointF(), 1.0f);
+    const InkPoint& last = ribbon[count - 1];
+    if (starts) {
+        const qsizetype start = out.size();
+        out.append(v);  // the doubled first vertex, filled in below
+        pair(ribbon[0], -tangent(ribbon[0]), 3.0f);
+        out[start] = out[start + 1];
     }
-    pair(ribbon.last(), tangent(ribbon.last()), 3.0f);
-    out[start] = out[start + 1];
-    out.append(InkVertex(out.last()));
+    for (int i = 0; i < count; ++i) {
+        pair(ribbon[i], QPointF(), 1.0f);
+    }
+    if (ends) {
+        pair(last, tangent(last), 3.0f);
+        out.append(InkVertex(out.last()));
+    }
 }
-
-} // namespace
 
 void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, qreal tolerance)
 {
@@ -77,7 +82,7 @@ void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, q
         ++run.strokes;
         InkRibbon::build(stroke, tolerance, ribbon);
         if (!ribbon.isEmpty()) {
-            appendStroke(ribbon, stroke.color, vertices);
+            appendRibbon(ribbon.constData(), int(ribbon.size()), stroke.color, true, true, vertices);
             run.count = quint32(vertices.size()) - run.first;
             run.bounds |= InkRibbon::bounds(stroke);
         }
@@ -98,7 +103,7 @@ void InkMesh::appendRibbon(const QVector<InkPoint>& ribbon, const QColor& color,
     }
     Run& run = runs.last();
     ++run.strokes;
-    appendStroke(ribbon, color, vertices);
+    appendRibbon(ribbon.constData(), int(ribbon.size()), color, true, true, vertices);
     run.count = quint32(vertices.size()) - run.first;
     for (const InkPoint& p : ribbon) {
         const qreal w = p.halfWidth;

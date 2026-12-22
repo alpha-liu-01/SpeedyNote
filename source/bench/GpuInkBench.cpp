@@ -26,6 +26,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -284,6 +285,7 @@ private:
     public:
         CanvasRenderer* inner = nullptr;
         OverlayList items;
+        LiveStroke live;
         void beginFrame(const CanvasScene& s, const RenderTarget& t) override
         {
             inner->beginFrame(s, t);
@@ -299,7 +301,13 @@ private:
             inner->drawContainers(scene);
         }
         void drawLiveStroke(const LiveStroke&) override {}
-        void drawOverlays(const OverlayList&) override { inner->drawOverlays(items); }
+        void drawOverlays(const OverlayList&) override
+        {
+            if (live.active()) {
+                inner->drawLiveStroke(live);
+            }
+            inner->drawOverlays(items);
+        }
         void endFrame() override { inner->endFrame(); }
         bool supportsSnapshots() const override { return false; }
         bool wantsOverlayPixmaps() const override { return false; }
@@ -354,6 +362,8 @@ private:
             const char* what;
             int strokes;
             std::function<OverlayList(int)> items;
+            int live = 0;  ///< Points of a stroke being drawn
+            QColor colour = Qt::black;
         };
         const Case cases[] = {
             {"lasso path of 200 points", 0, [&](int i) { return lasso(i, 200); }},
@@ -366,6 +376,10 @@ private:
             {"text selected on the whole page", 0, highlights},
             {"selection at rest", 500, [&](int) { return selection(0); }},
             {"selection being turned", 500, [&](int i) { return selection(i); }},
+            {"writing, 100 points", 1, [](int) { return OverlayList(); }, 100},
+            {"writing, 3000 points", 1, [](int) { return OverlayList(); }, 3000},
+            {"marker, 3000 points", 1, [](int) { return OverlayList(); }, 3000,
+             QColor(255, 200, 0, 128)},
         };
         for (const Renderer& r : renderers(false)) {
             panCost(*view, r);  // until the GPU's clock has settled
@@ -374,9 +388,24 @@ private:
                 path.clear();
                 WithOverlays with;
                 with.inner = r.renderer.get();
+                VectorStroke stroke;
+                stroke.id = QLatin1String(c.what);
+                stroke.color = c.colour;
+                stroke.baseThickness = c.colour.alpha() < 255 ? 24.0 : 3.0;
                 QVector<Cost> costs;
                 for (int i = 0; i < kWarmUp + 24; ++i) {
                     with.items = c.items(i);
+                    while (c.live && stroke.points.size() < c.live + 4 * i) {  // at 240 Hz
+                        const qreal at = stroke.points.size();
+                        StrokePoint p;
+                        p.pos = QPointF(100 + std::fmod(at * 0.6, size.width() - 200)
+                                            + 20 * std::sin(at * 0.15),
+                                        120 + 90 * std::floor(at * 0.6 / (size.width() - 200))
+                                            + 30 * std::cos(at * 0.15));
+                        p.pressure = 0.7 + 0.3 * std::sin(at * 0.05);
+                        stroke.points.append(p);
+                    }
+                    with.live.stroke = c.live ? &stroke : nullptr;
                     const Cost cost = drawFrame(*view, r.gpu, with);
                     if (i >= kWarmUp) {
                         costs.append(cost);

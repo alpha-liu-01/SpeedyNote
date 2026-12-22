@@ -39,12 +39,19 @@ bool isStraight(const QVector<InkPoint>& points, int a, int b, qreal tolerance)
 
 } // namespace
 
-void InkRibbon::build(const VectorStroke& stroke, qreal tolerance, QVector<InkPoint>& out)
+void InkRibbon::build(const VectorStroke& stroke, qreal tolerance, QVector<InkPoint>& out,
+                      int first, QVector<int>* places)
 {
     out.clear();
+    if (places) {
+        places->clear();
+    }
     const VectorLayer::StrokePolygonResult shape = VectorLayer::buildStrokePolygon(stroke);
     if (shape.isSinglePoint) {
         out.append({shape.startCapCenter, QPointF(0, 1), shape.startCapRadius});
+        if (places) {
+            places->append(0);
+        }
         return;
     }
 
@@ -64,11 +71,14 @@ void InkRibbon::build(const VectorStroke& stroke, qreal tolerance, QVector<InkPo
     // Greedy: keep a point only where a straight piece can't go on. The look-back
     // is bounded, so this is O(points).
     constexpr int kMaxSkip = 16;
-    int kept = 0;
-    for (int i = 0; i < count; ++i) {
-        if (i == 0 || i == count - 1 || i + 1 - kept > kMaxSkip
+    int kept = first;
+    for (int i = first; i < count; ++i) {
+        if (i == first || i == count - 1 || i + 1 - kept > kMaxSkip
             || !isStraight(all, kept, i + 1, tolerance)) {
             out.append(all[i]);
+            if (places) {
+                places->append(i);
+            }
             kept = i;
         }
     }

@@ -52,6 +52,7 @@ public:
         testPdfPan();
         testObjectPan();
         testLasso();
+        testWriting();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -840,6 +841,103 @@ private:
         pump();
         check(!lasso.hasSelection() && std::abs(count(below, Qt::black) - black) <= black / 20,
               "put down, they are where they were shown");
+    }
+
+    /// A pen that writes: every frame shows how far it got, and stays cheap.
+    static void testWriting()
+    {
+        printf(" writing\n");
+        const std::unique_ptr<Document> doc = paperDocument();
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        layout->addWidget(view);
+        window.show();
+        pump(300);
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        view->setZoomLevel(1.0);
+        view->setPanOffset(QPointF(0, 0));
+        view->setCurrentTool(ToolType::Pen);
+        view->m_penTool->setPenColor(Qt::black);
+        view->m_penTool->setPenThickness(8.0);
+        pump();
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        const auto pen = [&](PointerEvent::Type type, const QPointF& onPage) {
+            PointerEvent pe;
+            pe.type = type;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = view->pageToViewport(0, onPage);
+            pe.button = Qt::LeftButton;
+            pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+            pe.pressure = 1.0;
+            pe.pageHit = view->viewportToPage(pe.viewportPos);
+            view->handlePointerEvent(pe);
+        };
+        const auto place = [](int i) { return QPointF(60 + i, 200 + 80 * std::sin(i * 0.05)); };
+        const auto isInk = [&](const QImage& frame, const QPointF& onPage) {
+            const QPointF px = view->pageToViewport(0, onPage) * view->devicePixelRatioF();
+            return frame.pixelColor(px.toPoint()).lightness() < 60;
+        };
+
+        qint64 most = 0;
+        const auto frames = std::make_shared<int>(0);
+        const auto draw = view->m_surface->onFrame;
+        view->m_surface->onFrame = [&, frames](const RenderTarget& target) {
+            draw(target);
+            ++*frames;
+            most = std::max(most, gpu.liveUploaded());
+        };
+        const int before = *frames;
+        bool follows = true;
+        pen(PointerEvent::Press, place(0));
+        for (int i = 2; i <= 500; i += 2) {
+            pen(PointerEvent::Move, place(i));
+            if (i % 100) {
+                pump(2);
+                continue;
+            }
+            const int shown = *frames;
+            for (int k = 0; k < 100 && *frames == shown; ++k) {
+                pump(5);
+            }
+            const QImage frame = surfaceFrame(*view);
+            follows &= isInk(frame, place(i)) && isInk(frame, place(i / 2)) && isInk(frame, place(4))
+                && !isInk(frame, place(i + 20));
+        }
+        check(follows, "the stroke reaches as far as the pen");
+        check(*frames - before > 20, "in frames of its own");
+        check(most > 0 && most <= 16'000, "each of which uploads no more than its end");
+        check(view->m_penTool->m_liveStroke.isNull(), "without a picture as large as the view");
+
+        const QImage writing = surfaceFrame(*view);
+        pen(PointerEvent::Release, place(500));
+        pump();
+        check(samePicture(writing, surfaceFrame(*view), *view) && gpu.liveUploaded() == 0
+                  && doc->page(0)->activeLayer()->strokeCount() == 1,
+              "lifting the pen changes nothing on the screen");
+
+        // Without the GPU, in the middle of the next one
+        pen(PointerEvent::Press, place(0) + QPointF(0, 200));
+        for (int i = 2; i <= 200; i += 2) {
+            pen(PointerEvent::Move, place(i) + QPointF(0, 200));
+        }
+        pump();
+        const QImage gone = surfaceFrame(*view);
+        view->m_surface->onFrame = draw;
+        view->m_surface->onFailed();
+        pump(300);
+        check(!view->m_surface && samePicture(view->grab().toImage(), gone, *view),
+              "after a GPU failure the CPU goes on with the stroke");
+        pen(PointerEvent::Release, place(200) + QPointF(0, 200));
     }
 
     static void testSelection()

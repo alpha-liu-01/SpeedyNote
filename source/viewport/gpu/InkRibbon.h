@@ -36,7 +36,12 @@ constexpr qreal kMinTolerance = 0.03;
 
 /// The ribbon of @p stroke, round caps implied at both ends. A dot is a single
 /// point; empty for a stroke without points.
-void build(const VectorStroke& stroke, qreal tolerance, QVector<InkPoint>& out);
+///
+/// For a stroke in pieces (LiveInkMesh): begins at point @p first of the smoothed
+/// curve, and notes in @p places which of its points @p out has. From a point that
+/// was kept it goes on as it did before.
+void build(const VectorStroke& stroke, qreal tolerance, QVector<InkPoint>& out, int first = 0,
+           QVector<int>* places = nullptr);
 
 /// Everything the drawn stroke can touch.
 QRectF bounds(const VectorStroke& stroke);

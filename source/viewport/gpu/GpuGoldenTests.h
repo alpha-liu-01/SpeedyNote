@@ -12,15 +12,15 @@
 // some scenes with a deliberately broken renderer, which must fail: a check that
 // cannot fail proves nothing.
 //
-// The scenes of ViewportGoldenTests run too, without the stroke being drawn,
-// which comes with Task 4.7 (ContentRenderer). The whole frame is compared as
-// well, for information only until then.
+// The scenes of ViewportGoldenTests run too, with everything drawn from geometry
+// on both sides (ContentRenderer). The frame that the viewport paints itself, from
+// snapshots and cached pictures, is compared as well, for information only.
 //   SPEEDYNOTE_GPU_TEST_API=gl|vulkan|d3d11|metal   the graphics API
 //   SPEEDYNOTE_GPU_TEST_VALIDATE=1                  Vulkan validation / D3D debug layer
 //   SPEEDYNOTE_GPU_GOLDEN_OUT=<dir>                 frames of failures; with
 //   SPEEDYNOTE_GPU_GOLDEN_KEEP=1                    of every scene
-//   SPEEDYNOTE_GPU_GOLDEN_PART=own|shared           half of the suite, to run
-//                                                   the halves side by side
+//   SPEEDYNOTE_GPU_GOLDEN_PART=own|live|shared      a part of the suite, to run
+//                                                   them side by side
 //   QT_SCALE_FACTOR=2                               another device pixel ratio
 //
 // ============================================================================
@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -69,10 +70,14 @@ public:
 
         const QString part = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_PART");
         bool ok = true;
-        if (part != QLatin1String("shared")) {
+        if (part.isEmpty() || part == QLatin1String("own")) {
             ok &= ownScenes(*canvas);
         }
-        if (part != QLatin1String("own")) {
+        if (part.isEmpty() || part == QLatin1String("live")) {
+            ok &= liveMeshTest();
+            ok &= liveStrokeTest(*canvas);
+        }
+        if (part.isEmpty() || part == QLatin1String("shared")) {
             GpuCanvasRenderer renderer;
             ok &= sharedScenes(*canvas, renderer);
             renderer.releaseResources();
@@ -261,10 +266,10 @@ private:
         QHash<VectorLayer*, qreal> m_opacities;
     };
 
-    // ----- The shared scenes, reduced to what is drawn so far -----
+    // ----- The shared scenes -----
 
-    /// Passes on a scene, pages on whole pixels and overlays as geometry, for
-    /// both sides alike. @p overlays: whether to draw any.
+    /// Passes on a scene, pages on whole pixels, overlays and the stroke being
+    /// drawn as geometry, for both sides alike. @p overlays: whether to draw any.
     class ContentRenderer final : public CanvasRenderer {
     public:
         explicit ContentRenderer(CanvasRenderer& inner, bool overlays = true)
@@ -299,7 +304,12 @@ private:
             m_inner.beginFrame(m_scene, target);
         }
         void drawContainers(const CanvasScene&) override { m_inner.drawContainers(m_scene); }
-        void drawLiveStroke(const LiveStroke&) override {}
+        void drawLiveStroke(const LiveStroke& stroke) override
+        {
+            if (m_overlays) {
+                m_inner.drawLiveStroke(stroke);
+            }
+        }
         void drawOverlays(const OverlayList& overlays) override
         {
             OverlayList items = m_overlays ? overlays : OverlayList();
@@ -1528,6 +1538,238 @@ private:
         }
         check(renderer.imageBytes() == images, "text that moves is not drawn again");
         renderer.releaseResources();
+        return ok;
+    }
+
+    // ----- The stroke being drawn -----
+
+    /// A pen that writes loops, which cross themselves and each other, harder and
+    /// softer.
+    static StrokePoint loopPoint(int i, const QPointF& start)
+    {
+        StrokePoint p;
+        p.pos = start + QPointF(0.35 * i + 34 * std::sin(i * 0.11), 60 * std::cos(i * 0.11));
+        p.pressure = 0.55 + 0.45 * std::sin(i * 0.05);
+        return p;
+    }
+
+    /// However a stroke grows, its mesh is that of the finished stroke, and an
+    /// update makes only the end of it.
+    static bool liveMeshTest()
+    {
+        bool ok = true;
+        const auto check = [&ok](bool pass, const char* what) {
+            printf("  %s live mesh: %s\n", pass ? "PASS" : "FAIL", what);
+            ok &= pass;
+        };
+        const auto closeTo = [](const InkVertex& a, const InkVertex& b) {
+            // Not to the bit: the compiler may add up differently in longer loops
+            for (int k = 0; k < 4; ++k) {
+                if (a.color[k] != b.color[k]
+                    || std::abs(float(a.shape[k]) - float(b.shape[k])) > 0.01f) {
+                    return false;
+                }
+            }
+            return std::hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1]) < 0.001f;
+        };
+        QRandomGenerator rng(7);
+        bool whole = true, keeps = true;
+        qsizetype longest = 0;
+        for (int round = 0; round < 8; ++round) {
+            LiveInkMesh live;
+            VectorStroke stroke;
+            stroke.id = QString::number(round);
+            stroke.color = QColor(20, 30, 70, round % 2 ? 128 : 255);
+            stroke.baseThickness = 3.0;
+            const QPointF base(1024.0 * round, 0);
+            const qreal tolerance = round % 3 ? 0.07 : 0.2;
+            // A few points per frame, as from a pen; now and then a frame is late
+            for (int count = 0; count < 1500;) {
+                count += rng.bounded(40) == 0 ? 150 : 1 + rng.bounded(6);
+                while (stroke.points.size() < count) {
+                    stroke.points.append(loopPoint(int(stroke.points.size()), base));
+                }
+                const QVector<InkVertex> before = live.settled();
+                live.update(stroke, base, tolerance);
+                keeps &= live.starts() == 1 && live.settled().size() >= before.size()
+                    && std::memcmp(live.settled().constData(), before.constData(),
+                                   size_t(before.size()) * sizeof(InkVertex)) == 0;
+                longest = std::max(longest, live.tail().size());
+                if (rng.bounded(4) == 0) {  // the pen rests, and presses harder
+                    stroke.points.last().pressure = std::min(1.0, stroke.points.last().pressure + 0.2);
+                    live.update(stroke, base, tolerance);
+                }
+
+                VectorStroke finished = stroke;
+                for (StrokePoint& p : finished.points) {
+                    p.pos -= base;
+                }
+                finished.updateBoundingBox();
+                InkMesh mesh;
+                mesh.append({finished}, 0, 1, tolerance);
+                // Both parts have the pair where they meet
+                QVector<InkVertex> joined = live.settled();
+                joined += live.tail().mid(joined.isEmpty() ? 0 : 2);
+                whole &= joined.size() == mesh.vertices.size()
+                    && std::equal(joined.cbegin(), joined.cend(), mesh.vertices.cbegin(), closeTo);
+            }
+        }
+        check(whole, "as that of the finished stroke, at any length");
+        check(keeps, "the settled part only gets longer");
+        printf("       longest tail: %d vertices\n", int(longest));
+        check(longest < 8 * (2 * LiveInkMesh::kTailPoints), "the tail stays short");
+        return ok;
+    }
+
+    /// The same in frames: against what the CPU shows, and against the frame after
+    /// the pen is lifted.
+    static bool liveStrokeTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        const auto check = [&ok](bool pass, const QString& what) {
+            printf("  %s live stroke: %s\n", pass ? "PASS" : "FAIL", qPrintable(what));
+            fflush(stdout);  // the app's own messages come in between
+            ok &= pass;
+        };
+        struct Case {
+            const char* name;
+            ToolType tool;
+            qreal zoom;
+            bool edgeless;
+            int tile;
+        };
+        for (const Case& c : {Case{"live_pen", ToolType::Pen, 1.0, false, 0},
+                              Case{"live_pen_250", ToolType::Pen, 2.5, false, 0},
+                              Case{"live_marker", ToolType::Marker, 1.0, false, 0},
+                              Case{"live_tiles", ToolType::Pen, 1.0, true, 0},
+                              Case{"live_far_out", ToolType::Pen, 4.0, true, 977}}) {
+            const qreal side = Document::EDGELESS_TILE_SIZE;
+            Scene s{c.name,
+                    Document::createNew(QStringLiteral("GpuGoldenLive"),
+                                        c.edgeless ? Document::Mode::Edgeless
+                                                   : Document::Mode::Paged),
+                    nullptr, {QColor(Qt::white)}};
+            s.doc->defaultBackgroundType = Page::BackgroundType::None;
+            s.doc->defaultBackgroundColor = Qt::white;
+            if (!c.edgeless) {
+                plainPaper(s.doc->page(0));
+            }
+            s.view = makeView(s.doc.get());
+            DocumentViewport& view = *s.view;
+            // On tiles, across the edge between two
+            const QPointF corner = c.edgeless
+                ? QPointF((c.tile + 1) * side - 120, c.tile * side + 40) : QPointF();
+            // Far out at four pixels per unit on any screen: beyond that, ink is not
+            // meshed any finer (InkRibbon::kMinTolerance), and it shows a little
+            const qreal dpr = view.devicePixelRatioF();
+            const qreal zoom = c.tile ? c.zoom / dpr : c.zoom;
+            view.setZoomLevel(zoom);
+            view.setPanOffset(corner);
+            view.setCurrentTool(c.tool);
+            const qreal unit = 1.0 / zoom;  // looks the same at each zoom
+            view.m_penTool->setPenThickness(std::max(0.5, 5.0 * unit));
+            view.m_penTool->setMarkerThickness(24.0);
+            const auto pen = [&](PointerEvent::Type type, int i) {
+                const StrokePoint p = loopPoint(i, QPointF(60, 120));
+                PointerEvent pe;
+                pe.type = type;
+                pe.source = PointerEvent::Stylus;
+                pe.viewportPos = p.pos;
+                pe.button = Qt::LeftButton;
+                pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+                pe.pressure = p.pressure;
+                pe.pageHit = view.viewportToPage(pe.viewportPos);
+                view.handlePointerEvent(pe);
+            };
+            GpuCanvasRenderer renderer, blank;
+            pen(PointerEvent::Press, 0);
+            const QImage dot = gpuFrame(canvas, renderer, view);
+            bool right = true;
+            QString wrong;
+            qint64 most = 0, all = 0;
+            QImage frame;
+            // Where the line is thick: the CPU ends it in a dot of at least one unit
+            const QVector<int> lengths{280, 660, 910};
+            const int kPoints = lengths.last();
+            for (int i = 1; i <= kPoints; ++i) {
+                pen(PointerEvent::Move, i);
+                if (i % 5 || (i % 15 && !lengths.contains(i))) {
+                    continue;
+                }
+                frame = gpuFrame(canvas, renderer, view);
+                most = std::max(most, renderer.liveUploaded());
+                all += renderer.liveUploaded();
+                if (lengths.contains(i)) {
+                    const QImage cpu = view.grab().toImage();  // from its cached picture
+                    const GpuGoldenResult r =
+                        GpuGolden::compare(cpu, frame, {QColor(Qt::white), view.m_backgroundColor});
+                    keepFrames(cpu, frame, r, qPrintable(QStringLiteral("%1_%2")
+                                                             .arg(QLatin1String(c.name)).arg(i)));
+                    right &= r.ok();
+                    wrong += r.ok() ? QString() : QStringLiteral(" [%1: %2]").arg(i).arg(r.summary());
+                    ContentRenderer without(blank, false);
+                    right &= !GpuGolden::compare(cpu, gpuFrame(canvas, without, view),
+                                                 {QColor(Qt::white)}).ok();
+                }
+            }
+            const QString name = QLatin1String(c.name);
+            check(right, QStringLiteral("%1: as on the CPU, at three lengths%2").arg(name, wrong));
+            check(dot != gpuFrame(canvas, renderer, view)
+                      && dot != QImage(), QStringLiteral("%1: a dot at first").arg(name));
+            // The end of the stroke, and now and then what has settled since
+            const int points = int(view.m_penTool->m_currentStroke.points.size());
+            check(most <= 16'000,
+                  QStringLiteral("%1: a frame uploads %2 KB at most, %3 in all for %4 points")
+                      .arg(name).arg(most / 1024.0, 0, 'f', 1).arg(all / 1024).arg(points));
+
+            // From the beginning, it is the same picture
+            GpuCanvasRenderer fresh;
+            check(near(frame, gpuFrame(canvas, fresh, view), 1),
+                  QStringLiteral("%1: as if drawn in one go").arg(name));
+            // Looked at closer or from elsewhere, too
+            for (const qreal factor : {2.0, 0.5}) {
+                if (factor > 1
+                    && InkRibbon::kPixelTolerance * std::min(dpr, 2.0) / (zoom * factor * dpr)
+                        < InkRibbon::kMinTolerance) {
+                    continue;  // no finer mesh for that: nothing to see
+                }
+                view.m_camera.setZoom(zoom * factor);
+                view.m_camera.setPan(corner + QPointF(20, 10) * unit);
+                fresh.releaseResources();
+                const QImage shown = gpuFrame(canvas, renderer, view);
+                const QImage anew = gpuFrame(canvas, fresh, view);
+                // Zoomed out, it keeps the finer mesh
+                check(factor > 1 ? near(shown, anew, 1)
+                                 : GpuGolden::compare(anew, shown, {QColor(Qt::white)}).ok(),
+                      QStringLiteral("%1: at %2 times the zoom").arg(name).arg(factor));
+            }
+            view.m_camera.setZoom(zoom);
+            view.m_camera.setPan(corner);
+            const QImage last = gpuFrame(canvas, fresh, view);
+
+            pen(PointerEvent::Release, kPoints);
+            const QImage after = gpuFrame(canvas, fresh, view);
+            const GpuGoldenResult r = GpuGolden::compare(last, after, {QColor(Qt::white)});
+            keepFrames(last, after, r, qPrintable(name + QStringLiteral("_lifted")));
+            // Tiles have a part each, and each part's curve ends at the edge
+            check(c.edgeless ? r.ok() : near(last, after, 1),
+                  QStringLiteral("%1: nothing changes when the pen is lifted").arg(name));
+            check(fresh.liveUploaded() == 0, QStringLiteral("%1: and it is let go").arg(name));
+
+            // The next one has nothing of it
+            pen(PointerEvent::Press, 400);
+            for (int i = 401; i < 480; ++i) {
+                pen(PointerEvent::Move, i);
+            }
+            GpuCanvasRenderer other;
+            check(near(gpuFrame(canvas, renderer, view), gpuFrame(canvas, other, view), 1),
+                  QStringLiteral("%1: the next stroke").arg(name));
+            pen(PointerEvent::Release, 480);
+            blank.releaseResources();
+            other.releaseResources();
+            fresh.releaseResources();
+            renderer.releaseResources();
+        }
         return ok;
     }
 

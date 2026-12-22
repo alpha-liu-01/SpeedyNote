@@ -502,9 +502,7 @@ void GpuCanvasRenderer::addSelectedStrokes(const OverlayItem& item, const QTrans
         return;  // scaled down to nothing
     }
 
-    const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
-    const LayerInk* ink =
-        selectedInk(strokes, std::max(pixels / along, InkRibbon::kMinTolerance));
+    const LayerInk* ink = selectedInk(strokes, inkTolerance(along));
 
     const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
     Placement p{};

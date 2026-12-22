@@ -1292,6 +1292,8 @@ constexpr double kPanSeconds = 4.0;
 constexpr double kPinchSeconds = 4.0;
 constexpr double kPanSpeedPx = 1000.0;  // logical px per second on screen
 constexpr double kPinchScale = 1.8;     // out to 1.8x and back
+constexpr double kWriteSeconds = 4.0;
+constexpr double kWordSeconds = 0.5;    // then the pen is lifted for a fifth of that
 
 qint64 monoNs()
 {
@@ -1556,6 +1558,7 @@ struct PanContext {
     std::unique_ptr<WaylandPresentation> presentation;
     PanPhase* phase = nullptr;
     qint64 inputSinceNs = -1;
+    bool idle = false;  // this input has nothing to show: the pen is up
     int inputHz = 120;
     qint64 compositorPid = -1;
 };
@@ -1594,7 +1597,7 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
         const double t = std::min(seconds, (now - start) / 1.0e9);
         step(t);
         ++phase.inputEvents;
-        if (ctx.inputSinceNs < 0) {
+        if (ctx.inputSinceNs < 0 && !ctx.idle) {
             ctx.inputSinceNs = now;
         }
         if (t >= seconds) {
@@ -1686,13 +1689,22 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
     QVector<double> refresh;
     int discarded = 0;
     if (havePresentation) {
-        for (const WaylandPresentation::Result& r : p.feedback) {
+        // Input whose frame was discarded shows with the next one that is not. A
+        // renderer that paints more often than the screen shows has many of those.
+        QVector<WaylandPresentation::Result> results = p.feedback;
+        std::sort(results.begin(), results.end(),
+                  [](const auto& a, const auto& b) { return a.tag < b.tag; });
+        qint64 waitingNs = -1;  // the oldest input not shown yet
+        for (const WaylandPresentation::Result& r : std::as_const(results)) {
             if (r.tag < 0 || r.tag >= p.paints.size()) {
                 continue;
             }
             const PanFrame& f = p.paints[r.tag];
             if (f.paintEndNs > p.inputEndNs) {
                 continue;
+            }
+            if (waitingNs < 0) {
+                waitingNs = f.inputSinceNs;
             }
             if (!r.presented) {
                 ++discarded;
@@ -1702,8 +1714,9 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
             if (r.refreshNs > 0) {
                 refresh.append(r.refreshNs / 1.0e6);
             }
-            if (f.inputSinceNs >= 0) {
-                latency.append((r.presentNs - f.inputSinceNs) / 1.0e6);
+            if (waitingNs >= 0) {
+                latency.append((r.presentNs - waitingNs) / 1.0e6);
+                waitingNs = -1;
             }
         }
     } else {
@@ -1876,6 +1889,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                                        havePresentation));
         };
         const QPointF centre = QRectF(vp.rect()).center();
+        const QStringList wanted = qEnvironmentVariable("SPEEDYNOTE_BENCH_PHASES",
+                                                        QStringLiteral("pan,pinch"))
+                                       .split(QLatin1Char(','));
         for (const double zoom : {1.0, 3.0}) {
             auto prepare = [&] {
                 centreOn(vp, anchor);
@@ -1883,6 +1899,63 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 waitReady(vp);
                 pump(400);
             };
+
+            // Words, and one long stroke, by a pen that moves some 400 px/s
+            for (const bool words : {true, false}) {
+                if (!wanted.contains(words ? QLatin1String("write") : QLatin1String("stroke"))) {
+                    continue;
+                }
+                prepare();
+                vp.setCurrentTool(ToolType::Pen);
+                bool down = false;
+                QPointF last;
+                const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
+                    PointerEvent pe;
+                    pe.type = type;
+                    pe.source = PointerEvent::Stylus;
+                    pe.viewportPos = at;
+                    pe.button = Qt::LeftButton;
+                    pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+                    pe.pressure = 0.7;
+                    pe.pageHit = vp.viewportToPage(at);
+                    vp.benchmarkPointer(pe);
+                    last = at;
+                };
+                record(runGesture(
+                    vp, ctx, name, words ? QStringLiteral("write") : QStringLiteral("stroke"), zoom,
+                    kWriteSeconds,
+                    [&](double t) {
+                        const double width = vp.width() * 0.6, line = t * 160.0 / width;
+                        const QPointF at(vp.width() * 0.2 + width * (line - std::floor(line))
+                                             + 10 * std::sin(t * 25),
+                                         vp.height() * 0.3 + 60 * std::floor(line)
+                                             + 18 * std::cos(t * 25));
+                        const bool writes =
+                            !words || std::fmod(t, 1.2 * kWordSeconds) < kWordSeconds;
+                        if (writes != down) {
+                            pen(writes ? PointerEvent::Press : PointerEvent::Release,
+                                writes ? at : last);
+                            down = writes;
+                        } else if (writes) {
+                            pen(PointerEvent::Move, at);
+                        } else {
+                            ctx.idle = true;
+                            return;
+                        }
+                        ctx.idle = false;
+                    },
+                    [] {},
+                    [&] {
+                        if (down) {
+                            pen(PointerEvent::Release, last);
+                        }
+                    }));
+                ctx.idle = false;
+                vp.setCurrentTool(ToolType::Pan);
+            }
+            if (!wanted.contains(QLatin1String("pan"))) {
+                continue;
+            }
 
             prepare();
             double prevT = 0.0;

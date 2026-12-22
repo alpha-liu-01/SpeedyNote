@@ -3,8 +3,7 @@
 // ============================================================================
 // GpuCanvasRenderer - CanvasRenderer on QRhi (R3)
 // ============================================================================
-// Draws paper, patterns, PDF tiles, ink, objects and overlays. The stroke being
-// drawn comes with Task 4.7.
+// Draws paper, patterns, PDF tiles, ink, objects and overlays.
 //
 // Ink is static vertex buffers per layer, in container units. Pan and zoom only
 // change uniforms, except that a layer meshed for a smaller zoom gets a finer
@@ -17,6 +16,9 @@
 // paper until then; what a pan may show next is meshed ahead. An edit shows in
 // the next frame, always: only the runs it touched are meshed again, at once.
 // Without setBackground() everything happens at once.
+//
+// The stroke being drawn is meshed as it grows (LiveInkMesh). Its settled part is
+// in a buffer that is only appended to; each frame writes the last few points.
 //
 // PDF images come from the PdfTileCache and are kept as long as it keeps them.
 // Uploading one takes a slow GPU several milliseconds, so what a pan may show
@@ -36,6 +38,7 @@
 #include "../CanvasRenderer.h"
 #include "FrameCache.h"
 #include "InkMesh.h"
+#include "LiveInkMesh.h"
 #include "PatternMesh.h"
 #include "PictureSource.h"
 #include "SceneBackground.h"
@@ -67,7 +70,7 @@ public:
 
     void beginFrame(const CanvasScene& scene, const RenderTarget& target) override;
     void drawContainers(const CanvasScene& scene) override;
-    void drawLiveStroke(const LiveStroke&) override {}   // R4
+    void drawLiveStroke(const LiveStroke& stroke) override;
     void drawOverlays(const OverlayList& overlays) override;
     void endFrame() override;
 
@@ -85,6 +88,9 @@ public:
     bool isMeshing() const { return !m_jobs.isEmpty(); }
     /// Strokes meshed while a frame waited for them, ever.
     qint64 strokesMeshedInFrames() const { return m_strokesMeshed; }
+
+    /// Bytes of the stroke being drawn that the last frame uploaded.
+    qint64 liveUploaded() const { return m_liveUploaded; }
 
     void setInkBudget(qint64 bytes) { m_inkBudget = bytes; }  // for tests
     void setRestMs(qint64 ms) { m_restMs = ms; }              // for tests
@@ -175,6 +181,15 @@ private:
         bool translucent;
         QRect clip;                ///< Device pixels
         bool turned = false;       ///< Its placement is for inkturned.vert
+        bool goesOn = false;       ///< The next one is more of the same stroke
+    };
+    /// The stroke being drawn.
+    struct LiveInk {
+        LiveInkMesh mesh;
+        std::shared_ptr<QRhiBuffer> settled;  ///< Room for more than there is
+        int uploaded = 0;                     ///< Vertices in it
+        int starts = -1;                      ///< The mesh's, that they are from
+        quint64 frame = 0;                    ///< Last one that had it
     };
     /// Selected strokes with their points changed, where the shader can't do it.
     struct SelectedPoints {
@@ -349,6 +364,8 @@ private:
     const LayerInk* selectedInk(const QVector<VectorStroke>& strokes, qreal tolerance);
     void addSelectedStrokes(const OverlayItem& item, const QTransform& toPixels);
 
+    qreal inkTolerance(qreal pixelsPerUnit) const;
+    Placement placementAt(const QPointF& originPx, qreal pixelsPerUnit) const;
     LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView);
     void prepareInk(const CanvasScene& scene);
     LayerInk* storeInk(const VectorLayer& layer, LayerInk ink);
@@ -413,6 +430,7 @@ private:
     qint64 m_picturesMade = 0;
     int m_pendingLayers = 0;
     qint64 m_strokesMeshed = 0;
+    qint64 m_liveUploaded = 0;
 
     // ----- Content caches -----
     /// Two or three screens of content; what is on screen is never evicted.
@@ -425,6 +443,7 @@ private:
     FrameCache<quint64, Picture> m_pictures; ///< See requestFor()
     FrameCache<size_t, QPixmap> m_labels;    ///< Text over the canvas, in m_textures too
     SelectedPoints m_selectedPoints;
+    LiveInk m_live;
     quint64 m_pdfRemovals = 0;               ///< PdfTileCache::removals() m_pdf is up to date with
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;
@@ -443,7 +462,8 @@ private:
     int m_cornersFor = 0;
     static constexpr int kMostCorners = 16384;
     bool m_failed = false;           ///< A pipeline could not be created
-    std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer;
+    std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer,
+        m_liveTail;
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_solidBindings, m_inkBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_imageLayout;  ///< Never drawn with

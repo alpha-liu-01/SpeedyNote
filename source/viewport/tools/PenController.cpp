@@ -742,6 +742,9 @@ qreal PenController::applyPenPressureFloor(qreal rawPressure) const
 
 void PenController::resetLiveStrokeCache()
 {
+    if (m_services.overlaysAsGeometry()) {
+        return;  // the GPU draws the stroke itself
+    }
     // Viewport size at the device pixel ratio; the cache remembers the view
     // it was built for and keeps its pixmap when the size still matches.
     const qreal dpr = m_services.viewportDpr();
@@ -758,6 +761,18 @@ void PenController::addLiveStroke(LiveStroke& out)
     // Paged mode needs a valid drawing page
     const bool isEdgeless = document() && document()->isEdgeless();
     if (!isEdgeless && m_services.activeDrawingPage() < 0) return;
+
+    if (m_services.overlaysAsGeometry()) {
+        out.stroke = &m_currentStroke;
+        if (isEdgeless) {
+            const qreal tile = Document::EDGELESS_TILE_SIZE;
+            const QPointF& start = m_currentStroke.points[0].pos;
+            out.base = QPointF(std::floor(start.x() / tile), std::floor(start.y() / tile)) * tile;
+        }
+        out.toViewport = camera().toViewport(
+            isEdgeless ? QPointF() : camera().pagePosition(m_services.activeDrawingPage()));
+        return;
+    }
 
     // Rebuild after a resize or a transform change during drawing
     const qreal dpr = m_services.viewportDpr();

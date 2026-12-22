@@ -473,6 +473,13 @@ void QPainterCanvasRenderer::drawEdgelessObjects(const CanvasScene& scene, int a
 
 void QPainterCanvasRenderer::drawLiveStroke(const LiveStroke& stroke)
 {
+    if (stroke.stroke) {  // only in comparisons with the GPU: slow for long ones
+        m_painter.save();
+        m_painter.setTransform(stroke.toViewport, true);
+        VectorLayer::renderStroke(m_painter, *stroke.stroke);
+        m_painter.restore();
+        return;
+    }
     // A semi-transparent stroke was drawn opaque into the cache, so its alpha
     // is applied here, once, and overlapping caps and joints cannot compound.
     const bool translucent = stroke.opacity < 1.0;

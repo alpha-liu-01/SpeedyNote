@@ -270,6 +270,12 @@ public:
     
     // ===== Rendering =====
     
+    /// Number of interpolated points to insert between each pair of stored points.
+    /// Higher values produce smoother curves at high zoom, at the cost of more
+    /// polygon vertices (which are cached, so the per-frame cost is zero).
+    /// 4 subdivisions keeps segments under ~4 screen pixels at 10x zoom.
+    static constexpr int CURVE_SUBDIVISIONS = 4;
+
     /**
      * @brief Result of building a stroke polygon.
      * 
@@ -1050,12 +1056,6 @@ private:
     quint64 m_instance = nextRevision();  ///< See instance()
     
     // ===== Curve Smoothing =====
-    
-    /// Number of interpolated points to insert between each pair of stored points.
-    /// Higher values produce smoother curves at high zoom, at the cost of more
-    /// polygon vertices (which are cached, so the per-frame cost is zero).
-    /// 4 subdivisions keeps segments under ~4 screen pixels at 10x zoom.
-    static constexpr int CURVE_SUBDIVISIONS = 4;
     
     /**
      * @brief Subdivide stroke points using uniform Catmull-Rom interpolation.

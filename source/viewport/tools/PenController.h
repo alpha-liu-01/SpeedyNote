@@ -110,4 +110,6 @@ private:
     friend class InputRouterTests;
     friend class CanvasSceneTests;
     friend class ToolControllerTests;
+    friend class GpuGoldenTests;
+    friend class GpuHostTests;
 };

@@ -40,6 +40,10 @@ constexpr qint64 kMeshingPerFrameNs = 3'000'000;
 /// by then it is in many small pieces.
 constexpr int kMaxEdits = 32;
 
+/// Room for the settled part of a stroke being drawn, 160 KB: some 1,000 points.
+/// It rarely has to move to a larger buffer.
+constexpr int kLiveVertices = 8192;
+
 /// Frames a texture for a translucent layer is kept without being used: such a
 /// layer may come and go while pages scroll by.
 constexpr quint64 kKeepApart = 120;
@@ -65,6 +69,8 @@ void GpuCanvasRenderer::releaseResources()
     m_apartStencil.reset();
     m_apartPass.reset();
     m_ink.clear();
+    m_live = LiveInk();
+    m_liveTail.reset();
     m_uploads.clear();
     m_patterns.clear();
     m_textures.clear();
@@ -338,7 +344,7 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     }
     m_refined = m_needsFrame = false;
     ++m_frame;
-    m_uploaded = m_meshingNs = m_pdfUploaded = m_picturesUploaded = 0;
+    m_uploaded = m_liveUploaded = m_meshingNs = m_pdfUploaded = m_picturesUploaded = 0;
     m_uploadRoom = kPdfUploadPerFrame;
     m_pictureRoom = kPicturesPerFrame;
     m_picturesWaited = m_picturesWait;
@@ -822,13 +828,19 @@ void GpuCanvasRenderer::stopJobs()
     m_pictureJobs.clear();
 }
 
+/// How exact ink has to be that is drawn at so many pixels per unit.
+qreal GpuCanvasRenderer::inkTolerance(qreal pixelsPerUnit) const
+{
+    const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
+    return std::max(pixels / pixelsPerUnit, InkRibbon::kMinTolerance);
+}
+
 /// The layer's ink, up to date, or null if there is none to draw yet.
 GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
                                                       const QSet<QString>* excluded, bool inView)
 {
     const size_t exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
-    const qreal pixels = InkRibbon::kPixelTolerance * std::clamp(m_target.dpr, 1.0, 2.0);
-    const qreal tolerance = std::max(pixels / (m_zoom * m_target.dpr), InkRibbon::kMinTolerance);
+    const qreal tolerance = inkTolerance(m_zoom * m_target.dpr);
 
     LayerInk* ink = m_ink.find(layer.instance());
     if (const auto job = m_jobs.find(layer.instance()); job != m_jobs.end()) {
@@ -1079,25 +1091,84 @@ QRect GpuCanvasRenderer::addInk(const CanvasScene& scene, int container, int lay
     return touched;
 }
 
-void GpuCanvasRenderer::addPlacements(const CanvasScene& scene)
+GpuCanvasRenderer::Placement GpuCanvasRenderer::placementAt(const QPointF& originPx,
+                                                            qreal pixelsPerUnit) const
 {
-    const qreal scale = scene.zoom * scene.devicePixelRatio;
     // The projection only scales and moves
     const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
+    const float scale = float(pixelsPerUnit);
+    return {{perPixel.x() * scale, perPixel.y() * scale},
+            {float(originPx.x()) * perPixel.x() + m_projection(0, 3),
+             float(originPx.y()) * perPixel.y() + m_projection(1, 3)},
+            {perPixel.x(), perPixel.y()},
+            scale,
+            0.0f};
+}
+
+void GpuCanvasRenderer::addPlacements(const CanvasScene& scene)
+{
     for (const SceneContainer& sc : scene.containers) {
-        const QPointF origin = SceneBackground::originPx(scene, sc);
-        Placement p;
-        p.unit[0] = perPixel.x() * float(scale);
-        p.unit[1] = perPixel.y() * float(scale);
-        p.origin[0] = float(origin.x()) * perPixel.x() + m_projection(0, 3);
-        p.origin[1] = float(origin.y()) * perPixel.y() + m_projection(1, 3);
-        p.pixel[0] = perPixel.x();
-        p.pixel[1] = perPixel.y();
-        p.pixelsPerUnit = float(scale);
-        p.padding = 0.0f;
-        m_placements.append(p);
+        m_placements.append(placementAt(SceneBackground::originPx(scene, sc),
+                                        scene.zoom * scene.devicePixelRatio));
         m_containerPx.append(SceneBackground::contentPx(scene, sc));
     }
+}
+
+/// On top of everything, and not cut off at the edge of its page: that shows only
+/// when it is finished, as on the CPU.
+void GpuCanvasRenderer::drawLiveStroke(const LiveStroke& live)
+{
+    if (!live.stroke || live.stroke->points.isEmpty()) {
+        return;
+    }
+    // Where the page or tile has it afterwards: see SceneBackground::originPx()
+    const qreal scale = live.toViewport.m11() * m_target.dpr;
+    const QPointF at(std::floor(live.toViewport.dx() * m_target.dpr + 0.5),
+                     std::floor(live.toViewport.dy() * m_target.dpr + 0.5));
+
+    LiveInkMesh& mesh = m_live.mesh;
+    mesh.update(*live.stroke, live.base, inkTolerance(scale));
+    m_live.frame = m_frame;
+    if (m_live.starts != mesh.starts()) {
+        m_live.starts = mesh.starts();
+        m_live.uploaded = 0;
+        m_live.settled.reset();
+    }
+    const auto bytes = [](qsizetype vertices) { return quint32(vertices * sizeof(InkVertex)); };
+
+    // Appended to where no frame has read yet, so no driver has to wait or copy
+    const QVector<InkVertex>& settled = mesh.settled();
+    if (m_live.uploaded < settled.size()) {
+        if (!m_live.settled || m_live.settled->size() < bytes(settled.size())) {
+            m_live.settled.reset(m_rhi->newBuffer(
+                QRhiBuffer::Static, QRhiBuffer::VertexBuffer,
+                std::max(bytes(kLiveVertices), 2 * bytes(settled.size()))));
+            m_live.settled->create();
+            m_live.uploaded = 0;
+        }
+        const quint32 from = bytes(m_live.uploaded), size = bytes(settled.size()) - from;
+        updates()->uploadStaticBuffer(m_live.settled.get(), from, size,
+                                      settled.constData() + m_live.uploaded);
+        m_uploads.append(m_live.settled);
+        m_live.uploaded = int(settled.size());
+        m_liveUploaded += size;
+    }
+    const QVector<InkVertex>& tail = mesh.tail();
+    ensureDynamicBuffer(m_liveTail, QRhiBuffer::VertexBuffer, bytes(tail.size()));
+    updates()->updateDynamicBuffer(m_liveTail.get(), 0, bytes(tail.size()), tail.constData());
+    m_liveUploaded += bytes(tail.size());
+
+    const int placement = int(m_placements.size());
+    m_placements.append(placementAt(at + live.base * scale, scale));
+    const QRect clip(QPoint(0, 0), m_target.rt->pixelSize());
+    const bool translucent = live.stroke->color.alpha() < 255;
+    const int first = int(m_inkDraws.size());
+    if (!settled.isEmpty()) {
+        m_inkDraws.append({m_live.settled.get(), 0, quint32(settled.size()), placement,
+                           translucent, clip, false, true});
+    }
+    m_inkDraws.append({m_liveTail.get(), 0, quint32(tail.size()), placement, translucent, clip});
+    addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);
 }
 
 void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
@@ -1301,7 +1372,8 @@ void GpuCanvasRenderer::endFrame()
                 continue;
             }
             const InkPipelines& use = draw.turned ? m_pipelines.turnedInk : pipelines;
-            const auto drawWith = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
+            const auto drawWith = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline,
+                                      const InkDraw& draw) {
                 bind(pipeline);
                 if (clip != draw.clip) {
                     clip = draw.clip;
@@ -1318,8 +1390,12 @@ void GpuCanvasRenderer::endFrame()
                 cb->draw(draw.count, 1, draw.first);
             };
             if (!draw.translucent) {
-                drawWith(use.opaque);
+                drawWith(use.opaque, draw);
                 continue;
+            }
+            int last = i;  // of this stroke
+            while (draws.at(last).goesOn) {
+                ++last;
             }
             // Each stroke marks its pixels with its own reference value, so it
             // blends once per pixel however often it crosses itself.
@@ -1328,8 +1404,12 @@ void GpuCanvasRenderer::endFrame()
                 drawRects(m_solidBindings.get(), fullRect, 1);
                 stencilRef = 1;
             }
-            drawWith(use.core);
-            drawWith(use.edge);
+            for (const auto* pipeline : {&use.core, &use.edge}) {
+                for (int k = i; k <= last; ++k) {
+                    drawWith(*pipeline, draws.at(k));
+                }
+            }
+            i = last;
         }
     };
 
@@ -1374,6 +1454,9 @@ void GpuCanvasRenderer::endFrame()
         m_apartSize = QSize();
     }
     m_ink.trim(m_inkBudget, [](LayerInk&) {});
+    if (m_live.frame != m_frame) {
+        m_live = LiveInk();  // put down, or given up
+    }
     // Finished, but nothing asked for it: scrolled past
     for (auto job = m_jobs.begin(); job != m_jobs.end();) {
         job = job->frame != m_frame && job->result->done ? m_jobs.erase(job) : std::next(job);

@@ -57,6 +57,11 @@ struct InkMesh {
     void appendRibbon(const QVector<InkPoint>& ribbon, const QColor& color, bool newRun,
                       bool translucent);
 
+    /// A piece of a ribbon as a strip, with a cap where the ribbon itself starts
+    /// and ends. Pieces after each other make the same strip as the whole.
+    static void appendRibbon(const InkPoint* ribbon, int count, const QColor& color, bool starts,
+                             bool ends, QVector<InkVertex>& out);
+
     /// The layer's strokes without the @p excluded ones. Shares their points,
     /// which is also what lets keptRuns() compare by address: whoever edits a
     /// stroke then gets points of their own.

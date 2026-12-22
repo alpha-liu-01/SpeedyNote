@@ -1714,6 +1714,7 @@ if(SN_GPU_CANVAS)
         source/viewport/gpu/SceneBackground.cpp
         source/viewport/gpu/InkRibbon.cpp
         source/viewport/gpu/InkMesh.cpp
+        source/viewport/gpu/LiveInkMesh.cpp
         source/viewport/gpu/PatternMesh.cpp
         source/viewport/gpu/PictureSource.cpp
         source/viewport/gpu/GpuCanvasRenderer.cpp

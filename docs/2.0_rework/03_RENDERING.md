@@ -124,8 +124,10 @@ Celeron N4000:
   so each pixel is blended at most once per stroke.
 - **Layer opacity (built in R4).** A layer below 100% is drawn to an offscreen target and
   composited with alpha. The CPU canvas still ignores the stored value, and no UI sets it.
-- **Live stroke.** Append vertices to a dynamic buffer as points arrive. The
-  viewport-sized `m_currentStrokeCache` pixmap is no longer needed.
+- **Live stroke (built in R4).** A new point only changes the end of a stroke. The settled
+  part is in a buffer that is only appended to; each frame writes the last points, up to
+  about 64. It is the same mesh as that of the finished stroke, so nothing moves when the
+  pen is lifted. The viewport-sized pixmap is only made for the CPU canvas.
 
 ## 5. Tiled PDF pyramid (renderer-independent, do this first)
 

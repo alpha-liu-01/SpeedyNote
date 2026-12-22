@@ -51,13 +51,15 @@ int runScaling(const QString& outDir, const QString& label);
 ///
 /// A spec is "ink" (24 synthetic pages of dense handwriting), "layers" (the same,
 /// half of it in a layer of half opacity), "template" (on isometric dot paper),
-/// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles), a .pdf, or a .snb bundle. Per notebook, at 100% and
-/// 300%: a 4 s pan at 1000 logical px/s and a 4 s pinch out to 1.8x and back.
+/// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles), a
+/// .pdf, or a .snb bundle. Per notebook, at 100% and 300%: a 4 s pan at 1000 logical
+/// px/s and a 4 s pinch out to 1.8x and back. SPEEDYNOTE_BENCH_PHASES=write,stroke
+/// measures a pen instead: 4 s of words, and 4 s of one long stroke.
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland
 /// wp_presentation feedback (whether and when the compositor displayed each
 /// commit); elsewhere paint ends stand in. Also records paints, input-to-display
-/// latency, and CPU ms per shown frame for the app, its GUI thread and the
+/// latency (of the oldest input that a shown frame is the first to show), and CPU ms per shown frame for the app, its GUI thread and the
 /// compositor. Writes pan.json and summary.md.
 int runPan(const QString& specs, const QString& outDir, const QString& label);
 
@@ -70,7 +72,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label);
 /// the GPU has finished: rebuilding a dense page after an edit; strokes that
 /// look the same on screen at 20%, 100% and 1000%; a dense edgeless canvas at
 /// 10%; and overlays that change with every frame. Writes ink.json and ink.md.
-/// SPEEDYNOTE_BENCH_INK=overlays: only the last.
+/// SPEEDYNOTE_BENCH_INK=overlays: only the last, which includes the stroke being
+/// drawn.
 int runInk(const QString& outDir, const QString& label);
 #endif
 
