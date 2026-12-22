@@ -1,5 +1,5 @@
 #version 440
-// Same instances as solid.vert; color is the part of the image to show.
+// Same input as solid.vert; color is the part of the image to show.
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;
 layout(location = 2) in vec4 color;    // left, top, right, bottom, 0..1

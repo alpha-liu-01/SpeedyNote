@@ -197,14 +197,20 @@ void EraserController::setMode(EraserMode mode)
 void EraserController::contributeOverlays(OverlayList& out, OverlaySlot slot)
 {
     if (slot == OverlaySlot::BelowSelection && m_isDrawingLasso && m_lassoPath.size() > 1) {
-        // The lasso path while drawing (P1: incremental, O(1) per frame)
-        if (m_lassoPathCache.needsReset(camera().zoom(), camera().pan())) {
-            resetLassoPathCache();
-        }
+        // The lasso path while drawing
         const bool isEdgeless = document() && document()->isEdgeless();
         QPointF pageOrigin;
         if (!isEdgeless && m_lassoPageIndex >= 0) {
             pageOrigin = camera().pagePosition(m_lassoPageIndex);
+        }
+        if (m_services.overlaysAsGeometry()) {
+            out << Overlay::path(&m_lassoPath, camera().toViewport(pageOrigin),
+                                 LassoPathCache::pen());
+            return;
+        }
+        // P1: incremental, O(1) per frame
+        if (m_lassoPathCache.needsReset(camera().zoom(), camera().pan())) {
+            resetLassoPathCache();
         }
         m_lassoPathCache.update(m_lassoPath, [&](const QPointF& pt) {
             return isEdgeless ? camera().documentToViewport(pt)
@@ -267,6 +273,10 @@ void EraserController::pointerLeft()
 
 void EraserController::resetLassoPathCache()
 {
+    if (m_services.overlaysAsGeometry()) {
+        m_lassoPathCache.release();
+        return;
+    }
     const qreal dpr = m_services.viewportDpr();
     const QRect vp = m_services.viewportRect();
     m_lassoPathCache.reset(QSize(static_cast<int>(vp.width() * dpr),

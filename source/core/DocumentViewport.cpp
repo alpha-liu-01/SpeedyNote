@@ -1738,7 +1738,9 @@ void DocumentViewport::renderFrame(CanvasRenderer& renderer, const RenderTarget&
     // pages, pixmaps and caches rather than copying them, so it is cleared
     // right after: no reference outlives the frame, and the next frame's
     // cache updates paint into unshared pixmaps.
+    m_frameRenderer = &renderer;
     buildScene(m_scene, dirtyRect, perfSample);
+    m_frameRenderer = nullptr;
     renderer.renderScene(m_scene, target);
 #ifdef SPEEDYNOTE_BENCH
     m_benchPending = m_scene.pendingContainers + renderer.pendingLayers();
@@ -3301,6 +3303,10 @@ void DocumentViewport::refreshCursor()
     // The current tool owns the cursor (the Pan hand, the Highlighter's I-beam
     // and link hand, ObjectSelect's refusal over an undraggable annotation)
     controllerFor(m_currentTool)->updateCursor();
+}
+bool DocumentViewport::overlaysAsGeometry() const
+{
+    return !(m_frameRenderer ? *m_frameRenderer : activeRenderer()).wantsOverlayPixmaps();
 }
 QPixmap DocumentViewport::grabViewport() { return grabOpaqueViewport(); }
 int DocumentViewport::currentPage() const { return m_currentPageIndex; }

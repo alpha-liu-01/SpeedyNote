@@ -12,10 +12,9 @@
 // some scenes with a deliberately broken renderer, which must fail: a check that
 // cannot fail proves nothing.
 //
-// The scenes of ViewportGoldenTests run too, reduced to what the renderers draw
-// so far: paper, patterns, PDF, ink, objects and the lasso path
-// (ContentRenderer). The whole frame is compared as well, for information only
-// until all of R4 is there.
+// The scenes of ViewportGoldenTests run too, without the stroke being drawn,
+// which comes with Task 4.7 (ContentRenderer). The whole frame is compared as
+// well, for information only until then.
 //   SPEEDYNOTE_GPU_TEST_API=gl|vulkan|d3d11|metal   the graphics API
 //   SPEEDYNOTE_GPU_TEST_VALIDATE=1                  Vulkan validation / D3D debug layer
 //   SPEEDYNOTE_GPU_GOLDEN_OUT=<dir>                 frames of failures; with
@@ -187,6 +186,8 @@ private:
         ok &= objectLayoutTest(canvas);
         ok &= objectBudgetTest(canvas);
         ok &= tileEdgeTest(canvas);
+        ok &= selectionTest(canvas);
+        ok &= overlayTest(canvas);
         renderer.releaseResources();
         PageBackground::testTemplate = nullptr;
         ok &= comparisonTests();
@@ -262,17 +263,20 @@ private:
 
     // ----- The shared scenes, reduced to what is drawn so far -----
 
-    /// Passes on a scene without its overlays, except the lasso path. Applied to both sides, so the pictures show the same things.
+    /// Passes on a scene, pages on whole pixels and overlays as geometry, for
+    /// both sides alike. @p overlays: whether to draw any.
     class ContentRenderer final : public CanvasRenderer {
     public:
-        explicit ContentRenderer(CanvasRenderer& inner) : m_inner(inner) {}
+        explicit ContentRenderer(CanvasRenderer& inner, bool overlays = true)
+            : m_inner(inner), m_overlays(overlays) {}
         void beginFrame(const CanvasScene& scene, const RenderTarget& target) override
         {
             m_scene = scene;
-            m_scene.containerOverlays.clear();
-            m_scene.documentOverlays.clear();
+            if (!m_overlays) {
+                m_scene.documentOverlays.clear();
+            }
             for (SceneContainer& sc : m_scene.containers) {
-                sc.overlayBegin = sc.overlayEnd = 0;
+                sc.overlayEnd = m_overlays ? sc.overlayEnd : sc.overlayBegin;
                 if (scene.mode == CanvasScene::Mode::Paged) {
                     // The GPU puts pages on whole pixels (SceneBackground::originPx).
                     // The reference too, or small text would differ between them.
@@ -298,22 +302,26 @@ private:
         void drawLiveStroke(const LiveStroke&) override {}
         void drawOverlays(const OverlayList& overlays) override
         {
-            OverlayList kept;
-            for (const OverlayItem& item : overlays) {
-                if (item.path) {
-                    kept.append(item);
-                }
+            OverlayList items = m_overlays ? overlays : OverlayList();
+            if (changeOverlays) {
+                changeOverlays(items);
             }
-            m_inner.drawOverlays(kept);
+            for (OverlayItem& item : items) {
+                item.antialias = true;  // the CPU saves that for the eraser's circle
+            }
+            m_inner.drawOverlays(items);
         }
         void endFrame() override { m_inner.endFrame(); }
         bool supportsSnapshots() const override { return false; }
+        bool wantsOverlayPixmaps() const override { return false; }
         void drawCachedFrame(const SnapshotFrame&) override {}
 
         QVector<QColor> papers;  ///< The flat colours seen
+        std::function<void(OverlayList&)> changeOverlays;  ///< Those of the view
 
     private:
         CanvasRenderer& m_inner;
+        bool m_overlays;
         CanvasScene m_scene;
     };
 
@@ -1002,7 +1010,7 @@ private:
         QImage frame(view.grab().size(), kReferenceFormat);
         frame.setDevicePixelRatio(view.devicePixelRatioF());
         QPainterCanvasRenderer cpu;
-        ContentRenderer content(cpu);
+        ContentRenderer content(cpu, false);
         view.renderFrame(content, RenderTarget::forPaintDevice(&frame), view.rect());
         return frame;
     }
@@ -1146,6 +1154,416 @@ private:
                              [&](const RenderTarget& target) {
                                  view.renderFrame(renderer, target, view.rect());
                              });
+    }
+
+    // ----- Overlays -----
+
+    /// Ink of every kind, on a page or around the corner of four tiles, with the
+    /// strokes selected that the lasso would have taken. @p tile: which one is
+    /// the first, on an edgeless canvas.
+    static Scene selectionScene(const char* name, qreal zoom, bool edgeless, int tile = 0)
+    {
+        const qreal side = Document::EDGELESS_TILE_SIZE;
+        Scene s{name,
+                Document::createNew(QStringLiteral("GpuGoldenSelection"),
+                                    edgeless ? Document::Mode::Edgeless : Document::Mode::Paged),
+                nullptr, {QColor(Qt::white)}};
+        s.doc->defaultBackgroundType = Page::BackgroundType::None;
+        s.doc->defaultBackgroundColor = Qt::white;
+        const QPointF corner = edgeless ? QPointF((tile + 1) * side - 300, (tile + 1) * side - 250)
+                                        : QPointF();
+        QVector<VectorStroke> strokes{
+            wave(QPointF(90, 60), QPointF(420, 90), 3.0, QColor(20, 30, 70)),
+            wave(QPointF(90, 140), QPointF(420, 150), 26.0, QColor(255, 200, 0, 128)),
+            wave(QPointF(120, 210), QPointF(380, 260), 1.2, QColor(190, 30, 30), 14.0),
+            wave(QPointF(60, 330), QPointF(500, 320), 5.0, QColor(0, 110, 60)),
+            wave(QPointF(470, 60), QPointF(520, 400), 2.2, QColor(20, 30, 70))};
+        for (VectorStroke& stroke : strokes) {
+            for (StrokePoint& p : stroke.points) {
+                p.pos += corner;
+            }
+            stroke.updateBoundingBox();
+            if (edgeless) {
+                // Selected, a translucent one is blended twice where it crosses
+                // an edge: it is in both tiles
+                stroke.color.setAlpha(255);
+                StrokeTiles::addToEdgelessTiles(s.doc.get(), stroke, 0);
+            } else {
+                plainPaper(s.doc->page(0));
+                s.doc->page(0)->activeLayer()->addStroke(stroke);
+            }
+        }
+        s.view = makeView(s.doc.get());
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(corner - QPointF(13.3, 11.7) / zoom);
+        return s;
+    }
+
+    /// The first three strokes, as finalizeLassoSelection() leaves them.
+    static LassoController::LassoSelection& select(const Scene& s)
+    {
+        LassoController& lasso = *s.view->m_lassoTool;
+        lasso.clearSelection();
+        LassoController::LassoSelection& selection = lasso.m_lassoSelection;
+        selection.sourcePageIndex = 0;
+        if (s.doc->isEdgeless()) {
+            const qreal side = Document::EDGELESS_TILE_SIZE;
+            for (const Document::TileCoord& at : s.doc->allLoadedTileCoords()) {
+                const VectorLayer* layer = s.doc->getTile(at.first, at.second)->layer(0);
+                for (VectorStroke stroke : layer->strokes()) {
+                    if (stroke.baseThickness == 5.0 || stroke.baseThickness == 2.2) {
+                        continue;  // the last two of selectionScene()
+                    }
+                    for (StrokePoint& p : stroke.points) {
+                        p.pos += QPointF(at.first, at.second) * side;
+                    }
+                    stroke.updateBoundingBox();
+                    selection.selectedStrokes.append(stroke);
+                }
+            }
+        } else {
+            selection.selectedStrokes = s.doc->page(0)->layer(0)->strokes().mid(0, 3);
+        }
+        for (const VectorStroke& stroke : std::as_const(selection.selectedStrokes)) {
+            selection.boundingBox |= stroke.boundingBox;
+        }
+        selection.transformOrigin = selection.boundingBox.center();
+        return selection;
+    }
+
+    struct Turn {
+        const char* name;
+        qreal rotation, scaleX, scaleY;
+        QPointF offset;
+        int meshed;  ///< Strokes that are meshed for it, of three
+    };
+
+    /// Selected strokes: where they were, then moved and turned against the CPU
+    /// renderer's, and how little is meshed for that.
+    static bool selectionTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        const auto check = [&ok](bool pass, const QString& what) {
+            printf("  %s selection: %s\n", pass ? "PASS" : "FAIL", qPrintable(what));
+            ok &= pass;
+        };
+        const auto onlyStrokes = [](OverlayList& items) {
+            items.removeIf([](const OverlayItem& item) {
+                return item.kind != OverlayItem::Kind::Strokes;
+            });
+        };
+        const Turn turns[] = {{"at rest", 0, 1, 1, {}, 3},
+                              {"moved", 0, 1, 1, {31.4, 50.2}, 0},
+                              {"turned", 37, 1, 1, {60, 70}, 0},
+                              {"larger", -20, 1.3, 1.3, {60, 70}, 0},
+                              {"smaller", 100, 0.4, 0.4, {60, 70}, 0},
+                              {"upside down", 0, -1, -1, {60, 70}, 0},
+                              {"stretched", 15, 1.5, 0.6, {60, 70}, 3},
+                              {"stretched, moved", 15, 1.5, 0.6, {90, 40}, 0},
+                              {"mirrored", 0, -1, 1, {60, 70}, 3}};
+
+        for (const auto& [name, zoom, edgeless, tile] :
+             {std::tuple{"select_page", 1.0, false, 0}, std::tuple{"select_page_160", 1.6, false, 0},
+              std::tuple{"select_page_50", 0.5, false, 0}, std::tuple{"select_tiles", 1.0, true, 0},
+              std::tuple{"select_far_out", 6.0, true, 977}}) {
+            const Scene s = selectionScene(name, zoom, edgeless, tile);
+            const QVector<QColor> flat{QColor(Qt::white), s.view->m_backgroundColor};
+            GpuCanvasRenderer renderer;
+            ContentRenderer strokes(renderer);
+            strokes.changeOverlays = onlyStrokes;
+            const QImage before = gpuFrame(canvas, strokes, *s.view);
+            LassoController::LassoSelection& selection = select(s);
+            // On top of the others now, but nothing is where they cross
+            const QImage taken = gpuFrame(canvas, strokes, *s.view);
+            check(near(before, taken, 3),
+                  QStringLiteral("%1: nothing moves when it is taken").arg(QLatin1String(name)));
+            keepFrames(before, taken, GpuGolden::compare(before, taken, flat),
+                       qPrintable(QLatin1String(name) + QStringLiteral("_taken")));
+            // The CPU does not put pages on whole pixels
+            const auto whole = [&](qreal v) { return std::round(v * zoom / 40) * 40 / zoom; };
+            const QPointF pan = s.view->m_camera.pan();
+            s.view->setPanOffset(QPointF(whole(pan.x()), whole(pan.y())));
+            // Boxes and handles are in other tests, and the CPU's translucent
+            // strokes are not where the opaque ones are (see exactFrame)
+            for (VectorStroke& stroke : selection.selectedStrokes) {
+                stroke.color.setAlpha(255);
+            }
+            int right = 0;
+            QString wrong;
+            // All of them once; the other scenes are for the zoom and the place
+            const bool all = zoom == 1.0 && !edgeless;
+            int asked = 0;
+            for (const Turn& t : turns) {
+                if (!all && t.rotation != 37 && t.meshed == 0) {
+                    continue;
+                }
+                ++asked;
+                selection.rotation = t.rotation;
+                selection.scaleX = t.scaleX;
+                selection.scaleY = t.scaleY;
+                selection.offset = t.offset;
+                const qint64 meshed = renderer.strokesMeshedInFrames();
+                const QImage frame = gpuFrame(canvas, strokes, *s.view);
+                const qint64 made = renderer.strokesMeshedInFrames() - meshed;
+                const qint64 again = (gpuFrame(canvas, strokes, *s.view),
+                                      renderer.strokesMeshedInFrames() - meshed - made);
+                const QImage reference = overlayFrame(*s.view, onlyStrokes);
+                const GpuGoldenResult r = GpuGolden::compare(reference, frame, flat);
+                keepFrames(reference, frame, r,
+                           qPrintable(QStringLiteral("%1_%2").arg(QLatin1String(name),
+                                                                  QLatin1String(t.name))));
+                // Taken from tiles, a stroke that crosses their edges is several
+                const int most = int(selection.selectedStrokes.size()) * (t.meshed > 0 ? 1 : 0);
+                if (r.ok() && made <= most && again == 0) {
+                    ++right;
+                } else {
+                    wrong += QStringLiteral(" [%1: %2, %3 meshed, then %4]")
+                                 .arg(QLatin1String(t.name), r.summary()).arg(made).arg(again);
+                }
+            }
+            check(right == asked,
+                  QStringLiteral("%1: moved, turned, scaled%2").arg(QLatin1String(name), wrong));
+            renderer.releaseResources();
+        }
+
+        // Putting it down leaves it as it was shown
+        for (const Turn& t : turns) {
+            const Scene s = selectionScene("select_put_down", 1.25, false);
+            LassoController::LassoSelection& selection = select(s);
+            selection.rotation = t.rotation;
+            selection.scaleX = t.scaleX;
+            selection.scaleY = t.scaleY;
+            selection.offset = t.offset;
+            GpuCanvasRenderer renderer;
+            ContentRenderer strokes(renderer);
+            strokes.changeOverlays = onlyStrokes;
+            const QImage shown = gpuFrame(canvas, strokes, *s.view);
+            s.view->m_lassoTool->applySelectionTransform();
+            s.view->m_lassoTool->clearSelection();
+            const QImage after = gpuFrame(canvas, renderer, *s.view);
+            const GpuGoldenResult r = GpuGolden::compare(shown, after, {QColor(Qt::white)});
+            if (!r.ok()) {
+                keepFrames(shown, after, r, "select_put_down");
+                check(false, QStringLiteral("put down %1: %2").arg(QLatin1String(t.name), r.summary()));
+            }
+            renderer.releaseResources();
+        }
+
+        // What is on screen stays, also when there is no memory for anything
+        // else, and one that is recoloured or dropped shows at once
+        const Scene s = selectionScene("select_life", 1.0, false);
+        LassoController::LassoSelection& selection = select(s);
+        GpuCanvasRenderer renderer;
+        renderer.setBackground([] {});
+        renderer.setInkBudget(1);
+        gpuFrame(canvas, renderer, *s.view);
+        const QImage first = gpuFrame(canvas, renderer, *s.view);
+        const qint64 meshed = renderer.strokesMeshedInFrames();
+        bool same = true;
+        for (int i = 0; i < 5; ++i) {
+            same &= gpuFrame(canvas, renderer, *s.view) == first;
+        }
+        check(same && renderer.strokesMeshedInFrames() == meshed, "stays without a budget");
+        selection.selectedStrokes[0].color = Qt::red;
+        const QImage red = gpuFrame(canvas, renderer, *s.view);
+        check(red != first, "a new colour shows in the next frame");
+        const qint64 bytes = renderer.inkBytes();
+        s.view->m_lassoTool->clearSelection();
+        gpuFrame(canvas, renderer, *s.view);
+        gpuFrame(canvas, renderer, *s.view);
+        check(renderer.inkBytes() < bytes, "dropped, it leaves the GPU");
+
+        // Zoomed in, it gets a finer mesh, and is never gone meanwhile
+        renderer.releaseResources();
+        renderer.setInkBudget(64ll << 20);
+        GpuCanvasRenderer still;
+        select(s);
+        s.view->setZoomLevel(0.5);
+        gpuFrame(canvas, renderer, *s.view);
+        const qint64 coarse = renderer.inkBytes();
+        s.view->setZoomLevel(1.25);
+        const auto ink = [&](CanvasRenderer& r) {
+            ContentRenderer strokes(r);
+            strokes.changeOverlays = onlyStrokes;
+            return gpuFrame(canvas, strokes, *s.view);
+        };
+        const QImage fine = ink(still);
+        bool there = true;
+        for (int i = 0; i < 100 && (i < 2 || renderer.isMeshing() || renderer.needsFrame()); ++i) {
+            there &= GpuGolden::compare(fine, ink(renderer), {QColor(Qt::white)}).missing == 0;
+            QThread::msleep(5);
+        }
+        check(there, "shown while it is made finer after zooming in");
+        check(near(fine, ink(renderer), 1) && renderer.inkBytes() > coarse,
+              "then it is as if made for that zoom");
+        still.releaseResources();
+        renderer.releaseResources();
+        return ok;
+    }
+
+    /// Every kind of item, in every way the shapes know and some they don't.
+    static OverlayList everyItem()
+    {
+        OverlayList items;
+        const QColor blue(0, 120, 215);
+        const auto pen = [](const QColor& c, qreal width, Qt::PenStyle style = Qt::SolidLine,
+                            Qt::PenCapStyle cap = Qt::SquareCap) { return QPen(c, width, style, cap); };
+        // Lines with each cap
+        int y = 20;
+        for (const Qt::PenCapStyle cap : {Qt::FlatCap, Qt::SquareCap, Qt::RoundCap}) {
+            items << Overlay::line(QLineF(30, y, 200, y + 30), pen(Qt::black, 9, Qt::SolidLine, cap));
+            y += 40;
+        }
+        items << Overlay::line(QLineF(30, y, 200, y), pen(blue, 3, Qt::DashLine));
+        items << Overlay::line(QLineF(30, y + 20, 200, y + 60), pen(blue, 5, Qt::DashLine, Qt::FlatCap));
+        items << Overlay::line(QLineF(30, y + 40, 200, y + 80), pen(blue, 4, Qt::DashDotLine));
+        // Boxes: upright, turned, translucent, dashed, all at once
+        items << Overlay::rect(QRectF(230, 20, 90, 60), pen(Qt::black, 1), QColor(255, 255, 255));
+        items << Overlay::rect(QRectF(230, 100, 90, 60), Qt::NoPen, QColor(0, 120, 215, 100));
+        items << Overlay::rect(QRectF(340, 20, 90, 60), pen(blue, 1, Qt::DashLine), Qt::NoBrush);
+        OverlayItem turned = Overlay::rect(QRectF(-45, -30, 90, 60), pen(Qt::black, 3),
+                                           QColor(255, 180, 0, 120));
+        turned.transform.translate(390, 140);
+        turned.transform.rotate(25);
+        items << turned;
+        OverlayItem faint = Overlay::rect(QRectF(230, 180, 90, 60), Qt::NoPen, QColor(Qt::black));
+        faint.opacity = 0.3;
+        items << faint;
+        items << Overlay::polygon(QPolygonF({{470, 30}, {560, 60}, {540, 120}, {450, 90}}),
+                                  pen(blue, 2), QColor(0, 120, 215, 30));
+        items << Overlay::polygon(QPolygonF({{470, 150}, {560, 160}, {500, 230}}), pen(Qt::red, 2),
+                                  QColor(255, 0, 0, 60));
+        // Round ones
+        items << Overlay::ellipse(QPointF(270, 300), 5, 5, pen(Qt::black, 1), Qt::white);
+        items << Overlay::ellipse(QPointF(330, 300), 40, 40, pen(Qt::gray, 1, Qt::DashLine),
+                                  Qt::NoBrush);
+        items << Overlay::ellipse(QPointF(420, 300), 40, 20, pen(blue, 2), QColor(0, 90, 200, 90));
+        OverlayItem message;
+        message.kind = OverlayItem::Kind::RoundedRect;
+        message.rect = QRectF(480, 270, 160, 40);
+        message.radiusX = message.radiusY = 5;
+        message.pen = pen(QColor(180, 40, 40), 1);
+        message.brush = QColor(120, 20, 20, 220);
+        items << message;
+        OverlayItem text;
+        text.kind = OverlayItem::Kind::Text;
+        text.rect = message.rect;
+        text.textFlags = Qt::AlignCenter;
+        text.text = QStringLiteral("Too small");
+        text.pen = QPen(Qt::white);
+        text.font.setPixelSize(16);
+        items << text;
+        // Paths, smooth and with corners, and lines of hardly any length
+        static const QPolygonF path = [] {
+            QPolygonF p;
+            for (int i = 0; i < 400; ++i) {
+                const qreal a = i * 0.0157;
+                p << QPointF(140 + (90 + 25 * std::cos(5 * a)) * std::cos(a),
+                             420 + (90 + 25 * std::cos(5 * a)) * std::sin(a));
+            }
+            return p;
+        }();
+        items << Overlay::path(&path, QTransform(), LassoPathCache::pen());
+        static const QPolygonF zigzag{{300, 370}, {380, 400}, {310, 420}, {390, 520}, {390, 400}};
+        items << Overlay::path(&zigzag, QTransform(), pen(Qt::black, 2));
+        for (const qreal length : {0.0, 1.0}) {
+            items << Overlay::line(QLineF(450, 400 + 40 * length, 450 + length, 400 + 40 * length),
+                                   pen(Qt::black, 12, Qt::SolidLine, Qt::RoundCap));
+        }
+        return items;
+    }
+
+    static bool overlayTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        const auto check = [&ok](bool pass, const char* what, const QString& more = QString()) {
+            printf("  %s overlays: %s%s\n", pass ? "PASS" : "FAIL", what, qPrintable(more));
+            ok &= pass;
+        };
+        const Scene s = paperScene("overlays", 1.0, QPointF(-20, -20));
+        plainPaper(s.doc->page(0));
+        const QVector<QColor> flat{QColor(Qt::white)};
+        GpuCanvasRenderer renderer;
+        using Change = std::function<void(OverlayList&)>;
+        const auto gpu = [&](const Change& change) {
+            ContentRenderer content(renderer);
+            content.changeOverlays = change;
+            return gpuFrame(canvas, content, *s.view);
+        };
+        const Change every = [](OverlayList& items) { items = everyItem(); };
+        const QImage reference = overlayFrame(*s.view, every);
+        const QImage frame = gpu(every);
+        const GpuGoldenResult r = GpuGolden::compare(reference, frame, flat);
+        keepFrames(reference, frame, r, "overlays_every");
+        check(r.ok(), "every kind", QStringLiteral(": ") + r.summary());
+
+        struct Broken {
+            const char* name;
+            Change change;
+        };
+        const auto each = [&](const std::function<void(OverlayItem&)>& change) -> Change {
+            return [change](OverlayList& items) {
+                items = everyItem();
+                std::for_each(items.begin(), items.end(), change);
+            };
+        };
+        for (const Broken& b :
+             {Broken{"none", [](OverlayList& items) { items.clear(); }},
+              Broken{"no dashes", each([](OverlayItem& i) {
+                         if (i.pen.style() == Qt::DashLine) i.pen.setStyle(Qt::SolidLine);
+                     })},
+              Broken{"dashes elsewhere", each([](OverlayItem& i) {
+                         if (i.pen.style() == Qt::DashLine) i.pen.setDashOffset(3);
+                     })},
+              Broken{"no text", each([](OverlayItem& i) { i.text.clear(); })},
+              Broken{"other caps", each([](OverlayItem& i) { i.pen.setCapStyle(Qt::FlatCap); })}}) {
+            const bool caught = !GpuGolden::compare(reference, gpu(b.change), flat).ok();
+            check(caught, "broken: ", QLatin1String(b.name));
+        }
+
+        // Text is drawn once, wherever it goes
+        const qint64 images = renderer.imageBytes();
+        for (int i = 0; i < 10; ++i) {
+            gpu(each([i](OverlayItem& item) { item.rect.translate(i * 1.3, i * 0.7); }));
+        }
+        check(renderer.imageBytes() == images, "text that moves is not drawn again");
+        renderer.releaseResources();
+        return ok;
+    }
+
+    /// The CPU renderer's frame with its overlays drawn from the same geometry.
+    static QImage overlayFrame(DocumentViewport& view,
+                               const std::function<void(OverlayList&)>& change = {})
+    {
+        QImage frame((QSizeF(view.size()) * view.devicePixelRatioF()).toSize(), kReferenceFormat);
+        frame.setDevicePixelRatio(view.devicePixelRatioF());
+        QPainterCanvasRenderer cpu;
+        ContentRenderer content(cpu);
+        content.changeOverlays = change;
+        view.renderFrame(content, RenderTarget::forPaintDevice(&frame), view.rect());
+        return frame;
+    }
+
+    /// Whether no channel of any pixel differs by more than @p most.
+    static bool near(const QImage& a, const QImage& b, int most)
+    {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        const QImage left = a.convertToFormat(QImage::Format_RGB32);
+        const QImage right = b.convertToFormat(QImage::Format_RGB32);
+        for (int y = 0; y < a.height(); ++y) {
+            const auto* ps = reinterpret_cast<const QRgb*>(left.constScanLine(y));
+            const auto* qs = reinterpret_cast<const QRgb*>(right.constScanLine(y));
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb p = ps[x], q = qs[x];
+                if (std::abs(qRed(p) - qRed(q)) > most || std::abs(qGreen(p) - qGreen(q)) > most
+                    || std::abs(qBlue(p) - qBlue(q)) > most) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /// Whatever is done to an object, the next frame shows it, and nothing else
@@ -2078,6 +2496,19 @@ private:
             QImage frame;
             bool shapeOk;
         };
+        // Between the colours of paper and line, along one row: no canvas there
+        QImage soft = base;
+        const QColor canvas(208, 208, 208);
+        QPainter(&soft).fillRect(QRect(20, 40, 40, 2), Qt::black);
+        QImage softer = soft;
+        QPainter(&soft).fillRect(QRect(20, 42, 40, 1), QColor(176, 176, 176));
+        QPainter(&softer).fillRect(QRect(20, 42, 40, 1), QColor(196, 196, 196));
+        const bool edge = GpuGolden::compare(soft, softer, {paper, canvas}).shapeOk;
+        QImage hole = soft;
+        QPainter(&hole).fillRect(QRect(20, 42, 40, 2), canvas);
+        const bool area = !GpuGolden::compare(soft, hole, {paper, canvas}).shapeOk;
+        printf("  %s compare: a soft edge is no canvas, two rows are\n",
+               edge && area ? "PASS" : "FAIL");
         const Case cases[] = {
             {"identical", base, true},
             {"other antialiasing", line(100, 1.5, false), true},
@@ -2086,7 +2517,7 @@ private:
             {"3 px off", line(103, 1.5), false},
             {"twice too thick", line(100, 6.0), false},
         };
-        bool ok = true;
+        bool ok = edge && area;
         for (const Case& c : cases) {
             const GpuGoldenResult r = GpuGolden::compare(base, c.frame, {paper});
             const bool pass = r.shapeOk == c.shapeOk;

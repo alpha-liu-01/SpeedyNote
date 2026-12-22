@@ -12,11 +12,11 @@
 //           not a line that is too dark, too light or too wide.
 //   Shape   every pixel clearly part of something in one frame has a pixel of
 //           the same thing within 1 px in the other, both ways. "Something" is
-//           each given background colour, and everything that is none of them
-//           (ink). A thin stroke that goes missing, moves or fattens by 2 px
-//           fails here even though it is a tiny share of the pixels. Fewer than
-//           kShapeCluster such pixels together (times the device pixel
-//           ratio) are rounding, not a shape.
+//           each given background colour, unless it is the soft edge between two
+//           others, and everything that is none of them (ink). A thin stroke
+//           that goes missing, moves or fattens by 2 px fails here even though it
+//           is a tiny share of the pixels. Fewer than kShapeCluster such pixels
+//           together (times the device pixel ratio) are rounding, not a shape.
 // ============================================================================
 
 #include <QColor>

@@ -43,10 +43,12 @@ public:
         const QDir dir(outDir.isEmpty() ? QStringLiteral("bench-ink") : outDir);
         dir.mkpath(QStringLiteral("."));
 
-        bench.rebuild();
-        bench.zoomLevels();
-        bench.overview();
-        bench.lassoPath();
+        if (qEnvironmentVariable("SPEEDYNOTE_BENCH_INK") != QLatin1String("overlays")) {
+            bench.rebuild();
+            bench.zoomLevels();
+            bench.overview();
+        }
+        bench.overlays();
         return bench.report(dir, label) ? 0 : 3;
     }
 
@@ -277,58 +279,113 @@ private:
         }
     }
 
-    /// extra_ms: what the growing lasso path adds to a frame.
-    void lassoPath()
+    /// Hands the wrapped renderer overlays of its own.
+    class WithOverlays final : public CanvasRenderer {
+    public:
+        CanvasRenderer* inner = nullptr;
+        OverlayList items;
+        void beginFrame(const CanvasScene& s, const RenderTarget& t) override
+        {
+            inner->beginFrame(s, t);
+        }
+        void drawContainers(const CanvasScene& s) override
+        {
+            CanvasScene scene = s;
+            for (const OverlayItem& item : std::as_const(items)) {
+                if (item.kind == OverlayItem::Kind::Strokes) {
+                    scene.lassoExcludedIds.insert(QStringLiteral("selected"));
+                }
+            }
+            inner->drawContainers(scene);
+        }
+        void drawLiveStroke(const LiveStroke&) override {}
+        void drawOverlays(const OverlayList&) override { inner->drawOverlays(items); }
+        void endFrame() override { inner->endFrame(); }
+        bool supportsSnapshots() const override { return false; }
+        bool wantsOverlayPixmaps() const override { return false; }
+        void drawCachedFrame(const SnapshotFrame&) override {}
+    };
+
+    /// extra_ms: what overlays that change with every frame add to it.
+    void overlays()
     {
         auto doc = Document::createNew(QStringLiteral("InkBench"));
         auto view = makeView(doc.get(), 1.0, QPointF(-20, 0));
+        const QSizeF size = view->size();
 
-        /// Adds the overlay LassoController would.
-        class WithLasso final : public CanvasRenderer {
-        public:
-            CanvasRenderer* inner = nullptr;
-            OverlayItem item;
-            void beginFrame(const CanvasScene& s, const RenderTarget& t) override
-            {
-                inner->beginFrame(s, t);
+        // As LassoController makes them
+        QPolygonF path;
+        const auto lasso = [&](int frame, int points) {
+            while (path.size() < points + frame) {
+                const qreal a = path.size() * 0.02;
+                const qreal r = 0.4 - 0.00005 * path.size();
+                path << QPointF(size.width() * (0.5 + r * std::cos(a)),
+                                size.height() * (0.5 + r * std::sin(a)));
             }
-            void drawContainers(const CanvasScene& s) override { inner->drawContainers(s); }
-            void drawLiveStroke(const LiveStroke&) override {}
-            void drawOverlays(const OverlayList&) override { inner->drawOverlays({item}); }
-            void endFrame() override { inner->endFrame(); }
-            bool supportsSnapshots() const override { return false; }
-            void drawCachedFrame(const SnapshotFrame&) override {}
+            return OverlayList{Overlay::path(&path, QTransform(), LassoPathCache::pen())};
+        };
+        VectorLayer layer;
+        QRandomGenerator rng(5);
+        addWords(&layer, rng, size, 1.0, 500);
+        const auto selection = [&](qreal angle) {
+            OverlayItem strokes;
+            strokes.kind = OverlayItem::Kind::Strokes;
+            strokes.strokes = layer.strokes();
+            strokes.strokesTransform.translate(size.width() / 2, size.height() / 2);
+            strokes.strokesTransform.rotate(angle);
+            strokes.strokesTransform.translate(-size.width() / 2, -size.height() / 2);
+            const QPolygonF box = strokes.strokesTransform.map(
+                QPolygonF({{40, 40}, {size.width() - 40, 40},
+                           {size.width() - 40, size.height() - 40}, {40, size.height() - 40}}));
+            return OverlayList{strokes,
+                               Overlay::polygon(box, QPen(Qt::white, 1, Qt::DashLine), Qt::NoBrush),
+                               Overlay::polygon(box, QPen(Qt::black, 1, Qt::DashLine), Qt::NoBrush)};
+        };
+        const auto highlights = [&](int frame) {
+            OverlayList items;
+            for (int i = 0; i < 60; ++i) {
+                items << Overlay::rect(QRectF(60, 20 + frame % 8 + i * size.height() / 62,
+                                              size.width() - 120, size.height() / 90),
+                                       Qt::NoPen, QColor(0, 120, 215, 100));
+            }
+            return items;
+        };
+        struct Case {
+            const char* what;
+            int strokes;
+            std::function<OverlayList(int)> items;
+        };
+        const Case cases[] = {
+            {"lasso path of 200 points", 0, [&](int i) { return lasso(i, 200); }},
+            {"lasso path of 3000 points", 0, [&](int i) { return lasso(i, 3000); }},
+            {"eraser circle", 0,
+             [&](int i) {
+                 return OverlayList{Overlay::ellipse(QPointF(300 + i, 300), 40, 40,
+                                                     QPen(Qt::gray, 1, Qt::DashLine), Qt::NoBrush)};
+             }},
+            {"text selected on the whole page", 0, highlights},
+            {"selection at rest", 500, [&](int) { return selection(0); }},
+            {"selection being turned", 500, [&](int i) { return selection(i); }},
         };
         for (const Renderer& r : renderers(false)) {
+            panCost(*view, r);  // until the GPU's clock has settled
             const Cost without = panCost(*view, r);
-            LassoPathCache cache;
-            QPolygonF path;
-            const auto point = [&](int i) {
-                const qreal a = i * 0.02;
-                path << QPointF(view->width() * (0.5 + 0.4 * std::cos(a)),
-                                view->height() * (0.5 + 0.4 * std::sin(a)));
-            };
-            for (int i = 0; i < 200; ++i) {
-                point(i);
-            }
-            cache.reset(kPixels, view->devicePixelRatioF(), 1.0, QPointF());
-            WithLasso lasso;
-            lasso.inner = r.renderer.get();
-            QVector<Cost> costs;
-            for (int i = 0; i < kWarmUp + 24; ++i) {
-                point(200 + i);
-                cache.update(path, [](const QPointF& p) { return p; });
-                lasso.item = Overlay::pixmapAt(&cache.pixmap(), QPointF(0, 0), true, false);
-                lasso.item.path = &path;
-                lasso.item.pen = LassoPathCache::pen();
-                const Cost cost = drawFrame(*view, r.gpu, lasso);
-                if (i >= kWarmUp) {
-                    costs.append(cost);
+            for (const Case& c : cases) {
+                path.clear();
+                WithOverlays with;
+                with.inner = r.renderer.get();
+                QVector<Cost> costs;
+                for (int i = 0; i < kWarmUp + 24; ++i) {
+                    with.items = c.items(i);
+                    const Cost cost = drawFrame(*view, r.gpu, with);
+                    if (i >= kWarmUp) {
+                        costs.append(cost);
+                    }
                 }
+                const Cost cost = median(costs);
+                add("overlays", r.name, QLatin1String(c.what), c.strokes, cost,
+                    cost.frameMs - without.frameMs, inkMegabytes(r));
             }
-            const Cost with = median(costs);
-            add("lasso", r.name, QStringLiteral("path of 200 points"), 0, with,
-                with.frameMs - without.frameMs);
         }
     }
 
@@ -352,7 +409,7 @@ private:
         md << "# --bench-ink " << label << "\n\n" << m_canvas->deviceName() << ", Qt " << qVersion()
            << ", " << kPixels.width() << " x " << kPixels.height() << " px\n\n"
            << "extra: rebuild = ms after an edit; zoom = us per stroke; overview = first frame ms; "
-              "lasso = ms added\n\n"
+              "overlays = ms added\n\n"
            << "| Test | Case | Strokes | Renderer | Frame ms | CPU ms | Extra | Ink MB |\n"
            << "|---|---|---|---|---|---|---|---|\n";
         const auto number = [](const QJsonValue& v, int digits) {

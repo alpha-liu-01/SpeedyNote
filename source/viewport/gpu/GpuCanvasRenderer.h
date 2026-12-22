@@ -3,8 +3,8 @@
 // ============================================================================
 // GpuCanvasRenderer - CanvasRenderer on QRhi (R3)
 // ============================================================================
-// Draws paper, patterns, PDF tiles, ink and objects; of the overlays only the
-// lasso path. The others come with Task 4.6.
+// Draws paper, patterns, PDF tiles, ink, objects and overlays. The stroke being
+// drawn comes with Task 4.7.
 //
 // Ink is static vertex buffers per layer, in container units. Pan and zoom only
 // change uniforms, except that a layer meshed for a smaller zoom gets a finer
@@ -26,6 +26,8 @@
 // Text boxes are drawn by QPainter into textures, images are uploaded
 // (GpuCanvasPictures.cpp); both follow the same rules: new ones come from the
 // background, an edited one is there at once.
+//
+// Overlays are in GpuCanvasOverlays.cpp.
 //
 // The draw calls below only record: QRhi wants every upload before the render
 // pass begins, so endFrame() uploads, begins the pass, draws and ends it.
@@ -70,6 +72,7 @@ public:
     void endFrame() override;
 
     bool supportsSnapshots() const override { return false; }
+    bool wantsOverlayPixmaps() const override { return false; }
     void drawCachedFrame(const SnapshotFrame&) override {}
 
     void releaseResources() override;
@@ -109,15 +112,28 @@ public:
     }
 
 private:
-    /// Per-instance data of rectangles and images, in device pixels. For
-    /// images, color holds the source rect.
+    /// Rectangles and images, in device pixels. For images, color holds the
+    /// source rect. Uploaded once for each corner: with instanced draws a
+    /// Mali-T860 takes 15 us per rectangle, however small.
     struct Instance {
         float rect[4];
         float color[4];
     };
+    /// A box in any direction, its outline or a dashed line, in device pixels:
+    /// takes the place of two instances (see shape.vert).
+    struct Shape {
+        float centre[2];
+        float along[2];       ///< Direction of its length
+        float half[2];        ///< Its length and width
+        float radius;         ///< Of its corners
+        float outline;        ///< Half the width of the line around it; 0: filled
+        float color[4];
+        float dash[3];        ///< Period, length and where it starts in that; 0: solid
+        float hardEnds;       ///< 1: the start, 2: the end, 3: both
+    };
     /// Where one container's ink goes (std140, see ink.vert).
     struct Placement {
-        float unit[2];        ///< Clip space per container unit
+        float unit[2];        ///< Clip space per container unit; turned: see inkturned.vert
         float origin[2];      ///< Clip space
         float pixel[2];       ///< Clip space per device pixel
         float pixelsPerUnit;
@@ -158,6 +174,12 @@ private:
         int placement;
         bool translucent;
         QRect clip;                ///< Device pixels
+        bool turned = false;       ///< Its placement is for inkturned.vert
+    };
+    /// Selected strokes with their points changed, where the shader can't do it.
+    struct SelectedPoints {
+        QVector<VectorStroke> from, strokes;
+        QTransform points;
     };
     /// A texture as large as the view, for a layer to be blended in as a whole.
     struct ApartLayer {
@@ -179,9 +201,9 @@ private:
         size_t content = 0;                     ///< Highlights: pictureKey()
     };
     /// One step in drawing the frame: @p count of what @p first is the index
-    /// of, in m_instances, m_inkDraws or m_images.
+    /// of, in m_instances (shapes: two each), m_inkDraws or m_images.
     struct Step {
-        enum class Kind { Solids, Ink, Images } kind;
+        enum class Kind { Solids, Shapes, Ink, Images } kind;
         int first;
         int count;
     };
@@ -258,14 +280,17 @@ private:
         std::unique_ptr<QRhiGraphicsPipeline> opaque, core, edge, stencilClear;
     };
     struct Pipelines {
-        std::unique_ptr<QRhiGraphicsPipeline> flat, solid, image, opaqueImage, turnedImage, layer;
-        InkPipelines ink;
+        std::unique_ptr<QRhiGraphicsPipeline> flat, solid, shape, image, opaqueImage, turnedImage,
+            layer;
+        InkPipelines ink, turnedInk;
         InkPipelines apart;        ///< For the passes of m_apart
     };
 
     void ensureResources();
     QRhiShaderResourceBinding projectionBinding() const;
     bool ensurePipelines();
+    void ensureCorners(int rects);
+    void expandInstances();
     void ensureDynamicBuffer(std::unique_ptr<QRhiBuffer>& buffer, QRhiBuffer::UsageFlags usage,
                              quint32 bytes);
     QRhiResourceUpdateBatch* updates();
@@ -306,6 +331,24 @@ private:
     void drawPicture(const PictureCells& whole, const PictureCells& cells,
                      const PictureRequest& request, const PicturePlace& place);
     void preparePicturesAhead(const CanvasScene& scene);
+
+    // ----- Overlays (GpuCanvasOverlays.cpp) -----
+    /// The key of selected strokes in m_ink and m_jobs, where the others are
+    /// VectorLayer::instance().
+    static constexpr quint64 kSelectionKey = ~quint64(0);
+    void keepSelectedInk(bool selected);
+    void addShape(const Shape& shape);
+    static Shape shapeOf(const QPointF& centre, const QPointF& along, qreal halfLength,
+                         qreal halfWidth, const QColor& color, qreal opacity);
+    void addLine(const QPolygonF& points, bool closed, const QPen& pen, qreal scale, qreal opacity);
+    void addBox(const QRectF& box, const QTransform& t, qreal radius, const QColor& color,
+                qreal opacity);
+    void addOverlays(const OverlayList& items, int begin, int end, const QTransform& toPixels);
+    bool addShapes(const OverlayItem& item, const QTransform& t);
+    void addLabel(const OverlayItem& item, const QTransform& t);
+    const LayerInk* selectedInk(const QVector<VectorStroke>& strokes, qreal tolerance);
+    void addSelectedStrokes(const OverlayItem& item, const QTransform& toPixels);
+
     LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView);
     void prepareInk(const CanvasScene& scene);
     LayerInk* storeInk(const VectorLayer& layer, LayerInk ink);
@@ -313,6 +356,8 @@ private:
     void updateInk(LayerInk& ink, QVector<VectorStroke> strokes, qreal tolerance);
     std::shared_ptr<QRhiBuffer> uploadVertices(const QVector<InkVertex>& vertices);
     void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
+    void startJob(quint64 key, quint64 revision, size_t exclusion, QVector<VectorStroke> strokes,
+                  qreal tolerance);
     void stopJobs();
 
     // ----- This frame -----
@@ -334,6 +379,8 @@ private:
     // Scratch, for their capacity
     QVector<SolidRect> m_rects, m_paper;
     QVector<SceneImage> m_sceneImages;
+    QVector<QPointF> m_linePoints;
+    QVector<Instance> m_expanded;    ///< m_instances, as they are uploaded
     CanvasScene m_shown;             ///< The scene less the PDF images still to upload
 
     // ----- Motion -----
@@ -376,6 +423,8 @@ private:
     FrameCache<qint64, Texture> m_pdf;       ///< The same, for images of the PdfTileCache
     qint64 m_pictureBudget = 96ll << 20;
     FrameCache<quint64, Picture> m_pictures; ///< See requestFor()
+    FrameCache<size_t, QPixmap> m_labels;    ///< Text over the canvas, in m_textures too
+    SelectedPoints m_selectedPoints;
     quint64 m_pdfRemovals = 0;               ///< PdfTileCache::removals() m_pdf is up to date with
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;
@@ -389,9 +438,12 @@ private:
     std::unique_ptr<QRhiRenderPassDescriptor> m_apartPass;
     QVector<quint32> m_passFormat;   ///< The render pass the pipelines fit
     int m_passSamples = 0;
-    bool m_cornersUploaded = false;
+    /// Rectangles that m_corners and m_cornerIndices are for. More than fit
+    /// 16-bit indices take several draws.
+    int m_cornersFor = 0;
+    static constexpr int kMostCorners = 16384;
     bool m_failed = false;           ///< A pipeline could not be created
-    std::unique_ptr<QRhiBuffer> m_corners, m_instanceBuffer, m_uniforms, m_placementBuffer;
+    std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer;
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_solidBindings, m_inkBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_imageLayout;  ///< Never drawn with

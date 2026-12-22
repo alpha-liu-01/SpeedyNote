@@ -80,7 +80,8 @@ void GpuCanvasRenderer::releaseResources()
     m_placementBuffer.reset();
     m_instanceBuffer.reset();
     m_corners.reset();
-    m_cornersUploaded = false;
+    m_cornerIndices.reset();
+    m_cornersFor = 0;
     m_failed = false;
     m_passFormat.clear();
     m_rhi = nullptr;
@@ -97,12 +98,9 @@ void GpuCanvasRenderer::ensureResources()
         releaseResources();
         m_rhi = m_target.rhi;
     }
-    if (m_corners) {
+    if (m_uniforms) {
         return;
     }
-    m_corners.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                     8 * sizeof(float)));
-    m_corners->create();
     m_uniforms.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
     m_uniforms->create();
     m_sampler.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
@@ -135,6 +133,63 @@ void GpuCanvasRenderer::ensureDynamicBuffer(std::unique_ptr<QRhiBuffer>& buffer,
     buffer->create();
 }
 
+/// The corners 0..1 of so many rectangles, and two triangles for each.
+void GpuCanvasRenderer::ensureCorners(int rects)
+{
+    rects = std::min(rects, kMostCorners);
+    if (rects <= m_cornersFor) {
+        return;
+    }
+    m_cornersFor = std::min(std::max({rects, 2 * m_cornersFor, 64}), kMostCorners);
+    QVector<float> corners;
+    QVector<quint16> indices;
+    corners.reserve(8 * m_cornersFor);
+    indices.reserve(6 * m_cornersFor);
+    for (int i = 0; i < m_cornersFor; ++i) {
+        for (const float c : {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}) {
+            corners.append(c);
+        }
+        for (const int k : {0, 1, 2, 2, 1, 3}) {
+            indices.append(quint16(4 * i + k));
+        }
+    }
+    m_corners.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+                                     quint32(corners.size() * sizeof(float))));
+    m_corners->create();
+    m_cornerIndices.reset(m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer,
+                                           quint32(indices.size() * sizeof(quint16))));
+    m_cornerIndices->create();
+    updates()->uploadStaticBuffer(m_corners.get(), corners.constData());
+    updates()->uploadStaticBuffer(m_cornerIndices.get(), indices.constData());
+}
+
+/// Every instance four times, one for each corner. Those that belong together
+/// follow each other within a corner, so number i always begins at 4 i.
+void GpuCanvasRenderer::expandInstances()
+{
+    m_expanded.resize(4 * m_instances.size());
+    const Instance* from = m_instances.constData();
+    Instance* to = m_expanded.data();
+    for (qsizetype i = 0; i < m_instances.size(); ++i) {
+        std::fill_n(to + 4 * i, 4, from[i]);
+    }
+    const auto pair = [&](int i) {
+        for (int corner = 0; corner < 4; ++corner) {
+            std::copy_n(from + i, 2, to + 4 * i + 2 * corner);
+        }
+    };
+    for (const Step& step : std::as_const(m_steps)) {
+        for (int i = 0; step.kind == Step::Kind::Shapes && i < step.count; i += 2) {
+            pair(step.first + i);
+        }
+    }
+    for (const ImageDraw& image : std::as_const(m_images)) {
+        if (image.kind == ImageDraw::Kind::Turned) {
+            pair(image.instance);
+        }
+    }
+}
+
 bool GpuCanvasRenderer::ensurePipelines()
 {
     // Pipelines depend on the render pass format, which can change with the
@@ -153,14 +208,12 @@ bool GpuCanvasRenderer::ensurePipelines()
     }
 
     QRhiVertexInputLayout rects;
-    rects.setBindings({{2 * sizeof(float)},
-                       {sizeof(Instance), QRhiVertexInputBinding::PerInstance}});
+    rects.setBindings({{2 * sizeof(float)}, {sizeof(Instance)}});
     rects.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0},
                          {1, 1, QRhiVertexInputAttribute::Float4, offsetof(Instance, rect)},
                          {1, 2, QRhiVertexInputAttribute::Float4, offsetof(Instance, color)}});
-    QRhiVertexInputLayout turned;  // an image is two instances
-    turned.setBindings({{2 * sizeof(float)},
-                        {2 * sizeof(Instance), QRhiVertexInputBinding::PerInstance}});
+    QRhiVertexInputLayout turned;  // an image or a shape is two instances
+    turned.setBindings({{2 * sizeof(float)}, {2 * sizeof(Instance)}});
     turned.setAttributes(
         {{0, 0, QRhiVertexInputAttribute::Float2, 0},
          {1, 1, QRhiVertexInputAttribute::Float4, offsetof(Instance, rect)},
@@ -184,7 +237,8 @@ bool GpuCanvasRenderer::ensurePipelines()
         p->setShaderStages({{QRhiShaderStage::Vertex, loadShader(vertex)},
                             {QRhiShaderStage::Fragment, loadShader(fragment)}});
         p->setVertexInputLayout(layout);
-        p->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+        p->setTopology(&layout == &ink ? QRhiGraphicsPipeline::TriangleStrip
+                                       : QRhiGraphicsPipeline::Triangles);
         p->setFlags(flags);
         QRhiGraphicsPipeline::TargetBlend blend;  // premultiplied source-over
         blend.enable = mode == Blend::Over;
@@ -220,20 +274,20 @@ bool GpuCanvasRenderer::ensurePipelines()
     };
     QRhiShaderResourceBindings* solidSrb = m_solidBindings.get();
     QRhiShaderResourceBindings* inkSrb = m_inkBindings.get();
-    const auto makeInk = [&] {
+    const auto makeInk = [&](const char* vertex) {
         InkPipelines p;
         p.stencilClear = make("solid.vert", "solid.frag", rects, solidSrb, Stencil::Clear);
         flags = QRhiGraphicsPipeline::UsesScissor;
-        p.opaque = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::Off);
-        p.core = make("ink.vert", "inkcore.frag", ink, inkSrb, Stencil::OncePerStroke);
-        p.edge = make("ink.vert", "ink.frag", ink, inkSrb, Stencil::OncePerStroke);
+        p.opaque = make(vertex, "ink.frag", ink, inkSrb, Stencil::Off);
+        p.core = make(vertex, "inkcore.frag", ink, inkSrb, Stencil::OncePerStroke);
+        p.edge = make(vertex, "ink.frag", ink, inkSrb, Stencil::OncePerStroke);
         flags = {};
         return p;
     };
     if (apart) {
         pass = m_apartPass.get();
         samples = 1;
-        m_pipelines.apart = makeInk();
+        m_pipelines.apart = makeInk("ink.vert");
         pass = m_target.rt->renderPassDescriptor();
         samples = m_passSamples;
     }
@@ -248,7 +302,9 @@ bool GpuCanvasRenderer::ensurePipelines()
     m_pipelines.turnedImage =
         make("picture.vert", "picture.frag", turned, m_imageLayout.get(), Stencil::Off);
     m_pipelines.layer = make("layer.vert", "layer.frag", rects, m_imageLayout.get(), Stencil::Off);
-    m_pipelines.ink = makeInk();
+    m_pipelines.shape = make("shape.vert", "shape.frag", turned, solidSrb, Stencil::Off);
+    m_pipelines.ink = makeInk("ink.vert");
+    m_pipelines.turnedInk = makeInk("inkturned.vert");
     return !m_failed;
 }
 
@@ -292,6 +348,7 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_ink.nextFrame();
     m_patterns.nextFrame();
     m_textures.nextFrame();
+    m_labels.nextFrame();
     m_pdf.nextFrame();
     m_pictures.nextFrame();
     const QSize pixels = target.rt->pixelSize();
@@ -717,11 +774,19 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::storeInk(const VectorLayer& laye
 void GpuCanvasRenderer::startJob(const VectorLayer& layer, const QSet<QString>* excluded,
                                  qreal tolerance)
 {
+    startJob(layer.instance(), layer.revision(),
+             excluded ? InkRibbon::exclusionKey(*excluded) : 0,
+             InkMesh::strokesOf(layer, excluded), tolerance);
+}
+
+void GpuCanvasRenderer::startJob(quint64 key, quint64 revision, size_t exclusion,
+                                 QVector<VectorStroke> strokes, qreal tolerance)
+{
     InkJob job;
-    job.revision = layer.revision();
-    job.exclusion = excluded ? InkRibbon::exclusionKey(*excluded) : 0;
+    job.revision = revision;
+    job.exclusion = exclusion;
     job.tolerance = tolerance;
-    job.strokes = InkMesh::strokesOf(layer, excluded);
+    job.strokes = std::move(strokes);
     job.frame = m_frame;
     job.result = std::make_shared<InkJob::Result>();
     const auto work = [strokes = job.strokes, tolerance, result = job.result, wake = m_wake] {
@@ -736,7 +801,7 @@ void GpuCanvasRenderer::startJob(const VectorLayer& layer, const QSet<QString>* 
     } else {
         work();
     }
-    m_jobs.insert(layer.instance(), std::move(job));
+    m_jobs.insert(key, std::move(job));
 }
 
 void GpuCanvasRenderer::stopJobs()
@@ -1095,6 +1160,7 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
         }
     }
     const int count = int(scene.containers.size());
+    const qreal scale = scene.zoom * scene.devicePixelRatio;
     int apart = 0;
     if (scene.mode == CanvasScene::Mode::Edgeless) {
         addObjects(scene, -1, 0, count);
@@ -1102,6 +1168,9 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
             addLayer(scene, layer, 0, count, apart);
             addObjects(scene, layer, 0, count);
         }
+        const QPointF origin = SceneBackground::originPx(scene, SceneContainer());
+        addOverlays(scene.documentOverlays, 0, int(scene.documentOverlays.size()),
+                    QTransform(scale, 0, 0, scale, origin.x(), origin.y()));
     } else {
         for (int i = 0; i < count; ++i) {
             const Page* page = scene.containers.at(i).container.content;
@@ -1111,29 +1180,21 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
                 addLayer(scene, layer, i, i + 1, apart);
                 addObjects(scene, layer, i, i + 1);
             }
+            const SceneContainer& sc = scene.containers.at(i);
+            if (sc.overlayEnd > sc.overlayBegin) {
+                const QPointF origin = SceneBackground::originPx(scene, sc);
+                addOverlays(scene.containerOverlays, sc.overlayBegin, sc.overlayEnd,
+                            QTransform(scale, 0, 0, scale, origin.x(), origin.y()));
+            }
         }
     }
     SceneBackground::appendBorders(scene, m_rects);
     addSolidStep();
 
+    keepSelectedInk(!scene.lassoExcludedIds.isEmpty());
     prepareInk(scene);
     preparePdfAhead(scene);
     preparePicturesAhead(scene);
-}
-
-void GpuCanvasRenderer::drawOverlays(const OverlayList& overlays)
-{
-    // R3.5: only the lasso path, as the texture QPainter keeps of it.
-    const int first = int(m_images.size());
-    for (const OverlayItem& item : overlays) {
-        if (item.kind != OverlayItem::Kind::Pixmap || !item.path || !item.pixmap) {
-            continue;
-        }
-        const QPixmap& pixmap = *item.pixmap;
-        addImage({pixmap, QRectF(item.point * m_target.dpr, QSizeF(pixmap.size())),
-                  QRectF(0, 0, 1, 1)}, m_images);
-    }
-    addStep(Step::Kind::Images, first, int(m_images.size()) - first);
 }
 
 // ============================================================================
@@ -1148,8 +1209,10 @@ void GpuCanvasRenderer::endFrame()
     const int fullRect = int(m_instances.size());
     m_instances.append(Instance{{0, 0, float(pixels.width()), float(pixels.height())}, {0, 0, 0, 0}});
 
+    expandInstances();
+    ensureCorners(int(m_instances.size()));
     ensureDynamicBuffer(m_instanceBuffer, QRhiBuffer::VertexBuffer,
-                        quint32(m_instances.size() * sizeof(Instance)));
+                        quint32(m_expanded.size() * sizeof(Instance)));
     const quint32 stride = m_rhi->ubufAligned(sizeof(Placement));
     const quint32 placementBytes = stride * quint32(std::max<qsizetype>(1, m_placements.size()));
     if (!m_placementBuffer || m_placementBuffer->size() < placementBytes) {
@@ -1162,15 +1225,10 @@ void GpuCanvasRenderer::endFrame()
     const bool ready = ensurePipelines();
 
     QRhiResourceUpdateBatch* batch = updates();
-    if (!m_cornersUploaded) {
-        static const float corners[] = {0, 0, 1, 0, 0, 1, 1, 1};
-        batch->uploadStaticBuffer(m_corners.get(), corners);
-        m_cornersUploaded = true;
-    }
     batch->updateDynamicBuffer(m_uniforms.get(), 0, 64, m_projection.constData());
     batch->updateDynamicBuffer(m_instanceBuffer.get(), 0,
-                               quint32(m_instances.size() * sizeof(Instance)),
-                               m_instances.constData());
+                               quint32(m_expanded.size() * sizeof(Instance)),
+                               m_expanded.constData());
     for (int i = 0; i < m_placements.size(); ++i) {
         batch->updateDynamicBuffer(m_placementBuffer.get(), i * stride, sizeof(Placement),
                                    &m_placements.at(i));
@@ -1196,16 +1254,22 @@ void GpuCanvasRenderer::endFrame()
             clip = QRect();
         }
     };
-    const auto drawRects = [&](QRhiShaderResourceBindings* bindings, int first, int count) {
+    // @p instances: what each rectangle takes
+    const auto drawRects = [&](QRhiShaderResourceBindings* bindings, int first, int count,
+                               int instances = 1) {
         const QRhiCommandBuffer::DynamicOffset offset(0, 0);
         cb->setShaderResources(bindings, 1, &offset);
-        // The first instance goes in as a buffer offset: OpenGL ES has no
-        // base-instance draws.
-        const QRhiCommandBuffer::VertexInput inputs[] = {
-            {m_corners.get(), 0},
-            {m_instanceBuffer.get(), quint32(first * sizeof(Instance))}};
-        cb->setVertexInput(0, 2, inputs);
-        cb->draw(4, count);
+        while (count > 0) {
+            const int part = std::min(count, m_cornersFor);
+            const QRhiCommandBuffer::VertexInput inputs[] = {
+                {m_corners.get(), 0},
+                {m_instanceBuffer.get(), quint32(4 * first * sizeof(Instance))}};
+            cb->setVertexInput(0, 2, inputs, m_cornerIndices.get(), 0,
+                               QRhiCommandBuffer::IndexUInt16);
+            cb->drawIndexed(quint32(6 * part));
+            first += part * instances;
+            count -= part;
+        }
     };
     const auto drawImages = [&](const QVector<ImageDraw>& images, int first, int count) {
         for (int i = first; i < first + count; ++i) {
@@ -1223,7 +1287,7 @@ void GpuCanvasRenderer::endFrame()
             case ImageDraw::Kind::Opaque: bind(m_pipelines.opaqueImage); break;
             case ImageDraw::Kind::Turned: bind(m_pipelines.turnedImage); break;
             }
-            drawRects(image.bindings, image.instance, pieces);
+            drawRects(image.bindings, image.instance, pieces, instances);
         }
     };
 
@@ -1236,6 +1300,7 @@ void GpuCanvasRenderer::endFrame()
                 drawRects(m_apart.at(size_t(draw.placement)).bindings.get(), int(draw.first), 1);
                 continue;
             }
+            const InkPipelines& use = draw.turned ? m_pipelines.turnedInk : pipelines;
             const auto drawWith = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
                 bind(pipeline);
                 if (clip != draw.clip) {
@@ -1253,7 +1318,7 @@ void GpuCanvasRenderer::endFrame()
                 cb->draw(draw.count, 1, draw.first);
             };
             if (!draw.translucent) {
-                drawWith(pipelines.opaque);
+                drawWith(use.opaque);
                 continue;
             }
             // Each stroke marks its pixels with its own reference value, so it
@@ -1263,8 +1328,8 @@ void GpuCanvasRenderer::endFrame()
                 drawRects(m_solidBindings.get(), fullRect, 1);
                 stencilRef = 1;
             }
-            drawWith(pipelines.core);
-            drawWith(pipelines.edge);
+            drawWith(use.core);
+            drawWith(use.edge);
         }
     };
 
@@ -1287,6 +1352,10 @@ void GpuCanvasRenderer::endFrame()
             case Step::Kind::Solids:
                 bind(m_pipelines.solid);
                 drawRects(m_solidBindings.get(), step.first, step.count);
+                break;
+            case Step::Kind::Shapes:
+                bind(m_pipelines.shape);
+                drawRects(m_solidBindings.get(), step.first, step.count / 2, 2);
                 break;
             case Step::Kind::Images: drawImages(m_images, step.first, step.count); break;
             case Step::Kind::Ink:

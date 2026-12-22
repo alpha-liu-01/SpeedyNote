@@ -1,5 +1,5 @@
 #version 440
-// Same instances as solid.vert, for rectangles on whole pixels: no soft edge.
+// Same input as solid.vert, for rectangles on whole pixels: no soft edge.
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;     // left, top, right, bottom
 layout(location = 2) in vec4 color;    // opaque

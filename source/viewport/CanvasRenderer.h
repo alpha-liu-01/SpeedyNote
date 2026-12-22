@@ -38,6 +38,10 @@ public:
     virtual bool supportsSnapshots() const = 0;
     virtual void drawCachedFrame(const SnapshotFrame& frame) = 0;
 
+    /// Whether overlays come as the pixmaps that cache them, or as what those
+    /// show: a GPU would have to upload each one that changed.
+    virtual bool wantsOverlayPixmaps() const { return true; }
+
     /// Layers and PDF pages in view that the last frame left out, because they
     /// are still being prepared. None on the CPU.
     virtual int pendingLayers() const { return 0; }

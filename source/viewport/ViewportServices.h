@@ -102,6 +102,10 @@ public:
     virtual void setToolCursor(const QCursor& cursor) = 0;
     /// Set the current tool's cursor again (its state changed).
     virtual void refreshCursor() = 0;
+    /// Whether overlays are wanted as geometry (Path and Strokes items) rather
+    /// than as the pixmaps that cache it: the frame being built, or the next,
+    /// goes to a GPU renderer.
+    virtual bool overlaysAsGeometry() const = 0;
     /// The canvas as it would paint now, opaque and without child widgets: the
     /// background of a snapshot frame. Paints synchronously, so overlays the
     /// caller wants left out must be off before the call.

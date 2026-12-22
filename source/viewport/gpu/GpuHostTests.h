@@ -15,6 +15,7 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
 #include "../../objects/ObjectPictureTests.h"
+#include "../tools/LassoController.h"
 #include "GpuGoldenCompare.h"
 #include "GpuCanvasRenderer.h"
 #include "../../bench/SyntheticInk.h"
@@ -31,6 +32,7 @@
 #include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -49,6 +51,7 @@ public:
         testLoading();
         testPdfPan();
         testObjectPan();
+        testLasso();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -729,6 +732,114 @@ private:
         view.m_surface->onFrame = draw;
         renderer.releaseResources();
         return frame;
+    }
+
+    /// The lasso with a pen: drawn, closed, dragged and put down.
+    static void testLasso()
+    {
+        printf(" lasso\n");
+        const std::unique_ptr<Document> doc = paperDocument();
+        for (int i = 0; i < 2; ++i) {
+            VectorStroke stroke;
+            stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            stroke.color = Qt::black;
+            stroke.baseThickness = 6;
+            for (int k = 0; k < 20; ++k) {
+                StrokePoint p;
+                p.pos = QPointF(120 + 8 * k, 120 + 160 * i);
+                stroke.points.append(p);
+            }
+            stroke.updateBoundingBox();
+            doc->page(0)->activeLayer()->addStroke(stroke);
+        }
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        layout->addWidget(view);
+        window.show();
+        pump(300);
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        view->setZoomLevel(1.0);
+        view->setPanOffset(QPointF(0, 0));
+        view->setCurrentTool(ToolType::Lasso);
+        pump();
+        LassoController& lasso = *view->m_lassoTool;
+        auto& ink = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        const auto pen = [&](PointerEvent::Type type, const QPointF& onPage) {
+            PointerEvent pe;
+            pe.type = type;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = view->pageToViewport(0, onPage);
+            pe.button = Qt::LeftButton;
+            pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+            pe.pressure = 1.0;
+            pe.pageHit = view->viewportToPage(pe.viewportPos);
+            view->handlePointerEvent(pe);
+        };
+        /// Pixels within @p of on the page that are clearly of @p colour
+        const auto count = [&](const QRectF& of, const QColor& colour) {
+            const QImage frame = surfaceFrame(*view);
+            const qreal dpr = view->devicePixelRatioF();
+            const QPointF from = view->pageToViewport(0, of.topLeft()) * dpr;
+            const QRect px = QRectF(from, of.size() * dpr).toRect() & frame.rect();
+            int n = 0;
+            for (int y = px.top(); y <= px.bottom(); ++y) {
+                for (int x = px.left(); x <= px.right(); ++x) {
+                    const QColor c = frame.pixelColor(x, y);
+                    n += std::abs(c.red() - colour.red()) < 90
+                            && std::abs(c.green() - colour.green()) < 90
+                            && std::abs(c.blue() - colour.blue()) < 90 ? 1 : 0;
+                }
+            }
+            return n;
+        };
+        const QColor blue = LassoPathCache::pen().color();
+        const QRectF stroke(115, 115, 165, 10), below(115, 175, 165, 10);
+
+        const int black = count(stroke, Qt::black);
+        const QPointF corners[] = {{90, 90}, {310, 90}, {310, 150}, {90, 150}, {90, 90}};
+        pen(PointerEvent::Press, corners[0]);
+        for (int c = 1; c < 5; ++c) {
+            for (int i = 1; i <= 8; ++i) {
+                pen(PointerEvent::Move, corners[c - 1] + (corners[c] - corners[c - 1]) * i / 8.0);
+            }
+        }
+        pump();
+        check(count(QRectF(100, 86, 200, 8), blue) > 100, "its path shows while it is drawn");
+        check(lasso.m_lassoPathCache.pixmap().isNull(), "without a picture as large as the view");
+        pen(PointerEvent::Release, corners[4]);
+        pump();
+        check(lasso.hasSelection() && black > 100 && std::abs(count(stroke, Qt::black) - black) <= black / 20,
+              "the strokes stay where they were when they are selected");
+        check(count(QRectF(100, 86, 200, 8), blue) == 0, "and the path is gone");
+
+        const qint64 meshed = ink.strokesMeshedInFrames();
+        pen(PointerEvent::Press, QPointF(200, 120));
+        for (int i = 1; i <= 12; ++i) {
+            pen(PointerEvent::Move, QPointF(200, 120 + 5 * i));
+            pump(10);
+        }
+        pump();
+        check(std::abs(count(below, Qt::black) - black) <= black / 20
+                  && count(QRectF(140, 115, 40, 10), Qt::black) == 0,
+              "dragged, they move, and leave nothing behind");
+        check(ink.strokesMeshedInFrames() == meshed, "no frame of the drag meshed ink");
+        check(lasso.m_selectionStrokeCache.isNull() && lasso.m_selectionBackgroundSnapshot.isNull(),
+              "nor is there a picture of them");
+        pen(PointerEvent::Release, QPointF(200, 180));
+        lasso.applySelectionTransform();
+        pump();
+        check(!lasso.hasSelection() && std::abs(count(below, Qt::black) - black) <= black / 20,
+              "put down, they are where they were shown");
     }
 
     static void testSelection()

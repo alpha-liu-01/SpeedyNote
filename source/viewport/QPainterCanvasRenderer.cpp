@@ -554,8 +554,19 @@ void QPainterCanvasRenderer::drawItem(QPainter& p, const OverlayItem& it)
             }
         }
         break;
+    case OverlayItem::Kind::Path:
+        if (it.path) {
+            p.drawPolyline(it.pathTransform.map(*it.path));
+        }
+        break;
     case OverlayItem::Kind::Strokes:
-        for (const VectorStroke& stroke : it.strokes) {
+        for (VectorStroke stroke : it.strokes) {
+            if (!it.strokesTransform.isIdentity()) {
+                for (StrokePoint& point : stroke.points) {
+                    point.pos = it.strokesTransform.map(point.pos);
+                }
+                stroke.updateBoundingBox();
+            }
             VectorLayer::renderStroke(p, stroke);
         }
         break;

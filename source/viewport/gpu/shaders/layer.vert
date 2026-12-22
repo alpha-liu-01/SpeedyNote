@@ -1,6 +1,6 @@
 #version 440
 // A layer drawn into a texture as large as the view, put where it was drawn.
-// Same instances as solid.vert, on whole pixels.
+// Same input as solid.vert, on whole pixels.
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;
 layout(location = 2) in vec4 color;    // 1 / texture size, opacity, 1 if upside down

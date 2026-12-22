@@ -2788,6 +2788,7 @@ private:
     void requestRepaint(const QRegion& viewportRegion) override;
     void setToolCursor(const QCursor& cursor) override;
     void refreshCursor() override;
+    bool overlaysAsGeometry() const override;
     QPixmap grabViewport() override;
     int currentPage() const override;
     void selectTool(ToolType tool) override;
@@ -2851,6 +2852,7 @@ private:
     const CanvasRenderer& activeRenderer() const;
 
     CanvasScene m_scene;                        ///< Reused every frame
+    const CanvasRenderer* m_frameRenderer = nullptr;  ///< Set while its scene is built
     std::unique_ptr<CanvasRenderer> m_renderer; ///< QPainterCanvasRenderer
     CanvasSurface* m_surface = nullptr;         ///< Child widget; null on the CPU
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.

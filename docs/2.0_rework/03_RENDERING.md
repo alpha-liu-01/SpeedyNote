@@ -162,6 +162,11 @@ It can ship before any GPU work.
   QPainter in the background, at the exact scale of the screen once the zoom rests. Images are uploaded at the halved
   size that is just larger than on the screen, not with mipmaps: Mesa's driver for the Mali-T860 copies a mipmapped
   texture when it is first drawn (80-100 ms for 2000 × 1500 pixels).
+- **Overlays on the GPU (built in R4)** are geometry: boxes, circles and dashed lines share one shader and are
+  sent again with each frame, and selected strokes are meshed once and then moved by a matrix. A GPU renderer asks for
+  them that way (`CanvasRenderer::wantsOverlayPixmaps`); the CPU keeps its pixmap caches.
+- **No instanced draws.** Mesa's driver for the Mali-T860 takes about 15 µs per instance, so rectangles, images and
+  shapes are sent as indexed triangles.
 - **Export is unaffected.** `MuPdfExporter` keeps its own path.
 
 ## 6. Frame pacing and gestures

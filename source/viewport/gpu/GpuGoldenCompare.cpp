@@ -59,6 +59,43 @@ struct ShapeMasks {
                 maybe[y * width + x] = m;
             }
         }
+        dropSoftEdges(image, ink);
+    }
+
+    /// The soft edge of a line can have the colour of another background, all
+    /// along it. It is a single row of pixels, darker than what is on one side and
+    /// lighter than on the other: then it surely is nothing.
+    void dropSoftEdges(const QImage& image, quint8 ink)
+    {
+        const QVector<quint8> all = sure;
+        const auto at = [&](int x, int y) {
+            return x >= 0 && y >= 0 && x < width && y < height ? all[y * width + x] : quint8(0);
+        };
+        for (int y = 1; y + 1 < height; ++y) {
+            for (int x = 1; x + 1 < width; ++x) {
+                quint8& own = sure[y * width + x];
+                if ((own & ~ink) == 0) {
+                    continue;
+                }
+                quint8 areas = 0;
+                for (const int dy : {-1, 1}) {
+                    for (const int dx : {-1, 1}) {
+                        areas |= at(x + dx, y) & at(x, y + dy) & at(x + dx, y + dy);
+                    }
+                }
+                if ((own & ~areas & ~ink) == 0) {
+                    continue;
+                }
+                const int grey = qGray(image.pixel(x, y));
+                for (const QPoint d : {QPoint(1, 0), QPoint(0, 1), QPoint(1, 1), QPoint(1, -1)}) {
+                    const int a = qGray(image.pixel(x - d.x(), y - d.y())) - grey;
+                    const int b = grey - qGray(image.pixel(x + d.x(), y + d.y()));
+                    if ((a > kNear && b > kNear) || (a < -kNear && b < -kNear)) {
+                        own &= quint8(areas | ink);
+                    }
+                }
+            }
+        }
     }
 
     /// Per pixel, everything the 3x3 pixels around it may belong to.

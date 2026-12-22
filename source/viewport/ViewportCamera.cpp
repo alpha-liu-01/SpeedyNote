@@ -818,6 +818,15 @@ QPointF ViewportCamera::documentToViewport(QPointF docPt) const
     return (docPt - m_pan) * m_zoom;
 }
 
+QTransform ViewportCamera::toViewport(QPointF origin) const
+{
+    QTransform t;
+    t.translate(-m_pan.x() * m_zoom, -m_pan.y() * m_zoom);
+    t.scale(m_zoom, m_zoom);
+    t.translate(origin.x(), origin.y());
+    return t;
+}
+
 PageHit ViewportCamera::viewportToPage(QPointF viewportPt) const
 {
     return documentToPage(viewportToDocument(viewportPt));

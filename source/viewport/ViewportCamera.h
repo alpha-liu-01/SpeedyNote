@@ -24,6 +24,7 @@
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
+#include <QTransform>
 #include <QVector>
 
 #include <functional>
@@ -230,6 +231,8 @@ public:
 
     QPointF viewportToDocument(QPointF viewportPt) const;
     QPointF documentToViewport(QPointF docPt) const;
+    /// The same for everything drawn from @p origin (document coordinates) on.
+    QTransform toViewport(QPointF origin) const;
     PageHit viewportToPage(QPointF viewportPt) const;
     QPointF pageToViewport(int pageIndex, QPointF pagePt) const;
     QPointF pageToDocument(int pageIndex, QPointF pagePt) const;

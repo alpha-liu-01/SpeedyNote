@@ -16,9 +16,10 @@
 // container-local (a page or tile, drawn with that container), document, or
 // viewport pixels. The item's own transform is applied on top of that space.
 //
-// R4 note: Pixmap items carry CPU caches (live stroke, lasso path, selection
-// and drag caches, snapshots). A GPU renderer has to replace those with its
-// own representation; see the tracked list in R1_PHASE3_RESULTS.md.
+// Pixmap items carry the caches that let the CPU draw less per frame. A GPU
+// renderer gets what they show instead, as Path and Strokes items: the producers
+// ask ViewportServices::overlaysAsGeometry(). Object items only come with a
+// snapshot frame, which a GPU renderer does not take.
 // ============================================================================
 
 #include "../strokes/VectorStroke.h"
@@ -45,7 +46,8 @@ struct OverlayItem {
         Ellipse,      ///< centre, radiusX/radiusY
         Text,         ///< rect, textFlags, text, font
         Pixmap,       ///< pixmap at point, or into rect from source (null = whole)
-        Strokes,      ///< strokes, drawn like a vector layer's strokes
+        Path,         ///< path through pathTransform, an open line
+        Strokes,      ///< strokes through strokesTransform, like a layer's strokes
         Object,       ///< object, drawn like on its page (zoom 1)
     };
 
@@ -72,12 +74,12 @@ struct OverlayItem {
     int textFlags = 0;
     const QPixmap* pixmap = nullptr;  ///< Not owned; alive for the frame
     QRectF source;                    ///< Pixmap source rect, null = whole pixmap
-    /// Pixmap items that cache a line being drawn (the lasso path): the same
-    /// line as geometry, with its pen in `pen`, for renderers that draw it
-    /// themselves. Not owned; alive for the frame.
-    const QPolygonF* path = nullptr;
-    QTransform pathTransform;         ///< path to viewport pixels
+    const QPolygonF* path = nullptr;  ///< Not owned; alive for the frame
+    QTransform pathTransform;         ///< Moves the points, not the pen
     QVector<VectorStroke> strokes;
+    /// Moves the strokes' points before the item's transform; they keep their
+    /// thickness, as when a transformed selection is put down.
+    QTransform strokesTransform;
     const InsertedObject* object = nullptr;  ///< Not owned; alive for the frame
 };
 
@@ -132,6 +134,17 @@ inline OverlayItem ellipse(const QPointF& centre, qreal rx, qreal ry, const QPen
     it.pen = pen;
     it.brush = brush;
     it.antialias = antialias;
+    return it;
+}
+
+/// A line through the points of @p p, mapped by @p toSpace.
+inline OverlayItem path(const QPolygonF* p, const QTransform& toSpace, const QPen& pen)
+{
+    OverlayItem it;
+    it.kind = OverlayItem::Kind::Path;
+    it.path = p;
+    it.pathTransform = toSpace;
+    it.pen = pen;
     return it;
 }
 

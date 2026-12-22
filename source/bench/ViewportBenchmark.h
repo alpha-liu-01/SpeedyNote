@@ -69,7 +69,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label);
 /// Draws 2048 x 1536 px frames offscreen on the real GPU and times each until
 /// the GPU has finished: rebuilding a dense page after an edit; strokes that
 /// look the same on screen at 20%, 100% and 1000%; a dense edgeless canvas at
-/// 10%; and a lasso path being drawn. Writes ink.json and ink.md.
+/// 10%; and overlays that change with every frame. Writes ink.json and ink.md.
+/// SPEEDYNOTE_BENCH_INK=overlays: only the last.
 int runInk(const QString& outDir, const QString& label);
 #endif
 

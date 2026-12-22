@@ -1718,6 +1718,7 @@ if(SN_GPU_CANVAS)
         source/viewport/gpu/PictureSource.cpp
         source/viewport/gpu/GpuCanvasRenderer.cpp
         source/viewport/gpu/GpuCanvasPictures.cpp
+        source/viewport/gpu/GpuCanvasOverlays.cpp
         source/viewport/gpu/GpuCanvasSurface.cpp
         source/viewport/gpu/FramePacer.cpp)
     qt_add_shaders(speedynote "gpu_canvas_shaders"
@@ -1736,7 +1737,10 @@ if(SN_GPU_CANVAS)
             source/viewport/gpu/shaders/layer.frag
             source/viewport/gpu/shaders/ink.vert
             source/viewport/gpu/shaders/ink.frag
-            source/viewport/gpu/shaders/inkcore.frag)
+            source/viewport/gpu/shaders/inkcore.frag
+            source/viewport/gpu/shaders/inkturned.vert
+            source/viewport/gpu/shaders/shape.vert
+            source/viewport/gpu/shaders/shape.frag)
     target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_GPU_CANVAS)
     if(ENABLE_DEBUG_OUTPUT)  # --test-gpu-golden
         target_sources(speedynote PRIVATE source/viewport/gpu/GpuGoldenCompare.cpp)

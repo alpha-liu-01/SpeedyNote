@@ -189,6 +189,10 @@ void LassoController::release(const PointerEvent& pe)
 
 void LassoController::resetLassoPathCache()
 {
+    if (m_services.overlaysAsGeometry()) {
+        m_lassoPathCache.release();
+        return;
+    }
     // Viewport size at the device pixel ratio
     const qreal dpr = m_services.viewportDpr();
     const QRect view = m_services.viewportRect();
@@ -1418,11 +1422,6 @@ bool LassoController::contributeSnapshotFrame(SnapshotFrame& snapshot, OverlayLi
 
 void LassoController::addLassoPathOverlay(OverlayList& out)
 {
-    // Zoom or pan changed: the cached segments are in stale viewport pixels
-    if (m_lassoPathCache.needsReset(camera().zoom(), camera().pan())) {
-        resetLassoPathCache();
-    }
-
     const bool isEdgeless = document() && document()->isEdgeless();
     QPointF pageOrigin;
     if (!isEdgeless) {
@@ -1430,17 +1429,20 @@ void LassoController::addLassoPathOverlay(OverlayList& out)
         if (srcPage >= 0)
             pageOrigin = camera().pagePosition(srcPage);
     }
+    if (m_services.overlaysAsGeometry()) {
+        out << Overlay::path(&m_lassoPath, camera().toViewport(pageOrigin),
+                             LassoPathCache::pen());
+        return;
+    }
+
+    // Zoom or pan changed: the cached segments are in stale viewport pixels
+    if (m_lassoPathCache.needsReset(camera().zoom(), camera().pan())) {
+        resetLassoPathCache();
+    }
     m_lassoPathCache.update(m_lassoPath, [&](const QPointF& pt) {
         return isEdgeless ? camera().documentToViewport(pt) : camera().documentToViewport(pt + pageOrigin);
     });
-
-    OverlayItem item = Overlay::pixmapAt(&m_lassoPathCache.pixmap(), QPointF(0, 0), true, false);
-    item.path = &m_lassoPath;
-    item.pathTransform = QTransform::fromScale(camera().zoom(), camera().zoom());
-    item.pathTransform.translate(pageOrigin.x() - camera().pan().x(),
-                                 pageOrigin.y() - camera().pan().y());
-    item.pen = LassoPathCache::pen();
-    out << item;
+    out << Overlay::pixmapAt(&m_lassoPathCache.pixmap(), QPointF(0, 0), true, false);
 }
 
 void LassoController::addLassoSelectionOverlays(OverlayList& out)
@@ -1450,7 +1452,9 @@ void LassoController::addLassoSelectionOverlays(OverlayList& out)
     }
 
     // P3: rebuild the cache when dirty or the zoom changed
-    if (m_selectionCacheDirty || !qFuzzyCompare(m_selectionCacheZoom, camera().zoom())) {
+    const bool asGeometry = m_services.overlaysAsGeometry();
+    if (!asGeometry
+        && (m_selectionCacheDirty || !qFuzzyCompare(m_selectionCacheZoom, camera().zoom()))) {
         rebuildSelectionCache();
     }
 
@@ -1462,7 +1466,7 @@ void LassoController::addLassoSelectionOverlays(OverlayList& out)
         return edgeless ? camera().documentToViewport(pt) : camera().documentToViewport(pt + pageOrigin);
     };
 
-    if (!m_selectionStrokeCache.isNull()) {
+    if (!asGeometry && !m_selectionStrokeCache.isNull()) {
         // P3: the cache was drawn at identity with its bounds as origin; map
         // it through the selection transform (rotate/scale around the
         // selection centre, then offset) into the viewport.
@@ -1497,31 +1501,12 @@ void LassoController::addLassoSelectionOverlays(OverlayList& out)
                                      true, false);
         }
     } else {
-        // Very large selection: draw the transformed strokes directly
+        // For the GPU, or a very large selection: the strokes themselves
         OverlayItem strokes;
         strokes.kind = OverlayItem::Kind::Strokes;
-        strokes.antialias = true;
-        strokes.strokes.reserve(m_lassoSelection.selectedStrokes.size());
-        for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
-            VectorStroke transformedStroke;
-            transformedStroke.id = stroke.id;
-            transformedStroke.color = stroke.color;
-            transformedStroke.baseThickness = stroke.baseThickness;
-            for (const StrokePoint& pt : stroke.points) {
-                StrokePoint tPt;
-                tPt.pos = selectionTransform.map(pt.pos);
-                tPt.pressure = pt.pressure;
-                transformedStroke.points.append(tPt);
-            }
-            transformedStroke.updateBoundingBox();
-            strokes.strokes.append(std::move(transformedStroke));
-        }
-        const qreal zoom = camera().zoom();
-        strokes.transform.translate(-camera().pan().x() * zoom, -camera().pan().y() * zoom);
-        strokes.transform.scale(zoom, zoom);
-        if (!edgeless) {
-            strokes.transform.translate(pageOrigin.x(), pageOrigin.y());
-        }
+        strokes.strokes = m_lassoSelection.selectedStrokes;
+        strokes.strokesTransform = selectionTransform;
+        strokes.transform = camera().toViewport(pageOrigin);
         out << strokes;
     }
 

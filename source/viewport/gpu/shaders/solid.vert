@@ -1,6 +1,6 @@
 #version 440
-// One instance per rectangle, in device pixels. The quad is half a pixel larger
-// on every side so the fragment shader can cover partly filled edge pixels.
+// Rectangles in device pixels. The quad is half a pixel larger on every side, so
+// that the fragment shader can cover partly filled edge pixels.
 layout(location = 0) in vec2 corner;   // 0..1
 layout(location = 1) in vec4 rect;     // left, top, right, bottom
 layout(location = 2) in vec4 color;    // premultiplied
