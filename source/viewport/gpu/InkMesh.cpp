@@ -4,7 +4,6 @@
 
 #include "InkMesh.h"
 
-#include "InkRibbon.h"
 #include "../../layers/VectorLayer.h"
 
 #include <algorithm>
@@ -82,6 +81,28 @@ void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, q
             run.count = quint32(vertices.size()) - run.first;
             run.bounds |= InkRibbon::bounds(stroke);
         }
+    }
+}
+
+void InkMesh::appendRibbon(const QVector<InkPoint>& ribbon, const QColor& color, bool newRun,
+                           bool translucent)
+{
+    if (ribbon.isEmpty()) {
+        return;
+    }
+    if (runs.isEmpty() || newRun || (!translucent && runs.last().strokes >= kRunStrokes)) {
+        Run run;
+        run.first = quint32(vertices.size());
+        run.translucent = translucent;
+        runs.append(run);
+    }
+    Run& run = runs.last();
+    ++run.strokes;
+    appendStroke(ribbon, color, vertices);
+    run.count = quint32(vertices.size()) - run.first;
+    for (const InkPoint& p : ribbon) {
+        const qreal w = p.halfWidth;
+        run.bounds |= QRectF(p.pos.x() - w, p.pos.y() - w, 2 * w, 2 * w);
     }
 }
 

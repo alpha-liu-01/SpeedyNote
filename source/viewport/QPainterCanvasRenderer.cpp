@@ -19,6 +19,17 @@
 #include <cmath>
 #include <vector>
 
+namespace {
+
+/// The part of the document this frame draws.
+QRectF documentView(const CanvasScene& scene)
+{
+    const QRectF view(scene.partial ? scene.dirtyRect : scene.viewportRect);
+    return QRectF(view.topLeft() / scene.zoom + scene.pan, view.size() / scene.zoom);
+}
+
+} // namespace
+
 // ============================================================================
 // Frame
 // ============================================================================
@@ -159,51 +170,19 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
     // 1. Fill with page background color
     m_painter.fillRect(pageRect, sc.paperColor);
 
-    // 2. Render background based on type
-    switch (page->backgroundType) {
-        case Page::BackgroundType::None:
-            // Just the background color (already filled)
-            break;
-
-        case Page::BackgroundType::PDF:
-            // R2 tiles: base image, placeholders and exact tiles from the
-            // app-wide PdfTileCache, planned at scene build. Never renders
-            // PDF content here.
-            if (sc.hasPdfPlan) {
-                drawPdfPlan(sc);
-            }
-            break;
-
-        case Page::BackgroundType::Custom:
-            if (!page->customBackground.isNull()) {
-                m_painter.drawPixmap(pageRect.toRect(), page->customBackground);
-            }
-            break;
-
-        case Page::BackgroundType::Grid:
-            {
-                m_painter.setPen(QPen(page->gridColor, 1.0 / zoom));  // Constant line width
-                qreal spacing = page->gridSpacing;
-
-                for (qreal x = spacing; x < pageSize.width(); x += spacing) {
-                    m_painter.drawLine(QPointF(x, 0), QPointF(x, pageSize.height()));
-                }
-                for (qreal y = spacing; y < pageSize.height(); y += spacing) {
-                    m_painter.drawLine(QPointF(0, y), QPointF(pageSize.width(), y));
-                }
-            }
-            break;
-
-        case Page::BackgroundType::Lines:
-            {
-                m_painter.setPen(QPen(page->gridColor, 1.0 / zoom));  // Constant line width
-                qreal spacing = page->lineSpacing;
-
-                for (qreal y = spacing; y < pageSize.height(); y += spacing) {
-                    m_painter.drawLine(QPointF(0, y), QPointF(pageSize.width(), y));
-                }
-            }
-            break;
+    // 2. The background: a PDF page or a template
+    if (page->backgroundType == Page::BackgroundType::PDF) {
+        // R2 tiles: base image, placeholders and exact tiles from the
+        // app-wide PdfTileCache, planned at scene build. Never renders
+        // PDF content here.
+        if (sc.hasPdfPlan) {
+            drawPdfPlan(sc);
+        }
+    } else {
+        // Lines keep their width on screen at every zoom
+        PageBackground::of(PageBackground::Style::of(*page), pageSize)
+            ->paint(m_painter, QPointF(0, 0), 1.0 / zoom,
+                    documentView(scene).translated(-sc.container.originDoc));
     }
 
     // 3. Objects with affinity -1 (below all stroke layers, e.g. a pasted test
@@ -355,19 +334,12 @@ void QPainterCanvasRenderer::drawEdgeless(const CanvasScene& scene)
             continue;
         }
         const QRectF tileRect(sc.container.originDoc, QSizeF(tileSize, tileSize));
-        if (const Page* tile = sc.container.content) {
-            Page::renderBackgroundPattern(
-                m_painter, tileRect,
-                tile->backgroundColor, tile->backgroundType, tile->gridColor,
-                tile->gridSpacing, tile->lineSpacing,
-                1.0 / zoom);  // Constant pen width in screen pixels
-        } else {
-            Page::renderBackgroundPattern(
-                m_painter, tileRect,
-                info.defaultBackgroundColor, info.defaultBackgroundType,
-                info.defaultGridColor, info.defaultGridSpacing, info.defaultLineSpacing,
-                1.0 / zoom);
-        }
+        const Page* tile = sc.container.content;
+        PageBackground::paintPaper(
+            m_painter, tileRect, tile ? tile->backgroundColor : info.defaultBackgroundColor,
+            tile ? PageBackground::Style::of(*tile) : info.defaultBackground,
+            1.0 / zoom,  // Constant pen width in screen pixels
+            documentView(scene).translated(-sc.container.originDoc));
     }
 
     // PASS 2: objects with the default affinity (-1), below every layer.

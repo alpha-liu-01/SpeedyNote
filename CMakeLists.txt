@@ -974,6 +974,7 @@ endif()
 # Core document architecture
 set(CORE_SOURCES
     source/core/Page.cpp
+    source/core/PageBackground.cpp
     source/core/ContainerFile.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
@@ -1713,6 +1714,7 @@ if(SN_GPU_CANVAS)
         source/viewport/gpu/SceneBackground.cpp
         source/viewport/gpu/InkRibbon.cpp
         source/viewport/gpu/InkMesh.cpp
+        source/viewport/gpu/PatternMesh.cpp
         source/viewport/gpu/GpuCanvasRenderer.cpp
         source/viewport/gpu/GpuCanvasSurface.cpp
         source/viewport/gpu/FramePacer.cpp)

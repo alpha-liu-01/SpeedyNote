@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "MuPdfExporter.h"
+#include "../core/PageBackgroundTests.h"
 #include <QDebug>
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
@@ -867,6 +868,105 @@ inline bool testPdfBackedExportPaths()
     return allOk;
 }
 
+/**
+ * Paper templates in the export: grid, lines, and one with every kind of item.
+ * The page rendered by MuPDF must look like the one QPainter paints.
+ */
+inline bool testTemplateExport()
+{
+    qDebug() << "";
+    qDebug() << "=== Paper templates in the export ===";
+    auto doc = Document::createNew(QStringLiteral("ExportTemplates"));
+    while (doc->pageCount() < 4) {
+        doc->addPage();
+    }
+    const char* names[] = {"grid", "lines", "every kind of item", "translucent lines on colour"};
+    const Page::BackgroundType types[] = {Page::BackgroundType::Grid, Page::BackgroundType::Lines,
+                                          Page::BackgroundType::Custom, Page::BackgroundType::Grid};
+    PageBackground::testTemplate = PageBackgroundTests::richTemplate;
+    for (int i = 0; i < 4; ++i) {
+        Page* page = doc->page(i);
+        page->backgroundType = types[i];
+        page->backgroundColor = i == 3 ? QColor(40, 60, 90) : QColor(Qt::white);
+        page->gridColor = i == 3 ? QColor(255, 255, 255, 60) : QColor(100, 130, 160);
+        page->gridSpacing = 40;
+    }
+    const QString outPath = QDir::temp().filePath(QStringLiteral("speedynote_export_templates.pdf"));
+    QFile::remove(outPath);
+    MuPdfExporter exporter;
+    exporter.setDocument(doc.get());
+    PdfExportOptions options;
+    options.outputPath = outPath;
+    const PdfExportResult result = exporter.exportPdf(options);
+    bool ok = result.success && result.pagesExported == 4;
+
+    constexpr int kScale = 2;
+    QVector<QImage> pages;
+    fz_context* ctx = ok ? fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT) : nullptr;
+    if (ctx) {
+        fz_register_document_handlers(ctx);
+        fz_document* out = nullptr;
+        fz_var(out);
+        fz_try(ctx) {
+            out = fz_open_document(ctx, outPath.toUtf8().constData());
+            for (int i = 0; i < fz_count_pages(ctx, out); ++i) {
+                fz_pixmap* pix = fz_new_pixmap_from_page_number(
+                    ctx, out, i, fz_scale(kScale * 96 / 72.0f, kScale * 96 / 72.0f),
+                    fz_device_rgb(ctx), 0);
+                pages.append(QImage(fz_pixmap_samples(ctx, pix), fz_pixmap_width(ctx, pix),
+                                    fz_pixmap_height(ctx, pix), fz_pixmap_stride(ctx, pix),
+                                    QImage::Format_RGB888).copy());
+                fz_drop_pixmap(ctx, pix);
+            }
+        }
+        fz_always(ctx) {
+            fz_drop_document(ctx, out);
+        }
+        fz_catch(ctx) {
+            pages.clear();
+        }
+        fz_drop_context(ctx);
+    }
+    QFile::remove(outPath);
+    ok &= pages.size() == 4;
+    for (int i = 0; ok && i < 4; ++i) {
+        const Page* page = doc->page(i);
+        QImage wanted(pages.at(i).size(), QImage::Format_RGB888);
+        wanted.fill(Qt::white);
+        {
+            QPainter p(&wanted);
+            p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+            p.scale(kScale, kScale);
+            // Half a point, the export's hairline
+            PageBackground::paintPaper(p, QRectF(QPointF(0, 0), page->size), page->backgroundColor,
+                                       PageBackground::Style::of(*page), 0.5 * 96 / 72);
+        }
+        // Compared at 1x, which evens out the two ways of antialiasing
+        const auto small = [](const QImage& image) {
+            return image.scaled(image.size() / kScale, Qt::IgnoreAspectRatio,
+                                Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+        };
+        const QImage a = small(wanted), b = small(pages.at(i));
+        int off = 0, drawn = 0;
+        for (int y = 0; y < a.height(); ++y) {
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                drawn += p != page->backgroundColor.rgb();
+                off += std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)),
+                                 std::abs(qBlue(p) - qBlue(q))}) > 40;
+            }
+        }
+        const bool same = drawn > 10000 && off * 200 < drawn;
+        qDebug() << (same ? "PASS:" : "FAIL:") << names[i] << off << "of" << drawn << "pixels off";
+        ok &= same;
+    }
+    PageBackground::testTemplate = nullptr;
+    if (!ok) {
+        qDebug() << "FAIL: paper templates in the export" << result.errorMessage;
+    }
+    return ok;
+}
+
 inline bool runAllTests()
 {
     qDebug() << "";
@@ -881,6 +981,7 @@ inline bool runAllTests()
     allPassed &= testHighlightRectsToPdfSpace();
     allPassed &= testHighlightAnnotationExport();
     allPassed &= testPdfBackedExportPaths();
+    allPassed &= testTemplateExport();
     #endif
     
     qDebug() << "";

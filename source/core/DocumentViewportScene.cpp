@@ -280,10 +280,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
 
     EdgelessSceneInfo& info = scene.edgeless;
     info.defaultBackgroundColor = m_document->defaultBackgroundColor;
-    info.defaultBackgroundType = m_document->defaultBackgroundType;
-    info.defaultGridColor = m_document->defaultGridColor;
-    info.defaultGridSpacing = m_document->defaultGridSpacing;
-    info.defaultLineSpacing = m_document->defaultLineSpacing;
+    info.defaultBackground = PageBackground::Style::ofNewPages(*m_document);
     const auto& layers = m_document->edgelessLayers();
     info.layerVisible.reserve(static_cast<int>(layers.size()));
     for (const LayerDefinition& layer : layers) {

@@ -28,6 +28,7 @@
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
+#include "../../core/PageBackgroundTests.h"
 #include "../../core/ViewportGoldenTests.h"
 #include "../QPainterCanvasRenderer.h"
 #include "../tools/StrokeTiles.h"
@@ -109,6 +110,11 @@ private:
         scenes.push_back(inkScene("ink_other_size", 1.0, QSize(520, 680)));
         scenes.push_back(markerScene("marker_loops", 1.0, false));
         scenes.push_back(markerScene("marker_loops_250", 2.5, false));
+        for (const auto& [name, zoom] : {std::pair{"template", 1.0}, std::pair{"template_40", 0.4},
+                                         std::pair{"template_300", 3.0}}) {
+            scenes.push_back(templateScene(name, zoom, false));
+        }
+        scenes.push_back(templateScene("template_tiles", 1.0, true));
         const size_t firstLayers = scenes.size();
         scenes.push_back(layerScene("layers", 1.0, QPointF(-40, -40)));
         // Two pages next to each other, whose layers share a texture
@@ -160,6 +166,7 @@ private:
         ok &= layerTest(canvas);
         ok &= tileEdgeTest(canvas);
         renderer.releaseResources();
+        PageBackground::testTemplate = nullptr;
         ok &= comparisonTests();
         ok &= compoundingTest();
         ok &= tileOverlapTest(scenes[firstTiles]);
@@ -382,6 +389,34 @@ private:
         s.view->setZoomLevel(zoom);
         // Multiples of 40 logical pixels are whole at every scale tested
         s.view->setPanOffset((zoom > 2 ? QPointF(1840, 2280) : QPointF(-40, -40)) / zoom);
+        s.exactReference = true;
+        return s;
+    }
+
+    /// Paper with every kind of item a template can have, under some ink.
+    static Scene templateScene(const char* name, qreal zoom, bool edgeless)
+    {
+        PageBackground::testTemplate = PageBackgroundTests::richTemplate;
+        Scene s{name,
+                Document::createNew(QStringLiteral("GpuGoldenTemplate"),
+                                    edgeless ? Document::Mode::Edgeless : Document::Mode::Paged),
+                nullptr, {QColor(Qt::white), QColor(255, 240, 200)}};
+        s.doc->defaultBackgroundType = Page::BackgroundType::Custom;
+        s.doc->defaultBackgroundColor = Qt::white;
+        Page* page = edgeless ? s.doc->getOrCreateTile(0, 0) : s.doc->page(0);
+        page->backgroundType = Page::BackgroundType::Custom;
+        page->backgroundColor = Qt::white;
+        page->activeLayer()->addStroke(wave({60, 60}, {600, 300}, 8, QColor(20, 30, 70)));
+        if (!edgeless) {
+            s.doc->addPage();
+            for (int p = 0; p < 2; ++p) {  // as in layerScene()
+                s.doc->setPageSize(p, QSizeF(780, 1060));
+            }
+        }
+        s.view = makeView(s.doc.get());
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(zoom > 2 ? QPointF(200, 1200) / zoom
+                             : edgeless ? QPointF(-240, -200) : QPointF(-40, -40) / zoom);
         s.exactReference = true;
         return s;
     }

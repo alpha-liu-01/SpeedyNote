@@ -10,6 +10,7 @@
 #include "../core/DocumentViewport.h"
 #include "../ui/widgets/ViewportScrollBar.h"
 #include "../core/Page.h"
+#include "../core/PageBackground.h"
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/MuPdfLocks.h"
@@ -1369,8 +1370,23 @@ double processCpuMs(qint64 pid)
 
 // ----- Synthetic notebooks -----------------------------------------------------
 
+/// 2,300 dots 5 mm apart, and slanted lines through them.
+QVector<PageBackground::Item> dotPaper(const QSizeF& size)
+{
+    using Item = PageBackground::Item;
+    constexpr qreal step = 18.9;
+    const int columns = int(size.width() / step), rows = int(size.height() / step);
+    const QColor colour(150, 170, 200);
+    QVector<Item> items;
+    items << Item::dot({step / 2, step / 2}, 1.2, colour).repeated(columns, step, rows, step);
+    items << Item::line({-size.height(), 0}, {0, size.height()}, colour)
+                 .repeated(int((size.width() + size.height()) / (4 * step)), 4 * step, 1, 0);
+    return items;
+}
+
 /// "ink": 24 lined pages of dense handwriting. "layers": the same, with every
-/// other stroke in a layer of half opacity. "edgeless": 3 x 6 dense tiles.
+/// other stroke in a layer of half opacity. "template": the same as "ink" on
+/// isometric dot paper. "edgeless": 3 x 6 dense tiles.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
@@ -1384,7 +1400,8 @@ QString buildPanNotebook(const QString& root, const QString& kind)
         }
         for (int i = 0; i < doc->pageCount(); ++i) {
             Page* page = doc->page(i);
-            page->backgroundType = Page::BackgroundType::Lines;
+            page->backgroundType = kind == QLatin1String("template")
+                ? Page::BackgroundType::Custom : Page::BackgroundType::Lines;
             SyntheticInk::fill(page, rng, doc->pageSizeAt(i));
             if (kind == QLatin1String("layers")) {
                 const QVector<VectorStroke> strokes = page->layer(0)->strokes();
@@ -1696,7 +1713,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         // ----- Open the notebook -----
         std::unique_ptr<Document> doc;
         QString name = spec;
+        PageBackground::testTemplate = spec == QLatin1String("template") ? dotPaper : nullptr;
         const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
+            || spec == QLatin1String("template")
             || spec == QLatin1String("edgeless");
         if (synthetic) {
             QElapsedTimer t;

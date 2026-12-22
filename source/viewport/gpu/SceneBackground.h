@@ -3,17 +3,20 @@
 // ============================================================================
 // SceneBackground - what lies under a scene's ink, as rects, lines and images
 // ============================================================================
-// What GpuCanvasRenderer draws there (R3), kept apart from how. R4.3 replaces the paper and pattern part with the renderer-neutral
-// PageBackground primitives. All functions are O(visible containers).
+// What GpuCanvasRenderer draws there (R3), kept apart from how. Paper templates
+// come from PageBackground, item by item. All functions are O(visible).
 // ============================================================================
+
+#include "../../core/PageBackground.h"
 
 #include <QColor>
 #include <QImage>
-#include <QLineF>
 #include <QPixmap>
 #include <QRect>
 #include <QRectF>
 #include <QVector>
+
+#include <memory>
 
 struct CanvasScene;
 struct SceneContainer;
@@ -23,12 +26,6 @@ struct SolidRect {
     QColor color;
     /// Paper only: opaque images hide it, except along its edges.
     bool hidden = false;
-};
-
-/// A ruled or grid line, one logical pixel wide at every zoom.
-struct PatternLine {
-    QLineF line;   ///< Viewport coordinates, logical pixels
-    QColor color;
 };
 
 struct SceneImage {
@@ -52,11 +49,24 @@ QRect contentPx(const CanvasScene& scene, const SceneContainer& sc);
 /// Page paper, or the visible edgeless tiles' backgrounds.
 void appendPaper(const CanvasScene& scene, QVector<SolidRect>& out);
 
-/// Lines and grids, only the ones in view.
-void appendPattern(const CanvasScene& scene, QVector<PatternLine>& out);
+/// The container's paper template, or null if it shows none.
+std::shared_ptr<const PageBackground> templateOf(const CanvasScene& scene,
+                                                 const SceneContainer& sc);
 
-/// PDF tiles and custom page images, in drawing order.
-void appendImages(const CanvasScene& scene, QVector<SceneImage>& out);
+/// The visible part of the container, in its own coordinates.
+QRectF visiblePart(const CanvasScene& scene, const SceneContainer& sc);
+
+/// Whether appendSolids() can draw @p item: upright lines and rectangles.
+bool isSolid(const PageBackground::Item& item);
+void appendSolids(const CanvasScene& scene, const SceneContainer& sc,
+                  const PageBackground::Item& item, QVector<SolidRect>& out);
+
+/// An Image item.
+void appendPictures(const CanvasScene& scene, const SceneContainer& sc,
+                    const PageBackground::Item& item, QVector<SceneImage>& out);
+
+/// PDF tiles, in drawing order.
+void appendPdf(const CanvasScene& scene, QVector<SceneImage>& out);
 
 /// Page borders; drawn after the content.
 void appendBorders(const CanvasScene& scene, QVector<SolidRect>& out);

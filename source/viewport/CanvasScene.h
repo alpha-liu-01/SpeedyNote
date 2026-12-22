@@ -18,6 +18,7 @@
 #include "CanvasOverlay.h"
 #include "ViewportCamera.h"  // LayoutMode
 #include "../core/Page.h"
+#include "../core/PageBackground.h"
 #include "../layers/VectorLayer.h"
 #include "../pdf/PdfTileCache.h"
 
@@ -75,10 +76,7 @@ struct SceneContainer {
 struct EdgelessSceneInfo {
     // Background for tile coordinates with no tile yet
     QColor defaultBackgroundColor;
-    Page::BackgroundType defaultBackgroundType = Page::BackgroundType::None;
-    QColor defaultGridColor;
-    int defaultGridSpacing = 0;
-    int defaultLineSpacing = 0;
+    PageBackground::Style defaultBackground;
     /// Visibility of each document layer; objects with affinity K are tied to
     /// layer K + 1 (affinity -1 to layer 0). Out of range = visible.
     QVector<bool> layerVisible;

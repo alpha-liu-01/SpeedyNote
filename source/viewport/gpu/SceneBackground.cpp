@@ -19,35 +19,6 @@ QRectF toViewport(const CanvasScene& scene, const QRectF& doc)
     return QRectF((doc.topLeft() - scene.pan) * scene.zoom, doc.size() * scene.zoom);
 }
 
-/// Lines every @p spacing inside @p doc, as Page::renderBackgroundPattern
-/// draws them, without the ones out of view.
-void appendLines(const CanvasScene& scene, const QRectF& doc, qreal spacing, bool vertical,
-                 const QColor& color, QVector<PatternLine>& out)
-{
-    if (spacing <= 0) {
-        return;
-    }
-    const QRectF box = toViewport(scene, doc);
-    const QRectF view(scene.viewportRect);
-    const QRectF shown = box.intersected(view);
-    if (shown.isEmpty()) {
-        return;
-    }
-    const qreal step = spacing * scene.zoom;
-    const qreal start = vertical ? box.left() : box.top();
-    const qreal end = vertical ? box.right() : box.bottom();
-    const qreal from = vertical ? shown.left() : shown.top();
-    const qreal to = std::min(end, (vertical ? shown.right() : shown.bottom()) + 1.0);
-    for (qint64 i = std::max<qint64>(1, qint64((from - 1.0 - start) / step)); ; ++i) {
-        const qreal at = start + i * step;
-        if (at >= to) {
-            break;
-        }
-        out.append({vertical ? QLineF(at, shown.top(), at, shown.bottom())
-                             : QLineF(shown.left(), at, shown.right(), at), color});
-    }
-}
-
 QPointF snapPx(const QPointF& p)
 {
     return QPointF(std::floor(p.x() + 0.5), std::floor(p.y() + 0.5));
@@ -127,39 +98,97 @@ void SceneBackground::appendPaper(const CanvasScene& scene, QVector<SolidRect>& 
     }
 }
 
-void SceneBackground::appendPattern(const CanvasScene& scene, QVector<PatternLine>& out)
+std::shared_ptr<const PageBackground> SceneBackground::templateOf(const CanvasScene& scene,
+                                                                  const SceneContainer& sc)
 {
-    using Type = Page::BackgroundType;
-    const auto append = [&](const QRectF& doc, Type type, const QColor& color, qreal grid,
-                            qreal lines) {
-        if (type == Type::Grid) {
-            appendLines(scene, doc, grid, true, color, out);
-            appendLines(scene, doc, grid, false, color, out);
-        } else if (type == Type::Lines) {
-            appendLines(scene, doc, lines, false, color, out);
+    const Page* page = sc.container.content;
+    if (scene.mode == CanvasScene::Mode::Paged) {
+        if (!page || page->backgroundType == Page::BackgroundType::PDF) {
+            return nullptr;
         }
-    };
-    const QSizeF tileSize(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE);
-    const EdgelessSceneInfo& defaults = scene.edgeless;
-    for (const SceneContainer& sc : scene.containers) {
-        const Page* page = sc.container.content;
-        if (scene.mode == CanvasScene::Mode::Paged && page) {
-            append(QRectF(sc.container.originDoc, page->size), page->backgroundType,
-                   page->gridColor, page->gridSpacing, page->lineSpacing);
-        } else if (scene.mode == CanvasScene::Mode::Edgeless && sc.drawBackground) {
-            const QRectF tile(sc.container.originDoc, tileSize);
-            if (page) {
-                append(tile, page->backgroundType, page->gridColor, page->gridSpacing,
-                       page->lineSpacing);
-            } else {
-                append(tile, defaults.defaultBackgroundType, defaults.defaultGridColor,
-                       defaults.defaultGridSpacing, defaults.defaultLineSpacing);
-            }
-        }
+        return PageBackground::of(PageBackground::Style::of(*page), page->size);
     }
+    if (!sc.drawBackground) {
+        return nullptr;
+    }
+    return PageBackground::of(page ? PageBackground::Style::of(*page)
+                                   : scene.edgeless.defaultBackground,
+                              QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE));
 }
 
-void SceneBackground::appendImages(const CanvasScene& scene, QVector<SceneImage>& out)
+QRectF SceneBackground::visiblePart(const CanvasScene& scene, const SceneContainer& sc)
+{
+    const QRectF view(scene.viewportRect);
+    const qreal margin = 2.0 / scene.zoom;  // a hairline and its soft edge
+    return QRectF(view.topLeft() / scene.zoom + scene.pan - sc.container.originDoc,
+                  view.size() / scene.zoom)
+        .adjusted(-margin, -margin, margin, margin);
+}
+
+bool SceneBackground::isSolid(const PageBackground::Item& item)
+{
+    using Kind = PageBackground::Item::Kind;
+    return item.kind == Kind::Rect
+        || (item.kind == Kind::Line && item.isUpright());
+}
+
+void SceneBackground::appendSolids(const CanvasScene& scene, const SceneContainer& sc,
+                                   const PageBackground::Item& item, QVector<SolidRect>& out)
+{
+    const QSizeF size = scene.mode == CanvasScene::Mode::Edgeless
+        ? QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE) : pageSize(sc);
+    const QRectF box = toViewport(scene, QRectF(sc.container.originDoc, size));
+    const QRectF shown = box.intersected(QRectF(scene.viewportRect));
+    if (shown.isEmpty()) {
+        return;
+    }
+    const bool line = item.kind == PageBackground::Item::Kind::Line;
+    const bool vertical = line && item.p1.x() == item.p2.x();
+    const QRectF own = line ? QRectF(item.p1, item.p2).normalized() : item.rect;
+    // A line's own width is around it, also where it runs along the page's edge
+    const qreal half = !line ? 0.0 : (item.width > 0.0 ? item.width * scene.zoom : 1.0) / 2.0;
+    item.forEach(visiblePart(scene, sc), [&](const QPointF& offset) {
+        const QPointF at = box.topLeft() + (own.topLeft() + offset) * scene.zoom;
+        QRectF rect(at, own.size() * scene.zoom);
+        if (!line || !vertical) {
+            rect.setLeft(std::max(rect.left(), shown.left()));
+            rect.setRight(std::min(rect.right(), shown.right()));
+        }
+        if (!line || vertical) {
+            rect.setTop(std::max(rect.top(), shown.top()));
+            rect.setBottom(std::min(rect.bottom(), shown.bottom()));
+        }
+        if (rect.width() < 0.0 || rect.height() < 0.0) {
+            return;
+        }
+        if (line) {
+            rect.adjust(vertical ? -half : 0, vertical ? 0 : -half, vertical ? half : 0,
+                        vertical ? 0 : half);
+        }
+        out.append({rect, item.color});
+    });
+}
+
+void SceneBackground::appendPictures(const CanvasScene& scene, const SceneContainer& sc,
+                                     const PageBackground::Item& item, QVector<SceneImage>& out)
+{
+    const qreal scale = scene.zoom * scene.devicePixelRatio;
+    const QPointF origin = originPx(scene, sc);
+    const QRectF page(contentPx(scene, sc));
+    item.forEach(visiblePart(scene, sc), [&](const QPointF& offset) {
+        const QRectF all(origin + (item.rect.topLeft() + offset) * scale, item.rect.size() * scale);
+        const QRectF target = all.intersected(page);
+        if (target.isEmpty()) {
+            return;
+        }
+        out.append({item.image, target,
+                    QRectF((target.x() - all.x()) / all.width(),
+                           (target.y() - all.y()) / all.height(), target.width() / all.width(),
+                           target.height() / all.height())});
+    });
+}
+
+void SceneBackground::appendPdf(const CanvasScene& scene, QVector<SceneImage>& out)
 {
     if (scene.mode != CanvasScene::Mode::Paged) {
         return;
@@ -167,20 +196,11 @@ void SceneBackground::appendImages(const CanvasScene& scene, QVector<SceneImage>
     const QRectF whole(0, 0, 1, 1);
     for (const SceneContainer& sc : scene.containers) {
         const Page* page = sc.container.content;
-        if (!page) {
+        if (!page || page->backgroundType != Page::BackgroundType::PDF || !sc.hasPdfPlan) {
             continue;
         }
         const QPointF origin = originPx(scene, sc);
         const QSizeF pagePx = page->size * scene.zoom * scene.devicePixelRatio;
-        if (page->backgroundType == Page::BackgroundType::Custom) {
-            if (!page->customBackground.isNull()) {
-                out.append({page->customBackground, QRectF(origin, pagePx), whole});
-            }
-            continue;
-        }
-        if (page->backgroundType != Page::BackgroundType::PDF || !sc.hasPdfPlan) {
-            continue;
-        }
         // Same choices as QPainterCanvasRenderer::drawPdfPlan
         const PdfTileCache::DrawPlan& plan = sc.pdfPlan;
         if (!plan.base.isNull()) {

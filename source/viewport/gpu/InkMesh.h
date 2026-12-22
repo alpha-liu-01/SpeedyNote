@@ -11,6 +11,7 @@
 // of, so it does not matter how the layer was edited.
 // ============================================================================
 
+#include "InkRibbon.h"
 #include "../../strokes/VectorStroke.h"
 
 #include <QHash>
@@ -50,6 +51,11 @@ struct InkMesh {
 
     /// Meshes strokes [@p begin, @p end) of @p strokes into new runs.
     void append(const QVector<VectorStroke>& strokes, int begin, int end, qreal tolerance);
+
+    /// A ribbon that is no stroke, at the end of the last run or in a new one.
+    /// @p translucent: the run blends as one, wherever its ribbons cross.
+    void appendRibbon(const QVector<InkPoint>& ribbon, const QColor& color, bool newRun,
+                      bool translucent);
 
     /// The layer's strokes without the @p excluded ones. Shares their points,
     /// which is also what lets keptRuns() compare by address: whoever edits a

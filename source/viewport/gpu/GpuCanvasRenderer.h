@@ -25,6 +25,7 @@
 #include "../CanvasRenderer.h"
 #include "FrameCache.h"
 #include "InkMesh.h"
+#include "PatternMesh.h"
 #include "SceneBackground.h"
 
 #include <rhi/qrhi.h>
@@ -70,6 +71,7 @@ public:
 
     /// Memory held for ink and images, for the benchmark.
     qint64 inkBytes() const { return m_ink.bytes(); }
+    qint64 patternBytes() const { return m_patterns.bytes(); }
     qint64 imageBytes() const
     {
         return m_textures.bytes()
@@ -139,6 +141,18 @@ private:
         std::unique_ptr<QRhiTexture> texture;
         std::unique_ptr<QRhiShaderResourceBindings> bindings;
     };
+    /// A paper template's curves and dots.
+    struct Pattern {
+        PatternMesh made;                       ///< Without the vertices
+        std::shared_ptr<QRhiBuffer> vertices;
+    };
+    /// One step in drawing the paper templates: @p count of what @p first is
+    /// the index of, in m_instances, m_patternDraws or m_images.
+    struct PaperStep {
+        enum class Kind { Solids, Pattern, Images } kind;
+        int first;
+        int count;
+    };
     struct ImageDraw {
         QRhiShaderResourceBindings* bindings;
         int instance;
@@ -162,6 +176,9 @@ private:
     void addPaper(const QVector<SolidRect>& rects);
     void addSolids(const QVector<SolidRect>& rects);
     void addImage(const SceneImage& image, QVector<ImageDraw>& out);
+    void addPlacements(const CanvasScene& scene);
+    void addTemplates(const CanvasScene& scene);
+    void addPattern(const CanvasScene& scene, int container, const Pattern& pattern, int item);
     void addLayer(const CanvasScene& scene, int layerIndex, int begin, int end, int& apart);
     QRect addInk(const CanvasScene& scene, int container, int layerIndex, QVector<InkDraw>& out);
     ApartLayer* apartLayer(int index);
@@ -181,10 +198,12 @@ private:
     QRhiResourceUpdateBatch* m_updates = nullptr;
     QVector<Instance> m_instances;
     int m_flatCount = 0;             ///< Instances [0, m_flatCount): opaque paper
-    int m_paperCount = 0;            ///< Up to here: its edges and the patterns
+    QVector<PaperStep> m_paperSteps; ///< On it: its edges, then the templates
+    QVector<InkDraw> m_patternDraws;
+    int m_pdfFirst = 0;              ///< In m_images: after those of templates
     int m_borderFirst = 0, m_borderCount = 0;
     QVector<ImageDraw> m_images, m_overlayImages;
-    QVector<Placement> m_placements;       ///< One per container, as m_containerPx
+    QVector<Placement> m_placements;       ///< One per container, as m_containerPx, then others
     QVector<QRect> m_containerPx;          ///< Whole device pixels
     QVector<InkDraw> m_inkDraws;
     /// Kept until the next frame, even if replaced in this one: Direct3D 11
@@ -192,7 +211,6 @@ private:
     QVector<std::shared_ptr<QRhiBuffer>> m_uploads;
     // Scratch, for their capacity
     QVector<SolidRect> m_rects, m_paper;
-    QVector<PatternLine> m_lines;
     QVector<SceneImage> m_sceneImages;
 
     // ----- Ink detail -----
@@ -214,6 +232,7 @@ private:
     /// Two or three screens of content; what is on screen is never evicted.
     qint64 m_inkBudget = 64ll << 20;
     FrameCache<quint64, LayerInk> m_ink;     ///< By VectorLayer::instance()
+    FrameCache<quint64, Pattern> m_patterns; ///< By PageBackground::id()
     FrameCache<qint64, Texture> m_textures;  ///< By QPixmap::cacheKey()
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;

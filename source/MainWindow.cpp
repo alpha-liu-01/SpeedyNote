@@ -4,6 +4,7 @@
 #include "core/DocumentViewport.h"  // Phase 3.1: New viewport architecture
 #include "core/Document.h"          // Phase 3.1: Document class
 #include "core/Page.h"              // Phase P.4.6: For thumbnail rendering
+#include "core/PageBackground.h"
 #include "layers/VectorLayer.h"     // Phase P.4.6: For thumbnail rendering
 #include <QPainter>                 // Phase P.4.6: For thumbnail rendering
 #include "ui/sidebars/LayerPanel.h" // Phase S1: Moved to sidebars folder
@@ -8513,19 +8514,11 @@ QPixmap MainWindow::renderEdgelessThumbnail(Document* doc)
             Page* tile = doc->getTile(tx, ty);
             
             if (tile) {
-                Page::renderBackgroundPattern(
-                    painter, tileRect,
-                    tile->backgroundColor, tile->backgroundType,
-                    tile->gridColor, tile->gridSpacing, tile->lineSpacing,
-                    1.0  // No zoom compensation needed for static thumbnail
-                );
+                PageBackground::paintPaper(painter, tileRect, tile->backgroundColor,
+                                           PageBackground::Style::of(*tile), 1.0);
             } else {
-                Page::renderBackgroundPattern(
-                    painter, tileRect,
-                    doc->defaultBackgroundColor, doc->defaultBackgroundType,
-                    doc->defaultGridColor, doc->defaultGridSpacing, doc->defaultLineSpacing,
-                    1.0
-                );
+                PageBackground::paintPaper(painter, tileRect, doc->defaultBackgroundColor,
+                                           PageBackground::Style::ofNewPages(*doc), 1.0);
             }
         }
     }

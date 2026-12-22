@@ -212,11 +212,8 @@ ThumbnailRenderer::ThumbnailSnapshot ThumbnailRenderer::createSnapshot(
     }
     
     // Copy background settings
-    snapshot.backgroundType = page->backgroundType;
     snapshot.backgroundColor = page->backgroundColor;
-    snapshot.gridColor = page->gridColor;
-    snapshot.gridSpacing = page->gridSpacing;
-    snapshot.lineSpacing = page->lineSpacing;
+    snapshot.background = PageBackground::Style::of(*page);
     
     // Calculate thumbnail dimensions
     qreal aspectRatio = pageSize.height() / pageSize.width();
@@ -363,15 +360,8 @@ QPixmap ThumbnailRenderer::renderFromSnapshot(const ThumbnailSnapshot& snapshot)
     if (!pdfBackground.isNull()) {
         painter.drawPixmap(pageRect.toRect(), pdfBackground);
     } else {
-        Page::renderBackgroundPattern(
-            painter,
-            pageRect,
-            snapshot.backgroundColor,
-            snapshot.backgroundType,
-            snapshot.gridColor,
-            snapshot.gridSpacing,
-            snapshot.lineSpacing
-        );
+        PageBackground::paintPaper(painter, pageRect, snapshot.backgroundColor,
+                                   snapshot.background, 1.0);
     }
     
     // 2. Render vector layers from snapshot (thread-safe - all data is local)

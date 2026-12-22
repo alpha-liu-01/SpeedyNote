@@ -23,6 +23,8 @@ using Srb = QRhiShaderResourceBinding;
 
 // As GpuCanvasRenderer::m_inkBudget
 constexpr qint64 kImageBudget = 64ll << 20;
+/// Paper templates: a page of 5 mm dots takes 0.4 MB.
+constexpr qint64 kPatternBudget = 8ll << 20;
 
 /// Ink in buffers, per frame: more of what jobs finished waits for the next one.
 constexpr qint64 kUploadPerFrame = 2ll << 20;
@@ -60,6 +62,7 @@ void GpuCanvasRenderer::releaseResources()
     m_apartPass.reset();
     m_ink.clear();
     m_uploads.clear();
+    m_patterns.clear();
     m_textures.clear();
     m_solidBindings.reset();
     m_inkBindings.reset();
@@ -249,7 +252,9 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_uploads.clear();  // the last frame was submitted
     m_clearColor = scene.backgroundColor;
     m_instances.clear();
-    m_flatCount = m_paperCount = m_borderFirst = m_borderCount = 0;
+    m_flatCount = m_borderFirst = m_borderCount = m_pdfFirst = 0;
+    m_paperSteps.clear();
+    m_patternDraws.clear();
     m_images.clear();
     m_overlayImages.clear();
     m_placements.clear();
@@ -264,6 +269,7 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_pendingLayers = 0;
     ensureResources();
     m_ink.nextFrame();
+    m_patterns.nextFrame();
     m_textures.nextFrame();
     const QSize pixels = target.rt->pixelSize();
     m_projection = m_rhi->clipSpaceCorrMatrix();
@@ -356,6 +362,98 @@ void GpuCanvasRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& ou
     m_instances.append(Instance{
         {float(t.left()), float(t.top()), float(t.right()), float(t.bottom())},
         {float(s.left()), float(s.top()), float(s.right()), float(s.bottom())}});
+}
+
+// ----- Paper templates -----
+
+/// In their order, page by page. What can be a rectangle is one, and those that
+/// follow each other are a single draw call, also across pages.
+void GpuCanvasRenderer::addTemplates(const CanvasScene& scene)
+{
+    // m_rects has the edges of the paper to begin with
+    const auto drawRects = [&] {
+        if (!m_rects.isEmpty()) {
+            m_paperSteps.append({PaperStep::Kind::Solids, int(m_instances.size()),
+                                 int(m_rects.size())});
+            addSolids(m_rects);
+            m_rects.clear();
+        }
+    };
+    using Kind = PageBackground::Item::Kind;
+    for (int i = 0; i < scene.containers.size(); ++i) {
+        const SceneContainer& sc = scene.containers.at(i);
+        const auto background = SceneBackground::templateOf(scene, sc);
+        if (!background) {
+            continue;
+        }
+        const Pattern* pattern = nullptr;
+        for (int k = 0; k < background->items().size(); ++k) {
+            const PageBackground::Item& item = background->items().at(k);
+            if (SceneBackground::isSolid(item)) {
+                SceneBackground::appendSolids(scene, sc, item, m_rects);
+                continue;
+            }
+            drawRects();
+            if (item.kind == Kind::Image) {
+                m_sceneImages.clear();
+                SceneBackground::appendPictures(scene, sc, item, m_sceneImages);
+                const int first = int(m_images.size());
+                for (const SceneImage& image : std::as_const(m_sceneImages)) {
+                    addImage(image, m_images);
+                }
+                m_paperSteps.append({PaperStep::Kind::Images, first, int(m_images.size()) - first});
+                continue;
+            }
+            if (!pattern) {
+                pattern = m_patterns.find(background->id());
+            }
+            if (!pattern) {
+                Pattern made;
+                made.made = PatternMesh::of(*background);
+                made.vertices = uploadVertices(made.made.mesh.vertices);
+                const qint64 bytes = made.vertices ? made.vertices->size() : 0;
+                made.made.mesh.vertices = {};
+                pattern = &m_patterns.insert(background->id(), std::move(made), bytes);
+            }
+            const int first = int(m_patternDraws.size());
+            addPattern(scene, i, *pattern, k);
+            m_paperSteps.append({PaperStep::Kind::Pattern, first,
+                                 int(m_patternDraws.size()) - first});
+        }
+    }
+    drawRects();
+}
+
+void GpuCanvasRenderer::addPattern(const CanvasScene& scene, int container, const Pattern& pattern,
+                                   int item)
+{
+    const PatternMesh::Part& part = pattern.made.parts.at(item);
+    int placement = container;
+    if (part.hairline) {
+        // Widths in logical pixels, positions as ever
+        Placement p = m_placements.at(container);
+        p.pixelsPerUnit = float(scene.devicePixelRatio);
+        placement = int(m_placements.size());
+        m_placements.append(p);
+    }
+    const QRect clip =
+        m_containerPx.at(container) & QRect(QPoint(0, 0), m_target.rt->pixelSize());
+    const QRectF view = SceneBackground::visiblePart(scene, scene.containers.at(container));
+    for (int r = part.firstRun; r < part.firstRun + part.runs; ++r) {
+        const InkMesh::Run& run = pattern.made.mesh.runs.at(r);
+        if (clip.isEmpty() || !run.bounds.intersects(view)) {
+            continue;
+        }
+        InkDraw* last = m_patternDraws.isEmpty() ? nullptr : &m_patternDraws.last();
+        if (last && !run.translucent && !last->translucent && last->placement == placement
+            && last->vertices == pattern.vertices.get()
+            && last->first + last->count == run.first && r > part.firstRun) {
+            last->count += run.count;
+        } else {
+            m_patternDraws.append({pattern.vertices.get(), run.first, run.count, placement,
+                                   run.translucent, clip});
+        }
+    }
 }
 
 // ----- Ink -----
@@ -736,6 +834,27 @@ QRect GpuCanvasRenderer::addInk(const CanvasScene& scene, int container, int lay
     return touched;
 }
 
+void GpuCanvasRenderer::addPlacements(const CanvasScene& scene)
+{
+    const qreal scale = scene.zoom * scene.devicePixelRatio;
+    // The projection only scales and moves
+    const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
+    for (const SceneContainer& sc : scene.containers) {
+        const QPointF origin = SceneBackground::originPx(scene, sc);
+        Placement p;
+        p.unit[0] = perPixel.x() * float(scale);
+        p.unit[1] = perPixel.y() * float(scale);
+        p.origin[0] = float(origin.x()) * perPixel.x() + m_projection(0, 3);
+        p.origin[1] = float(origin.y()) * perPixel.y() + m_projection(1, 3);
+        p.pixel[0] = perPixel.x();
+        p.pixel[1] = perPixel.y();
+        p.pixelsPerUnit = float(scale);
+        p.padding = 0.0f;
+        m_placements.append(p);
+        m_containerPx.append(SceneBackground::contentPx(scene, sc));
+    }
+}
+
 void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
 {
     if (scene.mode == CanvasScene::Mode::Empty) {
@@ -751,22 +870,15 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
         return;
     }
 
+    addPlacements(scene);
     m_paper.clear();
-    m_lines.clear();
     SceneBackground::appendPaper(scene, m_paper);
     addPaper(m_paper);
-    SceneBackground::appendPattern(scene, m_lines);
-    for (const PatternLine& l : std::as_const(m_lines)) {
-        const bool vertical = l.line.x1() == l.line.x2();
-        m_rects.append({QRectF(l.line.p1(), l.line.p2())
-                            .adjusted(vertical ? -0.5 : 0, vertical ? 0 : -0.5,
-                                      vertical ? 0.5 : 0, vertical ? 0 : 0.5), l.color});
-    }
-    addSolids(m_rects);
-    m_paperCount = int(m_instances.size());
+    addTemplates(scene);
 
+    m_pdfFirst = int(m_images.size());
     m_sceneImages.clear();
-    SceneBackground::appendImages(scene, m_sceneImages);
+    SceneBackground::appendPdf(scene, m_sceneImages);
     for (const SceneImage& image : std::as_const(m_sceneImages)) {
         addImage(image, m_images);
     }
@@ -774,25 +886,10 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
 
     // Ink. Pages one after the other; edgeless layer by layer across all
     // tiles, because strokes reach over tile edges.
-    const qreal scale = scene.zoom * scene.devicePixelRatio;
     m_zoomSettled = scene.zoom == m_zoom;
     m_zoom = scene.zoom;
-    // The projection only scales and moves
-    const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
     int maxLayers = 0;
     for (const SceneContainer& sc : scene.containers) {
-        const QPointF origin = SceneBackground::originPx(scene, sc);
-        Placement p;
-        p.unit[0] = perPixel.x() * float(scale);
-        p.unit[1] = perPixel.y() * float(scale);
-        p.origin[0] = float(origin.x()) * perPixel.x() + m_projection(0, 3);
-        p.origin[1] = float(origin.y()) * perPixel.y() + m_projection(1, 3);
-        p.pixel[0] = perPixel.x();
-        p.pixel[1] = perPixel.y();
-        p.pixelsPerUnit = float(scale);
-        p.padding = 0.0f;
-        m_placements.append(p);
-        m_containerPx.append(SceneBackground::contentPx(scene, sc));
         if (sc.container.content) {
             maxLayers = std::max(maxLayers, int(sc.container.content->layerCount()));
         }
@@ -880,10 +977,12 @@ void GpuCanvasRenderer::endFrame()
 
     const QRhiGraphicsPipeline* bound = nullptr;
     QRect clip;
+    int stencilRef = 0;
     const auto beginPass = [&](QRhiRenderTarget* target, const QColor& clear) {
         cb->beginPass(target, clear, {1.0f, 0}, batch);
         batch = nullptr;  // the first pass takes it
         bound = nullptr;
+        stencilRef = 0;  // each pass begins with a clear stencil
     };
     const auto bind = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
         if (bound != pipeline.get()) {
@@ -910,16 +1009,18 @@ void GpuCanvasRenderer::endFrame()
             drawRects(m_solidBindings.get(), first, count);
         }
     };
-    const auto drawImages = [&](const QVector<ImageDraw>& images) {
-        for (const ImageDraw& image : images) {
+    const auto drawImages = [&](const QVector<ImageDraw>& images, int first, int count) {
+        for (int i = first; i < first + count; ++i) {
+            const ImageDraw& image = images.at(i);
             bind(image.opaque ? m_pipelines.opaqueImage : m_pipelines.image);
             drawRects(image.bindings, image.instance, 1);
         }
     };
 
-    const auto drawInk = [&](const QVector<InkDraw>& draws, const InkPipelines& pipelines) {
-        int stencilRef = 0;  // each pass begins with a clear stencil
-        for (const InkDraw& draw : draws) {
+    const auto drawInk = [&](const QVector<InkDraw>& draws, int first, int count,
+                             const InkPipelines& pipelines) {
+        for (int i = first; i < first + count; ++i) {
+            const InkDraw& draw = draws.at(i);
             if (!draw.vertices) {
                 bind(m_pipelines.layer);
                 drawRects(m_apart.at(size_t(draw.placement)).bindings.get(), int(draw.first), 1);
@@ -960,7 +1061,7 @@ void GpuCanvasRenderer::endFrame()
     for (const ApartLayer& layer : m_apart) {
         if (ready && !layer.draws.isEmpty()) {
             beginPass(layer.target.get(), Qt::transparent);
-            drawInk(layer.draws, m_pipelines.apart);
+            drawInk(layer.draws, 0, int(layer.draws.size()), m_pipelines.apart);
             cb->endPass();
         }
     }
@@ -971,11 +1072,19 @@ void GpuCanvasRenderer::endFrame()
             bind(m_pipelines.flat);
             drawRects(m_solidBindings.get(), 0, m_flatCount);
         }
-        drawSolids(m_flatCount, m_paperCount - m_flatCount);
-        drawImages(m_images);
-        drawInk(m_inkDraws, m_pipelines.ink);
+        for (const PaperStep& step : std::as_const(m_paperSteps)) {
+            switch (step.kind) {
+            case PaperStep::Kind::Solids: drawSolids(step.first, step.count); break;
+            case PaperStep::Kind::Images: drawImages(m_images, step.first, step.count); break;
+            case PaperStep::Kind::Pattern:
+                drawInk(m_patternDraws, step.first, step.count, m_pipelines.ink);
+                break;
+            }
+        }
+        drawImages(m_images, m_pdfFirst, int(m_images.size()) - m_pdfFirst);
+        drawInk(m_inkDraws, 0, int(m_inkDraws.size()), m_pipelines.ink);
         drawSolids(m_borderFirst, m_borderCount);
-        drawImages(m_overlayImages);
+        drawImages(m_overlayImages, 0, int(m_overlayImages.size()));
     }
     cb->endPass();
 
@@ -991,6 +1100,7 @@ void GpuCanvasRenderer::endFrame()
     for (auto job = m_jobs.begin(); job != m_jobs.end();) {
         job = job->frame != m_frame && job->result->done ? m_jobs.erase(job) : std::next(job);
     }
+    m_patterns.trim(kPatternBudget, [](Pattern&) {});
     m_textures.trim(kImageBudget, [](Texture&) {});
     m_target = RenderTarget();
 }
