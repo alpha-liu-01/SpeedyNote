@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -124,6 +126,7 @@ void PdfTileStore::insert(const PdfTileKey& key, const QPixmap& pixmap, bool pin
     entry.lastUsedMs = pin ? now() : now() - kPinMs;
     entry.useTick = ++m_tick;
     m_entries.insert(key, entry);
+    m_images.insert(pixmap.cacheKey());
     m_byPage[PageId(key.path, key.page)].append(key);
 
     const int idx = key.isBase() ? 1 : 0;
@@ -199,6 +202,8 @@ void PdfTileStore::remove(const PdfTileKey& key)
     const int idx = key.isBase() ? 1 : 0;
     m_bytes[idx] -= it->bytes;
     --m_count[idx];
+    m_images.remove(it->pixmap.cacheKey());
+    ++m_removals;
     m_entries.erase(it);
 
     const PageId page(key.path, key.page);
@@ -243,6 +248,8 @@ void PdfTileStore::trim()
 
 void PdfTileStore::clear()
 {
+    m_removals += quint64(m_entries.size());
+    m_images.clear();
     m_entries.clear();
     m_byPage.clear();
     m_pages.clear();
@@ -428,11 +435,10 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
     }
 
     const QSize pageDevice = pageDeviceSize(page.pageSizePt, tileScale);
-    const QSize baseDevice = pageDeviceSize(page.pageSizePt, baseScaleFor(page.pageSizePt));
     const QRect visible = visibleDeviceRect.toAlignedRect().intersected(QRect(QPoint(0, 0), pageDevice));
 
     // ----- Base is the final image (Q1.3): page no larger than the base -----
-    if (pageDevice.width() <= baseDevice.width() && pageDevice.height() <= baseDevice.height()) {
+    if (baseIsFinal(page, pageDevice)) {
         plan.baseIsFinal = true;
         plan.complete = !plan.base.isNull() && !plan.baseIsPlaceholder;
         if (queuedAny) {
@@ -474,29 +480,13 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
     // screen) and the visible tiles still to arrive. Otherwise the ring
     // would evict, or be evicted, before use and be rendered again and again.
     if (policy == RequestPolicy::Full && range.isValid()) {
-        const QRect cols(0, 0, (pageDevice.width() + kTileSize - 1) / kTileSize,
-                         (pageDevice.height() + kTileSize - 1) / kTileSize);
-        const QRect ring = range.adjusted(-1, -1, 1, 1).intersected(cols);
-        QVector<QPair<PdfTileKey, QRect>> wanted;
+        QVector<QPair<PdfTileKey, QRect>> wanted = ringAround(page, sk, style, visible);
+        wanted.erase(std::remove_if(wanted.begin(), wanted.end(),
+                                    [this](const auto& w) { return m_store.contains(w.first); }),
+                     wanted.end());
         qint64 ringBytes = 0;
-        for (int ty = ring.top(); ty <= ring.bottom(); ++ty) {
-            for (int tx = ring.left(); tx <= ring.right(); ++tx) {
-                if (range.contains(tx, ty)) {
-                    continue;
-                }
-                PdfTileKey key;
-                key.path = page.pdfPath;
-                key.page = page.pdfPage;
-                key.scaleKey = sk;
-                key.tx = tx;
-                key.ty = ty;
-                key.style = style;
-                if (!m_store.contains(key)) {
-                    const QRect rect = tileDeviceRect(tx, ty, pageDevice);
-                    ringBytes += qint64(rect.width()) * rect.height() * 4;
-                    wanted.append({key, rect});
-                }
-            }
+        for (const auto& w : std::as_const(wanted)) {
+            ringBytes += qint64(w.second.width()) * w.second.height() * 4;
         }
         qint64 incoming = 0;
         for (const QRect& cell : plan.missing) {
@@ -585,32 +575,103 @@ PdfTileCache::DrawPlan PdfTileCache::planPage(quintptr requester, const PdfPageR
     return plan;
 }
 
-void PdfTileCache::requestBase(quintptr requester, const PdfPageRef& page, quint8 style,
-                               int pageDistance)
+bool PdfTileCache::baseIsFinal(const PdfPageRef& page, const QSize& pageDevice)
+{
+    const QSize base = pageDeviceSize(page.pageSizePt, baseScaleFor(page.pageSizePt));
+    return pageDevice.width() <= base.width() && pageDevice.height() <= base.height();
+}
+
+QVector<QPair<PdfTileKey, QRect>> PdfTileCache::ringAround(const PdfPageRef& page, qint64 scaleKey,
+                                                           quint8 style, const QRect& visible)
+{
+    const QSize pageDevice = pageDeviceSize(page.pageSizePt, scaleForKey(scaleKey));
+    const QRect range = tileRangeFor(visible, pageDevice);
+    QVector<QPair<PdfTileKey, QRect>> tiles;
+    if (!range.isValid()) {
+        return tiles;
+    }
+    const QRect all(0, 0, (pageDevice.width() + kTileSize - 1) / kTileSize,
+                    (pageDevice.height() + kTileSize - 1) / kTileSize);
+    const QRect ring = range.adjusted(-1, -1, 1, 1).intersected(all);
+    for (int ty = ring.top(); ty <= ring.bottom(); ++ty) {
+        for (int tx = ring.left(); tx <= ring.right(); ++tx) {
+            if (range.contains(tx, ty)) {
+                continue;
+            }
+            PdfTileKey key;
+            key.path = page.pdfPath;
+            key.page = page.pdfPage;
+            key.scaleKey = scaleKey;
+            key.tx = tx;
+            key.ty = ty;
+            key.style = style;
+            tiles.append({key, tileDeviceRect(tx, ty, pageDevice)});
+        }
+    }
+    return tiles;
+}
+
+void PdfTileCache::residentAround(const PdfPageRef& page, qreal scale, quint8 style,
+                                  const QRectF& visibleDeviceRect, const QPointF& heading,
+                                  QVector<QPixmap>& out)
+{
+    if (!page.isValid() || scale <= 0.0) {
+        return;
+    }
+    const qint64 sk = scaleKeyFor(scale);
+    if (baseIsFinal(page, pageDeviceSize(page.pageSizePt, scaleForKey(sk)))) {
+        return;  // shown without exact tiles
+    }
+    std::vector<std::pair<qreal, QPixmap>> found;
+    for (const auto& [key, rect] : ringAround(page, sk, style, visibleDeviceRect.toAlignedRect())) {
+        if (const QPixmap* pm = m_store.find(key, true, false)) {
+            found.emplace_back(-QPointF::dotProduct(QRectF(rect).center(), heading), *pm);
+        }
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& tile : found) {
+        out.append(tile.second);
+    }
+}
+
+QPixmap PdfTileCache::residentBase(const PdfPageRef& page, quint8 style)
+{
+    PdfTileKey key;
+    key.path = page.pdfPath;
+    key.page = page.pdfPage;
+    key.style = style;
+    const QPixmap* pm = m_store.find(key, true, false);
+    return pm ? *pm : QPixmap();
+}
+
+qint64 PdfTileCache::requestBase(quintptr requester, const PdfPageRef& page, quint8 style,
+                                 int pageDistance, qint64 alongside)
 {
     if (!page.isValid()) {
-        return;
+        return 0;
     }
     PdfTileKey key;
     key.path = page.pdfPath;
     key.page = page.pdfPage;
     key.style = style;
-    if (m_store.find(key, true, false)) {  // keep warm, but it is not on screen
-        return;
-    }
     const qreal baseScale = baseScaleFor(page.pageSizePt);
     const QSize size = pageDeviceSize(page.pageSizePt, baseScale);
+    const qint64 bytes = qint64(size.width()) * size.height() * 4;
+    if (m_store.find(key, true, false)) {  // keep warm, but it is not on screen
+        return bytes;
+    }
     // Only with room beside the on-screen bases (many pages are visible when
     // zoomed far out): otherwise it would be evicted on arrival and asked for
     // again on the next paint.
-    if (m_store.pinnedBytes(true) + qint64(size.width()) * size.height() * 4
-        > m_store.baseBudget()) {
-        return;
+    if (m_store.pinnedBytes(true) + alongside + bytes > m_store.baseBudget()) {
+        return 0;
     }
     // Arrives unpinned (prefetch): it is not on screen.
     enqueue(requester, key, baseScale, QRect(QPoint(0, 0), size),
             kPrioBaseNeighbour + std::abs(pageDistance) * kPagePenalty, 1.0, true);
     m_worker->kick();
+    return bytes;
 }
 
 void PdfTileCache::setViewportSize(quintptr requester, const QSize& devicePixels)

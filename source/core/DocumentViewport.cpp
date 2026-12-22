@@ -2986,6 +2986,18 @@ void DocumentViewport::onPdfTilesReady(const QString& pdfPath, int pdfPage)
                        .toAlignedRect().intersected(rect()));
         }
     }
+    // For a page a pan may show next: a frame puts it on the GPU ahead of that
+    if (const QVector<int> visible = visiblePages(); m_loader && !visible.isEmpty()) {
+        for (int pageIndex : pagesBeside(visible.first(), visible.last())) {
+            if (!m_document->isPageLoaded(pageIndex)) {
+                continue;
+            }
+            const PdfPageRef ref = pdfPageRefFor(m_document->page(pageIndex));
+            if (ref.pdfPage == pdfPage && ref.pdfPath == pdfPath) {
+                update();
+            }
+        }
+    }
 }
 
 void DocumentViewport::cancelPdfTileRequests()

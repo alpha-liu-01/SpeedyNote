@@ -200,7 +200,7 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
         sc.suppressedTextObjectId = m_textBoxes->editedObjectOnPage(m_document, c.pageIndex);
 
         if (page->backgroundType == Page::BackgroundType::PDF) {
-            planPdfBackground(sc);
+            planPdfBackground(scene, sc);
         }
 
         sc.overlayBegin = scene.containerOverlays.size();
@@ -311,6 +311,22 @@ void DocumentViewport::trackViewMotion()
     m_lastViewCentre = centre;
 }
 
+QVector<int> DocumentViewport::pagesBeside(int first, int last) const
+{
+    const int reach = m_camera.layoutMode() == LayoutMode::TwoColumn ? 2 : 1;
+    const bool backwards = m_viewMotion.y() < 0;
+    QVector<int> pages;
+    for (const bool before : {backwards, !backwards}) {
+        for (int i = 1; i <= reach; ++i) {
+            const int index = before ? first - i : last + i;
+            if (index >= 0 && index < m_document->pageCount()) {
+                pages.append(index);
+            }
+        }
+    }
+    return pages;
+}
+
 /// Asks for what the frame lacks (@p missing), then for one page, row or ring
 /// of tiles around it, first where the view is heading.
 void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> missing)
@@ -331,21 +347,23 @@ void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> m
             first = std::min(first, c.pageIndex);
             last = std::max(last, c.pageIndex);
         }
-        const int reach = m_camera.layoutMode() == LayoutMode::TwoColumn ? 2 : 1;
-        const auto consider = [&](int index) {
-            if (index < 0 || index >= m_document->pageCount()) {
-                return;
-            }
+        qint64 pdfBytes = 0;
+        for (const int index : pagesBeside(first, last)) {
             if (m_document->pageNeedsFile(index)) {
                 missing.append(m_document->pageRequest(index));
             } else if (m_document->isPageLoaded(index)) {
-                scene.upcoming.append(m_document->page(index));
-            }
-        };
-        const bool backwards = m_viewMotion.y() < 0;
-        for (const bool before : {backwards, !backwards}) {
-            for (int i = 1; i <= reach; ++i) {
-                consider(before ? first - i : last + i);
+                const Page* page = m_document->page(index);
+                scene.upcoming.append(page);
+                // During a pan too, or it would show its paper first
+                if (const PdfPageRef ref = pdfPageRefFor(page); ref.isValid()) {
+                    PdfTileCache& cache = PdfTileCache::instance();
+                    pdfBytes += cache.requestBase(pdfRequesterId(), ref, pdfTileStyle(),
+                                                  std::abs(index - m_currentPageIndex), pdfBytes);
+                    if (const QPixmap base = cache.residentBase(ref, pdfTileStyle());
+                        !base.isNull()) {
+                        scene.upcomingPdf.append(base);
+                    }
+                }
             }
         }
     } else {
@@ -405,7 +423,7 @@ void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> m
     m_loader->want(m_document, std::move(missing));
 }
 
-void DocumentViewport::planPdfBackground(SceneContainer& sc)
+void DocumentViewport::planPdfBackground(CanvasScene& scene, SceneContainer& sc)
 {
     Page* page = sc.container.content;
     const int pageIndex = sc.container.pageIndex;
@@ -431,6 +449,13 @@ void DocumentViewport::planPdfBackground(SceneContainer& sc)
         std::abs(pageIndex - m_currentPageIndex), deviceScale);
     sc.pdfDeviceScale = deviceScale;
     sc.hasPdfPlan = true;
+    if (m_loader) {
+        PdfTileCache::instance().residentAround(ref, scale, pdfTileStyle(), visible, m_viewMotion,
+                                                scene.upcomingPdf);
+        if (!sc.pdfPlan.base.isNull()) {
+            scene.upcomingPdf.append(sc.pdfPlan.base);  // under the exact tiles once they run out
+        }
+    }
 #ifdef SPEEDYNOTE_BENCH
     benchNotePdfCoverage(pageIndex, sc.pdfPlan, static_cast<int>(policy),
                          scale / PdfTileCache::baseScaleFor(ref.pageSizePt));

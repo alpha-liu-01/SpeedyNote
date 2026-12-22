@@ -28,6 +28,8 @@ constexpr qint64 kPatternBudget = 8ll << 20;
 
 /// Ink in buffers, per frame: more of what jobs finished waits for the next one.
 constexpr qint64 kUploadPerFrame = 2ll << 20;
+/// The same for PDF images: half a tile. A Mali-T860 takes ~7 ms per MB.
+constexpr qint64 kPdfUploadPerFrame = 512ll << 10;
 /// New layers this small are meshed at once, as long as a frame has spent less
 /// than this on them. A first stroke must not disappear when the pen lifts.
 constexpr int kSmallLayer = InkMesh::kRunStrokes;
@@ -64,6 +66,7 @@ void GpuCanvasRenderer::releaseResources()
     m_uploads.clear();
     m_patterns.clear();
     m_textures.clear();
+    m_pdf.clear();
     m_solidBindings.reset();
     m_inkBindings.reset();
     m_imageLayout.reset();
@@ -265,12 +268,14 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     }
     m_refined = m_needsFrame = false;
     ++m_frame;
-    m_uploaded = m_meshingNs = 0;
+    m_uploaded = m_meshingNs = m_pdfUploaded = 0;
+    m_pdfRoom = kPdfUploadPerFrame;
     m_pendingLayers = 0;
     ensureResources();
     m_ink.nextFrame();
     m_patterns.nextFrame();
     m_textures.nextFrame();
+    m_pdf.nextFrame();
     const QSize pixels = target.rt->pixelSize();
     m_projection = m_rhi->clipSpaceCorrMatrix();
     m_projection.ortho(0, pixels.width(), pixels.height(), 0, -1, 1);
@@ -334,34 +339,162 @@ void GpuCanvasRenderer::addImage(const SceneImage& image, QVector<ImageDraw>& ou
     }
     Texture* entry = m_textures.find(image.pixmap.cacheKey());
     if (!entry) {
-        QImage pixels = image.pixmap.toImage();
-        // Pixmaps are BGRA in memory; most GPUs take that as it is.
-        const bool bgra = QSysInfo::ByteOrder == QSysInfo::LittleEndian
-            && m_rhi->isTextureFormatSupported(QRhiTexture::BGRA8);
-        if (!bgra) {
-            pixels = std::move(pixels).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-        } else if (pixels.format() != QImage::Format_RGB32) {
-            pixels = std::move(pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        }
-        Texture texture;
-        texture.texture.reset(
-            m_rhi->newTexture(bgra ? QRhiTexture::BGRA8 : QRhiTexture::RGBA8, size));
-        texture.texture->create();
-        texture.bindings.reset(m_rhi->newShaderResourceBindings());
-        texture.bindings->setBindings(
-            {projectionBinding(),
-             Srb::sampledTexture(1, Srb::FragmentStage, texture.texture.get(), m_sampler.get())});
-        texture.bindings->create();
-        updates()->uploadTexture(texture.texture.get(), pixels);
-        entry = &m_textures.insert(image.pixmap.cacheKey(), std::move(texture),
+        entry = &m_textures.insert(image.pixmap.cacheKey(), newTexture(size),
                                    4ll * size.width() * size.height());
+        uploadRows(*entry, image.pixmap, size.height());
     }
+    drawImage(*entry, image, out);
+}
+
+/// Pixmaps are BGRA in memory; most GPUs take that as it is.
+bool GpuCanvasRenderer::usesBgra() const
+{
+    return QSysInfo::ByteOrder == QSysInfo::LittleEndian
+        && m_rhi->isTextureFormatSupported(QRhiTexture::BGRA8);
+}
+
+GpuCanvasRenderer::Texture GpuCanvasRenderer::newTexture(const QSize& size)
+{
+    Texture texture;
+    texture.texture.reset(
+        m_rhi->newTexture(usesBgra() ? QRhiTexture::BGRA8 : QRhiTexture::RGBA8, size));
+    texture.texture->create();
+    texture.bindings.reset(m_rhi->newShaderResourceBindings());
+    texture.bindings->setBindings(
+        {projectionBinding(),
+         Srb::sampledTexture(1, Srb::FragmentStage, texture.texture.get(), m_sampler.get())});
+    texture.bindings->create();
+    return texture;
+}
+
+/// The next @p rows of @p pixmap.
+void GpuCanvasRenderer::uploadRows(Texture& texture, const QPixmap& pixmap, int rows)
+{
+    QImage pixels = pixmap.toImage();  // shares them
+    QRhiTextureSubresourceUploadDescription part;
+    part.setDestinationTopLeft(QPoint(0, texture.rows));
+    if (!usesBgra() && rows < pixels.height()) {
+        pixels = pixels.copy(0, texture.rows, pixels.width(), rows);  // converts only these
+    } else {
+        part.setSourceTopLeft(QPoint(0, texture.rows));
+        part.setSourceSize(QSize(pixels.width(), rows));
+    }
+    if (!usesBgra()) {
+        pixels = std::move(pixels).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    } else if (pixels.format() != QImage::Format_RGB32) {
+        pixels = std::move(pixels).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+    part.setImage(pixels);
+    updates()->uploadTexture(texture.texture.get(), QRhiTextureUploadEntry(0, 0, part));
+    texture.rows += rows;
+}
+
+void GpuCanvasRenderer::drawImage(const Texture& texture, const SceneImage& image,
+                                  QVector<ImageDraw>& out)
+{
     const QRectF& t = image.target;
     const QRectF& s = image.source;
-    out.append({entry->bindings.get(), int(m_instances.size()), !image.pixmap.hasAlphaChannel()});
+    out.append({texture.bindings.get(), int(m_instances.size()), !image.pixmap.hasAlphaChannel()});
     m_instances.append(Instance{
         {float(t.left()), float(t.top()), float(t.right()), float(t.bottom())},
         {float(s.left()), float(s.top()), float(s.right()), float(s.bottom())}});
+}
+
+// ----- PDF images -----
+
+qint64 GpuCanvasRenderer::pdfPiece() { return kPdfUploadPerFrame; }
+
+/// Uploads @p pixmap, or with @p inPieces as much of it as this frame has room
+/// for. True once it can be drawn.
+bool GpuCanvasRenderer::preparePdfImage(const QPixmap& pixmap, bool inPieces)
+{
+    const QSize size = pixmap.size();
+    const qint64 rowBytes = 4ll * size.width();
+    Texture* texture = m_pdf.find(pixmap.cacheKey());
+    int rows = size.height() - (texture ? texture->rows : 0);
+    if (rows <= 0) {
+        return true;
+    }
+    if (inPieces && m_pdfRoom < rowBytes) {
+        m_needsFrame = true;
+        return false;
+    }
+    if (!texture) {
+        const qint64 bytes = rowBytes * size.height();
+        texture = &m_pdf.insert(pixmap.cacheKey(), newTexture(size), bytes);
+        m_pdfRoom -= bytes / 4;  // about what making it costs, next to filling it
+    }
+    const int room = int(std::max<qint64>(0, m_pdfRoom) / rowBytes);
+    const bool all = !inPieces || rows <= room;
+    if (!all) {
+        m_needsFrame = true;
+        rows = room;
+    }
+    if (rows > 0) {
+        uploadRows(*texture, pixmap, rows);
+        m_pdfUploaded += rows * rowBytes;
+        m_pdfRoom -= rows * rowBytes;
+    }
+    return all;
+}
+
+/// Uploads the PDF images that @p scene shows. While the view moves, some may
+/// have to wait: then returns a scene that does without them, as if they were
+/// still being rendered.
+const CanvasScene& GpuCanvasRenderer::preparePdf(const CanvasScene& scene)
+{
+    const bool inPieces = m_moving && m_wake;
+    bool changed = false;
+    for (int i = 0; i < scene.containers.size(); ++i) {
+        const SceneContainer& sc = scene.containers.at(i);
+        if (!sc.hasPdfPlan) {
+            continue;
+        }
+        const auto shownPlan = [&]() -> PdfTileCache::DrawPlan& {
+            if (!changed) {
+                m_shown = scene;
+                changed = true;
+            }
+            return m_shown.containers[i].pdfPlan;
+        };
+        const PdfTileCache::DrawPlan& plan = sc.pdfPlan;
+        const bool showsBase = !plan.base.isNull()
+            && (plan.baseIsFinal || plan.exact.isEmpty() || !plan.missing.isEmpty());
+        if (showsBase && !preparePdfImage(plan.base, inPieces)) {
+            shownPlan().base = QPixmap();
+            ++m_pendingLayers;
+        }
+        // Tiles, sharp or standing in for those, can wait if the page's image is
+        // there to show instead
+        const Texture* base = plan.base.isNull() ? nullptr : m_pdf.find(plan.base.cacheKey());
+        const bool canWait = inPieces && base && base->rows == plan.base.height();
+        for (const auto& tile : plan.placeholders) {
+            if (!preparePdfImage(tile.second, canWait)) {
+                shownPlan().placeholders.removeIf([&](const auto& t) {
+                    return t.second.cacheKey() == tile.second.cacheKey();
+                });
+            }
+        }
+        for (const auto& tile : plan.exact) {
+            if (!preparePdfImage(tile.second, canWait)) {
+                PdfTileCache::DrawPlan& shown = shownPlan();
+                shown.exact.removeIf([&](const auto& t) { return t.first == tile.first; });
+                shown.missing.append(tile.first);
+            }
+        }
+    }
+    return changed ? m_shown : scene;
+}
+
+/// What a pan may show next, with what this frame has left.
+void GpuCanvasRenderer::preparePdfAhead(const CanvasScene& scene)
+{
+    if (!m_wake) {
+        return;
+    }
+    for (const QPixmap& pixmap : scene.upcomingPdf) {
+        preparePdfImage(pixmap, true);  // or keeps it, if it is there
+    }
 }
 
 // ----- Paper templates -----
@@ -855,8 +988,17 @@ void GpuCanvasRenderer::addPlacements(const CanvasScene& scene)
     }
 }
 
-void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
+void GpuCanvasRenderer::drawContainers(const CanvasScene& asked)
 {
+    // Frames also come between two input events, and show the same view again
+    const bool moved = asked.pan != m_pan || asked.zoom != m_zoom;
+    const bool lately = m_lastMove.isValid() && m_lastMove.elapsed() < m_restMs;
+    m_moving = lately && (moved || m_moving);
+    if (moved) {
+        m_lastMove.start();
+    }
+    m_pan = asked.pan;
+    const CanvasScene& scene = preparePdf(asked);
     if (scene.mode == CanvasScene::Mode::Empty) {
         if (m_emptyImage.isNull() || m_emptyViewport != scene.viewportRect
             || m_emptyImage.devicePixelRatio() != scene.devicePixelRatio) {
@@ -880,9 +1022,12 @@ void GpuCanvasRenderer::drawContainers(const CanvasScene& scene)
     m_sceneImages.clear();
     SceneBackground::appendPdf(scene, m_sceneImages);
     for (const SceneImage& image : std::as_const(m_sceneImages)) {
-        addImage(image, m_images);
+        if (const Texture* texture = m_pdf.find(image.pixmap.cacheKey())) {
+            drawImage(*texture, image, m_images);
+        }
     }
     m_sceneImages.clear();
+    preparePdfAhead(scene);
 
     // Ink. Pages one after the other; edgeless layer by layer across all
     // tiles, because strokes reach over tile edges.
@@ -1102,5 +1247,12 @@ void GpuCanvasRenderer::endFrame()
     }
     m_patterns.trim(kPatternBudget, [](Pattern&) {});
     m_textures.trim(kImageBudget, [](Texture&) {});
+    // What the tile cache let go, for its budget or because the PDF changed
+    if (const PdfTileCache* cache = PdfTileCache::existingInstance();
+        cache && cache->removals() != m_pdfRemovals) {
+        m_pdfRemovals = cache->removals();
+        m_pdf.removeUnused([cache](qint64 key) { return !cache->holds(key); });
+    }
+    m_shown.reset();
     m_target = RenderTarget();
 }

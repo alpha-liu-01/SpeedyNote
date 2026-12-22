@@ -2831,9 +2831,12 @@ private:
     void buildEdgelessContainers(CanvasScene& scene);
     void trackViewMotion();
     void loadAhead(CanvasScene& scene, QVector<ContainerRequest> missing);
+    /// The pages one row before @p first and after @p last, first where the
+    /// view is heading.
+    QVector<int> pagesBeside(int first, int last) const;
     /// Plan a page's PDF background with the PdfTileCache (which also queues
     /// the missing tiles for its workers).
-    void planPdfBackground(SceneContainer& sc);
+    void planPdfBackground(CanvasScene& scene, SceneContainer& sc);
 
     void addSearchMatchOverlays(OverlayList& out, int pageIndex) const;
     void addSearchMatchOverlaysEdgeless(OverlayList& out) const;

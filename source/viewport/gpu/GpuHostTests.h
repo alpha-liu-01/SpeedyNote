@@ -23,6 +23,7 @@
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QRhiWidget>
 #include <QScreen>
 #include <QRandomGenerator>
@@ -45,6 +46,7 @@ public:
         s_failures = 0;
         testSurface();
         testLoading();
+        testPdfPan();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
         printf("%s\n", s_failures ? "=== GPU canvas host: FAILED ===" : "=== GPU canvas host: PASSED ===");
@@ -499,6 +501,115 @@ private:
         GpuCanvasRenderer fresh;
         check(ink.pendingLayers() == 0 && shown == freshFrame(*view, fresh),
               "in the end the picture is the one made all at once");
+    }
+
+    /// A pan over PDF pages: each is rendered and on the GPU before it comes
+    /// into view, and no frame uploads more than a piece.
+    static void testPdfPan()
+    {
+        printf(" PDF\n");
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("pages.pdf"));
+        {
+            QPdfWriter writer(path);
+            writer.setResolution(72);
+            QPainter p(&writer);
+            for (int page = 0; page < 8; ++page) {
+                if (page > 0) {
+                    writer.newPage();
+                }
+                p.fillRect(QRect(20, 20, 200, 30), QColor::fromHsv(page * 45, 255, 200));
+                for (int line = 0; line < 45; ++line) {
+                    p.drawText(20, 80 + line * 15,
+                               QStringLiteral("Page %1, line %2 of a page of text").arg(page).arg(line));
+                }
+            }
+        }
+        const std::unique_ptr<Document> doc =
+            Document::createForPdf(QStringLiteral("GpuHostPdf"), path);
+        if (!doc || doc->pageCount() != 8) {
+            check(false, "a PDF of eight pages");
+            return;
+        }
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(700, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        view->setDarkMode(false);
+        view->setDocument(doc.get());
+        if (!view->m_surface) {
+            check(false, "the viewport has a surface");
+            return;
+        }
+        auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
+        bool panning = false;
+        int frames = 0, withPaper = 0;
+        int mostIn = 0;
+        qint64 most = 0, uploaded = 0;
+        view->m_surface->onFrame = [&, draw = view->m_surface->onFrame](const RenderTarget& t) {
+            draw(t);
+            if (panning) {
+                ++frames;
+                withPaper += gpu.pendingLayers() > 0 ? 1 : 0;
+                if (gpu.pdfUploaded() > most) {
+                    most = gpu.pdfUploaded();
+                    mostIn = frames;
+                }
+                uploaded += gpu.pdfUploaded();
+            }
+        };
+        layout->addWidget(view);
+        window.show();
+        pump(300);
+        const auto settle = [&] {
+            QElapsedTimer t;
+            t.start();
+            do {
+                pump(100);
+            } while (t.elapsed() < 8000
+                     && (PdfTileCache::instance().stats().queued > 0
+                         || PdfTileCache::instance().stats().inFlight > 0 || gpu.needsFrame()));
+        };
+        // Tiles of another zoom stay behind, to stand in for the sharp ones
+        view->setZoomLevel(1.4);
+        view->setPanOffset(view->pagePosition(1));
+        settle();
+        view->setZoomLevel(1.2);
+        view->setPanOffset(QPointF(0, 0));
+        settle();
+
+        panning = true;
+        view->beginPanGesture();
+        const qreal target = view->pagePosition(5).y();
+        for (int i = 0; i < 120; ++i) {
+            view->updatePanGesture(QPointF(0, target / 120));
+            pump(12);
+        }
+        panning = false;
+        view->endPanGesture();
+        printf("       %d frames, %d with bare paper, %lld KB uploaded, at most %lld KB in one (%d), "
+               "%d x %d at %.2f\n",
+               frames, withPaper, (long long)uploaded / 1024, (long long)most / 1024, mostIn,
+               view->width(), view->height(), view->devicePixelRatioF());
+        check(view->visiblePages().last() >= 5 && uploaded > 3 * (3 << 20),
+              "the pan reached pages that were not on the GPU");
+        check(most <= GpuCanvasRenderer::pdfPiece(), "no frame of it uploaded more than a piece");
+        check(withPaper == 0, "and none showed bare paper");
+        settle();
+        const QImage shown = surfaceFrame(*view);
+        GpuCanvasRenderer fresh;
+        check(shown == freshFrame(*view, fresh), "in the end the picture is the one made all at once");
+
+        // At rest nothing goes on: what is ahead must not push itself out
+        pump(200);
+        const quint64 rendered = PdfTileCache::instance().stats().rendered;
+        const auto idle = countFrames(*view);
+        pump(300);
+        check(*idle == 0 && PdfTileCache::instance().stats().rendered == rendered,
+              "and then neither the GPU nor the PDF threads have work");
     }
 
     /// What the view's surface would show with a renderer that knows nothing yet

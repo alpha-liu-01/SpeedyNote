@@ -18,6 +18,11 @@
 // the next frame, always: only the runs it touched are meshed again, at once.
 // Without setBackground() everything happens at once.
 //
+// PDF images come from the PdfTileCache and are kept as long as it keeps them.
+// Uploading one takes a slow GPU several milliseconds, so what a pan may show
+// next goes up ahead, a piece per frame. While the view moves, that goes for
+// what is in view too; standing still, all of it is there in the first frame.
+//
 // The draw calls below only record: QRhi wants every upload before the render
 // pass begins, so endFrame() uploads, begins the pass, draws and ends it.
 // ============================================================================
@@ -30,6 +35,7 @@
 
 #include <rhi/qrhi.h>
 
+#include <QElapsedTimer>
 #include <QFuture>
 #include <QHash>
 
@@ -68,13 +74,18 @@ public:
     qint64 strokesMeshedInFrames() const { return m_strokesMeshed; }
 
     void setInkBudget(qint64 bytes) { m_inkBudget = bytes; }  // for tests
+    void setRestMs(qint64 ms) { m_restMs = ms; }              // for tests
+    static qint64 pdfPiece();  ///< Bytes a frame may upload while the view moves
+    /// PDF image bytes uploaded by the last frame.
+    qint64 pdfUploaded() const { return m_pdfUploaded; }
 
     /// Memory held for ink and images, for the benchmark.
     qint64 inkBytes() const { return m_ink.bytes(); }
     qint64 patternBytes() const { return m_patterns.bytes(); }
+    qint64 pdfBytes() const { return m_pdf.bytes(); }
     qint64 imageBytes() const
     {
-        return m_textures.bytes()
+        return m_textures.bytes() + m_pdf.bytes()
             + 4ll * m_apartSize.width() * m_apartSize.height() * qint64(m_apart.size());
     }
 
@@ -140,6 +151,7 @@ private:
     struct Texture {
         std::unique_ptr<QRhiTexture> texture;
         std::unique_ptr<QRhiShaderResourceBindings> bindings;
+        int rows = 0;              ///< Uploaded, from the top
     };
     /// A paper template's curves and dots.
     struct Pattern {
@@ -176,6 +188,13 @@ private:
     void addPaper(const QVector<SolidRect>& rects);
     void addSolids(const QVector<SolidRect>& rects);
     void addImage(const SceneImage& image, QVector<ImageDraw>& out);
+    void drawImage(const Texture& texture, const SceneImage& image, QVector<ImageDraw>& out);
+    bool usesBgra() const;
+    Texture newTexture(const QSize& size);
+    void uploadRows(Texture& texture, const QPixmap& pixmap, int rows);
+    bool preparePdfImage(const QPixmap& pixmap, bool inPieces);
+    const CanvasScene& preparePdf(const CanvasScene& scene);
+    void preparePdfAhead(const CanvasScene& scene);
     void addPlacements(const CanvasScene& scene);
     void addTemplates(const CanvasScene& scene);
     void addPattern(const CanvasScene& scene, int container, const Pattern& pattern, int item);
@@ -212,6 +231,15 @@ private:
     // Scratch, for their capacity
     QVector<SolidRect> m_rects, m_paper;
     QVector<SceneImage> m_sceneImages;
+    CanvasScene m_shown;             ///< The scene less the PDF images still to upload
+
+    // ----- Motion -----
+    QPointF m_pan;                   ///< The last frame's
+    QElapsedTimer m_lastMove;        ///< When a frame last showed another view than the one before
+    bool m_moving = false;           ///< They keep doing so: not just a jump
+    qint64 m_restMs = 100;           ///< Without that for so long, it stands still
+    qint64 m_pdfUploaded = 0;        ///< Bytes, this frame
+    qint64 m_pdfRoom = 0;            ///< And how many more it may, while the view moves
 
     // ----- Ink detail -----
     qreal m_zoom = 0.0;              ///< The last frame's until ink is drawn
@@ -234,6 +262,8 @@ private:
     FrameCache<quint64, LayerInk> m_ink;     ///< By VectorLayer::instance()
     FrameCache<quint64, Pattern> m_patterns; ///< By PageBackground::id()
     FrameCache<qint64, Texture> m_textures;  ///< By QPixmap::cacheKey()
+    FrameCache<qint64, Texture> m_pdf;       ///< The same, for images of the PdfTileCache
+    quint64 m_pdfRemovals = 0;               ///< PdfTileCache::removals() m_pdf is up to date with
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;
     QRect m_emptyViewport;                   ///< What m_emptyImage was made for

@@ -22,6 +22,7 @@
 #include <QPixmap>
 #include <QRect>
 #include <QRectF>
+#include <QSet>
 #include <QSize>
 #include <QSizeF>
 #include <QString>
@@ -146,6 +147,10 @@ public:
     /// kept warm, such as neighbour pages' bases, are touched without a pin.
     const QPixmap* find(const PdfTileKey& key, bool touch, bool pin = true);
     bool contains(const PdfTileKey& key) const { return m_entries.contains(key); }
+    /// Whether the image with this QPixmap::cacheKey() is resident.
+    bool holds(qint64 imageKey) const { return m_images.contains(imageKey); }
+    /// Images let go so far, for whatever reason.
+    quint64 removals() const { return m_removals; }
 
     /// @p pin: the image is about to be drawn (a visible request), so it is
     /// pinned like a just-used one. Prefetched images are inserted unpinned:
@@ -185,6 +190,8 @@ private:
 
     QHash<PdfTileKey, Entry> m_entries;
     QHash<PageId, QVector<PdfTileKey>> m_byPage;
+    QSet<qint64> m_images;  ///< The entries' QPixmap::cacheKey()
+    quint64 m_removals = 0;
     QHash<PageId, PageState> m_pages;
     qint64 m_budget[2] = {32LL << 20, 24LL << 20};
     qint64 m_bytes[2] = {0, 0};
@@ -286,8 +293,32 @@ public:
     /// Like instance(), but never creates the cache (safe during shutdown).
     static PdfTileCache* existingInstance();
 
-    /// Queue the base image of a neighbouring page (Q1.4 residency).
-    void requestBase(quintptr requester, const PdfPageRef& page, quint8 style, int pageDistance);
+    /**
+     * @brief Queue the base image of a neighbouring page (Q1.4 residency).
+     * @param alongside Bytes of other neighbours' images that must fit too. Who
+     *        asks again in every frame needs this: images that push each other
+     *        out would be rendered over and over.
+     * @return Its bytes, or 0 if there is no room for it.
+     */
+    qint64 requestBase(quintptr requester, const PdfPageRef& page, quint8 style, int pageDistance,
+                       qint64 alongside = 0);
+
+    // ----- For a canvas that keeps copies of the images (GPU textures) -----
+    /**
+     * @brief Append the resident images that a pan may show next.
+     *
+     * The exact tiles around the visible part of a page shown as in planPage(),
+     * those towards @p heading first. Queues nothing, keeps them warm.
+     */
+    void residentAround(const PdfPageRef& page, qreal scale, quint8 style,
+                        const QRectF& visibleDeviceRect, const QPointF& heading,
+                        QVector<QPixmap>& out);
+    /// The page's base image if it is resident, else null. Keeps it warm.
+    QPixmap residentBase(const PdfPageRef& page, quint8 style);
+    /// Whether an image it handed out is still resident, by QPixmap::cacheKey():
+    /// a copy should go when the image does. Changes only with removals().
+    bool holds(qint64 imageKey) const { return m_store.holds(imageKey); }
+    quint64 removals() const { return m_store.removals(); }
 
     /// Report a viewport's size in device pixels (drives the detail budget).
     void setViewportSize(quintptr requester, const QSize& devicePixels);
@@ -346,6 +377,10 @@ private:
                  int priority, qreal drawDpr = 1.0, bool prefetch = false);
     void onRendered(PdfTileResult result);
     void updateBudgets();
+    /// The exact tiles one step around those covering @p visible, row by row.
+    static QVector<QPair<PdfTileKey, QRect>> ringAround(const PdfPageRef& page, qint64 scaleKey,
+                                                        quint8 style, const QRect& visible);
+    static bool baseIsFinal(const PdfPageRef& page, const QSize& pageDevice);
 
     PdfTileStore m_store;
     std::unique_ptr<PdfTileWorker> m_worker;

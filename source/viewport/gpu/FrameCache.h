@@ -80,6 +80,21 @@ public:
         }
     }
 
+    /// Drops the entries that this frame did not use and @p unwanted(key) is
+    /// true for.
+    template <typename F>
+    void removeUnused(F&& unwanted)
+    {
+        for (auto it = m_entries.begin(); it != m_entries.end();) {
+            if (it->second.frame != m_frame && unwanted(it->first)) {
+                m_bytes -= it->second.bytes;
+                it = m_entries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     void clear()
     {
         m_entries.clear();

@@ -151,6 +151,9 @@ struct CanvasScene {
     /// Not in view, but a pan may show them next: worth preparing. Loaded,
     /// most likely first.
     QVector<const Page*> upcoming;
+    /// The same for PDF images: those in the cache, most likely first. Only with
+    /// a ContentLoader.
+    QVector<QPixmap> upcomingPdf;
 
     // ----- Overlays -----
     OverlayList containerOverlays;  ///< Container-local, see SceneContainer
@@ -173,6 +176,7 @@ struct CanvasScene {
         edgeless = EdgelessSceneInfo();
         pendingContainers = 0;
         upcoming.clear();
+        upcomingPdf.clear();
         containerOverlays.clear();
         documentOverlays.clear();
         liveStroke = LiveStroke();

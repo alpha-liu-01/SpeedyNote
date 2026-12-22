@@ -153,8 +153,11 @@ It can ship before any GPU work.
 - **MuPDF.** Render tiles with `fz_new_pixmap_from_page_number` plus a clip, or with a
   display list per page so each tile only replays it. Cache the
   `fz_display_list` per page: it is built once and tiles replay it cheaply.
-- **Dark-mode inversion** moves to the worker thread (CPU path) or to a shader (GPU
-  path).
+- **Dark-mode inversion** happens on the worker thread, for both renderers.
+- **On the GPU (built in R4).** A texture lives as long as the tile cache keeps its image,
+  so there is one budget. Uploading is slow on weak GPUs (~7 ms per MB on a Mali-T860), so
+  the next page's image and the tiles around the view go up ahead of a pan, at most 512 KB
+  per frame.
 - **Export is unaffected.** `MuPdfExporter` keeps its own path.
 
 ## 6. Frame pacing and gestures

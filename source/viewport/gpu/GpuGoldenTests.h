@@ -351,6 +351,347 @@ private:
             }
         }
         ViewportGoldenTests::s_shot = nullptr;
+        ok &= pdfStates(canvas, shapesPdf);
+        ok &= pdfLifetimeTest(canvas, fixtures);
+        ok &= pdfInPiecesTest(canvas, shapesPdf);
+        return ok;
+    }
+
+    // ----- PDF pages, in every state their images can be in -----
+
+    /// Passes on a scene with its PDF plans changed.
+    class PlanRenderer final : public CanvasRenderer {
+    public:
+        using Change = std::function<void(const SceneContainer&, PdfTileCache::DrawPlan&)>;
+        PlanRenderer(CanvasRenderer& inner, Change change)
+            : m_inner(inner), m_change(std::move(change)) {}
+        void beginFrame(const CanvasScene& scene, const RenderTarget& target) override
+        {
+            m_scene = scene;
+            for (SceneContainer& sc : m_scene.containers) {
+                plans += sc.hasPdfPlan ? 1 : 0;
+                if (sc.hasPdfPlan && m_change) {
+                    m_change(sc, sc.pdfPlan);
+                }
+            }
+            m_inner.beginFrame(m_scene, target);
+        }
+        void drawContainers(const CanvasScene&) override { m_inner.drawContainers(m_scene); }
+        void drawLiveStroke(const LiveStroke&) override {}
+        void drawOverlays(const OverlayList&) override {}
+        void endFrame() override { m_inner.endFrame(); }
+        bool supportsSnapshots() const override { return false; }
+        void drawCachedFrame(const SnapshotFrame&) override {}
+
+        int plans = 0;
+
+    private:
+        CanvasRenderer& m_inner;
+        Change m_change;
+        CanvasScene m_scene;
+    };
+
+    static QPixmap stretched(const QPixmap& pixmap, const QSize& size)
+    {
+        QPixmap out(size);
+        QPainter p(&out);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawPixmap(QRectF(QPointF(0, 0), size), pixmap, QRectF(pixmap.rect()));
+        return out;
+    }
+
+    /// The CPU renderer stretches what stands in for a sharp tile without
+    /// smoothing, to save time; a GPU smooths it for free. So the reference gets
+    /// it stretched already.
+    static void smoothStandIns(const SceneContainer& sc, PdfTileCache::DrawPlan& plan)
+    {
+        const QSizeF page = sc.container.content->size * sc.pdfDeviceScale;
+        if (!plan.base.isNull() && !plan.baseIsFinal) {
+            plan.base = stretched(plan.base, QSize(qRound(page.width()), qRound(page.height())));
+        }
+        for (auto& [rect, pixmap] : plan.placeholders) {
+            const QSize size(qRound(rect.width()), qRound(rect.height()));
+            if (size != pixmap.size() && !size.isEmpty()) {
+                pixmap = stretched(pixmap, size);
+            }
+        }
+    }
+
+    /// A PDF at a zoom, with what is in view rendered, and nothing else of it.
+    static Scene pdfScene(const QString& path, qreal zoom, QPointF panPx, bool dark)
+    {
+        Scene s{"pdf", Document::createForPdf(QStringLiteral("GpuGoldenPdf"), path), nullptr, {}};
+        if (!s.doc) {
+            return s;
+        }
+        PdfTileCache::instance().dropPdf(path);
+        s.view = makeView(s.doc.get());
+        s.view->setPdfDarkModeEnabled(dark);
+        s.view->setDarkMode(dark);
+        s.view->setZoomLevel(zoom);
+        s.view->setPanOffset(panPx / zoom);
+        if (!ViewportGoldenTests::waitPdfComplete(*s.view)) {
+            printf("  FAIL the PDF was not rendered\n");
+            s.view.reset();
+        }
+        return s;
+    }
+
+    static QImage framed(OffscreenCanvas& canvas, CanvasRenderer& renderer, DocumentViewport& view)
+    {
+        const qreal dpr = view.devicePixelRatioF();
+        return canvas.render(view.grab().size(), dpr, [&](const RenderTarget& target) {
+            view.renderFrame(renderer, target, view.rect());
+        });
+    }
+
+    static bool pdfStates(OffscreenCanvas& canvas, const QString& path)
+    {
+        using Plan = PdfTileCache::DrawPlan;
+        const auto nothing = [](const SceneContainer&, Plan&) {};
+        const auto onlyBase = [](const SceneContainer&, Plan& plan) {
+            for (const auto& tile : std::as_const(plan.exact)) {
+                plan.missing.append(tile.first);
+            }
+            plan.exact.clear();
+        };
+        const auto half = [](const SceneContainer&, Plan& plan) {
+            for (int i = int(plan.exact.size()) - 1; i >= 0; i -= 2) {
+                plan.missing.append(plan.exact.takeAt(i).first);
+            }
+        };
+        const auto noImages = [](const SceneContainer&, Plan& plan) { plan = Plan(); };
+        struct State {
+            const char* name;
+            qreal zoom;
+            std::function<void(const SceneContainer&, Plan&)> change;
+            std::function<void(DocumentViewport&)> before;  ///< Without events: nothing arrives
+        };
+        // The first page, whose text fills the view. It and its images are whole
+        // device pixels at these zooms, or the two would round differently.
+        const QPointF panPx(120, 80);
+        const State states[] = {
+            {"complete", 1.5, nothing, {}},
+            {"zoomed_out", 0.5, nothing, {}},
+            {"zoomed_in", 4.0, nothing, {}},
+            {"base_only", 1.5, onlyBase, {}},
+            {"half_there", 1.5, half, {}},
+            {"nothing_yet", 1.5, noImages, {}},
+            {"after_zoom", 1.5, nothing, [&](DocumentViewport& v) {
+                 v.setZoomLevel(3.0);
+                 v.setPanOffset(panPx / 3.0);
+             }},
+            {"after_theme", 1.5, nothing, [](DocumentViewport& v) {
+                 const bool dark = !v.m_isDarkMode;
+                 v.setPdfDarkModeEnabled(dark);
+                 v.setDarkMode(dark);
+             }},
+        };
+        bool ok = true;
+        GpuCanvasRenderer renderer;
+        for (const bool dark : {false, true}) {
+            for (const State& state : states) {
+                const QByteArray name =
+                    QByteArray("pdf_") + state.name + (dark ? "_dark" : "_light");
+                // Zoomed out, only that page too
+                const Scene s = pdfScene(path, state.zoom,
+                                         state.zoom < 1.0 ? QPointF(120, -80) : panPx, dark);
+                if (!s.view) {
+                    return false;
+                }
+                if (state.before) {
+                    state.before(*s.view);
+                }
+                QImage reference(s.view->grab().size(), QImage::Format_ARGB32_Premultiplied);
+                reference.setDevicePixelRatio(s.view->devicePixelRatioF());
+                QPainterCanvasRenderer cpu;
+                PlanRenderer reduced(cpu, [&](const SceneContainer& sc, Plan& plan) {
+                    state.change(sc, plan);
+                    smoothStandIns(sc, plan);
+                });
+                s.view->renderFrame(reduced, RenderTarget::forPaintDevice(&reference),
+                                    s.view->rect());
+                PlanRenderer shown(renderer, state.change);
+                const QImage frame = framed(canvas, shown, *s.view);
+                const QVector<QColor> flat{s.view->pdfPaperColor(), s.view->m_backgroundColor};
+                const GpuGoldenResult r = GpuGolden::compare(reference, frame, flat);
+                printf("  %s %-22s %s\n", r.ok() ? "PASS" : "FAIL", name.constData(),
+                       qPrintable(r.summary()));
+                keepFrames(reference, frame, r, name.constData());
+                ok &= r.ok() && shown.plans > 0;
+
+                if (qstrcmp(state.name, "half_there") == 0) {
+                    PlanRenderer broken(renderer, [&](const SceneContainer& sc, Plan& plan) {
+                        half(sc, plan);
+                        plan.base = QPixmap();
+                    });
+                    const bool caught =
+                        !GpuGolden::compare(reference, framed(canvas, broken, *s.view), flat).ok();
+                    printf("  %s broken: %s without what stands in\n",
+                           caught ? "PASS" : "FAIL (not caught)", name.constData());
+                    ok &= caught;
+                }
+            }
+        }
+        renderer.releaseResources();
+        return ok;
+    }
+
+    /// A texture goes when the tile cache lets its image go: for its budget, or
+    /// because the file changed. And a missing file leaves the paper.
+    static bool pdfLifetimeTest(OffscreenCanvas& canvas, const QTemporaryDir& dir)
+    {
+        const QString path = dir.filePath(QStringLiteral("changing.pdf"));
+        if (!PdfTileTests::writeSyntheticPdf(path)) {
+            return false;
+        }
+        bool ok = true;
+        const auto check = [&ok](bool pass, const char* what) {
+            printf("  %s pdf: %s\n", pass ? "PASS" : "FAIL", what);
+            ok &= pass;
+        };
+        for (const bool dark : {false, true}) {
+            PdfTileTests::writeSyntheticPdf(path);
+            const Scene s = pdfScene(path, 1.5, QPointF(200, 300), dark);
+            if (!s.view) {
+                return false;
+            }
+            GpuCanvasRenderer renderer;
+            const QImage before = framed(canvas, renderer, *s.view);
+            const qint64 view = renderer.pdfBytes();
+            // Zooming leaves tiles of many scales in the cache
+            PdfTileCache& cache = PdfTileCache::instance();
+            bool within = view > 0;
+            qint64 most = 0;
+            for (int i = 0; i < 12; ++i) {
+                s.view->setZoomLevel(1.5 + 0.1 * i);
+                s.view->setPanOffset(QPointF(200, 300) / s.view->m_camera.zoom());
+                ViewportGoldenTests::waitPdfComplete(*s.view);
+                (void)framed(canvas, renderer, *s.view);
+                const PdfTileCache::Stats stats = cache.stats();
+                within &= renderer.pdfBytes() <= stats.detailBytes + stats.baseBytes;
+                most = std::max(most, renderer.pdfBytes());
+            }
+            check(within && most > view, "never more on the GPU than in the tile cache");
+            QThread::msleep(PdfTileStore::kPinMs + 20);
+            cache.trim();
+            s.view->resize(120, 80);
+            (void)framed(canvas, renderer, *s.view);
+            const PdfTileCache::Stats stats = cache.stats();
+            check(renderer.pdfBytes() <= stats.detailBytes + stats.baseBytes
+                      && renderer.pdfBytes() < most,
+                  "what the cache trims goes from the GPU");
+            s.view->resize(800, 600);
+            s.view->setZoomLevel(1.5);
+            s.view->setPanOffset(QPointF(200, 300) / 1.5);
+
+            // Another version of the file, in its place. Windows does not let go
+            // of one that was open; there the notebook gets another path.
+            s.doc->unloadPdf();
+            s.view->notifyPdfChanged();
+            const QString changed =
+                QFile::remove(path) ? path : dir.filePath(QStringLiteral("changed.pdf"));
+            check(PdfTileTests::writeSyntheticPdf(changed, 1) && s.doc->loadPdf(changed),
+                  changed == path ? "another file in its place" : "another file instead");
+            s.view->notifyPdfChanged();
+            const QImage paper = framed(canvas, renderer, *s.view);
+            const QColor middle = paper.pixelColor(paper.width() / 2, paper.height() / 2);
+            check(renderer.pdfBytes() == 0 && middle.rgb() == s.view->pdfPaperColor().rgb(),
+                  "a changed file shows nothing of the old one");
+            ViewportGoldenTests::waitPdfComplete(*s.view);
+            const QImage after = framed(canvas, renderer, *s.view);
+            GpuCanvasRenderer fresh;
+            check(after != before && after == framed(canvas, fresh, *s.view), "then the new one");
+            fresh.releaseResources();
+
+            // The file is gone
+            s.doc->unloadPdf();
+            s.view->notifyPdfChanged();
+            QFile::remove(changed);
+            (void)s.view->grab();
+            QImage reference(after.size(), QImage::Format_ARGB32_Premultiplied);
+            reference.setDevicePixelRatio(s.view->devicePixelRatioF());
+            QPainterCanvasRenderer cpu;
+            s.view->renderFrame(cpu, RenderTarget::forPaintDevice(&reference), s.view->rect());
+            PlanRenderer counted(renderer, {});
+            const QImage frame = framed(canvas, counted, *s.view);
+            const GpuGoldenResult r = GpuGolden::compare(
+                reference, frame, {s.view->pdfPaperColor(), s.view->m_backgroundColor});
+            keepFrames(reference, frame, r, dark ? "pdf_missing_dark" : "pdf_missing_light");
+            check(counted.plans == 0 && r.ok() && renderer.pdfBytes() == 0
+                      && frame.pixel(frame.width() / 2, frame.height() / 2)
+                             == s.view->pdfPaperColor().rgb(),
+                  "a missing file leaves the paper, as on the CPU");
+            renderer.releaseResources();
+        }
+        return ok;
+    }
+
+    /// While the view moves, a frame uploads one piece and shows what it has.
+    static bool pdfInPiecesTest(OffscreenCanvas& canvas, const QString& path)
+    {
+        const qint64 most = GpuCanvasRenderer::pdfPiece();
+        const Scene s = pdfScene(path, 3.0, QPointF(200, 300), false);
+        if (!s.view) {
+            return false;
+        }
+        (void)s.view->grab();
+        GpuCanvasRenderer renderer;
+        renderer.setBackground([] {});
+        renderer.setRestMs(60000);  // however slow the frames are
+        // As they arrive: the page's image, then the sharp tiles
+        bool sharp = true;
+        PlanRenderer arriving(renderer, [&sharp](const SceneContainer&,
+                                                 PdfTileCache::DrawPlan& plan) {
+            while (!sharp && !plan.exact.isEmpty()) {
+                plan.missing.append(plan.exact.takeLast().first);
+            }
+        });
+        const auto at = [&](int step) {
+            s.view->setPanOffset(QPointF(200, 300 + step) / 3.0);
+            return framed(canvas, arriving, *s.view);
+        };
+        bool ok = true;
+        const auto check = [&ok](bool pass, const char* what) {
+            printf("  %s pdf in pieces: %s\n", pass ? "PASS" : "FAIL", what);
+            ok &= pass;
+        };
+        const auto right = [&](const QImage& frame) {
+            GpuCanvasRenderer fresh;
+            const bool same = frame == framed(canvas, fresh, *s.view);
+            fresh.releaseResources();
+            return same;
+        };
+        (void)at(0);
+        const bool whole = right(at(0));
+        check(whole && renderer.pendingLayers() == 0 && !renderer.needsFrame(),
+              "standing still, all of it is there");
+        renderer.releaseResources();
+        sharp = false;
+        QImage frame = at(1);  // a jump, for all the renderer knows
+        renderer.releaseResources();
+        // A tile takes three frames, and more of them come into view on the way
+        const qint64 pixels = qint64(frame.width()) * frame.height();
+        const int enough = 30 + 6 * int(pixels / (PdfTileCache::kTileSize * PdfTileCache::kTileSize));
+        const auto pan = [&](int step) {
+            int frames = 0;
+            bool small = true;
+            do {
+                frame = at(step + frames++);
+                small &= renderer.pdfUploaded() <= most;
+            } while (renderer.needsFrame() && frames < enough);
+            return small ? frames : 0;
+        };
+        const int forBase = pan(2);
+        const bool based = renderer.pendingLayers() == 0;
+        sharp = true;
+        const int forTiles = pan(60);
+        printf("       %d frames for the page's image, %d for its tiles (at most %d)\n", forBase,
+               forTiles, enough);
+        check(forBase > 1 && based && forTiles > 1 && forTiles < enough,
+              "moving, one piece per frame");
+        check(right(frame), "and in the end the same picture");
+        renderer.releaseResources();
         return ok;
     }
 

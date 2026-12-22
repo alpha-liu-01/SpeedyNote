@@ -38,8 +38,8 @@ public:
     virtual bool supportsSnapshots() const = 0;
     virtual void drawCachedFrame(const SnapshotFrame& frame) = 0;
 
-    /// Layers in view that the last frame left out, because they are still
-    /// being prepared. None on the CPU.
+    /// Layers and PDF pages in view that the last frame left out, because they
+    /// are still being prepared. None on the CPU.
     virtual int pendingLayers() const { return 0; }
 
     /// Drop everything made with the target's QRhi, which is going away. The
