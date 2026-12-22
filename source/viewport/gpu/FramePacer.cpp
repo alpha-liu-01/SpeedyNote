@@ -8,6 +8,7 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QPaintEvent>
+#include <QScreen>
 #include <QWidget>
 
 #include <utility>
@@ -21,6 +22,12 @@ bool pacingUseful()
     static const bool useful = QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
         && qEnvironmentVariable("SPEEDYNOTE_FRAME_PACING") != QLatin1String("0");
     return useful;
+}
+
+bool lateStartAllowed()
+{
+    static const bool allowed = qEnvironmentVariable("SPEEDYNOTE_LATE_START") != QLatin1String("0");
+    return allowed;
 }
 
 } // namespace
@@ -51,6 +58,9 @@ FramePacer::FramePacer(QWidget* window)
     m_watchdog.setSingleShot(true);
     m_watchdog.setInterval(kWatchdogMs);
     connect(&m_watchdog, &QTimer::timeout, this, [this] { giveUp(); });
+    m_wait.setSingleShot(true);
+    m_wait.setTimerType(Qt::PreciseTimer);
+    connect(&m_wait, &QTimer::timeout, this, [this] { frameTaken(); });
     m_window->installEventFilter(this);
     m_handle->installEventFilter(this);
 }
@@ -83,7 +93,7 @@ bool FramePacer::eventFilter(QObject* object, QEvent* event)
             // window for it.
             m_requested = false;
             if (!m_outdated) {
-                frameTaken();
+                frameAsked();
             } else {
                 m_outdated = false;
                 if (m_inFlight) {
@@ -145,14 +155,38 @@ void FramePacer::framePainted()
 void FramePacer::giveUp()
 {
     m_outdated = m_requested;
+    m_asked.invalidate();
     frameTaken();
+}
+
+/// The compositor wants the next frame. Paints it now or a little later.
+void FramePacer::frameAsked()
+{
+    const QScreen* screen = m_handle->screen();
+    if (!m_inFlight || !lateStartAllowed() || !screen || screen->refreshRate() < 1.0) {
+        frameTaken();
+        return;
+    }
+    if (m_asked.isValid()) {
+        m_lateStart.frameShown(m_asked.nsecsElapsed() / 1.0e6, 1000.0 / screen->refreshRate());
+    }
+    m_asked.start();
+    if (m_lateStart.waitMs() > 0) {
+        m_watchdog.stop();
+        m_wait.start(m_lateStart.waitMs());  // updates stay held until then
+    } else {
+        frameTaken();
+    }
 }
 
 void FramePacer::frameTaken()
 {
     m_watchdog.stop();
+    m_wait.stop();
     m_inFlight = false;
     if (m_held) {
         update();
+    } else {
+        m_asked.invalidate();  // the next frame starts whenever something changes
     }
 }

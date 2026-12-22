@@ -199,6 +199,8 @@ It can ship before any GPU work.
   the buffer swap, so every frame shows input a refresh old. On Wayland the pacer paints
   when the compositor asks for a frame instead. It also renders the canvas separately from
   other widgets: together, Qt would repaint and upload the whole canvas area on the CPU.
+  Where frames are ready early, it also waits up to 5 ms before painting, so that the frame
+  shows newer input (`LateStart`, R5). The wait grows slowly and ends with any missed refresh.
 
 ## 7. Backend selection and fallback
 

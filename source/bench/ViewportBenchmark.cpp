@@ -1859,6 +1859,7 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
     o["notebook"] = p.notebook;
     o["phase"] = p.name;
     o["zoom"] = p.zoom;
+    o["begin_ms"] = p.beginNs / 1.0e6;  // monotonic clock: 0 in frames.csv
     o["active_ms"] = activeMs;
     o["input_events"] = p.inputEvents;
     o["paints"] = paintMs.size();
@@ -2017,8 +2018,17 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                                                         QStringLiteral("pan,pinch"))
                                        .split(QLatin1Char(','));
         vp.setZoomLevel(0.01);
-        const QVector<double> zooms = overview ? QVector<double>{vp.zoomLevel()}
-                                               : QVector<double>{1.0, 3.0};
+        QVector<double> zooms{1.0, 3.0};
+        if (overview) {
+            zooms = {vp.zoomLevel()};
+        } else if (qEnvironmentVariableIsSet("SPEEDYNOTE_BENCH_ZOOMS")) {
+            zooms.clear();  // "3,3,3": as often as listed
+            const QStringList listed =
+                qEnvironmentVariable("SPEEDYNOTE_BENCH_ZOOMS").split(QLatin1Char(','));
+            for (const QString& z : listed) {
+                zooms.append(z.toDouble());
+            }
+        }
         vp.setZoomLevel(1.0);
         for (const double zoom : zooms) {
             auto prepare = [&] {

@@ -16,6 +16,9 @@
 //    that changed since. The swap has nothing left to wait for.
 //    Wayland only: there QWindow::requestUpdate() follows the compositor's frame
 //    callbacks. SPEEDYNOTE_FRAME_PACING=0 turns it off, for comparison.
+//    Where frames are ready with time to spare, painting also waits a few
+//    milliseconds after the compositor asked (LateStart), so that it shows newer
+//    input. SPEEDYNOTE_LATE_START=0 turns only that off.
 //
 // 2. Repainting. When a canvas and an ordinary widget (a scroll bar, a label)
 //    need painting in the same update, Qt adds the whole canvas to what it
@@ -25,6 +28,9 @@
 //    only the other widgets and shows the canvas's new texture with them.
 // ============================================================================
 
+#include "LateStart.h"
+
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -52,6 +58,7 @@ private:
     void framePainted();
     void giveUp();
     void frameTaken();
+    void frameAsked();
 
     QWidget* m_window;
     QPointer<QWindow> m_handle;
@@ -66,4 +73,7 @@ private:
     bool m_requested = false; ///< requestUpdate() has not been answered yet
     bool m_outdated = false;  ///< Its answer will be about an older frame
     QTimer m_watchdog;        ///< A hidden window gets no frame callbacks
+    LateStart m_lateStart;
+    QTimer m_wait;            ///< Between the compositor asking and painting
+    QElapsedTimer m_asked;    ///< Since it last asked; invalid if this frame didn't wait for that
 };

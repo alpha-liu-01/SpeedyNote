@@ -53,7 +53,8 @@ int runScaling(const QString& outDir, const QString& label);
 /// half of it in a layer of half opacity), "template" (on isometric dot paper),
 /// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles),
 /// "overview" (8 x 26 of them, only at the lowest zoom), a .pdf, or a .snb bundle. Per notebook, at 100% and 300%: a 4 s pan at 1000 logical
-/// px/s and a 4 s pinch out to 1.8x and back. SPEEDYNOTE_BENCH_PHASES=write,stroke
+/// px/s and a 4 s pinch out to 1.8x and back. SPEEDYNOTE_BENCH_ZOOMS=1,1,1,3 goes
+/// through these zooms instead. SPEEDYNOTE_BENCH_PHASES=write,stroke
 /// measures a pen instead: 4 s of words, and 4 s of one long stroke.
 /// "object", "resize" and "select" drag an image, the edge of a text box ("objects")
 /// or a lasso selection, and say how long picking it up and putting it down take.

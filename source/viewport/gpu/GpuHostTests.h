@@ -19,6 +19,7 @@
 #include "../tools/LassoController.h"
 #include "../tools/ObjectSelectController.h"
 #include "GpuGoldenCompare.h"
+#include "LateStart.h"
 #include "GpuCanvasRenderer.h"
 #include "../../bench/SyntheticInk.h"
 
@@ -50,6 +51,7 @@ public:
         printf("\n=== GPU canvas host (R3) ===\n");
         const QByteArray before = qgetenv("SPEEDYNOTE_RENDERER");
         s_failures = 0;
+        testLateStart();
         testSurface();
         testLoading();
         testPdfPan();
@@ -1522,6 +1524,44 @@ private:
         view->setZoomLevel(0.01);
         check(std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
               "which is two tiles across");
+    }
+
+    static void testLateStart()
+    {
+        printf(" later start\n");
+        const auto run = [](LateStart& l, int frames, double refresh, double elapsed) {
+            for (int i = 0; i < frames; ++i) {
+                l.frameShown(elapsed, refresh);
+            }
+        };
+        constexpr int steady = LateStart::kSteadyFrames;
+        const double hz60 = 1000.0 / 60;
+        LateStart l;
+        run(l, steady - 1, hz60, hz60);
+        const bool early = l.waitMs() == 0;
+        run(l, 1, hz60, hz60);
+        check(early && l.waitMs() == 1, "the wait grows after a while without a miss");
+        run(l, 20 * steady, hz60, hz60);
+        check(l.waitMs() == LateStart::kMaxWaitMs, "up to its limit");
+        run(l, 1, 1000.0 / 144, 1000.0 / 144);
+        check(l.waitMs() == 2, "which is lower on a fast screen");
+        run(l, 1, hz60, 2 * hz60);
+        check(l.waitMs() == 0, "a miss ends it");
+        run(l, 5, hz60, 2 * hz60);  // the same stall
+        run(l, 2 * steady - 1, hz60, hz60);
+        const bool longer = l.waitMs() == 0;
+        run(l, 1, hz60, hz60);
+        check(longer && l.waitMs() == 1, "and the next try takes twice as long");
+
+        // As on a tablet whose every gesture starts with missed frames
+        LateStart slow;
+        int waited = 0;
+        for (int gesture = 0; gesture < 200; ++gesture) {
+            run(slow, 6, hz60, 2 * hz60);
+            run(slow, 3 * steady, hz60, hz60);
+            waited += gesture >= 2 && slow.waitMs() > 0;
+        }
+        check(waited == 0, "a device that keeps missing frames stops trying");
     }
 
     static void testSelection()
