@@ -8,6 +8,7 @@
 
 #include <QFontMetrics>
 #include <QPainter>
+#include <QRegion>
 
 #include <algorithm>
 #include <cmath>
@@ -201,27 +202,58 @@ void SceneBackground::appendPdf(const CanvasScene& scene, QVector<SceneImage>& o
         }
         const QPointF origin = originPx(scene, sc);
         const QSizeF pagePx = page->size * scene.zoom * scene.devicePixelRatio;
-        // Same choices as QPainterCanvasRenderer::drawPdfPlan
+        // Same choices as QPainterCanvasRenderer::drawPdfPlan, except that the
+        // page's image is not painted where other tiles stand in: during a pinch
+        // that is everywhere, and a slow GPU can't afford a second layer.
         const PdfTileCache::DrawPlan& plan = sc.pdfPlan;
-        if (!plan.base.isNull()) {
-            if (plan.baseIsFinal || plan.exact.isEmpty()) {
-                out.append({plan.base, QRectF(origin, pagePx), whole});
-            } else {
+        QVector<QPair<QRectF, QPixmap>> standIns;
+        QRegion covered;
+        for (const auto& tile : plan.placeholders) {
+            const QRectF& r = tile.first;
+            const bool needed = std::any_of(
+                plan.missing.cbegin(), plan.missing.cend(),
+                [&r](const QRect& cell) { return r.intersects(QRectF(cell)); });
+            if (needed) {
+                standIns.append(tile);
+                // Less the edges, where rounding may leave a pixel open
+                covered += QRect(QPoint(int(std::ceil(r.left())) + 1, int(std::ceil(r.top())) + 1),
+                                 QPoint(int(std::floor(r.right())) - 2,
+                                        int(std::floor(r.bottom())) - 2));
+            }
+        }
+        const bool everywhere = plan.baseIsFinal || plan.exact.isEmpty();
+        if (!plan.base.isNull() && everywhere && standIns.isEmpty()) {
+            out.append({plan.base, QRectF(origin, pagePx), whole});
+        } else if (!plan.base.isNull()) {
+            const QRectF page(QPointF(0, 0), pagePx);
+            const auto fill = [&](const QRectF& part) {
+                out.append({plan.base, part.translated(origin),
+                            QRectF(part.x() / pagePx.width(), part.y() / pagePx.height(),
+                                   part.width() / pagePx.width(),
+                                   part.height() / pagePx.height())});
+            };
+            if (standIns.isEmpty()) {
                 for (const QRect& cell : plan.missing) {
-                    out.append({plan.base, QRectF(cell).translated(origin),
-                                QRectF(cell.x() / pagePx.width(), cell.y() / pagePx.height(),
-                                       cell.width() / pagePx.width(),
-                                       cell.height() / pagePx.height())});
+                    fill(QRectF(cell));
+                }
+            } else {
+                QRegion open;
+                if (everywhere) {
+                    open = page.toAlignedRect();
+                } else {
+                    for (const QRect& cell : plan.missing) {
+                        open += cell;
+                    }
+                }
+                const QRectF view(-origin, QSizeF(scene.viewportRect.size()) * scene.devicePixelRatio);
+                open &= view.toAlignedRect().adjusted(-1, -1, 1, 1);
+                for (const QRect& part : open - covered) {
+                    fill(QRectF(part) & page);
                 }
             }
         }
-        for (const auto& [rect, pixmap] : plan.placeholders) {
-            const bool needed = std::any_of(
-                plan.missing.cbegin(), plan.missing.cend(),
-                [&r = rect](const QRect& cell) { return r.intersects(QRectF(cell)); });
-            if (needed) {
-                out.append({pixmap, rect.translated(origin), whole});
-            }
+        for (const auto& [rect, pixmap] : std::as_const(standIns)) {
+            out.append({pixmap, rect.translated(origin), whole});
         }
         for (const auto& [rect, pixmap] : plan.exact) {
             out.append({pixmap, QRectF(rect).translated(origin), whole});

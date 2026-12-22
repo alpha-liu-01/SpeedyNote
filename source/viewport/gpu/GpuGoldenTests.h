@@ -374,6 +374,16 @@ private:
                     m_change(sc, sc.pdfPlan);
                 }
             }
+            // How often the PDF images paint each pixel of the view, on average
+            QVector<SceneImage> images;
+            SceneBackground::appendPdf(m_scene, images);
+            const QRectF view(QPointF(0, 0),
+                              QSizeF(scene.viewportRect.size()) * scene.devicePixelRatio);
+            layers = 0.0;
+            for (const SceneImage& image : std::as_const(images)) {
+                const QRectF seen = image.target & view;
+                layers += seen.width() * seen.height() / (view.width() * view.height());
+            }
             m_inner.beginFrame(m_scene, target);
         }
         void drawContainers(const CanvasScene&) override { m_inner.drawContainers(m_scene); }
@@ -384,6 +394,7 @@ private:
         void drawCachedFrame(const SnapshotFrame&) override {}
 
         int plans = 0;
+        qreal layers = 0.0;
 
     private:
         CanvasRenderer& m_inner;
@@ -519,6 +530,10 @@ private:
                        qPrintable(r.summary()));
                 keepFrames(reference, frame, r, name.constData());
                 ok &= r.ok() && shown.plans > 0;
+                if (shown.layers > 1.1) {
+                    printf("  FAIL %s paints the view %.2f times\n", name.constData(), shown.layers);
+                    ok = false;
+                }
 
                 if (qstrcmp(state.name, "half_there") == 0) {
                     PlanRenderer broken(renderer, [&](const SceneContainer& sc, Plan& plan) {

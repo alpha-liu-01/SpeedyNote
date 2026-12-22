@@ -1157,8 +1157,14 @@ void GpuCanvasRenderer::endFrame()
     const auto drawImages = [&](const QVector<ImageDraw>& images, int first, int count) {
         for (int i = first; i < first + count; ++i) {
             const ImageDraw& image = images.at(i);
+            int pieces = 1;  // of one image, after each other
+            while (i + 1 < first + count && images.at(i + 1).bindings == image.bindings
+                   && images.at(i + 1).instance == image.instance + pieces) {
+                ++pieces;
+                ++i;
+            }
             bind(image.opaque ? m_pipelines.opaqueImage : m_pipelines.image);
-            drawRects(image.bindings, image.instance, 1);
+            drawRects(image.bindings, image.instance, pieces);
         }
     };
 
