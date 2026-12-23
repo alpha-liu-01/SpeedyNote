@@ -3,6 +3,7 @@
 #include "../core/Document.h"
 #include "../pdf/PdfTileCache.h"
 #include "../viewport/CanvasRenderer.h"
+#include "../viewport/CanvasWidgets.h"
 #include <QPainter>
 #include <QMouseEvent>
 #include <QFontMetrics>
@@ -22,7 +23,7 @@ DebugOverlay::DebugOverlay(QWidget* parent)
     // Start hidden by default - MainWindow will show if debug mode enabled
     setVisible(false);
     
-    // Set up update timer (30 FPS default)
+    // Set up update timer (10 per second by default)
     m_updateTimer.setInterval(DefaultUpdateIntervalMs);
     connect(&m_updateTimer, &QTimer::timeout, this, &DebugOverlay::updateInfo);
     
@@ -134,7 +135,7 @@ void DebugOverlay::setUpdateInterval(int ms)
 void DebugOverlay::setBackgroundOpacity(int alpha)
 {
     m_backgroundOpacity = qBound(0, alpha, 255);
-    update();
+    CanvasWidgets::changed(this);
 }
 
 // ============================================================================
@@ -144,17 +145,18 @@ void DebugOverlay::setBackgroundOpacity(int alpha)
 void DebugOverlay::updateInfo()
 {
     applyPerfModeHygiene(m_viewport && m_viewport->isBenchmarking());
+    const QString before = m_cachedText;
     
     if (!m_viewport) {
         m_cachedText = "No viewport connected";
-        update();
+        CanvasWidgets::changed(this);
         return;
     }
     
     Document* doc = m_viewport->document();
     if (!doc) {
         m_cachedText = "No document loaded";
-        update();
+        CanvasWidgets::changed(this);
         return;
     }
     
@@ -201,7 +203,9 @@ void DebugOverlay::updateInfo()
         }
     }
     
-    update();
+    if (m_cachedText != before) {
+        CanvasWidgets::changed(this);
+    }
 }
 
 // ============================================================================
@@ -258,7 +262,7 @@ void DebugOverlay::applyPerfModeHygiene(bool perfActive)
         m_sizeFrozen = false;
     }
     
-    update();
+    CanvasWidgets::changed(this);
 }
 
 QSize DebugOverlay::perfModeSize() const

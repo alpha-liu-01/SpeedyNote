@@ -590,6 +590,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
 #include "viewport/CanvasSceneTests.h"
+#include "viewport/CanvasWidgetsTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
@@ -1024,6 +1025,8 @@ static int runTests(const QString& testType)
         success = InputRouterTests::runAllTests();
     } else if (testType == "canvas-scene") {
         success = CanvasSceneTests::runAllTests();
+    } else if (testType == "canvas-widgets") {
+        success = CanvasWidgetsTests::runAllTests();
     } else if (testType == "tool-controllers") {
         success = ToolControllerTests::runAllTests();
     } else if (testType == "object-locator") {
@@ -1433,6 +1436,8 @@ int main(int argc, char* argv[])
             testToRun = "input-router";
         } else if (arg == "--test-canvas-scene") {
             testToRun = "canvas-scene";
+        } else if (arg == "--test-canvas-widgets") {
+            testToRun = "canvas-widgets";
         } else if (arg == "--test-tool-controllers") {
             testToRun = "tool-controllers";
         } else if (arg == "--test-object-locator") {

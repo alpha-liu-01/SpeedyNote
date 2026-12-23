@@ -20,6 +20,9 @@
 #include "../tools/ObjectSelectController.h"
 #include "GpuGoldenCompare.h"
 #include "LateStart.h"
+#include "CanvasPacer.h"
+#include "GpuCanvasWindow.h"
+#include "../../ui/widgets/ViewportScrollBar.h"
 #include "GpuCanvasRenderer.h"
 #include "../../bench/SyntheticInk.h"
 
@@ -29,10 +32,10 @@
 #include <QGuiApplication>
 #include <QPainter>
 #include <QPdfWriter>
-#include <QRhiWidget>
 #include <QScreen>
 #include <QSemaphore>
 #include <QRandomGenerator>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QThread>
@@ -52,7 +55,11 @@ public:
         const QByteArray before = qgetenv("SPEEDYNOTE_RENDERER");
         s_failures = 0;
         testLateStart();
+        testPacer();
         testSurface();
+        if (GpuCanvasWindow::available()) {
+            testOwnSurface();
+        }
         testLoading();
         testPdfPan();
         testObjectPan();
@@ -115,7 +122,7 @@ private:
 
     static QImage surfaceFrame(DocumentViewport& view)
     {
-        return static_cast<QRhiWidget*>(view.m_surface->widget())->grabFramebuffer();
+        return view.m_surface->grabFrame();
     }
 
     static bool samePicture(const QImage& a, const QImage& b, const DocumentViewport& view)
@@ -251,9 +258,13 @@ private:
         moving->colour = QColor(200, 30, 30);
         moving->update();
         pump();
-        check(*framesA == 2 && moving->paints == 3 && still->paints == 0,
-              "a widget repainting with the canvas costs no more than itself");
-        if (*framesA != 2 || moving->paints != 3 || still->paints != 0) {
+        // A canvas in front draws a picture of it, which is one more paint of it,
+        // and one more frame if it came too late for the first.
+        const bool own = GpuCanvasWindow::available();
+        const bool cheap = still->paints == 0
+            && (own ? *framesA <= 5 && moving->paints <= 6 : *framesA == 2 && moving->paints == 3);
+        check(cheap, "a widget repainting with the canvas costs no more than itself");
+        if (!cheap) {
             printf("       %d frames, %d and %d paints\n", *framesA, moving->paints, still->paints);
         }
         if (QGuiApplication::platformName() == QLatin1String("xcb")) {
@@ -1524,6 +1535,220 @@ private:
         view->setZoomLevel(0.01);
         check(std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
               "which is two tiles across");
+    }
+
+    /// A canvas that only notes when it is asked to do something.
+    struct FakeCanvas : CanvasPacer::Canvas {
+        int frames = 0;
+        int waits = 0;
+        bool visible = true;
+        std::function<void()> onPaint;
+        bool paintFrame() override
+        {
+            frames += visible ? 1 : 0;
+            if (onPaint) {
+                onPaint();
+            }
+            return visible;
+        }
+        void waitForCompositor() override { ++waits; }
+        double refreshMs() const override { return 1000.0 / 60; }
+    };
+
+    static void testPacer()
+    {
+        printf(" pacing canvases with surfaces of their own\n");
+        CanvasPacer pacer(true, false);
+        FakeCanvas a;
+        FakeCanvas b;
+        pacer.add(&a);
+        pacer.add(&b);
+        const auto soon = [] { pump(10); };
+        pacer.request(&a);
+        pacer.request(&a);
+        check(a.frames == 0, "a request waits for what else there is to do");
+        soon();
+        check(a.frames == 1 && a.waits == 1 && b.frames == 0, "then there is one frame, of that canvas");
+        pacer.request(&a);
+        pacer.request(&b);
+        soon();
+        check(a.frames == 1 && b.frames == 1, "each waits for its own last frame only");
+        pacer.asked(&a);
+        check(a.frames == 2 && b.frames == 1, "and paints when the compositor asks");
+        pacer.asked(&a);
+        pacer.asked(&b);
+        soon();
+        check(a.frames == 2 && b.frames == 1 && a.waits == 2, "nothing new, no frame");
+
+        a.onPaint = [&] { pacer.request(&a); };
+        pacer.request(&a);
+        soon();
+        const bool once = a.frames == 3;
+        pacer.asked(&a);
+        check(once && a.frames == 4, "a frame can ask for the next");
+        a.onPaint = nullptr;
+        pacer.asked(&a);
+        pacer.asked(&a);
+
+        // Hidden: nobody asks any more
+        const int frames = a.frames;
+        pacer.request(&a);
+        soon();
+        pacer.request(&a);
+        soon();
+        const bool waits = a.frames == frames + 1;
+        pump(600);
+        check(waits && a.frames >= frames + 2, "it does not wait for ever");
+        const int late = a.frames;
+        pacer.request(&a);
+        pacer.asked(&a);  // about the one that was given up
+        check(a.frames == late, "an answer that comes after all is not taken for the next one's");
+        pacer.asked(&a);
+        check(a.frames == late + 1, "which counts");
+        pacer.asked(&a);
+
+        a.visible = false;
+        const int before = a.waits;
+        pacer.request(&a);
+        soon();
+        a.visible = true;
+        pacer.request(&a);
+        soon();
+        check(a.frames == late + 2 && a.waits == before + 1, "one that can't be seen holds nothing up");
+
+        b.onPaint = [&] { pacer.remove(&a); };
+        a.onPaint = [&] { pacer.remove(&b); };
+        pacer.asked(&a);
+        const int both = a.frames + b.frames;
+        pacer.request(&a);
+        pacer.request(&b);
+        soon();
+        check(a.frames + b.frames == both + 1, "one can go while another paints");
+
+        QWidget one;
+        QWidget two;
+        check(CanvasPacer::of(&one) != CanvasPacer::of(&two), "windows have their own");
+        const auto shared = CanvasPacer::of(&one);
+        check(shared == CanvasPacer::of(&one), "and all canvases of one share it");
+    }
+
+    static void testOwnSurface()
+    {
+        printf(" the canvas on its own surface\n");
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        const std::unique_ptr<Document> docA = paperDocument();
+        const std::unique_ptr<Document> docB = paperDocument();
+        QWidget window;
+        window.resize(1000, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* panes = new QSplitter(&window);
+        panes->setHandleWidth(1);  // Qt makes it wider, over both canvases
+        layout->addWidget(panes);
+        DocumentViewport* view[2];
+        Document* docs[2] = {docA.get(), docB.get()};
+        std::shared_ptr<int> frames[2];
+        for (int i = 0; i < 2; ++i) {
+            view[i] = new DocumentViewport(panes);
+            view[i]->setDarkMode(false);
+            view[i]->setDocument(docs[i]);
+            panes->addWidget(view[i]);
+            frames[i] = countFrames(*view[i]);
+        }
+        window.show();
+        pump(400);
+        check(window.windowHandle()->surfaceType() == QSurface::RasterSurface,
+              "the window stays a raster one");
+        const auto canvas = [&](int i) { return static_cast<GpuCanvasWindow*>(view[i]->m_surface); };
+        check(canvas(0)->frameWindow() != canvas(1)->frameWindow() && *frames[0] > 0
+                  && *frames[1] > 0,
+              "both panes render, each to its own");
+
+        // ----- A pane at rest -----
+        pump(200);
+        *frames[0] = *frames[1] = 0;
+        for (int i = 0; i < 20; ++i) {
+            view[1]->setPanOffset(QPointF(-20, 10 + 5 * i));
+            pump(16);
+        }
+        pump(100);
+        const int moved = *frames[1];
+        check(moved >= 5 && *frames[0] == 0, "a pane at rest paints nothing while the other moves");
+        if (moved < 5 || *frames[0] != 0) {
+            printf("       %d and %d frames\n", *frames[0], moved);
+        }
+        *frames[1] = 0;
+        panes->handle(1)->update();
+        pump(200);
+        const bool woken = *frames[0] > 0 && *frames[1] > 0;
+        *frames[0] = *frames[1] = 0;
+        pump(200);
+        check(woken && *frames[0] == 0 && *frames[1] == 0,
+              "the handle between them does not keep them busy");
+
+        // ----- A scroll bar -----
+        auto* bar = new ViewportScrollBar(Qt::Vertical, ViewportScrollBar::DockEdge::Right, view[0]);
+        bar->setGeometry(100, 0, 16, 400);
+        bar->show();
+        bar->setHandleFraction(0.3);
+        pump(200);
+        const int pictures = canvas(0)->picturesTaken();
+        *frames[0] = 0;
+        const auto at = [&](const QImage& image, QPointF p) {
+            return image.pixelColor((p * view[0]->devicePixelRatioF()).toPoint());
+        };
+        const QImage top = surfaceFrame(*view[0]);
+        bar->setFraction(1.0);
+        const QImage bottom = surfaceFrame(*view[0]);
+        check(at(top, QPointF(108, 40)) == at(bottom, QPointF(108, 360))
+                  && at(top, QPointF(108, 40)) != at(top, QPointF(108, 360))
+                  && at(top, QPointF(108, 360)) == at(bottom, QPointF(108, 40)),
+              "the canvas draws a scroll bar where it is");
+        check(canvas(0)->picturesTaken() == pictures, "without taking pictures of it");
+        delete bar;
+        pump();
+
+        // ----- Another window -----
+        QWidget other;
+        other.resize(500, 400);
+        auto* otherLayout = new QVBoxLayout(&other);
+        otherLayout->setContentsMargins(0, 0, 0, 0);
+        other.show();
+        pump();
+        const QImage before = surfaceFrame(*view[1]);
+        view[1]->setParent(&other);
+        otherLayout->addWidget(view[1]);
+        view[1]->show();
+        pump(400);
+        *frames[0] = *frames[1] = 0;
+        view[1]->update();
+        pump(200);
+        check(!before.isNull() && view[1]->m_surface && *frames[1] == 1
+                  && !surfaceFrame(*view[1]).isNull(),
+              "a tab can move to another window");
+        window.hide();
+        pump(100);
+        *frames[0] = 0;
+        view[0]->update();
+        pump(200);
+        const bool quiet = *frames[0] == 0;
+        window.show();
+        pump(400);
+        check(quiet && *frames[0] > 0 && !surfaceFrame(*view[0]).isNull(),
+              "hidden it does not render, shown again it does");
+
+        // ----- Failure -----
+        auto* label = new Overlay(view[0], QRect(20, 20, 60, 40));
+        pump();
+        static_cast<GpuCanvasRenderer&>(view[0]->m_surface->renderer()).setFailed();
+        view[0]->update();
+        pump(300);
+        label->paints = 0;
+        pump();
+        const QImage cpu = view[0]->grab().toImage();
+        check(!view[0]->m_surface && view[1]->m_surface && at(cpu, QPointF(50, 40)) == label->colour,
+              "after a failure Qt paints canvas and widgets, and the other canvas goes on");
     }
 
     static void testLateStart()

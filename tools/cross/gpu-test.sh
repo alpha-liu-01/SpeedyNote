@@ -24,12 +24,13 @@ cmake --build "$BUILD" --parallel "$(nproc)" || exit 1
 rm -rf "$RESULTS"
 mkdir -p "$RESULTS"
 
-run() {  # <X display> <suite> <api> <scale> [renderer]
-    local out="$RESULTS/$2-$3-$4x${5:+-$5}" home
+run() {  # <X display> <suite> <api> <scale> [renderer, or own: the canvas on its own surface]
+    local out="$RESULTS/$2-$3-$4x${5:+-$5}" home own=0 renderer=${5:-}
+    [ "$renderer" = own ] && own=1 renderer=gpu
     home=$(mktemp -d)
     mkdir -p "$out" "$home/config" "$home/data" "$home/tmp"
     HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_RUNTIME_DIR=$home TMPDIR=$home/tmp \
-    LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 SPEEDYNOTE_RENDERER=${5:-} \
+    LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 SPEEDYNOTE_RENDERER=$renderer SPEEDYNOTE_CANVAS_WINDOW=$own \
     SPEEDYNOTE_GPU_TEST_API=$3 SPEEDYNOTE_GPU_TEST_VALIDATE=1 SPEEDYNOTE_GPU_GOLDEN_OUT=$out \
         timeout 180 xvfb-run -n "$1" -e "$out/xvfb.txt" -s "-screen 0 2000x1600x24" \
         "$BUILD/speedynote" "--test-$2" > "$out/log.txt" 2>&1
@@ -44,13 +45,15 @@ for scale in 1 1.25 1.5 2; do
     done
     display=$((display + 1))
     run $display gpu-host gl $scale &
+    display=$((display + 1))
+    run $display gpu-host gl $scale own &
 done
 wait
 
 # Recording frames (cross.sh gpu-record) is about the goldens only
 if [ -z "${SPEEDYNOTE_GEN_GOLDEN:-}" ]; then
     # The other suites, with each renderer in a real window system
-    for suite in canvas-scene document input-router linkobject object-locator objectpicture page \
+    for suite in canvas-scene canvas-widgets document input-router linkobject object-locator objectpicture page \
                  pdf-tiles pdfexporter pdfsearch textboxobject tool-controllers viewport-camera \
                  viewport-unit; do
         for renderer in cpu gpu; do

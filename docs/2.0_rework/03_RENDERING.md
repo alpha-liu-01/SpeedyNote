@@ -201,6 +201,16 @@ It can ship before any GPU work.
   other widgets: together, Qt would repaint and upload the whole canvas area on the CPU.
   Where frames are ready early, it also waits up to 5 ms before painting, so that the frame
   shows newer input (`LateStart`, R5). The wait grows slowly and ends with any missed refresh.
+- **A surface of its own on Wayland (R5).** Inside a window, Qt draws the canvas into the window
+  once more, which on a slow GPU takes longer than the canvas itself (6 ms against 4 on a
+  Mali-T860). So on Wayland the canvas is a subsurface in front of the window, which stays an
+  ordinary opaque one (`GpuCanvasWindow`). It covers the widgets that lie on it, so it draws them
+  too (`CanvasWidgets`): from a picture taken whenever Qt paints one, or as shapes for a widget
+  that implements `CanvasItems`. **A widget of ours on the canvas that changes many times a second
+  calls `CanvasWidgets::changed(this)` instead of `update()`.** Input is not affected.
+  `CanvasPacer` paces all canvases of a window together. Without OpenGL, or with
+  `SPEEDYNOTE_CANVAS_WINDOW=0`, the canvas is part of the window as elsewhere
+  (`GpuCanvasSurface`); `=1` turns it on for other platforms, for tests.
 - **Windows (R5).** With Direct3D 12 a new frame replaces the one waiting to be shown, so painting more
   often than the screen refreshes makes input newer: twice the refresh rate, or the same from 120 Hz up
   (`FrameCap`). Without a Direct3D 12 device the canvas uses Direct3D 11, one frame per refresh, painted late.

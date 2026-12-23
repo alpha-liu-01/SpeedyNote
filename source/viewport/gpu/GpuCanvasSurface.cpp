@@ -49,6 +49,8 @@ GpuCanvasSurface::GpuCanvasSurface(QWidget* parent)
         qputenv("QT_D3D_MAX_FRAME_LATENCY", "1");  // two by default, a refresh more lag
     }
 #endif
+    // It covers the host, so the host need not paint underneath.
+    setAttribute(Qt::WA_OpaquePaintEvent);
     connect(this, &QRhiWidget::renderFailed, this, [this] {
         if (onFailed) {
             onFailed();

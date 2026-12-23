@@ -983,6 +983,7 @@ set(CORE_SOURCES
     source/core/DocumentViewportScene.cpp
     source/viewport/QPainterCanvasRenderer.cpp
     source/viewport/CanvasSurface.cpp
+    source/viewport/CanvasWidgets.cpp
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
     source/viewport/ContentLoader.cpp
@@ -1721,6 +1722,8 @@ if(SN_GPU_CANVAS)
         source/viewport/gpu/GpuCanvasPictures.cpp
         source/viewport/gpu/GpuCanvasOverlays.cpp
         source/viewport/gpu/GpuCanvasSurface.cpp
+        source/viewport/gpu/GpuCanvasWindow.cpp
+        source/viewport/gpu/CanvasPacer.cpp
         source/viewport/gpu/FramePacer.cpp)
     qt_add_shaders(speedynote "gpu_canvas_shaders"
         PREFIX "/gpu"

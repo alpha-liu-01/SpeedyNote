@@ -6,6 +6,7 @@
 
 #ifdef SPEEDYNOTE_GPU_CANVAS
 #include "gpu/GpuCanvasSurface.h"
+#include "gpu/GpuCanvasWindow.h"
 #endif
 
 #include <QDebug>
@@ -36,7 +37,11 @@ CanvasSurface* CanvasSurface::create(CanvasBackend backend, QWidget* host)
     CanvasSurface* surface = nullptr;
 #ifdef SPEEDYNOTE_GPU_CANVAS
     if (backend == CanvasBackend::Gpu) {
-        surface = new GpuCanvasSurface(host);
+        if (GpuCanvasWindow::available()) {
+            surface = new GpuCanvasWindow(host);
+        } else {
+            surface = new GpuCanvasSurface(host);
+        }
     }
 #else
     Q_UNUSED(backend)
@@ -47,8 +52,6 @@ CanvasSurface* CanvasSurface::create(CanvasBackend backend, QWidget* host)
         // Input goes to the host as if the surface were not there.
         w->setAttribute(Qt::WA_TransparentForMouseEvents);
         w->setFocusPolicy(Qt::NoFocus);
-        // It covers the host, so the host need not paint underneath.
-        w->setAttribute(Qt::WA_OpaquePaintEvent);
         w->setGeometry(host->rect());
         w->lower();
     }
@@ -57,6 +60,11 @@ CanvasSurface* CanvasSurface::create(CanvasBackend backend, QWidget* host)
 
 void CanvasSurface::prepareWindow(QWidget* window)
 {
+#ifdef SPEEDYNOTE_GPU_CANVAS
+    if (requestedCanvasBackend() == CanvasBackend::Gpu && GpuCanvasWindow::available()) {
+        return;
+    }
+#endif
     if (CanvasSurface* primer = create(requestedCanvasBackend(), window)) {
         // Never shown: Qt looks at hidden children too, and that is enough.
         primer->widget()->setGeometry(0, 0, 1, 1);

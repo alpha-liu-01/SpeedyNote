@@ -391,6 +391,24 @@ void GpuCanvasRenderer::addLabel(const OverlayItem& item, const QTransform& t)
     addStep(Step::Kind::Images, first, int(m_images.size()) - first);
 }
 
+/// The ordinary widgets that lie on the canvas (CanvasWidgets).
+void GpuCanvasRenderer::addWidgets()
+{
+    const qreal dpr = m_target.dpr;
+    for (const CanvasWidgetLayer& widget : std::as_const(m_widgets)) {
+        addOverlays(widget.items, 0, int(widget.items.size()),
+                    QTransform::fromTranslate(widget.topLeft.x(), widget.topLeft.y())
+                        * QTransform::fromScale(dpr, dpr));
+        if (widget.picture.isNull()) {
+            continue;
+        }
+        const QPointF at(std::round(widget.topLeft.x() * dpr), std::round(widget.topLeft.y() * dpr));
+        const int first = int(m_images.size());
+        addImage({widget.picture, QRectF(at, widget.picture.size()), QRectF(0, 0, 1, 1)}, m_images);
+        addStep(Step::Kind::Images, first, int(m_images.size()) - first);
+    }
+}
+
 // ============================================================================
 // Selected strokes
 // ============================================================================

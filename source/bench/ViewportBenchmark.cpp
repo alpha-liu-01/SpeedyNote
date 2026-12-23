@@ -10,6 +10,7 @@
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../ui/widgets/ViewportScrollBar.h"
+#include "../viewport/CanvasSurface.h"
 #include "../core/Page.h"
 #include "../core/PageBackground.h"
 #include "../pdf/PdfProvider.h"
@@ -1544,7 +1545,7 @@ struct PanFrame {
     qint64 paintEndNs;
     double paintMs;
     qint64 inputSinceNs;  // oldest input this frame was the first to show; -1 none
-    qint64 updateNs = -1;    // the window's UpdateRequest that painted it
+    qint64 updateNs = -1;    // the UpdateRequest that painted it; -1 if it did not wait for one
     qint64 flushedNs = -1;   // back in the event loop: swapped, any wait included
     int rasterPaints = 0;    // widgets repainted into the backing store with it
     int pending = 0;         // pages, tiles, layers in view shown as bare paper
@@ -1554,7 +1555,8 @@ struct PanFrame {
 /// Notes when the window's updates begin and what else they repaint.
 class UpdateWatch final : public QObject {
 public:
-    UpdateWatch(QWidget* window, QWidget* surface) : m_window(window), m_surface(surface)
+    UpdateWatch(QWidget* window, QWidget* surface, QObject* ownWindow)
+        : m_window(window), m_surface(surface), m_ownWindow(ownWindow)
     {
         qApp->installEventFilter(this);
     }
@@ -1564,8 +1566,10 @@ public:
 protected:
     bool eventFilter(QObject* o, QEvent* e) override
     {
-        // A GPU canvas paints just before the window's update (FramePacer).
-        if (m_surface ? e->type() == QEvent::Paint && o == m_surface
+        // A GPU canvas paints just before the window's update (FramePacer), or
+        // in one of its own window's (CanvasPacer).
+        if (m_ownWindow ? e->type() == QEvent::UpdateRequest && o == m_ownWindow
+            : m_surface ? e->type() == QEvent::Paint && o == m_surface
                       : e->type() == QEvent::UpdateRequest && o == m_window) {
             updateNs = monoNs();
             rasterPaints = 0;
@@ -1578,6 +1582,7 @@ protected:
 private:
     QWidget* m_window;
     QWidget* m_surface;
+    QObject* m_ownWindow;
 };
 
 struct PanPhase {
@@ -2075,8 +2080,10 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                                                       ViewportScrollBar::DockEdge::Right, &vp);
             const QSize size = vp.screen()->size();
             bar->setGeometry(size.width() - 28, 0, 24, size.height());
-            QObject::connect(&barTimer, &QTimer::timeout, bar.get(), [&bar] {
-                bar->setFraction(std::fmod(bar->fraction() + 0.002, 1.0));
+            QObject::connect(&barTimer, &QTimer::timeout, bar.get(), [&bar, &ctx] {
+                if (ctx.phase && ctx.phase->inputEndNs == 0) {  // then the canvas can come to rest
+                    bar->setFraction(std::fmod(bar->fraction() + 0.002, 1.0));
+                }
             });
             barTimer.start(8);
         }
@@ -2089,10 +2096,14 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         waitReady(vp);
         pump(500);
 
-        ctx.presentation = WaylandPresentation::create(vp.windowHandle());
+        QWidget* const surface = vp.findChild<QWidget*>(QStringLiteral("canvasSurface"));
+        auto* const canvas = dynamic_cast<CanvasSurface*>(surface);
+        QWindow* const shows = canvas ? canvas->frameWindow() : vp.windowHandle();
+        const bool own = shows != vp.windowHandle();
+        ctx.presentation = WaylandPresentation::create(shows);
         havePresentation = ctx.presentation != nullptr;
-        UpdateWatch watch(&vp, vp.findChild<QWidget*>(QStringLiteral("canvasSurface")));
-        vp.setPerfFrameSink([&ctx, &watch, &vp](const ViewportPerfMonitor::FrameRecord& r) {
+        UpdateWatch watch(&vp, surface, own ? shows : nullptr);
+        vp.setPerfFrameSink([&ctx, &watch, &vp, own](const ViewportPerfMonitor::FrameRecord& r) {
             if (!ctx.phase) {
                 return;
             }
@@ -2101,6 +2112,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs,
                                       watch.updateNs, -1, watch.rasterPaints, pending,
                                       vp.benchmarkShownPan().y()});
+            if (own) {
+                watch.updateNs = -1;
+            }
             QMetaObject::invokeMethod(&watch, [&ctx, &watch, phase = ctx.phase, tag] {
                 if (ctx.phase == phase) {
                     phase->paints[tag].flushedNs = monoNs();

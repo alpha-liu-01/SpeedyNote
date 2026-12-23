@@ -214,8 +214,8 @@ private:
 
     // ===== Members =====
 
-    /** @brief Overlay refresh while idle. */
-    static constexpr int DefaultUpdateIntervalMs = 33;
+    /** @brief Overlay refresh while idle: quicker than one can read costs frames on tablets. */
+    static constexpr int DefaultUpdateIntervalMs = 100;
     
     /**
      * @brief Overlay refresh while measuring.

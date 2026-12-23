@@ -5,6 +5,7 @@
 #include "ViewportScrollBar.h"
 
 #include "../../core/DarkModeUtils.h"
+#include "../../viewport/QPainterCanvasRenderer.h"
 #include "../../compat/qt_compat.h"  // Qt5/Qt6 mouse position shims
 
 #include <QPainter>
@@ -35,14 +36,14 @@ void ViewportScrollBar::setDockEdge(DockEdge edge)
 {
     if (m_edge == edge) return;
     m_edge = edge;
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setDarkMode(bool dark)
 {
     if (m_darkMode == dark) return;
     m_darkMode = dark;
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setFraction(qreal fraction)
@@ -53,7 +54,7 @@ void ViewportScrollBar::setFraction(qreal fraction)
     fraction = qBound(0.0, fraction, 1.0);
     if (qFuzzyCompare(fraction + 1.0, m_fraction + 1.0)) return;
     m_fraction = fraction;
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setHandleFraction(qreal frac)
@@ -61,28 +62,28 @@ void ViewportScrollBar::setHandleFraction(qreal frac)
     frac = qBound(0.0, frac, 1.0);
     if (qFuzzyCompare(frac + 1.0, m_handleFraction + 1.0)) return;
     m_handleFraction = frac;
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setAccentRegions(const QVector<AccentRegion>& regions)
 {
     // Document-map is a page-axis concept; ignore on horizontal bars.
     if (!isVertical()) {
-        if (!m_accents.isEmpty()) { m_accents.clear(); update(); }
+        if (!m_accents.isEmpty()) { m_accents.clear(); CanvasWidgets::changed(this); }
         return;
     }
     m_accents = regions;
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setMarkers(const QVector<BarMarker>& markers)
 {
     if (!isVertical()) {
-        if (!m_markers.isEmpty()) { m_markers.clear(); update(); }
+        if (!m_markers.isEmpty()) { m_markers.clear(); CanvasWidgets::changed(this); }
         return;
     }
     m_markers = markers;
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setSearchMarkers(const QVector<BarMarker>& markers)
@@ -97,7 +98,7 @@ void ViewportScrollBar::setSearchMarkers(const QVector<BarMarker>& markers)
     std::sort(m_searchMarkers.begin(), m_searchMarkers.end(),
               [](const BarMarker& a, const BarMarker& b) { return a.pos < b.pos; });
     m_searchMergedTrackLen = -1.0;  // invalidate the merge cache
-    update();
+    CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::clearSearchMarkers()
@@ -110,7 +111,7 @@ void ViewportScrollBar::clearSearchMarkers()
         m_hoveredMarker = -1;
         m_hoveredMarkerIsSearch = false;
     }
-    update();
+    CanvasWidgets::changed(this);
 }
 
 // ---------------------------------------------------------------------------
@@ -159,7 +160,7 @@ void ViewportScrollBar::setFractionFromUser(qreal fraction)
     fraction = qBound(0.0, fraction, 1.0);
     if (qFuzzyCompare(fraction + 1.0, m_fraction + 1.0)) return;
     m_fraction = fraction;
-    update();
+    CanvasWidgets::changed(this);
     emit fractionChanged(m_fraction);
 }
 
@@ -290,8 +291,16 @@ QColor ViewportScrollBar::handleColor() const
 void ViewportScrollBar::paintEvent(QPaintEvent* /*event*/)
 {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(Qt::NoPen);
+    for (const OverlayItem& item : canvasItems()) {
+        QPainterCanvasRenderer::drawItem(p, item);
+    }
+}
+
+// The bar moves with every frame of a pan, so a canvas that lies in front of it
+// draws it from this rather than from a picture (CanvasWidgets).
+OverlayList ViewportScrollBar::canvasItems() const
+{
+    OverlayList items;
 
     // Lane layout (reserved for later plans):
     //   - background/track (drawn here in SB1)
@@ -305,8 +314,7 @@ void ViewportScrollBar::paintEvent(QPaintEvent* /*event*/)
                        width() - 2.0 * trackMargin(),
                        height() - 2.0 * trackMargin());
     const qreal trackRadius = (isVertical() ? track.width() : track.height()) / 2.0;
-    p.setBrush(trackColor());
-    p.drawRoundedRect(track, trackRadius, trackRadius);
+    items.append(Overlay::roundedRect(track, trackRadius, trackRadius, Qt::NoPen, trackColor()));
 
     // SB2: per-source accent stripes — a thin band on the docked (far) edge,
     // behind the handle. Vertical/page-axis only.
@@ -322,8 +330,7 @@ void ViewportScrollBar::paintEvent(QPaintEvent* /*event*/)
             if (y1 <= y0) continue;
             QColor c = r.color;
             c.setAlpha(m_darkMode ? 190 : 170);
-            p.setBrush(c);
-            p.drawRoundedRect(QRectF(stripeX, y0, stripeW, y1 - y0), 1.0, 1.0);
+            items.append(Overlay::roundedRect(QRectF(stripeX, y0, stripeW, y1 - y0), 1.0, 1.0, Qt::NoPen, c));
         }
     }
 
@@ -340,8 +347,7 @@ void ViewportScrollBar::paintEvent(QPaintEvent* /*event*/)
             handle = QRectF(start, inset, len, qMax(0.0, height() - 2.0 * inset));
         }
         const qreal handleRadius = (isVertical() ? handle.width() : handle.height()) / 2.0;
-        p.setBrush(handleColor());
-        p.drawRoundedRect(handle, handleRadius, handleRadius);
+        items.append(Overlay::roundedRect(handle, handleRadius, handleRadius, Qt::NoPen, handleColor()));
     }
 
     // SB2: marker ticks on top of the handle so they stay visible. Thin,
@@ -353,8 +359,7 @@ void ViewportScrollBar::paintEvent(QPaintEvent* /*event*/)
         const qreal tickH = 3.0;
         for (const BarMarker& m : m_markers) {
             const qreal y = fractionToPx(m.pos) - tickH / 2.0;
-            p.setBrush(legibleMarkerColor(m.color));
-            p.drawRoundedRect(QRectF(tickX, y, tickW, tickH), 1.0, 1.0);
+            items.append(Overlay::roundedRect(QRectF(tickX, y, tickW, tickH), 1.0, 1.0, Qt::NoPen, legibleMarkerColor(m.color)));
         }
     }
 
@@ -374,10 +379,10 @@ void ViewportScrollBar::paintEvent(QPaintEvent* /*event*/)
         for (const BarMarker& m : mergedSearchMarkers()) {
             const qreal tickH = m.current ? 5.0 : 3.0;
             const qreal y = fractionToPx(m.pos) - tickH / 2.0;
-            p.setBrush(m.current ? currentAmber : normalAmber);
-            p.drawRoundedRect(QRectF(tickX, y, tickW, tickH), 1.0, 1.0);
+            items.append(Overlay::roundedRect(QRectF(tickX, y, tickW, tickH), 1.0, 1.0, Qt::NoPen, m.current ? currentAmber : normalAmber));
         }
     }
+    return items;
 }
 
 // ---------------------------------------------------------------------------
@@ -399,7 +404,7 @@ void ViewportScrollBar::mousePressEvent(QMouseEvent* event)
         // Handle drag wins over marker hits when the press is on the handle.
         m_dragging = true;
         m_dragGrabOffset = pos - start;
-        update();
+        CanvasWidgets::changed(this);
     } else if (const int si = searchMarkerAtPos(pos); si >= 0) {
         // SBS3: search ticks take priority over link ticks during an active
         // search. Reveal + select the (representative) match.
@@ -442,7 +447,7 @@ void ViewportScrollBar::mouseMoveEvent(QMouseEvent* event)
     const bool hovered = (pos >= start && pos <= start + len);
     if (hovered != m_handleHovered) {
         m_handleHovered = hovered;
-        update();
+        CanvasWidgets::changed(this);
     }
 
     // SB2/SBS3: marker tooltip (only when not over the handle). Search ticks
@@ -474,7 +479,7 @@ void ViewportScrollBar::mouseReleaseEvent(QMouseEvent* event)
 {
     if (m_dragging && event->button() == Qt::LeftButton) {
         m_dragging = false;
-        update();
+        CanvasWidgets::changed(this);
         event->accept();
         return;
     }
@@ -485,7 +490,7 @@ void ViewportScrollBar::leaveEvent(QEvent* event)
 {
     if (m_handleHovered) {
         m_handleHovered = false;
-        update();
+        CanvasWidgets::changed(this);
     }
     m_hoveredMarker = -1;
     m_hoveredMarkerIsSearch = false;

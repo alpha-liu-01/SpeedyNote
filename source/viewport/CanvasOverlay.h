@@ -111,6 +111,16 @@ inline OverlayItem rect(const QRectF& r, const QPen& pen, const QBrush& brush,
     return it;
 }
 
+inline OverlayItem roundedRect(const QRectF& r, qreal rx, qreal ry, const QPen& pen,
+                               const QBrush& brush)
+{
+    OverlayItem it = rect(r, pen, brush);
+    it.kind = OverlayItem::Kind::RoundedRect;
+    it.radiusX = rx;
+    it.radiusY = ry;
+    return it;
+}
+
 inline OverlayItem polygon(const QPolygonF& p, const QPen& pen, const QBrush& brush,
                            bool antialias = true)
 {
