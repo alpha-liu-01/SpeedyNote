@@ -33,6 +33,7 @@ class InputRouter {
 public:
     /// @p host must outlive the router; the viewport owns it as a member.
     explicit InputRouter(DocumentViewport& host);
+    ~InputRouter();
 
     InputRouter(const InputRouter&) = delete;
     InputRouter& operator=(const InputRouter&) = delete;
@@ -118,6 +119,16 @@ public:
     void cancelOffPagePan();
 
 private:
+    // ----- Pen cursor -----
+    // KWin draws the cursor of a pen into the frame itself, and every move of
+    // it asks for another frame of the whole screen, out of step with the
+    // canvas's. On a slow GPU that held every second frame of ink back by a
+    // refresh. Under the tip the cursor tells the user nothing, so on Wayland
+    // it is hidden from press to release; a hovering pen keeps it.
+
+    /// Hide the cursor or give it back; asking twice does no harm.
+    void setPenCursorHidden(bool hidden);
+
     // ----- Normalisation -----
     PointerEvent fromMouse(QMouseEvent* event, PointerEvent::Type type) const;
     PointerEvent fromTablet(QTabletEvent* event, PointerEvent::Type type) const;
@@ -162,6 +173,10 @@ private:
     QPointF m_lastPointerPos;           ///< Last position, kept while hovering for the eraser cursor
     QPointF m_previousPointerPos;       ///< Position before the last trackPointer()
     bool m_hardwareEraserActive = false;  ///< The stylus eraser end is in use
+
+    // ----- Pen cursor -----
+    bool m_hidesPenCursor = false;  ///< The platform is one where it helps
+    bool m_penCursorHidden = false;
 
     // ----- Off-page pan -----
     bool m_offPagePanArmed = false;     ///< Press landed off-page; still undecided

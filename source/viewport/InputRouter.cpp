@@ -13,6 +13,7 @@
 #include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
 
 #include <QDateTime>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLineF>
 #include <QMouseEvent>
@@ -82,7 +83,13 @@ static qreal zoomScaleFactorFromNativeGestureValue(qreal value)
 
 InputRouter::InputRouter(DocumentViewport& host)
     : m_host(host)
+    , m_hidesPenCursor(QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
 {
+}
+
+InputRouter::~InputRouter()
+{
+    setPenCursorHidden(false);
 }
 
 bool InputRouter::isSynthesizedMouse(const QMouseEvent* event)
@@ -259,6 +266,12 @@ void InputRouter::mouseRelease(QMouseEvent* event)
 
 void InputRouter::tablet(QTabletEvent* event)
 {
+    // Before any early return, so that no path can leave the cursor hidden. A
+    // move without buttons is a hover: the release went somewhere else.
+    if (event->type() == QEvent::TabletRelease || event->buttons() == Qt::NoButton) {
+        setPenCursorHidden(false);
+    }
+
     // A mouse press whose release never arrived leaves an armed off-page pan
     // behind, and the mouse-gesture guard further down would then swallow every
     // pen event for the rest of the session. Only a pan that has started
@@ -320,8 +333,26 @@ void InputRouter::tablet(QTabletEvent* event)
         return;
     }
 
+    if (type == PointerEvent::Press) {
+        setPenCursorHidden(true);
+    }
     m_host.handlePointerEvent(fromTablet(event, type));
     event->accept();
+}
+
+void InputRouter::setPenCursorHidden(bool hidden)
+{
+    if (hidden == m_penCursorHidden || (hidden && !m_hidesPenCursor)) {
+        return;
+    }
+    m_penCursorHidden = hidden;
+    // The override, not the widget's cursor: Qt applies that only to the widget
+    // it last saw the mouse over, and a pen need not have moved the mouse.
+    if (hidden) {
+        QGuiApplication::setOverrideCursor(Qt::BlankCursor);
+    } else {
+        QGuiApplication::restoreOverrideCursor();
+    }
 }
 
 // ============================================================================
@@ -803,6 +834,7 @@ void InputRouter::focusLost()
 {
     // Reset backtick tracking (user can't release key if we don't have focus)
     m_backtickHeld = false;
+    setPenCursorHidden(false);
 
     // End any active gesture if window loses focus (user can't release modifier otherwise)
     if (m_host.m_gesture.isActive()) {
@@ -820,6 +852,7 @@ void InputRouter::focusLost()
 
 void InputRouter::viewportHidden()
 {
+    setPenCursorHidden(false);
     m_offPagePanArmed = false;
     m_offPagePanDragging = false;
     // A sequence interrupted by a tab switch never gets its TouchEnd, so clear

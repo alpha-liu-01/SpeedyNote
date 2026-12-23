@@ -47,6 +47,7 @@ public:
             {"mouse is ignored while the stylus is down", testStylusOwnsSequence},
             {"hardware eraser latch and effective tool", testEraserLatch},
             {"stylus hover tracks the eraser cursor only", testTabletHover},
+            {"the cursor is hidden while the pen is down", testPenCursor},
             {"touch: touchpad, cooldown, child latch", testTouchFiltering},
             {"native pinch: delta and ratio forms", testNativePinch},
             {"a flicked page coasts to a stop", testFlick},
@@ -401,6 +402,59 @@ private:
               QStringLiteral("eraser hover tracks the cursor: %1")
                   .arg(str(f.router().lastPointerPos())));
         check(!f.router().pointerActive(), "hover starts no sequence");
+#endif
+        return true;
+    }
+
+    static bool testPenCursor()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        auto hidden = [] {
+            const QCursor* c = QGuiApplication::overrideCursor();
+            return c && c->shape() == Qt::BlankCursor;
+        };
+        auto hover = [](DocumentViewport& view, QPointF pos) {
+            QTabletEvent ev(QEvent::TabletMove, QPointingDevice::primaryPointingDevice(), pos,
+                            view.mapToGlobal(pos.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
+                            Qt::NoModifier, Qt::NoButton, Qt::NoButton);
+            QApplication::sendEvent(&view, &ev);
+        };
+        check(!QGuiApplication::overrideCursor(), "no override to begin with");
+        {
+            Fixture f;
+            f.view->setCurrentTool(ToolType::Pen);
+            const QPointF at = f.pageCentre();
+
+            f.router().m_hidesPenCursor = false;
+            tablet(*f.view, QEvent::TabletPress, at);
+            check(!hidden(), "elsewhere than on Wayland the cursor is left alone");
+            tablet(*f.view, QEvent::TabletRelease, at);
+
+            f.router().m_hidesPenCursor = true;
+            hover(*f.view, at);
+            check(!hidden(), "a hovering pen keeps its cursor");
+            tablet(*f.view, QEvent::TabletPress, at);
+            check(hidden(), "the press hides it");
+            tablet(*f.view, QEvent::TabletMove, at + QPointF(20, 5));
+            check(hidden(), "it stays hidden during the stroke");
+            tablet(*f.view, QEvent::TabletRelease, at + QPointF(20, 5));
+            check(!QGuiApplication::overrideCursor(), "the release brings it back");
+
+            // Every way a release can get lost
+            tablet(*f.view, QEvent::TabletPress, at);
+            tablet(*f.view, QEvent::TabletPress, at);
+            hover(*f.view, at);
+            check(!QGuiApplication::overrideCursor(), "a hover after a lost release brings it back");
+            tablet(*f.view, QEvent::TabletPress, at);
+            f.router().focusLost();
+            check(!QGuiApplication::overrideCursor(), "so does losing the focus");
+            tablet(*f.view, QEvent::TabletPress, at);
+            f.router().viewportHidden();
+            check(!QGuiApplication::overrideCursor(), "so does a tab switch");
+            tablet(*f.view, QEvent::TabletPress, at);
+            check(hidden(), "hidden once more");
+        }
+        check(!QGuiApplication::overrideCursor(), "and so does closing the document");
 #endif
         return true;
     }
