@@ -11,8 +11,8 @@
 // There are two. GpuCanvasSurface is a QRhiWidget: Qt draws its texture into the
 // window, under the other widgets. GpuCanvasWindow has a surface of its own that
 // the compositor shows directly, which saves that copy of the whole window; on a
-// slow GPU it takes longer than drawing the canvas (R5 Task 5.4). Used on Wayland;
-// SPEEDYNOTE_CANVAS_WINDOW=0 turns it off, =1 on for other platforms.
+// slow GPU it takes longer than drawing the canvas (R5 Task 5.4). Used on Wayland and
+// Android; SPEEDYNOTE_CANVAS_WINDOW=0 turns it off, =1 on for other platforms.
 //
 // This interface and its factory are always built; the surface itself (gpu/)
 // only with the SPEEDYNOTE_GPU_CANVAS CMake switch.

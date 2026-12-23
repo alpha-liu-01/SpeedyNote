@@ -214,6 +214,10 @@ It can ship before any GPU work.
   `CanvasPacer` paces all canvases of a window together. Without OpenGL, or with
   `SPEEDYNOTE_CANVAS_WINDOW=0`, the canvas is part of the window as elsewhere
   (`GpuCanvasSurface`); `=1` turns it on for other platforms, for tests.
+- **The same on Android (R6).** There the canvas is a `TextureView` in the window, so Android draws the
+  window from it and Qt's own drawing of the window falls away. On a Mali-400 at 800x1280 that shows
+  57-60 fps instead of 45-49, and the page trails a finger by 31 ms instead of 39 (CPU canvas: 51).
+  Qt's view would keep all input to itself; `CanvasInput.java` hands it to the window below.
 - **Windows (R5).** With Direct3D 12 a new frame replaces the one waiting to be shown, so painting more
   often than the screen refreshes makes input newer: twice the refresh rate, or the same from 120 Hz up
   (`FrameCap`). Without a Direct3D 12 device the canvas uses Direct3D 11, one frame per refresh, painted late.

@@ -16,6 +16,10 @@
 
 #include <rhi/qrhi.h>
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
+
 namespace {
 
 QSurfaceFormat canvasFormat()
@@ -79,7 +83,8 @@ bool GpuCanvasWindow::available()
         const QString asked = qEnvironmentVariable("SPEEDYNOTE_CANVAS_WINDOW").trimmed();
         if (asked == QLatin1String("0")
             || (asked != QLatin1String("1")
-                && !QGuiApplication::platformName().startsWith(QLatin1String("wayland")))) {
+                && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
+                && QGuiApplication::platformName() != QLatin1String("android"))) {
             return false;
         }
         if (!sharedDevice()) {
@@ -131,6 +136,8 @@ protected:
             if (static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
                 == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
                 m_canvas->dropSwapChain();
+            } else {
+                passInputOn();
             }
             break;
         default:
@@ -140,6 +147,20 @@ protected:
     }
 
 private:
+    /// Qt on Android does not look at WindowTransparentForInput (6.12).
+    void passInputOn()
+    {
+#ifdef Q_OS_ANDROID
+        if (const WId view = winId()) {
+            QJniObject::callStaticMethod<void>(
+                "org/speedynote/app/CanvasInput", "passOn",
+                "(Landroid/app/Activity;Landroid/view/View;)V",
+                QNativeInterface::QAndroidApplication::context().object(),
+                reinterpret_cast<jobject>(view));
+        }
+#endif
+    }
+
     GpuCanvasWindow* m_canvas;
 };
 

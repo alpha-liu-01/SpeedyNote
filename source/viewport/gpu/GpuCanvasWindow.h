@@ -12,6 +12,10 @@
 // on it (CanvasWidgets). The window has to stay opaque: with a hole for a canvas
 // behind it, KWin was as slow as before.
 //
+// On Android it is a TextureView in the window (R6): there Android draws the window
+// from it, and Qt's own drawing of the window falls away. That view would keep all
+// input to itself; CanvasInput.java hands it on.
+//
 // All of them share one QRhi, on OpenGL.
 // ============================================================================
 
@@ -26,7 +30,7 @@
 
 class GpuCanvasWindow final : public QWidget, public CanvasSurface, private CanvasPacer::Canvas {
 public:
-    /// Whether to use it: on Wayland, if OpenGL works. Decided once.
+    /// Whether to use it: on Wayland and Android, if OpenGL works. Decided once.
     static bool available();
 
     explicit GpuCanvasWindow(QWidget* parent);
