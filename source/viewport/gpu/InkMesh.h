@@ -32,6 +32,14 @@ struct InkVertex {
 };
 static_assert(sizeof(InkVertex) == 20);
 
+/// The same for GPUs that take no half floats (some with only OpenGL ES 2.0).
+struct FloatInkVertex {
+    float centre[2];
+    float shape[4];
+    quint8 color[4];
+};
+static_assert(sizeof(FloatInkVertex) == 28);
+
 struct InkMesh {
     struct Run {
         int stroke = 0;            ///< First stroke, in the list the mesh is of

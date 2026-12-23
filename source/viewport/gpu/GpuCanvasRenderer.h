@@ -102,6 +102,7 @@ public:
     qint64 liveUploaded() const { return m_liveUploaded; }
 
     void setInkBudget(qint64 bytes) { m_inkBudget = bytes; }  // for tests
+    void setFloatInk() { m_forceFloatInk = true; }  // for tests, before the first frame
     void setRestMs(qint64 ms) { m_restMs = ms; }              // for tests
     static qint64 pdfPiece();  ///< Bytes a frame may upload while the view moves
     /// PDF image bytes uploaded by the last frame.
@@ -394,6 +395,12 @@ private:
     LayerInk uploadInk(const InkJob& job);
     void updateInk(LayerInk& ink, QVector<VectorStroke> strokes, qreal tolerance);
     std::shared_ptr<QRhiBuffer> uploadVertices(const QVector<InkVertex>& vertices);
+    /// Bytes that @p vertices of ink take on the GPU.
+    quint32 inkSize(qsizetype vertices) const
+    {
+        return quint32(vertices * (m_floatInk ? sizeof(FloatInkVertex) : sizeof(InkVertex)));
+    }
+    void writeInk(QRhiBuffer* buffer, qsizetype at, const InkVertex* vertices, qsizetype count);
     void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
     void startJob(quint64 key, quint64 revision, size_t exclusion, QVector<VectorStroke> strokes,
                   qreal tolerance);
@@ -492,6 +499,8 @@ private:
     /// One less than fit, as the largest index means something else to OpenGL.
     static constexpr int kMostCorners = 16383;
     bool m_failed = false;           ///< A pipeline could not be created
+    bool m_floatInk = false;         ///< Ink is uploaded as FloatInkVertex
+    bool m_forceFloatInk = false;
     std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer,
         m_liveTail;
     std::unique_ptr<QRhiSampler> m_sampler;

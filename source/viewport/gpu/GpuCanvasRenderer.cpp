@@ -121,6 +121,8 @@ void GpuCanvasRenderer::ensureResources()
     if (m_rhi != m_target.rhi) {
         releaseResources();
         m_rhi = m_target.rhi;
+        // Without them Qt reports no error: the ink just would not show
+        m_floatInk = m_forceFloatInk || !m_rhi->isFeatureSupported(QRhi::HalfAttributes);
     }
     if (m_uniforms) {
         return;
@@ -245,10 +247,17 @@ bool GpuCanvasRenderer::ensurePipelines()
          {1, 3, QRhiVertexInputAttribute::Float4, sizeof(Instance) + offsetof(Instance, rect)},
          {1, 4, QRhiVertexInputAttribute::Float4, sizeof(Instance) + offsetof(Instance, color)}});
     QRhiVertexInputLayout ink;
-    ink.setBindings({{sizeof(InkVertex)}});
-    ink.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, offsetof(InkVertex, centre)},
-                       {0, 1, QRhiVertexInputAttribute::Half4, offsetof(InkVertex, shape)},
-                       {0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(InkVertex, color)}});
+    ink.setBindings({{inkSize(1)}});
+    if (m_floatInk) {
+        ink.setAttributes(
+            {{0, 0, QRhiVertexInputAttribute::Float2, offsetof(FloatInkVertex, centre)},
+             {0, 1, QRhiVertexInputAttribute::Float4, offsetof(FloatInkVertex, shape)},
+             {0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(FloatInkVertex, color)}});
+    } else {
+        ink.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, offsetof(InkVertex, centre)},
+                           {0, 1, QRhiVertexInputAttribute::Half4, offsetof(InkVertex, shape)},
+                           {0, 2, QRhiVertexInputAttribute::UNormByte4, offsetof(InkVertex, color)}});
+    }
 
     enum class Blend { Over, Off };
     enum class Stencil { Off, OncePerStroke, Clear };
@@ -710,6 +719,30 @@ void GpuCanvasRenderer::addPattern(const CanvasScene& scene, int container, cons
 
 // ----- Ink -----
 
+/// @p vertices into @p buffer, from vertex @p at on.
+void GpuCanvasRenderer::writeInk(QRhiBuffer* buffer, qsizetype at, const InkVertex* vertices,
+                                 qsizetype count)
+{
+    const void* data = vertices;
+    QVector<FloatInkVertex> converted;
+    if (m_floatInk) {
+        converted.resize(count);
+        for (qsizetype i = 0; i < count; ++i) {
+            const InkVertex& from = vertices[i];
+            FloatInkVertex& to = converted[i];
+            std::copy_n(from.centre, 2, to.centre);
+            qFloatFromFloat16(to.shape, from.shape, 4);
+            std::copy_n(from.color, 4, to.color);
+        }
+        data = converted.constData();
+    }
+    if (buffer->type() == QRhiBuffer::Dynamic) {
+        updates()->updateDynamicBuffer(buffer, inkSize(at), inkSize(count), data);
+    } else {
+        updates()->uploadStaticBuffer(buffer, inkSize(at), inkSize(count), data);
+    }
+}
+
 std::shared_ptr<QRhiBuffer> GpuCanvasRenderer::uploadVertices(const QVector<InkVertex>& vertices)
 {
     if (vertices.isEmpty()) {
@@ -717,9 +750,9 @@ std::shared_ptr<QRhiBuffer> GpuCanvasRenderer::uploadVertices(const QVector<InkV
     }
     std::shared_ptr<QRhiBuffer> buffer(
         m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                         quint32(vertices.size() * sizeof(InkVertex))));
+                         inkSize(vertices.size())));
     buffer->create();
-    updates()->uploadStaticBuffer(buffer.get(), vertices.constData());
+    writeInk(buffer.get(), 0, vertices.constData(), vertices.size());
     m_uploads.append(buffer);
     return buffer;
 }
@@ -876,8 +909,8 @@ GpuCanvasRenderer::LayerInk* GpuCanvasRenderer::inkOf(const VectorLayer& layer,
         const bool edited = job->revision != layer.revision() || job->exclusion != exclusion;
         const bool wait = !ink && edited && inView;
         const bool room = m_uploaded == 0
-            || m_uploaded + qint64(job->result->done ? job->result->mesh.vertices.size() : 0)
-                       * qint64(sizeof(InkVertex)) <= kUploadPerFrame;
+            || m_uploaded + qint64(inkSize(job->result->done ? job->result->mesh.vertices.size()
+                                                             : 0)) <= kUploadPerFrame;
         if (wait || (job->result->done && room)) {
             job->future.waitForFinished();
             ink = storeInk(layer, uploadInk(*job));
@@ -1164,29 +1197,27 @@ void GpuCanvasRenderer::drawLiveStroke(const LiveStroke& live)
         m_live.uploaded = 0;
         m_live.settled.reset();
     }
-    const auto bytes = [](qsizetype vertices) { return quint32(vertices * sizeof(InkVertex)); };
-
     // Appended to where no frame has read yet, so no driver has to wait or copy
     const QVector<InkVertex>& settled = mesh.settled();
     if (m_live.uploaded < settled.size()) {
-        if (!m_live.settled || m_live.settled->size() < bytes(settled.size())) {
+        if (!m_live.settled || m_live.settled->size() < inkSize(settled.size())) {
             m_live.settled.reset(m_rhi->newBuffer(
                 QRhiBuffer::Static, QRhiBuffer::VertexBuffer,
-                std::max(bytes(kLiveVertices), 2 * bytes(settled.size()))));
+                std::max(inkSize(kLiveVertices), 2 * inkSize(settled.size()))));
             m_live.settled->create();
             m_live.uploaded = 0;
         }
-        const quint32 from = bytes(m_live.uploaded), size = bytes(settled.size()) - from;
-        updates()->uploadStaticBuffer(m_live.settled.get(), from, size,
-                                      settled.constData() + m_live.uploaded);
+        const qsizetype added = settled.size() - m_live.uploaded;
+        writeInk(m_live.settled.get(), m_live.uploaded, settled.constData() + m_live.uploaded,
+                 added);
         m_uploads.append(m_live.settled);
         m_live.uploaded = int(settled.size());
-        m_liveUploaded += size;
+        m_liveUploaded += inkSize(added);
     }
     const QVector<InkVertex>& tail = mesh.tail();
-    ensureDynamicBuffer(m_liveTail, QRhiBuffer::VertexBuffer, bytes(tail.size()));
-    updates()->updateDynamicBuffer(m_liveTail.get(), 0, bytes(tail.size()), tail.constData());
-    m_liveUploaded += bytes(tail.size());
+    ensureDynamicBuffer(m_liveTail, QRhiBuffer::VertexBuffer, inkSize(tail.size()));
+    writeInk(m_liveTail.get(), 0, tail.constData(), tail.size());
+    m_liveUploaded += inkSize(tail.size());
 
     const int placement = int(m_placements.size());
     m_placements.append(placementAt(at + live.base * scale, scale));

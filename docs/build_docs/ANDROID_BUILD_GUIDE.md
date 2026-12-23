@@ -70,7 +70,7 @@ The Docker image contains all build dependencies:
 - Ubuntu 22.04 base
 - Android SDK (API 36, build-tools 36.0.0)
 - Android NDK r27c (27.2.12479018)
-- Qt 6.12.1 (Android arm64-v8a + armeabi-v7a + Linux host tools)
+- Qt 6.12.1 (Android arm64-v8a + armeabi-v7a + Linux host tools), with ShaderTools for the GPU canvas. An image from before December 23, 2026 lacks it: build it again (1.1)
 - CMake 3.31 (from PyPI; Qt 6.12 needs ≥ 3.25), Ninja, OpenJDK 21
 
 #### 1.1 Build the Docker image

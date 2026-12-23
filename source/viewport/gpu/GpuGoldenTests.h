@@ -205,6 +205,7 @@ private:
         ok &= liftedTest(canvas);
         ok &= tileEdgeTest(canvas);
         ok &= selectionTest(canvas);
+        ok &= floatInkTest(canvas);
         ok &= overlayTest(canvas);
         renderer.releaseResources();
         PageBackground::testTemplate = nullptr;
@@ -1470,6 +1471,44 @@ private:
         return ok;
     }
 
+    /// For GPUs without half floats ink is uploaded in another format, which must
+    /// not show: page ink, each way of blending, templates, a selection, an edit.
+    static bool floatInkTest(OffscreenCanvas& canvas)
+    {
+        bool ok = true;
+        GpuCanvasRenderer halves, floats;
+        floats.setFloatInk();
+        const auto same = [&](const Scene& s, const char* what) {
+            const QImage frame = gpuFrame(canvas, floats, *s.view);
+            const bool pass = frame == gpuFrame(canvas, halves, *s.view);
+            printf("  %s ink without half floats: %s\n", pass ? "PASS" : "FAIL", what);
+            ok &= pass;
+            return frame;
+        };
+        const Scene ink = inkScene("float_ink", 1.25);
+        const QImage before = same(ink, "a page");
+        ink.doc->page(0)->activeLayer()->addStroke(
+            wave(QPointF(60, 80), QPointF(500, 300), 12.0, QColor(200, 0, 0)));
+        const bool shows = same(ink, "with another stroke") != before;
+        const bool larger = floats.inkBytes() > 0
+            && floats.inkBytes() * qint64(sizeof(InkVertex))
+                == halves.inkBytes() * qint64(sizeof(FloatInkVertex));
+        printf("  %s ink without half floats: is another format, and an edit shows\n",
+               shows && larger ? "PASS" : "FAIL");
+        ok &= shows && larger;
+        same(markerScene("float_marker", 1.0, false), "translucent strokes");
+        same(layerScene("float_layers", 1.0, QPointF(-40, -40)), "translucent layers");
+        same(templateScene("float_template", 1.0, false), "a template");
+        const Scene selected = selectionScene("float_selection", 1.25, false);
+        LassoController::LassoSelection& selection = select(selected);
+        selection.rotation = 37;
+        selection.offset = QPointF(60, 70);
+        same(selected, "a turned selection");
+        halves.releaseResources();
+        floats.releaseResources();
+        return ok;
+    }
+
     /// Every kind of item, in every way the shapes know and some they don't.
     static OverlayList everyItem()
     {
@@ -1740,7 +1779,9 @@ private:
                 pe.pageHit = view.viewportToPage(pe.viewportPos);
                 view.handlePointerEvent(pe);
             };
-            GpuCanvasRenderer renderer, blank;
+            GpuCanvasRenderer renderer, blank, floats;
+            floats.setFloatInk();
+            bool sameInFloats = true;
             pen(PointerEvent::Press, 0);
             const QImage dot = gpuFrame(canvas, renderer, view);
             bool right = true;
@@ -1758,6 +1799,7 @@ private:
                 frame = gpuFrame(canvas, renderer, view);
                 most = std::max(most, renderer.liveUploaded());
                 all += renderer.liveUploaded();
+                sameInFloats &= gpuFrame(canvas, floats, view) == frame;
                 if (lengths.contains(i)) {
                     const QImage cpu = view.grab().toImage();  // from its cached picture
                     const GpuGoldenResult r =
@@ -1775,6 +1817,7 @@ private:
             check(right, QStringLiteral("%1: as on the CPU, at three lengths%2").arg(name, wrong));
             check(dot != gpuFrame(canvas, renderer, view)
                       && dot != QImage(), QStringLiteral("%1: a dot at first").arg(name));
+            check(sameInFloats, QStringLiteral("%1: the same without half floats").arg(name));
             // The end of the stroke, and now and then what has settled since
             const int points = int(view.m_penTool->m_currentStroke.points.size());
             check(most <= 16'000,
@@ -1825,6 +1868,7 @@ private:
                   QStringLiteral("%1: the next stroke").arg(name));
             pen(PointerEvent::Release, 480);
             blank.releaseResources();
+            floats.releaseResources();
             other.releaseResources();
             fresh.releaseResources();
             renderer.releaseResources();

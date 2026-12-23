@@ -119,6 +119,9 @@ Celeron N4000:
 - **Detail (built in R3).** Vertices are most of what ink costs a slow GPU, so points that
   make less than about a tenth of a pixel of difference are left out, depending on the
   zoom. A layer gets a finer mesh once the user has stopped zooming in.
+- **Old GPUs (R6).** Vertices hold half floats. Some drivers with only OpenGL ES 2.0
+  (Mali-400) don't take those, and Qt reports no error; they get full floats, 28 instead
+  of 20 bytes per vertex.
 - **Antialiasing (built in R3).** Analytic, from the distance to the centreline; no MSAA.
 - **Translucent markers and highlighters (built in R3).** A stencil reference per stroke,
   so each pixel is blended at most once per stroke.
@@ -228,7 +231,9 @@ It can ship before any GPU work.
 
 At build time, `SPEEDYNOTE_GPU_CANVAS=AUTO` builds the GPU canvas when Qt is 6.11 or newer
 and has ShaderTools and the private Gui headers. That keeps distro builds on older Qt
-compiling. Until R6, `SPEEDYNOTE_RENDERER=gpu` turns it on at run time.
+compiling. The Android build script asks for it with `ON`, so an image without
+ShaderTools is an error and not an app without the canvas. Until R6,
+`SPEEDYNOTE_RENDERER=gpu` turns it on at run time.
 
 At run time, the renderer is chosen at viewport creation. If `QRhi` creation fails,
 the CPU renderer is used and the reason is logged, and the DebugOverlay shows the
