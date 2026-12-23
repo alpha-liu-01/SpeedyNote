@@ -7545,6 +7545,11 @@ public:
     }
 
     static bool runUnitTests() {
+        // Many of these draw views that are never shown. A canvas with a surface
+        // of its own can't do that; Qt's GPU widget can.
+        if (!qEnvironmentVariableIsSet("SPEEDYNOTE_CANVAS_WINDOW")) {
+            qputenv("SPEEDYNOTE_CANVAS_WINDOW", "0");
+        }
         printf("\n=== DocumentViewport Unit Tests ===\n\n");
         
         int passed = 0;

@@ -92,6 +92,7 @@ ios/Assets.xcassets/
 ios/mlkit-build/
 macos/mupdf-src/
 macos/mupdf-build/
+macos/gpu-test/
 harmony/mupdf-src/
 harmony/mupdf-build/
 harmony/build-*/

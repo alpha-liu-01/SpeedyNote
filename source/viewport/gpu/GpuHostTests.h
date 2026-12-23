@@ -64,6 +64,7 @@ public:
         testPdfPan();
         testObjectPan();
         testCoasting();
+        testHideAndShow();
         testTextAhead();
         testMemory();
         testLasso();
@@ -125,6 +126,14 @@ private:
         return view.m_surface->grabFrame();
     }
 
+    static void save(const QImage& image, const char* name)
+    {
+        const QString out = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_OUT");
+        if (!out.isEmpty() && QDir().mkpath(out)) {
+            image.save(QStringLiteral("%1/host_%2.png").arg(out, QLatin1String(name)));
+        }
+    }
+
     static bool samePicture(const QImage& a, const QImage& b, const DocumentViewport& view)
     {
         // With fractional scaling the last row and column can be part of a
@@ -135,11 +144,8 @@ private:
             a.copy(whole), b.copy(whole), {view.m_backgroundColor, QColor(Qt::white), QColor(255, 244, 214)});
         if (!r.ok()) {
             printf("       %s\n", qPrintable(r.summary()));
-            const QString out = qEnvironmentVariable("SPEEDYNOTE_GPU_GOLDEN_OUT");
-            if (!out.isEmpty() && QDir().mkpath(out)) {
-                a.save(out + "/host_expected.png");
-                b.save(out + "/host_actual.png");
-            }
+            save(a, "expected");
+            save(b, "actual");
         }
         return r.ok();
     }
@@ -876,6 +882,54 @@ private:
         rest();
         check(!view->m_surface && std::abs(view->panOffset().y() - 200.0 - way) < 0.01,
               "and goes on if the CPU has to take over");
+    }
+
+    /// On Wayland a window that comes back before the compositor is done with its
+    /// last frame can end the program ("xdg_surface must not have a buffer at
+    /// creation", seen with KWin). The canvas's own surface is not such a window.
+    static void testHideAndShow()
+    {
+        printf(" hiding and showing at once\n");
+        if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
+            && !GpuCanvasWindow::available()) {
+            printf("       left out: Qt's own GPU window does not survive it on Wayland\n");
+            return;
+        }
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        const std::unique_ptr<Document> doc = paperDocument();
+        QWidget window;
+        CanvasSurface::prepareWindow(&window);
+        window.resize(700, 600);
+        auto* layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto* view = new DocumentViewport(&window);
+        layout->addWidget(view);
+        view->setDocument(doc.get());
+        window.show();
+        pump(300);
+        const std::shared_ptr<int> frames = countFrames(*view);
+        int alive = 0;
+        const int rounds = 24;
+        for (int i = 0; i < rounds; ++i) {
+            for (int k = 0; k < 8; ++k) {  // frames on their way
+                view->setPanOffset(QPointF(-20, 10 + 5 * k));
+                pump(8);
+            }
+            // The window, and a tab
+            QWidget* const hidden = i % 2 ? static_cast<QWidget*>(view) : &window;
+            hidden->hide();
+            hidden->show();
+            *frames = 0;
+            view->update();
+            pump(120);
+            alive += *frames > 0;
+        }
+        check(alive == rounds && view->m_surface, "the canvas is there again each time");
+        if (alive != rounds) {
+            printf("       %d of %d times\n", alive, rounds);
+        }
+        pump(100);
+        check(!surfaceFrame(*view).isNull(), "and still renders");
     }
 
     /// What a tab that is not in front keeps, and what happens to a canvas that the
@@ -1701,10 +1755,17 @@ private:
         const QImage top = surfaceFrame(*view[0]);
         bar->setFraction(1.0);
         const QImage bottom = surfaceFrame(*view[0]);
-        check(at(top, QPointF(108, 40)) == at(bottom, QPointF(108, 360))
-                  && at(top, QPointF(108, 40)) != at(top, QPointF(108, 360))
-                  && at(top, QPointF(108, 360)) == at(bottom, QPointF(108, 40)),
-              "the canvas draws a scroll bar where it is");
+        // It lets the page through, so both places are on the page
+        const QColor seen[] = {at(top, QPointF(108, 80)), at(top, QPointF(108, 320)),
+                               at(bottom, QPointF(108, 80)), at(bottom, QPointF(108, 320))};
+        const bool drawn = seen[0] == seen[3] && seen[0] != seen[1] && seen[1] == seen[2];
+        check(drawn, "the canvas draws a scroll bar where it is");
+        if (!drawn) {
+            printf("       top %s %s, bottom %s %s\n", qPrintable(seen[0].name()),
+                   qPrintable(seen[1].name()), qPrintable(seen[2].name()), qPrintable(seen[3].name()));
+            save(top, "bar_top");
+            save(bottom, "bar_bottom");
+        }
         check(canvas(0)->picturesTaken() == pictures, "without taking pictures of it");
         delete bar;
         pump();

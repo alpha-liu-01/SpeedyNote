@@ -248,6 +248,24 @@ setup_environment() {
     echo -e "${CYAN}Using Qt prefix: ${qt_prefix}${NC}"
 }
 
+# CMake would leave the GPU canvas out with only a status line.
+check_gpu_canvas_tools() {
+    local qt_prefix=$(get_qt_prefix)
+
+    if [[ -d "${qt_prefix}/lib/cmake/Qt6ShaderTools" ]]; then
+        return
+    fi
+    echo -e "${RED}Error: Qt ShaderTools not found in ${qt_prefix}${NC}"
+    echo "The GPU canvas needs it. To add it to the Qt that is there:"
+    if [[ -n "${SPEEDYNOTE_QT_PREFIX:-}" ]]; then
+        echo "  aqt install-qt mac desktop 6.9.3 -m qtshadertools --noarchives -O ~/Qt"
+        echo "(with the version you have, and the folder it is in)"
+    else
+        echo "  brew install qtshadertools"
+    fi
+    exit 1
+}
+
 # ============================================================================
 # MuPDF (self-contained static build)
 # ============================================================================
@@ -318,6 +336,7 @@ build_project() {
     local cmake_args=(
         -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_OSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}
+        -DSPEEDYNOTE_GPU_CANVAS=ON
     )
     if [[ -n "${SPEEDYNOTE_QT_PREFIX:-}" ]]; then
         cmake_args+=(-DCMAKE_PREFIX_PATH="${SPEEDYNOTE_QT_PREFIX}")
@@ -1142,6 +1161,7 @@ main() {
     fi
     
     if [[ "$skip_build" == "false" ]]; then
+        check_gpu_canvas_tools
         # Static MuPDF must exist before CMake configures, since that is what
         # it looks for first (falling back to Homebrew otherwise).
         ensure_mupdf

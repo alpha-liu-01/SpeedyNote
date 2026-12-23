@@ -13,7 +13,9 @@
 Qt is the only dependency you have to choose how to install. Either works:
 
 - **Homebrew:** `brew install qt@6`
-- **Qt Online Installer / aqtinstall:** install Qt 6.9.3 or newer for macOS, then point the
+- **Qt Online Installer / aqtinstall:** install Qt 6.9.3 or newer for macOS with the Qt Shader
+  Tools module (`aqt install-qt mac desktop 6.9.3 -m qtshadertools -O ~/Qt`; add `--noarchives`
+  if that Qt is there already and only the module is missing), then point the
   build at it with `export SPEEDYNOTE_QT_PREFIX=~/Qt/6.9.3/macos`. This is what CI uses,
   since Homebrew's `qt@6` pulls in the umbrella `qt` formula (61 dependencies, including
   QtWebEngine and Node.js) and no longer has Intel bottles.
@@ -50,6 +52,11 @@ intend to distribute: without it, an app that still references `/opt/homebrew`,
 on everyone else's.
 
 `macdeployqt` bundles the Qt frameworks, so the finished app does not need Qt installed.
+
+### Testing the GPU canvas
+
+`./macos/test-gpu.sh` makes a test build of its own (`macos/gpu-test/`) and compares the GPU canvas
+with the CPU one on this Mac. It opens windows for a few minutes; leave the Mac alone meanwhile.
 
 ### Verifying a build is distributable
 

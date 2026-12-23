@@ -82,17 +82,11 @@ jobs:
           # Compile translations: glob all app_*.ts so any newly-added language
           # is compiled and embedded in the .exe automatically (resources.qrc
           # references the resulting .qm files in resources/translations/).
-          $lreleaseExe = "$toolchainPath\bin\lrelease-qt6.exe"
-          if (Test-Path $lreleaseExe) {
-            Write-Host "Compiling translation files..." -ForegroundColor Green
-            $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts" -ErrorAction SilentlyContinue
-            if ($tsFiles) {
-              & $lreleaseExe @($tsFiles | ForEach-Object { $_.FullName })
-            }
-            Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force -ErrorAction SilentlyContinue
-          } else {
-            Write-Host "Warning: lrelease not found, skipping translations" -ForegroundColor Yellow
-          }
+          Write-Host "Compiling translation files..." -ForegroundColor Green
+          $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts"
+          & "$toolchainPath\bin\lrelease.exe" @($tsFiles | ForEach-Object { $_.FullName })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force
           Write-Host "::endgroup::"
           
           Set-Location build
@@ -371,17 +365,11 @@ jobs:
 
           # Compile translations: glob all app_*.ts so any newly-added language
           # is compiled and embedded in the .exe automatically.
-          $lreleaseExe = "$toolchainPath\bin\lrelease-qt6.exe"
-          if (Test-Path $lreleaseExe) {
-            Write-Host "Compiling translation files..." -ForegroundColor Green
-            $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts" -ErrorAction SilentlyContinue
-            if ($tsFiles) {
-              & $lreleaseExe @($tsFiles | ForEach-Object { $_.FullName })
-            }
-            Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force -ErrorAction SilentlyContinue
-          } else {
-            Write-Host "Warning: lrelease not found, skipping translations" -ForegroundColor Yellow
-          }
+          Write-Host "Compiling translation files..." -ForegroundColor Green
+          $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts"
+          & "$toolchainPath\bin\lrelease.exe" @($tsFiles | ForEach-Object { $_.FullName })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force
           Write-Host "::endgroup::"
 
           Set-Location build
@@ -621,7 +609,7 @@ jobs:
 
           # resources.qrc embeds the compiled translations
           $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts"
-          & "$toolchainPath\bin\lrelease-qt6.exe" @($tsFiles | ForEach-Object { $_.FullName })
+          & "$toolchainPath\bin\lrelease.exe" @($tsFiles | ForEach-Object { $_.FullName })
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           # Two builds, because debug output would slow the benchmark down

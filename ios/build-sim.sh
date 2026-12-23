@@ -57,6 +57,15 @@ if [ ! -f "${QT_CMAKE}" ]; then
     exit 1
 fi
 
+# CMake would leave the GPU canvas out with only a status line. The package
+# belongs to the target's Qt, the shader compiler to the host's.
+if [ ! -d "${HOME}/Qt/6.9.3/ios/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${HOME}/Qt/6.9.3/macos/bin/qsb" ]; then
+    echo "ERROR: Qt ShaderTools not found in ~/Qt/6.9.3 (ios and macos). The GPU canvas needs it."
+    echo "To add it to the Qt that is there:"
+    echo "  aqt install-qt mac ios 6.9.3 --autodesktop -m qtshadertools --noarchives -O ~/Qt"
+    exit 1
+fi
+
 if [ ! -f "${MUPDF_DIR}/lib/libmupdf.a" ]; then
     echo "ERROR: MuPDF (simulator) not found at ${MUPDF_DIR}/lib/libmupdf.a"
     echo "Run: ./ios/build-mupdf.sh --simulator"
@@ -103,6 +112,7 @@ if [ "${REBUILD}" = false ]; then
     cd "${BUILD_DIR}"
     "${QT_CMAKE}" -GXcode \
         -DCMAKE_BUILD_TYPE=Debug \
+        -DSPEEDYNOTE_GPU_CANVAS=ON \
         -DCMAKE_OSX_SYSROOT=iphonesimulator \
         -DCMAKE_OSX_ARCHITECTURES="${SIM_ARCH}" \
         -DMUPDF_INCLUDE_DIR="${MUPDF_DIR}/include" \

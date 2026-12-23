@@ -56,7 +56,9 @@ if [ -z "${SPEEDYNOTE_GEN_GOLDEN:-}" ]; then
     for suite in canvas-choice canvas-scene canvas-widgets document input-router linkobject object-locator objectpicture page \
                  pdf-tiles pdfexporter pdfsearch textboxobject tool-controllers viewport-camera \
                  viewport-unit; do
-        for renderer in cpu gpu; do
+        for renderer in cpu gpu own; do
+            # It draws views that are never shown, which own can't
+            [ "$suite-$renderer" = viewport-unit-own ] && continue
             display=$((display + 1))
             run $display $suite gl 1 $renderer &
         done
