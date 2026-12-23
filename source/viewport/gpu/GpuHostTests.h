@@ -333,7 +333,7 @@ private:
         b->setPanOffset(QPointF(-20, -20));
         pump();
         const QImage gpu = surfaceFrame(*b);
-        b->m_surface->onFailed();
+        b->m_surface->onFailed(QStringLiteral("a test"));
         pump();
         check(!b->m_surface && samePicture(b->grab().toImage(), gpu, *b),
               "after a GPU failure the CPU renderer takes over");
@@ -1384,7 +1384,7 @@ private:
         pump();
         const QImage gone = surfaceFrame(*view);
         view->m_surface->onFrame = draw;
-        view->m_surface->onFailed();
+        view->m_surface->onFailed(QStringLiteral("a test"));
         pump(300);
         check(!view->m_surface && samePicture(view->grab().toImage(), gone, *view),
               "after a GPU failure the CPU goes on with the stroke");
@@ -1528,7 +1528,7 @@ private:
 
         // The CPU canvas, with a picture per tile, stays at two across
         view->m_surface->onFrame = draw;
-        view->m_surface->onFailed();
+        view->m_surface->onFailed(QStringLiteral("a test"));
         pump(300);
         check(!view->m_surface && std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
               "after a GPU failure the CPU's limit holds");

@@ -4,6 +4,8 @@
 
 #include "GpuCanvasWindow.h"
 
+#include "GpuDevice.h"
+
 #include <QCoreApplication>
 #include <QDebug>
 #include <QEvent>
@@ -48,6 +50,9 @@ struct GpuCanvasWindow::Device {
 std::shared_ptr<GpuCanvasWindow::Device> GpuCanvasWindow::makeDevice()
 {
 #if QT_CONFIG(opengl)
+    if (gpuFault("create")) {
+        return nullptr;
+    }
     auto device = std::make_shared<Device>();
     QRhiGles2InitParams params;
     params.format = canvasFormat();
@@ -75,6 +80,12 @@ std::shared_ptr<GpuCanvasWindow::Device>& GpuCanvasWindow::sharedDevice()
         device = makeDevice();
     }
     return device;
+}
+
+QRhi* GpuCanvasWindow::sharedRhi()
+{
+    const std::shared_ptr<Device>& device = sharedDevice();
+    return device ? device->rhi.get() : nullptr;
 }
 
 bool GpuCanvasWindow::available()
@@ -271,13 +282,12 @@ void GpuCanvasWindow::requestFrame()
     }
 }
 
-void GpuCanvasWindow::fail(const char* what)
+void GpuCanvasWindow::fail(const QString& what)
 {
     if (!m_failed) {
         m_failed = true;
-        qWarning() << "GpuCanvasWindow:" << what;
         if (onFailed) {
-            onFailed();
+            onFailed(what);
         }
     }
 }
@@ -332,11 +342,11 @@ bool GpuCanvasWindow::drawFrame(QRhiReadbackResult* readback)
         return false;
     }
     if (!m_device || m_device->rhi->isDeviceLost()) {
-        fail("the GPU device is lost");
+        fail(QStringLiteral("the GPU device is lost"));
         return false;
     }
     if (!ensureSwapChain()) {
-        fail("no swap chain");
+        fail(QStringLiteral("no swap chain"));
         return false;
     }
     QRhi* rhi = m_device->rhi.get();
@@ -351,7 +361,7 @@ bool GpuCanvasWindow::drawFrame(QRhiReadbackResult* readback)
         return false;  // the window is changing, and tells when it is done
     }
     if (begun != QRhi::FrameOpSuccess) {
-        fail("a frame could not be begun");
+        fail(QStringLiteral("a frame could not be begun"));
         return false;
     }
 
@@ -369,9 +379,9 @@ bool GpuCanvasWindow::drawFrame(QRhiReadbackResult* readback)
     }
     const QRhi::FrameOpResult ended = rhi->endFrame(m_swapChain.get());
     if (ended == QRhi::FrameOpError || ended == QRhi::FrameOpDeviceLost) {
-        fail("a frame could not be shown");
+        fail(QStringLiteral("a frame could not be shown"));
     } else if (m_renderer.failed()) {
-        fail("the GPU does not take the shaders");
+        fail(QStringLiteral("the GPU does not take the shaders"));
     } else if (m_renderer.needsFrame()) {
         requestFrame();
     }

@@ -53,7 +53,7 @@ wait
 # Recording frames (cross.sh gpu-record) is about the goldens only
 if [ -z "${SPEEDYNOTE_GEN_GOLDEN:-}" ]; then
     # The other suites, with each renderer in a real window system
-    for suite in canvas-scene canvas-widgets document input-router linkobject object-locator objectpicture page \
+    for suite in canvas-choice canvas-scene canvas-widgets document input-router linkobject object-locator objectpicture page \
                  pdf-tiles pdfexporter pdfsearch textboxobject tool-controllers viewport-camera \
                  viewport-unit; do
         for renderer in cpu gpu; do

@@ -33,6 +33,9 @@ public:
     /// Whether to use it: on Wayland and Android, if OpenGL works. Decided once.
     static bool available();
 
+    /// What all of them draw with; null if there is no OpenGL.
+    static QRhi* sharedRhi();
+
     explicit GpuCanvasWindow(QWidget* parent);
     ~GpuCanvasWindow() override;
 
@@ -66,7 +69,7 @@ private:
     void dropSwapChain();
     void exposed();
     void joinPacer();
-    void fail(const char* what);
+    void fail(const QString& what);
 
     Window* m_window;       ///< Belongs to m_container
     QWidget* m_container;

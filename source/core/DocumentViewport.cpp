@@ -5,7 +5,11 @@
 // ============================================================================
 
 #include "DocumentViewport.h"
+#include "../viewport/CanvasChoice.h"
 #include "../viewport/QPainterCanvasRenderer.h"
+#ifdef SPEEDYNOTE_GPU_CANVAS
+#include "../viewport/gpu/GpuDevice.h"
+#endif
 #include "../viewport/tools/StrokeTiles.h"
 #include "../viewport/tools/PanController.h"
 #include "../viewport/tools/PenController.h"
@@ -43,6 +47,7 @@
 #include <cmath>      // For std::floor, std::ceil
 #include <algorithm>  // For std::remove_if
 #include <limits>
+#include <cstdlib>    // For std::abort
 #include <climits>    // For INT_MIN (Phase O3.5.5: affinity filtering)
 #include <set>        // For touched-container tracking (Phase M.9)
 #include <QUuid>      // For stroke IDs
@@ -1779,6 +1784,9 @@ void DocumentViewport::createCanvasSurface()
 {
     m_surface = CanvasSurface::create(requestedCanvasBackend(), this);
     if (!m_surface) {
+        if (qEnvironmentVariableIsEmpty("SPEEDYNOTE_RENDERER")) {
+            m_whyCpu = CanvasChoice::current().reason;
+        }
         return;
     }
     m_loader = std::make_unique<ContentLoader>([this] {
@@ -1787,17 +1795,25 @@ void DocumentViewport::createCanvasSurface()
     });
     m_residency.setUsesStrokeCaches(false);
     m_surface->onFrame = [this](const RenderTarget& target) {
+        GpuStartGuard::instance().frame();
+#ifdef SPEEDYNOTE_GPU_CANVAS
+        if (gpuFault("first-frame")) {
+            std::abort();
+        }
+#endif
         coast();
         renderFrame(m_surface->renderer(), target, rect());
         coastOn();
     };
-    m_surface->onFailed = [this] {
+    m_surface->onFailed = [this](const QString& why) {
         // Reported from inside a paint: drop the surface once it is over.
-        QTimer::singleShot(0, this, [this] {
+        QTimer::singleShot(0, this, [this, why] {
             if (!m_surface) {
                 return;
             }
-            qWarning() << "DocumentViewport: the GPU canvas failed; using the CPU renderer";
+            m_whyCpu = why;
+            qWarning().noquote() << "DocumentViewport: the GPU canvas failed (" + why
+                                        + "); using the CPU renderer";
             QWidget* surface = m_surface->widget();
             m_surface = nullptr;
             delete surface;
@@ -1811,7 +1827,11 @@ void DocumentViewport::createCanvasSurface()
 
 QString DocumentViewport::canvasRendererName() const
 {
-    return m_surface ? m_surface->backendName() : QStringLiteral("CPU (QPainter)");
+    if (m_surface) {
+        return m_surface->backendName();
+    }
+    return m_whyCpu.isEmpty() ? QStringLiteral("CPU (QPainter)")
+                              : QStringLiteral("CPU: ") + m_whyCpu;
 }
 
 void DocumentViewport::update()

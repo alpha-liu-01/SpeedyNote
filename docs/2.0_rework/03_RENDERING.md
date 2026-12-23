@@ -231,17 +231,34 @@ It can ship before any GPU work.
 | Windows 10/11 | GPU (D3D12, else D3D11), **opt-in until the W737 tablet passes its check** (R5/R6) | CPU |
 | Linux | GPU (GL or Vulkan), opt-in until the beta gate is passed | CPU |
 | HarmonyOS | Decide after testing the Qt 6.12 LTS HarmonyOS port | CPU |
-| Software GL, VMs, Remote Desktop | CPU, picked automatically when QRhi creation fails | |
+| Software GL, VMs, Remote Desktop | CPU, by the driver's name (below) | |
 
 At build time, `SPEEDYNOTE_GPU_CANVAS=AUTO` builds the GPU canvas when Qt is 6.11 or newer
 and has ShaderTools and the private Gui headers. That keeps distro builds on older Qt
 compiling. The Android build script asks for it with `ON`, so an image without
-ShaderTools is an error and not an app without the canvas. Until R6,
-`SPEEDYNOTE_RENDERER=gpu` turns it on at run time.
+ShaderTools is an error and not an app without the canvas.
 
-At run time, the renderer is chosen at viewport creation. If `QRhi` creation fails,
-the CPU renderer is used and the reason is logged, and the DebugOverlay shows the
-active backend.
+At run time, `CanvasChoice` decides once, before the first window with a canvas:
+
+1. `SPEEDYNOTE_RENDERER=cpu|gpu`, if set, decides alone.
+2. Else the user's choice in Settings → Tools: Automatic, GPU or CPU. A change takes
+   effect after a restart. **Automatic is still the CPU everywhere**; the defaults in the
+   table come with R6's last step.
+3. If the GPU canvas crashed while starting, the CPU, until the user asks for the GPU again.
+4. Automatic also takes the CPU where the driver is no real GPU (llvmpipe, SwiftShader,
+   Microsoft Basic Render, VMware, VirtualBox; the list is `CanvasChoice::notAGpu()`).
+
+Two things can still go wrong after that:
+- **The GPU can't be started**: the viewport goes on with the CPU renderer and logs why.
+  The next start tries the GPU again.
+- **The driver crashes**: `GpuStartGuard` leaves a mark in the settings before the GPU is
+  touched, and removes it after 60 frames, after 5 s without a crash, on a normal exit, or
+  when the app goes into the background. A start that finds the mark uses the CPU and tells
+  the user once, with a button to try again.
+
+Settings and the DebugOverlay (F10) show the renderer in use, and why it is the CPU if it
+should have been the GPU. In debug and benchmark builds, `SPEEDYNOTE_GPU_FAULT=create` or
+`first-frame` causes the two failures; `--test-canvas-choice` runs through them.
 
 ## 8. Later and optional
 - **Pen motion prediction.** On Android, `androidx.input.motionprediction`; on

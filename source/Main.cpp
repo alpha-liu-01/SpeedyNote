@@ -19,6 +19,7 @@
 #include "ui/launcher/Launcher.h"
 #include "platform/SystemNotification.h"
 #include "core/DocumentViewport.h"
+#include "viewport/CanvasChoice.h"
 // CLI support (Desktop only). Excluded on HarmonyOS as well: Qt builds the app
 // as a shared module loaded by an ArkTS host there, so there is no argv-taking
 // executable for a command line to attach to.
@@ -591,6 +592,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "viewport/InputRouterTests.h"
 #include "viewport/CanvasSceneTests.h"
 #include "viewport/CanvasWidgetsTests.h"
+#include "viewport/CanvasChoiceTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
@@ -1025,6 +1027,8 @@ static int runTests(const QString& testType)
         success = InputRouterTests::runAllTests();
     } else if (testType == "canvas-scene") {
         success = CanvasSceneTests::runAllTests();
+    } else if (testType == "canvas-choice") {
+        success = CanvasChoiceTests::runAllTests();
     } else if (testType == "canvas-widgets") {
         success = CanvasWidgetsTests::runAllTests();
     } else if (testType == "tool-controllers") {
@@ -1436,6 +1440,8 @@ int main(int argc, char* argv[])
             testToRun = "input-router";
         } else if (arg == "--test-canvas-scene") {
             testToRun = "canvas-scene";
+        } else if (arg == "--test-canvas-choice") {
+            testToRun = "canvas-choice";
         } else if (arg == "--test-canvas-widgets") {
             testToRun = "canvas-widgets";
         } else if (arg == "--test-tool-controllers") {
@@ -1486,6 +1492,9 @@ int main(int argc, char* argv[])
 #ifdef SPEEDYNOTE_BENCH
     // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
     // single-instance check so an installed SpeedyNote cannot swallow it.
+    if (benchScaling || benchInk || !benchPan.isEmpty() || !benchPdf.isEmpty()) {
+        CanvasChoice::ignoreSettings();  // SPEEDYNOTE_RENDERER alone decides
+    }
     if (benchScaling) {
         return ViewportBenchmark::runScaling(benchOut, benchLabel);
     }
@@ -1511,6 +1520,7 @@ int main(int argc, char* argv[])
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     // Handle test commands
     if (!testToRun.isEmpty()) {
+        CanvasChoice::ignoreSettings();
         return runTests(testToRun);
     }
 

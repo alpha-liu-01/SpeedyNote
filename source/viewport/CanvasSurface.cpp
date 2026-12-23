@@ -4,6 +4,8 @@
 
 #include "CanvasSurface.h"
 
+#include "CanvasChoice.h"
+
 #ifdef SPEEDYNOTE_GPU_CANVAS
 #include "gpu/GpuCanvasSurface.h"
 #include "gpu/GpuCanvasWindow.h"
@@ -15,7 +17,10 @@
 CanvasBackend requestedCanvasBackend()
 {
     const QString name = qEnvironmentVariable("SPEEDYNOTE_RENDERER").trimmed().toLower();
-    if (name.isEmpty() || name == QLatin1String("cpu")) {
+    if (name.isEmpty()) {
+        return CanvasChoice::current().backend;
+    }
+    if (name == QLatin1String("cpu")) {
         return CanvasBackend::Cpu;
     }
 #ifdef SPEEDYNOTE_GPU_CANVAS
@@ -37,6 +42,7 @@ CanvasSurface* CanvasSurface::create(CanvasBackend backend, QWidget* host)
     CanvasSurface* surface = nullptr;
 #ifdef SPEEDYNOTE_GPU_CANVAS
     if (backend == CanvasBackend::Gpu) {
+        GpuStartGuard::instance().starting();
         if (GpuCanvasWindow::available()) {
             surface = new GpuCanvasWindow(host);
         } else {
@@ -61,8 +67,11 @@ CanvasSurface* CanvasSurface::create(CanvasBackend backend, QWidget* host)
 void CanvasSurface::prepareWindow(QWidget* window)
 {
 #ifdef SPEEDYNOTE_GPU_CANVAS
-    if (requestedCanvasBackend() == CanvasBackend::Gpu && GpuCanvasWindow::available()) {
-        return;
+    if (requestedCanvasBackend() == CanvasBackend::Gpu) {
+        GpuStartGuard::instance().starting();
+        if (GpuCanvasWindow::available()) {
+            return;
+        }
     }
 #endif
     if (CanvasSurface* primer = create(requestedCanvasBackend(), window)) {

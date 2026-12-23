@@ -2884,7 +2884,7 @@ private:
 
     /// Build the scene and draw it into @p target.
     void renderFrame(CanvasRenderer& renderer, const RenderTarget& target, const QRect& dirtyRect);
-    /// Create the GPU surface SPEEDYNOTE_RENDERER asks for, if any (R3.4).
+    /// Create the GPU surface if CanvasChoice or SPEEDYNOTE_RENDERER asks for it.
     void createCanvasSurface();
     /// The renderer that draws the canvas: the surface's, else m_renderer.
     const CanvasRenderer& activeRenderer() const;
@@ -2893,6 +2893,7 @@ private:
     const CanvasRenderer* m_frameRenderer = nullptr;  ///< Set while its scene is built
     std::unique_ptr<CanvasRenderer> m_renderer; ///< QPainterCanvasRenderer
     CanvasSurface* m_surface = nullptr;         ///< Child widget; null on the CPU
+    QString m_whyCpu;                           ///< If it should have been the GPU
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.
     std::unique_ptr<ContentLoader> m_loader;
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates

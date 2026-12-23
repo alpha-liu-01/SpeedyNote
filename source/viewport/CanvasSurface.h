@@ -34,8 +34,8 @@ enum class CanvasBackend {
     Gpu,  ///< GpuCanvasRenderer in a GpuCanvasWindow or GpuCanvasSurface
 };
 
-/// The backend from SPEEDYNOTE_RENDERER (cpu or gpu; default cpu). Falls back
-/// to Cpu, with a warning, when this build has no GPU canvas.
+/// The backend from SPEEDYNOTE_RENDERER (cpu or gpu), or else from CanvasChoice.
+/// Falls back to Cpu, with a warning, when this build has no GPU canvas.
 CanvasBackend requestedCanvasBackend();
 
 class CanvasSurface {
@@ -73,7 +73,7 @@ public:
 
     /// Draws one frame into the target with renderer(). Set by the host.
     std::function<void(const RenderTarget&)> onFrame;
-    /// The GPU could not be used; the host should go back to the CPU. May be
-    /// called while painting, so don't delete the surface from it.
-    std::function<void()> onFailed;
+    /// The GPU could not be used, and why; the host should go back to the CPU. May
+    /// be called while painting, so don't delete the surface from it.
+    std::function<void(const QString& why)> onFailed;
 };

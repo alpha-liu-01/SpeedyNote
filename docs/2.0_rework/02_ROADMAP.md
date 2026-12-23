@@ -143,9 +143,10 @@ structure would mean rewriting the same code twice.
     Samsung W737 (Windows on ARM, D3D11) for "no regression". No 120 Hz device is
     available, so the 120 Hz goal in §5 is unverified for now.
 - **R4** (done Dec 2026): GpuCanvasRenderer at feature parity, verified with golden-image
-  comparison against the CPU renderer. Opt-in (`SPEEDYNOTE_RENDERER=gpu`) until R6.
+  comparison against the CPU renderer. Opt-in until R6 sets the defaults.
 - **R5**: vsync-paced gestures and inertia.
-- **R6**: backend defaults and automatic fallback.
+- **R6**: backend defaults and automatic fallback. The setting (Automatic, GPU, CPU) and
+  the fallbacks are done (Dec 2026); Automatic is still the CPU.
 - **Release 2.0-alpha2**: GPU canvas on by default on Android, iOS and macOS; opt-in on
   Windows and Linux.
 

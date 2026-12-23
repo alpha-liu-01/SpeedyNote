@@ -3,6 +3,7 @@
 #include "core/Page.h"
 #include "core/ShortcutManager.h"
 #include "core/DocumentViewport.h"
+#include "viewport/CanvasChoice.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -397,6 +398,14 @@ void ControlPanelDialog::applyChanges()
         DocumentViewport::setEraserUndoGrouping(
             grouping == 1 ? DocumentViewport::EraserUndoGrouping::PerStroke
                           : DocumentViewport::EraserUndoGrouping::PerGesture);
+    }
+
+    if (canvasRendererCombo) {
+        const auto renderer =
+            static_cast<CanvasChoice::Setting>(canvasRendererCombo->currentData().toInt());
+        if (renderer != CanvasChoice::setting()) {
+            CanvasChoice::setSetting(renderer);
+        }
     }
 
     if (ocrCjkGridModeCheck)
@@ -1188,6 +1197,45 @@ void ControlPanelDialog::createToolsTab()
     eraserLayout->addRow(eraserUndoHint);
 
     layout->addWidget(eraserGroup);
+
+    // --- Canvas renderer group ---
+    if (CanvasChoice::gpuBuilt()) {
+        QGroupBox *canvasGroup = new QGroupBox(tr("Canvas"), toolsTab);
+        QFormLayout *canvasLayout = new QFormLayout(canvasGroup);
+
+        canvasRendererCombo = new QComboBox(canvasGroup);
+        using Setting = CanvasChoice::Setting;
+        canvasRendererCombo->addItem(tr("Automatic"), int(Setting::Auto));
+        canvasRendererCombo->addItem(tr("Graphics processor (GPU)"), int(Setting::Gpu));
+        canvasRendererCombo->addItem(tr("Main processor (CPU)"), int(Setting::Cpu));
+        canvasRendererCombo->setCurrentIndex(
+            canvasRendererCombo->findData(int(CanvasChoice::setting())));
+        canvasLayout->addRow(tr("Draw pages with:"), canvasRendererCombo);
+
+        const DocumentViewport *viewport =
+            mainWindowRef ? mainWindowRef->currentViewport() : nullptr;
+        QLabel *canvasHint = new QLabel(canvasGroup);
+        const QString now = viewport ? tr("In use now: %1.").arg(viewport->canvasRendererName())
+                                     : QString();
+        canvasHint->setText((now + QLatin1Char(' ')
+                             + tr("The GPU is usually smoother; choose the CPU if pages look "
+                                  "wrong. A change takes effect after restarting "
+                                  "SpeedyNote.")).trimmed());
+        canvasHint->setWordWrap(true);
+        canvasHint->setStyleSheet("color: gray; font-size: 11px;");
+        canvasLayout->addRow(canvasHint);
+
+        if (CanvasChoice::gpuCrashed()) {
+            QPushButton *again = new QPushButton(tr("Try the GPU again"), canvasGroup);
+            connect(again, &QPushButton::clicked, this, [again] {
+                CanvasChoice::tryGpuAgain();
+                again->setEnabled(false);
+                again->setText(tr("It will be tried at the next start"));
+            });
+            canvasLayout->addRow(again);
+        }
+        layout->addWidget(canvasGroup);
+    }
 
     // --- OCR settings group ---
     QGroupBox *ocrGroup = new QGroupBox(tr("OCR (Handwriting Recognition)"), toolsTab);

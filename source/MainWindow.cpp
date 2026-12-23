@@ -2,6 +2,7 @@
 
 #include <functional>               // Plan A2: std::function for outline walk
 #include "core/DocumentViewport.h"  // Phase 3.1: New viewport architecture
+#include "viewport/CanvasChoice.h"
 #include "core/Document.h"          // Phase 3.1: Document class
 #include "core/Page.h"              // Phase P.4.6: For thumbnail rendering
 #include "core/PageBackground.h"
@@ -8688,6 +8689,31 @@ void MainWindow::showEvent(QShowEvent *event) {
 #ifdef Q_OS_IOS
     QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
 #endif
+    if (CanvasChoice::takeCrashNotice()) {
+        QTimer::singleShot(0, this, &MainWindow::showCanvasCrashNotice);
+    }
+}
+
+/// Last time the program ended while the GPU canvas was starting.
+void MainWindow::showCanvasCrashNotice()
+{
+    auto *box = new QMessageBox(QMessageBox::Information, tr("Drawing without the GPU"),
+                                tr("SpeedyNote ended unexpectedly last time, just as it began to "
+                                   "draw with the graphics processor (GPU). It now uses the main "
+                                   "processor (CPU) instead, which works everywhere but can be "
+                                   "slower.\n\n"
+                                   "You can change this in Settings, under Tools."),
+                                QMessageBox::Ok, this);
+    QPushButton *again = box->addButton(tr("Try again at the next start"), QMessageBox::ActionRole);
+    // Not the button's own signal: it is silent where the system draws the dialog
+    connect(box, &QMessageBox::buttonClicked, box, [again](QAbstractButton *clicked) {
+        if (clicked == again) {
+            CanvasChoice::tryGpuAgain();
+        }
+    });
+    box->setDefaultButton(QMessageBox::Ok);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
 }
 
 
