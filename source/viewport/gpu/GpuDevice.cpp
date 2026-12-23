@@ -19,6 +19,14 @@ GpuDevice deviceOf(QRhi* rhi)
     if (!rhi) {
         return {};
     }
+    // A device alone proves little: on Windows 10 1809 Qt makes one with Direct3D 12
+    // but can't make its command lists (it wants ID3D12GraphicsCommandList5, from
+    // 1903), and the whole window stays white.
+    QRhiCommandBuffer* cb = nullptr;
+    if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess
+        || rhi->endOffscreenFrame() != QRhi::FrameOpSuccess) {
+        return {};
+    }
     const QRhiDriverInfo info = rhi->driverInfo();
     return {true, QString::fromUtf8(info.deviceName),
             info.deviceType == QRhiDriverInfo::CpuDevice};

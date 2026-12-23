@@ -220,7 +220,8 @@ It can ship before any GPU work.
   Qt's view would keep all input to itself; `CanvasInput.java` hands it to the window below.
 - **Windows (R5).** With Direct3D 12 a new frame replaces the one waiting to be shown, so painting more
   often than the screen refreshes makes input newer: twice the refresh rate, or the same from 120 Hz up
-  (`FrameCap`). Without a Direct3D 12 device the canvas uses Direct3D 11, one frame per refresh, painted late.
+  (`FrameCap`). Where Direct3D 12 can't draw a frame the canvas uses Direct3D 11, one frame per refresh, painted late.
+  That includes Windows 10 1809 (LTSC 2019): Qt needs a newer Direct3D 12 than it has.
 
 ## 7. Backend selection and fallback
 
