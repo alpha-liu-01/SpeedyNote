@@ -65,6 +65,11 @@ bool OffscreenCanvas::Private::createRhi(const QString& api)
         params.enableDebugLayer = qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_TEST_VALIDATE") != 0;
         rhi.reset(QRhi::create(QRhi::D3D11, &params, flags));
     }
+    if (api == QLatin1String("d3d12")) {
+        QRhiD3D12InitParams params;
+        params.enableDebugLayer = qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_TEST_VALIDATE") != 0;
+        rhi.reset(QRhi::create(QRhi::D3D12, &params, flags));
+    }
 #endif
 #if QT_CONFIG(metal)
     if (api == QLatin1String("metal")) {
@@ -112,7 +117,7 @@ std::unique_ptr<OffscreenCanvas> OffscreenCanvas::create()
         apis << asked;
     } else {
 #if defined(Q_OS_WIN)
-        apis << QStringLiteral("d3d11");
+        apis << QStringLiteral("d3d12") << QStringLiteral("d3d11");
 #elif defined(Q_OS_DARWIN)
         apis << QStringLiteral("metal");
 #else

@@ -201,6 +201,9 @@ It can ship before any GPU work.
   other widgets: together, Qt would repaint and upload the whole canvas area on the CPU.
   Where frames are ready early, it also waits up to 5 ms before painting, so that the frame
   shows newer input (`LateStart`, R5). The wait grows slowly and ends with any missed refresh.
+- **Windows (R5).** With Direct3D 12 a new frame replaces the one waiting to be shown, so painting more
+  often than the screen refreshes makes input newer: twice the refresh rate, or the same from 120 Hz up
+  (`FrameCap`). Without a Direct3D 12 device the canvas uses Direct3D 11, one frame per refresh, painted late.
 
 ## 7. Backend selection and fallback
 
@@ -208,7 +211,7 @@ It can ship before any GPU work.
 |---|---|---|
 | Android, iOS | GPU (GLES or Vulkan on Android, Metal on iOS) | CPU, via a settings toggle |
 | macOS | GPU (Metal) | CPU |
-| Windows 10/11 | GPU (D3D11), **opt-in until the W737 tablet passes its check** (R5/R6) | CPU |
+| Windows 10/11 | GPU (D3D12, else D3D11), **opt-in until the W737 tablet passes its check** (R5/R6) | CPU |
 | Linux | GPU (GL or Vulkan), opt-in until the beta gate is passed | CPU |
 | HarmonyOS | Decide after testing the Qt 6.12 LTS HarmonyOS port | CPU |
 | Software GL, VMs, Remote Desktop | CPU, picked automatically when QRhi creation fails | |

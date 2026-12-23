@@ -14,11 +14,14 @@
 //    compositor it holds the window's updates back, and when the compositor
 //    asks for the next frame it lets one update through that paints everything
 //    that changed since. The swap has nothing left to wait for.
-//    Wayland only: there QWindow::requestUpdate() follows the compositor's frame
-//    callbacks. SPEEDYNOTE_FRAME_PACING=0 turns it off, for comparison.
-//    Where frames are ready with time to spare, painting also waits a few
+//    On Wayland QWindow::requestUpdate() follows the compositor's frame callbacks.
+//    On Windows with Direct3D 12 the swap doesn't wait at all, and the pacer lets up
+//    to twice as many frames through as the screen shows (FrameCap). With Direct3D 11
+//    the swap goes on waiting, but painting starts later (WaitAfterFrame).
+//    SPEEDYNOTE_FRAME_PACING=0 turns it off, for comparison.
+//    Where frames are ready with time to spare, painting on Wayland also waits a few
 //    milliseconds after the compositor asked (LateStart), so that it shows newer
-//    input. SPEEDYNOTE_LATE_START=0 turns only that off.
+//    input. SPEEDYNOTE_LATE_START=0 turns only these waits off.
 //
 // 2. Repainting. When a canvas and an ordinary widget (a scroll bar, a label)
 //    need painting in the same update, Qt adds the whole canvas to what it
@@ -73,7 +76,10 @@ private:
     bool m_requested = false; ///< requestUpdate() has not been answered yet
     bool m_outdated = false;  ///< Its answer will be about an older frame
     QTimer m_watchdog;        ///< A hidden window gets no frame callbacks
-    LateStart m_lateStart;
+    LateStart m_lateStart;            ///< Wayland
+    WaitAfterFrame m_waitAfterFrame;  ///< Windows, Direct3D 11
+    FrameCap m_frameCap;              ///< Windows, Direct3D 12
+    QElapsedTimer m_clock;
     QTimer m_wait;            ///< Between the compositor asking and painting
     QElapsedTimer m_asked;    ///< Since it last asked; invalid if this frame didn't wait for that
 };

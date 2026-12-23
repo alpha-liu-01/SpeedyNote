@@ -17,9 +17,16 @@ namespace {
 
 constexpr int kWatchdogMs = 250;
 
+bool onWindows()
+{
+    static const bool windows = QGuiApplication::platformName() == QLatin1String("windows");
+    return windows;
+}
+
 bool pacingUseful()
 {
-    static const bool useful = QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
+    static const bool useful =
+        (onWindows() || QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
         && qEnvironmentVariable("SPEEDYNOTE_FRAME_PACING") != QLatin1String("0");
     return useful;
 }
@@ -58,6 +65,7 @@ FramePacer::FramePacer(QWidget* window)
     m_watchdog.setSingleShot(true);
     m_watchdog.setInterval(kWatchdogMs);
     connect(&m_watchdog, &QTimer::timeout, this, [this] { giveUp(); });
+    m_clock.start();
     m_wait.setSingleShot(true);
     m_wait.setTimerType(Qt::PreciseTimer);
     connect(&m_wait, &QTimer::timeout, this, [this] { frameTaken(); });
@@ -120,16 +128,19 @@ void FramePacer::update()
         QMetaObject::invokeMethod(this, [this] { framePainted(); }, Qt::QueuedConnection);
     }
     m_updating = true;
+    QElapsedTimer paint;
+    paint.start();
     const QVector<QPointer<QWidget>> canvases = std::exchange(m_canvases, {});
     for (const QPointer<QWidget>& canvas : canvases) {
         // Hidden ones render when they are shown
         if (canvas && canvas->isVisible() && canvas->updatesEnabled()
             && canvas->window() == m_window) {
             // As QRhiWidget itself does when resized
-            QPaintEvent paint(canvas->rect());
-            QCoreApplication::sendEvent(canvas, &paint);
+            QPaintEvent event(canvas->rect());
+            QCoreApplication::sendEvent(canvas, &event);
         }
     }
+    m_waitAfterFrame.painted(paint.nsecsElapsed() / 1.0e6);
     QEvent update(QEvent::UpdateRequest);
     QCoreApplication::sendEvent(m_window, &update);
     m_updating = false;
@@ -137,9 +148,27 @@ void FramePacer::update()
 
 /// Runs once an update has painted and swapped, and asks to be told when the
 /// compositor wants the next frame. With nothing swapped, that is right away.
+/// On Windows nobody asks; a timer takes that part.
 void FramePacer::framePainted()
 {
     if (!m_handle || !m_inFlight) {
+        return;
+    }
+    if (onWindows()) {
+        const QScreen* screen = m_handle->screen();
+        const double hz = screen ? screen->refreshRate() : 60.0;
+        const double refreshMs = 1000.0 / (hz < 1.0 ? 60.0 : hz);
+        int wait = 0;
+        if (m_handle->requestedFormat().swapInterval() == 0) {  // GpuCanvasSurface chose that
+            wait = m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6, FrameCap::periodMs(refreshMs));
+        } else if (lateStartAllowed()) {
+            wait = m_waitAfterFrame.waitMs(refreshMs);
+        }
+        if (wait > 0) {
+            m_wait.start(wait);  // updates stay held until then
+        } else {
+            frameTaken();
+        }
         return;
     }
     m_watchdog.start();

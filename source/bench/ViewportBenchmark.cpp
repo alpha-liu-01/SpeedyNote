@@ -4,6 +4,7 @@
 
 #include "ViewportBenchmark.h"
 
+#include "ScreenWatch.h"
 #include "SyntheticInk.h"
 
 #include "../core/Document.h"
@@ -1888,6 +1889,126 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
     return o;
 }
 
+/// How long a jump of a page that moves under a finger takes to reach the screen.
+void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArray& lags,
+                QTextStream& out)
+{
+    constexpr double kSeconds = 12.0, kJumpPx = 260.0, kFingerPx = 12.0;
+    // A red block in the middle, by the pen
+    const QPointF centre = QRectF(vp.rect()).center();
+    const ToolType tool = vp.currentTool();
+    const QColor colour = vp.penColor();
+    const qreal thickness = vp.penThickness();
+    vp.setCurrentTool(ToolType::Pen);
+    vp.setPenColor(QColor(255, 0, 0));
+    vp.setPenThickness(90.0 / zoom);
+    vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Press, centre + QPointF(-70, -80)));
+    for (int row = 0; row <= 8; ++row) {
+        const double y = -80 + row * 20;
+        for (int step = 0; step <= 7; ++step) {
+            const double x = (row % 2 ? 1 : -1) * (70 - step * 20);
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Move, centre + QPointF(x, y)));
+        }
+    }
+    vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Release, centre + QPointF(-70, 80)));
+    vp.setPenColor(colour);
+    vp.setPenThickness(thickness);
+    vp.setCurrentTool(tool);
+    waitReady(vp);
+    pump(600);
+
+    const QPointF at = vp.windowHandle()->mapToGlobal(centre) - vp.screen()->geometry().topLeft();
+    auto watch = ScreenWatch::start(vp.screen()->geometry().topLeft()
+                                    + (at * vp.devicePixelRatioF()).toPoint());
+    if (!watch) {
+        out << "lag: the screen can't be watched here" << Qt::endl;
+        return;
+    }
+    struct Jump {
+        qint64 ns;
+        bool away;
+    };
+    QVector<Jump> jumps;  // the input thread's until it has ended
+    double shown = 0.0;   // where the finger has moved the page, px
+    vp.beginPanGesture();
+    {
+        // Input comes from a thread of its own, as from the system: it waits its
+        // turn while the GUI thread is busy, and that counts.
+        QThread thread;
+        QObject source;
+        source.moveToThread(&thread);
+        QEventLoop loop;
+        QObject::connect(&thread, &QThread::finished, &loop, &QEventLoop::quit);
+        QObject::connect(&thread, &QThread::started, &source, [&] {
+            auto* timer = new QTimer(&source);
+            timer->setTimerType(Qt::PreciseTimer);
+            auto random = std::make_shared<QRandomGenerator>(7);
+            auto next = std::make_shared<double>(1.0);
+            QElapsedTimer t;
+            t.start();
+            QObject::connect(timer, &QTimer::timeout, &source, [&, t, timer, random, next] {
+                const double now = t.nsecsElapsed() / 1.0e9;
+                if (now > kSeconds) {
+                    delete timer;
+                    thread.quit();
+                    return;
+                }
+                if (now >= *next) {
+                    jumps.append({ScreenWatch::nowNs(), jumps.size() % 2 == 0});
+                    *next = now + 0.25 + 0.15 * random->generateDouble();
+                }
+                const bool away = !jumps.isEmpty() && jumps.last().away;
+                const double to = kFingerPx * std::sin(now * 9.0) + (away ? kJumpPx : 0.0);
+                QMetaObject::invokeMethod(&loop, [&vp, &shown, to, zoom] {
+                    vp.updatePanGesture(QPointF((to - shown) / zoom, 0.0));
+                    shown = to;
+                }, Qt::QueuedConnection);
+            });
+            timer->start(8);
+        });
+        thread.start();
+        loop.exec();
+        thread.wait();
+    }
+    vp.endPanGesture();
+    pump(200);
+    vp.undo();  // the block
+
+    const QVector<ScreenWatch::Sample> seen = watch->stop();
+    QVector<double> ms;
+    int at2 = 0;
+    for (int i = 0; i < jumps.size(); ++i) {
+        const qint64 until = i + 1 < jumps.size() ? jumps[i + 1].ns : jumps[i].ns + 200000000;
+        while (at2 < seen.size() && seen[at2].shownNs <= jumps[i].ns) {
+            ++at2;
+        }
+        for (int j = at2; j < seen.size() && seen[j].shownNs < until; ++j) {
+            const QColor& c = seen[j].colour;
+            const bool red = c.red() > 180 && c.green() < 80 && c.blue() < 80;
+            if (red != jumps[i].away) {
+                ms.append((seen[j].shownNs - jumps[i].ns) / 1.0e6);
+                break;
+            }
+        }
+    }
+    QJsonObject o;
+    o["notebook"] = name;
+    o["zoom"] = zoom;
+    o["jumps"] = jumps.size();
+    o["seen"] = ms.size();
+    o["screens"] = seen.size();
+    if (!ms.isEmpty()) {
+        o["min_ms"] = percentile(ms, 0.0);
+        o["p50_ms"] = percentile(ms, 0.5);
+        o["p95_ms"] = percentile(ms, 0.95);
+    }
+    lags.append(o);
+    out << "lag: " << name << " " << qRound(zoom * 100) << "%: " << ms.size() << " of "
+        << jumps.size() << " jumps seen after min " << fmt(o["min_ms"].toDouble()) << " / p50 "
+        << fmt(o["p50_ms"].toDouble()) << " / p95 " << fmt(o["p95_ms"].toDouble()) << " ms; "
+        << seen.size() << " pictures of the screen" << Qt::endl;
+}
+
 } // namespace
 
 int runPan(const QString& specs, const QString& outDir, const QString& label)
@@ -1907,6 +2028,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     QString compositor;
     ctx.compositorPid = findCompositorPid(&compositor);
 
+    QJsonArray lags;
     QJsonArray phases;
     QString frameRows;
     QJsonObject env;
@@ -2240,6 +2362,13 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                     << fmt(o["coast_off_p95_px"].toDouble(), 2) << " px" << Qt::endl;
                 vp.setTouchGestureMode(TouchGestureMode::Disabled);
             }
+            // A page that a finger moves to and fro, and that now and then jumps: how
+            // long until the screen shows a jump. Sees what paint times can't: frames
+            // waiting to be shown.
+            if (wanted.contains(QLatin1String("lag"))) {
+                prepare();
+                measureLag(vp, name, zoom, lags, out);
+            }
             if (!wanted.contains(QLatin1String("pan"))) {
                 continue;
             }
@@ -2299,6 +2428,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     QJsonObject root;
     root["env"] = env;
     root["phases"] = phases;
+    if (!lags.isEmpty()) {
+        root["lags"] = lags;
+    }
     QFile csv(dir.filePath(QStringLiteral("frames.csv")));
     if (csv.open(QIODevice::WriteOnly)) {
         csv.write("notebook,zoom,phase,frame,input_ms,update_ms,paint_end_ms,paint_ms,flushed_ms,"

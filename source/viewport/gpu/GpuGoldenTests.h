@@ -15,7 +15,7 @@
 // The scenes of ViewportGoldenTests run too, with everything drawn from geometry
 // on both sides (ContentRenderer). The frame that the viewport paints itself, from
 // snapshots and cached pictures, is compared as well, for information only.
-//   SPEEDYNOTE_GPU_TEST_API=gl|vulkan|d3d11|metal   the graphics API
+//   SPEEDYNOTE_GPU_TEST_API=gl|vulkan|d3d11|d3d12|metal   the graphics API
 //   SPEEDYNOTE_GPU_TEST_VALIDATE=1                  Vulkan validation / D3D debug layer
 //   SPEEDYNOTE_GPU_GOLDEN_OUT=<dir>                 frames of failures; with
 //   SPEEDYNOTE_GPU_GOLDEN_KEEP=1                    of every scene

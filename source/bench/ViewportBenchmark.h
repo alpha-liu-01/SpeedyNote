@@ -61,6 +61,8 @@ int runScaling(const QString& outDir, const QString& label);
 /// "fling" flicks the page with real touch events, up and down in turns, and says
 /// how evenly it coasts: how far each shown frame is off from where the page should
 /// be at that moment.
+/// "lag" (Windows only, where the rest can't tell when a frame is shown) watches the
+/// screen itself: how long a jump of a moving page takes to get there.
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland
 /// wp_presentation feedback (whether and when the compositor displayed each

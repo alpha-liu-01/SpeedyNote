@@ -4,7 +4,7 @@
 // OffscreenCanvas - renders frames into a texture and reads them back (R3 4.4)
 // ============================================================================
 // Runs GpuCanvasRenderer without a window, for --test-gpu-golden. The API
-// comes from SPEEDYNOTE_GPU_TEST_API (gl, vulkan, d3d11, metal) or is the
+// comes from SPEEDYNOTE_GPU_TEST_API (gl, vulkan, d3d11, d3d12, metal) or is the
 // platform's usual one; Linux tries OpenGL, then Vulkan.
 // ============================================================================
 

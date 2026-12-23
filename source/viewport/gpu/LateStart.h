@@ -52,3 +52,49 @@ private:
     int m_steady = 0;              ///< Frames since the last miss or change
     int m_needed = kSteadyFrames;
 };
+
+/// On Windows no compositor asks for frames and misses can't be seen. With
+/// Direct3D 11 a frame that is handed over first waits for the screen, and then for
+/// the next picture of the screen: with one frame in the queue (GpuCanvasSurface) a
+/// frame painted at once shows input some 40 ms old. So painting waits after each
+/// frame, as long as the paint itself still fits in before the refresh. The GPU
+/// keeps more than one refresh for its part, so it loses nothing.
+class WaitAfterFrame {
+public:
+    static constexpr double kMostOfRefresh = 0.6;  ///< 10 ms at 60 Hz
+    static constexpr double kSpareMs = 4.0;        ///< For the window's own part, and late timers
+
+    /// The canvas took @p ms of the GUI thread.
+    void painted(double ms) { m_paintMs = qMax(ms, m_paintMs * 0.95); }
+
+    int waitMs(double refreshMs) const
+    {
+        return qMax(0, int(qMin(refreshMs * kMostOfRefresh, refreshMs - m_paintMs - kSpareMs)));
+    }
+
+private:
+    double m_paintMs = 0.0;  ///< The longest lately
+};
+
+/// With Direct3D 12 frames wait for nothing: a new one replaces the one that is
+/// about to be shown. Painting more often than the screen shows then makes what it
+/// shows newer. This keeps that to a useful rate.
+class FrameCap {
+public:
+    /// Twice the screen's rate, or the same where that is fast already.
+    static double periodMs(double refreshMs)
+    {
+        return refreshMs > 1000.0 / 119.0 ? refreshMs / 2.0 : refreshMs;
+    }
+
+    /// After a frame, @p nowMs on any clock: how long until the next may be painted.
+    /// Whole milliseconds, but the rate is right on average.
+    int waitMs(double nowMs, double periodMs)
+    {
+        m_dueMs = qMax(m_dueMs + periodMs, nowMs - periodMs);
+        return qMax(0, int(m_dueMs - nowMs));
+    }
+
+private:
+    double m_dueMs = 0.0;
+};

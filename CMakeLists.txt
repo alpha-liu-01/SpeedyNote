@@ -1164,7 +1164,7 @@ message(STATUS "   PDF provider: MuPDF (all platforms)")
 # Scripted canvas benchmark (2.0 R0/R2). Never enabled in release packaging.
 if(ENABLE_BENCHMARK)
     add_compile_definitions(SPEEDYNOTE_BENCH)
-    list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp)
+    list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp source/bench/ScreenWatch.cpp)
     message(STATUS "Canvas benchmark (--bench-pdf): ENABLED")
 endif()
 
@@ -1826,6 +1826,9 @@ endif()
 # Benchmark builds on Linux only; needs wayland-client, wayland-scanner, the
 # presentation-time protocol XML and Qt's private Gui headers (for the
 # window's wl_surface). Without them the benchmark falls back to paint times.
+if(ENABLE_BENCHMARK AND WIN32)
+    target_link_libraries(speedynote d3d11 dxgi)  # ScreenWatch
+endif()
 if(ENABLE_BENCHMARK AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
     pkg_check_modules(SN_WAYLAND_CLIENT QUIET wayland-client)
     find_program(SN_WAYLAND_SCANNER wayland-scanner)

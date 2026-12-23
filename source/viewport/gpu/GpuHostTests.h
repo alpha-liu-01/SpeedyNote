@@ -1562,6 +1562,37 @@ private:
             waited += gesture >= 2 && slow.waitMs() > 0;
         }
         check(waited == 0, "a device that keeps missing frames stops trying");
+
+        // Windows
+        WaitAfterFrame w;
+        w.painted(0.5);
+        check(w.waitMs(hz60) == 10 && w.waitMs(1000.0 / 144) == 2,
+              "after a quick frame painting waits, less on a fast screen");
+        w.painted(9.0);
+        const int busy = w.waitMs(hz60);
+        w.painted(40.0);
+        const int late = w.waitMs(hz60);
+        for (int i = 0; i < 120; ++i) {
+            w.painted(0.5);
+        }
+        check(busy == 3 && late == 0 && w.waitMs(hz60) == 10,
+              "after a long one less or not at all, until they are quick again");
+        const auto rate = [&](double refresh) {
+            FrameCap cap;
+            const double period = FrameCap::periodMs(refresh);
+            double now = 5000.0;  // the first one after a pause
+            const int first = cap.waitMs(now, period);
+            int frames = 0;
+            for (const double end = now + 1000.0; now < end; ++frames) {
+                now += 1.3;  // painting
+                now += cap.waitMs(now, period);
+            }
+            return first == 0 ? frames : -1;
+        };
+        check(std::abs(rate(hz60) - 120) <= 2 && std::abs(rate(1000.0 / 90) - 180) <= 2,
+              "with Direct3D 12, two frames per refresh");
+        check(std::abs(rate(1000.0 / 120) - 120) <= 2 && std::abs(rate(1000.0 / 144) - 144) <= 2,
+              "but one on a fast screen");
     }
 
     static void testSelection()
