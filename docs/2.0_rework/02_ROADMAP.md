@@ -35,7 +35,7 @@ compare items with each other, not as promises.
 | | 1.x (now) | 2.0 (proposed) |
 |---|---|---|
 | Qt for official builds | 6.9.3 (Android, iOS, macOS); Linux ≥ 6.4 | **Qt 6.12 LTS** everywhere (released 30 Sep 2026, 5-year LTS; **HarmonyOS is an official LTS platform**) |
-| Minimum Qt for distro builds | 6.4 | 6.8 (Qlementine's floor, if adopted). The GPU canvas is compiled only on Qt 6.11 or newer; older Qt gets the CPU renderer. |
+| Minimum Qt for distro builds | 6.4 | 6.8 (Qlementine's floor, if adopted). The GPU canvas is compiled only on Qt 6.9 or newer; older Qt gets the CPU renderer. |
 | Qt5 / Windows 7 / 32-bit | Supported | **Dropped from 2.0.** Served by a `release/1.x` maintenance branch (bug fixes and format-compatible backports only). |
 | New Qt modules | none | Qt ShaderTools, at build time only and only for the GPU canvas. **No QML in 2.0.** |
 
@@ -146,9 +146,10 @@ structure would mean rewriting the same code twice.
   comparison against the CPU renderer. Opt-in until R6 sets the defaults.
 - **R5**: vsync-paced gestures and inertia.
 - **R6**: backend defaults and automatic fallback. The setting (Automatic, GPU, CPU) and
-  the fallbacks are done (Dec 2026); Automatic is still the CPU.
-- **Release 2.0-alpha2**: GPU canvas on by default on Android, iOS and macOS; opt-in on
-  Windows and Linux.
+  the fallbacks are done (Dec 2026). Automatic is the GPU on Android and Windows; macOS,
+  iOS and Linux are still to be checked.
+- **Release 2.0-alpha2**: GPU canvas on by default on Android and Windows, and on iOS and
+  macOS once checked there; opt-in on Linux.
 
 ### Phase 3: New look
 - **U3**: the standard-widget style, either Qlementine or our own `SpeedyNoteStyle`.
@@ -158,7 +159,7 @@ structure would mean rewriting the same code twice.
 - **U6**: platform polish, led by Android: A1, A3, A5, A6, A8 and A10, then
   W1–W3, I1 and I2 (see [07 §8](07_PLATFORMS.md#8-ordering)).
 - **Release 2.0-beta**: feature-complete UI. The GPU canvas becomes the default on
-  Windows and Linux if the R4 and R6 gates hold.
+  Linux if the R4 and R6 gates hold.
 
 ### Phase 4: Sync and finishing
 - **S2**: the merge engine. **S3a**: folder-sync conflict handling. **S3b**: the

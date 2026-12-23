@@ -898,7 +898,7 @@ static void img_collect(fz_context* ctx, fz_device* dev_, fz_matrix ctm)
         failed = true;
     }
     if (failed) {
-        fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory collecting image regions");
+        fz_throw(ctx, FZ_ERROR_GENERIC, "out of memory collecting image regions");
     }
 }
 

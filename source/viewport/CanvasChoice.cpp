@@ -22,9 +22,6 @@ const QString kStarting = QStringLiteral("canvas/gpuStarting");
 const QString kCrashed = QStringLiteral("canvas/gpuCrashed");
 const QString kNotice = QStringLiteral("canvas/gpuCrashNotice");
 
-/// Where Auto is the GPU canvas. Task 6.5 turns this on; until then it is opt-in.
-constexpr bool kGpuByDefault = false;
-
 bool s_ignoreSettings = false;
 
 QSettings settings()
@@ -42,8 +39,10 @@ CanvasChoice choose()
         s.setValue(kCrashed, true);
         s.setValue(kNotice, true);
     }
+    bool asked = false;
     const CanvasChoice choice = CanvasChoice::decide(
-        CanvasChoice::setting(), kGpuByDefault, CanvasChoice::gpuCrashed(), [] {
+        CanvasChoice::setting(), CanvasChoice::gpuByDefault(), CanvasChoice::gpuCrashed(), [&] {
+            asked = true;
 #ifdef SPEEDYNOTE_GPU_CANVAS
             GpuStartGuard::instance().starting();
             return probeGpuDevice();
@@ -51,6 +50,9 @@ CanvasChoice choose()
             return GpuDevice();
 #endif
         });
+    if (asked && choice.backend == CanvasBackend::Cpu) {
+        GpuStartGuard::instance().clear();
+    }
     if (!choice.reason.isEmpty()) {
         qInfo().noquote() << "Canvas on the CPU:" << choice.reason;
     }
@@ -77,6 +79,16 @@ void CanvasChoice::ignoreSettings(bool ignore)
 bool CanvasChoice::gpuBuilt()
 {
 #ifdef SPEEDYNOTE_GPU_CANVAS
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool CanvasChoice::gpuByDefault()
+{
+    // Where it was measured and used
+#if defined(Q_OS_ANDROID) || defined(Q_OS_WIN)
     return true;
 #else
     return false;

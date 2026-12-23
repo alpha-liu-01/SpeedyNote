@@ -177,7 +177,11 @@ QImage OffscreenCanvas::renderFrame(QSize pixels, qreal dpr,
     QRhiReadbackResult readback;
     QRhiResourceUpdateBatch* updates = d->rhi->nextResourceUpdateBatch();
     QRhiReadbackDescription what(d->texture.get());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
     what.setRect(readBack);
+#else
+    Q_UNUSED(readBack);  // the whole picture then, which only takes longer
+#endif
     updates->readBackTexture(what, &readback);
     cb->resourceUpdate(updates);
     d->rhi->endOffscreenFrame();  // waits, so the readback is complete

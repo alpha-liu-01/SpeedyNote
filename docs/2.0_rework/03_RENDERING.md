@@ -89,7 +89,7 @@ map is [`VIEWPORT_ARCHITECTURE.md`](../VIEWPORT_ARCHITECTURE.md). As built:
 
 ## 4. GPU technology choice
 
-**Decided (R3, December 2026): raw QRhi in a `QRhiWidget`.** Needs Qt 6.11 or newer; on
+**Decided (R3, December 2026): raw QRhi in a `QRhiWidget`.** Needs Qt 6.9 or newer; on
 older Qt only the CPU renderer is built.
 
 The read-only canvas (paper, PDF tiles, ink, edgeless tiles) was built on both
@@ -228,22 +228,23 @@ It can ship before any GPU work.
 |---|---|---|
 | Android, iOS | GPU (GLES or Vulkan on Android, Metal on iOS) | CPU, via a settings toggle |
 | macOS | GPU (Metal) | CPU |
-| Windows 10/11 | GPU (D3D12, else D3D11), **opt-in until the W737 tablet passes its check** (R5/R6) | CPU |
+| Windows 10/11 | GPU (D3D12, else D3D11) | CPU |
 | Linux | GPU (GL or Vulkan), opt-in until the beta gate is passed | CPU |
 | HarmonyOS | Decide after testing the Qt 6.12 LTS HarmonyOS port | CPU |
 | Software GL, VMs, Remote Desktop | CPU, by the driver's name (below) | |
 
-At build time, `SPEEDYNOTE_GPU_CANVAS=AUTO` builds the GPU canvas when Qt is 6.11 or newer
+At build time, `SPEEDYNOTE_GPU_CANVAS=AUTO` builds the GPU canvas when Qt is 6.9 or newer
 and has ShaderTools and the private Gui headers. That keeps distro builds on older Qt
-compiling. The Android build script asks for it with `ON`, so an image without
-ShaderTools is an error and not an app without the canvas.
+compiling. The Android script and the Windows installers ask for it with `ON`, so missing
+ShaderTools are an error and not an app without the canvas. The macOS and iPadOS builds
+stay on Qt 6.9.3 for macOS 12 and iPadOS 16; Qt 6.12 needs macOS 14.4 and iPadOS 18.
 
 At run time, `CanvasChoice` decides once, before the first window with a canvas:
 
 1. `SPEEDYNOTE_RENDERER=cpu|gpu`, if set, decides alone.
 2. Else the user's choice in Settings → Tools: Automatic, GPU or CPU. A change takes
-   effect after a restart. **Automatic is still the CPU everywhere**; the defaults in the
-   table come with R6's last step.
+   effect after a restart. **Automatic is the GPU on Android and Windows so far**
+   (`CanvasChoice::gpuByDefault()`), and the CPU elsewhere until it was checked there.
 3. If the GPU canvas crashed while starting, the CPU, until the user asks for the GPU again.
 4. Automatic also takes the CPU where the driver is no real GPU (llvmpipe, SwiftShader,
    Microsoft Basic Render, VMware, VirtualBox; the list is `CanvasChoice::notAGpu()`).
@@ -259,6 +260,10 @@ Two things can still go wrong after that:
 Settings and the DebugOverlay (F10) show the renderer in use, and why it is the CPU if it
 should have been the GPU. In debug and benchmark builds, `SPEEDYNOTE_GPU_FAULT=create` or
 `first-frame` causes the two failures; `--test-canvas-choice` runs through them.
+
+**Windows on ARM:** the x64 build gets no GPU under emulation on a Snapdragon 850, only
+Microsoft's software renderer, so Automatic is the CPU there. Those devices need the
+ARM64 installer.
 
 ## 8. Later and optional
 - **Pen motion prediction.** On Android, `androidx.input.motionprediction`; on

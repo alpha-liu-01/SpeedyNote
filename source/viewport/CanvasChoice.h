@@ -44,6 +44,8 @@ public:
 
     /// Whether this build has the GPU canvas.
     static bool gpuBuilt();
+    /// Whether Auto is the GPU canvas on this platform, given a real GPU.
+    static bool gpuByDefault();
     static Setting setting();
     /// For the next start. Also forgets a crash.
     static void setSetting(Setting setting);
@@ -81,6 +83,8 @@ public:
     void starting();
     /// A frame is about to be drawn, so the one before went well.
     void frame();
+    /// It is not used after all.
+    void clear();
     bool isMarked() const { return m_marked; }
 
     /// Whether the run before this one left its mark. Takes it away.
@@ -89,7 +93,6 @@ public:
 private:
     GpuStartGuard();
     void mark();
-    void clear();
 
     QTimer m_timer;
     int m_frames = 0;

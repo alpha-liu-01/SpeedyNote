@@ -176,7 +176,15 @@ private:
             return !r.crashed && r.canvas.startsWith(QLatin1String("CPU"));
         };
 
-        Run run = start(folder.path(), "gpu");
+        Run run = start(folder.path(), "auto");
+        if (!CanvasChoice::gpuByDefault()) {
+            check(isCpu(run) && !run.marked, "automatic is the CPU here");
+        } else {  // see the line above for which it was
+            check(isGpu(run) ? run.marked
+                             : isCpu(run) && !run.marked && run.canvas.contains(QLatin1String("GPU")),
+                  "automatic is the GPU, or the CPU where there is no real one");
+        }
+        run = start(folder.path(), "gpu");
         check(isGpu(run) && run.marked, "with the setting on GPU it starts there, marked");
         check(!run.markedAtEnd && !run.notice, "and the mark is gone after 60 frames");
         run = start(folder.path(), "few");
@@ -211,6 +219,8 @@ private:
         CanvasChoice::ignoreSettings(false);
         if (child == "gpu") {
             CanvasChoice::setSetting(CanvasChoice::Setting::Gpu);
+        } else if (child == "auto") {
+            CanvasChoice::setSetting(CanvasChoice::Setting::Auto);
         } else if (child == "again") {
             CanvasChoice::tryGpuAgain();
         }

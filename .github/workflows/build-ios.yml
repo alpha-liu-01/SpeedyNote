@@ -37,7 +37,8 @@ jobs:
       # --autodesktop installs the parallel host Qt (required to cross-compile,
       # since moc/rcc must run natively) and sets QT_HOST_PATH.
       #
-      # No `modules:` is requested. Qt SVG, Qt Tools and Qt Translations are
+      # Only qtshadertools is requested in `modules:`; it compiles the GPU
+      # canvas's shaders. Qt SVG, Qt Tools and Qt Translations are
       # essentials bundled in the Qt 6 base archives, and naming a module that
       # aqtinstall does not recognise is a hard error. The verification step
       # below asserts they actually arrived instead of assuming it.
@@ -49,6 +50,7 @@ jobs:
           host: mac
           target: ios
           dir: /Users/runner
+          modules: qtshadertools
           extra: '--autodesktop'
           cache: true
           cache-key-prefix: qt-ios-${{ env.QT_VERSION }}
@@ -89,6 +91,14 @@ jobs:
             exit 1
           fi
           echo "OK: Qt6Svg present"
+
+          # Without it CMake leaves the GPU canvas out, with only a status line.
+          # The package belongs to the target's Qt, the compiler to the host's.
+          if [ ! -d "${QT_IOS}/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${QT_HOST}/bin/qsb" ]; then
+            echo "ERROR: Qt ShaderTools not found in both Qt installs."
+            exit 1
+          fi
+          echo "OK: Qt6ShaderTools present"
 
           # Qt's own catalogs get embedded into the binary via the generated
           # qt_translations.qrc (CMakeLists.txt, "Mobile builds: embed

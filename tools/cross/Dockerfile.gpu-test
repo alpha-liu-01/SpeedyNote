@@ -1,7 +1,7 @@
 # Headless GPU test image (R3.4): builds SpeedyNote for x86_64 against Qt 6.12
 # and runs --test-gpu-golden on Mesa's software drivers
 # (llvmpipe for OpenGL under Xvfb, lavapipe for Vulkan). For hosts whose own Qt
-# is older than 6.11 or lacks the private Gui headers.
+# is older than 6.9 or lacks the private Gui headers.
 #
 #   tools/cross/cross.sh image         the base image, first
 #   tools/cross/cross.sh gpu-test      build this image, SpeedyNote and run the suite

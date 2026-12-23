@@ -50,7 +50,7 @@ Install via the Qt Online Installer (select the "iOS" component under Qt 6.9.3),
 
 ```bash
 pip install aqtinstall
-aqt install-qt mac ios 6.9.3
+aqt install-qt mac ios 6.9.3 --autodesktop -m qtshadertools   # ShaderTools: for the GPU canvas
 ```
 
 ---

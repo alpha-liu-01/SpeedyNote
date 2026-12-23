@@ -52,7 +52,8 @@ jobs:
       # limit. SpeedyNote needs only Core, Gui, Widgets, Concurrent, Xml,
       # Network and Svg.
       #
-      # No `modules:` is requested. Qt Svg, Qt Tools and Qt Translations are
+      # Only qtshadertools is requested in `modules:`; it compiles the GPU
+      # canvas's shaders. Qt Svg, Qt Tools and Qt Translations are
       # essentials bundled in the Qt 6 desktop base archives, and naming a
       # module aqtinstall does not recognise is a hard error. The verification
       # step below asserts they actually arrived instead of assuming it.
@@ -66,6 +67,7 @@ jobs:
           version: ${{ env.QT_VERSION }}
           host: mac
           target: desktop
+          modules: qtshadertools
           cache: true
           cache-key-prefix: qt-macos-${{ env.QT_VERSION }}-${{ matrix.arch }}
 
@@ -101,6 +103,13 @@ jobs:
             exit 1
           fi
           echo "OK: Qt6Svg present"
+
+          # Without it CMake leaves the GPU canvas out, with only a status line.
+          if [ ! -d "${QT_ROOT_DIR}/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${QT_ROOT_DIR}/bin/qsb" ]; then
+            echo "ERROR: Qt ShaderTools not found in the Qt install."
+            exit 1
+          fi
+          echo "OK: Qt6ShaderTools present"
 
           # Qt's own catalogs supply the standard dialog button strings.
           # Missing ones only degrade the UI, so warn rather than fail.

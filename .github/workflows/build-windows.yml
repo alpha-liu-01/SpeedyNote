@@ -35,6 +35,7 @@ jobs:
             mingw-w64-clang-x86_64-qt6-base
             mingw-w64-clang-x86_64-qt6-tools
             mingw-w64-clang-x86_64-qt6-svg
+            mingw-w64-clang-x86_64-qt6-shadertools
             mingw-w64-clang-x86_64-qt6-translations
             mingw-w64-clang-x86_64-mupdf
             mingw-w64-clang-x86_64-ntldd
@@ -107,6 +108,7 @@ jobs:
             "-DCMAKE_MAKE_PROGRAM=mingw32-make",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DENABLE_DEBUG_OUTPUT=OFF",
+            "-DSPEEDYNOTE_GPU_CANVAS=ON",
             "-DQT_PATH=$toolchainPath"
           )
           
@@ -315,6 +317,7 @@ jobs:
             mingw-w64-clang-aarch64-qt6-base
             mingw-w64-clang-aarch64-qt6-tools
             mingw-w64-clang-aarch64-qt6-svg
+            mingw-w64-clang-aarch64-qt6-shadertools
             mingw-w64-clang-aarch64-qt6-translations
             mingw-w64-clang-aarch64-mupdf
             mingw-w64-clang-aarch64-ntldd
@@ -404,6 +407,7 @@ jobs:
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_SYSTEM_PROCESSOR=arm64",
             "-DENABLE_DEBUG_OUTPUT=OFF",
+            "-DSPEEDYNOTE_GPU_CANVAS=ON",
             "-DQT_PATH=$toolchainPathFwd"
           )
 

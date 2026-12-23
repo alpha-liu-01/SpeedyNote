@@ -27,7 +27,7 @@ Install these packages:
 pacman -S mingw-w64-clang-x86_64-toolchain mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-pkgconf
 
 # Qt6
-pacman -S mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-tools mingw-w64-clang-x86_64-qt6-declarative mingw-w64-clang-x86_64-qt6-translations mingw-w64-clang-x86_64-qt6-svg
+pacman -S mingw-w64-clang-x86_64-qt6-base mingw-w64-clang-x86_64-qt6-tools mingw-w64-clang-x86_64-qt6-declarative mingw-w64-clang-x86_64-qt6-translations mingw-w64-clang-x86_64-qt6-svg mingw-w64-clang-x86_64-qt6-shadertools
 
 # OCR (Windows Ink handwriting recognition, required for 64-bit builds)
 pacman -S mingw-w64-clang-x86_64-cppwinrt
