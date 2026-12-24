@@ -407,6 +407,12 @@ void ControlPanelDialog::applyChanges()
             CanvasChoice::setSetting(renderer);
         }
     }
+    if (canvasRateCombo) {
+        const auto rate = static_cast<CanvasChoice::Rate>(canvasRateCombo->currentData().toInt());
+        if (rate != CanvasChoice::rateSetting()) {
+            CanvasChoice::setRateSetting(rate);
+        }
+    }
 
     if (ocrCjkGridModeCheck)
         settings.setValue("ocrCjkGridMode", ocrCjkGridModeCheck->isChecked());
@@ -1212,6 +1218,16 @@ void ControlPanelDialog::createToolsTab()
             canvasRendererCombo->findData(int(CanvasChoice::setting())));
         canvasLayout->addRow(tr("Draw pages with:"), canvasRendererCombo);
 
+        canvasRateCombo = new QComboBox(canvasGroup);
+        using Rate = CanvasChoice::Rate;
+        canvasRateCombo->addItem(tr("Automatic"), int(Rate::Auto));
+        canvasRateCombo->addItem(tr("Once per screen refresh"), int(Rate::Once));
+        canvasRateCombo->addItem(tr("Twice per screen refresh"), int(Rate::Twice));
+        canvasRateCombo->setCurrentIndex(
+            canvasRateCombo->findData(int(CanvasChoice::rateSetting())));
+        canvasRateCombo->setEnabled(CanvasChoice::canPaintTwice());
+        canvasLayout->addRow(tr("GPU drawing rate:"), canvasRateCombo);
+
         const DocumentViewport *viewport =
             mainWindowRef ? mainWindowRef->currentViewport() : nullptr;
         QLabel *canvasHint = new QLabel(canvasGroup);
@@ -1219,7 +1235,9 @@ void ControlPanelDialog::createToolsTab()
                                      : QString();
         canvasHint->setText((now + QLatin1Char(' ')
                              + tr("The GPU is usually smoother; choose the CPU if pages look "
-                                  "wrong. A change takes effect after restarting "
+                                  "wrong. Drawing twice per refresh follows the pen more "
+                                  "closely on a fast enough GPU, but can use more battery. A "
+                                  "change takes effect after restarting "
                                   "SpeedyNote.")).trimmed());
         canvasHint->setWordWrap(true);
         canvasHint->setStyleSheet("color: gray; font-size: 11px;");

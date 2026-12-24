@@ -4,6 +4,8 @@
 
 #include "FramePacer.h"
 
+#include "../CanvasChoice.h"
+
 #include <QCoreApplication>
 #include <QEvent>
 #include <QGuiApplication>
@@ -123,7 +125,7 @@ void FramePacer::update()
     m_posted = m_held = false;
     // Ours and Qt's may both be in the queue
     QCoreApplication::removePostedEvents(m_window, QEvent::UpdateRequest);
-    if (m_paced) {
+    if (m_paced || capped()) {
         m_inFlight = true;
         QMetaObject::invokeMethod(this, [this] { framePainted(); }, Qt::QueuedConnection);
     }
@@ -146,21 +148,30 @@ void FramePacer::update()
     m_updating = false;
 }
 
+/// The swap doesn't wait (GpuCanvasSurface chose that), so the pacer has to.
+bool FramePacer::capped() const
+{
+    return m_handle && m_handle->requestedFormat().swapInterval() == 0
+        && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+}
+
 /// Runs once an update has painted and swapped, and asks to be told when the
 /// compositor wants the next frame. With nothing swapped, that is right away.
-/// On Windows nobody asks; a timer takes that part.
+/// On Windows, and where the swap doesn't wait, nobody asks; a timer takes that part.
 void FramePacer::framePainted()
 {
     if (!m_handle || !m_inFlight) {
         return;
     }
-    if (onWindows()) {
+    if (onWindows() || capped()) {
         const QScreen* screen = m_handle->screen();
         const double hz = screen ? screen->refreshRate() : 60.0;
         const double refreshMs = 1000.0 / (hz < 1.0 ? 60.0 : hz);
         int wait = 0;
-        if (m_handle->requestedFormat().swapInterval() == 0) {  // GpuCanvasSurface chose that
-            wait = m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6, FrameCap::periodMs(refreshMs));
+        if (capped()) {
+            const bool twice = CanvasChoice::rate() == CanvasChoice::Rate::Twice;
+            wait = m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6,
+                                     twice ? refreshMs / 2.0 : FrameCap::periodMs(refreshMs));
         } else if (lateStartAllowed()) {
             wait = m_waitAfterFrame.waitMs(refreshMs);
         }

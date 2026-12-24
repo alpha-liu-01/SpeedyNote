@@ -208,6 +208,16 @@ private:
         check(isCpu(run) && !run.notice, "so is the one after, without telling again");
         run = start(folder.path(), "again");
         check(isGpu(run), "until the user asks for the GPU again");
+
+        // How often it paints
+        using Rate = CanvasChoice::Rate;
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, folder.path());
+        bool kept = CanvasChoice::rateSetting() == Rate::Auto;
+        for (Rate rate : {Rate::Once, Rate::Twice, Rate::Auto}) {
+            CanvasChoice::setRateSetting(rate);
+            kept = kept && CanvasChoice::rateSetting() == rate;
+        }
+        check(kept, "the drawing rate is automatic unless the user chooses one");
     }
 
     /// One start: a window with a canvas, as MainWindow makes it.

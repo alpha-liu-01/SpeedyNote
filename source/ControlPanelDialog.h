@@ -87,6 +87,7 @@ private:
     QCheckBox *ocrCjkGridModeCheck = nullptr;
     QComboBox *eraserUndoGroupingCombo = nullptr;
     QComboBox *canvasRendererCombo = nullptr;  // null in builds without the GPU canvas
+    QComboBox *canvasRateCombo = nullptr;      // the same
     void createToolsTab();
 
     // === Theme tab ===

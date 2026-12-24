@@ -6,6 +6,8 @@
 
 #include "GpuCanvasWindow.h"
 
+#include "../CanvasChoice.h"
+
 #include <QOffscreenSurface>
 
 #include <memory>
@@ -85,7 +87,10 @@ bool useDirect3D12()
 {
     static const bool use = [] {
         const QString asked = qEnvironmentVariable("SPEEDYNOTE_GPU_API").trimmed().toLower();
-        return asked != QLatin1String("d3d11") && direct3D12Device().found
+        // One frame per refresh queues up with Direct3D 12 and shows input 55 ms late;
+        // Direct3D 11 with WaitAfterFrame takes 33.
+        return asked != QLatin1String("d3d11")
+            && CanvasChoice::rate() != CanvasChoice::Rate::Once && direct3D12Device().found
             && !direct3D12Device().cpu;
     }();
     return use;

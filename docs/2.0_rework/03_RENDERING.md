@@ -222,6 +222,15 @@ It can ship before any GPU work.
   often than the screen refreshes makes input newer: twice the refresh rate, or the same from 120 Hz up
   (`FrameCap`). Where Direct3D 12 can't draw a frame the canvas uses Direct3D 11, one frame per refresh, painted late.
   That includes Windows 10 1809 (LTSC 2019): Qt needs a newer Direct3D 12 than it has.
+- **Once or twice per refresh (R6, `CanvasChoice::Rate`).** Painting twice per refresh makes input
+  newer, but only where the GPU has the time: on an N4000 the pen lags 22 ms instead of 33, while a
+  Mali-T860 loses frames and lags 13-34 ms more. So on Wayland, Automatic starts with one frame per
+  refresh and tries two after 120 without a miss. Three misses close together end it, and each
+  new try waits four times as long (`DoubleRate`). On Windows, Automatic is what the paragraph above
+  says; on X11, macOS and Android it is once, until someone measures it there. The user can set
+  either in Settings → Tools; `SPEEDYNOTE_FRAME_RATE=auto|once|twice` goes first. Once on Windows
+  means Direct3D 11, because Direct3D 12 queues frames then (55 ms of lag instead of 33). Twice does
+  nothing with Direct3D 11, and iPadOS can't do it at all: Metal shows every frame there.
 
 ## 7. Backend selection and fallback
 

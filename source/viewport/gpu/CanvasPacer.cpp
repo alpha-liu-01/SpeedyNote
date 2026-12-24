@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QHash>
 #include <QWidget>
 
@@ -18,6 +19,17 @@ bool allowed(const char* variable)
     return qEnvironmentVariable(variable) != QLatin1String("0");
 }
 
+CanvasChoice::Rate rate()
+{
+    using Rate = CanvasChoice::Rate;
+    const Rate rate = CanvasChoice::rate();
+    // Elsewhere nobody has measured it yet, and Android asks for frames at every
+    // refresh, whether it has shown the last one or not.
+    return rate == Rate::Auto
+                && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
+        ? Rate::Once : rate;
+}
+
 } // namespace
 
 std::shared_ptr<CanvasPacer> CanvasPacer::of(const QWidget* window)
@@ -27,21 +39,29 @@ std::shared_ptr<CanvasPacer> CanvasPacer::of(const QWidget* window)
     std::shared_ptr<CanvasPacer> pacer = pacers.value(window).lock();
     if (!pacer) {
         pacer = std::make_shared<CanvasPacer>(allowed("SPEEDYNOTE_FRAME_PACING"),
-                                              allowed("SPEEDYNOTE_LATE_START"));
+                                              allowed("SPEEDYNOTE_LATE_START"), rate());
         pacers.insert(window, pacer);
     }
     return pacer;
 }
 
-CanvasPacer::CanvasPacer(bool paced, bool late)
+CanvasPacer::CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate)
     : m_paced(paced)
     , m_late(paced && late)
+    , m_rate(rate)
 {
+    m_clock.start();
     m_wait.setSingleShot(true);
     m_wait.setTimerType(Qt::PreciseTimer);
     connect(&m_wait, &QTimer::timeout, this, [this] { paint(); });
     m_watchdog.setInterval(kLostMs);
     connect(&m_watchdog, &QTimer::timeout, this, [this] { lookForLost(); });
+}
+
+bool CanvasPacer::paintsTwice() const
+{
+    return m_rate == CanvasChoice::Rate::Twice
+        || (m_rate == CanvasChoice::Rate::Auto && m_doubleRate.on());
 }
 
 void CanvasPacer::request(Canvas* canvas)
@@ -75,6 +95,8 @@ bool CanvasPacer::event(QEvent* event)
 
 void CanvasPacer::paint()
 {
+    const bool twice = m_paced && paintsTwice();
+    double refreshMs = 0.0;
     const QVector<Canvas*> canvases = m_canvases;
     for (Canvas* canvas : canvases) {
         // One can go while another paints
@@ -95,14 +117,26 @@ void CanvasPacer::paint()
             }
             continue;
         }
-        canvas->m_handedOver.start();
-        if (!m_watchdog.isActive()) {
+        if (twice) {
+            canvas->m_inFlight = false;
+            refreshMs = canvas->refreshMs();
+        } else if (!m_watchdog.isActive()) {
             m_watchdog.start();
+        }
+        if (!twice || !canvas->m_waiting) {
+            canvas->m_handedOver.start();
         }
         if (!canvas->m_waiting) {
             canvas->m_waiting = true;
             canvas->waitForCompositor();
+        } else if (!twice) {
+            canvas->m_outdated = true;  // from when there were two per refresh
         }
+    }
+    if (refreshMs > 0.0) {
+        const double periodMs = m_rate == CanvasChoice::Rate::Twice ? refreshMs / 2.0
+                                                                   : FrameCap::periodMs(refreshMs);
+        m_wait.start(m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6, periodMs));
     }
 }
 
@@ -123,12 +157,26 @@ void CanvasPacer::asked(Canvas* canvas)
         return;
     }
     canvas->m_inFlight = false;
+    const double refreshMs = canvas->refreshMs();
+    if (paintsTwice()) {
+        // Input can come less often than frames may, so what counts is not the time
+        // between two answers but how long the first frame after the last one took.
+        m_doubleRate.refreshed(canvas->m_handedOver.nsecsElapsed() / 1.0e6 > 1.5 * refreshMs);
+        canvas->m_since.invalidate();
+        if (canvas->m_wanted && !m_wait.isActive()) {
+            paintSoon();
+        }
+        return;
+    }
     if (!canvas->m_wanted) {
         canvas->m_since.invalidate();  // the next frame starts whenever something changes
         return;
     }
+    if (canvas->m_since.isValid() && FrameCap::isSlow(refreshMs)) {
+        m_doubleRate.refreshed(canvas->m_since.nsecsElapsed() / 1.0e6 > 1.5 * refreshMs);
+    }
     if (m_late && canvas->m_since.isValid()) {
-        m_lateStart.frameShown(canvas->m_since.nsecsElapsed() / 1.0e6, canvas->refreshMs());
+        m_lateStart.frameShown(canvas->m_since.nsecsElapsed() / 1.0e6, refreshMs);
     }
     canvas->m_since.start();
     if (m_wait.isActive()) {

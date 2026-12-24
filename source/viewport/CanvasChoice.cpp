@@ -18,6 +18,7 @@
 namespace {
 
 const QString kSetting = QStringLiteral("display/canvasRenderer");  // auto, gpu, cpu
+const QString kRate = QStringLiteral("display/canvasFrameRate");    // auto, once, twice
 const QString kStarting = QStringLiteral("canvas/gpuStarting");
 const QString kCrashed = QStringLiteral("canvas/gpuCrashed");
 const QString kNotice = QStringLiteral("canvas/gpuCrashNotice");
@@ -27,6 +28,13 @@ bool s_ignoreSettings = false;
 QSettings settings()
 {
     return QSettings(QStringLiteral("SpeedyNote"), QStringLiteral("App"));
+}
+
+CanvasChoice::Rate rateNamed(const QString& name)
+{
+    return name == QLatin1String("once")  ? CanvasChoice::Rate::Once
+         : name == QLatin1String("twice") ? CanvasChoice::Rate::Twice
+                                          : CanvasChoice::Rate::Auto;
 }
 
 CanvasChoice choose()
@@ -109,6 +117,42 @@ void CanvasChoice::setSetting(Setting setting)
                                   : setting == Setting::Cpu ? QStringLiteral("cpu")
                                                             : QStringLiteral("auto"));
     tryGpuAgain();
+}
+
+CanvasChoice::Rate CanvasChoice::rate()
+{
+    static const Rate rate = [] {
+        if (!canPaintTwice()) {
+            return Rate::Once;
+        }
+        const QString asked = qEnvironmentVariable("SPEEDYNOTE_FRAME_RATE").trimmed().toLower();
+        if (!asked.isEmpty()) {
+            return rateNamed(asked);
+        }
+        return s_ignoreSettings ? Rate::Auto : rateSetting();
+    }();
+    return rate;
+}
+
+bool CanvasChoice::canPaintTwice()
+{
+#ifdef Q_OS_IOS
+    return false;  // Metal shows every frame there, one per refresh
+#else
+    return true;
+#endif
+}
+
+CanvasChoice::Rate CanvasChoice::rateSetting()
+{
+    return rateNamed(settings().value(kRate).toString());
+}
+
+void CanvasChoice::setRateSetting(Rate rate)
+{
+    settings().setValue(kRate, rate == Rate::Once    ? QStringLiteral("once")
+                               : rate == Rate::Twice ? QStringLiteral("twice")
+                                                     : QStringLiteral("auto"));
 }
 
 bool CanvasChoice::gpuCrashed()

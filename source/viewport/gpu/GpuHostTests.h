@@ -1596,6 +1596,7 @@ private:
         int frames = 0;
         int waits = 0;
         bool visible = true;
+        double refresh = 1000.0 / 60;  ///< Between refreshes
         std::function<void()> onPaint;
         bool paintFrame() override
         {
@@ -1606,7 +1607,7 @@ private:
             return visible;
         }
         void waitForCompositor() override { ++waits; }
-        double refreshMs() const override { return 1000.0 / 60; }
+        double refreshMs() const override { return refresh; }
     };
 
     static void testPacer()
@@ -1679,11 +1680,76 @@ private:
         soon();
         check(a.frames + b.frames == both + 1, "one can go while another paints");
 
+        testPacingTwice();
+
         QWidget one;
         QWidget two;
         check(CanvasPacer::of(&one) != CanvasPacer::of(&two), "windows have their own");
         const auto shared = CanvasPacer::of(&one);
         check(shared == CanvasPacer::of(&one), "and all canvases of one share it");
+    }
+
+    /// Something moves all the time, and the compositor answers every @p answerMs.
+    /// Returns the frames per answer.
+    static double pacedFor(CanvasPacer& pacer, FakeCanvas& canvas, int answers, double answerMs)
+    {
+        const int before = canvas.frames;
+        canvas.onPaint = [&] { pacer.request(&canvas); };  // something always moves
+        pacer.request(&canvas);
+        QElapsedTimer t;
+        t.start();
+        for (int i = 1; i <= answers; ++i) {
+            while (t.nsecsElapsed() / 1.0e6 < i * answerMs) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+            }
+            pacer.asked(&canvas);
+        }
+        canvas.onPaint = nullptr;
+        pump(40);
+        pacer.asked(&canvas);
+        pump(20);
+        pacer.asked(&canvas);
+        return double(canvas.frames - before) / answers;
+    }
+
+    static void testPacingTwice()
+    {
+        using Rate = CanvasChoice::Rate;
+        constexpr double refresh = 1000.0 / 60;
+        {
+            CanvasPacer pacer(true, false, Rate::Twice);
+            FakeCanvas a;
+            pacer.add(&a);
+            const double rate = pacedFor(pacer, a, 40, refresh);
+            const int frames = a.frames;
+            pump(100);
+            check(rate > 1.7 && rate < 2.3 && a.frames == frames,
+                  "twice: two frames per refresh, and none at rest");
+            if (rate <= 1.7 || rate >= 2.3) {
+                printf("       %.2f\n", rate);
+            }
+        }
+        {
+            CanvasPacer pacer(true, false, Rate::Once);
+            FakeCanvas a;
+            pacer.add(&a);
+            pacedFor(pacer, a, DoubleRate::kSteadyFrames + 20, 2.0);
+            check(!pacer.paintsTwice(), "once stays once");
+        }
+        CanvasPacer pacer(true, false, Rate::Auto);
+        FakeCanvas a;
+        pacer.add(&a);
+        const double first = pacedFor(pacer, a, 20, refresh);
+        pacedFor(pacer, a, DoubleRate::kSteadyFrames + 20, 2.0);
+        const bool on = pacer.paintsTwice();
+        const double then = pacedFor(pacer, a, 40, refresh);
+        check(first < 1.3 && on && then > 1.7, "automatic: once, and twice when that goes well");
+        printf("       %.2f, then %.2f frames per refresh\n", first, then);
+        pacedFor(pacer, a, 8, 2.5 * refresh);
+        check(!pacer.paintsTwice(), "until the compositor misses refreshes");
+        a.refresh = 1000.0 / 144;
+        pacedFor(pacer, a, 6 * DoubleRate::kSteadyFrames, 1.0);
+        check(!pacer.paintsTwice(), "never on a fast screen");
     }
 
     static void testOwnSurface()
@@ -1755,10 +1821,15 @@ private:
         const QImage top = surfaceFrame(*view[0]);
         bar->setFraction(1.0);
         const QImage bottom = surfaceFrame(*view[0]);
-        // It lets the page through, so both places are on the page
+        // It lets through what is behind, page or background, so each place is compared
+        // with itself and with what is next to the bar
         const QColor seen[] = {at(top, QPointF(108, 80)), at(top, QPointF(108, 320)),
                                at(bottom, QPointF(108, 80)), at(bottom, QPointF(108, 320))};
-        const bool drawn = seen[0] == seen[3] && seen[0] != seen[1] && seen[1] == seen[2];
+        const auto darker = [](const QColor& a, const QColor& b) {
+            return a.lightness() + 8 < b.lightness();
+        };
+        const bool drawn = darker(seen[0], seen[2]) && darker(seen[2], at(bottom, QPointF(90, 80)))
+            && darker(seen[3], seen[1]) && darker(seen[1], at(top, QPointF(90, 320)));
         check(drawn, "the canvas draws a scroll bar where it is");
         if (!drawn) {
             printf("       top %s %s, bottom %s %s\n", qPrintable(seen[0].name()),
@@ -1848,6 +1919,42 @@ private:
             waited += gesture >= 2 && slow.waitMs() > 0;
         }
         check(waited == 0, "a device that keeps missing frames stops trying");
+
+        // Twice per refresh
+        constexpr int tries = DoubleRate::kSteadyFrames;
+        const auto refreshes = [](DoubleRate& r, int count, int missEvery = 0) {
+            int twice = 0;
+            for (int i = 1; i <= count; ++i) {
+                r.refreshed(missEvery && i % missEvery == 0);
+                twice += r.on() ? 1 : 0;
+            }
+            return twice;
+        };
+        DoubleRate d;
+        refreshes(d, tries - 1);
+        const bool soon = d.on();
+        refreshes(d, 1);
+        check(!soon && d.on(), "two frames per refresh after a while without a miss");
+        check(refreshes(d, 2000, 50) == 2000, "now and then a miss does no harm");
+        refreshes(d, 100);
+        refreshes(d, 4, 2);
+        const bool two = d.on();
+        refreshes(d, 2, 2);
+        check(two && !d.on(), "three close together end it");
+        refreshes(d, 4 * tries - 1);
+        const bool sooner = d.on();
+        refreshes(d, 1);
+        check(!sooner && d.on(), "and the next try takes longer");
+        // As on a slow GPU: fine as long as there is one frame, every other refresh
+        // missed as soon as there are two. Ten minutes of movement.
+        DoubleRate acer;
+        int bad = 0;
+        for (int i = 0; i < 36000; ++i) {
+            bad += acer.on() ? 1 : 0;
+            acer.refreshed(acer.on() && i % 2 == 0);
+        }
+        check(bad > 0 && bad < 80, "a device without the time for it hardly notices the tries");
+        printf("       %d of 36000 refreshes\n", bad);
 
         // Windows
         WaitAfterFrame w;

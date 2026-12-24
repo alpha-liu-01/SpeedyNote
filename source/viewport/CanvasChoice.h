@@ -13,6 +13,8 @@
 // Neither gets the GPU after it crashed there (GpuStartGuard), until the user asks
 // for it again. Whatever is chosen here, a viewport whose GPU canvas can't start
 // goes on with the CPU by itself (CanvasSurface::onFailed).
+//
+// Also how often the GPU canvas paints while something moves (Rate).
 // ============================================================================
 
 #include "CanvasSurface.h"
@@ -49,6 +51,17 @@ public:
     static Setting setting();
     /// For the next start. Also forgets a crash.
     static void setSetting(Setting setting);
+
+    /// Frames per refresh of the screen. Two show newer input where the GPU has the
+    /// time, and cost frames where it hasn't. Auto: two with Direct3D 12 (below 120 Hz), on Wayland
+    /// when it turns out to go well (DoubleRate), one elsewhere.
+    enum class Rate { Auto, Once, Twice };
+    /// This run's: SPEEDYNOTE_FRAME_RATE=auto|once|twice if set, else the setting.
+    static Rate rate();
+    /// Whether the platform can show the second frame instead of the first.
+    static bool canPaintTwice();
+    static Rate rateSetting();
+    static void setRateSetting(Rate rate);  ///< For the next start
 
     /// The GPU canvas crashed, and is not used until setSetting() or tryGpuAgain().
     static bool gpuCrashed();

@@ -53,6 +53,51 @@ private:
     int m_needed = kSteadyFrames;
 };
 
+/// Whether to paint twice per refresh on Wayland (R6). The second frame replaces the
+/// first before the compositor takes it, so what is shown is newer: 5-11 ms on a
+/// tablet with an Intel N4000. But a GPU without the time for it misses refreshes and
+/// shows older frames: on a Mali-T860, 35-44 fps instead of 48-57. As with LateStart,
+/// the only way to tell is to try: after a good while without a miss, and until some
+/// come close together. Every failed try makes that while longer.
+class DoubleRate {
+public:
+    static constexpr int kSteadyFrames = 120;      ///< Without a miss, before a try
+    static constexpr int kMaxSteadyFrames = 7680;  ///< The same after many failed tries
+    static constexpr int kMisses = 3;              ///< Within kWithin frames, end it
+    static constexpr int kWithin = 40;
+
+    bool on() const { return m_on; }
+
+    /// A refresh came, and it was the first after the frame (@p missed: it was not).
+    void refreshed(bool missed)
+    {
+        if (!m_on) {
+            m_steady = missed ? 0 : m_steady + 1;
+            if (m_steady >= m_needed) {
+                m_on = true;
+                m_steady = m_recent = 0;
+            }
+            return;
+        }
+        // Each miss counts for the next kWithin frames, about
+        m_recent = missed ? m_recent + kWithin : qMax(0, m_recent - 1);
+        if (m_recent > (kMisses - 1) * kWithin) {
+            m_on = false;
+            m_steady = 0;
+            m_needed = qMin(4 * m_needed, kMaxSteadyFrames);
+        } else if (++m_steady >= kMaxSteadyFrames) {
+            m_steady = 0;
+            m_needed = kSteadyFrames;  // what went wrong before is over
+        }
+    }
+
+private:
+    bool m_on = false;
+    int m_steady = 0;
+    int m_needed = kSteadyFrames;
+    int m_recent = 0;
+};
+
 /// On Windows no compositor asks for frames and misses can't be seen. With
 /// Direct3D 11 a frame that is handed over first waits for the screen, and then for
 /// the next picture of the screen: with one frame in the queue (GpuCanvasSurface) a
@@ -76,16 +121,17 @@ private:
     double m_paintMs = 0.0;  ///< The longest lately
 };
 
-/// With Direct3D 12 frames wait for nothing: a new one replaces the one that is
-/// about to be shown. Painting more often than the screen shows then makes what it
-/// shows newer. This keeps that to a useful rate.
+/// Where frames wait for nothing (Direct3D 12, Wayland), a new one replaces the one
+/// that is about to be shown. Painting more often than the screen shows then makes
+/// what it shows newer. This keeps that to a useful rate.
 class FrameCap {
 public:
     /// Twice the screen's rate, or the same where that is fast already.
     static double periodMs(double refreshMs)
     {
-        return refreshMs > 1000.0 / 119.0 ? refreshMs / 2.0 : refreshMs;
+        return isSlow(refreshMs) ? refreshMs / 2.0 : refreshMs;
     }
+    static bool isSlow(double refreshMs) { return refreshMs > 1000.0 / 119.0; }
 
     /// After a frame, @p nowMs on any clock: how long until the next may be painted.
     /// Whole milliseconds, but the rate is right on average.

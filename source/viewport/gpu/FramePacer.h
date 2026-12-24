@@ -18,6 +18,8 @@
 //    On Windows with Direct3D 12 the swap doesn't wait at all, and the pacer lets up
 //    to twice as many frames through as the screen shows (FrameCap). With Direct3D 11
 //    the swap goes on waiting, but painting starts later (WaitAfterFrame).
+//    With CanvasChoice::Rate::Twice the swap doesn't wait on X11 and macOS either.
+//    Once per refresh on Windows is Direct3D 11 (useDirect3D12()).
 //    SPEEDYNOTE_FRAME_PACING=0 turns it off, for comparison.
 //    Where frames are ready with time to spare, painting on Wayland also waits a few
 //    milliseconds after the compositor asked (LateStart), so that it shows newer
@@ -58,6 +60,7 @@ protected:
 private:
     explicit FramePacer(QWidget* window);
     void update();
+    bool capped() const;
     void framePainted();
     void giveUp();
     void frameTaken();
@@ -78,7 +81,7 @@ private:
     QTimer m_watchdog;        ///< A hidden window gets no frame callbacks
     LateStart m_lateStart;            ///< Wayland
     WaitAfterFrame m_waitAfterFrame;  ///< Windows, Direct3D 11
-    FrameCap m_frameCap;              ///< Windows, Direct3D 12
+    FrameCap m_frameCap;              ///< Where the swap doesn't wait
     QElapsedTimer m_clock;
     QTimer m_wait;            ///< Between the compositor asking and painting
     QElapsedTimer m_asked;    ///< Since it last asked; invalid if this frame didn't wait for that

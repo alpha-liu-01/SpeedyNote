@@ -10,7 +10,7 @@
 const GpuDevice& probeGpuDevice();
 
 #ifdef Q_OS_WIN
-/// SPEEDYNOTE_GPU_API=d3d11 or d3d12; otherwise Direct3D 12 where there is a real
+/// Unless SPEEDYNOTE_GPU_API=d3d11 or CanvasChoice::Rate::Once: where there is a real
 /// device for it. Qt itself would go on with a software one.
 bool useDirect3D12();
 #endif

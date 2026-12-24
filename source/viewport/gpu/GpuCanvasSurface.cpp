@@ -7,11 +7,25 @@
 #include "FramePacer.h"
 #include "GpuDevice.h"
 
-#ifdef Q_OS_WIN
+#include "../CanvasChoice.h"
+
+#include <QGuiApplication>
 #include <QSurfaceFormat>
-#endif
 
 #include <rhi/qrhi.h>
+
+namespace {
+
+/// A frame then replaces the one waiting for the screen instead of queueing behind it.
+/// FramePacer keeps the rate.
+void swapWithoutWaiting()
+{
+    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+    format.setSwapInterval(0);
+    QSurfaceFormat::setDefaultFormat(format);
+}
+
+} // namespace
 
 GpuCanvasSurface::GpuCanvasSurface(QWidget* parent)
     : QRhiWidget(parent)
@@ -20,13 +34,15 @@ GpuCanvasSurface::GpuCanvasSurface(QWidget* parent)
     // Before the window is made: Qt reads all of this when it makes it.
     if (useDirect3D12()) {
         setApi(Api::Direct3D12);
-        // A frame then replaces the one waiting for the screen instead of queueing
-        // behind it. Qt's Direct3D 11 can't do that: it has two buffers, not three.
-        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-        format.setSwapInterval(0);
-        QSurfaceFormat::setDefaultFormat(format);
+        swapWithoutWaiting();  // Qt's Direct3D 11 can't: it has two buffers, not three
     } else if (!qEnvironmentVariableIsSet("QT_D3D_MAX_FRAME_LATENCY")) {
         qputenv("QT_D3D_MAX_FRAME_LATENCY", "1");  // two by default, a refresh more lag
+    }
+#else
+    const QString platform = QGuiApplication::platformName();
+    if (CanvasChoice::rate() == CanvasChoice::Rate::Twice
+        && (platform == QLatin1String("xcb") || platform == QLatin1String("cocoa"))) {
+        swapWithoutWaiting();
     }
 #endif
     // It covers the host, so the host need not paint underneath.
