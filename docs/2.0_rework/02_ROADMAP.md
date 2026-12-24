@@ -146,10 +146,10 @@ structure would mean rewriting the same code twice.
   comparison against the CPU renderer. Opt-in until R6 sets the defaults.
 - **R5**: vsync-paced gestures and inertia.
 - **R6**: backend defaults and automatic fallback. The setting (Automatic, GPU, CPU) and
-  the fallbacks are done (Dec 2026). Automatic is the GPU on Android and Windows; macOS,
-  iOS and Linux are still to be checked.
-- **Release 2.0-alpha2**: GPU canvas on by default on Android and Windows, and on iOS and
-  macOS once checked there; opt-in on Linux.
+  the fallbacks are done (Dec 2026). Automatic is the GPU on Android, Windows, macOS
+  and iOS; Linux is still to be checked.
+- **Release 2.0-alpha2**: GPU canvas on by default on Android, Windows, macOS and iOS;
+  opt-in on Linux.
 
 ### Phase 3: New look
 - **U3**: the standard-widget style, either Qlementine or our own `SpeedyNoteStyle`.

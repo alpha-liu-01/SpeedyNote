@@ -256,8 +256,9 @@ At run time, `CanvasChoice` decides once, before the first window with a canvas:
 
 1. `SPEEDYNOTE_RENDERER=cpu|gpu`, if set, decides alone.
 2. Else the user's choice in Settings → Tools: Automatic, GPU or CPU. A change takes
-   effect after a restart. **Automatic is the GPU on Android and Windows so far**
-   (`CanvasChoice::gpuByDefault()`), and the CPU elsewhere until it was checked there.
+   effect after a restart. **Automatic is the GPU on Android, Windows, macOS and
+   iPadOS** (`CanvasChoice::gpuByDefault()`), and the CPU on Linux until it was checked on more
+   desktops.
 3. If the GPU canvas crashed while starting, the CPU, until the user asks for the GPU again.
 4. Automatic also takes the CPU where the driver is no real GPU (llvmpipe, SwiftShader,
    Microsoft Basic Render, VMware, VirtualBox; the list is `CanvasChoice::notAGpu()`).

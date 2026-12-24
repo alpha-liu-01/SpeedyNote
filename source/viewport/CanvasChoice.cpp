@@ -95,8 +95,8 @@ bool CanvasChoice::gpuBuilt()
 
 bool CanvasChoice::gpuByDefault()
 {
-    // Where it was measured and used
-#if defined(Q_OS_ANDROID) || defined(Q_OS_WIN)
+    // Not on Linux yet: it needs a check on more desktops first
+#if defined(Q_OS_ANDROID) || defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
     return true;
 #else
     return false;
