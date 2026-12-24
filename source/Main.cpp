@@ -15,9 +15,11 @@
 #include <algorithm>
 
 #include "MainWindow.h"
+#include "pdf/PdfTileCache.h"
 #include "ui/launcher/Launcher.h"
 #include "platform/SystemNotification.h"
 #include "core/DocumentViewport.h"
+#include "viewport/CanvasChoice.h"
 // CLI support (Desktop only). Excluded on HarmonyOS as well: Qt builds the app
 // as a shared module loaded by an ArkTS host there, so there is no argv-taking
 // executable for a command line to attach to.
@@ -106,6 +108,51 @@ protected:
         return QObject::eventFilter(obj, event);
     }
 };
+
+#ifdef Q_OS_ANDROID
+#include <QKeyEvent>
+
+/**
+ * @brief The Back button closes the open menu or dialog.
+ *
+ * To Qt, Back is not a key that cancels, so dialogs and menus ignore it, and what no
+ * widget takes puts the app in the background. Here it is Escape while a menu or a
+ * dialog is open. Without one it still puts the app in the background.
+ */
+class AndroidBackFilter : public QObject {
+public:
+    using QObject::QObject;
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override {
+        const QEvent::Type type = event->type();
+        if ((type != QEvent::KeyPress && type != QEvent::KeyRelease)
+            || static_cast<QKeyEvent*>(event)->key() != Qt::Key_Back || !openWidget()) {
+            return QObject::eventFilter(obj, event);
+        }
+        // Later, because Android's UI thread waits for this event, and closing may
+        // open a question. Once, because Qt may offer the event to two windows.
+        if (type == QEvent::KeyRelease && !m_pending) {
+            m_pending = true;
+            QTimer::singleShot(0, this, [this]() {
+                m_pending = false;
+                if (QWidget* open = openWidget()) {
+                    QWidget* focus = open->focusWidget();
+                    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                    QApplication::sendEvent(focus ? focus : open, &escape);
+                }
+            });
+        }
+        event->accept();
+        return true;
+    }
+private:
+    static QWidget* openWidget() {
+        QWidget* popup = QApplication::activePopupWidget();
+        return popup ? popup : QApplication::activeModalWidget();
+    }
+    bool m_pending = false;
+};
+#endif
 #endif
 
 #ifdef Q_OS_HARMONY
@@ -566,6 +613,9 @@ static void applyAndroidFonts(QApplication& app)
 
 // Test includes (desktop debug builds only)
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
+// windows.h defines these as (empty) macros; the tests use them as names.
+#undef near
+#undef far
 #include "core/PageTests.h"
 #include "core/DocumentTests.h"
 #include "core/NotebookLibraryTests.h"
@@ -573,8 +623,23 @@ static void applyAndroidFonts(QApplication& app)
 #include "core/DocumentViewportTests.h"
 #include "ui/ToolbarButtonTests.h"
 #include "objects/LinkObjectTests.h"
+#include "objects/ObjectPictureTests.h"
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
+#include "pdf/PdfTileTests.h"
+#include "pdf/PdfSearchEngineTests.h"
+#include "core/ViewportGoldenTests.h"
+#ifdef SPEEDYNOTE_GPU_CANVAS
+#include "viewport/gpu/GpuGoldenTests.h"
+#include "viewport/gpu/GpuHostTests.h"
+#endif
+#include "viewport/ViewportCameraTests.h"
+#include "viewport/InputRouterTests.h"
+#include "viewport/CanvasSceneTests.h"
+#include "viewport/CanvasWidgetsTests.h"
+#include "viewport/CanvasChoiceTests.h"
+#include "viewport/ToolControllerTests.h"
+#include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -585,6 +650,10 @@ static void applyAndroidFonts(QApplication& app)
 #ifdef SPEEDYNOTE_HAS_PADDLE_OCR
 #include "ocr/OcrPaddleTests.h"
 #endif
+#endif
+
+#ifdef SPEEDYNOTE_BENCH
+#include "bench/ViewportBenchmark.h"
 #endif
 
 // ============================================================================
@@ -678,6 +747,28 @@ static void enableDebugConsole()
     FreeConsole();
 #endif
 }
+
+#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG)
+/// Keeps a benchmark or test build away from an installed SpeedyNote's settings
+/// when SPEEDYNOTE_ISOLATED=1 (tools/w737). Linux has XDG_CONFIG_HOME for this;
+/// here QSettings goes to HKEY_CURRENT_USER, which is redirected for this
+/// process to a key of its own.
+static void isolateSettings()
+{
+    if (qEnvironmentVariableIntValue("SPEEDYNOTE_ISOLATED") == 0) {
+        return;
+    }
+    QStandardPaths::setTestModeEnabled(true);
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\SpeedyNote-bench", 0, nullptr, 0,
+                        KEY_ALL_ACCESS, nullptr, &key, nullptr) != ERROR_SUCCESS
+        || RegOverridePredefKey(HKEY_CURRENT_USER, key) != ERROR_SUCCESS) {
+        fprintf(stderr, "Could not isolate the settings\n");
+        exit(1);
+    }
+    RegCloseKey(key);
+}
+#endif
 #endif // Q_OS_WIN
 
 // ============================================================================
@@ -960,10 +1051,39 @@ static int runTests(const QString& testType)
         success = DocumentViewportTests::runUnitTests();
     } else if (testType == "linkobject") {
         success = LinkObjectTests::runAllTests();
+    } else if (testType == "objectpicture") {
+        success = ObjectPictureTests::runAllTests();
     } else if (testType == "textboxobject") {
         success = TextBoxObjectTests::runAllTests();
     } else if (testType == "pdfexporter") {
         success = MuPdfExporterTests::runAllTests();
+    } else if (testType == "viewport-golden") {
+        success = ViewportGoldenTests::runAllTests();
+    } else if (testType == "gpu-golden" || testType == "gpu-host") {
+#ifdef SPEEDYNOTE_GPU_CANVAS
+        success = testType == "gpu-golden" ? GpuGoldenTests::runAllTests()
+                                           : GpuHostTests::runAllTests();
+#else
+        printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
+#endif
+    } else if (testType == "viewport-camera") {
+        success = ViewportCameraTests::runAllTests();
+    } else if (testType == "input-router") {
+        success = InputRouterTests::runAllTests();
+    } else if (testType == "canvas-scene") {
+        success = CanvasSceneTests::runAllTests();
+    } else if (testType == "canvas-choice") {
+        success = CanvasChoiceTests::runAllTests();
+    } else if (testType == "canvas-widgets") {
+        success = CanvasWidgetsTests::runAllTests();
+    } else if (testType == "tool-controllers") {
+        success = ToolControllerTests::runAllTests();
+    } else if (testType == "object-locator") {
+        success = ObjectLocatorTests::runAllTests();
+    } else if (testType == "pdfsearch") {
+        success = PdfSearchEngineTests::runAllTests();
+    } else if (testType == "pdf-tiles") {
+        success = PdfTileTests::runAllTests();
     } else if (testType == "actionbars") {
         success = ActionBarContainerTests::runAllTests();
     } else if (testType == "ocr-raster") {
@@ -1209,6 +1329,9 @@ int main(int argc, char* argv[])
 
 #ifdef Q_OS_WIN
     enableDebugConsole();
+#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG)
+    isolateSettings();
+#endif
 #endif
 
     // ========== GUI Mode ==========
@@ -1262,6 +1385,9 @@ int main(int argc, char* argv[])
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     app.installEventFilter(new MobileDialogFilter(&app));
 #endif
+#ifdef Q_OS_ANDROID
+    app.installEventFilter(new AndroidBackFilter(&app));
+#endif
 
 #ifdef Q_OS_HARMONY
     app.installEventFilter(new HarmonyDialogCentring(&app));
@@ -1302,6 +1428,15 @@ int main(int argc, char* argv[])
     // ========== Parse Command Line Arguments ==========
     QString inputFile;
     bool createNewPackage = false;
+#ifdef SPEEDYNOTE_BENCH
+    QString benchPdf;
+    QString benchOut;
+    QString benchLabel = QStringLiteral("bench");
+    int benchSoakSeconds = 0;
+    bool benchScaling = false;
+    QString benchPan;
+    bool benchInk = false;
+#endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     QString testToRun;
@@ -1335,10 +1470,39 @@ int main(int argc, char* argv[])
             runButtonVisualTest = true;
         } else if (arg == "--test-linkobject") {
             testToRun = "linkobject";
+        } else if (arg == "--test-objectpicture") {
+            testToRun = "objectpicture";
         } else if (arg == "--test-textboxobject") {
             testToRun = "textboxobject";
         } else if (arg == "--test-pdfexporter") {
             testToRun = "pdfexporter";
+        } else if (arg == "--test-viewport-golden") {
+            testToRun = "viewport-golden";
+        } else if (arg == "--test-gpu-golden") {
+            testToRun = "gpu-golden";
+        } else if (arg == "--test-gpu-host") {
+            testToRun = "gpu-host";
+        } else if (arg == "--test-viewport-camera") {
+            testToRun = "viewport-camera";
+        } else if (arg == "--test-input-router") {
+            testToRun = "input-router";
+        } else if (arg == "--test-canvas-scene") {
+            testToRun = "canvas-scene";
+        } else if (arg == "--test-canvas-choice") {
+            testToRun = "canvas-choice";
+        } else if (arg == "--test-canvas-widgets") {
+            testToRun = "canvas-widgets";
+        } else if (arg == "--test-tool-controllers") {
+            testToRun = "tool-controllers";
+        } else if (arg == "--test-object-locator") {
+            testToRun = "object-locator";
+        } else if (arg == "--test-pdfsearch") {
+            testToRun = "pdfsearch";
+        } else if (arg == "--test-pdf-tiles") {
+            testToRun = "pdf-tiles";
+        } else if (arg == "--pdf-corpus" && i + 1 < argc) {
+            // Directory of real-world PDFs for --test-pdf-tiles (never committed).
+            qputenv("SPEEDYNOTE_TEST_PDF_DIR", QByteArray(argv[++i]));
         } else if (arg == "--test-actionbars") {
             testToRun = "actionbars";
         } else if (arg == "--test-ocr-raster") {
@@ -1351,14 +1515,60 @@ int main(int argc, char* argv[])
             testToRun = "ocr-paddle";
         }
 #endif
+#ifdef SPEEDYNOTE_BENCH
+        else if (arg == "--bench-pdf" && i + 1 < argc) {
+            benchPdf = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-out" && i + 1 < argc) {
+            benchOut = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-label" && i + 1 < argc) {
+            benchLabel = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-soak" && i + 1 < argc) {
+            benchSoakSeconds = QString::fromLocal8Bit(argv[++i]).toInt();
+        } else if (arg == "--bench-scaling") {
+            benchScaling = true;
+        } else if (arg == "--bench-pan" && i + 1 < argc) {
+            benchPan = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-ink") {
+            benchInk = true;
+        }
+#endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
             inputFile = arg;
         }
     }
 
+#ifdef SPEEDYNOTE_BENCH
+    // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
+    // single-instance check so an installed SpeedyNote cannot swallow it.
+    if (benchScaling || benchInk || !benchPan.isEmpty() || !benchPdf.isEmpty()) {
+        CanvasChoice::ignoreSettings();  // SPEEDYNOTE_RENDERER alone decides
+    }
+    if (benchScaling) {
+        return ViewportBenchmark::runScaling(benchOut, benchLabel);
+    }
+    if (benchInk) {
+#ifdef SPEEDYNOTE_GPU_CANVAS
+        return ViewportBenchmark::runInk(benchOut, benchLabel);
+#else
+        printf("--bench-ink needs a build with the GPU canvas\n");
+        return 1;
+#endif
+    }
+    if (!benchPan.isEmpty()) {
+        return ViewportBenchmark::runPan(benchPan, benchOut, benchLabel);
+    }
+    if (!benchPdf.isEmpty() && benchSoakSeconds > 0) {
+        return ViewportBenchmark::runSoak(benchPdf, benchOut, benchLabel, benchSoakSeconds);
+    }
+    if (!benchPdf.isEmpty()) {
+        return ViewportBenchmark::run(benchPdf, benchOut, benchLabel);
+    }
+#endif
+
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     // Handle test commands
     if (!testToRun.isEmpty()) {
+        CanvasChoice::ignoreSettings();
         return runTests(testToRun);
     }
 
@@ -1537,6 +1747,11 @@ int main(int argc, char* argv[])
     }
 
     int exitCode = app.exec();
+
+    // Stop the PDF tile workers and free the tile pixmaps while the GUI
+    // platform still exists: as a child of the application, the cache would
+    // otherwise die in ~QObject, after ~QGuiApplication has torn it down.
+    delete PdfTileCache::existingInstance();
 
     return exitCode;
 }

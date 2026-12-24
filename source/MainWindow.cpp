@@ -2,8 +2,10 @@
 
 #include <functional>               // Plan A2: std::function for outline walk
 #include "core/DocumentViewport.h"  // Phase 3.1: New viewport architecture
+#include "viewport/CanvasChoice.h"
 #include "core/Document.h"          // Phase 3.1: Document class
 #include "core/Page.h"              // Phase P.4.6: For thumbnail rendering
+#include "core/PageBackground.h"
 #include "layers/VectorLayer.h"     // Phase P.4.6: For thumbnail rendering
 #include <QPainter>                 // Phase P.4.6: For thumbnail rendering
 #include "ui/sidebars/LayerPanel.h" // Phase S1: Moved to sidebars folder
@@ -29,6 +31,7 @@
 #include "sharing/NotebookExporter.h" // Phase 1: Export notebooks as .snbx
 #include "ui/widgets/PdfSearchBar.h"  // PDF text search bar
 #include "pdf/PdfSearchEngine.h"      // PDF text search engine
+#include "pdf/PdfTileCache.h"         // R2: app-wide PDF tile cache
 #include "ocr/OcrWorker.h"            // OCR background worker
 #include "objects/OcrTextObject.h"     // OCR text objects (Phase 1D)
 #include "ui/subtoolbars/OcrSubToolbar.h"  // OCR subtoolbar
@@ -212,6 +215,11 @@ void setupLinuxSignalHandlers() {
 MainWindow::MainWindow(QWidget *parent) 
     : QMainWindow(parent), localServer(nullptr) {
 
+    // R2: create the app-wide PDF tile cache up front (cheap: no threads start
+    // until there is work), so the first notebook opened can already warm its
+    // PDF on the tile workers (PdfTileCache::warmUp, called by Document).
+    PdfTileCache::instance();
+
     // Initial fallback before widgets are wired; the canonical title comes
     // from updateWindowTitle() at the end of the ctor and on every active-
     // viewport / current-tab change thereafter.
@@ -223,6 +231,10 @@ MainWindow::MainWindow(QWidget *parent)
     // the four call sites that construct a MainWindow so that none of them can
     // forget. A no-op off HarmonyOS.
     HarmonyWindowSwitch::adoptAsLauncherSubWindow(this);
+
+    // Also before the native window exists: a GPU canvas only works in a window
+    // that was GPU-composited from the start.
+    CanvasSurface::prepareWindow(this);
 
     // Phase 3.1: Always using new DocumentViewport architecture
 
@@ -560,11 +572,10 @@ MainWindow::MainWindow(QWidget *parent)
                     m_pagePanel->setDocument(nullptr);
                 }
                 
-                // THREAD SAFETY: Cancel and wait for all background PDF render threads
-                // before destroying the Document. The finished-signal handlers capture
-                // the viewport pointer and access its members, so they must complete
-                // before we clear the document.
-                vp->cancelAndWaitForBackgroundThreads();
+                // Drop this viewport's pending PDF tile work for the closing document.
+                // Nothing waits: tile results go to the app-wide PdfTileCache, never
+                // to the viewport, and workers open their own copy of the PDF.
+                vp->cancelPdfTileRequests();
                 
                 // Clear viewport's document pointer BEFORE deleting Document.
                 // This triggers cleanup of undo stacks and other document-related
@@ -741,7 +752,9 @@ MainWindow::MainWindow(QWidget *parent)
     QTimer::singleShot(500, this, [this]() {
         QInputMethod *inputMethod = QGuiApplication::inputMethod();
         if (inputMethod) {
+#ifndef Q_OS_ANDROID  // see setupUi(): show() on Android opens the soft keyboard
             inputMethod->show();
+#endif
             inputMethod->reset();
         }
     });
@@ -757,7 +770,16 @@ void MainWindow::setupUi() {
     // Ensure IME is properly enabled for the application
     QInputMethod *inputMethod = QGuiApplication::inputMethod();
     if (inputMethod) {
+#ifndef Q_OS_ANDROID
+        // Not on Android: there show() asks the system to open the soft keyboard
+        // with nothing to type into. The keyboard then queries Qt's input
+        // connection from the Android UI thread while this window gets its
+        // first GL surface, and Qt 6.10/6.11 abort on that ("Failed to acquire
+        // deadlock protector for QAndroidPlatformOpenGLWindow::eglSurface()
+        // while already locked by QAndroidInputContext::runOnQtThread()").
+        // Text fields still open the keyboard on focus (see eventFilter).
         inputMethod->show();
+#endif
         inputMethod->reset();
     }
     
@@ -3330,7 +3352,24 @@ void MainWindow::showPdfSourcesDialog(DocumentViewport* viewport)
     });
     connect(&dialog, &PdfSourcesDialog::sourcesChanged, this, [this, viewportGuard, doc]() {
         if (!viewportGuard || viewportGuard->document() != doc) return;
-        viewportGuard->notifyPdfChanged();
+        // Every tab/pane showing this document caches resolved PDF page refs
+        // and tiles of the old sources, not only the one that opened the dialog.
+        bool notifiedGuard = false;
+        if (m_splitViewManager) {
+            m_splitViewManager->forEachTabManager([doc, &viewportGuard, &notifiedGuard](
+                                                      TabManager* tm, SplitViewManager::Pane) {
+                for (int i = 0; i < tm->tabCount(); ++i) {
+                    DocumentViewport* vp = tm->viewportAt(i);
+                    if (vp && vp->document() == doc) {
+                        vp->notifyPdfChanged();
+                        notifiedGuard |= (vp == viewportGuard);
+                    }
+                }
+            });
+        }
+        if (!notifiedGuard) {
+            viewportGuard->notifyPdfChanged();
+        }
         updateOutlinePanelForDocument(doc);
         if (m_pagePanel) m_pagePanel->invalidateAllThumbnails();
         updatePdfSourceUi(viewportGuard);
@@ -4130,8 +4169,8 @@ bool MainWindow::appendPageToViewport(DocumentViewport* viewport)
              << "to document" << doc->name;
 #endif
 
-    // Invalidates the layout cache, repositions the add-page button and repaints.
-    viewport->notifyDocumentStructureChanged();
+    // Lays out the new last page, repositions the add-page button and repaints.
+    viewport->notifyDocumentStructureChanged(doc->pageCount() - 1);
 
     // Mark the owning tab, in whichever pane it lives. Resolving through the
     // active tab manager instead would mark the wrong tab when the request came
@@ -4230,7 +4269,7 @@ void MainWindow::insertPageInDocument()
 #endif
         
         // Notify viewport that document structure changed
-        viewport->notifyDocumentStructureChanged();
+        viewport->notifyDocumentStructureChanged(insertIndex);
         
         // Mark tab as modified
         int tabIndex = tabManager()->currentIndex();
@@ -4306,7 +4345,7 @@ void MainWindow::deletePageInDocument()
 #endif
     
     // Notify viewport that document structure changed
-    viewport->notifyDocumentStructureChanged();
+    viewport->notifyDocumentStructureChanged(currentPageIndex);
     
     // Navigate to appropriate page (stay at same index or go to last page)
     int newPage = qMin(currentPageIndex, doc->pageCount() - 1);
@@ -5442,7 +5481,7 @@ void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor
     for (int i = 0; i < doc->pageCount(); ++i) {
         Page* page = doc->page(i);
         if (page) {
-            // A PDF page draws only its raster: renderPage() takes the PDF branch
+            // A PDF page draws only its raster: the renderer takes the PDF branch
             // of the backgroundType switch and never reaches the grid/lines
             // pattern, and OCR snapping gates on backgroundIsGrid/backgroundIsLines,
             // which are both false here. So none of these settings apply to it,
@@ -7877,7 +7916,7 @@ void MainWindow::setupPagePanelActionBar()
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "Page Panel: Page" << deleteIndex << "permanently deleted";
 #endif
-            vp->notifyDocumentStructureChanged();
+            vp->notifyDocumentStructureChanged(deleteIndex);
             
             // Navigate to appropriate page
             int newPage = qMin(deleteIndex, doc->pageCount() - 1);
@@ -8060,8 +8099,9 @@ void MainWindow::setupPagePanelConnections()
         if (DocumentViewport* vp = currentViewport()) {
             if (Document* doc = vp->document()) {
                 if (doc->movePage(fromIndex, toIndex)) {
-                    // Refresh the viewport after page reorder
-                    vp->update();
+                    // Pages between the two positions moved (and may differ
+                    // in size): relayout from the first of them and repaint.
+                    vp->notifyDocumentStructureChanged(qMin(fromIndex, toIndex));
                     
                     // Update page panel to reflect new order
                     if (m_pagePanel) {
@@ -8120,7 +8160,8 @@ void MainWindow::setupPagePanelConnections()
         }
         // deletePagesWithUndo() already refuses to delete every page and dedups.
         if (vp->deletePagesWithUndo(indices)) {
-            vp->notifyDocumentStructureChanged();
+            vp->notifyDocumentStructureChanged(
+                indices.isEmpty() ? 0 : *std::min_element(indices.cbegin(), indices.cend()));
             const int newPage = qBound(0, vp->currentPageIndex(), doc->pageCount() - 1);
             vp->scrollToPage(newPage);
             notifyPageStructureChanged(doc, newPage);
@@ -8474,19 +8515,11 @@ QPixmap MainWindow::renderEdgelessThumbnail(Document* doc)
             Page* tile = doc->getTile(tx, ty);
             
             if (tile) {
-                Page::renderBackgroundPattern(
-                    painter, tileRect,
-                    tile->backgroundColor, tile->backgroundType,
-                    tile->gridColor, tile->gridSpacing, tile->lineSpacing,
-                    1.0  // No zoom compensation needed for static thumbnail
-                );
+                PageBackground::paintPaper(painter, tileRect, tile->backgroundColor,
+                                           PageBackground::Style::of(*tile), 1.0);
             } else {
-                Page::renderBackgroundPattern(
-                    painter, tileRect,
-                    doc->defaultBackgroundColor, doc->defaultBackgroundType,
-                    doc->defaultGridColor, doc->defaultGridSpacing, doc->defaultLineSpacing,
-                    1.0
-                );
+                PageBackground::paintPaper(painter, tileRect, doc->defaultBackgroundColor,
+                                           PageBackground::Style::ofNewPages(*doc), 1.0);
             }
         }
     }
@@ -8656,6 +8689,31 @@ void MainWindow::showEvent(QShowEvent *event) {
 #ifdef Q_OS_IOS
     QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
 #endif
+    if (CanvasChoice::takeCrashNotice()) {
+        QTimer::singleShot(0, this, &MainWindow::showCanvasCrashNotice);
+    }
+}
+
+/// Last time the program ended while the GPU canvas was starting.
+void MainWindow::showCanvasCrashNotice()
+{
+    auto *box = new QMessageBox(QMessageBox::Information, tr("Drawing without the GPU"),
+                                tr("SpeedyNote ended unexpectedly last time, just as it began to "
+                                   "draw with the graphics processor (GPU). It now uses the main "
+                                   "processor (CPU) instead, which works everywhere but can be "
+                                   "slower.\n\n"
+                                   "You can change this in Settings, under Tools."),
+                                QMessageBox::Ok, this);
+    QPushButton *again = box->addButton(tr("Try again at the next start"), QMessageBox::ActionRole);
+    // Not the button's own signal: it is silent where the system draws the dialog
+    connect(box, &QMessageBox::buttonClicked, box, [again](QAbstractButton *clicked) {
+        if (clicked == again) {
+            CanvasChoice::tryGpuAgain();
+        }
+    });
+    box->setDefaultButton(QMessageBox::Ok);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
 }
 
 

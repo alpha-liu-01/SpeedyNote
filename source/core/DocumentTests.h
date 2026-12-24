@@ -23,6 +23,7 @@
 #include <QImage>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QUuid>
 #include <algorithm>
 #include <cassert>
 
@@ -1758,6 +1759,59 @@ inline bool testMovePage()
 }
 
 /**
+ * @brief A tile that was emptied and written on again before the next save.
+ */
+inline bool testRefilledTile()
+{
+    qDebug() << "=== Test: Refilled Tile ===";
+    QTemporaryDir dir;
+    const QString bundle = dir.filePath(QStringLiteral("refilled.snb"));
+    const auto stroke = [] {
+        VectorStroke s;
+        s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        for (int i = 0; i < 3; ++i) {
+            StrokePoint p;
+            p.pos = QPointF(100 + 50 * i, 100);
+            s.points.append(p);
+        }
+        s.updateBoundingBox();
+        return s;
+    };
+    auto doc = Document::createNew(QStringLiteral("Tiles"), Document::Mode::Edgeless);
+    bool success = true;
+    for (const int x : {0, 1, 2}) {
+        doc->getOrCreateTile(x, 0)->activeLayer()->addStroke(stroke());
+        doc->markTileDirty({x, 0});
+    }
+    success &= doc->saveBundle(bundle);
+    for (const int x : {0, 1, 2}) {
+        doc->getTile(x, 0)->activeLayer()->strokes().clear();
+        doc->getTile(x, 0)->activeLayer()->invalidateStrokeCache();
+        doc->removeTileIfEmpty(x, 0);
+    }
+    // One stays empty, one is refilled, one refilled and unloaded
+    for (const int x : {1, 2}) {
+        doc->getOrCreateTile(x, 0)->activeLayer()->addStroke(stroke());
+        doc->markTileDirty({x, 0});
+    }
+    doc->evictTile({2, 0});
+    success &= doc->saveBundle(bundle);
+    const auto again = Document::loadBundle(bundle);
+    for (const int x : {0, 1, 2}) {
+        const Page* tile = again ? again->getTile(x, 0) : nullptr;
+        const int strokes = tile ? tile->layer(0)->strokeCount() : 0;
+        if (strokes != (x == 0 ? 0 : 1)) {
+            qDebug() << "FAIL: tile" << x << "has" << strokes << "strokes after saving";
+            success = false;
+        }
+    }
+    if (success) {
+        qDebug() << "  - Emptied and refilled tiles are saved as they are: OK";
+    }
+    return success;
+}
+
+/**
  * @brief Run all Document tests.
  * @return True if all tests pass.
  */
@@ -1800,6 +1854,9 @@ inline bool runAllTests()
     qDebug() << "";
 
     allPass &= testPdfImportPageRanges();
+    qDebug() << "";
+
+    allPass &= testRefilledTile();
     qDebug() << "";
     
     qDebug() << "\n========================================";

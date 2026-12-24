@@ -93,8 +93,10 @@ void invertImageLightness(QImage& image, const QVector<QRect>& imageRegions)
 {
     if (image.isNull()) return;
 
-    // Convert to non-premultiplied ARGB32 for correct per-pixel manipulation
-    if (image.format() != QImage::Format_ARGB32) {
+    // Work on straight (non-premultiplied) pixels. RGB32 qualifies as is: its
+    // alpha byte is always 0xff, and the loop below writes alpha back
+    // unchanged, so opaque images (PDF tiles) stay opaque without a copy.
+    if (image.format() != QImage::Format_ARGB32 && image.format() != QImage::Format_RGB32) {
         image = image.convertToFormat(QImage::Format_ARGB32);
     }
 

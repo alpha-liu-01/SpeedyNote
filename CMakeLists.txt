@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0074 NEW)
 
-project(SpeedyNote VERSION 1.6.3 LANGUAGES C CXX)
+project(SpeedyNote VERSION 2.0.0 LANGUAGES C CXX)
+# "alpha1", "beta2" or "rc1" before a release, "" for the release itself. The packaging
+# scripts and workflows get both from tools/version.sh.
+set(SPEEDYNOTE_PRERELEASE "alpha1")
+set(SPEEDYNOTE_VERSION "${PROJECT_VERSION}")
+if(SPEEDYNOTE_PRERELEASE)
+    string(APPEND SPEEDYNOTE_VERSION "-${SPEEDYNOTE_PRERELEASE}")
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -10,7 +17,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # ============================================================================
 option(ENABLE_DEBUG_OUTPUT "Enable verbose debug output (qDebug prints)" OFF)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer + LeakSanitizer for memory debugging" OFF)
-option(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR "Enable Windows Ink handwriting recognition (requires Windows 10 1703+)" OFF)
+option(ENABLE_BENCHMARK "Build the scripted canvas benchmark (--bench-pdf); Qt 6 desktop only" OFF)
+# Windows Ink OCR defaults to ON for 64-bit Qt6 Windows builds and can be turned
+# off with -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=OFF (e.g. on toolchains where
+# cppwinrt does not build). USE_QT5 is declared further down, but a -DUSE_QT5=ON
+# given on the command line is already in the cache at this point.
+if(WIN32 AND NOT USE_QT5 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT ON)
+else()
+    set(_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT OFF)
+endif()
+option(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR "Enable Windows Ink handwriting recognition (requires Windows 10 1703+, 64-bit Qt6)" ${_SPEEDYNOTE_WINDOWS_INK_OCR_DEFAULT})
 option(SPEEDYNOTE_ENABLE_MLKIT_INK_OCR "Enable ML Kit Digital Ink OCR (Android/iOS)" OFF)
 option(SPEEDYNOTE_ENABLE_VISION_OCR "Enable Apple Vision OCR (macOS)" OFF)
 option(SPEEDYNOTE_ENABLE_PADDLE_OCR "Enable PaddleOCR raster OCR (Linux, via vendored ONNX Runtime)" OFF)
@@ -95,7 +112,37 @@ endif()
 if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
     set(ONNXRUNTIME_ROOT "${CMAKE_SOURCE_DIR}/linux/onnxruntime-build")
     file(GLOB _ort_libs "${ONNXRUNTIME_ROOT}/lib/libonnxruntime.so*")
-    if(_ort_libs
+
+    # The vendored runtime is a prebuilt glibc binary for one CPU arch. Skip it
+    # on musl (Alpine, postmarketOS) and when it was fetched for another arch
+    # (cross builds see the host's copy), instead of failing at link time.
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("#include <features.h>
+        #ifndef __GLIBC__
+        #error not glibc
+        #endif
+        int main() { return 0; }" SPEEDYNOTE_HAVE_GLIBC)
+    set(_ort_arch_ok FALSE)
+    if(_ort_libs)
+        list(GET _ort_libs 0 _ort_lib)
+        get_filename_component(_ort_lib "${_ort_lib}" REALPATH)
+        file(READ "${_ort_lib}" _ort_machine OFFSET 18 LIMIT 2 HEX)  # ELF e_machine
+        if((_ort_machine STREQUAL "3e00" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+           OR (_ort_machine STREQUAL "b700" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$"))
+            set(_ort_arch_ok TRUE)
+        endif()
+    endif()
+
+    if(_ort_libs AND (NOT SPEEDYNOTE_HAVE_GLIBC OR NOT _ort_arch_ok))
+        set(SPEEDYNOTE_ENABLE_PADDLE_OCR OFF CACHE BOOL "" FORCE)
+        if(NOT SPEEDYNOTE_HAVE_GLIBC)
+            set(_ort_why "not a glibc target")
+        else()
+            set(_ort_why "fetched for another CPU arch than ${CMAKE_SYSTEM_PROCESSOR}")
+        endif()
+        message(STATUS "PaddleOCR raster OCR: DISABLED (the vendored ONNX Runtime "
+                       "does not match this target: ${_ort_why})")
+    elseif(_ort_libs
        AND EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h"
        AND EXISTS "${CMAKE_SOURCE_DIR}/linux/ocr-models/latin_rec.onnx")
         set(SPEEDYNOTE_ENABLE_PADDLE_OCR ON CACHE BOOL "" FORCE)
@@ -158,12 +205,12 @@ if(WIN32)
     endif()
     # Poppler removed - using MuPDF exclusively for PDF rendering
 
-    # Auto-enable Windows Ink OCR on 64-bit Qt6 Windows builds
-    if(NOT USE_QT5 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
-        set(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR ON CACHE BOOL "" FORCE)
-        message(STATUS "Windows Ink OCR: ENABLED (64-bit Qt6 Windows)")
+    # Windows Ink OCR: the default (ON for 64-bit Qt6) is set with the option at
+    # the top of this file; -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=ON/OFF overrides it.
+    if(SPEEDYNOTE_ENABLE_WINDOWS_INK_OCR)
+        message(STATUS "Windows Ink OCR: ENABLED")
     else()
-        message(STATUS "Windows Ink OCR: DISABLED (requires 64-bit Qt6)")
+        message(STATUS "Windows Ink OCR: DISABLED")
     endif()
 
     # MuPDF for PDF export
@@ -873,6 +920,60 @@ else()
     qt6_add_resources(QRCC_FILES ${RESOURCES})
 endif()
 
+# Whether Qt's private Gui headers are installed (@p header, as included). Some
+# distros ship GuiPrivate's CMake config without them: they are a separate
+# -private-dev package.
+function(sn_check_gui_private header out)
+    set(${out} FALSE PARENT_SCOPE)
+    set(QT_NO_PRIVATE_MODULE_WARNING ON)
+    find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS GuiPrivate)
+    if(NOT TARGET Qt${QT_VERSION_MAJOR}::GuiPrivate)
+        return()
+    endif()
+    # The include dirs are generator expressions; pull the paths out.
+    get_target_property(_inc Qt${QT_VERSION_MAJOR}::GuiPrivate INTERFACE_INCLUDE_DIRECTORIES)
+    string(REGEX MATCHALL "/[^>;]+" _paths "${_inc}")
+    foreach(_d IN LISTS _paths)
+        if(EXISTS "${_d}/${header}")
+            set(${out} TRUE PARENT_SCOPE)
+        endif()
+    endforeach()
+endfunction()
+
+# ============================================================================
+# GPU canvas (R3): the renderer in source/viewport/gpu/
+# ============================================================================
+# AUTO builds it when Qt is new enough and has what it needs; ON makes
+# anything missing an error; OFF leaves it out. The CPU renderer is always
+# built, and SPEEDYNOTE_RENDERER picks one at run time.
+set(SPEEDYNOTE_GPU_CANVAS AUTO CACHE STRING "Build the GPU canvas (AUTO, ON, OFF)")
+set_property(CACHE SPEEDYNOTE_GPU_CANVAS PROPERTY STRINGS AUTO ON OFF)
+set(SN_GPU_CANVAS FALSE)
+if(SPEEDYNOTE_GPU_CANVAS)  # AUTO and ON
+    set(_sn_gpu_missing "")
+    if(USE_QT5 OR Qt6_VERSION VERSION_LESS 6.9)
+        set(_sn_gpu_missing "needs Qt 6.9 or later, found ${Qt${QT_VERSION_MAJOR}_VERSION}")
+    else()
+        find_package(Qt6 QUIET COMPONENTS ShaderTools)
+        sn_check_gui_private(rhi/qrhi.h _sn_have_qrhi)
+        if(NOT TARGET Qt6::ShaderTools)
+            set(_sn_gpu_missing "needs Qt ShaderTools")
+        elseif(NOT _sn_have_qrhi)
+            set(_sn_gpu_missing "needs Qt's private Gui headers (rhi/qrhi.h)")
+        endif()
+    endif()
+    if(_sn_gpu_missing STREQUAL "")
+        set(SN_GPU_CANVAS TRUE)
+        message(STATUS "GPU canvas: ON")
+    elseif(SPEEDYNOTE_GPU_CANVAS STREQUAL "AUTO")
+        message(STATUS "GPU canvas: OFF (${_sn_gpu_missing})")
+    else()
+        message(FATAL_ERROR "SPEEDYNOTE_GPU_CANVAS=ON ${_sn_gpu_missing}")
+    endif()
+else()
+    message(STATUS "GPU canvas: OFF (SPEEDYNOTE_GPU_CANVAS=${SPEEDYNOTE_GPU_CANVAS})")
+endif()
+
 # ============================================================================
 # Source Files
 # ============================================================================
@@ -880,8 +981,30 @@ endif()
 # Core document architecture
 set(CORE_SOURCES
     source/core/Page.cpp
+    source/core/PageBackground.cpp
+    source/core/ContainerFile.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
+    source/viewport/ViewportCamera.cpp
+    source/viewport/InputRouter.cpp
+    source/core/DocumentViewportScene.cpp
+    source/viewport/QPainterCanvasRenderer.cpp
+    source/viewport/CanvasSurface.cpp
+    source/viewport/CanvasChoice.cpp
+    source/viewport/CanvasWidgets.cpp
+    source/viewport/OverlayCaches.cpp
+    source/viewport/ContentResidency.cpp
+    source/viewport/ContentLoader.cpp
+    source/viewport/ObjectLocator.cpp
+    source/viewport/tools/StrokeTiles.cpp
+    source/viewport/tools/PanController.cpp
+    source/viewport/tools/PenController.cpp
+    source/viewport/tools/EraserController.cpp
+    source/viewport/tools/LassoController.cpp
+    source/viewport/tools/ObjectSelectController.cpp
+    source/viewport/tools/TextBoxController.cpp
+    source/viewport/tools/LinkController.cpp
+    source/viewport/tools/HighlighterController.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp
@@ -1038,11 +1161,21 @@ set(PDF_SOURCES
     source/pdf/PdfProviderFactory.cpp
     source/pdf/MuPdfLocks.cpp
     source/pdf/MuPdfProvider.cpp
+    source/pdf/PdfTileCache.cpp
+    source/pdf/PdfTileWorker.cpp
+    source/pdf/ThreadPdfProviders.cpp
     source/pdf/PdfSearchEngine.cpp
     source/pdf/MuPdfExporter.cpp
     source/pdf/PdfMaterializer.cpp
 )
 message(STATUS "   PDF provider: MuPDF (all platforms)")
+
+# Scripted canvas benchmark (2.0 R0/R2). Never enabled in release packaging.
+if(ENABLE_BENCHMARK)
+    add_compile_definitions(SPEEDYNOTE_BENCH)
+    list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp source/bench/ScreenWatch.cpp)
+    message(STATUS "Canvas benchmark (--bench-pdf): ENABLED")
+endif()
 
 # Sharing module (cross-platform .snbx package export/import)
 # Uses miniz library for ZIP creation/extraction (MIT license, thirdparty/miniz/)
@@ -1225,7 +1358,8 @@ if(ANDROID)
 
     set_target_properties(speedynote PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${ANDROID_CONFIGURED_DIR}"
-        QT_ANDROID_TARGET_SDK_VERSION 35
+        QT_ANDROID_COMPILE_SDK_VERSION 36
+        QT_ANDROID_TARGET_SDK_VERSION 36
         QT_ANDROID_MIN_SDK_VERSION 26
     )
     
@@ -1331,7 +1465,7 @@ elseif(OHOS)
         QT_HARMONYOS_APP_BUNDLE_NAME "org.speedynote.speedynote"
         QT_HARMONYOS_APP_LABEL "SpeedyNote"
         QT_HARMONYOS_APP_VENDOR "SpeedyNote"
-        QT_HARMONYOS_APP_VERSION_NAME "${PROJECT_VERSION}"
+        QT_HARMONYOS_APP_VERSION_NAME "${SPEEDYNOTE_VERSION}"
         QT_HARMONYOS_MODULE_DESCRIPTION "Fast note-taking and PDF annotation"
         QT_HARMONYOS_APP_VERSION_CODE "${SPEEDYNOTE_HARMONY_VERSION_CODE}"
         # A single PNG is enough: harmonydeployqt copies it into both the
@@ -1387,10 +1521,10 @@ else()
 endif()
 
 # ============================================================================
-# Version Defines (single source of truth: project(VERSION ...) above)
+# Version Defines (single source of truth: the top of this file)
 # ============================================================================
 target_compile_definitions(speedynote PRIVATE
-    APP_VERSION="${PROJECT_VERSION}"
+    APP_VERSION="${SPEEDYNOTE_VERSION}"
     APP_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     APP_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     APP_VERSION_PATCH=${PROJECT_VERSION_PATCH}
@@ -1469,6 +1603,13 @@ elseif(IOS)
             endforeach()
             target_include_directories(speedynote PRIVATE "${MLKIT_DIR}/Frameworks")
             target_link_libraries(speedynote PRIVATE "-framework Network")
+            # With -ObjC, Apple's linker loads a static framework again each time it
+            # is listed. Older versions of CMake list Qt's several times (policy
+            # CMP0156, which Qt turns on), and nothing links: "duplicate symbols".
+            if(CMAKE_VERSION VERSION_LESS 3.29)
+                message(FATAL_ERROR "The iPadOS build with ML Kit needs CMake 3.29 or newer; "
+                    "${CMAKE_COMMAND} is ${CMAKE_VERSION}. Update it, then build with --clean.")
+            endif()
             target_link_options(speedynote PRIVATE "-ObjC")
 
             file(GLOB MLKIT_RESOURCE_BUNDLES "${MLKIT_DIR}/Resources/*.bundle")
@@ -1582,6 +1723,62 @@ elseif(UNIX)
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 endif()
 
+# GPU canvas (R3). qrhi.h is semi-public API: the binary only runs with the Qt
+# minor version it was built with.
+if(SN_GPU_CANVAS)
+    target_sources(speedynote PRIVATE
+        source/viewport/gpu/SceneBackground.cpp
+        source/viewport/gpu/InkRibbon.cpp
+        source/viewport/gpu/InkMesh.cpp
+        source/viewport/gpu/LiveInkMesh.cpp
+        source/viewport/gpu/PatternMesh.cpp
+        source/viewport/gpu/PictureSource.cpp
+        source/viewport/gpu/GpuCanvasRenderer.cpp
+        source/viewport/gpu/GpuCanvasPictures.cpp
+        source/viewport/gpu/GpuCanvasOverlays.cpp
+        source/viewport/gpu/GpuCanvasSurface.cpp
+        source/viewport/gpu/GpuDevice.cpp
+        source/viewport/gpu/GpuCanvasWindow.cpp
+        source/viewport/gpu/CanvasPacer.cpp
+        source/viewport/gpu/FramePacer.cpp)
+    qt_add_shaders(speedynote "gpu_canvas_shaders"
+        PREFIX "/gpu"
+        BASE "source/viewport/gpu/shaders"
+        FILES
+            source/viewport/gpu/shaders/solid.vert
+            source/viewport/gpu/shaders/solid.frag
+            source/viewport/gpu/shaders/flat.vert
+            source/viewport/gpu/shaders/flat.frag
+            source/viewport/gpu/shaders/image.vert
+            source/viewport/gpu/shaders/image.frag
+            source/viewport/gpu/shaders/picture.vert
+            source/viewport/gpu/shaders/picture.frag
+            source/viewport/gpu/shaders/layer.vert
+            source/viewport/gpu/shaders/layer.frag
+            source/viewport/gpu/shaders/ink.vert
+            source/viewport/gpu/shaders/ink.frag
+            source/viewport/gpu/shaders/inkcore.frag
+            source/viewport/gpu/shaders/inkturned.vert
+            source/viewport/gpu/shaders/shape.vert
+            source/viewport/gpu/shaders/shape.frag)
+    target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_GPU_CANVAS)
+    if(ENABLE_DEBUG_OUTPUT)  # --test-gpu-golden
+        target_sources(speedynote PRIVATE source/viewport/gpu/GpuGoldenCompare.cpp)
+    endif()
+    if(ENABLE_BENCHMARK)  # --bench-ink
+        target_sources(speedynote PRIVATE source/bench/GpuInkBench.cpp)
+    endif()
+    if(ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK)
+        target_sources(speedynote PRIVATE source/viewport/gpu/OffscreenCanvas.cpp)
+    endif()
+    # Match the signature each platform's block above used.
+    if(IOS OR ANDROID OR OHOS)
+        target_link_libraries(speedynote PRIVATE Qt6::GuiPrivate)
+    else()
+        target_link_libraries(speedynote Qt6::GuiPrivate)
+    endif()
+endif()
+
 # ============================================================================
 # Install Targets
 # ============================================================================
@@ -1641,5 +1838,45 @@ elseif(UNIX AND NOT ANDROID)
         if(ONNXRUNTIME_SO_FILES)
             install(FILES ${ONNXRUNTIME_SO_FILES} DESTINATION lib)
         endif()
+    endif()
+endif()
+
+# --bench-pan shown-frame timestamps (R3.2): Wayland wp_presentation feedback.
+# Benchmark builds on Linux only; needs wayland-client, wayland-scanner, the
+# presentation-time protocol XML and Qt's private Gui headers (for the
+# window's wl_surface). Without them the benchmark falls back to paint times.
+if(ENABLE_BENCHMARK AND WIN32)
+    target_link_libraries(speedynote d3d11 dxgi)  # ScreenWatch
+endif()
+if(ENABLE_BENCHMARK AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
+    pkg_check_modules(SN_WAYLAND_CLIENT QUIET wayland-client)
+    find_program(SN_WAYLAND_SCANNER wayland-scanner)
+    find_file(SN_PRESENTATION_XML presentation-time.xml
+              PATHS /usr/share/wayland-protocols/stable/presentation-time)
+    sn_check_gui_private(qpa/qplatformnativeinterface.h _sn_gui_private_ok)
+    if(SN_WAYLAND_CLIENT_FOUND AND SN_WAYLAND_SCANNER AND SN_PRESENTATION_XML
+       AND _sn_gui_private_ok)
+        set(_sn_wp_dir "${CMAKE_CURRENT_BINARY_DIR}/wayland-protocols")
+        file(MAKE_DIRECTORY "${_sn_wp_dir}")
+        add_custom_command(
+            OUTPUT "${_sn_wp_dir}/presentation-time-client-protocol.h"
+                   "${_sn_wp_dir}/presentation-time-protocol.c"
+            COMMAND ${SN_WAYLAND_SCANNER} client-header "${SN_PRESENTATION_XML}"
+                    "${_sn_wp_dir}/presentation-time-client-protocol.h"
+            COMMAND ${SN_WAYLAND_SCANNER} private-code "${SN_PRESENTATION_XML}"
+                    "${_sn_wp_dir}/presentation-time-protocol.c"
+            DEPENDS "${SN_PRESENTATION_XML}")
+        target_sources(speedynote PRIVATE
+            source/bench/WaylandPresentation.cpp
+            "${_sn_wp_dir}/presentation-time-client-protocol.h"
+            "${_sn_wp_dir}/presentation-time-protocol.c")
+        target_include_directories(speedynote PRIVATE "${_sn_wp_dir}" ${SN_WAYLAND_CLIENT_INCLUDE_DIRS})
+        target_link_libraries(speedynote ${SN_WAYLAND_CLIENT_LIBRARIES}  # plain signature, as the Linux block above
+                              Qt${QT_VERSION_MAJOR}::GuiPrivate)
+        target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_BENCH_WAYLAND)
+        message(STATUS "Canvas benchmark: Wayland presentation feedback ENABLED")
+    else()
+        message(STATUS "Canvas benchmark: Wayland presentation feedback not available "
+                       "(needs wayland-client, wayland-scanner, wayland-protocols, Qt GuiPrivate)")
     endif()
 endif()

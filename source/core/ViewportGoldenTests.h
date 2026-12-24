@@ -1,0 +1,764 @@
+#pragma once
+
+// ============================================================================
+// ViewportGoldenTests - pixel-exact frames of fixed scenes (R1 Task 0.3)
+// ============================================================================
+//
+//   speedynote --test-viewport-golden                      compare
+//   SPEEDYNOTE_GEN_GOLDEN=1 speedynote --test-viewport-golden   (re)generate
+//
+// R1 splits DocumentViewport without any visual change, so every frame must
+// stay identical, pixel for pixel. Each scene below is built from synthetic
+// content only (strokes, objects, generated PDFs), rendered through grab() and
+// compared with tests/viewport/golden/<scene>@<dpr>x.png. Run the suite at
+// DPR 1 and again with QT_SCALE_FACTOR=2.
+//
+// Baselines are machine-specific where text is involved (system fonts). After
+// switching machines, regenerate at the same commit before comparing.
+// On a mismatch the actual frame and a diff image are written next to the
+// temp dir path printed in the log.
+// ============================================================================
+
+#include "DocumentViewport.h"
+#include "../viewport/tools/LassoController.h"
+#include "../viewport/tools/ObjectSelectController.h"
+#include "../viewport/tools/PenController.h"
+#include "../viewport/tools/HighlighterController.h"
+#include "Document.h"
+#include "Page.h"
+#include "../layers/VectorLayer.h"
+#include "../objects/ImageObject.h"
+#include "../objects/TextBoxObject.h"
+#include "../pdf/PdfTileCache.h"
+#include "../pdf/PdfTileTests.h"
+#include "../pdf/PdfSearchEngineTests.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QPainter>
+#include <QTemporaryDir>
+#include <QThread>
+
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <memory>
+
+class ViewportGoldenTests {
+    friend class GpuGoldenTests;  // renders the same scenes with the GPU renderers
+
+public:
+    static bool runAllTests()
+    {
+        printf("\n=== Viewport golden frames (R1) ===\n");
+        const bool regenerate = qEnvironmentVariableIntValue("SPEEDYNOTE_GEN_GOLDEN") != 0;
+        QTemporaryDir fixtures;
+        if (!fixtures.isValid()) {
+            printf("FAILED: no temp dir\n");
+            return false;
+        }
+        const QString shapesPdf = fixtures.filePath(QStringLiteral("shapes.pdf"));
+        const QString textPdf = fixtures.filePath(QStringLiteral("text.pdf"));
+        if (!PdfTileTests::writeSyntheticPdf(shapesPdf)
+            || !PdfSearchEngineTests::writeTextPdf(textPdf)) {
+            printf("FAILED: could not write the fixture PDFs\n");
+            return false;
+        }
+
+        const QVector<Scene> scenes = allScenes(shapesPdf, textPdf);
+
+        const QString dir = goldenDir();
+        QDir().mkpath(dir);
+        bool ok = true;
+        int compared = 0;
+        int written = 0;
+        for (const Scene& scene : scenes) {
+            const QImage frame = scene.render();
+            if (frame.isNull()) {
+                printf("  FAIL %s: could not render the scene\n", scene.name);
+                ok = false;
+                continue;
+            }
+            const QString file = QDir(dir).filePath(
+                QStringLiteral("%1@%2x.png").arg(QLatin1String(scene.name))
+                    .arg(qRound(frame.devicePixelRatio())));
+            if (regenerate) {
+                ok &= frame.save(file);
+                ++written;
+                continue;
+            }
+            const QImage golden(file);
+            if (golden.isNull()) {
+                printf("  FAIL %s: no baseline %s (run with SPEEDYNOTE_GEN_GOLDEN=1)\n",
+                       scene.name, qPrintable(file));
+                ok = false;
+                continue;
+            }
+            ++compared;
+            ok &= compareFrames(scene.name, frame, golden);
+        }
+        if (regenerate) {
+            printf("  wrote %d baselines to %s\n", written, qPrintable(dir));
+        }
+        printf("%s (%d compared)\n", ok ? "=== Golden frames: PASSED ===" : "=== Golden frames: FAILED ===",
+               compared);
+        return ok;
+    }
+
+private:
+    struct Scene {
+        const char* name;
+        std::function<QImage()> render;
+    };
+
+    static QVector<Scene> allScenes(const QString& shapesPdf, const QString& textPdf)
+    {
+        return {
+            {"paged_light", [] { return pagedScene(false, LayoutMode::SingleColumn, 1.0); }},
+            {"paged_dark", [] { return pagedScene(true, LayoutMode::SingleColumn, 1.0); }},
+            {"two_column_zoomed_out", [] { return pagedScene(false, LayoutMode::TwoColumn, 0.4); }},
+            {"pdf_light", [=] { return pdfScene(shapesPdf, false); }},
+            {"pdf_dark", [=] { return pdfScene(shapesPdf, true); }},
+            {"edgeless", [] { return edgelessScene(); }},
+            {"lasso_selection", [] { return lassoScene(); }},
+            {"object_selection", [] { return objectSelectionScene(); }},
+            {"text_selection", [=] { return textSelectionScene(textPdf); }},
+            {"live_stroke", [] { return liveStrokeScene(); }},
+            // R1 Phase 3: every overlay and snapshot path the renderer took over
+            {"overlays_paged", [] { return pagedOverlaysScene(); }},
+            {"overlays_edgeless", [] { return edgelessOverlaysScene(); }},
+            {"object_feedback", [] { return objectFeedbackScene(); }},
+            {"textbox_selection", [] { return textBoxSelectionScene(); }},
+            {"text_adjust", [] { return textAdjustScene(); }},
+            {"lasso_zoomed", [] { return lassoZoomedScene(); }},
+            {"live_marker", [] { return liveMarkerScene(); }},
+            {"gesture_zoom", [] { return gestureScene(true); }},
+            {"gesture_pan", [] { return gestureScene(false); }},
+            {"selection_transform", [] { return selectionTransformScene(); }},
+            {"object_drag", [] { return objectDragScene(false); }},
+            {"object_drag_multi", [] { return objectDragScene(true); }},
+        };
+    }
+
+    static QString goldenDir()
+    {
+        const QString overridden = qEnvironmentVariable("SPEEDYNOTE_GOLDEN_DIR");
+        if (!overridden.isEmpty()) {
+            return overridden;
+        }
+#ifdef SPEEDYNOTE_SOURCE_DIR
+        return QString::fromUtf8(SPEEDYNOTE_SOURCE_DIR "/tests/viewport/golden");
+#else
+        return QDir::current().filePath(QStringLiteral("tests/viewport/golden"));
+#endif
+    }
+
+    static bool compareFrames(const char* name, const QImage& actualIn, const QImage& goldenIn)
+    {
+        const QImage actual = actualIn.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const QImage golden = goldenIn.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (actual.size() != golden.size()) {
+            printf("  FAIL %s: size %dx%d, baseline %dx%d\n", name, actual.width(),
+                   actual.height(), golden.width(), golden.height());
+            return false;
+        }
+        int differing = 0;
+        QRect box;
+        QImage diff(actual.size(), QImage::Format_RGB32);
+        diff.fill(Qt::black);
+        for (int y = 0; y < actual.height(); ++y) {
+            const auto* a = reinterpret_cast<const QRgb*>(actual.constScanLine(y));
+            const auto* g = reinterpret_cast<const QRgb*>(golden.constScanLine(y));
+            auto* d = reinterpret_cast<QRgb*>(diff.scanLine(y));
+            for (int x = 0; x < actual.width(); ++x) {
+                if (a[x] != g[x]) {
+                    ++differing;
+                    box |= QRect(x, y, 1, 1);
+                    d[x] = qRgb(255, 0, 255);
+                } else {
+                    d[x] = qRgb(qGray(a[x]) / 3, qGray(a[x]) / 3, qGray(a[x]) / 3);
+                }
+            }
+        }
+        if (differing == 0) {
+            printf("  PASS %s\n", name);
+            return true;
+        }
+        const QString out = QDir::temp().filePath(QStringLiteral("speedynote-golden"));
+        QDir().mkpath(out);
+        actualIn.save(QDir(out).filePath(QStringLiteral("%1.actual.png").arg(QLatin1String(name))));
+        diff.save(QDir(out).filePath(QStringLiteral("%1.diff.png").arg(QLatin1String(name))));
+        printf("  FAIL %s: %d pixels differ in (%d,%d %dx%d); frames in %s\n", name, differing,
+               box.x(), box.y(), box.width(), box.height(), qPrintable(out));
+        return false;
+    }
+
+    // ----- Content builders (deterministic) -----
+
+    static VectorStroke makeStroke(QColor color, qreal thickness, QPointF from, QPointF to,
+                                   qreal waveAmplitude = 0.0)
+    {
+        VectorStroke stroke;
+        stroke.color = color;
+        stroke.baseThickness = thickness;
+        for (int i = 0; i <= 24; ++i) {
+            const qreal t = i / 24.0;
+            StrokePoint pt;
+            pt.pos = from + (to - from) * t + QPointF(0, waveAmplitude * std::sin(t * 6.2832));
+            pt.pressure = 0.6 + 0.4 * std::sin(t * 3.1416);
+            stroke.points.append(pt);
+        }
+        stroke.updateBoundingBox();
+        return stroke;
+    }
+
+    static QPixmap testPixmap()
+    {
+        QPixmap pixmap(80, 60);
+        pixmap.fill(Qt::white);
+        QPainter p(&pixmap);
+        p.fillRect(0, 0, 40, 30, QColor(200, 40, 40));
+        p.fillRect(40, 30, 40, 30, QColor(40, 80, 200));
+        p.end();
+        return pixmap;
+    }
+
+    static void decoratePage(Page* page, int index)
+    {
+        page->backgroundType = (index % 2 == 0) ? Page::BackgroundType::Lines
+                                                : Page::BackgroundType::Grid;
+        VectorLayer* layer = page->activeLayer();
+        layer->addStroke(makeStroke(Qt::black, 3.0, QPointF(80, 120), QPointF(520, 140), 18));
+        layer->addStroke(makeStroke(QColor(255, 210, 0, 128), 18.0, QPointF(90, 220),
+                                    QPointF(480, 220)));  // translucent marker
+        layer->addStroke(makeStroke(QColor(200, 30, 30), 5.0, QPointF(120, 300), QPointF(300, 420),
+                                    25));
+        auto image = std::make_unique<ImageObject>();
+        image->setPixmap(testPixmap());
+        image->position = QPointF(420, 320);
+        image->size = QSizeF(160, 120);
+        page->addObject(std::move(image));
+        auto box = std::make_unique<TextBoxObject>();
+        box->text = QStringLiteral("Golden frame %1").arg(index + 1);
+        box->position = QPointF(80, 480);
+        box->size = QSizeF(320, 60);
+        page->addObject(std::move(box));
+    }
+
+    struct Fixture {
+        std::unique_ptr<Document> doc;
+        std::unique_ptr<DocumentViewport> view;
+    };
+
+    static Fixture pagedFixture(int pages)
+    {
+        Fixture f;
+        f.doc = Document::createNew(QStringLiteral("Golden"));
+        while (f.doc->pageCount() < pages) {
+            f.doc->addPage();
+        }
+        for (int i = 0; i < pages; ++i) {
+            decoratePage(f.doc->page(i), i);
+        }
+        f.view = std::make_unique<DocumentViewport>();
+        f.view->resize(800, 600);
+        f.view->setDarkMode(false);
+        f.view->setPdfDarkModeEnabled(false);
+        f.view->setDocument(f.doc.get());
+        f.view->grab();  // applies the initial fit-to-width zoom
+        QCoreApplication::processEvents();
+        return f;
+    }
+
+    static void frame(DocumentViewport& view, qreal zoom, QPointF pan)
+    {
+        view.setZoomLevel(zoom);
+        view.setPanOffset(pan);
+        // Settle deferred work (scroll settle timer, caches) before the shot.
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 400) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+    }
+
+    /// When set, a scene hands its view to this instead of grabbing it.
+    static inline std::function<QImage(DocumentViewport&)> s_shot;
+
+    static QImage shot(DocumentViewport& view)
+    {
+        return s_shot ? s_shot(view) : view.grab().toImage();
+    }
+
+    static QImage pagedScene(bool dark, LayoutMode layout, qreal zoom)
+    {
+        Fixture f = pagedFixture(layout == LayoutMode::TwoColumn ? 6 : 2);
+        f.view->setLayoutMode(layout);
+        f.view->setDarkMode(dark);
+        frame(*f.view, zoom, QPointF(-20, -20));
+        return shot(*f.view);
+    }
+
+    static bool waitPdfComplete(DocumentViewport& view)
+    {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 15000) {
+            view.grab();
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            bool complete = true;
+            for (int pageIndex : view.visiblePages()) {
+                PdfPageRef ref;
+                qreal scale = 0.0;
+                qreal deviceScale = 0.0;
+                QRectF visible;
+                if (!view.pdfPlanInputs(view.m_document->page(pageIndex), pageIndex, &ref, &scale,
+                                        &visible, &deviceScale)) {
+                    complete &= !ref.pending;  // size still being read
+                    continue;
+                }
+                complete &= PdfTileCache::instance()
+                                .planPage(view.pdfRequesterId(), ref, scale, view.pdfTileStyle(),
+                                          visible, PdfTileCache::RequestPolicy::None)
+                                .complete;
+            }
+            if (complete) {
+                return true;
+            }
+            QThread::msleep(5);
+        }
+        return false;
+    }
+
+    static QImage pdfScene(const QString& pdfPath, bool dark)
+    {
+        auto doc = Document::createForPdf(QStringLiteral("GoldenPdf"), pdfPath);
+        if (!doc) {
+            return QImage();
+        }
+        decoratePage(doc->page(0), 0);
+        doc->page(0)->backgroundType = Page::BackgroundType::PDF;  // keep the PDF background
+        DocumentViewport view;
+        view.resize(800, 600);
+        view.setDarkMode(dark);
+        view.setPdfDarkModeEnabled(dark);
+        view.setDocument(doc.get());
+        view.grab();
+        QCoreApplication::processEvents();
+        frame(view, 1.5, QPointF(40, 60));
+        if (!waitPdfComplete(view)) {
+            return QImage();
+        }
+        frame(view, 1.5, QPointF(40, 60));
+        return shot(view);
+    }
+
+    static QImage edgelessScene()
+    {
+        auto doc = Document::createNew(QStringLiteral("GoldenEdgeless"), Document::Mode::Edgeless);
+        Page* a = doc->getOrCreateTile(0, 0);
+        Page* b = doc->getOrCreateTile(1, 0);
+        const qreal tile = Document::EDGELESS_TILE_SIZE;
+        a->activeLayer()->addStroke(makeStroke(Qt::black, 4.0, QPointF(tile - 300, 200),
+                                               QPointF(tile - 10, 260), 20));
+        b->activeLayer()->addStroke(makeStroke(Qt::black, 4.0, QPointF(10, 260), QPointF(300, 200),
+                                               20));
+        b->activeLayer()->addStroke(makeStroke(QColor(0, 120, 60), 8.0, QPointF(60, 340),
+                                               QPointF(260, 420)));
+        auto image = std::make_unique<ImageObject>();
+        image->setPixmap(testPixmap());
+        image->position = QPointF(tile - 260, 380);
+        image->size = QSizeF(160, 120);
+        a->addObject(std::move(image));
+        DocumentViewport view;
+        view.resize(800, 600);
+        view.setDarkMode(false);
+        view.setDocument(doc.get());
+        view.grab();
+        QCoreApplication::processEvents();
+        frame(view, 1.0, QPointF(tile - 400, 100));
+        return shot(view);
+    }
+
+    static PointerEvent pointer(DocumentViewport& view, PointerEvent::Type type, QPointF pos)
+    {
+        PointerEvent pe;
+        pe.type = type;
+        pe.source = PointerEvent::Stylus;
+        pe.viewportPos = pos;
+        pe.button = Qt::LeftButton;
+        pe.buttons = (type == PointerEvent::Release) ? Qt::NoButton : Qt::LeftButton;
+        pe.pressure = 1.0;
+        pe.pageHit = view.viewportToPage(pos);
+        return pe;
+    }
+
+    static QImage lassoScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        return lassoSelect(view) ? shot(view) : QImage();
+    }
+
+    /// Lasso the first two strokes of page 0 at zoom 1.
+    static bool lassoSelect(DocumentViewport& view)
+    {
+        frame(view, 1.0, QPointF(-20, -20));
+        view.setCurrentTool(ToolType::Lasso);
+        // A loop around the first two strokes (page-local 70..540 x 90..250).
+        const QPointF corners[] = {{60, 80}, {560, 80}, {560, 260}, {60, 260}, {60, 80}};
+        auto toView = [&](QPointF pageLocal) { return view.pageToViewport(0, pageLocal); };
+        view.handlePointerEvent(pointer(view, PointerEvent::Press, toView(corners[0])));
+        for (int c = 1; c < 5; ++c) {
+            for (int s = 1; s <= 8; ++s) {
+                const QPointF p = corners[c - 1] + (corners[c] - corners[c - 1]) * (s / 8.0);
+                view.handlePointerEvent(pointer(view, PointerEvent::Move, toView(p)));
+            }
+        }
+        view.handlePointerEvent(pointer(view, PointerEvent::Release, toView(corners[4])));
+        frame(view, 1.0, QPointF(-20, -20));
+        return view.m_lassoTool->m_lassoSelection.isValid();
+    }
+
+    static QImage objectSelectionScene()
+    {
+        Fixture f = pagedFixture(1);
+        frame(*f.view, 1.0, QPointF(-20, -20));
+        InsertedObject* image = nullptr;
+        for (const auto& obj : f.doc->page(0)->objects) {
+            if (obj->type() == QLatin1String("image")) {
+                image = obj.get();
+            }
+        }
+        if (!image) {
+            return QImage();
+        }
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(image, false);
+        frame(*f.view, 1.0, QPointF(-20, -20));
+        return shot(*f.view);
+    }
+
+    static QImage textSelectionScene(const QString& textPdf)
+    {
+        auto doc = Document::createForPdf(QStringLiteral("GoldenText"), textPdf);
+        if (!doc) {
+            return QImage();
+        }
+        DocumentViewport view;
+        view.resize(800, 600);
+        view.setDarkMode(false);
+        view.setPdfDarkModeEnabled(false);
+        view.setDocument(doc.get());
+        view.grab();
+        QCoreApplication::processEvents();
+        frame(view, 1.0, QPointF(0, 0));
+        if (!waitPdfComplete(view)) {
+            return QImage();
+        }
+        // "the needle is here" sits at PDF (72, 700) baseline on a 792 pt page:
+        // ~92 pt from the top. Notebook pages are 96/72 of the PDF size.
+        const qreal k = 96.0 / 72.0;
+        const QPointF from = view.pageToViewport(0, QPointF(74 * k, 84 * k));
+        const QPointF to = view.pageToViewport(0, QPointF(200 * k, 84 * k));
+        view.setCurrentTool(ToolType::Highlighter);
+        view.handlePointerEvent(pointer(view, PointerEvent::Press, from));
+        for (int s = 1; s <= 10; ++s) {
+            view.handlePointerEvent(pointer(view, PointerEvent::Move, from + (to - from) * (s / 10.0)));
+        }
+        // Shot taken mid-drag: the selection overlay, before any annotation.
+        const QImage image = view.m_highlighter->m_textSelection.isValid() ? shot(view) : QImage();
+        view.handlePointerEvent(pointer(view, PointerEvent::Release, to));
+        return image;
+    }
+
+    static QImage liveStrokeScene()
+    {
+        Fixture f = pagedFixture(1);
+        frame(*f.view, 1.0, QPointF(-20, -20));
+        DocumentViewport& view = *f.view;
+        view.setCurrentTool(ToolType::Pen);
+        auto toView = [&](QPointF pageLocal) { return view.pageToViewport(0, pageLocal); };
+        view.handlePointerEvent(pointer(view, PointerEvent::Press, toView(QPointF(100, 380))));
+        for (int s = 1; s <= 30; ++s) {
+            const qreal t = s / 30.0;
+            view.handlePointerEvent(pointer(view, PointerEvent::Move,
+                                            toView(QPointF(100 + 400 * t,
+                                                           380 + 60 * std::sin(t * 6.2832)))));
+        }
+        // Shot with the stroke still in progress (live-stroke path).
+        const QImage image = view.m_penTool->m_isDrawing ? shot(view) : QImage();
+        view.handlePointerEvent(pointer(view, PointerEvent::Release, toView(QPointF(500, 380))));
+        return image;
+    }
+    // ----- R1 Phase 3 scenes: overlays and snapshot frames -----
+
+    static InsertedObject* findObject(Page* page, const char* type)
+    {
+        for (const auto& obj : page->objects) {
+            if (obj->type() == QLatin1String(type)) {
+                return obj.get();
+            }
+        }
+        return nullptr;
+    }
+
+    /// Straight-line preview, lasso path, search highlights (both sources),
+    /// eraser cursor and the page-transfer drop indicator on one page.
+    static QImage pagedOverlaysScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        frame(view, 1.0, QPointF(-20, -20));
+        view.setCurrentTool(ToolType::Eraser);
+
+        view.m_penTool->m_isDrawingStraightLine = true;
+        view.m_penTool->m_straightLinePageIndex = 0;
+        view.m_penTool->m_straightLineStart = QPointF(100, 560);
+        view.m_penTool->m_straightLinePreviewEnd = QPointF(520, 610);
+
+        view.m_lassoTool->m_isDrawingLasso = true;
+        view.m_lassoTool->m_lassoSelection.sourcePageIndex = 0;
+        view.m_lassoTool->m_lassoPath << QPointF(420, 60) << QPointF(560, 70) << QPointF(600, 160)
+                         << QPointF(520, 250) << QPointF(430, 200);
+
+        PdfSearchMatch ocr;
+        ocr.source = PdfSearchMatch::OcrText;  // page coordinates
+        ocr.pageIndex = 0;
+        ocr.boundingRect = QRectF(80, 100, 220, 34);
+        PdfSearchMatch pdf;
+        pdf.source = PdfSearchMatch::PdfText;  // PDF points, scaled to the page
+        pdf.pageIndex = 0;
+        pdf.boundingRect = QRectF(60, 210, 180, 24);
+        view.m_searchMatches = {ocr, pdf};
+        view.m_searchMatchPageIndex = 0;
+        view.m_currentSearchMatchIndex = 0;
+
+        view.m_pointerInViewport = true;
+        view.m_input.setLastPointerPos(QPointF(620, 220));
+
+        view.m_dropIndicatorActive = true;
+        view.m_dropIndicatorLine = QLineF(40, 585, 700, 585);
+
+        const QImage image = shot(view);
+        view.m_penTool->m_isDrawingStraightLine = false;
+        view.m_lassoTool->m_isDrawingLasso = false;
+        view.m_dropIndicatorActive = false;
+        return image;
+    }
+
+    /// Tile grid, edgeless text selection and search highlights, and the
+    /// straight-line preview in document coordinates.
+    static QImage edgelessOverlaysScene()
+    {
+        auto doc = Document::createNew(QStringLiteral("GoldenEdgelessOverlays"),
+                                       Document::Mode::Edgeless);
+        Page* a = doc->getOrCreateTile(0, 0);
+        const qreal tile = Document::EDGELESS_TILE_SIZE;
+        a->activeLayer()->addStroke(makeStroke(Qt::black, 4.0, QPointF(tile - 300, 200),
+                                               QPointF(tile - 10, 260), 20));
+        DocumentViewport view;
+        view.resize(800, 600);
+        view.setDarkMode(false);
+        view.setDocument(doc.get());
+        view.grab();
+        QCoreApplication::processEvents();
+        frame(view, 1.0, QPointF(tile - 400, 100));
+        view.setCurrentTool(ToolType::Highlighter);
+
+        view.m_showTileBoundaries = true;
+        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ocr;
+        view.m_highlighter->m_textSelection.highlightRects = {QRectF(tile - 320, 300, 260, 26),
+                                               QRectF(tile - 320, 332, 420, 26)};
+        PdfSearchMatch match;
+        match.source = PdfSearchMatch::OcrTextTile;  // tile-local
+        match.pageIndex = 0;
+        match.tileX = 1;
+        match.tileY = 0;
+        match.boundingRect = QRectF(40, 420, 200, 30);
+        view.m_searchMatches = {match};
+        view.m_currentSearchMatchIndex = 0;
+
+        view.m_penTool->m_isDrawingStraightLine = true;
+        view.m_penTool->m_straightLineStart = QPointF(tile - 350, 500);
+        view.m_penTool->m_straightLinePreviewEnd = QPointF(tile + 250, 560);
+
+        const QImage image = shot(view);
+        view.m_penTool->m_isDrawingStraightLine = false;
+        return image;
+    }
+
+    /// A rotated selected object (rotated handles), a hovered object, the text
+    /// box rubber band and the geometry feedback message.
+    static QImage objectFeedbackScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        frame(view, 1.0, QPointF(-20, -20));
+        InsertedObject* image = findObject(f.doc->page(0), "image");
+        InsertedObject* box = findObject(f.doc->page(0), "textbox");
+        if (!image || !box) {
+            return QImage();
+        }
+        image->rotation = 30.0;
+        view.setCurrentTool(ToolType::ObjectSelect);
+        view.selectObject(image, false);
+        frame(view, 1.0, QPointF(-20, -20));
+
+        view.m_objectTool->m_hoveredObject = box;
+        view.m_objectTool->m_isCreatingTextBox = true;
+        view.m_objectTool->m_textBoxCreatePageIndex = 0;
+        view.m_objectTool->m_textBoxCreateStartDoc = QPointF(470, 470);
+        view.m_input.setLastPointerPos(view.pageToViewport(0, QPointF(720, 560)));
+        view.m_objectTool->m_objectGeometryFeedbackText = QStringLiteral("Too small to keep");
+        view.m_objectTool->m_objectGeometryFeedbackAnchor = QRectF(300, 300, 120, 60);
+
+        const QImage image2 = shot(view);
+        view.m_objectTool->m_isCreatingTextBox = false;
+        view.m_objectTool->m_hoveredObject = nullptr;
+        return image2;
+    }
+
+    /// A selected text box: only its two width handles.
+    static QImage textBoxSelectionScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        frame(view, 1.0, QPointF(-20, -20));
+        InsertedObject* box = findObject(f.doc->page(0), "textbox");
+        if (!box) {
+            return QImage();
+        }
+        view.setCurrentTool(ToolType::ObjectSelect);
+        view.selectObject(box, false);
+        frame(view, 1.0, QPointF(-20, -20));
+        return shot(view);
+    }
+
+    /// Text selection in highlight-adjust mode: carets at both ends.
+    static QImage textAdjustScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        frame(view, 1.0, QPointF(-20, -20));
+        view.setCurrentTool(ToolType::Highlighter);
+        view.m_highlighter->m_textSelection.source = HighlighterController::TextSelection::Source::Ocr;
+        view.m_highlighter->m_textSelection.pageIndex = 0;
+        view.m_highlighter->m_textSelection.highlightRects = {QRectF(80, 100, 300, 24),
+                                               QRectF(80, 130, 200, 24)};
+        view.m_highlighter->m_adjustSession.active = true;
+        const QImage image = shot(view);
+        view.m_highlighter->m_adjustSession.active = false;
+        return image;
+    }
+
+    /// Lasso selection at zoom 9: too large for the selection cache, so the
+    /// selected strokes are drawn directly.
+    static QImage lassoZoomedScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        if (!lassoSelect(view)) {
+            return QImage();
+        }
+        frame(view, 9.0, QPointF(80, 100));
+        return shot(view);
+    }
+
+    /// A marker stroke in progress: translucent, alpha applied at blit time.
+    static QImage liveMarkerScene()
+    {
+        Fixture f = pagedFixture(1);
+        frame(*f.view, 1.0, QPointF(-20, -20));
+        DocumentViewport& view = *f.view;
+        view.setCurrentTool(ToolType::Marker);
+        auto toView = [&](QPointF pageLocal) { return view.pageToViewport(0, pageLocal); };
+        view.handlePointerEvent(pointer(view, PointerEvent::Press, toView(QPointF(100, 520))));
+        for (int s = 1; s <= 30; ++s) {
+            const qreal t = s / 30.0;
+            view.handlePointerEvent(pointer(view, PointerEvent::Move,
+                                            toView(QPointF(100 + 400 * t,
+                                                           520 + 50 * std::sin(t * 6.2832)))));
+        }
+        const QImage image = view.m_penTool->m_isDrawing ? shot(view) : QImage();
+        view.handlePointerEvent(pointer(view, PointerEvent::Release, toView(QPointF(500, 520))));
+        return image;
+    }
+
+    /// Mid-gesture frame: the cached frame scaled (zoom) or shifted (pan).
+    static QImage gestureScene(bool zoom)
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        view.show();  // gestures only start on a visible viewport
+        frame(view, 1.0, QPointF(-20, -20));
+        const QPointF centre(400, 300);
+        QImage image;
+        if (zoom) {
+            view.beginZoomGesture(centre);
+            view.updateZoomGesture(1.25, centre);
+            image = view.m_gesture.isActive() ? shot(view) : QImage();
+            view.endZoomGesture();
+        } else {
+            view.beginPanGesture();
+            view.updatePanGesture(QPointF(40, 60));
+            image = view.m_gesture.isActive() ? shot(view) : QImage();
+            view.endPanGesture();
+        }
+        return image;
+    }
+
+    /// Lasso selection being transformed: background snapshot plus the
+    /// rotated and moved selection cache.
+    static QImage selectionTransformScene()
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        if (!lassoSelect(view)) {
+            return QImage();
+        }
+        view.m_lassoTool->m_isTransformingSelection = true;
+        view.m_lassoTool->captureSelectionBackground();
+        view.m_lassoTool->m_lassoSelection.rotation = 12.0;
+        view.m_lassoTool->m_lassoSelection.offset = QPointF(30, 20);
+        const QImage image = view.m_lassoTool->m_selectionBackgroundSnapshot.isNull() ? QImage() : shot(view);
+        view.m_lassoTool->m_isTransformingSelection = false;
+        view.m_lassoTool->m_selectionBackgroundSnapshot = QPixmap();
+        return image;
+    }
+
+    /// Object drag: background snapshot plus the moved object, from the drag
+    /// cache (one object) or drawn directly (several).
+    static QImage objectDragScene(bool multi)
+    {
+        Fixture f = pagedFixture(1);
+        DocumentViewport& view = *f.view;
+        frame(view, 1.0, QPointF(-20, -20));
+        InsertedObject* image = findObject(f.doc->page(0), "image");
+        InsertedObject* box = findObject(f.doc->page(0), "textbox");
+        if (!image || !box) {
+            return QImage();
+        }
+        view.setCurrentTool(ToolType::ObjectSelect);
+        view.selectObject(image, false);
+        if (multi) {
+            view.selectObject(box, true);
+        }
+        frame(view, 1.0, QPointF(-20, -20));
+        view.m_objectTool->captureObjectDragBackground();
+        view.m_objectTool->m_isDraggingObjects = true;
+        image->position += QPointF(40, 30);
+        if (multi) {
+            box->position += QPointF(40, 30);
+        }
+        const QImage frameImage =
+            view.m_objectTool->m_objectDragBackgroundSnapshot.isNull() ? QImage() : shot(view);
+        view.m_objectTool->m_isDraggingObjects = false;
+        view.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
+        view.m_objectTool->m_dragObjectRenderedCache = QPixmap();
+        return frameImage;
+    }
+};

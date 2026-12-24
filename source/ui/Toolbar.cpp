@@ -406,7 +406,6 @@ void Toolbar::updateTheme(bool darkMode)
     m_darkMode = darkMode;
 
     QPalette sysPalette = QGuiApplication::palette();
-    setAutoFillBackground(true);
     QPalette pal = palette();
     pal.setColor(QPalette::Window, sysPalette.color(QPalette::Window));
     setPalette(pal);
@@ -654,6 +653,9 @@ void Toolbar::paintEvent(QPaintEvent *event)
 
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, false);
+
+    // Not autoFillBackground: see NavigationBar::paintEvent
+    painter.fillRect(rect(), palette().color(QPalette::Window));
 
     painter.setPen(QPen(m_borderColor, 1));
     painter.drawLine(0, height() - 1, width(), height() - 1);

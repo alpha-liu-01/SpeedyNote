@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "Page.h"
+#include "PageBackgroundTests.h"
 #include "../objects/ImageObject.h"
 #include <QDebug>
 #include <QDir>
@@ -425,6 +426,8 @@ inline bool runAllTests()
     const QString renderPath = QDir::temp().filePath("speedynote_test_page_render.png");
     allPass &= renderTestPageToPng(renderPath);
     QFile::remove(renderPath);
+
+    allPass &= PageBackgroundTests::runAllTests();
     
     qDebug() << "\n========================================";
     if (allPass) {

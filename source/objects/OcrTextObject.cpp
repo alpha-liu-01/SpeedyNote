@@ -24,8 +24,12 @@ constexpr float kConfidenceBadThreshold = 0.5f;
 
 void OcrTextObject::drawLockBadge(QPainter& painter, const QRectF& rect) const
 {
-    static QPixmap lightIcon(QStringLiteral(":/resources/icons/lock.png"));
-    static QPixmap darkIcon(QStringLiteral(":/resources/icons/lock_reversed.png"));
+    // Images, because pixmaps are for the GUI thread and this may be another
+    const auto load = [](const QString& path) {
+        return QImage(path).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    };
+    static const QImage lightIcon = load(QStringLiteral(":/resources/icons/lock.png"));
+    static const QImage darkIcon = load(QStringLiteral(":/resources/icons/lock_reversed.png"));
 
     constexpr int badgeSize = 18;
     constexpr int iconSize = 12;
@@ -42,10 +46,11 @@ void OcrTextObject::drawLockBadge(QPainter& painter, const QRectF& rect) const
     painter.setBrush(QColor(dark ? 255 : 0, dark ? 255 : 0, dark ? 255 : 0, 60));
     painter.drawRoundedRect(badgeRect, 3, 3);
 
-    const QPixmap& icon = dark ? darkIcon : lightIcon;
+    const QImage& icon = dark ? darkIcon : lightIcon;
     if (!icon.isNull()) {
         qreal off = (badgeSize - iconSize) / 2.0;
-        painter.drawPixmap(QRectF(x + off, y + off, iconSize, iconSize), icon, QRectF(icon.rect()));
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);  // it is made smaller
+        painter.drawImage(QRectF(x + off, y + off, iconSize, iconSize), icon, QRectF(icon.rect()));
     }
 
     painter.restore();
@@ -386,6 +391,64 @@ void OcrTextObject::render(QPainter& painter, qreal zoom) const
 
         painter.restore();
     }
+}
+
+size_t OcrTextObject::pictureKey() const
+{
+    // The words have places of their own on the page, so the position counts
+    size_t key = qHashMulti(TextBoxObject::pictureKey(), position.x(), position.y(), confidence,
+                            ocrLocked, showConfidence, ocrSnapEnabled, ocrCjkGridMode,
+                            ocrGridSpacing);
+    const auto add = [&key](const QRectF& r) {
+        key = qHashMulti(key, r.x(), r.y(), r.width(), r.height());
+    };
+    for (const auto& word : wordSegments) {
+        key = qHashMulti(key, word.text, word.charBoundingBoxes.size());
+        add(word.boundingRect);
+        for (const QRectF& r : word.charBoundingBoxes) {
+            add(r);
+        }
+    }
+    return key;
+}
+
+QRectF OcrTextObject::pictureBounds() const
+{
+    QRectF bounds = TextBoxObject::pictureBounds();
+    if (ocrLocked) {
+        // The badge can be larger than the line
+        constexpr qreal badge = 20.0;
+        bounds |= QRectF(boundingRect().topRight() - QPointF(badge, 0), QSizeF(badge, badge + 1));
+        return bounds;
+    }
+    for (const auto& word : wordSegments) {
+        QRectF r = word.boundingRect;
+        for (const QRectF& c : word.charBoundingBoxes) {
+            r |= c;
+        }
+        if (ocrSnapEnabled && ocrCjkGridMode) {
+            // One grid cell per character, around the word's centre
+            const qreal cell = ocrGridSpacing;
+            const QSizeF cells((word.text.size() + 2) * cell, 2 * cell);
+            r |= QRectF(r.center() - QPointF(cells.width() / 2, cells.height() / 2), cells);
+        }
+        bounds |= r;
+    }
+    return bounds;
+}
+
+std::unique_ptr<InsertedObject> OcrTextObject::pictureCopy() const
+{
+    auto copy = std::make_unique<OcrTextObject>();
+    copyTextTo(*copy);
+    copy->confidence = confidence;
+    copy->ocrLocked = ocrLocked;
+    copy->showConfidence = showConfidence;
+    copy->ocrSnapEnabled = ocrSnapEnabled;
+    copy->ocrCjkGridMode = ocrCjkGridMode;
+    copy->ocrGridSpacing = ocrGridSpacing;
+    copy->wordSegments = wordSegments;
+    return copy;
 }
 
 QJsonObject OcrTextObject::toJson() const

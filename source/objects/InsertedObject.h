@@ -162,6 +162,41 @@ public:
      */
     virtual bool isAssetLoaded() const { return true; }
     
+    // ===== Pictures =====
+    // For whoever keeps what render() draws, as the GPU canvas does (R4 Task
+    // 4.5). The fields are public and change in many places, so nothing counts
+    // the changes: the key is made from what is there.
+    
+    /// Tells this object from every other there has been.
+    quint64 instance() const { return m_instance; }
+    
+    /**
+     * @brief Differs whenever render() would draw something else.
+     * 
+     * Not for another position, visibility or rotation, unless it changes more
+     * than where the same picture goes.
+     * 
+     * A subclass that draws from another field must add it here
+     * (ObjectPictureTests checks each of them).
+     */
+    virtual size_t pictureKey() const = 0;
+    
+    /// What render() covers without the rotation. Page coordinates.
+    virtual QRectF pictureBounds() const { return boundingRect(); }
+    
+    /// How far render() turns that around the centre of boundingRect(), in degrees.
+    virtual qreal pictureRotation() const { return rotation; }
+    
+    /// An object of its own that render() draws the same, for another thread.
+    /// (Except a loaded ImageObject: there, take its pixmap().)
+    virtual std::unique_ptr<InsertedObject> pictureCopy() const = 0;
+    
+    /// Settle a size that follows from the content, as render() would.
+    virtual void prepareLayout() const {}
+    
+    /// render() at 100 %, as if it weren't rotated.
+    void renderUpright(QPainter& painter, bool withoutText = false) const;
+    
     // ===== Common Helpers =====
     
     /**
@@ -223,4 +258,16 @@ public:
      * New object types should be registered here.
      */
     static std::unique_ptr<InsertedObject> fromJson(const QJsonObject& obj);
+
+protected:
+    /// render() of something with text, which an editor shows in its place.
+    virtual void renderWithoutText(QPainter& painter, qreal zoom) const { render(painter, zoom); }
+    
+    /// For pictureCopy(): the common fields, without the rotation.
+    void copyPictureTo(InsertedObject& copy) const;
+
+private:
+    Q_DISABLE_COPY_MOVE(InsertedObject)
+    static quint64 nextInstance();
+    const quint64 m_instance = nextInstance();
 };

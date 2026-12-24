@@ -85,10 +85,11 @@ modules:
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DMUPDF_INCLUDE_DIR=/app/include
+      - -DSPEEDYNOTE_GPU_CANVAS=ON  # an error if the SDK lacks what it needs; from 2.0
     sources:
       - type: archive
-        url: https://github.com/alpha-liu-01/SpeedyNote/archive/refs/tags/v1.4.7.tar.gz
-        sha256: 0000000000000000000000000000000000000000000000000000000000000000  # TODO: sha256 of the v1.4.7 release tarball
+        url: https://github.com/alpha-liu-01/SpeedyNote/archive/refs/tags/v1.6.3.tar.gz
+        sha256: a26e5a4e18acaa8e37a82489fec3e0ca9f852e6859297cb0306e825bdeb9c019
       # --- Vendored ONNX Runtime (CPU EP), per target arch ------------------
       # Extracts onnxruntime-linux-<arch>-1.20.1/{include,lib,...}; strip the
       # top-level dir so it lands at linux/onnxruntime-build/{include,lib}.

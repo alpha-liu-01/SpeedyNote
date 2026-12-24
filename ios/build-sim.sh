@@ -57,6 +57,15 @@ if [ ! -f "${QT_CMAKE}" ]; then
     exit 1
 fi
 
+# CMake would leave the GPU canvas out with only a status line. The package
+# belongs to the target's Qt, the shader compiler to the host's.
+if [ ! -d "${HOME}/Qt/6.9.3/ios/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${HOME}/Qt/6.9.3/macos/bin/qsb" ]; then
+    echo "ERROR: Qt ShaderTools not found in ~/Qt/6.9.3 (ios and macos). The GPU canvas needs it."
+    echo "To add it to the Qt that is there:"
+    echo "  aqt install-qt mac ios 6.9.3 --autodesktop -m qtshadertools --noarchives -O ~/Qt"
+    exit 1
+fi
+
 if [ ! -f "${MUPDF_DIR}/lib/libmupdf.a" ]; then
     echo "ERROR: MuPDF (simulator) not found at ${MUPDF_DIR}/lib/libmupdf.a"
     echo "Run: ./ios/build-mupdf.sh --simulator"
@@ -68,13 +77,27 @@ if [ ! -f "${PROJECT_ROOT}/ios/Info.plist" ]; then
     exit 1
 fi
 
+source "${SCRIPT_DIR}/find-cmake.sh"
+
 # ---------- Clean if requested ----------
 if [ "${CLEAN}" = true ]; then
     echo "Cleaning build directory..."
     rm -rf "${BUILD_DIR}"
 fi
 
+# CMake remembers paths inside Xcode's SDK. After an update of Xcode they are gone,
+# and it says that GLESv2, and so Qt6Gui, can't be found.
+XCODE_STAMP="${BUILD_DIR}/xcode-version.txt"
+XCODE_VERSION="$(xcodebuild -version)"
+if [ -f "${BUILD_DIR}/CMakeCache.txt" ] \
+    && [ "$(cat "${XCODE_STAMP}" 2>/dev/null || true)" != "${XCODE_VERSION}" ]; then
+    echo "The build directory is from another Xcode; starting over."
+    rm -rf "${BUILD_DIR}"
+    REBUILD=false
+fi
+
 mkdir -p "${BUILD_DIR}"
+echo "${XCODE_VERSION}" > "${XCODE_STAMP}"
 
 # ---------- Compile translations ----------
 # resources.qrc references resources/translations/app_*.qm at source-tree paths,
@@ -101,8 +124,9 @@ if [ "${REBUILD}" = false ]; then
     echo "--- Configuring with qt-cmake (Xcode generator) ---"
     echo ""
     cd "${BUILD_DIR}"
-    "${QT_CMAKE}" -GXcode \
+    qt_configure -GXcode \
         -DCMAKE_BUILD_TYPE=Debug \
+        -DSPEEDYNOTE_GPU_CANVAS=ON \
         -DCMAKE_OSX_SYSROOT=iphonesimulator \
         -DCMAKE_OSX_ARCHITECTURES="${SIM_ARCH}" \
         -DMUPDF_INCLUDE_DIR="${MUPDF_DIR}/include" \
@@ -118,7 +142,7 @@ cd "${BUILD_DIR}"
 
 # -sdk iphonesimulator tells xcodebuild to target the Simulator
 # -allowProvisioningUpdates silenced if no signing identity
-cmake --build . --config Debug -- \
+"${CMAKE}" --build . --config Debug -- \
     -sdk iphonesimulator \
     -arch "${SIM_ARCH}" \
     -quiet

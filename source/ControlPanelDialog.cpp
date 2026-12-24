@@ -3,6 +3,7 @@
 #include "core/Page.h"
 #include "core/ShortcutManager.h"
 #include "core/DocumentViewport.h"
+#include "viewport/CanvasChoice.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -45,6 +46,7 @@
 #include "harmony/HarmonyEnvironment.h"
 #include "harmony/HarmonyPersistentGrant.h"
 #include "ui/dialogs/DialogSizing.h"
+#include "pdf/PdfTileCache.h"
 #endif
 
 // Android/iOS keyboard fix (BUG-A001)
@@ -396,6 +398,20 @@ void ControlPanelDialog::applyChanges()
         DocumentViewport::setEraserUndoGrouping(
             grouping == 1 ? DocumentViewport::EraserUndoGrouping::PerStroke
                           : DocumentViewport::EraserUndoGrouping::PerGesture);
+    }
+
+    if (canvasRendererCombo) {
+        const auto renderer =
+            static_cast<CanvasChoice::Setting>(canvasRendererCombo->currentData().toInt());
+        if (renderer != CanvasChoice::setting()) {
+            CanvasChoice::setSetting(renderer);
+        }
+    }
+    if (canvasRateCombo) {
+        const auto rate = static_cast<CanvasChoice::Rate>(canvasRateCombo->currentData().toInt());
+        if (rate != CanvasChoice::rateSetting()) {
+            CanvasChoice::setRateSetting(rate);
+        }
     }
 
     if (ocrCjkGridModeCheck)
@@ -1188,6 +1204,57 @@ void ControlPanelDialog::createToolsTab()
 
     layout->addWidget(eraserGroup);
 
+    // --- Canvas renderer group ---
+    if (CanvasChoice::gpuBuilt()) {
+        QGroupBox *canvasGroup = new QGroupBox(tr("Canvas"), toolsTab);
+        QFormLayout *canvasLayout = new QFormLayout(canvasGroup);
+
+        canvasRendererCombo = new QComboBox(canvasGroup);
+        using Setting = CanvasChoice::Setting;
+        canvasRendererCombo->addItem(tr("Automatic"), int(Setting::Auto));
+        canvasRendererCombo->addItem(tr("Graphics processor (GPU)"), int(Setting::Gpu));
+        canvasRendererCombo->addItem(tr("Main processor (CPU)"), int(Setting::Cpu));
+        canvasRendererCombo->setCurrentIndex(
+            canvasRendererCombo->findData(int(CanvasChoice::setting())));
+        canvasLayout->addRow(tr("Draw pages with:"), canvasRendererCombo);
+
+        canvasRateCombo = new QComboBox(canvasGroup);
+        using Rate = CanvasChoice::Rate;
+        canvasRateCombo->addItem(tr("Automatic"), int(Rate::Auto));
+        canvasRateCombo->addItem(tr("Once per screen refresh"), int(Rate::Once));
+        canvasRateCombo->addItem(tr("Twice per screen refresh"), int(Rate::Twice));
+        canvasRateCombo->setCurrentIndex(
+            canvasRateCombo->findData(int(CanvasChoice::rateSetting())));
+        canvasRateCombo->setEnabled(CanvasChoice::canPaintTwice());
+        canvasLayout->addRow(tr("GPU drawing rate:"), canvasRateCombo);
+
+        const DocumentViewport *viewport =
+            mainWindowRef ? mainWindowRef->currentViewport() : nullptr;
+        QLabel *canvasHint = new QLabel(canvasGroup);
+        const QString now = viewport ? tr("In use now: %1.").arg(viewport->canvasRendererName())
+                                     : QString();
+        canvasHint->setText((now + QLatin1Char(' ')
+                             + tr("The GPU is usually smoother; choose the CPU if pages look "
+                                  "wrong. Drawing twice per refresh follows the pen more "
+                                  "closely on a fast enough GPU, but can use more battery. A "
+                                  "change takes effect after restarting "
+                                  "SpeedyNote.")).trimmed());
+        canvasHint->setWordWrap(true);
+        canvasHint->setStyleSheet("color: gray; font-size: 11px;");
+        canvasLayout->addRow(canvasHint);
+
+        if (CanvasChoice::gpuCrashed()) {
+            QPushButton *again = new QPushButton(tr("Try the GPU again"), canvasGroup);
+            connect(again, &QPushButton::clicked, this, [again] {
+                CanvasChoice::tryGpuAgain();
+                again->setEnabled(false);
+                again->setText(tr("It will be tried at the next start"));
+            });
+            canvasLayout->addRow(again);
+        }
+        layout->addWidget(canvasGroup);
+    }
+
     // --- OCR settings group ---
     QGroupBox *ocrGroup = new QGroupBox(tr("OCR (Handwriting Recognition)"), toolsTab);
     QVBoxLayout *ocrLayout = new QVBoxLayout(ocrGroup);
@@ -1909,6 +1976,21 @@ void ControlPanelDialog::createCacheTab() {
     locationLabel->setStyleSheet("font-size: 9px; color: #95a5a6; font-style: italic;");
     locationLabel->setWordWrap(true);
     layout->addWidget(locationLabel);
+
+    // R2: rendered PDF pages held in memory (app-wide tile cache, automatic
+    // budget). Read-only; the cache trims itself.
+    if (const PdfTileCache* pdfCache = PdfTileCache::existingInstance()) {
+        const PdfTileCache::Stats pdf = pdfCache->stats();
+        const auto mb = [](qint64 bytes) { return QString::number(bytes / 1024.0 / 1024.0, 'f', 0); };
+        QLabel *pdfCacheLabel = new QLabel(
+            tr("Rendered PDF pages in memory: %1 MB of %2 MB")
+                .arg(mb(pdf.detailBytes + pdf.baseBytes))
+                .arg(mb(pdf.detailBudget + pdf.baseBudget)),
+            cacheTab);
+        pdfCacheLabel->setAlignment(Qt::AlignCenter);
+        pdfCacheLabel->setWordWrap(true);
+        layout->addWidget(pdfCacheLabel);
+    }
 
     layout->addSpacing(30);
 

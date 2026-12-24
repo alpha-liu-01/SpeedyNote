@@ -37,7 +37,8 @@ jobs:
       # --autodesktop installs the parallel host Qt (required to cross-compile,
       # since moc/rcc must run natively) and sets QT_HOST_PATH.
       #
-      # No `modules:` is requested. Qt SVG, Qt Tools and Qt Translations are
+      # Only qtshadertools is requested in `modules:`; it compiles the GPU
+      # canvas's shaders. Qt SVG, Qt Tools and Qt Translations are
       # essentials bundled in the Qt 6 base archives, and naming a module that
       # aqtinstall does not recognise is a hard error. The verification step
       # below asserts they actually arrived instead of assuming it.
@@ -49,6 +50,7 @@ jobs:
           host: mac
           target: ios
           dir: /Users/runner
+          modules: qtshadertools
           extra: '--autodesktop'
           cache: true
           cache-key-prefix: qt-ios-${{ env.QT_VERSION }}
@@ -89,6 +91,14 @@ jobs:
             exit 1
           fi
           echo "OK: Qt6Svg present"
+
+          # Without it CMake leaves the GPU canvas out, with only a status line.
+          # The package belongs to the target's Qt, the compiler to the host's.
+          if [ ! -d "${QT_IOS}/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${QT_HOST}/bin/qsb" ]; then
+            echo "ERROR: Qt ShaderTools not found in both Qt installs."
+            exit 1
+          fi
+          echo "OK: Qt6ShaderTools present"
 
           # Qt's own catalogs get embedded into the binary via the generated
           # qt_translations.qrc (CMakeLists.txt, "Mobile builds: embed
@@ -154,24 +164,11 @@ jobs:
           echo "sdk=${SDK}" >> "$GITHUB_OUTPUT"
           echo "Xcode ${XCODE}, iphoneos SDK ${SDK}"
 
-      # -----------------------------------------------------------------------
-      # Version comes from CMakeLists.txt, the same source the packaging
-      # scripts read.
-      #
-      # NOTE: build-android.yml uses `grep -oP`, which is a GNU extension and
-      # does NOT exist in the BSD grep shipped on macOS runners. Use the sed
-      # expression that ios/build-deb.sh and ios/build-ipa.sh already use.
-      # -----------------------------------------------------------------------
       - name: Extract version from CMakeLists.txt
         id: version
         run: |
           set -euo pipefail
-          VERSION=$(grep "project(SpeedyNote VERSION" CMakeLists.txt \
-            | sed -n 's/.*VERSION \([0-9.]*\).*/\1/p')
-          if [ -z "${VERSION}" ]; then
-            echo "ERROR: could not parse version from CMakeLists.txt"
-            exit 1
-          fi
+          VERSION=$(tools/version.sh)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "App version: ${VERSION}"
 
@@ -316,6 +313,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}  # v2.0.0-alpha1
           files: |
             ios/dist/SpeedyNote_${{ steps.version.outputs.version }}.ipa
             ios/dist/SpeedyNote_${{ steps.version.outputs.version }}_iphoneos-arm64.deb

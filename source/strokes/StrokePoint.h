@@ -41,10 +41,11 @@ struct StrokePoint {
      * @return StrokePoint with values from JSON.
      */
     static StrokePoint fromJson(const QJsonObject& obj) {
+        // Latin-1 keys: a plain literal makes a QString for every number read
         StrokePoint pt;
-        pt.pos = QPointF(obj["x"].toDouble(), obj["y"].toDouble());
-        pt.pressure = obj["p"].toDouble(1.0);
-        pt.timestamp = static_cast<qint64>(obj["t"].toDouble(0));
+        pt.pos = QPointF(obj[QLatin1String("x")].toDouble(), obj[QLatin1String("y")].toDouble());
+        pt.pressure = obj[QLatin1String("p")].toDouble(1.0);
+        pt.timestamp = static_cast<qint64>(obj[QLatin1String("t")].toDouble(0));
         return pt;
     }
 };

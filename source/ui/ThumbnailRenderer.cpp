@@ -4,30 +4,12 @@
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
 #include "../pdf/PdfProvider.h"
+#include "../pdf/ThreadPdfProviders.h"
 
 #include <QPainter>
 #include <QtConcurrent>
-#include <QThreadStorage>
 #include <QDebug>
 
-// Thread-local cached PDF provider (keyed by resolved source path) so worker
-// threads never touch the Document's lazy provider map. Mirrors the same pattern
-// used by DocumentViewport's async PDF preload.
-namespace {
-struct ThumbPdfCache {
-    QString pdfPath;
-    std::unique_ptr<PdfProvider> provider;
-    
-    PdfProvider* getOrCreate(const QString& path) {
-        if (pdfPath != path || !provider || !provider->isValid()) {
-            pdfPath = path;
-            provider = PdfProvider::create(path);
-        }
-        return provider.get();
-    }
-};
-QThreadStorage<ThumbPdfCache> s_thumbPdfCache;
-}
 
 ThumbnailRenderer::ThumbnailRenderer(QObject* parent)
     : QObject(parent)
@@ -230,11 +212,8 @@ ThumbnailRenderer::ThumbnailSnapshot ThumbnailRenderer::createSnapshot(
     }
     
     // Copy background settings
-    snapshot.backgroundType = page->backgroundType;
     snapshot.backgroundColor = page->backgroundColor;
-    snapshot.gridColor = page->gridColor;
-    snapshot.gridSpacing = page->gridSpacing;
-    snapshot.lineSpacing = page->lineSpacing;
+    snapshot.background = PageBackground::Style::of(*page);
     
     // Calculate thumbnail dimensions
     qreal aspectRatio = pageSize.height() / pageSize.width();
@@ -336,10 +315,11 @@ QPixmap ThumbnailRenderer::renderFromSnapshot(const ThumbnailSnapshot& snapshot)
     // Render PDF background in the worker thread (deferred from createSnapshot)
     QPixmap pdfBackground;
     if (snapshot.pdfPageNumber >= 0 && !snapshot.pdfSourcePath.isEmpty() && snapshot.pdfDpi > 0) {
-        // Render via a thread-local provider keyed by the resolved source path so the
-        // worker never touches the Document's provider map from a non-main thread.
-        ThumbPdfCache& cache = s_thumbPdfCache.localData();
-        PdfProvider* threadPdf = cache.getOrCreate(snapshot.pdfSourcePath);
+        // Render via this thread's own provider for the resolved source path, so
+        // the worker never touches the Document's provider map. Registered, so
+        // closing the notebook releases the file at once (ThreadPdfProviders).
+        const ThreadPdfProviders::Use use;
+        PdfProvider* threadPdf = ThreadPdfProviders::get(snapshot.pdfSourcePath);
         if (threadPdf && threadPdf->isValid()) {
             QImage pdfImage = threadPdf->renderPageToImage(snapshot.pdfPageNumber, snapshot.pdfDpi);
             if (!pdfImage.isNull()) {
@@ -380,15 +360,8 @@ QPixmap ThumbnailRenderer::renderFromSnapshot(const ThumbnailSnapshot& snapshot)
     if (!pdfBackground.isNull()) {
         painter.drawPixmap(pageRect.toRect(), pdfBackground);
     } else {
-        Page::renderBackgroundPattern(
-            painter,
-            pageRect,
-            snapshot.backgroundColor,
-            snapshot.backgroundType,
-            snapshot.gridColor,
-            snapshot.gridSpacing,
-            snapshot.lineSpacing
-        );
+        PageBackground::paintPaper(painter, pageRect, snapshot.backgroundColor,
+                                   snapshot.background, 1.0);
     }
     
     // 2. Render vector layers from snapshot (thread-safe - all data is local)

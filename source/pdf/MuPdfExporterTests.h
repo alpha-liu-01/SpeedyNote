@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "MuPdfExporter.h"
+#include "../core/PageBackgroundTests.h"
 #include <QDebug>
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
@@ -21,6 +22,9 @@
 #include "../core/Document.h"
 #include "../core/Page.h"
 #include "../objects/LinkObject.h"
+#include "../objects/ImageObject.h"
+#include "../strokes/VectorStroke.h"
+#include <QPixmap>
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -652,12 +656,12 @@ inline bool testHighlightAnnotationExport()
     fz_always(ctx) {
         if (pdfPage) fz_drop_page(ctx, reinterpret_cast<fz_page*>(pdfPage));
         if (pdf) pdf_drop_document(ctx, pdf);
-        fz_drop_context(ctx);
     }
     fz_catch(ctx) {
         qDebug() << "FAIL: could not reopen the exported PDF:" << fz_caught_message(ctx);
         success = false;
     }
+    fz_drop_context(ctx);
     
     QFile::remove(outPath);
     
@@ -676,6 +680,293 @@ inline bool testHighlightAnnotationExport()
  * @brief Run all MuPdfExporter tests.
  * @return true if all tests pass, false otherwise.
  */
+
+/// A 3-page source PDF with a nested outline: "Chapter A" (page 1) with child
+/// "Section A.1" (page 2), then "Chapter B" (page 3).
+inline bool writeOutlinedSourcePdf(const QString& path)
+{
+    fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+    if (!ctx) {
+        return false;
+    }
+    bool ok = true;
+    pdf_document* doc = nullptr;
+    fz_var(doc);
+    fz_try(ctx) {
+        doc = pdf_create_document(ctx);
+        for (int i = 0; i < 3; ++i) {
+            pdf_obj* resources = pdf_new_dict(ctx, doc, 1);
+            fz_buffer* contents = fz_new_buffer(ctx, 64);
+            fz_append_printf(ctx, contents, "0 g %d 600 120 120 re f\n", 72 + i * 140);
+            pdf_obj* page = pdf_add_page(ctx, doc, fz_make_rect(0, 0, 612, 792), 0, resources, contents);
+            pdf_insert_page(ctx, doc, -1, page);
+            pdf_drop_obj(ctx, page);
+            pdf_drop_obj(ctx, resources);
+            fz_drop_buffer(ctx, contents);
+        }
+        auto item = [&](const char* title, int pageIndex) {
+            pdf_obj* obj = pdf_add_object_drop(ctx, doc, pdf_new_dict(ctx, doc, 6));
+            pdf_dict_put_text_string(ctx, obj, PDF_NAME(Title), title);
+            pdf_obj* dest = pdf_new_array(ctx, doc, 2);
+            pdf_array_push(ctx, dest, pdf_lookup_page_obj(ctx, doc, pageIndex));
+            pdf_array_push(ctx, dest, PDF_NAME(Fit));
+            pdf_dict_put_drop(ctx, obj, PDF_NAME(Dest), dest);
+            return obj;
+        };
+        pdf_obj* outlines = pdf_add_object_drop(ctx, doc, pdf_new_dict(ctx, doc, 4));
+        pdf_obj* a = item("Chapter A", 0);
+        pdf_obj* a1 = item("Section A.1", 1);
+        pdf_obj* b = item("Chapter B", 2);
+        pdf_dict_put(ctx, outlines, PDF_NAME(Type), PDF_NAME(Outlines));
+        pdf_dict_put(ctx, outlines, PDF_NAME(First), a);
+        pdf_dict_put(ctx, outlines, PDF_NAME(Last), b);
+        pdf_dict_put_int(ctx, outlines, PDF_NAME(Count), 2);
+        pdf_dict_put(ctx, a, PDF_NAME(Parent), outlines);
+        pdf_dict_put(ctx, a, PDF_NAME(Next), b);
+        pdf_dict_put(ctx, a, PDF_NAME(First), a1);
+        pdf_dict_put(ctx, a, PDF_NAME(Last), a1);
+        pdf_dict_put_int(ctx, a, PDF_NAME(Count), 1);
+        pdf_dict_put(ctx, a1, PDF_NAME(Parent), a);
+        pdf_dict_put(ctx, b, PDF_NAME(Parent), outlines);
+        pdf_dict_put(ctx, b, PDF_NAME(Prev), a);
+        pdf_obj* catalog = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Root));
+        pdf_dict_put(ctx, catalog, PDF_NAME(Outlines), outlines);
+        pdf_drop_obj(ctx, a);
+        pdf_drop_obj(ctx, a1);
+        pdf_drop_obj(ctx, b);
+        pdf_drop_obj(ctx, outlines);
+        pdf_save_document(ctx, doc, path.toUtf8().constData(), nullptr);
+    }
+    fz_always(ctx) {
+        pdf_drop_document(ctx, doc);
+    }
+    fz_catch(ctx) {
+        ok = false;
+    }
+    fz_drop_context(ctx);
+    return ok;
+}
+
+/**
+ * Every page-building path of the exporter on a PDF-backed notebook with a
+ * semi-transparent stroke (ExtGState) and an image (XObject): the vector PDF
+ * background, vector dark mode, raster dark mode, and annotations-only (blank
+ * background), plus the copied outline. Each output must reopen with 3
+ * renderable pages. Run under ASan, this is the exporter's leak check for the
+ * paths the highlight test does not reach.
+ */
+inline bool testPdfBackedExportPaths()
+{
+    qDebug() << "";
+    qDebug() << "=== PDF-backed export paths ===";
+    const QString srcPath = QDir::temp().filePath(QStringLiteral("speedynote_export_paths_src.pdf"));
+    QFile::remove(srcPath);
+    if (!writeOutlinedSourcePdf(srcPath)) {
+        qDebug() << "FAIL: could not write the source PDF";
+        return false;
+    }
+    auto doc = Document::createForPdf(QStringLiteral("ExportPaths"), srcPath);
+    Page* page = doc ? doc->page(0) : nullptr;
+    if (!doc || doc->pageCount() != 3 || !page || page->vectorLayers.empty()) {
+        qDebug() << "FAIL: the source PDF did not open as a 3-page notebook";
+        return false;
+    }
+    {
+        VectorStroke stroke;
+        stroke.color = QColor(0, 0, 255, 128);  // translucent: needs an ExtGState
+        stroke.baseThickness = 4.0;
+        for (int i = 0; i < 20; ++i) {
+            StrokePoint pt;
+            pt.pos = QPointF(100 + i * 10, 300 + (i % 2) * 15);
+            stroke.points.append(pt);
+        }
+        stroke.updateBoundingBox();
+        page->vectorLayers[0]->addStroke(std::move(stroke));
+
+        auto image = std::make_unique<ImageObject>();
+        QPixmap pixmap(64, 48);
+        pixmap.fill(Qt::red);
+        image->setPixmap(pixmap);
+        image->position = QPointF(400, 500);
+        image->size = QSizeF(128, 96);
+        page->addObject(std::move(image));
+    }
+
+    struct Variant { const char* name; bool dark; bool skipMasking; bool annotationsOnly; bool checkOutline; };
+    const Variant variants[] = {
+        {"vector PDF background", false, false, false, true},
+        {"vector dark mode", true, false, false, false},
+        {"raster dark mode", true, true, false, false},
+        {"annotations only", false, false, true, false},
+    };
+    bool allOk = true;
+    for (const Variant& v : variants) {
+        const QString outPath = QDir::temp().filePath(QStringLiteral("speedynote_export_paths_out.pdf"));
+        QFile::remove(outPath);
+        MuPdfExporter exporter;
+        exporter.setDocument(doc.get());
+        PdfExportOptions options;
+        options.outputPath = outPath;
+        options.dpi = 96;
+        options.darkModeBackground = v.dark;
+        options.skipImageMasking = v.skipMasking;
+        options.annotationsOnly = v.annotationsOnly;
+        const PdfExportResult result = exporter.exportPdf(options);
+        if (!result.success || result.pagesExported != 3) {
+            qDebug() << "FAIL:" << v.name << "export failed:" << result.errorMessage;
+            allOk = false;
+            continue;
+        }
+
+        fz_context* ctx = fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT);
+        if (!ctx) {
+            return false;
+        }
+        fz_register_document_handlers(ctx);
+        fz_document* out = nullptr;
+        fz_outline* outline = nullptr;
+        fz_var(out);
+        fz_var(outline);
+        bool pagesOk = false;
+        bool outlineOk = !v.checkOutline;
+        fz_try(ctx) {
+            out = fz_open_document(ctx, outPath.toUtf8().constData());
+            const int n = fz_count_pages(ctx, out);
+            pagesOk = n == 3;
+            for (int i = 0; pagesOk && i < n; ++i) {
+                fz_pixmap* pix = fz_new_pixmap_from_page_number(ctx, out, i, fz_identity,
+                                                                fz_device_rgb(ctx), 0);
+                fz_drop_pixmap(ctx, pix);
+            }
+            if (v.checkOutline) {
+                outline = fz_load_outline(ctx, out);
+                outlineOk = outline && outline->title && QByteArray(outline->title) == "Chapter A"
+                            && outline->down && outline->down->title
+                            && QByteArray(outline->down->title) == "Section A.1"
+                            && outline->next && outline->next->title
+                            && QByteArray(outline->next->title) == "Chapter B";
+            }
+        }
+        fz_always(ctx) {
+            fz_drop_outline(ctx, outline);
+            fz_drop_document(ctx, out);
+        }
+        fz_catch(ctx) {
+            pagesOk = false;
+        }
+        fz_drop_context(ctx);
+        QFile::remove(outPath);
+
+        if (!pagesOk || !outlineOk) {
+            qDebug() << "FAIL:" << v.name << (pagesOk ? "outline not preserved" : "output does not reopen/render");
+            allOk = false;
+        } else {
+            qDebug() << "PASS:" << v.name;
+        }
+    }
+    QFile::remove(srcPath);
+    return allOk;
+}
+
+/**
+ * Paper templates in the export: grid, lines, and one with every kind of item.
+ * The page rendered by MuPDF must look like the one QPainter paints.
+ */
+inline bool testTemplateExport()
+{
+    qDebug() << "";
+    qDebug() << "=== Paper templates in the export ===";
+    auto doc = Document::createNew(QStringLiteral("ExportTemplates"));
+    while (doc->pageCount() < 4) {
+        doc->addPage();
+    }
+    const char* names[] = {"grid", "lines", "every kind of item", "translucent lines on colour"};
+    const Page::BackgroundType types[] = {Page::BackgroundType::Grid, Page::BackgroundType::Lines,
+                                          Page::BackgroundType::Custom, Page::BackgroundType::Grid};
+    PageBackground::testTemplate = PageBackgroundTests::richTemplate;
+    for (int i = 0; i < 4; ++i) {
+        Page* page = doc->page(i);
+        page->backgroundType = types[i];
+        page->backgroundColor = i == 3 ? QColor(40, 60, 90) : QColor(Qt::white);
+        page->gridColor = i == 3 ? QColor(255, 255, 255, 60) : QColor(100, 130, 160);
+        page->gridSpacing = 40;
+    }
+    const QString outPath = QDir::temp().filePath(QStringLiteral("speedynote_export_templates.pdf"));
+    QFile::remove(outPath);
+    MuPdfExporter exporter;
+    exporter.setDocument(doc.get());
+    PdfExportOptions options;
+    options.outputPath = outPath;
+    const PdfExportResult result = exporter.exportPdf(options);
+    bool ok = result.success && result.pagesExported == 4;
+
+    constexpr int kScale = 2;
+    QVector<QImage> pages;
+    fz_context* ctx = ok ? fz_new_context(nullptr, snMuPdfLocks(), FZ_STORE_DEFAULT) : nullptr;
+    if (ctx) {
+        fz_register_document_handlers(ctx);
+        fz_document* out = nullptr;
+        fz_var(out);
+        fz_try(ctx) {
+            out = fz_open_document(ctx, outPath.toUtf8().constData());
+            for (int i = 0; i < fz_count_pages(ctx, out); ++i) {
+                fz_pixmap* pix = fz_new_pixmap_from_page_number(
+                    ctx, out, i, fz_scale(kScale * 96 / 72.0f, kScale * 96 / 72.0f),
+                    fz_device_rgb(ctx), 0);
+                pages.append(QImage(fz_pixmap_samples(ctx, pix), fz_pixmap_width(ctx, pix),
+                                    fz_pixmap_height(ctx, pix), fz_pixmap_stride(ctx, pix),
+                                    QImage::Format_RGB888).copy());
+                fz_drop_pixmap(ctx, pix);
+            }
+        }
+        fz_always(ctx) {
+            fz_drop_document(ctx, out);
+        }
+        fz_catch(ctx) {
+            pages.clear();
+        }
+        fz_drop_context(ctx);
+    }
+    QFile::remove(outPath);
+    ok &= pages.size() == 4;
+    for (int i = 0; ok && i < 4; ++i) {
+        const Page* page = doc->page(i);
+        QImage wanted(pages.at(i).size(), QImage::Format_RGB888);
+        wanted.fill(Qt::white);
+        {
+            QPainter p(&wanted);
+            p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+            p.scale(kScale, kScale);
+            // Half a point, the export's hairline
+            PageBackground::paintPaper(p, QRectF(QPointF(0, 0), page->size), page->backgroundColor,
+                                       PageBackground::Style::of(*page), 0.5 * 96 / 72);
+        }
+        // Compared at 1x, which evens out the two ways of antialiasing
+        const auto small = [](const QImage& image) {
+            return image.scaled(image.size() / kScale, Qt::IgnoreAspectRatio,
+                                Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+        };
+        const QImage a = small(wanted), b = small(pages.at(i));
+        int off = 0, drawn = 0;
+        for (int y = 0; y < a.height(); ++y) {
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                drawn += p != page->backgroundColor.rgb();
+                off += std::max({std::abs(qRed(p) - qRed(q)), std::abs(qGreen(p) - qGreen(q)),
+                                 std::abs(qBlue(p) - qBlue(q))}) > 40;
+            }
+        }
+        const bool same = drawn > 10000 && off * 200 < drawn;
+        qDebug() << (same ? "PASS:" : "FAIL:") << names[i] << off << "of" << drawn << "pixels off";
+        ok &= same;
+    }
+    PageBackground::testTemplate = nullptr;
+    if (!ok) {
+        qDebug() << "FAIL: paper templates in the export" << result.errorMessage;
+    }
+    return ok;
+}
+
 inline bool runAllTests()
 {
     qDebug() << "";
@@ -689,6 +980,8 @@ inline bool runAllTests()
     #ifdef SPEEDYNOTE_MUPDF_EXPORT
     allPassed &= testHighlightRectsToPdfSpace();
     allPassed &= testHighlightAnnotationExport();
+    allPassed &= testPdfBackedExportPaths();
+    allPassed &= testTemplateExport();
     #endif
     
     qDebug() << "";

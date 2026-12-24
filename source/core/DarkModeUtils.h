@@ -27,7 +27,9 @@ namespace DarkModeUtils {
  * completely untouched, so that photos and screenshots embedded in PDFs
  * are not colour-mangled.
  *
- * @param image         Must be Format_ARGB32 or similar; converted if needed.
+ * @param image         Format_ARGB32 and Format_RGB32 are processed in place
+ *                      (RGB32 stays RGB32, alpha is preserved); any other
+ *                      format is converted to Format_ARGB32 first.
  * @param imageRegions  Bounding rectangles of raster images (pixel coords).
  *                      Pass an empty vector to apply inversion everywhere.
  */

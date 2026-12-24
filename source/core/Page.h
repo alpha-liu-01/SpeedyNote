@@ -24,6 +24,7 @@
 #include <QPixmap>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QHash>
 #include <QSet>
 #include <vector>
 #include <memory>
@@ -328,7 +329,7 @@ public:
      * @param zoom Zoom level (1.0 = 100%).
      * 
      * @deprecated This method renders objects AFTER all layers, bypassing the affinity system.
-     * For live rendering, DocumentViewport::renderPage() calls renderObjectsWithAffinity() 
+     * For live rendering, QPainterCanvasRenderer::drawPage() calls renderObjectsWithAffinity()
      * for proper interleaved rendering based on layer affinity.
      * 
      * This method may be used for simple export/preview where affinity doesn't matter.
@@ -343,35 +344,6 @@ public:
      * @param zoom Zoom level.
      */
     void renderBackground(QPainter& painter, const QPixmap* pdfBackground = nullptr, qreal zoom = 1.0) const;
-    
-    /**
-     * @brief Static helper to render a background pattern (Grid/Lines/None).
-     * 
-     * Used by both:
-     * - Page::renderBackground() for existing pages
-     * - DocumentViewport::renderEdgelessMode() for empty tile coordinates
-     * 
-     * This avoids duplicating grid/lines rendering logic.
-     * 
-     * @param painter The QPainter to render to (should be positioned at page/tile origin).
-     * @param rect The rectangle to fill (in painter's coordinate system).
-     * @param bgColor Background fill color.
-     * @param bgType Background type (None, Grid, or Lines - PDF/Custom handled separately).
-     * @param gridColor Color for grid/lines.
-     * @param gridSpacing Spacing between grid lines (ignored for Lines type).
-     * @param lineSpacing Spacing between horizontal lines (ignored for Grid type).
-     * @param penWidth Pen width for grid/lines (typically 1.0).
-     */
-    static void renderBackgroundPattern(
-        QPainter& painter,
-        const QRectF& rect,
-        const QColor& bgColor,
-        BackgroundType bgType,
-        const QColor& gridColor,
-        qreal gridSpacing,
-        qreal lineSpacing,
-        qreal penWidth = 1.0
-    );
     
     /**
      * @brief Render just the inserted objects (Task 1.3.7).
@@ -453,6 +425,9 @@ public:
      * Note: Images in objects are not loaded - call loadImages() separately.
      */
     static std::unique_ptr<Page> fromJson(const QJsonObject& obj);
+    /// The same with the layers already made from it; ignores obj["layers"].
+    static std::unique_ptr<Page> fromJson(const QJsonObject& obj,
+                                          std::vector<std::unique_ptr<VectorLayer>> layers);
     
     /**
      * @brief Load all images in objects from disk.
@@ -462,7 +437,7 @@ public:
      * Phase O1.6: Images are stored in assets/images/ subdirectory.
      * Each ImageObject's fullPath() resolves against basePath/assets/images/.
      */
-    int loadImages(const QString& basePath);
+    int loadImages(const QString& basePath, const QHash<QString, QImage>& decoded = {});
     
     // ===== Factory Methods =====
     

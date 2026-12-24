@@ -15,6 +15,7 @@
 // DocumentViewport (Phase 1.3).
 // ============================================================================
 
+#include "ContainerFile.h"
 #include "Page.h"
 #include "../pdf/PdfProvider.h"
 #include "../ui/sidebars/LinkOutlineEntry.h"
@@ -655,14 +656,6 @@ public:
     bool savePageOcr(const QString& uuid, const Page* page);
     
     /**
-     * @brief Load OCR data for a page from its .ocr.json sidecar file.
-     * @param page Page to populate with OCR data.
-     * @param uuid Page UUID (used to construct the file path).
-     * @return True if loaded, false if file doesn't exist or parse error.
-     */
-    bool loadPageOcr(Page* page, const QString& uuid) const;
-    
-    /**
      * @brief Save OCR data for an edgeless tile to its .ocr.json sidecar file.
      * @param coord Tile coordinate.
      * @return True if saved.
@@ -670,16 +663,14 @@ public:
     bool saveTileOcr(TileCoord coord);
     
     /**
-     * @brief Load OCR data for an edgeless tile from its .ocr.json sidecar file.
-     * @param tile Tile Page to populate.
-     * @param coord Tile coordinate.
-     * @return True if loaded.
+     * @brief Set a page's or tile's OCR data from its parsed sidecar file.
+     * @param root The sidecar's JSON; empty leaves the page as it is.
      */
-    bool loadTileOcr(Page* tile, TileCoord coord) const;
+    static void applyOcrSidecar(Page* page, const QJsonObject& root);
     
     /**
      * @brief Create OcrTextObjects on a page from its ocrTextBlocks.
-     * Called after loadPageOcr/loadTileOcr to materialize the derived cache.
+     * Called after applyOcrSidecar to materialize the derived cache.
      * Objects are created with visible = false (Show Text defaults to OFF).
      */
     void materializeOcrTextObjects(Page* page) const;
@@ -1403,6 +1394,16 @@ public:
     bool pdfBindingForNotebookPage(int notebookPageIndex, QString& outSourceId, int& outPdfPage) const;
 
     /**
+     * @brief Like pdfBindingForNotebookPage(), but never loads the page.
+     *
+     * A page in memory answers from its live fields; any other page from the
+     * manifest maps (the same ones loading a pristine PDF page reads). Use it
+     * to walk every page of a large notebook (search snapshots) without
+     * loading each page, and its images, from disk.
+     */
+    bool pdfBindingWithoutLoading(int notebookPageIndex, QString& outSourceId, int& outPdfPage) const;
+
+    /**
      * @brief Find the notebook page displaying a given source's original PDF page.
      * @param sourceId PDF source id (empty = primary source).
      * @param originalPage 0-based ORIGINAL page number within that source's PDF.
@@ -1545,6 +1546,7 @@ public:
      * avoiding O(n) iterations through potentially thousands of pages.
      */
     QVector<int> loadedPageIndices() const;
+    int loadedPageCount() const { return int(m_loadedPages.size()); }
     
     /**
      * @brief Get the UUID of a page by index.
@@ -1605,6 +1607,34 @@ public:
      * Loads from pages/{uuid}.json file.
      */
     bool loadPageFromDisk(int index) const;
+    
+    // ===== Loading in the background (R4 Task 4.1) =====
+    
+    enum class Adoption {
+        Loaded,
+        Outdated,  ///< In memory by now, gone, or the bundle was written since: ask again
+        Failed,    ///< As the synchronous load would have; no use trying again
+    };
+    
+    /// What ContainerFile::read() needs, on any thread.
+    ContainerRequest pageRequest(int index) const;
+    ContainerRequest tileRequest(TileCoord coord) const;
+    
+    /**
+     * @brief Take in a page or tile read elsewhere.
+     *
+     * Never replaces content in memory, nor brings back an old state of it:
+     * anything edited since the request was in memory, and has either stayed
+     * there or was written, which counts.
+     */
+    Adoption adopt(const ContainerRequest& request, ContainerFile&& file);
+    
+    /// Whether page() would read a file now. False for loaded pages and for PDF
+    /// pages nothing was added to, which are made from the manifest.
+    bool pageNeedsFile(int index) const;
+    
+    /// Whether the page shows a PDF page, without loading it.
+    bool isPdfPageAt(int index) const;
     
     /**
      * @brief Save a single page to disk.
@@ -2070,6 +2100,7 @@ private:
     
     // ===== Tile Persistence (Phase E5) =====
     QString m_bundlePath;                           ///< Path to .snb bundle directory
+    quint64 m_bundleWrites = 0;                     ///< Changes with every write to it, see adopt()
     mutable std::set<TileCoord> m_tileIndex;        ///< All tile coords that exist on disk (mutable for lazy-load failure cleanup)
     mutable std::set<TileCoord> m_dirtyTiles;       ///< Tiles modified since last save
     std::set<TileCoord> m_deletedTiles;             ///< Tiles to delete from disk on next save
@@ -2137,6 +2168,10 @@ private:
      * May be slow with many evicted tiles, but ensures data consistency.
      */
     void loadAllEvictedTiles();
+    
+    /// Second half of loading (see ContainerFile): puts the container in memory.
+    bool adoptPage(int index, ContainerFile&& file) const;
+    bool adoptTile(TileCoord coord, ContainerFile&& file) const;
     
     /**
      * @brief Create a new page with document defaults applied.

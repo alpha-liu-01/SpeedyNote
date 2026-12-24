@@ -35,6 +35,7 @@ jobs:
             mingw-w64-clang-x86_64-qt6-base
             mingw-w64-clang-x86_64-qt6-tools
             mingw-w64-clang-x86_64-qt6-svg
+            mingw-w64-clang-x86_64-qt6-shadertools
             mingw-w64-clang-x86_64-qt6-translations
             mingw-w64-clang-x86_64-mupdf
             mingw-w64-clang-x86_64-ntldd
@@ -81,17 +82,11 @@ jobs:
           # Compile translations: glob all app_*.ts so any newly-added language
           # is compiled and embedded in the .exe automatically (resources.qrc
           # references the resulting .qm files in resources/translations/).
-          $lreleaseExe = "$toolchainPath\bin\lrelease-qt6.exe"
-          if (Test-Path $lreleaseExe) {
-            Write-Host "Compiling translation files..." -ForegroundColor Green
-            $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts" -ErrorAction SilentlyContinue
-            if ($tsFiles) {
-              & $lreleaseExe @($tsFiles | ForEach-Object { $_.FullName })
-            }
-            Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force -ErrorAction SilentlyContinue
-          } else {
-            Write-Host "Warning: lrelease not found, skipping translations" -ForegroundColor Yellow
-          }
+          Write-Host "Compiling translation files..." -ForegroundColor Green
+          $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts"
+          & "$toolchainPath\bin\lrelease.exe" @($tsFiles | ForEach-Object { $_.FullName })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force
           Write-Host "::endgroup::"
           
           Set-Location build
@@ -107,6 +102,7 @@ jobs:
             "-DCMAKE_MAKE_PROGRAM=mingw32-make",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DENABLE_DEBUG_OUTPUT=OFF",
+            "-DSPEEDYNOTE_GPU_CANVAS=ON",
             "-DQT_PATH=$toolchainPath"
           )
           
@@ -287,6 +283,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}  # v2.0.0-alpha1
           files: "Output/*.exe"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -315,6 +312,7 @@ jobs:
             mingw-w64-clang-aarch64-qt6-base
             mingw-w64-clang-aarch64-qt6-tools
             mingw-w64-clang-aarch64-qt6-svg
+            mingw-w64-clang-aarch64-qt6-shadertools
             mingw-w64-clang-aarch64-qt6-translations
             mingw-w64-clang-aarch64-mupdf
             mingw-w64-clang-aarch64-ntldd
@@ -368,17 +366,11 @@ jobs:
 
           # Compile translations: glob all app_*.ts so any newly-added language
           # is compiled and embedded in the .exe automatically.
-          $lreleaseExe = "$toolchainPath\bin\lrelease-qt6.exe"
-          if (Test-Path $lreleaseExe) {
-            Write-Host "Compiling translation files..." -ForegroundColor Green
-            $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts" -ErrorAction SilentlyContinue
-            if ($tsFiles) {
-              & $lreleaseExe @($tsFiles | ForEach-Object { $_.FullName })
-            }
-            Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force -ErrorAction SilentlyContinue
-          } else {
-            Write-Host "Warning: lrelease not found, skipping translations" -ForegroundColor Yellow
-          }
+          Write-Host "Compiling translation files..." -ForegroundColor Green
+          $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts"
+          & "$toolchainPath\bin\lrelease.exe" @($tsFiles | ForEach-Object { $_.FullName })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Path ".\resources\translations\*.qm" -Destination ".\build" -Force
           Write-Host "::endgroup::"
 
           Set-Location build
@@ -404,6 +396,7 @@ jobs:
             "-DCMAKE_BUILD_TYPE=Release",
             "-DCMAKE_SYSTEM_PROCESSOR=arm64",
             "-DENABLE_DEBUG_OUTPUT=OFF",
+            "-DSPEEDYNOTE_GPU_CANVAS=ON",
             "-DQT_PATH=$toolchainPathFwd"
           )
 
@@ -569,6 +562,121 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}  # v2.0.0-alpha1
           files: "Output/*.exe"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Benchmark and test builds for checking the GPU canvas on a Windows-on-ARM
+  # tablet (tools/w737): unzip there and run run-bench.bat. Only when started by
+  # hand; separate from the installers, which it doesn't affect.
+  bench-kit-windows-arm64:
+    name: Benchmark kit (Windows ARM64)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (CLANGARM64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          update: true
+          install: >
+            mingw-w64-clang-aarch64-clang
+            mingw-w64-clang-aarch64-lld
+            mingw-w64-clang-aarch64-cmake
+            mingw-w64-clang-aarch64-ninja
+            mingw-w64-clang-aarch64-pkgconf
+            mingw-w64-clang-aarch64-cppwinrt
+            mingw-w64-clang-aarch64-qt6-base
+            mingw-w64-clang-aarch64-qt6-tools
+            mingw-w64-clang-aarch64-qt6-svg
+            mingw-w64-clang-aarch64-qt6-shadertools
+            mingw-w64-clang-aarch64-qt6-translations
+            mingw-w64-clang-aarch64-mupdf
+            mingw-w64-clang-aarch64-ntldd
+
+      - name: Build
+        timeout-minutes: 120
+        run: |
+          $ErrorActionPreference = "Stop"
+          $toolchainPath = "$env:RUNNER_TEMP\msys64\clangarm64"
+          $toolchainPathFwd = $toolchainPath -replace '\\', '/'
+          $env:PATH = "$toolchainPath\bin;$env:PATH"
+
+          # resources.qrc embeds the compiled translations
+          $tsFiles = Get-ChildItem -Path ".\resources\translations\app_*.ts"
+          & "$toolchainPath\bin\lrelease.exe" @($tsFiles | ForEach-Object { $_.FullName })
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Two builds, because debug output would slow the benchmark down
+          $builds = @{
+            "bench" = @("-DENABLE_BENCHMARK=ON", "-DENABLE_DEBUG_OUTPUT=OFF")
+            "test"  = @("-DENABLE_BENCHMARK=OFF", "-DENABLE_DEBUG_OUTPUT=ON")
+          }
+          New-Item -ItemType Directory -Path "kit\bin" -Force | Out-Null
+          foreach ($name in $builds.Keys) {
+            Write-Host "::group::Build $name"
+            $cmakeArgs = @(
+              "-S", ".", "-B", "build-$name", "-G", "Ninja",
+              "-DCMAKE_C_COMPILER=$toolchainPathFwd/bin/clang.exe",
+              "-DCMAKE_CXX_COMPILER=$toolchainPathFwd/bin/clang++.exe",
+              "-DCMAKE_MAKE_PROGRAM=$toolchainPathFwd/bin/ninja.exe",
+              "-DCMAKE_BUILD_TYPE=Release",
+              "-DCMAKE_SYSTEM_PROCESSOR=arm64",
+              "-DSPEEDYNOTE_GPU_CANVAS=ON",
+              "-DQT_PATH=$toolchainPathFwd"
+            ) + $builds[$name]
+            & cmake @cmakeArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & cmake --build "build-$name" --parallel 4
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Copy-Item "build-$name\speedynote.exe" "kit\bin\speedynote-$name.exe"
+            Write-Host "::endgroup::"
+          }
+
+          Write-Host "::group::Collect libraries"
+          Push-Location "kit\bin"
+          & windeployqt6 speedynote-bench.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($exe in Get-ChildItem "speedynote-*.exe") {
+            foreach ($line in (& ntldd -R $exe.Name)) {
+              if ($line -match '=>\s+(.+?\.dll)') {
+                $dll = $Matches[1].Trim() -replace '^/clangarm64', $toolchainPath -replace '/', '\'
+                if ($dll -like "$toolchainPath*" -and -not (Test-Path (Split-Path $dll -Leaf))) {
+                  Copy-Item $dll .
+                }
+              }
+            }
+          }
+          Pop-Location
+          Copy-Item "tools\w737\*.bat" "kit"
+          Get-ChildItem "kit\bin" | Format-Table Name,Length
+          Write-Host "::endgroup::"
+        shell: pwsh
+
+      # The runner has no GPU, but Direct3D 11's software renderer draws the
+      # same pictures: a first check of the kit and of the D3D11 path.
+      - name: Try the kit
+        timeout-minutes: 15
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:SPEEDYNOTE_ISOLATED = "1"
+          $env:SPEEDYNOTE_GPU_TEST_API = "d3d11"
+          & "kit\bin\speedynote-test.exe" --test-viewport-camera
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "kit\bin\speedynote-test.exe" --test-gpu-golden | Select-String "PASS|FAIL|/"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::The D3D11 pictures differ, see above" }
+          exit 0
+        shell: pwsh
+
+      - name: Upload kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: speedynote-bench-windows-arm64
+          path: kit

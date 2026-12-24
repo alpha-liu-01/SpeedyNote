@@ -25,6 +25,8 @@
 // ============================================================================
 
 #include <QElapsedTimer>
+
+#include <functional>
 #include <QRect>
 #include <QSize>
 #include <QtGlobal>
@@ -101,6 +103,23 @@ public:
     }
 
     bool isEnabled() const { return m_enabled; }
+
+    /** @brief One recorded frame, unaggregated (for benchmark harnesses). */
+    struct FrameRecord {
+        qint64 startNs = 0;     ///< Monotonic start (monitor clock, from setEnabled)
+        qint64 durationNs = 0;  ///< Time spent inside paintEvent
+        quint64 areaPhysPx = 0; ///< Painted physical pixels
+        FramePath path = FramePath::Full;
+    };
+
+    /**
+     * @brief Receive every recorded frame (in addition to the rolling stats).
+     *
+     * Used by the ENABLE_BENCHMARK harness, which needs the full frame series
+     * of a scripted run rather than a one-second window. Only called while
+     * the monitor is enabled.
+     */
+    void setFrameSink(std::function<void(const FrameRecord&)> sink) { m_frameSink = std::move(sink); }
 
     /** @brief Discard all recorded samples. */
     void reset()
@@ -304,6 +323,15 @@ private:
         }
         m_lastStartNs = startNs;
         m_lastStartByBucket[bucketIdx] = startNs;
+
+        if (m_frameSink) {
+            FrameRecord record;
+            record.startNs = startNs;
+            record.durationNs = durationNs;
+            record.areaPhysPx = areaPhysPx;
+            record.path = path;
+            m_frameSink(record);
+        }
     }
 
     bool m_enabled = false;
@@ -313,4 +341,5 @@ private:
     quint32 m_count = 0;
     qint64 m_lastStartNs = -1;
     std::array<qint64, BucketCount> m_lastStartByBucket{{-1, -1, -1}};
+    std::function<void(const FrameRecord&)> m_frameSink;
 };

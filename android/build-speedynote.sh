@@ -139,9 +139,9 @@ WORKSPACE_DIR="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="${SCRIPT_DIR}/build-app"
 
 # Qt and Android paths
-QT_ANDROID="${QT_ANDROID:-/opt/qt/6.9.3/android_arm64_v8a}"
-QT_ANDROID_ARMV7="${QT_ANDROID_ARMV7:-/opt/qt/6.9.3/android_armv7}"
-QT_HOST="${QT_HOST:-/opt/qt/6.9.3/gcc_64}"
+QT_ANDROID="${QT_ANDROID:-/opt/qt/6.12.1/android_arm64_v8a}"
+QT_ANDROID_ARMV7="${QT_ANDROID_ARMV7:-/opt/qt/6.12.1/android_armv7}"
+QT_HOST="${QT_HOST:-/opt/qt/6.12.1/gcc_64}"
 ANDROID_SDK="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
 ANDROID_NDK="${ANDROID_NDK_ROOT:-/opt/android-sdk/ndk/27.2.12479018}"
 
@@ -179,6 +179,14 @@ fi
 if [ "$BUILD_ARM32" = true ] && [ ! -f "${MUPDF_ARMV7_LIB}/libmupdf.a" ]; then
     echo "ERROR: MuPDF for armeabi-v7a not found at ${MUPDF_ARMV7_LIB}"
     echo "Run ./android/build-mupdf.sh first."
+    exit 1
+fi
+
+# The GPU canvas needs Qt's shader compiler. An older image does not have it, and
+# the app would then be built without that canvas and not say so.
+if [ ! -x "${QT_HOST}/bin/qsb" ]; then
+    echo "ERROR: Qt ShaderTools not found (${QT_HOST}/bin/qsb)."
+    echo "Rebuild the Docker image: ./android/docker-build.sh"
     exit 1
 fi
 
@@ -234,7 +242,8 @@ else
     ABI_CMAKE_ARGS=""
 fi
 
-# Note: NDK r27 supports API 35 natively
+# ANDROID_PLATFORM is the minimum API the native code is compiled against, not
+# the compile SDK (that is QT_ANDROID_COMPILE_SDK_VERSION in CMakeLists.txt).
 cmake \
     -DCMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN}" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -247,6 +256,7 @@ cmake \
     -DQT_ANDROID_ABIS="${ANDROID_ABIS}" \
     ${ABI_CMAKE_ARGS} \
     -DMUPDF_INCLUDE_DIR:PATH="${MUPDF_INCLUDE_DIR}" \
+    -DSPEEDYNOTE_GPU_CANVAS=ON \
     ${CMAKE_EXTRA_ARGS} \
     -G Ninja \
     "${WORKSPACE_DIR}"
@@ -313,8 +323,11 @@ else
     SIGN_KEY_PASS="android"
 fi
 
-# Find the deployment settings file
-DEPLOY_SETTINGS=$(find "${BUILD_DIR}" -name "android-*-deployment-settings.json" | head -1)
+# Find the deployment settings file. Only the top-level one: a multi-ABI build
+# also writes one per extra ABI under android_abi_builds/<abi>/, which lists
+# only that ABI, and handing that to androiddeployqt drops every other ABI
+# from the APK/AAB.
+DEPLOY_SETTINGS=$(find "${BUILD_DIR}" -maxdepth 1 -name "android-*-deployment-settings.json" | head -1)
 if [ -z "$DEPLOY_SETTINGS" ]; then
     echo "ERROR: Could not find deployment settings file"
     ls -la "${BUILD_DIR}"
@@ -330,11 +343,11 @@ if [ "$BUILD_APK" = true ]; then
     echo "=== Creating APK ==="
     
     # Create APK with androiddeployqt
-    # Note: Qt 6.10+ requires android-35 or higher (androidx.core:core:1.16.0 dependency)
+    # Note: Qt 6.11 builds against android-36 (androidx.core:core:1.17.0 dependency)
     "${QT_HOST}/bin/androiddeployqt" \
         --input "${DEPLOY_SETTINGS}" \
         --output "${BUILD_DIR}/android-build" \
-        --android-platform android-35 \
+        --android-platform android-36 \
         --gradle \
         --release \
         --sign "${SIGN_KEYSTORE}" "${SIGN_KEY_ALIAS}" \
@@ -376,7 +389,7 @@ if [ "$BUILD_AAB" = true ]; then
     "${QT_HOST}/bin/androiddeployqt" \
         --input "${DEPLOY_SETTINGS}" \
         --output "${BUILD_DIR}/android-build" \
-        --android-platform android-35 \
+        --android-platform android-36 \
         --gradle \
         --release \
         --aab \

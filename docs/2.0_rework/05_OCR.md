@@ -1,0 +1,105 @@
+# Workstream O: OCR 2.0 (closing the Linux accuracy gap)
+
+> Part of the [2.0 rework docs](README.md). The engine overview is in
+> [01_OVERVIEW.md §6](01_OVERVIEW.md#6-ocr-the-root-of-complaint-3).
+> This workstream is **independent** of the rendering and UI work and can run in parallel.
+
+---
+
+## 1. Why Linux is worse than Windows
+
+There is no single bug. Windows and Linux run **different kinds of recognizer**:
+
+| | Windows Ink | Linux (PaddleOCR via ONNX Runtime) |
+|---|---|---|
+| Input | Pen **trajectories** (online): order, direction and timing are known | **Rendered image** (offline): only the final shape survives |
+| Training data | Handwriting | `PP-OCRv5_mobile_rec`: mostly printed and scene text, with some handwriting |
+| Decoding | System language model and dictionary | **Greedy CTC with no lexicon or language model** (`PaddleOcrEngine_linux.cpp:520-598`) |
+| Size | System component | 7.9 MB Latin model; one thread |
+
+On top of the model mismatch, the **preprocessing loses information** (see
+`ocr/OcrStrokeRasterizer.cpp`, `ocr/OcrLineGrouper.h`):
+
+1. **Per-line height normalization by ink extent.** Every line is scaled so its ink
+   fills 48 px. A line with no ascenders or descenders ("ace", "mono") gets stretched
+   to full height, which destroys the size cue between o/O, c/C, s/S, x/X and between
+   commas and apostrophes.
+2. **Double resampling.** The strip is drawn at 60 px (48 + 2×6 padding), then
+   squashed to 48 px with `IgnoreAspectRatio` (`PaddleOcrEngine_linux.cpp:475`). The
+   effective ink height is about 38 px, and the aspect ratio is distorted.
+3. **Constant 3 px pen** that ignores pressure and width, and **no deskew**
+   (`OcrStrokeRasterizer.h:36`).
+4. **Line grouping by bounding-box midpoint** with a 0.8 × median-height gap rule.
+   Slanted lines, i-dots and tall strokes can split or merge lines.
+5. **Very long lines get squashed** at the 4096 px strip cap.
+6. **Japanese goes through the Chinese model.**
+
+## 2. Strategy
+
+Measure first, then fix the cheap things, then change the model only where the data
+says to.
+
+### O1: An evaluation harness (prerequisite)
+- Collect a **handwriting eval set as SpeedyNote ink** (`.snb` pages plus ground-truth
+  text per line): several writers, Latin, CJK and Cyrillic, cursive and print, small
+  and large writing. The ink has timestamps, so the same set can evaluate *both*
+  online and offline engines.
+- A debug-build **benchmark runner** extends the existing `OcrGoldenTests` and
+  `OcrRasterTests`. It reports **CER and WER per engine** and records latency. Run it
+  with Windows Ink on Windows as the reference.
+- Commit only data you are allowed to redistribute. Community-contributed samples
+  need explicit consent and a license, such as CC0.
+
+### O2: Preprocessing fixes, on the current model (cheap, could ship in 1.x)
+- Normalize by **estimated x-height or median stroke height**, not ink extent. Keep the
+  true relative size of each line and centre it on a baseline.
+- Rasterize **directly at the model's input height** with the correct aspect ratio. No
+  second resample.
+- Make stroke width proportional to the scale; optionally modulate by pressure.
+- **Deskew** each line by linear regression on stroke bottoms, before rasterizing.
+- Improve line grouping with a **baseline-aware** clustering instead of midpoints.
+  Merge diacritics and i/j dots into the nearest line.
+- Split overlong lines at large horizontal gaps instead of squashing them.
+- Gate each change on O1 CER. Keep only changes that improve it.
+
+### O3: Decoding with a language model
+- Replace greedy CTC with **CTC beam search plus a lexicon or n-gram LM** for Latin
+  scripts, using a per-language word list. This is a small C++ addition with no new
+  heavy dependencies; prefix beam search with a word-trie bonus is enough.
+- For CJK, a character bigram LM helps less. Measure it before shipping.
+
+### O4: Model upgrades, chosen by O1 numbers
+
+| Candidate | Type | Notes |
+|---|---|---|
+| **PP-OCRv5 _server_ rec** | Offline, CTC | Its model card explicitly lists handwriting support. It is larger and slower but should still be fine for per-line background OCR. **Strong candidate for CJK**, and a drop-in since the ONNX pipeline already exists. Offer it as an optional download. |
+| **TrOCR-small-handwritten** (Microsoft) | Offline, encoder-decoder | Trained on IAM (English handwriting). Community ONNX exports exist, including quantized ones; the quantized encoder is about 23 MB. Decoding is autoregressive, so it is slower per line. **Latin-only. Verify the weights' license before shipping.** |
+| **Fine-tuned PP-OCR rec on rendered online ink** | Offline, CTC | The best long-term option. Render a permissively licensed online-ink dataset **through SpeedyNote's own rasterizer**, so train and inference preprocessing are identical, and fine-tune the mobile rec model. This needs a training pipeline (Python, out of tree) and dataset-license diligence: IAM-OnDB, for example, is **research-only** and must not be used for shipped weights. |
+| A small **online** (stroke-sequence) model | Online, CTC | It would match Windows Ink's input type and could run on *every* platform. No mature open weights exist today; Google's InkFM was only announced. Revisit periodically. |
+
+### O5: A portable engine everywhere
+A good ONNX engine is worth more than Linux alone. It could also serve:
+- **Android without Google Play Services**: F-Droid users, Chinese-market devices and
+  Huawei, where ML Kit OCR is currently simply disabled.
+- **HarmonyOS**, which has no OCR engine at all (Core Vision Kit is the alternative).
+- **The Windows Qt5 and 32-bit build**, where Windows Ink is not built.
+
+So keep the `RasterOcrEngine` base engine-agnostic, and make `createBest()` respect a
+user preference: "System engine" or "Built-in engine".
+
+### Smaller items
+- Pass `WritingArea` and pre-context to **ML Kit** (not done today). This helps case
+  and size disambiguation on Android and iOS.
+- Add a dedicated **Japanese** model path instead of routing Japanese through `ch_rec`.
+- Run inference with more than one thread when the device has idle cores, for faster
+  first-pass OCR on desktop.
+
+## 3. Sub-phases
+
+| ID | Sub-phase | Size | Exit criteria |
+|---|---|---|---|
+| O1 | Eval set and benchmark runner | M | Baseline CER for all engines committed |
+| O2 | Preprocessing fixes | S–M | Linux Latin CER improves measurably on O1, with no regression on macOS Vision (they share the rasterizer) |
+| O3 | Beam search and lexicon | M | Further CER drop on Latin |
+| O4 | Model evaluation and selection | M | A decision record. Optional model downloads wired through the existing on-demand downloader. |
+| O5 | Built-in engine on Android without GMS and on HarmonyOS | M | OCR available on those devices |

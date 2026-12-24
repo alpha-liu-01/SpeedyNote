@@ -75,6 +75,9 @@ signals:
     void rightSidebarToggled(bool checked);  // Markdown notes
     void menuRequested();
 
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
 private:
     void setupUi();
     void connectSignals();

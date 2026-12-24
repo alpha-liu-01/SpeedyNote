@@ -10,6 +10,8 @@
 #include "TextBoxObject.h"
 #include "OcrTextObject.h"
 
+#include <atomic>
+
 QJsonObject InsertedObject::toJson() const
 {
     QJsonObject obj;
@@ -56,6 +58,30 @@ bool InsertedObject::containsPoint(const QPointF& pt) const
     // Subclasses can override for more precise hit testing
     // (e.g., checking transparent pixels in images)
     return boundingRect().contains(pt);
+}
+
+void InsertedObject::renderUpright(QPainter& painter, bool withoutText) const
+{
+    // Turning the painter back instead would leave it a rotated one, for which
+    // text is drawn differently.
+    qreal& turned = const_cast<InsertedObject*>(this)->rotation;
+    const qreal was = turned;
+    turned = 0.0;
+    withoutText ? renderWithoutText(painter, 1.0) : render(painter, 1.0);
+    turned = was;
+}
+
+void InsertedObject::copyPictureTo(InsertedObject& copy) const
+{
+    copy.position = position;
+    copy.size = size;
+    copy.visible = visible;
+}
+
+quint64 InsertedObject::nextInstance()
+{
+    static std::atomic<quint64> last{0};
+    return ++last;
 }
 
 std::unique_ptr<InsertedObject> InsertedObject::fromJson(const QJsonObject& obj)

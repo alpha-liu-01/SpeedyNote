@@ -36,6 +36,7 @@
 |------|---------|------|
 | Qt 6.9.3 for iOS | Qt 在线安装器 或 `aqtinstall` | 所有构建 |
 | Xcode CLI 工具 | `xcode-select --install` | 所有构建 |
+| CMake 3.29+ | `brew install cmake`（构建脚本会显示所使用的版本） | 所有构建 |
 | librsvg | `brew install librsvg` | 图标生成 |
 | ldid | `brew install ldid` | 仅用于 ad-hoc 设备构建 |
 | dpkg | `brew install dpkg` | 仅用于 `.deb` 打包 |

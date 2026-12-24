@@ -11,6 +11,7 @@
 #include "../core/DarkModeUtils.h"
 #include "../core/Document.h"
 #include "../core/Page.h"
+#include "../core/PageBackground.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
@@ -1322,6 +1323,10 @@ bool MuPdfExporter::renderModifiedPage(int pageIndex)
     // Build combined content stream: background XObject + layers + objects
     fz_buffer* combinedContent = nullptr;
     pdf_obj* resources = nullptr;
+    pdf_obj* pageObj = nullptr;
+    fz_var(combinedContent);
+    fz_var(resources);
+    fz_var(pageObj);
     
     fz_try(m_ctx) {
         // Create content buffer
@@ -1354,10 +1359,11 @@ bool MuPdfExporter::renderModifiedPage(int pageIndex)
 
                     pdf_obj* xobjectDict = pdf_dict_get(m_ctx, resources, PDF_NAME(XObject));
                     if (!xobjectDict) {
+                        // resources keeps it alive; xobjectDict stays a borrowed pointer.
                         xobjectDict = pdf_new_dict(m_ctx, m_outputDoc, 4);
-                        pdf_dict_put(m_ctx, resources, PDF_NAME(XObject), xobjectDict);
+                        pdf_dict_put_drop(m_ctx, resources, PDF_NAME(XObject), xobjectDict);
                     }
-                    pdf_dict_put(m_ctx, xobjectDict, pdf_new_name(m_ctx, "BGDark"), imgXObj);
+                    pdf_dict_puts_drop(m_ctx, xobjectDict, "BGDark", imgXObj);
 
                     char cmd[128];
                     fz_append_string(m_ctx, combinedContent, "q\n");
@@ -1443,8 +1449,8 @@ bool MuPdfExporter::renderModifiedPage(int pageIndex)
             
             // Create XObject subdictionary with background form
             pdf_obj* xobjectDict = pdf_new_dict(m_ctx, m_outputDoc, 4);
-            pdf_dict_put(m_ctx, xobjectDict, pdf_new_name(m_ctx, "BGForm"), bgXObject);
-            pdf_dict_put(m_ctx, resources, PDF_NAME(XObject), xobjectDict);
+            pdf_dict_puts(m_ctx, xobjectDict, "BGForm", bgXObject);
+            pdf_dict_put_drop(m_ctx, resources, PDF_NAME(XObject), xobjectDict);
         }
         
         // Render content with proper layer affinity ordering:
@@ -1527,13 +1533,12 @@ bool MuPdfExporter::renderModifiedPage(int pageIndex)
         
         // Create the page with our resources and content
         fz_rect mediabox = fz_make_rect(0, 0, widthPt, heightPt);
-        pdf_obj* pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, 
-                                         resources, combinedContent);
+        pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, resources, combinedContent);
         
         // Highlights are annotations rather than content, so they attach to the
         // page dictionary instead of the stream built above.
         if (pdf_obj* annots = buildHighlightAnnots(page, pageHeightSn)) {
-            pdf_dict_put(m_ctx, pageObj, PDF_NAME(Annots), annots);
+            pdf_dict_put_drop(m_ctx, pageObj, PDF_NAME(Annots), annots);
         }
         
         pdf_insert_page(m_ctx, m_outputDoc, -1, pageObj);
@@ -1542,7 +1547,10 @@ bool MuPdfExporter::renderModifiedPage(int pageIndex)
         if (combinedContent) {
             fz_drop_buffer(m_ctx, combinedContent);
         }
-        // Note: resources and bgXObject are owned by the document now, don't drop
+        // Our own references: the page tree / page dictionary keep theirs.
+        pdf_drop_obj(m_ctx, pageObj);
+        pdf_drop_obj(m_ctx, resources);
+        pdf_drop_obj(m_ctx, bgXObject);
     }
     fz_catch(m_ctx) {
         qWarning() << "[MuPdfExporter] Failed to create modified page" << pageIndex
@@ -1561,117 +1569,168 @@ bool MuPdfExporter::renderModifiedPage(int pageIndex)
 // Page Background Rendering (Phase 6)
 // ============================================================================
 
-/**
- * @brief Build PDF content stream for page background (color, grid, lines).
- * @param ctx MuPDF context
- * @param page SpeedyNote page with background settings
- * @param widthPt Page width in PDF points
- * @param heightPt Page height in PDF points
- * @return Buffer containing background content stream, or nullptr if no background needed
- * 
- * This renders:
- * - Background color (if not white)
- * - Grid pattern (BackgroundType::Grid)
- * - Ruled lines (BackgroundType::Lines)
- * 
- * Note: Custom background images are handled separately as XObjects.
- */
-static fz_buffer* buildBackgroundContentStream(fz_context* ctx, const Page* page,
-                                                float widthPt, float heightPt,
-                                                bool invertColors = false)
+namespace {
+
+/// PDF operands, in the fixed notation content streams need.
+QByteArray operands(std::initializer_list<qreal> values)
 {
-    if (!ctx || !page) return nullptr;
-    
-    // Resolve colours, applying lightness inversion when the caller needs
-    // the background flipped (e.g. darkenStrokes exports a dark bg as light)
-    QColor bgColor = page->backgroundColor;
-    QColor gColor  = page->gridColor;
-    if (invertColors) {
-        bgColor = DarkModeUtils::invertColorLightness(bgColor);
-        gColor  = DarkModeUtils::invertColorLightness(gColor);
+    QByteArray out;
+    for (const qreal v : values) {
+        out += QByteArray::number(v, 'f', 4) + ' ';
     }
-    
-    // Check if we need to render any background
-    bool needsColorFill = (bgColor != Qt::white);
-    bool needsGrid = (page->backgroundType == Page::BackgroundType::Grid);
-    bool needsLines = (page->backgroundType == Page::BackgroundType::Lines);
-    
-    if (!needsColorFill && !needsGrid && !needsLines) {
-        return nullptr;  // Default white background, nothing to draw
-    }
-    
-    fz_buffer* buf = nullptr;
-    
-    fz_try(ctx) {
-        buf = fz_new_buffer(ctx, 512);
-        char cmd[128];
-        
-        // 1. Fill background color (if not white)
-        if (needsColorFill) {
-            float r = bgColor.redF();
-            float g = bgColor.greenF();
-            float b = bgColor.blueF();
-            
-            snprintf(cmd, sizeof(cmd), "%.4f %.4f %.4f rg\n", r, g, b);
-            fz_append_string(ctx, buf, cmd);
-            
-            // Draw filled rectangle covering entire page
-            snprintf(cmd, sizeof(cmd), "0 0 %.4f %.4f re f\n", widthPt, heightPt);
-            fz_append_string(ctx, buf, cmd);
+    return out;
+}
+
+QByteArray colorOperands(const QColor& c)
+{
+    return operands({c.redF(), c.greenF(), c.blueF()});
+}
+
+QByteArray pathOperators(const QPainterPath& path)
+{
+    QByteArray out;
+    for (int i = 0; i < path.elementCount(); ++i) {
+        const QPainterPath::Element e = path.elementAt(i);
+        if (e.isMoveTo()) {
+            out += operands({e.x, e.y}) + "m\n";
+        } else if (e.isLineTo()) {
+            out += operands({e.x, e.y}) + "l\n";
+        } else {  // a curve's first control point; the other two follow
+            const QPainterPath::Element b = path.elementAt(++i);
+            const QPainterPath::Element c = path.elementAt(++i);
+            out += operands({e.x, e.y, b.x, b.y, c.x, c.y}) + "c\n";
         }
-        
-        // 2. Draw grid or lines
-        if (needsGrid || needsLines) {
-            float r = gColor.redF();
-            float g = gColor.greenF();
-            float b = gColor.blueF();
-            
-            snprintf(cmd, sizeof(cmd), "%.4f %.4f %.4f RG\n", r, g, b);
-            fz_append_string(ctx, buf, cmd);
-            
-            // Set line width (0.5 pt is a good default for grid lines)
-            fz_append_string(ctx, buf, "0.5 w\n");
-            
-            if (needsGrid) {
-                // Grid spacing in PDF points
-                float spacingPt = static_cast<float>(page->gridSpacing) * SN_TO_PDF_SCALE;
-                if (spacingPt < 1.0f) spacingPt = 10.0f;  // Minimum spacing
-                
-                // Draw vertical lines (same in both coordinate systems)
-                for (float x = spacingPt; x < widthPt; x += spacingPt) {
-                    snprintf(cmd, sizeof(cmd), "%.4f 0 m %.4f %.4f l S\n", x, x, heightPt);
-                    fz_append_string(ctx, buf, cmd);
-                }
-                
-                // Draw horizontal lines
-                // SpeedyNote: first line at y=spacing from top
-                // PDF: y=0 is at bottom, so first line is at heightPt - spacingPt
-                for (float pdfY = heightPt - spacingPt; pdfY > 0; pdfY -= spacingPt) {
-                    snprintf(cmd, sizeof(cmd), "0 %.4f m %.4f %.4f l S\n", pdfY, widthPt, pdfY);
-                    fz_append_string(ctx, buf, cmd);
-                }
-            } else if (needsLines) {
-                // Line spacing in PDF points
-                float spacingPt = static_cast<float>(page->lineSpacing) * SN_TO_PDF_SCALE;
-                if (spacingPt < 1.0f) spacingPt = 10.0f;  // Minimum spacing
-                
-                // Draw horizontal lines only (ruled paper)
-                // SpeedyNote: first line at y=spacing from top
-                // PDF: y=0 is at bottom, so first line is at heightPt - spacingPt
-                for (float pdfY = heightPt - spacingPt; pdfY > 0; pdfY -= spacingPt) {
-                    snprintf(cmd, sizeof(cmd), "0 %.4f m %.4f %.4f l S\n", pdfY, widthPt, pdfY);
-                    fz_append_string(ctx, buf, cmd);
-                }
+    }
+    return out;
+}
+
+/**
+ * @brief Content stream operators for one item of a paper template.
+ * @param color Its final colour, opaque.
+ *
+ * In page units with y downwards: the caller has set up that matrix. Images
+ * need an XObject and are not handled here.
+ */
+QByteArray backgroundItemOperators(const PageBackground::Item& item, const QColor& color)
+{
+    using Kind = PageBackground::Item::Kind;
+    constexpr qreal kHairlinePt = 0.5;
+    QByteArray out;
+    switch (item.kind) {
+    case Kind::Line:
+    case Kind::Path:
+        out = colorOperands(color) + "RG\n"
+            + operands({item.width > 0.0 ? item.width : kHairlinePt / SN_TO_PDF_SCALE}) + "w\n"
+            + (item.kind == Kind::Path || !item.isUpright() ? "1 J 1 j\n" : "0 J 0 j\n");
+        break;
+    case Kind::Rect:
+    case Kind::Dot:
+    case Kind::Shape:
+    case Kind::Text:
+        out = colorOperands(color) + "rg\n";
+        break;
+    case Kind::Image:
+        return out;
+    }
+    QPainterPath dot;
+    dot.addEllipse(item.p1, item.radius, item.radius);
+    const bool filled = item.kind == Kind::Shape || item.kind == Kind::Text;
+    const QPainterPath fill = filled ? item.filledPath() : QPainterPath();
+    item.forEach(QRectF(), [&](const QPointF& offset) {
+        switch (item.kind) {
+        case Kind::Line: {
+            const QPointF a = item.p1 + offset, b = item.p2 + offset;
+            out += operands({a.x(), a.y()}) + "m " + operands({b.x(), b.y()}) + "l S\n";
+            break;
+        }
+        case Kind::Path:
+            out += pathOperators(item.path.translated(offset)) + "S\n";
+            break;
+        case Kind::Rect: {
+            const QRectF r = item.rect.translated(offset);
+            out += operands({r.x(), r.y(), r.width(), r.height()}) + "re f\n";
+            break;
+        }
+        case Kind::Dot:
+            out += pathOperators(dot.translated(offset)) + "f\n";
+            break;
+        case Kind::Shape:
+        case Kind::Text: {
+            if (fill.isEmpty()) {
+                break;
             }
+            const bool text = item.kind == Kind::Text;
+            const QRectF r = item.rect.translated(offset);
+            out += text ? "q " + operands({r.x(), r.y(), r.width(), r.height()}) + "re W n\n"
+                        : QByteArray();
+            out += pathOperators(fill.translated(offset))
+                + (fill.fillRule() == Qt::OddEvenFill ? "f*\n" : "f\n") + (text ? "Q\n" : "");
+            break;
         }
+        case Kind::Image:
+            break;
+        }
+    });
+    return out;
+}
+
+/// @p over blended on @p paper: content streams have no alpha of their own.
+QColor onPaper(const QColor& over, const QColor& paper)
+{
+    const auto mix = [a = over.alphaF()](qreal o, qreal p) { return o * a + p * (1.0 - a); };
+    return QColor::fromRgbF(mix(over.redF(), paper.redF()), mix(over.greenF(), paper.greenF()),
+                            mix(over.blueF(), paper.blueF()));
+}
+
+/**
+ * @brief Add a template's image to the page's resources.
+ * @return Its XObject name, or empty if that failed (the page goes without it).
+ */
+QByteArray addBackgroundImage(fz_context* ctx, pdf_document* outputDoc, pdf_obj* resources,
+                              const PageBackground::Item& item, int& imageIndex,
+                              const PdfExportOptions& options)
+{
+    const QImage image = item.image.toImage();
+    if (image.isNull()) {
+        return QByteArray();
+    }
+    const QByteArray data = MuPdfExporter::compressImage(image, image.hasAlphaChannel(),
+                                                         item.rect.size() * SN_TO_PDF_SCALE,
+                                                         options.dpi);
+    if (data.isEmpty()) {
+        return QByteArray();
+    }
+    const QByteArray name = "Img" + QByteArray::number(imageIndex++);
+    fz_buffer* buffer = nullptr;
+    fz_image* decoded = nullptr;
+    bool ok = true;
+    fz_var(buffer);
+    fz_var(decoded);
+    fz_var(ok);
+    fz_try(ctx) {
+        buffer = fz_new_buffer_from_copied_data(
+            ctx, reinterpret_cast<const unsigned char*>(data.constData()), size_t(data.size()));
+        decoded = fz_new_image_from_buffer(ctx, buffer);
+        pdf_obj* object = pdf_add_image(ctx, outputDoc, decoded);
+        pdf_obj* dict = pdf_dict_get(ctx, resources, PDF_NAME(XObject));
+        if (!dict) {
+            dict = pdf_new_dict(ctx, outputDoc, 4);
+            pdf_dict_put_drop(ctx, resources, PDF_NAME(XObject), dict);
+        }
+        pdf_dict_puts_drop(ctx, dict, name.constData(), object);
+    }
+    fz_always(ctx) {
+        fz_drop_image(ctx, decoded);
+        fz_drop_buffer(ctx, buffer);
     }
     fz_catch(ctx) {
-        if (buf) fz_drop_buffer(ctx, buf);
-        return nullptr;
+        qWarning() << "[MuPdfExporter] Failed to add a background image:" << fz_caught_message(ctx);
+        ok = false;
     }
-    
-    return buf;
+    return ok ? name : QByteArray();
 }
+
+} // namespace
 
 bool MuPdfExporter::renderBlankPage(int pageIndex)
 {
@@ -1688,24 +1747,21 @@ bool MuPdfExporter::renderBlankPage(int pageIndex)
     float widthPt = pageSize.width() * SN_TO_PDF_SCALE;
     float heightPt = pageSize.height() * SN_TO_PDF_SCALE;
     
-    // Build background content stream (color, grid, lines)
-    // Skip background in annotations-only mode
+    // Background: paper colour and template. Skipped in annotations-only mode.
     //
     // Dark mode logic for non-PDF pages:
     //   darkModeBackground alone → DON'T invert (user already set a dark bg)
     //   darkenStrokes → DO invert (user wants light export with darkened strokes)
-    fz_buffer* backgroundContent = nullptr;
-    if (!m_options.annotationsOnly) {
-        backgroundContent = buildBackgroundContentStream(m_ctx, page, widthPt, heightPt, m_options.darkenStrokes);
-    }
+    const auto background = PageBackground::of(PageBackground::Style::of(*page), pageSize);
+    const auto exported = [&](const QColor& color) {
+        return m_options.darkenStrokes ? DarkModeUtils::invertColorLightness(color) : color;
+    };
+    const QColor paper = exported(page->backgroundColor);
+    const bool hasBackground =
+        !m_options.annotationsOnly && (paper != Qt::white || !background->items().isEmpty());
     
     // Check if page has images to add
     bool hasImages = !page->objects.empty();
-    
-    // Check for custom background image (also skip in annotations-only mode)
-    bool hasCustomBackground = !m_options.annotationsOnly &&
-                               (page->backgroundType == Page::BackgroundType::Custom && 
-                                !page->customBackground.isNull());
     
     // Check if page has strokes
     bool hasStrokes = false;
@@ -1717,10 +1773,14 @@ bool MuPdfExporter::renderBlankPage(int pageIndex)
     }
     
     // Determine if we need a combined content buffer
-    bool needsCombined = (backgroundContent != nullptr) || hasImages || hasCustomBackground || hasStrokes;
+    bool needsCombined = hasBackground || hasImages || hasStrokes;
     
     fz_buffer* finalContent = nullptr;
     pdf_obj* resources = nullptr;
+    pdf_obj* pageObj = nullptr;
+    fz_var(finalContent);
+    fz_var(resources);
+    fz_var(pageObj);
     
     fz_try(m_ctx) {
         fz_rect mediabox = fz_make_rect(0, 0, widthPt, heightPt);
@@ -1737,79 +1797,36 @@ bool MuPdfExporter::renderBlankPage(int pageIndex)
             int gsIndex = 0;  // Counter for ExtGState names (for stroke transparency)
             std::map<int, QString> alphaToGsName;  // Cache: alpha (0-100) -> GS name
             
-            // 1. Background color/grid/lines first
-            if (backgroundContent) {
-                unsigned char* data;
-                size_t len = fz_buffer_storage(m_ctx, backgroundContent, &data);
-                fz_append_data(m_ctx, finalContent, data, len);
-            }
-            
-            // 2. Custom background image (covers entire page, before strokes)
-            if (hasCustomBackground) {
-                // Convert QPixmap to QImage
-                QImage bgImage = page->customBackground.toImage();
-                if (!bgImage.isNull()) {
-                    // Compress the background image
-                    bool hasAlpha = bgImage.hasAlphaChannel();
-                    QSizeF displaySizePt(widthPt, heightPt);
-                    QByteArray compressedData = compressImage(bgImage, hasAlpha, displaySizePt, m_options.dpi);
-                    
-                    if (!compressedData.isEmpty()) {
-                        // Create image XObject with proper memory management
-                        fz_buffer* imgBuf = nullptr;
-                        fz_image* fzImage = nullptr;
-                        
-                        fz_try(m_ctx) {
-                            imgBuf = fz_new_buffer_from_copied_data(m_ctx,
-                                reinterpret_cast<const unsigned char*>(compressedData.constData()),
-                                compressedData.size());
-                            
-                            fzImage = fz_new_image_from_buffer(m_ctx, imgBuf);
-                            fz_drop_buffer(m_ctx, imgBuf);
-                            imgBuf = nullptr;  // Prevent double-drop
-                            
-                            pdf_obj* imgXObj = pdf_add_image(m_ctx, m_outputDoc, fzImage);
-                            fz_drop_image(m_ctx, fzImage);
-                            fzImage = nullptr;  // Prevent double-drop
-                            
-                            // Add to resources
-                            pdf_obj* xobjectDict = pdf_dict_get(m_ctx, resources, PDF_NAME(XObject));
-                            if (!xobjectDict) {
-                                xobjectDict = pdf_new_dict(m_ctx, m_outputDoc, 4);
-                                pdf_dict_put(m_ctx, resources, PDF_NAME(XObject), xobjectDict);
-                            }
-                            
-                            char imgName[16];
-                            snprintf(imgName, sizeof(imgName), "Img%d", imageIndex++);
-                            pdf_dict_put(m_ctx, xobjectDict, pdf_new_name(m_ctx, imgName), imgXObj);
-                            
-                            // Draw image covering entire page
-                            char cmd[128];
-                            fz_append_string(m_ctx, finalContent, "q\n");
-                            snprintf(cmd, sizeof(cmd), "%.4f 0 0 %.4f 0 0 cm\n", widthPt, heightPt);
-                            fz_append_string(m_ctx, finalContent, cmd);
-                            snprintf(cmd, sizeof(cmd), "/%s Do\n", imgName);
-                            fz_append_string(m_ctx, finalContent, cmd);
-                            fz_append_string(m_ctx, finalContent, "Q\n");
-                            
-                            #ifdef SPEEDYNOTE_DEBUG
-                            qDebug() << "[MuPdfExporter] Added custom background image";
-                            #endif
-                        }
-                        fz_always(m_ctx) {
-                            if (imgBuf) fz_drop_buffer(m_ctx, imgBuf);
-                            if (fzImage) fz_drop_image(m_ctx, fzImage);
-                        }
-                        fz_catch(m_ctx) {
-                            qWarning() << "[MuPdfExporter] Failed to add custom background:" 
-                                       << fz_caught_message(m_ctx);
-                            // Continue without background (non-fatal)
-                        }
-                    }
+            // 1. Background first
+            if (hasBackground) {
+                // Page units with y downwards from here to the Q, as the items have
+                QByteArray ops = "q\n" + operands({SN_TO_PDF_SCALE, 0, 0, -SN_TO_PDF_SCALE, 0, heightPt})
+                    + "cm\n";
+                if (paper != Qt::white) {
+                    ops += colorOperands(paper) + "rg\n"
+                        + operands({0, 0, pageSize.width(), pageSize.height()}) + "re f\n";
                 }
+                for (const PageBackground::Item& item : background->items()) {
+                    if (item.kind != PageBackground::Item::Kind::Image) {
+                        ops += backgroundItemOperators(item, onPaper(exported(item.color), paper));
+                        continue;
+                    }
+                    const QByteArray name = addBackgroundImage(m_ctx, m_outputDoc, resources, item,
+                                                               imageIndex, m_options);
+                    if (name.isEmpty()) {
+                        continue;
+                    }
+                    item.forEach(QRectF(), [&](const QPointF& offset) {
+                        const QRectF r = item.rect.translated(offset);
+                        ops += "q\n" + operands({r.width(), 0, 0, -r.height(), r.x(), r.bottom()})
+                            + "cm\n/" + name + " Do\nQ\n";
+                    });
+                }
+                ops += "Q\n";
+                fz_append_data(m_ctx, finalContent, ops.constData(), size_t(ops.size()));
             }
             
-            // 3. Render content with proper layer affinity ordering:
+            // 2. Render content with proper layer affinity ordering:
             //    - Objects with affinity -1 (below all strokes)
             //    - Layer 0 strokes
             //    - Objects with affinity 0
@@ -1885,31 +1902,30 @@ bool MuPdfExporter::renderBlankPage(int pageIndex)
             fz_append_string(m_ctx, finalContent, "Q\n");
             
             // Create page with resources and combined content
-            pdf_obj* pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, resources, finalContent);
+            pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, resources, finalContent);
             
             // Highlights are annotations rather than content, so they attach to
             // the page dictionary instead of the stream built above. The empty
             // branch below needs no equivalent: hasImages is really
             // !page->objects.empty(), so any highlight lands here.
             if (pdf_obj* annots = buildHighlightAnnots(page, pageHeightSn)) {
-                pdf_dict_put(m_ctx, pageObj, PDF_NAME(Annots), annots);
+                pdf_dict_put_drop(m_ctx, pageObj, PDF_NAME(Annots), annots);
             }
             
             pdf_insert_page(m_ctx, m_outputDoc, -1, pageObj);
         } else {
             // Simple path - completely empty page (no strokes, no objects, no background)
-            pdf_obj* pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, nullptr, nullptr);
+            pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, nullptr, nullptr);
             pdf_insert_page(m_ctx, m_outputDoc, -1, pageObj);
         }
     }
     fz_always(m_ctx) {
-        if (backgroundContent) {
-            fz_drop_buffer(m_ctx, backgroundContent);
-        }
         if (finalContent) {
             fz_drop_buffer(m_ctx, finalContent);
         }
-        // Note: resources is owned by the page, no need to drop
+        // Our own references: the page tree / page dictionary keep theirs.
+        pdf_drop_obj(m_ctx, pageObj);
+        pdf_drop_obj(m_ctx, resources);
     }
     fz_catch(m_ctx) {
         qWarning() << "[MuPdfExporter] Failed to create page" << pageIndex
@@ -2127,8 +2143,9 @@ static QString getOrCreateExtGState(fz_context* ctx, pdf_document* outputDoc,
     // Get or create ExtGState dictionary in resources
     pdf_obj* extGStateDict = pdf_dict_get(ctx, resources, PDF_NAME(ExtGState));
     if (!extGStateDict) {
+        // resources keeps it alive; extGStateDict stays a borrowed pointer.
         extGStateDict = pdf_new_dict(ctx, outputDoc, 4);
-        pdf_dict_put(ctx, resources, PDF_NAME(ExtGState), extGStateDict);
+        pdf_dict_put_drop(ctx, resources, PDF_NAME(ExtGState), extGStateDict);
     }
     
     // Create the graphics state dictionary
@@ -2137,7 +2154,7 @@ static QString getOrCreateExtGState(fz_context* ctx, pdf_document* outputDoc,
     pdf_dict_put_real(ctx, gsDict, PDF_NAME(ca), alpha);  // Fill alpha (lowercase 'ca')
     
     // Add to ExtGState dictionary
-    pdf_dict_put(ctx, extGStateDict, pdf_new_name(ctx, gsNameUtf8.constData()), gsDict);
+    pdf_dict_puts_drop(ctx, extGStateDict, gsNameUtf8.constData(), gsDict);
     
     // Cache for reuse
     alphaToGsName[alphaKey] = gsName;
@@ -2322,6 +2339,7 @@ pdf_obj* MuPdfExporter::importPageAsXObject(int sourcePageIndex)
     }
     
     pdf_obj* xobj = nullptr;
+    fz_var(xobj);
     
     fz_try(m_ctx) {
         // Load the source page object
@@ -2350,16 +2368,16 @@ pdf_obj* MuPdfExporter::importPageAsXObject(int sourcePageIndex)
         // Set required Form XObject properties
         pdf_dict_put(m_ctx, xobj, PDF_NAME(Type), PDF_NAME(XObject));
         pdf_dict_put(m_ctx, xobj, PDF_NAME(Subtype), PDF_NAME(Form));
-        pdf_dict_put(m_ctx, xobj, PDF_NAME(FormType), pdf_new_int(m_ctx, 1));
+        pdf_dict_put_int(m_ctx, xobj, PDF_NAME(FormType), 1);
         
         // Copy BBox (use graft to handle indirect references)
-        pdf_obj* graftedBBox = pdf_graft_mapped_object(m_ctx, m_graftMap, bbox);
-        pdf_dict_put(m_ctx, xobj, PDF_NAME(BBox), graftedBBox);
+        pdf_dict_put_drop(m_ctx, xobj, PDF_NAME(BBox),
+                          pdf_graft_mapped_object(m_ctx, m_graftMap, bbox));
         
         // Copy Resources (graft to resolve references and copy fonts/images)
         if (srcResources) {
-            pdf_obj* graftedResources = pdf_graft_mapped_object(m_ctx, m_graftMap, srcResources);
-            pdf_dict_put(m_ctx, xobj, PDF_NAME(Resources), graftedResources);
+            pdf_dict_put_drop(m_ctx, xobj, PDF_NAME(Resources),
+                              pdf_graft_mapped_object(m_ctx, m_graftMap, srcResources));
         }
         
         // Add the XObject to the output document's object table FIRST
@@ -2370,7 +2388,9 @@ pdf_obj* MuPdfExporter::importPageAsXObject(int sourcePageIndex)
         // BUG FIX: Previously we used pdf_update_object(ctx, doc, pdf_to_num(xobj), xobj)
         // but pdf_to_num() returns 0 for direct objects (no object number assigned yet),
         // which caused the XObject to overwrite the root object, breaking the PDF.
-        xobj = pdf_add_object(m_ctx, m_outputDoc, xobj);
+        // _drop: hand our reference to the direct dict over; keep the new
+        // indirect reference (returned to the caller, who drops it).
+        xobj = pdf_add_object_drop(m_ctx, m_outputDoc, xobj);
         
         // Handle page contents
         // Contents can be a single stream or an array of streams
@@ -2416,7 +2436,8 @@ pdf_obj* MuPdfExporter::importPageAsXObject(int sourcePageIndex)
     fz_catch(m_ctx) {
         qWarning() << "[MuPdfExporter] importPageAsXObject failed:"
                    << fz_caught_message(m_ctx);
-        // Don't drop xobj here - it may have been partially added to document
+        // Only our reference: if it was already added, the document keeps its own.
+        pdf_drop_obj(m_ctx, xobj);
         return nullptr;
     }
     
@@ -2501,14 +2522,15 @@ static bool addImageToPage(fz_context* ctx, pdf_document* outputDoc,
         // Get or create XObject dictionary in resources
         pdf_obj* xobjectDict = pdf_dict_get(ctx, resources, PDF_NAME(XObject));
         if (!xobjectDict) {
+            // resources keeps it alive; xobjectDict stays a borrowed pointer.
             xobjectDict = pdf_new_dict(ctx, outputDoc, 4);
-            pdf_dict_put(ctx, resources, PDF_NAME(XObject), xobjectDict);
+            pdf_dict_put_drop(ctx, resources, PDF_NAME(XObject), xobjectDict);
         }
         
-        // Add image XObject with unique name
+        // Add image XObject with unique name (hands over pdf_add_image's reference)
         char imgName[16];
         snprintf(imgName, sizeof(imgName), "Img%d", imageIndex);
-        pdf_dict_put(ctx, xobjectDict, pdf_new_name(ctx, imgName), imgXObj);
+        pdf_dict_puts_drop(ctx, xobjectDict, imgName, imgXObj);
         
         // Build transformation matrix for position, scale, and rotation
         // PDF image XObjects are 1x1 unit, so we need to scale to display size
@@ -2666,6 +2688,8 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
 {
     pdf_obj* form = nullptr;
     fz_buffer* content = nullptr;
+    fz_var(form);
+    fz_var(content);
     
     fz_try(ctx) {
         content = fz_new_buffer(ctx, 256);
@@ -2736,7 +2760,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
                                        bbox.y() + bbox.height()));
         
         // Must be indirect before pdf_update_stream(), as in importPageAsXObject().
-        form = pdf_add_object(ctx, outputDoc, form);
+        form = pdf_add_object_drop(ctx, outputDoc, form);
         pdf_update_stream(ctx, outputDoc, form, content, 0);
     }
     fz_always(ctx) {
@@ -2745,6 +2769,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
     fz_catch(ctx) {
         qWarning() << "[MuPdfExporter] Failed to build highlight appearance:"
                    << fz_caught_message(ctx);
+        pdf_drop_obj(ctx, form);
         return nullptr;
     }
     
@@ -2783,6 +2808,7 @@ pdf_obj* MuPdfExporter::buildHighlightAnnots(const Page* page, qreal pageHeightS
               });
     
     pdf_obj* annots = nullptr;
+    fz_var(annots);
     
     fz_try(m_ctx) {
         annots = pdf_new_array(m_ctx, m_outputDoc, static_cast<int>(highlights.size()));
@@ -2835,7 +2861,7 @@ pdf_obj* MuPdfExporter::buildHighlightAnnots(const Page* page, qreal pageHeightS
                 pdf_array_push_real(m_ctx, quads, x0); pdf_array_push_real(m_ctx, quads, yLower);
                 pdf_array_push_real(m_ctx, quads, x1); pdf_array_push_real(m_ctx, quads, yLower);
             }
-            pdf_dict_put(m_ctx, annot, PDF_NAME(QuadPoints), quads);
+            pdf_dict_put_drop(m_ctx, annot, PDF_NAME(QuadPoints), quads);
             
             // Colour is stored opaque and the transparency goes on /CA, so it
             // cannot be applied twice by also baking it into the appearance,
@@ -2844,14 +2870,14 @@ pdf_obj* MuPdfExporter::buildHighlightAnnots(const Page* page, qreal pageHeightS
             pdf_array_push_real(m_ctx, colorArray, color.redF());
             pdf_array_push_real(m_ctx, colorArray, color.greenF());
             pdf_array_push_real(m_ctx, colorArray, color.blueF());
-            pdf_dict_put(m_ctx, annot, PDF_NAME(C), colorArray);
+            pdf_dict_put_drop(m_ctx, annot, PDF_NAME(C), colorArray);
             pdf_dict_put_real(m_ctx, annot, PDF_NAME(CA), color.alphaF());
             
             pdf_dict_put_int(m_ctx, annot, PDF_NAME(F), 4);  // Print
             pdf_dict_put_text_string(m_ctx, annot, PDF_NAME(T), "SpeedyNote");
             if (!link->id.isEmpty()) {
-                pdf_dict_put_text_string(m_ctx, annot, pdf_new_name(m_ctx, "NM"),
-                                         link->id.toUtf8().constData());
+                pdf_dict_puts_drop(m_ctx, annot, "NM",
+                                   pdf_new_text_string(m_ctx, link->id.toUtf8().constData()));
             }
             if (!link->description.isEmpty()) {
                 pdf_dict_put_text_string(m_ctx, annot, PDF_NAME(Contents),
@@ -2865,22 +2891,25 @@ pdf_obj* MuPdfExporter::buildHighlightAnnots(const Page* page, qreal pageHeightS
                                                      color, pageHeightSn);
             if (form) {
                 pdf_obj* ap = pdf_new_dict(m_ctx, m_outputDoc, 1);
-                pdf_dict_put(m_ctx, ap, PDF_NAME(N), form);
-                pdf_dict_put(m_ctx, annot, PDF_NAME(AP), ap);
+                pdf_dict_put_drop(m_ctx, ap, PDF_NAME(N), form);
+                pdf_dict_put_drop(m_ctx, annot, PDF_NAME(AP), ap);
             }
             
             // Annotations are referenced indirectly; readers need that to treat
-            // them as editable objects rather than inert page furniture.
-            pdf_array_push(m_ctx, annots, pdf_add_object(m_ctx, m_outputDoc, annot));
+            // them as editable objects rather than inert page furniture. Both
+            // _drop calls hand over our references (the dict, then the ref).
+            pdf_array_push_drop(m_ctx, annots, pdf_add_object_drop(m_ctx, m_outputDoc, annot));
         }
     }
     fz_catch(m_ctx) {
         qWarning() << "[MuPdfExporter] Failed to build highlight annotations:"
                    << fz_caught_message(m_ctx);
+        pdf_drop_obj(m_ctx, annots);
         return nullptr;
     }
     
     if (pdf_array_len(m_ctx, annots) == 0) {
+        pdf_drop_obj(m_ctx, annots);
         return nullptr;
     }
     
@@ -3126,6 +3155,7 @@ bool MuPdfExporter::writeOutline(const QVector<int>& exportedPages)
                 pdf_dict_put(m_ctx, catalog, PDF_NAME(Outlines), root);
                 pdf_dict_put(m_ctx, catalog, PDF_NAME(PageMode), PDF_NAME(UseOutlines));
             }
+            pdf_drop_obj(m_ctx, root);
         }
     }
     fz_catch(m_ctx) {
@@ -3168,8 +3198,8 @@ static pdf_obj* buildAggregatedOutline(fz_context* ctx, pdf_document* outputDoc,
             ? nullptr
             : buildAggregatedOutline(ctx, outputDoc, it.children, exportIndexOf);
 
-        pdf_obj* item = pdf_new_dict(ctx, outputDoc, 6);
-        item = pdf_add_object(ctx, outputDoc, item);
+        // One reference per item, held in `entries` and dropped below.
+        pdf_obj* item = pdf_add_object_drop(ctx, outputDoc, pdf_new_dict(ctx, outputDoc, 6));
 
         const QByteArray titleUtf8 = it.title.toUtf8();
         if (!titleUtf8.isEmpty()) {
@@ -3202,6 +3232,8 @@ static pdf_obj* buildAggregatedOutline(fz_context* ctx, pdf_document* outputDoc,
                     pdf_dict_put_int(ctx, item, PDF_NAME(Count), count);
                 }
             }
+            // The children now hang off this item; the container was only a carrier.
+            pdf_drop_obj(ctx, childContainer);
         }
 
         entries.push_back({&it, item});
@@ -3217,17 +3249,17 @@ static pdf_obj* buildAggregatedOutline(fz_context* ctx, pdf_document* outputDoc,
         }
     }
 
-    pdf_obj* container = pdf_new_dict(ctx, outputDoc, 4);
-    container = pdf_add_object(ctx, outputDoc, container);
+    pdf_obj* container = pdf_add_object_drop(ctx, outputDoc, pdf_new_dict(ctx, outputDoc, 4));
     pdf_dict_put(ctx, container, PDF_NAME(Type), PDF_NAME(Outlines));
     pdf_dict_put(ctx, container, PDF_NAME(First), entries.front().obj);
     pdf_dict_put(ctx, container, PDF_NAME(Last), entries.back().obj);
     pdf_dict_put_int(ctx, container, PDF_NAME(Count), static_cast<int>(entries.size()));
     for (const Built& b : entries) {
         pdf_dict_put(ctx, b.obj, PDF_NAME(Parent), container);
+        pdf_drop_obj(ctx, b.obj);  // the container and siblings reference it now
     }
 
-    return container;
+    return container;  // a new reference: the caller drops it
 }
 
 // ============================================================================

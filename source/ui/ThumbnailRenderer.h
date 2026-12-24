@@ -22,7 +22,7 @@
 #include <QColor>
 
 #include "../strokes/VectorStroke.h"
-#include "../core/Page.h"
+#include "../core/PageBackground.h"
 
 class Document;
 
@@ -115,11 +115,8 @@ private:
         QSizeF pageSize;
         
         // Background settings
-        Page::BackgroundType backgroundType = Page::BackgroundType::None;
         QColor backgroundColor = Qt::white;
-        QColor gridColor = QColor(200, 200, 200);
-        int gridSpacing = 32;
-        int lineSpacing = 32;
+        PageBackground::Style background;
         
         // PDF background info (rendered in worker thread, not on main thread)
         Document* doc = nullptr;

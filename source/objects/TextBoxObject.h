@@ -95,6 +95,10 @@ public:
     void render(QPainter& painter, qreal zoom) const override;
     void renderWithTextSuppressed(QPainter& painter, qreal zoom) const;
     QString type() const override { return QStringLiteral("textbox"); }
+    size_t pictureKey() const override;
+    QRectF pictureBounds() const override;
+    std::unique_ptr<InsertedObject> pictureCopy() const override;
+    void prepareLayout() const override;
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
 
@@ -126,8 +130,13 @@ public:
     void invalidateDocCache() const { invalidateLayoutCache(); }
 
 protected:
+    void renderWithoutText(QPainter& painter, qreal zoom) const override
+    {
+        renderWithTextSuppressed(painter, zoom);
+    }
     void renderInternal(QPainter& painter, qreal zoom,
                         bool suppressText) const;
+    void copyTextTo(TextBoxObject& copy) const;
     mutable std::unique_ptr<TextBoxLayoutResult> m_cachedLayout;
     mutable TextBoxLayoutInput m_cachedLayoutInput;
     mutable bool m_hasCachedLayoutInput = false;

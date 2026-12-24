@@ -20,6 +20,8 @@
 #include <QPixmap>
 #include <QtMath>
 
+#include <atomic>
+
 /**
  * @brief A single vector layer containing strokes.
  * 
@@ -187,6 +189,21 @@ public:
      * @brief Check if layer has any strokes.
      */
     bool isEmpty() const { return m_strokes.isEmpty(); }
+
+    /**
+     * @brief Identifies the stroke content, for caches kept outside the layer.
+     *
+     * Never repeats in the process: two layers have the same revision only if
+     * one is an unmodified copy of the other, so a cache entry with a matching
+     * revision is current even if the layer's address was reused. It changes
+     * wherever the pixmap caches below are told about a change, so code that
+     * edits strokes() directly has to report it as it always had to.
+     */
+    quint64 revision() const { return m_revision; }
+
+    /// Tells this layer from every other one there has been. Its address does
+    /// not: a page that is loaded may get the memory of one that was let go.
+    quint64 instance() const { return m_instance; }
     
     /**
      * @brief Clear all strokes from this layer.
@@ -217,7 +234,7 @@ public:
     /**
      * @brief Find all strokes an eraser disc swept from `a` to `b` touches.
      *
-     * Covers the gap left by sampling: eraseAt() only sees discrete pointer
+     * Covers the gap left by sampling: EraserController::eraseAt() only sees discrete pointer
      * positions, so a fast swipe would otherwise skip strokes it visibly
      * crossed. See VectorStroke::intersectsEraserSweep().
      *
@@ -253,6 +270,12 @@ public:
     
     // ===== Rendering =====
     
+    /// Number of interpolated points to insert between each pair of stored points.
+    /// Higher values produce smoother curves at high zoom, at the cost of more
+    /// polygon vertices (which are cached, so the per-frame cost is zero).
+    /// 4 subdivisions keeps segments under ~4 screen pixels at 10x zoom.
+    static constexpr int CURVE_SUBDIVISIONS = 4;
+
     /**
      * @brief Result of building a stroke polygon.
      * 
@@ -538,9 +561,11 @@ public:
     /**
      * @brief Deserialize layer from JSON.
      * @param obj JSON object containing layer data.
+     * @param points Read before, see VectorStroke::fromJson().
      * @return VectorLayer with values from JSON.
      */
-    static VectorLayer fromJson(const QJsonObject& obj) {
+    static VectorLayer fromJson(const QJsonObject& obj,
+                                QVector<QVector<StrokePoint>>* points = nullptr) {
         VectorLayer layer;
         layer.id = obj["id"].toString();
         layer.name = obj["name"].toString("Layer");
@@ -555,7 +580,7 @@ public:
         
         QJsonArray strokesArray = obj["strokes"].toArray();
         for (const auto& val : strokesArray) {
-            layer.m_strokes.append(VectorStroke::fromJson(val.toObject()));
+            layer.m_strokes.append(VectorStroke::fromJson(val.toObject(), points));
         }
         
         return layer;
@@ -649,6 +674,7 @@ public:
      * Used by removeStroke() and clear(). addStroke() uses incremental updates instead.
      */
     void invalidateStrokeCache() {
+        m_revision = nextRevision();
         m_strokeCacheDirty = true;
         m_pendingStrokeStart = -1;  // Incremental update no longer possible
         // The focus cache is sourced from the same stroke list, so any
@@ -883,7 +909,7 @@ public:
         // renderStroke mutates pen/brush on the outer painter and never
         // restores them. Without this save/restore, the last drawn stroke's
         // brush leaks out and any later drawRect (e.g. the per-page border in
-        // DocumentViewport::renderPage) fills its area with the leaked color.
+        // QPainterCanvasRenderer::drawPage) fills its area with the leaked color.
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const VectorStroke& stroke : m_strokes) {
@@ -1023,14 +1049,15 @@ public:
 
 private:
     QVector<VectorStroke> m_strokes;  ///< All strokes in this layer
+
+    static quint64 nextRevision() {
+        static std::atomic<quint64> last{0};  // layers also load on worker threads
+        return ++last;
+    }
+    quint64 m_revision = nextRevision();  ///< See revision()
+    quint64 m_instance = nextRevision();  ///< See instance()
     
     // ===== Curve Smoothing =====
-    
-    /// Number of interpolated points to insert between each pair of stored points.
-    /// Higher values produce smoother curves at high zoom, at the cost of more
-    /// polygon vertices (which are cached, so the per-frame cost is zero).
-    /// 4 subdivisions keeps segments under ~4 screen pixels at 10x zoom.
-    static constexpr int CURVE_SUBDIVISIONS = 4;
     
     /**
      * @brief Subdivide stroke points using uniform Catmull-Rom interpolation.
@@ -1142,6 +1169,7 @@ private:
      * stays dirty — the new stroke will be included in the next full rebuild.
      */
     void markStrokePending() {
+        m_revision = nextRevision();
         if (!m_strokeCacheDirty && !m_strokeCache.isNull()) {
             // Cache is valid — mark for incremental update
             if (m_pendingStrokeStart < 0) {
@@ -1257,6 +1285,7 @@ private:
      * Falls back to full invalidation if the cache is already dirty.
      */
     void patchCacheAfterRemoval(const QRectF& removedBounds) {
+        m_revision = nextRevision();
         // Patch (or invalidate) the focus cache regardless of capped-cache
         // state - the two caches are independent.
         patchFocusCacheAfterRemoval(removedBounds);

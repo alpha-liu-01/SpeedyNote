@@ -1,0 +1,41 @@
+# Cross-build image for aarch64 musl (postmarketOS / Alpine devices), R3.1.
+#
+# Host side (x86_64): clang, lld, cmake and the Qt 6.12 host tools (moc, uic,
+# rcc, qsb, lrelease) from Alpine edge. Target side: an aarch64 Alpine edge
+# sysroot in /sysroot with Qt 6.12 and MuPDF.
+# Host tools and target libraries come from the same Qt release.
+#
+#   docker build --platform linux/amd64 -t speedynote-cross-aarch64 \
+#       -f tools/cross/Dockerfile.alpine-edge-cross tools/cross
+#
+# Build SpeedyNote with tools/cross/build-speedynote.sh, bundle it with
+# tools/cross/bundle-acer.sh.
+
+FROM --platform=linux/amd64 alpine:edge
+
+ARG QT_VERSION=6.12.1
+
+# ---- Host toolchain and Qt host tools ---------------------------------------
+RUN apk add --no-cache \
+        bash binutils build-base ccache clang23 cmake curl file git lld23 patchelf pkgconf \
+        samurai tar xz \
+        qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtshadertools-dev qt6-qttools-dev \
+        qt6-qtwayland-dev
+
+# ---- aarch64 sysroot ---------------------------------------------------------
+# --no-scripts: the target's install scripts are aarch64 binaries and are not
+# needed for headers and libraries.
+RUN mkdir -p /sysroot/etc/apk/keys \
+ && cp /etc/apk/repositories /sysroot/etc/apk/repositories \
+ && cp /usr/share/apk/keys/aarch64/* /sysroot/etc/apk/keys/ \
+ && apk add --root /sysroot --arch aarch64 --initdb --no-scripts --no-cache \
+        --update-cache \
+        musl-dev gcc libstdc++-dev linux-headers \
+        qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtbase-wayland qt6-qtsvg-dev qt6-qtwayland \
+        qt6-qtshadertools-dev \
+        mupdf-dev mujs-dev wayland-dev wayland-protocols
+
+COPY aarch64-alpine.cmake /opt/cross/aarch64-alpine.cmake
+
+# build-speedynote.sh and bundle-acer.sh run from the mounted source tree
+# (/src/tools/cross), so editing them needs no image rebuild.

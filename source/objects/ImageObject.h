@@ -76,6 +76,13 @@ public:
      */
     void loadFromJson(const QJsonObject& obj) override;
     
+    /// The image itself is not in it: see pixmap(), which has a key of its own.
+    size_t pictureKey() const override;
+    QRectF pictureBounds() const override;
+    /// The sign for a missing one is not turned.
+    qreal pictureRotation() const override { return isLoaded() ? rotation : 0.0; }
+    std::unique_ptr<InsertedObject> pictureCopy() const override;
+    
     // ===== Asset Management Overrides (Phase O2.C) =====
     
     /**
@@ -113,6 +120,9 @@ public:
      * If imagePath is absolute, basePath is ignored.
      */
     bool loadImage(const QString& basePath = QString());
+
+    /// loadImage() for the content of this object's file, decoded elsewhere.
+    bool adoptFileImage(const QImage& image);
     
     /**
      * @brief Check if the image is loaded.
@@ -197,6 +207,9 @@ public:
      * If imagePath is absolute (legacy), returns it unchanged.
      */
     QString fullPath(const QString& basePath) const;
+
+    /// fullPath() for an image path that has no object yet. Any thread.
+    static QString resolvePath(const QString& imagePath, const QString& basePath);
     
     /**
      * @brief Save the image to the bundle's assets folder.

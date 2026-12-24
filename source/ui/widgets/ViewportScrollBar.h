@@ -17,12 +17,14 @@
 #ifndef VIEWPORTSCROLLBAR_H
 #define VIEWPORTSCROLLBAR_H
 
+#include "../../viewport/CanvasWidgets.h"
+
 #include <QWidget>
 #include <QColor>
 #include <QString>
 #include <QVector>
 
-class ViewportScrollBar : public QWidget {
+class ViewportScrollBar : public QWidget, public CanvasItems {
     Q_OBJECT
 
 public:
@@ -77,6 +79,9 @@ public:
     // Handle midpoint along the major axis in bar-local pixels. Used by the
     // controller (SP3) to float the page-wheel next to the handle.
     qreal handleCenterPx() const;
+
+    // What the bar looks like, in its own coordinates.
+    OverlayList canvasItems() const override;
 
     // The fixed thickness of the bar along its minor axis.
     static int barThickness() { return 16; }

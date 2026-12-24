@@ -1,6 +1,9 @@
 #include "LinkObject.h"
+#include <QCache>
 #include <QPainter>
 #include <QJsonArray>
+
+#include <array>
 
 // Note: Static icon cache moved to function-local statics in ensureIconLoaded()
 // to avoid "Must construct QGuiApplication before QPixmap" crash at startup.
@@ -131,6 +134,36 @@ void LinkObject::render(QPainter& painter, qreal zoom) const
     painter.drawPixmap(drawPos.toPoint(), icon);
 }
 
+size_t LinkObject::pictureKey() const
+{
+    size_t key = qHashMulti(0, int(region.style), quint64(region.color.rgba64()),
+                            shouldShowIcon(), quint64(iconColor.rgba64()));
+    for (const QRectF& r : region.rects) {
+        key = qHashMulti(key, r.x(), r.y(), r.width(), r.height());
+    }
+    // The badge stands on whole units, the highlight does not
+    const QPointF badge = iconRect().topLeft();
+    const QPointF off = badge.toPoint() - badge;
+    return shouldShowIcon() ? qHashMulti(key, off.x(), off.y()) : key;
+}
+
+QRectF LinkObject::pictureBounds() const
+{
+    return shouldShowIcon() ? boundingRect().united(drawnIconRect()) : boundingRect();
+}
+
+std::unique_ptr<InsertedObject> LinkObject::pictureCopy() const
+{
+    auto copy = std::make_unique<LinkObject>();
+    copyPictureTo(*copy);
+    copy->description = description;
+    copy->descriptionUserEdited = descriptionUserEdited;
+    copy->iconColor = iconColor;
+    copy->region = region;
+    std::copy(std::begin(linkSlots), std::end(linkSlots), std::begin(copy->linkSlots));
+    return copy;
+}
+
 void LinkObject::renderRegion(QPainter& painter, qreal zoom) const
 {
     if (region.style == HighlightRegion::Style::None || !region.color.isValid()) {
@@ -214,37 +247,31 @@ QPixmap LinkObject::tintedIcon(const QColor& color, qreal size) const
         return m_cachedTintedIcon;
     }
     
-    const QPixmap& baseIcon = iconPixmap();
-    
-    // Scale icon
-    QPixmap scaled = baseIcon.scaled(
-        size, size, 
-        Qt::KeepAspectRatio, 
-        Qt::SmoothTransformation
-    );
-    
-    // Apply color tint - preserve original alpha from icon, use RGB from color
-    // No additional alpha blending - color.alpha() controls overall opacity
-    QImage img = scaled.toImage();
-    for (int y = 0; y < img.height(); y++) {
-        for (int x = 0; x < img.width(); x++) {
-            QColor pixel = img.pixelColor(x, y);
-            if (pixel.alpha() > 0) {
-                // Use tint color RGB, preserve icon's alpha shape
-                int newAlpha = (color.alpha() == 255) 
-                    ? pixel.alpha()  // Full opacity: preserve icon alpha
-                    : (pixel.alpha() * color.alpha() / 255);  // Blend alphas
-                pixel.setRed(color.red());
-                pixel.setGreen(color.green());
-                pixel.setBlue(color.blue());
-                pixel.setAlpha(newAlpha);
-                img.setPixelColor(x, y, pixel);
+    // Links on a page mostly have the same few colours
+    static QCache<QPair<quint64, qreal>, QPixmap> shared(16);
+    const QPair<quint64, qreal> key(quint64(color.rgba64()), size);
+    if (!shared.contains(key)) {
+        QImage img = iconPixmap().toImage().scaled(
+            int(size), int(size), Qt::KeepAspectRatio, Qt::SmoothTransformation)
+            .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        // The colour's RGB with the icon's alpha; the colour's own alpha
+        // controls the overall opacity.
+        std::array<QRgb, 256> tinted;
+        for (int alpha = 0; alpha < 256; ++alpha) {
+            tinted[size_t(alpha)] = qPremultiply(
+                qRgba(color.red(), color.green(), color.blue(), alpha * color.alpha() / 255));
+        }
+        for (int y = 0; y < img.height(); ++y) {
+            QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < img.width(); ++x) {
+                line[x] = tinted[size_t(qAlpha(line[x]))];
             }
         }
+        shared.insert(key, new QPixmap(QPixmap::fromImage(img)));
     }
     
     // Update cache
-    m_cachedTintedIcon = QPixmap::fromImage(img);
+    m_cachedTintedIcon = *shared.object(key);
     m_cachedColor = color;
     m_cachedSize = size;
     

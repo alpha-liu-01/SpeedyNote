@@ -1,0 +1,244 @@
+#pragma once
+
+// ============================================================================
+// InputRouter - normalises Qt input and routes it into the viewport
+// ============================================================================
+// Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md,
+// Phase 2). DocumentViewport's Qt event overrides delegate here. The router
+// turns mouse and tablet events into PointerEvents, drops the ones the canvas
+// must not see (synthesised mouse, child-widget presses, the second source of
+// a gesture), runs the view gestures that belong to no tool (middle-button pan,
+// wheel scroll and zoom, off-page pan, trackpad pinch) and hands touch to
+// TouchGestureHandler. Everything else goes to the host's handlePointerEvent(),
+// which is also the seam the tests drive.
+//
+// Not here: keyboard shortcuts (MainWindow's QShortcut system) and tool
+// behaviour (DocumentViewport until R1 Phase 4 moves it into controllers).
+// ============================================================================
+
+#include "PointerEvent.h"
+#include "../core/ToolType.h"
+
+#include <QElapsedTimer>
+#include <QPointF>
+
+class DocumentViewport;
+class QEvent;
+class QKeyEvent;
+class QMouseEvent;
+class QTabletEvent;
+class QWheelEvent;
+
+class InputRouter {
+public:
+    /// @p host must outlive the router; the viewport owns it as a member.
+    explicit InputRouter(DocumentViewport& host);
+    ~InputRouter();
+
+    InputRouter(const InputRouter&) = delete;
+    InputRouter& operator=(const InputRouter&) = delete;
+
+    // ===== Qt entry points =====
+
+    void mousePress(QMouseEvent* event);
+    void mouseMove(QMouseEvent* event);
+    void mouseRelease(QMouseEvent* event);
+    void tablet(QTabletEvent* event);
+    void wheel(QWheelEvent* event);
+
+    /// Gesture keys only (backtick pan, modifier release ending a deferred
+    /// gesture). @return true if consumed; the caller passes the rest on.
+    bool keyPress(QKeyEvent* event);
+    bool keyRelease(QKeyEvent* event);
+
+    /// Touch and native (trackpad) gestures. @return true if consumed; false
+    /// means the caller should hand the event to QWidget::event().
+    bool gestureEvent(QEvent* event);
+
+    /// Window focus lost: no key or button release can arrive any more, so
+    /// end what they would have ended.
+    void focusLost();
+
+    /// Viewport hidden (tab switch, launcher). Drops sequences whose ending
+    /// events will never be delivered.
+    void viewportHidden();
+
+    /// Reject touch briefly. After sleep/wake or a tab switch, Android may
+    /// deliver stale touch events that crash Qt's touch processing.
+    void startTouchCooldown();
+
+    /// A new document was loaded; held keys belong to the old one.
+    void resetKeyTracking() { m_backtickHeld = false; }
+
+    // ===== Pointer sequence =====
+    // One press-to-release sequence from a single source. The host's
+    // dispatch reads and updates it while the tool code still lives there.
+
+    bool pointerActive() const { return m_pointerActive; }
+    PointerEvent::Source activeSource() const { return m_activeSource; }
+    QPointF lastPointerPos() const { return m_lastPointerPos; }
+    /// The position before the last trackPointer() (for cursor repaints).
+    QPointF previousPointerPos() const { return m_previousPointerPos; }
+    bool hardwareEraserActive() const { return m_hardwareEraserActive; }
+
+    /// The tool this sequence acts as: the stylus eraser end erases whatever
+    /// tool is selected.
+    ToolType effectiveTool() const;
+
+    /// Start a sequence from its press.
+    void beginPointer(const PointerEvent& pe);
+    /// Keep the sequence alive (or let it go) without touching its source.
+    void setPointerActive(bool active) { m_pointerActive = active; }
+    void setLastPointerPos(QPointF pos) { m_lastPointerPos = pos; }
+    /// Record a new position. @return the previous one, for cursor repaints.
+    QPointF trackPointer(QPointF pos);
+    /// Some tablet drivers report the eraser only on moves, not the press:
+    /// once any event of the sequence is an eraser event, all of it is.
+    void latchHardwareEraser(bool isEraser);
+    /// End the sequence but keep the hardware eraser flag for the cursor.
+    void releasePointer();
+    /// End the sequence completely.
+    void endPointer();
+
+    // ===== Off-page pan =====
+    // A press in the empty space around the pages pans instead of reaching the
+    // tool. It is only armed on press: it becomes a pan once the pointer moves
+    // past the slop, and a release before that is a tap, so "click empty space
+    // to deselect" survives.
+
+    /// Press: arm if shouldArmOffPagePan(). @return true if armed (consumed).
+    bool armOffPagePan(const PointerEvent& pe);
+    /// Move: drive an armed pan. @return true if consumed.
+    bool routeOffPagePanMove(const PointerEvent& pe);
+    /// Release: finish the pan, or apply the tap. Ends the pointer sequence.
+    /// @return true if consumed.
+    bool finishOffPagePan(const PointerEvent& pe);
+    /// Abandon an armed or running off-page pan without acting on it. For the
+    /// paths that can steal the release: tool switch, focus loss, a stylus
+    /// press after a lost mouse release.
+    void cancelOffPagePan();
+
+private:
+    // ----- Pen cursor -----
+    // KWin draws the cursor of a pen into the frame itself, and every move of
+    // it asks for another frame of the whole screen, out of step with the
+    // canvas's. On a slow GPU that held every second frame of ink back by a
+    // refresh. Under the tip the cursor tells the user nothing, so on Wayland
+    // it is hidden from press to release; a hovering pen keeps it.
+
+    /// Hide the cursor or give it back; asking twice does no harm.
+    void setPenCursorHidden(bool hidden);
+
+    // ----- Normalisation -----
+    PointerEvent fromMouse(QMouseEvent* event, PointerEvent::Type type) const;
+    PointerEvent fromTablet(QTabletEvent* event, PointerEvent::Type type) const;
+
+    /// True if this press should arm an off-page pan instead of the tool:
+    /// paged documents, non-touch sources, left or stylus tip only, a miss of
+    /// every page by more than the edge tolerance, and nothing the current
+    /// tool wants to grab there.
+    bool shouldArmOffPagePan(const PointerEvent& pe) const;
+
+    /// Movement below this many viewport pixels makes the release a tap.
+    static constexpr qreal OFF_PAGE_PAN_TAP_SLOP_PX = 4.0;
+
+    static bool isSynthesizedMouse(const QMouseEvent* event);
+    bool stylusActive() const
+    {
+        return m_pointerActive && m_activeSource == PointerEvent::Stylus;
+    }
+
+    bool touchEvent(QEvent* event);
+    bool nativeGestureEvent(QEvent* event);
+
+    /**
+     * @brief Suppress off-axis scrolling for macOS trackpad gestures.
+     * @param scrollDelta Scroll delta in document units.
+     * @param pixelDelta The event's raw pixel delta, used for the thresholds so
+     *                   that the feel does not change with zoom.
+     * @return scrollDelta with the locked-out axis zeroed, or unchanged if this
+     *         event is not a phase-carrying trackpad scroll.
+     *
+     * No-op on platforms other than macOS.
+     */
+    QPointF applyTrackpadAxisLock(const QWheelEvent* event,
+                                  QPointF scrollDelta,
+                                  QPoint pixelDelta);
+
+    DocumentViewport& m_host;
+
+    // ----- Pointer sequence -----
+    bool m_pointerActive = false;                                 ///< A press is in flight
+    PointerEvent::Source m_activeSource = PointerEvent::Unknown;  ///< Its source
+    QPointF m_lastPointerPos;           ///< Last position, kept while hovering for the eraser cursor
+    QPointF m_previousPointerPos;       ///< Position before the last trackPointer()
+    bool m_hardwareEraserActive = false;  ///< The stylus eraser end is in use
+
+    // ----- Pen cursor -----
+    bool m_hidesPenCursor = false;  ///< The platform is one where it helps
+    bool m_penCursorHidden = false;
+
+    // ----- Off-page pan -----
+    bool m_offPagePanArmed = false;     ///< Press landed off-page; still undecided
+    bool m_offPagePanDragging = false;  ///< Slop exceeded, pan gesture running
+    QPointF m_offPagePanStart;          ///< Viewport position of the arming press
+    Qt::KeyboardModifiers m_offPagePanModifiers = Qt::NoModifier;  ///< Modifiers at press time
+
+    // ----- Middle mouse pan (independent of the tool) -----
+    bool m_isMiddleMousePanning = false;
+    QPointF m_middleMouseLastPos;
+
+    // ----- Touch -----
+    QElapsedTimer m_touchCooldownTimer;
+    bool m_touchCooldownActive = false;
+    static constexpr qint64 TOUCH_COOLDOWN_MS = 300;
+    /// True while the touch sequence in flight began on a child widget. Only
+    /// TouchBegin carries a position we can hit-test, so the routing decision
+    /// has to be remembered for the TouchUpdate and TouchEnd that follow.
+    bool m_touchSequenceOnChild = false;
+
+    // ----- Keys -----
+    bool m_backtickHeld = false;  ///< Backtick (`) held: wheel pans vertically, deferred
+
+    // ----- macOS trackpad axis lock -----
+    // Windows precision touchpads and libinput lock a scroll gesture to one
+    // axis at the driver level. macOS does not: it delivers raw two-axis deltas
+    // as QWheelEvent, so scrolling straight by hand is difficult. This
+    // reproduces the lock in-app, using the scroll phases that Qt only reports
+    // on macOS.
+
+    enum class ScrollAxisLock {
+        Undecided,   ///< Too little travel so far to know what the user meant
+        Vertical,    ///< X suppressed
+        Horizontal,  ///< Y suppressed
+        Free         ///< Both axes pass; the user is steering diagonally
+    };
+
+    ScrollAxisLock m_scrollLock = ScrollAxisLock::Undecided;
+    QPointF m_scrollLockAccum;         ///< Travel since gesture start, screen px
+    qreal m_scrollLockCross = 0.0;     ///< Signed cross-axis push since lock, screen px
+
+    // The four numbers below trade "keeps a straight scroll straight" against
+    // "lets a deliberate diagonal through". They are the only tuning knobs.
+
+    /// Accumulated travel before committing. Enough to sample the gesture's
+    /// real direction rather than its opening jitter, but every pixel of it is
+    /// a window where both axes still pass, so it cannot grow far.
+    static constexpr qreal SCROLL_LOCK_DECIDE_PX = 10.0;
+    /// Consistent cross-axis travel needed to release the lock mid-gesture.
+    static constexpr qreal SCROLL_LOCK_BREAKOUT_PX = 36.0;
+    /// A sideways push only counts toward release once it exceeds this
+    /// fraction of the same event's along-axis motion, i.e. steeper than ~31
+    /// degrees off the locked axis. Below it the motion reads as drift, and
+    /// letting it accumulate would unlock a straight scroll. At 1.0 and above
+    /// no real diagonal can ever escape, which is the failure mode to avoid.
+    static constexpr qreal SCROLL_LOCK_CROSS_RATIO = 0.6;
+    /// If the weaker axis is at least this fraction of the stronger when the
+    /// gesture commits, it started diagonal by intent, so never lock it. Set
+    /// well clear of a casual crooked swipe: this is ~35 degrees off-axis.
+    static constexpr qreal SCROLL_LOCK_DIAGONAL_RATIO = 0.7;
+
+    friend class DocumentViewportTests;
+    friend class InputRouterTests;
+    friend class ToolControllerTests;
+};

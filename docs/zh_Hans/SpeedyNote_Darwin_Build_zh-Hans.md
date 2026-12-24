@@ -12,11 +12,17 @@
 
 只有 Qt 的安装方式需要你自己选择，两种方式都可以：
 
-- **Homebrew：** `brew install qt@6`
-- **Qt 在线安装器 / aqtinstall：** 安装 macOS 版 Qt 6.9.3 或更高版本，然后通过
-  `export SPEEDYNOTE_QT_PREFIX=~/Qt/6.9.3/macos` 让构建脚本指向它。CI 使用这种方式，
+- **Homebrew：** `brew install qt@6`。其中已包含 GPU 画布所需的 Qt Shader Tools（`qtshadertools`
+  formula）。如果构建脚本仍提示找不到它，请运行 `brew install qtshadertools`；如果已经安装，则运行
+  `brew link qtshadertools`。
+- **Qt 在线安装器 / aqtinstall：** 安装 macOS 版 Qt 6.9.3 或更高版本，并带上 Qt Shader Tools 模块
+  （`aqt install-qt mac desktop 6.9.3 -m qtshadertools -O ~/Qt`）。CI 使用这种方式，
   因为 Homebrew 的 `qt@6` 会引入 umbrella `qt` formula（61 个依赖，包含 QtWebEngine 和
   Node.js），而且已经不再提供 Intel 架构的预编译包。
+
+如果 `~/Qt` 中有 Qt，`compile-mac.sh` 会优先使用它，否则使用 Homebrew 的 Qt。可以用 `--qt aqt`、
+`--qt brew` 或 `--qt <目录>` 指定（`SPEEDYNOTE_QT_PREFIX=<目录>` 效果相同）。用 Homebrew 的 Qt 构建的
+应用只能在与构建机版本相近或更新的 macOS 上运行。
 
 其余软件包：
 

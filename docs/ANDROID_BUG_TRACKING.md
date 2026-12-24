@@ -5,8 +5,8 @@
 | Property | Value |
 |----------|-------|
 | Build Type | Release |
-| Qt Version | 6.9.3 ✅ (6.10.x has OpenGL deadlock, 6.7.x has keyboard crash) |
-| Target API | 35 |
+| Qt Version | 6.12.1 ⏳ smoke checklist pending (6.10.x/6.11.x abort on first MainWindow show, fixed on our side in R3.3; 6.7.x has keyboard crash; 6.9.3 was the previous baseline) |
+| Target API | 36 |
 | Min API | 26 |
 | ABI | arm64-v8a |
 | NDK Version | r27 (27.2.12479018) |
