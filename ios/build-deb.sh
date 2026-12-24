@@ -25,11 +25,7 @@ DIST_DIR="${SCRIPT_DIR}/dist"
 APP_PATH="${SCRIPT_DIR}/build-device/Release-iphoneos/speedynote.app"
 
 # ---------- Extract version from CMakeLists.txt ----------
-VERSION=$(grep "project(SpeedyNote VERSION" "${PROJECT_ROOT}/CMakeLists.txt" \
-    | sed -n 's/.*VERSION \([0-9.]*\).*/\1/p')
-if [ -z "${VERSION}" ]; then
-    VERSION="0.0.0"
-fi
+VERSION=$("${PROJECT_ROOT}/tools/version.sh")
 
 DEB_NAME="SpeedyNote_${VERSION}_iphoneos-arm64.deb"
 
@@ -99,7 +95,7 @@ mkdir -p "${STAGING}/DEBIAN"
 cat > "${STAGING}/DEBIAN/control" << EOF
 Package: org.speedynote.speedynote
 Name: SpeedyNote
-Version: ${VERSION}
+Version: $("${PROJECT_ROOT}/tools/version.sh" deb)
 Architecture: iphoneos-arm64
 Description: Stylus-focused note-taking app for iPad with Apple Pencil support.
 Maintainer: SpeedyNote <info@speedynote.org>

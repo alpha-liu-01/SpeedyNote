@@ -789,6 +789,9 @@ public:
     /// of, because they were still being loaded or meshed.
     int benchmarkPending() const { return m_benchPending; }
 
+    /// Memory the canvas holds on the GPU; 0 with the CPU canvas.
+    qint64 benchmarkGpuBytes() const;
+
     /// The pan the last frame showed, also within a gesture.
     QPointF benchmarkShownPan() const
     {

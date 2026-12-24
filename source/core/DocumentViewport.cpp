@@ -5508,6 +5508,11 @@ void DocumentViewport::stopBenchmark()
 }
 
 #ifdef SPEEDYNOTE_BENCH
+qint64 DocumentViewport::benchmarkGpuBytes() const
+{
+    return m_surface ? m_surface->renderer().gpuBytes() : 0;
+}
+
 bool DocumentViewport::benchmarkPdfVisibleReady() const
 {
     // R2 tiles: a visible PDF page is final once its plan is complete (every

@@ -27,7 +27,7 @@ BEGIN
             VALUE "LegalCopyright", "Copyright (C) 2026"
             VALUE "OriginalFilename", "speedynote.exe"
             VALUE "ProductName", "SpeedyNote"
-            VALUE "ProductVersion", "@PROJECT_VERSION@.0"
+            VALUE "ProductVersion", "@SPEEDYNOTE_VERSION@"
         END
     END
     BLOCK "VarFileInfo"

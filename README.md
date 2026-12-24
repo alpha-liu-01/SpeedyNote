@@ -97,11 +97,14 @@
 
 | Platform    | Minimum                  | Recommended      |
 | ----------- | ------------------------ | ---------------- |
-| **Windows** | Windows 7 SP1          | Windows 11       |
+| **Windows** | Windows 10 1809, 64-bit ¹ | Windows 11       |
 | **macOS**   | macOS 12                 | macOS 15+        |
-| **Linux**   | Ubuntu 22.04 / Fedora 38 | Any with Qt 6.4+ |
+| **Linux**   | Ubuntu 22.04 / Fedora 38 | Any with Qt 6.9+ ² |
 | **Android** | Android 9 (API 28)       | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
+
+¹ For Windows 7 and 32-bit Windows, use [SpeedyNote 1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3).  
+² With an older Qt, the CPU draws the canvas instead of the GPU.
 
 **Hardware:** Any x86_64 or ARM64 CPU. Tested on Intel Core i5 470UM (2010), Celeron N4000, Snapdragon 7c Gen 2, Rockchip RK3399, Apple M4
 

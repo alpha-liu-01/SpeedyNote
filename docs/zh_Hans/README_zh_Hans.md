@@ -97,11 +97,14 @@
 
 | 平台          | 最低要求                     | 推荐配置             |
 | ----------- | ------------------------ | ---------------- |
-| **Windows** | Windows 7 SP1         | Windows 11       |
+| **Windows** | Windows 10 1809，64 位 ¹ | Windows 11       |
 | **macOS**   | macOS 12                | macOS 15+        |
-| **Linux**   | Ubuntu 22.04 / Fedora 38 | 任何支持 Qt 6.4+ 的系统 |
+| **Linux**   | Ubuntu 22.04 / Fedora 38 | 任何支持 Qt 6.9+ 的系统 ² |
 | **Android** | Android 9 (API 28)       | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
+
+¹ Windows 7 和 32 位 Windows 请使用 [SpeedyNote 1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3)。  
+² 如果 Qt 版本较旧，画布将由 CPU 而不是 GPU 绘制。
 
 **硬件：** 任何 x86_64 或 ARM64 CPU。已在 Intel Core i5 470UM（2010）、赛扬 N4000、高通骁龙 7c Gen 2、瑞芯微 RK3399 上测试
 

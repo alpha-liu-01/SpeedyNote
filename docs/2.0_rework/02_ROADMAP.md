@@ -56,7 +56,7 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
  Platform   A1·A2·A4 (1.x)  PlatformServices  A7                A1,A3,A5,A6,A8,    A9, I3, A11, W4
                                                                 A10,W1–W3,I1,I2
  OCR        O1  ─────────── O2, O3 ─────────── O4 ───────────── O5   (parallel track, any time)
- Release                    2.0-alpha1        2.0-alpha2        2.0-beta           2.0 RC → 2.0
+ Release                    2.0-alpha2        2.0-alpha1        2.0-beta           2.0 RC → 2.0
                                                                                   ★ = decision gate
 ```
 
@@ -129,9 +129,8 @@ structure would mean rewriting the same code twice.
   on content saves or page insert/delete/move.
 - **`PlatformServices`** interface ([07 §2](07_PLATFORMS.md#2-principle-platform-code-at-the-edges-not-in-the-layout)):
   move the existing Android, iOS, macOS and HarmonyOS helpers behind it.
-- **Release 2.0-alpha1**: looks almost the same as 1.x, with new internals, sharp PDFs
-  and format v4. Use it to shake out refactor regressions before anything visual
-  changes.
+- **Release 2.0-alpha2**: N1, U1, U2, S1 (format v4) and `PlatformServices`. The GPU
+  canvas was done before them, so it comes out first, in alpha1.
 
 ### Phase 2: GPU canvas
 - **R3 (decision gate, decided Dec 2026)**: the read-only canvas was built twice, on
@@ -144,12 +143,13 @@ structure would mean rewriting the same code twice.
     available, so the 120 Hz goal in §5 is unverified for now.
 - **R4** (done Dec 2026): GpuCanvasRenderer at feature parity, verified with golden-image
   comparison against the CPU renderer. Opt-in until R6 sets the defaults.
-- **R5**: vsync-paced gestures and inertia.
-- **R6**: backend defaults and automatic fallback. The setting (Automatic, GPU, CPU) and
-  the fallbacks are done (Dec 2026). Automatic is the GPU on Android, Windows, macOS
-  and iOS; Linux is still to be checked.
-- **Release 2.0-alpha2**: GPU canvas on by default on Android, Windows, macOS and iOS;
-  opt-in on Linux.
+- **R5** (done Dec 2026): vsync-paced gestures and inertia.
+- **R6** (done Dec 2026): backend defaults and automatic fallback, with a setting
+  (Automatic, GPU, CPU). Automatic is the GPU on Android, Windows, macOS, iOS and Linux
+  with Wayland.
+- **Release 2.0.0-alpha1**: everything of workstream R (R0 to R6). It looks like 1.x and
+  keeps its file format. Use it to find refactor and driver problems before anything
+  visual changes.
 
 ### Phase 3: New look
 - **U3**: the standard-widget style, either Qlementine or our own `SpeedyNoteStyle`.
@@ -158,8 +158,7 @@ structure would mean rewriting the same code twice.
   Pointer density; safe-area insets).
 - **U6**: platform polish, led by Android: A1, A3, A5, A6, A8 and A10, then
   W1–W3, I1 and I2 (see [07 §8](07_PLATFORMS.md#8-ordering)).
-- **Release 2.0-beta**: feature-complete UI. The GPU canvas becomes the default on
-  Linux if the R4 and R6 gates hold.
+- **Release 2.0-beta**: feature-complete UI.
 
 ### Phase 4: Sync and finishing
 - **S2**: the merge engine. **S3a**: folder-sync conflict handling. **S3b**: the
@@ -208,8 +207,8 @@ In order of what to cut first:
 2. **O4 and O5 move to 2.x.** 2.0 still ships O2 and O3.
 3. **Tier-3 platform polish** (iPadOS, macOS, Linux, HarmonyOS items in 07) moves to 2.x.
    **Android tier-1 items are not cut.**
-4. **GPU default on Windows and Linux** stays opt-in for 2.0.x. The GPU default on
-   **Android** is not cut.
+4. ~~**GPU default on Windows and Linux** stays opt-in for 2.0.x.~~ Not needed: done in
+   alpha1, except on X11.
 
 Never cut: R1 and R2 (the foundation), R4 parity, the CPU fallback, format migration
 tests, or the version history that has to ship with any sync.
@@ -218,7 +217,7 @@ tests, or the version history that has to ship with any sync.
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| The R1 refactor of a 26k-line class introduces subtle input or tool regressions | High | Keep `DocumentViewportTests` green at every commit. Ship alpha1 before the visual changes. Make small, mechanical moves first. |
+| The R1 refactor of a 26k-line class introduces subtle input or tool regressions | High | Keep `DocumentViewportTests` green at every commit. Ship alpha1 and alpha2 before the visual changes. Make small, mechanical moves first. |
 | `qrhi.h` is semi-public (no compatibility guarantee between Qt minor versions) | Medium | Isolate it behind `GpuCanvasRenderer`. Pin the Qt version per release. |
 | Android Qt GL bugs (6.10 and 6.11 aborted at startup; solved in R3.3) | Medium | Try the Vulkan back-end if new ones appear. Keep the CPU fallback and Android on its own Qt pin if needed. |
 | The GPU path is slower than the tuned CPU path on Bay Trail and Celeron iGPUs | Medium | Per-device default from R3 measurements. The CPU renderer stays first-class. |

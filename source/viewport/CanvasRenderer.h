@@ -51,6 +51,9 @@ public:
     virtual qint64 inkVertices() const { return 0; }
     static constexpr qint64 kInkVertexBudget = 200'000;
 
+    /// Bytes on the GPU for ink, patterns and images, for the benchmark. None on the CPU.
+    virtual qint64 gpuBytes() const { return 0; }
+
     /// Drop everything made with the target's QRhi, which is going away. The
     /// next frame recreates it. Nothing to do on the CPU.
     virtual void releaseResources() {}

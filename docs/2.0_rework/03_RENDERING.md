@@ -242,7 +242,7 @@ It can ship before any GPU work.
 | Android, iOS | GPU (GLES or Vulkan on Android, Metal on iOS) | CPU, via a settings toggle |
 | macOS | GPU (Metal) | CPU |
 | Windows 10/11 | GPU (D3D12, else D3D11) | CPU |
-| Linux | GPU (GL or Vulkan), opt-in until the beta gate is passed | CPU |
+| Linux | Wayland: GPU (GL). X11: CPU, the GPU can be chosen | CPU |
 | HarmonyOS | Decide after testing the Qt 6.12 LTS HarmonyOS port | CPU |
 | Software GL, VMs, Remote Desktop | CPU, by the driver's name (below) | |
 
@@ -256,9 +256,9 @@ At run time, `CanvasChoice` decides once, before the first window with a canvas:
 
 1. `SPEEDYNOTE_RENDERER=cpu|gpu`, if set, decides alone.
 2. Else the user's choice in Settings → Tools: Automatic, GPU or CPU. A change takes
-   effect after a restart. **Automatic is the GPU on Android, Windows, macOS and
-   iPadOS** (`CanvasChoice::gpuByDefault()`), and the CPU on Linux until it was checked on more
-   desktops.
+   effect after a restart. **Automatic is the GPU on Android, Windows, macOS, iPadOS and
+   Linux with Wayland** (`CanvasChoice::gpuByDefault()`). On X11 it is the CPU: the canvas is a
+   `QRhiWidget` there, which has only run on software drivers.
 3. If the GPU canvas crashed while starting, the CPU, until the user asks for the GPU again.
 4. Automatic also takes the CPU where the driver is no real GPU (llvmpipe, SwiftShader,
    Microsoft Basic Render, VMware, VirtualBox; the list is `CanvasChoice::notAGpu()`).
@@ -296,8 +296,8 @@ ARM64 installer.
 | R1 | **Split DocumentViewport** into InputRouter, ToolControllers, ViewportCamera and CanvasScene behind a `CanvasRenderer` interface, with the CPU renderer as the only implementation. No visual change. **Done (Dec 2026).** | L | All `DocumentViewportTests` pass. Frame times are within ±5% of R0. |
 | R3 | **GPU spike**, read-only, on Canvas Painter and on raw QRhi. **Done (Dec 2026): raw QRhi.** | M | See §4. |
 | R4 | **GpuCanvasRenderer, full feature parity**: ink, layers, objects, overlays, live stroke, edgeless tiles, dark mode, selection transforms. **Done (Dec 2026).** | XL | Feature checklist complete. Golden-image comparison against the CPU renderer within tolerance. |
-| R5 | **Vsync-paced gestures and inertia**, with snapshot paths removed on the GPU backend. | S | p95 under 8.3 ms during pan and pinch on the 120 Hz tablet. |
-| R6 | **Defaults and fallback** wiring (§7), plus a crash-safe automatic fallback. | S | GPU on by default on mobile and macOS. |
+| R5 | **Vsync-paced gestures and inertia**, with snapshot paths removed on the GPU backend. **Done (Dec 2026)**; no 120 Hz tablet to check on yet. | S | p95 under 8.3 ms during pan and pinch on the 120 Hz tablet. |
+| R6 | **Defaults and fallback** wiring (§7), plus a crash-safe automatic fallback. **Done (Dec 2026).** | S | GPU on by default on mobile and macOS. |
 
 **Risks**
 - `qrhi.h` is semi-public. *Mitigation:* keep it isolated behind `GpuCanvasRenderer`, and

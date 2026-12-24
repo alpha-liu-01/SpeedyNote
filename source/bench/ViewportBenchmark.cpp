@@ -1052,6 +1052,7 @@ const OpSpec kOps[] = {
     {"delete_page", "N1"},
     {"save_after_structure", "S1"},
     {"close_checks", "N1"},       // needsMaterialization + cleanupOrphanedAssets
+    {"gpu_memory_kb", "R1"},      // the most after any of the steps; 0 on the CPU
 };
 
 } // namespace
@@ -1146,6 +1147,8 @@ int runScaling(const QString& outDir, const QString& label)
                 rec.inputEnded();
                 rec.end(waitSettled(*vp, rec));
                 samples["scroll_paint_p95"].append(phaseJson(rec.phases().last())["paint_p95_ms"].toDouble());
+                qint64 gpuBytes = vp->benchmarkGpuBytes();
+                const auto noteGpuBytes = [&] { gpuBytes = qMax(gpuBytes, vp->benchmarkGpuBytes()); };
 
                 // Navigate: a fixed 9-page jump at the far end of the document,
                 // so the work is the same at every N (prefetched neighbours
@@ -1164,6 +1167,7 @@ int runScaling(const QString& outDir, const QString& label)
                 vp->repaint();
                 waitReady(*vp);
                 samples["navigate_far"].append(t.nsecsElapsed() / 1e6);
+                noteGpuBytes();
 
                 // Draw one stroke where the viewport is.
                 vp->setCurrentTool(ToolType::Pen);
@@ -1199,6 +1203,7 @@ int runScaling(const QString& outDir, const QString& label)
                     rec.end(waitSettled(*vp, rec));
                     samples["floor_paint_p95"].append(
                         phaseJson(rec.phases().last())["paint_p95_ms"].toDouble());
+                    noteGpuBytes();
                 }
 
                 t.restart();
@@ -1241,6 +1246,8 @@ int runScaling(const QString& outDir, const QString& label)
                 Q_UNUSED(materialize)
                 doc->cleanupOrphanedAssets();
                 samples["close_checks"].append(t.nsecsElapsed() / 1e6);
+                noteGpuBytes();
+                samples["gpu_memory_kb"].append(gpuBytes / 1024.0);
 
                 vp->hide();
                 vp.reset();
@@ -1263,8 +1270,8 @@ int runScaling(const QString& outDir, const QString& label)
     QString md;
     QTextStream s(&md);
     s << "## " << label << ": page-count scaling (R1 Task 0.2)\n\n"
-      << "Median of " << kReps << " runs, ms. Rule (Q0.2): an operation at N=" << nMax
-      << " stays within 10% of N=" << nMin << " plus 2 ms; open_document may grow (small"
+      << "Median of " << kReps << " runs, ms (memory: KB). Rule (Q0.2): an operation at N=" << nMax
+      << " stays within 10% of N=" << nMin << " plus 2 ms or KB; open_document may grow (small"
       << " O(N) read allowed). Owner: R1 viewport, N1 document layer, S1 format.\n";
     QJsonObject verdicts;
     for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {

@@ -23,11 +23,7 @@ DIST_DIR="${SCRIPT_DIR}/dist"
 APP_PATH="${SCRIPT_DIR}/build-device/Release-iphoneos/speedynote.app"
 
 # ---------- Extract version from CMakeLists.txt ----------
-VERSION=$(grep "project(SpeedyNote VERSION" "${PROJECT_ROOT}/CMakeLists.txt" \
-    | sed -n 's/.*VERSION \([0-9.]*\).*/\1/p')
-if [ -z "${VERSION}" ]; then
-    VERSION="0.0.0"
-fi
+VERSION=$("${PROJECT_ROOT}/tools/version.sh")
 
 IPA_NAME="SpeedyNote_${VERSION}.ipa"
 

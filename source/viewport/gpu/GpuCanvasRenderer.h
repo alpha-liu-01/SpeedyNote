@@ -127,6 +127,7 @@ public:
         return m_textures.bytes() + m_pdf.bytes() + m_pictures.bytes()
             + 4ll * m_apartSize.width() * m_apartSize.height() * qint64(m_apart.size());
     }
+    qint64 gpuBytes() const override { return inkBytes() + patternBytes() + imageBytes(); }
 
 private:
     /// Rectangles and images, in device pixels. For images, color holds the

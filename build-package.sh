@@ -14,11 +14,7 @@ NC='\033[0m' # No Color
 
 # Configuration
 PKGNAME="speedynote"
-PKGVER=$(sed -n 's/^project(SpeedyNote VERSION \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' CMakeLists.txt)
-if [ -z "$PKGVER" ]; then
-    echo "ERROR: Could not extract version from CMakeLists.txt"
-    exit 1
-fi
+PKGVER=""  # each format writes a pre-release its own way: set by use_version
 PKGREL="1"
 PKGARCH=$(uname -m)
 MAINTAINER="SpeedyNote Team <info@speedynote.org>"
@@ -131,6 +127,11 @@ if [[ $AUTO_DETECT == true ]]; then
 else
     echo -e "${YELLOW}Target package formats: ${PACKAGE_FORMATS[*]}${NC}"
 fi
+
+# Function to set PKGVER for a package format
+use_version() {
+    PKGVER=$(./tools/version.sh "$1")
+}
 
 # Function to check if a command exists
 command_exists() {
@@ -266,29 +267,30 @@ get_dependencies() {
 
 # Function to get build dependencies for each distribution
 # As of v1.2.1, SpeedyNote uses MuPDF exclusively (Poppler removed)
+# Qt ShaderTools and Qt's private headers are for the GPU canvas (Qt 6.9 or newer)
 get_build_dependencies() {
     local format=$1
     case $format in
         deb)
             # MuPDF for PDF rendering and export (static linking, needs dev packages for build)
             # jbig2dec, gumbo, mujs are MuPDF's optional dependencies that it was compiled with
-            echo "cmake, make, pkg-config, qt6-base-dev, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, qt6-tools-dev, qt6-svg-dev, libmupdf-dev, libharfbuzz-dev, libfreetype-dev, libjpeg-dev, libopenjp2-7-dev, libjbig2dec0-dev, libgumbo-dev, libmujs-dev"
+            echo "cmake, make, pkg-config, qt6-base-dev, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, qt6-tools-dev, qt6-svg-dev, qt6-shadertools-dev, qt6-base-private-dev, libmupdf-dev, libharfbuzz-dev, libfreetype-dev, libjpeg-dev, libopenjp2-7-dev, libjbig2dec0-dev, libgumbo-dev, libmujs-dev"
             ;;
         rpm)
             # MuPDF for PDF rendering and export (static linking, needs devel packages for build)
             # jbig2dec, gumbo-parser, mujs are MuPDF's optional dependencies
             # patchelf: clean the binary RUNPATH to $ORIGIN/../lib for the bundled ONNX Runtime
-            echo "cmake, make, pkgconf, qt6-qtbase-devel, qt6-qttools-devel, qt6-qt6svg-devel, mupdf-devel, harfbuzz-devel, freetype-devel, libjpeg-turbo-devel, openjpeg2-devel, jbig2dec-devel, gumbo-parser-devel, mujs-devel, patchelf"
+            echo "cmake, make, pkgconf, qt6-qtbase-devel, qt6-qttools-devel, qt6-qtsvg-devel, qt6-qtshadertools-devel, qt6-qtbase-private-devel, mupdf-devel, harfbuzz-devel, freetype-devel, libjpeg-turbo-devel, openjpeg2-devel, jbig2dec-devel, gumbo-parser-devel, mujs-devel, patchelf"
             ;;
         arch)
             # MuPDF for PDF rendering and export (static linking)
             # jbig2dec, gumbo-parser, mujs are MuPDF's optional dependencies
-            echo "cmake, make, pkgconf, qt6-base, qt6-tools, qt6-svg, mupdf, harfbuzz, freetype2, libjpeg-turbo, openjpeg2, jbig2dec, gumbo-parser, mujs"
+            echo "cmake, make, pkgconf, qt6-base, qt6-tools, qt6-svg, qt6-shadertools, mupdf, harfbuzz, freetype2, libjpeg-turbo, openjpeg2, jbig2dec, gumbo-parser, mujs"
             ;;
         apk)
             # MuPDF for PDF rendering and export (static linking, needs dev packages for build)
             # jbig2dec, gumbo, mujs are MuPDF's optional dependencies
-            echo "cmake, make, pkgconf, qt6-qtbase-dev, qt6-qttools-dev, qt6-qt6svg-dev, mupdf-dev, harfbuzz-dev, freetype-dev, libjpeg-turbo-dev, openjpeg-dev, jbig2dec-dev, gumbo-dev, mujs-dev"
+            echo "cmake, make, pkgconf, qt6-qtbase-dev, qt6-qttools-dev, qt6-qtsvg-dev, qt6-qtshadertools-dev, qt6-qtbase-private-dev, mupdf-dev, harfbuzz-dev, freetype-dev, libjpeg-turbo-dev, openjpeg-dev, jbig2dec-dev, gumbo-parser-dev, mujs-dev"
             ;;
     esac
 }
@@ -514,14 +516,17 @@ check_packaging_dependencies() {
 check_abuild_keys() {
     echo -e "${YELLOW}Checking abuild signing key setup...${NC}"
     
+    # Newer versions of abuild keep the key in ~/.config/abuild
+    local confs=("$HOME/.config/abuild/abuild.conf" "$HOME/.abuild/abuild.conf")
+
     # Check if private key is configured
-    if [[ ! -f "$HOME/.abuild/abuild.conf" ]] || ! grep -q "PACKAGER_PRIVKEY" "$HOME/.abuild/abuild.conf" 2>/dev/null; then
+    if ! grep -qs "PACKAGER_PRIVKEY" "${confs[@]}"; then
         echo -e "${YELLOW}No abuild signing key configured. Generating one...${NC}"
         abuild-keygen -a -n
     fi
     
     # Get the private key path from config
-    PRIVKEY=$(grep "PACKAGER_PRIVKEY" "$HOME/.abuild/abuild.conf" 2>/dev/null | cut -d'"' -f2)
+    PRIVKEY=$(grep -hs "PACKAGER_PRIVKEY" "${confs[@]}" | head -1 | cut -d'"' -f2)
     if [[ -z "$PRIVKEY" ]] || [[ ! -f "$PRIVKEY" ]]; then
         echo -e "${RED}Error: Could not find private key${NC}"
         echo "Please run: abuild-keygen -a"
@@ -665,7 +670,11 @@ build_project() {
         echo -e "${YELLOW}PaddleOCR explicitly disabled for this build (musl/apk).${NC}"
         ocr_opt=(-DSPEEDYNOTE_ENABLE_PADDLE_OCR=OFF)
     fi
-    cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr "${ocr_opt[@]}" ..
+    cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr "${ocr_opt[@]}" .. | tee configure.log
+    if [[ ${PIPESTATUS[0]} -ne 0 ]]; then
+        exit 1
+    fi
+    NO_GPU_CANVAS=$(sed -n 's/^-- GPU canvas: OFF (\(.*\))$/\1/p' configure.log)
     
     # Determine number of parallel jobs based on architecture
     # ARM64 devices often have limited memory/thermal headroom, so use half the cores
@@ -1198,7 +1207,7 @@ EOF
     # -K: keep going on errors, -r: clean build, -d: skip dependency check
     echo -e "${YELLOW}Building Alpine package...${NC}"
     set +e
-    abuild -K -r -d 2>&1 | tee /tmp/abuild_output.log
+    REPODEST="$HOME/packages" abuild -K -r -d 2>&1 | tee /tmp/abuild_output.log
     ABUILD_RESULT=${PIPESTATUS[0]}
     set -e
     
@@ -1219,7 +1228,7 @@ EOF
                 echo -e "${YELLOW}Note: Repository index creation failed due to untrusted signature.${NC}"
                 echo -e "${YELLOW}The .apk package itself was created successfully!${NC}"
                 echo -e "${YELLOW}To fix this for future builds, run:${NC}"
-                echo -e "${CYAN}  sudo cp ~/.abuild/*.rsa.pub /etc/apk/keys/${NC}"
+                echo -e "${CYAN}  sudo cp $PRIVKEY.pub /etc/apk/keys/${NC}"
             fi
         fi
     else
@@ -1235,7 +1244,6 @@ EOF
 cleanup() {
     echo -e "${YELLOW}Cleaning up build artifacts...${NC}"
     rm -rf build debian-pkg alpine-pkg arch-pkg
-    rm -f "${PKGNAME}-${PKGVER}.tar.gz"
     rm -f PKGBUILD  # Remove any stale PKGBUILD from project root
     echo -e "${GREEN}Cleanup complete${NC}"
 }
@@ -1245,13 +1253,17 @@ show_package_info() {
     echo
     echo -e "${CYAN}=== Package Information ===${NC}"
     echo -e "Package name: ${PKGNAME}"
-    echo -e "Version: ${PKGVER}-${PKGREL}"
+    echo -e "Version: $(./tools/version.sh)"
     echo -e "Formats created: ${PACKAGE_FORMATS[*]}"
     echo -e "PDF file association: Enabled"
+    if [[ -n "$NO_GPU_CANVAS" ]]; then
+        echo -e "${YELLOW}GPU canvas: left out, ${NO_GPU_CANVAS}. The CPU draws the canvas.${NC}"
+    fi
     echo
     
     echo -e "${CYAN}=== Created Packages ===${NC}"
     for format in "${PACKAGE_FORMATS[@]}"; do
+        use_version "$format"
         case $format in
             deb)
                 if [[ -f "${PKGNAME}_${PKGVER}-${PKGREL}_$(dpkg --print-architecture).deb" ]]; then
@@ -1337,6 +1349,7 @@ main() {
     
     # Step 4: Create packages
     for format in "${PACKAGE_FORMATS[@]}"; do
+        use_version "$format"
         case $format in
             deb)
                 create_deb_package

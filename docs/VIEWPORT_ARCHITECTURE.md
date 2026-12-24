@@ -30,7 +30,7 @@ now a thin host that owns the parts and connects them.
 | **ViewportCamera** | `source/viewport/ViewportCamera.{h,cpp}` | Zoom, pan and page layout: document ↔ viewport ↔ page conversions, which pages are visible, binary-searched page lookups |
 | **Tool controllers** | `source/viewport/tools/` | Everything a tool does (table below) |
 | **CanvasScene** | `source/viewport/CanvasScene.h`, `CanvasContainer.h`, `CanvasOverlay.h` | What one frame shows, as plain data: the visible pages or tiles, their layers and objects, the live stroke, overlays, or a snapshot to blit |
-| **CanvasRenderer** | `source/viewport/CanvasRenderer.h`, `QPainterCanvasRenderer.{h,cpp}` | Draws a `CanvasScene`. The QPainter renderer is the only one today; a GPU renderer can implement the same interface |
+| **CanvasRenderer** | `source/viewport/CanvasRenderer.h`, `QPainterCanvasRenderer.{h,cpp}` | Draws a `CanvasScene`. The QPainter renderer is the CPU canvas; `gpu/GpuCanvasRenderer` is the GPU one |
 | **Caches and services** | `OverlayCaches`, `ContentResidency`, `ObjectLocator` (in `source/viewport/`), `PdfTileCache` (in `source/pdf/`) | Incremental live-stroke and lasso-path pixmaps; which pages and tiles keep stroke caches; which loaded page or tile holds an object; PDF tiles |
 
 ### Tool controllers

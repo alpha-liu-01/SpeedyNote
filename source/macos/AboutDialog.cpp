@@ -12,8 +12,7 @@
 #include <QVBoxLayout>
 
 // APP_VERSION is defined by CMake via target_compile_definitions
-// (see CMakeLists.txt: APP_VERSION="${PROJECT_VERSION}"). It mirrors
-// PROJECT_VERSION as a string literal.
+// (see CMakeLists.txt): PROJECT_VERSION and, before a release, "-alpha1" or the like.
 
 AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent)
 {

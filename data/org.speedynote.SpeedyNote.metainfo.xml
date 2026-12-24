@@ -79,6 +79,25 @@
 
 
   <releases type="embedded">
+    <release version="2.0.0~alpha1" date="2026-12-24" type="development">
+      <description>
+        <p>The first test version of SpeedyNote 2.0. Please back up your notebooks before trying it. Notebooks saved with it still open in 1.6.3.</p>
+        <p>New Features:</p>
+        <ul>
+          <li>The canvas is now drawn by the GPU, for smoother panning, zooming and writing. This is the default on Android, iPadOS, macOS, 64-bit Windows and Linux with Wayland, and can be changed under Settings, Tools, Canvas.</li>
+          <li>PDF pages stay sharp at any zoom level and are drawn in the background.</li>
+          <li>The eraser can cut strokes instead of removing them whole, also with the lasso, and each eraser mode has its own sizes.</li>
+          <li>A PDF source can be linked again even if the file has changed since.</li>
+        </ul>
+        <p>Bug Fixes and Improvements:</p>
+        <ul>
+          <li>The Back button on Android closes the open menu or dialog instead of leaving the app.</li>
+          <li>Pages keep gliding evenly after a flick, on slow devices too.</li>
+          <li>Fixed a crash with some PDF images.</li>
+          <li>Fixed the launcher staying in fullscreen after a fullscreen document was left.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.3" date="2026-09-03">
       <description>
         <p>Bug Fixes and Improvements:</p>

@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0074 NEW)
 
-project(SpeedyNote VERSION 1.6.3 LANGUAGES C CXX)
+project(SpeedyNote VERSION 2.0.0 LANGUAGES C CXX)
+# "alpha1", "beta2" or "rc1" before a release, "" for the release itself. The packaging
+# scripts and workflows get both from tools/version.sh.
+set(SPEEDYNOTE_PRERELEASE "alpha1")
+set(SPEEDYNOTE_VERSION "${PROJECT_VERSION}")
+if(SPEEDYNOTE_PRERELEASE)
+    string(APPEND SPEEDYNOTE_VERSION "-${SPEEDYNOTE_PRERELEASE}")
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -1458,7 +1465,7 @@ elseif(OHOS)
         QT_HARMONYOS_APP_BUNDLE_NAME "org.speedynote.speedynote"
         QT_HARMONYOS_APP_LABEL "SpeedyNote"
         QT_HARMONYOS_APP_VENDOR "SpeedyNote"
-        QT_HARMONYOS_APP_VERSION_NAME "${PROJECT_VERSION}"
+        QT_HARMONYOS_APP_VERSION_NAME "${SPEEDYNOTE_VERSION}"
         QT_HARMONYOS_MODULE_DESCRIPTION "Fast note-taking and PDF annotation"
         QT_HARMONYOS_APP_VERSION_CODE "${SPEEDYNOTE_HARMONY_VERSION_CODE}"
         # A single PNG is enough: harmonydeployqt copies it into both the
@@ -1514,10 +1521,10 @@ else()
 endif()
 
 # ============================================================================
-# Version Defines (single source of truth: project(VERSION ...) above)
+# Version Defines (single source of truth: the top of this file)
 # ============================================================================
 target_compile_definitions(speedynote PRIVATE
-    APP_VERSION="${PROJECT_VERSION}"
+    APP_VERSION="${SPEEDYNOTE_VERSION}"
     APP_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     APP_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     APP_VERSION_PATCH=${PROJECT_VERSION_PATCH}

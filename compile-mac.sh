@@ -433,6 +433,7 @@ build_project() {
 # App Bundle Creation
 # ============================================================================
 
+# Numbers only, for Info.plist; tools/version.sh has "-alpha1" too.
 get_version() {
     local version=$(grep "project(SpeedyNote VERSION" CMakeLists.txt | sed -n 's/.*VERSION \([0-9.]*\).*/\1/p')
     if [[ -z "$version" ]]; then
@@ -898,7 +899,7 @@ codesign_app() {
 create_dmg() {
     local version=$(get_version)
     local arch=$(detect_architecture)
-    local dmg_name="${PKGNAME}_v${version}_macOS_${arch}.dmg"
+    local dmg_name="${PKGNAME}_v$(tools/version.sh)_macOS_${arch}.dmg"
     
     echo -e "${YELLOW}Creating DMG: ${dmg_name}...${NC}"
     

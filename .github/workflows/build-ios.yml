@@ -164,24 +164,11 @@ jobs:
           echo "sdk=${SDK}" >> "$GITHUB_OUTPUT"
           echo "Xcode ${XCODE}, iphoneos SDK ${SDK}"
 
-      # -----------------------------------------------------------------------
-      # Version comes from CMakeLists.txt, the same source the packaging
-      # scripts read.
-      #
-      # NOTE: build-android.yml uses `grep -oP`, which is a GNU extension and
-      # does NOT exist in the BSD grep shipped on macOS runners. Use the sed
-      # expression that ios/build-deb.sh and ios/build-ipa.sh already use.
-      # -----------------------------------------------------------------------
       - name: Extract version from CMakeLists.txt
         id: version
         run: |
           set -euo pipefail
-          VERSION=$(grep "project(SpeedyNote VERSION" CMakeLists.txt \
-            | sed -n 's/.*VERSION \([0-9.]*\).*/\1/p')
-          if [ -z "${VERSION}" ]; then
-            echo "ERROR: could not parse version from CMakeLists.txt"
-            exit 1
-          fi
+          VERSION=$(tools/version.sh)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "App version: ${VERSION}"
 
@@ -326,6 +313,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}  # v2.0.0-alpha1
           files: |
             ios/dist/SpeedyNote_${{ steps.version.outputs.version }}.ipa
             ios/dist/SpeedyNote_${{ steps.version.outputs.version }}_iphoneos-arm64.deb
