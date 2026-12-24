@@ -29,6 +29,7 @@ AUTO_DMG=false
 INSTALL_CLI=false
 SKIP_CLI=false
 STRICT=false
+QT_CHOICE=""
 
 # ============================================================================
 # Usage and Argument Parsing
@@ -44,17 +45,23 @@ show_usage() {
     echo "  -c, --cli            Install 'speedynote' CLI command without prompting"
     echo "  --no-cli             Skip CLI installation prompt"
     echo "  --strict             Fail the build if bundle verification finds problems"
+    echo "  --qt <which>         Qt to build against:"
+    echo "                         aqt     the one that aqtinstall put in ~/Qt"
+    echo "                         brew    Homebrew's qt@6; the app then needs a macOS"
+    echo "                                 about as new as this one"
+    echo "                         <path>  any other, e.g. ~/Qt/6.9.3/macos"
+    echo "                       (default: aqt if it is there, else brew)"
     echo "  -h, --help           Show this help message"
     echo
     echo "Environment:"
-    echo "  SPEEDYNOTE_QT_PREFIX  Qt installation to build against"
-    echo "                        (default: <brew prefix>/opt/qt@6)"
+    echo "  SPEEDYNOTE_QT_PREFIX  The same as --qt <path>, which goes first"
     echo
     echo "Examples:"
     echo "  $0                   # Full build + package (interactive)"
     echo "  $0 -p                # Package only (skip build if speedynote exists)"
     echo "  $0 -p -d -c          # Package + DMG + CLI (no prompts)"
     echo "  $0 -f                # Force full rebuild"
+    echo "  $0 --qt brew         # With Homebrew's Qt"
     echo "  $0 -d --no-cli --strict   # What CI runs"
 }
 
@@ -84,6 +91,14 @@ parse_arguments() {
             --strict)
                 STRICT=true
                 shift
+                ;;
+            --qt)
+                if [[ $# -lt 2 ]]; then
+                    echo -e "${RED}--qt needs aqt, brew or a path${NC}"
+                    exit 1
+                fi
+                QT_CHOICE="$2"
+                shift 2
                 ;;
             -h|--help)
                 show_usage
@@ -163,9 +178,64 @@ version_le() {
     [[ "$1" == "$2" ]] || [[ "$1" == "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" ]]
 }
 
-# Qt to build against. CI sets SPEEDYNOTE_QT_PREFIX to a version-pinned Qt
-# installed by aqtinstall; with the variable unset this returns the Homebrew
-# path the script has always used.
+# The Qt that aqtinstall put in ~/Qt: 6.9.3, which releases use, else the newest.
+find_aqt_qt() {
+    local pinned="${HOME}/Qt/6.9.3/macos"
+    if [[ -d "${pinned}/lib/cmake/Qt6" ]]; then
+        echo "${pinned}"
+        return
+    fi
+    local cmake_dir
+    cmake_dir=$(ls -d "${HOME}"/Qt/6.*/macos/lib/cmake/Qt6 2>/dev/null | sort -V | tail -1)
+    if [[ -n "$cmake_dir" ]]; then
+        echo "${cmake_dir%/lib/cmake/Qt6}"
+    fi
+}
+
+# Sets SPEEDYNOTE_QT_PREFIX, or unsets it for Homebrew's Qt.
+choose_qt() {
+    case "$QT_CHOICE" in
+        "")
+            if [[ -z "${SPEEDYNOTE_QT_PREFIX:-}" ]]; then
+                SPEEDYNOTE_QT_PREFIX=$(find_aqt_qt)
+            fi
+            ;;
+        aqt)
+            SPEEDYNOTE_QT_PREFIX=$(find_aqt_qt)
+            if [[ -z "$SPEEDYNOTE_QT_PREFIX" ]]; then
+                echo -e "${RED}Error: no Qt for macOS in ~/Qt${NC}"
+                echo "Install it with:"
+                echo "  aqt install-qt mac desktop 6.9.3 -m qtshadertools -O ~/Qt"
+                exit 1
+            fi
+            ;;
+        brew)
+            SPEEDYNOTE_QT_PREFIX=""
+            ;;
+        *)
+            SPEEDYNOTE_QT_PREFIX="${QT_CHOICE%/}"
+            ;;
+    esac
+    if [[ -z "$SPEEDYNOTE_QT_PREFIX" ]]; then
+        unset SPEEDYNOTE_QT_PREFIX
+        return
+    fi
+    if [[ ! -d "${SPEEDYNOTE_QT_PREFIX}/lib/cmake/Qt6" ]]; then
+        echo -e "${RED}Error: no Qt 6 in ${SPEEDYNOTE_QT_PREFIX}${NC}"
+        exit 1
+    fi
+    export SPEEDYNOTE_QT_PREFIX
+}
+
+# Whether build/speedynote was built against the Qt chosen now. Bundling it with
+# the frameworks of another one gives an app that does not start.
+built_with_chosen_qt() {
+    local used=$(sed -n 's/^Qt6_DIR:[A-Z]*=//p' build/CMakeCache.txt 2>/dev/null)
+    local chosen="${SPEEDYNOTE_QT_PREFIX:-$(get_homebrew_prefix)}"
+    [[ "$used" == "${chosen}/"* ]]
+}
+
+# Qt to build against, once choose_qt has run.
 get_qt_prefix() {
     if [[ -n "${SPEEDYNOTE_QT_PREFIX:-}" ]]; then
         echo "${SPEEDYNOTE_QT_PREFIX}"
@@ -203,7 +273,7 @@ check_and_install_dependencies() {
     #             Homebrew bottle would drag the deployment floor up to the
     #             OS release it was built on.
     #   qt@6    - only when SPEEDYNOTE_QT_PREFIX points at a Qt already
-    #             installed some other way (aqtinstall in CI).
+    #             installed some other way (see choose_qt).
     local required_packages=(
         "cmake"
         "pkg-config"
@@ -213,7 +283,7 @@ check_and_install_dependencies() {
     if [[ -z "${SPEEDYNOTE_QT_PREFIX:-}" ]]; then
         required_packages+=("qt@6")
     else
-        echo -e "${CYAN}  Qt supplied via SPEEDYNOTE_QT_PREFIX: ${SPEEDYNOTE_QT_PREFIX}${NC}"
+        echo -e "${CYAN}  Qt: ${SPEEDYNOTE_QT_PREFIX}${NC}"
     fi
     
     for pkg in "${required_packages[@]}"; do
@@ -1005,7 +1075,7 @@ verify_bundle() {
         echo -e "${YELLOW}    This is almost always Qt: Homebrew's frameworks are built for${NC}"
         echo -e "${YELLOW}    whatever macOS the bottle was made on. Build against a Qt that${NC}"
         echo -e "${YELLOW}    targets macOS ${MIN_MACOS_VERSION}, for example:${NC}"
-        echo -e "${YELLOW}      SPEEDYNOTE_QT_PREFIX=~/Qt/6.9.3/macos $0${NC}"
+        echo -e "${YELLOW}      $0 --qt ~/Qt/6.9.3/macos${NC}"
         strict_failed=true
     fi
     
@@ -1120,6 +1190,7 @@ exec \"\$APP_PATH\" \"\$@\"
 main() {
     # Parse command line arguments
     parse_arguments "$@"
+    choose_qt
     
     echo -e "${BLUE}═══════════════════════════════════════════════${NC}"
     echo -e "${BLUE}   SpeedyNote macOS Build Script${NC}"
@@ -1145,6 +1216,11 @@ main() {
     
     # Step 5: Build project (or skip if executable exists and --package-only)
     local skip_build=false
+    
+    if [[ -f "build/speedynote" ]] && ! built_with_chosen_qt; then
+        echo -e "${YELLOW}build/speedynote was built with another Qt; building it again${NC}"
+        FORCE_REBUILD=true
+    fi
     
     if [[ -f "build/speedynote" ]] && [[ "$PACKAGE_ONLY" == "true" ]] && [[ "$FORCE_REBUILD" == "false" ]]; then
         echo -e "${GREEN}✓ Executable found: build/speedynote${NC}"

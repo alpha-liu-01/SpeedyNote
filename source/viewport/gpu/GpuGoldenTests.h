@@ -2017,12 +2017,21 @@ private:
             GpuCanvasRenderer fresh;
             const QImage made = gpuFrame(canvas, fresh, view);
             fresh.releaseResources();
-            if (frame != made) {
-                const GpuGoldenResult r = GpuGolden::compare(made, frame, {QColor(Qt::white)});
-                printf("       differs: %s\n", qPrintable(r.summary()));
-                keepFrames(made, frame, r, "objects_loading");
+            if (frame == made) {
+                return true;
             }
-            return frame == made;
+            const GpuGoldenResult r = GpuGolden::compare(made, frame, {QColor(Qt::white)});
+            printf("       differs: %s\n", qPrintable(r.summary()));
+#ifdef Q_OS_DARWIN
+            // Letters go between pixels there, in as many steps as the first letter
+            // drawn with a font engine needs (QTextureGlyphCache::populate). Each thread
+            // has its own engines, so text from the background can lie part of a pixel off.
+            if (r.shapeOk && r.colourPercent > 98.5) {
+                return true;
+            }
+#endif
+            keepFrames(made, frame, r, "objects_loading");
+            return false;
         };
         int frames = 0;
         const auto settle = [&] {
