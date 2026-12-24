@@ -120,23 +120,13 @@ jobs:
           fi
 
       # -----------------------------------------------------------------------
-      # Homebrew is now down to one formula. librsvg supplies rsvg-convert,
-      # which renders the SVG app icon to PNG so `sips`/`iconutil` can build
-      # AppIcon.icns. It is never linked into the binary.
-      #
-      # Everything MuPDF used to need from Homebrew (harfbuzz, freetype,
-      # jpeg-turbo, openjpeg, jbig2dec, gumbo-parser, brotli, zlib) is now
-      # compiled into libmupdf-third.a by macos/build-mupdf.sh.
+      # Nothing is installed from Homebrew. It has no ready-made packages for
+      # Intel any more, so even one small tool can mean building LLVM, Rust and
+      # Python from source (librsvg did, only to convert the app icon; the icon
+      # is in the repository as a PNG now). CMake and pkg-config come with the
+      # runner, and macos/build-mupdf.sh compiles everything MuPDF needs into
+      # libmupdf-third.a.
       # -----------------------------------------------------------------------
-      - name: Install build tooling
-        run: |
-          set -euo pipefail
-          brew install librsvg
-
-          echo "=== Tool versions ==="
-          echo "rsvg:  $(rsvg-convert --version)"
-          echo "cmake: $(cmake --version | head -1)"
-
       - name: Setup Qt environment
         run: |
           set -euo pipefail
@@ -174,11 +164,11 @@ jobs:
       # ccache is a nice-to-have, not a requirement: it shaves time off the
       # C++ compile between tags, where most sources are unchanged.
       #
-      # It is deliberately non-fatal and time-boxed. The action installs ccache
-      # through Homebrew, and on the Intel runner a missing bottle would mean a
-      # from-source build - the same trap this workflow exists to escape. If
-      # that happens, the step is abandoned and the build proceeds without it.
+      # Apple Silicon only: the action installs ccache through Homebrew, which
+      # would build it from source on Intel. It is also non-fatal and time-boxed,
+      # so the build goes on without it if the installation gets stuck.
       - name: Setup ccache
+        if: matrix.arch == 'arm64'
         id: ccache
         uses: hendrikmuhs/ccache-action@v1
         continue-on-error: true
@@ -306,12 +296,11 @@ jobs:
 
           echo ""
           echo "=== App icon ==="
-          # create_app_bundle() degrades to copying the raw SVG when
-          # rsvg-convert is missing, which produces an icon-less DMG.
+          # create_app_bundle() only warns when it cannot make the icon.
           if [ -f "${APP}/Contents/Resources/AppIcon.icns" ]; then
             echo "  AppIcon.icns present ($(du -h "${APP}/Contents/Resources/AppIcon.icns" | cut -f1))"
           else
-            echo "::error::AppIcon.icns missing - rsvg-convert probably was not available"
+            echo "::error::AppIcon.icns missing"
             FAILED=1
           fi
 

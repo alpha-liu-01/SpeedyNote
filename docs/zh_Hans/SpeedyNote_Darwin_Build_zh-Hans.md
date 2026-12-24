@@ -27,11 +27,11 @@
 其余软件包：
 
 ```zsh
-brew install cmake pkg-config librsvg
+brew install cmake pkg-config
 ```
 
-`librsvg` 提供 `rsvg-convert`，用于把 SVG 应用图标渲染成 `AppIcon.icns`。
-缺少它会导致生成的 app 没有图标。
+在 Intel Mac 上，Homebrew 会从源码编译这些软件包，耗时较长。`compile-mac.sh` 接受 `PATH` 中的任何
+`cmake` 和 `pkg-config`，例如 cmake.org 提供的 CMake。
 
 注意现在不再需要 `brew install mupdf`。MuPDF 由 `macos/build-mupdf.sh` 从源码编译为静态库，
 `compile-mac.sh` 会在首次构建时自动调用它（约 10-20 分钟，之后可复用）。Homebrew 的 MuPDF

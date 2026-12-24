@@ -29,11 +29,11 @@ new as the one it was built on.
 The remaining packages:
 
 ```zsh
-brew install cmake pkg-config librsvg
+brew install cmake pkg-config
 ```
 
-`librsvg` provides `rsvg-convert`, which renders the SVG app icon into `AppIcon.icns`.
-Without it the app bundle ends up with no icon.
+On an Intel Mac, Homebrew builds these from source, which takes long. `compile-mac.sh` accepts any
+`cmake` and `pkg-config` in your `PATH`, for example the CMake from cmake.org.
 
 Note there is no `brew install mupdf` any more. MuPDF is built from source as a static
 library by `macos/build-mupdf.sh`, which `compile-mac.sh` runs automatically the first time
