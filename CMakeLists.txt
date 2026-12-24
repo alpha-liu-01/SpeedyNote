@@ -1601,9 +1601,7 @@ elseif(IOS)
             # CMP0156, which Qt turns on), and nothing links: "duplicate symbols".
             if(CMAKE_VERSION VERSION_LESS 3.29)
                 message(FATAL_ERROR "The iPadOS build with ML Kit needs CMake 3.29 or newer; "
-                    "${CMAKE_COMMAND} is ${CMAKE_VERSION}. Update it, then build with --clean. "
-                    "Qt's qt-cmake takes /Applications/CMake.app if there is one, "
-                    "and Homebrew's (brew upgrade cmake) only if not.")
+                    "${CMAKE_COMMAND} is ${CMAKE_VERSION}. Update it, then build with --clean.")
             endif()
             target_link_options(speedynote PRIVATE "-ObjC")
 

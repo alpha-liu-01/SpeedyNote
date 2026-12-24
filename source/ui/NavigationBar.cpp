@@ -1,6 +1,7 @@
 #include "NavigationBar.h"
 #include <QHBoxLayout>
 #include <QFontMetrics>
+#include <QPainter>
 #include <QPalette>
 #include <QDebug>
 
@@ -137,6 +138,15 @@ QString NavigationBar::elideFilename(const QString &filename, int maxWidth)
     return fm.elidedText(filename, Qt::ElideMiddle, maxWidth);
 }
 
+// Not autoFillBackground, which makes the bar opaque. With opaque widgets all over
+// the window and a QRhiWidget among them, Qt answers an update() of the window (a
+// dialog or menu closed) by clearing all of it without drawing them again: black bars
+// on iPadOS and Android (QWidgetRepaintManager::paintAndFlush, Qt 6.9 to 6.12).
+void NavigationBar::paintEvent(QPaintEvent *)
+{
+    QPainter(this).fillRect(rect(), palette().color(QPalette::Window));
+}
+
 void NavigationBar::updateTheme(bool darkMode, const QColor &accentColor)
 {
     m_darkMode = darkMode;
@@ -145,8 +155,7 @@ void NavigationBar::updateTheme(bool darkMode, const QColor &accentColor)
     // Clear any existing stylesheet that might interfere with palette
     setStyleSheet(QString());
     
-    // Apply background color using palette ONLY (most reliable for custom widgets)
-    setAutoFillBackground(true);
+    // paintEvent fills with this
     QPalette pal = palette();
     pal.setColor(QPalette::Window, accentColor);
     setPalette(pal);

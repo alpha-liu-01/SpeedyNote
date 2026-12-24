@@ -37,7 +37,7 @@ All dependencies (Qt, MuPDF, ML Kit, Noto fonts) are statically linked into a si
 |------------|---------|---------|
 | Qt 6.9.3 for iOS | Qt Online Installer or `aqtinstall` | All builds |
 | Xcode CLI tools | `xcode-select --install` | All builds |
-| CMake 3.29+ | `brew install cmake` (`qt-cmake` takes `/Applications/CMake.app` first, if there is one) | All builds |
+| CMake 3.29+ | `brew install cmake` (the scripts say which one they use) | All builds |
 | CocoaPods | `brew install cocoapods` | ML Kit OCR (fetching frameworks) |
 | librsvg | `brew install librsvg` | Icon generation |
 | ldid | `brew install ldid` | Ad-hoc device builds only |
@@ -697,9 +697,22 @@ rm -rf ios/mlkit-build
 
 **Fix:** This is caused by Objective-C categories not being loaded from static libraries. Ensure the `-ObjC` linker flag is set in `CMakeLists.txt` (it should be set automatically when ML Kit is enabled). Rebuild with `--clean`.
 
+### CMake: `Could NOT find GLESv2 (missing: GLESv2_LIBRARY)` after an Xcode update
+
+**Fix:** The build directory still points into the old Xcode's SDK. Build with `--clean`. The scripts do that by themselves when the Xcode version changed.
+
 ### Linker: hundreds of `duplicate symbol` lines from `QtCore.framework` and `QtGui.framework`
 
-**Fix:** CMake is older than 3.29. It then lists Qt's static frameworks several times, and with `-ObjC` (which ML Kit needs) Apple's linker loads them each time. Update CMake and rebuild with `--clean`. `qt-cmake` uses `/Applications/CMake.app` if there is one, so update or remove that copy; Homebrew's is used only without it.
+**Fix:** CMake is older than 3.29. It then lists Qt's static frameworks several times, and with `-ObjC` (which ML Kit needs) Apple's linker loads them each time. Update CMake (`brew install cmake`) and rebuild with `--clean`. The build scripts look for one that is new enough; `qt-cmake` by hand takes `/Applications/CMake.app` first, however old.
+
+### CMake: `No CMAKE_C_COMPILER could be found`
+
+**Fix:** After an update, Xcode often isn't set up yet:
+```bash
+sudo xcodebuild -license accept
+sudo xcodebuild -runFirstLaunch
+xcodebuild -downloadPlatform iOS
+```
 
 ---
 

@@ -130,13 +130,27 @@ if [ -z "${TEAM_ID}" ] && ! command -v ldid &>/dev/null; then
     exit 1
 fi
 
+source "${SCRIPT_DIR}/find-cmake.sh"
+
 # ---------- Clean if requested ----------
 if [ "${CLEAN}" = true ]; then
     echo "Cleaning build directory..."
     rm -rf "${BUILD_DIR}"
 fi
 
+# CMake remembers paths inside Xcode's SDK. After an update of Xcode they are gone,
+# and it says that GLESv2, and so Qt6Gui, can't be found.
+XCODE_STAMP="${BUILD_DIR}/xcode-version.txt"
+XCODE_VERSION="$(xcodebuild -version)"
+if [ -f "${BUILD_DIR}/CMakeCache.txt" ] \
+    && [ "$(cat "${XCODE_STAMP}" 2>/dev/null || true)" != "${XCODE_VERSION}" ]; then
+    echo "The build directory is from another Xcode; starting over."
+    rm -rf "${BUILD_DIR}"
+    REBUILD=false
+fi
+
 mkdir -p "${BUILD_DIR}"
+echo "${XCODE_VERSION}" > "${XCODE_STAMP}"
 
 # ---------- Compile translations ----------
 # resources.qrc references resources/translations/app_*.qm at source-tree paths,
@@ -176,7 +190,7 @@ if [ "${REBUILD}" = false ]; then
         CMAKE_ARGS+=("-DDEVELOPMENT_TEAM=${TEAM_ID}")
     fi
 
-    "${QT_CMAKE}" "${CMAKE_ARGS[@]}" "${PROJECT_ROOT}"
+    qt_configure "${CMAKE_ARGS[@]}" "${PROJECT_ROOT}"
 fi
 
 # ---------- Build for device ----------
@@ -199,7 +213,7 @@ else
     )
 fi
 
-cmake --build . --config "${BUILD_CONFIG}" -- "${XCODEBUILD_ARGS[@]}"
+"${CMAKE}" --build . --config "${BUILD_CONFIG}" -- "${XCODEBUILD_ARGS[@]}"
 
 # ---------- Post-build ----------
 APP_PATH="${BUILD_DIR}/${BUILD_CONFIG}-iphoneos/speedynote.app"

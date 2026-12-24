@@ -77,13 +77,27 @@ if [ ! -f "${PROJECT_ROOT}/ios/Info.plist" ]; then
     exit 1
 fi
 
+source "${SCRIPT_DIR}/find-cmake.sh"
+
 # ---------- Clean if requested ----------
 if [ "${CLEAN}" = true ]; then
     echo "Cleaning build directory..."
     rm -rf "${BUILD_DIR}"
 fi
 
+# CMake remembers paths inside Xcode's SDK. After an update of Xcode they are gone,
+# and it says that GLESv2, and so Qt6Gui, can't be found.
+XCODE_STAMP="${BUILD_DIR}/xcode-version.txt"
+XCODE_VERSION="$(xcodebuild -version)"
+if [ -f "${BUILD_DIR}/CMakeCache.txt" ] \
+    && [ "$(cat "${XCODE_STAMP}" 2>/dev/null || true)" != "${XCODE_VERSION}" ]; then
+    echo "The build directory is from another Xcode; starting over."
+    rm -rf "${BUILD_DIR}"
+    REBUILD=false
+fi
+
 mkdir -p "${BUILD_DIR}"
+echo "${XCODE_VERSION}" > "${XCODE_STAMP}"
 
 # ---------- Compile translations ----------
 # resources.qrc references resources/translations/app_*.qm at source-tree paths,
@@ -110,7 +124,7 @@ if [ "${REBUILD}" = false ]; then
     echo "--- Configuring with qt-cmake (Xcode generator) ---"
     echo ""
     cd "${BUILD_DIR}"
-    "${QT_CMAKE}" -GXcode \
+    qt_configure -GXcode \
         -DCMAKE_BUILD_TYPE=Debug \
         -DSPEEDYNOTE_GPU_CANVAS=ON \
         -DCMAKE_OSX_SYSROOT=iphonesimulator \
@@ -128,7 +142,7 @@ cd "${BUILD_DIR}"
 
 # -sdk iphonesimulator tells xcodebuild to target the Simulator
 # -allowProvisioningUpdates silenced if no signing identity
-cmake --build . --config Debug -- \
+"${CMAKE}" --build . --config Debug -- \
     -sdk iphonesimulator \
     -arch "${SIM_ARCH}" \
     -quiet
