@@ -1750,6 +1750,29 @@ private:
         a.refresh = 1000.0 / 144;
         pacedFor(pacer, a, 6 * DoubleRate::kSteadyFrames, 1.0);
         check(!pacer.paintsTwice(), "never on a fast screen");
+
+        // Android: nobody asks
+        const auto perRefresh = [&](Rate rate, double hz) {
+            CanvasPacer clocked(true, true, rate, false);
+            FakeCanvas c;
+            c.refresh = 1000.0 / hz;
+            clocked.add(&c);
+            c.onPaint = [&] { clocked.request(&c); };
+            clocked.request(&c);
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 600) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 1);
+            }
+            return c.waits > 0 ? -1.0 : c.frames * c.refresh / (t.nsecsElapsed() / 1.0e6);
+        };
+        const auto near = [](double value, double wanted) { return qAbs(value - wanted) < 0.2 * wanted; };
+        const double rates[] = {perRefresh(Rate::Once, 60), perRefresh(Rate::Twice, 60),
+                                perRefresh(Rate::Auto, 60), perRefresh(Rate::Auto, 120)};
+        check(near(rates[0], 1) && near(rates[1], 2) && near(rates[2], 2) && near(rates[3], 1),
+              "without a compositor that asks, a clock keeps the rate");
+        printf("       once %.2f, twice %.2f, automatic %.2f, at 120 Hz %.2f\n", rates[0], rates[1],
+               rates[2], rates[3]);
     }
 
     static void testOwnSurface()

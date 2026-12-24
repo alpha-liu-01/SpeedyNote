@@ -19,15 +19,11 @@ bool allowed(const char* variable)
     return qEnvironmentVariable(variable) != QLatin1String("0");
 }
 
-CanvasChoice::Rate rate()
+/// Only Wayland says when it wants a frame. Elsewhere QWindow::requestUpdate() is a
+/// timer of 5 ms, on Android too.
+bool compositorAsks()
 {
-    using Rate = CanvasChoice::Rate;
-    const Rate rate = CanvasChoice::rate();
-    // Elsewhere nobody has measured it yet, and Android asks for frames at every
-    // refresh, whether it has shown the last one or not.
-    return rate == Rate::Auto
-                && !QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
-        ? Rate::Once : rate;
+    return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
 }
 
 } // namespace
@@ -39,15 +35,17 @@ std::shared_ptr<CanvasPacer> CanvasPacer::of(const QWidget* window)
     std::shared_ptr<CanvasPacer> pacer = pacers.value(window).lock();
     if (!pacer) {
         pacer = std::make_shared<CanvasPacer>(allowed("SPEEDYNOTE_FRAME_PACING"),
-                                              allowed("SPEEDYNOTE_LATE_START"), rate());
+                                              allowed("SPEEDYNOTE_LATE_START"),
+                                              CanvasChoice::rate(), compositorAsks());
         pacers.insert(window, pacer);
     }
     return pacer;
 }
 
-CanvasPacer::CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate)
+CanvasPacer::CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate, bool asks)
     : m_paced(paced)
     , m_late(paced && late)
+    , m_asks(asks)
     , m_rate(rate)
 {
     m_clock.start();
@@ -95,7 +93,7 @@ bool CanvasPacer::event(QEvent* event)
 
 void CanvasPacer::paint()
 {
-    const bool twice = m_paced && paintsTwice();
+    const bool timed = m_paced && (!m_asks || paintsTwice());
     double refreshMs = 0.0;
     const QVector<Canvas*> canvases = m_canvases;
     for (Canvas* canvas : canvases) {
@@ -117,25 +115,30 @@ void CanvasPacer::paint()
             }
             continue;
         }
-        if (twice) {
+        if (timed) {
             canvas->m_inFlight = false;
             refreshMs = canvas->refreshMs();
         } else if (!m_watchdog.isActive()) {
             m_watchdog.start();
         }
-        if (!twice || !canvas->m_waiting) {
+        if (!m_asks) {
+            continue;
+        }
+        if (!timed || !canvas->m_waiting) {
             canvas->m_handedOver.start();
         }
         if (!canvas->m_waiting) {
             canvas->m_waiting = true;
             canvas->waitForCompositor();
-        } else if (!twice) {
+        } else if (!timed) {
             canvas->m_outdated = true;  // from when there were two per refresh
         }
     }
     if (refreshMs > 0.0) {
-        const double periodMs = m_rate == CanvasChoice::Rate::Twice ? refreshMs / 2.0
-                                                                   : FrameCap::periodMs(refreshMs);
+        using Rate = CanvasChoice::Rate;
+        const double periodMs = m_rate == Rate::Twice ? refreshMs / 2.0
+                              : m_rate == Rate::Once  ? refreshMs
+                                                      : FrameCap::periodMs(refreshMs);
         m_wait.start(m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6, periodMs));
     }
 }

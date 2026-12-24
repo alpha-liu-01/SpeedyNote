@@ -16,6 +16,7 @@
 // Where the GPU has time to spare, or the user says so, they paint twice per refresh
 // instead (DoubleRate, CanvasChoice::Rate). Then nothing waits for the compositor;
 // its answers only tell whether it still shows a frame at every refresh.
+// Android never asks for a frame, so there a clock keeps the rate (FrameCap).
 // ============================================================================
 
 #include "../CanvasChoice.h"
@@ -56,8 +57,10 @@ public:
     /// The one that all canvases in @p window share.
     static std::shared_ptr<CanvasPacer> of(const QWidget* window);
 
-    /// @p paced, @p late: see SPEEDYNOTE_FRAME_PACING and SPEEDYNOTE_LATE_START
-    CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate = CanvasChoice::Rate::Once);
+    /// @p paced, @p late: see SPEEDYNOTE_FRAME_PACING and SPEEDYNOTE_LATE_START.
+    /// @p asks: the compositor answers waitForCompositor() when it wants a frame.
+    CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate = CanvasChoice::Rate::Once,
+                bool asks = true);
 
     void add(Canvas* canvas) { m_canvases.append(canvas); }
     void remove(Canvas* canvas) { m_canvases.removeAll(canvas); }
@@ -90,5 +93,6 @@ private:
     bool m_posted = false;
     const bool m_paced;
     const bool m_late;
+    const bool m_asks;
     const CanvasChoice::Rate m_rate;
 };

@@ -53,7 +53,7 @@ public:
     static void setSetting(Setting setting);
 
     /// Frames per refresh of the screen. Two show newer input where the GPU has the
-    /// time, and cost frames where it hasn't. Auto: two with Direct3D 12 (below 120 Hz), on Wayland
+    /// time, and cost frames where it hasn't. Auto: two with Direct3D 12 and on Android (below 120 Hz), on Wayland
     /// when it turns out to go well (DoubleRate), one elsewhere.
     enum class Rate { Auto, Once, Twice };
     /// This run's: SPEEDYNOTE_FRAME_RATE=auto|once|twice if set, else the setting.

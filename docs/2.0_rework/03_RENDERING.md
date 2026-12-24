@@ -227,10 +227,13 @@ It can ship before any GPU work.
   Mali-T860 loses frames and lags 13-34 ms more. So on Wayland, Automatic starts with one frame per
   refresh and tries two after 120 without a miss. Three misses close together end it, and each
   new try waits four times as long (`DoubleRate`). On Windows, Automatic is what the paragraph above
-  says; on X11, macOS and Android it is once, until someone measures it there. The user can set
-  either in Settings → Tools; `SPEEDYNOTE_FRAME_RATE=auto|once|twice` goes first. Once on Windows
+  says; on Android it is twice below 120 Hz; on X11 and macOS once, until someone measures it
+  there. The user can set either in Settings → Tools; `SPEEDYNOTE_FRAME_RATE=auto|once|twice` goes first. Once on Windows
   means Direct3D 11, because Direct3D 12 queues frames then (55 ms of lag instead of 33). Twice does
   nothing with Direct3D 11, and iPadOS can't do it at all: Metal shows every frame there.
+  Android never tells Qt when it wants a frame (`requestUpdate()` is a 5 ms timer there), so
+  `CanvasPacer` keeps the rate by the clock. On the Mali-400 twice shows 57 fps instead of 55 and
+  takes 28% of the GPU instead of 15; the lag is the same.
 
 ## 7. Backend selection and fallback
 
