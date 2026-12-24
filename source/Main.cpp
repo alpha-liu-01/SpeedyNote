@@ -108,6 +108,51 @@ protected:
         return QObject::eventFilter(obj, event);
     }
 };
+
+#ifdef Q_OS_ANDROID
+#include <QKeyEvent>
+
+/**
+ * @brief The Back button closes the open menu or dialog.
+ *
+ * To Qt, Back is not a key that cancels, so dialogs and menus ignore it, and what no
+ * widget takes puts the app in the background. Here it is Escape while a menu or a
+ * dialog is open. Without one it still puts the app in the background.
+ */
+class AndroidBackFilter : public QObject {
+public:
+    using QObject::QObject;
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override {
+        const QEvent::Type type = event->type();
+        if ((type != QEvent::KeyPress && type != QEvent::KeyRelease)
+            || static_cast<QKeyEvent*>(event)->key() != Qt::Key_Back || !openWidget()) {
+            return QObject::eventFilter(obj, event);
+        }
+        // Later, because Android's UI thread waits for this event, and closing may
+        // open a question. Once, because Qt may offer the event to two windows.
+        if (type == QEvent::KeyRelease && !m_pending) {
+            m_pending = true;
+            QTimer::singleShot(0, this, [this]() {
+                m_pending = false;
+                if (QWidget* open = openWidget()) {
+                    QWidget* focus = open->focusWidget();
+                    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                    QApplication::sendEvent(focus ? focus : open, &escape);
+                }
+            });
+        }
+        event->accept();
+        return true;
+    }
+private:
+    static QWidget* openWidget() {
+        QWidget* popup = QApplication::activePopupWidget();
+        return popup ? popup : QApplication::activeModalWidget();
+    }
+    bool m_pending = false;
+};
+#endif
 #endif
 
 #ifdef Q_OS_HARMONY
@@ -1339,6 +1384,9 @@ int main(int argc, char* argv[])
 
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     app.installEventFilter(new MobileDialogFilter(&app));
+#endif
+#ifdef Q_OS_ANDROID
+    app.installEventFilter(new AndroidBackFilter(&app));
 #endif
 
 #ifdef Q_OS_HARMONY
