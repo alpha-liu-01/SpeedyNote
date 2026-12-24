@@ -332,6 +332,8 @@ check_gpu_canvas_tools() {
         echo "(with the version you have, and the folder it is in)"
     else
         echo "  brew install qtshadertools"
+        echo "or, if it is installed already:"
+        echo "  brew link qtshadertools"
     fi
     exit 1
 }

@@ -12,7 +12,9 @@
 
 Qt is the only dependency you have to choose how to install. Either works:
 
-- **Homebrew:** `brew install qt@6`
+- **Homebrew:** `brew install qt@6`. This includes Qt Shader Tools, which the GPU canvas needs
+  (the `qtshadertools` formula). If the build script still says that they are missing, run
+  `brew install qtshadertools`, and `brew link qtshadertools` if it is installed already.
 - **Qt Online Installer / aqtinstall:** install Qt 6.9.3 or newer for macOS with the Qt Shader
   Tools module (`aqt install-qt mac desktop 6.9.3 -m qtshadertools -O ~/Qt`; add `--noarchives`
   if that Qt is there already and only the module is missing). This is what CI uses,
