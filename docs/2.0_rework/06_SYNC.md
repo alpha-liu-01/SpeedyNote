@@ -44,8 +44,9 @@ or iCloud Drive. Items 1 and 5 are small and should be **backported to 1.x now**
    timestamp and device, garbage-collected after N days. Stroke-level deletions are
    recorded per page as `deleted_strokes[]`, which is needed for merging (§3).
 5. **Import-as-copy regenerates `notebook_id`.**
-6. **Atomic writes everywhere**, including the HarmonyOS fallback (write to a temp
-   file, then rename).
+6. **Atomic writes everywhere.** HarmonyOS refuses to rename files in user folders, so it
+   needs another way there: keep the previous version of a file until the new one is
+   complete, and use it if the new one is damaged.
 7. **Separate derived from authored data:** thumbnails stay in the app cache, which is
    already the case. OCR sidecars are split into *derived recognition results*
    (rebuildable, not merged) and *user edits* (authored, synced).
@@ -53,8 +54,23 @@ or iCloud Drive. Items 1 and 5 are small and should be **backported to 1.x now**
    `local/history/`. This gives "Restore previous version" and is the safety net that
    makes sync acceptable. It is useful on its own as a feature, too.
 
+9. **Room for what comes later**, so that it needs no v5: a page can refer to a template
+   and store values for it ([F5](08_FEATURES.md#2-new-features)), shapes and rich text are
+   object types, annotations hold a list of attachments instead of three slots
+   ([09 §2](09_UI_LIST.md#2-notes-and-annotations)), and **a reader keeps what it doesn't know** and writes it back unchanged.
+
 `bundle_format_version` goes to 4. v3 bundles open read-write and are upgraded on
 the first save. Keep the v3 reader for the life of 2.x.
+
+**There is no way back to 1.x after that**, so the first save keeps a v3 copy of the
+notebook, and the app says so once. (alpha1 still writes v3.)
+
+**1.x must not be able to open a v4 notebook.** 1.6.3 and alpha1 don't refuse newer versions:
+they log a warning, open what they understand, and write it back as v3, which would lose
+everything new. That happens as soon as someone syncs a folder between a 2.0 tablet and a
+1.6.3 PC. So v4 gets a **manifest with another file name** and leaves no `document.json`
+behind; the old versions then fail to open it and change nothing. From v4 on, the app opens
+notebooks of a newer version read-only or not at all.
 
 ## 3. Phase S2: the merge model
 
@@ -92,7 +108,10 @@ sets. This needs no CRDT library.
   servers and power users' scripts keep working.
 - State machine: scan, then diff against the shadow base and remote ETags, then
   pull, merge, push, commit the base. It must be resumable after a crash at any step.
-- Mobile: sync on app foreground, after a notebook is closed, and on manual pull.
+- **Automatic by default:** sync when a notebook is opened and closed, and a while after
+  each autosave ([F1](08_FEATURES.md#2-new-features)). Changes from another device reach an
+  open notebook through `DocumentSession` (N2), without reopening it.
+- Mobile: also when the app comes to the foreground, and on manual pull.
   There is no background sync in 2.0 (Android WorkManager and iOS BGTask can come
   later).
 
@@ -109,7 +128,7 @@ sets. This needs no CRDT library.
 | ID | Sub-phase | Size | Exit criteria |
 |---|---|---|---|
 | S0 | **1.x backport**: manifest-last commit order, new `notebook_id` on import-as-copy | S | Kill-during-save test: the bundle always opens |
-| S1 | Format v4 (§2), including local version history | M–L | v3 to v4 migration tests. Fuzzed partial-write tests. |
+| S1 | Format v4 (§2), including local version history | M–L | v3 to v4 migration tests. Fuzzed partial-write tests. 1.6.3 and alpha1 cannot open or change a v4 bundle. |
 | S2 | Merge engine (§3) with a property-based test suite: random concurrent edit sequences, all three merge orders converge | L | Convergence tests pass, and no data is lost |
 | S3a | Folder-sync conflict handling | M | Syncthing and Dropbox conflict files merged automatically |
-| S3b | WebDAV transport, CLI `sync`, then GUI | L | Two-device soak test on Nextcloud for a week of real use |
+| S3b | WebDAV transport and CLI `sync` (alpha3), then GUI (beta2) | L | Two-device soak test on Nextcloud for a week of real use |

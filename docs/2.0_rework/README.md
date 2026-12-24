@@ -14,10 +14,15 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 | [01_OVERVIEW.md](01_OVERVIEW.md) | How the 1.6.3 codebase works today, and *why* each complaint happens (with code references) |
 | [02_ROADMAP.md](02_ROADMAP.md) | **Start here for the plan.** Phases, releases, the Qt baseline, quick wins for 1.x, release criteria, cut lines, risks, open decisions |
 | [03_RENDERING.md](03_RENDERING.md) | Workstream R: GPU canvas (QRhi), vector-first ink, tiled PDF, frame pacing |
-| [04_UI_AND_PLATFORM.md](04_UI_AND_PLATFORM.md) | Workstream U: style-library survey and verdicts, design system, the QML question, adaptive layout, per-platform polish |
+| [04_UI_AND_PLATFORM.md](04_UI_AND_PLATFORM.md) | Workstream U: style-library survey and verdicts, design system, Widgets or Qt Quick, one window, adaptive layout |
 | [05_OCR.md](05_OCR.md) | Workstream O: why Linux OCR is worse, the eval harness, preprocessing fixes, LM decoding, model candidates |
 | [06_SYNC.md](06_SYNC.md) | Workstream S: a sync-safe bundle format v4, the merge model, folder sync and WebDAV |
 | [07_PLATFORMS.md](07_PLATFORMS.md) | Workstream P: who uses SpeedyNote (download data), the `PlatformServices` interface, and tiered per-platform polish (Android first) |
+| [08_FEATURES.md](08_FEATURES.md) | Workstreams F and E: new features (autosave, two views, templates, tools, converters, extensions) and gaps in existing ones |
+| [09_UI_LIST.md](09_UI_LIST.md) | Every part of today's UI, and what replaces it |
+
+**State (Dec 2026):** the GPU canvas is done and released as 2.0.0-alpha1. Next is alpha2,
+"safe notebooks".
 
 ## The short version
 
@@ -25,19 +30,22 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
   tablets that run SpeedyNote smoothly (4× the pixels × 2× the refresh rate). Every
   cache and the PDF DPI scale with zoom × DPR, and everything is rasterized on one CPU
   core. QPainter isn't "broken on Android"; the CPU-raster architecture just doesn't
-  scale to these screens. **2.0 adds a GPU renderer.** Ink is kept as retained GPU
+  scale to these screens. **2.0 adds a GPU renderer** (done). Ink is kept as retained GPU
   geometry, so it is sharp at any zoom and needs no pixmap caches. PDF is rendered as
   a tile pyramid, so memory is bounded by screen size and the DPI cap goes away. The
   CPU renderer stays as a fallback.
 - **UI.** Most of the dated look comes from our own custom-painted chrome and about
   209 inline stylesheets, so no library can fix it alone. **2.0 builds a design
   system** (tokens, SVG icons, a ThemeManager), redesigns the chrome, and adds
-  adaptive layouts. For standard widgets, spike **Qlementine** (a MIT QStyle); avoid
-  Fluent libraries. **Stay on Qt Widgets**, with no piecemeal QML.
+  adaptive layouts, in one window. **Widgets or Qt Quick is decided by measuring**: widgets
+  are not GPU accelerated, which shows in everything that moves.
 - **OCR.** Windows uses an online handwriting recognizer with a language model. Linux
   uses a small printed-text raster model with greedy decoding and lossy
   preprocessing. **Measure first** (eval set), fix the preprocessing, add beam search
   with a lexicon, then choose models by the numbers.
+- **Features.** First what several of them need: a format that is safe to save often, and a
+  `DocumentSession` that tells everyone about changes. On top of that come autosave, one
+  notebook in two views, templates and new tools.
 - **Sync.** The per-page bundle is close to sync-ready. Fix the save order, split out
   device-local state, and add revisions and tombstones (**format v4**). Then add a
   page-level 3-way merge by stroke UUID, folder-sync support and **WebDAV first**,

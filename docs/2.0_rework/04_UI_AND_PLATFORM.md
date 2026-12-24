@@ -24,6 +24,8 @@ So the fix is about **80% design system and redesign, and 20% library choice**.
 
 ## 2. Third-party appearance libraries: survey and verdict
 
+> Only matters if the new UI is built with Widgets, which is open again (§4).
+
 | Library | Kind | License / Qt | Platforms | Look | Verdict |
 |---|---|---|---|---|---|
 | **[Qlementine](https://github.com/oclero/qlementine)** | A **QStyle** (drop-in, also available as a style plugin) plus a few extra widgets such as `Switch` | MIT, **Qt ≥ 6.8** | Windows, macOS, Linux (desktop) | Clean, neutral, flat, rounded. Close to modern macOS or Figma, and not tied to any vendor. | **Evaluate (recommended candidate)** for the *standard* widgets: dialogs, settings, menus, lists. It is a QStyle, so existing widgets change without rewrites, and it is low-risk to drop. It does not target touch, so mobile density comes from our own tokens. |
@@ -83,26 +85,75 @@ Keep stylus-specific glyphs (pen, marker, highlighter, lasso) as custom SVGs.
   Menus, file pickers, share sheets, title bars and system dialogs are native per
   platform.
 
-## 4. Should parts of the UI move to QML?
+## 4. Widgets or Qt Quick?
 
-**Recommendation: no QML migration in 2.0.** Stay on Widgets, plus the
-QRhi canvas.
+**Open again (Dec 2026), to be decided by measuring, before alpha3.** The first version of
+this plan said "stay on Widgets", assuming that they are fast enough for animations once the
+canvas is on the GPU. Our own measurements say otherwise.
 
-| Concern | Assessment |
+### What we know
+
+**Widgets are not GPU accelerated.** Qt paints them on the CPU into one image of the window
+and hands that to the screen. The GPU canvas doesn't change that; it only no longer takes
+part in it.
+
+| Measured on the Acer tablet (2048 × 1536, Mali-T860) | Shown fps |
 |---|---|
-| **RAM** | Qt Quick adds a fixed overhead: the QML engine, scene graph and Quick Controls. It is typically tens of MB of RSS, so measure it if you reconsider. That matters less than it sounds, because **SpeedyNote's real RAM hogs are pixmap caches** (about 14 MB per layer per page on a DPR-2 screen), and 2.0 removes those. Memory is not the deciding factor. |
-| **Mixing Widgets and Quick** | `QQuickWidget` renders offscreen and is composited; `createWindowContainer` has z-order, focus and IME quirks, which are worst on Android and iOS. A *piecemeal* migration inside MainWindow gives you the worst of both. |
-| **Maintenance** | One maintainer and six platforms. Two UI toolkits means two styling systems, two sets of platform bugs and two testing stories. |
-| **Benefit** | Smooth animations and mobile idioms. Widgets can do most of this with `QPropertyAnimation` and good design, especially once the canvas is on the GPU. |
+| CPU canvas, whatever is on the page | 19–20 |
+| GPU canvas, nothing on top | 50–60 |
+| GPU canvas, with the F10 display on top as an ordinary widget (repaints 30 times a second) | 17 |
+| The same, with the display drawn by the canvas instead | 45–57 |
 
-**Where QML could make sense later (2.x):** the **Launcher**. It is already a
-separate top-level window with clean models (`StarredModel`, `TimelineModel`,
-`SearchModel`), and it is the most "mobile app"-feeling screen. It is self-contained
-enough to rebuild in QML without touching MainWindow, once StyleKit or Quick Controls
-can share the design tokens. Treat it as an experiment with a RAM and startup
-measurement gate, not as a plan. The broader question, whether the whole *mobile*
-UI should become QML (or Kotlin, or Flutter), is analysed in
-[07_PLATFORMS.md §10](07_PLATFORMS.md#10-should-the-android-ui-diverge-qml-kotlin-or-flutter).
+- **The bottleneck is handing over the window** (about 12 MB per frame here), not painting. So
+  faster painting code doesn't help, and a large animated or scrolling widget can be
+  expected to run like the CPU canvas.
+- **What stands still costs nothing.** Toolbars and dialogs at rest are fine as widgets.
+- **Moving, fading and scrolling is the problem**: sheets, sidebars, page transitions, the
+  launcher's list. That is what makes an app feel modern, and what a tablet UI needs.
+
+### The two ways
+
+| | **A. Widgets, moved by our own GPU code** | **B. Qt Quick for the whole UI, canvas underneath** |
+|---|---|---|
+| How | `CanvasWidgets` already draws pictures of widgets on Wayland and Android. Extend it to all platforms and to the launcher, and move, fade and scroll the pictures. | Qt Quick draws everything with the GPU. Our canvas draws first in the same pass; Qt has a documented hook for that (`beforeRenderPassRecording`). |
+| Motion | Fast while the content stays the same. Taking a new picture costs 3–10 ms on the Acer. | Fast, including lists and changing content |
+| Lists, flicking, transitions, sheets | We build all of it | Included |
+| Text input on Android | The weak point of Widgets | Better, but not proven for us |
+| Canvas | As now: a surface of its own on Wayland and Android, a `QRhiWidget` elsewhere | One way on all platforms, and no second copy of the window. No more black bars from Qt's repaint handling of mixed windows. |
+| Pen input and pacing | Built and measured | **Has to be connected again and measured.** This is the biggest risk. |
+| Without a usable GPU | The CPU canvas works as now | Qt Quick has a software renderer. Whether that is good enough is open. |
+| Memory, start-up, APK size | As now | More. How much is to be measured, on the N4000 and the Galaxy Note. |
+| Existing UI code (about 30k lines, plus MainWindow) | Partly reusable | Rewritten. The models, and everything below the UI, stay. |
+
+**Not an option:** Widgets and Qt Quick mixed in one window (`QQuickWidget` draws into a
+texture that goes through the slow path again), or Qt Quick on mobile only (two UIs to
+maintain).
+
+**Expectation: B.** The UI is being remade anyway, so B's main cost, rewriting it, is mostly
+paid already, and A means writing a small Qt Quick ourselves. But expectations were wrong here
+before, so it gets a gate like the one for the GPU canvas (R3).
+
+### U0b: the gate
+
+The same three screens, built both ways, with the real canvas and a real notebook:
+1. The launcher with 500 notebooks, flicked.
+2. A sheet that slides over the canvas and is dragged, while the page still glides.
+3. A tool tray that opens, next to a pen that is writing.
+
+| Measured | B passes if |
+|---|---|
+| Shown fps in 1 and 2 | At least 50 on the Acer, 60 on the N4000 |
+| Pen and pan lag on the canvas | No worse than alpha1, on every device. **This one is not negotiable.** |
+| Memory and cold start | Recorded for both; the maintainer decides what is acceptable |
+| Size of the APK | The same |
+| Galaxy Note 8.0 (OpenGL ES 2, 32-bit) and software rendering | Works and is usable |
+| Text box with a Chinese keyboard on Android | Works |
+
+**Devices:** Acer (Linux and Android), N4000, W737, Galaxy Note 8.0, the iPad.
+
+**It doesn't hold up alpha2**, which has nothing to do with the UI. U1's models are needed
+either way. U2 and U3 depend on it: with B there is no point in cleaning up the stylesheets of
+widgets that go.
 
 ## 5. Adaptive layout (replacing `#ifdef Q_OS_ANDROID`)
 
@@ -113,16 +164,36 @@ Add a runtime **`FormFactor`** service:
   sets the token density.
 - **Insets:** the safe area or system bars, from `QWindow::safeAreaMargins()` (Qt 6.9+).
 
-Layouts subscribe to it. For example: Compact uses a bottom tool tray, a page strip in
-a bottom sheet, and settings as a full-screen pushed page. Expanded uses a floating
+Layouts subscribe to it. For example: Compact (upright phones, and 8-inch tablets
+held upright) uses a bottom tool tray, a page strip in a bottom sheet, one pane, and
+settings as a full-screen pushed page. Expanded uses a floating
 tool pill, docked sidebars and dialogs as sheets. Platform `#ifdef`s remain only for
 genuinely platform-specific APIs.
 
-## 6. Platform polish backlog
+## 6. One window
 
-This has moved to its own workstream, **[07_PLATFORMS.md](07_PLATFORMS.md)**. It is
-prioritized by real usage (Android ≈ 52%, Windows ≈ 27%, Linux ≈ 15% of monthly downloads) and
-defines the `PlatformServices` interface that keeps platform code at the edges.
+The app has two main windows today (`Launcher` and `MainWindow`, which find each other by
+walking all top-level widgets), about a dozen dialog classes, and about 130 message boxes. On
+desktops that is untidy. On Android and HarmonyOS each extra window is a risk: some makers'
+systems place, resize or hide it wrongly, and opening one can send the app to the background.
+
+**The target:**
+- **One top-level window** with a stack of pages: Launcher, Notebook, Settings.
+- **Dialogs are sheets inside it**, drawn by one host. It gives them all the same look,
+  Back button, keyboard avoidance and safe areas.
+- **No nested event loops.** `exec()` and `QMessageBox::question()` stop the code until the
+  user answers; sheets call back instead. There are about 35 `exec()` calls and most of the
+  130 message boxes to change, so this is the bulk of the work. It can be done one dialog at
+  a time, before the new look.
+- **Stays native:** file pickers, share sheets, the macOS menu bar.
+- **Desktops may open more windows**, for two notebooks on two screens. Each is a full
+  window of the same kind, never a dialog.
+
+**Known trap:** next to a GPU canvas inside the window (`QRhiWidget`), Qt clears opaque
+widgets without redrawing them, which gave the black bars on Android and iPadOS. At least one
+widget in the window must stay non-opaque.
+
+Platform polish has its own document, [07_PLATFORMS.md](07_PLATFORMS.md).
 
 ## 7. Coupling work that UI 2.0 depends on
 
@@ -139,10 +210,12 @@ The redesign is much cheaper once **MainWindow stops being the mediator**:
 
 | ID | Sub-phase | Size | Exit criteria |
 |---|---|---|---|
-| U0 | **Design direction.** Mockups of the canvas chrome (Compact and Expanded), launcher and settings, in light and dark. Choose an icon set. | M | Mockups approved. Tokens drafted. |
+| U0b | **Widgets or Qt Quick**: the gate in §4 | M | Decided with numbers from the devices, before alpha3. |
+| U0 | **Design direction.** First the [list of today's UI](09_UI_LIST.md), each part marked keep, change, replace or drop. Then mockups of the canvas chrome (Compact and Expanded), launcher and settings, in light and dark. Choose an icon set. | M | List and mockups approved. Tokens drafted. |
 | U1 | **AppState / ToolState model** and Settings model (§7). No visual change. | L | MainWindow's `currentViewport()` calls are reduced by at least 70%. Tests pass. |
-| U2 | **ThemeManager, tokens and SVG icon engine.** Remove all inline `setStyleSheet` calls and the `_reversed` PNGs. Live theme switching. | L | `grep setStyleSheet source/` returns zero (or only documented exceptions). |
-| U3 | **Standard-widget style:** the Qlementine spike, then adopt it or write `SpeedyNoteStyle`. | M | Dialogs and settings restyled on desktop. |
+| U2 | **ThemeManager, tokens and SVG icon engine.** With Widgets (§4): remove all inline `setStyleSheet` calls and the `_reversed` PNGs. Live theme switching. | L | `grep setStyleSheet source/` returns zero (or only documented exceptions). |
+| U7 | **One window** (§6): shell with pages, sheet host, dialogs moved into it. Comes **before U4**. | L–XL | No separate top-level windows on mobile. No `exec()` outside native pickers. |
+| U3 | **Standard-widget style** (only with Widgets, §4)**:** the Qlementine spike, then adopt it or write `SpeedyNoteStyle`. | M | Dialogs and settings restyled on desktop. |
 | U4 | **Canvas chrome redesign**: tool pill, subtoolbars, action bars, page and layer panels. | XL | Matches mockups on all six platforms. |
 | U5 | **FormFactor and adaptive layouts**: bottom sheets, insets, density. | L | No `MobileDialogFilter`. Every touch target is at least 44 px in Touch mode. |
-| U6 | **Platform polish**: the Phase 3 items from [07_PLATFORMS.md §8](07_PLATFORMS.md#8-ordering), led by Android. | L | Per-platform checklists in 07. |
+| U6 | **Platform polish**: the beta1 items from [07_PLATFORMS.md §8](07_PLATFORMS.md#8-ordering), led by Android. | L | Per-platform checklists in 07. |

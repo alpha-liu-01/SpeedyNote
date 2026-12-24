@@ -1,0 +1,156 @@
+# Workstreams F and E: Features
+
+> Part of the [2.0 rework docs](README.md). **F** is new features, **E** is improvements to
+> existing ones. *When* each one comes is in the [roadmap](02_ROADMAP.md#3-phases); this
+> document says *what* it is, what it needs first, and what is still open.
+>
+> Sizes as in the roadmap: S ≤ 1 week, M 1–3 weeks, L 3–6 weeks, XL more.
+
+---
+
+## 1. Overview
+
+| ID | Feature | Needs first | Release | Size |
+|---|---|---|---|---|
+| F1 | Autosave and recovery | S1, N2 | alpha2 | M |
+| F2 | One notebook in two views (#198) | N2, U7 | beta1 | M |
+| F3 | Page layouts: horizontal, single page, fit width or page | — | alpha3 | M |
+| F4 | Free arrangement of panes in the window | U7 | beta1 | M–L |
+| F5a | Page templates as files | S1 | beta2 | M |
+| F5b | Template fields with OCR, template editor | F5a, O2 | 2.1 | L |
+| F6 | Shape tool | U1, S1 | beta1 | M |
+| F7 | Laser pointer | U1 | alpha3 | S |
+| F8 | New text tool | S1, U4 | beta1 | L |
+| F9 | Converters from other apps | S1 | Xournal++ any time after alpha2, others 2.1+ | S–M each |
+| F10 | Extensions | F5a, F9, N2 | 2.1+ | see §4 |
+| E1 | Complete PDF export | — | alpha2 | M |
+| E2 | Stroke outlines | — | alpha2 | M |
+| E3 | Dark mode rules | U2 | beta1 | S–M |
+| E4 | Pressure curve, pen cursor | U1 | alpha3 | S |
+| E5 | Finding your way on edgeless canvases | — | beta1 | S–M |
+| E6 | Drop and paste images with any tool | U1 | beta1 | S |
+| E7 | Draw with a finger | P1 | beta1 | M |
+
+Sync (WebDAV, automatic) is workstream [S](06_SYNC.md). The mobile layout is
+[U5](04_UI_AND_PLATFORM.md#5-adaptive-layout-replacing-ifdef-q_os_android).
+
+## 2. New features
+
+**F1 Autosave.** Today only Android and iOS save by themselves, when the app goes to the
+background. On a desktop, a crash loses everything since the last save.
+- Save a few seconds after the last stroke, and always when the window loses focus.
+- It needs S1, because today each save rewrites the whole manifest, and N2, because saving
+  must not block the pen. Writing happens on a worker thread from a snapshot.
+- Notebooks that were never saved go to a recovery folder and are offered at the next start.
+- Version history (S1) makes it safe: autosave must not turn a mistake into the only copy.
+
+**F2 One notebook in two views.** Opening a notebook that is already open jumps to its tab.
+Two things prevent a second view: `Document` can't announce changes, and each viewport has
+its own undo history. N2 solves both.
+- Shared: content, undo, loaded pages. Per view: position, zoom, selection.
+- A page may only be unloaded when *no* view needs it.
+- Undo always acts on the notebook, and scrolls to the change if it isn't visible.
+
+**F3 Page layouts.** `ViewportCamera` has one and two columns. Add a horizontal row (#330,
+also useful for vertical Chinese and Japanese), one page at a time, a grid, and "fit width"
+and "fit page". Finding a page must stay independent of the number of pages, as it is today.
+
+**F4 Panes.** `SplitViewManager` knows exactly a left and a right pane. Replace it by a
+small tree of panes, so that they can be side by side or on top of each other. Sidebars dock
+on either side. On Compact widths there is one pane, and two on top of each other at most.
+
+**F5 Templates.** The paper is already data: `PageBackground` is a list of lines, shapes,
+text and images that both canvases, the thumbnails and the PDF export draw. So a template
+file is mostly that list, written down.
+- **A template describes a finished page, without logic.** Text may contain placeholders
+  such as `{{month}}`, and the page stores their values. Whatever calculates dates (a
+  calendar generator, the template editor) is a separate tool. That keeps the format simple
+  and opening a notebook safe.
+- **The notebook keeps its own copy**, stored once however many pages use it. It must open
+  on a device that doesn't have the template.
+- **Fields (F5b)** are named rectangles, for example one per day. OCR reads each field by
+  itself, which also helps recognition, and results can be found and exported by name
+  (CSV, iCalendar).
+- F5a ships with a few built-in templates (calendar, Cornell, to-do) made in this format.
+
+**F6 Shapes.** Line, arrow, rectangle, ellipse, polygon; also drawn by hand and held to
+straighten. A shape is its own object type and stays editable, instead of turning into a
+stroke.
+
+**F7 Laser pointer.** A trail that fades and is never saved. The canvas already has an
+overlay for things like that.
+
+**F8 Text.** Text boxes use a Markdown source editor (`QMarkdownTextEdit`). People expect to
+select a word and make it bold (#354), and Markdown can't express colours and sizes.
+- One rich-text editor, on `QTextDocument`, which text boxes already use for their layout.
+  You edit right on the page.
+- The same editor for linked notes, so there is one text system instead of two. Markdown
+  stays as import and export.
+- Text input on Android is the weakest point of Qt Widgets. Try it there **first**, as part of
+  the toolkit gate (U0b).
+
+**F9 Converters.** Separate programs in their own repository, so that they can be written in
+any language and break without breaking the app.
+- They don't write `.snb`. They write a small, documented **exchange format** (pages,
+  strokes, images, text), and `speedynote import` turns it into a notebook. The internal
+  format can then change without breaking them. The specification is part of alpha2.
+- **Xournal++ first:** its files are compressed XML, and several users come from there.
+- **OneNote is harder.** Microsoft's web API can return a page's ink as InkML, but that
+  needs a Microsoft account and an app registration. Try it with real notebooks before
+  promising anything.
+
+## 3. Improvements to existing features
+
+**E1 PDF export.** The exporter only knows strokes and images. Text boxes are silently left
+out (#383), which looks like data loss. Edgeless notebooks are refused (#398): export them as
+one large page, or cut into sheets. Also check #393 (an export that other programs show as
+an empty page).
+
+**E2 Stroke outlines.** Dots at the start of a stroke (#349), joints and end caps. Both canvases
+and the PDF export share the outline, so it is fixed once. PR #397 has a rewrite to learn from.
+Needs golden images and a benchmark on the N4000.
+
+**E3 Dark mode rules.** Which colours are inverted, on which paper, for PDF pages, images and
+ink. Write the rules down first, as a table; the code follows from the theme tokens (U2).
+
+**E4 Pen settings.** A pressure curve (#396) and a dot instead of an arrow as the cursor (#361).
+
+**E5 Edgeless canvases.** "Show everything", a way back to the content, and zooming out
+without being thrown back (#333, #382).
+
+**E6 Images.** Drop or paste an image with any tool active. Three contributors built this
+independently.
+
+**E7 Finger drawing.** A mode where touch draws, with simulated pressure, for tablets without
+an active pen.
+
+## 4. Extensions (F10)
+
+"A plugin system" is several things, and most of the use comes from the cheap ones:
+
+| Step | What it allows | Cost |
+|---|---|---|
+| 1. **Files**: templates, pen sets, palettes, themes | Share and install what others made. Can't crash or harm anything, works on every platform. | Comes with F5a and U2 |
+| 2. **Programs**: the CLI, `--json`, and the exchange format of F9 | Converters, backups, automation, own scripts. In any language. Desktop only. | Comes with F9 and S3 |
+| 3. **Scripts** in the app (JavaScript through Qt's `QJSEngine`) | New actions and buttons: "make a page per lecture", "tidy these strokes". Works on tablets too. | L. Only after N2, whose change events and undo they need, and only if people ask for things that steps 1 and 2 can't do |
+
+**No native plugins (DLLs, `.so`).** They would have to be built for six platforms and for each
+version, can't be loaded on iPadOS, and a crash in one takes the notebook with it.
+
+So a plugin system needs no decision now. It only means that F5, F9 and N2 are built with it
+in mind.
+
+## 5. What goes
+
+Not everything in 1.x has to be carried into the new UI. Already decided or planned:
+
+| Goes | Instead |
+|---|---|
+| The launcher as a window of its own | A page in the one window (U7) |
+| Dialogs maximized on tablets (`MobileDialogFilter`) | Sheets and pages (U5, U7) |
+| The Markdown source editor | F8 |
+| PNG icon pairs, inline stylesheets | SVG icons and tokens (U2) |
+| `TouchGestureHandler`'s Android and iOS workarounds | One touch path (P1) |
+
+The action bars, annotations with three slots and the notes sidebar get something new as well.
+How is open. Everything else is in the [list of today's UI](09_UI_LIST.md) (D14).

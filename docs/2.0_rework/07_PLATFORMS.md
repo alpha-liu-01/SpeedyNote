@@ -1,7 +1,7 @@
 # Workstream P: Platform Priorities and Platform-Specific Polish
 
 > Part of the [2.0 rework docs](README.md). This replaces the short backlog that used
-> to be in [04_UI_AND_PLATFORM.md §6](04_UI_AND_PLATFORM.md#6-platform-polish-backlog).
+> to be in [04_UI_AND_PLATFORM.md](04_UI_AND_PLATFORM.md).
 > Shared UI work (design system, adaptive layout) stays in workstream U. This document
 > covers **what each platform needs beyond that, and in what order**.
 
@@ -82,6 +82,15 @@ PlatformServices
 Each method has a no-op or default implementation, so a platform without the feature
 just doesn't do it.
 
+**P1: one touch path.** `TouchGestureHandler` corrects what Android and iOS report with
+workarounds of its own, next to the `InputRouter` that R1 introduced for exactly that.
+- Platform corrections move to the edge (`PlatformServices`), so that the canvas sees clean
+  touches: which finger, where, when.
+- Gestures (pan, pinch, three-finger tap, palm rejection) become one state machine in the
+  router, tested with recorded touches from real devices.
+- Record first: every workaround is there because some device misbehaved. A recording of
+  that is the only proof that it can go.
+
 ## 3. Tier 1: Android (≈ 52%), the biggest investment
 
 The GPU canvas ([R](03_RENDERING.md)) and the Compact and Medium layouts
@@ -131,8 +140,21 @@ Android-only features.
 | I3 | **Files app.** Browse and open notebooks in place from Files and iCloud Drive through the document picker with security-scoped bookmarks. This is a prerequisite for iCloud folder sync. | | M |
 | I4 | Stage Manager and multi-window resizing, and the keyboard shortcut overlay. | Nice to have | S |
 
-Revisit the tier if an App Store release ever becomes possible. That would change the
-iOS audience entirely.
+**App Store.** An App Store release would change the iOS audience entirely, but the obstacle
+is licences, not code:
+- SpeedyNote is GPL v3, and Apple's terms for the App Store are widely seen as incompatible
+  with it. VLC disappeared from the store in 2011 after one of its own developers complained
+  about exactly that. The copyright holders can grant an
+  exception, but that means **every contributor**, not only the maintainer.
+- **MuPDF is AGPL v3.** Its owner, Artifex, sells commercial licences, with prices for the
+  library on request. The alternative is another PDF library on iOS. The `PdfProvider`
+  interface allows that for showing PDFs, but the export is written directly on MuPDF.
+- **So ask first:** Artifex for terms, contributors for an exception. Write no code before
+  both have answered. This is not legal advice.
+
+**Jailbreak extras.** The CLI could be in the jailbreak `.deb`: `speedynote sync` as a
+scheduled job is something no App Store app can do. The audience is small (45 downloads of
+1.6.3), so it is only worth it if the CLI builds there without much effort. After S3b.
 
 ## 6. Tier 3: macOS (≈ 2%), maintain
 
@@ -162,12 +184,12 @@ iOS audience entirely.
 
 | When | Platform items |
 |---|---|
-| **1.x now** (small, independent) | **A2** back routing, **A4** adaptive icon and splash, and the **A1** check plus a minimal insets fix |
-| 2.0 Phase 1 (Untangle) | `PlatformServices` interface; move the existing helpers behind it |
-| 2.0 Phase 2 (GPU canvas) | **A7** prediction, alongside the GPU live-stroke work |
-| 2.0 Phase 3 (New look) | **A1** (full), **A3**, **A5**, **A6**, **A8**, **A10**, **W1**, **W2**, **W3**, **I1**, **I2** |
-| 2.0 Phase 4 | **A9**, **I3** (both are needed for folder sync), **A11** with O5, **W4** |
-| 2.x | **W5** checks, **I4**, **M1–M3**, Linux and HarmonyOS items, predictive back |
+| alpha1 (done) | Part of **A2**: Back closes the open menu or dialog. **W5**: the GPU canvas runs on Windows on ARM. |
+| alpha2 | The **A1** check on a recent Android device |
+| alpha3 | `PlatformServices` with the existing helpers behind it, **P1** (one touch path), **A2** as far as it goes without U7, **A4**, **A6** with U2 |
+| beta1 | **A1** (full), the rest of **A2**, **A3**, **A5**, **A8**, **A10**, **W1**, **W2**, **W3**, **I1**, **I2** |
+| beta2 | **A9**, **I3** (both are needed for folder sync; A9 is also issue #394), **W4** |
+| 2.x | **A7** (pen prediction), **A11** with O5, **I4**, **M1–M3**, Linux and HarmonyOS items, predictive back |
 
 **Design rule that follows from the numbers:** U0 mockups and the R0 benchmarks use
 an **Android tablet as the primary reference device**, with a Windows 2-in-1 second.
@@ -192,6 +214,10 @@ The community isn't asking for a Plasma look, but most of it comes free with 2.0
   release", not as a separate workstream.
 
 ## 10. Should the Android UI diverge (QML, Kotlin or Flutter)?
+
+> **Update (Dec 2026):** the question is now asked for *all* platforms at once: Widgets or Qt
+> Quick for the one new UI ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). "Widgets,
+> no divergence in 2.0" below is no longer settled. What remains: one UI, no Kotlin, no Flutter.
 
 ### What "feels like an Android app" is actually made of
 
