@@ -259,6 +259,8 @@ signals:
     void reviewPdfSourcesRequested(DocumentViewport* viewport);
     /// The active pane's notebook can only be read, and the user wants to change it.
     void saveCopyRequested();
+    /// For the active pane's document.
+    void historyRequested();
 
 private slots:
     void onLeftViewportChanged(DocumentViewport* vp);

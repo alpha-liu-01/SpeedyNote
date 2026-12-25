@@ -151,6 +151,7 @@ void MacMenuBar::populateFileMenu()
     // Group 3: Save / Save As
     add(m_fileMenu, "file.save");
     add(m_fileMenu, "file.save_as");
+    add(m_fileMenu, "file.history");
     m_fileMenu->addSeparator();
 
     // Group 4: inspect or repair the active document's PDF source registry.

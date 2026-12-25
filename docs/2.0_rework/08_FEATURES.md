@@ -41,7 +41,7 @@ background. On a desktop, a crash loses everything since the last save.
 - Save a few seconds after the last stroke, and always when the window loses focus.
 - It needs S1, because today each save rewrites the whole manifest, and N2, because saving
   must not block the pen. Writing happens on a worker thread from a snapshot.
-- Notebooks that were never saved go to a recovery folder and are offered at the next start.
+- Notebooks that were never saved have a folder in the app's data and are in the launcher.
 - Version history (S1) makes it safe: autosave must not turn a mistake into the only copy.
 
 **F2 One notebook in two views.** Opening a notebook that is already open jumps to its tab.

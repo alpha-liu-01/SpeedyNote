@@ -260,7 +260,8 @@ is of no use and can be deleted.
 
 Where the user was reading, the active layer of an edgeless notebook and the absolute paths of its PDFs
 belong to the device. They are in the app's data folder, in `devicestore/` (see
-[DeviceStore.h](../source/core/DeviceStore.h)).
+[DeviceStore.h](../source/core/DeviceStore.h)). So are its earlier versions
+([NotebookHistory.h](../source/core/NotebookHistory.h)): each device has those that it replaced itself.
 
 ## Version 3
 

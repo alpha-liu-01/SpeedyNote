@@ -90,6 +90,10 @@ public:
     /// After a crash, there may be some that the launcher doesn't know. To be called
     /// when the app starts. Also removes what is left of ones that never were saved.
     static void findUnnamed();
+    /// Up to 2.0.0-alpha1, unnamed notebooks were in the temporary folder of the system,
+    /// where nobody finds them after a crash. Moves them to unnamedFolder(). Before
+    /// findUnnamed().
+    static void recoverLeftovers();
     /// The last one that was started by opening this PDF. Empty if there is none.
     static QString unnamedNotebookOf(const QString& pdfPath);
     /// Where the notebook is saved. A new one gets a folder now.

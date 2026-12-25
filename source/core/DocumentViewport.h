@@ -284,6 +284,7 @@ public:
         QString readOnlyText;     ///< Instead of the above: why nothing can be changed.
         bool offersCopy = false;  ///< Saved elsewhere, it could be changed.
         QString saveProblem;      ///< Goes before all others, and can't be dismissed.
+        bool changedElsewhere = false;  ///< See Document::changedElsewhere()
     };
 
     /// Whether the document can only be looked at. The only tool is the hand then.
@@ -293,6 +294,8 @@ public:
 
     /// The document can't be saved right now. Empty: it can again.
     void setSaveProblem(const QString& text);
+    /// A save has replaced what somebody else had changed. Until the user dismisses it.
+    void setChangedElsewhere(bool changed);
 
     void showPdfSourceWarning(int sourceCount, int affectedPages,
                               const QString& singleSourceName,
@@ -2264,6 +2267,7 @@ private:
     // State only; the widget belongs to the pane. See the public section.
     bool m_readOnlyDismissed = false;
     QString m_saveProblem;
+    bool m_changedElsewhere = false;
     int m_pdfWarningSourceCount = 0;
     int m_pdfWarningAffectedPages = 0;
     QString m_pdfWarningSingleName;

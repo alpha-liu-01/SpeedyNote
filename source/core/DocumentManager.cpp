@@ -8,7 +8,9 @@
 #include "AutoSave.h"
 #include "BundleSave.h"
 #include "DeviceStore.h"
+#include "StorageCare.h"
 #include "NotebookFile.h"
+#include "NotebookHistory.h"
 #include "Document.h"
 #include "DocumentSession.h"
 #include "NotebookLibrary.h"
@@ -515,6 +517,11 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
     doc->setTemporary(false);
     if (getsName && !samePlace) {
         IndexWork::stop(oldPath);
+        // Its history moves along. That knows what changes at one place, not that the
+        // new one starts with something else.
+        if (!wasTemporary && hasUnsavedChanges(doc) && !doc->saveBundle(oldPath)) {
+            NotebookHistory(oldId, oldPath).clear();
+        }
         DeviceStore::moved(oldId, oldPath, bundlePath);
     } else if (!oldPath.isEmpty() && QFileInfo::exists(oldPath)
         && !samePlace) {
@@ -672,6 +679,19 @@ void DocumentManager::removeUnnamed(const QString& notebookId, const QString& bu
     }
     if (QFileInfo::exists(bundlePath) && !QDir(bundlePath).removeRecursively()) {
         qWarning() << "DocumentManager: Cannot delete" << bundlePath;
+    }
+}
+
+void DocumentManager::recoverLeftovers()
+{
+    const QStringList leftovers = StorageCare::leftovers(
+        QStandardPaths::writableLocation(QStandardPaths::TempLocation), QDateTime::currentDateTime().addDays(-1));
+    for (const QString& path : leftovers) {
+        BundleSave::finish(path);
+        if (!QDir().mkpath(unnamedFolder())
+            || !BundleSave::moveFolder(path, unnamedFolder() + QLatin1Char('/') + QFileInfo(path).fileName())) {
+            qWarning() << "DocumentManager: Cannot recover" << path;
+        }
     }
 }
 

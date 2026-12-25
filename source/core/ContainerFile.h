@@ -8,6 +8,7 @@
 // Document::adopt() makes the page of it, on the GUI thread.
 // ============================================================================
 
+#include "NotebookIndex.h"
 #include "../layers/VectorLayer.h"
 
 #include <QHash>
@@ -43,6 +44,7 @@ struct ContainerFile {
     };
     Status status = Status::Missing;
     QString error;
+    NotebookIndex::Stamp stamp;                       ///< From before it was read
     QJsonObject json;                                 ///< Without "layers"
     std::vector<std::unique_ptr<VectorLayer>> layers;
     QHash<QString, QImage> images;                    ///< Decoded, by file path

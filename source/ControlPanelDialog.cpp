@@ -1,4 +1,5 @@
 #include "core/AutoSave.h"
+#include "core/StorageCare.h"
 #include "ControlPanelDialog.h"
 #include "MainWindow.h"
 #include "core/Page.h"
@@ -33,6 +34,8 @@
 #include <QUrl>
 #include <QDir>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QCoreApplication>
@@ -1944,6 +1947,61 @@ void ControlPanelDialog::createCacheTab() {
     autoSaveNote->setWordWrap(true);
     autoSaveNote->setStyleSheet("color: gray; font-size: 11px;");
     layout->addWidget(autoSaveNote);
+
+    // Earlier versions, and everything else that is kept outside of notebooks
+    layout->addSpacing(20);
+    QLabel *historyTitle = new QLabel(tr("History"), cacheTab);
+    historyTitle->setStyleSheet("font-weight: bold;");
+    layout->addWidget(historyTitle);
+    QLabel *historyNote = new QLabel(
+        tr("Earlier versions of your notebooks are kept on this device for a month, up to %1 MB. "
+           "They are in the menu of a notebook, under \"History...\".")
+            .arg(StorageCare::limits.most / (1024 * 1024)), cacheTab);
+    historyNote->setWordWrap(true);
+    historyNote->setStyleSheet("color: gray; font-size: 11px;");
+    layout->addWidget(historyNote);
+    QHBoxLayout *historyRow = new QHBoxLayout();
+    QLabel *historySize = new QLabel(cacheTab);
+    historySize->setWordWrap(true);
+    QPushButton *clearHistory = new QPushButton(tr("Clear History..."), cacheTab);
+    historyRow->addWidget(historySize, 1);
+    historyRow->addWidget(clearHistory);
+    layout->addLayout(historyRow);
+
+    // There may be thousands of files
+    auto *sizes = new QFutureWatcher<StorageCare::Sizes>(cacheTab);
+    const auto measure = [historySize, clearHistory, sizes](bool clearFirst) {
+        historySize->setText(tr("Calculating..."));
+        clearHistory->setEnabled(false);
+        sizes->setFuture(QtConcurrent::run([clearFirst] {
+            if (clearFirst) {
+                StorageCare::clearHistory();
+            }
+            return StorageCare::sizes();
+        }));
+    };
+    connect(sizes, &QFutureWatcher<StorageCare::Sizes>::finished, historySize, [historySize, clearHistory, sizes] {
+        const StorageCare::Sizes now = sizes->result();
+        const auto text = [](qint64 bytes) { return QLocale().formattedDataSize(bytes, 1); };
+        QString line = tr("Earlier versions: %1").arg(text(now.history));
+        if (now.oldCopies > 0) {
+            line += QLatin1Char('\n') + tr("Copies for SpeedyNote 1.x: %1").arg(text(now.oldCopies));
+        }
+        line += QLatin1Char('\n') + tr("Positions and indexes: %1").arg(text(now.other));
+        historySize->setText(line);
+        clearHistory->setEnabled(now.history > 0);
+    });
+    connect(clearHistory, &QPushButton::clicked, this, [this, measure] {
+        QMessageBox box(QMessageBox::Question, tr("Clear History"),
+                        tr("Delete the earlier versions of all notebooks?"), QMessageBox::Cancel, this);
+        box.setInformativeText(tr("The notebooks themselves stay as they are. This can't be undone."));
+        QPushButton *clear = box.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+        box.exec();
+        if (box.clickedButton() == clear) {
+            measure(true);
+        }
+    });
+    measure(false);
 
     // R2: rendered PDF pages held in memory (app-wide tile cache, automatic
     // budget). Read-only; the cache trims itself.

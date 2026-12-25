@@ -58,7 +58,11 @@ void MissingPdfBanner::setupUi()
         }
     )");
     connect(m_locateButton, &QPushButton::clicked, this, [this] {
-        emit m_readOnly ? saveCopyClicked() : reviewSourcesClicked();
+        switch (m_offers) {
+        case Offers::Sources: emit reviewSourcesClicked(); break;
+        case Offers::Copy: emit saveCopyClicked(); break;
+        case Offers::History: emit historyClicked(); break;
+        }
     });
     
     // Dismiss button
@@ -99,10 +103,20 @@ void MissingPdfBanner::setSaveProblem(const QString& text)
     m_dismissButton->setVisible(false);
 }
 
+void MissingPdfBanner::setChangedElsewhere()
+{
+    m_dismissButton->setVisible(true);
+    m_offers = Offers::History;
+    m_messageLabel->setText(tr("Another device or program had changed this notebook as well. "
+                               "What you wrote is saved, the other version is in the history."));
+    m_locateButton->setText(tr("History..."));
+    m_locateButton->setVisible(true);
+}
+
 void MissingPdfBanner::setReadOnly(const QString& text, bool offersCopy)
 {
     m_dismissButton->setVisible(true);
-    m_readOnly = true;
+    m_offers = Offers::Copy;
     m_messageLabel->setText(text);
     m_locateButton->setText(tr("Save As..."));
     m_locateButton->setVisible(offersCopy);
@@ -110,7 +124,7 @@ void MissingPdfBanner::setReadOnly(const QString& text, bool offersCopy)
 
 void MissingPdfBanner::setSummary(int sourceCount, int affectedPages, const QString& singleSourceName)
 {
-    m_readOnly = false;
+    m_offers = Offers::Sources;
     m_dismissButton->setVisible(true);
     m_locateButton->setText(tr("Review Sources..."));
     m_locateButton->setVisible(true);

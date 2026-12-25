@@ -16,6 +16,7 @@
 #include "DocumentSession.h"
 #include "DocumentViewport.h"
 #include "NotebookFile.h"
+#include "NotebookHistory.h"
 #include "NotebookLibrary.h"
 #include "PageSnapshot.h"
 #include "../MainWindow.h"
@@ -24,6 +25,7 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QPdfWriter>
@@ -86,11 +88,25 @@ public:
     {
         DeviceStore::setRoot(path + QStringLiteral("-device"));
         AutoSave::times = kVictimTimes;
+        NotebookHistory::everyMs = 150;
         const auto doc = DocumentSession::open(Document::loadBundle(path));
         QFile log(path + QStringLiteral("-log"));
         if (!doc->document() || !log.open(QIODevice::Append)) {
             return 2;
         }
+        // Killed while old versions are deleted, too
+        const QString id = NotebookFile::read(path).id();
+        const std::unique_ptr<QThread> thinning(QThread::create([id, path] {
+            const QString folder = DeviceStore::folder(id, path, true) + QStringLiteral("/history");
+            for (;;) {
+                QThread::msleep(100);
+                const QList<NotebookHistory::Point> points = NotebookHistory(id, path).points();
+                if (points.size() > 30) {
+                    NotebookHistory::dropUntil(folder, points.at(points.size() - 30).time);
+                }
+            }
+        }));
+        thinning->start();
         // Without a DocumentManager, which would write to the user's library
         Document* d = doc->document();
         QElapsedTimer sinceSave, sinceStroke;
@@ -783,6 +799,44 @@ private:
     // ----- Killed -----
 
     /// SPEEDYNOTE_KILLS: how often. The gate of the phase takes thousands.
+    static QHash<QString, QByteArray> filesOf(const QString& path)
+    {
+        QHash<QString, QByteArray> files;
+        QDirIterator it(path, {QStringLiteral("*.json")}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile file(it.next());
+            check(file.open(QIODevice::ReadOnly), "read");
+            files.insert(QDir(path).relativeFilePath(it.filePath()), file.readAll());
+        }
+        return files;
+    }
+
+    /// Each version is complete, and that from when it was opened is as it was then.
+    static int checkHistory(const QString& path, const QHash<QString, QByteArray>& opened)
+    {
+        DeviceStore::setRoot(path + QStringLiteral("-device"));
+        const NotebookHistory history(NotebookFile::read(path).id(), path);
+        const QList<NotebookHistory::Point> points = history.points();
+        for (const NotebookHistory::Point& point : points) {
+            const QJsonArray pages = history.mainFileAt(point.time).value(QStringLiteral("pages")).toArray();
+            check(!pages.isEmpty(), "a version has a list of pages");
+            for (const auto& page : pages) {
+                const QString file = QStringLiteral("pages/%1.json").arg(page.toObject().value(QStringLiteral("id")).toString());
+                check(!QJsonDocument::fromJson(history.at(point.time, file).value_or(QByteArray())).isEmpty(), "and all of them");
+            }
+        }
+        const auto last = std::find_if(points.crbegin(), points.crend(), [](const NotebookHistory::Point& point) {
+            return point.kind == NotebookHistory::Kind::Opened;
+        });
+        if (check(last != points.crend(), "there is one from when it was opened")) {
+            for (auto it = opened.cbegin(); it != opened.cend(); ++it) {
+                check(history.at(last->time, it.key()) == *it, "as it was then: " + it.key());
+            }
+        }
+        DeviceStore::setRoot(QString());
+        return static_cast<int>(points.size());
+    }
+
     static void killed()
     {
         const QTemporaryDir dir;
@@ -791,8 +845,10 @@ private:
         qint64 most = 0;
         int unfinished = 0;
         int strokes = 0;
+        int points = 0;
         QSet<QString> lost;
         for (int round = 0; round < rounds && s_ok; ++round) {
+            const QHash<QString, QByteArray> before = filesOf(path);
             QProcess victim;
             victim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
             victim.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--test-autosave-victim"), path});
@@ -822,6 +878,7 @@ private:
                 }
             }
             check(pages.size() == doc->pageCount(), "no page is listed twice");
+            points += checkHistory(path, before);
             check(doc->recoveredPageCount() == 0, QStringLiteral("%1 pages weren't in the list").arg(doc->recoveredPageCount()));
             QFile log(path + QStringLiteral("-log"));
             check(log.open(QIODevice::ReadOnly), "noted");
@@ -841,6 +898,7 @@ private:
         }
         // The longest wait, a save that is going on, and the one before that
         check(most < 3 * kVictimTimes.most, QStringLiteral("%1 ms were lost").arg(most));
+        check(points > 3 * rounds, "earlier versions were kept");
         qDebug() << "  " << strokes << "strokes, killed" << rounds << "times," << unfinished
                  << "in the middle of a save. The oldest stroke that was lost was" << most << "ms old";
     }

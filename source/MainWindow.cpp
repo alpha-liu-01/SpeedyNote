@@ -14,6 +14,7 @@
 #include "ui/sidebars/OutlinePanel.h" // Phase E.2: PDF outline panel
 #include "ui/sidebars/LeftSidebarContainer.h" // Phase S3: Left sidebar container
 #include "ui/sidebars/PagePanel.h" // Page Panel: Task 5.1
+#include "ui/NotebookPreview.h"
 #include "ui/DebugOverlay.h"        // Debug overlay (toggle with F12)
 #include "ui/StyleLoader.h"         // QSS stylesheet loader
 // Phase D: Subtoolbar includes
@@ -28,6 +29,7 @@
 #include "objects/LinkObject.h"  // For LinkSlot slot state access
 #include "core/MarkdownNote.h"   // Phase M.3: For loading markdown notes
 #include "core/NotebookLibrary.h" // Phase P.4.6: For saving thumbnails
+#include "ui/dialogs/HistoryDialog.h"
 #include "ui/dialogs/NotebookUpgradeDialog.h"
 #include "ui/dialogs/PdfSourcesDialog.h"
 #include "ui/dialogs/PageRangeSelectDialog.h"
@@ -329,6 +331,7 @@ MainWindow::MainWindow(QWidget *parent)
     // rather than needing a reconnect on every active-viewport change.
     connect(m_splitViewManager, &SplitViewManager::reviewPdfSourcesRequested,
             this, &MainWindow::showPdfSourcesDialog);
+    connect(m_splitViewManager, &SplitViewManager::historyRequested, this, &MainWindow::showHistory);
     connect(m_splitViewManager, &SplitViewManager::saveCopyRequested, this, [this] {
         DocumentViewport* vp = currentViewport();
         if (vp && vp->document()
@@ -374,6 +377,20 @@ MainWindow::MainWindow(QWidget *parent)
     };
     connect(m_documentManager, &DocumentManager::documentModified, this, markTabs);
     connect(m_documentManager, &DocumentManager::documentAutoSaved, this, markTabs);
+    // Another device, or a sync program, had changed it as well
+    const auto tellAboutOthers = [this](Document* doc) {
+        if (!m_splitViewManager || doc->changedElsewhere() == 0) return;
+        doc->forgetChangedElsewhere();
+        m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
+            for (int i = 0; i < tm->tabCount(); ++i) {
+                if (tm->documentAt(i) == doc && tm->viewportAt(i)) {
+                    tm->viewportAt(i)->setChangedElsewhere(true);
+                }
+            }
+        });
+    };
+    connect(m_documentManager, &DocumentManager::documentAutoSaved, this, tellAboutOthers);
+    connect(m_documentManager, &DocumentManager::documentSaved, this, tellAboutOthers);
     connect(m_documentManager->autoSave(), &AutoSave::problemChanged, this, [this, markTabs](Document* doc) {
         markTabs(doc);
         if (!m_splitViewManager) return;
@@ -625,29 +642,7 @@ MainWindow::MainWindow(QWidget *parent)
                     }
                 }
                 
-                // CR-L8: Clear LayerPanel's document pointer BEFORE deleting Document
-                // to prevent dangling pointer if any code accesses LayerPanel during cleanup
-                if (m_layerPanel && m_layerPanel->edgelessDocument() == doc) {
-                    m_layerPanel->setCurrentPage(nullptr);
-                }
-                
-                // Phase P.4.6 FIX: Clear PagePanel's document pointer BEFORE deleting Document
-                // This cancels any async thumbnail renders to prevent use-after-free.
-                // ThumbnailRenderer::cancelAll() blocks until all active renders complete.
-                if (m_pagePanel && m_pagePanel->document() == doc) {
-                    m_pagePanel->setDocument(nullptr);
-                }
-                
-                // Drop this viewport's pending PDF tile work for the closing document.
-                // Nothing waits: tile results go to the app-wide PdfTileCache, never
-                // to the viewport, and workers open their own copy of the PDF.
-                vp->cancelPdfTileRequests();
-                
-                // Clear viewport's document pointer BEFORE deleting Document.
-                // This triggers cleanup of undo stacks and other document-related
-                // data structures while the document is still valid.
-                vp->setDocument(nullptr);
-                
+                releaseDocument(vp, doc);
                 m_documentManager->closeDocument(doc);
             }
         }
@@ -850,15 +845,11 @@ void MainWindow::setupUi() {
         DocumentViewport* vp = currentViewport();
         if (!vp || !vp->document()) return;
         
-        QString notesDir = vp->document()->notesPath();
-        if (notesDir.isEmpty()) return;
-        
-        QString filePath = notesDir + "/" + noteId + ".md";
         MarkdownNote note;
         note.id = noteId;
         note.title = title;
         note.content = content;
-        note.saveToFile(filePath);
+        vp->document()->saveNote(note);
     });
     
     // Handle note deletion from sidebar - delete file and clear LinkSlot.
@@ -952,6 +943,7 @@ void MainWindow::setupUi() {
     connect(m_pdfSourcesAction, &QAction::triggered, this, [this]() {
         showPdfSourcesDialog(currentViewport());
     });
+    connect(overflowMenu->addAction(tr("History...")), &QAction::triggered, this, &MainWindow::showHistory);
     
     overflowMenu->addSeparator();
 
@@ -1391,6 +1383,7 @@ void MainWindow::wireQActionDispatchers()
     // ----- file.* -----
     wire("file.save",         [](MainWindow* w){ w->saveDocument(); });
     wire("file.save_as",      [](MainWindow* w){ w->saveDocumentAs(); });
+    wire("file.history",      [](MainWindow* w){ w->showHistory(); });
     wire("file.new_paged",    [](MainWindow* w){ w->addNewTab(); });
     wire("file.new_edgeless", [](MainWindow* w){ w->addNewEdgelessTab(); });
     wire("file.open_pdf",     [](MainWindow* w){ w->openPdfDocument(); });
@@ -2040,6 +2033,7 @@ void MainWindow::setupManagedShortcuts()
     };
     bindAction("file.save");
     bindAction("file.save_as");
+    bindAction("file.history");
     bindAction("file.new_paged");
     bindAction("file.new_edgeless");
     bindAction("file.open_pdf");
@@ -8124,6 +8118,126 @@ void MainWindow::commitAllInlineTextEdits()
     });
 }
 
+void MainWindow::releaseDocument(DocumentViewport* vp, Document* doc)
+{
+    // CR-L8: Clear LayerPanel's document pointer BEFORE deleting Document
+    // to prevent dangling pointer if any code accesses LayerPanel during cleanup
+    if (m_layerPanel && m_layerPanel->edgelessDocument() == doc) {
+        m_layerPanel->setCurrentPage(nullptr);
+    }
+    
+    // Phase P.4.6 FIX: Clear PagePanel's document pointer BEFORE deleting Document
+    // This cancels any async thumbnail renders to prevent use-after-free.
+    // ThumbnailRenderer::cancelAll() blocks until all active renders complete.
+    if (m_pagePanel && m_pagePanel->document() == doc) {
+        m_pagePanel->setDocument(nullptr);
+    }
+    
+    // Drop this viewport's pending PDF tile work for the closing document.
+    // Nothing waits: tile results go to the app-wide PdfTileCache, never
+    // to the viewport, and workers open their own copy of the PDF.
+    vp->cancelPdfTileRequests();
+    
+    // Clear viewport's document pointer BEFORE deleting Document.
+    // This triggers cleanup of undo stacks and other document-related
+    // data structures while the document is still valid.
+    vp->setDocument(nullptr);
+}
+
+void MainWindow::showHistory()
+{
+    DocumentViewport* vp = currentViewport();
+    Document* doc = vp ? vp->document() : nullptr;
+    if (!doc) {
+        return;
+    }
+    HistoryDialog::Notebook notebook;
+    notebook.id = doc->id;
+    notebook.path = m_documentManager->documentPath(doc);
+    notebook.name = doc->displayName();
+    notebook.mayRestore = !doc->isReadOnly();
+    if (doc->isEdgeless()) {
+        notebook.center = vp->visibleRect().center();
+    } else {
+        notebook.pageId = doc->pageUuidAt(vp->currentPageIndex());
+    }
+    // What is on the page right now is one of the versions as well
+    doc->finishSaving();
+    vp->setChangedElsewhere(false);
+    HistoryDialog dialog(notebook, this);
+    if (dialog.exec() == QDialog::Accepted) {
+        restoreVersion(doc, dialog.chosenPoint(), dialog.chosenPage());
+    }
+}
+
+bool MainWindow::restoreVersion(Document* doc, qint64 point, const QString& page)
+{
+    const QString id = doc->id;
+    const QString path = m_documentManager->documentPath(doc);
+    // What is there now becomes a version too, so all of it has to be in the files
+    if (path.isEmpty()
+        || (m_documentManager->hasUnsavedChanges(doc) && !m_documentManager->saveInPlace(doc))) {
+        reportFailedSave(saveProblemText(doc->saveProblem()));
+        return false;
+    }
+    if (m_pdfSearchBar && m_pdfSearchBar->isVisible()) {
+        hidePdfSearchBar();
+    }
+    if (m_searchEngine) {
+        m_searchEngine->cancelAndWait();
+    }
+    std::vector<std::pair<TabManager*, DocumentViewport*>> views;
+    m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
+        for (int i = 0; i < tm->tabCount(); ++i) {
+            if (tm->documentAt(i) == doc) {
+                views.emplace_back(tm, tm->viewportAt(i));
+            }
+        }
+    });
+    DocumentViewport* current = currentViewport();
+    if (current && current->document() == doc) {
+        keepPosition(doc, current);
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    for (const auto& [tm, vp] : views) {
+        releaseDocument(vp, doc);
+    }
+    emit m_splitViewManager->activeViewportChanged(current);  // everything lets go of it
+    m_documentManager->closeDocument(doc);
+
+    NotebookHistory history(id, path);
+    const bool restored = page.isEmpty() ? history.restore(point) : history.restorePage(point, page);
+
+    QString error;
+    Document* again = m_documentManager->loadDocument(path, &error);
+    for (const auto& [tm, vp] : views) {
+        if (again) {
+            vp->setDocument(again);
+            for (int i = 0; i < tm->tabCount(); ++i) {
+                if (tm->viewportAt(i) == vp) {
+                    tm->setTabTitle(i, again->displayName());
+                    tm->markTabModified(i, false);
+                }
+            }
+        }
+    }
+    emit m_splitViewManager->activeViewportChanged(current);
+    if (again && current && current->document() == again && !page.isEmpty()) {
+        if (const int index = again->pageIndexByUuid(page); index >= 0) {
+            current->scrollToPage(index);
+        }
+    }
+    QApplication::restoreOverrideCursor();
+    if (!again) {
+        QMessageBox::critical(this, tr("Open Error"), tr("Failed to open file:\n%1").arg(path)
+                                                          + QStringLiteral("\n\n") + error);
+    } else if (!restored) {
+        QMessageBox::warning(this, tr("Not Restored"),
+                             tr("This version could not be restored. The notebook is as it was."));
+    }
+    return again && restored;
+}
+
 void MainWindow::keepPosition(Document* doc, DocumentViewport* vp)
 {
     // Where the user is belongs to this device, not to the notebook (DeviceStore).
@@ -8136,261 +8250,23 @@ void MainWindow::keepPosition(Document* doc, DocumentViewport* vp)
 
 // ============================================================================
 
+static constexpr int kThumbnailWidth = 180;     // for the launcher
+static constexpr qreal kThumbnailMaxDpr = 2.0;  // for a reasonable file size
+
 QPixmap MainWindow::renderPage0Thumbnail(Document* doc)
 {
-    // Phase P.4.6: Render page-0 thumbnail for saving to NotebookLibrary
-    if (!doc || doc->isEdgeless() || doc->pageCount() == 0) {
-        return QPixmap();
-    }
-    
-    // Target thumbnail size for launcher display
-    static constexpr int THUMBNAIL_WIDTH = 180;
-    static constexpr qreal MAX_DPR = 2.0;  // Cap at 2x for reasonable file size
-    
-    // Get page size from metadata
-    QSizeF pageSize = doc->pageSizeAt(0);
-    if (pageSize.isEmpty()) {
-        pageSize = QSizeF(612, 792);  // Default US Letter
-    }
-    
-    // Calculate dimensions
-    qreal aspectRatio = pageSize.height() / pageSize.width();
-    int thumbnailHeight = static_cast<int>(THUMBNAIL_WIDTH * aspectRatio);
-    qreal dpr = qMin(devicePixelRatioF(), MAX_DPR);
-    
-    int physicalWidth = static_cast<int>(THUMBNAIL_WIDTH * dpr);
-    int physicalHeight = static_cast<int>(thumbnailHeight * dpr);
-    
-    // Create pixmap
-    QPixmap thumbnail(physicalWidth, physicalHeight);
-    thumbnail.setDevicePixelRatio(dpr);
-    thumbnail.fill(Qt::white);
-    
-    QPainter painter(&thumbnail);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    
-    // Calculate scale factor
-    qreal scale = static_cast<qreal>(THUMBNAIL_WIDTH) / pageSize.width();
-    painter.scale(scale, scale);
-    
-    // Get the page (may trigger lazy load)
-    Page* page = doc->page(0);
-    if (!page) {
-        qWarning() << "renderPage0Thumbnail: page(0) returned nullptr";
-        painter.end();
-        return thumbnail;  // Return white placeholder
-    }
-    
-    // Defensive check: verify page has layers (should always have at least 1)
-    int layerCount = page->layerCount();
-    if (layerCount <= 0) {
-        qWarning() << "renderPage0Thumbnail: page has no layers, skipping layer rendering";
-    }
-    
-    // Render PDF background if available (resolve the page's own PDF source)
-    QPixmap pdfBackground;
-    if (page->backgroundType == Page::BackgroundType::PDF && page->pdfPageNumber >= 0
-        && doc->providerForSource(page->pdfSourceId)) {
-        qreal pdfDpi = (THUMBNAIL_WIDTH * dpr) / (pageSize.width() / 72.0);
-        pdfDpi = qMin(pdfDpi, 150.0);  // Cap at 150 DPI
-
-        QImage pdfImage = doc->renderPdfPageToImage(page->pdfSourceId, page->pdfPageNumber, pdfDpi);
-        if (!pdfImage.isNull()) {
-            pdfBackground = QPixmap::fromImage(pdfImage);
-        }
-    }
-    
-    // Render background
-    page->renderBackground(painter, pdfBackground.isNull() ? nullptr : &pdfBackground, 1.0);
-    
-    // Render vector layers (with bounds check)
-    for (int layerIdx = 0; layerIdx < layerCount; ++layerIdx) {
-        VectorLayer* layer = page->layer(layerIdx);
-        if (layer && layer->visible) {
-            layer->render(painter);
-        }
-    }
-    
-    // Render inserted objects
-    page->renderObjects(painter, 1.0);
-    
-    painter.end();
-    return thumbnail;
+    return !doc || doc->isEdgeless() || doc->pageCount() == 0
+        ? QPixmap()
+        : NotebookPreview::page(*doc, 0, kThumbnailWidth, qMin(devicePixelRatioF(), kThumbnailMaxDpr));
 }
 
 QPixmap MainWindow::renderEdgelessThumbnail(Document* doc)
 {
-    if (!doc || !doc->isEdgeless()) {
-        return QPixmap();
-    }
-    
-    // Target thumbnail size (same as paged thumbnails)
-    static constexpr int THUMBNAIL_WIDTH = 180;
-    static constexpr int THUMBNAIL_HEIGHT = 180;  // Square for edgeless (no page aspect ratio)
-    static constexpr qreal MAX_DPR = 2.0;
-    
-    qreal dpr = qMin(devicePixelRatioF(), MAX_DPR);
-    int physicalWidth = static_cast<int>(THUMBNAIL_WIDTH * dpr);
-    int physicalHeight = static_cast<int>(THUMBNAIL_HEIGHT * dpr);
-    
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    
-    // Determine the center point for the thumbnail viewport.
-    // Primary: last_position (where the user was last looking).
-    // Fallback: center of the first indexed tile if last_position has no nearby tiles.
-    QPointF center = doc->edgelessLastPosition();
-    
-    // Define a virtual viewport: 1 tile centered on the position.
-    // A single tile keeps content legible at small thumbnail sizes.
-    qreal viewExtent = tileSize * 1.0;
-    QRectF viewRect(center.x() - viewExtent / 2.0, center.y() - viewExtent / 2.0,
-                    viewExtent, viewExtent);
-    
-    // The existing tiles with something to see there: around it, for the thickness
-    // of strokes, and those with objects that reach in. In the order of drawing.
-    const auto tilesSeenIn = [doc](const QRectF& view) {
-        constexpr qreal margin = TileReach::kMargin;
-        QVector<Document::TileCoord> tiles =
-            doc->tilesInRect(view.adjusted(-margin, -margin, margin, margin));
-        tiles += doc->tilesReachingInto(view);
-        std::sort(tiles.begin(), tiles.end(), Document::inDrawingOrder);
-        tiles.removeIf([doc](const Document::TileCoord& coord) {
-            return !doc->getTile(coord.first, coord.second);
-        });
-        return tiles;
-    };
-    QVector<Document::TileCoord> allTiles = tilesSeenIn(viewRect);
-    
-    // Fallback: if no tiles with content near last_position, try the first loaded tile
-    if (allTiles.isEmpty()) {
-        QVector<Document::TileCoord> allCoords = doc->allTileCoords();
-        if (!allCoords.isEmpty()) {
-            // Use first tile and re-center viewport on it
-            auto firstCoord = allCoords.first();
-            center = QPointF(firstCoord.first * tileSize + tileSize / 2.0,
-                             firstCoord.second * tileSize + tileSize / 2.0);
-            viewRect = QRectF(center.x() - viewExtent / 2.0, center.y() - viewExtent / 2.0,
-                              viewExtent, viewExtent);
-            allTiles = tilesSeenIn(viewRect);
-        }
-    }
-    
-    // Create the thumbnail pixmap
-    QPixmap thumbnail(physicalWidth, physicalHeight);
-    thumbnail.setDevicePixelRatio(dpr);
-    thumbnail.fill(doc->defaultBackgroundColor);
-    
-    QPainter painter(&thumbnail);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    
-    // Calculate scale: map viewExtent doc units to THUMBNAIL_WIDTH logical pixels
-    qreal scale = static_cast<qreal>(THUMBNAIL_WIDTH) / viewExtent;
-    
-    // Transform: translate so viewRect.topLeft maps to (0,0), then scale
-    painter.scale(scale, scale);
-    painter.translate(-viewRect.left(), -viewRect.top());
-    
-    // Pre-calculate visible tile range for background pass
-    int minVisibleTx = static_cast<int>(std::floor(viewRect.left() / tileSize));
-    int maxVisibleTx = static_cast<int>(std::floor(viewRect.right() / tileSize));
-    int minVisibleTy = static_cast<int>(std::floor(viewRect.top() / tileSize));
-    int maxVisibleTy = static_cast<int>(std::floor(viewRect.bottom() / tileSize));
-    
-    // ===== PASS 1: Render backgrounds for visible tiles =====
-    // Render all tile positions in the view, even empty ones (they get default background)
-    for (int tx = minVisibleTx; tx <= maxVisibleTx; ++tx) {
-        for (int ty = minVisibleTy; ty <= maxVisibleTy; ++ty) {
-            QRectF tileRect(tx * tileSize, ty * tileSize, tileSize, tileSize);
-            Page* tile = doc->getTile(tx, ty);
-            
-            if (tile) {
-                PageBackground::paintPaper(painter, tileRect, tile->backgroundColor,
-                                           PageBackground::Style::of(*tile), 1.0);
-            } else {
-                PageBackground::paintPaper(painter, tileRect, doc->defaultBackgroundColor,
-                                           PageBackground::Style::ofNewPages(*doc), 1.0);
-            }
-        }
-    }
-    
-    // If no tiles with content exist, we're done (thumbnail shows just the background)
-    if (allTiles.isEmpty()) {
-        painter.end();
-        return thumbnail;
-    }
-    
-    // ===== PASS 2: Render objects with default affinity (-1) =====
-    // These render below all stroke layers
-    const auto& layers = doc->edgelessLayers();
-    auto renderObjectsWithAffinity = [&](int affinity) {
-        // Check if the tied layer is visible (affinity K ties to Layer K+1)
-        int tiedLayerIndex = affinity + 1;
-        if (tiedLayerIndex >= 0 && tiedLayerIndex < static_cast<int>(layers.size())) {
-            if (!layers[tiedLayerIndex].visible) return;
-        }
-        
-        for (const auto& coord : allTiles) {
-            Page* tile = doc->getTile(coord.first, coord.second);
-            if (!tile) continue;
-            
-            auto it = tile->objectsByAffinity.find(affinity);
-            if (it == tile->objectsByAffinity.end() || it->second.empty()) continue;
-            
-            QPointF tileOrigin(coord.first * tileSize, coord.second * tileSize);
-            
-            // Sort by z-order
-            std::vector<InsertedObject*> objs = it->second;
-            std::sort(objs.begin(), objs.end(),
-                      [](InsertedObject* a, InsertedObject* b) {
-                          return a->zOrder < b->zOrder;
-                      });
-            
-            for (InsertedObject* obj : objs) {
-                if (!obj->visible) continue;
-                painter.save();
-                painter.translate(tileOrigin);
-                obj->render(painter, 1.0);
-                painter.restore();
-            }
-        }
-    };
-    
-    renderObjectsWithAffinity(-1);
-    
-    // ===== PASS 3: Interleaved layer strokes and objects =====
-    int maxLayerCount = 0;
-    for (const auto& coord : allTiles) {
-        Page* tile = doc->getTile(coord.first, coord.second);
-        if (tile) {
-            maxLayerCount = qMax(maxLayerCount, tile->layerCount());
-        }
-    }
-    
-    for (int layerIdx = 0; layerIdx < maxLayerCount; ++layerIdx) {
-        // PASS 3a: Render this layer's strokes from all tiles
-        for (const auto& coord : allTiles) {
-            Page* tile = doc->getTile(coord.first, coord.second);
-            if (!tile) continue;
-            if (layerIdx >= tile->layerCount()) continue;
-            
-            VectorLayer* layer = tile->layer(layerIdx);
-            if (!layer || !layer->visible) continue;
-            
-            QPointF tileOrigin(coord.first * tileSize, coord.second * tileSize);
-            painter.save();
-            painter.translate(tileOrigin);
-            layer->render(painter);
-            painter.restore();
-        }
-        
-        // PASS 3b: Render objects with affinity = layerIdx
-        renderObjectsWithAffinity(layerIdx);
-    }
-    
-    painter.end();
-    return thumbnail;
+    // One tile around where the user was: that keeps it legible
+    return !doc || !doc->isEdgeless()
+        ? QPixmap()
+        : NotebookPreview::canvas(*doc, doc->edgelessLastPosition(), Document::EDGELESS_TILE_SIZE,
+                                  kThumbnailWidth, qMin(devicePixelRatioF(), kThumbnailMaxDpr));
 }
 
 void MainWindow::toggleLauncher() {

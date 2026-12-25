@@ -673,6 +673,10 @@ void SplitViewManager::createScrollBars(Pane pane)
         setActivePane(pane);
         emit saveCopyRequested();
     });
+    connect(b.banner, &MissingPdfBanner::historyClicked, this, [this, pane]() {
+        setActivePane(pane);
+        emit historyRequested();
+    });
     connect(b.banner, &MissingPdfBanner::dismissed, this, [this, pane]() {
         PaneBars& bars = m_paneBars[static_cast<int>(pane)];
         // The dismissal belongs to the document, not the pane: reopening the
@@ -864,6 +868,8 @@ void SplitViewManager::syncPdfBanner(Pane pane, bool animate)
     if (w.visible) {
         if (!w.saveProblem.isEmpty())
             b.banner->setSaveProblem(w.saveProblem);
+        else if (w.changedElsewhere)
+            b.banner->setChangedElsewhere();
         else if (!w.readOnlyText.isEmpty())
             b.banner->setReadOnly(w.readOnlyText, w.offersCopy);
         else

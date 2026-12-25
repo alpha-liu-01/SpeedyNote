@@ -411,6 +411,8 @@ private slots:
     void updatePagePanelForViewport(DocumentViewport* viewport);  // Page Panel: Task 5.1: Update PagePanel
     void notifyPageStructureChanged(Document* doc, int currentPage = -1);  // Helper: Update PagePanel after page add/remove
     void showPdfSourcesDialog(DocumentViewport* viewport);
+    /// Earlier versions of the current notebook (HistoryDialog).
+    void showHistory();
     void updatePdfSourceUi(DocumentViewport* viewport);
     void showExportDialog();
     void applySubToolbarValuesToViewport(ToolType tool);  // Phase D: Apply subtoolbar presets to viewport (via signals)
@@ -530,6 +532,12 @@ private:
      * This is not a change to the notebook. keepPosition() stores it.
      */
     bool syncDocumentPosition(Document* doc, DocumentViewport* vp);
+    /// Panels and the viewport let go of the document, which is about to be closed.
+    void releaseDocument(DocumentViewport* vp, Document* doc);
+public:
+    /// Goes back to an earlier version, in the same tabs. @p page empty: all of it.
+    bool restoreVersion(Document* doc, qint64 point, const QString& page);
+private:
     
     /// Keeps on this device where the user is in the notebook (Document::saveView).
     void keepPosition(Document* doc, DocumentViewport* vp);

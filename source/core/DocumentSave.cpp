@@ -21,7 +21,9 @@
 #include "BundleSave.h"
 #include "DeviceStore.h"
 #include "NotebookFile.h"
+#include "NotebookHistory.h"
 #include "PageSnapshot.h"
+#include "StorageCare.h"
 #include "../platform/BundleFile.h"
 
 #include <QDirIterator>
@@ -34,6 +36,8 @@ namespace {
 
 /// Of the disk, below which "it is full" explains why a save failed.
 constexpr qint64 kFullBytes = 8 * 1024 * 1024;
+/// Of old versions, that are deleted then.
+constexpr qint64 kMakeRoomBytes = 100 * 1024 * 1024;
 
 /// One after the other, for all notebooks: they share the disk.
 QThreadPool& savePool()
@@ -54,11 +58,10 @@ Document::SaveProblem problemOf(const QString& bundlePath)
     if (!folder.exists()) {
         return Document::SaveProblem::FolderGone;
     }
-    const QStorageInfo storage(bundlePath);
-    if (storage.isValid() && storage.bytesAvailable() >= 0 && storage.bytesAvailable() < kFullBytes) {
+    if (StorageCare::freeBytes(bundlePath) < kFullBytes) {
         return Document::SaveProblem::NoSpace;
     }
-    if (!folder.isWritable() || storage.isReadOnly()) {
+    if (!folder.isWritable() || QStorageInfo(bundlePath).isReadOnly()) {
         return Document::SaveProblem::NoPermission;
     }
     return Document::SaveProblem::Other;
@@ -110,6 +113,12 @@ struct Document::Saving {
     QJsonObject view;            ///< Empty if it isn't to be written
     bool upgrading = false;
 
+    // For the history
+    QString notebookId;                 ///< Empty: nothing is kept
+    qint64 openedAt = 0;
+    QHash<QString, OnDisk> before;      ///< By file, as far as it is known
+    Revision mainRevision;
+
     // What to put right if it fails
     QString oldPath;
     std::set<QString> dirtyPages, deletedPages;
@@ -119,6 +128,7 @@ struct Document::Saving {
 
     // For afterwards
     bool newPlace = false;
+    bool hasList = false;      ///< Not only pages, so the notebook is complete afterwards
     bool wroteMain = false;
     QJsonObject header;
     QStringList unusedPdfs;
@@ -126,9 +136,13 @@ struct Document::Saving {
     // What came of it
     bool ok = false;
     SaveProblem problem = SaveProblem::None;
+    bool madeRoom = false;
     NotebookUpgrade::Result oldCopy;
+    NotebookIndex::Stamp mainStamp;
+    int changedElsewhere = 0;
 
     void write();
+    void keepEarlier(const QStringList& files);
     bool has(const QString& key) const
     {
         return std::any_of(containers.cbegin(), containers.cend(),
@@ -136,8 +150,50 @@ struct Document::Saving {
     }
 };
 
+/// Whether somebody else has written the file since. Then it isn't what the user saw
+/// here, and is to be replaced now.
+static bool isChanged(const QString& path, const NotebookIndex::Stamp& stamp, const Revision& revision,
+                      const Revision& attempted)
+{
+    const NotebookIndex::Stamp now = NotebookIndex::Stamp::of(path);
+    if (!now.exists() || now == stamp) {
+        return false;
+    }
+    QFile file(path);
+    bool ok = file.open(QIODevice::ReadOnly);
+    const QJsonObject json = ok ? ContainerFile::withoutStrokes(file.readAll(), ok) : QJsonObject();
+    if (!ok) {
+        return true;
+    }
+    const auto same = [](const Revision& a, const Revision& b) {
+        return a.number == b.number && a.by == b.by && a.at == b.at;
+    };
+    const Revision there = Revision::read(json);
+    if (there.at.isEmpty()) {  // of 1.x
+        return !revision.at.isEmpty() || now.size != stamp.size;
+    }
+    return !same(there, revision) && !same(there, attempted);
+}
+
+void Document::Saving::keepEarlier(const QStringList& files)
+{
+    changedElsewhere = static_cast<int>(std::count_if(files.cbegin(), files.cend(), [&](const QString& file) {
+        const auto it = before.constFind(file);
+        return it != before.constEnd()
+            && isChanged(path + QLatin1Char('/') + file, it->stamp, it->revision, it->attempted);
+    }));
+    NotebookHistory::Before about{openedAt, {}};
+    if (changedElsewhere > 0) {
+        about.kind = NotebookHistory::Kind::Elsewhere;
+    }
+    NotebookHistory(notebookId, path).replacing(files, about);
+}
+
 void Document::Saving::write()
 {
+    if (!notebookId.isEmpty()) {
+        save.setBeforeReplacing([this](const QStringList& files) { keepEarlier(files); });
+    }
     if (needsOldCopy) {
         oldCopy = NotebookUpgrade::makeOldCopy(path, nullptr, onlyNew);
         if (!oldCopy.done()) {
@@ -152,6 +208,7 @@ void Document::Saving::write()
     ok = save.commit();
     if (!ok) {
         problem = problemOf(path);
+        madeRoom = problem == SaveProblem::NoSpace && StorageCare::makeRoom(path, kMakeRoomBytes);
         return;
     }
     if (!upgrading && !view.isEmpty() && !DeviceStore::saveView(deviceId, path, view)) {
@@ -160,6 +217,41 @@ void Document::Saving::write()
     for (Container& container : containers) {
         container.stamp = NotebookIndex::Stamp::of(containerPath(path, container.key));
     }
+    if (wroteMain) {
+        mainStamp = NotebookIndex::Stamp::of(path + QLatin1Char('/') + QLatin1String(NotebookFile::kName));
+    }
+    if (!notebookId.isEmpty()) {
+        NotebookHistory history(notebookId, path);
+        if (hasList) {
+            history.replaced();
+        }
+        unusedPdfs.removeIf([&](const QString& file) { return !history.keep(file); });
+    }
+    for (const QString& file : std::as_const(unusedPdfs)) {
+        QFile::remove(path + QLatin1Char('/') + file);  // a leftover at worst
+    }
+}
+
+void Document::setHistory(Saving& saving) const
+{
+    if (m_temporary) {
+        return;
+    }
+    saving.notebookId = id;
+    saving.openedAt = m_openedAt;
+    const auto add = [&](const QString& key, const QString& file) {
+        if (const auto it = m_onDisk.constFind(key); it != m_onDisk.constEnd()) {
+            saving.before.insert(file, *it);
+        }
+    };
+    const QStringList files = saving.save.files();
+    for (const QString& file : files) {
+        if (file.endsWith(QLatin1String(".json")) && !file.endsWith(QLatin1String(".ocr.json"))
+            && file.contains(QLatin1Char('/'))) {
+            add(file.section(QLatin1Char('/'), 1).chopped(5), file);
+        }
+    }
+    add({}, QLatin1String(m_oldFormat ? NotebookFile::kOldName : NotebookFile::kName));
 }
 
 // ============================================================================
@@ -188,6 +280,10 @@ void Document::addContainer(Saving& saving, const QString& key, PageSnapshot&& s
     } else {
         saving.save.remove(stem + QStringLiteral(".ocr.json"));
     }
+    if (TileCoord coord; isEdgeless() && coordOfKey(key, coord) && m_tileIndex.count(coord) == 0
+        && !m_onDisk.contains(key)) {
+        m_onDisk.insert(key, {});  // new, so there is no file yet
+    }
     saving.containers.push_back({key, shared, NotebookIndex::Content::of(page, isEdgeless()), {}});
 }
 
@@ -203,8 +299,11 @@ bool Document::addTile(Saving& saving, TileCoord coord, const QString& oldBundle
 
 void Document::takeSaved(const Saving& saving)
 {
+    m_changedElsewhere += saving.changedElsewhere;
     for (const Saving::Container& container : saving.containers) {
         const QString& key = container.key;
+        m_onDisk.insert(key, {container.stamp,
+                              container.snapshot ? container.snapshot->fileState().revision : Revision(), {}});
         Page* page = nullptr;
         if (TileCoord coord; isEdgeless() && coordOfKey(key, coord)) {
             if (m_tileIndex.count(coord) == 0) {
@@ -263,6 +362,7 @@ bool Document::savePage(int index)
     Saving saving(m_bundlePath);
     const Page& page = *m_loadedPages.at(uuid);
     addContainer(saving, uuid, PageSnapshot::ofPage(page, m_oldFormat), page);
+    setHistory(saving);
     saving.write();
     if (!saving.ok) {
         return false;
@@ -282,6 +382,7 @@ bool Document::saveTile(TileCoord coord)
     if (!addTile(saving, coord, m_bundlePath, m_oldFormat)) {
         return false;
     }
+    setHistory(saving);
     saving.write();
     if (!saving.ok) {
         return false;
@@ -318,6 +419,7 @@ bool Document::saveDirtyContainers()
             pages.insert(uuid);
         }
     }
+    setHistory(saving);
     saving.write();
     if (!saving.ok) {
         return false;
@@ -408,6 +510,7 @@ bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
     ContainerRequest request = tileRequest(coord);
     request.bundlePath = oldBundlePath;
     ContainerFile file = ContainerFile::read(request);
+    const NotebookIndex::Stamp stamp = file.stamp;
     if (file.status == ContainerFile::Status::Ok) {
         if (std::unique_ptr<Page> earlier = tileFromFile(std::move(file))) {
             Page* tile = m_tiles.at(coord).get();
@@ -425,6 +528,9 @@ bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
             tile->unlistedLayers = std::move(earlier->unlistedLayers);
             tile->revision = earlier->revision;
             tile->deleted = earlier->deleted;
+            if (oldBundlePath == m_bundlePath) {
+                m_onDisk.insert(key, {stamp, earlier->revision, {}});
+            }
             ++m_tileLoadVersion;
             m_unread.remove(key);
             m_reachToUpdate.insert(coord);
@@ -682,12 +788,18 @@ void Document::removeContainersOfOthers(BundleSave& save, const std::set<TileCoo
 bool Document::saveBundle(const QString& path, bool finalize)
 {
     finishSaving();
-    const std::shared_ptr<Saving> saving = prepareSave(path, finalize);
-    if (!saving) {
-        return false;
-    }
-    saving->write();
-    return completeSave(*saving);
+    m_madeRoom = false;
+    do {
+        const std::shared_ptr<Saving> saving = prepareSave(path, finalize);
+        if (!saving) {
+            return false;
+        }
+        saving->write();
+        if (completeSave(*saving)) {
+            return true;
+        }
+    } while (m_madeRoom);  // sooner or later, there are no old versions left
+    return false;
 }
 
 bool Document::canStartSaving()
@@ -701,6 +813,7 @@ QFuture<void> Document::startSaving(const QString& path)
     if (!canStartSaving()) {
         return {};
     }
+    m_madeRoom = false;
     // Everything else that could be copied from another place needs saveBundle()
     Q_ASSERT(m_bundlePath.isEmpty() || QDir::cleanPath(m_bundlePath) == QDir::cleanPath(path));
     m_saving = prepareSave(path, false);
@@ -1012,6 +1125,7 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
         // Last, for programs that read the folder while it is being changed
         save.write(QLatin1String(NotebookFile::kName),
                    [file = mainFile(listedTiles)] { return NotebookFile::toData(file.toJson()); });
+        saving->mainRevision = m_revision;
         save.remove(QLatin1String(NotebookFile::kOldName));
     }
     if (!m_temporary) {
@@ -1020,6 +1134,11 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
         if (!newPlace && !saving->upgrading && saving->view == m_savedView) {
             saving->view = {};
         }
+    }
+    
+    saving->hasList = true;
+    if (!newPlace) {
+        setHistory(*saving);
     }
     
     // From now on, all of this counts as saved
@@ -1041,8 +1160,17 @@ bool Document::completeSave(const Saving& saving)
         m_oldCopy = saving.oldCopy;
     }
     m_saveProblem = saving.problem;
+    m_madeRoom = saving.madeRoom;
     if (!saving.ok) {
         qWarning() << "Cannot save bundle" << saving.path;
+        if (!saving.newPlace) {  // some of it may be there all the same
+            for (const Saving::Container& container : saving.containers) {
+                if (const auto it = m_onDisk.find(container.key); it != m_onDisk.end() && container.snapshot) {
+                    it->attempted = container.snapshot->fileState().revision;
+                }
+            }
+            m_onDisk[QString()].attempted = saving.mainRevision;
+        }
         m_bundlePath = saving.oldPath;
         modified = modified || saving.modified;
         m_listChanged = m_listChanged || saving.listChanged;
@@ -1076,10 +1204,19 @@ bool Document::completeSave(const Saving& saving)
         m_writtenHeader = saving.header;
         m_oldFormat = false;
     }
-    takeSaved(saving);
-    for (const QString& file : saving.unusedPdfs) {
-        QFile::remove(saving.path + QLatin1Char('/') + file);  // a leftover at worst
+    if (saving.newPlace) {
+        m_onDisk.clear();
     }
+    if (saving.wroteMain) {
+        m_onDisk.insert(QString(), {saving.mainStamp, saving.mainRevision, {}});
+    }
+    for (const QString& uuid : saving.deletedPages) {
+        m_onDisk.remove(uuid);
+    }
+    for (const TileCoord& coord : saving.deletedTiles) {
+        m_onDisk.remove(tileKey(coord));
+    }
+    takeSaved(saving);
     if (saving.newPlace && !saving.oldPath.isEmpty()) {
         restoreSavedVersions(saving.oldPath);  // the original stays as it was saved
     } else {

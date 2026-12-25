@@ -284,6 +284,7 @@ ContainerFile ContainerFile::read(const ContainerRequest& request)
     ContainerFile out;
     const QString stem = request.pathStem().mid(request.bundlePath.size() + 1);
     QFile file(BundleSave::currentPath(request.bundlePath, stem + QStringLiteral(".json")));
+    out.stamp = NotebookIndex::Stamp::of(file.fileName());
     if (!file.open(QIODevice::ReadOnly)) {
         if (file.exists()) {
             out.status = Status::Broken;

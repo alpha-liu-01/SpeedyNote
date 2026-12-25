@@ -742,9 +742,8 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
     note.content = "";
     
     // Save note file
-    QString filePath = notesDir + "/" + noteId + ".md";
-    if (!note.saveToFile(filePath)) {
-        qWarning() << "createMarkdownNoteForSlot: Failed to create note file:" << filePath;
+    if (!document()->saveNote(note)) {
+        qWarning() << "createMarkdownNoteForSlot: Failed to create note file:" << noteId;
         m_host.warnUser(QCoreApplication::translate("DocumentViewport", "Failed to create note file. Check disk space and permissions."));
         return;
     }

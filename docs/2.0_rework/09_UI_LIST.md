@@ -65,6 +65,7 @@ them can be a new object type, added at any time after
 | Settings | 13 tabs: Features, Button Mapping, Keyboard Shortcuts, Mouse Dial Control, Page, Tools, Shortcuts, Theme, About, Cache, Language, Stylus, Compatibility | Too many, overlapping, desktop layout | About five pages: Pen and touch, Canvas, Appearance, Notebooks and sync, About. With search. | |
 | Mouse Dial, Button Mapping | Two tabs | Who still uses them? | Merge into Shortcuts, or drop | |
 | Notebook settings | Dialog | — | A sheet | |
+| History (new in alpha2) | Dialog: versions of a page or the notebook, with preview | — | A sheet | |
 | Dialogs for batch export, import, copying pages | A window each | — | Sheets ([04 §6](04_UI_AND_PLATFORM.md#6-one-window)) | |
 | Keyboard shortcuts | About 90, all adjustable | — | Keep | |
 | Debug displays (F10, F12) | Overlays | — | Keep, bug reports need it | |

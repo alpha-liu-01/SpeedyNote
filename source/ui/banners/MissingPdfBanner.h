@@ -47,6 +47,11 @@ public:
     void setSaveProblem(const QString& text);
     
     /**
+     * @brief Say that a save replaced what somebody else had changed.
+     */
+    void setChangedElsewhere();
+    
+    /**
      * @brief Show the banner with slide-in animation.
      */
     void showAnimated();
@@ -78,6 +83,9 @@ signals:
     /// Emitted when the user wants a copy that can be changed.
     void saveCopyClicked();
     
+    /// Emitted when the user wants to see the earlier versions.
+    void historyClicked();
+    
     /**
      * @brief Emitted when user clicks "Dismiss" button.
      */
@@ -97,7 +105,8 @@ private:
     QPushButton* m_locateButton;
     QPushButton* m_dismissButton;
     
-    bool m_readOnly = false;
+    enum class Offers { Sources, Copy, History };
+    Offers m_offers = Offers::Sources;
     
     QPropertyAnimation* m_animation;
     int m_slideOffset = 0;  // For slide animation (negative = hidden above)

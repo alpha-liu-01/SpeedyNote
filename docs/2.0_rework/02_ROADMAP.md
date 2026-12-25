@@ -104,8 +104,8 @@ guards it.
 
 It looks the same as alpha1. What it gives users: nothing gets lost.
 
-- **S0 and S1**: safe saves and bundle format v4 (done, [specification](../FORMAT_V4.md)), then
-  version history ([06 §2](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4)). **O(1) writes:** in 1.x
+- **S0 and S1**: safe saves and bundle format v4 ([specification](../FORMAT_V4.md)), and
+  version history ([06 §2](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4)) (done). **O(1) writes:** in 1.x
   every save rewrites the whole manifest (about 700 KB for a 3,650-page notebook); now a stroke
   writes its page only. v4 settles the container, not the content: apps keep what they don't know, so new text,
   shapes, templates and annotations can come later without a v5.
@@ -117,7 +117,7 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   change, has the one undo history, and decides which pages stay in memory. **Five features need
   this one piece:** autosave, two views of one notebook, applying changes from sync, OCR, and
   extensions.
-- **F1**: autosave and recovery after a crash.
+- **F1**: autosave and recovery after a crash (done). At most the last seconds are lost.
 - **E1**: complete PDF export. Text boxes and all other objects are in the PDF (#383, done), and
   edgeless notebooks can be exported too (#398, to do).
 - **Edgeless canvases across tile borders**: a line that crosses a border is one line for the

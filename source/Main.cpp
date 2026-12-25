@@ -17,6 +17,7 @@
 #include <algorithm>
 
 #include "core/DeviceStore.h"
+#include "core/StorageCare.h"
 #include "core/DocumentManager.h"
 #include "MainWindow.h"
 #include "pdf/PdfTileCache.h"
@@ -649,6 +650,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "core/NotebookIndexTests.h"
 #include "core/DocumentSessionTests.h"
 #include "core/AutoSaveTests.h"
+#include "core/NotebookHistoryTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
@@ -1095,6 +1097,8 @@ static int runTests(const QString& testType)
         success = CanvasWidgetsTests::runAllTests();
     } else if (testType == "autosave") {
         success = AutoSaveTests::runAllTests();
+    } else if (testType == "notebook-history") {
+        success = NotebookHistoryTests::runAllTests();
     } else if (testType == "document-session") {
         success = DocumentSessionTests::runAllTests();
     } else if (testType == "notebook-index") {
@@ -1531,6 +1535,8 @@ int main(int argc, char* argv[])
             testToRun = "canvas-choice";
         } else if (arg == "--test-canvas-widgets") {
             testToRun = "canvas-widgets";
+        } else if (arg == "--test-notebook-history") {
+            testToRun = "notebook-history";
         } else if (arg == "--test-autosave") {
             testToRun = "autosave";
         } else if (arg == "--test-document-session") {
@@ -1698,6 +1704,7 @@ int main(int argc, char* argv[])
         inputFileWasInSession = (sessionTabs.size() < sizeBefore);
     }
 
+    DocumentManager::recoverLeftovers();
     DocumentManager::findUnnamed();
 
     // ========== Launch Application ==========
@@ -1804,15 +1811,7 @@ int main(int argc, char* argv[])
         registerLauncherWithPlatform(launcher);
     }
 
-    // Old copies of upgraded notebooks that are inside the app. Not while it starts.
-    QTimer::singleShot(20000, &app, [] {
-        QThread* cleaner = QThread::create([] { DeviceStore::removeExpiredCopies(); });
-        QObject::connect(cleaner, &QThread::finished, cleaner, &QObject::deleteLater);
-        cleaner->start(QThread::LowPriority);
-        // Few files; the app doesn't quit in the middle of it
-        QObject::connect(qApp, &QCoreApplication::aboutToQuit, cleaner, [cleaner] { cleaner->wait(); },
-                         Qt::DirectConnection);
-    });
+    StorageCare::start();
 
     int exitCode = app.exec();
 

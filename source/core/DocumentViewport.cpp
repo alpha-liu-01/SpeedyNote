@@ -344,6 +344,7 @@ void DocumentViewport::setDocument(Document* doc)
     
     m_readOnlyDismissed = false;
     m_saveProblem.clear();
+    m_changedElsewhere = false;
     if (isReadOnly()) {
         setCurrentTool(ToolType::Pan);
     }
@@ -490,6 +491,11 @@ DocumentViewport::PdfWarning DocumentViewport::pdfWarning() const
         w.saveProblem = m_saveProblem;
         return w;
     }
+    if (m_changedElsewhere) {
+        w.visible = true;
+        w.changedElsewhere = true;
+        return w;
+    }
     if (isReadOnly() && !m_readOnlyDismissed) {
         w.visible = true;
         w.offersCopy = m_document->readOnly() != Document::ReadOnly::NewerVersion;
@@ -529,6 +535,15 @@ void DocumentViewport::setSaveProblem(const QString& text)
     }
 }
 
+void DocumentViewport::setChangedElsewhere(bool changed)
+{
+    if (m_changedElsewhere != changed) {
+        m_changedElsewhere = changed;
+        emit pdfWarningChanged();
+        emit topBannerReserveChanged();
+    }
+}
+
 void DocumentViewport::readOnlyChanged()
 {
     m_readOnlyDismissed = false;
@@ -540,6 +555,10 @@ void DocumentViewport::readOnlyChanged()
 
 void DocumentViewport::dismissPdfSourceWarning()
 {
+    if (m_changedElsewhere) {
+        setChangedElsewhere(false);
+        return;
+    }
     if (isReadOnly() && !m_readOnlyDismissed) {
         m_readOnlyDismissed = true;
         emit pdfWarningChanged();  // the one about PDFs may be next

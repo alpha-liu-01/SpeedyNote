@@ -9,6 +9,7 @@
 #include "ContainerFile.h"
 #include "DeviceStore.h"
 #include "NotebookFile.h"
+#include "NotebookHistory.h"
 #include "Page.h"
 
 #include "../objects/LinkObject.h"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace {
@@ -354,6 +356,11 @@ void IndexCleanup::run(const std::atomic_bool& cancelled)
     // clean up.
     const QDir folder(check.bundlePath + QLatin1Char('/') + kImages);
     const QStringList images = folder.entryList(QDir::Files);
+    // Earlier versions of a page may still need them
+    std::optional<NotebookHistory> history;
+    if (!check.notebookId.isEmpty()) {
+        history.emplace(check.notebookId, check.bundlePath);
+    }
     for (const QString& image : images) {
         if (cancelled) {
             return;
@@ -362,6 +369,7 @@ void IndexCleanup::run(const std::atomic_bool& cancelled)
         if (!inUse.contains(kImages + image)
             && std::none_of(setAside.cbegin(), setAside.cend(),
                             [&](const QByteArray& data) { return data.contains(name); })
+            && (!history || history->keep(kImages + image))
             && QFile::remove(folder.filePath(image))) {
             ++deleted;
         }

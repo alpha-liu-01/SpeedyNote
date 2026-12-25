@@ -209,6 +209,7 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/
 | `export-pdf`  | Export notebooks to PDF format     |
 | `export-snbx` | Export notebooks to .snbx packages |
 | `import`      | Import .snbx packages as notebooks |
+| `history`     | List or restore earlier versions of a notebook |
 
 ### Export to PDF
 
@@ -300,9 +301,28 @@ speedynote import ~/Backup/ -d ~/Notes/ --recursive --add-to-library
 
 > **Note:** On Android, imported notebooks are automatically added to the library. On desktop, use `--add-to-library` to make them appear in the launcher timeline.
 
+### History
+
+SpeedyNote keeps earlier versions of your notebooks on the device you write on. They are in the app under **History...**, and here:
+
+```bash
+# List the versions of a notebook, or of its third page
+speedynote history ~/Notes/Physics.snb
+speedynote history ~/Notes/Physics.snb --page 3
+
+# Go back to one of them (close SpeedyNote first)
+speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
+```
+
+| Option             | Description                                                |
+| ------------------ | ---------------------------------------------------------- |
+| `--page <page>`    | Only this page: its number, or its id if it was deleted    |
+| `--restore <time>` | Go back to the version of this time, as in the list        |
+| `--json`           | Output results as JSON                                     |
+
 ### Common Options
 
-These options work with all commands:
+These options work with the export and import commands:
 
 | Option          | Description                            |
 | --------------- | -------------------------------------- |

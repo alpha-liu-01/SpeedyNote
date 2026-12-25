@@ -58,6 +58,7 @@
 class BundleSave;
 class PageSnapshot;
 class ImageObject;
+class MarkdownNote;
 
 // ============================================================================
 // LayerDefinition - Layer metadata for edgeless mode manifest (Phase 5.6)
@@ -577,6 +578,10 @@ public:
     bool takeAsset(const QString& file, const QString& source,
                    const std::optional<QByteArray>& data = {});
     
+    /// Writes a linked note into the notebook. False if there is no folder for it yet,
+    /// or it can't be written.
+    bool saveNote(const MarkdownNote& note);
+    
     /**
      * @brief Delete a markdown note file from the notes directory.
      * @param noteId The note UUID (filename without .md extension).
@@ -817,8 +822,19 @@ public:
     bool finishSaving();
     /// Of the last save.
     SaveProblem saveProblem() const { return m_saveProblem; }
+    /// It failed as the disk was full, but then old versions were deleted (StorageCare).
+    /// It may work now.
+    bool madeRoom() const { return m_madeRoom; }
     /// Unloads what had to wait for a save, unless somebody needs it again.
     void evictWaiting();
+    
+    /// How many files somebody else had changed since they were read here, and which a
+    /// save replaced. What they had is in the history (Kind::Elsewhere).
+    int changedElsewhere() const { return m_changedElsewhere; }
+    void forgetChangedElsewhere() { m_changedElsewhere = 0; }
+    
+    /// When it was read from its folder, ms since 1970. See NotebookHistory::Before.
+    qint64 openedAt() const { return m_openedAt; }
     
     /**
      * @brief Load a document from a bundle (tiles lazy-loaded).
@@ -2303,6 +2319,7 @@ private:
     std::shared_ptr<Saving> m_saving;  ///< Being written by another thread
     QFuture<void> m_savingDone;
     SaveProblem m_saveProblem = SaveProblem::None;
+    bool m_madeRoom = false;
     QSet<QString> m_leaving;           ///< Keys of containers, see evictWaiting()
     QHash<QString, QString> m_placedPdfs;  ///< Source id -> path for which relativePath is right
     QSet<QString> m_ocrToSave;         ///< Keys, as soon as m_saving is done
@@ -2317,6 +2334,8 @@ private:
     /// @p forOldFormat: see PageSnapshot
     bool addTile(Saving& saving, TileCoord coord, const QString& oldBundlePath, bool forOldFormat = false);
     void takeSaved(const Saving& saving);
+    /// Before saving.write(): what it has to know for the history.
+    void setHistory(Saving& saving) const;
     void noteTileListed(TileCoord coord);
     /// Sees to it that nothing is lost when it is unloaded.
     bool mayLeaveMemory(const QString& key, bool dirty);
@@ -2335,6 +2354,20 @@ private:
     static void copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem);
     static void removeContainer(BundleSave& save, const QString& stem);
     void removeContainersOfOthers(BundleSave& save, const std::set<TileCoord>& tiles) const;
+
+    // ===== Earlier versions (see NotebookHistory) =====
+    /// A file of the notebook as it was read or written here last.
+    struct OnDisk {
+        NotebookIndex::Stamp stamp;
+        Revision revision;
+        Revision attempted;  ///< Of a save that failed, perhaps halfway
+    };
+    /// By key, those that have been in memory. The main file has none.
+    mutable QHash<QString, OnDisk> m_onDisk;
+    qint64 m_openedAt = 0;
+    std::shared_ptr<void> m_openedVersion;  ///< Keeps it in the history
+    void changeNote(const QString& noteId, const std::function<void(const QString& path)>& change);
+    int m_changedElsewhere = 0;
 
     // ===== The main file (see NotebookFile) =====
     /// The whole file, with a new revision. toJson() is the part without the lists.

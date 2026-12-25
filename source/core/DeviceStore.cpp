@@ -15,6 +15,7 @@
 #include <QRecursiveMutex>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QUuid>
 
 namespace {
@@ -70,6 +71,54 @@ QString placeFile(const QString& folder)
     return folder + QStringLiteral("/place.json");
 }
 
+/// place.json for a notebook that is there.
+QJsonObject placeOf(const QString& bundlePath)
+{
+    const QString place = cleanPlace(bundlePath);
+    QString there = place;
+    while (!QFileInfo::exists(there) && QFileInfo(there).path() != there) {
+        there = QFileInfo(there).path();  // it is only about to be saved
+    }
+    return {{QStringLiteral("path"), place},
+            {QStringLiteral("disk"), QStorageInfo(there).rootPath()},
+            {QStringLiteral("home"), QDir::homePath()}};
+}
+
+QString pathOf(const QJsonObject& place)
+{
+    const QString path = place.value(QStringLiteral("path")).toString();
+    // With an update, iOS gives the app a new folder
+    const QString home = place.value(QStringLiteral("home")).toString();
+    if (!home.isEmpty() && path.startsWith(home + QLatin1Char('/')) && !QFileInfo::exists(path)) {
+        return QDir::homePath() + path.mid(home.size());
+    }
+    return path;
+}
+
+enum class Presence { There, Gone, Unknown };
+
+/// Whether there is still something at that place.
+Presence presenceOf(const QJsonObject& place)
+{
+    const QString path = pathOf(place);
+    if (path.isEmpty()) {
+        return Presence::Gone;
+    }
+    if (QFileInfo::exists(path)) {
+        return Presence::There;
+    }
+    QString above = path;
+    while (!QFileInfo::exists(above)) {
+        const QString next = QFileInfo(above).path();
+        if (next == above) {
+            return Presence::Unknown;  // a drive letter, or a computer in the network
+        }
+        above = next;
+    }
+    const QString disk = place.value(QStringLiteral("disk")).toString();
+    return disk.isEmpty() || QStorageInfo(above).rootPath() == disk ? Presence::Gone : Presence::Unknown;
+}
+
 } // namespace
 
 namespace DeviceStore {
@@ -120,16 +169,17 @@ QString folder(const QString& notebookId, const QString& bundlePath, bool create
     const QStringList others = QDir(all).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& name : others) {
         const QString other = all + QLatin1Char('/') + name;
-        const QString otherPlace = readJson(placeFile(other)).value(QStringLiteral("path")).toString();
-        if (!QFileInfo::exists(otherPlace) && QDir().rename(other, path)) {
-            writeJson(placeFile(path), {{QStringLiteral("path"), place}});
+        // Also if its drive isn't there: it may be the same one with another letter
+        const QString otherPlace = pathOf(readJson(placeFile(other)));
+        if ((otherPlace == place || !QFileInfo::exists(otherPlace)) && QDir().rename(other, path)) {
+            writeJson(placeFile(path), placeOf(place));
             return path;
         }
     }
     if (!create) {
         return {};
     }
-    if (!QDir().mkpath(path) || !writeJson(placeFile(path), {{QStringLiteral("path"), place}})) {
+    if (!QDir().mkpath(path) || !writeJson(placeFile(path), placeOf(place))) {
         return {};
     }
     return path;
@@ -182,7 +232,7 @@ void moved(const QString& notebookId, const QString& from, const QString& to)
     }
     QDir(target).removeRecursively();  // of a notebook that was there before
     if (QDir().rename(source, target)) {
-        writeJson(placeFile(target), {{QStringLiteral("path"), cleanPlace(to)}});
+        writeJson(placeFile(target), placeOf(to));
     } else {
         qWarning() << "DeviceStore: cannot move" << source << "to" << target;
     }
@@ -211,27 +261,65 @@ QString oldCopy(const QString& notebookId, const QString& bundlePath)
     return names.isEmpty() ? QString() : copies.filePath(names.last());
 }
 
-void removeExpiredCopies()
+QStringList allFolders()
 {
-    // Without the lock, as deleting may take a while
-    const QDateTime limit = QDateTime::currentDateTime().addDays(-kOldCopyDays);
+    QStringList folders;
     const QDir all(root());
     const QStringList ids = all.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& id : ids) {
         const QDir places(all.filePath(id));
         const QStringList names = places.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString& name : names) {
-            const QDir copies(places.filePath(name) + QLatin1Char('/') + QLatin1String(kOldCopyFolder));
-            const QFileInfoList found = copies.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-            for (const QFileInfo& copy : found) {
-                // The folder's own time is when it was made
-                if (copy.lastModified() < limit) {
-                    QDir(copy.filePath()).removeRecursively();
-                }
+            folders.append(places.filePath(name));
+        }
+    }
+    return folders;
+}
+
+void removeGone(qint64 now)
+{
+    const QString kSince = QStringLiteral("missing_since");
+    const QStringList folders = allFolders();
+    for (const QString& folder : folders) {
+        // Without the lock: a drive in the network may take its time to answer
+        const Presence presence = presenceOf(readJson(placeFile(folder)));
+        const QMutexLocker lock(&s_mutex);
+        QJsonObject place = readJson(placeFile(folder));
+        const qint64 since = place.value(kSince).toInteger();
+        if (presence != Presence::Gone) {
+            if (since != 0) {
+                place.remove(kSince);
+                writeJson(placeFile(folder), place);
             }
-            if (!found.isEmpty()) {
-                QDir().rmdir(copies.path());
+        } else if (since == 0 || since > now) {  // the clock was set back
+            if (QFileInfo::exists(folder)) {
+                place[kSince] = now;
+                writeJson(placeFile(folder), place);
             }
+        } else if (now - since >= qint64(kGoneDays) * 24 * 60 * 60 * 1000
+                   && presenceOf(place) == Presence::Gone) {
+            QDir(folder).removeRecursively();
+            QDir().rmdir(QFileInfo(folder).path());  // only if nothing else is in it
+        }
+    }
+}
+
+void removeExpiredCopies()
+{
+    // Without the lock, as deleting may take a while
+    const QDateTime limit = QDateTime::currentDateTime().addDays(-kOldCopyDays);
+    const QStringList folders = allFolders();
+    for (const QString& folder : folders) {
+        const QDir copies(folder + QLatin1Char('/') + QLatin1String(kOldCopyFolder));
+        const QFileInfoList found = copies.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo& copy : found) {
+            // The folder's own time is when it was made
+            if (copy.lastModified() < limit) {
+                QDir(copy.filePath()).removeRecursively();
+            }
+        }
+        if (!found.isEmpty()) {
+            QDir().rmdir(copies.path());
         }
     }
 }

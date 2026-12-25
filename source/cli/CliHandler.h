@@ -56,6 +56,9 @@ int handleExportSnbx(const QCommandLineParser& parser);
  */
 int handleImport(const QCommandLineParser& parser);
 
+/// Lists or restores earlier versions of a notebook (NotebookHistory).
+int handleHistory(const QCommandLineParser& parser);
+
 /**
  * @brief Determine the output mode from parser options.
  * 

@@ -991,6 +991,8 @@ set(CORE_SOURCES
     source/core/Revision.cpp
     source/core/ContainerFile.cpp
     source/core/PageSnapshot.cpp
+    source/core/NotebookHistory.cpp
+    source/core/StorageCare.cpp
     source/core/TileReach.cpp
     source/core/NotebookIndex.cpp
     source/core/IndexReader.cpp
@@ -1090,6 +1092,7 @@ set(UI_SOURCES
     # Core UI
     source/ui/TabManager.cpp
     source/ui/DebugOverlay.cpp
+    source/ui/NotebookPreview.cpp
     source/ui/ToolbarButtons.cpp
     source/ui/NavigationBar.cpp
     source/ui/Toolbar.cpp
@@ -1221,6 +1224,7 @@ if(NOT ANDROID AND NOT IOS AND NOT OHOS)
         source/cli/CliParser.cpp
         source/cli/CliProgress.cpp
         source/cli/CliHandler.cpp
+        source/cli/CliHistory.cpp
         source/cli/CliSignal.cpp
         source/ui/dialogs/BatchImportDialog.cpp  # Desktop-only batch import dialog
     )
@@ -1328,6 +1332,7 @@ set(APP_SOURCES
     source/ui/dialogs/CopyPagesToDocDialog.cpp
     source/ui/dialogs/BatchExportDialog.cpp
     source/ui/dialogs/NotebookUpgradeDialog.cpp
+    source/ui/dialogs/HistoryDialog.cpp
     source/ui/dialogs/ExportResultsDialog.cpp
     source/ui/dialogs/DocumentSettingsDialog.cpp
     source/text/MarkdownNoteEntry.cpp

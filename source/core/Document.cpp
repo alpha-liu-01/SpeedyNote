@@ -19,7 +19,9 @@
 #include "BundleAssets.h"
 #include "BundleSave.h"
 #include "DeviceStore.h"
+#include "MarkdownNote.h"
 #include "NotebookFile.h"
+#include "NotebookHistory.h"
 #include "UnknownFields.h"
 #include <QSettings>
 #include <QtConcurrent>
@@ -1823,6 +1825,7 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
         // File doesn't exist - check if we can synthesize a pristine PDF page
         auto pdfIt = m_pagePdfIndex.find(uuid);
         if (pdfIt != m_pagePdfIndex.end()) {
+            m_onDisk.insert(uuid, {});
             // Synthesize pristine PDF page from manifest metadata
             auto page = std::make_unique<Page>();
             page->uuid = uuid;
@@ -1875,6 +1878,7 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
     }
     
     m_unread.remove(uuid);
+    m_onDisk.insert(uuid, {file.stamp, Revision::read(file.json), {}});
     auto page = Page::fromJson(file.json, std::move(file.layers));
     if (!page) {
         qWarning() << "Cannot load page: Page::fromJson failed";
@@ -3743,6 +3747,7 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
     const QString key = tileKey(coord);
     std::unique_ptr<Page> tile;
     if (file.status == ContainerFile::Status::Ok) {
+        m_onDisk.insert(key, {file.stamp, Revision::read(file.json), {}});
         tile = tileFromFile(std::move(file));
     }
     if (!tile) {
@@ -4170,18 +4175,41 @@ QString Document::notesPath() const
     return notes;
 }
 
-bool Document::deleteNoteFile(const QString& noteId)
+void Document::changeNote(const QString& noteId, const std::function<void(const QString& path)>& change)
 {
-    QString notes = notesPath();
-    if (notes.isEmpty()) {
+    const QString file = BundleAssets::note(noteId);
+    std::optional<NotebookHistory> history;
+    if (!m_temporary) {
+        history.emplace(id, m_bundlePath);
+        history->replacing({file}, {m_openedAt, {}});
+    }
+    change(m_bundlePath + QLatin1Char('/') + file);
+    if (history) {
+        history->replaced();
+    }
+}
+
+bool Document::saveNote(const MarkdownNote& note)
+{
+    if (notesPath().isEmpty() || isReadOnly() || BundleAssets::note(note.id).isEmpty()) {
         return false;
     }
-    
-    QString filePath = notes + "/" + noteId + ".md";
-    if (QFile::exists(filePath)) {
-        return QFile::remove(filePath);
+    bool saved = false;
+    changeNote(note.id, [&](const QString& path) { saved = note.saveToFile(path); });
+    return saved;
+}
+
+bool Document::deleteNoteFile(const QString& noteId)
+{
+    if (notesPath().isEmpty() || BundleAssets::note(noteId).isEmpty()) {
+        return false;
     }
-    return true;  // File didn't exist, consider it successfully "deleted"
+    if (!QFile::exists(m_bundlePath + QLatin1Char('/') + BundleAssets::note(noteId))) {
+        return true;
+    }
+    bool removed = false;
+    changeNote(noteId, [&](const QString& path) { removed = QFile::remove(path); });
+    return removed;
 }
 
 // =============================================================================
@@ -4405,6 +4433,8 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path, QString* err
     IndexWork::stop(path);
     // A save that was interrupted after it was complete still counts
     const bool settled = BundleSave::finish(path);
+    const qint64 openedAt = QDateTime::currentMSecsSinceEpoch();
+    const NotebookIndex::Stamp stamp = NotebookIndex::Stamp::of(NotebookFile::currentPath(path));
     const NotebookFile::Contents contents = NotebookFile::read(path);
     if (!contents.ok()) {
         qWarning() << "Cannot open" << path << contents.error;
@@ -4430,6 +4460,9 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path, QString* err
     }
     
     doc->readLists(contents.json);
+    doc->m_openedAt = openedAt;
+    doc->m_openedVersion = std::make_shared<NotebookHistory::Pin>(doc->id, openedAt);
+    doc->m_onDisk.insert(QString(), {stamp, doc->m_revision, {}});
     
     // What this device knows about it. 1.x has that in the notebook itself, and may
     // have been used since.

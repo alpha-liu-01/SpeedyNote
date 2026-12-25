@@ -6,6 +6,8 @@
 
 #include "MarkdownNote.h"
 
+#include "../platform/BundleFile.h"
+
 #include <QCoreApplication>  // For translate()
 #include <QDebug>
 #include <QFile>
@@ -20,7 +22,8 @@
 
 bool MarkdownNote::saveToFile(const QString& filePath) const
 {
-    QFile file(filePath);
+    BundleFile file(filePath);
+    file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         qWarning() << "MarkdownNote::saveToFile: Failed to open file for writing:" << filePath;
         return false;
@@ -45,8 +48,9 @@ bool MarkdownNote::saveToFile(const QString& filePath) const
     
     // Write content
     out << content;
+    out.flush();
     
-    return true;
+    return out.status() == QTextStream::Ok && file.commit();
 }
 
 MarkdownNote MarkdownNote::loadFromFile(const QString& filePath)

@@ -49,6 +49,13 @@ public:
     /// Missing files are fine.
     void remove(const QString& file);
 
+    /// All files that were named so far.
+    QStringList files() const;
+
+    /// Called by commit() when all new files are ready, with those that are about to be
+    /// replaced, removed or made.
+    void setBeforeReplacing(std::function<void(const QStringList& files)> call) { m_beforeReplacing = std::move(call); }
+
     /**
      * @brief Makes the changes. Once.
      *
@@ -96,4 +103,5 @@ private:
     QString m_bundle;
     std::vector<NewFile> m_files;
     QStringList m_removed;
+    std::function<void(const QStringList&)> m_beforeReplacing;
 };

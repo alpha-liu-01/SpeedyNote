@@ -33,7 +33,8 @@ bool isCliMode(int argc, char* argv[])
     // Check for known commands
     if (std::strcmp(arg1, "export-pdf") == 0 ||
         std::strcmp(arg1, "export-snbx") == 0 ||
-        std::strcmp(arg1, "import") == 0) {
+        std::strcmp(arg1, "import") == 0 ||
+        std::strcmp(arg1, "history") == 0) {
         return true;
     }
     
@@ -67,6 +68,9 @@ Command parseCommand(int argc, char* argv[])
     if (std::strcmp(arg1, "import") == 0) {
         return Command::Import;
     }
+    if (std::strcmp(arg1, "history") == 0) {
+        return Command::History;
+    }
     
     // Check for global flags
     if (std::strcmp(arg1, "--help") == 0 || std::strcmp(arg1, "-h") == 0) {
@@ -85,6 +89,7 @@ QString commandName(Command cmd)
         case Command::ExportPdf:  return QStringLiteral("export-pdf");
         case Command::ExportSnbx: return QStringLiteral("export-snbx");
         case Command::Import:     return QStringLiteral("import");
+        case Command::History:    return QStringLiteral("history");
         case Command::Help:       return QStringLiteral("help");
         case Command::Version:    return QStringLiteral("version");
         default:                  return QString();
@@ -226,6 +231,27 @@ void setupParser(QCommandLineParser& parser, Command cmd)
                 QCoreApplication::translate("CLI", "Preview without creating files")));
             break;
             
+        case Command::History:
+            parser.addPositionalArgument(
+                QStringLiteral("notebook"),
+                QCoreApplication::translate("CLI", "The notebook (.snb folder)"),
+                QStringLiteral("<notebook>"));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("page"),
+                QCoreApplication::translate("CLI", "Only this page: its number, or its id if it was deleted"),
+                QStringLiteral("page")));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("restore"),
+                QCoreApplication::translate("CLI", "Go back to the version of this time, as in the list"),
+                QStringLiteral("time")));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("json"),
+                QCoreApplication::translate("CLI", "Output results as JSON")));
+            break;
+            
         case Command::Import:
             parser.addPositionalArgument(
                 QStringLiteral("input"),
@@ -292,6 +318,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  export-pdf      Export notebooks to PDF format\n"
             "  export-snbx     Export notebooks to .snbx packages (portable backup)\n"
             "  import          Import .snbx packages as notebooks\n"
+            "  history         List or restore earlier versions of a notebook\n"
             "  (no command)    Launch GUI application\n"
             "\n"
             "GLOBAL OPTIONS:\n"
@@ -459,6 +486,30 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "\n"
             "NOTE: On Android, imported notebooks are automatically added to the library.\n"
             "      On desktop, use --add-to-library to make them appear in the launcher.\n");
+    } else if (cmd == Command::History) {
+        out << QCoreApplication::translate("CLI",
+            "Usage: speedynote history [OPTIONS] <notebook>\n"
+            "\n"
+            "List the earlier versions of a notebook that this device has, or go back to one.\n"
+            "\n"
+            "ARGUMENTS:\n"
+            "  <notebook>              The notebook (.snb folder)\n"
+            "\n"
+            "OPTIONS:\n"
+            "  --page <page>           Only this page: its number, or its id if it was deleted\n"
+            "  --restore <time>        Go back to the version of this time, as in the list\n"
+            "  --json                  Output results as JSON\n"
+            "  -h, --help              Show this help\n"
+            "\n"
+            "EXAMPLES:\n"
+            "  # What is there?\n"
+            "  speedynote history ~/Notes/Physics.snb\n"
+            "\n"
+            "  # Page 3 as it was at that time. The rest stays.\n"
+            "  speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05\n"
+            "\n"
+            "NOTE: Close SpeedyNote before you restore something. What the notebook has now\n"
+            "      stays in the history.\n");
     } else {
         // Fallback to parser's help text
         out << parser.helpText();
@@ -539,6 +590,8 @@ int run(QCoreApplication& app, int argc, char* argv[])
             return handleExportSnbx(parser);
         case Command::Import:
             return handleImport(parser);
+        case Command::History:
+            return handleHistory(parser);
         default:
             // Should not reach here - Help/Version/None handled above
             return ExitCode::InvalidArgs;

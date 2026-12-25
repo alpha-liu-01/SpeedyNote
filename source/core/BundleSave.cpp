@@ -185,6 +185,16 @@ void BundleSave::remove(const QString& file)
     m_removed.append(file);
 }
 
+QStringList BundleSave::files() const
+{
+    QStringList all = m_removed;
+    for (const NewFile& file : m_files) {
+        all.append(file.file);
+    }
+    all.removeDuplicates();
+    return all;
+}
+
 bool BundleSave::stage(const NewFile& file) const
 {
     const QString path = stagingPath(m_bundle) + QLatin1Char('/') + file.file;
@@ -235,6 +245,19 @@ bool BundleSave::commit()
         }
         files.append(file.file);
         file.make = nullptr;  // it may hold much memory
+    }
+    if (m_beforeReplacing) {
+        QStringList changing;
+        for (const QString& file : std::as_const(m_removed)) {
+            if (QFileInfo::exists(m_bundle + QLatin1Char('/') + file)) {
+                changing.append(file);
+            }
+        }
+        for (const NewFile& file : m_files) {
+            changing.append(file.file);
+        }
+        changing.removeDuplicates();
+        m_beforeReplacing(changing);
     }
     QJsonObject note;
     note[QStringLiteral("files")] = files;

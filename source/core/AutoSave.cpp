@@ -169,6 +169,10 @@ void AutoSave::finished(Document* doc)
 void AutoSave::failed(Document* doc)
 {
     const std::shared_ptr<Entry> entry = m_entries.value(doc);
+    if (doc->madeRoom()) {
+        plan(*entry, m_clock.elapsed());
+        return;
+    }
     entry->retry = entry->retry == 0 ? times.retry : std::min(2 * entry->retry, times.retryMost);
     if (entry->firstChange < 0) {
         entry->firstChange = m_clock.elapsed();
