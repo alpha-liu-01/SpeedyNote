@@ -254,6 +254,7 @@ void LinkController::syncLinkObjectBar()
             case LinkSlot::Type::Position: states[i] = LinkSlotState::Position; break;
             case LinkSlot::Type::Url:      states[i] = LinkSlotState::Url; break;
             case LinkSlot::Type::Markdown: states[i] = LinkSlotState::Markdown; break;
+            case LinkSlot::Type::Unknown:  states[i] = LinkSlotState::Unknown; break;
         }
     }
 

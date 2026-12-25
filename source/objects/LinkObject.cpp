@@ -1,4 +1,6 @@
 #include "LinkObject.h"
+#include "../core/BundleAssets.h"
+#include "../core/UnknownFields.h"
 #include <QCache>
 #include <QPainter>
 #include <QJsonArray>
@@ -14,9 +16,11 @@
 
 QJsonObject LinkSlot::toJson() const
 {
-    QJsonObject obj;
+    QJsonObject obj = unknown;
     
     switch (type) {
+        case Type::Unknown:
+            break;
         case Type::Empty:
             obj["type"] = "empty";
             break;
@@ -85,9 +89,17 @@ LinkSlot LinkSlot::fromJson(const QJsonObject& obj)
     } else if (typeStr == "markdown") {
         slot.type = Type::Markdown;
         slot.markdownNoteId = obj["noteId"].toString();
-    } else {
+    } else if (typeStr.isEmpty() || typeStr == "empty") {
         slot.type = Type::Empty;
+    } else {
+        slot.type = Type::Unknown;
+        slot.unknown = obj;
+        return slot;
     }
+    static constexpr const char* kFields[] = {
+        "type", "x", "y", "edgeless", "tileX", "tileY", "pageUuid", "targetObjectId",
+        "targetSlotIndex", "url", "noteId"};
+    slot.unknown = UnknownFields::of(obj, kFields);
     
     return slot;
 }
@@ -361,15 +373,38 @@ QJsonObject LinkObject::toJson() const
     for (int i = 0; i < SLOT_COUNT; i++) {
         slotsArray.append(linkSlots[i].toJson());
     }
+    for (const auto& slot : m_moreSlots) {
+        slotsArray.append(slot);
+    }
     obj["slots"] = slotsArray;
     
     // Omitted when empty so a standalone link icon serializes exactly as it did
     // before regions existed.
-    if (!region.isEmpty()) {
+    if (!region.isEmpty() || !region.unknown.isEmpty()) {
         obj["region"] = region.toJson();
     }
     
     return obj;
+}
+
+QStringList LinkObject::ownAssets() const
+{
+    QStringList files;
+    for (const LinkSlot& slot : linkSlots) {
+        const QString file = slot.type == LinkSlot::Type::Markdown
+            ? BundleAssets::note(slot.markdownNoteId) : QString();
+        if (!file.isEmpty()) {
+            files.append(file);
+        }
+    }
+    return files;
+}
+
+bool LinkObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "description", "iconColor", "descriptionUserEdited", "slots", "region"};
+    return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
 }
 
 void LinkObject::loadFromJson(const QJsonObject& obj)
@@ -386,6 +421,10 @@ void LinkObject::loadFromJson(const QJsonObject& obj)
     QJsonArray slotsArray = obj["slots"].toArray();
     for (int i = 0; i < SLOT_COUNT && i < slotsArray.size(); i++) {
         linkSlots[i] = LinkSlot::fromJson(slotsArray[i].toObject());
+    }
+    m_moreSlots = QJsonArray();
+    for (int i = SLOT_COUNT; i < slotsArray.size(); i++) {
+        m_moreSlots.append(slotsArray[i]);
     }
     
     if (obj.contains("region")) {

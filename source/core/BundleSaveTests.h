@@ -946,6 +946,21 @@ private:
                     was.remove(QLatin1String(key));
                     is.remove(QLatin1String(key));
                 }
+                // New: every object lists its files
+                QJsonArray objects = is.value(QStringLiteral("objects")).toArray();
+                for (int i = 0; i < objects.size(); ++i) {
+                    QJsonObject object = objects[i].toObject();
+                    const QJsonArray assets = object.take(QStringLiteral("assets")).toArray();
+                    for (const auto& file : assets) {
+                        check(QFile::exists(path + QLatin1Char('/') + file.toString()), "a file that is listed");
+                    }
+                    const QString type = object.value(QStringLiteral("type")).toString();
+                    check(type != QLatin1String("image") || assets.size() == 1, "an image has its file");
+                    objects[i] = object;
+                }
+                if (is.contains(QStringLiteral("objects"))) {
+                    is[QStringLiteral("objects")] = objects;
+                }
                 check(was == is, QStringLiteral("%1/%2 is the same").arg(name, it.key()));
             }
         }

@@ -25,6 +25,8 @@
 #include <QString>
 #include <QVector>
 
+#include "../core/UnknownFields.h"
+
 /**
  * @brief Highlight geometry attached to a LinkObject.
  *
@@ -122,6 +124,7 @@ struct HighlightRegion {
          * drag-redefine.
          */
         bool stale = false;
+        QJsonObject unknown;   ///< What a newer version stored with it
 
         bool isValid() const {
             return startBoxIndex >= 0 && endBoxIndex >= 0;
@@ -131,7 +134,7 @@ struct HighlightRegion {
         bool isUsable() const { return isValid() && !stale; }
 
         QJsonObject toJson() const {
-            QJsonObject obj;
+            QJsonObject obj = unknown;
             if (!pageUuid.isEmpty()) {
                 obj["pageUuid"] = pageUuid;
             }
@@ -157,6 +160,9 @@ struct HighlightRegion {
             range.endBoxIndex = obj["endBox"].toInt(-1);
             range.endCharIndex = obj["endChar"].toInt(-1);
             range.stale = obj["stale"].toBool(false);
+            static constexpr const char* kFields[] = {
+                "pageUuid", "source", "startBox", "startChar", "endBox", "endChar", "stale"};
+            range.unknown = UnknownFields::of(obj, kFields);
             return range;
         }
     };
@@ -176,6 +182,7 @@ struct HighlightRegion {
     QVector<QRectF> rects;
 
     SourceRange sourceRange;
+    QJsonObject unknown;   ///< What a newer version stored with it
 
     /// True when this annotation carries no highlight (standalone link icon).
     bool isEmpty() const { return rects.isEmpty(); }
@@ -208,7 +215,7 @@ struct HighlightRegion {
     }
 
     QJsonObject toJson() const {
-        QJsonObject obj;
+        QJsonObject obj = unknown;
         obj["style"] = static_cast<int>(style);
         obj["color"] = color.isValid() ? color.name(QColor::HexArgb) : QString();
 
@@ -223,7 +230,7 @@ struct HighlightRegion {
         }
         obj["rects"] = rectArray;
 
-        if (sourceRange.isValid()) {
+        if (sourceRange.isValid() || !sourceRange.unknown.isEmpty()) {
             obj["sourceRange"] = sourceRange.toJson();
         }
         return obj;
@@ -253,6 +260,8 @@ struct HighlightRegion {
         if (obj.contains("sourceRange")) {
             region.sourceRange = SourceRange::fromJson(obj["sourceRange"].toObject());
         }
+        static constexpr const char* kFields[] = {"style", "color", "rects", "sourceRange"};
+        region.unknown = UnknownFields::of(obj, kFields);
         return region;
     }
 };

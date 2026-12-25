@@ -454,6 +454,7 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
             fr.status = FileStatus::Success;
             fr.outputSize = exportResult.fileSizeBytes;
             fr.pagesProcessed = exportResult.pagesExported;
+            fr.message = exportResult.note();
             result.successCount++;
             result.totalOutputSize += exportResult.fileSizeBytes;
         } else {

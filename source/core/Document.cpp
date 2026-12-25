@@ -16,7 +16,9 @@
 #include <QImageReader>
 #include <QRegularExpression>
 #include "../platform/BundleFile.h"
+#include "BundleAssets.h"
 #include "BundleSave.h"
+#include "UnknownFields.h"
 #include <QSettings>
 #include <QtConcurrent>
 #include <cmath>
@@ -2382,47 +2384,45 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     return out;
 }
 
-void Document::copyImageAssets(Document* srcDoc, const QJsonObject& pageJson) const
+bool Document::takeAsset(const QString& file, const QString& source,
+                         const std::optional<QByteArray>& data)
 {
-    // If this document has no bundle yet (unsaved), we cannot copy files. Unsaved
-    // source images travel via the embedded base64 in the page JSON and are
-    // persisted on the next save of this document.
-    if (!srcDoc || m_bundlePath.isEmpty()) {
-        return;
+    if (!BundleAssets::isInside(file)) {
+        return false;
     }
-
-    const QString srcImagesDir = srcDoc->assetsImagePath();
-    const QString destImagesDir = assetsImagePath();
-    if (srcImagesDir.isEmpty() || destImagesDir.isEmpty()) {
-        return;
+    if (m_bundlePath.isEmpty()) {
+        if (!m_waitingAssets.contains(file)) {
+            QFile in(source);
+            if (!data && !in.open(QIODevice::ReadOnly)) {
+                return false;
+            }
+            m_waitingAssets.insert(file, data ? *data : in.readAll());
+        }
+        return true;
     }
+    if (QFile::exists(m_bundlePath + QLatin1Char('/') + file)) {
+        return true;
+    }
+    if (data) {
+        return writeBundleFile(file, *data);
+    }
+    const QString target = m_bundlePath + QLatin1Char('/') + file;
+    return QFile::exists(source) && QDir().mkpath(QFileInfo(target).absolutePath())
+        && BundleSave::copyFile(source, target);
+}
 
-    const QJsonArray objects = pageJson.value("objects").toArray();
-    bool ensuredDir = false;
-    for (const QJsonValue& v : objects) {
-        const QJsonObject obj = v.toObject();
-        if (obj.value("type").toString() != QStringLiteral("image")) {
-            continue;
+void Document::copyAssets(const Document& srcDoc, const QJsonObject& pageJson)
+{
+    const QStringList files = BundleAssets::of(pageJson);
+    for (const QString& file : files) {
+        // Missing ones were missing before. An image that isn't written yet is
+        // in the JSON itself.
+        const auto waiting = srcDoc.m_waitingAssets.constFind(file);
+        const auto data = waiting == srcDoc.m_waitingAssets.cend()
+            ? std::nullopt : std::optional<QByteArray>(*waiting);
+        if (!takeAsset(file, srcDoc.m_bundlePath + QLatin1Char('/') + file, data)) {
+            qWarning() << "Cannot copy" << file << "of" << srcDoc.m_bundlePath;
         }
-        const QString imagePath = obj.value("imagePath").toString();
-        if (imagePath.isEmpty()) {
-            continue;  // Unsaved image: carried by embedded base64.
-        }
-
-        const QString destFile = destImagesDir + "/" + imagePath;
-        if (QFile::exists(destFile)) {
-            continue;  // Already present (content-hash filenames make this deduped).
-        }
-        const QString srcFile = srcImagesDir + "/" + imagePath;
-        if (!QFile::exists(srcFile)) {
-            continue;  // Broken source reference; base64 (if present) covers it.
-        }
-
-        if (!ensuredDir) {
-            QDir().mkpath(destImagesDir);
-            ensuredDir = true;
-        }
-        QFile::copy(srcFile, destFile);
     }
 }
 
@@ -2504,55 +2504,6 @@ void Document::remapImportedPdfSource(QJsonObject& pageJson, Document* srcDoc)
         pageJson.remove("pdfSourceId");
     } else {
         pageJson["pdfSourceId"] = destId;
-    }
-}
-
-void Document::copyMarkdownNotes(Document* srcDoc, const QJsonObject& pageJson) const
-{
-    // No bundle to copy into (unsaved destination): notes cannot travel yet.
-    // Same limitation as copyImageAssets; the real UI operates on saved docs.
-    if (!srcDoc || m_bundlePath.isEmpty()) {
-        return;
-    }
-
-    // Resolve (and create) the note dirs lazily: only once a markdown slot with
-    // a real noteId is found. This keeps the common no-notes import from
-    // creating empty assets/notes dirs in either bundle (notesPath() mkpaths).
-    QString srcNotes;
-    QString destNotes;
-
-    const QJsonArray objects = pageJson.value("objects").toArray();
-    for (const QJsonValue& v : objects) {
-        const QJsonObject obj = v.toObject();
-        if (obj.value("type").toString() != QStringLiteral("link")) {
-            continue;
-        }
-        const QJsonArray slotArr = obj.value("slots").toArray();
-        for (const QJsonValue& sv : slotArr) {
-            const QJsonObject slot = sv.toObject();
-            if (slot.value("type").toString() != QStringLiteral("markdown")) {
-                continue;
-            }
-            const QString noteId = slot.value("noteId").toString();
-            if (noteId.isEmpty()) {
-                continue;
-            }
-            if (destNotes.isEmpty()) {
-                srcNotes = srcDoc->notesPath();
-                destNotes = notesPath();  // Creates assets/notes if missing.
-                if (srcNotes.isEmpty() || destNotes.isEmpty()) {
-                    return;
-                }
-            }
-            const QString destFile = destNotes + "/" + noteId + ".md";
-            if (QFile::exists(destFile)) {
-                continue;  // Dedup by id: note already present.
-            }
-            const QString srcFile = srcNotes + "/" + noteId + ".md";
-            if (QFile::exists(srcFile)) {
-                QFile::copy(srcFile, destFile);
-            }
-        }
     }
 }
 
@@ -2687,18 +2638,15 @@ PageImportResult Document::importPagesFrom(Document* srcDoc, const QStringList& 
         // imageHash; unsaved images embed base64 (recovery fallback).
         QJsonObject json = srcPage->toJson();
 
-        // Copy referenced on-disk image assets into this document's store BEFORE
-        // insertion, so restorePageFromSnapshot's loadImages() can resolve them.
-        copyImageAssets(srcDoc, json);
+        // The files it uses, BEFORE insertion, so that restorePageFromSnapshot's
+        // loadImages() finds them. Their names stay, so nothing has to point to
+        // new ones.
+        copyAssets(*srcDoc, json);
 
         // Plan B-pdf: resolve the page's PDF source into THIS document's registry
         // (dedup by identity, else register an external reference) and rewrite
         // its pdfSourceId so the copied page renders in the destination.
         remapImportedPdfSource(json, srcDoc);
-
-        // Plan B-links: copy referenced markdown notes into this bundle (dedup by
-        // id; noteId stays stable so no repoint is needed).
-        copyMarkdownNotes(srcDoc, json);
 
         // Regenerate ids so the copy is fully independent of the source (reuses
         // the page uuid pre-assigned in pass 1).
@@ -3040,7 +2988,7 @@ void Document::removeTileIfEmpty(int tx, int ty)
     Page* tile = it->second.get();
     
     // Use Page::hasContent() to check if tile has any strokes or objects
-    if (!tile->hasContent()) {
+    if (!tile->hasContent() && !tile->hasUnknown()) {
         if (m_unread.contains(tileKey(coord))) {
             // Its file has content, which could not be read. Only what was drawn
             // here meanwhile is gone.
@@ -3268,7 +3216,7 @@ int Document::bookmarkCount() const
 
 QJsonObject Document::toJson() const
 {
-    QJsonObject obj;
+    QJsonObject obj = m_unknown;
     
     // Bundle format version (integer, for forward compatibility checks)
     obj["bundle_format_version"] = BUNDLE_FORMAT_VERSION;
@@ -3305,11 +3253,13 @@ QJsonObject Document::toJson() const
     // case where pruning has reduced the registry to a single *promoted* source
     // (the original primary was deleted): its id must be preserved so its pages
     // still resolve on reload instead of getting a freshly-synthesized id.
-    const bool writeSourceList = m_pdfSources.size() > 1 || !m_pagePdfSource.empty();
+    const bool writeSourceList = m_pdfSources.size() > 1 || !m_pagePdfSource.empty()
+        || std::any_of(m_pdfSources.cbegin(), m_pdfSources.cend(),
+                       [](const PdfSource& s) { return !s.unknown.isEmpty(); });
     if (writeSourceList) {
         QJsonArray sourcesArray;
         for (const PdfSource& s : m_pdfSources) {
-            QJsonObject sObj;
+            QJsonObject sObj = s.unknown;
             sObj["id"] = s.id;
             sObj["path"] = s.path;
             if (!s.relativePath.isEmpty()) sObj["relative_path"] = s.relativePath;
@@ -3428,6 +3378,10 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
                     s.pageMap.insert(it.key().toInt(), it.value().toInt());
                 }
             }
+            static constexpr const char* kFields[] = {
+                "id", "path", "relative_path", "hash", "size", "pages", "bundled", "bundled_file",
+                "page_map"};
+            s.unknown = UnknownFields::of(sObj, kFields);
             doc->m_pdfSources.push_back(s);
         }
 
@@ -3499,6 +3453,19 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
         ? (obj["pdf_invert_dark"].toBool() ? 1 : 0) : -1;
     doc->pdfInvertIncludeImagesOverride = obj.contains("pdf_invert_include_images")
         ? (obj["pdf_invert_include_images"].toBool() ? 1 : 0) : -1;
+    
+    static constexpr const char* kFields[] = {
+        "bundle_format_version", "notebook_id", "name", "author", "created", "last_modified", "mode",
+        "pdf_path", "pdf_hash", "pdf_size", "pdf_relative_path", "pdf_sources", "pdf_primary_id",
+        "last_accessed_page", "default_background", "ocr_language", "ocr_snap_to_background",
+        "ocr_auto_recognize", "ocr_show_text", "ocr_cjk_grid_mode", "pdf_invert_dark",
+        "pdf_invert_include_images", "page_count",
+        // Added by saveBundle() and toFullJson()
+        "tile_index", "tile_size", "layers", "active_layer_index", "last_position",
+        "position_history", "page_order", "page_metadata", "pages",
+        // Of older versions, no longer written
+        "id", "format_version", "background_style", "background_color", "background_density"};
+    doc->m_unknown = UnknownFields::of(obj, kFields);
     
     // Note: Pages are NOT loaded here - call loadPagesFromJson() separately
     // or use fromFullJson() to load everything
@@ -3619,7 +3586,7 @@ QJsonArray Document::pagesToJson() const
 
 QJsonObject Document::defaultBackgroundToJson() const
 {
-    QJsonObject bg;
+    QJsonObject bg = m_backgroundUnknown;
     bg["type"] = backgroundTypeToString(defaultBackgroundType);
     bg["color"] = defaultBackgroundColor.name(QColor::HexArgb);
     bg["grid_color"] = defaultGridColor.name(QColor::HexRgb);  // Use 6-char hex (#RRGGBB) for clarity
@@ -3637,6 +3604,9 @@ QJsonObject Document::defaultBackgroundToJson() const
 
 void Document::loadDefaultBackgroundFromJson(const QJsonObject& obj)
 {
+    static constexpr const char* kFields[] = {"type", "color", "grid_color", "grid_spacing",
+                                              "line_spacing", "page_width", "page_height"};
+    m_backgroundUnknown = UnknownFields::of(obj, kFields);
     defaultBackgroundType = stringToBackgroundType(obj["type"].toString("None"));
     
     QString bgColor = obj["color"].toString("#ffffffff");
@@ -3728,15 +3698,15 @@ QByteArray Document::tileData(TileCoord coord) const
     // - layers: array of {id, strokes} (layer properties stored in manifest)
     // - objects: array of InsertedObjects (Phase O2)
     // - coord_x, coord_y: tile coordinates for debugging
-    QJsonObject tileObj;
     const Page* tile = m_tiles.at(coord).get();
+    QJsonObject tileObj = tile->unknown;
     
     if (isEdgeless()) {
         QJsonArray layersArray;
         for (int i = 0; i < tile->layerCount(); ++i) {
             const VectorLayer* layer = tile->layer(i);
-            if (layer && !layer->isEmpty()) {
-                QJsonObject layerObj;
+            if (layer && (!layer->isEmpty() || !layer->unknown.isEmpty())) {
+                QJsonObject layerObj = layer->unknown;
                 layerObj["id"] = layer->id;
                 
                 QJsonArray strokesArray;
@@ -3841,6 +3811,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
             for (const auto& saved : file.layers) {
                 if (saved->id == layerDef.id) {
                     layer->strokes() = std::move(saved->strokes());
+                    layer->unknown = saved->unknown;
                 }
             }
             
@@ -3848,6 +3819,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
         }
         
         tile->activeLayerIndex = m_edgelessActiveLayerIndex;
+        tile->unknown = Page::unknownOf(obj);
         
         // Phase O1.5: Load objects from tile file
         if (obj.contains("objects")) {
@@ -3988,11 +3960,13 @@ bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
                 QVector<VectorStroke> strokes = earlier->layer(i)->strokes();
                 strokes += tile->layer(i)->strokes();  // the new ones on top
                 tile->layer(i)->strokes() = std::move(strokes);
+                tile->layer(i)->unknown = earlier->layer(i)->unknown;
                 tile->layer(i)->invalidateStrokeCache();
             }
             for (auto& object : earlier->objects) {
                 tile->addObject(std::move(object));
             }
+            tile->unknown = earlier->unknown;
             ++m_tileLoadVersion;
             m_unread.remove(key);
             return true;
@@ -4194,6 +4168,13 @@ int Document::saveUnsavedImages(const QString& bundlePath)
     int savedCount = 0;
     bool hadFailure = false;
     
+    for (auto it = m_waitingAssets.begin(); it != m_waitingAssets.end();) {
+        const bool written = QFile::exists(bundlePath + QLatin1Char('/') + it.key())
+            || writeBundleFile(it.key(), it.value());
+        hadFailure = hadFailure || !written;
+        it = written ? m_waitingAssets.erase(it) : std::next(it);
+    }
+    
     // CR-O2: Use virtual saveAssets() instead of type-specific code
     // This allows future object types with assets (audio, video, etc.) to work automatically.
     // 
@@ -4307,7 +4288,7 @@ void Document::cleanupOrphanedAssets()
         return;  // No assets folder
     }
     
-    // Step 1: Collect all referenced image filenames
+    // Step 1: Collect all files that are used
     QSet<QString> referencedFiles;
 
     // Fail-safe guard: if we cannot fully enumerate every page/tile's image
@@ -4316,16 +4297,17 @@ void Document::cleanupOrphanedAssets()
     // be deleted as "orphans", silently losing inserted images.
     bool incompleteScan = false;
 
-    // Helper to scan a page's objects for image references
+    const auto addFiles = [&](const QStringList& files) {
+        for (const QString& file : files) {
+            referencedFiles.insert(file);
+        }
+    };
+    addFiles(BundleAssets::listed(m_unknown));
+
+    // Helper to scan a page for the files it uses
     auto collectFromPage = [&](Page* p) {
-        if (!p) return;
-        
-        for (const auto& obj : p->objects) {
-            if (auto* img = dynamic_cast<ImageObject*>(obj.get())) {
-                if (!img->imagePath.isEmpty()) {
-                    referencedFiles.insert(img->imagePath);
-                }
-            }
+        if (p) {
+            addFiles(p->assets());
         }
     };
     
@@ -4338,8 +4320,7 @@ void Document::cleanupOrphanedAssets()
         }
         
         // Scan evicted tiles (on disk but not in memory) by reading their
-        // JSON files directly.  Only the "objects" array is inspected for
-        // imagePath references — no full Page deserialization required.
+        // JSON files directly.
         for (const auto& coord : m_tileIndex) {
             if (m_tiles.find(coord) != m_tiles.end())
                 continue;  // already scanned above
@@ -4364,17 +4345,7 @@ void Document::cleanupOrphanedAssets()
                 incompleteScan = true;
                 continue;
             }
-            QJsonObject tileObj = tileDoc.object();
-
-            QJsonArray objects = tileObj["objects"].toArray();
-            for (const auto& val : objects) {
-                QJsonObject obj = val.toObject();
-                if (obj["type"].toString() == QLatin1String("image")) {
-                    QString path = obj["imagePath"].toString();
-                    if (!path.isEmpty())
-                        referencedFiles.insert(path);
-                }
-            }
+            addFiles(BundleAssets::of(tileDoc.object()));
         }
     } else {
         // Paged mode: scan every page for image references.
@@ -4422,15 +4393,7 @@ void Document::cleanupOrphanedAssets()
                 continue;
             }
 
-            QJsonArray objects = jsonDoc.object()["objects"].toArray();
-            for (const auto& val : objects) {
-                QJsonObject obj = val.toObject();
-                if (obj["type"].toString() == QLatin1String("image")) {
-                    QString path = obj["imagePath"].toString();
-                    if (!path.isEmpty())
-                        referencedFiles.insert(path);
-                }
-            }
+            addFiles(BundleAssets::of(jsonDoc.object()));
         }
     }
 
@@ -4453,13 +4416,14 @@ void Document::cleanupOrphanedAssets()
         setAside.append(file.readAll());
     }
 
-    // Step 3: List files on disk and delete orphans
+    // Step 3: List files on disk and delete orphans. Only images: what is in
+    // other folders of a newer version is for that one to clean up.
     QStringList filesOnDisk = assetsDir.entryList(QDir::Files);
     int deletedCount = 0;
     
     for (const QString& filename : filesOnDisk) {
         const QByteArray name = filename.toUtf8();
-        if (!referencedFiles.contains(filename)
+        if (!referencedFiles.contains(QStringLiteral("assets/images/") + filename)
             && std::none_of(setAside.cbegin(), setAside.cend(),
                             [&](const QByteArray& data) { return data.contains(name); })) {
             QString fullPath = assetsPath + "/" + filename;
@@ -4964,6 +4928,40 @@ void Document::removeContainersOfOthers(BundleSave& save, const std::set<TileCoo
     }
 }
 
+QStringList Document::unknownFiles(const QString& path)
+{
+    static constexpr const char* kFolders[] = {"assets", "pages", "tiles", "pdfs"};
+    static constexpr const char* kFiles[] = {"document.json"};
+    QStringList files;
+    // Hidden ones belong to this app, or to sync programs and file managers
+    const auto isHidden = [](const QString& name) { return name.startsWith(QLatin1Char('.')); };
+    const QFileInfoList top = QDir(path).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo& info : top) {
+        const QString name = info.fileName();
+        if (isHidden(name) || info.isSymLink()) {
+            continue;
+        }
+        if (!info.isDir()) {
+            if (!UnknownFields::contains(kFiles, name)) {
+                files.append(name);
+            }
+            continue;
+        }
+        if (UnknownFields::contains(kFolders, name)) {
+            continue;
+        }
+        QDirIterator it(info.filePath(), QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString file = QDir(path).relativeFilePath(it.next());
+            const QStringList parts = file.split(QLatin1Char('/'));
+            if (std::none_of(parts.cbegin(), parts.cend(), isHidden)) {
+                files.append(file);
+            }
+        }
+    }
+    return files;
+}
+
 bool Document::saveBundle(const QString& path, bool finalize)
 {
     ++m_bundleWrites;  // whatever is being read may be outdated
@@ -5031,6 +5029,14 @@ bool Document::saveBundle(const QString& path, bool finalize)
                 : QFile::exists(target) || BundleSave::copyFile(source, target);
             if (!copied) {
                 qWarning() << "Failed to copy asset" << source << "to" << target;
+                m_bundlePath = oldBundlePath;
+                return false;
+            }
+        }
+        const QStringList others = unknownFiles(oldBundlePath);
+        for (const QString& file : others) {
+            if (!save.copy(oldBundle.filePath(file), file)) {
+                qWarning() << "Failed to copy" << file << "of" << oldBundlePath;
                 m_bundlePath = oldBundlePath;
                 return false;
             }
@@ -5138,10 +5144,7 @@ bool Document::saveBundle(const QString& path, bool finalize)
     } else {
         for (const auto& [uuid, pagePtr] : m_loadedPages) {
             // Skip pristine PDF pages - they can be synthesized from manifest
-            // A page is "pristine" if it has PDF background, no user content, and no bookmark
-            const bool isPristinePdfPage = pagePtr->backgroundType == Page::BackgroundType::PDF
-                && !pagePtr->hasContent() && !pagePtr->isBookmarked;
-            if (isPristinePdfPage) {
+            if (pagePtr->isPlainPdfPage()) {
                 // Ensure PDF page index is tracked for synthesis
                 if (m_pagePdfIndex.find(uuid) == m_pagePdfIndex.end()) {
                     m_pagePdfIndex[uuid] = pagePtr->pdfPageNumber;
@@ -5235,7 +5238,7 @@ bool Document::saveBundle(const QString& path, bool finalize)
         // Write page_metadata to manifest (includes pdf_page for pristine PDF page synthesis)
         QJsonObject pageMetadataObj;
         for (const auto& [uuid, size] : m_pageMetadata) {
-            QJsonObject metaObj;
+            QJsonObject metaObj = m_pageMetadataUnknown.value(uuid);
             metaObj["width"] = size.width();
             metaObj["height"] = size.height();
             
@@ -5428,6 +5431,12 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path)
                     QSizeF size(metaObj["width"].toDouble(595.0), 
                                metaObj["height"].toDouble(842.0));
                     doc->m_pageMetadata[uuid] = size;
+                    
+                    static constexpr const char* kFields[] = {"width", "height", "pdf_page", "pdf_source"};
+                    const QJsonObject unknown = UnknownFields::of(metaObj, kFields);
+                    if (!unknown.isEmpty()) {
+                        doc->m_pageMetadataUnknown.insert(uuid, unknown);
+                    }
                     
                     // Parse PDF page index for pristine page synthesis
                     if (metaObj.contains("pdf_page")) {
@@ -5926,6 +5935,7 @@ int Document::duplicateEdgelessLayer(int index)
     newDef.visible = m_edgelessLayers[index].visible;
     newDef.opacity = m_edgelessLayers[index].opacity;
     newDef.locked = false;  // Unlock the copy for immediate editing
+    newDef.unknown = m_edgelessLayers[index].unknown;
     
     // Insert at index + 1 (above the original)
     int newIndex = index + 1;
@@ -5947,6 +5957,7 @@ int Document::duplicateEdgelessLayer(int index)
         
         // Deep copy strokes with new UUIDs
         if (source) {
+            newLayer->unknown = source->unknown;
             for (const VectorStroke& stroke : source->strokes()) {
                 VectorStroke copy = stroke;  // Copy all properties
                 copy.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New UUID

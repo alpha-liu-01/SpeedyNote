@@ -20,7 +20,8 @@ enum class LinkSlotState {
      * position icon on an accent chip, which is the one standing sign that a
      * link is half-made.
      */
-    PendingOrigin
+    PendingOrigin,
+    Unknown     ///< Something only a newer version can open (?)
 };
 
 // Register with Qt meta-object system for use in signals/slots

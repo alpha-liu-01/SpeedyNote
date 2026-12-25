@@ -79,6 +79,8 @@ public:
     std::vector<std::unique_ptr<VectorLayer>> vectorLayers;  ///< Layers (index 0 = bottom)
     int activeLayerIndex = 0;                                 ///< Currently active layer
     
+    QJsonObject unknown;                ///< What a newer version stored with the page
+    
     // ===== Inserted Objects =====
     std::vector<std::unique_ptr<InsertedObject>> objects;    ///< All inserted objects
     
@@ -462,6 +464,20 @@ public:
      * @brief Check if page has any content (strokes or objects).
      */
     bool hasContent() const;
+    
+    /// The fields of a page's or tile's JSON that this version doesn't know.
+    static QJsonObject unknownOf(const QJsonObject& obj);
+    
+    /// Whether the page or a layer has anything from a newer version. (Objects
+    /// and strokes count as content.)
+    bool hasUnknown() const;
+    
+    /// A page as made from the PDF alone. Its file would say nothing more, so
+    /// there is none.
+    bool isPlainPdfPage() const;
+    
+    /// Every file of the notebook this page uses, as in BundleAssets.
+    QStringList assets() const;
     
     /**
      * @brief Clear all content (strokes and objects).

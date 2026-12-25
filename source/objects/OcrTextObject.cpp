@@ -1,4 +1,5 @@
 #include "OcrTextObject.h"
+#include "../core/UnknownFields.h"
 #include "../core/DarkModeUtils.h"
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
@@ -511,6 +512,13 @@ QJsonObject OcrTextObject::toJson() const
         obj["words"] = words;
     }
     return obj;
+}
+
+bool OcrTextObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "sourceStrokeIds", "confidence", "engineId", "ocrDirty", "ocrLocked", "words"};
+    return UnknownFields::contains(kFields, name) || TextBoxObject::knowsField(name);
 }
 
 void OcrTextObject::loadFromJson(const QJsonObject& obj)

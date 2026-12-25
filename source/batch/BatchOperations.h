@@ -45,7 +45,7 @@ struct FileResult {
     QString inputPath;              ///< Path to input file/bundle
     QString outputPath;             ///< Path to output file (empty if skipped/error)
     FileStatus status = FileStatus::Error;
-    QString message;                ///< Error message or skip reason
+    QString message;                ///< Error message, skip reason, or what a success left out
     qint64 outputSize = 0;          ///< Output file size in bytes (0 if not created)
     int pagesProcessed = 0;         ///< Number of pages exported (PDF only)
 };

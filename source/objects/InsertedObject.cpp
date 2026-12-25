@@ -9,12 +9,18 @@
 #include "LinkObject.h"
 #include "TextBoxObject.h"
 #include "OcrTextObject.h"
+#include "UnknownObject.h"
+
+#include "../core/BundleAssets.h"
+#include "../core/UnknownFields.h"
+
+#include <QJsonArray>
 
 #include <atomic>
 
 QJsonObject InsertedObject::toJson() const
 {
-    QJsonObject obj;
+    QJsonObject obj = m_unknown;
     
     // Type identifier (subclasses provide this)
     obj["type"] = type();
@@ -31,7 +37,45 @@ QJsonObject InsertedObject::toJson() const
     obj["rotation"] = rotation;
     obj["layerAffinity"] = layerAffinity;
     
+    if (const QStringList files = assets(); !files.isEmpty()) {
+        obj["assets"] = QJsonArray::fromStringList(files);
+    }
+    
     return obj;
+}
+
+bool InsertedObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "type", "id", "x", "y", "width", "height", "zOrder", "locked", "visible", "rotation",
+        "layerAffinity", "assets"};
+    return UnknownFields::contains(kFields, name);
+}
+
+QStringList InsertedObject::assets() const
+{
+    QStringList files = ownAssets();
+    for (const QString& file : m_otherAssets) {
+        if (!files.contains(file)) {
+            files.append(file);
+        }
+    }
+    return files;
+}
+
+void InsertedObject::keepUnknown(const QJsonObject& obj)
+{
+    // What loadFromJson() kept, stays
+    const QJsonObject unknown =
+        UnknownFields::without(obj, [this](const QString& name) { return knowsField(name); });
+    for (auto it = unknown.constBegin(); it != unknown.constEnd(); ++it) {
+        m_unknown.insert(it.key(), it.value());
+    }
+    m_otherAssets = BundleAssets::listed(obj);
+    const QStringList own = ownAssets();
+    for (const QString& file : own) {
+        m_otherAssets.removeAll(file);
+    }
 }
 
 void InsertedObject::loadFromJson(const QJsonObject& obj)
@@ -107,15 +151,15 @@ std::unique_ptr<InsertedObject> InsertedObject::fromJson(const QJsonObject& obj)
         result = std::make_unique<OcrTextObject>();
     }
     else {
-        // Unknown type - return nullptr
-        // Caller should handle this gracefully (skip unknown objects)
-        return nullptr;
+        if (objectType.isEmpty()) {
+            return nullptr;  // not an object
+        }
+        result = std::make_unique<UnknownObject>(objectType);
     }
     
     // Load common and type-specific data
-    if (result) {
-        result->loadFromJson(obj);
-    }
+    result->loadFromJson(obj);
+    result->keepUnknown(obj);
     
     return result;
 }

@@ -19,6 +19,7 @@
 // ============================================================================
 
 // Qt includes needed by both real and stub class
+#include <QCoreApplication>
 #include <QObject>
 #include <QString>
 #include <QVector>
@@ -53,7 +54,16 @@ struct PdfExportResult {
     bool success = false;
     QString errorMessage;
     int pagesExported = 0;
+    int objectsLeftOut = 0;         ///< Of types only a newer version can show
     qint64 fileSizeBytes = 0;
+
+    /// For the user, if a successful export isn't complete. Otherwise empty.
+    QString note() const
+    {
+        return objectsLeftOut == 0 ? QString()
+            : QCoreApplication::translate("MuPdfExporter",
+                  "%n object(s) left out, which need a newer SpeedyNote", nullptr, objectsLeftOut);
+    }
 };
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
@@ -403,6 +413,7 @@ private:
     std::atomic<bool> m_cancelled{false};  ///< Thread-safe cancellation flag
     PdfExportOptions m_options;
     QString m_lastError;  ///< Detailed error message from last failed operation
+    int m_objectsLeftOut = 0;
 };
 
 #else // SPEEDYNOTE_MUPDF_EXPORT not defined

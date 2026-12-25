@@ -27,6 +27,7 @@
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../objects/UnknownObject.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -58,6 +59,7 @@ public:
             {"objects: tool switch drops the selection, except into Adjust", testObjectDeactivate},
             {"objects: copy, paste and delete through the commands", testObjectCommands},
             {"objects: mode signals carry the new mode", testObjectModeSignals},
+            {"objects: one only a newer version knows, with its files", testUnknownObject},
             {"objects: page refreshes wait for the selection to drop", testObjectDeferredPages},
             {"objects: a removed object leaves selection and hover", testObjectRelease},
             {"objects: removing pages again drops the selection", testObjectPageRedo},
@@ -737,6 +739,97 @@ private:
         check(f.view->handleEscapeKey() && !f.view->hasObjectsInClipboard(),
               "escape with nothing selected clears the object clipboard");
         ObjectSelectController::s_objectClipboard.clear();
+        return true;
+    }
+
+    static bool testUnknownObject()
+    {
+        QTemporaryDir dir;
+        const auto fileIn = [&](const char* bundle, const char* file) {
+            return dir.filePath(QStringLiteral("%1/assets/%2").arg(QLatin1String(bundle), QLatin1String(file)));
+        };
+        const auto write = [](const QString& path, const QByteArray& data) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            check(file.open(QIODevice::WriteOnly) && file.write(data) == data.size(), "a file is written");
+        };
+        const auto read = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        Fixture f;
+        check(f.doc->saveBundle(dir.filePath("a.snb")), "saved");
+        write(fileIn("a.snb", "sounds/s.ogg"), "sound");
+        write(fileIn("a.snb", "files/empty"), QByteArray());
+        const QJsonObject json{
+            {"type", "sound"}, {"id", "u"}, {"x", 200}, {"y", 150}, {"width", 100}, {"height", 60},
+            {"zOrder", 0}, {"locked", false}, {"visible", true}, {"rotation", 0}, {"layerAffinity", -1},
+            {"assets", QJsonArray{"assets/sounds/s.ogg", "assets/files/empty"}},
+            {"marks", QJsonArray{1, QJsonObject{{"t", 2.5}}}}};
+        f.doc->page(0)->addObject(InsertedObject::fromJson(json));
+        InsertedObject* obj = f.doc->page(0)->objectById(QStringLiteral("u"));
+        check(obj && obj->toJson() == json, "it is written as it was read");
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        ObjectSelectController& objects = *f.view->m_objectTool;
+
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(240, 180)));
+        objects.m_dragUpdateTimer.invalidate();
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(290, 210)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(290, 210)));
+        check(objects.selectedObjects() == QList<InsertedObject*>{obj}
+                  && QLineF(obj->position, QPointF(250, 180)).length() < 0.5, "it can be dragged");
+        for (const QPointF& corner : {QPointF(250, 180), QPointF(350, 240), QPointF(300, 180)}) {
+            check(objects.objectHandleAtPoint(f.view->pageToViewport(0, corner))
+                      == ObjectSelectController::HandleHit::None, "but not resized");
+        }
+        f.view->undo();
+        check(obj->toJson() == json, "undo moves it back");
+
+        f.view->selectObject(obj);
+        f.view->handleCopyAction();
+        objects.pasteObjects();
+        check(f.doc->page(0)->objectCount() == 2, "it can be copied");
+        f.view->undo();
+        f.view->selectObject(f.doc->page(0)->objectById(QStringLiteral("u")));
+        f.view->handleDeleteAction();
+        check(f.doc->page(0)->objectCount() == 0, "and deleted");
+        f.view->undo();
+        obj = f.doc->page(0)->objectById(QStringLiteral("u"));
+        check(obj && obj->toJson() == json, "undo brings all of it back");
+
+        // Elsewhere, when the first notebook is gone
+        check(QDir(dir.filePath("a.snb/assets")).removeRecursively(), "gone");
+        const auto arrived = [&](const Fixture& g) {
+            const auto& there = g.doc->page(0)->objects;
+            return there.size() == 1 && there.front()->toJson().value("marks") == json.value("marks")
+                && there.front()->size == QSizeF(100, 60);
+        };
+        {
+            Fixture saved(1);
+            check(saved.doc->saveBundle(dir.filePath("b.snb")), "saved");
+            saved.view->m_objectTool->pasteObjects();
+            check(arrived(saved) && read(fileIn("b.snb", "sounds/s.ogg")) == "sound",
+                  "pasted into another notebook, with its file");
+        }
+        {
+            Fixture unsaved(1);
+            unsaved.doc->page(0)->size = QSizeF(90, 90);  // smaller than the object
+            unsaved.view->m_objectTool->pasteObjects();
+            check(arrived(unsaved), "into one without a folder, in its size");
+            check(unsaved.doc->saveBundle(dir.filePath("c.snb"))
+                      && read(fileIn("c.snb", "sounds/s.ogg")) == "sound", "the file comes when it is saved");
+        }
+        {
+            Fixture incomplete(1);
+            check(incomplete.doc->saveBundle(dir.filePath("d.snb")), "saved");
+            for (auto& file : ObjectSelectController::s_objectClipboardFiles) {
+                file.data.reset();  // as if it had been too large
+            }
+            incomplete.view->m_objectTool->pasteObjects();
+            check(incomplete.doc->page(0)->objectCount() == 0, "not without its files");
+        }
+        ObjectSelectController::s_objectClipboard.clear();
+        ObjectSelectController::s_objectClipboardFiles.clear();
         return true;
     }
 

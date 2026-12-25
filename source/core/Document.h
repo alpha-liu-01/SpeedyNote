@@ -17,6 +17,7 @@
 
 #include "ContainerFile.h"
 #include "Page.h"
+#include "UnknownFields.h"
 #include "../pdf/PdfProvider.h"
 #include "../ui/sidebars/LinkOutlineEntry.h"
 
@@ -44,6 +45,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <optional>
 
 class BundleSave;
 class ImageObject;
@@ -68,12 +70,13 @@ struct LayerDefinition {
     bool visible = true;            ///< Whether layer is rendered
     qreal opacity = 1.0;            ///< Layer opacity (0.0 to 1.0)
     bool locked = false;            ///< If true, layer cannot be edited
+    QJsonObject unknown;            ///< What a newer version stored with it
     
     /**
      * @brief Serialize to JSON.
      */
     QJsonObject toJson() const {
-        QJsonObject obj;
+        QJsonObject obj = unknown;
         obj["id"] = id;
         obj["name"] = name;
         obj["visible"] = visible;
@@ -92,6 +95,8 @@ struct LayerDefinition {
         def.visible = obj["visible"].toBool(true);
         def.opacity = obj["opacity"].toDouble(1.0);
         def.locked = obj["locked"].toBool(false);
+        static constexpr const char* kFields[] = {"id", "name", "visible", "opacity", "locked"};
+        def.unknown = UnknownFields::of(obj, kFields);
         
         // Generate UUID if missing (for backwards compatibility)
         if (def.id.isEmpty()) {
@@ -133,6 +138,7 @@ struct PdfSource {
     QHash<int,int> pageMap;     ///< Original PDF page -> bundled-file page (when bundled)
     bool primary = false;       ///< True for the document's own base PDF (never bundled/minified,
                                 ///< mirrored to legacy pdf_path). Imported sources are non-primary.
+    QJsonObject unknown;        ///< What a newer version stored with it
 };
 
 enum class PdfSourceHealthStatus {
@@ -508,6 +514,17 @@ public:
      * Phase M.1: Used for storing markdown note files.
      */
     QString notesPath() const;
+    
+    /**
+     * @brief Takes in a file that an object, coming from elsewhere, uses.
+     * @param file As in BundleAssets. If there is one of that name, it is the same.
+     * @param source Where to copy it from, unless @p data is what is in it.
+     * @return False if it couldn't be read or written.
+     * 
+     * A notebook without a folder keeps it in memory until it is saved.
+     */
+    bool takeAsset(const QString& file, const QString& source,
+                   const std::optional<QByteArray>& data = {});
     
     /**
      * @brief Delete a markdown note file from the notes directory.
@@ -1991,6 +2008,7 @@ public:
     static Mode stringToMode(const QString& str);
     
 private:
+    friend class FutureNotebookTests;
     struct PendingImageWrite {
         QString objectId;
         QString fullPath;
@@ -2071,10 +2089,10 @@ private:
     QJsonObject regeneratePageIds(const QJsonObject& pageJson,
                                   QHash<QString, QString>& pageMap,
                                   QHash<QString, QString>& objMap) const;
-    /// Copy every image asset referenced by @p pageJson from @p srcDoc's assets
-    /// store into this document's assets store (skips assets already present;
-    /// content-hash filenames make this inherently deduped).
-    void copyImageAssets(Document* srcDoc, const QJsonObject& pageJson) const;
+    /// Files that no version up to this one has in a notebook, relative to it.
+    static QStringList unknownFiles(const QString& path);
+    /// Copy the files @p pageJson uses (see BundleAssets) from @p srcDoc.
+    void copyAssets(const Document& srcDoc, const QJsonObject& pageJson);
     /// Resolve @p srcDoc's source (@p originSourceId, empty = origin primary) into
     /// a source id in THIS document's registry: dedup by identity hash+size (path
     /// fallback when hash is empty), else register a new external source pointing
@@ -2086,11 +2104,6 @@ private:
     /// in this document (via ensureImportedPdfSourceId) so the copied page renders
     /// in the destination. pdfPageNumber is left unchanged (Plan B-pdf).
     void remapImportedPdfSource(QJsonObject& pageJson, Document* srcDoc);
-    /// Copy every markdown note referenced by a LinkObject markdown slot in
-    /// @p pageJson from @p srcDoc's notes store into this document's notes store
-    /// (skips notes already present; note ids are stable UUIDs so no repoint is
-    /// needed) (Plan B-links).
-    void copyMarkdownNotes(Document* srcDoc, const QJsonObject& pageJson) const;
     /// Remap LinkObject position-slot targets in @p pageJson: targets inside the
     /// copied set (present in @p pageUuidMap) are repointed to the new page uuid;
     /// out-of-set or edgeless targets are made inert (slot emptied) while keeping
@@ -2109,6 +2122,17 @@ private:
     /// Minimal metadata for layout calculations without loading full pages.
     /// Key: page UUID, Value: page size (width, height).
     std::map<QString, QSizeF> m_pageMetadata;
+    
+    /// What a newer version stored with these. Kept for deleted pages too, as
+    /// they may come back.
+    QHash<QString, QJsonObject> m_pageMetadataUnknown;
+    
+    /// The same for the notebook itself and its default background.
+    QJsonObject m_unknown;
+    QJsonObject m_backgroundUnknown;
+    
+    /// Files taken in while the notebook had no folder yet, see takeAsset().
+    QHash<QString, QByteArray> m_waitingAssets;
     
     /// PDF page index for each page (for pristine PDF page synthesis).
     /// Key: page UUID, Value: PDF page index (0-based).

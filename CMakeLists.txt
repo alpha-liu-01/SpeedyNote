@@ -983,6 +983,7 @@ set(CORE_SOURCES
     source/core/Page.cpp
     source/core/PageBackground.cpp
     source/core/BundleSave.cpp
+    source/core/BundleAssets.cpp
     source/core/ContainerFile.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
@@ -1021,6 +1022,7 @@ set(OBJECT_SOURCES
     source/objects/LinkObject.cpp
     source/objects/TextBoxObject.cpp
     source/objects/OcrTextObject.cpp
+    source/objects/UnknownObject.cpp
 )
 
 # OCR engine abstraction and worker

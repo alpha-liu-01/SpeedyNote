@@ -195,7 +195,7 @@ void ExportProgressWidget::showProgress(const QString& currentFile,
     update();
 }
 
-void ExportProgressWidget::showComplete(int successCount, int failCount, int skipCount)
+void ExportProgressWidget::showComplete(int successCount, int failCount, int skipCount, bool hasNotes)
 {
     m_state = State::Complete;
     m_lastSuccess = successCount;
@@ -231,7 +231,7 @@ void ExportProgressWidget::showComplete(int successCount, int failCount, int ski
     m_detailLabel->setVisible(true);
     
     // Show details button if there were any issues or multiple files
-    bool showDetails = (failCount > 0 || skipCount > 0 || (successCount + failCount + skipCount) > 1);
+    bool showDetails = (hasNotes || failCount > 0 || skipCount > 0 || (successCount + failCount + skipCount) > 1);
     m_detailsButton->setVisible(showDetails);
     
     // Force layout update after button visibility change

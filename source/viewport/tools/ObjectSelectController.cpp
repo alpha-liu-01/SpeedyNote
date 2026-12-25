@@ -54,6 +54,8 @@
 QList<QJsonObject> ObjectSelectController::s_objectClipboard;
 QMap<QString, ObjectSelectController::ClipboardImageAsset>
     ObjectSelectController::s_objectClipboardAssets;
+QMap<QString, ObjectSelectController::ClipboardFile>
+    ObjectSelectController::s_objectClipboardFiles;
 
 namespace {
 
@@ -194,8 +196,8 @@ void ObjectSelectController::press(const PointerEvent& pe)
             // Annotations don't resize. objectHandleAtPoint() already returns
             // None for them, so this is belt and braces; the click falls
             // through to drag logic.
-            if (obj->type() != "link") {
-                // Start resize operation (non-LinkObject only)
+            if (obj->hasHandles()) {
+                // Start resize operation
             m_isResizingObject = true;
             m_objectResizeHandle = handle;
             m_resizeStartViewport = pe.viewportPos;
@@ -251,7 +253,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
             
             return;  // Don't start object drag
             }
-            // LinkObject: fall through to handle as drag instead
+            // Without handles: fall through to handle as drag instead
         }
     }
     
@@ -1044,6 +1046,7 @@ void ObjectSelectController::clearObjectClipboard()
     
     s_objectClipboard.clear();
     s_objectClipboardAssets.clear();
+    s_objectClipboardFiles.clear();
     m_services.notify(ViewportEvent::ObjectClipboardChanged);
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "clearObjectClipboard: Object clipboard cleared";
@@ -1297,7 +1300,7 @@ void ObjectSelectController::updateObjectResize(const QPointF& currentViewport)
     // Annotations don't resize - only move is allowed. An icon-only annotation
     // has a fixed 24x24 badge, and a highlight's bounds are its text rects, so
     // either way resizing would only distort it.
-    if (obj->type() == "link") {
+    if (!obj->hasHandles()) {
         return;
     }
     
@@ -2432,6 +2435,8 @@ void ObjectSelectController::copySelectedObjects()
     // existing clipboard alone rather than silently emptying it.
     QList<QJsonObject> copied;
     QMap<QString, ClipboardImageAsset> copiedAssets;
+    QMap<QString, ClipboardFile> copiedFiles;
+    constexpr qint64 MAX_CLIPBOARD_SOURCE_BYTES = 64LL * 1024 * 1024;
     
     // Serialize each selected object to JSON
     for (InsertedObject* obj : m_selectedObjects) {
@@ -2452,8 +2457,6 @@ void ObjectSelectController::copySelectedObjects()
                 asset.pixmap = img->pixmap();
                 asset.encodedData = img->encodedAssetData();
                 asset.format = img->assetFormat();
-                constexpr qint64 MAX_CLIPBOARD_SOURCE_BYTES =
-                    64LL * 1024 * 1024;
                 if (asset.encodedData.isEmpty() && document()
                     && !document()->bundlePath().isEmpty()) {
                     QFile source(img->fullPath(document()->bundlePath()));
@@ -2463,6 +2466,25 @@ void ObjectSelectController::copySelectedObjects()
                     }
                 }
                 copiedAssets[img->imagePath] = std::move(asset);
+            }
+        }
+        
+        // Files of things only a newer version knows. In memory, as the notebook
+        // may be gone by the time of pasting; large ones are taken from there.
+        const QStringList files = document() ? obj->assets() : QStringList();
+        for (const QString& file : files) {
+            if (obj->type() == QLatin1String("image")
+                && copiedAssets.contains(file.section(QLatin1Char('/'), 2))) {
+                continue;
+            }
+            QFile source(document()->bundlePath() + QLatin1Char('/') + file);
+            if (!source.exists()) {
+                continue;  // no worse than the original
+            }
+            ClipboardFile& copy = copiedFiles[file];
+            copy.path = source.fileName();
+            if (source.size() <= MAX_CLIPBOARD_SOURCE_BYTES && source.open(QIODevice::ReadOnly)) {
+                copy.data = source.readAll();
             }
         }
     }
@@ -2477,6 +2499,7 @@ void ObjectSelectController::copySelectedObjects()
     
     s_objectClipboard = std::move(copied);
     s_objectClipboardAssets = std::move(copiedAssets);
+    s_objectClipboardFiles = std::move(copiedFiles);
     
     #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "copySelectedObjects: Copied" << s_objectClipboard.size() << "objects to internal clipboard";
@@ -2552,6 +2575,21 @@ void ObjectSelectController::pasteObjects()
         std::unique_ptr<InsertedObject> obj = InsertedObject::fromJson(jsonObj);
         if (!obj) {
             qWarning() << "pasteObjects: Failed to deserialize object from clipboard";
+            continue;
+        }
+        
+        // Its files first: without them it would only look like a copy
+        const QStringList files = obj->assets();
+        const bool complete = std::all_of(files.cbegin(), files.cend(), [&](const QString& file) {
+            const auto it = s_objectClipboardFiles.constFind(file);
+            return it == s_objectClipboardFiles.cend()  // an image, or missing before
+                || document()->takeAsset(file, it->path, it->data);
+        });
+        if (!complete) {
+            qWarning() << "pasteObjects: Files of an object of type" << obj->type() << "are missing";
+            showObjectGeometryFeedback(
+                QCoreApplication::translate("DocumentViewport", "Can't paste: its files are missing."),
+                QRectF(QPointF(m_services.viewportRect().center()), QSizeF(1.0, 1.0)));
             continue;
         }
         
@@ -2637,7 +2675,9 @@ void ObjectSelectController::pasteObjects()
             
             // Objects copied from a larger page (or another document) can be
             // too big for this one, so fit before clamping.
-            obj->size = ObjectConstraints::shrinkToFit(obj->size, targetPage->size);
+            if (obj->hasHandles()) {
+                obj->size = ObjectConstraints::shrinkToFit(obj->size, targetPage->size);
+            }
             obj->position = clampObjectPositionToPage(m_services.currentPage(), obj->position, obj->size);
             
             targetPage->addObject(std::move(obj));
@@ -3634,7 +3674,7 @@ ObjectSelectController::HandleHit ObjectSelectController::objectHandleAtPoint(co
     // Annotations expose no handles. updateObjectResize() has always rejected
     // them, and a highlight's bounds are its text rects: resizing or rotating
     // them would detach the mark from the text it annotates.
-    if (obj->type() == QLatin1String("link")) {
+    if (!obj->hasHandles()) {
         return HandleHit::None;
     }
 
@@ -3821,7 +3861,7 @@ void ObjectSelectController::addObjectSelectionOverlays(OverlayList& out)
     // Annotations are neither resizable nor rotatable (see objectHandleAtPoint),
     // so handles would advertise gestures that do nothing; the dashed outline
     // still marks the selection.
-    if (!obj || obj->type() == QLatin1String("link")) {
+    if (!obj || !obj->hasHandles()) {
         return;
     }
     if (m_host.inlineEditActive() && obj->id == m_host.inlineEditObjectId()) {

@@ -21,6 +21,7 @@
 #include <QSizeF>
 #include <QRectF>
 #include <QJsonObject>
+#include <QStringList>
 #include <QUuid>
 #include <QPainter>
 #include <memory>
@@ -96,7 +97,8 @@ public:
      * @return JSON object containing object data.
      * 
      * Base implementation saves common properties.
-     * Subclasses should call base and add their specific data.
+     * Subclasses should call base and add their specific data, and name every
+     * field in knowsField().
      */
     virtual QJsonObject toJson() const;
     
@@ -108,6 +110,17 @@ public:
      * Subclasses should call base and load their specific data.
      */
     virtual void loadFromJson(const QJsonObject& obj);
+    
+    /**
+     * @brief Every file of the notebook this object uses, as in BundleAssets.
+     * 
+     * Whoever cleans up or copies goes by this. Includes what a newer version
+     * listed.
+     */
+    QStringList assets() const;
+    
+    /// Whether the size and the rotation can be changed by dragging handles.
+    virtual bool hasHandles() const { return true; }
     
     /**
      * @brief Check if a point is inside this object (for selection/hit testing).
@@ -265,14 +278,28 @@ public:
     /**
      * @brief Create an InsertedObject from JSON (factory method).
      * @param obj JSON object containing object data (must have "type" field).
-     * @return Unique pointer to the created object, or nullptr if type unknown.
+     * @return Unique pointer to the created object, or nullptr if there is no type.
      * 
      * This factory reads the "type" field and creates the appropriate subclass.
-     * New object types should be registered here.
+     * New object types should be registered here. For all others there is
+     * UnknownObject.
      */
     static std::unique_ptr<InsertedObject> fromJson(const QJsonObject& obj);
 
 protected:
+    /// Whether toJson() may write a field of this name. All others are kept as
+    /// they were read. Subclasses add theirs to the base's.
+    virtual bool knowsField(const QString& name) const;
+    
+    /// The files that follow from this object's own fields.
+    virtual QStringList ownAssets() const { return {}; }
+    
+    /// To write @p name again as it was read, though this class knows it.
+    void keepField(const QString& name, const QJsonValue& value) { m_unknown.insert(name, value); }
+    
+    /// What was read and not understood.
+    const QJsonObject& unknownFields() const { return m_unknown; }
+    
     /// render() of something with text, which an editor shows in its place.
     virtual void renderWithoutText(QPainter& painter, qreal zoom) const { render(painter, zoom); }
     
@@ -280,7 +307,11 @@ protected:
     void copyPictureTo(InsertedObject& copy) const;
 
 private:
+    friend class FutureNotebookTests;
     Q_DISABLE_COPY_MOVE(InsertedObject)
+    void keepUnknown(const QJsonObject& obj);
     static quint64 nextInstance();
     const quint64 m_instance = nextInstance();
+    QJsonObject m_unknown;
+    QStringList m_otherAssets;   ///< Listed in the file, but not in ownAssets()
 };

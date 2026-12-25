@@ -822,6 +822,13 @@ private:
      */
     static QMap<QString, ClipboardImageAsset> s_objectClipboardAssets;
 
+    /// All other files the copied objects use, by their name in the notebook.
+    struct ClipboardFile {
+        QString path;                    ///< Where it was
+        std::optional<QByteArray> data;  ///< Unless it was too large
+    };
+    static QMap<QString, ClipboardFile> s_objectClipboardFiles;
+
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;
     friend class GpuGoldenTests;

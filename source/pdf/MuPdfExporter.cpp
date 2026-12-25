@@ -17,6 +17,7 @@
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
+#include "../objects/UnknownObject.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -795,6 +796,7 @@ PdfExportResult MuPdfExporter::exportPdf(const PdfExportOptions& options)
     m_isExporting = true;
     m_cancelled.store(false);
     m_lastError.clear();
+    m_objectsLeftOut = 0;
     
     #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[MuPdfExporter] Starting export:"
@@ -924,6 +926,7 @@ PdfExportResult MuPdfExporter::exportPdf(const PdfExportOptions& options)
     
     // Cleanup and signal success
     cleanup();
+    result.objectsLeftOut = m_objectsLeftOut;
     result.success = true;
     m_isExporting = false;
     #ifdef SPEEDYNOTE_DEBUG
@@ -1717,6 +1720,7 @@ void MuPdfExporter::addDrawnObject(PageContent& content, const InsertedObject* o
 {
     const std::unique_ptr<InsertedObject> copy = object->exportCopy(m_options.darkenStrokes);
     if (!copy) {
+        m_objectsLeftOut += dynamic_cast<const UnknownObject*>(object) ? 1 : 0;
         return;
     }
     if (!m_objectPdf) {

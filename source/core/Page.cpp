@@ -5,9 +5,12 @@
 // ============================================================================
 
 #include "Page.h"
+#include "BundleAssets.h"
 #include "PageBackground.h"
+#include "UnknownFields.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../objects/UnknownObject.h"
 #include <QUuid>       // Phase C.0.1: UUID generation for LinkObject position links
 #include <algorithm>
 #include <climits>  // For INT_MIN (Phase O3.5.5: affinity filtering)
@@ -267,6 +270,7 @@ int Page::duplicateLayer(int index)
     newLayer->visible = source->visible;
     newLayer->opacity = source->opacity;
     newLayer->locked = false;  // Unlock the copy for immediate editing
+    newLayer->unknown = source->unknown;
     
     // Deep copy strokes with new UUIDs
     for (const VectorStroke& stroke : source->strokes()) {
@@ -645,9 +649,20 @@ void Page::renderObjectsWithAffinity(QPainter& painter, qreal zoom, int affinity
 
 // ===== Serialization =====
 
+namespace {
+
+constexpr const char* kPageFields[] = {
+    "uuid", "pageIndex", "width", "height", "backgroundType", "pdfPageNumber", "pdfSourceId",
+    "backgroundColor", "gridColor", "gridSpacing", "lineSpacing", "isBookmarked", "bookmarkLabel",
+    "activeLayerIndex", "layers", "objects",
+    "coord_x", "coord_y"  // of tiles, see Document::tileData()
+};
+
+} // namespace
+
 QJsonObject Page::toJson() const
 {
-    QJsonObject obj;
+    QJsonObject obj = unknown;
     
     // Identity
     obj["uuid"] = uuid;  // Phase C.0.1: For LinkObject position links
@@ -764,6 +779,8 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
         }
     }
     
+    page->unknown = unknownOf(obj);
+    
     // Build affinity map after loading all objects
     page->rebuildAffinityMap();
     
@@ -788,7 +805,12 @@ int Page::loadImages(const QString& basePath, const QHash<QString, QImage>& deco
         // For ImageObject, it loads the pixmap from the assets folder
         if (!obj->isAssetLoaded()) {  // Only load if not already loaded
             auto* image = decoded.isEmpty() ? nullptr : dynamic_cast<ImageObject*>(obj.get());
+            auto* other = decoded.isEmpty() ? nullptr : dynamic_cast<UnknownObject*>(obj.get());
+            if (other) {
+                other->setPreview(decoded.value(other->previewPath(basePath)));
+            }
             if ((image && image->adoptFileImage(decoded.value(image->fullPath(basePath))))
+                || (other && other->hasPreview())
                 || obj->loadAssets(basePath)) {
                 loaded++;
 #ifdef SPEEDYNOTE_DEBUG
@@ -883,6 +905,39 @@ bool Page::hasContent() const
     
     // Check for objects
     return !objects.empty();
+}
+
+QJsonObject Page::unknownOf(const QJsonObject& obj)
+{
+    return UnknownFields::of(obj, kPageFields);
+}
+
+bool Page::hasUnknown() const
+{
+    return !unknown.isEmpty()
+        || std::any_of(vectorLayers.cbegin(), vectorLayers.cend(),
+                       [](const auto& layer) { return !layer->unknown.isEmpty(); });
+}
+
+bool Page::isPlainPdfPage() const
+{
+    if (backgroundType != BackgroundType::PDF || isBookmarked || hasContent() || hasUnknown()
+        || vectorLayers.size() != 1) {
+        return false;
+    }
+    const VectorLayer& layer = *vectorLayers.front();
+    return layer.visible && !layer.locked && layer.opacity == 1.0
+        && layer.name == Page().vectorLayers.front()->name;
+}
+
+QStringList Page::assets() const
+{
+    QStringList files = BundleAssets::listed(unknown);
+    for (const auto& object : objects) {
+        files += object->assets();
+    }
+    files.removeDuplicates();
+    return files;
 }
 
 void Page::clearContent()

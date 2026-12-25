@@ -72,6 +72,9 @@ public:
     static int resolveLayerAffinity(const Page* page,
                                     const QVector<QString>& strokeIds);
 
+protected:
+    bool knowsField(const QString& name) const override;
+
 private:
     void drawLockBadge(QPainter& painter, const QRectF& rect) const;
     /// Wavy amber/red underline along the bottom of @p rect when confidence is

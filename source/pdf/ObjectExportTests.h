@@ -22,6 +22,7 @@
 #include "../objects/ObjectPictureTests.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../objects/UnknownObject.h"
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -62,6 +63,7 @@ struct Exported {
         QStringList comments;
     };
     bool ok = false;
+    int leftOut = 0;
     QByteArray file;
     QVector<OnePage> pages;
 };
@@ -81,6 +83,7 @@ inline Exported exportNotebook(Document* doc, PdfExportOptions options = {})
         qDebug() << "export failed:" << result.errorMessage;
         return out;
     }
+    out.leftOut = result.objectsLeftOut;
     QFile file(options.outputPath);
     if (file.open(QIODevice::ReadOnly)) {
         out.file = file.readAll();
@@ -697,12 +700,42 @@ inline void testPagesLeaveMemory()
           QStringLiteral("many pages share their font: %1 KB").arg(out.file.size() / 1024));
 }
 
+/// What only a newer version can show is counted, unless it brings a picture.
+inline void testUnknownObjects()
+{
+    auto doc = Document::createNew(QStringLiteral("Unknown"));
+    Page* page = doc->page(0);
+    for (int i = 0; i < 4; ++i) {
+        auto object = std::make_unique<UnknownObject>(QStringLiteral("shape"));
+        object->position = QPointF(50, 50 + i * 100);
+        object->size = QSizeF(80, 80);
+        object->visible = i != 3;
+        if (i == 0) {
+            QImage red(8, 8, QImage::Format_RGB32);
+            red.fill(Qt::red);
+            object->setPreview(red);
+        }
+        page->addObject(std::move(object));
+    }
+    const Exported out = exportNotebook(doc.get());
+    if (!check(out.ok && out.pages.size() == 1, QStringLiteral("exported"))) {
+        return;
+    }
+    const QImage& picture = out.pages[0].picture;
+    const QColor red = picture.pixelColor(90, 90);
+    check(red.red() > 250 && red.green() < 5 && red.blue() < 5, QStringLiteral("the one with a picture shows it"));
+    check(picture.pixelColor(90, 190) == QColor(Qt::white) && picture.pixelColor(52, 190) == QColor(Qt::white),
+          QStringLiteral("the frame is not exported"));
+    check(out.leftOut == 2, QStringLiteral("two visible ones are reported (%1)").arg(out.leftOut));
+}
+
 inline bool runAllTests()
 {
     qDebug() << "";
     qDebug() << "=== Objects in the exported PDF ===";
     failures() = 0;
     testEveryKind();
+    testUnknownObjects();
     testOrderAndLayers();
     testOddPdfPages();
     testTextAndLinks();

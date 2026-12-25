@@ -172,6 +172,9 @@ void LinkSlotButton::paintEvent(QPaintEvent* event)
             case LinkSlotState::PendingOrigin:
                 symbol = "P";  // A position link, just not pointed anywhere yet
                 break;
+            case LinkSlotState::Unknown:
+                symbol = "?";
+                break;
         }
         
         painter.drawText(rect(), Qt::AlignCenter, symbol);
@@ -268,7 +271,7 @@ QColor LinkSlotButton::backgroundColor() const
 
 QIcon LinkSlotButton::currentIcon() const
 {
-    if (m_hasCustomIcons) {
+    if (m_hasCustomIcons && m_state != LinkSlotState::Unknown) {
         // PendingOrigin borrows the position icon rather than owning an entry:
         // it is the same destination, not yet pointed anywhere. Keeps the icon
         // arrays and setStateIconNames() at four states.
@@ -315,6 +318,9 @@ void LinkSlotButton::updateToolTip()
         case LinkSlotState::PendingOrigin:
             tip = tr("Position link started (open a slot on another annotation "
                      "to finish, long-press to cancel)");
+            break;
+        case LinkSlotState::Unknown:
+            tip = tr("Link of a newer SpeedyNote (long-press to delete)");
             break;
     }
     setToolTip(tip);

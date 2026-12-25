@@ -3580,7 +3580,9 @@ void MainWindow::showExportDialog()
                                         "Pages exported: %1\n"
                                         "File size: %2 KB")
                                      .arg(result.pagesExported)
-                                     .arg(result.fileSizeBytes / 1024));
+                                     .arg(result.fileSizeBytes / 1024)
+                                     + (result.note().isEmpty() ? QString()
+                                                                : QStringLiteral("\n\n") + result.note()));
 #endif
         } else {
             QMessageBox::warning(this, tr("Export Failed"),

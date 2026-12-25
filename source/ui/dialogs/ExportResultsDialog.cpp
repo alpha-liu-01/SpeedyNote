@@ -242,6 +242,9 @@ void ExportResultsDialog::populateResults()
                 } else {
                     statusText = tr("Exported");
                 }
+                if (!fileResult.message.isEmpty()) {
+                    statusText += QStringLiteral(" - ") + fileResult.message;
+                }
                 break;
                 
             case BatchOps::FileStatus::Skipped:

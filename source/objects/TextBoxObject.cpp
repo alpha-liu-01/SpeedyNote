@@ -1,4 +1,5 @@
 #include "TextBoxObject.h"
+#include "../core/UnknownFields.h"
 #include "../core/DarkModeUtils.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -968,6 +969,14 @@ QJsonObject TextBoxObject::toJson() const
         obj["showBorder"] = false;
 
     return obj;
+}
+
+bool TextBoxObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "text", "fontFamily", "textLayoutVersion", "fontSize", "fontColor", "backgroundColor",
+        "alignment", "showBorder"};
+    return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
 }
 
 void TextBoxObject::loadFromJson(const QJsonObject& obj)

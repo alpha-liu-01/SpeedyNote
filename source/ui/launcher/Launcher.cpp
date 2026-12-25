@@ -1748,7 +1748,9 @@ void Launcher::onExportJobComplete(const BatchOps::BatchResult& result, const QS
         }
     }
     
-    m_exportProgressWidget->showComplete(successCount, failCount, skipCount);
+    const bool hasNotes = std::any_of(result.results.cbegin(), result.results.cend(),
+                                      [](const auto& r) { return !r.message.isEmpty(); });
+    m_exportProgressWidget->showComplete(successCount, failCount, skipCount, hasNotes);
     
     // Show system notification (especially useful when app is backgrounded)
     // Check if notifications are available and app is not in foreground

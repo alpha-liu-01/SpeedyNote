@@ -131,6 +131,7 @@ public:
     void invalidateDocCache() const { invalidateLayoutCache(); }
 
 protected:
+    bool knowsField(const QString& name) const override;
     void renderWithoutText(QPainter& painter, qreal zoom) const override
     {
         renderWithTextSuppressed(painter, zoom);

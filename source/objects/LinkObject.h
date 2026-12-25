@@ -6,6 +6,7 @@
 #include <QUrl>
 #include <QPainter>
 #include <QPixmap>
+#include <QJsonArray>
 #include <memory>
 
 /**
@@ -18,7 +19,8 @@ struct LinkSlot {
         Empty,      ///< Slot is unused
         Position,   ///< Links to a page position (pageUuid + coordinates) or edgeless position
         Url,        ///< Links to an external URL
-        Markdown    ///< Links to a markdown note (by ID)
+        Markdown,   ///< Links to a markdown note (by ID)
+        Unknown     ///< Something only a newer version knows; all of it is in `unknown`
     };
     
     Type type = Type::Empty;
@@ -62,6 +64,9 @@ struct LinkSlot {
     
     // Markdown link data
     QString markdownNoteId;
+    
+    /// What a newer version stored with it
+    QJsonObject unknown;
     
     // Serialization
     QJsonObject toJson() const;
@@ -143,6 +148,8 @@ public:
     QString type() const override { return QStringLiteral("link"); }
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
+    /// Annotations have the size of the text they mark, or of the icon.
+    bool hasHandles() const override { return false; }
     bool containsPoint(const QPointF& pt) const override;
     size_t pictureKey() const override;
     QRectF pictureBounds() const override;
@@ -199,7 +206,13 @@ public:
     /// The badge, @p size pixels wide. The last one is kept.
     QPixmap icon(qreal size) const { return tintedIcon(iconColor, size); }
     
+protected:
+    bool knowsField(const QString& name) const override;
+    QStringList ownAssets() const override;
+    
 private:
+    QJsonArray m_moreSlots;   ///< From a version with more than SLOT_COUNT
+
     /// Paint the highlight rects for the current style.
     void renderRegion(QPainter& painter, qreal zoom) const;
     

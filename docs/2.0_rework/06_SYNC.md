@@ -62,7 +62,7 @@ or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
 9. **Room for what comes later, without having to know it.** v4 settles the container
    (files, save order, identity). Content can grow at any time under these rules:
    - **An app keeps what it doesn't know** (fields, object types, files) and writes it back
-     unchanged. Today unknown objects are dropped and their images deleted.
+     unchanged. (Done in alpha2. 1.x and alpha1 drop unknown objects and delete their images.)
    - A field never changes its meaning. New things get a new field or a new object type.
    - All object types share a common frame (id, position, size, order, layer), and each object
      lists the files it uses, so that unknown ones can still be moved, copied and cleaned up.

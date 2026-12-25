@@ -71,11 +71,12 @@ public:
     
     /**
      * @brief Show completion state.
+     * @param hasNotes Something about them is only said in the details
      * @param successCount Number of successfully exported files
      * @param failCount Number of failed exports
      * @param skipCount Number of skipped files (e.g., edgeless)
      */
-    void showComplete(int successCount, int failCount, int skipCount);
+    void showComplete(int successCount, int failCount, int skipCount, bool hasNotes = false);
     
     /**
      * @brief Show error state.

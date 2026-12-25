@@ -7,6 +7,7 @@
 #include "BundleSave.h"
 
 #include "../objects/ImageObject.h"
+#include "../objects/UnknownObject.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -41,6 +42,9 @@ bool readNumber(const char*& at, const char* end, double& out)
 
 /// The points of a stroke as StrokePoint::toJson() writes them, from after the
 /// "[" at @p at to after the "]". False if anything else is there.
+///
+/// Points are nearly all of a file, and QJsonDocument makes an object of each:
+/// ten times the work of reading the numbers.
 bool readPoints(const char*& at, const char* end, QVector<StrokePoint>& out)
 {
     const auto next = [&](char c) { return at < end && *at == c && (++at, true); };
@@ -80,42 +84,165 @@ bool readPoints(const char*& at, const char* end, QVector<StrokePoint>& out)
 }
 
 /**
- * @brief Takes the strokes' points out of a page's or tile's JSON.
- * @return The JSON with each list of points replaced by its index in @p lists.
+ * @brief Finds the strokes' points in the JSON of a page or tile.
  *
- * Points are nearly all of a file, and QJsonDocument makes an object of each:
- * ten times the work of reading the numbers. A list not written as expected
- * stays where it is, for QJsonDocument to read.
+ * Goes by where they are, layers > strokes > points, not by the name alone:
+ * things only a newer version knows may have points or layers of their own.
  */
-QByteArray takePoints(const QByteArray& json, QVector<QVector<StrokePoint>>& lists)
-{
-    // Unescaped quotes: these are keys, never text that contains the same.
-    static constexpr QByteArrayView kLayers("\"layers\":["), kPoints("\"points\":["),
-        kObjects("\"objects\":");
-    QByteArray out;
-    const char* const end = json.constData() + json.size();
-    qsizetype copied = 0;
-    qsizetype from = json.indexOf(kLayers);
-    QVector<StrokePoint> points;
-    while (from >= 0) {
-        const qsizetype key = json.indexOf(kPoints, from);
-        // Objects may have points of another kind
-        if (key < 0 || QByteArrayView(json).sliced(from, key - from).contains(kObjects)) {
-            break;
-        }
-        const qsizetype list = key + kPoints.size();
-        const char* at = json.constData() + list;
-        from = list;
-        if (readPoints(at, end, points)) {
-            out.append(json.constData() + copied, list - 1 - copied);
-            out.append(QByteArray::number(lists.size()));
-            lists.append(QVector<StrokePoint>(points.cbegin(), points.cend()));  // no spare room
-            from = copied = at - json.constData();
-        }
+class PointLists {
+public:
+    PointLists(const QByteArray& json, QVector<QVector<StrokePoint>>& lists)
+        : m_json(json), m_lists(lists), m_at(json.constData()), m_end(m_at + json.size())
+    {
     }
-    out.append(json.constData() + copied, json.size() - copied);
-    return out;
-}
+
+    /// The JSON with each list of points replaced by its index in the lists.
+    QByteArray take()
+    {
+        const auto points = [&](QByteArrayView name) { return name == "points" ? list() : skip(); };
+        const auto strokes = [&](QByteArrayView name) {
+            return name == "strokes" ? elements([&] { return members(points); }) : skip();
+        };
+        members([&](QByteArrayView name) {
+            if (name != "layers") {
+                return skip();
+            }
+            elements([&] { return members(strokes); });
+            return false;  // nothing of interest after them
+        });
+        m_out.append(m_json.constData() + m_copied, m_json.size() - m_copied);
+        return m_out;
+    }
+
+private:
+    bool next(char c)
+    {
+        while (m_at < m_end && (*m_at == ' ' || *m_at == '\n' || *m_at == '\r' || *m_at == '\t')) {
+            ++m_at;
+        }
+        return m_at < m_end && *m_at == c && (++m_at, true);
+    }
+
+    /// From after its first quote to after its last. @p text is what is between.
+    bool string(QByteArrayView* text = nullptr)
+    {
+        const char* const begin = m_at;
+        while (const auto* quote = static_cast<const char*>(
+                   m_at < m_end ? std::memchr(m_at, '"', m_end - m_at) : nullptr)) {
+            m_at = quote + 1;
+            const char* before = quote;
+            while (before > begin && before[-1] == '\\') {
+                --before;
+            }
+            if ((quote - before) % 2 == 0) {
+                if (text) {
+                    *text = QByteArrayView(begin, quote);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Past any value.
+    bool skip()
+    {
+        int depth = 0;
+        for (; m_at < m_end; ++m_at) {
+            switch (*m_at) {
+            case '"':
+                ++m_at;
+                if (!string()) {
+                    return false;
+                }
+                --m_at;
+                break;
+            case '{':
+            case '[':
+                ++depth;
+                break;
+            case '}':
+            case ']':
+                if (depth == 0) {
+                    return true;  // that of what the value is in
+                }
+                --depth;
+                break;
+            case ',':
+                if (depth == 0) {
+                    return true;
+                }
+                break;
+            default:
+                break;
+            }
+        }
+        return false;
+    }
+
+    /// Calls @p member with each name; it has to move past the value, or return
+    /// false to stop. So does this.
+    template <typename Member>
+    bool members(Member member)
+    {
+        if (!next('{')) {
+            return skip();
+        }
+        if (next('}')) {
+            return true;
+        }
+        do {
+            QByteArrayView name;
+            if (!next('"') || !string(&name) || !next(':') || !member(name)) {
+                return false;
+            }
+        } while (next(','));
+        return next('}');
+    }
+
+    template <typename Element>
+    bool elements(Element element)
+    {
+        if (!next('[')) {
+            return skip();
+        }
+        if (next(']')) {
+            return true;
+        }
+        do {
+            if (!element()) {
+                return false;
+            }
+        } while (next(','));
+        return next(']');
+    }
+
+    /// Points not written as expected stay where they are, for QJsonDocument.
+    bool list()
+    {
+        const char* const begin = m_at;
+        if (next('[')) {
+            const char* const from = m_at;
+            if (readPoints(m_at, m_end, m_points)) {
+                m_out.append(m_json.constData() + m_copied, from - 1 - m_json.constData() - m_copied);
+                m_out.append(QByteArray::number(m_lists.size()));
+                m_lists.append(QVector<StrokePoint>(m_points.cbegin(), m_points.cend()));  // no spare room
+                m_copied = m_at - m_json.constData();
+                return true;
+            }
+        }
+        m_at = begin;
+        return skip();
+    }
+
+    const QByteArray& m_json;
+    QVector<QVector<StrokePoint>>& m_lists;
+    const char* m_at;
+    const char* const m_end;
+    QVector<StrokePoint> m_points;
+    QByteArray m_out;
+    qsizetype m_copied = 0;
+};
 
 } // namespace
 
@@ -139,7 +266,8 @@ ContainerFile ContainerFile::read(const ContainerRequest& request)
     }
     QJsonParseError parseError;
     QVector<QVector<StrokePoint>> points;
-    out.json = QJsonDocument::fromJson(takePoints(file.readAll(), points), &parseError).object();
+    const QByteArray data = file.readAll();
+    out.json = QJsonDocument::fromJson(PointLists(data, points).take(), &parseError).object();
     file.close();
     if (parseError.error != QJsonParseError::NoError) {
         out.status = Status::Broken;
@@ -158,12 +286,15 @@ ContainerFile ContainerFile::read(const ContainerRequest& request)
     const QJsonArray objects = out.json.value(QStringLiteral("objects")).toArray();
     for (const auto& value : objects) {
         const QJsonObject object = value.toObject();
-        if (object.value(QStringLiteral("type")).toString() != QLatin1String("image")
-            || object.contains(QStringLiteral("embeddedImageData"))) {
-            continue;
+        QString path;
+        if (object.value(QStringLiteral("type")).toString() == QLatin1String("image")) {
+            if (!object.contains(QStringLiteral("embeddedImageData"))) {
+                path = ImageObject::resolvePath(
+                    object.value(QStringLiteral("imagePath")).toString(), request.bundlePath);
+            }
+        } else if (const QString preview = UnknownObject::previewFile(object); !preview.isEmpty()) {
+            path = request.bundlePath + QLatin1Char('/') + preview;
         }
-        const QString path = ImageObject::resolvePath(
-            object.value(QStringLiteral("imagePath")).toString(), request.bundlePath);
         if (path.isEmpty() || out.images.contains(path)) {
             continue;
         }

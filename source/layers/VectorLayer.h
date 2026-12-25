@@ -40,6 +40,7 @@ public:
     bool visible = true;            ///< Whether layer is rendered
     qreal opacity = 1.0;            ///< Layer opacity (0.0 to 1.0)
     bool locked = false;            ///< If true, layer cannot be edited
+    QJsonObject unknown;            ///< What a newer version stored with it
     
     /**
      * @brief Default constructor.
@@ -542,7 +543,7 @@ public:
      * @return JSON object containing layer data.
      */
     QJsonObject toJson() const {
-        QJsonObject obj;
+        QJsonObject obj = unknown;
         obj["id"] = id;
         obj["name"] = name;
         obj["visible"] = visible;
@@ -572,6 +573,9 @@ public:
         layer.visible = obj["visible"].toBool(true);
         layer.opacity = obj["opacity"].toDouble(1.0);
         layer.locked = obj["locked"].toBool(false);
+        static constexpr const char* kFields[] = {"id", "name", "visible", "opacity", "locked",
+                                                  "strokes"};
+        layer.unknown = UnknownFields::of(obj, kFields);
         
         // Generate UUID if missing (for backwards compatibility)
         if (layer.id.isEmpty()) {

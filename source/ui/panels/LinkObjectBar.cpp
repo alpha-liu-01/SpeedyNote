@@ -373,6 +373,9 @@ bool LinkObjectBar::confirmSlotDelete(int index)
         case LinkSlotState::Markdown:
             slotName = tr("Markdown link");
             break;
+        case LinkSlotState::Unknown:
+            slotName = tr("link of a newer SpeedyNote");
+            break;
         default:
             return false;  // Empty slot, nothing to delete
     }
