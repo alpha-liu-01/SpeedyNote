@@ -14,6 +14,8 @@
 #include "Document.h"
 #include "DocumentManager.h"
 #include "DocumentViewport.h"
+#include "DeviceStore.h"
+#include "NotebookFile.h"
 #include "NotebookLibrary.h"
 #include "Page.h"
 #include "../layers/VectorLayer.h"
@@ -65,6 +67,7 @@ public:
             {"images of a page that has not arrived are kept", imagesOfMissingPage},
             {"a copy gets an id of its own", copies},
             {"notebooks of 1.6.3 lose nothing", olderNotebooks},
+            {"crash while upgrading a notebook of 1.6.3", crashWhileUpgrading},
             {"killed for real", [] { killed(false); }},
             {"killed for real, with pages leaving memory", [] { killed(true); }},
         };
@@ -85,6 +88,7 @@ public:
     /// The process that killed() kills: changes every page, saves, and again.
     static int runVictim(const QString& path, bool evicting)
     {
+        DeviceStore::setRoot(path + QStringLiteral("-device"));
         auto doc = Document::loadBundle(path);
         if (!doc) {
             return 2;
@@ -867,7 +871,7 @@ private:
         NotebookExporter::ExportOptions options;
         options.destPath = package;
         QDir().mkpath(path + QStringLiteral("/.saving"));
-        QFile::copy(path + QStringLiteral("/document.json"), path + QStringLiteral("/.saving/x.json"));
+        QFile::copy(path + QStringLiteral("/notebook.json"), path + QStringLiteral("/.saving/x.json"));
         check(NotebookExporter::exportPackage(doc.get(), options).success, "packed");
         const QString other = dir.filePath(QStringLiteral("other"));
         const auto moved = NotebookImporter::importPackage(package, other);
@@ -938,12 +942,52 @@ private:
             }
             check(doc->saveBundle(path), "and is saved");
             const auto after = jsonFiles(path);
-            check(after.keys() == before.keys(), "in the same files");
+            const QJsonObject oldList = before.value(QStringLiteral("document.json"));
+            check(QFile::exists(dir.filePath(QStringLiteral("SpeedyNote 1.x copies/%1/document.json").arg(name))),
+                  "with a copy for 1.x");
+            QStringList files = before.keys();
+            files.replaceInStrings(QStringLiteral("document.json"), QStringLiteral("notebook.json"));
+            files.sort();
+            check(QStringList(after.keys()) == files, "in the same files");
             for (auto it = before.cbegin(); it != before.cend(); ++it) {
                 QJsonObject was = it.value();
                 QJsonObject is = after.value(it.key());
-                for (const char* key : {"last_modified", "pdf_path", "pdf_relative_path", "pdf_sources"}) {
-                    was.remove(QLatin1String(key));
+                if (it.key() == QLatin1String("document.json")) {
+                    QJsonObject view;
+                    was = NotebookFile::fromV3(oldList, view);
+                    is = after.value(QStringLiteral("notebook.json"));
+                    // New: how many pages the PDF has, if it was opened
+                    QJsonArray pdfs = is.value(QStringLiteral("pdfs")).toArray();
+                    for (auto value : pdfs) {
+                        QJsonObject pdf = value.toObject();
+                        pdf.remove(QStringLiteral("pages"));
+                        value = pdf;
+                    }
+                    if (!pdfs.isEmpty()) {
+                        is[QStringLiteral("pdfs")] = pdfs;
+                    }
+                    check(doc->isEdgeless() ? !doc->edgelessLastPosition().isNull()
+                                            : doc->lastAccessedPage == view.value(QStringLiteral("last_page")).toInt(),
+                          "the position is known");
+                } else {
+                    // Objects name their layer now
+                    const QJsonArray layers = (doc->isEdgeless() ? oldList : was)
+                                                  .value(QStringLiteral("layers")).toArray();
+                    QJsonArray objects = was.value(QStringLiteral("objects")).toArray();
+                    for (auto value : objects) {
+                        QJsonObject object = value.toObject();
+                        const int number = object.take(QStringLiteral("layerAffinity")).toInt() + 1;
+                        object[QStringLiteral("layer")] = number < layers.size()
+                            ? layers.at(number).toObject().value(QStringLiteral("id")).toString() : QString();
+                        value = object;
+                    }
+                    if (was.contains(QStringLiteral("objects"))) {
+                        was[QStringLiteral("objects")] = objects;
+                    }
+                }
+                for (const char* key : {Revision::kNumber, Revision::kBy, Revision::kAt}) {
+                    check(it.key().endsWith(QLatin1String(".ocr.json")) || is.contains(QLatin1String(key)),
+                          QStringLiteral("%1 has %2").arg(it.key(), QLatin1String(key)));
                     is.remove(QLatin1String(key));
                 }
                 // New: every object lists its files
@@ -961,8 +1005,44 @@ private:
                 if (is.contains(QStringLiteral("objects"))) {
                     is[QStringLiteral("objects")] = objects;
                 }
-                check(was == is, QStringLiteral("%1/%2 is the same").arg(name, it.key()));
+                if (!check(was == is, QStringLiteral("%1/%2 is the same").arg(name, it.key()))) {
+                    qDebug().noquote() << QJsonDocument(was).toJson() << QJsonDocument(is).toJson();
+                }
             }
+        }
+    }
+
+    static void crashWhileUpgrading()
+    {
+        const QString folder = QStringLiteral(SPEEDYNOTE_SOURCE_DIR "/tests/notebooks/v3/");
+        for (const QString& name : {QStringLiteral("pages.snb"), QStringLiteral("canvas.snb")}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath(QStringLiteral("n.snb"));
+            copyFolder(folder + name, path);
+            const DocPtr doc = Document::loadBundle(path);
+            const QString before = contents(path);
+            if (doc->isEdgeless()) {
+                drawTile(*doc, {0, 0}, QStringLiteral("new"));
+                drawTile(*doc, {9, 9}, QStringLiteral("newest"));
+                doc->moveEdgelessLayer(0, doc->edgelessLayerCount() - 1);
+            } else {
+                draw(*doc, 0, QStringLiteral("new"));
+                doc->removePage(2);
+                doc->addPage();
+            }
+            const QStringList copies = crashes(dir, path, [&] { check(doc->saveBundle(path), "upgraded"); });
+            const QString after = contents(path);
+            int old = 0;
+            for (const QString& copy : copies) {
+                const QString found = contents(copy);
+                old += found == before ? 1 : 0;
+                check(found == before || found == after,
+                      QStringLiteral("a crash at %1 of %2 leaves:\n%3").arg(copies.indexOf(copy)).arg(copies.size()).arg(found));
+                check(QFile::exists(copy + QStringLiteral("/document.json"))
+                          != QFile::exists(copy + QStringLiteral("/notebook.json")), "one main file");
+                check(NotebookFile::read(copy).old == (found == before), "the old one, or the new one");
+            }
+            check(before != after && old > 0 && old < copies.size(), "both outcomes happen");
         }
     }
 

@@ -448,7 +448,7 @@ PointerEvent InputRouter::fromTablet(QTabletEvent* event, PointerEvent::Type typ
 
 ToolType InputRouter::effectiveTool() const
 {
-    return m_hardwareEraserActive ? ToolType::Eraser : m_host.m_currentTool;
+    return m_hardwareEraserActive && !m_host.isReadOnly() ? ToolType::Eraser : m_host.m_currentTool;
 }
 
 void InputRouter::beginPointer(const PointerEvent& pe)

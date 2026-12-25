@@ -18,6 +18,7 @@
 #endif
 #include "../widgets/ExportProgressWidget.h"
 #include "../../MainWindow.h"
+#include "../../core/DeviceStore.h"
 #include "../../core/NotebookLibrary.h"
 #include "../../core/SandboxPdfOwnership.h"
 #include "../../core/Document.h"
@@ -1057,6 +1058,15 @@ void Launcher::showNotebookContextMenu(const QString& bundlePath, const QPoint& 
     
     flattenSubmenu(menu, exportMenu);
     
+    // Where the user has no access to it (NotebookUpgrade), this is the only way
+    if (const QString oldCopy = DeviceStore::oldCopy(Document::peekBundleId(bundlePath), bundlePath);
+        !oldCopy.isEmpty()) {
+        QAction* oldCopyAction = menu.addAction(tr("Share 1.x Copy..."));
+        connect(oldCopyAction, &QAction::triggered, this, [this, oldCopy]() {
+            showSnbxExportDialog({oldCopy});
+        });
+    }
+    
     menu.addSeparator();
     
     // Show in file manager action (not available on Android/iOS - sandboxed storage)
@@ -1213,6 +1223,7 @@ bool Launcher::deleteNotebooks(const QStringList& bundlePaths)
 
         // Remove from library
         lib->removeFromRecent(bundlePath);
+        DeviceStore::remove(docId, bundlePath);
         
         // Delete from disk
         QDir bundleDir(bundlePath);
@@ -1313,9 +1324,10 @@ void Launcher::renameNotebook(const QString& bundlePath)
     // Rename the directory
     QDir bundleDir(bundlePath);
     if (bundleDir.rename(bundlePath, newPath)) {
-        // Update document.json with the new name
-        // This is necessary because NotebookLibrary reads the name from document.json,
-        // and displayName() prioritizes the JSON name over the folder name.
+        DeviceStore::moved(docId, bundlePath, newPath);
+        
+        // The name is in the notebook, too. NotebookLibrary and displayName() prefer
+        // that one over the folder's.
         if (!Document::rename(newPath, newName)) {
             qWarning() << "Launcher::renameNotebook: Failed to update the name in" << newPath;
         }

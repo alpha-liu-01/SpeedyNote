@@ -161,19 +161,19 @@ private:
     }
 
     /// Objects as this version writes them, with something new everywhere.
-    static QJsonArray futureObjects()
+    static QJsonArray futureObjects(const QString& layer)
     {
-        const QJsonArray objects = json(R"({"objects": [
+        QJsonArray objects = json(R"({"objects": [
           {"type":"textbox","id":"b1","x":1.5,"y":2,"width":80,"height":30,"zOrder":0,"locked":false,
-           "visible":true,"rotation":0,"layerAffinity":-1,"text":"t","fontSize":12,"textLayoutVersion":1,
+           "visible":true,"rotation":0,"layer":"LAYER","text":"t","fontSize":12,"textLayoutVersion":1,
            "fontColor":"#ff000000","backgroundColor":"#00000000",
            "runs":[{"from":0,"to":1,"bold":true}],"assets":["assets/fonts/new.ttf"]},
           {"type":"image","id":"i1","x":1,"y":2,"width":80,"height":30,"zOrder":1,"locked":false,
-           "visible":true,"rotation":0,"layerAffinity":-1,"imagePath":"known.png","imageHash":"known",
+           "visible":true,"rotation":0,"layer":"LAYER","imagePath":"known.png","imageHash":"known",
            "maintainAspectRatio":true,"originalAspectRatio":2,"crop":[0.5,0,1,1],
            "assets":["assets/images/known.png","assets/images/original.png"]},
           {"type":"link","id":"l1","x":10,"y":20,"width":100,"height":14,"zOrder":2,"locked":false,
-           "visible":true,"rotation":0,"layerAffinity":-1,"description":"d","iconColor":"#b4646464",
+           "visible":true,"rotation":0,"layer":"LAYER","description":"d","iconColor":"#b4646464",
            "assets":["assets/notes/n1.md"],"folded":true,
            "slots":[{"type":"markdown","noteId":"n1","shownAt":7},
                     {"type":"file","file":"assets/files/a.zip","points":[{"x":1,"y":2,"p":1}]},
@@ -184,16 +184,23 @@ private:
                      "sourceRange":{"source":0,"startBox":1,"startChar":2,"endBox":3,"endChar":4,
                                     "pageUuid":"p","quote":"around it"}}},
           {"type":"ocr_text","id":"o1","x":1,"y":2,"width":80,"height":30,"zOrder":3,"locked":false,
-           "visible":true,"rotation":0,"layerAffinity":-1,"text":"t","fontColor":"#ff000000",
+           "visible":true,"rotation":0,"layer":"LAYER","text":"t","fontColor":"#ff000000",
            "backgroundColor":"#00000000","sourceStrokeIds":["s"],"confidence":0.5,"engineId":"e",
            "ocrDirty":false,"ocrLocked":true,"alternatives":["a","b"]},
           {"type":"shape","id":"u1","x":5,"y":6,"width":80,"height":30,"zOrder":4,"locked":true,
-           "visible":true,"rotation":12.5,"layerAffinity":0,"preview":"assets/images/preview.png",
+           "visible":true,"rotation":12.5,"layer":"","preview":"assets/images/preview.png",
            "assets":["assets/images/preview.png","assets/sounds/a.ogg"],"big":9007199254740993,
            "nested":{"layers":[{"strokes":[{"points":[{"x":1,"y":2,"p":1},{"x":3,"y":4,"p":1}]}]}],
                      "null":null,"escaped \"points\":[":["\\",{}]}}
         ]})").value(QStringLiteral("objects")).toArray();
         check(objects.size() == 5, "the objects are there");
+        for (auto object : objects) {
+            QJsonObject tied = object.toObject();
+            if (!tied.value(QStringLiteral("layer")).toString().isEmpty()) {
+                tied[QStringLiteral("layer")] = layer;
+                object = tied;
+            }
+        }
         return objects;
     }
 
@@ -220,7 +227,7 @@ private:
             layer[QStringLiteral("points")] = json(R"({"points":[{"x":1,"y":2,"p":1}]})");
             layers[0] = layer;
             container[QStringLiteral("layers")] = layers;
-            container[QStringLiteral("objects")] = futureObjects();
+            container[QStringLiteral("objects")] = futureObjects(layer.value(QStringLiteral("id")).toString());
         };
         const QString folder = path + (edgeless ? QStringLiteral("/tiles/") : QStringLiteral("/pages/"));
         const QStringList files = QDir(folder).entryList({QStringLiteral("*.json")}, QDir::Files);
@@ -240,28 +247,30 @@ private:
         writeFile(path + QStringLiteral("/assets/files/a.zip"), "zip");
         writeFile(path + QStringLiteral("/extra/deep/file.bin"), "bin");
         writeFile(path + QStringLiteral("/.stversions/old.json"), "of a sync program");
-        change(path + QStringLiteral("/document.json"), [&](QJsonObject& manifest) {
+        change(path + QStringLiteral("/notebook.json"), [&](QJsonObject& manifest) {
             manifest[QStringLiteral("assets")] = QJsonArray{QStringLiteral("assets/images/cover.png")};
             manifest[QStringLiteral("places")] = json(R"({"list":[{"name":"n","x":1}]})");
             QJsonObject background = manifest[QStringLiteral("default_background")].toObject();
             background[QStringLiteral("template")] = QStringLiteral("dots");
             manifest[QStringLiteral("default_background")] = background;
-            manifest[QStringLiteral("pdf_sources")] = json(R"({"l":[{"id":"p1","path":"/gone.pdf",
+            manifest[QStringLiteral("pdfs")] = json(R"({"l":[{"id":"p1","name":"gone.pdf",
                 "hash":"h","size":5,"pages":3,"title":"Paper","relative_path":"../gone.pdf"}]})")
                 .value(QStringLiteral("l"));
-            manifest[QStringLiteral("pdf_primary_id")] = QString();
-            QJsonObject metadata = manifest.value(QStringLiteral("page_metadata")).toObject();
-            const QStringList pages = metadata.keys();
-            for (const QString& page : pages) {
-                QJsonObject entry = metadata[page].toObject();
-                entry[QStringLiteral("rev")] = 5;
-                entry[QStringLiteral("pdf_page")] = 1;  // so that the source is in use
-                entry[QStringLiteral("pdf_source")] = QStringLiteral("p1");
-                metadata[page] = entry;
+            manifest[QStringLiteral("needs_to_open")] = QJsonArray();
+            manifest[QStringLiteral("deleted")] = json(R"({"sheets":[{"id":"x"}]})");
+            const QString list = edgeless ? QStringLiteral("tiles") : QStringLiteral("pages");
+            QJsonArray entries = manifest.value(list).toArray();
+            check(!entries.isEmpty(), "a list");
+            for (auto value : entries) {
+                QJsonObject entry = value.toObject();
+                entry[QStringLiteral("reach")] = 5;
+                if (!edgeless) {
+                    entry[QStringLiteral("pdf_page")] = 1;  // so that the source is in use
+                    entry[QStringLiteral("pdf")] = QStringLiteral("p1");
+                }
+                value = entry;
             }
-            if (!edgeless) {
-                manifest[QStringLiteral("page_metadata")] = metadata;
-            }
+            manifest[list] = entries;
         });
     }
 
@@ -300,8 +309,7 @@ private:
                     QJsonObject is = readJson(now + QLatin1Char('/') + file);
                     // Of the save itself, or the time and place of it. An edgeless
                     // notebook has no PDF, so that source goes.
-                    for (const char* name : {"last_modified", edgeless ? "pdf_sources" : "", 
-                                             edgeless ? "pdf_primary_id" : ""}) {
+                    for (const char* name : {"rev", "modified_by", "modified_at", edgeless ? "pdfs" : ""}) {
                         was.remove(QLatin1String(name));
                         is.remove(QLatin1String(name));
                     }
@@ -316,8 +324,8 @@ private:
             // As this version writes it, before anything unknown is lost or not
             const QString original = dir.filePath(QStringLiteral("original"));
             check(Document::duplicate(path, original, QStringLiteral("Future")), "copied");
-            change(original + QStringLiteral("/document.json"), [&](QJsonObject& manifest) {
-                manifest[QStringLiteral("notebook_id")] = Document::peekBundleId(path);
+            change(original + QStringLiteral("/notebook.json"), [&](QJsonObject& manifest) {
+                manifest[QStringLiteral("id")] = Document::peekBundleId(path);
             });
 
             DocPtr doc = Document::loadBundle(path);
@@ -474,7 +482,7 @@ private:
             layers[i] = layer;
         }
         page[QStringLiteral("layers")] = layers;
-        page[QStringLiteral("objects")] = futureObjects();
+        page[QStringLiteral("objects")] = futureObjects(QStringLiteral("l"));
         const QByteArray compact = QJsonDocument(page).toJson(QJsonDocument::Compact);
         same(compact, QStringLiteral("compact"));
         same(QJsonDocument(page).toJson(QJsonDocument::Indented), QStringLiteral("indented"));
@@ -527,7 +535,7 @@ private:
                 switch (i) {
                 case 1: add(page, "a page"); break;
                 case 2: add(layer, "a layer"); break;
-                case 3: page[QStringLiteral("objects")] = QJsonArray{futureObjects().at(4)}; break;
+                case 3: page[QStringLiteral("objects")] = QJsonArray{futureObjects(QStringLiteral("l")).at(4)}; break;
                 case 4: layer[QStringLiteral("name")] = QStringLiteral("Notes"); break;
                 case 5: layers.append(json(R"({"id":"2","name":"Second"})")); break;
                 default: break;
@@ -555,17 +563,17 @@ private:
         QTemporaryDir dir;
         const QString path = dir.filePath(QStringLiteral("n.snb"));
         const QString pdf = pdfNotebook(path)->pdfPath();
-        const QString manifest = path + QStringLiteral("/document.json");
-        check(!readJson(manifest).contains(QStringLiteral("pdf_sources")), "nothing new, no list");
+        const QString manifest = path + QStringLiteral("/notebook.json");
         change(manifest, [&](QJsonObject& json) {
-            json[QStringLiteral("pdf_primary_id")] = QStringLiteral("a");
-            json[QStringLiteral("pdf_sources")] = QJsonArray{QJsonObject{
-                {QStringLiteral("id"), QStringLiteral("a")}, {QStringLiteral("path"), pdf},
-                {QStringLiteral("title"), QStringLiteral("Paper")}}};
+            QJsonArray pdfs = json.value(QStringLiteral("pdfs")).toArray();
+            check(pdfs.size() == 1, "one PDF");
+            QJsonObject source = pdfs.at(0).toObject();
+            source[QStringLiteral("title")] = QStringLiteral("Paper");
+            json[QStringLiteral("pdfs")] = QJsonArray{source};
         });
         const DocPtr doc = Document::loadBundle(path);
         check(doc->saveBundle(path) && doc->pdfPath() == pdf, "saved, with the PDF");
-        const QJsonObject source = readJson(manifest).value(QStringLiteral("pdf_sources")).toArray().at(0).toObject();
+        const QJsonObject source = readJson(manifest).value(QStringLiteral("pdfs")).toArray().at(0).toObject();
         check(source.value(QStringLiteral("title")).toString() == QLatin1String("Paper"), "its title is kept");
     }
 
@@ -606,9 +614,9 @@ private:
         for (const char* name : {"assets/images/a.png", "assets/x", "assets/a/b/c d.ogg"}) {
             check(BundleAssets::isInside(QLatin1String(name)), QLatin1String(name));
         }
-        for (const char* name : {"", "assets", "assets/", "/etc/passwd", "../a.png", "assets/../document.json",
+        for (const char* name : {"", "assets", "assets/", "/etc/passwd", "../a.png", "assets/../notebook.json",
                                  "assets/images/../../x", "assets//x", "assets\\..\\x", "assets/./x",
-                                 "document.json", "assets/x/"}) {
+                                 "notebook.json", "assets/x/"}) {
             check(!BundleAssets::isInside(QLatin1String(name)), QLatin1String(name));
         }
         QTemporaryDir dir;
@@ -802,7 +810,7 @@ private:
         doc->saveBundle(path);
         doc.reset();
         change(container, &inventIn);
-        change(path + QStringLiteral("/document.json"), [&](QJsonObject& json) {
+        change(path + QStringLiteral("/notebook.json"), [&](QJsonObject& json) {
             add(json, "the notebook");
             if (edgeless) {
                 QJsonArray layers = json[QStringLiteral("layers")].toArray();

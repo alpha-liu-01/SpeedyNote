@@ -832,17 +832,7 @@ inline bool testMetadataOnlySerialization()
         success = false;
     }
     
-    // Should have page_count but not pages array
-    if (!metadataJson.contains("page_count")) {
-        qDebug() << "FAIL: toJson() should include page_count";
-        success = false;
-    }
-    
-    if (metadataJson["page_count"].toInt() != 3) {
-        qDebug() << "FAIL: page_count should be 3";
-        success = false;
-    }
-    
+    // The part without the pages
     if (metadataJson.contains("pages")) {
         qDebug() << "FAIL: toJson() should NOT include pages array";
         success = false;

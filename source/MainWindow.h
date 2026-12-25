@@ -526,22 +526,18 @@ private:
      * For edgeless documents: defers to DocumentViewport::syncPositionToDocument,
      * which compares against the doc's stored values to report an honest result.
      *
-     * NOTE: This does NOT mark the document as modified. Callers decide:
-     * - Save operations: don't mark (the save itself persists the position).
-     * - Desktop close (tab/app): use autosavePositionOnlyChange, which silently
-     *   saves on a true return without ever flipping doc->modified.
-     * - Mobile suspend: use syncAllDocumentPositions, which markModifies on
-     *   true so autoSaveModifiedDocuments picks the doc up.
+     * This is not a change to the notebook. keepPosition() stores it.
      */
     bool syncDocumentPosition(Document* doc, DocumentViewport* vp);
     
-    /**
-     * @brief Sync positions for all open documents AND mark them modified.
-     * 
-     * Iterates all tabs, syncs position, and marks modified if position changed.
-     * Used before auto-save (Android) and before closeEvent checks.
-     */
-    void syncAllDocumentPositions();
+    /// Keeps on this device where the user is in the notebook (Document::saveView).
+    void keepPosition(Document* doc, DocumentViewport* vp);
+    void keepAllPositions();
+
+    /// After a save that failed: says so, unless the user called it off.
+    void reportFailedSave(const QString& text);
+    /// Greys out what would change the current notebook if that can only be read.
+    void updateReadOnlyUi();
 
     /**
      * @brief Commit any open inline text edit across every tab.
@@ -552,20 +548,6 @@ private:
      */
     void commitAllInlineTextEdits();
 
-    /**
-     * @brief Sync position and silently auto-save if the only change is the position.
-     *
-     * Used by both tab-close and app-close to persist ephemeral view state
-     * (edgeless last_position / paged lastAccessedPage) without flipping
-     * doc->modified. After this call, doc->modified reflects only real edits,
-     * so callers can use it directly to decide whether to prompt the user.
-     *
-     * Auto-saves only when: position actually changed, the doc is NOT a temp
-     * bundle, the doc was not already modified, and a permanent path exists.
-     * Mobile autosave continues to use syncAllDocumentPositions() above
-     * because it relies on markModified to drive autoSaveModifiedDocuments.
-     */
-    void autosavePositionOnlyChange(Document* doc, DocumentViewport* vp);
     
     /**
      * @brief Save a new document with dialog prompt (Android-aware).

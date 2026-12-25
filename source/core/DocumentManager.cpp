@@ -6,6 +6,7 @@
 
 #include "DocumentManager.h"
 #include "BundleSave.h"
+#include "NotebookFile.h"
 #include "Document.h"
 #include "NotebookLibrary.h"
 #include "../sharing/NotebookImporter.h"
@@ -110,9 +111,10 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
         m_tempBundlePaths[doc] = tempPath;
         
         // CRITICAL: Call saveBundle() to:
-        // 1. Write document.json manifest
+        // 1. Write the main file
         // 2. Set m_lazyLoadEnabled = true (enables evictDistantTiles())
         // Without this, eviction won't work and memory will grow unbounded.
+        doc->setTemporary(true);
         if (doc->saveBundle(tempPath)) {
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "DocumentManager: Initialized temp bundle at" << tempPath;
@@ -133,7 +135,7 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
     return doc;
 }
 
-Document* DocumentManager::loadDocument(const QString& path)
+Document* DocumentManager::loadDocument(const QString& path, QString* error)
 {
     if (path.isEmpty()) {
         qWarning() << "DocumentManager::loadDocument: Empty path";
@@ -184,6 +186,7 @@ Document* DocumentManager::loadDocument(const QString& path)
         auto importResult = NotebookImporter::importPackage(path, destDir);
         if (!importResult.success) {
             qWarning() << "DocumentManager::loadDocument: Failed to import .snbx:" << importResult.errorMessage;
+            if (error) *error = importResult.errorMessage;
             return nullptr;
         }
         
@@ -210,7 +213,7 @@ Document* DocumentManager::loadDocument(const QString& path)
         
         // Recursively load the extracted .snb bundle
         // The dual-path system in Document::loadBundle() will resolve the PDF
-        return loadDocument(importResult.extractedSnbPath);
+        return loadDocument(importResult.extractedSnbPath, error);
     }
     
     // Handle .snb bundle directories - edgeless documents with O(1) tile loading
@@ -219,16 +222,14 @@ Document* DocumentManager::loadDocument(const QString& path)
         BundleSave::finish(path);
         // After a crash, unsaved changes are kept, not what they replaced
         QDir(path + QLatin1Char('/') + QLatin1String(Document::kUnsavedFolder)).removeRecursively();
-        // Check if it's a valid bundle (has document.json)
-        QString manifestPath = path + "/document.json";
-        if (!QFile::exists(manifestPath)) {
+        if (!NotebookFile::exists(path)) {
             if (suffix == "snb") {
                 qWarning() << "DocumentManager::loadDocument: Invalid bundle (no manifest):" << path;
                 return nullptr;
             }
             // Not a bundle directory, fall through to other handlers
         } else {
-            auto docPtr = Document::loadBundle(path);
+            auto docPtr = Document::loadBundle(path, error);
             if (!docPtr) {
                 qWarning() << "DocumentManager::loadDocument: Failed to load bundle:" << path;
                 return nullptr;
@@ -239,10 +240,11 @@ Document* DocumentManager::loadDocument(const QString& path)
             m_documentPaths[doc] = path;
             m_modifiedFlags[doc] = false;
             
-            addToRecent(path);
-            
-            // Phase P.2.8: Add to NotebookLibrary for launcher
-            NotebookLibrary::instance()->addToRecent(path);
+            // Copies for 1.x are not among the user's notebooks
+            if (doc->readOnly() != Document::ReadOnly::OldCopy) {
+                addToRecent(path);
+                NotebookLibrary::instance()->addToRecent(path);
+            }
             
             emit documentLoaded(doc);
             return doc;
@@ -522,14 +524,30 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
     // temporary folder of a new one goes away, and so does nothing else.)
     const QString oldId = doc->id;
     const QString oldPath = doc->bundlePath();
+    const bool samePlace = QDir::cleanPath(oldPath) == QDir::cleanPath(bundlePath);
+    m_saveCancelled = false;
+    if (samePlace && doc->isOldFormat()) {
+        if (!hasUnsavedChanges(doc)) {
+            return true;  // that is no reason to upgrade it
+        }
+        if (!prepareUpgrade(doc)) {
+            m_saveCancelled = true;
+            return false;
+        }
+    }
+    const bool upgrading = samePlace && doc->isOldFormat();
+    if (!samePlace) {
+        doc->setTemporary(false);
+    }
     if (!isUsingTempBundle(doc) && !oldPath.isEmpty() && QFileInfo::exists(oldPath)
-        && QDir::cleanPath(oldPath) != QDir::cleanPath(bundlePath)) {
+        && !samePlace) {
         doc->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
     
     if (!doc->saveBundle(bundlePath)) {
         qWarning() << "DocumentManager::doSave: Failed to save bundle:" << bundlePath;
         doc->id = oldId;
+        doc->setTemporary(isUsingTempBundle(doc));
         return false;
     }
     
@@ -554,7 +572,33 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
     NotebookLibrary::instance()->addToRecent(bundlePath);
     
     emit documentSaved(doc);
+    if (upgrading) {
+        emit notebookUpgraded(doc);
+    }
     return true;
+}
+
+bool DocumentManager::prepareUpgrade(Document* doc)
+{
+    if (!doc->needsOldCopy() || !m_upgradeHandler) {
+        return true;  // or saveBundle() makes the copy
+    }
+    m_askingAboutUpgrade = true;
+    const bool goOn = m_upgradeHandler(doc);
+    m_askingAboutUpgrade = false;
+    return goOn;
+}
+
+bool DocumentManager::finalizeSources(Document* doc)
+{
+    if (!doc || doc->bundlePath().isEmpty() || doc->isReadOnly()
+        || (doc->isOldFormat() && !hasUnsavedChanges(doc)) || !doc->needsMaterialization()) {
+        return true;
+    }
+    if (!prepareUpgrade(doc)) {
+        return false;
+    }
+    return doc->saveBundle(doc->bundlePath(), /*finalize=*/true);
 }
 
 // ============================================================================
@@ -740,7 +784,19 @@ int DocumentManager::autoSaveModifiedDocuments()
             }
         }
         
+        // The app may be closed at any moment from now on, and a copy for 1.x takes
+        // time. If there is no space for one, this is all: the user is asked the
+        // next time they save.
+        const bool upgrading = !isNewDocument && doc->isOldFormat();
+        if (upgrading) {
+            doc->saveWithoutUpgrade();
+            if (m_askingAboutUpgrade) {
+                continue;  // the copy is being made right now
+            }
+        }
+        
         // Perform the save
+        doc->setTemporary(false);
         if (doc->saveBundle(savePath)) {
             // Update document path if this was a new save location
             if (isNewDocument) {
@@ -757,12 +813,16 @@ int DocumentManager::autoSaveModifiedDocuments()
             NotebookLibrary::instance()->addToRecent(savePath);
             
             savedCount++;
+            if (upgrading) {
+                emit notebookUpgraded(doc);
+            }
             
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "DocumentManager: Auto-saved" << doc->name << "to" << savePath;
 #endif
         } else {
             qWarning() << "DocumentManager: Failed to auto-save" << doc->name << "to" << savePath;
+            doc->setTemporary(isUsingTempBundle(doc));
         }
     }
     

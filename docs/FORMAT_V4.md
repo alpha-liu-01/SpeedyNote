@@ -1,0 +1,250 @@
+# The notebook format, version 4
+
+This describes how SpeedyNote 2.0 stores a notebook, for people who work on SpeedyNote and for those
+who write a tool that reads its files.
+
+- **It is a draft.** Until 2.0.0-beta1 it may still change. The field `draft` counts these changes;
+  the final version won't have that field.
+- **Programs that convert notes from other apps** should wait for the exchange format, which gets a
+  document of its own and will change less often than this one.
+- SpeedyNote 1.x and 2.0.0-alpha1 use version 3. See [Version 3](#version-3).
+
+## Files
+
+A notebook is a folder whose name ends in `.snb`.
+
+```
+Physics.snb/
+  .snb_marker                empty; for file managers
+  notebook.json              the main file
+  pages/<page id>.json       one file per page (paged notebooks)
+  tiles/<x>,<y>.json         one file per tile (edgeless notebooks)
+  pages/….ocr.json, tiles/….ocr.json   recognized handwriting
+  assets/images/…            pictures, named by their SHA-256
+  assets/notes/<note id>.md  notes that belong to links
+  pdfs/…                     pages of PDFs that came from other notebooks
+```
+
+- All `.json` files are UTF-8. Ids are any text without `/`; SpeedyNote uses UUIDs without braces.
+- Lengths are in units of 1/96 inch. Colours are `#AARRGGBB`, or `#RRGGBB` without transparency.
+- A **package** (`.snbx`) is a ZIP file with the notebook's folder in it, and, if the user wanted it,
+  the main PDF as `embedded/<name>.pdf` beside the folder.
+
+Two folders exist only at times, and sync programs should leave them out:
+
+- `.saving/`: a save that isn't in place yet. See [Saving](#saving).
+- `.unsaved/`: the saved version of pages whose file is newer than the last save.
+
+## The rules
+
+They let the format grow without a new version, and let a notebook go back and forth between
+versions of SpeedyNote without losing anything.
+
+1. **Keep what you don't know.** Fields, types of objects, link slots, and files are written back as
+   they were read.
+2. **A field never changes its meaning.** Something new gets a new field or a new type. A new *value*
+   of a known field counts as a new meaning: older versions would take it for something else.
+3. **All objects have the same frame** (type, id, position, size, rotation, order, layer), so an app
+   can move, copy and delete one that it can't draw.
+4. **Whoever uses a file in `assets/` lists it**, in the field `assets` of the object, the page or the
+   notebook. An app deletes only what nobody lists, and only in folders it knows.
+   A name never stands for different content.
+5. **A notebook names what an app must know.** With an unknown name in `needs_to_open`, an app doesn't
+   open the notebook. With one in `needs_to_edit`, it only shows it. Both are lists of names, and no
+   names exist so far. They are a last resort, for content that rule 1 can't protect.
+
+What the rules don't cover:
+
+- **Points of a stroke** have `x`, `y`, `p` and `t`, and nothing else is kept. More data per point goes
+  into a field of the stroke. It has to cope with a stroke that was cut, moved, scaled or recoloured
+  by an app that doesn't know the field.
+- `.ocr.json` files can be made again. Nothing unknown is kept there.
+
+## The main file
+
+`notebook.json` says what the notebook is and which pages it has. It is written **only if something
+in it changed**. A stroke changes the file of its page and nothing else, so two devices rarely
+change the same file. That is also why nothing in here may depend on when the last stroke was made.
+
+| Field | |
+|---|---|
+| `format` | `4` |
+| `draft` | Number of the draft. An app opens drafts up to its own. Without the field, the format is final, and an app that knows only drafts doesn't open it. |
+| `needs_to_open`, `needs_to_edit` | See rule 5. May be missing. |
+| `id` | Identity of the notebook. A copy made in the app gets a new one; a copy made in a file manager has the same. |
+| `name`, `author`, `created` | |
+| `mode` | `paged` or `edgeless` |
+| `pages` | Paged: the pages in their order, see below |
+| `tiles` | Edgeless: `[{"id": "0,0"}, …]` for each tile with content |
+| `tile_size` | Edgeless: `1024` |
+| `layers` | Edgeless: `id`, `name`, `visible`, `opacity`, `locked`; the lowest first |
+| `pdfs` | PDFs used as background, see below |
+| `default_background` | For new pages: `type` (`none`, `pdf`, `custom`, `grid`, `lines`), `color`, `grid_color`, `grid_spacing`, `line_spacing`, `page_width`, `page_height` |
+| `deleted` | What was deleted, see [Changes](#changes) |
+| `ocr_…`, `pdf_invert_…` | Settings of this notebook. Missing means: as set in the app. |
+| `assets` | See rule 4 |
+| `old_layer_order` | Only in notebooks that were upgraded, see [Version 3](#version-3) |
+| `rev`, `modified_by`, `modified_at` | See [Changes](#changes) |
+
+An entry in `pages`:
+
+| Field | |
+|---|---|
+| `id` | The page's file is `pages/<id>.json`. |
+| `width`, `height` | So that the notebook can be laid out without reading its pages |
+| `pdf_page` | Page of the PDF, counted from 0, if there is one in the background |
+| `pdf` | `id` of the PDF, unless it is the primary one |
+
+**A page without a file:** if it has `pdf_page`, it is that PDF page without any notes. Otherwise its
+file is missing. It is shown as missing and stays in the list, as a sync program may bring the file
+later. (Both cases look the same for a PDF page whose file is late. Sync has to tell them apart; the
+app doesn't yet.)
+
+**A page file that isn't in the list** is added at the end if it is newer than the main file and not in
+`deleted`. It is what a crash left behind. Tiles are always taken in, as their name says where they
+belong.
+
+An entry in `pdfs`:
+
+| Field | |
+|---|---|
+| `id` | |
+| `primary` | `true` for the PDF the notebook was made for. At most one. |
+| `name` | File name, to show to the user |
+| `relative_path` | From the notebook's folder to the PDF, with `/`. Missing if there is no such path (another drive on Windows). |
+| `hash`, `size`, `pages` | To recognize the file. The hash is of a part of the file. |
+| `bundled`, `bundled_file`, `page_map` | The pages that are needed are in this notebook, in the file `pdfs/…`. `page_map` leads from the page in the original to the page in that file. |
+
+There are no absolute paths in a notebook: those are different on each device.
+
+## Pages
+
+| Field | |
+|---|---|
+| `uuid` | The page's id |
+| `width`, `height` | |
+| `backgroundType` | `0` none, `1` PDF, `2` custom, `3` grid, `4` lines |
+| `backgroundColor`, `gridColor`, `gridSpacing`, `lineSpacing` | |
+| `pdfPageNumber`, `pdfSourceId` | Like `pdf_page` (`-1` for none) and `pdf` in the list |
+| `isBookmarked`, `bookmarkLabel` | |
+| `layers` | The lowest first: `id`, `name`, `visible`, `opacity`, `locked`, `strokes` |
+| `activeLayerIndex` | The layer that was drawn on last |
+| `objects` | See below |
+| `assets` | See rule 4 |
+| `deleted`, `rev`, `modified_by`, `modified_at` | See [Changes](#changes) |
+| `pageIndex` | Not used |
+
+## Tiles
+
+A tile covers `tile_size` × `tile_size` units. Tile `x,y` starts at (`x` · `tile_size`,
+`y` · `tile_size`); positions in it are relative to that point. Content may reach over the edge.
+
+A tile has `layers` with only `id` and `strokes`, and leaves out those without strokes; the rest is in
+the main file. It also has `objects`, `assets`, `deleted`, `rev`, `modified_by` and `modified_at` like
+a page, and `coord_x` and `coord_y`, which nobody reads.
+
+**A layer that the main file doesn't list:** if it is in `deleted.layers`, its strokes are gone, or
+belong to the layer it was merged `into`. Otherwise an app keeps them and doesn't show them: the main
+file may be older than the tile.
+
+## Strokes
+
+`{"id": …, "color": …, "thickness": 3, "points": [{"x": 40, "y": 40, "p": 0.4, "t": 12}, …]}`
+
+`p` is the pressure from 0 to 1, and `t` a time in milliseconds, which may be missing. `thickness` is
+the width at full pressure. Erasing a part of a stroke replaces it with new strokes.
+
+## Objects
+
+| Field | |
+|---|---|
+| `type` | `image`, `textbox`, `link`, `ocr_text`. Others are kept, and shown as a frame. |
+| `id` | |
+| `x`, `y`, `width`, `height` | Before the rotation |
+| `rotation` | Degrees, clockwise, around the middle |
+| `zOrder` | Among the objects of the same layer |
+| `layer` | `id` of the layer it belongs to: it is drawn just below that layer's strokes. `""` means above all layers. |
+| `visible`, `locked` | |
+| `assets` | See rule 4: `images/….png`, `notes/….md` |
+
+If the layer of an object is gone, the object goes to the layer below. `deleted.layers` says which that
+is.
+
+What the types add:
+
+- **`image`:** `imagePath` (file in `assets/images/`), `imageHash`, `maintainAspectRatio`,
+  `originalAspectRatio`. `embeddedImageData` and `embeddedImageFormat` hold the picture if its file
+  could not be written.
+- **`textbox`:** `text` (Markdown), `fontFamily`, `fontSize`, `fontColor`, `backgroundColor`,
+  `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout).
+- **`ocr_text`:** like `textbox`, with `sourceStrokeIds`, `words`, `engineId`, `confidence`, `ocrDirty`,
+  `ocrLocked`. Only locked ones are in a page's file; the others are made from its `.ocr.json`.
+- **`link`:** `description`, `descriptionUserEdited`, `iconColor`, and
+  - `slots`: `{"type": "empty"}`, `{"type": "url", "url": …}`, `{"type": "markdown", "noteId": …}`
+    (file `assets/notes/<noteId>.md`; it may be missing for a while), or `{"type": "position"}` with
+    `x`, `y`, either `pageUuid` or `edgeless`, `tileX`, `tileY`, and for a link between two objects
+    `targetObjectId` and `targetSlotIndex`.
+  - `region`, for highlighted text: `style` (`0` none, `1` marker, `2` underline, `3` dots), `color`,
+    `rects` (`x`, `y`, `w`, `h`), and `sourceRange`, which says what text it was made from.
+
+## Changes
+
+Made for merging the changes of several devices. SpeedyNote writes them since 2.0.0-alpha2, and
+uses little of them so far.
+
+- **`rev`** goes up by one with each save of the file. Of two versions where one was made from the
+  other, the higher one is newer.
+- **`modified_by`** is the id of the device. It is made up once per installation and says nothing about
+  the device or its user.
+- **`modified_at`** is `2026-12-25T14:03:11.123Z`, in UTC. Several changes in one millisecond have
+  `/0001` and so on at the end. Comparing the texts compares the times. A device whose clock is slow
+  uses the time of the change it follows, plus one. A time more than a day ahead isn't followed.
+
+Older files don't have these fields until they are written again.
+
+What was deleted is listed, so that nobody takes it for something new when it turns up again:
+
+- In the main file: `"deleted": {"pages": […], "tiles": […], "layers": […]}` with `id`, `deleted_at` and
+  `deleted_by`. Layers also have `below` (the id of the layer that its objects went to) and `into` (that
+  of the one it was merged into).
+- In pages and tiles: `"deleted": [{"at": …, "by": …, "ids": […]}]` with the ids of strokes and objects.
+
+Entries are dropped after 90 days, except layers: a tile may be read for the first time years later.
+A page or tile that was changed after it was deleted comes back.
+
+## Saving
+
+A save changes several files, and it counts as a whole or not at all:
+
+1. The new files are written to `.saving/`.
+2. `.saving/complete.json` is written. It lists the files to put in place (`files`) and those to
+   delete (`removed`).
+   **From here on the save counts.**
+3. The files are moved into place, the main file last, and `.saving/` is deleted.
+
+Whoever opens a notebook with a `.saving/complete.json` does step 3 again. `.saving/` without that file
+is of no use and can be deleted.
+
+## What is not in a notebook
+
+Where the user was reading, the active layer of an edgeless notebook and the absolute paths of its PDFs
+belong to the device. They are in the app's data folder, in `devicestore/` (see
+[DeviceStore.h](../source/core/DeviceStore.h)).
+
+## Version 3
+
+SpeedyNote 1.x and 2.0.0-alpha1 have `document.json` instead of `notebook.json`. **They don't check for
+newer versions:** they open what they understand, and lose the rest when saving. That is why the main file
+has a new name. Without a `document.json` they can't open the notebook.
+
+- Version 3 is read as before. **The first change upgrades a notebook**; opening it, renaming it or
+  packing it doesn't. Before that, a copy goes to the folder `SpeedyNote 1.x copies` next to it, which
+  1.6.3 can open.
+- Only the main file and the pages that changed are written. Other pages stay as they are. In those,
+  objects have a number instead of a layer: `layerAffinity` is the index of the layer the object belongs
+  to, minus 1. In tiles that number refers to `old_layer_order`, the ids of the layers at the time of the
+  upgrade.
+- If both main files are there, `notebook.json` counts. The other one is renamed to
+  `document (SpeedyNote 1.x, <time>).json`, and the user is told.
+
+[NotebookFile.cpp](../source/core/NotebookFile.cpp) has the conversion (`fromV3`).

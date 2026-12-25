@@ -21,6 +21,8 @@
 #include <QMap>
 #include <QStringList>
 #include <QSettings>
+
+#include <functional>
 #include <memory>
 
 class Document;
@@ -105,13 +107,14 @@ public:
     /**
      * @brief Load a document from a file.
      * @param path Path to the file (.snb bundle or .pdf).
+     * @param error Gets a text for the user, if there is more to say than that it failed.
      * @return Pointer to the loaded document, or nullptr on failure.
      * 
      * The document is owned by DocumentManager.
      * Emits documentLoaded() signal on success.
      * Adds the path to recent documents on success.
      */
-    Document* loadDocument(const QString& path);
+    Document* loadDocument(const QString& path, QString* error = nullptr);
 
     /**
      * @brief Save a document to its current path.
@@ -122,6 +125,27 @@ public:
      * Emits documentSaved() signal on success.
      */
     bool saveDocument(Document* doc);
+
+    /**
+     * @brief Makes the copy for 1.x before a notebook is upgraded, with the user looking on.
+     *
+     * Calls Document::makeOldCopy() and asks what to do if that fails. Returns false
+     * if the notebook is not to be saved now. Without a handler, saving makes the
+     * copy itself, and fails without one.
+     */
+    void setUpgradeHandler(std::function<bool(Document*)> handler) { m_upgradeHandler = std::move(handler); }
+    /// Whether the last save was called off by the user, who needs no error message.
+    bool wasSaveCancelled() const { return m_saveCancelled; }
+
+    /**
+     * @brief Puts the pages of other PDFs into the notebook (Document::saveBundle with
+     * finalize), when closing or exporting it.
+     * @return False if that was necessary, but failed.
+     *
+     * Leaves notebooks alone that can't be changed, or are only being read and
+     * would be upgraded by it. NotebookExporter takes care of those itself.
+     */
+    bool finalizeSources(Document* doc);
 
     /**
      * @brief Save a document to a new path.
@@ -266,6 +290,13 @@ signals:
     void documentSaved(Document* doc);
 
     /**
+     * @brief Emitted when a save changed a notebook of 1.x to the new format.
+     *
+     * Document::oldCopy() says where the copy for 1.x is.
+     */
+    void notebookUpgraded(Document* doc);
+
+    /**
      * @brief Emitted just before a document is closed.
      * @param doc The document being closed.
      * 
@@ -307,6 +338,11 @@ private:
     // Load/save recent documents from/to QSettings
     void loadRecentFromSettings();
     void saveRecentToSettings();
+
+    std::function<bool(Document*)> m_upgradeHandler;
+    bool m_saveCancelled = false;
+    bool m_askingAboutUpgrade = false;
+    bool prepareUpgrade(Document* doc);
 
     // Internal: actually perform the save
     bool doSave(Document* doc, const QString& path);

@@ -18,9 +18,14 @@
 #include "../platform/BundleFile.h"
 #include "BundleAssets.h"
 #include "BundleSave.h"
+#include "DeviceStore.h"
+#include "NotebookFile.h"
 #include "UnknownFields.h"
 #include <QSettings>
 #include <QtConcurrent>
+#ifdef Q_OS_WIN
+#include <QNtfsPermissionCheckGuard>
+#endif
 #include <cmath>
 #include <algorithm>  // Phase 5.4: for std::sort, std::greater in merge
 #include <functional>
@@ -1067,6 +1072,7 @@ void Document::clearPdfReference()
     m_undoRetainedPdfSourceIds.clear();
     m_pdfSources.clear();
     m_pagePdfSource.clear();
+    m_listChanged = true;
     markModified();
 }
 
@@ -1651,13 +1657,16 @@ QSizeF Document::pageSizeAt(int index) const
 
 void Document::setPageSize(int index, const QSizeF& size)
 {
+    if (isReadOnly()) {
+        return;
+    }
     if (index < 0 || index >= m_pageOrder.size()) {
         return;
     }
     
     // Update the layout metadata so pageSizeAt() returns the new size
     QString uuid = m_pageOrder[index];
-    m_pageMetadata[uuid] = size;
+    notePageSize(uuid, size);
     
     // Update the actual page object if it is loaded in memory
     Page* p = page(index);
@@ -1821,9 +1830,14 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
     return true;
 }
 
-QByteArray Document::pageData(const Page* page)
+QByteArray Document::pageData(Page* page, bool forOldFormat) const
 {
-    return QJsonDocument(page->toJson()).toJson(QJsonDocument::Compact);
+    page->noteChange();
+    QJsonObject json = page->toJson();
+    if (forOldFormat) {
+        json[QStringLiteral("objects")] = page->objectsToJson(true);
+    }
+    return QJsonDocument(json).toJson(QJsonDocument::Compact);
 }
 
 bool Document::writeBundleFile(const QString& file, const QByteArray& data) const
@@ -1842,7 +1856,7 @@ bool Document::writeBundleFile(const QString& file, const QByteArray& data) cons
 bool Document::prepareToWrite()
 {
     ++m_bundleWrites;  // whatever is being read may be outdated
-    if (m_bundlePath.isEmpty()) {
+    if (m_bundlePath.isEmpty() || isReadOnly()) {
         return false;
     }
     // JSON must never reference an asset whose background write has not
@@ -1864,7 +1878,7 @@ bool Document::savePage(int index)
         return false;  // Not loaded, nothing to save
     }
     
-    if (!writeBundleFile(QStringLiteral("pages/%1.json").arg(uuid), pageData(it->second.get()))) {
+    if (!writeBundleFile(QStringLiteral("pages/%1.json").arg(uuid), pageData(it->second.get(), m_oldFormat))) {
         return false;
     }
     
@@ -1875,7 +1889,7 @@ bool Document::savePage(int index)
     m_dirtyPages.erase(uuid);
     
     // Update metadata
-    m_pageMetadata[uuid] = it->second->size;
+    notePageSize(uuid, it->second->size);
     
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "Saved page" << index << "(" << uuid.left(8) << ") to disk";
@@ -1902,7 +1916,7 @@ bool Document::saveDirtyContainers()
                 continue;
             }
             keepSavedVersion(QStringLiteral("tiles/") + tileKey(coord));
-            if (!addTileTo(save, coord, m_bundlePath)) {
+            if (!addTileTo(save, coord, m_bundlePath, m_oldFormat)) {
                 return false;
             }
         }
@@ -1923,7 +1937,7 @@ bool Document::saveDirtyContainers()
             continue;
         }
         keepSavedVersion(QStringLiteral("pages/") + uuid);
-        if (!addPageTo(save, uuid, it->second.get())) {
+        if (!addPageTo(save, uuid, it->second.get(), m_oldFormat)) {
             return false;
         }
     }
@@ -1934,7 +1948,7 @@ bool Document::saveDirtyContainers()
         const auto it = m_loadedPages.find(uuid);
         if (it != m_loadedPages.end()) {
             m_dirtyPages.erase(uuid);
-            m_pageMetadata[uuid] = it->second->size;
+            notePageSize(uuid, it->second->size);
             refreshLinkOutlineFor(pageIndexByUuid(uuid));
         }
     }
@@ -1995,17 +2009,17 @@ void Document::discardUnsaved()
     }
 }
 
-bool Document::addPageTo(BundleSave& save, const QString& uuid, const Page* page) const
+bool Document::addPageTo(BundleSave& save, const QString& uuid, Page* page, bool forOldFormat) const
 {
     const QString stem = QStringLiteral("pages/") + uuid;
-    return save.write(stem + QStringLiteral(".json"), pageData(page))
+    return save.write(stem + QStringLiteral(".json"), pageData(page, forOldFormat))
         && addOcrTo(save, stem, page);
 }
 
-bool Document::addTileTo(BundleSave& save, TileCoord coord, const QString& oldBundlePath)
+bool Document::addTileTo(BundleSave& save, TileCoord coord, const QString& oldBundlePath, bool forOldFormat)
 {
     const QString stem = QStringLiteral("tiles/%1,%2").arg(coord.first).arg(coord.second);
-    return takeInUnreadTile(coord, oldBundlePath) && save.write(stem + QStringLiteral(".json"), tileData(coord))
+    return takeInUnreadTile(coord, oldBundlePath) && save.write(stem + QStringLiteral(".json"), tileData(coord, forOldFormat))
         && addOcrTo(save, stem, m_tiles.at(coord).get());
 }
 
@@ -2022,7 +2036,7 @@ bool Document::addOcrTo(BundleSave& save, const QString& stem, const Page* page)
 void Document::tileWasSaved(TileCoord coord)
 {
     m_dirtyTiles.erase(coord);
-    m_tileIndex.insert(coord);
+    m_listChanged |= m_tileIndex.insert(coord).second;
     m_deletedTiles.erase(coord);  // it was emptied and has content again
     m_unread.remove(tileKey(coord));
     // Outline cache: in-memory tile is authoritative and now saved.
@@ -2115,10 +2129,23 @@ int Document::pageIndexByUuid(const QString& uuid) const
 void Document::invalidateUuidCache()
 {
     m_uuidCacheDirty = true;
+    m_listChanged = true;
+}
+
+void Document::notePageSize(const QString& uuid, const QSizeF& size)
+{
+    QSizeF& known = m_pageMetadata[uuid];
+    if (known != size) {
+        known = size;
+        m_listChanged = true;
+    }
 }
 
 Page* Document::addPage()
 {
+    if (isReadOnly()) {
+        return nullptr;
+    }
     auto newPage = createDefaultPage();
     Page* pagePtr = newPage.get();
     
@@ -2148,6 +2175,9 @@ Page* Document::addPage()
 
 Page* Document::insertPage(int index)
 {
+    if (isReadOnly()) {
+        return nullptr;
+    }
     // Allow inserting at the end (index == size)
     if (index < 0 || index > m_pageOrder.size()) {
         return nullptr;
@@ -2227,6 +2257,9 @@ Page* Document::addPageForPdf(int pdfPageIndex)
 
 bool Document::removePage(int index)
 {
+    if (isReadOnly()) {
+        return false;
+    }
     // Cannot remove if index invalid
     if (index < 0 || index >= m_pageOrder.size()) {
         return false;
@@ -2257,6 +2290,7 @@ bool Document::removePage(int index)
     
     // Track for deletion on next save
     m_deletedPages.insert(uuid);
+    noteDeleted(m_gonePages, uuid);
     
     invalidateUuidCache();
 
@@ -2270,6 +2304,9 @@ bool Document::removePage(int index)
 
 bool Document::restorePageFromSnapshot(int index, const QJsonObject& pageJson)
 {
+    if (isReadOnly()) {
+        return false;
+    }
     // Allow reinserting at the end (index == size).
     if (index < 0 || index > static_cast<int>(m_pageOrder.size())) {
         return false;
@@ -2359,13 +2396,21 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     // cross-document-unique UUIDs, are effectively page-scoped (OCR suppression
     // and undo are keyed per page), and keeping them preserves locked-OCR
     // sourceStrokeIds linkage without any remap.
+    QHash<QString, QString> layerMap;
     QJsonArray layers = out.value("layers").toArray();
     for (int i = 0; i < layers.size(); ++i) {
         QJsonObject layer = layers[i].toObject();
-        layer["id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        layerMap.insert(layer.value("id").toString(), newId);
+        layer["id"] = newId;
         layers[i] = layer;
     }
     out["layers"] = layers;
+    
+    // What happened to the original is not what happened to the copy
+    for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt, "deleted"}) {
+        out.remove(QLatin1String(field));
+    }
 
     // New object ids.
     QJsonArray objects = out.value("objects").toArray();
@@ -2374,6 +2419,9 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
         const QString oldId = obj.value("id").toString();
         const QString newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         obj["id"] = newId;
+        if (obj.contains("layer")) {
+            obj["layer"] = layerMap.value(obj.value("layer").toString());
+        }
         if (!oldId.isEmpty()) {
             objMap.insert(oldId, newId);
         }
@@ -2594,6 +2642,9 @@ void Document::remapImportedLinkTargets(QJsonObject& pageJson,
 
 PageImportResult Document::importPagesFrom(Document* srcDoc, const QStringList& srcPageUuids, int destIndex)
 {
+    if (isReadOnly()) {
+        return {};
+    }
     PageImportResult result;
     if (!srcDoc || srcPageUuids.isEmpty()) {
         return result;
@@ -2674,6 +2725,9 @@ PageImportResult Document::importPagesFrom(Document* srcDoc, const QStringList& 
 
 bool Document::movePage(int from, int to)
 {
+    if (isReadOnly()) {
+        return false;
+    }
     int count = static_cast<int>(m_pageOrder.size());
     
     // Validate indices
@@ -3010,6 +3064,8 @@ void Document::removeTileIfEmpty(int tx, int ty)
         if (m_tileIndex.count(coord) > 0) {
             m_deletedTiles.insert(coord);
             m_tileIndex.erase(coord);
+            noteDeleted(m_goneTiles, tileKey(coord));
+            m_listChanged = true;
         }
 
         // Outline cache: tile no longer exists in any form.
@@ -3100,6 +3156,9 @@ QVector<Document::Bookmark> Document::getBookmarks() const
 
 void Document::setBookmark(int pageIndex, const QString& label)
 {
+    if (isReadOnly()) {
+        return;
+    }
     Page* p = page(pageIndex);
     if (!p) return;
     
@@ -3117,6 +3176,9 @@ void Document::setBookmark(int pageIndex, const QString& label)
 
 void Document::removeBookmark(int pageIndex)
 {
+    if (isReadOnly()) {
+        return;
+    }
     Page* p = page(pageIndex);
     if (!p || !p->isBookmarked) return;
     
@@ -3218,51 +3280,30 @@ QJsonObject Document::toJson() const
 {
     QJsonObject obj = m_unknown;
     
-    // Bundle format version (integer, for forward compatibility checks)
-    obj["bundle_format_version"] = BUNDLE_FORMAT_VERSION;
+    obj["format"] = NotebookFile::kFormat;
+    obj["draft"] = NotebookFile::kDraft;
     
     // Identity
-    obj["notebook_id"] = id;
+    obj["id"] = id;
     obj["name"] = name;
     obj["author"] = author;
     obj["created"] = created.toString(Qt::ISODate);
-    obj["last_modified"] = lastModified.toString(Qt::ISODate);
     
     // Mode
     obj["mode"] = modeToString(mode);
     
-    // PDF reference (path only, provider is runtime).
-    // The primary source (flagged primary) is mirrored to the legacy top-level keys so
-    // that older builds can still open the document. When more than one source exists, the
-    // full multi-source list is additionally written to pdf_sources[]. Single-PDF
-    // documents therefore serialize byte-identically to the pre-multi-source format.
-    if (const PdfSource* primary = primarySource()) {
-        obj["pdf_path"] = primary->path;
-        if (!primary->hash.isEmpty()) {
-            obj["pdf_hash"] = primary->hash;
-        }
-        if (primary->size > 0) {
-            obj["pdf_size"] = primary->size;
-        }
-    } else {
-        obj["pdf_path"] = QString();
-    }
-
-    // Write the full source list when more than one source exists, OR when any
-    // page explicitly references a non-primary source id. The latter guards the
-    // case where pruning has reduced the registry to a single *promoted* source
-    // (the original primary was deleted): its id must be preserved so its pages
-    // still resolve on reload instead of getting a freshly-synthesized id.
-    const bool writeSourceList = m_pdfSources.size() > 1 || !m_pagePdfSource.empty()
-        || std::any_of(m_pdfSources.cbegin(), m_pdfSources.cend(),
-                       [](const PdfSource& s) { return !s.unknown.isEmpty(); });
-    if (writeSourceList) {
-        QJsonArray sourcesArray;
+    // Where the PDFs are on this device is not part of the notebook, see viewToJson()
+    if (!m_pdfSources.empty()) {
+        QJsonArray pdfs;
         for (const PdfSource& s : m_pdfSources) {
             QJsonObject sObj = s.unknown;
             sObj["id"] = s.id;
-            sObj["path"] = s.path;
-            if (!s.relativePath.isEmpty()) sObj["relative_path"] = s.relativePath;
+            if (s.primary) sObj["primary"] = true;
+            if (!s.path.isEmpty()) sObj["name"] = QFileInfo(s.path).fileName();
+            // Absolute if the PDF is on another drive (Windows)
+            if (!s.relativePath.isEmpty() && QDir::isRelativePath(s.relativePath)) {
+                sObj["relative_path"] = s.relativePath;
+            }
             if (!s.hash.isEmpty()) sObj["hash"] = s.hash;
             if (s.size > 0) sObj["size"] = s.size;
             if (s.pageCount > 0) sObj["pages"] = s.pageCount;
@@ -3277,23 +3318,22 @@ QJsonObject Document::toJson() const
                     sObj["page_map"] = mapObj;
                 }
             }
-            sourcesArray.append(sObj);
+            pdfs.append(sObj);
         }
-        obj["pdf_sources"] = sourcesArray;
-        // Authoritative primary marker: the id of the flagged primary source, or an
-        // empty string when the document has no primary (import-only). Its presence
-        // tells the loader that primary status is explicit (an empty value means
-        // "genuinely no primary", not "old format"). Absent only in pre-fix docs,
-        // where the loader falls back to treating the front source as primary.
-        const PdfSource* primary = primarySource();
-        obj["pdf_primary_id"] = primary ? primary->id : QString();
+        obj["pdfs"] = pdfs;
     }
     
-    // State
-    obj["last_accessed_page"] = lastAccessedPage;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Document::toJson: lastAccessedPage =" << lastAccessedPage;
-#endif
+    if (mode == Mode::Edgeless) {
+        obj["tile_size"] = EDGELESS_TILE_SIZE;
+        QJsonArray layersArray;
+        for (const auto& layerDef : m_edgelessLayers) {
+            layersArray.append(layerDef.toJson());
+        }
+        obj["layers"] = layersArray;
+        if (!m_oldLayerOrder.isEmpty()) {
+            obj["old_layer_order"] = QJsonArray::fromStringList(m_oldLayerOrder);
+        }
+    }
     
     // Default background settings
     obj["default_background"] = defaultBackgroundToJson();
@@ -3316,9 +3356,6 @@ QJsonObject Document::toJson() const
     if (pdfInvertIncludeImagesOverride >= 0)
         obj["pdf_invert_include_images"] = (pdfInvertIncludeImagesOverride == 1);
     
-    // Page count (for quick info without loading pages)
-    obj["page_count"] = pageCount();
-    
     return obj;
 }
 
@@ -3327,14 +3364,10 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     auto doc = std::make_unique<Document>();
     
     // Clear the auto-generated ID, we'll load it from JSON
-    doc->id = obj["notebook_id"].toString();
+    doc->id = obj["id"].toString();
     if (doc->id.isEmpty()) {
-        // Generate new ID if not present (legacy format)
         doc->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
-    
-    // NOTE: format_version is no longer read - use bundle_format_version instead
-    // Old files may have format_version but it's ignored for backward compatibility
     
     // Identity
     doc->name = obj["name"].toString();
@@ -3345,99 +3378,54 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     if (!createdStr.isEmpty()) {
         doc->created = QDateTime::fromString(createdStr, Qt::ISODate);
     }
-    QString modifiedStr = obj["last_modified"].toString();
-    if (!modifiedStr.isEmpty()) {
-        doc->lastModified = QDateTime::fromString(modifiedStr, Qt::ISODate);
-    }
     
     // Mode
     doc->mode = stringToMode(obj["mode"].toString("paged"));
     
-    // PDF reference (don't load yet, just store paths).
-    // Prefer the multi-source pdf_sources[] when present; otherwise synthesize a single
-    // primary source from the legacy top-level keys (with a fresh id).
-    if (obj.contains("pdf_sources") && obj["pdf_sources"].isArray()) {
-        QJsonArray sourcesArray = obj["pdf_sources"].toArray();
-        for (const QJsonValue& v : sourcesArray) {
-            QJsonObject sObj = v.toObject();
-            PdfSource s;
-            s.id = sObj["id"].toString();
-            if (s.id.isEmpty()) {
-                s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            }
-            s.path = sObj["path"].toString();
-            s.relativePath = sObj["relative_path"].toString();
-            s.hash = sObj["hash"].toString();
-            s.size = sObj["size"].toVariant().toLongLong();
-            s.pageCount = sObj["pages"].toInt(0);  // absent in pre-"pages" documents
-            s.bundled = sObj["bundled"].toBool(false);
-            s.bundledFile = sObj["bundled_file"].toString();
-            if (sObj.contains("page_map")) {
-                QJsonObject mapObj = sObj["page_map"].toObject();
-                for (auto it = mapObj.begin(); it != mapObj.end(); ++it) {
-                    s.pageMap.insert(it.key().toInt(), it.value().toInt());
-                }
-            }
-            static constexpr const char* kFields[] = {
-                "id", "path", "relative_path", "hash", "size", "pages", "bundled", "bundled_file",
-                "page_map"};
-            s.unknown = UnknownFields::of(sObj, kFields);
-            doc->m_pdfSources.push_back(s);
-        }
-
-        // Resolve which source is primary. pdf_primary_id is authoritative when
-        // present (empty value => genuinely no primary, e.g. an import-only doc).
-        // When the key is absent (docs written before the explicit-primary change),
-        // fall back to the historical convention that the front source is primary.
-        if (!doc->m_pdfSources.empty()) {
-            if (obj.contains("pdf_primary_id")) {
-                const QString primaryId = obj["pdf_primary_id"].toString();
-                for (PdfSource& s : doc->m_pdfSources) {
-                    s.primary = (!primaryId.isEmpty() && s.id == primaryId);
-                }
-            } else {
-                doc->m_pdfSources.front().primary = true;
-            }
-        }
-    }
-    if (doc->m_pdfSources.empty()) {
-        // Legacy / single-PDF: synthesize the primary from top-level keys.
-        QString legacyPath = obj["pdf_path"].toString();
-        QString legacyHash = obj["pdf_hash"].toString();
-        qint64 legacySize = obj["pdf_size"].toVariant().toLongLong();
-        QString legacyRel = obj["pdf_relative_path"].toString();  // Phase SHARE
-        if (!legacyPath.isEmpty() || !legacyRel.isEmpty()) {
-            PdfSource s;
+    // PDF reference (don't load yet, just store what identifies them)
+    const QJsonArray pdfs = obj["pdfs"].toArray();
+    for (const auto& v : pdfs) {
+        QJsonObject sObj = v.toObject();
+        PdfSource s;
+        s.id = sObj["id"].toString();
+        if (s.id.isEmpty()) {
             s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            s.path = legacyPath;
-            s.relativePath = legacyRel;
-            s.hash = legacyHash;
-            s.size = legacySize;
-            s.primary = true;  // The document's own base PDF.
-            doc->m_pdfSources.push_back(s);
         }
-    } else if (const PdfSource* p = doc->primarySource()) {
-        // Ensure the primary picks up the legacy relative-path mirror if the array
-        // entry omitted it (older multi-source writes).
-        if (p->relativePath.isEmpty()) {
-            const_cast<PdfSource*>(p)->relativePath = obj["pdf_relative_path"].toString();
+        s.primary = sObj["primary"].toBool(false);
+        s.path = QFileInfo(sObj["name"].toString()).fileName();  // loadBundle() finds out where it is
+        s.relativePath = sObj["relative_path"].toString();
+        s.hash = sObj["hash"].toString();
+        s.size = sObj["size"].toInteger();
+        s.pageCount = sObj["pages"].toInt(0);  // absent in pre-"pages" documents
+        s.bundled = sObj["bundled"].toBool(false);
+        s.bundledFile = sObj["bundled_file"].toString();
+        const QJsonObject mapObj = sObj["page_map"].toObject();
+        for (auto it = mapObj.begin(); it != mapObj.end(); ++it) {
+            s.pageMap.insert(it.key().toInt(), it.value().toInt());
         }
+        static constexpr const char* kFields[] = {
+            "id", "primary", "name", "relative_path", "hash", "size", "pages", "bundled",
+            "bundled_file", "page_map"};
+        s.unknown = UnknownFields::of(sObj, kFields);
+        doc->m_pdfSources.push_back(s);
     }
     
-    // State
-    doc->lastAccessedPage = obj["last_accessed_page"].toInt(0);
+    // Layers of an edgeless notebook
+    const QJsonArray layersArray = obj["layers"].toArray();
+    if (!layersArray.isEmpty()) {
+        doc->m_edgelessLayers.clear();
+        for (const auto& val : layersArray) {
+            doc->m_edgelessLayers.push_back(LayerDefinition::fromJson(val.toObject()));
+        }
+    }
+    const QJsonArray oldOrder = obj["old_layer_order"].toArray();
+    for (const auto& layerId : oldOrder) {
+        doc->m_oldLayerOrder.append(layerId.toString());
+    }
     
     // Default background settings
     if (obj.contains("default_background")) {
         doc->loadDefaultBackgroundFromJson(obj["default_background"].toObject());
-    } else {
-        // Legacy format: read flat fields
-        QString bgStyle = obj["background_style"].toString("None");
-        doc->defaultBackgroundType = stringToBackgroundType(bgStyle);
-        QString bgColor = obj["background_color"].toString("#ffffff");
-        doc->defaultBackgroundColor = QColor(bgColor);
-        doc->defaultGridSpacing = obj["background_density"].toInt(32);
-        doc->defaultLineSpacing = obj["background_density"].toInt(32);
     }
 
     // OCR settings
@@ -3454,17 +3442,15 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     doc->pdfInvertIncludeImagesOverride = obj.contains("pdf_invert_include_images")
         ? (obj["pdf_invert_include_images"].toBool() ? 1 : 0) : -1;
     
+    // "needs_to_open" and "needs_to_edit" are not in here on purpose: what a newer
+    // version demands stays in the notebook
     static constexpr const char* kFields[] = {
-        "bundle_format_version", "notebook_id", "name", "author", "created", "last_modified", "mode",
-        "pdf_path", "pdf_hash", "pdf_size", "pdf_relative_path", "pdf_sources", "pdf_primary_id",
-        "last_accessed_page", "default_background", "ocr_language", "ocr_snap_to_background",
-        "ocr_auto_recognize", "ocr_show_text", "ocr_cjk_grid_mode", "pdf_invert_dark",
-        "pdf_invert_include_images", "page_count",
-        // Added by saveBundle() and toFullJson()
-        "tile_index", "tile_size", "layers", "active_layer_index", "last_position",
-        "position_history", "page_order", "page_metadata", "pages",
-        // Of older versions, no longer written
-        "id", "format_version", "background_style", "background_color", "background_density"};
+        "format", "draft", "id", "name", "author", "created", "mode", "pdfs", "default_background",
+        "ocr_language", "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
+        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "layers", "tile_size",
+        "old_layer_order",
+        // Added by mainFile()
+        "pages", "tiles", "deleted", Revision::kNumber, Revision::kBy, Revision::kAt};
     doc->m_unknown = UnknownFields::of(obj, kFields);
     
     // Note: Pages are NOT loaded here - call loadPagesFromJson() separately
@@ -3692,47 +3678,49 @@ void Document::markTileDirty(TileCoord coord)
     markModified();
 }
 
-QByteArray Document::tileData(TileCoord coord) const
+QByteArray Document::tileData(TileCoord coord, bool forOldFormat) const
 {
     // Phase 5.6.3: For edgeless mode, use compact format:
     // - layers: array of {id, strokes} (layer properties stored in manifest)
     // - objects: array of InsertedObjects (Phase O2)
     // - coord_x, coord_y: tile coordinates for debugging
-    const Page* tile = m_tiles.at(coord).get();
+    Page* tile = m_tiles.at(coord).get();
+    tile->noteChange();
     QJsonObject tileObj = tile->unknown;
     
     if (isEdgeless()) {
         QJsonArray layersArray;
-        for (int i = 0; i < tile->layerCount(); ++i) {
-            const VectorLayer* layer = tile->layer(i);
-            if (layer && (!layer->isEmpty() || !layer->unknown.isEmpty())) {
-                QJsonObject layerObj = layer->unknown;
-                layerObj["id"] = layer->id;
-                
-                QJsonArray strokesArray;
-                for (const auto& stroke : layer->strokes()) {
-                    strokesArray.append(stroke.toJson());
-                }
-                layerObj["strokes"] = strokesArray;
-                
-                layersArray.append(layerObj);
+        const auto addLayer = [&](const VectorLayer& layer) {
+            if (layer.isEmpty() && layer.unknown.isEmpty()) {
+                return;
             }
+            QJsonObject layerObj = layer.unknown;
+            layerObj["id"] = layer.id;
+            
+            QJsonArray strokesArray;
+            for (const auto& stroke : layer.strokes()) {
+                strokesArray.append(stroke.toJson());
+            }
+            layerObj["strokes"] = strokesArray;
+            
+            layersArray.append(layerObj);
+        };
+        for (const auto& layer : tile->vectorLayers) {
+            addLayer(*layer);
+        }
+        for (const auto& layer : tile->unlistedLayers) {
+            addLayer(*layer);
         }
         tileObj["layers"] = layersArray;
+        tile->revision.write(tileObj);
+        if (!tile->deleted.isEmpty()) {
+            tileObj["deleted"] = tile->deleted;
+        }
         
         // Phase O2: Save objects to tile (BF.5)
-        // Objects are stored in tile-local coordinates; skip unlocked OCR objects
+        // Objects are stored in tile-local coordinates
         if (!tile->objects.empty()) {
-            QJsonArray objectsArray;
-            for (const auto& obj : tile->objects) {
-                if (obj->type() == QStringLiteral("ocr_text")) {
-                    auto* ocr = static_cast<OcrTextObject*>(obj.get());
-                    if (!ocr->ocrLocked)
-                        continue;
-                }
-                objectsArray.append(obj->toJson());
-            }
-            tileObj["objects"] = objectsArray;
+            tileObj["objects"] = tile->objectsToJson(forOldFormat);
         }
         
         // Store tile coordinate for debugging/verification
@@ -3757,7 +3745,7 @@ bool Document::saveTile(TileCoord coord)
     }
     if (!takeInUnreadTile(coord, m_bundlePath)
         || !writeBundleFile(QStringLiteral("tiles/%1,%2.json").arg(coord.first).arg(coord.second),
-                            tileData(coord))) {
+                            tileData(coord, m_oldFormat))) {
         return false;
     }
     
@@ -3808,14 +3796,32 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
             layer->locked = layerDef.locked;
             
             // Take the strokes this tile has for this layer
-            for (const auto& saved : file.layers) {
-                if (saved->id == layerDef.id) {
+            for (auto& saved : file.layers) {
+                if (saved && saved->id == layerDef.id) {
                     layer->strokes() = std::move(saved->strokes());
                     layer->unknown = saved->unknown;
+                    saved.reset();
                 }
             }
             
             tile->vectorLayers.push_back(std::move(layer));
+        }
+        for (auto& saved : file.layers) {
+            if (!saved) {
+                continue;
+            }
+            const auto gone = m_goneLayers.constFind(saved->id);
+            if (gone == m_goneLayers.constEnd()) {
+                tile->unlistedLayers.push_back(std::move(saved));
+                continue;
+            }
+            // Deleted while this tile could not be read, or merged into another
+            const int target = edgelessLayerIndex(gone->value(QStringLiteral("into")).toString());
+            if (target >= 0) {
+                for (VectorStroke& stroke : saved->strokes()) {
+                    tile->vectorLayers[target]->addStroke(std::move(stroke));
+                }
+            }
         }
         
         tile->activeLayerIndex = m_edgelessActiveLayerIndex;
@@ -3825,8 +3831,10 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
         if (obj.contains("objects")) {
             QJsonArray objectsArray = obj["objects"].toArray();
             for (const auto& val : objectsArray) {
-                auto object = InsertedObject::fromJson(val.toObject());
+                const QJsonObject json = val.toObject();
+                auto object = InsertedObject::fromJson(json);
                 if (object) {
+                    tieToEdgelessLayer(*tile, *object, json);
                     // Update max object extent
                     int extent = static_cast<int>(qMax(object->size.width(), object->size.height()));
                     if (extent > m_maxObjectExtent) {
@@ -3843,6 +3851,9 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
             tile->loadImages(m_bundlePath, file.images);
         }
         
+        tile->revision = Revision::read(obj);
+        tile->deleted = obj["deleted"].toArray();
+        tile->noteFileContent();
         applyOcrSidecar(tile.get(), file.ocr);
         return tile;
     } else {
@@ -3868,6 +3879,34 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
         applyOcrSidecar(tile.get(), file.ocr);
         return tile;
     }
+}
+
+int Document::edgelessLayerIndex(const QString& id) const
+{
+    const auto it = std::find_if(m_edgelessLayers.cbegin(), m_edgelessLayers.cend(),
+                                 [&](const LayerDefinition& layer) { return layer.id == id; });
+    return id.isEmpty() || it == m_edgelessLayers.cend()
+        ? -1 : static_cast<int>(it - m_edgelessLayers.cbegin());
+}
+
+void Document::tieToEdgelessLayer(const Page& tile, InsertedObject& object, const QJsonObject& json) const
+{
+    QString id;
+    if (json.contains(QStringLiteral("layer"))) {
+        id = json.value(QStringLiteral("layer")).toString();
+    } else {
+        // Format 3 has the number that the layer had there
+        id = m_oldLayerOrder.value(object.layerAffinity + 1);
+    }
+    // Of a deleted layer, the object goes to the one below
+    for (qsizetype i = 0; i <= m_goneLayers.size() && m_goneLayers.contains(id); ++i) {
+        id = m_goneLayers.value(id).value(QStringLiteral("below")).toString();
+        if (id.isEmpty()) {
+            object.setLayerAffinity(-1);  // it was the lowest
+            return;
+        }
+    }
+    tile.tieToLayer(object, id);
 }
 
 bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
@@ -3905,6 +3944,16 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
 QString Document::tileKey(TileCoord coord)
 {
     return QStringLiteral("%1,%2").arg(coord.first).arg(coord.second);
+}
+
+bool Document::coordOfKey(QStringView key, TileCoord& coord)
+{
+    const qsizetype comma = key.indexOf(QLatin1Char(','));
+    bool okX = false, okY = false;
+    if (comma > 0) {
+        coord = {key.left(comma).toInt(&okX), key.mid(comma + 1).toInt(&okY)};
+    }
+    return okX && okY;
 }
 
 void Document::noteUnread(const QString& key, const ContainerFile& file) const
@@ -3967,6 +4016,9 @@ bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
                 tile->addObject(std::move(object));
             }
             tile->unknown = earlier->unknown;
+            tile->unlistedLayers = std::move(earlier->unlistedLayers);
+            tile->revision = earlier->revision;
+            tile->deleted = earlier->deleted;
             ++m_tileLoadVersion;
             m_unread.remove(key);
             return true;
@@ -4278,7 +4330,8 @@ void Document::cleanupOrphanedAssets()
     }
     // Without the discarded changes, the files may use other images than what is
     // in memory. And the pages of an unfinished save are not in their place.
-    if (m_discarded || !BundleSave::finish(m_bundlePath)) {
+    // A notebook of 1.x that is still one was only read.
+    if (m_discarded || isReadOnly() || m_oldFormat || !BundleSave::finish(m_bundlePath)) {
         return;
     }
     
@@ -4885,6 +4938,232 @@ QVector<LinkOutlineEntry> Document::enumerateLinkOutline() const
     return isEdgeless() ? flatten(m_tileOutline) : flatten(m_pageOutline);
 }
 
+// =============================================================================
+// The main file, and what stays on this device
+// =============================================================================
+
+void Document::noteDeleted(QMap<QString, QJsonObject>& gone, const QString& id)
+{
+    gone.insert(id, {{QStringLiteral("id"), id},
+                     {QStringLiteral("deleted_by"), DeviceStore::deviceId()},
+                     {QStringLiteral("deleted_at"), Revision::timeAfter({})}});
+}
+
+QJsonObject Document::mainFile(const std::set<TileCoord>& tiles)
+{
+    QJsonObject json = toJson();
+    const QDateTime limit = QDateTime::currentDateTimeUtc().addDays(-Page::kKeepDeletedDays);
+    // Undo may have brought it back
+    const auto stillDeleted = [&](QMap<QString, QJsonObject>& gone, const auto& isBack) {
+        QJsonArray list;
+        for (auto it = gone.begin(); it != gone.end();) {
+            if (isBack(it.key())
+                || Revision::toDateTime(it->value(QStringLiteral("deleted_at")).toString()) < limit) {
+                it = gone.erase(it);
+            } else {
+                list.append(*it);
+                ++it;
+            }
+        }
+        return list;
+    };
+    QJsonObject deleted = m_deletedUnknown;
+    const auto setDeleted = [&](const char* kind, const QJsonArray& list) {
+        if (!list.isEmpty()) {
+            deleted[QLatin1String(kind)] = list;
+        }
+    };
+    if (mode == Mode::Edgeless) {
+        QJsonArray list;
+        QSet<QString> keys;
+        for (const TileCoord& coord : tiles) {
+            const QString key = tileKey(coord);
+            keys.insert(key);
+            QJsonObject entry = m_tileUnknown.value(key);
+            entry[QStringLiteral("id")] = key;
+            list.append(entry);
+        }
+        json[QStringLiteral("tiles")] = list;
+        setDeleted("tiles", stillDeleted(m_goneTiles, [&](const QString& key) { return keys.contains(key); }));
+        QJsonArray layers;  // for good: a tile may be read again only after years
+        for (const QJsonObject& entry : std::as_const(m_goneLayers)) {
+            layers.append(entry);
+        }
+        setDeleted("layers", layers);
+    } else {
+        QJsonArray list;
+        for (const QString& uuid : std::as_const(m_pageOrder)) {
+            QJsonObject entry = m_pageMetadataUnknown.value(uuid);
+            entry[QStringLiteral("id")] = uuid;
+            if (const auto size = m_pageMetadata.find(uuid); size != m_pageMetadata.end()) {
+                entry[QStringLiteral("width")] = size->second.width();
+                entry[QStringLiteral("height")] = size->second.height();
+            }
+            // The PDF page, for pages without a file
+            if (const auto page = m_pagePdfIndex.find(uuid); page != m_pagePdfIndex.end()) {
+                entry[QStringLiteral("pdf_page")] = page->second;
+            }
+            // Only if it isn't the primary one
+            if (const auto pdf = m_pagePdfSource.find(uuid);
+                pdf != m_pagePdfSource.end() && !pdf->second.isEmpty()) {
+                entry[QStringLiteral("pdf")] = pdf->second;
+            }
+            list.append(entry);
+        }
+        json[QStringLiteral("pages")] = list;
+        setDeleted("pages", stillDeleted(m_gonePages, [&](const QString& uuid) {
+            return m_pageMetadata.find(uuid) != m_pageMetadata.end();
+        }));
+    }
+    if (!deleted.isEmpty()) {
+        json[QStringLiteral("deleted")] = deleted;
+    }
+    m_revision.next();
+    m_revision.write(json);
+    return json;
+}
+
+void Document::readLists(const QJsonObject& json)
+{
+    m_revision = Revision::read(json);
+    const QJsonObject deleted = json.value(QStringLiteral("deleted")).toObject();
+    const auto readDeleted = [&](const char* kind, QMap<QString, QJsonObject>& gone) {
+        const QJsonArray list = deleted.value(QLatin1String(kind)).toArray();
+        for (const auto& value : list) {
+            const QJsonObject entry = value.toObject();
+            gone.insert(entry.value(QStringLiteral("id")).toString(), entry);
+        }
+    };
+    readDeleted("pages", m_gonePages);
+    readDeleted("tiles", m_goneTiles);
+    readDeleted("layers", m_goneLayers);
+    static constexpr const char* kKinds[] = {"pages", "tiles", "layers"};
+    m_deletedUnknown = UnknownFields::of(deleted, kKinds);
+    
+    if (mode == Mode::Edgeless) {
+        const QJsonArray tiles = json.value(QStringLiteral("tiles")).toArray();
+        for (const auto& value : tiles) {
+            const QJsonObject entry = value.toObject();
+            const QString key = entry.value(QStringLiteral("id")).toString();
+            TileCoord coord;
+            if (!coordOfKey(key, coord)) {
+                continue;
+            }
+            m_tileIndex.insert(coord);
+            static constexpr const char* kFields[] = {"id"};
+            if (const QJsonObject unknown = UnknownFields::of(entry, kFields); !unknown.isEmpty()) {
+                m_tileUnknown.insert(key, unknown);
+            }
+        }
+        return;
+    }
+    if (!json.contains(QStringLiteral("pages"))) {
+        qWarning() << "The notebook has no list of pages";
+    }
+    const QJsonArray pages = json.value(QStringLiteral("pages")).toArray();
+    m_pageOrder.reserve(pages.size());
+    for (const auto& value : pages) {
+        const QJsonObject entry = value.toObject();
+        const QString uuid = entry.value(QStringLiteral("id")).toString();
+        if (uuid.isEmpty() || m_pageMetadata.find(uuid) != m_pageMetadata.end()) {
+            continue;
+        }
+        m_pageOrder.append(uuid);
+        // A4 for entries without a size
+        m_pageMetadata[uuid] = QSizeF(entry.value(QStringLiteral("width")).toDouble(595.0),
+                                      entry.value(QStringLiteral("height")).toDouble(842.0));
+        if (entry.contains(QStringLiteral("pdf_page"))) {
+            m_pagePdfIndex[uuid] = entry.value(QStringLiteral("pdf_page")).toInt();
+        }
+        if (const QString pdf = entry.value(QStringLiteral("pdf")).toString(); !pdf.isEmpty()) {
+            m_pagePdfSource[uuid] = pdf;
+        }
+        static constexpr const char* kFields[] = {"id", "width", "height", "pdf_page", "pdf"};
+        if (const QJsonObject unknown = UnknownFields::of(entry, kFields); !unknown.isEmpty()) {
+            m_pageMetadataUnknown.insert(uuid, unknown);
+        }
+    }
+    m_uuidCacheDirty = true;
+}
+
+QJsonObject Document::viewToJson() const
+{
+    QJsonObject view = m_viewUnknown;
+    if (mode == Mode::Edgeless) {
+        const auto toJson = [](const QPointF& point) {
+            return QJsonObject{{QStringLiteral("x"), point.x()}, {QStringLiteral("y"), point.y()}};
+        };
+        view[QStringLiteral("active_layer")] = m_edgelessActiveLayerIndex;
+        view[QStringLiteral("position")] = toJson(m_edgelessLastPosition);
+        QJsonArray history;
+        for (const QPointF& point : m_edgelessPositionHistory) {
+            history.append(toJson(point));
+        }
+        view[QStringLiteral("position_history")] = history;
+    } else {
+        view[QStringLiteral("last_page")] = lastAccessedPage;
+    }
+    QJsonObject paths;
+    for (const PdfSource& source : m_pdfSources) {
+        if (!source.path.isEmpty()) {
+            paths[source.id] = source.path;
+        }
+    }
+    if (!paths.isEmpty()) {
+        view[QStringLiteral("pdf_paths")] = paths;
+    }
+    return view;
+}
+
+void Document::readView(const QJsonObject& view)
+{
+    static constexpr const char* kFields[] = {"active_layer", "position", "position_history",
+                                              "last_page", "pdf_paths"};
+    m_viewUnknown = UnknownFields::of(view, kFields);
+    const auto toPoint = [](const QJsonValue& value) {
+        const QJsonObject json = value.toObject();
+        return QPointF(json.value(QStringLiteral("x")).toDouble(), json.value(QStringLiteral("y")).toDouble());
+    };
+    lastAccessedPage = view.value(QStringLiteral("last_page")).toInt(0);
+    m_edgelessActiveLayerIndex = qBound(0, view.value(QStringLiteral("active_layer")).toInt(0),
+                                        qMax(0, static_cast<int>(m_edgelessLayers.size()) - 1));
+    m_edgelessLastPosition = toPoint(view.value(QStringLiteral("position")));
+    const QJsonArray history = view.value(QStringLiteral("position_history")).toArray();
+    m_edgelessPositionHistory.clear();
+    for (const auto& point : history) {
+        m_edgelessPositionHistory.append(toPoint(point));
+    }
+    const QJsonObject paths = view.value(QStringLiteral("pdf_paths")).toObject();
+    const QDir bundle(m_bundlePath);
+    for (PdfSource& source : m_pdfSources) {
+        const QString path = paths.value(source.id).toString();
+        if (!path.isEmpty()) {
+            source.path = path;
+        } else if (!source.relativePath.isEmpty()) {
+            source.path = QDir::cleanPath(bundle.absoluteFilePath(source.relativePath));
+        } else if (!source.path.isEmpty()) {
+            // Only its name is known here. Perhaps it is next to the notebook.
+            source.path = QDir::cleanPath(bundle.absoluteFilePath(QStringLiteral("../") + source.path));
+        }
+    }
+}
+
+bool Document::saveView()
+{
+    if (m_bundlePath.isEmpty() || m_temporary) {
+        return false;
+    }
+    const QJsonObject view = viewToJson();
+    if (view == m_savedView) {
+        return true;
+    }
+    if (!DeviceStore::saveView(id, m_bundlePath, view)) {
+        return false;
+    }
+    m_savedView = view;
+    return true;
+}
+
 bool Document::copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem)
 {
     for (const char* suffix : {".json", ".ocr.json"}) {
@@ -4931,7 +5210,7 @@ void Document::removeContainersOfOthers(BundleSave& save, const std::set<TileCoo
 QStringList Document::unknownFiles(const QString& path)
 {
     static constexpr const char* kFolders[] = {"assets", "pages", "tiles", "pdfs"};
-    static constexpr const char* kFiles[] = {"document.json"};
+    static constexpr const char* kFiles[] = {NotebookFile::kName, NotebookFile::kOldName};
     QStringList files;
     // Hidden ones belong to this app, or to sync programs and file managers
     const auto isHidden = [](const QString& name) { return name.startsWith(QLatin1Char('.')); };
@@ -4969,10 +5248,20 @@ bool Document::saveBundle(const QString& path, bool finalize)
     QString oldBundlePath = m_bundlePath;
     const bool newPlace = QDir::cleanPath(oldBundlePath) != QDir::cleanPath(path);
     const bool savingToNewLocation = newPlace && !oldBundlePath.isEmpty();
+    if (isReadOnly() && (!newPlace || m_readOnly == ReadOnly::NewerVersion)) {
+        qWarning() << "Not saved, as it is open for reading only:" << oldBundlePath;
+        return false;
+    }
     // Complete writes against the old bundle before Save As changes the path
     // and before any page/tile JSON is serialized.
     flushPendingImageWrites();
     if (!BundleSave::finish(path) || !BundleSave::finish(oldBundlePath)) {
+        return false;
+    }
+    // From here on, 1.x can't open it any more. Usually the DocumentManager has made
+    // the copy already, without keeping the user waiting.
+    const bool upgrading = m_oldFormat && !newPlace;
+    if (upgrading && !makeOldCopy()) {
         return false;
     }
     m_bundlePath = path;
@@ -5059,7 +5348,10 @@ bool Document::saveBundle(const QString& path, bool finalize)
     // deleting all pages backed by an imported source, or every primary-PDF page).
     // Done before the relative-path refresh and toJson() below so the serialized
     // pdf_sources[] and legacy pdf_path mirror reflect only live sources.
-    const QStringList unusedPdfs = pruneUnreferencedSources();
+    // Only a change to the pages can make one unused; looking at all of them each
+    // time would take longer the more there are.
+    const QStringList unusedPdfs =
+        m_listChanged || newPlace ? pruneUnreferencedSources() : QStringList();
 
     // Save As must carry existing bundled fallbacks to the new bundle before
     // finalization decides that every referenced page is already materialized.
@@ -5099,7 +5391,18 @@ bool Document::saveBundle(const QString& path, bool finalize)
     {
         QDir bundleDir(path);
         for (PdfSource& s : m_pdfSources) {
-            if (!s.path.isEmpty()) {
+            // Found only because of where it is from the notebook: it doesn't move along
+            if (savingToNewLocation && !s.relativePath.isEmpty() && !QFileInfo::exists(s.path)) {
+                const QString found = QDir(oldBundlePath).absoluteFilePath(s.relativePath);
+                if (QFileInfo::exists(found)) {
+                    s.path = QDir::cleanPath(found);
+                }
+            }
+            // The PDF may be at another place on each device. As long as the path
+            // leads to it here, it isn't changed back and forth.
+            const bool works = !newPlace && !s.relativePath.isEmpty()
+                && QFileInfo::exists(bundleDir.absoluteFilePath(s.relativePath));
+            if (!works && !s.path.isEmpty() && (newPlace || QFileInfo::exists(s.path))) {
                 s.relativePath = bundleDir.relativeFilePath(s.path);
             }
         }
@@ -5111,13 +5414,15 @@ bool Document::saveBundle(const QString& path, bool finalize)
     };
     
     // ========== PAGES AND TILES ==========
-    std::set<TileCoord> allTileCoords;  // on disk after this save
+    std::set<TileCoord> newTiles;  // not on disk yet
     std::set<TileCoord> savedTiles;
     if (mode == Mode::Edgeless) {
-        allTileCoords = m_tileIndex;
         for (const auto& pair : m_tiles) {
             const TileCoord coord = pair.first;
-            allTileCoords.insert(coord);
+            if (m_tileIndex.count(coord) == 0) {
+                newTiles.insert(coord);
+                m_listChanged = true;
+            }
             // When saving to new location: save ALL in-memory tiles
             // When saving to same location: only save dirty/new tiles
             if (newPlace || m_dirtyTiles.count(coord) > 0 || m_tileIndex.count(coord) == 0) {
@@ -5137,7 +5442,7 @@ bool Document::saveBundle(const QString& path, bool finalize)
             }
         }
         for (const TileCoord& coord : m_deletedTiles) {
-            if (allTileCoords.count(coord) == 0) {
+            if (m_tileIndex.count(coord) == 0 && newTiles.count(coord) == 0) {
                 removeContainer(save, QStringLiteral("tiles/") + tileKey(coord));
             }
         }
@@ -5148,10 +5453,12 @@ bool Document::saveBundle(const QString& path, bool finalize)
                 // Ensure PDF page index is tracked for synthesis
                 if (m_pagePdfIndex.find(uuid) == m_pagePdfIndex.end()) {
                     m_pagePdfIndex[uuid] = pagePtr->pdfPageNumber;
+                    m_listChanged = true;
                 }
                 // Track the page's source for synthesis (non-primary only).
-                if (!pagePtr->pdfSourceId.isEmpty()) {
+                if (!pagePtr->pdfSourceId.isEmpty() && m_pagePdfSource[uuid] != pagePtr->pdfSourceId) {
                     m_pagePdfSource[uuid] = pagePtr->pdfSourceId;
+                    m_listChanged = true;
                 }
                 // Its file is from when it had content. If nothing was changed
                 // here, there was none, and one that is there now was away.
@@ -5186,98 +5493,47 @@ bool Document::saveBundle(const QString& path, bool finalize)
         }
     }
     if (newPlace) {
-        removeContainersOfOthers(save, allTileCoords);
+        std::set<TileCoord> all = m_tileIndex;
+        all.insert(newTiles.cbegin(), newTiles.cend());
+        removeContainersOfOthers(save, all);
     }
     
-    // ========== MANIFEST ==========
-    QJsonObject manifest = toJson();  // Metadata only
-    
-    if (mode == Mode::Edgeless) {
-        QJsonArray tileIndexArray;
-        for (const auto& coord : allTileCoords) {
-            tileIndexArray.append(QString("%1,%2").arg(coord.first).arg(coord.second));
-        }
-        manifest["tile_index"] = tileIndexArray;
-        manifest["tile_size"] = EDGELESS_TILE_SIZE;
-        
-        // Phase 5.6: Write layer definitions to manifest
-        QJsonArray layersArray;
-        for (const auto& layerDef : m_edgelessLayers) {
-            layersArray.append(layerDef.toJson());
-        }
-        manifest["layers"] = layersArray;
-        manifest["active_layer_index"] = m_edgelessActiveLayerIndex;
-        
-        // Phase 4: Write position history to manifest
-        QJsonObject lastPosObj;
-        lastPosObj["x"] = m_edgelessLastPosition.x();
-        lastPosObj["y"] = m_edgelessLastPosition.y();
-        manifest["last_position"] = lastPosObj;
-        
-        QJsonArray posHistoryArray;
-        for (const QPointF& pos : m_edgelessPositionHistory) {
-            QJsonObject posObj;
-            posObj["x"] = pos.x();
-            posObj["y"] = pos.y();
-            posHistoryArray.append(posObj);
-        }
-        manifest["position_history"] = posHistoryArray;
-        
+    // ========== MAIN FILE ==========
+    // Only if it changed: it has a line for each page, and between devices that
+    // share the notebook it is the file that both would change.
+    const QJsonObject header = toJson();
+    const bool writeMain = newPlace || m_oldFormat || m_listChanged || header != m_writtenHeader;
 #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "saveToBundle: Saved edgeless position" << m_edgelessLastPosition
-                 << "with" << m_edgelessPositionHistory.size() << "history entries";
+    if (!writeMain && checkMainFile && !mainFileIsCurrent(path)) {
+        qFatal("The list of pages changed, but m_listChanged isn't set");
+    }
 #endif
-    } else {
-        // Write page_order to manifest
-        QJsonArray pageOrderArray;
-        for (const QString& uuid : m_pageOrder) {
-            pageOrderArray.append(uuid);
+    if (writeMain) {
+        std::set<TileCoord> all = m_tileIndex;
+        all.insert(newTiles.cbegin(), newTiles.cend());
+        // Last, for programs that read the folder while it is being changed
+        if (!save.write(QLatin1String(NotebookFile::kName), NotebookFile::toData(mainFile(all)))) {
+            return fail();
         }
-        manifest["page_order"] = pageOrderArray;
-        
-        // Write page_metadata to manifest (includes pdf_page for pristine PDF page synthesis)
-        QJsonObject pageMetadataObj;
-        for (const auto& [uuid, size] : m_pageMetadata) {
-            QJsonObject metaObj = m_pageMetadataUnknown.value(uuid);
-            metaObj["width"] = size.width();
-            metaObj["height"] = size.height();
-            
-            // Include PDF page index if this is a PDF page
-            auto pdfIt = m_pagePdfIndex.find(uuid);
-            if (pdfIt != m_pagePdfIndex.end()) {
-                metaObj["pdf_page"] = pdfIt->second;
-            }
-            // Include PDF source id only for non-primary sources (empty = primary).
-            auto srcIt = m_pagePdfSource.find(uuid);
-            if (srcIt != m_pagePdfSource.end() && !srcIt->second.isEmpty()) {
-                metaObj["pdf_source"] = srcIt->second;
-            }
-            
-            pageMetadataObj[uuid] = metaObj;
-        }
-        manifest["page_metadata"] = pageMetadataObj;
-    }
-    
-    // Phase SHARE: Write pdf_relative_path (primary mirror) for portability.
-    // Per-source relative paths were already refreshed above and serialized into
-    // pdf_sources[] by toJson().
-    if (const PdfSource* primary = primarySource()) {
-        if (!primary->relativePath.isEmpty()) {
-            manifest["pdf_relative_path"] = primary->relativePath;
+        save.remove(QLatin1String(NotebookFile::kOldName));
+        // Until now, the paths of the PDFs were in the old main file only
+        if (m_oldFormat && upgrading) {
+            m_savedView = {};
+            saveView();
         }
     }
-    
-    // Last, for programs that read the folder while it is being changed
-    const QByteArray manifestData = QJsonDocument(manifest).toJson(QJsonDocument::Indented);
-    if (!save.write(QStringLiteral("document.json"), manifestData) || !save.commit()) {
+    if (!save.commit()) {
         qWarning() << "Cannot save bundle" << path;
         return fail();
     }
     
     // ========== SAVED: only now is nothing dirty any more ==========
+    if (writeMain) {
+        m_writtenHeader = header;
+        m_listChanged = false;
+        m_oldFormat = false;
+    }
     if (mode == Mode::Edgeless) {
-        m_edgelessManifestDirty = false;
-        m_tileIndex = allTileCoords;
         for (const TileCoord& coord : savedTiles) {
             tileWasSaved(coord);
         }
@@ -5301,174 +5557,126 @@ bool Document::saveBundle(const QString& path, bool finalize)
     
     m_lazyLoadEnabled = true;
     clearModified();
+    if (newPlace) {
+        m_readOnly = ReadOnly::No;
+        m_savedView = {};
+    }
+    saveView();
+    m_listChanged = false;  // set by tileWasSaved() for what was just listed
     
     return true;
 }
 
-std::unique_ptr<Document> Document::loadBundle(const QString& path)
+bool Document::makeOldCopy(NotebookUpgrade::Progress* progress)
+{
+    if (!needsOldCopy()) {
+        return true;
+    }
+    QSet<QString> onlyNew;
+    for (auto it = m_savedVersions.cbegin(); it != m_savedVersions.cend(); ++it) {
+        if (!it.value()) {
+            onlyNew.insert(it.key());
+        }
+    }
+    m_oldCopy = NotebookUpgrade::makeOldCopy(m_bundlePath, progress, onlyNew);
+    return m_oldCopy.done();
+}
+
+bool Document::saveWithoutUpgrade()
+{
+    // The same as when pages leave memory: after a crash, they are taken in
+    return isOldFormat() && saveDirtyContainers();
+}
+
+#ifdef SPEEDYNOTE_DEBUG
+bool Document::mainFileIsCurrent(const QString& path)
+{
+    const Revision before = m_revision;
+    std::set<TileCoord> tiles = m_tileIndex;
+    QJsonObject should = mainFile(tiles);
+    m_revision = before;
+    QJsonObject is = NotebookFile::read(path).json;
+    for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt}) {
+        should.remove(QLatin1String(field));
+        is.remove(QLatin1String(field));
+    }
+    // Through a file and back, as numbers are kept in different ways
+    should = QJsonDocument::fromJson(NotebookFile::toData(should)).object();
+    if (should != is) {
+        qWarning().noquote() << "Should be:" << NotebookFile::toData(should).left(4000)
+                             << "\nis:" << NotebookFile::toData(is).left(4000);
+    }
+    return should == is;
+}
+#endif
+
+Document::ReadOnly Document::readOnlyReason(const QString& path, bool mayEdit)
+{
+    if (!mayEdit) {
+        return ReadOnly::NewerVersion;
+    }
+    if (NotebookUpgrade::isOldCopy(path)) {
+        return ReadOnly::OldCopy;
+    }
+#ifndef Q_OS_HARMONY  // its user folders don't say what is allowed
+#ifdef Q_OS_WIN
+    const QNtfsPermissionCheckGuard guard;
+#endif
+    for (const char* part : {"", "/pages", "/tiles", "/notebook.json", "/document.json"}) {
+        const QFileInfo info(path + QLatin1String(part));
+        if (info.exists() && !info.isWritable()) {
+            return ReadOnly::NoPermission;
+        }
+    }
+#endif
+    return ReadOnly::No;
+}
+
+std::unique_ptr<Document> Document::loadBundle(const QString& path, QString* error)
 {
     // A save that was interrupted after it was complete still counts
     const bool settled = BundleSave::finish(path);
-    const QString manifestPath = BundleSave::currentPath(path, QStringLiteral("document.json"));
-    QFile manifestFile(manifestPath);
-    if (!manifestFile.open(QIODevice::ReadOnly)) {
-        qWarning() << "Cannot open bundle manifest" << manifestPath;
+    const NotebookFile::Contents contents = NotebookFile::read(path);
+    if (!contents.ok()) {
+        qWarning() << "Cannot open" << path << contents.error;
+        if (error) {
+            *error = contents.error;
+        }
         return nullptr;
     }
     
-    QByteArray data = manifestFile.readAll();
-    manifestFile.close();
-    
-    QJsonParseError parseError;
-    QJsonDocument jsonDoc = QJsonDocument::fromJson(data, &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        qWarning() << "Bundle manifest parse error:" << parseError.errorString();
-        return nullptr;
-    }
-    
-    QJsonObject obj = jsonDoc.object();
-    
-    // Phase P.1.1: Check bundle format version for forward compatibility
-    int bundleVersion = obj["bundle_format_version"].toInt(1);
-    if (bundleVersion > BUNDLE_FORMAT_VERSION) {
-        qWarning() << "Bundle was created with a newer version of SpeedyNote (format version"
-                   << bundleVersion << ", current version" << BUNDLE_FORMAT_VERSION << ")."
-                   << "Some features may not work correctly. Please update SpeedyNote.";
-    }
-    
-    // Load document metadata
-    auto doc = Document::fromJson(obj);
-    if (!doc) {
-        qWarning() << "Failed to parse document metadata";
-        return nullptr;
-    }
-    
-    // Set bundle path and enable lazy loading
+    auto doc = Document::fromJson(contents.json);
     doc->m_bundlePath = path;
     doc->m_lazyLoadEnabled = true;
+    doc->m_oldFormat = contents.old;
+    doc->m_readOnly = readOnlyReason(path, contents.mayEdit);
     
-    // ========== MODE-SPECIFIC LOADING ==========
-    if (doc->mode == Mode::Edgeless) {
-        // Parse tile index (just coordinates, no actual loading!)
-        QJsonArray tileIndexArray = obj["tile_index"].toArray();
-        for (const auto& val : tileIndexArray) {
-            QStringList parts = val.toString().split(',');
-            if (parts.size() == 2) {
-                bool okX, okY;
-                int tx = parts[0].toInt(&okX);
-                int ty = parts[1].toInt(&okY);
-                if (okX && okY) {
-                    doc->m_tileIndex.insert({tx, ty});
-                }
-            }
-        }
-        
-        // Phase 5.6: Parse layer definitions from manifest
-        if (obj.contains("layers")) {
-            QJsonArray layersArray = obj["layers"].toArray();
-            doc->m_edgelessLayers.clear();
-            for (const auto& val : layersArray) {
-                doc->m_edgelessLayers.push_back(LayerDefinition::fromJson(val.toObject()));
-            }
-            doc->m_edgelessActiveLayerIndex = obj["active_layer_index"].toInt(0);
-            
-            // Clamp active layer index
-            if (doc->m_edgelessActiveLayerIndex >= static_cast<int>(doc->m_edgelessLayers.size())) {
-                doc->m_edgelessActiveLayerIndex = qMax(0, static_cast<int>(doc->m_edgelessLayers.size()) - 1);
-            }
-        }
-        
-        // Ensure at least one layer exists for edgeless mode
-        if (doc->m_edgelessLayers.empty()) {
-            LayerDefinition defaultLayer;
-            defaultLayer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            defaultLayer.name = "Layer 1";
-            doc->m_edgelessLayers.push_back(defaultLayer);
-        }
-        
-        // Phase 4: Parse position history from manifest
-        if (obj.contains("last_position")) {
-            QJsonObject lastPosObj = obj["last_position"].toObject();
-            doc->m_edgelessLastPosition = QPointF(
-                lastPosObj["x"].toDouble(0.0),
-                lastPosObj["y"].toDouble(0.0)
-            );
-        }
-        
-        if (obj.contains("position_history")) {
-            QJsonArray posHistoryArray = obj["position_history"].toArray();
-            doc->m_edgelessPositionHistory.clear();
-            for (const auto& val : posHistoryArray) {
-                QJsonObject posObj = val.toObject();
-                doc->m_edgelessPositionHistory.append(QPointF(
-                    posObj["x"].toDouble(0.0),
-                    posObj["y"].toDouble(0.0)
-                ));
-            }
-        }
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Loaded edgeless bundle from" << path << "with" << doc->m_tileIndex.size() 
-                 << "tiles indexed," << doc->m_edgelessLayers.size() << "layers"
-                 << "| last position:" << doc->m_edgelessLastPosition
-                 << "| history size:" << doc->m_edgelessPositionHistory.size();
-#endif
-    } else {
-        // ========== PAGED MODE LOADING (Phase O1.7.4) ==========
-        // Parse page_order (just UUIDs, no actual content loading!)
-        if (obj.contains("page_order")) {
-            QJsonArray pageOrderArray = obj["page_order"].toArray();
-            for (const auto& val : pageOrderArray) {
-                doc->m_pageOrder.append(val.toString());
-            }
-            
-            // Parse page_metadata (sizes and PDF page indices for layout/synthesis)
-            if (obj.contains("page_metadata")) {
-                QJsonObject pageMetadataObj = obj["page_metadata"].toObject();
-                for (auto it = pageMetadataObj.begin(); it != pageMetadataObj.end(); ++it) {
-                    QString uuid = it.key();
-                    QJsonObject metaObj = it.value().toObject();
-                    QSizeF size(metaObj["width"].toDouble(595.0), 
-                               metaObj["height"].toDouble(842.0));
-                    doc->m_pageMetadata[uuid] = size;
-                    
-                    static constexpr const char* kFields[] = {"width", "height", "pdf_page", "pdf_source"};
-                    const QJsonObject unknown = UnknownFields::of(metaObj, kFields);
-                    if (!unknown.isEmpty()) {
-                        doc->m_pageMetadataUnknown.insert(uuid, unknown);
-                    }
-                    
-                    // Parse PDF page index for pristine page synthesis
-                    if (metaObj.contains("pdf_page")) {
-                        doc->m_pagePdfIndex[uuid] = metaObj["pdf_page"].toInt();
-                    }
-                    // Parse PDF source id (non-primary pages only; empty = primary)
-                    if (metaObj.contains("pdf_source")) {
-                        QString src = metaObj["pdf_source"].toString();
-                        if (!src.isEmpty()) {
-                            doc->m_pagePdfSource[uuid] = src;
-                        }
-                    }
-                }
-            } else {
-                // Fallback: assign default size to pages missing metadata
-                for (const QString& uuid : doc->m_pageOrder) {
-                    if (doc->m_pageMetadata.find(uuid) == doc->m_pageMetadata.end()) {
-                        doc->m_pageMetadata[uuid] = QSizeF(595.0, 842.0); // A4 default
-                    }
-                }
-            }
-            
-#ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "Loaded paged bundle from" << path << "with" 
-                     << doc->m_pageOrder.size() << "pages indexed";
-#endif
-        } else {
-            // No page_order - this shouldn't happen for paged bundles
-            qWarning() << "Paged bundle missing page_order in manifest";
-        }
+    // Ensure at least one layer exists for edgeless mode
+    if (doc->isEdgeless() && doc->m_edgelessLayers.empty()) {
+        LayerDefinition defaultLayer;
+        defaultLayer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        defaultLayer.name = "Layer 1";
+        doc->m_edgelessLayers.push_back(defaultLayer);
     }
     
+    doc->readLists(contents.json);
+    
+    // What this device knows about it. 1.x has that in the notebook itself, and may
+    // have been used since.
+    QJsonObject view = DeviceStore::view(doc->id, path);
+    if (view.isEmpty()
+        || (contents.old && QFileInfo(NotebookFile::currentPath(path)).lastModified()
+                > DeviceStore::viewTime(doc->id, path))) {
+        view = contents.view;
+    }
+    doc->readView(view);
+    doc->m_savedView = doc->viewToJson();
+    doc->m_writtenHeader = doc->toJson();
+    doc->m_listChanged = false;  // what is taken in below sets it again
+    
+    if (settled && !contents.old && !doc->isReadOnly()) {
+        doc->setAsideOldMainFile();
+    }
     if (settled) {
         doc->takeInUnlistedFiles();
     }
@@ -5495,10 +5703,48 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path)
     return doc;
 }
 
+void Document::setAsideOldMainFile()
+{
+    const QString old = m_bundlePath + QLatin1Char('/') + QLatin1String(NotebookFile::kOldName);
+    const QFileInfo info(old);
+    if (!info.exists()) {
+        return;
+    }
+    // 1.x had the notebook open while this version upgraded it, or a sync program
+    // brought the file back. The pages it wrote are there and get taken in like
+    // after a crash. What its list says is kept, but not guessed at.
+    const QString name = QStringLiteral("document (SpeedyNote 1.x, %1)")
+        .arg(info.lastModified().toString(QStringLiteral("yyyy-MM-dd hh-mm-ss")));
+    QString target = name + QStringLiteral(".json");
+    for (int i = 2; QFileInfo::exists(m_bundlePath + QLatin1Char('/') + target); ++i) {
+        target = name + QStringLiteral(" %1.json").arg(i);
+    }
+    BundleSave save(m_bundlePath);
+    if (save.copy(old, target)) {
+        save.remove(QLatin1String(NotebookFile::kOldName));
+        if (save.commit()) {
+            m_setAsideFile = target;
+        }
+    }
+}
+
+bool Document::deletedSince(const QMap<QString, QJsonObject>& gone, const QString& id,
+                            const QFileInfo& file, const QJsonObject& json)
+{
+    const auto it = gone.constFind(id);
+    if (it == gone.constEnd()) {
+        return false;
+    }
+    const QString deletedAt = it->value(QStringLiteral("deleted_at")).toString();
+    const Revision revision = Revision::read(json);
+    return revision.at.isEmpty() ? file.lastModified() <= Revision::toDateTime(deletedAt)
+                                 : revision.at <= deletedAt;
+}
+
 QFileInfoList Document::unlistedPages(const QString& path, const QSet<QString>& listed)
 {
     // Asking for the age of every file would slow down opening large notebooks
-    const QDateTime manifestTime = QFileInfo(path + QStringLiteral("/document.json")).lastModified();
+    const QDateTime manifestTime = QFileInfo(NotebookFile::currentPath(path)).lastModified();
     const QDir folder(path + QStringLiteral("/pages"));
     QFileInfoList unlisted;
     const QStringList names = folder.entryList(QDir::Files, QDir::NoSort);
@@ -5527,16 +5773,24 @@ void Document::takeInUnlistedFiles()
         const QStringList files = QDir(m_bundlePath + QStringLiteral("/tiles"))
                                       .entryList(QDir::Files, QDir::NoSort);
         for (const QString& file : files) {
-            const qsizetype comma = file.indexOf(QLatin1Char(','));
-            if (comma < 0 || !file.endsWith(QLatin1String(".json"))) {
+            TileCoord coord;
+            if (!file.endsWith(QLatin1String(".json"))
+                || !coordOfKey(QStringView(file).chopped(5), coord) || m_tileIndex.count(coord) > 0) {
                 continue;
             }
-            bool okX = false, okY = false;
-            const TileCoord coord(QStringView(file).left(comma).toInt(&okX),
-                                  QStringView(file).mid(comma + 1).chopped(5).toInt(&okY));
+            const QString key = tileKey(coord);
+            if (m_goneTiles.contains(key)) {
+                QFile tile(m_bundlePath + QStringLiteral("/tiles/") + file);
+                if (!tile.open(QIODevice::ReadOnly)
+                    || deletedSince(m_goneTiles, key, QFileInfo(tile),
+                                    QJsonDocument::fromJson(tile.readAll()).object())) {
+                    continue;
+                }
+            }
             // Whatever its age: up to 2.0.0-alpha1, a tile that could not be read
             // once was dropped from the list, but its file stayed.
-            if (okX && okY && m_tileIndex.insert(coord).second) {
+            if (m_tileIndex.insert(coord).second) {
+                m_listChanged = true;
                 qInfo() << "Recovered tile" << file << "of" << m_bundlePath;
             }
         }
@@ -5552,10 +5806,12 @@ void Document::takeInUnlistedFiles()
             continue;
         }
         const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
-        if (json.value(QStringLiteral("uuid")).toString() != uuid) {
+        if (json.value(QStringLiteral("uuid")).toString() != uuid
+            || deletedSince(m_gonePages, uuid, info, json)) {
             continue;
         }
         m_pageOrder.append(uuid);
+        m_listChanged = true;
         m_pageMetadata[uuid] = QSizeF(json.value(QStringLiteral("width")).toDouble(816),
                                       json.value(QStringLiteral("height")).toDouble(1056));
         const int pdfPage = json.value(QStringLiteral("pdfPageNumber")).toInt(-1);
@@ -5573,73 +5829,66 @@ void Document::takeInUnlistedFiles()
 
 bool Document::giveNewId(const QString& path, const QString& name)
 {
-    QJsonObject changes{{QStringLiteral("notebook_id"),
-                         QUuid::createUuid().toString(QUuid::WithoutBraces)}};
-    if (!name.isEmpty()) {
-        changes[QStringLiteral("name")] = name;
-    }
-    return changeManifest(path, changes);
+    const QString newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    return changeMainFile(path, [&](QJsonObject& json, bool old) {
+        json[old ? QStringLiteral("notebook_id") : QStringLiteral("id")] = newId;
+        if (!name.isEmpty()) {
+            json[QStringLiteral("name")] = name;
+        }
+    });
 }
 
 bool Document::duplicate(const QString& path, const QString& copy, const QString& name)
 {
     // Half of a save would be in the copy
-    if (!BundleSave::finish(path) || !QDir().mkpath(copy)) {
+    const QString unsaved = QLatin1String(kUnsavedFolder) + QLatin1Char('/');
+    if (!BundleSave::finish(path)
+        || !BundleSave::copyFolder(path, copy, [&](const QString& file) {
+               return file.startsWith(unsaved) ? QString() : path + QLatin1Char('/') + file;
+           })
+        || !giveNewId(copy, name)) {
         return false;
     }
-    const QDir folder(path);
-    QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QString source = it.next();
-        const QString file = folder.relativeFilePath(source);
-        if (file.startsWith(QLatin1String(BundleSave::kFolder) + QLatin1Char('/'))
-            || file.startsWith(QLatin1String(kUnsavedFolder) + QLatin1Char('/'))) {
-            continue;
-        }
-        const QString target = copy + QLatin1Char('/') + file;
-        if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(source, target)) {
-            qWarning() << "Cannot copy" << source << "to" << target;
-            return false;
-        }
-        // Their age tells pages that wait to be recovered from leftovers
-        QFile copied(target);
-        if (!copied.open(QIODevice::ReadWrite)
-            || !copied.setFileTime(QFileInfo(source).lastModified(), QFileDevice::FileModificationTime)) {
-            qWarning() << "Cannot set the time of" << target;
-        }
+    if (const QJsonObject view = DeviceStore::view(peekBundleId(path), path); !view.isEmpty()) {
+        DeviceStore::saveView(peekBundleId(copy), copy, view);
     }
-    return giveNewId(copy, name);
+    return true;
 }
 
 bool Document::rename(const QString& path, const QString& name)
 {
-    return changeManifest(path, {{QStringLiteral("name"), name}});
+    return changeMainFile(path, [&](QJsonObject& json, bool) { json[QStringLiteral("name")] = name; });
 }
 
-bool Document::changeManifest(const QString& path, const QJsonObject& changes)
+bool Document::changeMainFile(const QString& path,
+                              const std::function<void(QJsonObject& json, bool old)>& change)
 {
-    QFile in(path + QStringLiteral("/document.json"));
-    if (!BundleSave::finish(path) || !in.open(QIODevice::ReadOnly)) {
+    // In the format it has: this is no reason to upgrade it
+    if (!BundleSave::finish(path)) {
         return false;
     }
-    QJsonObject manifest = QJsonDocument::fromJson(in.readAll()).object();
+    const NotebookFile::Contents contents = NotebookFile::read(path);
+    const QString name = NotebookFile::currentName(path);
+    QFile in(path + QLatin1Char('/') + name);
+    if (!contents.ok() || !contents.mayEdit || !in.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QJsonObject json = QJsonDocument::fromJson(in.readAll()).object();
     in.close();
-    if (manifest.isEmpty()) {
-        return false;
-    }
-    for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
-        manifest[it.key()] = it.value();
+    change(json, contents.old);
+    if (!contents.old) {
+        Revision revision = Revision::read(json);
+        revision.next();
+        revision.write(json);
     }
     QSet<QString> listed;
-    const QJsonArray order = manifest.value(QStringLiteral("page_order")).toArray();
-    for (const auto& uuid : order) {
-        listed.insert(uuid.toString());
+    const QJsonArray pages = contents.json.value(QStringLiteral("pages")).toArray();
+    for (const auto& page : pages) {
+        listed.insert(page.toObject().value(QStringLiteral("id")).toString());
     }
     const QFileInfoList unlisted = unlistedPages(path, listed);
     BundleSave save(path);
-    if (!save.write(QStringLiteral("document.json"),
-                    QJsonDocument(manifest).toJson(QJsonDocument::Indented))
-        || !save.commit()) {
+    if (!save.write(name, NotebookFile::toData(json)) || !save.commit()) {
         return false;
     }
     // Pages that wait to be recovered have to stay newer than the list. Some file
@@ -5656,31 +5905,8 @@ bool Document::changeManifest(const QString& path, const QJsonObject& changes)
 
 QString Document::peekBundleId(const QString& path)
 {
-    // Lightweight manifest peek - only reads enough to get the document ID
-    const QString manifestPath = BundleSave::currentPath(path, QStringLiteral("document.json"));
-    
-    QFile manifestFile(manifestPath);
-    if (!manifestFile.open(QIODevice::ReadOnly)) {
-        // Not a valid bundle or file doesn't exist
-        return QString();
-    }
-    
-    QByteArray data = manifestFile.readAll();
-    manifestFile.close();
-    
-    QJsonParseError parseError;
-    QJsonDocument jsonDoc = QJsonDocument::fromJson(data, &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        return QString();
-    }
-    
-    QJsonObject obj = jsonDoc.object();
-    // Try "notebook_id" first (current format), fall back to "id" (legacy)
-    QString docId = obj["notebook_id"].toString();
-    if (docId.isEmpty()) {
-        docId = obj["id"].toString();
-    }
-    return docId;
+    const NotebookFile::Contents contents = NotebookFile::read(path);
+    return contents.ok() ? contents.id() : QString();
 }
 
 // =============================================================================
@@ -5705,32 +5931,48 @@ QString Document::edgelessLayerId(int index) const
 
 int Document::addEdgelessLayer(const QString& name)
 {
+    if (isReadOnly()) {
+        return -1;
+    }
     LayerDefinition layerDef;
     layerDef.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     layerDef.name = name.isEmpty() ? QString("Layer %1").arg(m_edgelessLayers.size() + 1) : name;
     
     m_edgelessLayers.push_back(layerDef);
-    m_edgelessManifestDirty = true;
     markModified();
     
     int newIndex = static_cast<int>(m_edgelessLayers.size()) - 1;
     
     // Phase 5.6.8: Add layer to all loaded tiles
     for (auto& [coord, tile] : m_tiles) {
-        auto layer = std::make_unique<VectorLayer>(layerDef.name);
+        VectorLayer* layer = tile->addLayer(layerDef.name);
         layer->id = layerDef.id;
         layer->visible = layerDef.visible;
         layer->opacity = layerDef.opacity;
         layer->locked = layerDef.locked;
-        tile->vectorLayers.push_back(std::move(layer));
-        m_dirtyTiles.insert(coord);
+        tile->activeLayerIndex = m_edgelessActiveLayerIndex;
     }
     
     return newIndex;
 }
 
+void Document::noteLayerDeleted(int index, const QString& into)
+{
+    // Tiles that can't be read now may still have strokes and objects on it
+    const QString id = m_edgelessLayers[index].id;
+    noteDeleted(m_goneLayers, id);
+    QJsonObject& entry = m_goneLayers[id];
+    entry[QStringLiteral("below")] = index > 0 ? m_edgelessLayers[index - 1].id : QString();
+    if (!into.isEmpty()) {
+        entry[QStringLiteral("into")] = into;
+    }
+}
+
 bool Document::removeEdgelessLayer(int index)
 {
+    if (isReadOnly()) {
+        return false;
+    }
     // Don't remove the last layer
     if (m_edgelessLayers.size() <= 1) {
         return false;
@@ -5743,6 +5985,7 @@ bool Document::removeEdgelessLayer(int index)
     // CR-L13: Load all evicted tiles so we remove strokes everywhere
     loadAllEvictedTiles();
     
+    noteLayerDeleted(index);
     m_edgelessLayers.erase(m_edgelessLayers.begin() + index);
     
     // CR-L12: Properly adjust active layer index
@@ -5757,7 +6000,6 @@ bool Document::removeEdgelessLayer(int index)
         m_edgelessActiveLayerIndex = 0;
     }
     
-    m_edgelessManifestDirty = true;
     markModified();
     
     // Phase 5.6.8: Remove layer from all loaded tiles
@@ -5791,6 +6033,9 @@ bool Document::removeEdgelessLayer(int index)
 
 bool Document::moveEdgelessLayer(int from, int to)
 {
+    if (isReadOnly()) {
+        return false;
+    }
     int count = static_cast<int>(m_edgelessLayers.size());
     
     if (from < 0 || from >= count || to < 0 || to >= count || from == to) {
@@ -5811,13 +6056,12 @@ bool Document::moveEdgelessLayer(int from, int to)
         m_edgelessActiveLayerIndex++;
     }
     
-    m_edgelessManifestDirty = true;
     markModified();
     
     // Phase 5.6.8: Move layer on all loaded tiles
+    // Their files name the layers by id, so nothing changes in there
     for (auto& [coord, tile] : m_tiles) {
         tile->moveLayer(from, to);
-        m_dirtyTiles.insert(coord);
     }
     
     return true;
@@ -5825,6 +6069,9 @@ bool Document::moveEdgelessLayer(int from, int to)
 
 bool Document::mergeEdgelessLayers(int targetIndex, const QVector<int>& sourceIndices)
 {
+    if (isReadOnly()) {
+        return false;
+    }
     // Validate target index
     if (targetIndex < 0 || targetIndex >= static_cast<int>(m_edgelessLayers.size())) {
         return false;
@@ -5879,8 +6126,10 @@ bool Document::mergeEdgelessLayers(int targetIndex, const QVector<int>& sourceIn
         tileCoords.push_back(coord);
     }
     
+    const QString targetId = m_edgelessLayers[targetIndex].id;
     for (int srcIdx : sortedSources) {
         // Remove from manifest
+        noteLayerDeleted(srcIdx, targetId);
         m_edgelessLayers.erase(m_edgelessLayers.begin() + srcIdx);
         
         // Remove from all tiles
@@ -5915,7 +6164,6 @@ bool Document::mergeEdgelessLayers(int targetIndex, const QVector<int>& sourceIn
         m_edgelessActiveLayerIndex = 0;
     }
     
-    m_edgelessManifestDirty = true;
     markModified();
     
     return true;
@@ -5923,6 +6171,9 @@ bool Document::mergeEdgelessLayers(int targetIndex, const QVector<int>& sourceIn
 
 int Document::duplicateEdgelessLayer(int index)
 {
+    if (isReadOnly()) {
+        return -1;
+    }
     // Validate index
     if (index < 0 || index >= static_cast<int>(m_edgelessLayers.size())) {
         return -1;
@@ -5936,6 +6187,9 @@ int Document::duplicateEdgelessLayer(int index)
     newDef.opacity = m_edgelessLayers[index].opacity;
     newDef.locked = false;  // Unlock the copy for immediate editing
     newDef.unknown = m_edgelessLayers[index].unknown;
+    
+    // The strokes in the others would be missing in the copy
+    loadAllEvictedTiles();
     
     // Insert at index + 1 (above the original)
     int newIndex = index + 1;
@@ -5951,6 +6205,7 @@ int Document::duplicateEdgelessLayer(int index)
         if (!newLayer) continue;
         
         // Copy properties
+        newLayer->id = newDef.id;  // or its strokes would not be found again
         newLayer->visible = newDef.visible;
         newLayer->opacity = newDef.opacity;
         newLayer->locked = newDef.locked;
@@ -5971,15 +6226,19 @@ int Document::duplicateEdgelessLayer(int index)
             tile->moveLayer(lastIndex, newIndex);
         }
         
-        m_dirtyTiles.insert(coord);
+        if (!newLayer->isEmpty()) {
+            m_dirtyTiles.insert(coord);
+        }
     }
     
     // Adjust active layer index if it's at or above the insertion point
     if (m_edgelessActiveLayerIndex >= newIndex) {
         m_edgelessActiveLayerIndex++;
     }
+    for (auto& [coord, tile] : m_tiles) {
+        tile->activeLayerIndex = m_edgelessActiveLayerIndex;
+    }
     
-    m_edgelessManifestDirty = true;
     markModified();
     
     return newIndex;
@@ -5993,16 +6252,14 @@ void Document::setEdgelessLayerVisible(int index, bool visible)
     
     if (m_edgelessLayers[index].visible != visible) {
         m_edgelessLayers[index].visible = visible;
-        m_edgelessManifestDirty = true;
         markModified();
         
-        // Phase 5.6.8: Sync visibility to all loaded tiles
+        // Phase 5.6.8: Sync visibility to all loaded tiles (not in their files)
         for (auto& [coord, tile] : m_tiles) {
             if (index < tile->layerCount()) {
                 VectorLayer* layer = tile->layer(index);
                 if (layer) {
                     layer->visible = visible;
-                    m_dirtyTiles.insert(coord);  // CR-L5: Only mark dirty if layer was updated
                 }
             }
         }
@@ -6017,7 +6274,6 @@ void Document::setEdgelessLayerName(int index, const QString& name)
     
     if (m_edgelessLayers[index].name != name) {
         m_edgelessLayers[index].name = name;
-        m_edgelessManifestDirty = true;
         markModified();
         
         // Phase 5.6.8: Sync name to all loaded tiles
@@ -6026,7 +6282,6 @@ void Document::setEdgelessLayerName(int index, const QString& name)
                 VectorLayer* layer = tile->layer(index);
                 if (layer) {
                     layer->name = name;
-                    m_dirtyTiles.insert(coord);  // CR-L5: Only mark dirty if layer was updated
                 }
             }
         }
@@ -6043,7 +6298,6 @@ void Document::setEdgelessLayerOpacity(int index, qreal opacity)
     
     if (!qFuzzyCompare(m_edgelessLayers[index].opacity, opacity)) {
         m_edgelessLayers[index].opacity = opacity;
-        m_edgelessManifestDirty = true;
         markModified();
         
         // Phase 5.6.8: Sync opacity to all loaded tiles
@@ -6052,7 +6306,6 @@ void Document::setEdgelessLayerOpacity(int index, qreal opacity)
                 VectorLayer* layer = tile->layer(index);
                 if (layer) {
                     layer->opacity = opacity;
-                    m_dirtyTiles.insert(coord);  // CR-L5: Only mark dirty if layer was updated
                 }
             }
         }
@@ -6067,7 +6320,6 @@ void Document::setEdgelessLayerLocked(int index, bool locked)
     
     if (m_edgelessLayers[index].locked != locked) {
         m_edgelessLayers[index].locked = locked;
-        m_edgelessManifestDirty = true;
         markModified();
         
         // Phase 5.6.8: Sync locked state to all loaded tiles
@@ -6076,7 +6328,6 @@ void Document::setEdgelessLayerLocked(int index, bool locked)
                 VectorLayer* layer = tile->layer(index);
                 if (layer) {
                     layer->locked = locked;
-                    m_dirtyTiles.insert(coord);  // CR-L5: Only mark dirty if layer was updated
                 }
             }
         }
@@ -6094,9 +6345,7 @@ void Document::setEdgelessActiveLayerIndex(int index)
     index = qBound(0, index, static_cast<int>(m_edgelessLayers.size()) - 1);
     
     if (m_edgelessActiveLayerIndex != index) {
-        m_edgelessActiveLayerIndex = index;
-        m_edgelessManifestDirty = true;
-        markModified();
+        m_edgelessActiveLayerIndex = index;  // not a change to the notebook, see viewToJson()
         
         // Phase 5.6.8: Sync active layer index to all loaded tiles
         // CR-L9: Don't mark tiles dirty - activeLayerIndex is stored in manifest,

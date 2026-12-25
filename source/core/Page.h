@@ -18,6 +18,7 @@
 #include "../objects/InsertedObject.h"
 #include "../objects/ImageObject.h"
 #include "../ocr/OcrTextBlock.h"
+#include "Revision.h"
 
 #include <QSizeF>
 #include <QColor>
@@ -80,6 +81,17 @@ public:
     int activeLayerIndex = 0;                                 ///< Currently active layer
     
     QJsonObject unknown;                ///< What a newer version stored with the page
+    
+    /// Layers in a tile's file that the notebook doesn't list. They are not shown,
+    /// but stay in the file: the list may only be late (sync).
+    std::vector<std::unique_ptr<VectorLayer>> unlistedLayers;
+    
+    // ===== Changes =====
+    Revision revision;                  ///< As in the page's file
+    /// Strokes, objects and layers that were deleted: [{"at", "by", "ids"}]. Tells
+    /// a device that still has them that they are not new.
+    QJsonArray deleted;
+    static constexpr int kKeepDeletedDays = 90;
     
     // ===== Inserted Objects =====
     std::vector<std::unique_ptr<InsertedObject>> objects;    ///< All inserted objects
@@ -420,6 +432,31 @@ public:
     QJsonObject toJson() const;
     
     /**
+     * @brief The objects as they are in the page's file.
+     * @param withNumbers Also the number of the layer, for SpeedyNote 1.x.
+     *
+     * Without OCR texts that aren't locked, which are made from the OCR results.
+     */
+    QJsonArray objectsToJson(bool withNumbers = false) const;
+    
+    /**
+     * @brief The id of the layer an object belongs to; empty if it is above all.
+     *
+     * It is drawn just below the strokes of that layer, and moves with it. That
+     * layer's index is layerAffinity + 1.
+     */
+    QString layerOf(const InsertedObject& object) const;
+    /// Ties the object to the layer with that id. False if there is no such layer:
+    /// then it is above all, but the id is kept.
+    bool tieToLayer(InsertedObject& object, const QString& layerId) const;
+    
+    /// To be called when the page's file is written: one more revision, and what is
+    /// gone since the last time is noted in `deleted`.
+    void noteChange();
+    /// To be called when the page was read from its file.
+    void noteFileContent();
+    
+    /**
      * @brief Deserialize page from JSON.
      * @param obj JSON object containing page data.
      * @return Page with data loaded from JSON.
@@ -491,4 +528,8 @@ public:
      * Useful for edgeless canvas mode.
      */
     QRectF contentBoundingRect() const;
+
+private:
+    QStringList contentIds() const;
+    QStringList m_fileIds;  ///< Strokes, objects and layers that are in the page's file
 };

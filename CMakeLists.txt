@@ -984,6 +984,10 @@ set(CORE_SOURCES
     source/core/PageBackground.cpp
     source/core/BundleSave.cpp
     source/core/BundleAssets.cpp
+    source/core/DeviceStore.cpp
+    source/core/NotebookFile.cpp
+    source/core/NotebookUpgrade.cpp
+    source/core/Revision.cpp
     source/core/ContainerFile.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
@@ -1314,6 +1318,7 @@ set(APP_SOURCES
     source/ui/dialogs/PdfSourcesDialog.cpp
     source/ui/dialogs/CopyPagesToDocDialog.cpp
     source/ui/dialogs/BatchExportDialog.cpp
+    source/ui/dialogs/NotebookUpgradeDialog.cpp
     source/ui/dialogs/ExportResultsDialog.cpp
     source/ui/dialogs/DocumentSettingsDialog.cpp
     source/text/MarkdownNoteEntry.cpp

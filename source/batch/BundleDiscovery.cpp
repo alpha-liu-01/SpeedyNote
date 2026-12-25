@@ -1,5 +1,8 @@
 #include "BundleDiscovery.h"
 
+#include "../core/NotebookFile.h"
+#include "../core/NotebookUpgrade.h"
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -30,9 +33,7 @@ bool isValidBundle(const QString& path)
         return false;
     }
     
-    // A valid SpeedyNote bundle contains document.json
-    QFileInfo manifestInfo(path + "/document.json");
-    return manifestInfo.exists() && manifestInfo.isFile();
+    return NotebookFile::exists(path);
 }
 
 // ============================================================================
@@ -58,9 +59,12 @@ QStringList discoverBundles(const QString& directory, const DiscoveryOptions& op
         
         while (it.hasNext()) {
             QString subdir = it.next();
+            if (NotebookUpgrade::isOldCopy(subdir) && !NotebookUpgrade::isOldCopy(absPath + "/x")) {
+                continue;  // the notebook itself is here too
+            }
             
             if (options.detectAll) {
-                // Deep scan: check every directory for document.json
+                // Deep scan: check every directory for a main file
                 if (isValidBundle(subdir)) {
                     results.append(subdir);
                 }
@@ -81,7 +85,7 @@ QStringList discoverBundles(const QString& directory, const DiscoveryOptions& op
             QString fullPath = absPath + "/" + subdir;
             
             if (options.detectAll) {
-                // Deep scan: check every directory for document.json
+                // Deep scan: check every directory for a main file
                 if (isValidBundle(fullPath)) {
                     results.append(fullPath);
                 }

@@ -93,7 +93,8 @@ select a word and make it bold (#354), and Markdown can't express colours and si
 any language and break without breaking the app.
 - They don't write `.snb`. They write a small, documented **exchange format** (pages,
   strokes, images, text), and `speedynote import` turns it into a notebook. The internal
-  format can then change without breaking them. The specification is part of alpha2.
+  format can then change without breaking them. The specification is part of alpha2. (That of the
+  [internal format](../FORMAT_V4.md) is done.)
 - **Xournal++ first:** its files are compressed XML, and several users come from there.
 - **OneNote is harder.** Microsoft's web API can return a page's ink as InkML, but that
   needs a Microsoft account and an app registration. Try it with real notebooks before

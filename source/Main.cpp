@@ -4,6 +4,8 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QThread>
+#include <QTimer>
 #include <QTranslator>
 #include <QLocale>
 #include <QFileInfo>
@@ -14,6 +16,7 @@
 #include <QFont>
 #include <algorithm>
 
+#include "core/DeviceStore.h"
 #include "MainWindow.h"
 #include "pdf/PdfTileCache.h"
 #include "ui/launcher/Launcher.h"
@@ -619,6 +622,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "core/PageTests.h"
 #include "core/BundleSaveTests.h"
 #include "core/FutureNotebookTests.h"
+#include "core/NotebookFormatTests.h"
 #include "core/DocumentTests.h"
 #include "core/NotebookLibraryTests.h"
 #include "core/SandboxPdfOwnershipTests.h"
@@ -1049,6 +1053,8 @@ static int runTests(const QString& testType)
         success = BundleSaveTests::runAllTests();
     } else if (testType == "future-notebook") {
         success = FutureNotebookTests::runAllTests();
+    } else if (testType == "notebook-format") {
+        success = NotebookFormatTests::runAllTests();
     } else if (testType == "notebooklibrary") {
         success = NotebookLibraryTests::runAllTests();
     } else if (testType == "sandboxpdf") {
@@ -1470,6 +1476,8 @@ int main(int argc, char* argv[])
                                               qstrcmp(argv[i + 2], "evict") == 0);
         } else if (arg == "--test-future-notebook") {
             testToRun = "future-notebook";
+        } else if (arg == "--test-notebook-format") {
+            testToRun = "notebook-format";
         } else if (arg == "--test-notebooklibrary") {
             testToRun = "notebooklibrary";
         } else if (arg == "--test-sandboxpdf") {
@@ -1582,6 +1590,10 @@ int main(int argc, char* argv[])
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     // Handle test commands
     if (!testToRun.isEmpty()) {
+        // Nothing of what the tests do is to be found next to the user's notebooks
+        const QTemporaryDir deviceStore;
+        DeviceStore::setRoot(deviceStore.path());
+        Document::checkMainFile = true;
         CanvasChoice::ignoreSettings();
         return runTests(testToRun);
     }
@@ -1759,6 +1771,16 @@ int main(int argc, char* argv[])
         showLauncherAtColdStart(launcher);
         registerLauncherWithPlatform(launcher);
     }
+
+    // Old copies of upgraded notebooks that are inside the app. Not while it starts.
+    QTimer::singleShot(20000, &app, [] {
+        QThread* cleaner = QThread::create([] { DeviceStore::removeExpiredCopies(); });
+        QObject::connect(cleaner, &QThread::finished, cleaner, &QObject::deleteLater);
+        cleaner->start(QThread::LowPriority);
+        // Few files; the app doesn't quit in the middle of it
+        QObject::connect(qApp, &QCoreApplication::aboutToQuit, cleaner, [cleaner] { cleaner->wait(); },
+                         Qt::DirectConnection);
+    });
 
     int exitCode = app.exec();
 

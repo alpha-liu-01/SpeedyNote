@@ -7,7 +7,7 @@
  * 
  * Provides functions to:
  * - Find .snb bundle folders in a directory
- * - Detect bundles without .snb extension (via document.json)
+ * - Detect bundles without .snb extension (via their main file)
  * - Find .snbx package files
  * - Expand CLI input paths to bundle lists
  * 
@@ -30,18 +30,18 @@ struct DiscoveryOptions {
 /**
  * @brief Check if a directory is a valid SpeedyNote bundle.
  * 
- * A valid bundle contains a document.json file.
+ * A valid bundle contains a main file (see NotebookFile).
  * 
  * @param path Path to directory to check
- * @return true if directory contains document.json
+ * @return true if directory contains a main file
  */
 bool isValidBundle(const QString& path);
 
 /**
  * @brief Find SpeedyNote bundles in a directory.
  * 
- * Default behavior: finds folders ending in .snb that contain document.json
- * With detectAll: finds any folder containing document.json
+ * Default behavior: finds folders ending in .snb that contain a main file
+ * With detectAll: finds any folder containing one
  * 
  * @param directory Directory to search
  * @param options Discovery options
@@ -64,7 +64,7 @@ QStringList discoverPackages(const QString& directory,
  * @brief Expand input paths to bundle list.
  * 
  * Handles various input types:
- * - Direct bundle paths (folders with document.json) → included as-is
+ * - Direct bundle paths (folders with a main file) → included as-is
  * - Directories → discovers bundles inside using options
  * - Non-existent paths → skipped with warning
  * - Files (not directories) → skipped

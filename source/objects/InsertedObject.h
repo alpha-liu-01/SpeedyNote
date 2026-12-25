@@ -58,6 +58,14 @@ public:
     int layerAffinity = -1;
     
     /**
+     * @brief The layer the object belongs to, if the notebook doesn't have it.
+     *
+     * Files name the layer by its id (see Page::layerOf()). If a sync program
+     * delivers the page before the list of layers, the id has to be kept.
+     */
+    QString missingLayer;
+    
+    /**
      * @brief Default constructor.
      * Creates an object with a unique ID.
      */
@@ -238,7 +246,11 @@ public:
      * Note: Changing affinity requires updating the containing Page's affinity map.
      * Use Page::updateObjectAffinity() to properly re-group the object.
      */
-    void setLayerAffinity(int affinity) { layerAffinity = affinity; }
+    void setLayerAffinity(int affinity)
+    {
+        layerAffinity = affinity;
+        missingLayer.clear();
+    }
     
     /**
      * @brief Get the bounding rectangle of this object.

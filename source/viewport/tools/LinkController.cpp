@@ -493,18 +493,11 @@ void LinkController::activateLinkSlot(int slotIndex)
             QString notePath = document()->notesPath() + "/" + noteId + ".md";
             
             if (!QFile::exists(notePath)) {
-                qWarning() << "activateLinkSlot: Markdown note file not found, clearing broken reference:" << notePath;
-                link->linkSlots[slotIndex].clear();
-
-                // Mark page/tile dirty and refresh the outline cache so the
-                // right sidebar drops the now-broken slot reference.
-                markLinkContainerDirtyAndRefreshOutline(link);
-
-                m_services.notify(ViewportEvent::DocumentModified);
-                m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);   // M.7.3: refresh the right sidebar
-                m_services.notify(ViewportEvent::LinkSlotsChanged);
-                m_services.requestRepaint();
-                // TODO: Notify user that note was missing
+                // The link stays: a sync program may bring the note later. Clearing the
+                // slot is up to the user.
+                qWarning() << "activateLinkSlot: Markdown note file not found:" << notePath;
+                m_host.warnUser(QCoreApplication::translate("DocumentViewport",
+                    "The file of this note is missing. If the notebook is synchronized, it may not have arrived yet."));
                 return;
             }
             
@@ -846,8 +839,7 @@ void LinkController::followPositionLink(LinkObject* source, int slotIndex)
 
     if (QLineF(centre, slot.targetPosition).length() > POSITION_LINK_DRIFT_SLOP) {
         // Re-aim, then repair the slot so the drift is not re-measured on every
-        // future jump. Writing during activation follows the markdown branch
-        // above, which likewise clears a broken reference as it is followed.
+        // future jump.
         if (slot.isEdgelessTarget) {
             m_services.navigateToEdgelessPosition(targetTile.first, targetTile.second, centre);
         } else {

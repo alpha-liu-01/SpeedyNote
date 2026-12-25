@@ -48,7 +48,7 @@ bool InsertedObject::knowsField(const QString& name) const
 {
     static constexpr const char* kFields[] = {
         "type", "id", "x", "y", "width", "height", "zOrder", "locked", "visible", "rotation",
-        "layerAffinity", "assets"};
+        "layerAffinity", "layer", "assets"};
     return UnknownFields::contains(kFields, name);
 }
 

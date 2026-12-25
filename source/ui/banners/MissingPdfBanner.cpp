@@ -57,7 +57,9 @@ void MissingPdfBanner::setupUi()
             background: #ba4a00;
         }
     )");
-    connect(m_locateButton, &QPushButton::clicked, this, &MissingPdfBanner::reviewSourcesClicked);
+    connect(m_locateButton, &QPushButton::clicked, this, [this] {
+        emit m_readOnly ? saveCopyClicked() : reviewSourcesClicked();
+    });
     
     // Dismiss button
     m_dismissButton = new QPushButton(tr("Dismiss"), this);
@@ -91,8 +93,19 @@ void MissingPdfBanner::setupUi()
     layout->addWidget(m_dismissButton);
 }
 
+void MissingPdfBanner::setReadOnly(const QString& text, bool offersCopy)
+{
+    m_readOnly = true;
+    m_messageLabel->setText(text);
+    m_locateButton->setText(tr("Save As..."));
+    m_locateButton->setVisible(offersCopy);
+}
+
 void MissingPdfBanner::setSummary(int sourceCount, int affectedPages, const QString& singleSourceName)
 {
+    m_readOnly = false;
+    m_locateButton->setText(tr("Review Sources..."));
+    m_locateButton->setVisible(true);
     if (sourceCount == 1 && !singleSourceName.isEmpty()) {
         m_messageLabel->setText(
             tr("PDF source \"%1\" is unavailable — %2 page background(s) affected.")

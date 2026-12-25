@@ -1,6 +1,7 @@
 #include "NotebookImporter.h"
 
 #include "../core/Document.h"
+#include "../core/NotebookFile.h"
 #include "../core/NotebookLibrary.h"
 
 #include <QDateTime>
@@ -10,7 +11,6 @@
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 
 #include <algorithm>
 
@@ -20,6 +20,12 @@
 // ============================================================================
 // NotebookImporter Implementation
 // ============================================================================
+
+static bool staysInside(const QString& entryName)
+{
+    const QStringList parts = QString(entryName).replace(QLatin1Char('\\'), QLatin1Char('/')).split(QLatin1Char('/'));
+    return !parts.contains(QStringLiteral(".."));
+}
 
 NotebookImporter::ImportResult NotebookImporter::importPackage(
     const QString& snbxPath, 
@@ -70,7 +76,7 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
     };
     
     // Find the .snb folder name inside the ZIP
-    // Expected structure: NotebookName.snb/document.json, NotebookName.snb/pages/, etc.
+    // Expected structure: NotebookName.snb/notebook.json, NotebookName.snb/pages/, etc.
     QString snbFolderName;
     int numFiles = static_cast<int>(mz_zip_reader_get_num_files(&zipArchive));
     
@@ -83,7 +89,7 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
         QString entryName = QString::fromUtf8(fileStat.m_filename);
         
         // Look for a .snb folder (ends with .snb/)
-        if (entryName.contains(".snb/")) {
+        if (entryName.contains(".snb/") && staysInside(entryName)) {
             qsizetype snbIndex = entryName.indexOf(".snb/");
             snbFolderName = entryName.left(snbIndex + 4);  // Include ".snb"
             break;
@@ -135,6 +141,12 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
         }
         
         QString entryName = QString::fromUtf8(fileStat.m_filename);
+        
+        // A package may come from anyone. Nothing in it may leave the notebook's folder.
+        if (!staysInside(entryName)) {
+            qWarning() << "NotebookImporter: Skipping entry with an unsafe name:" << entryName;
+            continue;
+        }
         
         // Skip directory entries
         if (fileStat.m_is_directory) {
@@ -227,9 +239,8 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
     // Close the ZIP archive
     mz_zip_reader_end(&zipArchive);
     
-    // Verify the extraction by checking for document.json
-    QString manifestPath = extractedSnbPath + "/document.json";
-    if (!QFile::exists(manifestPath)) {
+    const NotebookFile::Contents contents = NotebookFile::read(extractedSnbPath);
+    if (!contents.ok()) {
         // Extraction failed - clean up .snb folder
         QDir(extractedSnbPath).removeRecursively();
         
@@ -245,46 +256,27 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
             embeddedDir.rmdir(".");  // Only succeeds if empty
         }
         
-        result.errorMessage = QObject::tr("Invalid package: document.json not found after extraction");
+        result.errorMessage = contents.error;
         return result;
     }
     
-    // If we extracted an embedded PDF, update document.json to point to the renamed file
-    // The exporter writes pdf_relative_path = "../embedded/filename.pdf" but we renamed
-    // the file to "NotebookName_filename.pdf" to avoid collisions
+    // The PDF got another name here, so that it doesn't collide with others
+    const QString manifestPath = NotebookFile::currentPath(extractedSnbPath);
     if (!embeddedPdfPath.isEmpty()) {
         QFile manifestFile(manifestPath);
+        QJsonObject root;
         if (manifestFile.open(QIODevice::ReadOnly)) {
-            QJsonParseError parseError;
-            QJsonDocument jsonDoc = QJsonDocument::fromJson(manifestFile.readAll(), &parseError);
+            root = QJsonDocument::fromJson(manifestFile.readAll()).object();
             manifestFile.close();
-            
-            if (!jsonDoc.isNull() && jsonDoc.isObject()) {
-                QJsonObject root = jsonDoc.object();
-                
-                // Calculate new relative path from document.json to the renamed embedded PDF
-                QDir snbDir(extractedSnbPath);
-                QString newRelativePath = snbDir.relativeFilePath(embeddedPdfPath);
-                
-                // Update the pdf_relative_path and pdf_path in document.json
-                root["pdf_relative_path"] = newRelativePath;
-                root["pdf_path"] = embeddedPdfPath;  // Set absolute path to embedded location
-                
-                // Write updated manifest
-                if (manifestFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                    QJsonDocument modifiedDoc(root);
-                    manifestFile.write(modifiedDoc.toJson(QJsonDocument::Indented));
-                    manifestFile.close();
-                    
-                    #ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "NotebookImporter: Updated pdf_relative_path to:" << newRelativePath;
-                    qDebug() << "NotebookImporter: Updated pdf_path to:" << embeddedPdfPath;
-                    #endif
-                } else {
-                    qWarning() << "NotebookImporter: Failed to update document.json with embedded PDF path";
-                }
-            }
         }
+        NotebookFile::setMainPdf(root, contents.old, QDir(extractedSnbPath).relativeFilePath(embeddedPdfPath),
+                                 embeddedPdfPath);
+        const QByteArray data = NotebookFile::toData(root);
+        if (!manifestFile.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            || manifestFile.write(data) != data.size()) {
+            qWarning() << "NotebookImporter: Failed to write the path of the PDF to" << manifestPath;
+        }
+        manifestFile.close();
     }
     
     // All files are new now. Pages that the list does not mention are not: only

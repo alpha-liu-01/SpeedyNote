@@ -20,8 +20,8 @@
  */
 struct NotebookInfo {
     QString bundlePath;       ///< Full path to the .snb bundle directory
-    QString name;             ///< Display name (from document.json or derived from path)
-    QString documentId;       ///< Unique ID from document.json
+    QString name;             ///< Display name (from the notebook or derived from path)
+    QString documentId;       ///< Unique ID from the notebook
     QDateTime lastModified;   ///< When the notebook was last saved
     QDateTime lastAccessed;   ///< When the notebook was last opened
     bool isStarred = false;   ///< Whether the notebook is starred/favorited
@@ -96,7 +96,7 @@ public:
      * @param bundlePath Full path to the .snb bundle.
      * 
      * If the notebook exists, updates lastAccessed. Otherwise, reads
-     * metadata from document.json and adds to the library.
+     * metadata from the notebook and adds to the library.
      */
     void addToRecent(const QString& bundlePath);
 

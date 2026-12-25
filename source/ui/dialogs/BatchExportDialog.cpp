@@ -1,6 +1,7 @@
 #include "BatchExportDialog.h"
 
 #include "DialogSizing.h"
+#include "../../core/NotebookFile.h"
 #include "../../platform/DocumentsDirectory.h"
 
 #include <QApplication>
@@ -23,8 +24,6 @@
 #include <QStyle>
 #include <QTabWidget>
 #include <QVBoxLayout>
-#include <QJsonDocument>
-#include <QJsonObject>
 
 BatchExportDialog::BatchExportDialog(const QStringList& bundlePaths,
                                      QWidget* parent,
@@ -68,14 +67,7 @@ BatchExportDialog::BatchExportDialog(const QStringList& bundlePaths,
 void BatchExportDialog::filterEdgelessNotebooks()
 {
     for (const QString& bundlePath : m_bundlePaths) {
-        QFile file(QDir(bundlePath).absoluteFilePath(QStringLiteral("document.json")));
-        bool edgeless = false;
-        if (file.open(QIODevice::ReadOnly)) {
-            const QJsonDocument json = QJsonDocument::fromJson(file.readAll());
-            edgeless = json.isObject()
-                && json.object().value(QStringLiteral("mode")).toString()
-                    == QStringLiteral("edgeless");
-        }
+        const bool edgeless = NotebookFile::read(bundlePath).isEdgeless();
         (edgeless ? m_skippedPdfBundles : m_validPdfBundles).append(bundlePath);
     }
 }

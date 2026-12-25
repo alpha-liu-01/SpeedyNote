@@ -152,7 +152,8 @@ lossy preprocessing and no language model. Details and the plan are in
 
 ## 7. Storage, CLI and sync (the root of complaint #4)
 
-- **`.snb` is a directory bundle.** It holds a `document.json` manifest (format v3)
+- **`.snb` is a directory bundle.** (This is 1.x. Since alpha2: [FORMAT_V4.md](../FORMAT_V4.md).)
+  It holds a `document.json` manifest (format v3)
   and one compact JSON file per page or tile in `pages/<uuid>.json` and
   `tiles/x,y.json`. It also holds OCR sidecars and assets. Saves are incremental,
   and each file is written atomically with `QSaveFile`, except on HarmonyOS.

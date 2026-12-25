@@ -37,6 +37,11 @@ public:
     void setSummary(int sourceCount, int affectedPages, const QString& singleSourceName = QString());
     
     /**
+     * @brief Say why the notebook can only be read. The button offers a copy, or is hidden.
+     */
+    void setReadOnly(const QString& text, bool offersCopy);
+    
+    /**
      * @brief Show the banner with slide-in animation.
      */
     void showAnimated();
@@ -65,6 +70,9 @@ signals:
      */
     void reviewSourcesClicked();
     
+    /// Emitted when the user wants a copy that can be changed.
+    void saveCopyClicked();
+    
     /**
      * @brief Emitted when user clicks "Dismiss" button.
      */
@@ -83,6 +91,8 @@ private:
     QLabel* m_messageLabel;
     QPushButton* m_locateButton;
     QPushButton* m_dismissButton;
+    
+    bool m_readOnly = false;
     
     QPropertyAnimation* m_animation;
     int m_slideOffset = 0;  // For slide animation (negative = hidden above)

@@ -8,6 +8,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -106,6 +107,39 @@ bool BundleSave::copyFile(const QString& source, const QString& target)
         }
     }
     return out.commit();
+}
+
+bool BundleSave::copyFolder(const QString& from, const QString& to,
+                            const std::function<QString(const QString& file)>& choose)
+{
+    if (!QDir().mkpath(to)) {
+        return false;
+    }
+    const QDir folder(from);
+    QDirIterator it(from, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString file = folder.relativeFilePath(it.next());
+        if (file.startsWith(QLatin1String(kFolder) + QLatin1Char('/'))) {
+            continue;
+        }
+        const QString source = choose ? choose(file) : from + QLatin1Char('/') + file;
+        if (source.isEmpty()) {
+            continue;
+        }
+        const QString target = to + QLatin1Char('/') + file;
+        if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(source, target)) {
+            qWarning() << "Cannot copy" << source << "to" << target;
+            return false;
+        }
+        QFile copied(target);
+        // A file without write permission would make a copy that can't be changed
+        copied.setPermissions(copied.permissions() | QFileDevice::WriteOwner);
+        if (!copied.open(QIODevice::ReadWrite)
+            || !copied.setFileTime(QFileInfo(source).lastModified(), QFileDevice::FileModificationTime)) {
+            qWarning() << "Cannot set the time of" << target;
+        }
+    }
+    return true;
 }
 
 BundleSave::BundleSave(const QString& bundlePath)

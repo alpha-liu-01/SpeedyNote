@@ -57,6 +57,14 @@ VectorLayer* Page::addLayer(const QString& name)
     VectorLayer* ptr = layer.get();
     vectorLayers.push_back(std::move(layer));
     activeLayerIndex = static_cast<int>(vectorLayers.size()) - 1;
+    // What is above all layers stays there
+    const int above = activeLayerIndex - 1;
+    for (auto& object : objects) {
+        if (object->layerAffinity >= above) {
+            ++object->layerAffinity;
+        }
+    }
+    rebuildAffinityMap();
     modified = true;
     return ptr;
 }
@@ -655,6 +663,7 @@ constexpr const char* kPageFields[] = {
     "uuid", "pageIndex", "width", "height", "backgroundType", "pdfPageNumber", "pdfSourceId",
     "backgroundColor", "gridColor", "gridSpacing", "lineSpacing", "isBookmarked", "bookmarkLabel",
     "activeLayerIndex", "layers", "objects",
+    "deleted", Revision::kNumber, Revision::kBy, Revision::kAt,
     "coord_x", "coord_y"  // of tiles, see Document::tileData()
 };
 
@@ -699,19 +708,127 @@ QJsonObject Page::toJson() const
     }
     obj["layers"] = layersArray;
     
-    // Objects (skip unlocked OcrTextObjects — derived cache, reconstructed from .ocr.json)
-    QJsonArray objectsArray;
-    for (const auto& object : objects) {
-        if (object->type() == QStringLiteral("ocr_text")) {
-            auto* ocr = static_cast<OcrTextObject*>(object.get());
-            if (!ocr->ocrLocked)
-                continue;
-        }
-        objectsArray.append(object->toJson());
+    obj["objects"] = objectsToJson();
+    
+    revision.write(obj);
+    if (!deleted.isEmpty()) {
+        obj["deleted"] = deleted;
     }
-    obj["objects"] = objectsArray;
     
     return obj;
+}
+
+/// OCR texts that aren't locked are made from the OCR results
+static bool isDerived(const InsertedObject& object)
+{
+    return object.type() == QLatin1String("ocr_text")
+        && !static_cast<const OcrTextObject&>(object).ocrLocked;
+}
+
+QJsonArray Page::objectsToJson(bool withNumbers) const
+{
+    QJsonArray array;
+    for (const auto& object : objects) {
+        if (isDerived(*object)) {
+            continue;
+        }
+        QJsonObject json = object->toJson();
+        json[QStringLiteral("layer")] = layerOf(*object);
+        if (!withNumbers) {
+            json.remove(QStringLiteral("layerAffinity"));
+        }
+        array.append(json);
+    }
+    return array;
+}
+
+QString Page::layerOf(const InsertedObject& object) const
+{
+    if (!object.missingLayer.isEmpty()) {
+        return object.missingLayer;
+    }
+    const VectorLayer* tied = layer(object.layerAffinity + 1);
+    return tied ? tied->id : QString();
+}
+
+bool Page::tieToLayer(InsertedObject& object, const QString& layerId) const
+{
+    object.setLayerAffinity(layerCount() - 1);
+    if (layerId.isEmpty()) {
+        return true;
+    }
+    for (int i = 0; i < layerCount(); ++i) {
+        if (vectorLayers[i]->id == layerId) {
+            object.setLayerAffinity(i - 1);
+            return true;
+        }
+    }
+    object.missingLayer = layerId;
+    return false;
+}
+
+QStringList Page::contentIds() const
+{
+    QStringList ids;
+    for (const auto& layer : vectorLayers) {
+        ids.append(layer->id);
+        for (const VectorStroke& stroke : layer->strokes()) {
+            ids.append(stroke.id);
+        }
+    }
+    for (const auto& object : objects) {
+        if (!isDerived(*object)) {
+            ids.append(object->id);
+        }
+    }
+    return ids;
+}
+
+void Page::noteFileContent()
+{
+    m_fileIds = contentIds();
+}
+
+void Page::noteChange()
+{
+    revision.next();
+    const QStringList now = contentIds();
+    if (!m_fileIds.isEmpty() || !deleted.isEmpty()) {
+        const QSet<QString> here(now.cbegin(), now.cend());
+        QJsonArray gone;
+        for (const QString& id : std::as_const(m_fileIds)) {
+            if (!here.contains(id)) {
+                gone.append(id);
+            }
+        }
+        const QDateTime limit = QDateTime::currentDateTimeUtc().addDays(-kKeepDeletedDays);
+        QJsonArray kept;
+        for (const auto& value : std::as_const(deleted)) {
+            QJsonObject group = value.toObject();
+            if (Revision::toDateTime(group.value(QStringLiteral("at")).toString()) < limit) {
+                continue;
+            }
+            // Undo may have brought some back
+            const QJsonArray ids = group.value(QStringLiteral("ids")).toArray();
+            QJsonArray still;
+            for (const auto& id : ids) {
+                if (!here.contains(id.toString())) {
+                    still.append(id);
+                }
+            }
+            if (!still.isEmpty()) {
+                group[QStringLiteral("ids")] = still;
+                kept.append(group);
+            }
+        }
+        if (!gone.isEmpty()) {
+            kept.append(QJsonObject{{QStringLiteral("at"), revision.at},
+                                    {QStringLiteral("by"), revision.by},
+                                    {QStringLiteral("ids"), gone}});
+        }
+        deleted = kept;
+    }
+    m_fileIds = now;
 }
 
 std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)
@@ -773,13 +890,21 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
     // Objects
     QJsonArray objectsArray = obj["objects"].toArray();
     for (const auto& val : objectsArray) {
-        auto object = InsertedObject::fromJson(val.toObject());
+        const QJsonObject json = val.toObject();
+        auto object = InsertedObject::fromJson(json);
         if (object) {
+            // Older versions have only the number, which the object reads itself
+            if (json.contains(QStringLiteral("layer"))) {
+                page->tieToLayer(*object, json.value(QStringLiteral("layer")).toString());
+            }
             page->objects.push_back(std::move(object));
         }
     }
     
     page->unknown = unknownOf(obj);
+    page->revision = Revision::read(obj);
+    page->deleted = obj["deleted"].toArray();
+    page->noteFileContent();
     
     // Build affinity map after loading all objects
     page->rebuildAffinityMap();
@@ -914,7 +1039,7 @@ QJsonObject Page::unknownOf(const QJsonObject& obj)
 
 bool Page::hasUnknown() const
 {
-    return !unknown.isEmpty()
+    return !unknown.isEmpty() || !unlistedLayers.empty()
         || std::any_of(vectorLayers.cbegin(), vectorLayers.cend(),
                        [](const auto& layer) { return !layer->unknown.isEmpty(); });
 }

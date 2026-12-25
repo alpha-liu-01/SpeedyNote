@@ -278,7 +278,14 @@ public:
         int sourceCount = 0;
         int affectedPages = 0;
         QString singleSourceName;
+        QString readOnlyText;     ///< Instead of the above: why nothing can be changed.
+        bool offersCopy = false;  ///< Saved elsewhere, it could be changed.
     };
+
+    /// Whether the document can only be looked at. The only tool is the hand then.
+    bool isReadOnly() const;
+    /// After saving at another place, it may be possible to change it.
+    void readOnlyChanged();
 
     void showPdfSourceWarning(int sourceCount, int affectedPages,
                               const QString& singleSourceName,
@@ -2285,6 +2292,7 @@ private:
     
     // ===== Missing PDF Banner (Phase R.3) =====
     // State only; the widget belongs to the pane. See the public section.
+    bool m_readOnlyDismissed = false;
     int m_pdfWarningSourceCount = 0;
     int m_pdfWarningAffectedPages = 0;
     QString m_pdfWarningSingleName;

@@ -1,4 +1,5 @@
 #include "NotebookLibrary.h"
+#include "NotebookFile.h"
 
 #include <QStandardPaths>
 #include <QDir>
@@ -67,59 +68,28 @@ void NotebookLibrary::addToRecent(const QString& bundlePath)
         // Update lastAccessed and refresh metadata
         existing->lastAccessed = QDateTime::currentDateTime();
         
-        // Re-read lastModified from document.json (not the folder!)
-        // Folder mtime only changes when files are added/removed, not modified
-        QFileInfo docJsonInfo(bundlePath + "/document.json");
-        existing->lastModified = docJsonInfo.lastModified();
+        existing->lastModified = NotebookFile::lastChanged(bundlePath);
         
         markDirty();
         return;
     }
     
-    // Read metadata from document.json
-    QString docJsonPath = bundlePath + "/document.json";
-    QFile docFile(docJsonPath);
-    if (!docFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qWarning() << "NotebookLibrary: Cannot read" << docJsonPath;
+    const NotebookFile::Contents contents = NotebookFile::read(bundlePath);
+    if (!contents.ok()) {
+        qWarning() << "NotebookLibrary: Cannot read" << bundlePath << contents.error;
         return;
     }
-    
-    QByteArray data = docFile.readAll();
-    docFile.close();
-    
-    QJsonParseError parseError;
-    QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        qWarning() << "NotebookLibrary: JSON parse error in" << docJsonPath;
-        return;
-    }
-    
-    QJsonObject obj = doc.object();
     
     // Create new NotebookInfo
     NotebookInfo nb;
     nb.bundlePath = bundlePath;
-    nb.name = obj["name"].toString();
-    nb.documentId = obj["notebook_id"].toString();
+    nb.name = contents.name();
+    nb.documentId = contents.id();
     nb.lastAccessed = QDateTime::currentDateTime();
-    
-    // Get lastModified from document.json file (not the folder!)
-    // Folder mtime only changes when files are added/removed, not modified
-    QFileInfo docJsonInfo(bundlePath + "/document.json");
-    nb.lastModified = docJsonInfo.lastModified();
-    
-    // Determine type from mode field
-    QString mode = obj["mode"].toString();
-    nb.isEdgeless = (mode == "edgeless");
-    
-    // Check if PDF-based
-    QString pdfPath = obj["pdf_path"].toString();
-    nb.isPdfBased = !pdfPath.isEmpty();
-    if (nb.isPdfBased) {
-        // Extract just the filename from the path
-        QFileInfo pdfInfo(pdfPath);
-        nb.pdfFileName = pdfInfo.fileName();
-    }
+    nb.lastModified = NotebookFile::lastChanged(bundlePath);
+    nb.isEdgeless = contents.isEdgeless();
+    nb.pdfFileName = NotebookFile::mainPdfName(contents.json);
+    nb.isPdfBased = !nb.pdfFileName.isEmpty();
     
     // Add to list
     m_notebooks.append(nb);
@@ -150,27 +120,16 @@ bool NotebookLibrary::updateBundlePath(const QString& oldPath, const QString& ne
     notebook->bundlePath = newPath;
 
     // Refresh only rename-dependent metadata. Library state that is not stored
-    // in document.json (star/folder/access history) and stable document
+    // in the notebook (star/folder/access history) and stable document
     // identity remain attached to the existing NotebookInfo.
-    const QString manifestPath = newPath + "/document.json";
-    QFile manifestFile(manifestPath);
-    if (manifestFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QJsonParseError parseError;
-        const QJsonDocument document =
-            QJsonDocument::fromJson(manifestFile.readAll(), &parseError);
-        if (parseError.error == QJsonParseError::NoError && document.isObject()) {
-            const QJsonValue nameValue = document.object().value("name");
-            if (nameValue.isString()) {
-                notebook->name = nameValue.toString();
-            }
-        } else {
-            qWarning() << "NotebookLibrary: JSON parse error in" << manifestPath;
-        }
+    const NotebookFile::Contents contents = NotebookFile::read(newPath);
+    if (contents.ok()) {
+        notebook->name = contents.name();
     } else {
-        qWarning() << "NotebookLibrary: Cannot read" << manifestPath;
+        qWarning() << "NotebookLibrary: Cannot read" << newPath << contents.error;
     }
 
-    notebook->lastModified = QFileInfo(manifestPath).lastModified();
+    notebook->lastModified = NotebookFile::lastChanged(newPath);
     markDirty();
     return true;
 }
@@ -763,16 +722,14 @@ void NotebookLibrary::load()
         QJsonObject nbObj = nbVal.toObject();
         QString path = nbObj["path"].toString();
         
-        // Validate path exists (is a directory with .snb_marker or document.json)
+        // Validate path exists (is a directory with .snb_marker or the main file)
         QFileInfo pathInfo(path);
         if (!pathInfo.exists() || !pathInfo.isDir()) {
             staleCount++;
             continue; // Skip stale entries
         }
         
-        // Check for .snb_marker or document.json to confirm it's a valid bundle
-        if (!QFileInfo::exists(path + "/.snb_marker") && 
-            !QFileInfo::exists(path + "/document.json")) {
+        if (!QFileInfo::exists(path + "/.snb_marker") && !NotebookFile::exists(path)) {
             staleCount++;
             continue; // Not a valid .snb bundle
         }

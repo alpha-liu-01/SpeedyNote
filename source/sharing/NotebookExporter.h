@@ -62,8 +62,8 @@ public:
      * - NotebookName.snb/ folder with all notebook contents
      * - embedded/ folder with PDF (if includePdf is true and PDF exists)
      * 
-     * The embedded PDF's path is stored as a relative path in document.json:
-     * `pdf_relative_path = "../embedded/filename.pdf"`
+     * The embedded PDF's path is stored in the main file of the notebook,
+     * as "../embedded/filename.pdf".
      * 
      * @param doc The document to export (must be saved first)
      * @param options Export options including destination path

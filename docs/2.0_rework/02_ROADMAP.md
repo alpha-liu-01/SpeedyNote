@@ -104,10 +104,10 @@ guards it.
 
 It looks the same as alpha1. What it gives users: nothing gets lost.
 
-- **S0 and S1**: safe save order, then bundle format v4 with version history
-  ([06 §2](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4)). **O(1) writes:** today
-  every save rewrites the whole manifest (about 700 KB for a 3,650-page notebook). v4
-  settles the container, not the content: apps keep what they don't know, so new text,
+- **S0 and S1**: safe saves and bundle format v4 (done, [specification](../FORMAT_V4.md)), then
+  version history ([06 §2](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4)). **O(1) writes:** in 1.x
+  every save rewrites the whole manifest (about 700 KB for a 3,650-page notebook); now a stroke
+  writes its page only. v4 settles the container, not the content: apps keep what they don't know, so new text,
   shapes, templates and annotations can come later without a v5.
 - **N1**: page-count independence of the document layer. Closing a notebook, building link
   markers, the multi-source scroll-bar map and creating PDF notebooks still walk every page.
@@ -126,7 +126,7 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   needs the maintainer more than code, and it is what would hold up beta1.
 - **U0b, also in parallel**: Widgets or Qt Quick, decided by measuring on the tablets
   ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). alpha3 needs the answer.
-- **A notebook saved by alpha2 no longer opens in 1.x or alpha1.** The first save keeps a v3
+- **A notebook saved by alpha2 no longer opens in 1.x or alpha1.** The first change keeps a v3
   copy, and the release notes must say so at the top. This has to be enforced by the format:
   1.6.3 would open a v4 notebook and save it back with losses
   ([06 §2](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4)).
@@ -180,8 +180,8 @@ from the 1.6.3 release.
 
 | Item | State | Where |
 |---|---|---|
-| **Manifest-last save order**, new `notebook_id` on import-as-copy (S0) | Open. The manifest is still written before the pages. | alpha2, not ported (decided) |
-| **Text boxes in PDF export** (part of E1) | Open | alpha2, not ported |
+| **Manifest-last save order**, new `notebook_id` on import-as-copy (S0) | Done. A save now counts as a whole or not at all. | alpha2, not ported (decided) |
+| **Text boxes in PDF export** (part of E1) | Done | alpha2, not ported |
 | Smooth inertia on 90 and 120 Hz screens | Done in 2.0 (R5) | not ported |
 | PDF cache entries kept across zoom changes | Replaced by R2 | not ported |
 | Android Back (A2) | Partly done: Back closes the open menu or dialog. Sidebars, selections and leaving a notebook come with U7. | alpha3 and beta1 |
@@ -229,7 +229,7 @@ format migration tests, or the version history that has to ship with any sync.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | **The scope grows faster than it is finished.** 2.0 now has a canvas, a format, a UI remake, sync and new features. | High | Every release stands on its own and is useful. Cut lines and the 2.1 list (§6). |
-| Format v4 damages notebooks or strands users on one version | Critical | The first save keeps a v3 copy. Old versions cannot open v4 at all. Migration and kill-during-save tests before alpha2. |
+| Format v4 damages notebooks or strands users on one version | Critical | The first change keeps a v3 copy. Old versions cannot open v4 at all. Migration and kill-during-save tests before alpha2. |
 | The UI remake drops something people rely on | Medium | The [list](09_UI_LIST.md) covers every part of today's UI. The maintainer signs it off, and it is published with alpha3. |
 | `qrhi.h` is semi-public (no compatibility guarantee between Qt minor versions) | Medium | Isolate it behind `GpuCanvasRenderer`. Pin the Qt version per release. |
 | Android Qt GL bugs (6.10 and 6.11 aborted at startup; solved in R3.3) | Medium | Try the Vulkan back-end if new ones appear. Keep the CPU fallback and Android on its own Qt pin if needed. |

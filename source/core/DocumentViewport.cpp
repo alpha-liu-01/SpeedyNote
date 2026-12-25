@@ -342,6 +342,11 @@ void DocumentViewport::setDocument(Document* doc)
     if (hadUndo) emit undoAvailableChanged(false);
     if (hadRedo) emit redoAvailableChanged(false);
     
+    m_readOnlyDismissed = false;
+    if (isReadOnly()) {
+        setCurrentTool(ToolType::Pan);
+    }
+    
     // Invalidate caches for new document. PDF tiles live in the app-wide
     // cache (keyed by file), so only the resolved pages and this viewport's
     // queued requests are dropped.
@@ -475,6 +480,23 @@ void DocumentViewport::hidePdfSourceWarning()
 DocumentViewport::PdfWarning DocumentViewport::pdfWarning() const
 {
     PdfWarning w;
+    if (isReadOnly() && !m_readOnlyDismissed) {
+        w.visible = true;
+        w.offersCopy = m_document->readOnly() != Document::ReadOnly::NewerVersion;
+        switch (m_document->readOnly()) {
+        case Document::ReadOnly::NewerVersion:
+            w.readOnlyText = tr("Read only: a newer SpeedyNote has added something that this version would damage.");
+            break;
+        case Document::ReadOnly::OldCopy:
+            w.readOnlyText = tr("Read only: this is the copy for SpeedyNote 1.x.");
+            break;
+        case Document::ReadOnly::NoPermission:
+        case Document::ReadOnly::No:
+            w.readOnlyText = tr("Read only: SpeedyNote may not write to this folder.");
+            break;
+        }
+        return w;
+    }
     w.visible = !m_pdfWarningSignature.isEmpty()
              && m_dismissedPdfWarningSignature != m_pdfWarningSignature;
     w.sourceCount = m_pdfWarningSourceCount;
@@ -483,8 +505,28 @@ DocumentViewport::PdfWarning DocumentViewport::pdfWarning() const
     return w;
 }
 
+bool DocumentViewport::isReadOnly() const
+{
+    return m_document && m_document->isReadOnly();
+}
+
+void DocumentViewport::readOnlyChanged()
+{
+    m_readOnlyDismissed = false;
+    syncAddPageButton();
+    refreshCursor();
+    emit pdfWarningChanged();
+    emit topBannerReserveChanged();
+}
+
 void DocumentViewport::dismissPdfSourceWarning()
 {
+    if (isReadOnly() && !m_readOnlyDismissed) {
+        m_readOnlyDismissed = true;
+        emit pdfWarningChanged();  // the one about PDFs may be next
+        emit topBannerReserveChanged();
+        return;
+    }
     if (m_pdfWarningSignature.isEmpty()) return;
     if (m_dismissedPdfWarningSignature == m_pdfWarningSignature) return;
 
@@ -697,6 +739,9 @@ void DocumentViewport::notifyPdfChanged()
 
 void DocumentViewport::setCurrentTool(ToolType tool)
 {
+    if (isReadOnly()) {
+        tool = ToolType::Pan;
+    }
     if (m_currentTool == tool) {
         return;
     }
@@ -1190,10 +1235,6 @@ void DocumentViewport::returnToOrigin()
     // Use the existing navigation method with tile (0, 0)
     navigateToEdgelessPosition(0, 0, origin);
     
-    // BUG FIX: Mark document as modified so position history is saved
-    // This ensures the * indicator shows on the tab
-    emit documentModified();
-    
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[PositionHistory] Returned to origin";
 #endif
@@ -1220,10 +1261,6 @@ void DocumentViewport::goBackPosition()
     int tileY = static_cast<int>(std::floor(previousPos.y() / Document::EDGELESS_TILE_SIZE));
     
     navigateToEdgelessPosition(tileX, tileY, previousPos);
-    
-    // BUG FIX: Mark document as modified so position history is saved
-    // This ensures the * indicator shows on the tab
-    emit documentModified();
     
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[PositionHistory] Went back to:" << previousPos
@@ -1675,7 +1712,7 @@ void DocumentViewport::syncAddPageButton()
 {
     // Same predicate as the reserved band, so the button never appears without
     // room to scroll to it and the band is never reserved for nothing.
-    if (addPageBandHeight() <= 0.0) {
+    if (addPageBandHeight() <= 0.0 || isReadOnly()) {
         if (m_addPageButton)
             m_addPageButton->hide();
         return;
@@ -1893,7 +1930,7 @@ static bool acceptablePageTransfer(const QMimeData* mime, const Document* destDo
 
 void DocumentViewport::dragEnterEvent(QDragEnterEvent* event)
 {
-    if (acceptablePageTransfer(event->mimeData(), m_document)) {
+    if (!isReadOnly() && acceptablePageTransfer(event->mimeData(), m_document)) {
         m_dropIndicatorActive = true;
         event->setDropAction(Qt::CopyAction);
         event->acceptProposedAction();
@@ -1933,7 +1970,7 @@ void DocumentViewport::dropEvent(QDropEvent* event)
 {
     QString token;
     QStringList uuids;
-    const bool ok = acceptablePageTransfer(event->mimeData(), m_document, &token, &uuids);
+    const bool ok = !isReadOnly() && acceptablePageTransfer(event->mimeData(), m_document, &token, &uuids);
 
     // Clear indicator regardless of outcome.
     const int destIndex = m_dropInsertIndex >= 0
@@ -3963,7 +4000,12 @@ void DocumentViewport::setObjectInsertMode(ObjectInsertMode mode) { m_objectTool
 void DocumentViewport::setObjectActionMode(ObjectActionMode mode) { m_objectTool->setObjectActionMode(mode); }
 void DocumentViewport::selectObject(InsertedObject* obj, bool addToSelection) { m_objectTool->selectObject(obj, addToSelection); }
 void DocumentViewport::cancelObjectSelectAction() { m_objectTool->cancelObjectSelectAction(); }
-void DocumentViewport::pasteForObjectSelect() { m_objectTool->pasteForObjectSelect(); }
+void DocumentViewport::pasteForObjectSelect()
+{
+    if (!isReadOnly()) {
+        m_objectTool->pasteForObjectSelect();
+    }
+}
 void DocumentViewport::bringSelectedToFront() { m_objectTool->bringSelectedToFront(); }
 void DocumentViewport::sendSelectedToBack() { m_objectTool->sendSelectedToBack(); }
 void DocumentViewport::bringSelectedForward() { m_objectTool->bringSelectedForward(); }

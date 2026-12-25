@@ -24,6 +24,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 class BundleSave {
 public:
     explicit BundleSave(const QString& bundlePath);
@@ -56,6 +58,17 @@ public:
 
     /// Copies @p source over @p target, in one step where the file system can.
     static bool copyFile(const QString& source, const QString& target);
+
+    /**
+     * @brief Copies the notebook in @p from to the folder @p to.
+     *
+     * The files keep their times: these tell pages that wait to be recovered from
+     * leftovers. @p from must not have an unfinished save.
+     * @param choose Gets each file and returns where to take it from. An empty
+     *               text leaves the file out. Without it, all files are copied.
+     */
+    static bool copyFolder(const QString& from, const QString& to,
+                           const std::function<QString(const QString& file)>& choose = {});
 
     static constexpr const char* kFolder = ".saving";
 

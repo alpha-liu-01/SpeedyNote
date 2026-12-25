@@ -39,6 +39,7 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QPointingDevice>
 #include <QtGui/qtestsupport_gui.h>
 #include <QRandomGenerator>
@@ -173,8 +174,10 @@ public:
 
     ~Recorder() override
     {
-        m_viewport->setPerfFrameSink({});
-        m_viewport->stopBenchmark();
+        if (m_viewport) {  // it may be deleted first
+            m_viewport->setPerfFrameSink({});
+            m_viewport->stopBenchmark();
+        }
     }
 
     qint64 now() const { return m_clock.nsecsElapsed(); }
@@ -247,7 +250,7 @@ private:
         }
     }
 
-    DocumentViewport* m_viewport;
+    QPointer<DocumentViewport> m_viewport;
     QElapsedTimer m_clock;
     QTimer m_heartbeat;
     qint64 m_lastBeatNs = 0;

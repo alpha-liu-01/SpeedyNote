@@ -9,6 +9,8 @@
 
 ## 1. What makes sync hard today
 
+*As of 1.6.3 and alpha1. alpha2 settles 1 to 5 and 7 (§2).*
+
 | # | Problem | Where |
 |---|---|---|
 | 1 | **The manifest is committed before the pages.** A sync client uploading mid-save can capture a manifest that references pages not yet written. | `Document.cpp:4883-4898` |
@@ -28,6 +30,9 @@ That is most of what a mergeable format needs.
 These changes help everyone who puts notebooks in Syncthing, Dropbox, OneDrive
 or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
 
+**Built for alpha2, except items 7 and 8.** The format itself is described in
+[FORMAT_V4.md](../FORMAT_V4.md); this section says why it is that way.
+
 1. **A save is all or nothing.** The new files go to a folder `.saving/` inside the
    notebook, then a note that lists them. From then on the save counts: the files are
    moved into place, and if that is interrupted, whoever opens the notebook next
@@ -36,18 +41,19 @@ or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
    Sync programs should ignore `.saving/` and `.unsaved/` (the last saved version of
    pages that were written early, for closing without saving).
 2. **Split the manifest:**
-   - `document.json`: identity, format version, page order, layer definitions, PDF
-     sources (with *relative* or content-hash references only).
+   - `notebook.json`: identity, format version, page order, layer definitions, PDF
+     sources (with *relative* or content-hash references only). It is written only if
+     one of these changed, not with every stroke.
    - **The app's own data folder**, outside the notebook and never synced: last position,
      position history, absolute PDF paths, UI state, version history. It has one storage
      limit and is cleaned up when a notebook is deleted, because on a tablet nobody could
      reach it otherwise.
-3. **Per-file metadata:** each page or tile file gets `rev` (a monotonic counter),
+3. **Per-file metadata:** the main file and each page or tile file gets `rev` (a monotonic counter),
    `modified_by` (a device UUID generated once per install) and `modified_at` (a
-   hybrid logical clock).
-4. **Tombstones:** `deleted_pages[]` and `deleted_tiles[]` in the manifest, each with a
-   timestamp and device, garbage-collected after N days. Stroke-level deletions are
-   recorded per page as `deleted_strokes[]`, which is needed for merging (§3).
+   hybrid logical clock, which doesn't follow a clock that is more than a day ahead).
+4. **Tombstones:** deleted pages, tiles and layers in the main file, each with a
+   time and device, dropped after 90 days (layers never). Deleted strokes and objects
+   are recorded in the file of their page, which is needed for merging (§3).
 5. **Import-as-copy regenerates `notebook_id`.**
 6. **Atomic writes everywhere.** HarmonyOS refuses to rename files in user folders. There
    the files of item 1 are copied into place, and the originals stay until the copies are
@@ -71,11 +77,12 @@ or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
    So [templates, shapes, rich text](08_FEATURES.md#2-new-features) and
    [new annotations](09_UI_LIST.md#2-notes-and-annotations) don't have to be designed first.
 
-`bundle_format_version` goes to 4. v3 bundles open read-write and are upgraded on
-the first save. Keep the v3 reader for the life of 2.x.
+v3 bundles open read-write and are upgraded by the first *change*; reading, renaming and
+packing don't upgrade them. Keep the v3 reader for the life of 2.x.
 
-**There is no way back to 1.x after that**, so the first save keeps a v3 copy of the
-notebook, and the app says so once. (alpha1 still writes v3.)
+**There is no way back to 1.x after that**, so the upgrade keeps a v3 copy of the
+notebook in the folder `SpeedyNote 1.x copies` next to it, and the app says so once. Without
+enough space for the copy, nothing is upgraded without asking. (alpha1 still writes v3.)
 
 **1.x must not be able to open a v4 notebook.** 1.6.3 and alpha1 don't refuse newer versions:
 they log a warning, open what they understand, and write it back as v3, which would lose
@@ -83,6 +90,9 @@ everything new. That happens as soon as someone syncs a folder between a 2.0 tab
 1.6.3 PC. So v4 gets a **manifest with another file name** and leaves no `document.json`
 behind; the old versions then fail to open it and change nothing. From v4 on, the app opens
 notebooks of a newer version read-only or not at all.
+
+**What S2 has to settle:** a PDF page without a file is a page without notes, but it looks
+the same while its file hasn't arrived yet. Whoever draws on it then makes a second version.
 
 ## 3. Phase S2: the merge model
 

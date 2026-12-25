@@ -257,6 +257,8 @@ signals:
      * is made active first, so in practice the two agree.
      */
     void reviewPdfSourcesRequested(DocumentViewport* viewport);
+    /// The active pane's notebook can only be read, and the user wants to change it.
+    void saveCopyRequested();
 
 private slots:
     void onLeftViewportChanged(DocumentViewport* vp);
