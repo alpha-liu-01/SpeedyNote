@@ -31,15 +31,19 @@ QJsonObject readJson(const QString& path)
                                           : QJsonObject();
 }
 
-bool writeJson(const QString& path, const QJsonObject& json)
+bool writeData(const QString& path, const QByteArray& data)
 {
-    const QByteArray data = QJsonDocument(json).toJson(QJsonDocument::Indented);
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
         qWarning() << "DeviceStore: cannot write" << path << file.errorString();
         return false;
     }
     return true;
+}
+
+bool writeJson(const QString& path, const QJsonObject& json)
+{
+    return writeData(path, QJsonDocument(json).toJson(QJsonDocument::Indented));
 }
 
 QString shortHash(const QString& text)
@@ -150,6 +154,21 @@ bool saveView(const QString& notebookId, const QString& bundlePath, const QJsonO
     const QMutexLocker lock(&s_mutex);
     const QString path = folder(notebookId, bundlePath, true);
     return !path.isEmpty() && writeJson(path + QStringLiteral("/view.json"), view);
+}
+
+// Reading and writing without the lock: these may be large, and the GUI thread
+// must not wait for them.
+QByteArray index(const QString& notebookId, const QString& bundlePath)
+{
+    const QString path = folder(notebookId, bundlePath, false);
+    QFile file(path + QStringLiteral("/index.json"));
+    return !path.isEmpty() && file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool saveIndex(const QString& notebookId, const QString& bundlePath, const QByteArray& data)
+{
+    const QString path = folder(notebookId, bundlePath, true);
+    return !path.isEmpty() && writeData(path + QStringLiteral("/index.json"), data);
 }
 
 void moved(const QString& notebookId, const QString& from, const QString& to)

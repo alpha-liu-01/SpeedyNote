@@ -51,13 +51,14 @@ DocumentManager::~DocumentManager()
         // Cleaning from discarded edits can delete assets still referenced by
         // the last persisted page JSON.
         if (cleanupPersistedAssets) {
-            doc->cleanupOrphanedAssets();
+            doc->cleanUpInBackground();
         }
         
         delete doc;
     }
     m_documents.clear();
     m_tempBundlePaths.clear();
+    IndexWork::finish();
 }
 
 // ============================================================================
@@ -332,7 +333,7 @@ void DocumentManager::closeDocument(Document* doc)
     // Model-based cleanup is safe only when it matches persisted JSON. If the
     // user discarded edits, leave the existing bundle untouched.
     if (cleanupPersistedAssets) {
-        doc->cleanupOrphanedAssets();
+        doc->cleanUpInBackground();
     }
     
     // Delete the document

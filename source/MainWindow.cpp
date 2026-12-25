@@ -965,63 +965,19 @@ void MainWindow::setupUi() {
             return false;
         };
 
-        // Phase M.9: resolve the owning container from the outline
-        // cache first — this works even when the tile is currently
-        // evicted, whereas the old "iterate allLoadedTileCoords()" loop
-        // silently leaked the slot pointer on evicted tiles.
         bool found = false;
-        int  foundPageIndex = -1;
-        Document::TileCoord foundTileCoord{0, 0};
-        bool isTile = false;
-        {
-            const QVector<LinkOutlineEntry> outline = doc->enumerateLinkOutline();
-            for (const auto& entry : outline) {
-                if (entry.linkObjectId != linkObjectId) continue;
-                if (doc->isEdgeless()) {
-                    foundTileCoord = Document::TileCoord(entry.tileX, entry.tileY);
-                    isTile = true;
-                } else {
-                    foundPageIndex = entry.pageIndex;
-                }
-                break;
-            }
-        }
-
-        if (isTile) {
-            Page* tile = doc->getTile(foundTileCoord.first, foundTileCoord.second);
-            if (tile && tryClearSlotIn(tile, /*pageIdxForDirty=*/-1)) {
-                doc->markTileDirty(foundTileCoord);
-                doc->refreshLinkOutlineFor(foundTileCoord);
-                found = true;
-            }
-        } else if (foundPageIndex >= 0) {
-            if (tryClearSlotIn(doc->page(foundPageIndex), foundPageIndex)) {
-                doc->refreshLinkOutlineFor(foundPageIndex);
-                found = true;
-            }
-        } else {
-            // Cache miss (race or out-of-sync): fall back to the legacy
-            // linear scan so we don't silently leak the slot.
+        const QVector<LinkOutlineEntry> outline = doc->enumerateLinkOutline();
+        for (const LinkOutlineEntry& entry : outline) {
+            if (entry.linkObjectId != linkObjectId) continue;
             if (doc->isEdgeless()) {
-                for (const auto& coord : doc->allLoadedTileCoords()) {
-                    Page* tile = doc->getTile(coord.first, coord.second);
-                    if (tryClearSlotIn(tile, /*pageIdxForDirty=*/-1)) {
-                        doc->markTileDirty(coord);
-                        doc->refreshLinkOutlineFor(coord);
-                        found = true;
-                        break;
-                    }
+                found = tryClearSlotIn(doc->getTile(entry.tileX, entry.tileY), -1);
+                if (found) {
+                    doc->markTileDirty({entry.tileX, entry.tileY});
                 }
             } else {
-                const int count = doc->pageCount();
-                for (int i = 0; i < count; ++i) {
-                    if (tryClearSlotIn(doc->page(i), i)) {
-                        doc->refreshLinkOutlineFor(i);
-                        found = true;
-                        break;
-                    }
-                }
+                found = tryClearSlotIn(doc->page(entry.pageIndex), entry.pageIndex);
             }
+            break;
         }
 
         if (found) {
@@ -2543,6 +2499,10 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         disconnect(m_linkAppearanceConn);
         m_linkAppearanceConn = {};
     }
+    if (m_documentIndexedConn) {
+        disconnect(m_documentIndexedConn);
+        m_documentIndexedConn = {};
+    }
     if (m_linkSlotsConn) {
         disconnect(m_linkSlotsConn);
         m_linkSlotsConn = {};
@@ -3030,6 +2990,12 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
             }
             // SB2: link add/remove/move/undo/redo changes the scroll-bar markers.
             updateActiveScrollBarMap();
+        });
+
+        m_documentIndexedConn = connect(viewport, &DocumentViewport::documentIndexed, this, [this]() {
+            if (markdownNotesSidebar && markdownNotesSidebar->isVisible()) {
+                refreshNotesOutline();
+            }
         });
 
         // Only one LinkObject's description/color changed, so patch that row in
@@ -4253,8 +4219,7 @@ bool MainWindow::appendPageToViewport(DocumentViewport* viewport)
     }
 
     // No outline work, unlike a cross-document import: a blank appended page
-    // introduces no PDF source and makes no absent outline target reachable,
-    // and updateOutlinePanelForDocument() is an uncached TOC parse.
+    // introduces no PDF source and makes no absent outline target reachable.
     return true;
 }
 
@@ -5529,6 +5494,9 @@ void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor
     // Apply to all existing pages in the document
     // IMPORTANT: Skip pages with PDF backgrounds - they should never be overwritten
     for (int i = 0; i < doc->pageCount(); ++i) {
+        if (!doc->isPageLoaded(i) && !doc->pageNeedsFile(i)) {
+            continue;  // a PDF page with nothing on it
+        }
         Page* page = doc->page(i);
         if (page) {
             // A PDF page draws only its raster: the renderer takes the PDF branch
@@ -8924,10 +8892,8 @@ void MainWindow::refreshNotesOutline()
         return;
     }
 
-    // Phase M.9: enumerateLinkOutline() is now a flat snapshot of the
-    // persistent link-outline cache; no force-load of pages/tiles.  The
-    // outline survives tile eviction in edgeless mode — no hidden-tiles
-    // warning is needed because the user never sees an incomplete view.
+    // Loads no pages or tiles. Right after opening, the notes of those that aren't
+    // loaded may be missing; documentIndexed() brings them.
     Document* doc = vp->document();
     markdownNotesSidebar->setNotesDir(doc->notesPath());
     markdownNotesSidebar->setEdgelessMode(doc->isEdgeless());
@@ -8965,7 +8931,7 @@ void MainWindow::navigateToLinkObject(const QString& linkObjectId)
         }
 
         if (!gotFromCache) {
-            qWarning() << "navigateToLinkObject: LinkObject not in outline cache:" << linkObjectId;
+            qWarning() << "navigateToLinkObject: LinkObject not found:" << linkObjectId;
             return;
         }
 
@@ -9000,9 +8966,7 @@ void MainWindow::navigateToLinkObject(const QString& linkObjectId)
         if (foundObject) vp->selectObject(foundObject);
 
     } else {
-        // Paged mode: resolve owning page from the outline cache, then
-        // lazy-load only that page (Phase M.9).  Falls back to a full
-        // linear scan if the cache miss ever happens.
+        // Resolve the owning page from the index, then load only that one.
         int currentPage = vp->currentPageIndex();
         int foundPageIndex = -1;
 
@@ -9022,29 +8986,6 @@ void MainWindow::navigateToLinkObject(const QString& linkObjectId)
                         foundObject = objPtr.get();
                         break;
                     }
-                }
-            }
-        }
-
-        // Legacy fallback: outline cache missing this link for some
-        // reason.  Scan loaded pages + current page so we don't crash.
-        if (!foundObject) {
-            auto searchPage = [&](int pageIdx) -> bool {
-                Page* page = doc->page(pageIdx);
-                if (!page) return false;
-                for (const auto& objPtr : page->objects) {
-                    if (objPtr->id == linkObjectId) {
-                        foundObject = objPtr.get();
-                        foundPageIndex = pageIdx;
-                        return true;
-                    }
-                }
-                return false;
-            };
-            if (!searchPage(currentPage)) {
-                for (int pageIdx = 0; pageIdx < doc->pageCount(); ++pageIdx) {
-                    if (pageIdx == currentPage) continue;
-                    if (searchPage(pageIdx)) break;
                 }
             }
         }
@@ -9101,91 +9042,36 @@ QList<NoteDisplayData> MainWindow::searchMarkdownNotes(const QString& query, int
     QString notesDir = doc->notesPath();
     if (notesDir.isEmpty()) return {};
     
-    bool reachedLimit = false;
-    int tilesSearched = 0;
-    
-    // Helper lambda to search a page/tile for notes matching query
-    auto searchPage = [&](Page* page) {
-        if (!page || reachedLimit) return;
-        
-        for (const auto& objPtr : page->objects) {
-            if (reachedLimit) break;
-            
-            LinkObject* link = dynamic_cast<LinkObject*>(objPtr.get());
-            if (!link) continue;
-            
-            for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-                const LinkSlot& slot = link->linkSlots[i];
-                if (slot.type != LinkSlot::Type::Markdown) continue;
-                
-                // Optimization A: Two-tier search
-                // Tier 1: Check description first (already in memory - no file I/O)
-                int score = 0;
-                bool descriptionMatch = link->description.contains(query, Qt::CaseInsensitive);
-                if (descriptionMatch) {
-                    score += 100;  // Description match highest priority
-                }
-                
-                // Tier 2: Load file for title/content matching
-                QString filePath = notesDir + "/" + slot.markdownNoteId + ".md";
-                MarkdownNote note = MarkdownNote::loadFromFile(filePath);
-                if (!note.isValid()) continue;
-                
-                // Check title and content
-                if (note.title.contains(query, Qt::CaseInsensitive)) {
-                    score += 75;   // Title match
-                }
-                if (note.content.contains(query, Qt::CaseInsensitive)) {
-                    score += 50;   // Content match
-                }
-                
-                if (score > 0) {
-                    NoteDisplayData displayData;
-                    displayData.noteId = note.id;
-                    displayData.title = note.title;
-                    displayData.content = note.content;
-                    displayData.linkObjectId = link->id;
-                    displayData.color = link->iconColor;
-                    displayData.description = link->description;
-                    
-                    results.append({displayData, score});
-                    
-                    // Optimization B: Stop after reaching limit
-                    if (results.size() >= MAX_SEARCH_RESULTS) {
-                        reachedLimit = true;
-                        break;
-                    }
-                }
-            }
-        }
-    };
-    
-    if (doc->isEdgeless()) {
-        // Edgeless mode: search all loaded tiles (page range is ignored)
-        for (const auto& coord : doc->allLoadedTileCoords()) {
-            if (reachedLimit) break;
-            
-            // Optimization D: Process events periodically
-            if (++tilesSearched % 10 == 0) {
+    int searched = 0;
+    const QVector<LinkOutlineEntry> links = doc->enumerateLinkOutline();
+    for (const LinkOutlineEntry& link : links) {
+        // On a canvas there is no page range
+        if (results.size() >= MAX_SEARCH_RESULTS) break;
+        if (!doc->isEdgeless() && (link.pageIndex < fromPage || link.pageIndex > toPage)) continue;
+
+        for (const LinkOutlineSlot& slot : link.markdownSlots) {
+            if (results.size() >= MAX_SEARCH_RESULTS) break;
+            if (++searched % 10 == 0) {
                 QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
             }
-            
-            Page* tile = doc->getTile(coord.first, coord.second);
-            searchPage(tile);
-        }
-    } else {
-        // Paged mode: search within page range
-        fromPage = qMax(0, fromPage);
-        toPage = qMin(toPage, doc->pageCount() - 1);
-        
-        for (int pageIdx = fromPage; pageIdx <= toPage && !reachedLimit; ++pageIdx) {
-            // Optimization D: Process events periodically
-            if (++tilesSearched % 10 == 0) {
-                QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+            const MarkdownNote note =
+                MarkdownNote::loadFromFile(notesDir + "/" + slot.noteId + ".md");
+            if (!note.isValid()) continue;
+
+            // The description counts most, then the title, then the text
+            const int score = (link.description.contains(query, Qt::CaseInsensitive) ? 100 : 0)
+                + (note.title.contains(query, Qt::CaseInsensitive) ? 75 : 0)
+                + (note.content.contains(query, Qt::CaseInsensitive) ? 50 : 0);
+            if (score > 0) {
+                NoteDisplayData data;
+                data.noteId = note.id;
+                data.title = note.title;
+                data.content = note.content;
+                data.linkObjectId = link.linkObjectId;
+                data.color = link.iconColor;
+                data.description = link.description;
+                results.append({data, score});
             }
-            
-            Page* page = doc->page(pageIdx);
-            searchPage(page);
         }
     }
     

@@ -1762,10 +1762,9 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
 
     m_host.pushObjectInsertUndo(rawPtr, pageIndex, {});
 
-    // SB2: keep the outline cache current and notify listeners (scroll bar +
-    // notes sidebar). A brand-new highlight has no filled slot and no
-    // user-written description, so the marker filter drops it until it does.
-    document()->refreshLinkOutlineFor(pageIndex);
+    // SB2: for the scroll bar and the notes sidebar. A brand-new highlight has no
+    // filled slot and no user-written description, so the marker filter drops it
+    // until it does.
     m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);
 
     // Surface the annotation's controls straight away, without making the user
@@ -1862,7 +1861,7 @@ void HighlighterController::finishRegionAppearanceChange(LinkObject* link,
     // a bug.
     link->iconColor = badgeTintForHighlight(link->region.color);
 
-    m_links.markLinkContainerDirtyAndRefreshOutline(link);
+    m_links.markLinkContainerDirty(link);
 
     // Inside an Adjust session every gesture writes straight into the object
     // and one entry is pushed at the end, so an appearance change made
@@ -2222,7 +2221,7 @@ void HighlighterController::commitHighlightAdjust()
                                        session.startIconColor,
                                        session.pageIndex, session.tileCoord,
                                        newTile);
-            m_links.markLinkContainerDirtyAndRefreshOutline(link);
+            m_links.markLinkContainerDirty(link);
             m_services.notify(ViewportEvent::DocumentModified);
             if (!document()->isEdgeless() && session.pageIndex >= 0) {
                 m_objects.markThumbnailDirty(session.pageIndex);
@@ -2284,11 +2283,10 @@ void HighlighterController::cancelHighlightAdjust()
 
         if (tintReverted) {
             // A recolour mid-session already pushed the new tint into the
-            // outline cache and the notes sidebar; both have to come back with
-            // it. Only the appearance signal fires: the set of annotations is
+            // notes sidebar, which has to come back with it. Only the appearance signal fires: the set of annotations is
             // unchanged, so rebuilding the sidebar would collapse its subtrees
             // for nothing.
-            m_links.markLinkContainerDirtyAndRefreshOutline(link);
+            m_links.markLinkContainerDirty(link);
             m_host.notifyLinkObjectAppearance(link->id, link->description,
                                              link->iconColor);
         }

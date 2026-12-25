@@ -263,24 +263,16 @@ public:
     void activatePdfLink(const PdfLink& link, int fromPageIndex);
 
     /**
-     * @brief Mark the page/tile that contains @p link as dirty AND refresh
-     *        its persistent link-outline cache entry.
-     *
-     * Centralises the dirty-mark + outline-cache-refresh sequence used by
-     * every code path that mutates a LinkObject's markdown slot
-     * (createMarkdownNoteForSlot, clearLinkSlot, activateLinkSlot's broken-
-     * reference auto-clear). Keeping these three steps in one place prevents
-     * the "(missing note)" sidebar drift that occurred when one code path
-     * forgot to refresh the outline cache.
+     * @brief Mark the page/tile that contains @p link as dirty.
      *
      * No-op if @p link, m_document, or the containing page cannot be
      * resolved. Does NOT emit any signals — callers decide whether to emit
      * documentModified() / linkObjectListMayHaveChanged().
      */
-    void markLinkContainerDirtyAndRefreshOutline(LinkObject* link);
+    void markLinkContainerDirty(LinkObject* link);
 
     /**
-     * @brief The same dirty-mark and outline refresh, for a known container.
+     * @brief The same for a known container.
      *
      * The overload above locates the container with findPageContainingObject(),
      * which in paged mode answers "the current page" without checking. Position

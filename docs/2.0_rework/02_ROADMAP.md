@@ -109,8 +109,10 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   every save rewrites the whole manifest (about 700 KB for a 3,650-page notebook); now a stroke
   writes its page only. v4 settles the container, not the content: apps keep what they don't know, so new text,
   shapes, templates and annotations can come later without a v5.
-- **N1**: page-count independence of the document layer. Closing a notebook, building link
-  markers, the multi-source scroll-bar map and creating PDF notebooks still walk every page.
+- **N1**: page-count independence of the document layer (done). An index on the device says what
+  is on which page: files, links, bookmarks, how far objects reach. It is checked in the background
+  after opening. Closing a 5,000-page notebook took 200 ms, now 0.1 ms; its link markers 145 ms,
+  now 0.5 ms.
 - **N2: `DocumentSession`.** Today `Document` cannot tell anyone that it changed, and the
   undo history belongs to the viewport. The session owns the open notebook: its change
   events, its undo history and which pages are loaded. **Five features need this one

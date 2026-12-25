@@ -789,10 +789,10 @@ private:
     static void waitForReader(Canvas& c)
     {
         QDeadlineTimer limit(20000);
-        while (!c.view->m_reachReader.idle() && !limit.hasExpired()) {
+        while (!c.view->m_indexReader.idle() && !limit.hasExpired()) {
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
         }
-        check(c.view->m_reachReader.idle(), "the reader finishes");
+        check(c.view->m_indexReader.idle(), "the reader finishes");
     }
 
     static void testSpans()
@@ -1069,17 +1069,17 @@ private:
         }
         forgetReach(path);
         const auto doc = Document::loadBundle(path);
-        Document::ReachCheck check1 = doc->reachToCheck();
+        IndexCheck check1 = doc->indexCheck();
         const std::atomic_bool cancelled = false;
         check1.run(cancelled);
         doc->getTile(0, 0)->objects.front()->size.setWidth(100);
         doc->markTileDirty({0, 0});
         doc->evictTile({0, 0});
-        doc->takeReach(check1);
+        doc->takeIndex(check1);
         check(doc->tilesReachingInto(QRectF(3000, 300, 1, 1)).isEmpty(), "the file's was older");
         check(doc->isReachKnown(), "but it is complete now");
 
-        Document::ReachCheck check2 = doc->reachToCheck();
+        IndexCheck check2 = doc->indexCheck();
         const std::atomic_bool stop = true;
         check2.run(stop);
         check(!check2.complete, "not if it was cancelled");

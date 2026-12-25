@@ -46,6 +46,9 @@ struct LinkOutlineEntry {
     /// Document-space position: paged = in-page coords; edgeless = tileOrigin + object.position
     QPointF docPos;
 
-    // Slots that point to markdown notes (size >= 1).
+    /// The user put something there: a filled slot, or a description of their own.
+    bool    hasContent = false;
+
+    // Slots that point to markdown notes.
     QVector<LinkOutlineSlot> markdownSlots;
 };

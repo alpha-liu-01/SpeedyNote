@@ -72,9 +72,16 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
                 ++it;
                 continue;
             }
-            Page* page = doc->page(i);
-            if (page && page->hasLayerCachesAllocated()) {
-                page->releaseLayerCaches();
+            if (doc->isPageLoaded(i)) {
+                Page* page = doc->page(i);
+                if (page->hasLayerCachesAllocated()) {
+                    page->releaseLayerCaches();
+                }
+                // Of a PDF, with nothing on it: it is made again when it is needed
+                if (page->isPlainPdfPage() && !doc->isPageDirty(i)
+                    && !(hooks.isPinned && hooks.isPinned(i))) {
+                    doc->evictPage(i);
+                }
             }
             it = m_mayHoldCaches.erase(it);
         }
@@ -144,8 +151,7 @@ bool ContentResidency::evictDistantTiles(Document* doc, const QRectF& viewRect, 
         ++evictedCount;
     }
 
-    // The persistent link-outline cache already covers every tile on disk
-    // (M.7.3 / M.9), so eviction does not change the outline.
+    // The document's index covers every tile on disk, so its links are the same.
 #ifdef SPEEDYNOTE_DEBUG
     if (evictedCount > 0) {
         qDebug() << "Evicted" << evictedCount << "tiles, remaining:" << doc->tileCount();

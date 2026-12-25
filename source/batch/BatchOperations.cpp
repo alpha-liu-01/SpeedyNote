@@ -668,6 +668,7 @@ BatchResult importSnbxBatch(const QStringList& snbxPaths,
             // cache is keyed by, so the old thumbnail would never be looked at again.
             NotebookLibrary::instance()->invalidateThumbnail(expectedOutputPath);
 
+            IndexWork::stop(expectedOutputPath);
             QDir existingDir(expectedOutputPath);
             if (!existingDir.removeRecursively()) {
                 fr.status = FileStatus::Error;

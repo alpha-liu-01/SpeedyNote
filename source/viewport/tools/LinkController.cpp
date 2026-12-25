@@ -158,7 +158,7 @@ void LinkController::createLinkObjectAtPosition(int pageIndex, const QPointF& pa
     m_services.notify(ViewportEvent::DocumentModified);
     // SB2: a brand-new LinkObject adds a scroll-bar marker. Refresh the outline
     // cache for the owning container and notify listeners (scroll bar + notes).
-    markLinkContainerDirtyAndRefreshOutline(rawPtr);
+    markLinkContainerDirty(rawPtr);
     m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);
     m_services.requestRepaint();
     
@@ -333,7 +333,7 @@ void LinkController::setSelectedLinkColor(const QColor& color)
     link->iconColor = color;
     // Keeps the marker cache in sync so the scroll-bar tick colour survives
     // this page being evicted later.
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
     m_host.notifyLinkObjectAppearance(link->id, link->description, color);
@@ -389,7 +389,7 @@ void LinkController::setSelectedLinkDescription(const QString& description)
     // also where the auto-derived / hand-written distinction is recorded.
     // Clearing the text back to empty gives up the claim again.
     link->descriptionUserEdited = !description.isEmpty();
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
     m_host.notifyLinkObjectAppearance(link->id, description, link->iconColor);
@@ -406,7 +406,7 @@ void LinkController::copyAnnotationText()
     QGuiApplication::clipboard()->setText(link->description);
 }
 
-void LinkController::markLinkContainerDirtyAndRefreshOutline(LinkObject* link)
+void LinkController::markLinkContainerDirty(LinkObject* link)
 {
     if (!link || !document()) return;
 
@@ -429,10 +429,8 @@ void LinkController::markLinkContainerDirty(int pageIndex,
 
     if (document()->isEdgeless()) {
         document()->markTileDirty(tileCoord);
-        document()->refreshLinkOutlineFor(tileCoord);
     } else if (pageIndex >= 0) {
         document()->markPageDirty(pageIndex);
-        document()->refreshLinkOutlineFor(pageIndex);
     }
 }
 
@@ -585,10 +583,7 @@ void LinkController::addLinkToSlot(int slotIndex)
             link->linkSlots[slotIndex].type = LinkSlot::Type::Url;
             link->linkSlots[slotIndex].url = url;
             
-            // Marks the container dirty and refreshes the outline cache, so
-            // filling the first slot on a highlight makes its scroll-bar
-            // marker appear rather than waiting for a reload.
-            markLinkContainerDirtyAndRefreshOutline(link);
+            markLinkContainerDirty(link);
             
             m_services.notify(ViewportEvent::DocumentModified);
             m_services.notify(ViewportEvent::LinkSlotsChanged);
@@ -670,10 +665,7 @@ void LinkController::clearLinkSlot(int slotIndex)
     qDebug() << "clearLinkSlot: Cleared slot" << slotIndex
              << "(was type" << static_cast<int>(oldType) << ")";
     #endif
-    // Mark page/tile dirty and refresh the outline cache so the right
-    // sidebar drops the cleared slot instead of rendering it as
-    // "(missing note)" on its next lazy populate.
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     if (partner) {
         partner->linkSlots[partnerSlotIndex].clear();
@@ -765,11 +757,7 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
     qDebug() << "createMarkdownNoteForSlot: Created note" << noteId 
              << "for slot" << slotIndex << "title:" << note.title;
     #endif
-    // Phase M.9: this link just gained a markdown slot, so its container's
-    // outline contribution changed — mark the container dirty and refresh
-    // the outline cache entry for that container before refreshNotesOutline
-    // runs.
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
     // Emitted before requestOpenMarkdownNote so the slot buttons are already

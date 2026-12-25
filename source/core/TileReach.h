@@ -56,6 +56,8 @@ public:
     /// @return true if that is something new
     bool set(TileCoord tile, const Span& span);
     Span at(TileCoord tile) const;
+    /// Those that reach out.
+    QVector<TileCoord> tiles() const;
     void clear();
 
     /// The tiles that reach into the tiles from @p first to @p last, but aren't among

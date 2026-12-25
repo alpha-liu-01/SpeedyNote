@@ -296,6 +296,7 @@ private:
         QMetaObject::Connection cHToView;
         QMetaObject::Connection cMarker;   // SB2: vBar markerActivated -> scrollToPage
         QMetaObject::Connection cSearchMarker;  // SBS3: vBar searchMarkerActivated -> forward
+        QMetaObject::Connection cIndexed;       // viewport documentIndexed -> document map
         QMetaObject::Connection cViewToWheel;   // SP3: viewport currentPageChanged -> wheel
         QMetaObject::Connection cWheelToView;   // SP3: wheel currentPageChanged -> scrollToPage
         QMetaObject::Connection cPdfWarning;    // viewport pdfWarningChanged -> syncPdfBanner

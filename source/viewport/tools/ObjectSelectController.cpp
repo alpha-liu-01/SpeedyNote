@@ -2357,8 +2357,6 @@ void ObjectSelectController::deleteSelectedObjects()
     int deletedCount = 0;
     // Phase M.9: Track containers whose outline contribution may have
     // changed, so we can refresh the cache without rescanning the world.
-    std::set<Document::TileCoord> touchedTiles;
-    std::set<int>                 touchedPages;
 
     if (document()->isEdgeless()) {
         // ========== EDGELESS MODE ==========
@@ -2370,7 +2368,6 @@ void ObjectSelectController::deleteSelectedObjects()
                 pushObjectDeleteUndo(obj, -1, located.tile);
                 located.container->removeObject(obj->id);
                 document()->markTileDirty(located.tile);
-                touchedTiles.insert(located.tile);
                 deletedCount++;
                 found = true;
             }
@@ -2392,7 +2389,6 @@ void ObjectSelectController::deleteSelectedObjects()
                     pushObjectDeleteUndo(obj, m_services.currentPage(), {});
                     currentPage->removeObject(obj->id);
                     document()->markPageDirty(m_services.currentPage());
-                    touchedPages.insert(m_services.currentPage());
                     deletedCount++;
                 } else {
                     bool found = false;
@@ -2400,7 +2396,6 @@ void ObjectSelectController::deleteSelectedObjects()
                         pushObjectDeleteUndo(obj, located.pageIndex, {});
                         located.container->removeObject(obj->id);
                         document()->markPageDirty(located.pageIndex);
-                        touchedPages.insert(located.pageIndex);
                         deletedCount++;
                         found = true;
                     }
@@ -2421,10 +2416,6 @@ void ObjectSelectController::deleteSelectedObjects()
     // Emit modification signal
     if (deletedCount > 0 || ocrDeletedCount > 0) {
         m_services.notify(ViewportEvent::DocumentModified);
-        // Phase M.9: refresh per-container so the subsequent sidebar
-        // query is O(#entries) not O(total-tiles).
-        for (const auto& c : touchedTiles) document()->refreshLinkOutlineFor(c);
-        for (int p : touchedPages) document()->refreshLinkOutlineFor(p);
         m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);  // M.7.3: Refresh sidebar
     }
     
@@ -2546,10 +2537,7 @@ void ObjectSelectController::pasteObjects()
     
     // Track newly pasted objects for selection
     QList<InsertedObject*> pastedObjects;
-    // Phase M.9: containers touched by this paste, for per-container
-    // outline cache refresh below.
-    std::set<Document::TileCoord> touchedTiles;
-    std::set<int>                 touchedPages;
+    std::set<int> touchedPages;
     
     // Calculate paste position based on mouse cursor
     QPoint cursorViewport = m_services.hostWidget()->mapFromGlobal(QCursor::pos());
@@ -2668,7 +2656,6 @@ void ObjectSelectController::pasteObjects()
             targetTile->addObject(std::move(obj));
             document()->markTileDirty(coord);
             insertedTileCoord = coord;
-            touchedTiles.insert(coord);
         } else {
             // Paged mode: add to current page
             Page* targetPage = document()->page(m_services.currentPage());
@@ -2727,9 +2714,6 @@ void ObjectSelectController::pasteObjects()
     
     if (!pastedObjects.isEmpty()) {
         m_services.notify(ViewportEvent::DocumentModified);
-        // Phase M.9: refresh outline cache for each touched container.
-        for (const auto& c : touchedTiles) document()->refreshLinkOutlineFor(c);
-        for (int p : touchedPages) document()->refreshLinkOutlineFor(p);
         m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);  // M.7.3: Refresh sidebar
 
         // documentModified alone is not enough: the thumbnail refresh it drives

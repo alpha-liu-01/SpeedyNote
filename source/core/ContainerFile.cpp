@@ -114,6 +114,24 @@ public:
         return m_out;
     }
 
+    /// The JSON with an empty list of layers.
+    QByteArray withoutLayers()
+    {
+        members([&](QByteArrayView name) {
+            if (name != "layers") {
+                return skip();
+            }
+            const qsizetype from = m_at - m_json.constData();
+            if (skip()) {
+                m_out = m_json.first(from) + "[]";
+                m_copied = m_at - m_json.constData();
+            }
+            return false;  // there is only one
+        });
+        m_out.append(m_json.constData() + m_copied, m_json.size() - m_copied);
+        return m_out;
+    }
+
 private:
     bool next(char c)
     {
@@ -250,6 +268,15 @@ QString ContainerRequest::pathStem() const
 {
     return isPage() ? bundlePath + QStringLiteral("/pages/") + uuid
                     : bundlePath + QStringLiteral("/tiles/%1,%2").arg(tile.first).arg(tile.second);
+}
+
+QJsonObject ContainerFile::withoutStrokes(const QByteArray& data, bool& ok)
+{
+    QVector<QVector<StrokePoint>> none;
+    QJsonParseError error;
+    const QJsonDocument json = QJsonDocument::fromJson(PointLists(data, none).withoutLayers(), &error);
+    ok = error.error == QJsonParseError::NoError && json.isObject();
+    return json.object();
 }
 
 ContainerFile ContainerFile::read(const ContainerRequest& request)

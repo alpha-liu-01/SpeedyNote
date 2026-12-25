@@ -49,4 +49,8 @@ struct ContainerFile {
     QJsonObject ocr;                                  ///< The sidecar; empty if none
 
     static ContainerFile read(const ContainerRequest& request);
+
+    /// What is in a file besides "layers", in a fraction of the time. @p ok is false
+    /// if it is damaged.
+    static QJsonObject withoutStrokes(const QByteArray& data, bool& ok);
 };

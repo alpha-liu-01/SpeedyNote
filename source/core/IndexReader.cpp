@@ -1,21 +1,21 @@
 // ============================================================================
-// TileReachReader - Implementation
+// IndexReader - Implementation
 // ============================================================================
 
-#include "TileReachReader.h"
+#include "IndexReader.h"
 
-#include "../core/Document.h"
+#include "Document.h"
 
 #include <QThread>
 
-void TileReachReader::start(Document* document)
+void IndexReader::start(Document* document)
 {
     clear();
-    if (!document || !document->isEdgeless() || document->bundlePath().isEmpty()) {
+    if (!document || document->bundlePath().isEmpty() || document->isIndexReady()) {
         return;
     }
     m_cancelled = std::make_shared<std::atomic_bool>(false);
-    auto result = std::make_shared<Document::ReachCheck>(document->reachToCheck());
+    auto result = std::make_shared<IndexCheck>(document->indexCheck());
     m_thread.reset(QThread::create([result, cancelled = m_cancelled] { result->run(*cancelled); }));
     connect(m_thread.get(), &QThread::finished, this,
             [this, document, result, cancelled = m_cancelled] {
@@ -23,14 +23,15 @@ void TileReachReader::start(Document* document)
             return;  // It may already be another one's turn
         }
         m_thread.release()->deleteLater();
-        if (document->takeReach(*result)) {
+        if (document->takeIndex(*result)) {
             m_found();
         }
+        start(document);  // if it was saved at another place meanwhile
     });
     m_thread->start(QThread::LowPriority);
 }
 
-void TileReachReader::clear()
+void IndexReader::clear()
 {
     if (m_thread) {
         *m_cancelled = true;

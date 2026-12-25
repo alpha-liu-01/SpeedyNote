@@ -292,7 +292,7 @@ void DocumentViewport::setDocument(Document* doc)
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
     m_lastPages = {0, -1};
-    m_reachReader.clear();
+    m_indexReader.clear();
     if (m_loader) {
         m_loader->clear();
     }
@@ -431,7 +431,7 @@ void DocumentViewport::setDocument(Document* doc)
         }
     }
     
-    m_reachReader.start(m_document);
+    m_indexReader.start(m_document);
     
     // Trigger repaint (skip for edgeless with saved position - restore will trigger it)
     if (!deferUpdateForEdgeless) {
@@ -4482,10 +4482,6 @@ static void applyObjectRegionChange(Document* doc, const UndoAction& a, bool toO
             target->addObject(std::move(moved));
             doc->markTileDirty(to);
             doc->markTileDirty(from);
-            // Both tiles' cached outlines are now wrong: the annotation left one
-            // and arrived in the other.
-            doc->refreshLinkOutlineFor(to);
-            doc->refreshLinkOutlineFor(from);
             doc->removeTileIfEmpty(from.first, from.second);
         } else if (source) {
             // Target tile could not be created; roll the object back into its
@@ -4503,12 +4499,6 @@ static void applyObjectRegionChange(Document* doc, const UndoAction& a, bool toO
     if (Page* c = getObjContainer(doc, a, false)) {
         assign(c->objectById(a.objectId), region, pos, size, tint);
         markObjDirty(doc, a);
-        // Re-ranging can change which annotation is topmost on the container,
-        // which is what pageLinkMarkers() reports, so the cache has to follow.
-        if (doc->isEdgeless())
-            doc->refreshLinkOutlineFor(a.objectTileCoord);
-        else if (a.objectPageIndex >= 0)
-            doc->refreshLinkOutlineFor(a.objectPageIndex);
     }
 }
 
@@ -4958,12 +4948,6 @@ void DocumentViewport::undo()
         emit textBoxLayoutCommitted();
     }
     if (action.type == UndoAction::ObjectInsert || action.type == UndoAction::ObjectDelete) {
-        // Phase M.9: refresh the single container this action touches.
-        if (m_document->isEdgeless()) {
-            m_document->refreshLinkOutlineFor(action.objectTileCoord);
-        } else if (action.objectPageIndex >= 0) {
-            m_document->refreshLinkOutlineFor(action.objectPageIndex);
-        }
         emit linkObjectListMayHaveChanged();
     }
     if (action.type == UndoAction::AddStroke || action.type == UndoAction::RemoveStroke ||
@@ -5410,12 +5394,6 @@ void DocumentViewport::redo()
         emit textBoxLayoutCommitted();
     }
     if (action.type == UndoAction::ObjectInsert || action.type == UndoAction::ObjectDelete) {
-        // Phase M.9: refresh the single container this action touches.
-        if (m_document->isEdgeless()) {
-            m_document->refreshLinkOutlineFor(action.objectTileCoord);
-        } else if (action.objectPageIndex >= 0) {
-            m_document->refreshLinkOutlineFor(action.objectPageIndex);
-        }
         emit linkObjectListMayHaveChanged();
     }
     if (action.type == UndoAction::AddStroke || action.type == UndoAction::RemoveStroke ||
@@ -5513,13 +5491,6 @@ Page* DocumentViewport::findPageContainingObject(InsertedObject* obj, Document::
     }
 }
 
-// -----------------------------------------------------------------------------
-// markLinkContainerDirtyAndRefreshOutline
-// Centralised dirty-mark + outline-cache-refresh used by every code path that
-// mutates a LinkObject's markdown slots. Keeping this in one helper prevents
-// the "(missing note)" sidebar drift that previously occurred when one path
-// (clearLinkSlot) forgot to refresh the outline cache after the others did.
-// -----------------------------------------------------------------------------
 // ===== Performance Instrumentation =====
 
 void DocumentViewport::startBenchmark()

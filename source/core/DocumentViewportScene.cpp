@@ -399,8 +399,8 @@ void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> m
         for (const int index : pagesBeside(first, last)) {
             if (m_document->pageNeedsFile(index)) {
                 missing.append(m_document->pageRequest(index));
-            } else if (m_document->isPageLoaded(index)) {
-                const Page* page = m_document->page(index);
+            } else if (const Page* page = m_document->page(index)) {
+                // In memory, or a page of a PDF with nothing on it: that is only made
                 scene.upcoming.append(page);
                 // During a pan too, or it would show its paper first
                 if (const PdfPageRef ref = pdfPageRefFor(page); ref.isValid()) {

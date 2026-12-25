@@ -3766,7 +3766,6 @@ public:
             if (!doc->saveBundle(bundle))
                 return fail("could not re-save the peek bundle");
             doc->evictPage(0);
-            doc->refreshLinkOutlineFor(0);
             if (doc->isPageLoaded(0))
                 return fail("page stayed loaded on the second peek");
             if (doc->pageLinkMarkers().size() != 1)

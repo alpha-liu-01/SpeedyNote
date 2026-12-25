@@ -952,7 +952,7 @@ VectorStroke scalingStroke(QPointF from, QPointF to)
     return stroke;
 }
 
-enum class Kind { Paged, Pdf, Edgeless, EdgelessWide };
+enum class Kind { Paged, Pdf, Imported, Edgeless, EdgelessWide };
 
 bool isEdgeless(Kind k)
 {
@@ -964,6 +964,7 @@ const char* kindName(Kind k)
     switch (k) {
     case Kind::Paged: return "paged";
     case Kind::Pdf: return "pdf";
+    case Kind::Imported: return "imported";
     case Kind::Edgeless: return "edgeless";
     case Kind::EdgelessWide: return "edgeless-wide";
     }
@@ -1004,6 +1005,20 @@ QString buildScalingNotebook(const QString& root, Kind kind, int n)
             doc->page(i)->activeLayer()->addStroke(scalingStroke(QPointF(80, 120), QPointF(600, 150)));
             doc->markPageDirty(i);
         }
+    } else if (kind == Kind::Imported) {
+        // All pages but the first are those of a PDF notebook, copied into this one
+        const QString pdf = QDir(root).filePath(QStringLiteral("vector-%1.pdf").arg(n));
+        if (!QFileInfo::exists(pdf) && !writeVectorPdf(pdf, n)) {
+            return QString();
+        }
+        const std::unique_ptr<Document> source = Document::createForPdf(QStringLiteral("Source"), pdf);
+        doc = Document::createNew(QStringLiteral("Scaling"));
+        QStringList pages;
+        for (int i = 0; i < source->pageCount(); ++i) {
+            pages.append(source->pageUuidAt(i));
+        }
+        doc->importPagesFrom(source.get(), pages, 1);
+        return doc->saveBundle(bundle, /*finalize=*/true) ? bundle : QString();
     } else {
         doc = Document::createNew(QStringLiteral("Scaling"), Document::Mode::Edgeless);
         // One row of tiles: every tile's neighbourhood looks the same at every
@@ -1060,7 +1075,9 @@ const OpSpec kOps[] = {
     {"open_document", "S1"},      // manifest parse: O(N) small allowed (Q0.2)
     {"first_frame", "R1"},
     {"pdf_final", "info"},        // + PDF engine open on the tile worker (O(N) page map)
-    {"link_markers", "N1"},       // what the scroll bar builds on open
+    {"index_ready", "info"},      // in the background: until it is known what is on which page
+    {"link_markers", "N1"},       // what the scroll bar asks for then
+    {"source_bands", "N1"},       // and where the pages of which PDF are
     {"scroll_paint_p95", "R1"},
     {"navigate_far", "R1"},
     {"draw_stroke", "R1"},
@@ -1070,8 +1087,10 @@ const OpSpec kOps[] = {
     {"insert_page", "N1"},
     {"move_page", "N1"},
     {"delete_page", "N1"},
+    {"outline_targets", "N1"},    // where 500 entries of an outline lead, after a page was added
     {"save_after_structure", "S1"},
-    {"close_checks", "N1"},       // needsMaterialization + cleanupOrphanedAssets
+    {"close_checks", "N1"},       // needsMaterialization + cleanUpInBackground
+    {"close_background", "info"}, // the rest of it
     {"gpu_memory_kb", "R1"},      // the most after any of the steps; 0 on the CPU
 };
 
@@ -1090,11 +1109,20 @@ int runScaling(const QString& outDir, const QString& label)
     for (const QString& part : env.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
         sizes.append(part.trimmed().toInt());
     }
+    // Empty: all. Several processes with one each are done sooner.
+    const QStringList only =
+        qEnvironmentVariable("SPEEDYNOTE_SCALING_KINDS").split(QLatin1Char(','), Qt::SkipEmptyParts);
+    QVector<Kind> kinds;
+    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Imported, Kind::Edgeless, Kind::EdgelessWide}) {
+        if (only.isEmpty() || only.contains(QLatin1String(kindName(kind)))) {
+            kinds.append(kind);
+        }
+    }
     constexpr int kReps = 3;
 
     // results[kind][op][n] = median ms
     QJsonObject results;
-    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless, Kind::EdgelessWide}) {
+    for (Kind kind : std::as_const(kinds)) {
         QJsonObject perKind;
         for (int n : sizes) {
             QElapsedTimer build;
@@ -1137,16 +1165,24 @@ int runScaling(const QString& outDir, const QString& label)
                 while (!vp->benchmarkPdfVisibleReady() && t.elapsed() < 10000) {
                     pump(1);
                 }
-                if (kind == Kind::Pdf) {
+                if (kind == Kind::Pdf || kind == Kind::Imported) {
                     samples["pdf_final"].append(t.nsecsElapsed() / 1e6);
                 }
                 rec.end(-1);
 
+                while (!doc->isIndexReady() && t.elapsed() < 10000) {
+                    pump(1);
+                }
+                samples["index_ready"].append(t.nsecsElapsed() / 1e6);
                 if (!edgeless) {
                     t.restart();
                     const QVector<Document::PageLinkMarker> markers = doc->pageLinkMarkers();
                     Q_UNUSED(markers)
                     samples["link_markers"].append(t.nsecsElapsed() / 1e6);
+                    t.restart();
+                    const QVector<Document::SourceRun> runs = doc->sourceRuns();
+                    Q_UNUSED(runs)
+                    samples["source_bands"].append(t.nsecsElapsed() / 1e6);
                 }
 
                 // Scroll / pan in the middle of the document.
@@ -1232,11 +1268,22 @@ int runScaling(const QString& outDir, const QString& label)
 
                 if (!edgeless) {
                     const int mid = doc->pageCount() / 2;
+                    doc->notebookPageIndexForPdfPage(0);  // as the outline panel did on opening
                     t.restart();
                     doc->insertPage(mid);
                     vp->notifyDocumentStructureChanged(mid);
                     vp->repaint();
                     samples["insert_page"].append(t.nsecsElapsed() / 1e6);
+                    if (kind != Kind::Paged) {
+                        QString source;
+                        int page = -1;
+                        doc->pdfBindingWithoutLoading(1, source, page);
+                        t.restart();
+                        for (int i = 0; i < 500; ++i) {
+                            doc->notebookPageIndexForSourcePage(source, i * n / 500);
+                        }
+                        samples["outline_targets"].append(t.nsecsElapsed() / 1e6);
+                    }
                     t.restart();
                     doc->saveBundle(bundle);
                     samples["save_after_structure"].append(t.nsecsElapsed() / 1e6);
@@ -1264,8 +1311,10 @@ int runScaling(const QString& outDir, const QString& label)
                 t.restart();
                 const bool materialize = doc->needsMaterialization();
                 Q_UNUSED(materialize)
-                doc->cleanupOrphanedAssets();
+                doc->cleanUpInBackground();
                 samples["close_checks"].append(t.nsecsElapsed() / 1e6);
+                IndexWork::finish();
+                samples["close_background"].append(t.nsecsElapsed() / 1e6);
                 noteGpuBytes();
                 samples["gpu_memory_kb"].append(gpuBytes / 1024.0);
 
@@ -1294,7 +1343,7 @@ int runScaling(const QString& outDir, const QString& label)
       << " stays within 10% of N=" << nMin << " plus 2 ms or KB; open_document may grow (small"
       << " O(N) read allowed). Owner: R1 viewport, N1 document layer, S1 format.\n";
     QJsonObject verdicts;
-    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless, Kind::EdgelessWide}) {
+    for (Kind kind : std::as_const(kinds)) {
         const QJsonObject perKind = results[QString::fromLatin1(kindName(kind))].toObject();
         s << "\n### " << kindName(kind) << "\n\n| Operation | Owner |";
         for (int n : sizes) s << " N=" << n << " |";

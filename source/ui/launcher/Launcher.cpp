@@ -1216,6 +1216,9 @@ bool Launcher::deleteNotebooks(const QStringList& bundlePaths)
             mainWindow->closeDocumentById(docId, /*discardChanges=*/true, bundlePath);
         }
         
+        // Closing it may have started a cleanup, which writes to the device store
+        IndexWork::stop(bundlePath);
+        
         // Before removeFromRecent(), which is what maps this bundle to the document
         // id the cached thumbnail is filed under. Afterwards the file is orphaned:
         // nothing else ever looks at it again, on any platform.
@@ -1320,6 +1323,8 @@ void Launcher::renameNotebook(const QString& bundlePath)
             // Document was saved and closed if it was open - proceed with rename
         }
     }
+    
+    IndexWork::stop(bundlePath);  // On Windows its open files would prevent it
     
     // Rename the directory
     QDir bundleDir(bundlePath);

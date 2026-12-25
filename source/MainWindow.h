@@ -824,6 +824,7 @@ private:
     QMetaObject::Connection m_userWarningConn;        // For viewport userWarning → QMessageBox
     QMetaObject::Connection m_linkObjectListConn;     // M.7.3: For linkObjectListMayHaveChanged
     QMetaObject::Connection m_linkAppearanceConn;     // For linkObjectAppearanceChanged
+    QMetaObject::Connection m_documentIndexedConn;
     QMetaObject::Connection m_linkSlotsConn;          // SB2: For linkSlotsChanged
     QMetaObject::Connection m_pdfBannerReserveConn;  // Banner height → search bar Y
     QMetaObject::Connection m_strokesChangedConn;      // OCR: For strokesChanged → debounce

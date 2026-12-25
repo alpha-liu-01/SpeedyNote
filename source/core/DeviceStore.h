@@ -10,6 +10,7 @@
 //     <app data>/devicestore/<notebook id>/<place>/   one folder per notebook
 //         place.json      where the notebook is
 //         view.json       position, active layer, paths of the PDFs
+//         index.json      what is on which page (NotebookIndex). Can be rebuilt.
 //         1.x copy/       the notebook as it was before the upgrade, only where
 //                         the user has no access to the folder it is in
 //
@@ -20,6 +21,7 @@
 // else can clean it up, so it goes away together with the notebook.
 // ============================================================================
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QJsonObject>
 #include <QString>
@@ -37,6 +39,10 @@ QString folder(const QString& notebookId, const QString& bundlePath, bool create
 QJsonObject view(const QString& notebookId, const QString& bundlePath);
 QDateTime viewTime(const QString& notebookId, const QString& bundlePath);
 bool saveView(const QString& notebookId, const QString& bundlePath, const QJsonObject& view);
+
+/// See NotebookIndex. Empty if there is none.
+QByteArray index(const QString& notebookId, const QString& bundlePath);
+bool saveIndex(const QString& notebookId, const QString& bundlePath, const QByteArray& data);
 
 /// The notebook is at another place now.
 void moved(const QString& notebookId, const QString& from, const QString& to);

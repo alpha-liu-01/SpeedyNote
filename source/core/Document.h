@@ -17,6 +17,7 @@
 
 #include "ContainerFile.h"
 #include "Page.h"
+#include "NotebookIndex.h"
 #include "TileReach.h"
 #include "NotebookUpgrade.h"
 #include "Revision.h"
@@ -145,6 +146,23 @@ struct PdfSource {
     bool primary = false;       ///< True for the document's own base PDF (never bundled/minified,
                                 ///< mirrored to legacy pdf_path). Imported sources are non-primary.
     QJsonObject unknown;        ///< What a newer version stored with it
+
+    /// The original page at @p place of the bundled file. -1 if there is none, or
+    /// more than one: then the notebook can't tell which it is.
+    int originalAt(int place) const;
+    /// The page map as it is stored.
+    QJsonObject pageMapToJson() const;
+
+private:
+    /// Made from the page map when it is asked for. The map is a shared copy, so
+    /// any change to the real one tells them apart.
+    struct Derived {
+        QHash<int, int> pageMap;
+        QHash<int, int> originalAt;
+        QJsonObject json;
+    };
+    const Derived& derived() const;
+    mutable Derived m_derived;
 };
 
 enum class PdfSourceHealthStatus {
@@ -481,19 +499,6 @@ public:
     /// False for an older notebook until its files were looked at.
     bool isReachKnown() const { return m_reachKnown; }
     
-    /// Files whose reach isn't in the list, or may be another by now.
-    struct ReachCheck {
-        QString bundlePath;
-        QVector<TileCoord> tiles;
-        QDateTime newerThan;            ///< If valid, only files from after that
-        std::map<TileCoord, TileReach::Span> found;
-        bool complete = false;
-        void run(const std::atomic_bool& cancelled);  ///< On any thread
-    };
-    ReachCheck reachToCheck() const;
-    /// @return true if there is something new in it.
-    bool takeReach(const ReachCheck& check);
-    
     // =========================================================================
     // Tile Persistence (Phase E5)
     // =========================================================================
@@ -571,96 +576,34 @@ public:
      */
     bool deleteNoteFile(const QString& noteId);
 
-    /**
-     * @brief Enumerate every LinkObject with at least one markdown slot.
-     *
-     * Returns a flat snapshot of the persistent outline cache (see
-     * `buildLinkOutlineCache`).  The result is independent of which
-     * pages / tiles are currently resident in RAM: evicted tiles still
-     * contribute their LinkObjects.  No file I/O is performed on the hot
-     * path — the cache is populated on first use and maintained
-     * incrementally by `refreshLinkOutlineFor` / `dropLinkOutlineFor`.
-     *
-     * Used by the right-sidebar `NotesTreePanel` (Phase M.8) to build the
-     * 3-level tree without having to read any .md file until the user
-     * expands a LinkObject row.
-     *
-     * @return Flat list of entries; sorting/grouping is done by the caller.
-     */
+    // ========================================================================
+    // What is on which page or tile (see NotebookIndex)
+    // ========================================================================
+    // The answers cover the whole notebook without loading any of it: what is in
+    // memory is looked at, the rest is in the index. That is brought up to date in
+    // the background after opening (IndexReader). Until then, the answers are
+    // without the pages and tiles that aren't loaded.
+
+    /// Every link with at least one markdown note, by page or tile.
     QVector<LinkOutlineEntry> enumerateLinkOutline() const;
 
-    /**
-     * @brief One scroll-bar tick per page that owns at least one LinkObject.
-     *
-     * SB2 document map: unlike enumerateLinkOutline() (markdown-only, tree
-     * building), this reduces EVERY page that carries any LinkObject to a
-     * single marker at its topmost link (smallest local Y), for painting on
-     * the enhanced scroll bar. Backed by the all-links marker cache
-     * (`m_pageMarkers`) which shares invalidation with the outline cache, so
-     * it costs no extra I/O on the hot path and never force-loads a page
-     * (unloaded pages are peeked from disk). Paged-mode only; edgeless returns
-     * an empty list.
-     */
+    /// For the scroll bar: the topmost link of each page that has any the user put
+    /// something into. Empty for edgeless notebooks.
     struct PageLinkMarker {
-        int pageIndex = -1;   ///< 0-based notebook page index.
-        qreal localY = 0.0;   ///< Y of the topmost link in page-local coords.
-        QColor color;         ///< iconColor of the topmost link (raw; may be default-gray).
-        QString description;  ///< Tooltip text of the topmost link.
+        int pageIndex = -1;
+        qreal localY = 0.0;   ///< On the page
+        QColor color;         ///< As it is stored, perhaps the default gray
+        QString description;
     };
     QVector<PageLinkMarker> pageLinkMarkers() const;
 
-    // ========================================================================
-    // Link Outline Cache (Phase M.9)
-    // ========================================================================
-    // The outline is a document-level summary of every LinkObject that
-    // references at least one markdown note.  It is expensive to recompute
-    // from disk every refresh and would otherwise be gated by which tiles
-    // are currently resident (edgeless) or force a full page-load of every
-    // page (paged).  We cache it per-container and keep it in sync with
-    // authoritative in-memory / on-disk state through the helpers below.
-    // ========================================================================
-
-    /**
-     * @brief Build (or rebuild) the entire outline cache in one pass.
-     *
-     * Walks loaded pages / tiles for authoritative data; for unloaded
-     * tiles in `m_tileIndex`, peeks the tile JSON on disk via
-     * `peekTileLinkOutlineFromDisk` without constructing a full `Page`.
-     * For paged mode, uses loaded pages directly and falls back to a
-     * page-file peek for unloaded ones.
-     *
-     * Idempotent.  Cheap to call multiple times; clears the cache first.
-     */
-    void buildLinkOutlineCache() const;
-
-    /**
-     * @brief Re-extract the outline contribution for a single tile from
-     *        whatever is most authoritative (in-memory if loaded, else
-     *        disk peek).
-     *
-     * Call after any LinkObject add / remove / edit on the tile, after
-     * `loadTileFromDisk` or `saveTile` has run, and on any external signal
-     * that says "this tile's links may have changed."
-     */
-    void refreshLinkOutlineFor(TileCoord coord) const;
-
-    /**
-     * @brief Re-extract the outline contribution for a single page.
-     *        Paged-mode counterpart of the TileCoord overload.
-     */
-    void refreshLinkOutlineFor(int pageIndex) const;
-
-    /**
-     * @brief Drop a container's contribution from the cache (page/tile
-     *        deletion).  Eviction-from-memory does NOT call this — the
-     *        cache must survive eviction; that is the whole point.
-     */
-    void dropLinkOutlineFor(TileCoord coord) const;
-    void dropLinkOutlineFor(int pageIndex) const;
-
-    /// Clear the outline cache (e.g. bundle close).  Next query will
-    /// rebuild.
-    void clearLinkOutlineCache() const;
+    bool isIndexReady() const { return m_indexReady; }
+    /// To be run on another thread, and then handed to takeIndex().
+    IndexCheck indexCheck() const;
+    /// @return true if there is something new in it.
+    bool takeIndex(const IndexCheck& check);
+    /// All at once, for those who can wait.
+    void readIndex();
 
     /**
      * @brief Save all unsaved ImageObjects to the assets folder.
@@ -688,15 +631,15 @@ public:
     bool flushPendingImageWrites();
     
     /**
-     * @brief Clean up orphaned asset files from the assets folder.
-     * 
-     * Phase C.0.4: Scans the assets/images directory and deletes files
-     * that are no longer referenced by any ImageObject in the document.
-     * 
-     * Should be called when closing a document to free disk space.
-     * Safe to call on unsaved documents (no-op if bundlePath is empty).
+     * @brief Deletes images that nothing in the notebook uses any more.
+     *
+     * Only before the document is closed, with everything saved: undo may bring
+     * back what uses them.
      */
     void cleanupOrphanedAssets();
+    /// The same without waiting for it (IndexWork), and only if there may be any.
+    /// Also keeps the index on this device.
+    void cleanUpInBackground();
     
     // =========================================================================
     // OCR Sidecar File I/O (Phase 1A)
@@ -1570,6 +1513,16 @@ public:
      */
     QStringList sourceDisplayOrder() const;
 
+    /// Consecutive pages of the same source.
+    struct SourceRun {
+        int firstPage = 0;
+        int lastPage = 0;
+        int slot = 0;  ///< See paletteSlotForSource()
+    };
+    /// In page order, without pages that aren't of a PDF. Empty if there is only one
+    /// source.
+    QVector<SourceRun> sourceRuns() const;
+
     /**
      * @brief Palette slot (0-based index in sourceDisplayOrder()) for a source.
      * @param sourceId Source id (empty = primary).
@@ -1793,17 +1746,6 @@ public:
      * Marks the document as modified.
      */
     Page* insertPage(int index);
-    
-    /**
-     * @brief Add a page configured for a specific PDF page.
-     * @param pdfPageIndex 0-based PDF page index.
-     * @return Pointer to the newly created page.
-     * 
-     * Sets the page's background to BackgroundType::PDF and stores the PDF page index.
-     * Page size is set to match the PDF page size (scaled from 72 dpi to 96 dpi).
-     * Marks the document as modified.
-     */
-    Page* addPageForPdf(int pdfPageIndex);
     
     /**
      * @brief Remove a page from the document.
@@ -2266,6 +2208,17 @@ private:
     /// True if cache needs rebuilding (page order changed).
     mutable bool m_uuidCacheDirty = true;
     
+    /// The notebook pages (UUIDs) with a page of a PDF, by source id and original
+    /// page. Made when it is needed first, then kept.
+    mutable QHash<std::pair<QString, int>, QStringList> m_pagesOfPdf;
+    mutable bool m_pagesOfPdfKnown = false;
+    /// The page shows a page of a PDF. Keeps m_pagePdfIndex and m_pagePdfSource.
+    void bindToPdf(const QString& uuid, int pdfPage, const QString& sourceId);
+    void unbindFromPdf(const QString& uuid);
+    /// Source id -> its original pages in this notebook, in order and each once.
+    /// Without the primary one.
+    std::map<QString, QList<int>> importedPdfPages() const;
+    
     /**
      * @brief Rebuild the UUID→Index cache from current page order.
      * Called lazily when cache is dirty and a lookup is requested.
@@ -2387,81 +2340,19 @@ private:
      */
     std::unique_ptr<Page> createDefaultPage();
 
-    // ========================================================================
-    // Link Outline Cache — internal state & peek helpers (Phase M.9)
-    // ========================================================================
-
-    /**
-     * @brief Extract a single Page*'s LinkObjects into outline entries.
-     *        Factored out of `enumerateLinkOutline`'s previous lambda so
-     *        both the rebuild path and the refresh path can share it.
-     * @param requireContent Skip annotations with nothing worth opening: no
-     *        filled slot and no description the user actually wrote. The
-     *        scroll-bar markers use this so a highlight nobody has given
-     *        content to yet does not tick the bar. Auto-derived descriptions do
-     *        not count, which is why `descriptionUserEdited` exists.
-     */
-    static QVector<LinkOutlineEntry>
-    extractLinkOutlineFromPage(const Page* page,
-                                int pageIdx,
-                                int tileX,
-                                int tileY,
-                                bool edgeless,
-                                bool requireMarkdown = true,
-                                bool requireContent = false);
-
-    /**
-     * @brief Read a tile's JSON on disk and extract just the LinkObject
-     *        summary (id/description/iconColor/position/slots).
-     *
-     * Does NOT construct a `Page`, load strokes, or touch OCR.  Returns
-     * an empty vector on any I/O or parse failure (and does not mutate
-     * `m_tileIndex`).  Safe to call on const paths.
-     */
-    QVector<LinkOutlineEntry>
-    peekTileLinkOutlineFromDisk(TileCoord coord, bool requireMarkdown = true,
-                                bool requireContent = false) const;
-
-    /// Paged-mode counterpart of `peekTileLinkOutlineFromDisk`.
-    QVector<LinkOutlineEntry>
-    peekPageLinkOutlineFromDisk(int pageIndex, bool requireMarkdown = true,
-                                bool requireContent = false) const;
-
-    /**
-     * @brief Shared JSON → outline-entry walker used by both peek helpers.
-     *        Parses the \c objects array of a container JSON file, filters
-     *        to LinkObjects with at least one markdown slot, and fills
-     *        caller-supplied coordinate fields (pageIndex/tileX/tileY/
-     *        tileOrigin) on each emitted entry.
-     */
-    static QVector<LinkOutlineEntry>
-    extractLinkOutlineFromJsonObjects(const QJsonArray& objects,
-                                       int  pageIndex,
-                                       int  tileX,
-                                       int  tileY,
-                                       const QPointF& tileOrigin,
-                                       bool requireMarkdown = true,
-                                       bool requireContent = false);
-
-    /// Cache contents, keyed by container.  Empty vectors are allowed
-    /// and mean "container exists but has no markdown-backed links."
-    /// `mutable` because enumeration is a const operation that may need
-    /// to lazily populate the cache on first use.
-    mutable std::map<int, QVector<LinkOutlineEntry>>       m_pageOutline;
-    mutable std::map<TileCoord, QVector<LinkOutlineEntry>> m_tileOutline;
-    mutable bool m_linkOutlineCacheReady = false;
-
-    // ------------------------------------------------------------------
-    // SB2 all-links marker cache (paged mode only).
-    // Parallel to m_pageOutline but built with requireMarkdown=false, so it
-    // holds EVERY LinkObject (not just markdown-backed ones). Shares the
-    // same invalidation call sites (refreshLinkOutlineFor / dropLinkOutlineFor
-    // / clearLinkOutlineCache); each keeps its own ready flag so either cache
-    // can be populated independently on first use.
-    // ------------------------------------------------------------------
-    mutable std::map<int, QVector<LinkOutlineEntry>> m_pageMarkers;
-    mutable bool m_markerCacheReady = false;
-
-    /// Build (or rebuild) m_pageMarkers in one pass (paged mode only).
-    void buildMarkerCache() const;
+    // ===== What is on which page or tile (see NotebookIndex) =====
+    NotebookIndex m_index;
+    /// False from opening until takeIndex()
+    bool m_indexReady = true;
+    bool m_indexChanged = false;       ///< Since it was kept on this device
+    bool m_unusedImages = false;       ///< There may be some
+    QSet<QString> m_savedMeanwhile;    ///< Until the index is ready. Or removed.
+    void indexSaved(const QString& key, const Page& page);
+    void removeFromIndex(const QString& key);
+    void noteUnusedImages(const QStringList& before, const QStringList& now);
+    /// Of all pages or tiles with anything of interest, in no particular order.
+    void forEachContent(
+        const std::function<void(const QString& key, const NotebookIndex::Content& content)>& look) const;
+    QVector<LinkOutlineEntry> allLinks() const;
+    std::optional<IndexCleanup> cleanup();
 };

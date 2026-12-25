@@ -1,13 +1,13 @@
 #pragma once
 
 // ============================================================================
-// TileReachReader - looks up in the background how far tiles reach
+// IndexReader - gets a document its index, in the background
 // ============================================================================
-// Notebooks from before 2.0.0-alpha2 don't say which tiles have objects that
-// stick out (TileReach), and the list of one that wasn't closed properly may be
-// older than some of its tiles. After opening an edgeless notebook, this reads
-// the files in question, without holding anything up. Until then, an object is
-// missing from other tiles as long as its own isn't loaded.
+// After a notebook was opened, its NotebookIndex is compared with the files, and
+// those that changed since are read. The first time on a device, that is all of
+// them. Until then links of pages that aren't loaded are missing on the scroll bar,
+// and in an older notebook, an object is missing from other tiles as long as its
+// own isn't loaded.
 // ============================================================================
 
 #include <atomic>
@@ -19,11 +19,11 @@
 class Document;
 class QThread;
 
-class TileReachReader : public QObject {
+class IndexReader : public QObject {
 public:
     /// @p found is called if the document got to know anything new.
-    explicit TileReachReader(std::function<void()> found) : m_found(std::move(found)) {}
-    ~TileReachReader() override { clear(); }
+    explicit IndexReader(std::function<void()> found) : m_found(std::move(found)) {}
+    ~IndexReader() override { clear(); }
 
     void start(Document* document);
     /// Stops, and no file of the notebook is open any more.

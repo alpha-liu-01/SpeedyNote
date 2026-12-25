@@ -114,6 +114,15 @@ bool TileReach::set(TileCoord tile, const Span& span)
     return true;
 }
 
+QVector<TileReach::TileCoord> TileReach::tiles() const
+{
+    QVector<TileCoord> tiles;
+    for (const auto& entry : m_spans) {
+        tiles.append(entry.first);
+    }
+    return tiles;
+}
+
 TileReach::Span TileReach::at(TileCoord tile) const
 {
     const auto it = m_spans.find(tile);
