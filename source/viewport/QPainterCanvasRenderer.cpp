@@ -448,7 +448,7 @@ void QPainterCanvasRenderer::drawEdgelessObjects(const CanvasScene& scene, int a
                 continue;
             }
 
-            const QRectF objRect(tileOrigin + obj->position, obj->size);
+            const QRectF objRect = obj->coveredRect().translated(tileOrigin);
             if (!objRect.intersects(scene.edgeless.objectCullRect)) {
                 continue;
             }

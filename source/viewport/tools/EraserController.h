@@ -11,6 +11,7 @@
 // whatever tool is current (InputRouter::effectiveTool()).
 // ============================================================================
 
+#include "StrokeTiles.h"
 #include "ToolController.h"
 #include "../OverlayCaches.h"  // LassoPathCache
 #include "../../core/DocumentViewport.h"  // EraserMode, EraserUndoGrouping
@@ -128,6 +129,11 @@ private:
     /// Edgeless: every existing tile within the region grown by the stroke
     /// margin, since a stroke bulges past its own tile.
     QVector<Target> resolveTargets(const QRectF& docRegion, int pageIndex) const;
+    bool resolveTile(Document::TileCoord coord, Target* target) const;
+    /// Partial erasing: the tiles that share a line with one of @p candidates have
+    /// to be cut as well, however far they are from the eraser.
+    void addSharingTargets(QVector<Target>& targets, const Target& target,
+                           const QVector<QString>& candidates) const;
     int cutStrokesInTarget(const Target& target, const QVector<QString>& candidates,
                            const StrokeCutFn& cutStroke, QVector<QRectF>* dirtyDocRects);
     /// Mark cut containers dirty (document and OCR); free emptied tiles.
@@ -135,6 +141,14 @@ private:
     /// Delete (or, partial, cut) the strokes the closed lasso path reaches.
     void finalizeLasso();
     void finalizeLassoPartial();
+
+    /// Edgeless: removes whole strokes, given the pieces that were hit. During a
+    /// pass, only the parts in loaded tiles; commitGesture() gets the rest.
+    /// Returns what was removed.
+    QVector<StrokeTiles::StrokePiece> eraseWholeStrokes(
+        const QVector<QPair<Document::TileCoord, QString>>& hits, int layerIndex);
+    /// Removes the parts of erased strokes that were in tiles not loaded then.
+    void finishOpenStrokes(QVector<UndoAction>& actions);
 
     /// Record an undo action, folded into the open pass (one entry per pass).
     void recordUndo(const UndoAction& action);
@@ -171,6 +185,12 @@ private:
     /// carry the erase order (PerStroke grouping).
     QVector<UndoAction> m_gestureActions;
     bool m_gestureActive = false;
+    /// Strokes erased in this pass that go on in a tile that isn't loaded.
+    struct OpenStroke {
+        qsizetype action = 0;  ///< Its entry in m_gestureActions
+        StrokeTiles::WholeStroke stroke;
+    };
+    QVector<OpenStroke> m_openStrokes;
     QVector<LayerSnapshot> m_gestureSnapshots;
     /// True when the pass cut a stroke (as opposed to deleting it whole).
     bool m_gesturePartial = false;
@@ -183,4 +203,5 @@ private:
 
     friend class DocumentViewportTests;
     friend class ToolControllerTests;
+    friend class EdgelessBorderTests;
 };

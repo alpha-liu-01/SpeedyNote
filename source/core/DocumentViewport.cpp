@@ -292,6 +292,7 @@ void DocumentViewport::setDocument(Document* doc)
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
     m_lastPages = {0, -1};
+    m_reachReader.clear();
     if (m_loader) {
         m_loader->clear();
     }
@@ -429,6 +430,8 @@ void DocumentViewport::setDocument(Document* doc)
             });
         }
     }
+    
+    m_reachReader.start(m_document);
     
     // Trigger repaint (skip for edgeless with saved position - restore will trigger it)
     if (!deferUpdateForEdgeless) {
@@ -1593,28 +1596,21 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
         // Edgeless mode: use viewport-level active layer index
         affinityFilter = m_edgelessActiveLayerIndex - 1;
         
-        // Objects are anchored in tile-local coordinates but may extend past
-        // their own tile, so a point can be covered by an object anchored up to
-        // maxObjectExtent away - and only by those. Walking every loaded tile
-        // made hit-testing proportional to canvas size on every pointer move,
-        // which the object tools do while merely hovering.
-        const int tileSize = Document::EDGELESS_TILE_SIZE;
-        const qreal reach = m_document->maxObjectExtent();
-        const int minTx = static_cast<int>(std::floor((docPoint.x() - reach) / tileSize));
-        const int maxTx = static_cast<int>(std::floor((docPoint.x() + reach) / tileSize));
-        const int minTy = static_cast<int>(std::floor((docPoint.y() - reach) / tileSize));
-        const int maxTy = static_cast<int>(std::floor((docPoint.y() + reach) / tileSize));
-        
-        for (int tx = minTx; tx <= maxTx; ++tx) {
-            for (int ty = minTy; ty <= maxTy; ++ty) {
-                Page* tile = m_document->getTile(tx, ty);
-                if (!tile) continue;
-                
-                const QPointF tileLocal =
-                    docPoint - QPointF(tx * tileSize, ty * tileSize);
-                if (InsertedObject* obj = tile->objectAtPoint(tileLocal, affinityFilter)) {
-                    return obj;
-                }
+        // The object may belong to another tile than the one at the point. The one
+        // on top counts, so in the opposite order of drawing.
+        constexpr qreal margin = TileReach::kMargin;
+        const QRectF at(docPoint, QSizeF(0, 0));
+        QVector<Document::TileCoord> tiles =
+            m_document->tilesInRect(at.adjusted(-margin, -margin, margin, margin));
+        tiles += m_document->tilesReachingInto(at);
+        std::sort(tiles.begin(), tiles.end(), Document::inDrawingOrder);
+        for (auto it = tiles.crbegin(); it != tiles.crend(); ++it) {
+            Page* tile = m_document->getTile(it->first, it->second);
+            if (!tile) continue;
+            
+            const QPointF origin = StrokeTiles::tileOrigin(*it);
+            if (InsertedObject* obj = tile->objectAtPoint(docPoint - origin, affinityFilter)) {
+                return obj;
             }
         }
     } else {
@@ -1638,12 +1634,6 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
         // objects contained, but documents saved before that could not. Without
         // this sweep such an object is visible yet impossible to select, since
         // the point it occupies belongs to no page (or to a different one).
-        // Skipped entirely for documents that hold no objects at all, which is
-        // the common case for a pointer move that hit nothing.
-        if (m_document->maxObjectExtent() <= 0) {
-            return nullptr;
-        }
-        
         for (int neighbour : loadedPagesNear(docPoint, pageIdx)) {
             Page* page = m_document->page(neighbour);
             if (!page) continue;
@@ -3217,8 +3207,10 @@ void DocumentViewport::evictDistantTiles()
     }
 
     ContentResidency::TileHooks hooks;
-    hooks.isPinned = [this](Document::TileCoord coord) {
-        return !m_textBoxes->editedObjectInTile(m_document, coord).isEmpty();
+    QSet<Document::TileCoord> reaching;  // into what stays
+    hooks.isPinned = [this, &reaching](Document::TileCoord coord) {
+        return reaching.contains(coord)
+            || !m_textBoxes->editedObjectInTile(m_document, coord).isEmpty();
     };
     // CR-O1: no dangling pointers in the selection or hover after eviction
     hooks.willEvict = [this](Page* tile) {
@@ -3231,13 +3223,14 @@ void DocumentViewport::evictDistantTiles()
         return selectionChanged;
     };
     // The GPU canvas shows a gesture's view, not yet the camera's, and loads a ring
-    // around the tiles it draws, which includes those that objects reach in from.
+    // around the tiles it draws.
     const bool live = m_loader && m_gesture.isActive();
-    const qreal reach = !m_loader ? 0.0
-        : Document::EDGELESS_TILE_SIZE
-            + qMax<qreal>(EDGELESS_STROKE_MARGIN, m_document->maxObjectExtent());
-    if (m_residency.evictDistantTiles(m_document, live ? m_lastView : visibleRect(),
-                                      m_camera.zoom(), devicePixelRatioF(), hooks, reach)) {
+    const QRectF view = live ? m_lastView : visibleRect();
+    const qreal reach = !m_loader ? 0.0 : Document::EDGELESS_TILE_SIZE + EDGELESS_STROKE_MARGIN;
+    const auto pinned = m_document->tilesReachingInto(view);
+    reaching = QSet<Document::TileCoord>(pinned.cbegin(), pinned.cend());
+    if (m_residency.evictDistantTiles(m_document, view, m_camera.zoom(), devicePixelRatioF(),
+                                      hooks, reach)) {
         emit objectSelectionChanged();
     }
 }
@@ -3744,11 +3737,9 @@ void DocumentViewport::applyOcrConversion(const UndoAction& action)
 
     auto textBox = InsertedObject::fromJson(action.objectData);
     if (textBox) {
-        m_document->updateMaxObjectExtent(textBox.get());
         container->addObject(std::move(textBox));
     }
 
-    m_document->recalculateMaxObjectExtent();
     persistOcrSidecar(container, action.objectPageIndex,
                       action.objectTileCoord);
 }
@@ -3796,11 +3787,9 @@ void DocumentViewport::revertOcrConversion(const UndoAction& action)
             .value(QStringLiteral("uiGridSpacing")).toInt(32);
     }
     if (ocrObject) {
-        m_document->updateMaxObjectExtent(ocrObject.get());
         container->addObject(std::move(ocrObject));
     }
 
-    m_document->recalculateMaxObjectExtent();
     persistOcrSidecar(container, action.objectPageIndex,
                       action.objectTileCoord);
 }
@@ -4619,7 +4608,6 @@ void DocumentViewport::undo()
                         m_document->removeTileIfEmpty(action.objectTileCoord.first,
                                                       action.objectTileCoord.second);
                 }
-                m_document->recalculateMaxObjectExtent();
                 break;
             }
             case UndoAction::ObjectDelete: {
@@ -4646,7 +4634,6 @@ void DocumentViewport::undo()
                                 }
                             }
                         }
-                        m_document->updateMaxObjectExtent(obj.get());
                         c->addObject(std::move(obj));
                         markObjDirty(m_document, action);
                     }
@@ -4828,7 +4815,6 @@ void DocumentViewport::undo()
             }
             case UndoAction::ObjectRegionChange: {
                 applyObjectRegionChange(m_document, action, true);
-                m_document->recalculateMaxObjectExtent();
                 break;
             }
             case UndoAction::OcrLockChange: {
@@ -5087,7 +5073,6 @@ void DocumentViewport::redo()
                                 }
                             }
                         }
-                        m_document->updateMaxObjectExtent(obj.get());
                         c->addObject(std::move(obj));
                         markObjDirty(m_document, action);
                     }
@@ -5107,7 +5092,6 @@ void DocumentViewport::redo()
                         m_document->removeTileIfEmpty(action.objectTileCoord.first,
                                                       action.objectTileCoord.second);
                 }
-                m_document->recalculateMaxObjectExtent();
                 break;
             }
             case UndoAction::ObjectMove: {
@@ -5285,7 +5269,6 @@ void DocumentViewport::redo()
             }
             case UndoAction::ObjectRegionChange: {
                 applyObjectRegionChange(m_document, action, false);
-                m_document->recalculateMaxObjectExtent();
                 break;
             }
             case UndoAction::OcrLockChange: {

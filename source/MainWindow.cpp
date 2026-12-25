@@ -8475,21 +8475,20 @@ QPixmap MainWindow::renderEdgelessThumbnail(Document* doc)
     QRectF viewRect(center.x() - viewExtent / 2.0, center.y() - viewExtent / 2.0,
                     viewExtent, viewExtent);
     
-    // Find tiles that intersect this viewport (with margin for strokes at edges).
-    // tilesInRect() returns ALL coordinate positions in the range, even empty ones,
-    // so we filter to keep only coordinates where an actual tile exists.
-    static constexpr int STROKE_MARGIN = 100;
-    QRectF marginRect = viewRect.adjusted(-STROKE_MARGIN, -STROKE_MARGIN,
-                                          STROKE_MARGIN, STROKE_MARGIN);
-    QVector<Document::TileCoord> allTiles;
-    {
-        QVector<Document::TileCoord> candidates = doc->tilesInRect(marginRect);
-        for (const auto& coord : candidates) {
-            if (doc->getTile(coord.first, coord.second)) {
-                allTiles.append(coord);
-            }
-        }
-    }
+    // The existing tiles with something to see there: around it, for the thickness
+    // of strokes, and those with objects that reach in. In the order of drawing.
+    const auto tilesSeenIn = [doc](const QRectF& view) {
+        constexpr qreal margin = TileReach::kMargin;
+        QVector<Document::TileCoord> tiles =
+            doc->tilesInRect(view.adjusted(-margin, -margin, margin, margin));
+        tiles += doc->tilesReachingInto(view);
+        std::sort(tiles.begin(), tiles.end(), Document::inDrawingOrder);
+        tiles.removeIf([doc](const Document::TileCoord& coord) {
+            return !doc->getTile(coord.first, coord.second);
+        });
+        return tiles;
+    };
+    QVector<Document::TileCoord> allTiles = tilesSeenIn(viewRect);
     
     // Fallback: if no tiles with content near last_position, try the first loaded tile
     if (allTiles.isEmpty()) {
@@ -8501,14 +8500,7 @@ QPixmap MainWindow::renderEdgelessThumbnail(Document* doc)
                              firstCoord.second * tileSize + tileSize / 2.0);
             viewRect = QRectF(center.x() - viewExtent / 2.0, center.y() - viewExtent / 2.0,
                               viewExtent, viewExtent);
-            marginRect = viewRect.adjusted(-STROKE_MARGIN, -STROKE_MARGIN,
-                                           STROKE_MARGIN, STROKE_MARGIN);
-            QVector<Document::TileCoord> fallbackCandidates = doc->tilesInRect(marginRect);
-            for (const auto& coord : fallbackCandidates) {
-                if (doc->getTile(coord.first, coord.second)) {
-                    allTiles.append(coord);
-                }
-            }
+            allTiles = tilesSeenIn(viewRect);
         }
     }
     

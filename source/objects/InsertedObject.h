@@ -260,6 +260,11 @@ public:
         return QRectF(position, size);
     }
     
+    /// The upright rectangle around @p rect after turning it around its centre.
+    static QRectF turned(const QRectF& rect, qreal degrees);
+    /// What the object covers, with its rotation.
+    QRectF coveredRect() const { return turned(boundingRect(), rotation); }
+    
     /**
      * @brief Set position and size from a bounding rectangle.
      * @param rect The new bounding rectangle.

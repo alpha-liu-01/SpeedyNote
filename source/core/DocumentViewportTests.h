@@ -3460,7 +3460,7 @@ public:
             return fail("highlight commit was not a single undo entry");
 
         // position/size are the region bounding box, which is what makes
-        // Document::maxObjectExtent cover a multi-tile highlight.
+        // Document::tilesReachingInto cover a multi-tile highlight.
         if (annotation->region.rects.size() != 3)
             return fail("annotation did not adopt one rect per line");
         if (annotation->position != QPointF(100.0, 400.0)
@@ -3476,8 +3476,6 @@ public:
             return fail("annotation did not record its page uuid");
         if (annotation->descriptionUserEdited)
             return fail("auto-derived description was marked user-edited");
-        if (viewport.m_document->maxObjectExtent() < 200)
-            return fail("region growth did not widen the object extent");
 
         if (viewport.m_objectTool->m_selectedObjects.size() != 1
             || viewport.m_objectTool->m_selectedObjects.first()->type()
@@ -3652,11 +3650,11 @@ public:
                 return fail("edgeless highlight did not commit");
             if (mark->position != QPointF(900.0, 300.0))
                 return fail("edgeless mark was not rebased onto its owner tile");
-            if (doc->maxObjectExtent() < static_cast<int>(tileSize))
-                return fail("edgeless region did not widen the object extent");
+            if (!doc->tilesReachingInto(QRectF(1500, 300, 10, 10)).contains({0, 0}))
+                return fail("the tile of an edgeless region does not reach into the next");
 
             // The far end lives in the neighbouring tile. objectAtPoint() only
-            // reaches it because it widens its tile sweep by maxObjectExtent().
+            // reaches it because it asks for the tiles that reach there.
             const QPointF farEnd(wide.right() - 10.0, wide.center().y());
             if (doc->tileCoordForPoint(farEnd)
                 == doc->tileCoordForPoint(wide.topLeft()))
@@ -4246,8 +4244,7 @@ public:
             const HighlightRegion adjusted = mark->region;
             const QPointF adjustedPosition = mark->position;
 
-            // Undo/redo round-trip. maxObjectExtent is recalculated in both
-            // directions, so a shrink is reflected rather than latched.
+            // Undo/redo round-trip.
             viewport.undo();
             if (mark->region.rects != original.rects
                 || mark->position != originalPosition)
@@ -4411,8 +4408,8 @@ public:
             if (derived.startCharIndex != 6 || derived.endCharIndex != 10)
                 return fail("edgeless derivation ignored the tile origin");
 
-            // Extending the mark must widen the document-wide extent, or
-            // edgeless culling would clip a mark that now spans further.
+            // Extending the mark must widen the object, or edgeless culling
+            // would clip a mark that now spans further.
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust in edgeless mode");
             viewport.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -4422,8 +4419,8 @@ public:
             if (!viewport.m_highlighter->applyAdjustedRangeToRegion())
                 return fail("the edgeless tweak did not reach the region");
             viewport.commitHighlightAdjust();
-            if (doc->maxObjectExtent() < 160)
-                return fail("a widened edgeless mark did not widen the extent");
+            if (mark->size.width() < 160)
+                return fail("a widened edgeless mark did not widen the object");
 
             viewport.setDocument(nullptr);
         }

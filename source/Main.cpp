@@ -644,6 +644,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "viewport/CanvasSceneTests.h"
 #include "viewport/CanvasWidgetsTests.h"
 #include "viewport/CanvasChoiceTests.h"
+#include "viewport/EdgelessBorderTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
@@ -1088,6 +1089,8 @@ static int runTests(const QString& testType)
         success = CanvasChoiceTests::runAllTests();
     } else if (testType == "canvas-widgets") {
         success = CanvasWidgetsTests::runAllTests();
+    } else if (testType == "edgeless-borders") {
+        success = EdgelessBorderTests::runAllTests();
     } else if (testType == "tool-controllers") {
         success = ToolControllerTests::runAllTests();
     } else if (testType == "object-locator") {
@@ -1514,6 +1517,8 @@ int main(int argc, char* argv[])
             testToRun = "canvas-choice";
         } else if (arg == "--test-canvas-widgets") {
             testToRun = "canvas-widgets";
+        } else if (arg == "--test-edgeless-borders") {
+            testToRun = "edgeless-borders";
         } else if (arg == "--test-tool-controllers") {
             testToRun = "tool-controllers";
         } else if (arg == "--test-object-locator") {

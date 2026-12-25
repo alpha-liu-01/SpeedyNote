@@ -263,7 +263,7 @@ private:
             check(!entries.isEmpty(), "a list");
             for (auto value : entries) {
                 QJsonObject entry = value.toObject();
-                entry[QStringLiteral("reach")] = 5;
+                entry[QStringLiteral("outlook")] = 5;
                 if (!edgeless) {
                     entry[QStringLiteral("pdf_page")] = 1;  // so that the source is in use
                     entry[QStringLiteral("pdf")] = QStringLiteral("p1");

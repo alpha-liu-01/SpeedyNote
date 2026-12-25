@@ -989,6 +989,7 @@ set(CORE_SOURCES
     source/core/NotebookUpgrade.cpp
     source/core/Revision.cpp
     source/core/ContainerFile.cpp
+    source/core/TileReach.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp
@@ -1001,6 +1002,7 @@ set(CORE_SOURCES
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
     source/viewport/ContentLoader.cpp
+    source/viewport/TileReachReader.cpp
     source/viewport/ObjectLocator.cpp
     source/viewport/tools/StrokeTiles.cpp
     source/viewport/tools/PanController.cpp

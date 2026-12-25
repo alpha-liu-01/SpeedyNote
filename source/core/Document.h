@@ -17,6 +17,7 @@
 
 #include "ContainerFile.h"
 #include "Page.h"
+#include "TileReach.h"
 #include "NotebookUpgrade.h"
 #include "Revision.h"
 #include "UnknownFields.h"
@@ -48,6 +49,7 @@
 #include <vector>
 #include <map>
 #include <set>
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -456,34 +458,41 @@ public:
     quint64 tileLoadVersion() const { return m_tileLoadVersion; }
 
     // =========================================================================
-    // Object Extent Tracking (Phase O1.5)
+    // Objects that reach into other tiles (TileReach)
     // =========================================================================
     
     /**
-     * @brief Get the maximum object extent.
-     * @return Largest dimension (width or height) of any object in the document.
-     * 
-     * Used by DocumentViewport to calculate extra tile loading margin.
-     * If no objects exist, returns 0.
+     * @brief The tiles outside of @p docRect with objects that may be seen in it.
+     *
+     * Also those that aren't loaded. Tiles that are no further away than
+     * TileReach::kMargin are left out: everyone looks at those anyway.
      */
-    int maxObjectExtent() const { return m_maxObjectExtent; }
+    QVector<TileCoord> tilesReachingInto(const QRectF& docRect) const;
     
-    /**
-     * @brief Update the maximum object extent based on an object's size.
-     * @param obj The object to consider.
-     * 
-     * Call this when adding an object or resizing an existing one.
-     * Updates m_maxObjectExtent if the object's largest dimension is greater.
-     */
-    void updateMaxObjectExtent(const InsertedObject* obj);
+    /// Tiles are drawn row by row, which matters for objects that overlap.
+    static bool inDrawingOrder(TileCoord a, TileCoord b)
+    {
+        return std::pair(a.second, a.first) < std::pair(b.second, b.first);
+    }
     
-    /**
-     * @brief Recalculate the maximum object extent from all objects.
-     * 
-     * Call this after removing an object (the removed object might have been the largest).
-     * Scans all tiles/pages to find the new maximum. May be slow with many tiles.
-     */
-    void recalculateMaxObjectExtent();
+    /// Objects of a tile were moved or resized. Not needed with markTileDirty().
+    void noteObjectsChanged(TileCoord coord) const { m_reachToUpdate.insert(coord); }
+    
+    /// False for an older notebook until its files were looked at.
+    bool isReachKnown() const { return m_reachKnown; }
+    
+    /// Files whose reach isn't in the list, or may be another by now.
+    struct ReachCheck {
+        QString bundlePath;
+        QVector<TileCoord> tiles;
+        QDateTime newerThan;            ///< If valid, only files from after that
+        std::map<TileCoord, TileReach::Span> found;
+        bool complete = false;
+        void run(const std::atomic_bool& cancelled);  ///< On any thread
+    };
+    ReachCheck reachToCheck() const;
+    /// @return true if there is something new in it.
+    bool takeReach(const ReachCheck& check);
     
     // =========================================================================
     // Tile Persistence (Phase E5)
@@ -2222,12 +2231,15 @@ private:
     /// Generated on construction, never persisted.
     QString m_sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
-    // ===== Object Extent Tracking (Phase O1.5) =====
-    /// Maximum extent (largest dimension) of any object in the document.
-    /// Used to calculate extra tile loading margin in edgeless mode.
-    /// Updated when objects are added or resized.
-    /// Mutable because it can be updated during lazy tile loading (const method).
-    mutable int m_maxObjectExtent = 0;
+    // ===== Objects that reach into other tiles =====
+    void updateReach() const;
+    /// Of all tiles, as far as it is known
+    mutable TileReach m_reach;
+    /// Loaded tiles that changed since
+    mutable std::set<TileCoord> m_reachToUpdate;
+    /// Seen in memory: whatever a file said meanwhile is older.
+    mutable std::set<TileCoord> m_reachSeen;
+    bool m_reachKnown = true;
     
     // ===== Edgeless Layer Manifest (Phase 5.6) =====
     /// Layer definitions for edgeless mode. This is the single source of truth

@@ -714,12 +714,7 @@ void ViewportCamera::visibleContainers(QVector<CanvasContainer>& out,
         const int maxTy = static_cast<int>(std::floor(r.bottom() / tileSize));
         for (int ty = minTy; ty <= maxTy; ++ty) {
             for (int tx = minTx; tx <= maxTx; ++tx) {
-                CanvasContainer c;
-                c.kind = CanvasContainer::Kind::Tile;
-                c.tile = {tx, ty};
-                c.originDoc = QPointF(tx * tileSize, ty * tileSize);
-                c.size = QSizeF(tileSize, tileSize);
-                out.append(c);
+                out.append(CanvasContainer::ofTile({tx, ty}));
             }
         }
         return;

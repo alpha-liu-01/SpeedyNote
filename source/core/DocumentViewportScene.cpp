@@ -237,19 +237,29 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     const QRectF fullView = visibleRect();
     const QRectF viewRect = fullView.intersected(dirtyDoc);
 
-    // Cross-tile strokes are split into per-tile segments, so a tile's strokes
-    // stay near it: the margin covers thick strokes (CR-9) and objects, which
-    // can extend past their tile (O1.5).
-    const int objectMargin = m_document->maxObjectExtent();
-    const int totalMargin = qMax(EDGELESS_STROKE_MARGIN, objectMargin);
+    // Every tile has the strokes that are seen in it, except for their thickness:
+    // that is what the margin is for. Objects may belong to a tile far away.
+    m_objectTool->noteChangingObjects();
 
     // An empty viewRect means nothing damaged intersects the canvas: no tiles,
     // while the overlays and the in-progress stroke still draw.
     m_containerScratch.clear();
+    QVector<CanvasContainer> containers;
     if (!viewRect.isEmpty()) {
         m_camera.visibleContainers(m_containerScratch,
-                                   viewRect.adjusted(-totalMargin, -totalMargin,
-                                                     totalMargin, totalMargin));
+                                   viewRect.adjusted(-EDGELESS_STROKE_MARGIN, -EDGELESS_STROKE_MARGIN,
+                                                     EDGELESS_STROKE_MARGIN, EDGELESS_STROKE_MARGIN));
+        containers = m_containerScratch;
+        const auto reaching = m_document->tilesReachingInto(viewRect);
+        for (const Document::TileCoord& tile : reaching) {
+            containers.append(CanvasContainer::ofTile(tile));
+        }
+        if (!reaching.isEmpty()) {
+            std::sort(containers.begin(), containers.end(),
+                      [](const CanvasContainer& a, const CanvasContainer& b) {
+                          return Document::inDrawingOrder(a.tile, b.tile);
+                      });
+        }
     }
 
     // Visible tile range: only these get a background (margin tiles are there
@@ -261,7 +271,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     const int maxVisibleTy = static_cast<int>(std::floor(viewRect.bottom() / tileSize));
 
     QVector<ContainerRequest> missing;
-    for (CanvasContainer c : std::as_const(m_containerScratch)) {
+    for (CanvasContainer c : std::as_const(containers)) {
         // Existing tiles use their own settings; empty coordinates the defaults
         bool pending = false;
         if (m_loader && !m_document->isTileLoaded(c.tile) && m_document->isLazyLoadEnabled()
@@ -405,7 +415,8 @@ void DocumentViewport::loadAhead(CanvasScene& scene, QVector<ContainerRequest> m
             }
         }
     } else {
-        // Nearest first; what lies ahead counts as nearer.
+        // Nearest first; what lies ahead counts as nearer. The ring is around what
+        // the view covers, not around tiles that only reach in.
         const qreal tileSize = Document::EDGELESS_TILE_SIZE;
         const auto rank = [&](const std::pair<int, int>& tile) {
             const QPointF d = QPointF(tile.first + 0.5, tile.second + 0.5)

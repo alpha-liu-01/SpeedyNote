@@ -12,6 +12,7 @@
 // selection, with the transformed selection drawn over it.
 // ============================================================================
 
+#include "StrokeTiles.h"
 #include "ToolController.h"
 #include "../OverlayCaches.h"             // LassoPathCache
 #include "../../core/DocumentViewport.h"  // HandleHit
@@ -29,12 +30,13 @@ public:
 
     /// The selected strokes and the transform not yet written to them.
     struct LassoSelection {
-        QVector<VectorStroke> selectedStrokes;  ///< Copies of selected strokes
-        QVector<int> originalIndices;            ///< Indices in the layer (legacy, unused)
+        /// Copies of the selected strokes. Edgeless: whole ones, put together from
+        /// their pieces (StrokeTiles::WholeStroke::joined)
+        QVector<VectorStroke> selectedStrokes;
         int sourcePageIndex = -1;                ///< Source page (paged mode)
-        /// Edgeless mode: the tiles they are in. Those may be unloaded by the time
-        /// the selection is put down.
-        QVector<std::pair<int, int>> sourceTiles;
+        /// Edgeless mode: what they are stored as. Those tiles may be unloaded by the
+        /// time the selection is put down.
+        QVector<StrokeTiles::StrokePiece> pieces;
         int sourceLayerIndex = 0;
 
         QRectF boundingBox;                      ///< Selection bounding box
@@ -60,15 +62,17 @@ public:
                 for (const VectorStroke& s : selectedStrokes) {
                     m_cachedIds.insert(s.id);
                 }
+                for (const StrokeTiles::StrokePiece& piece : pieces) {
+                    m_cachedIds.insert(piece.stroke.id);
+                }
             }
             return m_cachedIds;
         }
         void clear() {
             m_cachedIds.clear();
             selectedStrokes.clear();
-            originalIndices.clear();
             sourcePageIndex = -1;
-            sourceTiles.clear();
+            pieces.clear();
             sourceLayerIndex = 0;
             boundingBox = QRectF();
             transformOrigin = QPointF();
@@ -223,4 +227,5 @@ private:
     friend class GpuGoldenTests;
     friend class GpuHostTests;
     friend class ToolControllerTests;
+    friend class EdgelessBorderTests;
 };

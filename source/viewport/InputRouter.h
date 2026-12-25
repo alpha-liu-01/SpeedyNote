@@ -241,4 +241,5 @@ private:
     friend class DocumentViewportTests;
     friend class InputRouterTests;
     friend class ToolControllerTests;
+    friend class EdgelessBorderTests;
 };

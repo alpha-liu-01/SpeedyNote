@@ -72,6 +72,8 @@ private:
     void continueStroke(const PointerEvent& pe);
     void finishStroke();
     void finishStrokeEdgeless();
+    /// Stores a finished stroke (document coordinates), as one undo entry.
+    void addEdgelessStroke(const VectorStroke& stroke);
     void addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp = 0);
     void createStraightLineStroke(const QPointF& start, const QPointF& end);
     void resetLiveStrokeCache();
@@ -110,6 +112,7 @@ private:
     friend class InputRouterTests;
     friend class CanvasSceneTests;
     friend class ToolControllerTests;
+    friend class EdgelessBorderTests;
     friend class GpuGoldenTests;
     friend class GpuHostTests;
 };

@@ -20,6 +20,7 @@
 #include <QLineF>
 #include <QSet>
 
+#include <algorithm>
 #include <cmath>
 
 // ============================================================================
@@ -459,12 +460,13 @@ void EraserController::erasePartialAt(const PointerEvent& pe)
 
     const QRectF swept = QRectF(sweepFromDoc, docPt).normalized()
                              .adjusted(-radius, -radius, radius, radius);
-    const QVector<Target> targets = resolveTargets(swept, pageIndex);
+    QVector<Target> targets = resolveTargets(swept, pageIndex);
 
     QVector<QRectF> dirtyDocRects;      ///< Per-stroke changed regions, document coords
     QVector<Target> cutTargets;
 
-    for (const Target& target : targets) {
+    for (qsizetype i = 0; i < targets.size(); ++i) {  // it may get longer
+        const Target target = targets[i];
         VectorLayer* layer = target.container->layer(target.layerIndex);
         if (!layer || layer->locked || layer->isEmpty()) continue;
 
@@ -490,6 +492,7 @@ void EraserController::erasePartialAt(const PointerEvent& pe)
             }
         }
         if (candidates.isEmpty()) continue;
+        addSharingTargets(targets, target, candidates);
 
         const int cut = cutStrokesInTarget(target, candidates,
             [&](const VectorStroke& stroke, QRectF* changed) {
@@ -536,19 +539,10 @@ QVector<EraserController::Target> EraserController::resolveTargets(const QRectF&
         const QRectF region = docRegion.adjusted(-StrokeTiles::kEdgelessStrokeMargin, -StrokeTiles::kEdgelessStrokeMargin,
                                                  StrokeTiles::kEdgelessStrokeMargin, StrokeTiles::kEdgelessStrokeMargin);
         for (const Document::TileCoord& coord : document()->tilesInRect(region)) {
-            Page* tile = document()->getTile(coord.first, coord.second);
-            if (!tile || m_services.edgelessActiveLayer() < 0
-                || m_services.edgelessActiveLayer() >= tile->layerCount()) {
-                continue;
-            }
             Target target;
-            target.container = tile;
-            target.tile = coord;
-            target.edgeless = true;
-            target.layerIndex = m_services.edgelessActiveLayer();
-            target.localToDoc = QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
-                                        coord.second * Document::EDGELESS_TILE_SIZE);
-            targets.append(target);
+            if (resolveTile(coord, &target)) {
+                targets.append(target);
+            }
         }
         return targets;
     }
@@ -565,6 +559,44 @@ QVector<EraserController::Target> EraserController::resolveTargets(const QRectF&
     target.localToDoc = camera().pagePosition(pageIndex);
     targets.append(target);
     return targets;
+}
+
+bool EraserController::resolveTile(Document::TileCoord coord, Target* target) const
+{
+    Page* tile = document()->getTile(coord.first, coord.second);
+    const int layerIndex = m_services.edgelessActiveLayer();
+    if (!tile || layerIndex < 0 || layerIndex >= tile->layerCount()) {
+        return false;
+    }
+    target->container = tile;
+    target->tile = coord;
+    target->edgeless = true;
+    target->layerIndex = layerIndex;
+    target->localToDoc = StrokeTiles::tileOrigin(coord);
+    return true;
+}
+
+void EraserController::addSharingTargets(QVector<Target>& targets, const Target& target,
+                                         const QVector<QString>& candidates) const
+{
+    if (!target.edgeless) {
+        return;
+    }
+    const QSet<QString> ids(candidates.cbegin(), candidates.cend());
+    for (const VectorStroke& stroke : target.container->layer(target.layerIndex)->strokes()) {
+        if (!ids.contains(stroke.id)) {
+            continue;
+        }
+        for (const Document::TileCoord& coord :
+             StrokeTiles::tilesSharing(document(), target.tile, stroke)) {
+            const bool known = std::any_of(targets.cbegin(), targets.cend(),
+                                           [&](const Target& t) { return t.tile == coord; });
+            Target other;
+            if (!known && resolveTile(coord, &other)) {
+                targets.append(other);
+            }
+        }
+    }
 }
 
 int EraserController::cutStrokesInTarget(const Target& target, const QVector<QString>& candidates,
@@ -584,11 +616,20 @@ int EraserController::cutStrokesInTarget(const Target& target, const QVector<QSt
         if (!original) continue;
 
         QRectF changed;
-        const QVector<VectorStroke> fragments = cutStroke(*original, &changed);
+        QVector<VectorStroke> fragments = cutStroke(*original, &changed);
         // The hit test is deliberately generous, so the cut may find nothing to
         // remove. The unchanged stroke comes back with its own id: keep it.
         if (fragments.size() == 1 && fragments.first().id == original->id) {
             continue;
+        }
+
+        if (target.edgeless) {
+            // What is left of the line across a border may be only on its far
+            // side, where the piece of that tile has the same.
+            fragments.removeIf([&](const VectorStroke& fragment) {
+                return !fragment.joints.isEmpty()
+                    && !StrokeTiles::isInTile(document(), target.tile, fragment);
+            });
         }
 
         // Only `changed` needs repainting, not the whole stroke: a long stroke
@@ -623,14 +664,6 @@ void EraserController::finishCuts(const QVector<Target>& cutTargets)
 
 void EraserController::eraseAtEdgeless(QPointF viewportPos)
 {
-    // ========== EDGELESS ERASER (Phase E4) ==========
-    // In edgeless mode, strokes are split across tiles. The eraser must:
-    // 1. Convert viewport position to document coordinates
-    // 2. Check the center tile AND neighboring tiles (for cross-tile strokes)
-    // 3. Convert document coords to tile-local coords for hit testing
-    // 4. Collect strokes for undo, then remove them
-    // 5. Mark tiles dirty and remove if empty
-    
     if (!document() || !document()->isEdgeless()) return;
     
     // Convert viewport position to document coordinates
@@ -645,81 +678,115 @@ void EraserController::eraseAtEdgeless(QPointF viewportPos)
     const QRectF sweptBounds = QRectF(sweepFrom, docPt).normalized()
                                    .adjusted(-radius, -radius, radius, radius);
     
-    int tileSize = Document::EDGELESS_TILE_SIZE;
-    
-    UndoAction undoAction;
-    undoAction.type = UndoAction::RemoveStroke;
-    undoAction.layerIndex = m_services.edgelessActiveLayer();
+    // Every tile has a piece of the strokes that can be seen in it, except for
+    // the thickness that a stroke next door has here.
+    const int layerIndex = m_services.edgelessActiveLayer();
+    QVector<QPair<Document::TileCoord, QString>> hits;
+    const QVector<Target> targets = resolveTargets(sweptBounds, -1);
+    for (const Target& target : targets) {
+        VectorLayer* layer = target.container->layer(layerIndex);
+        if (!layer || layer->locked) continue;
 
-    // Scan only the tiles the eraser disc can actually reach. A fixed 3x3
-    // neighbourhood scanned nine tiles' worth of strokes on every pointer move,
-    // and at a 1024-unit tile size an ordinary eraser touches one.
-    const qreal reach = radius + StrokeTiles::kEdgelessStrokeMargin;
-    const int minTx = static_cast<int>(std::floor((sweptBounds.left() - reach) / tileSize));
-    const int maxTx = static_cast<int>(std::floor((sweptBounds.right() + reach) / tileSize));
-    const int minTy = static_cast<int>(std::floor((sweptBounds.top() - reach) / tileSize));
-    const int maxTy = static_cast<int>(std::floor((sweptBounds.bottom() + reach) / tileSize));
-
-    for (int tx = minTx; tx <= maxTx; ++tx) {
-        for (int ty = minTy; ty <= maxTy; ++ty) {
-            Page* tile = document()->getTile(tx, ty);
-            if (!tile) continue;
-            if (m_services.edgelessActiveLayer() >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(m_services.edgelessActiveLayer());
-            if (!layer || layer->locked) continue;
-
-            const QPointF tileOrigin(tx * tileSize, ty * tileSize);
-            const QPointF localPt = docPt - tileOrigin;
-            QVector<QString> hitIds = layer->strokesAtPoint(localPt, radius);
-            if (haveSweep) {
-                for (const QString& id : layer->strokesInEraserSweep(
-                         sweepFrom - tileOrigin, localPt, radius)) {
-                    if (!hitIds.contains(id)) {
-                        hitIds.append(id);
-                    }
+        const QPointF localPt = docPt - target.localToDoc;
+        QVector<QString> hitIds = layer->strokesAtPoint(localPt, radius);
+        if (haveSweep) {
+            for (const QString& id : layer->strokesInEraserSweep(
+                     sweepFrom - target.localToDoc, localPt, radius)) {
+                if (!hitIds.contains(id)) {
+                    hitIds.append(id);
                 }
             }
-            if (hitIds.isEmpty()) continue;
+        }
+        for (const QString& id : std::as_const(hitIds)) {
+            hits.append({target.tile, id});
+        }
+    }
+    if (hits.isEmpty()) return;
 
-            for (const QString& id : hitIds) {
-                for (const VectorStroke& stroke : layer->strokes()) {
-                    if (stroke.id == id) {
-                        UndoAction::StrokeSegment seg;
-                        seg.tileCoord = {tx, ty};
-                        seg.stroke = stroke;
-                        undoAction.segments.append(seg);
-                        break;
-                    }
-                }
-            }
-            for (const QString& id : hitIds)
-                layer->removeStroke(id);
-            document()->markTileDirty({tx, ty});
-            document()->removeTileIfEmpty(tx, ty);
+    const QVector<StrokeTiles::StrokePiece> removed = eraseWholeStrokes(hits, layerIndex);
+    m_services.notify(ViewportEvent::StrokesChanged);
+    m_services.notify(ViewportEvent::DocumentModified);
+
+    // The eraser circle plus the bounds of every removed stroke. Without the
+    // latter, ink outside the circle stayed on screen until some later repaint,
+    // which read as a delayed whole-stroke erase.
+    QRegion dirtyRegion = cursorRegion(viewportPos);
+    for (const StrokeTiles::StrokePiece& piece : removed) {
+        dirtyRegion += docRectToViewportRect(piece.stroke.boundingBox.translated(
+            StrokeTiles::tileOrigin(piece.tile))).toAlignedRect();
+    }
+    m_services.requestRepaint(dirtyRegion);
+}
+
+namespace {
+
+void addSegments(UndoAction& action, const QVector<StrokeTiles::StrokePiece>& pieces)
+{
+    for (const StrokeTiles::StrokePiece& piece : pieces) {
+        UndoAction::StrokeSegment segment;
+        segment.tileCoord = piece.tile;
+        segment.stroke = piece.stroke;
+        action.segments.append(segment);
+    }
+    action.type = action.segments.size() == 1 ? UndoAction::RemoveStroke
+                                              : UndoAction::RemoveMultiple;
+}
+
+} // namespace
+
+QVector<StrokeTiles::StrokePiece> EraserController::eraseWholeStrokes(
+    const QVector<QPair<Document::TileCoord, QString>>& hits, int layerIndex)
+{
+    using namespace StrokeTiles;
+    // Loading tiles while the pen moves could stall it
+    StrokeFollower follower(document(), layerIndex,
+                            m_gestureActive ? StrokeFollower::Tiles::LoadedOnly
+                                            : StrokeFollower::Tiles::All);
+    QVector<WholeStroke> strokes;
+    for (const auto& [tile, id] : hits) {
+        const WholeStroke stroke = follower.whole(tile, id);
+        if (!stroke.isEmpty()) {
+            strokes.append(stroke);
         }
     }
 
-    if (!undoAction.segments.isEmpty()) {
-        m_services.markOcrDirtyTiles(undoAction);
-        recordUndo(undoAction);
-        m_services.notify(ViewportEvent::StrokesChanged);
-        m_services.notify(ViewportEvent::DocumentModified);
-        
-        // Dirty region update - the eraser circle plus the bounds of every
-        // removed stroke. Without the latter, ink outside the circle stayed on
-        // screen until some later repaint, which read as a delayed whole-stroke
-        // erase. Edgeless strokes are tile-local, so shift by the tile origin.
-        const qreal eraserRadius = radiusViewportPixels() + kCursorRepaintPad;
-        QRegion dirtyRegion(QRectF(viewportPos.x() - eraserRadius, viewportPos.y() - eraserRadius,
-                                  eraserRadius * 2, eraserRadius * 2).toAlignedRect(),
-                            QRegion::Ellipse);
-        for (const UndoAction::StrokeSegment& seg : undoAction.segments) {
-            const QPointF tileOrigin(seg.tileCoord.first * Document::EDGELESS_TILE_SIZE,
-                                     seg.tileCoord.second * Document::EDGELESS_TILE_SIZE);
-            dirtyRegion += docRectToViewportRect(
-                seg.stroke.boundingBox.translated(tileOrigin)).toAlignedRect();
+    QVector<StrokePiece> all;
+    for (const WholeStroke& stroke : std::as_const(strokes)) {
+        const QVector<StrokePiece> pieces = stroke.all();
+        UndoAction action;
+        action.layerIndex = layerIndex;
+        addSegments(action, pieces);
+        m_services.markOcrDirtyTiles(action);
+        recordUndo(action);
+        if (m_gestureActive && (stroke.openStart || stroke.openEnd)) {
+            m_openStrokes.append({m_gestureActions.size() - 1, stroke});
         }
-        m_services.requestRepaint(dirtyRegion);
+        all += pieces;
+    }
+    removePieces(document(), layerIndex, all);
+    freeEmptyTiles(document(), all);
+    return all;
+}
+
+void EraserController::finishOpenStrokes(QVector<UndoAction>& actions)
+{
+    using namespace StrokeTiles;
+    const QVector<OpenStroke> open = std::move(m_openStrokes);
+    m_openStrokes.clear();
+    if (!document()) {
+        return;
+    }
+    for (OpenStroke item : open) {
+        UndoAction& action = actions[item.action];
+        StrokeFollower follower(document(), action.layerIndex, StrokeFollower::Tiles::All);
+        const QVector<StrokePiece> rest = follower.extend(item.stroke);
+        if (rest.isEmpty()) {
+            continue;
+        }
+        addSegments(action, rest);
+        m_services.markOcrDirtyTiles(action);
+        removePieces(document(), action.layerIndex, rest);
+        freeEmptyTiles(document(), rest);
     }
 }
 
@@ -744,6 +811,7 @@ void EraserController::finalizeLasso()
         undoAction.layerIndex = layerIdx;
 
         const QRectF lassoBounds = m_lassoPath.boundingRect();
+        QVector<QPair<Document::TileCoord, QString>> hits;
 
         // Only tiles the lasso reaches can hold strokes it selects, so scanning
         // every loaded tile made this proportional to canvas size rather than to
@@ -760,7 +828,6 @@ void EraserController::finalizeLasso()
             QPointF tileOrigin(coord.first * Document::EDGELESS_TILE_SIZE,
                                coord.second * Document::EDGELESS_TILE_SIZE);
 
-            QSet<QString> idsToRemove;
             const auto& strokes = layer->strokes();
             for (const VectorStroke& stroke : strokes) {
                 // Quick bounding-box rejection before expensive per-point copy + test
@@ -772,36 +839,19 @@ void EraserController::finalizeLasso()
                     pt.pos += tileOrigin;
                 }
                 if (StrokeTiles::intersectsLasso(docStroke, m_lassoPath)) {
-                    idsToRemove.insert(stroke.id);
+                    hits.append({coord, stroke.id});
                 }
             }
-
-            if (idsToRemove.isEmpty()) continue;
-
-            // Repair the cache over the lasso *and* every removed stroke's
-            // bounds. A stroke only has to intersect the lasso to be deleted,
-            // so its ink can extend well outside it; patching just the lasso
-            // rect left that ink in the cached pixmap, where it could never be
-            // erased again (the stroke itself was already gone) and only
-            // disappeared when something unrelated rebuilt the cache.
-            QRectF patchBounds = lassoBounds.translated(-tileOrigin);
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                if (idsToRemove.contains(layerStrokes[i].id)) {
-                    UndoAction::StrokeSegment seg;
-                    seg.tileCoord = coord;
-                    seg.stroke = layerStrokes[i];
-                    undoAction.segments.append(seg);
-                    patchBounds = patchBounds.united(layerStrokes[i].boundingBox);
-                    layerStrokes.removeAt(i);
-                }
-            }
-            // Invalidating instead threw away a cache the next paint then had
-            // to rebuild at full tile size, so the bounds are patched instead.
-            layer->patchCacheAfterRemovals(patchBounds);
-            document()->markTileDirty(coord);
         }
+
+        using namespace StrokeTiles;
+        StrokeFollower follower(document(), layerIdx, StrokeFollower::Tiles::All);
+        QVector<StrokePiece> pieces;
+        for (const auto& [tile, id] : std::as_const(hits)) {
+            pieces += follower.whole(tile, id).all();
+        }
+        addSegments(undoAction, removePieces(document(), layerIdx, pieces));
+        freeEmptyTiles(document(), pieces);
     } else {
         if (m_lassoPageIndex < 0 || m_lassoPageIndex >= document()->pageCount()) return;
         Page* page = document()->page(m_lassoPageIndex);
@@ -839,6 +889,7 @@ void EraserController::finalizeLasso()
                     layerStrokes.removeAt(i);
                 }
             }
+            std::reverse(undoAction.segments.begin(), undoAction.segments.end());  // as drawn
             layer->patchCacheAfterRemovals(patchBounds);
             document()->markPageDirty(m_lassoPageIndex);
         }
@@ -861,7 +912,7 @@ void EraserController::finalizeLassoPartial()
     // split along the polygon instead of deleted, so a stroke that merely
     // passes through the region keeps everything outside it.
     const QRectF lassoBounds = m_lassoPath.boundingRect();
-    const QVector<Target> targets = resolveTargets(lassoBounds, m_lassoPageIndex);
+    QVector<Target> targets = resolveTargets(lassoBounds, m_lassoPageIndex);
 
     // The undo entry is a diff of each touched layer against its state before
     // the cuts (same mechanism as the disc eraser), which also records every
@@ -869,7 +920,8 @@ void EraserController::finalizeLassoPartial()
     m_gestureSnapshots.clear();
 
     QVector<Target> cutTargets;
-    for (const Target& target : targets) {
+    for (qsizetype i = 0; i < targets.size(); ++i) {  // it may get longer
+        const Target target = targets[i];
         VectorLayer* layer = target.container->layer(target.layerIndex);
         if (!layer || layer->locked || layer->isEmpty()) continue;
 
@@ -891,6 +943,8 @@ void EraserController::finalizeLassoPartial()
             }
         }
         if (candidates.isEmpty()) continue;
+
+        addSharingTargets(targets, target, candidates);
 
         // No cache repair here: replaceStroke() patches the region the cut
         // changed (see VectorStroke::subtractWhere), which covers the ink that
@@ -957,6 +1011,7 @@ void EraserController::cancelGesture(bool commit)
     }
     m_gestureActive = false;
     m_gestureActions.clear();
+    m_openStrokes.clear();
     m_gestureSnapshots.clear();
     m_gesturePartial = false;
 }
@@ -966,6 +1021,7 @@ void EraserController::beginGesture()
     // A new press always starts a fresh entry: a gesture left open by a lost
     // release event must not swallow the next one.
     m_gestureActions.clear();
+    m_openStrokes.clear();
     m_gestureSnapshots.clear();
     m_gesturePartial = false;
     m_gestureActive = true;
@@ -1072,8 +1128,9 @@ void EraserController::commitGesture()
 {
     m_gestureActive = false;
 
-    const QVector<UndoAction> actions = std::move(m_gestureActions);
+    QVector<UndoAction> actions = std::move(m_gestureActions);
     m_gestureActions.clear();
+    finishOpenStrokes(actions);
 
     const QVector<LayerSnapshot> snapshots = std::move(m_gestureSnapshots);
     m_gestureSnapshots.clear();
@@ -1094,7 +1151,7 @@ void EraserController::commitGesture()
 
     if (s_undoGrouping == DocumentViewport::EraserUndoGrouping::PerGesture) {
         UndoAction merged;
-        for (const UndoAction& action : actions) {
+        for (const UndoAction& action : std::as_const(actions)) {
             // One drag can cross pages whose active layers differ, so every
             // segment carries its own layer instead of sharing the first one.
             for (UndoAction::StrokeSegment seg : action.segments) {
@@ -1114,8 +1171,13 @@ void EraserController::commitGesture()
         return;
     }
 
-    // PerStroke: one entry per erased stroke, in the order they went.
-    for (const UndoAction& action : actions) {
+    // PerStroke: one entry per erased stroke, in the order they went. On an
+    // edgeless canvas an action already is one stroke, with all its pieces.
+    for (const UndoAction& action : std::as_const(actions)) {
+        if (document() && document()->isEdgeless()) {
+            m_services.undoSink().push(action);
+            continue;
+        }
         for (const UndoAction::StrokeSegment& seg : action.segments) {
             UndoAction single;
             single.type = UndoAction::RemoveStroke;

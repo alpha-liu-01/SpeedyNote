@@ -1805,14 +1805,6 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
         #endif
     }
     
-    // Phase O1.5: Update max object extent from loaded objects
-    for (const auto& object : page->objects) {
-        int extent = static_cast<int>(qMax(object->size.width(), object->size.height()));
-        if (extent > m_maxObjectExtent) {
-            m_maxObjectExtent = extent;
-        }
-    }
-    
     Page* rawPagePtr = page.get();
     m_loadedPages[uuid] = std::move(page);
     
@@ -2038,7 +2030,9 @@ void Document::tileWasSaved(TileCoord coord)
     m_dirtyTiles.erase(coord);
     m_listChanged |= m_tileIndex.insert(coord).second;
     m_deletedTiles.erase(coord);  // it was emptied and has content again
-    m_unread.remove(tileKey(coord));
+    if (m_unread.remove(tileKey(coord)) > 0) {
+        m_reachToUpdate.insert(coord);
+    }
     // Outline cache: in-memory tile is authoritative and now saved.
     refreshLinkOutlineFor(coord);
 }
@@ -2989,6 +2983,7 @@ Page* Document::getOrCreateTile(int tx, int ty)
 
     // Mark new tile as dirty (needs saving)
     m_dirtyTiles.insert(coord);
+    m_reachToUpdate.insert(coord);
     markModified();
     
 #ifdef SPEEDYNOTE_DEBUG
@@ -3055,6 +3050,9 @@ void Document::removeTileIfEmpty(int tx, int ty)
         // Remove from memory
         m_tiles.erase(it);
         ++m_tileLoadVersion;
+        m_reachToUpdate.erase(coord);
+        m_reachSeen.insert(coord);
+        m_reach.set(coord, {});
 
         // Remove from dirty tracking (don't need to save an empty tile)
         m_dirtyTiles.erase(coord);
@@ -3080,59 +3078,96 @@ void Document::removeTileIfEmpty(int tx, int ty)
 }
 
 // =========================================================================
-// Object Extent Tracking (Phase O1.5)
+// Objects that reach into other tiles
 // =========================================================================
 
-void Document::updateMaxObjectExtent(const InsertedObject* obj)
+void Document::updateReach() const
 {
-    if (!obj) return;
-    
-    // Get the largest dimension of this object
-    int extent = static_cast<int>(qMax(obj->size.width(), obj->size.height()));
-    
-    // Update maximum if this object is larger
-    if (extent > m_maxObjectExtent) {
-        m_maxObjectExtent = extent;
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Document: Updated max object extent to" << m_maxObjectExtent;
-#endif
+    for (const TileCoord& coord : m_reachToUpdate) {
+        const auto tile = m_tiles.find(coord);
+        if (tile == m_tiles.end()) {
+            continue;
+        }
+        TileReach::Span span = TileReach::of(*tile->second);
+        if (!m_unread.isEmpty() && m_unread.contains(tileKey(coord))) {
+            // There is more in its file than was put here meanwhile
+            const TileReach::Span listed = m_reach.at(coord);
+            span = {std::max(span.left, listed.left), std::max(span.top, listed.top),
+                    std::max(span.right, listed.right), std::max(span.bottom, listed.bottom)};
+        }
+        m_reachSeen.insert(coord);
+        if (m_reach.set(coord, span) && m_reachKnown) {
+            m_listChanged = true;
+        }
+    }
+    m_reachToUpdate.clear();
+}
+
+QVector<Document::TileCoord> Document::tilesReachingInto(const QRectF& docRect) const
+{
+    updateReach();
+    constexpr qreal margin = TileReach::kMargin;
+    const QRectF rect = docRect.normalized().adjusted(-margin, -margin, margin, margin);
+    return m_reach.into(tileCoordForPoint(rect.topLeft()), tileCoordForPoint(rect.bottomRight()));
+}
+
+Document::ReachCheck Document::reachToCheck() const
+{
+    ReachCheck check;
+    check.bundlePath = m_bundlePath;
+    check.tiles = QVector<TileCoord>(m_tileIndex.cbegin(), m_tileIndex.cend());
+    if (m_reachKnown) {
+        check.newerThan = QFileInfo(NotebookFile::currentPath(m_bundlePath)).lastModified();
+    }
+    return check;
+}
+
+void Document::ReachCheck::run(const std::atomic_bool& cancelled)
+{
+    complete = true;
+    for (const TileCoord& coord : std::as_const(tiles)) {
+        if (cancelled) {
+            complete = false;
+            return;
+        }
+        QFile file(BundleSave::currentPath(
+            bundlePath, QStringLiteral("tiles/%1.json").arg(tileKey(coord))));
+        if (newerThan.isValid() && QFileInfo(file).lastModified() <= newerThan) {
+            continue;
+        }
+        if (!file.open(QIODevice::ReadOnly)) {
+            complete = complete && !file.exists();  // in use: next time
+            continue;
+        }
+        const QByteArray data = file.readAll();
+        file.close();
+        // Most tiles have only strokes, and nearly all the time goes into those
+        TileReach::Span span;
+        if (data.contains("\"objects\"")) {
+            span = TileReach::of(QJsonDocument::fromJson(data).object());
+        }
+        found[coord] = span;
     }
 }
 
-void Document::recalculateMaxObjectExtent()
+bool Document::takeReach(const ReachCheck& check)
 {
-    int newMax = 0;
-    
-    if (isEdgeless()) {
-        // Scan all loaded tiles
-        for (const auto& pair : m_tiles) {
-            Page* tile = pair.second.get();
-            for (const auto& obj : tile->objects) {
-                int extent = static_cast<int>(qMax(obj->size.width(), obj->size.height()));
-                newMax = qMax(newMax, extent);
-            }
-        }
-        
-        // Note: Evicted tiles are not scanned. This is acceptable because:
-        // - Evicted tiles will be loaded when viewport moves to them
-        // - When loaded, their objects will update maxObjectExtent via addObject
-        // - Worst case: margin is temporarily too small until tiles are loaded
-    } else {
-        // Scan loaded pages (lazy loading mode)
-        for (const auto& pair : m_loadedPages) {
-            Page* page = pair.second.get();
-            for (const auto& obj : page->objects) {
-                int extent = static_cast<int>(qMax(obj->size.width(), obj->size.height()));
-                newMax = qMax(newMax, extent);
-            }
+    if (check.bundlePath != m_bundlePath) {
+        return false;
+    }
+    bool changed = false;
+    for (const auto& [coord, span] : check.found) {
+        if (m_tileIndex.count(coord) > 0 && m_reachSeen.count(coord) == 0
+            && m_reachToUpdate.count(coord) == 0) {
+            changed |= m_reach.set(coord, span);
         }
     }
-    
-    m_maxObjectExtent = newMax;
-    
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Document: Recalculated max object extent =" << m_maxObjectExtent;
-#endif
+    if (check.complete && !m_reachKnown) {
+        m_reachKnown = true;
+        m_listChanged = true;
+    }
+    m_listChanged |= changed;
+    return changed;
 }
 
 // =========================================================================
@@ -3333,6 +3368,9 @@ QJsonObject Document::toJson() const
         if (!m_oldLayerOrder.isEmpty()) {
             obj["old_layer_order"] = QJsonArray::fromStringList(m_oldLayerOrder);
         }
+        if (m_reachKnown) {
+            obj["reach_margin"] = TileReach::kMargin;
+        }
     }
     
     // Default background settings
@@ -3448,10 +3486,14 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
         "format", "draft", "id", "name", "author", "created", "mode", "pdfs", "default_background",
         "ocr_language", "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
         "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "layers", "tile_size",
-        "old_layer_order",
+        "old_layer_order", "reach_margin",
         // Added by mainFile()
         "pages", "tiles", "deleted", Revision::kNumber, Revision::kBy, Revision::kAt};
     doc->m_unknown = UnknownFields::of(obj, kFields);
+    
+    // Without it, or with another one, "reach" in the list of tiles is of no use
+    doc->m_reachKnown = doc->mode != Mode::Edgeless
+        || obj["reach_margin"].toInt() == TileReach::kMargin;
     
     // Note: Pages are NOT loaded here - call loadPagesFromJson() separately
     // or use fromFullJson() to load everything
@@ -3507,9 +3549,6 @@ int Document::loadPagesFromJson(const QJsonArray& pagesArray)
     // enumerate.
     clearLinkOutlineCache();
 
-    // Phase O1.5: Reset max object extent when reloading pages
-    m_maxObjectExtent = 0;
-    
     m_pageOrder.reserve(pagesArray.size());
     
     int loadedCount = 0;
@@ -3522,14 +3561,6 @@ int Document::loadPagesFromJson(const QJsonArray& pagesArray)
             // We must call loadImages() to load the image files into memory.
             if (!m_bundlePath.isEmpty()) {
                 page->loadImages(m_bundlePath);
-            }
-            
-            // Phase O1.5: Update max object extent from loaded objects
-            for (const auto& object : page->objects) {
-                int extent = static_cast<int>(qMax(object->size.width(), object->size.height()));
-                if (extent > m_maxObjectExtent) {
-                    m_maxObjectExtent = extent;
-                }
             }
             
             // Use lazy loading structures
@@ -3675,6 +3706,7 @@ QVector<Document::TileCoord> Document::allKnownTileCoords() const
 void Document::markTileDirty(TileCoord coord)
 {
     m_dirtyTiles.insert(coord);
+    m_reachToUpdate.insert(coord);
     markModified();
 }
 
@@ -3835,11 +3867,6 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
                 auto object = InsertedObject::fromJson(json);
                 if (object) {
                     tieToEdgelessLayer(*tile, *object, json);
-                    // Update max object extent
-                    int extent = static_cast<int>(qMax(object->size.width(), object->size.height()));
-                    if (extent > m_maxObjectExtent) {
-                        m_maxObjectExtent = extent;
-                    }
                     tile->objects.push_back(std::move(object));
                 }
             }
@@ -3867,14 +3894,6 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
         // Phase O2 (BF.3): Load image objects from assets folder.
         // Page::fromJson() only sets imagePath; it does NOT load the actual pixmap.
         tile->loadImages(m_bundlePath, file.images);
-        
-        // Phase O1.5: Update max object extent from loaded objects
-        for (const auto& object : tile->objects) {
-            int extent = static_cast<int>(qMax(object->size.width(), object->size.height()));
-            if (extent > m_maxObjectExtent) {
-                m_maxObjectExtent = extent;
-            }
-        }
         
         applyOcrSidecar(tile.get(), file.ocr);
         return tile;
@@ -3925,6 +3944,7 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
     Page* rawTilePtr = tile.get();
     m_tiles[coord] = std::move(tile);
     ++m_tileLoadVersion;
+    m_reachToUpdate.insert(coord);
     materializeOcrTextObjects(rawTilePtr);
 
 #ifdef SPEEDYNOTE_DEBUG
@@ -4021,6 +4041,7 @@ bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
             tile->deleted = earlier->deleted;
             ++m_tileLoadVersion;
             m_unread.remove(key);
+            m_reachToUpdate.insert(coord);
             return true;
         }
     }
@@ -4056,6 +4077,7 @@ void Document::evictTile(TileCoord coord)
     }
     
     // Remove from memory
+    updateReach();
     m_tiles.erase(it);
     ++m_tileLoadVersion;
 
@@ -4981,6 +5003,9 @@ QJsonObject Document::mainFile(const std::set<TileCoord>& tiles)
             keys.insert(key);
             QJsonObject entry = m_tileUnknown.value(key);
             entry[QStringLiteral("id")] = key;
+            if (const TileReach::Span span = m_reach.at(coord); m_reachKnown && !span.isNull()) {
+                entry[QStringLiteral("reach")] = span.toJson();
+            }
             list.append(entry);
         }
         json[QStringLiteral("tiles")] = list;
@@ -5050,7 +5075,10 @@ void Document::readLists(const QJsonObject& json)
                 continue;
             }
             m_tileIndex.insert(coord);
-            static constexpr const char* kFields[] = {"id"};
+            if (m_reachKnown) {
+                m_reach.set(coord, TileReach::Span::fromJson(entry.value(QStringLiteral("reach")).toArray()));
+            }
+            static constexpr const char* kFields[] = {"id", "reach"};
             if (const QJsonObject unknown = UnknownFields::of(entry, kFields); !unknown.isEmpty()) {
                 m_tileUnknown.insert(key, unknown);
             }
@@ -5501,6 +5529,7 @@ bool Document::saveBundle(const QString& path, bool finalize)
     // ========== MAIN FILE ==========
     // Only if it changed: it has a line for each page, and between devices that
     // share the notebook it is the file that both would change.
+    updateReach();
     const QJsonObject header = toJson();
     const bool writeMain = newPlace || m_oldFormat || m_listChanged || header != m_writtenHeader;
 #ifdef SPEEDYNOTE_DEBUG
@@ -5791,6 +5820,7 @@ void Document::takeInUnlistedFiles()
             // once was dropped from the list, but its file stayed.
             if (m_tileIndex.insert(coord).second) {
                 m_listChanged = true;
+                m_reachKnown = false;  // of this one
                 qInfo() << "Recovered tile" << file << "of" << m_bundlePath;
             }
         }

@@ -43,6 +43,7 @@ enum class TouchGestureMode {
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentLoader.h"
+#include "../viewport/TileReachReader.h"
 #include "../viewport/ContentResidency.h"
 #include "../viewport/ObjectLocator.h"
 #include "../viewport/tools/SelectionHandles.h"
@@ -117,6 +118,7 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
+    friend class EdgelessBorderTests;
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
@@ -2910,6 +2912,7 @@ private:
     QString m_whyCpu;                           ///< If it should have been the GPU
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.
     std::unique_ptr<ContentLoader> m_loader;
+    TileReachReader m_reachReader{[this] { update(); }};
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
     QRectF m_lastView;                          ///< The same, also within a gesture
     QPair<int, int> m_lastPages{0, -1};         ///< First and last page of that

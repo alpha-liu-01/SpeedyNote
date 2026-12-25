@@ -952,7 +952,12 @@ VectorStroke scalingStroke(QPointF from, QPointF to)
     return stroke;
 }
 
-enum class Kind { Paged, Pdf, Edgeless };
+enum class Kind { Paged, Pdf, Edgeless, EdgelessWide };
+
+bool isEdgeless(Kind k)
+{
+    return k == Kind::Edgeless || k == Kind::EdgelessWide;
+}
 
 const char* kindName(Kind k)
 {
@@ -960,6 +965,7 @@ const char* kindName(Kind k)
     case Kind::Paged: return "paged";
     case Kind::Pdf: return "pdf";
     case Kind::Edgeless: return "edgeless";
+    case Kind::EdgelessWide: return "edgeless-wide";
     }
     return "?";
 }
@@ -1006,6 +1012,17 @@ QString buildScalingNotebook(const QString& root, Kind kind, int n)
         for (int i = 0; i < n; ++i) {
             Page* tile = doc->getOrCreateTile(i, 0);
             tile->activeLayer()->addStroke(scalingStroke(QPointF(100, 300), QPointF(900, 360)));
+        }
+        if (kind == Kind::EdgelessWide) {
+            // Seen in every step, and must not make other tiles be looked at
+            auto wide = std::make_unique<ImageObject>();
+            QPixmap picture(200, 2);
+            picture.fill(QColor(200, 220, 240));
+            wide->setPixmap(picture);
+            wide->position = QPointF(500, 500);
+            wide->size = QSizeF(20000, 200);
+            doc->getTile(0, 0)->addObject(std::move(wide));
+            doc->markTileDirty({0, 0});
         }
     }
     if (!doc->saveBundle(bundle)) {
@@ -1077,7 +1094,7 @@ int runScaling(const QString& outDir, const QString& label)
 
     // results[kind][op][n] = median ms
     QJsonObject results;
-    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {
+    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless, Kind::EdgelessWide}) {
         QJsonObject perKind;
         for (int n : sizes) {
             QElapsedTimer build;
@@ -1100,7 +1117,7 @@ int runScaling(const QString& outDir, const QString& label)
                     out << "scaling: could not open " << bundle << Qt::endl;
                     return 3;
                 }
-                const bool edgeless = kind == Kind::Edgeless;
+                const bool edgeless = isEdgeless(kind);
 
                 auto vp = std::make_unique<DocumentViewport>();
                 Recorder rec(vp.get());
@@ -1277,7 +1294,7 @@ int runScaling(const QString& outDir, const QString& label)
       << " stays within 10% of N=" << nMin << " plus 2 ms or KB; open_document may grow (small"
       << " O(N) read allowed). Owner: R1 viewport, N1 document layer, S1 format.\n";
     QJsonObject verdicts;
-    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {
+    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless, Kind::EdgelessWide}) {
         const QJsonObject perKind = results[QString::fromLatin1(kindName(kind))].toObject();
         s << "\n### " << kindName(kind) << "\n\n| Operation | Owner |";
         for (int n : sizes) s << " N=" << n << " |";

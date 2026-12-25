@@ -91,6 +91,9 @@ public:
     bool dropSelectionSilently();
     /// A drag, resize or text box creation is in progress.
     bool gestureInFlight() const { return m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject; }
+    /// Edgeless: while objects are dragged or resized, they may reach into other
+    /// tiles than before. Called for every frame.
+    void noteChangingObjects() const;
     /// Object the pending right-press landed on, or empty.
     const QString& contextMenuObjectId() const { return m_contextMenuObjectId; }
     void clearContextMenuObjectId() { m_contextMenuObjectId.clear(); }
@@ -834,5 +837,6 @@ private:
     friend class GpuGoldenTests;
     friend class GpuHostTests;
     friend class ToolControllerTests;
+    friend class EdgelessBorderTests;
     friend class ObjectLocatorTests;
 };

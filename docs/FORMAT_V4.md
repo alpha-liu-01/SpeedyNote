@@ -75,8 +75,9 @@ change the same file. That is also why nothing in here may depend on when the la
 | `name`, `author`, `created` | |
 | `mode` | `paged` or `edgeless` |
 | `pages` | Paged: the pages in their order, see below |
-| `tiles` | Edgeless: `[{"id": "0,0"}, …]` for each tile with content |
+| `tiles` | Edgeless: `[{"id": "0,0"}, …]` for each tile with content. Maybe with `reach`, see [Tiles](#tiles) |
 | `tile_size` | Edgeless: `1024` |
+| `reach_margin` | Edgeless: `100`, if `reach` can be relied on |
 | `layers` | Edgeless: `id`, `name`, `visible`, `opacity`, `locked`; the lowest first |
 | `pdfs` | PDFs used as background, see below |
 | `default_background` | For new pages: `type` (`none`, `pdf`, `custom`, `grid`, `lines`), `color`, `grid_color`, `grid_spacing`, `line_spacing`, `page_width`, `page_height` |
@@ -137,7 +138,20 @@ There are no absolute paths in a notebook: those are different on each device.
 ## Tiles
 
 A tile covers `tile_size` × `tile_size` units. Tile `x,y` starts at (`x` · `tile_size`,
-`y` · `tile_size`); positions in it are relative to that point. Content may reach over the edge.
+`y` · `tile_size`); positions in it are relative to that point.
+
+**Strokes** are cut at the edges, see [below](#strokes-across-tiles). Only their thickness reaches over.
+
+**Objects** aren't: one belongs to the tile its corner is in, and may cover many others. So that a
+program can draw a part of the canvas without reading every tile, the main file says how far the
+objects of a tile reach: `{"id": "0,0", "reach": [0, 0, 3, 1]}` means up to 3 tiles further to the
+right and 1 further down (the order is left, up, right, down). It is about the rectangle of an object
+after turning it by `rotation`. A tile whose objects stick out by no more than `reach_margin` units on
+any side has no `reach`.
+
+If `reach_margin` is missing or isn't 100, `reach` means nothing and has to be worked out from the
+tiles. Also, tile files that are newer than the main file may reach further than it says: they are
+written first. Who changes objects without updating `reach` has to remove `reach_margin`.
 
 A tile has `layers` with only `id` and `strokes`, and leaves out those without strokes; the rest is in
 the main file. It also has `objects`, `assets`, `deleted`, `rev`, `modified_by` and `modified_at` like
@@ -153,6 +167,23 @@ file may be older than the tile.
 
 `p` is the pressure from 0 to 1, and `t` a time in milliseconds, which may be missing. `thickness` is
 the width at full pressure. Erasing a part of a stroke replaces it with new strokes.
+
+### Strokes across tiles
+
+In an edgeless notebook, a stroke is stored in pieces, one in each tile it passes through. Each piece
+is a stroke with its own `id`. The line that crosses the edge is in both: the last two points of one
+piece are the first two of the next. If that line passes through further tiles without having a point
+there, each of them has a piece with just this line.
+
+`joint_end` of a piece and `joint_start` of the next are the same id, made for this one cut. Pieces
+belong together if they share that id **and** the two points, and have the same colour and thickness.
+(The id alone isn't enough: a layer may have been copied.) Joined, a stroke has the points of the first
+piece, and of every other piece those from the third on.
+
+- Who changes one piece changes all of them, or removes the joints.
+- If a part is erased, what is left of the first line of a piece keeps `joint_start`, and what is left
+  of the last line keeps `joint_end`. Pieces that share the line are cut in the same places.
+- Pieces from before version 4 have no joints. They are recognised by the two points alone.
 
 ## Objects
 

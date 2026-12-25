@@ -1125,6 +1125,7 @@ void ObjectSelectController::cancelObjectPointerGesture()
         }
     }
 
+    noteChangingObjects();  // back to where they were
     m_isDraggingObjects = false;
     m_isCreatingTextBox = false;
     m_isResizingObject = false;
@@ -1260,6 +1261,19 @@ void ObjectSelectController::updateObjectDrag(const QPointF& totalDelta)
         m_services.requestRepaint();
     }
     // If throttled, the final position will be rendered on pointer release.
+}
+
+void ObjectSelectController::noteChangingObjects() const
+{
+    if ((!m_isDraggingObjects && !m_isResizingObject) || !document() || !document()->isEdgeless()) {
+        return;
+    }
+    for (const InsertedObject* obj : m_selectedObjects) {
+        if (const ObjectLocator::Location located =
+                obj ? m_services.objectLocator().locate(obj) : ObjectLocator::Location()) {
+            document()->noteObjectsChanged(located.tile);
+        }
+    }
 }
 
 void ObjectSelectController::moveSelectedObjects(const QPointF& delta)
@@ -2149,7 +2163,6 @@ void ObjectSelectController::insertPreparedImage(const QImage& image,
         document()->markPageDirty(m_services.currentPage());
     }
 
-    document()->updateMaxObjectExtent(rawPtr);
     const qint64 modelMs = timer.elapsed();
 
     m_host.pushObjectInsertUndo(rawPtr, m_services.currentPage(), insertedTileCoord);
@@ -2399,8 +2412,6 @@ void ObjectSelectController::deleteSelectedObjects()
         }
     }
     
-    // Recalculate max object extent (removed object might have been largest)
-    document()->recalculateMaxObjectExtent();
     
     // Clear selection (objects are now deleted, pointers are invalid)
     m_selectedObjects.clear();
@@ -2685,8 +2696,6 @@ void ObjectSelectController::pasteObjects()
             touchedPages.insert(m_services.currentPage());
         }
         
-        // Update max object extent
-        document()->updateMaxObjectExtent(rawPtr);
         
         // Create undo entry for this pasted object
         m_host.pushObjectInsertUndo(rawPtr, m_services.currentPage(), insertedTileCoord);

@@ -1127,7 +1127,9 @@ private:
             plainPaper(page);
         }
         if (edgeless) {
-            s.doc->recalculateMaxObjectExtent();
+            for (const Document::TileCoord& tile : s.doc->allLoadedTileCoords()) {
+                s.doc->noteObjectsChanged(tile);
+            }
         }
         s.view = makeView(s.doc.get());
         s.view->setZoomLevel(zoom);

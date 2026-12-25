@@ -18,6 +18,7 @@
 #include "../../core/Page.h"
 #include "../../layers/VectorLayer.h"
 
+#include <QLineF>
 #include <QRegion>
 #include <QTransform>
 #include <QUuid>
@@ -391,8 +392,8 @@ void PenController::finishStroke()
 void PenController::finishStrokeEdgeless()
 {
     // In edgeless mode, stroke points are in DOCUMENT coordinates.
-    // We split the stroke at tile boundaries so each segment is stored in its home tile.
-    // This allows the stroke cache to work per-tile while strokes can span multiple tiles.
+    // StrokeTiles cuts the stroke at the borders of tiles, so that the stroke
+    // cache can work per tile.
     
     if (m_currentStroke.points.isEmpty()) {
         m_isDrawing = false;
@@ -401,76 +402,8 @@ void PenController::finishStrokeEdgeless()
         return;
     }
     
-    // ========== STROKE SPLITTING AT TILE BOUNDARIES ==========
-    // Strategy: Walk through all points, group consecutive points by tile.
-    // Split stroke into tile segments using the common helper
-    // (handles boundary crossings with overlapping points for visual continuity)
-    QVector<StrokeTiles::TileSegment> segments = StrokeTiles::splitIntoTileSegments(document(), m_currentStroke.points);
-    
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Edgeless: Stroke split into" << segments.size() << "segments";
-#endif
-    
-    // ========== ADD EACH SEGMENT TO ITS TILE ==========
-    QVector<QPair<Document::TileCoord, VectorStroke>> addedStrokes;  // For undo
-    
-    for (const StrokeTiles::TileSegment& seg : segments) {
-        // Get or create tile
-        Page* tile = document()->getOrCreateTile(seg.coord.first, seg.coord.second);
-        if (!tile) continue;
-        
-        // Ensure tile has enough layers
-        while (tile->layerCount() <= m_services.edgelessActiveLayer()) {
-            tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-        }
-        
-        VectorLayer* layer = tile->layer(m_services.edgelessActiveLayer());
-        if (!layer) continue;
-        
-        // Create local stroke (convert from document coords to tile-local)
-        VectorStroke localStroke = m_currentStroke;  // Copy base properties (color, width, etc.)
-        localStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New unique ID for each segment
-        localStroke.points.clear();
-        
-        QPointF tileOrigin(seg.coord.first * Document::EDGELESS_TILE_SIZE,
-                           seg.coord.second * Document::EDGELESS_TILE_SIZE);
-        
-        for (const StrokePoint& pt : seg.points) {
-            StrokePoint localPt = pt;
-            localPt.pos -= tileOrigin;
-            localStroke.points.append(localPt);
-        }
-        localStroke.updateBoundingBox();
-        
-        // Add to tile's layer (addStroke handles cache update incrementally)
-        layer->addStroke(localStroke);
-        
-        // Mark tile as dirty for persistence (Phase E5)
-        document()->markTileDirty(seg.coord);
-        
-        addedStrokes.append({seg.coord, localStroke});
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "  -> Tile" << seg.coord.first << "," << seg.coord.second
-                 << "points:" << localStroke.points.size();
-#endif
-    }
-    
-    if (!addedStrokes.isEmpty()) {
-        UndoAction undoAction;
-        undoAction.type = UndoAction::AddStroke;
-        undoAction.layerIndex = m_services.edgelessActiveLayer();
-        for (const auto& pair : addedStrokes) {
-            UndoAction::StrokeSegment seg;
-            seg.tileCoord = pair.first;
-            seg.stroke = pair.second;
-            undoAction.segments.append(seg);
-            m_services.markOcrDirtyTile(pair.first);
-        }
-        m_services.undoSink().push(undoAction);
-        m_services.notify(ViewportEvent::StrokesChanged);
-    }
-    
+    addEdgelessStroke(m_currentStroke);
+
     // Clear stroke state
     m_currentStroke = VectorStroke();
     m_isDrawing = false;
@@ -481,6 +414,25 @@ void PenController::finishStrokeEdgeless()
     m_services.requestRepaint();
     
     m_services.notify(ViewportEvent::DocumentModified);
+}
+
+void PenController::addEdgelessStroke(const VectorStroke& stroke)
+{
+    UndoAction undoAction;
+    undoAction.type = UndoAction::AddStroke;
+    undoAction.layerIndex = m_services.edgelessActiveLayer();
+    const auto pieces = StrokeTiles::addToEdgelessTiles(document(), stroke, undoAction.layerIndex);
+    for (const auto& [tile, piece] : pieces) {
+        UndoAction::StrokeSegment segment;
+        segment.tileCoord = tile;
+        segment.stroke = piece;
+        undoAction.segments.append(segment);
+        m_services.markOcrDirtyTile(tile);
+    }
+    if (!pieces.isEmpty()) {
+        m_services.undoSink().push(undoAction);
+        m_services.notify(ViewportEvent::StrokesChanged);
+    }
 }
 
 void PenController::createStraightLineStroke(const QPointF& start, const QPointF& end)
@@ -523,121 +475,19 @@ void PenController::createStraightLineStroke(const QPointF& start, const QPointF
     stroke.updateBoundingBox();
     
     if (document()->isEdgeless()) {
-        // ========== EDGELESS MODE: Handle tile splitting ==========
-        // A straight line may cross multiple tiles. We use a simplified approach:
-        // Find all tiles the line passes through and add the appropriate segment.
-        
-        Document::TileCoord startTile = document()->tileCoordForPoint(start);
-        Document::TileCoord endTile = document()->tileCoordForPoint(end);
-        
-        if (startTile == endTile) {
-            // Simple case: line is within one tile
-            Page* tile = document()->getOrCreateTile(startTile.first, startTile.second);
-            if (!tile) return;
-            
-            // Ensure tile has enough layers
-            while (tile->layerCount() <= m_services.edgelessActiveLayer()) {
-                tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-            }
-            
-            VectorLayer* layer = tile->layer(m_services.edgelessActiveLayer());
-            if (!layer) return;
-            
-            // Convert to tile-local coordinates
-            QPointF tileOrigin(startTile.first * Document::EDGELESS_TILE_SIZE,
-                               startTile.second * Document::EDGELESS_TILE_SIZE);
-            VectorStroke localStroke = stroke;
-            localStroke.points[0].pos -= tileOrigin;
-            localStroke.points[1].pos -= tileOrigin;
-            localStroke.updateBoundingBox();
-            
-            layer->addStroke(localStroke);
-            document()->markTileDirty(startTile);
-            
-            {
-                UndoAction undoAction;
-                undoAction.type = UndoAction::AddStroke;
-                undoAction.layerIndex = m_services.edgelessActiveLayer();
-                UndoAction::StrokeSegment seg;
-                seg.tileCoord = startTile;
-                seg.stroke = localStroke;
-                undoAction.segments.append(seg);
-                m_services.markOcrDirtyTile(startTile);
-                m_services.undoSink().push(undoAction);
-                m_services.notify(ViewportEvent::StrokesChanged);
-            }
-        } else {
-            // Line crosses tile boundaries - sample points along the line
-            // and split at tile boundaries (same algorithm as freehand strokes)
-            
-            // Generate intermediate points along the line
-            qreal lineLength = std::sqrt(std::pow(end.x() - start.x(), 2) + 
-                                         std::pow(end.y() - start.y(), 2));
-            int numPoints = qMax(2, static_cast<int>(lineLength / 10.0));  // ~10px spacing
-            
-            QVector<StrokePoint> linePoints;
+        if (document()->tileCoordForPoint(start) != document()->tileCoordForPoint(end)) {
+            // With points along it, so that each piece stays near its tile
+            const QLineF line(start, end);
+            const int numPoints = qMax(2, static_cast<int>(line.length() / 10.0));
+            stroke.points.clear();
             for (int i = 0; i <= numPoints; ++i) {
-                qreal t = static_cast<qreal>(i) / numPoints;
-                StrokePoint pt;
-                pt.pos = start + t * (end - start);
-                pt.pressure = 1.0;
-                linePoints.append(pt);
-            }
-            
-            // Split at tile boundaries using the common helper
-            // (handles boundary crossings with overlapping points for visual continuity)
-            QVector<StrokeTiles::TileSegment> segments = StrokeTiles::splitIntoTileSegments(document(), linePoints);
-            
-            // Add each segment to its tile
-            QVector<QPair<Document::TileCoord, VectorStroke>> addedStrokes;
-            
-            for (const StrokeTiles::TileSegment& seg : segments) {
-                Page* tile = document()->getOrCreateTile(seg.coord.first, seg.coord.second);
-                if (!tile) continue;
-                
-                while (tile->layerCount() <= m_services.edgelessActiveLayer()) {
-                    tile->addLayer(QString("Layer %1").arg(tile->layerCount() + 1));
-                }
-                
-                VectorLayer* layer = tile->layer(m_services.edgelessActiveLayer());
-                if (!layer) continue;
-                
-                VectorStroke localStroke;
-                localStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-                localStroke.color = strokeColor;
-                localStroke.baseThickness = strokeThickness;
-                
-                QPointF tileOrigin(seg.coord.first * Document::EDGELESS_TILE_SIZE,
-                                   seg.coord.second * Document::EDGELESS_TILE_SIZE);
-                
-                for (const StrokePoint& pt : seg.points) {
-                    StrokePoint localPt = pt;
-                    localPt.pos -= tileOrigin;
-                    localStroke.points.append(localPt);
-                }
-                localStroke.updateBoundingBox();
-                
-                layer->addStroke(localStroke);
-                document()->markTileDirty(seg.coord);
-                
-                addedStrokes.append({seg.coord, localStroke});
-            }
-            
-            if (!addedStrokes.isEmpty()) {
-                UndoAction undoAction;
-                undoAction.type = UndoAction::AddStroke;
-                undoAction.layerIndex = m_services.edgelessActiveLayer();
-                for (const auto& pair : addedStrokes) {
-                    UndoAction::StrokeSegment seg;
-                    seg.tileCoord = pair.first;
-                    seg.stroke = pair.second;
-                    undoAction.segments.append(seg);
-                    m_services.markOcrDirtyTile(pair.first);
-                }
-                m_services.undoSink().push(undoAction);
-                m_services.notify(ViewportEvent::StrokesChanged);
+                StrokePoint point;
+                point.pos = line.pointAt(static_cast<qreal>(i) / numPoints);
+                point.pressure = 1.0;
+                stroke.points.append(point);
             }
         }
+        addEdgelessStroke(stroke);
     } else {
         // ========== PAGED MODE: Add directly to page ==========
         if (m_straightLinePageIndex < 0 || m_straightLinePageIndex >= document()->pageCount()) {

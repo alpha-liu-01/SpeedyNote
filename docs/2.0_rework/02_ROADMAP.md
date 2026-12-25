@@ -120,7 +120,7 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 - **E1**: complete PDF export. Text boxes and all other objects are in the PDF (#383, done), and
   edgeless notebooks can be exported too (#398, to do).
 - **Edgeless canvases across tile borders**: a line that crosses a border is one line for the
-  eraser and the lasso, and large objects are always drawn.
+  eraser and the lasso, and large objects are always drawn (done).
 - **E2**: better stroke outlines.
 - **U0 runs in parallel**: what replaces today's UI ([list](09_UI_LIST.md)), then mockups. It
   needs the maintainer more than code, and it is what would hold up beta1.

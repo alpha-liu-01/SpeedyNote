@@ -64,6 +64,7 @@ public:
             {"objects: a removed object leaves selection and hover", testObjectRelease},
             {"objects: removing pages again drops the selection", testObjectPageRedo},
             {"lasso: strokes in tiles that were unloaded since", testLassoUnloadedTiles},
+            {"lasso: undo keeps the order of the strokes", testLassoUndoOrder},
             {"text boxes: a fresh controller has the viewport's dark mode", testTextBoxDarkMode},
             {"text boxes: the box being edited is left out of its page", testTextBoxSuppressed},
             {"text boxes: editor signals stop when the controller goes", testTextBoxDisconnect},
@@ -951,6 +952,46 @@ private:
                 check(count(*doc) == 2, "and undo brings both back");
             }
             view.setDocument(nullptr);
+        }
+        return true;
+    }
+
+    static bool testLassoUndoOrder()
+    {
+        enum { Delete, Move, Erase };
+        for (const int what : {Delete, Move, Erase}) {
+            Fixture f;
+            const QStringList ids{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")};
+            for (const QString& id : ids) {
+                VectorStroke stroke = line(QPointF(100, 100), QPointF(300, 120));
+                stroke.id = id;
+                f.layer()->addStroke(stroke);
+            }
+            const QPolygonF around({QPointF(50, 50), QPointF(400, 50), QPointF(400, 200), QPointF(50, 200)});
+            if (what == Erase) {
+                EraserController& eraser = *f.view->m_eraserTool;
+                eraser.setMode(DocumentViewport::EraserMode::Lasso);
+                eraser.m_lassoPageIndex = 0;
+                eraser.m_lassoPath = around;
+                eraser.finalizeLasso();
+            } else {
+                LassoController& lasso = *f.view->m_lassoTool;
+                lasso.m_lassoSelection.sourcePageIndex = 0;
+                lasso.m_lassoPath = around;
+                lasso.finalizeLassoSelection();
+                if (what == Delete) {
+                    lasso.deleteSelection();
+                } else {
+                    lasso.m_lassoSelection.offset = QPointF(40, 40);
+                    lasso.applySelectionTransform();
+                }
+            }
+            f.view->undo();
+            QStringList after;
+            for (const VectorStroke& stroke : f.layer()->strokes()) {
+                after << stroke.id;
+            }
+            check(after == ids, QStringLiteral("%1: %2").arg(what).arg(after.join(QLatin1Char(' '))));
         }
         return true;
     }

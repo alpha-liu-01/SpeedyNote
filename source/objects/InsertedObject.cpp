@@ -14,6 +14,7 @@
 #include "../core/BundleAssets.h"
 #include "../core/UnknownFields.h"
 
+#include <QTransform>
 #include <QJsonArray>
 
 #include <atomic>
@@ -94,6 +95,19 @@ void InsertedObject::loadFromJson(const QJsonObject& obj)
     if (id.isEmpty()) {
         id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
+}
+
+QRectF InsertedObject::turned(const QRectF& rect, qreal degrees)
+{
+    if (degrees == 0.0) {
+        return rect;
+    }
+    const QPointF centre = rect.center();
+    QTransform transform;
+    transform.translate(centre.x(), centre.y());
+    transform.rotate(degrees);
+    transform.translate(-centre.x(), -centre.y());
+    return transform.mapRect(rect);
 }
 
 bool InsertedObject::containsPoint(const QPointF& pt) const

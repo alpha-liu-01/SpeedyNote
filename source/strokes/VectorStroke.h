@@ -7,6 +7,7 @@
 // Extracted from VectorCanvas.h for modularity
 // ============================================================================
 
+#include "StrokeJoints.h"
 #include "StrokePoint.h"
 #include "../core/UnknownFields.h"
 
@@ -44,6 +45,8 @@ struct VectorStroke {
     /// What a newer version stored with the stroke. Pieces and copies have it
     /// too. Usually empty, which takes a pointer.
     QJsonObject unknown;
+    /// Edgeless canvas: which other pieces belong to the same stroke.
+    StrokeJoints joints;
     
     /**
      * @brief Default constructor.
@@ -421,6 +424,10 @@ struct VectorStroke {
             VectorStroke fragment = *this;
             fragment.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
             fragment.points.clear();
+            // What is left of the points across a joint still leads to the piece
+            // behind it, which was cut in the same place.
+            fragment.joints = joints.kept(run.first().segment == 0,
+                                          run.last().segment == points.size() - 2);
             
             bool haveLast = false;
             for (const Piece& piece : run) {
@@ -505,6 +512,12 @@ struct VectorStroke {
         obj["id"] = id;
         obj["color"] = color.name(QColor::HexArgb);
         obj["thickness"] = baseThickness;
+        if (const QString joint = joints.start(); !joint.isEmpty()) {
+            obj["joint_start"] = joint;
+        }
+        if (const QString joint = joints.end(); !joint.isEmpty()) {
+            obj["joint_end"] = joint;
+        }
         QJsonArray pointsArray;
         for (const auto& pt : points) {
             pointsArray.append(pt.toJson());
@@ -535,8 +548,11 @@ struct VectorStroke {
         // Counting is enough to see that there is nothing else, for nearly every stroke
         if (obj.size() != !id.isUndefined() + !color.isUndefined()
                               + !thickness.isUndefined() + !points.isUndefined()) {
-            static constexpr const char* kFields[] = {"id", "color", "thickness", "points"};
+            static constexpr const char* kFields[] = {"id", "color", "thickness", "points",
+                                                      "joint_start", "joint_end"};
             stroke.unknown = UnknownFields::of(obj, kFields);
+            stroke.joints = StrokeJoints(obj[QLatin1String("joint_start")].toString(),
+                                         obj[QLatin1String("joint_end")].toString());
         }
         
         // Generate UUID if missing (for backwards compatibility)

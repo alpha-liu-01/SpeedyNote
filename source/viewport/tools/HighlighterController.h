@@ -472,7 +472,7 @@ private:
      * @return The created annotation, or nullptr on failure.
      *
      * The annotation's `position`/`size` become the region's bounding box, so
-     * Document::maxObjectExtent() covers a highlight that spans several
+     * Document::tilesReachingInto() covers a highlight that spans several
      * edgeless tiles, and the icon becomes a badge beside the mark. The
      * description is auto-derived from the selected text and therefore leaves
      * `descriptionUserEdited` false.

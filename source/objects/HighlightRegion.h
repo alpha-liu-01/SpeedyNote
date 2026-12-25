@@ -176,8 +176,8 @@ struct HighlightRegion {
      * Relative to the owning object's `position`, like every other
      * InsertedObject's geometry. Moving the annotation is then a single
      * `position` change with no per-rect fixups, and the object's `size` is the
-     * union of these rects so the edgeless tile margin
-     * (Document::maxObjectExtent) covers a highlight that spans several tiles.
+     * union of these rects so
+     * Document::tilesReachingInto() covers a highlight that spans several tiles.
      */
     QVector<QRectF> rects;
 

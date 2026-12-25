@@ -25,4 +25,15 @@ struct CanvasContainer {
     QPointF originDoc;                 ///< Top-left in document coordinates
     QSizeF size;                       ///< Layout size (pages) or tile size
     Page* content = nullptr;           ///< Resolved by the scene build; null for an empty tile
+
+    static CanvasContainer ofTile(Document::TileCoord tile)
+    {
+        constexpr qreal size = Document::EDGELESS_TILE_SIZE;
+        CanvasContainer c;
+        c.kind = Kind::Tile;
+        c.tile = tile;
+        c.originDoc = QPointF(tile.first * size, tile.second * size);
+        c.size = QSizeF(size, size);
+        return c;
+    }
 };

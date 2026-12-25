@@ -21,6 +21,7 @@
 
 #include <QUuid>
 
+#include <algorithm>
 #include <cmath>
 
 // Shared by every viewport
@@ -368,6 +369,23 @@ void LassoController::paste()
     m_services.notify(ViewportEvent::DocumentModified);
 }
 
+namespace {
+
+QVector<UndoAction::StrokeSegment> undoSegments(const QVector<StrokeTiles::StrokePiece>& pieces)
+{
+    QVector<UndoAction::StrokeSegment> segments;
+    segments.reserve(pieces.size());
+    for (const StrokeTiles::StrokePiece& piece : pieces) {
+        UndoAction::StrokeSegment segment;
+        segment.tileCoord = piece.tile;
+        segment.stroke = piece.stroke;
+        segments.append(segment);
+    }
+    return segments;
+}
+
+} // namespace
+
 void LassoController::deleteSelection()
 {
     if (!m_lassoSelection.isValid() || !document()) {
@@ -379,32 +397,10 @@ void LassoController::deleteSelection()
     undoAction.layerIndex = m_lassoSelection.sourceLayerIndex;
 
     if (document()->isEdgeless()) {
-        for (const auto& coord : std::as_const(m_lassoSelection.sourceTiles)) {
-            Page* tile = document()->getTile(coord.first, coord.second);
-            if (!tile || m_lassoSelection.sourceLayerIndex >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(m_lassoSelection.sourceLayerIndex);
-            if (!layer) continue;
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            bool modified = false;
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                for (const VectorStroke& selectedStroke : m_lassoSelection.selectedStrokes) {
-                    if (layerStrokes[i].id == selectedStroke.id) {
-                        UndoAction::StrokeSegment seg;
-                        seg.tileCoord = coord;
-                        seg.stroke = layerStrokes[i];
-                        undoAction.segments.append(seg);
-                        layerStrokes.removeAt(i);
-                        modified = true;
-                        break;
-                    }
-                }
-            }
-            if (modified) {
-                layer->invalidateStrokeCache();
-                document()->markTileDirty(coord);
-            }
-        }
+        const auto removed = StrokeTiles::removePieces(
+            document(), m_lassoSelection.sourceLayerIndex, m_lassoSelection.pieces);
+        undoAction.segments = undoSegments(removed);
+        StrokeTiles::freeEmptyTiles(document(), removed);
     } else {
         int srcPage = m_lassoSelection.sourcePageIndex;
         if (srcPage < 0 || srcPage >= document()->pageCount()) return;
@@ -426,6 +422,7 @@ void LassoController::deleteSelection()
                 }
             }
         }
+        std::reverse(undoAction.segments.begin(), undoAction.segments.end());  // as drawn
         layer->invalidateStrokeCache();
         if (!undoAction.segments.isEmpty())
             document()->markPageDirty(srcPage);
@@ -492,7 +489,11 @@ void LassoController::recolorSelection(const QColor& newColor)
     };
 
     if (document()->isEdgeless()) {
-        for (const auto& coord : std::as_const(m_lassoSelection.sourceTiles)) {
+        QSet<Document::TileCoord> tiles;
+        for (const StrokeTiles::StrokePiece& piece : std::as_const(m_lassoSelection.pieces)) {
+            tiles.insert(piece.tile);
+        }
+        for (const auto& coord : std::as_const(tiles)) {
             Page* tile = document()->getTile(coord.first, coord.second);
             if (!tile || action.layerIndex >= tile->layerCount()) continue;
             if (applyToLayer(tile->layer(action.layerIndex), -1, coord))
@@ -625,6 +626,8 @@ void LassoController::finalizeLassoSelection()
             lassoBounds.adjusted(-StrokeTiles::kEdgelessStrokeMargin, -StrokeTiles::kEdgelessStrokeMargin,
                                  StrokeTiles::kEdgelessStrokeMargin, StrokeTiles::kEdgelessStrokeMargin));
         
+        StrokeTiles::StrokeFollower follower(document(), m_lassoSelection.sourceLayerIndex,
+                                             StrokeTiles::StrokeFollower::Tiles::All);
         for (const auto& coord : tiles) {
             Page* tile = document()->getTile(coord.first, coord.second);
             if (!tile || m_services.edgelessActiveLayer() >= tile->layerCount()) continue;
@@ -653,11 +656,11 @@ void LassoController::finalizeLassoSelection()
                 docStroke.updateBoundingBox();
                 
                 if (StrokeTiles::intersectsLasso(docStroke, m_lassoPath)) {
-                    // Store the document-coordinate version for rendering
-                    m_lassoSelection.selectedStrokes.append(docStroke);
-                    m_lassoSelection.originalIndices.append(i);
-                    if (!m_lassoSelection.sourceTiles.contains(coord)) {
-                        m_lassoSelection.sourceTiles.append(coord);
+                    // All of it, also where it goes on in other tiles
+                    const StrokeTiles::WholeStroke whole = follower.whole(coord, stroke.id);
+                    if (!whole.isEmpty()) {
+                        m_lassoSelection.selectedStrokes.append(whole.joined());
+                        m_lassoSelection.pieces += whole.all();
                     }
                 }
             }
@@ -698,7 +701,6 @@ void LassoController::finalizeLassoSelection()
             
             if (StrokeTiles::intersectsLasso(stroke, m_lassoPath)) {
                 m_lassoSelection.selectedStrokes.append(stroke);
-                m_lassoSelection.originalIndices.append(i);
             }
         }
     }
@@ -1197,28 +1199,9 @@ void LassoController::applySelectionTransform()
 
     if (document()->isEdgeless()) {
         // ========== EDGELESS MODE ==========
-        for (const auto& coord : std::as_const(m_lassoSelection.sourceTiles)) {
-            Page* tile = document()->getTile(coord.first, coord.second);
-            if (!tile || m_lassoSelection.sourceLayerIndex >= tile->layerCount()) continue;
-            VectorLayer* layer = tile->layer(m_lassoSelection.sourceLayerIndex);
-            if (!layer) continue;
-
-            QVector<VectorStroke>& layerStrokes = layer->strokes();
-            for (int i = static_cast<int>(layerStrokes.size()) - 1; i >= 0; --i) {
-                for (const VectorStroke& selectedStroke : m_lassoSelection.selectedStrokes) {
-                    if (layerStrokes[i].id == selectedStroke.id) {
-                        UndoAction::StrokeSegment seg;
-                        seg.tileCoord = coord;
-                        seg.stroke = layerStrokes[i];
-                        undoAction.removedSegments.append(seg);
-                        layerStrokes.removeAt(i);
-                        layer->invalidateStrokeCache();
-                        document()->markTileDirty(coord);
-                        break;
-                    }
-                }
-            }
-        }
+        const auto removed = StrokeTiles::removePieces(
+            document(), m_lassoSelection.sourceLayerIndex, m_lassoSelection.pieces);
+        undoAction.removedSegments = undoSegments(removed);
 
         for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             VectorStroke transformedStroke = stroke;
@@ -1231,6 +1214,7 @@ void LassoController::applySelectionTransform()
                 undoAction.addedSegments.append(seg);
             }
         }
+        StrokeTiles::freeEmptyTiles(document(), removed);
     } else {
         // ========== PAGED MODE (with cross-page relocation) ==========
         int srcPage = m_lassoSelection.sourcePageIndex;
@@ -1255,6 +1239,7 @@ void LassoController::applySelectionTransform()
                 }
             }
         }
+        std::reverse(undoAction.removedSegments.begin(), undoAction.removedSegments.end());
         layer->invalidateStrokeCache();
 
         // Add transformed strokes -- each may land on a different page

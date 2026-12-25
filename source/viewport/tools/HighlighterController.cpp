@@ -1692,9 +1692,7 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     if (edgeless) {
         // Positions are stored tile-local, so rebase the document-space rects
         // onto the tile that owns the region's top-left corner. The region may
-        // extend past that tile; objects render unclipped and both the render
-        // and hit-test paths widen their tile query by maxObjectExtent(), which
-        // the updateMaxObjectExtent() call below keeps current.
+        // extend past that tile: see Document::tilesReachingInto().
         QRectF bounds;
         for (const QRectF& r : regionRects) {
             bounds = bounds.isNull() ? r : bounds.united(r);
@@ -1723,7 +1721,6 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
         LinkObject* rawPtr = linkObj.get();
         targetTile->addObject(std::move(linkObj));
         document()->markTileDirty(coord);
-        document()->updateMaxObjectExtent(rawPtr);
 
         m_host.pushObjectInsertUndo(rawPtr, pageIndex, coord);
 
@@ -1762,7 +1759,6 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     LinkObject* rawPtr = linkObj.get();
     page->addObject(std::move(linkObj));
     document()->markPageDirty(pageIndex);
-    document()->updateMaxObjectExtent(rawPtr);
 
     m_host.pushObjectInsertUndo(rawPtr, pageIndex, {});
 
@@ -1878,7 +1874,7 @@ void HighlighterController::finishRegionAppearanceChange(LinkObject* link,
         Document::TileCoord tileCoord{};
         resolveRegionContainer(link, &pageIndex, nullptr, &tileCoord);
         // Geometry is untouched, so the object cannot have changed tile and
-        // neither maxObjectExtent nor the tile margin can need recomputing.
+        // what it reaches into is the same.
         pushObjectRegionChangeUndo(link, oldRegion, link->position, link->size,
                                    oldIconColor, pageIndex, tileCoord, tileCoord);
         if (!document()->isEdgeless() && pageIndex >= 0) {
@@ -2180,7 +2176,6 @@ bool HighlighterController::applyAdjustedRangeToRegion()
     link->region.sourceRange = buildHighlightSourceRange(
         document()->isEdgeless() ? 0 : m_adjustSession.pageIndex);
 
-    document()->updateMaxObjectExtent(link);
     if (document()->isEdgeless()) {
         document()->markTileDirty(m_adjustSession.tileCoord);
     } else if (m_adjustSession.pageIndex >= 0) {
@@ -2281,7 +2276,6 @@ void HighlighterController::cancelHighlightAdjust()
         link->size = session.startSize;
         if (session.startIconColor.isValid())
             link->iconColor = session.startIconColor;
-        document()->updateMaxObjectExtent(link);
         if (document()->isEdgeless()) {
             document()->markTileDirty(session.tileCoord);
         } else if (session.pageIndex >= 0) {

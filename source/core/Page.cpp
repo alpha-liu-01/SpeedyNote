@@ -718,8 +718,7 @@ QJsonObject Page::toJson() const
     return obj;
 }
 
-/// OCR texts that aren't locked are made from the OCR results
-static bool isDerived(const InsertedObject& object)
+bool Page::isDerived(const InsertedObject& object)
 {
     return object.type() == QLatin1String("ocr_text")
         && !static_cast<const OcrTextObject&>(object).ocrLocked;

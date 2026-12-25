@@ -438,6 +438,8 @@ public:
      * Without OCR texts that aren't locked, which are made from the OCR results.
      */
     QJsonArray objectsToJson(bool withNumbers = false) const;
+    /// OCR texts that aren't locked: made from the OCR results, and not saved
+    static bool isDerived(const InsertedObject& object);
     
     /**
      * @brief The id of the layer an object belongs to; empty if it is above all.
