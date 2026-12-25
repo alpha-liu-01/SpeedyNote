@@ -101,12 +101,12 @@ any language and break without breaking the app.
 
 ## 3. Improvements to existing features
 
-**E1 PDF export.** The exporter only knows strokes and images. Text boxes are silently left
-out (#383), which looks like data loss. Edgeless notebooks are refused (#398): export them as
-one large page, or, if they are larger than a PDF page can be, as sheets with an overview and
-links between neighbours. Also check #393 (an export that other programs show as
-an empty page). Objects draw themselves into the PDF with the same code as on the screen, so
-later tools (F6, F8) are exported without changing the exporter.
+**E1 PDF export.** *Done:* text boxes and all other objects are exported (#383). They draw
+themselves into the PDF with the same code as on the screen, so later tools (F6, F8) are exported
+without changing the exporter. Exports that other programs show as an empty page (#393) were a
+decimal comma, on Linux systems in German, French and other languages. *Still to do:* edgeless
+notebooks are refused (#398). Export them as one large page, or, if they are larger than a PDF page
+can be, as sheets with an overview and links between neighbours.
 
 **E2 Stroke outlines.** Dots at the start of a stroke (#349), joints and end caps. Both canvases
 and the PDF export share the outline, so it is fixed once. PR #397 has a rewrite to learn from.

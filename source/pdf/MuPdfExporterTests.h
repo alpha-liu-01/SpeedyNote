@@ -14,6 +14,7 @@
 
 #include "MuPdfExporter.h"
 #include "../core/PageBackgroundTests.h"
+#include "ObjectExportTests.h"
 #include <QDebug>
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
@@ -676,11 +677,6 @@ inline bool testHighlightAnnotationExport()
 
 #endif // SPEEDYNOTE_MUPDF_EXPORT
 
-/**
- * @brief Run all MuPdfExporter tests.
- * @return true if all tests pass, false otherwise.
- */
-
 /// A 3-page source PDF with a nested outline: "Chapter A" (page 1) with child
 /// "Section A.1" (page 2), then "Chapter B" (page 3).
 inline bool writeOutlinedSourcePdf(const QString& path)
@@ -967,6 +963,10 @@ inline bool testTemplateExport()
     return ok;
 }
 
+/**
+ * @brief Run all MuPdfExporter tests.
+ * @return true if all tests pass, false otherwise.
+ */
 inline bool runAllTests()
 {
     qDebug() << "";
@@ -982,6 +982,7 @@ inline bool runAllTests()
     allPassed &= testHighlightAnnotationExport();
     allPassed &= testPdfBackedExportPaths();
     allPassed &= testTemplateExport();
+    allPassed &= ObjectExportTests::runAllTests();
     #endif
     
     qDebug() << "";

@@ -148,6 +148,8 @@ public:
     QRectF pictureBounds() const override;
     qreal pictureRotation() const override { return 0.0; }
     std::unique_ptr<InsertedObject> pictureCopy() const override;
+    /// Highlights and web addresses become PDF annotations; the badge is for the app.
+    std::unique_ptr<InsertedObject> exportCopy(bool) const override { return nullptr; }
     
     // LinkObject-specific methods
     int filledSlotCount() const;

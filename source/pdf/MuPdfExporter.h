@@ -11,6 +11,7 @@
 // - Vector strokes: Convert SpeedyNote strokes to PDF vector paths
 // - PDF backgrounds: Embed source PDF pages as XObjects (preserves quality)
 // - Image embedding: Export ImageObjects with smart compression
+// - Other objects: Draw themselves into a PDF (ObjectPdf) and are placed as forms
 // - Metadata: Preserve original PDF metadata and outline
 //
 // This is used on all platforms (desktop and Android) for PDF export,
@@ -24,6 +25,8 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
+#include <vector>
 
 // Forward declarations (shared by both real and stub)
 class Document;
@@ -55,24 +58,28 @@ struct PdfExportResult {
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
 
-#include <QPolygonF>
+#include <QByteArray>
 #include <QColor>
 #include <QImage>
+#include <QSet>
 #include <QSizeF>
 #include <QRectF>
 
 // Forward declarations for MuPDF implementation
 class Page;
-class VectorStroke;
 class ImageObject;
+class InsertedObject;
+class LinkObject;
+class ObjectPdf;
+class VectorLayer;
 
 // Forward declarations for MuPDF types (avoid exposing mupdf headers in public API)
 // Note: fz_buffer cannot be forward declared (it's a typedef in MuPDF)
 struct fz_context;
 struct fz_document;
-struct fz_path;
 struct pdf_document;
 struct pdf_page;
+struct pdf_graft_map;
 struct pdf_obj;
 
 /**
@@ -270,13 +277,6 @@ private:
     // ===== Page Processing =====
     
     /**
-     * @brief Check if a page has been modified and needs rendering.
-     * @param pageIndex 0-based page index
-     * @return true if page needs rendering, false if can be grafted
-     */
-    bool isPageModified(int pageIndex) const;
-    
-    /**
      * @brief Graft an unmodified page from source PDF.
      * @param pageIndex 0-based page index
      * @return true if successful
@@ -284,71 +284,66 @@ private:
     bool graftPage(int pageIndex);
     
     /**
-     * @brief Render a modified page (strokes, images, background).
+     * @brief Build a page: background, layers, objects, annotations.
      * @param pageIndex 0-based page index
      * @return true if successful
      */
-    bool renderModifiedPage(int pageIndex);
+    bool renderPage(int pageIndex);
+    
+    struct PageContent;  // a page while renderPage() puts it together
+    
+    // The add…() functions are called inside renderPage()'s fz_try.
+    void addPageBackground(PageContent& content);
+    bool addPdfBackground(PageContent& content, int sourcePage);
+    void addPaperBackground(PageContent& content);
+    void addLayersAndObjects(PageContent& content);
+    void addStrokes(PageContent& content, const VectorLayer* layer);
+    void addObjects(PageContent& content, int affinity);
+    void addImage(PageContent& content, const ImageObject* object);
+    QByteArray addImageResource(PageContent& content, const QImage& image, bool hasAlpha,
+                                const QSizeF& size);
+    QByteArray opacityState(PageContent& content, qreal opacity);
     
     /**
-     * @brief Render a page without PDF background (blank notebook page).
-     * @param pageIndex 0-based page index
-     * @return true if successful
+     * @brief Import a PDF page as a form XObject.
+     * @param sourcePageIndex 0-based index in @p source
+     * @param into An object of the output to become the form; a new one if null
+     * @return Our reference to the form, or nullptr on failure
      */
-    bool renderBlankPage(int pageIndex);
+    pdf_obj* importPageAsXObject(pdf_document* source, pdf_graft_map* graftMap,
+                                 int sourcePageIndex, pdf_obj* into = nullptr);
     
-    // ===== Vector Stroke Conversion =====
+    // ===== Objects that draw themselves (see ObjectPdf.h) =====
     
-    /**
-     * @brief Convert a QPolygonF to a MuPDF path with coordinate transformation.
-     * @param polygon The polygon representing a stroke outline (SpeedyNote coords)
-     * @param pageHeightSn Page height in SpeedyNote units (96 DPI), for Y-axis flip
-     * @return MuPDF path object (caller must free with fz_drop_path)
-     * 
-     * Coordinate transformation applied:
-     * - SpeedyNote uses 96 DPI with top-left origin
-     * - PDF uses 72 DPI (points) with bottom-left origin
-     * - X: x_pdf = x_sn * (72/96)
-     * - Y: y_pdf = (pageHeight - y_sn) * (72/96)
-     */
-    fz_path* polygonToPath(const QPolygonF& polygon, qreal pageHeightSn);
+    struct PlacedObject {
+        int objectPage = 0;        ///< in m_objectPdf
+        QPointF origin;            ///< its lower left corner, in PDF space
+        pdf_obj* form = nullptr;   ///< ours; empty until placeObjects()
+        pdf_obj* page = nullptr;   ///< ours; the page it is on
+    };
     
-    // Note: buildStrokesContentStream() is implemented as a static helper
-    // function in MuPdfExporter.cpp to avoid exposing fz_buffer in the header
-    // (fz_buffer is a typedef in MuPDF and cannot be forward declared)
+    void addDrawnObject(PageContent& content, const InsertedObject* object);
+    bool placeObjects();
+    void correctFonts(pdf_document* source, int objectPage, QSet<int>& done);
+    void copyWebLinks(pdf_document* source, const PlacedObject& placed);
     
-    // ===== PDF Background =====
+    // ===== Annotations =====
     
     /**
-     * @brief Import a source PDF page as an XObject.
-     * @param sourcePageIndex 0-based index in source PDF
-     * @return XObject reference, or nullptr on failure
-     */
-    pdf_obj* importPageAsXObject(int sourcePageIndex);
-    
-    // ===== Image Handling =====
-    
-    // Note: addImageToPage is implemented as a static helper function in MuPdfExporter.cpp
-    // to avoid exposing MuPDF types (fz_buffer, pdf_obj) in the header.
-    
-    // ===== Highlight Annotations =====
-    
-    /**
-     * @brief Build the /Annots array for a page's highlight annotations.
+     * @brief Build the /Annots array for a page: highlights and web addresses.
      * @param page The notebook page being exported
      * @param pageHeightSn Page height in SpeedyNote units (96 DPI)
-     * @return The array, or nullptr when the page carries no highlight
+     * @return The array, or nullptr when the page has neither
      *
      * Highlights are LinkObjects with a non-empty HighlightRegion. They become
      * real PDF markup annotations rather than content-stream paths, so a reader
      * can list, select and delete them. The cost is that annotations paint
      * after the content stream, so an exported highlight sits above ink it
      * renders beneath in the app; at 50% alpha that tints rather than hides.
-     *
-     * The caller attaches the result to the page dictionary between
-     * pdf_add_page() and pdf_insert_page().
      */
-    pdf_obj* buildHighlightAnnots(const Page* page, qreal pageHeightSn);
+    pdf_obj* buildAnnots(const Page* page, qreal pageHeightSn);
+    QString highlightComment(const LinkObject* link) const;
+    pdf_obj* newWebLink(const QRectF& rectPt, const QByteArray& address);
     
     // Note: buildHighlightAppearance() is a static helper in MuPdfExporter.cpp;
     // it builds the /AP normal-appearance Form XObject, which is what makes the
@@ -399,6 +394,9 @@ private:
     fz_document* m_sourceDoc = nullptr;
     pdf_document* m_sourcePdf = nullptr;
     struct pdf_graft_map* m_graftMap = nullptr;
+    
+    std::unique_ptr<ObjectPdf> m_objectPdf;    ///< made for the first such object
+    std::vector<PlacedObject> m_placedObjects;
     
     // Export state
     bool m_isExporting = false;

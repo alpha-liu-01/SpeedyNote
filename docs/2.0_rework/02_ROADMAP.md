@@ -117,8 +117,8 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   piece:** autosave, two views of one notebook, applying changes from sync, OCR, and
   extensions.
 - **F1**: autosave and recovery after a crash.
-- **E1**: complete PDF export. Text boxes are missing from exported PDFs today (#383), and
-  edgeless notebooks can't be exported at all (#398).
+- **E1**: complete PDF export. Text boxes and all other objects are in the PDF (#383, done), and
+  edgeless notebooks can be exported too (#398, to do).
 - **Edgeless canvases across tile borders**: a line that crosses a border is one line for the
   eraser and the lasso, and large objects are always drawn.
 - **E2**: better stroke outlines.

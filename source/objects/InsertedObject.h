@@ -191,6 +191,19 @@ public:
     /// (Except a loaded ImageObject: there, take its pixmap().)
     virtual std::unique_ptr<InsertedObject> pictureCopy() const = 0;
     
+    /**
+     * @brief The object as it belongs in an exported PDF, where render() draws it.
+     * @param darken The export makes light ink dark, for printing. Whatever is
+     *        light on dark has to become dark on light with it.
+     * @return nullptr if it has no place there: it only means something in the
+     *         app, or the exporter writes it in a way of its own.
+     */
+    virtual std::unique_ptr<InsertedObject> exportCopy(bool darken) const
+    {
+        Q_UNUSED(darken);
+        return pictureCopy();
+    }
+    
     /// Settle a size that follows from the content, as render() would.
     virtual void prepareLayout() const {}
     
@@ -263,7 +276,7 @@ protected:
     /// render() of something with text, which an editor shows in its place.
     virtual void renderWithoutText(QPainter& painter, qreal zoom) const { render(painter, zoom); }
     
-    /// For pictureCopy(): the common fields, without the rotation.
+    /// For pictureCopy(): the common fields.
     void copyPictureTo(InsertedObject& copy) const;
 
 private:

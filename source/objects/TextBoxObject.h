@@ -98,6 +98,7 @@ public:
     size_t pictureKey() const override;
     QRectF pictureBounds() const override;
     std::unique_ptr<InsertedObject> pictureCopy() const override;
+    std::unique_ptr<InsertedObject> exportCopy(bool darken) const override;
     void prepareLayout() const override;
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;

@@ -1167,6 +1167,7 @@ set(PDF_SOURCES
     source/pdf/ThreadPdfProviders.cpp
     source/pdf/PdfSearchEngine.cpp
     source/pdf/MuPdfExporter.cpp
+    source/pdf/ObjectPdf.cpp
     source/pdf/PdfMaterializer.cpp
 )
 message(STATUS "   PDF provider: MuPDF (all platforms)")

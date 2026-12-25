@@ -170,6 +170,16 @@ QColor darkenColorForExport(const QColor& color)
     return QColor::fromHslF(h, s, l, a);
 }
 
+QColor lightenColorForExport(const QColor& color)
+{
+    SN_ColorFloat h, s, l, a;
+    color.getHslF(&h, &s, &l, &a);
+    if (l < SN_ColorFloat(0.5)) {
+        l = SN_ColorFloat(1) - l;
+    }
+    return QColor::fromHslF(h, s, l, a);
+}
+
 QColor sourceShade(int slot, bool darkMode)
 {
     if (slot < 0) {

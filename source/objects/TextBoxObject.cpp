@@ -1,4 +1,5 @@
 #include "TextBoxObject.h"
+#include "../core/DarkModeUtils.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QFontInfo>
@@ -761,6 +762,17 @@ std::unique_ptr<InsertedObject> TextBoxObject::pictureCopy() const
 {
     auto copy = std::make_unique<TextBoxObject>();
     copyTextTo(*copy);
+    return copy;
+}
+
+std::unique_ptr<InsertedObject> TextBoxObject::exportCopy(bool darken) const
+{
+    auto copy = std::make_unique<TextBoxObject>();
+    copyTextTo(*copy);
+    if (darken) {
+        copy->fontColor = DarkModeUtils::darkenColorForExport(fontColor);
+        copy->backgroundColor = DarkModeUtils::lightenColorForExport(backgroundColor);
+    }
     return copy;
 }
 

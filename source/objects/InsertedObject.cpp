@@ -76,6 +76,7 @@ void InsertedObject::copyPictureTo(InsertedObject& copy) const
     copy.position = position;
     copy.size = size;
     copy.visible = visible;
+    copy.rotation = rotation;
 }
 
 quint64 InsertedObject::nextInstance()
