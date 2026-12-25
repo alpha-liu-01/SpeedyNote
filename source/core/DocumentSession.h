@@ -127,6 +127,10 @@ public:
         std::optional<From> m_before;
     };
 
+    /// Somebody else sees to saving: called when something that isn't saved is to leave
+    /// memory. It returns whether a save is about to start.
+    void setSaver(std::function<bool()> saveSoon) { m_saveSoon = std::move(saveSoon); }
+
     // ===== Undo history: one for the whole document =====
 
     /// Adds a step that was just done. Pages are remembered by what they are, not
@@ -205,6 +209,7 @@ private:
     void settingsChanged() override;
     bool isPageNeeded(int index) const override;
     bool isTileNeeded(TileCoord coord) const override;
+    bool willSaveSoon() override { return !m_writeAtOnce && m_saveSoon && m_saveSoon(); }
     void containerGoingAway(Page* container) override;
     void documentGoingAway() override;
 
@@ -243,6 +248,9 @@ private:
     Document* m_document = nullptr;
     std::unique_ptr<Document> m_owned;
     IndexReader m_indexReader;
+
+    std::function<bool()> m_saveSoon;
+    bool m_writeAtOnce = false;  ///< Going through more than fits into memory
 
     std::vector<SessionView*> m_views;
     SessionView* m_activeView = nullptr;

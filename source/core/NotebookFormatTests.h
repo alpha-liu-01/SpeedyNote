@@ -11,6 +11,7 @@
 
 #include "DeviceStore.h"
 #include "Document.h"
+#include "AutoSave.h"
 #include "BundleSave.h"
 #include "DocumentManager.h"
 #include "DocumentViewport.h"
@@ -981,7 +982,7 @@ private:
             check(!doc->saveBundle(path) && !doc->savePage(0), "nothing is written");
             doc->lastAccessedPage = 2;
             check(doc->saveView() && files(path) == before, "the position is kept elsewhere");
-            check(manager.finalizeSources(doc) && manager.autoSaveModifiedDocuments() == 0, "closing is quiet");
+            check(manager.finalizeSources(doc) && manager.saveAll() == 0, "closing is quiet");
             const QString copy = dir.filePath(QStringLiteral("copy.snb"));
             check(manager.saveDocumentAs(doc, copy) && !doc->isReadOnly() && doc->addPage(), "a copy can be changed");
             NotebookLibrary::instance()->removeFromRecent(path);
@@ -1094,6 +1095,7 @@ private:
         // Notebooks that were never saved leave nothing
         const auto before = files(DeviceStore::root());
         {
+            AutoSave::setOn(false);
             DocumentManager manager;
             Document* temporary = manager.createEdgelessDocument();
             temporary->setEdgelessLastPosition(QPointF(5, 5));
@@ -1106,6 +1108,7 @@ private:
                       && files(DeviceStore::root()).size() == before.size() + 2, "until it has a place");
             NotebookLibrary::instance()->removeFromRecent(saved);
             manager.closeDocument(temporary);
+            AutoSave::setOn(true);
         }
         for (const char* odd : {"../../outside", "", "..", "a/b"}) {
             const QString folder = DeviceStore::folder(QLatin1String(odd), path, true);

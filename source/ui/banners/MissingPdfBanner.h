@@ -42,6 +42,11 @@ public:
     void setReadOnly(const QString& text, bool offersCopy);
     
     /**
+     * @brief Say why the notebook can't be saved right now. Stays until it can.
+     */
+    void setSaveProblem(const QString& text);
+    
+    /**
      * @brief Show the banner with slide-in animation.
      */
     void showAnimated();

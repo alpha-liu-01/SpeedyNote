@@ -142,52 +142,42 @@ bool BundleSave::copyFolder(const QString& from, const QString& to,
     return true;
 }
 
+bool BundleSave::moveFolder(const QString& from, const QString& to)
+{
+    if (QFileInfo::exists(to) || !finish(from)) {
+        return false;
+    }
+    if (QDir().rename(from, to)) {
+        return true;
+    }
+    if (!copyFolder(from, to)) {
+        QDir(to).removeRecursively();
+        return false;
+    }
+    if (!QDir(from).removeRecursively()) {
+        qWarning() << "Moved, but something is left at" << from;
+    }
+    return true;
+}
+
 BundleSave::BundleSave(const QString& bundlePath)
     : m_bundle(bundlePath)
-    , m_staging(stagingPath(bundlePath))
 {
-    // A complete save has to be in place before the next one starts. Whatever
-    // an incomplete one left is of no use.
-    m_ok = finish(bundlePath);
-    if (m_ok && QFileInfo::exists(m_staging)) {
-        m_ok = QDir(m_staging).removeRecursively();
-    }
-    m_started = m_ok;
 }
 
-BundleSave::~BundleSave()
+void BundleSave::write(const QString& file, const QByteArray& data)
 {
-    // An earlier save that already counts may be in there: not if it began badly
-    if (m_started && !m_committed && !m_files.isEmpty()) {
-        QDir(m_staging).removeRecursively();
-    }
+    m_files.push_back({file, [data] { return data; }, {}});
 }
 
-bool BundleSave::write(const QString& file, const QByteArray& data)
+void BundleSave::write(const QString& file, Make make)
 {
-    const QString path = m_staging + QLatin1Char('/') + file;
-    m_files.append(file);
-    if (!m_ok || !QDir().mkpath(QFileInfo(path).absolutePath())) {
-        return m_ok = false;
-    }
-    BundleFile out(path);
-    out.setDirectWriteFallback(false);
-    m_ok = out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
-    if (!m_ok) {
-        qWarning() << "BundleSave: cannot write" << path << out.errorString();
-    }
-    return m_ok;
+    m_files.push_back({file, std::move(make), {}});
 }
 
-bool BundleSave::copy(const QString& source, const QString& file)
+void BundleSave::copy(const QString& source, const QString& file)
 {
-    const QString path = m_staging + QLatin1Char('/') + file;
-    m_files.append(file);
-    m_ok = m_ok && QDir().mkpath(QFileInfo(path).absolutePath()) && copyFile(source, path);
-    if (!m_ok) {
-        qWarning() << "BundleSave: cannot copy" << source << "to" << path;
-    }
-    return m_ok;
+    m_files.push_back({file, {}, source});
 }
 
 void BundleSave::remove(const QString& file)
@@ -195,29 +185,70 @@ void BundleSave::remove(const QString& file)
     m_removed.append(file);
 }
 
-bool BundleSave::commit()
+bool BundleSave::stage(const NewFile& file) const
 {
-    if (!m_ok) {
+    const QString path = stagingPath(m_bundle) + QLatin1Char('/') + file.file;
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        qWarning() << "BundleSave: no folder for" << path;
         return false;
     }
-    if (m_files.isEmpty() && m_removed.isEmpty()) {
+    if (!file.make) {
+        if (!copyFile(file.source, path)) {
+            qWarning() << "BundleSave: cannot copy" << file.source << "to" << path;
+            return false;
+        }
         return true;
     }
+    const std::optional<QByteArray> data = file.make();
+    if (!data) {
+        return false;
+    }
+    BundleFile out(path);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly) || out.write(*data) != data->size() || !out.commit()) {
+        qWarning() << "BundleSave: cannot write" << path << out.errorString();
+        return false;
+    }
+    return true;
+}
+
+bool BundleSave::commit()
+{
+    if (m_files.empty() && m_removed.isEmpty()) {
+        return true;
+    }
+    // A complete save has to be in place before the next one starts. Whatever
+    // an incomplete one left is of no use.
+    const QString staging = stagingPath(m_bundle);
+    if (!finish(m_bundle)
+        || (QFileInfo::exists(staging) && !QDir(staging).removeRecursively())) {
+        return false;
+    }
+    const auto fail = [&staging] {
+        QDir(staging).removeRecursively();
+        return false;
+    };
+    QJsonArray files;
+    for (NewFile& file : m_files) {
+        if (!stage(file)) {
+            return fail();
+        }
+        files.append(file.file);
+        file.make = nullptr;  // it may hold much memory
+    }
     QJsonObject note;
-    note[QStringLiteral("files")] = QJsonArray::fromStringList(m_files);
+    note[QStringLiteral("files")] = files;
     note[QStringLiteral("removed")] = QJsonArray::fromStringList(m_removed);
     const QByteArray data = QJsonDocument(note).toJson(QJsonDocument::Compact);
-    if (!QDir().mkpath(m_staging)) {
-        return false;
+    if (!QDir().mkpath(staging)) {  // nothing was staged if files are only removed
+        return fail();
     }
     BundleFile out(notePath(m_bundle));
     out.setDirectWriteFallback(false);
     if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
         qWarning() << "BundleSave: cannot complete the save of" << m_bundle << out.errorString();
-        m_ok = false;
-        return false;
+        return fail();
     }
-    m_committed = true;
     return finish(m_bundle);
 }
 

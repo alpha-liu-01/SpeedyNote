@@ -6,6 +6,7 @@
 // Run with: speedynote --test-document-session (debug-output builds)
 // ============================================================================
 
+#include "AutoSave.h"
 #include "Document.h"
 #include "DocumentManager.h"
 #include "DocumentSession.h"
@@ -683,6 +684,10 @@ private:
 
     static bool testAppLayers()
     {
+        struct ByHand {  // then the tab tells what isn't saved
+            ByHand() { AutoSave::setOn(false); }
+            ~ByHand() { AutoSave::setOn(true); }
+        } const byHand;
         QTemporaryDir dir;
         QString path;
         {

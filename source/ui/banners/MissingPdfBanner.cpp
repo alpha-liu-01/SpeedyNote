@@ -93,8 +93,15 @@ void MissingPdfBanner::setupUi()
     layout->addWidget(m_dismissButton);
 }
 
+void MissingPdfBanner::setSaveProblem(const QString& text)
+{
+    setReadOnly(text + QLatin1Char(' ') + tr("SpeedyNote keeps trying."), true);
+    m_dismissButton->setVisible(false);
+}
+
 void MissingPdfBanner::setReadOnly(const QString& text, bool offersCopy)
 {
+    m_dismissButton->setVisible(true);
     m_readOnly = true;
     m_messageLabel->setText(text);
     m_locateButton->setText(tr("Save As..."));
@@ -104,6 +111,7 @@ void MissingPdfBanner::setReadOnly(const QString& text, bool offersCopy)
 void MissingPdfBanner::setSummary(int sourceCount, int affectedPages, const QString& singleSourceName)
 {
     m_readOnly = false;
+    m_dismissButton->setVisible(true);
     m_locateButton->setText(tr("Review Sources..."));
     m_locateButton->setVisible(true);
     if (sourceCount == 1 && !singleSourceName.isEmpty()) {

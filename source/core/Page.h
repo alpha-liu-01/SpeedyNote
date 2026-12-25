@@ -430,6 +430,8 @@ public:
      * @return JSON object containing all page data.
      */
     QJsonObject toJson() const;
+    /// The same without layers, objects and what is known about changes.
+    QJsonObject propertiesToJson() const;
     
     /**
      * @brief The objects as they are in the page's file.
@@ -452,11 +454,23 @@ public:
     /// then it is above all, but the id is kept.
     bool tieToLayer(InsertedObject& object, const QString& layerId) const;
     
-    /// To be called when the page's file is written: one more revision, and what is
-    /// gone since the last time is noted in `deleted`.
-    void noteChange();
+    /// What the page's file says about changes. `deleted` needs the ids that were in
+    /// the file before.
+    struct FileState {
+        Revision revision;
+        QJsonArray deleted;
+        QStringList ids;
+        /// The file is written again, now with these ids: one more revision, and what
+        /// is gone since the last time is noted in `deleted`.
+        void next(const QStringList& now);
+    };
+    FileState fileState() const { return {revision, deleted, m_fileIds}; }
+    /// To be called when the page's file was written.
+    void setFileState(const FileState& state);
     /// To be called when the page was read from its file.
     void noteFileContent();
+    /// The ids of the objects that are saved.
+    QStringList objectIds() const;
     
     /**
      * @brief Deserialize page from JSON.

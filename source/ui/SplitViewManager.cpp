@@ -862,7 +862,9 @@ void SplitViewManager::syncPdfBanner(Pane pane, bool animate)
         b.bound ? b.bound->pdfWarning() : DocumentViewport::PdfWarning{};
 
     if (w.visible) {
-        if (!w.readOnlyText.isEmpty())
+        if (!w.saveProblem.isEmpty())
+            b.banner->setSaveProblem(w.saveProblem);
+        else if (!w.readOnlyText.isEmpty())
             b.banner->setReadOnly(w.readOnlyText, w.offersCopy);
         else
             b.banner->setSummary(w.sourceCount, w.affectedPages, w.singleSourceName);

@@ -68,8 +68,9 @@ public:
             {"a copy gets an id of its own", copies},
             {"notebooks of 1.6.3 lose nothing", olderNotebooks},
             {"crash while upgrading a notebook of 1.6.3", crashWhileUpgrading},
-            {"killed for real", [] { killed(false); }},
-            {"killed for real, with pages leaving memory", [] { killed(true); }},
+            {"killed for real", [] { killed(QStringLiteral("save")); }},
+            {"killed for real, with pages leaving memory", [] { killed(QStringLiteral("evict")); }},
+            {"killed for real, while it saves in the background", [] { killed(QStringLiteral("background")); }},
         };
         bool all = true;
         for (const Test& test : tests) {
@@ -86,14 +87,17 @@ public:
     }
 
     /// The process that killed() kills: changes every page, saves, and again.
-    static int runVictim(const QString& path, bool evicting)
+    static int runVictim(const QString& path, const QString& how)
     {
         DeviceStore::setRoot(path + QStringLiteral("-device"));
         auto doc = Document::loadBundle(path);
         if (!doc) {
             return 2;
         }
+        const bool evicting = how == QLatin1String("evict");
+        const bool background = how == QLatin1String("background");
         for (int generation = doc->name.toInt() + 1;; ++generation) {
+            // In the background: the previous one is still being written
             for (int i = 0; i < doc->pageCount(); ++i) {
                 Page* page = doc->page(i);
                 if (!page) {
@@ -109,6 +113,12 @@ public:
                 doc->evictPage(generation % doc->pageCount());
             }
             doc->name = QString::number(generation);
+            if (background) {
+                if (!doc->finishSaving() || !doc->startSaving(path).isValid()) {
+                    return 4;
+                }
+                continue;
+            }
             if (!doc->saveBundle(path)) {
                 return 4;
             }
@@ -1048,8 +1058,9 @@ private:
 
     // ----- For real -----
 
-    static void killed(bool evicting)
+    static void killed(const QString& how)
     {
+        const bool evicting = how == QLatin1String("evict");
         QTemporaryDir dir;
         const QString path = dir.filePath(QStringLiteral("n.snb"));
         {
@@ -1068,8 +1079,7 @@ private:
             QProcess victim;
             victim.setProcessChannelMode(QProcess::ForwardedErrorChannel);
             victim.start(QCoreApplication::applicationFilePath(),
-                         {QStringLiteral("--test-bundle-save-victim"), path,
-                          evicting ? QStringLiteral("evict") : QStringLiteral("save")});
+                         {QStringLiteral("--test-bundle-save-victim"), path, how});
             check(victim.waitForStarted(), "started");
             QThread::msleep(150 + QRandomGenerator::global()->bounded(150));
             check(victim.state() == QProcess::Running, "running until killed");

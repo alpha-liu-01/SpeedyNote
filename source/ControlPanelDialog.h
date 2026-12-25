@@ -108,6 +108,7 @@ private:
 
     // === Cache tab ===
     QWidget *cacheTab;
+    QCheckBox *autoSaveCheck = nullptr;
     void createCacheTab();
 
     // === About tab ===

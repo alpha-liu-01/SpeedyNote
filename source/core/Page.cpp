@@ -671,6 +671,27 @@ constexpr const char* kPageFields[] = {
 
 QJsonObject Page::toJson() const
 {
+    QJsonObject obj = propertiesToJson();
+    
+    // Layers
+    QJsonArray layersArray;
+    for (const auto& layer : vectorLayers) {
+        layersArray.append(layer->toJson());
+    }
+    obj["layers"] = layersArray;
+    
+    obj["objects"] = objectsToJson();
+    
+    revision.write(obj);
+    if (!deleted.isEmpty()) {
+        obj["deleted"] = deleted;
+    }
+    
+    return obj;
+}
+
+QJsonObject Page::propertiesToJson() const
+{
     QJsonObject obj = unknown;
     
     // Identity
@@ -700,20 +721,6 @@ QJsonObject Page::toJson() const
     
     // Active layer
     obj["activeLayerIndex"] = activeLayerIndex;
-    
-    // Layers
-    QJsonArray layersArray;
-    for (const auto& layer : vectorLayers) {
-        layersArray.append(layer->toJson());
-    }
-    obj["layers"] = layersArray;
-    
-    obj["objects"] = objectsToJson();
-    
-    revision.write(obj);
-    if (!deleted.isEmpty()) {
-        obj["deleted"] = deleted;
-    }
     
     return obj;
 }
@@ -775,6 +782,12 @@ QStringList Page::contentIds() const
             ids.append(stroke.id);
         }
     }
+    return ids + objectIds();
+}
+
+QStringList Page::objectIds() const
+{
+    QStringList ids;
     for (const auto& object : objects) {
         if (!isDerived(*object)) {
             ids.append(object->id);
@@ -788,14 +801,20 @@ void Page::noteFileContent()
     m_fileIds = contentIds();
 }
 
-void Page::noteChange()
+void Page::setFileState(const FileState& state)
+{
+    revision = state.revision;
+    deleted = state.deleted;
+    m_fileIds = state.ids;
+}
+
+void Page::FileState::next(const QStringList& now)
 {
     revision.next();
-    const QStringList now = contentIds();
-    if (!m_fileIds.isEmpty() || !deleted.isEmpty()) {
+    if (!ids.isEmpty() || !deleted.isEmpty()) {
         const QSet<QString> here(now.cbegin(), now.cend());
         QJsonArray gone;
-        for (const QString& id : std::as_const(m_fileIds)) {
+        for (const QString& id : std::as_const(ids)) {
             if (!here.contains(id)) {
                 gone.append(id);
             }
@@ -808,9 +827,9 @@ void Page::noteChange()
                 continue;
             }
             // Undo may have brought some back
-            const QJsonArray ids = group.value(QStringLiteral("ids")).toArray();
+            const QJsonArray before = group.value(QStringLiteral("ids")).toArray();
             QJsonArray still;
-            for (const auto& id : ids) {
+            for (const auto& id : before) {
                 if (!here.contains(id.toString())) {
                     still.append(id);
                 }
@@ -827,7 +846,7 @@ void Page::noteChange()
         }
         deleted = kept;
     }
-    m_fileIds = now;
+    ids = now;
 }
 
 std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)

@@ -38,6 +38,7 @@
 
 // Phase 3.1: New architecture includes
 #include "ui/TabManager.h"
+#include "core/Document.h"
 #include "core/DocumentManager.h"
 #include "core/ToolType.h"
 
@@ -538,6 +539,20 @@ private:
     void reportFailedSave(const QString& text);
     /// Greys out what would change the current notebook if that can only be read.
     void updateReadOnlyUi();
+public:
+    /// Where to put a notebook, and its name. Empty if the user cancels.
+    static QString askWhereToSave(QWidget* parent, const QString& title, const QString& defaultName);
+private:
+    static QString saveProblemText(Document::SaveProblem problem);
+    /**
+     * Saves the document if need be. Asks only if that doesn't work, or if notebooks
+     * aren't saved by themselves.
+     * @param discarded Gets it if its changes are to be dropped. Null: that is done here.
+     * @param show Called before a question, to bring its tab to the front.
+     * @return False if it is to stay open.
+     */
+    bool saveBeforeClosing(Document* doc, QVector<Document*>* discarded = nullptr,
+                           const std::function<void()>& show = {});
 
     /**
      * @brief Commit any open inline text edit across every tab.

@@ -17,6 +17,7 @@
 #include <algorithm>
 
 #include "core/DeviceStore.h"
+#include "core/DocumentManager.h"
 #include "MainWindow.h"
 #include "pdf/PdfTileCache.h"
 #include "ui/launcher/Launcher.h"
@@ -647,6 +648,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "viewport/EdgelessBorderTests.h"
 #include "core/NotebookIndexTests.h"
 #include "core/DocumentSessionTests.h"
+#include "core/AutoSaveTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
@@ -1091,6 +1093,8 @@ static int runTests(const QString& testType)
         success = CanvasChoiceTests::runAllTests();
     } else if (testType == "canvas-widgets") {
         success = CanvasWidgetsTests::runAllTests();
+    } else if (testType == "autosave") {
+        success = AutoSaveTests::runAllTests();
     } else if (testType == "document-session") {
         success = DocumentSessionTests::runAllTests();
     } else if (testType == "notebook-index") {
@@ -1455,6 +1459,7 @@ int main(int argc, char* argv[])
     QString benchLabel = QStringLiteral("bench");
     int benchSoakSeconds = 0;
     bool benchScaling = false;
+    bool benchAutoSave = false;
     QString benchPan;
     bool benchInk = false;
 #endif
@@ -1482,7 +1487,10 @@ int main(int argc, char* argv[])
         } else if (arg == "--test-bundle-save-victim" && i + 2 < argc) {
             const QCoreApplication victim(argc, argv);
             return BundleSaveTests::runVictim(QString::fromLocal8Bit(argv[i + 1]),
-                                              qstrcmp(argv[i + 2], "evict") == 0);
+                                              QString::fromLatin1(argv[i + 2]));
+        } else if (arg == "--test-autosave-victim" && i + 1 < argc) {
+            const QCoreApplication victim(argc, argv);
+            return AutoSaveTests::runVictim(QString::fromLocal8Bit(argv[i + 1]));
         } else if (arg == "--test-future-notebook") {
             testToRun = "future-notebook";
         } else if (arg == "--test-notebook-format") {
@@ -1523,6 +1531,8 @@ int main(int argc, char* argv[])
             testToRun = "canvas-choice";
         } else if (arg == "--test-canvas-widgets") {
             testToRun = "canvas-widgets";
+        } else if (arg == "--test-autosave") {
+            testToRun = "autosave";
         } else if (arg == "--test-document-session") {
             testToRun = "document-session";
         } else if (arg == "--test-notebook-index") {
@@ -1563,6 +1573,8 @@ int main(int argc, char* argv[])
             benchSoakSeconds = QString::fromLocal8Bit(argv[++i]).toInt();
         } else if (arg == "--bench-scaling") {
             benchScaling = true;
+        } else if (arg == "--bench-autosave") {
+            benchAutoSave = true;
         } else if (arg == "--bench-pan" && i + 1 < argc) {
             benchPan = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--bench-ink") {
@@ -1577,8 +1589,11 @@ int main(int argc, char* argv[])
 #ifdef SPEEDYNOTE_BENCH
     // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
     // single-instance check so an installed SpeedyNote cannot swallow it.
-    if (benchScaling || benchInk || !benchPan.isEmpty() || !benchPdf.isEmpty()) {
+    if (benchScaling || benchAutoSave || benchInk || !benchPan.isEmpty() || !benchPdf.isEmpty()) {
         CanvasChoice::ignoreSettings();  // SPEEDYNOTE_RENDERER alone decides
+    }
+    if (benchAutoSave) {
+        return ViewportBenchmark::runAutoSave(benchOut);
     }
     if (benchScaling) {
         return ViewportBenchmark::runScaling(benchOut, benchLabel);
@@ -1682,6 +1697,8 @@ int main(int argc, char* argv[])
             }), sessionTabs.end());
         inputFileWasInSession = (sessionTabs.size() < sizeBefore);
     }
+
+    DocumentManager::findUnnamed();
 
     // ========== Launch Application ==========
     // Always create the Launcher upfront. On macOS this also show()s it

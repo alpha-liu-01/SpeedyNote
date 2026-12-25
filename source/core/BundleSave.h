@@ -17,6 +17,9 @@
 //     save.remove("pages/2.json");
 //     if (!save.commit()) { ... }    // nothing was changed, or not all is in place yet
 //
+// Everything before commit() only takes note of what is to be done. So a save can
+// be put together on the GUI thread and carried out on another one.
+//
 // Older versions ignore the folder. It exists only during a save.
 // ============================================================================
 
@@ -25,23 +28,29 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
+#include <vector>
 
 class BundleSave {
 public:
+    /// Makes the content of a file, or returns nothing if it can't.
+    using Make = std::function<std::optional<QByteArray>()>;
+
     explicit BundleSave(const QString& bundlePath);
-    ~BundleSave();
     BundleSave(const BundleSave&) = delete;
     BundleSave& operator=(const BundleSave&) = delete;
 
     /// @p file is relative to the bundle, with "/" between folders.
-    bool write(const QString& file, const QByteArray& data);
+    void write(const QString& file, const QByteArray& data);
+    /// @p make is called by commit(), on its thread.
+    void write(const QString& file, Make make);
     /// Like write(), with what is in the file @p source.
-    bool copy(const QString& source, const QString& file);
+    void copy(const QString& source, const QString& file);
     /// Missing files are fine.
     void remove(const QString& file);
 
     /**
-     * @brief Makes the changes.
+     * @brief Makes the changes. Once.
      *
      * False if any of them failed. Then either nothing has changed, or finish()
      * has work left: the save counts, but a file could not be put in its place
@@ -70,14 +79,21 @@ public:
     static bool copyFolder(const QString& from, const QString& to,
                            const std::function<QString(const QString& file)>& choose = {});
 
+    /// Moves a notebook that isn't open, also to another disk. @p to mustn't exist.
+    /// If it fails, the notebook is where it was.
+    static bool moveFolder(const QString& from, const QString& to);
+
     static constexpr const char* kFolder = ".saving";
 
 private:
+    struct NewFile {
+        QString file;
+        Make make;       ///< Empty: a copy of source
+        QString source;
+    };
+    bool stage(const NewFile& file) const;
+
     QString m_bundle;
-    QString m_staging;
-    QStringList m_files;
+    std::vector<NewFile> m_files;
     QStringList m_removed;
-    bool m_ok = true;         ///< False after the first failure
-    bool m_started = false;   ///< The staging folder is this save's
-    bool m_committed = false;
 };

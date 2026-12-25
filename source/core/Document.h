@@ -56,6 +56,7 @@
 #include <optional>
 
 class BundleSave;
+class PageSnapshot;
 class ImageObject;
 
 // ============================================================================
@@ -335,6 +336,10 @@ public:
     /// The session it is open in, see DocumentSession. Null if there is none.
     DocumentListener* listener() const { return m_listener; }
     void setListener(DocumentListener* listener) { m_listener = listener; }
+    
+    /// Nothing was ever put into it, or everything was removed again. Not if anything
+    /// can't be told without reading files.
+    bool isBlank() const;
     
     // ===== Reading only =====
     
@@ -784,6 +789,36 @@ public:
      * @return True if saved successfully.
      */
     bool saveBundle(const QString& path, bool finalize = false);
+    
+    // ===== Saving while the user goes on =====
+    
+    enum class SaveProblem {
+        None,
+        NoSpace,
+        FolderGone,    ///< Deleted or moved, or its drive isn't there
+        NoPermission,
+        NoOldCopy,     ///< The copy for 1.x could not be made, see oldCopy()
+        Other,
+    };
+    /// Whether startSaving() would do something. No, if a save is still going on or
+    /// images are just being written.
+    bool canStartSaving();
+    /**
+     * @brief Saves on another thread.
+     * @param path Where the notebook is, or is to be if it has no folder yet.
+     * @return When this is finished, call finishSaving(). Not valid if it didn't start;
+     *         then saveProblem() tells why.
+     *
+     * It saves what is there now. Changes from then on are for the next save.
+     */
+    QFuture<void> startSaving(const QString& path);
+    bool isSaving() const { return m_saving != nullptr; }
+    /// Waits for it if need be. False if it failed: then all of it is unsaved again.
+    bool finishSaving();
+    /// Of the last save.
+    SaveProblem saveProblem() const { return m_saveProblem; }
+    /// Unloads what had to wait for a save, unless somebody needs it again.
+    void evictWaiting();
     
     /**
      * @brief Load a document from a bundle (tiles lazy-loaded).
@@ -2262,7 +2297,30 @@ private:
     bool adoptTile(TileCoord coord, ContainerFile&& file) const;
     std::unique_ptr<Page> tileFromFile(ContainerFile&& file) const;
 
-    // ===== Saving =====
+    // ===== Saving (DocumentSave.cpp) =====
+    struct MainFile;
+    struct Saving;
+    std::shared_ptr<Saving> m_saving;  ///< Being written by another thread
+    QFuture<void> m_savingDone;
+    SaveProblem m_saveProblem = SaveProblem::None;
+    QSet<QString> m_leaving;           ///< Keys of containers, see evictWaiting()
+    QHash<QString, QString> m_placedPdfs;  ///< Source id -> path for which relativePath is right
+    QSet<QString> m_ocrToSave;         ///< Keys, as soon as m_saving is done
+    
+    std::shared_ptr<Saving> prepareSave(const QString& path, bool finalize);
+    bool completeSave(const Saving& saving);
+    /// Keys are those of NotebookIndex: a page's id, or "x,y".
+    static QString stemOf(const QString& key);
+    static QString containerPath(const QString& bundlePath, const QString& key);
+    void addContainer(Saving& saving, const QString& key, PageSnapshot&& snapshot,
+                      const Page& page) const;
+    /// @p forOldFormat: see PageSnapshot
+    bool addTile(Saving& saving, TileCoord coord, const QString& oldBundlePath, bool forOldFormat = false);
+    void takeSaved(const Saving& saving);
+    void noteTileListed(TileCoord coord);
+    /// Sees to it that nothing is lost when it is unloaded.
+    bool mayLeaveMemory(const QString& key, bool dirty);
+    
     /// Before any write to the bundle: images are there, no unfinished save.
     bool prepareToWrite();
     bool writeBundleFile(const QString& file, const QByteArray& data) const;
@@ -2271,25 +2329,16 @@ private:
     void keepSavedVersion(const QString& stem);
     void restoreSavedVersions(const QString& bundlePath);
     QHash<QString, bool> m_savedVersions;  ///< File in the bundle, whether it existed
+    QSet<QString> filesOnlyNew() const;    ///< Those that didn't
     bool m_discarded = false;
-    /// Both count as a change of the page (Page::noteChange). @p forOldFormat: the
-    /// notebook isn't upgraded yet, so 1.x has to understand the file as well.
-    QByteArray pageData(Page* page, bool forOldFormat) const;
-    QByteArray tileData(TileCoord coord, bool forOldFormat) const;
-    static QByteArray ocrData(const Page* page);  ///< Empty without OCR results
-    bool saveOcr(const QString& stem, const Page* page);
-    bool addPageTo(BundleSave& save, const QString& uuid, Page* page, bool forOldFormat = false) const;
-    bool addTileTo(BundleSave& save, TileCoord coord, const QString& oldBundlePath,
-                   bool forOldFormat = false);
-    static bool addOcrTo(BundleSave& save, const QString& stem, const Page* page);
-    static bool copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem);
+    bool saveOcr(const QString& key, const Page* page);
+    static void copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem);
     static void removeContainer(BundleSave& save, const QString& stem);
     void removeContainersOfOthers(BundleSave& save, const std::set<TileCoord>& tiles) const;
-    void tileWasSaved(TileCoord coord);
 
     // ===== The main file (see NotebookFile) =====
-    /// The whole file. toJson() is the part without the lists.
-    QJsonObject mainFile(const std::set<TileCoord>& tiles);
+    /// The whole file, with a new revision. toJson() is the part without the lists.
+    MainFile mainFile(const std::set<TileCoord>& tiles);
     void readLists(const QJsonObject& json);
 #ifdef SPEEDYNOTE_DEBUG
     bool mainFileIsCurrent(const QString& path);
@@ -2368,7 +2417,8 @@ private:
     bool m_indexChanged = false;       ///< Since it was kept on this device
     bool m_unusedImages = false;       ///< There may be some
     QSet<QString> m_savedMeanwhile;    ///< Until the index is ready. Or removed.
-    void indexSaved(const QString& key, const Page& page);
+    void indexSaved(const QString& key, const NotebookIndex::Stamp& stamp,
+                    const NotebookIndex::Content& content);
     void removeFromIndex(const QString& key);
     void noteUnusedImages(const QStringList& before, const QStringList& now);
     /// Of all pages or tiles with anything of interest, in no particular order.

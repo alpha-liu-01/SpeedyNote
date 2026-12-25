@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include <functional>               // Plan A2: std::function for outline walk
+#include "core/AutoSave.h"
 #include "core/NotebookFile.h"
 #include "core/DocumentViewport.h"  // Phase 3.1: New viewport architecture
 #include "viewport/CanvasChoice.h"
@@ -273,11 +274,11 @@ MainWindow::MainWindow(QWidget *parent)
             keepAllPositions();
             
             if (m_documentManager) {
-                // autoSaveModifiedDocuments() also saves NotebookLibrary internally
+                // saveAll() also saves NotebookLibrary internally
 #ifdef SPEEDYNOTE_DEBUG
                 qDebug() << "[MainWindow] Triggering auto-save, document count:" << m_documentManager->documentCount();
 #endif
-                int saved = m_documentManager->autoSaveModifiedDocuments();
+                int saved = m_documentManager->saveAll();
 #ifdef SPEEDYNOTE_DEBUG
                 qDebug() << "[MainWindow] Auto-saved" << saved << "documents";
 #endif
@@ -288,6 +289,12 @@ MainWindow::MainWindow(QWidget *parent)
                 // Fallback: save NotebookLibrary directly if DocumentManager not ready
                 NotebookLibrary::instance()->save();
             }
+        }
+    });
+#else
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive && m_documentManager) {
+            m_documentManager->saveAllSoon();
         }
     });
 #endif
@@ -322,8 +329,15 @@ MainWindow::MainWindow(QWidget *parent)
     // rather than needing a reconnect on every active-viewport change.
     connect(m_splitViewManager, &SplitViewManager::reviewPdfSourcesRequested,
             this, &MainWindow::showPdfSourcesDialog);
-    connect(m_splitViewManager, &SplitViewManager::saveCopyRequested,
-            this, &MainWindow::saveDocumentAs);
+    connect(m_splitViewManager, &SplitViewManager::saveCopyRequested, this, [this] {
+        DocumentViewport* vp = currentViewport();
+        if (vp && vp->document()
+            && m_documentManager->autoSave()->problem(vp->document()) == Document::SaveProblem::NoOldCopy) {
+            saveDocument();  // offers to save without that copy
+        } else {
+            saveDocumentAs();
+        }
+    });
     // The search bar anchors to the active pane's top-right corner, so anything
     // that moves that corner has to move the bar with it.
     connect(m_splitViewManager, &SplitViewManager::activePaneChanged,
@@ -346,12 +360,28 @@ MainWindow::MainWindow(QWidget *parent)
             NotebookUpgradeDialog::tellOnce(this, name, copy);
         });
     });
-    connect(m_documentManager, &DocumentManager::documentModified, this, [this](Document* doc) {
+    // An asterisk only for what isn't saved in a moment anyway
+    const auto markTabs = [this](Document* doc) {
         if (!m_splitViewManager) return;
-        m_splitViewManager->forEachTabManager([doc](TabManager* tm, SplitViewManager::Pane) {
+        const bool unsaved = m_documentManager->showsUnsaved(doc);
+        m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
             for (int i = 0; i < tm->tabCount(); ++i) {
                 if (tm->documentAt(i) == doc) {
-                    tm->markTabModified(i, true);
+                    tm->markTabModified(i, unsaved);
+                }
+            }
+        });
+    };
+    connect(m_documentManager, &DocumentManager::documentModified, this, markTabs);
+    connect(m_documentManager, &DocumentManager::documentAutoSaved, this, markTabs);
+    connect(m_documentManager->autoSave(), &AutoSave::problemChanged, this, [this, markTabs](Document* doc) {
+        markTabs(doc);
+        if (!m_splitViewManager) return;
+        const QString text = saveProblemText(m_documentManager->autoSave()->problem(doc));
+        m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
+            for (int i = 0; i < tm->tabCount(); ++i) {
+                if (tm->documentAt(i) == doc && tm->viewportAt(i)) {
+                    tm->viewportAt(i)->setSaveProblem(text);
                 }
             }
         });
@@ -623,8 +653,7 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
     
-    // ========== EDGELESS SAVE PROMPT (A2: Prompt save before closing) ==========
-    // Connect tabCloseAttempted to check for unsaved edgeless documents.
+    // ========== SAVE BEFORE CLOSING ==========
     // The tab is NOT automatically closed - we must call closeTab() explicitly.
     connect(m_splitViewManager, &SplitViewManager::tabCloseAttempted, this, [this](int tabId, DocumentViewport* vp, SplitViewManager::Pane pane) {
         Q_UNUSED(tabId);
@@ -660,83 +689,8 @@ MainWindow::MainWindow(QWidget *parent)
         
         keepPosition(doc, vp);
 
-        const bool isUsingTemp = m_documentManager->isUsingTempBundle(doc);
-        bool needsSavePrompt = false;
-
-        if (doc->isEdgeless()) {
-            bool hasContent = doc->tileCount() > 0 || doc->tileIndexCount() > 0;
-            needsSavePrompt = doc->modified || (isUsingTemp && hasContent);
-        } else {
-            bool hasContent = doc->pageCount() > 0;
-            needsSavePrompt = doc->modified || (isUsingTemp && hasContent);
-        }
-        
-        if (needsSavePrompt) {
-            QString docType = doc->isEdgeless() ? tr("canvas") : tr("document");
-            QMessageBox::StandardButton reply = QMessageBox::question(
-                this,
-                tr("Save Changes?"),
-                tr("This %1 has unsaved changes. Do you want to save before closing?").arg(docType),
-                QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
-                QMessageBox::Save
-            );
-            
-            if (reply == QMessageBox::Cancel) {
-                return;
-            }
-            
-            if (reply == QMessageBox::Save) {
-                QString existingPath = m_documentManager->documentPath(doc);
-                bool canSaveInPlace = !existingPath.isEmpty() && !isUsingTemp;
-                
-                if (canSaveInPlace) {
-                    if (!m_documentManager->saveDocument(doc)) {
-                        reportFailedSave(tr("Failed to save document to:\n%1").arg(existingPath));
-                        return;
-                    }
-                } else {
-                    if (!saveNewDocumentWithDialog(doc)) {
-                        return;
-                    }
-                }
-
-                // Plan B2: on close (Save branch only), materialize imported PDF
-                // sources into bundled mini-PDFs so the .snb becomes self-contained.
-                // Never on the Discard branch (avoids persisting discarded imports).
-                if (m_searchEngine) m_searchEngine->cancelAndWait();
-                if (!m_documentManager->finalizeSources(doc)) {
-                    QMessageBox::critical(
-                        this, tr("Save Error"),
-                        tr("PDF sources could not be finalized. Repair the "
-                           "unavailable sources before closing."));
-                    return;
-                }
-                
-                tm->setTabTitle(index, doc->displayName());
-                tm->markTabModified(index, false);
-                // NavigationBar / window title updates are driven by the
-                // setTabTitle/markTabModified signals above (when index is
-                // the current tab) and by activeViewportChanged after the
-                // closeTab() below switches to a sibling tab.
-            } else {
-                doc->discardUnsaved();
-            }
-        } else {
-            // Plan B2: no save prompt was shown because the document has no unsaved
-            // changes (e.g. the user pressed Ctrl+S then closed without editing). We
-            // still finalize imported PDF sources into bundled mini-PDFs here so a
-            // plain save-then-close leaves the .snb self-contained. Requires a real
-            // (non-temp) save location.
-            if (!isUsingTemp) {
-                if (m_searchEngine) m_searchEngine->cancelAndWait();
-                if (!m_documentManager->finalizeSources(doc)) {
-                    QMessageBox::critical(
-                        this, tr("Save Error"),
-                        tr("PDF sources could not be finalized. Repair the "
-                           "unavailable sources before closing."));
-                    return;
-                }
-            }
+        if (!saveBeforeClosing(doc)) {
+            return;
         }
         
         tm->closeTab(index);
@@ -3331,10 +3285,16 @@ void MainWindow::showExportDialog()
         return;
     }
     
-    // Export reads the notebook from disk, so it has to be on disk first. Saving a
-    // new canvas also relocates its bundle out of the temp directory, so the path
-    // is only knowable after the save.
-    if (doc->bundlePath().isEmpty() || doc->modified) {
+    // Export reads the notebook from disk, so it has to be on disk first. Naming a
+    // new one also moves it, so the path is only knowable after the save.
+    doc->finishSaving();
+    if (AutoSave::isOn() && !doc->isReadOnly()) {
+        viewport->commitInlineTextEdit();
+        if ((doc->bundlePath().isEmpty() || doc->modified) && !m_documentManager->saveInPlace(doc)) {
+            reportFailedSave(saveProblemText(doc->saveProblem()));
+            return;
+        }
+    } else if (doc->bundlePath().isEmpty() || doc->modified) {
         const QString savePrompt = doc->bundlePath().isEmpty()
             ? tr("This document has not been saved yet.\n"
                  "It must be saved before it can be exported.\n\n"
@@ -3712,6 +3672,94 @@ void MainWindow::reportFailedSave(const QString& text)
     }
 }
 
+QString MainWindow::saveProblemText(Document::SaveProblem problem)
+{
+    switch (problem) {
+    case Document::SaveProblem::None:
+        return {};
+    case Document::SaveProblem::NoSpace:
+        return tr("Not saved: the disk is full.");
+    case Document::SaveProblem::FolderGone:
+        return tr("Not saved: the notebook's folder isn't there any more.");
+    case Document::SaveProblem::NoPermission:
+        return tr("Not saved: SpeedyNote may not write to the notebook's folder.");
+    case Document::SaveProblem::NoOldCopy:
+        return tr("Not saved: the copy for SpeedyNote 1.x could not be made.");
+    case Document::SaveProblem::Other:
+        break;
+    }
+    return tr("Not saved: the files could not be written.");
+}
+
+bool MainWindow::saveBeforeClosing(Document* doc, QVector<Document*>* discarded,
+                                   const std::function<void()>& show)
+{
+    doc->finishSaving();
+    const bool unsaved = m_documentManager->hasUnsavedChanges(doc);
+    const bool unnamed = m_documentManager->isUnnamed(doc);
+    const auto discard = [&] {
+        if (discarded) {
+            discarded->append(doc);
+        } else {
+            m_documentManager->discardChanges(doc);
+        }
+        return true;
+    };
+    if (doc->isReadOnly() || (unnamed && doc->isBlank())) {
+        return true;
+    }
+    if (!AutoSave::isOn()) {
+        if (unsaved || m_documentManager->isOnlyTemporary(doc)) {
+            if (show) show();
+            const auto reply = QMessageBox::question(
+                this, tr("Save Changes?"),
+                tr("\"%1\" has unsaved changes. Do you want to save before closing?").arg(doc->displayName()),
+                QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+            if (reply == QMessageBox::Discard) {
+                return discard();
+            }
+            if (reply != QMessageBox::Save) {
+                return false;
+            }
+            if (unnamed) {
+                if (!saveNewDocumentWithDialog(doc)) {
+                    return false;
+                }
+            } else if (!m_documentManager->saveDocument(doc)) {
+                reportFailedSave(saveProblemText(doc->saveProblem()));
+                return false;
+            }
+        }
+    } else if (unsaved && !m_documentManager->saveInPlace(doc)) {
+        if (show) show();
+        QMessageBox box(QMessageBox::Warning, tr("Not Saved"),
+                        saveProblemText(doc->saveProblem()), QMessageBox::Cancel, this);
+        box.setInformativeText(tr("If you close \"%1\" now, the changes since the last save are lost.")
+                                   .arg(doc->displayName()));
+        QPushButton* elsewhere = box.addButton(tr("Save As..."), QMessageBox::AcceptRole);
+        QPushButton* lose = box.addButton(tr("Close Without Saving"), QMessageBox::DestructiveRole);
+        box.setDefaultButton(elsewhere);
+        box.exec();
+        if (box.clickedButton() == lose) {
+            return discard();
+        }
+        if (box.clickedButton() != elsewhere || !saveNewDocumentWithDialog(doc)) {
+            return false;
+        }
+    }
+    // Pages of other PDFs become part of the notebook, so that it can be passed on
+    if (!m_documentManager->documentPath(doc).isEmpty()) {
+        if (m_searchEngine) m_searchEngine->cancelAndWait();
+        if (!m_documentManager->finalizeSources(doc)) {
+            if (show) show();
+            QMessageBox::critical(this, tr("Save Error"),
+                tr("PDF sources could not be finalized. Repair the unavailable sources before closing."));
+            return false;
+        }
+    }
+    return true;
+}
+
 void MainWindow::updateReadOnlyUi()
 {
     DocumentViewport* vp = currentViewport();
@@ -3720,6 +3768,72 @@ void MainWindow::updateReadOnlyUi()
     if (m_layerPanel) m_layerPanel->setEnabled(!readOnly);
     if (markdownNotesSidebar) markdownNotesSidebar->setEnabled(!readOnly);
     if (m_pagePanelActionBar) m_pagePanelActionBar->setEnabled(!readOnly);
+}
+
+QString MainWindow::askWhereToSave(QWidget* parent, const QString& title, const QString& defaultName)
+{
+    QString filePath;
+    
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    // Android/iOS: Save to app-private storage using touch-friendly dialog
+    QString notebooksDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/notebooks";
+    QDir().mkpath(notebooksDir);
+    
+    bool ok;
+    QString docName = SaveDocumentDialog::getDocumentName(parent, title, defaultName, &ok);
+    
+    if (!ok || docName.isEmpty()) {
+        return {};
+    }
+    
+    filePath = notebooksDir + "/" + docName + ".snb";
+    
+    // Check if file exists and ask for overwrite confirmation
+    if (QDir(filePath).exists()) {
+        if (QMessageBox::question(parent, tr("Overwrite?"),
+                tr("A document named '%1' already exists.\nDo you want to replace it?").arg(docName),
+                QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
+            return {};
+        }
+    }
+#else
+    // Desktop: Use standard file dialog
+    QSettings saveSettings("SpeedyNote", "App");
+    QString lastSaveDir = saveSettings.value("FileDialogs/lastSaveDirectory").toString();
+    if (lastSaveDir.isEmpty() || !QDir(lastSaveDir).exists()) {
+#ifdef Q_OS_HARMONY
+        // Not QDir::homePath(): see HarmonyEnvironment::writableDocumentsRoot().
+        // It resolves to /storage/Users/<user> here, which is listable but not
+        // writable unless the user granted the Documents permission, so it would
+        // offer a default path that then fails to save.
+        lastSaveDir = HarmonyEnvironment::writableDocumentsRoot();
+#else
+        lastSaveDir = QDir::homePath();
+#endif
+    }
+    QString defaultPath = lastSaveDir + "/" + defaultName + ".snb";
+    
+    filePath = QFileDialog::getSaveFileName(
+        parent,
+        title,
+        defaultPath,
+        tr("SpeedyNote Bundle (*.snb)"),
+        nullptr,
+        bundleDialogOptions()
+    );
+    
+    if (filePath.isEmpty()) {
+        return {};
+    }
+    
+    saveSettings.setValue("FileDialogs/lastSaveDirectory", QFileInfo(filePath).absolutePath());
+#endif
+    
+    // Ensure .snb extension
+    if (!filePath.endsWith(".snb", Qt::CaseInsensitive)) {
+        filePath += ".snb";
+    }
+    return filePath;
 }
 
 bool MainWindow::saveNewDocumentWithDialog(Document* doc)
@@ -3742,67 +3856,9 @@ bool MainWindow::saveNewDocumentWithDialog(Document* doc)
         ? (isEdgeless ? tr("Untitled Canvas") : tr("Untitled Document"))
         : doc->name;
     
-    QString filePath;
-    
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    // Android/iOS: Save to app-private storage using touch-friendly dialog
-    QString notebooksDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/notebooks";
-    QDir().mkpath(notebooksDir);
-    
-    bool ok;
-    QString dialogTitle = isEdgeless ? tr("Save Canvas") : tr("Save Document");
-    QString docName = SaveDocumentDialog::getDocumentName(this, dialogTitle, defaultName, &ok);
-    
-    if (!ok || docName.isEmpty()) {
-        return false; // User cancelled
-    }
-    
-    filePath = notebooksDir + "/" + docName + ".snb";
-    
-    // Check if file exists and ask for overwrite confirmation
-    if (QDir(filePath).exists()) {
-        if (QMessageBox::question(this, tr("Overwrite?"),
-                tr("A document named '%1' already exists.\nDo you want to replace it?").arg(docName),
-                QMessageBox::Yes | QMessageBox::No) != QMessageBox::Yes) {
-            return false;
-        }
-    }
-#else
-    // Desktop: Use standard file dialog
-    QSettings saveSettings("SpeedyNote", "App");
-    QString lastSaveDir = saveSettings.value("FileDialogs/lastSaveDirectory").toString();
-    if (lastSaveDir.isEmpty() || !QDir(lastSaveDir).exists()) {
-#ifdef Q_OS_HARMONY
-        // Not QDir::homePath(): see HarmonyEnvironment::writableDocumentsRoot().
-        // It resolves to /storage/Users/<user> here, which is listable but not
-        // writable unless the user granted the Documents permission, so it would
-        // offer a default path that then fails to save.
-        lastSaveDir = HarmonyEnvironment::writableDocumentsRoot();
-#else
-        lastSaveDir = QDir::homePath();
-#endif
-    }
-    QString defaultPath = lastSaveDir + "/" + defaultName + ".snb";
-    
-    filePath = QFileDialog::getSaveFileName(
-        this,
-        isEdgeless ? tr("Save Canvas") : tr("Save Document"),
-        defaultPath,
-        tr("SpeedyNote Bundle (*.snb)"),
-        nullptr,
-        bundleDialogOptions()
-    );
-    
+    const QString filePath = askWhereToSave(this, isEdgeless ? tr("Save Canvas") : tr("Save Document"), defaultName);
     if (filePath.isEmpty()) {
-        return false; // User cancelled
-    }
-    
-    saveSettings.setValue("FileDialogs/lastSaveDirectory", QFileInfo(filePath).absolutePath());
-#endif
-    
-    // Ensure .snb extension
-    if (!filePath.endsWith(".snb", Qt::CaseInsensitive)) {
-        filePath += ".snb";
+        return false;  // User cancelled
     }
     
     // Update document name from file name
@@ -3888,9 +3944,7 @@ void MainWindow::saveDocument()
             
     bool isEdgeless = doc->isEdgeless();
     
-    // Check if document already has a permanent path (not temp bundle)
     QString existingPath = m_documentManager->documentPath(doc);
-    bool isUsingTemp = m_documentManager->isUsingTempBundle(doc);
             
     // Sync position before saving (for restoring position on reload)
     syncDocumentPosition(doc, viewport);
@@ -3901,7 +3955,7 @@ void MainWindow::saveDocument()
         }
         return;
     }
-    if (!existingPath.isEmpty() && !isUsingTemp) {
+    if (!m_documentManager->isUnnamed(doc)) {
         // ✅ Document was previously saved to permanent location - save in-place
         if (!m_documentManager->saveDocument(doc)) {
             reportFailedSave(tr("Failed to save document to:\n%1").arg(existingPath));
@@ -3949,7 +4003,7 @@ void MainWindow::saveDocument()
                 return;
             }
             
-    // ✅ New document or temp bundle - use unified save dialog
+    // ✅ It has no name yet - use unified save dialog
     if (!saveNewDocumentWithDialog(doc)) {
         return;  // User cancelled or save failed
     }
@@ -8980,7 +9034,7 @@ void MainWindow::saveSessionTabs()
             if (!doc) continue;
 
             QString docPath = m_documentManager->documentPath(doc);
-            if (!docPath.isEmpty() && !m_documentManager->isUsingTempBundle(doc)) {
+            if (!docPath.isEmpty() && QFileInfo::exists(docPath)) {
                 paths.append(QFileInfo(docPath).absoluteFilePath());
             } else if (!doc->pdfPath().isEmpty()) {
                 paths.append(QFileInfo(doc->pdfPath()).absoluteFilePath());
@@ -9008,8 +9062,7 @@ void MainWindow::saveSessionTabs()
 
 void MainWindow::closeEvent(QCloseEvent *event) {
     // ========== CHECK FOR UNSAVED DOCUMENTS ==========
-    // Per-tab: keep the position, then ask only about real edits. This mirrors
-    // tabCloseAttempted, so closing the app feels the same as closing tabs.
+    // The same as for closing a tab.
     if (m_splitViewManager && m_documentManager) {
         if (m_searchEngine) m_searchEngine->cancelAndWait();
         QVector<Document*> discarded;
@@ -9018,76 +9071,10 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             for (int i = 0; i < tm->tabCount(); ++i) {
                 Document* doc = tm->documentAt(i);
                 if (!doc) continue;
-
                 keepPosition(doc, tm->viewportAt(i));
-
-                bool needsSavePrompt = false;
-                bool isUsingTemp = m_documentManager->isUsingTempBundle(doc);
-                
-                if (doc->isEdgeless()) {
-                    bool hasContent = doc->tileCount() > 0 || doc->tileIndexCount() > 0;
-                    needsSavePrompt = doc->modified || (isUsingTemp && hasContent);
-                } else {
-                    bool hasContent = doc->pageCount() > 0;
-                    needsSavePrompt = doc->modified || (isUsingTemp && hasContent);
-                }
-                
-                if (needsSavePrompt) {
-                    if (bar) bar->setCurrentIndex(i);
-
-                    QString docType = doc->isEdgeless() ? tr("canvas") : tr("document");
-                    QMessageBox::StandardButton reply = QMessageBox::question(
-                        this,
-                        tr("Save Changes?"),
-                        tr("The %1 \"%2\" has unsaved changes. Do you want to save before quitting?")
-                            .arg(docType)
-                            .arg(doc->displayName()),
-                        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
-                        QMessageBox::Save
-                    );
-                    
-                    if (reply == QMessageBox::Cancel) {
-                        return false;
-                    }
-                    
-                    if (reply == QMessageBox::Save) {
-                        QString existingPath = m_documentManager->documentPath(doc);
-                        bool canSaveInPlace = !existingPath.isEmpty() && !isUsingTemp;
-                        
-                        if (canSaveInPlace) {
-                            if (!m_documentManager->saveDocument(doc)) {
-                                reportFailedSave(tr("Failed to save document to:\n%1").arg(existingPath));
-                                return false;
-                            }
-                        } else {
-                            if (!saveNewDocumentWithDialog(doc)) {
-                                return false;
-                            }
-                        }
-
-                        // Plan B2: materialize imported PDF sources into bundled
-                        // mini-PDFs on quit (Save branch only) so the .snb is portable.
-                        if (!m_documentManager->finalizeSources(doc)) {
-                            QMessageBox::critical(
-                                this, tr("Save Error"),
-                                tr("PDF sources could not be finalized. Repair the "
-                                   "unavailable sources before quitting."));
-                            return false;
-                        }
-                    } else {
-                        discarded.append(doc);
-                    }
-                } else {
-                    // Plan B2: no prompt because there are no unsaved changes (e.g.
-                    // Ctrl+S then quit without editing). Still finalize imported PDF
-                    // sources into bundled mini-PDFs, provided a real save location.
-                    if (!isUsingTemp && !m_documentManager->finalizeSources(doc)) {
-                        QMessageBox::critical(
-                            this, tr("Save Error"),
-                            tr("PDF sources could not be finalized. Repair the "
-                               "unavailable sources before quitting."));
-                        return false;
-                    }
+                if (!discarded.contains(doc)
+                    && !saveBeforeClosing(doc, &discarded, [bar, i] { if (bar) bar->setCurrentIndex(i); })) {
+                    return false;
                 }
             }
             return true;
@@ -9103,7 +9090,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         }
         // Only now, as quitting can be cancelled at the next notebook
         for (Document* doc : std::as_const(discarded)) {
-            doc->discardUnsaved();
+            m_documentManager->discardChanges(doc);
         }
     }
     // ===========================================================
@@ -9415,22 +9402,9 @@ bool MainWindow::closeDocumentById(const QString& documentId, bool discardChange
             Document* doc = tm->documentAt(i);
             if (isOpenAs(doc, documentId, bundlePath)) {
                 found = true;
-                if (!discardChanges) {
-                    if (m_documentManager && m_documentManager->hasUnsavedChanges(doc)) {
-                        QString existingPath = m_documentManager->documentPath(doc);
-                        if (!existingPath.isEmpty()) {
-                            if (!m_documentManager->saveDocument(doc)) {
-                                reportFailedSave(tr("Failed to save document before closing."));
-                                result = false;
-                                return;
-                            }
-                        } else {
-                            if (!saveNewDocumentWithDialog(doc)) {
-                                result = false;
-                                return;
-                            }
-                        }
-                    }
+                if (!discardChanges && m_documentManager && !saveBeforeClosing(doc)) {
+                    result = false;
+                    return;
                 }
                 // Close the tab via the owning TabManager
                 tm->closeTab(i);
@@ -9473,6 +9447,13 @@ void MainWindow::openFileInNewTab(const QString &filePath)
     
     // Step 0: Check for duplicate documents (by ID, not path) across both panes
     QString suffix = fileInfo.suffix().toLower();
+    if (suffix == "pdf") {
+        // What was written on it the last time is where the user expects it
+        if (const QString notes = DocumentManager::unnamedNotebookOf(filePath); !notes.isEmpty()) {
+            openFileInNewTab(notes);
+            return;
+        }
+    }
     if (suffix == "snb" || fileInfo.isDir()) {
         QString docId = Document::peekBundleId(filePath);
         if (!docId.isEmpty() && m_splitViewManager) {

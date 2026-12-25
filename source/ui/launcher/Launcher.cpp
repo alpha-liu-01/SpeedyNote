@@ -18,7 +18,9 @@
 #endif
 #include "../widgets/ExportProgressWidget.h"
 #include "../../MainWindow.h"
+#include "../../core/BundleSave.h"
 #include "../../core/DeviceStore.h"
+#include "../../core/DocumentManager.h"
 #include "../../core/NotebookLibrary.h"
 #include "../../core/SandboxPdfOwnership.h"
 #include "../../core/Document.h"
@@ -1288,23 +1290,34 @@ void Launcher::renameNotebook(const QString& bundlePath)
         }
     }
     
-    bool ok;
-    QString newName = QInputDialog::getText(this, tr("Rename Notebook"),
-                                             tr("New name:"),
-                                             QLineEdit::Normal, currentName, &ok);
-    
-    if (!ok || newName.isEmpty() || newName == currentName) {
-        return;
+    QString newName;
+    QString newPath;
+    if (DocumentManager::isInUnnamedFolder(bundlePath)) {
+        // With its name, it gets a place where the user finds it
+        newPath = MainWindow::askWhereToSave(this, tr("Rename Notebook"), currentName);
+        if (newPath.isEmpty()) {
+            return;
+        }
+        newName = QFileInfo(newPath).completeBaseName();
+    } else {
+        bool ok;
+        newName = QInputDialog::getText(this, tr("Rename Notebook"),
+                                        tr("New name:"),
+                                        QLineEdit::Normal, currentName, &ok);
+        
+        if (!ok || newName.isEmpty() || newName == currentName) {
+            return;
+        }
+        
+        // Sanitize name (remove invalid characters)
+        newName.replace('/', '_');
+        newName.replace('\\', '_');
+        
+        // Build new path
+        QDir parentDir(bundlePath);
+        parentDir.cdUp();
+        newPath = parentDir.absolutePath() + "/" + newName + ".snb";
     }
-    
-    // Sanitize name (remove invalid characters)
-    newName.replace('/', '_');
-    newName.replace('\\', '_');
-    
-    // Build new path
-    QDir parentDir(bundlePath);
-    parentDir.cdUp();
-    QString newPath = parentDir.absolutePath() + "/" + newName + ".snb";
     
     // Check if target exists
     if (QDir(newPath).exists()) {
@@ -1327,8 +1340,7 @@ void Launcher::renameNotebook(const QString& bundlePath)
     IndexWork::stop(bundlePath);  // On Windows its open files would prevent it
     
     // Rename the directory
-    QDir bundleDir(bundlePath);
-    if (bundleDir.rename(bundlePath, newPath)) {
+    if (BundleSave::moveFolder(bundlePath, newPath)) {
         DeviceStore::moved(docId, bundlePath, newPath);
         
         // The name is in the notebook, too. NotebookLibrary and displayName() prefer

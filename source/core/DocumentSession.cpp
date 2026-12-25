@@ -6,6 +6,8 @@
 
 #include "Page.h"
 
+#include <QScopedValueRollback>
+
 #include <algorithm>
 #include <functional>
 #include <utility>
@@ -256,6 +258,10 @@ int DocumentSession::deletePages(const QList<int>& indices)
             snapshot.index = index;
             snapshot.pageJson = page->toJson();
             snapshot.previousUuid = index > 0 ? m_document->pageUuidAt(index - 1) : QString();
+            // Saving drops PDFs that no page shows
+            if (page->backgroundType == Page::BackgroundType::PDF) {
+                m_document->retainPdfSourceForUndo(page->pdfSourceId);
+            }
             if (m_document->removePage(index)) {
                 action.deletedPages.append(snapshot);
             }
@@ -338,6 +344,7 @@ void DocumentSession::setPaperOfAllPages(const Paper& paper,
 
     // Unloading writes everything that has changed, so only now and then
     constexpr int kTogether = 50;
+    const QScopedValueRollback<bool> atOnce(m_writeAtOnce, true);
     if (m_document->isEdgeless()) {
         QVector<Document::TileCoord> loaded;
         const auto unload = [&] {

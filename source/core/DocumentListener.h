@@ -27,6 +27,9 @@ public:
     /// Whether it has to stay in memory.
     virtual bool isPageNeeded(int index) const = 0;
     virtual bool isTileNeeded(TileCoord coord) const = 0;
+    /// Something that has unsaved changes is to leave memory. True if a save is about to
+    /// start: then it stays until that is done. False if it has to be written now.
+    virtual bool willSaveSoon() = 0;
     /// It is about to be freed, with its layers and objects.
     virtual void containerGoingAway(Page* container) = 0;
     virtual void documentGoingAway() = 0;

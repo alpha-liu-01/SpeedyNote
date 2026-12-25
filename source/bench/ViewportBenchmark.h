@@ -85,4 +85,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label);
 int runInk(const QString& outDir, const QString& label);
 #endif
 
+/// --bench-autosave: whether writing on a dense page gets slower while the notebook
+/// is saved. About a minute.
+int runAutoSave(const QString& outDir);
+
 } // namespace ViewportBenchmark

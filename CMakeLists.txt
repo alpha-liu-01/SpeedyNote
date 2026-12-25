@@ -982,6 +982,7 @@ endif()
 set(CORE_SOURCES
     source/core/Page.cpp
     source/core/PageBackground.cpp
+    source/core/AutoSave.cpp
     source/core/BundleSave.cpp
     source/core/BundleAssets.cpp
     source/core/DeviceStore.cpp
@@ -989,9 +990,11 @@ set(CORE_SOURCES
     source/core/NotebookUpgrade.cpp
     source/core/Revision.cpp
     source/core/ContainerFile.cpp
+    source/core/PageSnapshot.cpp
     source/core/TileReach.cpp
     source/core/NotebookIndex.cpp
     source/core/IndexReader.cpp
+    source/core/DocumentSave.cpp
     source/core/DocumentSession.cpp
     source/core/DocumentUndo.cpp
     source/core/Document.cpp
@@ -1186,7 +1189,8 @@ message(STATUS "   PDF provider: MuPDF (all platforms)")
 # Scripted canvas benchmark (2.0 R0/R2). Never enabled in release packaging.
 if(ENABLE_BENCHMARK)
     add_compile_definitions(SPEEDYNOTE_BENCH)
-    list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp source/bench/ScreenWatch.cpp)
+    list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp source/bench/ScreenWatch.cpp
+         source/bench/AutoSaveBench.cpp)
     message(STATUS "Canvas benchmark (--bench-pdf): ENABLED")
 endif()
 

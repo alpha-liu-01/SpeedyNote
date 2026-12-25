@@ -543,20 +543,28 @@ public:
      * @return JSON object containing layer data.
      */
     QJsonObject toJson() const {
+        QJsonObject obj = propertiesToJson();
+        obj["strokes"] = strokesToJson(m_strokes);
+        return obj;
+    }
+    
+    /// All but the strokes.
+    QJsonObject propertiesToJson() const {
         QJsonObject obj = unknown;
         obj["id"] = id;
         obj["name"] = name;
         obj["visible"] = visible;
         obj["opacity"] = opacity;
         obj["locked"] = locked;
-        
-        QJsonArray strokesArray;
-        for (const auto& stroke : m_strokes) {
-            strokesArray.append(stroke.toJson());
-        }
-        obj["strokes"] = strokesArray;
-        
         return obj;
+    }
+    
+    static QJsonArray strokesToJson(const QVector<VectorStroke>& strokes) {
+        QJsonArray array;
+        for (const auto& stroke : strokes) {
+            array.append(stroke.toJson());
+        }
+        return array;
     }
     
     /**

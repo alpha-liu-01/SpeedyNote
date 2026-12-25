@@ -343,6 +343,7 @@ void DocumentViewport::setDocument(Document* doc)
     if (hadRedo != canRedo()) emit redoAvailableChanged(canRedo());
     
     m_readOnlyDismissed = false;
+    m_saveProblem.clear();
     if (isReadOnly()) {
         setCurrentTool(ToolType::Pan);
     }
@@ -484,6 +485,11 @@ void DocumentViewport::hidePdfSourceWarning()
 DocumentViewport::PdfWarning DocumentViewport::pdfWarning() const
 {
     PdfWarning w;
+    if (!m_saveProblem.isEmpty()) {
+        w.visible = true;
+        w.saveProblem = m_saveProblem;
+        return w;
+    }
     if (isReadOnly() && !m_readOnlyDismissed) {
         w.visible = true;
         w.offersCopy = m_document->readOnly() != Document::ReadOnly::NewerVersion;
@@ -512,6 +518,15 @@ DocumentViewport::PdfWarning DocumentViewport::pdfWarning() const
 bool DocumentViewport::isReadOnly() const
 {
     return m_document && m_document->isReadOnly();
+}
+
+void DocumentViewport::setSaveProblem(const QString& text)
+{
+    if (m_saveProblem != text) {
+        m_saveProblem = text;
+        emit pdfWarningChanged();
+        emit topBannerReserveChanged();
+    }
 }
 
 void DocumentViewport::readOnlyChanged()
