@@ -106,9 +106,9 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 
 - **S0 and S1**: safe save order, then bundle format v4 with version history
   ([06 §2](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4)). **O(1) writes:** today
-  every save rewrites the whole manifest (about 700 KB for a 3,650-page notebook). v4 also
-  reserves room for templates, shapes and rich text, so that they don't need a v5, and
-  annotations get a list of attachments instead of three fixed slots.
+  every save rewrites the whole manifest (about 700 KB for a 3,650-page notebook). v4
+  settles the container, not the content: apps keep what they don't know, so new text,
+  shapes, templates and annotations can come later without a v5.
 - **N1**: page-count independence of the document layer. Closing a notebook, building link
   markers, the multi-source scroll-bar map and creating PDF notebooks still walk every page.
 - **N2: `DocumentSession`.** Today `Document` cannot tell anyone that it changed, and the
@@ -119,6 +119,8 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 - **F1**: autosave and recovery after a crash.
 - **E1**: complete PDF export. Text boxes are missing from exported PDFs today (#383), and
   edgeless notebooks can't be exported at all (#398).
+- **Edgeless canvases across tile borders**: a line that crosses a border is one line for the
+  eraser and the lasso, and large objects are always drawn.
 - **E2**: better stroke outlines.
 - **U0 runs in parallel**: what replaces today's UI ([list](09_UI_LIST.md)), then mockups. It
   needs the maintainer more than code, and it is what would hold up beta1.
@@ -178,8 +180,8 @@ from the 1.6.3 release.
 
 | Item | State | Where |
 |---|---|---|
-| **Manifest-last save order**, new `notebook_id` on import-as-copy (S0) | Open. The manifest is still written before the pages. | alpha2, **and worth porting to 1.x**: it protects people who sync with Syncthing or Dropbox today |
-| **Text boxes in PDF export** (part of E1) | Open | alpha2, and 1.x if it ports easily |
+| **Manifest-last save order**, new `notebook_id` on import-as-copy (S0) | Open. The manifest is still written before the pages. | alpha2, not ported (decided) |
+| **Text boxes in PDF export** (part of E1) | Open | alpha2, not ported |
 | Smooth inertia on 90 and 120 Hz screens | Done in 2.0 (R5) | not ported |
 | PDF cache entries kept across zoom changes | Replaced by R2 | not ported |
 | Android Back (A2) | Partly done: Back closes the open menu or dialog. Sidebars, selections and leaving a notebook come with U7. | alpha3 and beta1 |

@@ -39,8 +39,9 @@ width that the page needs.
 - **Finding notes** happens in one overview for the notebook, together with the outline and
   search, not in a sidebar of its own.
 
-**This one can't wait for the mockups entirely.** The three slots are part of the file format.
-Format v4 comes in alpha2 and should already store a list, whatever the UI looks like later.
+**This can wait for the mockups.** The three slots are part of the file format, but what replaces
+them can be a new object type, added at any time after
+[format v4](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4).
 
 ## 3. Around the canvas
 

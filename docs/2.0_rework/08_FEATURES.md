@@ -103,8 +103,10 @@ any language and break without breaking the app.
 
 **E1 PDF export.** The exporter only knows strokes and images. Text boxes are silently left
 out (#383), which looks like data loss. Edgeless notebooks are refused (#398): export them as
-one large page, or cut into sheets. Also check #393 (an export that other programs show as
-an empty page).
+one large page, or, if they are larger than a PDF page can be, as sheets with an overview and
+links between neighbours. Also check #393 (an export that other programs show as
+an empty page). Objects draw themselves into the PDF with the same code as on the screen, so
+later tools (F6, F8) are exported without changing the exporter.
 
 **E2 Stroke outlines.** Dots at the start of a stroke (#349), joints and end caps. Both canvases
 and the PDF export share the outline, so it is fixed once. PR #397 has a rewrite to learn from.

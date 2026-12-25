@@ -25,8 +25,8 @@ That is most of what a mergeable format needs.
 
 ## 2. Phase S1: a sync-safe bundle format (v4)
 
-These changes help *today's* users who put notebooks in Syncthing, Dropbox, OneDrive
-or iCloud Drive. Items 1 and 5 are small and should be **backported to 1.x now**.
+These changes help everyone who puts notebooks in Syncthing, Dropbox, OneDrive
+or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
 
 1. **Commit order:** write assets, then pages and tiles, then the **manifest last**,
    so the manifest is the commit point. Do deletions after the manifest commit. On
@@ -35,8 +35,10 @@ or iCloud Drive. Items 1 and 5 are small and should be **backported to 1.x now**
 2. **Split the manifest:**
    - `document.json`: identity, format version, page order, layer definitions, PDF
      sources (with *relative* or content-hash references only).
-   - `local/` (never synced; excluded through `.stignore`-style docs and by the sync
-     engine): last position, position history, absolute PDF paths, UI state.
+   - **The app's own data folder**, outside the notebook and never synced: last position,
+     position history, absolute PDF paths, UI state, version history. It has one storage
+     limit and is cleaned up when a notebook is deleted, because on a tablet nobody could
+     reach it otherwise.
 3. **Per-file metadata:** each page or tile file gets `rev` (a monotonic counter),
    `modified_by` (a device UUID generated once per install) and `modified_at` (a
    hybrid logical clock).
@@ -50,14 +52,21 @@ or iCloud Drive. Items 1 and 5 are small and should be **backported to 1.x now**
 7. **Separate derived from authored data:** thumbnails stay in the app cache, which is
    already the case. OCR sidecars are split into *derived recognition results*
    (rebuildable, not merged) and *user edits* (authored, synced).
-8. **Local version history:** keep the last N revisions of each page file under
-   `local/history/`. This gives "Restore previous version" and is the safety net that
+8. **Local version history:** keep earlier revisions of each page file, thinned out over
+   time, in the app's data folder. This gives "Restore previous version" and is the safety net that
    makes sync acceptable. It is useful on its own as a feature, too.
 
-9. **Room for what comes later**, so that it needs no v5: a page can refer to a template
-   and store values for it ([F5](08_FEATURES.md#2-new-features)), shapes and rich text are
-   object types, annotations hold a list of attachments instead of three slots
-   ([09 §2](09_UI_LIST.md#2-notes-and-annotations)), and **a reader keeps what it doesn't know** and writes it back unchanged.
+9. **Room for what comes later, without having to know it.** v4 settles the container
+   (files, save order, identity). Content can grow at any time under these rules:
+   - **An app keeps what it doesn't know** (fields, object types, files) and writes it back
+     unchanged. Today unknown objects are dropped and their images deleted.
+   - A field never changes its meaning. New things get a new field or a new object type.
+   - All object types share a common frame (id, position, size, order, layer), and each object
+     lists the files it uses, so that unknown ones can still be moved, copied and cleaned up.
+   - A notebook can name features that an app must know to open or to edit it.
+
+   So [templates, shapes, rich text](08_FEATURES.md#2-new-features) and
+   [new annotations](09_UI_LIST.md#2-notes-and-annotations) don't have to be designed first.
 
 `bundle_format_version` goes to 4. v3 bundles open read-write and are upgraded on
 the first save. Keep the v3 reader for the life of 2.x.
@@ -78,7 +87,7 @@ Merge happens at the **page or tile file level**, using the stroke and object UU
 sets. This needs no CRDT library.
 
 - **Base:** the sync engine keeps a *shadow copy* of each file as last synced
-  (in `local/sync-base/`).
+  (in the app's data folder).
 - **Three-way merge per page:** take `base`, `mine` and `theirs`.
   - Strokes and objects are compared as **sets by UUID**. Additions from both sides
     win. A deletion on either side wins over "unchanged" on the other. An erased
@@ -127,7 +136,7 @@ sets. This needs no CRDT library.
 
 | ID | Sub-phase | Size | Exit criteria |
 |---|---|---|---|
-| S0 | **1.x backport**: manifest-last commit order, new `notebook_id` on import-as-copy | S | Kill-during-save test: the bundle always opens |
+| S0 | Manifest-last commit order, new `notebook_id` on import-as-copy | S | Kill-during-save test: the bundle always opens |
 | S1 | Format v4 (§2), including local version history | M–L | v3 to v4 migration tests. Fuzzed partial-write tests. 1.6.3 and alpha1 cannot open or change a v4 bundle. |
 | S2 | Merge engine (§3) with a property-based test suite: random concurrent edit sequences, all three merge orders converge | L | Convergence tests pass, and no data is lost |
 | S3a | Folder-sync conflict handling | M | Syncthing and Dropbox conflict files merged automatically |
