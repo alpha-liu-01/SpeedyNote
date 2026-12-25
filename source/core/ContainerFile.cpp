@@ -4,6 +4,8 @@
 
 #include "ContainerFile.h"
 
+#include "BundleSave.h"
+
 #include "../objects/ImageObject.h"
 
 #include <QFile>
@@ -126,8 +128,13 @@ QString ContainerRequest::pathStem() const
 ContainerFile ContainerFile::read(const ContainerRequest& request)
 {
     ContainerFile out;
-    QFile file(request.pathStem() + QStringLiteral(".json"));
+    const QString stem = request.pathStem().mid(request.bundlePath.size() + 1);
+    QFile file(BundleSave::currentPath(request.bundlePath, stem + QStringLiteral(".json")));
     if (!file.open(QIODevice::ReadOnly)) {
+        if (file.exists()) {
+            out.status = Status::Broken;
+            out.error = file.errorString();
+        }
         return out;
     }
     QJsonParseError parseError;
@@ -169,7 +176,7 @@ ContainerFile ContainerFile::read(const ContainerRequest& request)
         }
     }
 
-    QFile ocr(request.pathStem() + QStringLiteral(".ocr.json"));
+    QFile ocr(BundleSave::currentPath(request.bundlePath, stem + QStringLiteral(".ocr.json")));
     if (ocr.exists() && ocr.open(QIODevice::ReadOnly)) {
         const QJsonDocument doc = QJsonDocument::fromJson(ocr.readAll(), &parseError);
         if (parseError.error == QJsonParseError::NoError) {

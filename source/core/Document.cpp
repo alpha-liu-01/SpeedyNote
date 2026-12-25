@@ -16,6 +16,7 @@
 #include <QImageReader>
 #include <QRegularExpression>
 #include "../platform/BundleFile.h"
+#include "BundleSave.h"
 #include <QSettings>
 #include <QtConcurrent>
 #include <cmath>
@@ -755,46 +756,31 @@ void Document::retainPdfSourceForUndo(const QString& sourceId)
     if (source) m_undoRetainedPdfSourceIds.insert(source->id);
 }
 
-int Document::pruneUnreferencedSources()
+QStringList Document::pruneUnreferencedSources()
 {
     const QStringList stale = unreferencedSourceIds();
-    if (stale.isEmpty()) {
-        return 0;
-    }
-
-    QSet<QString> removable;
-
-    // Close cached providers for the sources being removed, and delete any bundled
-    // mini-PDF file on disk (Plan B2) so the bundle doesn't keep orphaned PDFs.
+    QStringList bundledFiles;
     for (const QString& id : stale) {
         clearCachedPdfProvider(id);
         const PdfSource* s = pdfSourceById(id);
-        bool bundledFileRemoved = true;
-        if (s && s->bundled && !s->bundledFile.isEmpty() && !m_bundlePath.isEmpty()) {
-            const QString abs = QDir(m_bundlePath).absoluteFilePath(s->bundledFile);
-            if (QFile::exists(abs)) {
-                bundledFileRemoved = QFile::remove(abs);
-                if (!bundledFileRemoved) {
-                    qWarning() << "pruneUnreferencedSources: keeping source because its"
-                                  " bundled PDF could not be removed:" << abs;
-                }
-            }
+        if (s && s->bundled && !s->bundledFile.isEmpty()) {
+            bundledFiles.append(s->bundledFile);
         }
-        if (bundledFileRemoved) removable.insert(id);
     }
-
-    if (removable.isEmpty()) return 0;
+    if (stale.isEmpty()) {
+        return bundledFiles;
+    }
 
     // Erase the sources from the registry. toJson() will re-derive the legacy
     // pdf_path mirror from whatever primary survives (or write an empty path
     // when the registry becomes empty).
     m_pdfSources.erase(
         std::remove_if(m_pdfSources.begin(), m_pdfSources.end(),
-                       [&removable](const PdfSource& s) { return removable.contains(s.id); }),
+                       [&stale](const PdfSource& s) { return stale.contains(s.id); }),
         m_pdfSources.end());
 
     markModified();
-    return removable.size();
+    return bundledFiles;
 }
 
 int Document::resolveSourcePageIndex(const QString& sourceId, int originalPage) const
@@ -897,7 +883,9 @@ int Document::materializeSources(QString* errorOut)
             if (!bundledProvider || !bundledProvider->isValid()) {
                 bundledProvider.reset();
                 clearCachedPdfProvider(s->id);
-                QFile::remove(bundledPath);
+                // Perhaps only in use right now, and its original may be gone
+                QFile::rename(bundledPath, bundledPath + QStringLiteral(".unreadable-")
+                    + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss")));
                 s->pageMap.clear();
                 s->bundled = false;
                 anyMissing = true;
@@ -1568,7 +1556,7 @@ Page* Document::page(int index)
     }
     
     // Load on demand
-    if (!loadPageFromDisk(index)) {
+    if (failedLately(uuid) || !loadPageFromDisk(index)) {
         return nullptr;
     }
     
@@ -1594,7 +1582,7 @@ const Page* Document::page(int index) const
     }
     
     // Load on demand
-    if (!loadPageFromDisk(index)) {
+    if (failedLately(uuid) || !loadPageFromDisk(index)) {
         return nullptr;
     }
     
@@ -1780,15 +1768,16 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
         }
         
         // Not a PDF page and file doesn't exist - actual error
-        qWarning() << "Cannot load page: file not found" << pageRequest(index).pathStem();
+        noteUnread(uuid, file);
         return false;
     }
     
     if (file.status == ContainerFile::Status::Broken) {
-        qWarning() << "Cannot load page: JSON parse error" << file.error;
+        noteUnread(uuid, file);
         return false;
     }
     
+    m_unread.remove(uuid);
     auto page = Page::fromJson(file.json, std::move(file.layers));
     if (!page) {
         qWarning() << "Cannot load page: Page::fromJson failed";
@@ -1830,21 +1819,40 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
     return true;
 }
 
-bool Document::savePage(int index)
+QByteArray Document::pageData(const Page* page)
+{
+    return QJsonDocument(page->toJson()).toJson(QJsonDocument::Compact);
+}
+
+bool Document::writeBundleFile(const QString& file, const QByteArray& data) const
+{
+    const QString path = m_bundlePath + QLatin1Char('/') + file;
+    BundleFile out(path);
+    out.setDirectWriteFallback(false);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !out.open(QIODevice::WriteOnly)
+        || out.write(data) != data.size() || !out.commit()) {
+        qWarning() << "Cannot write" << path << out.errorString();
+        return false;
+    }
+    return true;
+}
+
+bool Document::prepareToWrite()
 {
     ++m_bundleWrites;  // whatever is being read may be outdated
     if (m_bundlePath.isEmpty()) {
         return false;
     }
-
-    // Page JSON must never reference an asset whose background write has not
+    // JSON must never reference an asset whose background write has not
     // completed. A failed worker is retried synchronously from in-memory data.
     flushPendingImageWrites();
-    if (saveUnsavedImages(m_bundlePath) < 0) {
-        return false;
-    }
-    
-    if (index < 0 || index >= m_pageOrder.size()) {
+    // Files of an unfinished save would otherwise replace the ones written now
+    return BundleSave::finish(m_bundlePath) && saveUnsavedImages(m_bundlePath) >= 0;
+}
+
+bool Document::savePage(int index)
+{
+    if (!prepareToWrite() || index < 0 || index >= m_pageOrder.size()) {
         return false;
     }
     
@@ -1854,23 +1862,7 @@ bool Document::savePage(int index)
         return false;  // Not loaded, nothing to save
     }
     
-    // Ensure pages directory exists
-    if (!QDir().mkpath(m_bundlePath + "/pages")) {
-        return false;
-    }
-    
-    QString pagePath = m_bundlePath + "/pages/" + uuid + ".json";
-    BundleFile file(pagePath);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)) {
-        qWarning() << "Cannot save page:" << pagePath;
-        return false;
-    }
-    
-    QJsonDocument jsonDoc(it->second->toJson());
-    const QByteArray pageData = jsonDoc.toJson(QJsonDocument::Compact);
-    if (file.write(pageData) != pageData.size() || !file.commit()) {
-        qWarning() << "Cannot commit page:" << pagePath;
+    if (!writeBundleFile(QStringLiteral("pages/%1.json").arg(uuid), pageData(it->second.get()))) {
         return false;
     }
     
@@ -1893,6 +1885,148 @@ bool Document::savePage(int index)
     return true;
 }
 
+bool Document::saveDirtyContainers()
+{
+    if (!prepareToWrite()) {
+        return false;
+    }
+    // Something may have been moved from one of them to another. Written one by
+    // one, a crash in between would lose it.
+    BundleSave save(m_bundlePath);
+    if (isEdgeless()) {
+        const std::set<TileCoord> dirty = m_dirtyTiles;
+        for (const TileCoord& coord : dirty) {
+            if (!isTileLoaded(coord)) {
+                continue;
+            }
+            keepSavedVersion(QStringLiteral("tiles/") + tileKey(coord));
+            if (!addTileTo(save, coord, m_bundlePath)) {
+                return false;
+            }
+        }
+        if (!save.commit()) {
+            return false;
+        }
+        for (const TileCoord& coord : dirty) {
+            if (isTileLoaded(coord)) {
+                tileWasSaved(coord);
+            }
+        }
+        return true;
+    }
+    const std::set<QString> dirty = m_dirtyPages;
+    for (const QString& uuid : dirty) {
+        const auto it = m_loadedPages.find(uuid);
+        if (it == m_loadedPages.end()) {
+            continue;
+        }
+        keepSavedVersion(QStringLiteral("pages/") + uuid);
+        if (!addPageTo(save, uuid, it->second.get())) {
+            return false;
+        }
+    }
+    if (!save.commit()) {
+        return false;
+    }
+    for (const QString& uuid : dirty) {
+        const auto it = m_loadedPages.find(uuid);
+        if (it != m_loadedPages.end()) {
+            m_dirtyPages.erase(uuid);
+            m_pageMetadata[uuid] = it->second->size;
+            refreshLinkOutlineFor(pageIndexByUuid(uuid));
+        }
+    }
+    return true;
+}
+
+void Document::keepSavedVersion(const QString& stem)
+{
+    const QString folder = m_bundlePath + QLatin1Char('/') + QLatin1String(kUnsavedFolder) + QLatin1Char('/');
+    for (const char* suffix : {".json", ".ocr.json"}) {
+        const QString file = stem + QLatin1String(suffix);
+        if (m_savedVersions.contains(file)) {
+            continue;  // that is what was saved; the file is newer
+        }
+        const QString source = m_bundlePath + QLatin1Char('/') + file;
+        const bool exists = QFile::exists(source);
+        if (exists) {
+            QDir().mkpath(QFileInfo(folder + file).absolutePath());
+            QFile::remove(folder + file);
+            if (!QFile::copy(source, folder + file)) {
+                qWarning() << "Cannot keep the saved version of" << source;
+                continue;  // "Discard" cannot bring it back, but nothing else suffers
+            }
+        }
+        m_savedVersions.insert(file, exists);
+    }
+}
+
+void Document::restoreSavedVersions(const QString& bundlePath)
+{
+    const QString folder = bundlePath + QLatin1Char('/') + QLatin1String(kUnsavedFolder);
+    if (!m_savedVersions.isEmpty()) {
+        BundleSave save(bundlePath);
+        for (auto it = m_savedVersions.cbegin(); it != m_savedVersions.cend(); ++it) {
+            if (it.value()) {
+                save.copy(folder + QLatin1Char('/') + it.key(), it.key());
+            } else {
+                save.remove(it.key());
+            }
+        }
+        if (!save.commit()) {
+            qWarning() << "Cannot restore the saved version of" << bundlePath;
+        }
+        m_savedVersions.clear();
+    }
+    QDir(folder).removeRecursively();
+}
+
+void Document::discardUnsaved()
+{
+    m_discarded = true;
+    // Nothing may be written any more until the document is gone
+    m_dirtyPages.clear();
+    m_dirtyTiles.clear();
+    ++m_bundleWrites;
+    if (!m_bundlePath.isEmpty()) {
+        restoreSavedVersions(m_bundlePath);
+    }
+}
+
+bool Document::addPageTo(BundleSave& save, const QString& uuid, const Page* page) const
+{
+    const QString stem = QStringLiteral("pages/") + uuid;
+    return save.write(stem + QStringLiteral(".json"), pageData(page))
+        && addOcrTo(save, stem, page);
+}
+
+bool Document::addTileTo(BundleSave& save, TileCoord coord, const QString& oldBundlePath)
+{
+    const QString stem = QStringLiteral("tiles/%1,%2").arg(coord.first).arg(coord.second);
+    return takeInUnreadTile(coord, oldBundlePath) && save.write(stem + QStringLiteral(".json"), tileData(coord))
+        && addOcrTo(save, stem, m_tiles.at(coord).get());
+}
+
+bool Document::addOcrTo(BundleSave& save, const QString& stem, const Page* page)
+{
+    const QByteArray ocr = ocrData(page);
+    if (ocr.isEmpty()) {
+        save.remove(stem + QStringLiteral(".ocr.json"));
+        return true;
+    }
+    return save.write(stem + QStringLiteral(".ocr.json"), ocr);
+}
+
+void Document::tileWasSaved(TileCoord coord)
+{
+    m_dirtyTiles.erase(coord);
+    m_tileIndex.insert(coord);
+    m_deletedTiles.erase(coord);  // it was emptied and has content again
+    m_unread.remove(tileKey(coord));
+    // Outline cache: in-memory tile is authoritative and now saved.
+    refreshLinkOutlineFor(coord);
+}
+
 void Document::evictPage(int index)
 {
     if (index < 0 || index >= m_pageOrder.size()) {
@@ -1907,7 +2041,7 @@ void Document::evictPage(int index)
     
     // Save if dirty
     if (m_dirtyPages.count(uuid) > 0) {
-        if (!savePage(index)) {
+        if (!saveDirtyContainers()) {
             qWarning() << "Failed to save page before eviction" << index;
             return;  // Keep the authoritative in-memory page.
         }
@@ -2792,7 +2926,8 @@ Page* Document::getTile(int tx, int ty) const
     
     // 2. If lazy loading enabled, try to load from disk
     // m_tiles is mutable, so this works on const Document
-    if (m_lazyLoadEnabled && m_tileIndex.count(coord) > 0) {
+    if (m_lazyLoadEnabled && m_tileIndex.count(coord) > 0
+        && (m_unread.isEmpty() || !failedLately(tileKey(coord)))) {
         if (loadTileFromDisk(coord)) {
             // Phase 5.6.5: No sync needed - loadTileFromDisk reconstructs layers from manifest
             return m_tiles.at(coord).get();
@@ -2906,6 +3041,15 @@ void Document::removeTileIfEmpty(int tx, int ty)
     
     // Use Page::hasContent() to check if tile has any strokes or objects
     if (!tile->hasContent()) {
+        if (m_unread.contains(tileKey(coord))) {
+            // Its file has content, which could not be read. Only what was drawn
+            // here meanwhile is gone.
+            m_tiles.erase(it);
+            m_dirtyTiles.erase(coord);
+            ++m_tileLoadVersion;
+            markModified();
+            return;
+        }
         // Remove from memory
         m_tiles.erase(it);
         ++m_tileLoadVersion;
@@ -3578,53 +3722,19 @@ void Document::markTileDirty(TileCoord coord)
     markModified();
 }
 
-bool Document::saveTile(TileCoord coord)
+QByteArray Document::tileData(TileCoord coord) const
 {
-    ++m_bundleWrites;  // whatever is being read may be outdated
-    if (m_bundlePath.isEmpty()) {
-        qWarning() << "Cannot save tile: bundle path not set";
-        return false;
-    }
-
-    flushPendingImageWrites();
-    if (saveUnsavedImages(m_bundlePath) < 0) {
-        return false;
-    }
-    
-    auto it = m_tiles.find(coord);
-    if (it == m_tiles.end()) {
-        qWarning() << "Cannot save tile: not loaded in memory" << coord.first << coord.second;
-        return false;
-    }
-    
-    // Ensure tiles directory exists
-    QString tilesDir = m_bundlePath + "/tiles";
-    if (!QDir().mkpath(tilesDir)) {
-        return false;
-    }
-    
-    // Build tile file path
-    QString tilePath = tilesDir + "/" + 
-                       QString("%1,%2.json").arg(coord.first).arg(coord.second);
-    
-    BundleFile file(tilePath);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)) {
-        qWarning() << "Cannot save tile: failed to open file" << tilePath;
-        return false;
-    }
-    
     // Phase 5.6.3: For edgeless mode, use compact format:
     // - layers: array of {id, strokes} (layer properties stored in manifest)
     // - objects: array of InsertedObjects (Phase O2)
     // - coord_x, coord_y: tile coordinates for debugging
     QJsonObject tileObj;
-    Page* tile = it->second.get();
+    const Page* tile = m_tiles.at(coord).get();
     
     if (isEdgeless()) {
         QJsonArray layersArray;
         for (int i = 0; i < tile->layerCount(); ++i) {
-            VectorLayer* layer = tile->layer(i);
+            const VectorLayer* layer = tile->layer(i);
             if (layer && !layer->isEmpty()) {
                 QJsonObject layerObj;
                 layerObj["id"] = layer->id;
@@ -3663,26 +3773,30 @@ bool Document::saveTile(TileCoord coord)
         tileObj = tile->toJson();
     }
     
-    QJsonDocument jsonDoc(tileObj);
-    const QByteArray tileData = jsonDoc.toJson(QJsonDocument::Compact);
-    if (file.write(tileData) != tileData.size() || !file.commit()) {
-        qWarning() << "Cannot commit tile:" << tilePath;
+    return QJsonDocument(tileObj).toJson(QJsonDocument::Compact);
+}
+
+bool Document::saveTile(TileCoord coord)
+{
+    if (!prepareToWrite()) {
+        return false;
+    }
+    if (!isTileLoaded(coord)) {
+        qWarning() << "Cannot save tile: not loaded in memory" << coord.first << coord.second;
+        return false;
+    }
+    if (!takeInUnreadTile(coord, m_bundlePath)
+        || !writeBundleFile(QStringLiteral("tiles/%1,%2.json").arg(coord.first).arg(coord.second),
+                            tileData(coord))) {
         return false;
     }
     
     // Save OCR sidecar file
     saveTileOcr(coord);
-    
-    // Update state
-    m_dirtyTiles.erase(coord);
-    m_tileIndex.insert(coord);
-    m_deletedTiles.erase(coord);  // it was emptied and has content again
-
-    // Outline cache: in-memory tile is authoritative and now saved.
-    refreshLinkOutlineFor(coord);
+    tileWasSaved(coord);
 
 #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "Saved tile" << coord.first << "," << coord.second << "to" << tilePath;
+    qDebug() << "Saved tile" << coord.first << "," << coord.second;
 #endif
     
     return true;
@@ -3693,17 +3807,8 @@ bool Document::loadTileFromDisk(TileCoord coord) const
     return !m_bundlePath.isEmpty() && adoptTile(coord, ContainerFile::read(tileRequest(coord)));
 }
 
-bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
+std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
 {
-    if (file.status != ContainerFile::Status::Ok) {
-        qWarning() << "Cannot load tile" << tileRequest(coord).pathStem()
-                   << (file.status == ContainerFile::Status::Missing ? QStringLiteral("not found")
-                                                                     : file.error);
-        // CR-6: Remove from index to prevent repeated failed loads
-        m_tileIndex.erase(coord);
-        return false;
-    }
-    
     const QJsonObject& obj = file.json;
     
     // Phase 5.6.4: For edgeless mode, reconstruct layers from manifest
@@ -3766,23 +3871,14 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
             tile->loadImages(m_bundlePath, file.images);
         }
         
-        Page* rawTilePtr = tile.get();
-        m_tiles[coord] = std::move(tile);
-        ++m_tileLoadVersion;
-        applyOcrSidecar(rawTilePtr, file.ocr);
-        materializeOcrTextObjects(rawTilePtr);
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Loaded tile" << coord.first << "," << coord.second 
-                 << "from disk (manifest reconstruction)";
-#endif
+        applyOcrSidecar(tile.get(), file.ocr);
+        return tile;
     } else {
         // Legacy format or paged mode: use full Page deserialization
         auto tile = Page::fromJson(obj, std::move(file.layers));
         if (!tile) {
             qWarning() << "Cannot load tile: Page::fromJson failed";
-            m_tileIndex.erase(coord);  // CR-6: Remove from index
-            return false;
+            return nullptr;
         }
         
         // Phase O2 (BF.3): Load image objects from assets folder.
@@ -3797,16 +3893,32 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
             }
         }
         
-        Page* rawTilePtr = tile.get();
-        m_tiles[coord] = std::move(tile);
-        ++m_tileLoadVersion;
-        applyOcrSidecar(rawTilePtr, file.ocr);
-        materializeOcrTextObjects(rawTilePtr);
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Loaded tile" << coord.first << "," << coord.second << "from disk (legacy)";
-#endif
+        applyOcrSidecar(tile.get(), file.ocr);
+        return tile;
     }
+}
+
+bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
+{
+    const QString key = tileKey(coord);
+    std::unique_ptr<Page> tile;
+    if (file.status == ContainerFile::Status::Ok) {
+        tile = tileFromFile(std::move(file));
+    }
+    if (!tile) {
+        noteUnread(key, file);
+        return false;  // it stays in the index: the file may be readable later
+    }
+    m_unread.remove(key);
+
+    Page* rawTilePtr = tile.get();
+    m_tiles[coord] = std::move(tile);
+    ++m_tileLoadVersion;
+    materializeOcrTextObjects(rawTilePtr);
+
+#ifdef SPEEDYNOTE_DEBUG
+    qDebug() << "Loaded tile" << coord.first << "," << coord.second << "from disk";
+#endif
 
     // Outline cache: in-memory tile is now authoritative; reconcile with
     // any prior disk-peek entry.  Safe no-op if the cache hasn't been
@@ -3814,6 +3926,92 @@ bool Document::adoptTile(TileCoord coord, ContainerFile&& file) const
     refreshLinkOutlineFor(coord);
 
     return true;
+}
+
+// ===== Files that could not be read =====
+
+QString Document::tileKey(TileCoord coord)
+{
+    return QStringLiteral("%1,%2").arg(coord.first).arg(coord.second);
+}
+
+void Document::noteUnread(const QString& key, const ContainerFile& file) const
+{
+    const bool missing = file.status == ContainerFile::Status::Missing;
+    if (!m_unread.contains(key)) {
+        qWarning() << "Cannot load" << key << "of" << m_bundlePath
+                   << (missing ? QStringLiteral("- no such file") : file.error);
+    }
+    m_unread.insert(key, {QDeadlineTimer(kUnreadRetryMs), missing});
+}
+
+bool Document::failedLately(const QString& key) const
+{
+    const auto it = m_unread.constFind(key);
+    return it != m_unread.constEnd() && !it->retry.hasExpired();
+}
+
+Document::Readable Document::tileReadable(TileCoord coord) const
+{
+    if (m_unread.isEmpty()) {
+        return Readable::Yes;  // asked for every empty tile in view, each frame
+    }
+    const auto it = m_unread.constFind(tileKey(coord));
+    return it == m_unread.constEnd() ? Readable::Yes
+                                     : it->missing ? Readable::Missing : Readable::No;
+}
+
+Document::Readable Document::pageReadable(int index) const
+{
+    if (index < 0 || index >= m_pageOrder.size()) {
+        return Readable::Yes;
+    }
+    const auto it = m_unread.constFind(m_pageOrder[index]);
+    return it == m_unread.constEnd() ? Readable::Yes
+                                     : it->missing ? Readable::Missing : Readable::No;
+}
+
+bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
+{
+    const QString key = tileKey(coord);
+    if (!m_unread.contains(key)) {
+        return true;
+    }
+    // Someone drew here while the tile's file could not be read
+    ContainerRequest request = tileRequest(coord);
+    request.bundlePath = oldBundlePath;
+    ContainerFile file = ContainerFile::read(request);
+    if (file.status == ContainerFile::Status::Ok) {
+        if (std::unique_ptr<Page> earlier = tileFromFile(std::move(file))) {
+            Page* tile = m_tiles.at(coord).get();
+            for (int i = 0; i < tile->layerCount() && i < earlier->layerCount(); ++i) {
+                QVector<VectorStroke> strokes = earlier->layer(i)->strokes();
+                strokes += tile->layer(i)->strokes();  // the new ones on top
+                tile->layer(i)->strokes() = std::move(strokes);
+                tile->layer(i)->invalidateStrokeCache();
+            }
+            for (auto& object : earlier->objects) {
+                tile->addObject(std::move(object));
+            }
+            ++m_tileLoadVersion;
+            m_unread.remove(key);
+            return true;
+        }
+    }
+    if (file.status != ContainerFile::Status::Missing) {
+        // Damaged, or in use. Keep it next to the new one: it may be repairable.
+        const QString path = request.pathStem() + QStringLiteral(".json");
+        const QString aside = tileRequest(coord).pathStem() + QStringLiteral(".json.unreadable-")
+            + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"));
+        const bool kept = QDir().mkpath(QFileInfo(aside).absolutePath())
+            && (oldBundlePath == m_bundlePath ? QFile::rename(path, aside)
+                                              : BundleSave::copyFile(path, aside));
+        if (!kept) {
+            qWarning() << "Cannot save tile" << key << "- its file can neither be read nor moved";
+            return false;
+        }
+    }
+    return true;  // forgotten once the new file is there
 }
 
 void Document::evictTile(TileCoord coord)
@@ -3825,7 +4023,7 @@ void Document::evictTile(TileCoord coord)
     
     // Save if dirty
     if (m_dirtyTiles.count(coord) > 0) {
-        if (!saveTile(coord)) {
+        if (!saveDirtyContainers()) {
             qWarning() << "Failed to save tile before eviction" << coord.first << coord.second;
             return;  // Keep the authoritative in-memory tile.
         }
@@ -4097,6 +4295,11 @@ void Document::cleanupOrphanedAssets()
     if (m_bundlePath.isEmpty()) {
         return;  // Unsaved document, nothing on disk
     }
+    // Without the discarded changes, the files may use other images than what is
+    // in memory. And the pages of an unfinished save are not in their place.
+    if (m_discarded || !BundleSave::finish(m_bundlePath)) {
+        return;
+    }
     
     QString assetsPath = m_bundlePath + "/assets/images";
     QDir assetsDir(assetsPath);
@@ -4194,8 +4397,11 @@ void Document::cleanupOrphanedAssets()
             QFile file(pagePath);
             if (!file.exists()) {
                 // Pristine PDF pages legitimately have no JSON file (they are
-                // synthesized on load). Any other absent page carries no image
-                // references, so there is nothing to collect or lose.
+                // synthesized on load). Any other page has one that is missing,
+                // perhaps because a sync program has yet to deliver it.
+                if (m_pagePdfIndex.find(uuid) == m_pagePdfIndex.end()) {
+                    incompleteScan = true;
+                }
                 continue;
             }
             if (!file.open(QIODevice::ReadOnly)) {
@@ -4235,12 +4441,27 @@ void Document::cleanupOrphanedAssets()
         return;
     }
     
+    // Damaged files that were set aside may be repaired one day, with their images
+    QList<QByteArray> setAside;
+    const QDir tilesDir(m_bundlePath + QStringLiteral("/tiles"));
+    const QStringList asideNames = tilesDir.entryList({QStringLiteral("*.unreadable-*")}, QDir::Files);
+    for (const QString& name : asideNames) {
+        QFile file(tilesDir.filePath(name));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return;
+        }
+        setAside.append(file.readAll());
+    }
+
     // Step 3: List files on disk and delete orphans
     QStringList filesOnDisk = assetsDir.entryList(QDir::Files);
     int deletedCount = 0;
     
     for (const QString& filename : filesOnDisk) {
-        if (!referencedFiles.contains(filename)) {
+        const QByteArray name = filename.toUtf8();
+        if (!referencedFiles.contains(filename)
+            && std::none_of(setAside.cbegin(), setAside.cend(),
+                            [&](const QByteArray& data) { return data.contains(name); })) {
             QString fullPath = assetsPath + "/" + filename;
             if (QFile::remove(fullPath)) {
                 deletedCount++;
@@ -4700,39 +4921,62 @@ QVector<LinkOutlineEntry> Document::enumerateLinkOutline() const
     return isEdgeless() ? flatten(m_tileOutline) : flatten(m_pageOutline);
 }
 
+bool Document::copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem)
+{
+    for (const char* suffix : {".json", ".ocr.json"}) {
+        const QString file = stem + QLatin1String(suffix);
+        const QString source = oldBundlePath + QLatin1Char('/') + file;
+        // PDF pages nothing was added to have no file
+        if (QFile::exists(source) && !save.copy(source, file)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void Document::removeContainer(BundleSave& save, const QString& stem)
+{
+    save.remove(stem + QStringLiteral(".json"));
+    save.remove(stem + QStringLiteral(".ocr.json"));
+}
+
+void Document::removeContainersOfOthers(BundleSave& save, const std::set<TileCoord>& tiles) const
+{
+    // Replacing a notebook: files it leaves behind would be taken for ours
+    QSet<QString> ours;
+    for (const TileCoord& coord : tiles) {
+        ours.insert(QStringLiteral("tiles/") + tileKey(coord));
+    }
+    if (!isEdgeless()) {
+        for (const QString& uuid : m_pageOrder) {
+            ours.insert(QStringLiteral("pages/") + uuid);
+        }
+    }
+    for (const QString& folder : {QStringLiteral("pages/"), QStringLiteral("tiles/")}) {
+        const QStringList files = QDir(m_bundlePath + QLatin1Char('/') + folder)
+                                      .entryList({QStringLiteral("*.json")}, QDir::Files);
+        for (const QString& file : files) {
+            const QString stem = folder + file.left(file.indexOf(QLatin1Char('.')));
+            if (!ours.contains(stem)) {
+                save.remove(folder + file);
+            }
+        }
+    }
+}
+
 bool Document::saveBundle(const QString& path, bool finalize)
 {
     ++m_bundleWrites;  // whatever is being read may be outdated
     // Save old bundle path before overwriting - needed for copying evicted tiles/pages
     QString oldBundlePath = m_bundlePath;
-    const bool savingToNewLocation = !oldBundlePath.isEmpty()
-        && QDir::cleanPath(oldBundlePath) != QDir::cleanPath(path);
-    auto copyAtomically = [](const QString& sourcePath, const QString& destPath) {
-        QFile source(sourcePath);
-        if (!source.open(QIODevice::ReadOnly)) return false;
-        if (!QDir().mkpath(QFileInfo(destPath).absolutePath())) return false;
-
-        BundleFile dest(destPath);
-        dest.setDirectWriteFallback(false);
-        if (!dest.open(QIODevice::WriteOnly)) return false;
-        constexpr qint64 chunkSize = 1024 * 1024;
-        while (!source.atEnd()) {
-            const QByteArray chunk = source.read(chunkSize);
-            if (chunk.isEmpty() && source.error() != QFileDevice::NoError) {
-                dest.cancelWriting();
-                return false;
-            }
-            if (dest.write(chunk) != chunk.size()) {
-                dest.cancelWriting();
-                return false;
-            }
-        }
-        return dest.commit();
-    };
-
+    const bool newPlace = QDir::cleanPath(oldBundlePath) != QDir::cleanPath(path);
+    const bool savingToNewLocation = newPlace && !oldBundlePath.isEmpty();
     // Complete writes against the old bundle before Save As changes the path
     // and before any page/tile JSON is serialized.
     flushPendingImageWrites();
+    if (!BundleSave::finish(path) || !BundleSave::finish(oldBundlePath)) {
+        return false;
+    }
     m_bundlePath = path;
 
 #ifdef Q_OS_HARMONY
@@ -4747,6 +4991,11 @@ bool Document::saveBundle(const QString& path, bool finalize)
     }
 #endif
 
+    // From here on, nothing changes in the notebook before save.commit(). The
+    // exceptions only ever add files: the marker, images, and bundled PDFs, whose
+    // existing pages keep their places.
+    BundleSave save(path);
+
     // Phase P.1.1: Write .snb_marker file to identify this as a SpeedyNote bundle
     QString markerPath = path + "/.snb_marker";
     if (!QFile::exists(markerPath)) {
@@ -4760,6 +5009,7 @@ bool Document::saveBundle(const QString& path, bool finalize)
     // Phase O1.6: Create assets directory for object files (images, etc.)
     if (!QDir().mkpath(path + "/assets/images")) {
         qWarning() << "Cannot create assets/images directory" << path;
+        m_bundlePath = oldBundlePath;
         return false;
     }
 
@@ -4768,21 +5018,21 @@ bool Document::saveBundle(const QString& path, bool finalize)
     // re-encoded from its pixmap, while evicted pages can retain dangling paths
     // if the later best-effort copy fails.
     if (savingToNewLocation) {
-        const QString oldAssetsPath = oldBundlePath + "/assets/images";
-        const QString newAssetsPath = path + "/assets/images";
-        QDir oldAssetsDir(oldAssetsPath);
-        if (oldAssetsDir.exists()) {
-            const QStringList assetFiles = oldAssetsDir.entryList(QDir::Files);
-            for (const QString& fileName : assetFiles) {
-                const QString oldFilePath = oldAssetsPath + "/" + fileName;
-                const QString newFilePath = newAssetsPath + "/" + fileName;
-                if (!QFile::exists(newFilePath)
-                    && !copyAtomically(oldFilePath, newFilePath)) {
-                    qWarning() << "Failed to copy asset" << oldFilePath
-                               << "to" << newFilePath;
-                    m_bundlePath = oldBundlePath;
-                    return false;
-                }
+        const QDir oldBundle(oldBundlePath);
+        QDirIterator assets(oldBundlePath + "/assets", QDir::Files, QDirIterator::Subdirectories);
+        while (assets.hasNext()) {
+            const QString source = assets.next();
+            const QString file = oldBundle.relativeFilePath(source);
+            const QString target = path + QLatin1Char('/') + file;
+            // Images are named after their content. Anything else, such as the
+            // linked notes, may differ from what a replaced notebook had there.
+            const bool copied = !file.startsWith(QLatin1String("assets/images/"))
+                ? save.copy(source, file)
+                : QFile::exists(target) || BundleSave::copyFile(source, target);
+            if (!copied) {
+                qWarning() << "Failed to copy asset" << source << "to" << target;
+                m_bundlePath = oldBundlePath;
+                return false;
             }
         }
     }
@@ -4803,7 +5053,7 @@ bool Document::saveBundle(const QString& path, bool finalize)
     // deleting all pages backed by an imported source, or every primary-PDF page).
     // Done before the relative-path refresh and toJson() below so the serialized
     // pdf_sources[] and legacy pdf_path mirror reflect only live sources.
-    pruneUnreferencedSources();
+    const QStringList unusedPdfs = pruneUnreferencedSources();
 
     // Save As must carry existing bundled fallbacks to the new bundle before
     // finalization decides that every referenced page is already materialized.
@@ -4814,7 +5064,8 @@ bool Document::saveBundle(const QString& path, bool finalize)
             const QString oldFile =
                 QDir(oldBundlePath).absoluteFilePath(source.bundledFile);
             const QString newFile = QDir(path).absoluteFilePath(source.bundledFile);
-            if (!QFileInfo::exists(oldFile) || !copyAtomically(oldFile, newFile)) {
+            if (!QFileInfo::exists(oldFile) || !QDir().mkpath(QFileInfo(newFile).absolutePath())
+                || !BundleSave::copyFile(oldFile, newFile)) {
                 qWarning() << "Cannot copy bundled PDF during Save As:" << oldFile;
                 m_bundlePath = oldBundlePath;
                 return false;
@@ -4848,28 +5099,97 @@ bool Document::saveBundle(const QString& path, bool finalize)
         }
     }
     
-    // Build manifest
-    QJsonObject manifest = toJson();  // Metadata only
+    const auto fail = [&] {
+        m_bundlePath = oldBundlePath;
+        return false;
+    };
     
-    // For edgeless mode: track all tile coordinates (shared between blocks)
-    std::set<TileCoord> allTileCoords;
-    
-    // ========== MODE-SPECIFIC SAVE ==========
+    // ========== PAGES AND TILES ==========
+    std::set<TileCoord> allTileCoords;  // on disk after this save
+    std::set<TileCoord> savedTiles;
     if (mode == Mode::Edgeless) {
-        // Create tiles directory
-        if (!QDir().mkpath(path + "/tiles")) {
-            #ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "Cannot create tiles directory" << path;
-            #endif
-            return false;
-        }
-        
-        // Build tile index (union of disk tiles and memory tiles)
         allTileCoords = m_tileIndex;
         for (const auto& pair : m_tiles) {
-            allTileCoords.insert(pair.first);
+            const TileCoord coord = pair.first;
+            allTileCoords.insert(coord);
+            // When saving to new location: save ALL in-memory tiles
+            // When saving to same location: only save dirty/new tiles
+            if (newPlace || m_dirtyTiles.count(coord) > 0 || m_tileIndex.count(coord) == 0) {
+                if (!addTileTo(save, coord, oldBundlePath)) {
+                    return fail();
+                }
+                savedTiles.insert(coord);
+            }
         }
-        
+        if (savingToNewLocation) {
+            // Tiles on disk but not in memory
+            for (const TileCoord& coord : m_tileIndex) {
+                if (m_tiles.find(coord) == m_tiles.end()
+                    && !copyContainer(save, oldBundlePath, QStringLiteral("tiles/") + tileKey(coord))) {
+                    return fail();
+                }
+            }
+        }
+        for (const TileCoord& coord : m_deletedTiles) {
+            if (allTileCoords.count(coord) == 0) {
+                removeContainer(save, QStringLiteral("tiles/") + tileKey(coord));
+            }
+        }
+    } else {
+        for (const auto& [uuid, pagePtr] : m_loadedPages) {
+            // Skip pristine PDF pages - they can be synthesized from manifest
+            // A page is "pristine" if it has PDF background, no user content, and no bookmark
+            const bool isPristinePdfPage = pagePtr->backgroundType == Page::BackgroundType::PDF
+                && !pagePtr->hasContent() && !pagePtr->isBookmarked;
+            if (isPristinePdfPage) {
+                // Ensure PDF page index is tracked for synthesis
+                if (m_pagePdfIndex.find(uuid) == m_pagePdfIndex.end()) {
+                    m_pagePdfIndex[uuid] = pagePtr->pdfPageNumber;
+                }
+                // Track the page's source for synthesis (non-primary only).
+                if (!pagePtr->pdfSourceId.isEmpty()) {
+                    m_pagePdfSource[uuid] = pagePtr->pdfSourceId;
+                }
+                // Its file is from when it had content. If nothing was changed
+                // here, there was none, and one that is there now was away.
+                if (newPlace || m_dirtyPages.count(uuid) > 0) {
+                    save.remove(QStringLiteral("pages/%1.json").arg(uuid));
+                }
+                continue;
+            }
+            // When saving to new location: save ALL in-memory pages (with content)
+            // When saving to same location: only save dirty pages
+            if ((newPlace || m_dirtyPages.count(uuid) > 0) && !addPageTo(save, uuid, pagePtr.get())) {
+                return fail();
+            }
+        }
+        if (savingToNewLocation) {
+            for (const QString& uuid : m_pageOrder) {
+                if (m_loadedPages.find(uuid) != m_loadedPages.end()) {
+                    continue;
+                }
+                const QString stem = QStringLiteral("pages/") + uuid;
+                if (!QFile::exists(oldBundlePath + QLatin1Char('/') + stem + QStringLiteral(".json"))
+                    && m_pagePdfIndex.count(uuid) > 0) {
+                    // Nothing on it; an older version of this notebook may differ
+                    removeContainer(save, stem);
+                } else if (!copyContainer(save, oldBundlePath, stem)) {
+                    return fail();
+                }
+            }
+        }
+        for (const QString& uuid : m_deletedPages) {
+            removeContainer(save, QStringLiteral("pages/") + uuid);
+        }
+    }
+    if (newPlace) {
+        removeContainersOfOthers(save, allTileCoords);
+    }
+    
+    // ========== MANIFEST ==========
+    QJsonObject manifest = toJson();  // Metadata only
+    
+    if (mode == Mode::Edgeless) {
         QJsonArray tileIndexArray;
         for (const auto& coord : allTileCoords) {
             tileIndexArray.append(QString("%1,%2").arg(coord.first).arg(coord.second));
@@ -4905,14 +5225,6 @@ bool Document::saveBundle(const QString& path, bool finalize)
                  << "with" << m_edgelessPositionHistory.size() << "history entries";
 #endif
     } else {
-        // ========== PAGED MODE SAVE (Phase O1.7.4) ==========
-        if (!QDir().mkpath(path + "/pages")) {
-            #ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "Cannot create pages directory" << path;
-            #endif
-            return false;
-        }
-        
         // Write page_order to manifest
         QJsonArray pageOrderArray;
         for (const QString& uuid : m_pageOrder) {
@@ -4952,223 +5264,36 @@ bool Document::saveBundle(const QString& path, bool finalize)
         }
     }
     
-    // Write manifest
-    QString manifestPath = path + "/document.json";
-    BundleFile manifestFile(manifestPath);
-    manifestFile.setDirectWriteFallback(false);
-    if (!manifestFile.open(QIODevice::WriteOnly)) {
-        qWarning() << "Cannot write manifest" << manifestPath;
-        m_bundlePath = oldBundlePath;
-        return false;
-    }
-    const QByteArray manifestData =
-        QJsonDocument(manifest).toJson(QJsonDocument::Indented);
-    if (manifestFile.write(manifestData) != manifestData.size()
-        || !manifestFile.commit()) {
-        qWarning() << "Cannot commit manifest" << manifestPath;
-        m_bundlePath = oldBundlePath;
-        return false;
+    // Last, for programs that read the folder while it is being changed
+    const QByteArray manifestData = QJsonDocument(manifest).toJson(QJsonDocument::Indented);
+    if (!save.write(QStringLiteral("document.json"), manifestData) || !save.commit()) {
+        qWarning() << "Cannot save bundle" << path;
+        return fail();
     }
     
-    // ========== MODE-SPECIFIC FILE HANDLING ==========
+    // ========== SAVED: only now is nothing dirty any more ==========
     if (mode == Mode::Edgeless) {
-        // Clear manifest dirty flag after save
         m_edgelessManifestDirty = false;
-        
-        // ========== HANDLE TILES WHEN SAVING TO NEW LOCATION ==========
-        if (savingToNewLocation) {
-            // Copy evicted tiles from old bundle (tiles on disk but not in memory)
-            for (const auto& coord : m_tileIndex) {
-                // Skip tiles that are in memory - they'll be saved below
-                if (m_tiles.find(coord) != m_tiles.end()) {
-                    continue;
-                }
-                
-                QString tileFileName = QString("%1,%2.json").arg(coord.first).arg(coord.second);
-                QString oldTilePath = oldBundlePath + "/tiles/" + tileFileName;
-                QString newTilePath = path + "/tiles/" + tileFileName;
-                
-                // Copy tile file from old location to new location
-                if (QFile::exists(oldTilePath)) {
-                    if (copyAtomically(oldTilePath, newTilePath)) {
-#ifdef SPEEDYNOTE_DEBUG
-                        qDebug() << "Copied evicted tile" << coord.first << "," << coord.second;
-#endif
-                    } else {
-                        qWarning() << "Failed to copy tile" << oldTilePath << "to" << newTilePath;
-                        m_bundlePath = oldBundlePath;
-                        return false;
-                    }
-                }
-                
-                // Copy OCR sidecar file if it exists
-                QString ocrFileName = QString("%1,%2.ocr.json").arg(coord.first).arg(coord.second);
-                QString oldOcrPath = oldBundlePath + "/tiles/" + ocrFileName;
-                QString newOcrPath = path + "/tiles/" + ocrFileName;
-                if (QFile::exists(oldOcrPath)
-                    && !copyAtomically(oldOcrPath, newOcrPath)) {
-                    m_bundlePath = oldBundlePath;
-                    return false;
-                }
-            }
-        }
-        
-        // Save tiles in memory
-        for (const auto& pair : m_tiles) {
-            TileCoord coord = pair.first;
-            // When saving to new location: save ALL in-memory tiles
-            // When saving to same location: only save dirty/new tiles
-            bool needsSave = savingToNewLocation || 
-                             m_dirtyTiles.count(coord) > 0 || 
-                             m_tileIndex.count(coord) == 0;
-            if (needsSave) {
-                if (!saveTile(coord)) {
-                    m_bundlePath = oldBundlePath;
-                    return false;
-                }
-            }
-        }
-        
-        // ========== DELETE EMPTY TILES FROM DISK ==========
-        for (const auto& coord : m_deletedTiles) {
-            QString tileFileName = QString("%1,%2.json").arg(coord.first).arg(coord.second);
-            QString tilePath = path + "/tiles/" + tileFileName;
-            if (QFile::exists(tilePath)) {
-                if (QFile::remove(tilePath)) {
-#ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "Deleted empty tile file:" << tileFileName;
-#endif
-                } else {
-                    #ifdef SPEEDYNOTE_DEBUG
-                        qDebug() << "Failed to delete empty tile file:" << tilePath;
-                    #endif
-                }
-            }
-            // Also delete OCR sidecar
-            QString ocrPath = path + "/tiles/" +
-                QString("%1,%2.ocr.json").arg(coord.first).arg(coord.second);
-            QFile::remove(ocrPath);
+        m_tileIndex = allTileCoords;
+        for (const TileCoord& coord : savedTiles) {
+            tileWasSaved(coord);
         }
         m_deletedTiles.clear();
         m_dirtyTiles.clear();
-        m_tileIndex = allTileCoords;
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Saved edgeless bundle to" << path << "with" << allTileCoords.size() << "tiles";
-#endif
     } else {
-        // ========== PAGED MODE FILE HANDLING (Phase O1.7.4) ==========
-        
-        // Copy evicted pages when saving to new location
-        if (savingToNewLocation) {
-            for (const QString& uuid : m_pageOrder) {
-                // Skip pages that are in memory - they'll be saved below
-                if (m_loadedPages.find(uuid) != m_loadedPages.end()) {
-                    continue;
-                }
-                
-                QString pageFileName = uuid + ".json";
-                QString oldPagePath = oldBundlePath + "/pages/" + pageFileName;
-                QString newPagePath = path + "/pages/" + pageFileName;
-                
-                if (QFile::exists(oldPagePath)) {
-                    if (copyAtomically(oldPagePath, newPagePath)) {
-#ifdef SPEEDYNOTE_DEBUG
-                        qDebug() << "Copied evicted page" << uuid;
-#endif
-                    } else {
-                        qWarning() << "Failed to copy page" << oldPagePath
-                                   << "to" << newPagePath;
-                        m_bundlePath = oldBundlePath;
-                        return false;
-                    }
-                }
-                
-                // Copy OCR sidecar file if it exists
-                QString oldOcrPath = oldBundlePath + "/pages/" + uuid + ".ocr.json";
-                QString newOcrPath = path + "/pages/" + uuid + ".ocr.json";
-                if (QFile::exists(oldOcrPath)
-                    && !copyAtomically(oldOcrPath, newOcrPath)) {
-                    m_bundlePath = oldBundlePath;
-                    return false;
-                }
-            }
-        }
-        
-        // Save pages in memory
-        for (const auto& [uuid, pagePtr] : m_loadedPages) {
-            // Skip pristine PDF pages - they can be synthesized from manifest
-            // A page is "pristine" if it has PDF background, no user content, and no bookmark
-            bool isPristinePdfPage = (pagePtr->backgroundType == Page::BackgroundType::PDF) 
-                                     && !pagePtr->hasContent()
-                                     && !pagePtr->isBookmarked;
-            if (isPristinePdfPage) {
-                // Ensure PDF page index is tracked for synthesis
-                if (m_pagePdfIndex.find(uuid) == m_pagePdfIndex.end()) {
-                    m_pagePdfIndex[uuid] = pagePtr->pdfPageNumber;
-                }
-                // Track the page's source for synthesis (non-primary only).
-                if (!pagePtr->pdfSourceId.isEmpty()) {
-                    m_pagePdfSource[uuid] = pagePtr->pdfSourceId;
-                }
-                
-                // Delete any stale file from when page had content
-                QString pagePath = path + "/pages/" + uuid + ".json";
-                if (QFile::exists(pagePath)) {
-                    QFile::remove(pagePath);
-#ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "Deleted stale file for pristine PDF page" << uuid;
-#endif
-                }
-                
-                continue;  // Don't save file - synthesize on load
-            }
-            
-            // When saving to new location: save ALL in-memory pages (with content)
-            // When saving to same location: only save dirty pages
-            bool needsSave = savingToNewLocation || m_dirtyPages.count(uuid) > 0;
-            if (needsSave) {
-                QString pagePath = path + "/pages/" + uuid + ".json";
-                BundleFile file(pagePath);
-                file.setDirectWriteFallback(false);
-                QJsonDocument doc(pagePtr->toJson());
-                const QByteArray pageData = doc.toJson(QJsonDocument::Compact);
-                if (file.open(QIODevice::WriteOnly)
-                    && file.write(pageData) == pageData.size()
-                    && file.commit()) {
-#ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "Saved page" << uuid;
-#endif
-                } else {
-                    qWarning() << "Failed to save page" << pagePath;
-                    m_bundlePath = oldBundlePath;
-                    return false;
-                }
-            }
-        }
-        
-        // ========== DELETE REMOVED PAGES FROM DISK ==========
-        for (const QString& uuid : m_deletedPages) {
-            QString pagePath = path + "/pages/" + uuid + ".json";
-            if (QFile::exists(pagePath)) {
-                if (QFile::remove(pagePath)) {
-#ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "Deleted page file:" << uuid;
-#endif
-                } else {
-                    qWarning() << "Failed to delete page file:" << pagePath;
-                }
-            }
-            // Also delete OCR sidecar
-            QString ocrPath = path + "/pages/" + uuid + ".ocr.json";
-            QFile::remove(ocrPath);
-        }
         m_deletedPages.clear();
         m_dirtyPages.clear();
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Saved paged bundle to" << path << "with" << m_pageOrder.size() << "pages";
-#endif
+    }
+    
+    for (const QString& file : unusedPdfs) {
+        QFile::remove(path + QLatin1Char('/') + file);  // a leftover at worst
+    }
+    
+    if (savingToNewLocation) {
+        restoreSavedVersions(oldBundlePath);  // the original stays as it was saved
+    } else {
+        m_savedVersions.clear();
+        QDir(path + QLatin1Char('/') + QLatin1String(kUnsavedFolder)).removeRecursively();
     }
     
     m_lazyLoadEnabled = true;
@@ -5179,7 +5304,9 @@ bool Document::saveBundle(const QString& path, bool finalize)
 
 std::unique_ptr<Document> Document::loadBundle(const QString& path)
 {
-    QString manifestPath = path + "/document.json";
+    // A save that was interrupted after it was complete still counts
+    const bool settled = BundleSave::finish(path);
+    const QString manifestPath = BundleSave::currentPath(path, QStringLiteral("document.json"));
     QFile manifestFile(manifestPath);
     if (!manifestFile.open(QIODevice::ReadOnly)) {
         qWarning() << "Cannot open bundle manifest" << manifestPath;
@@ -5333,6 +5460,10 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path)
         }
     }
     
+    if (settled) {
+        doc->takeInUnlistedFiles();
+    }
+    
     // ========== RESOLVE & LOAD PDF SOURCES ==========
     // Probe all referenced sources through the same validated candidate resolver used
     // by rendering/search/export. This makes missing or corrupt non-primary sources
@@ -5355,10 +5486,169 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path)
     return doc;
 }
 
+QFileInfoList Document::unlistedPages(const QString& path, const QSet<QString>& listed)
+{
+    // Asking for the age of every file would slow down opening large notebooks
+    const QDateTime manifestTime = QFileInfo(path + QStringLiteral("/document.json")).lastModified();
+    const QDir folder(path + QStringLiteral("/pages"));
+    QFileInfoList unlisted;
+    const QStringList names = folder.entryList(QDir::Files, QDir::NoSort);
+    for (const QString& name : names) {
+        const QString uuid = name.chopped(qMin(name.size(), 5));
+        if (name.endsWith(QLatin1String(".json")) && !listed.contains(uuid)
+            && !QUuid::fromString(uuid).isNull()) {
+            const QFileInfo info(folder.filePath(name));
+            // Older ones are leftovers, for example of pages that were discarded
+            if (info.lastModified() > manifestTime) {
+                unlisted.append(info);
+            }
+        }
+    }
+    std::sort(unlisted.begin(), unlisted.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() < b.lastModified();
+    });
+    return unlisted;
+}
+
+void Document::takeInUnlistedFiles()
+{
+    // Pages and tiles are also written when they leave memory, before the save
+    // that lists them. After a crash, only their files know about them.
+    if (isEdgeless()) {
+        const QStringList files = QDir(m_bundlePath + QStringLiteral("/tiles"))
+                                      .entryList(QDir::Files, QDir::NoSort);
+        for (const QString& file : files) {
+            const qsizetype comma = file.indexOf(QLatin1Char(','));
+            if (comma < 0 || !file.endsWith(QLatin1String(".json"))) {
+                continue;
+            }
+            bool okX = false, okY = false;
+            const TileCoord coord(QStringView(file).left(comma).toInt(&okX),
+                                  QStringView(file).mid(comma + 1).chopped(5).toInt(&okY));
+            // Whatever its age: up to 2.0.0-alpha1, a tile that could not be read
+            // once was dropped from the list, but its file stayed.
+            if (okX && okY && m_tileIndex.insert(coord).second) {
+                qInfo() << "Recovered tile" << file << "of" << m_bundlePath;
+            }
+        }
+        return;
+    }
+
+    const QFileInfoList unlisted =
+        unlistedPages(m_bundlePath, QSet<QString>(m_pageOrder.cbegin(), m_pageOrder.cend()));
+    for (const QFileInfo& info : unlisted) {
+        const QString uuid = info.completeBaseName();
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+        if (json.value(QStringLiteral("uuid")).toString() != uuid) {
+            continue;
+        }
+        m_pageOrder.append(uuid);
+        m_pageMetadata[uuid] = QSizeF(json.value(QStringLiteral("width")).toDouble(816),
+                                      json.value(QStringLiteral("height")).toDouble(1056));
+        const int pdfPage = json.value(QStringLiteral("pdfPageNumber")).toInt(-1);
+        if (pdfPage >= 0) {
+            m_pagePdfIndex[uuid] = pdfPage;
+            const QString source = json.value(QStringLiteral("pdfSourceId")).toString();
+            if (!source.isEmpty()) {
+                m_pagePdfSource[uuid] = source;
+            }
+        }
+        ++m_recoveredPages;
+        qInfo() << "Recovered page" << uuid << "of" << m_bundlePath;
+    }
+}
+
+bool Document::giveNewId(const QString& path, const QString& name)
+{
+    QJsonObject changes{{QStringLiteral("notebook_id"),
+                         QUuid::createUuid().toString(QUuid::WithoutBraces)}};
+    if (!name.isEmpty()) {
+        changes[QStringLiteral("name")] = name;
+    }
+    return changeManifest(path, changes);
+}
+
+bool Document::duplicate(const QString& path, const QString& copy, const QString& name)
+{
+    // Half of a save would be in the copy
+    if (!BundleSave::finish(path) || !QDir().mkpath(copy)) {
+        return false;
+    }
+    const QDir folder(path);
+    QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString source = it.next();
+        const QString file = folder.relativeFilePath(source);
+        if (file.startsWith(QLatin1String(BundleSave::kFolder) + QLatin1Char('/'))
+            || file.startsWith(QLatin1String(kUnsavedFolder) + QLatin1Char('/'))) {
+            continue;
+        }
+        const QString target = copy + QLatin1Char('/') + file;
+        if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(source, target)) {
+            qWarning() << "Cannot copy" << source << "to" << target;
+            return false;
+        }
+        // Their age tells pages that wait to be recovered from leftovers
+        QFile copied(target);
+        if (!copied.open(QIODevice::ReadWrite)
+            || !copied.setFileTime(QFileInfo(source).lastModified(), QFileDevice::FileModificationTime)) {
+            qWarning() << "Cannot set the time of" << target;
+        }
+    }
+    return giveNewId(copy, name);
+}
+
+bool Document::rename(const QString& path, const QString& name)
+{
+    return changeManifest(path, {{QStringLiteral("name"), name}});
+}
+
+bool Document::changeManifest(const QString& path, const QJsonObject& changes)
+{
+    QFile in(path + QStringLiteral("/document.json"));
+    if (!BundleSave::finish(path) || !in.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QJsonObject manifest = QJsonDocument::fromJson(in.readAll()).object();
+    in.close();
+    if (manifest.isEmpty()) {
+        return false;
+    }
+    for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
+        manifest[it.key()] = it.value();
+    }
+    QSet<QString> listed;
+    const QJsonArray order = manifest.value(QStringLiteral("page_order")).toArray();
+    for (const auto& uuid : order) {
+        listed.insert(uuid.toString());
+    }
+    const QFileInfoList unlisted = unlistedPages(path, listed);
+    BundleSave save(path);
+    if (!save.write(QStringLiteral("document.json"),
+                    QJsonDocument(manifest).toJson(QJsonDocument::Indented))
+        || !save.commit()) {
+        return false;
+    }
+    // Pages that wait to be recovered have to stay newer than the list. Some file
+    // systems count in steps of two seconds.
+    for (const QFileInfo& info : unlisted) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadWrite)
+            || !file.setFileTime(QDateTime::currentDateTime().addSecs(3), QFileDevice::FileModificationTime)) {
+            qWarning() << "Cannot mark as new:" << info.filePath();
+        }
+    }
+    return true;
+}
+
 QString Document::peekBundleId(const QString& path)
 {
     // Lightweight manifest peek - only reads enough to get the document ID
-    QString manifestPath = path + "/document.json";
+    const QString manifestPath = BundleSave::currentPath(path, QStringLiteral("document.json"));
     
     QFile manifestFile(manifestPath);
     if (!manifestFile.open(QIODevice::ReadOnly)) {
@@ -5810,21 +6100,12 @@ void Document::setEdgelessActiveLayerIndex(int index)
 // OCR Sidecar File I/O (Phase 1A)
 // =========================================================================
 
-bool Document::savePageOcr(const QString& uuid, const Page* page)
+QByteArray Document::ocrData(const Page* page)
 {
-    ++m_bundleWrites;  // whatever is being read may be outdated
-    if (m_bundlePath.isEmpty() || !page)
-        return false;
-
-    QString ocrPath = m_bundlePath + "/pages/" + uuid + ".ocr.json";
-
     if (page->ocrTextBlocks.isEmpty() && page->suppressedStrokeIds.isEmpty()
         && page->dismissedOcrBlockKeys.isEmpty()) {
-        QFile::remove(ocrPath);
-        return true;
+        return {};
     }
-
-    QDir().mkpath(m_bundlePath + "/pages");
 
     QJsonObject root;
     root["version"] = 1;
@@ -5850,11 +6131,27 @@ bool Document::savePageOcr(const QString& uuid, const Page* page)
         root["dismissedBlockKeys"] = dismissed;
     }
 
-    QFile file(ocrPath);
-    if (!file.open(QIODevice::WriteOnly))
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+bool Document::saveOcr(const QString& stem, const Page* page)
+{
+    ++m_bundleWrites;  // whatever is being read may be outdated
+    if (m_bundlePath.isEmpty() || !page || !BundleSave::finish(m_bundlePath)) {
         return false;
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    return true;
+    }
+    const QString file = stem + QStringLiteral(".ocr.json");
+    const QByteArray data = ocrData(page);
+    if (data.isEmpty()) {
+        QFile::remove(m_bundlePath + QLatin1Char('/') + file);
+        return true;
+    }
+    return writeBundleFile(file, data);
+}
+
+bool Document::savePageOcr(const QString& uuid, const Page* page)
+{
+    return saveOcr(QStringLiteral("pages/") + uuid, page);
 }
 
 void Document::applyOcrSidecar(Page* page, const QJsonObject& root)
@@ -5878,55 +6175,9 @@ void Document::applyOcrSidecar(Page* page, const QJsonObject& root)
 
 bool Document::saveTileOcr(TileCoord coord)
 {
-    ++m_bundleWrites;  // whatever is being read may be outdated
-    if (m_bundlePath.isEmpty())
-        return false;
-
-    auto it = m_tiles.find(coord);
-    if (it == m_tiles.end())
-        return false;
-
-    const Page* tile = it->second.get();
-    QString ocrPath = m_bundlePath + "/tiles/" +
-        QString("%1,%2.ocr.json").arg(coord.first).arg(coord.second);
-
-    if (tile->ocrTextBlocks.isEmpty() && tile->suppressedStrokeIds.isEmpty()
-        && tile->dismissedOcrBlockKeys.isEmpty()) {
-        QFile::remove(ocrPath);
-        return true;
-    }
-
-    QDir().mkpath(m_bundlePath + "/tiles");
-
-    QJsonObject root;
-    root["version"] = 1;
-    if (!tile->ocrTextBlocks.isEmpty())
-        root["engineId"] = tile->ocrTextBlocks.first().engineId;
-
-    QJsonArray blocks;
-    for (const auto& block : tile->ocrTextBlocks)
-        blocks.append(block.toJson());
-    root["blocks"] = blocks;
-
-    if (!tile->suppressedStrokeIds.isEmpty()) {
-        QJsonArray suppressed;
-        for (const auto& id : tile->suppressedStrokeIds)
-            suppressed.append(id);
-        root["suppressedStrokeIds"] = suppressed;
-    }
-
-    if (!tile->dismissedOcrBlockKeys.isEmpty()) {
-        QJsonArray dismissed;
-        for (const auto& key : tile->dismissedOcrBlockKeys)
-            dismissed.append(key);
-        root["dismissedBlockKeys"] = dismissed;
-    }
-
-    QFile file(ocrPath);
-    if (!file.open(QIODevice::WriteOnly))
-        return false;
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    return true;
+    const auto it = m_tiles.find(coord);
+    return it != m_tiles.end()
+        && saveOcr(QStringLiteral("tiles/") + tileKey(coord), it->second.get());
 }
 
 bool Document::isCjkOcrLanguage(const QString& lang)

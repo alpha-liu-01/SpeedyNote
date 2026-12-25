@@ -28,10 +28,13 @@ That is most of what a mergeable format needs.
 These changes help everyone who puts notebooks in Syncthing, Dropbox, OneDrive
 or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
 
-1. **Commit order:** write assets, then pages and tiles, then the **manifest last**,
-   so the manifest is the commit point. Do deletions after the manifest commit. On
-   load, tolerate orphan page files (ignore them) and missing ones (show a placeholder
-   and log it).
+1. **A save is all or nothing.** The new files go to a folder `.saving/` inside the
+   notebook, then a note that lists them. From then on the save counts: the files are
+   moved into place, and if that is interrupted, whoever opens the notebook next
+   finishes it. On load, page and tile files that no list mentions are taken in, and
+   missing ones are shown as missing and stay in the list. (Built for alpha2.)
+   Sync programs should ignore `.saving/` and `.unsaved/` (the last saved version of
+   pages that were written early, for closing without saving).
 2. **Split the manifest:**
    - `document.json`: identity, format version, page order, layer definitions, PDF
      sources (with *relative* or content-hash references only).
@@ -46,9 +49,9 @@ or iCloud Drive. They come with 2.0 only; 1.x stays as it is.
    timestamp and device, garbage-collected after N days. Stroke-level deletions are
    recorded per page as `deleted_strokes[]`, which is needed for merging (§3).
 5. **Import-as-copy regenerates `notebook_id`.**
-6. **Atomic writes everywhere.** HarmonyOS refuses to rename files in user folders, so it
-   needs another way there: keep the previous version of a file until the new one is
-   complete, and use it if the new one is damaged.
+6. **Atomic writes everywhere.** HarmonyOS refuses to rename files in user folders. There
+   the files of item 1 are copied into place, and the originals stay until the copies are
+   complete.
 7. **Separate derived from authored data:** thumbnails stay in the app cache, which is
    already the case. OCR sidecars are split into *derived recognition results*
    (rebuildable, not merged) and *user edits* (authored, synced).

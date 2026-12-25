@@ -14,6 +14,7 @@
 
 #include "../core/ContainerFile.h"
 
+#include <QDeadlineTimer>
 #include <QObject>
 #include <QVector>
 
@@ -44,7 +45,11 @@ private:
     Document* m_document = nullptr;
     QVector<ContainerRequest> m_wanted;
     QVector<ContainerRequest> m_reading;  ///< At most as many as there are workers
-    QVector<ContainerRequest> m_failed;
+    struct Failed {
+        ContainerRequest request;
+        QDeadlineTimer retry;
+    };
+    QVector<Failed> m_failed;
     quint64 m_generation = 0;             ///< Answers from before clear() do not count
 
     friend class CanvasSceneTests;

@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "DocumentManager.h"
+#include "BundleSave.h"
 #include "Document.h"
 #include "NotebookLibrary.h"
 #include "../sharing/NotebookImporter.h"
@@ -214,6 +215,10 @@ Document* DocumentManager::loadDocument(const QString& path)
     
     // Handle .snb bundle directories - edgeless documents with O(1) tile loading
     if (suffix == "snb" || fileInfo.isDir()) {
+        // Its first save may have been interrupted when only the list was missing
+        BundleSave::finish(path);
+        // After a crash, unsaved changes are kept, not what they replaced
+        QDir(path + QLatin1Char('/') + QLatin1String(Document::kUnsavedFolder)).removeRecursively();
         // Check if it's a valid bundle (has document.json)
         QString manifestPath = path + "/document.json";
         if (!QFile::exists(manifestPath)) {
@@ -513,8 +518,18 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
         bundlePath += ".snb";
     }
     
+    // Saved elsewhere while the original stays: that makes two notebooks. (The
+    // temporary folder of a new one goes away, and so does nothing else.)
+    const QString oldId = doc->id;
+    const QString oldPath = doc->bundlePath();
+    if (!isUsingTempBundle(doc) && !oldPath.isEmpty() && QFileInfo::exists(oldPath)
+        && QDir::cleanPath(oldPath) != QDir::cleanPath(bundlePath)) {
+        doc->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+    
     if (!doc->saveBundle(bundlePath)) {
         qWarning() << "DocumentManager::doSave: Failed to save bundle:" << bundlePath;
+        doc->id = oldId;
         return false;
     }
     

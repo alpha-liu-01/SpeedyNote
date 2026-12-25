@@ -231,13 +231,15 @@ public:
      * @param documentId The document's UUID.
      * @param discardChanges If true, close without saving (for delete operations).
      *                       If false (default), save first if modified.
+     * @param bundlePath Its folder, to tell it from a copy with the same id.
      * @return True if the document was closed (or wasn't open), false if user cancelled save.
      * 
      * Used when a document needs to be closed before an external operation:
      * - Rename: discardChanges=false (save first, then rename)
      * - Delete: discardChanges=true (just close, file will be deleted anyway)
      */
-    bool closeDocumentById(const QString& documentId, bool discardChanges = false);
+    bool closeDocumentById(const QString& documentId, bool discardChanges = false,
+                           const QString& bundlePath = QString());
     
     /**
      * @brief Show PDF open dialog and open selected PDF in a new tab.
@@ -499,6 +501,8 @@ private slots:
     void updateWindowTitle();
 
 private:
+    /// Whether @p doc is the notebook in @p bundlePath, which has that id.
+    bool isOpenAs(const Document* doc, const QString& documentId, const QString& bundlePath) const;
 
     /**
      * @brief Convenience accessor for the active pane's TabManager.

@@ -43,16 +43,12 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QDir>
-#include <QDirIterator>
 #include <QFileInfo>
 #include <QCursor>
 #include <QProcess>
 #include <QDesktopServices>
 #include <QUrl>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QSet>
-#include <QJsonParseError>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QEventLoop>
@@ -1207,7 +1203,7 @@ bool Launcher::deleteNotebooks(const QStringList& bundlePaths)
         // Use discardChanges=true because we're deleting - saving is pointless
         QString docId = Document::peekBundleId(bundlePath);
         if (!docId.isEmpty() && mainWindow) {
-            mainWindow->closeDocumentById(docId, true);  // discardChanges=true
+            mainWindow->closeDocumentById(docId, /*discardChanges=*/true, bundlePath);
         }
         
         // Before removeFromRecent(), which is what maps this bundle to the document
@@ -1309,7 +1305,7 @@ void Launcher::renameNotebook(const QString& bundlePath)
     if (!docId.isEmpty()) {
         MainWindow* mainWindow = MainWindow::findExistingMainWindow();
         if (mainWindow) {
-            mainWindow->closeDocumentById(docId);
+            mainWindow->closeDocumentById(docId, /*discardChanges=*/false, bundlePath);
             // Document was saved and closed if it was open - proceed with rename
         }
     }
@@ -1320,25 +1316,8 @@ void Launcher::renameNotebook(const QString& bundlePath)
         // Update document.json with the new name
         // This is necessary because NotebookLibrary reads the name from document.json,
         // and displayName() prioritizes the JSON name over the folder name.
-        QString manifestPath = newPath + "/document.json";
-        QFile manifestFile(manifestPath);
-        if (manifestFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            QByteArray data = manifestFile.readAll();
-            manifestFile.close();
-            
-            QJsonParseError parseError;
-            QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-            if (parseError.error == QJsonParseError::NoError) {
-                QJsonObject obj = doc.object();
-                obj["name"] = newName;  // Update the name field
-                doc.setObject(obj);
-                
-                // Write back
-                if (manifestFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                    manifestFile.write(doc.toJson(QJsonDocument::Indented));
-                    manifestFile.close();
-                }
-            }
+        if (!Document::rename(newPath, newName)) {
+            qWarning() << "Launcher::renameNotebook: Failed to update the name in" << newPath;
         }
         
         // Update the existing library record in place so launcher-only
@@ -1387,35 +1366,7 @@ void Launcher::duplicateNotebook(const QString& bundlePath)
         return;
     }
     
-    // Create destination directory
-    QDir destDir(newPath);
-    if (!destDir.mkpath(".")) {
-        QMessageBox::warning(this, tr("Duplicate Failed"),
-                            tr("Could not create destination directory."));
-        return;
-    }
-    
-    // Copy all files and subdirectories
-    bool success = true;
-    QDirIterator it(bundlePath, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, 
-                    QDirIterator::Subdirectories);
-    
-    while (it.hasNext()) {
-        QString sourcePath = it.next();
-        QString relativePath = sourcePath.mid(bundlePath.length());
-        QString destPath = newPath + relativePath;
-        
-        QFileInfo fi(sourcePath);
-        if (fi.isDir()) {
-            QDir().mkpath(destPath);
-        } else {
-            // Ensure parent directory exists
-            QDir().mkpath(QFileInfo(destPath).absolutePath());
-            if (!QFile::copy(sourcePath, destPath)) {
-                success = false;
-            }
-        }
-    }
+    const bool success = Document::duplicate(bundlePath, newPath, newName);
     
     if (success) {
         // Add to library

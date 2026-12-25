@@ -20,13 +20,33 @@
 // previous version. There is no way around it while the bundle lives in a user
 // folder -- the atomic swap needs the rename that filesystem denies. Bundles
 // kept in app-private storage are not affected, since QSaveFile is used there.
+//
+// Whole saves are not affected either: BundleSave writes the files a second time
+// next to the old ones first, and finishes the job after a crash.
 // ============================================================================
 
 #include <QtGlobal>
 
+#include <QString>
+
+#include <functional>
+
+/// Lets tests stop a save at any point (BundleSaveTests). Called before each
+/// change to a file of a bundle; false makes that change fail.
+struct BundleSteps {
+#ifdef SPEEDYNOTE_DEBUG
+    static inline std::function<bool(const QString& file)> before;
+    static bool allow(const QString& file) { return !before || before(file); }
+#else
+    static constexpr bool allow(const QString&) { return true; }
+#endif
+};
+
 #ifdef Q_OS_HARMONY
 
 #include <QFile>
+
+#include <unistd.h>
 
 class BundleFile : public QFile
 {
@@ -40,7 +60,11 @@ public:
 
     bool commit()
     {
-        const bool flushed = flush();
+        if (!BundleSteps::allow(fileName())) {
+            cancelWriting();
+            return false;
+        }
+        const bool flushed = flush() && ::fsync(handle()) == 0;
         close();
         return flushed && error() == QFileDevice::NoError;
     }
@@ -58,6 +82,18 @@ public:
 
 #include <QSaveFile>
 
-using BundleFile = QSaveFile;
+class BundleFile : public QSaveFile
+{
+public:
+    using QSaveFile::QSaveFile;
+
+    bool commit()
+    {
+        if (!BundleSteps::allow(fileName())) {
+            cancelWriting();
+        }
+        return QSaveFile::commit();
+    }
+};
 
 #endif

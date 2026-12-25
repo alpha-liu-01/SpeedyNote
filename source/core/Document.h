@@ -23,6 +23,7 @@
 #include <QCoreApplication>  // For translate() in displayName()
 #include <QString>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QColor>
 #include <QUuid>
 #include <QJsonObject>
@@ -44,6 +45,7 @@
 #include <set>
 #include <memory>
 
+class BundleSave;
 class ImageObject;
 
 // ============================================================================
@@ -789,6 +791,22 @@ public:
     static std::unique_ptr<Document> loadBundle(const QString& path);
     
     /**
+     * @brief Makes a copied notebook one of its own.
+     * @param path The copy, not open anywhere.
+     * @param name Its new name; empty keeps it.
+     *
+     * Two notebooks with one id are taken for the same: opening one would show
+     * the other, and then save it into the wrong folder.
+     */
+    static bool giveNewId(const QString& path, const QString& name = QString());
+    
+    /// Copies the notebook at @p path to the new folder @p copy, with its own id.
+    static bool duplicate(const QString& path, const QString& copy, const QString& name);
+
+    /// Changes the name of a notebook that is not open. Its folder keeps its own.
+    static bool rename(const QString& path, const QString& name);
+    
+    /**
      * @brief Peek at a bundle's document ID without fully loading it.
      * @param path Path to the .snb directory.
      * @return Document ID (UUID), or empty string on error.
@@ -1299,7 +1317,8 @@ public:
 
     /**
      * @brief Drop PDF sources no page references anymore (Plan A2 / Q7.2).
-     * @return Number of sources removed.
+     * @return The bundled PDFs of the removed sources, relative to the bundle.
+     *         To be deleted once the save that no longer lists them is complete.
      *
      * Removes each source returned by unreferencedSourceIds() from the registry
      * and closes its cached provider. When the primary becomes unreferenced and
@@ -1307,7 +1326,7 @@ public:
      * automatically on the next toJson() (it mirrors the surviving primary, or
      * writes an empty path when no source remains). Called during saveBundle().
      */
-    int pruneUnreferencedSources();
+    QStringList pruneUnreferencedSources();
 
     /**
      * @brief Translate a page's ORIGINAL PDF page number to the index its provider
@@ -1613,7 +1632,7 @@ public:
     enum class Adoption {
         Loaded,
         Outdated,  ///< In memory by now, gone, or the bundle was written since: ask again
-        Failed,    ///< As the synchronous load would have; no use trying again
+        Failed,    ///< As the synchronous load would have; see pageReadable()
     };
     
     /// What ContainerFile::read() needs, on any thread.
@@ -1632,6 +1651,30 @@ public:
     /// Whether page() would read a file now. False for loaded pages and for PDF
     /// pages nothing was added to, which are made from the manifest.
     bool pageNeedsFile(int index) const;
+    
+    // ===== Files that could not be read =====
+    
+    static constexpr int kUnreadRetryMs = 3000;
+    
+    enum class Readable {
+        Yes,
+        Missing,  ///< Listed, but there is no file. A sync program may deliver it.
+        No,       ///< Damaged, or in use by another program
+    };
+    /// What the last attempt to load it came to. Another one is made after a while.
+    Readable pageReadable(int index) const;
+    Readable tileReadable(TileCoord coord) const;
+    
+    /// Pages whose files were found but not listed, after a crash. loadBundle()
+    /// adds them at the end.
+    int recoveredPageCount() const { return m_recoveredPages; }
+
+    /// Puts back the files written since the last save (pages and tiles are also
+    /// written when they leave memory). Only for closing without saving: what is
+    /// in memory stays as it is.
+    void discardUnsaved();
+    /// Holds the last saved version of those files until the next save.
+    static constexpr const char* kUnsavedFolder = ".unsaved";
     
     /// Whether the page shows a PDF page, without loading it.
     bool isPdfPageAt(int index) const;
@@ -2172,6 +2215,47 @@ private:
     /// Second half of loading (see ContainerFile): puts the container in memory.
     bool adoptPage(int index, ContainerFile&& file) const;
     bool adoptTile(TileCoord coord, ContainerFile&& file) const;
+    std::unique_ptr<Page> tileFromFile(ContainerFile&& file) const;
+
+    // ===== Saving =====
+    /// Before any write to the bundle: images are there, no unfinished save.
+    bool prepareToWrite();
+    bool writeBundleFile(const QString& file, const QByteArray& data) const;
+    /// Writes all modified pages or tiles in memory, together.
+    bool saveDirtyContainers();
+    void keepSavedVersion(const QString& stem);
+    void restoreSavedVersions(const QString& bundlePath);
+    QHash<QString, bool> m_savedVersions;  ///< File in the bundle, whether it existed
+    bool m_discarded = false;
+    static QByteArray pageData(const Page* page);
+    QByteArray tileData(TileCoord coord) const;
+    static QByteArray ocrData(const Page* page);  ///< Empty without OCR results
+    bool saveOcr(const QString& stem, const Page* page);
+    bool addPageTo(BundleSave& save, const QString& uuid, const Page* page) const;
+    bool addTileTo(BundleSave& save, TileCoord coord, const QString& oldBundlePath);
+    static bool addOcrTo(BundleSave& save, const QString& stem, const Page* page);
+    static bool copyContainer(BundleSave& save, const QString& oldBundlePath, const QString& stem);
+    static void removeContainer(BundleSave& save, const QString& stem);
+    void removeContainersOfOthers(BundleSave& save, const std::set<TileCoord>& tiles) const;
+    void tileWasSaved(TileCoord coord);
+
+    // ===== Files that could not be read, or that no list mentions =====
+    struct Unread {
+        QDeadlineTimer retry;
+        bool missing = false;
+    };
+        /// By page UUID or tileKey(). They stay in the page order or tile index.
+    mutable QHash<QString, Unread> m_unread;
+    static QString tileKey(TileCoord coord);
+    void noteUnread(const QString& key, const ContainerFile& file) const;
+    bool failedLately(const QString& key) const;
+    /// Before a tile made while its file was unreadable replaces that file.
+    bool takeInUnreadTile(TileCoord coord, const QString& oldBundlePath);
+    static bool changeManifest(const QString& path, const QJsonObject& changes);
+    void takeInUnlistedFiles();
+    /// Page files newer than the list that does not mention them, oldest first.
+    static QFileInfoList unlistedPages(const QString& path, const QSet<QString>& listed);
+    int m_recoveredPages = 0;
     
     /**
      * @brief Create a new page with document defaults applied.

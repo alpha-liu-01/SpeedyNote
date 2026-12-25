@@ -1,5 +1,9 @@
 #include "NotebookImporter.h"
 
+#include "../core/Document.h"
+#include "../core/NotebookLibrary.h"
+
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -7,6 +11,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+
+#include <algorithm>
 
 // miniz - cross-platform ZIP library (MIT license)
 #include "miniz.h"
@@ -279,6 +285,28 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
                 }
             }
         }
+    }
+    
+    // All files are new now. Pages that the list does not mention are not: only
+    // files newer than the list are taken for the result of a crash.
+    {
+        QFile manifestFile(manifestPath);
+        if (!manifestFile.open(QIODevice::ReadWrite)
+            || !manifestFile.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime)) {
+            qWarning() << "NotebookImporter: Cannot set the time of" << manifestPath;
+        }
+    }
+    
+    // The notebook this is a copy of may still be here. Then it needs an id of its
+    // own. Otherwise it keeps the id: it may have moved here from another device.
+    const QString id = Document::peekBundleId(extractedSnbPath);
+    const QList<NotebookInfo> known = NotebookLibrary::instance()->recentNotebooks();
+    const bool isCopy = std::any_of(known.cbegin(), known.cend(), [&](const NotebookInfo& nb) {
+        return !id.isEmpty() && nb.documentId == id && QFileInfo::exists(nb.bundlePath)
+            && QFileInfo(nb.bundlePath) != QFileInfo(extractedSnbPath);
+    });
+    if (isCopy && !Document::giveNewId(extractedSnbPath)) {
+        qWarning() << "NotebookImporter: The copy has the same id as the original:" << extractedSnbPath;
     }
     
     // Success!

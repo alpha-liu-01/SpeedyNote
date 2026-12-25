@@ -160,11 +160,18 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
             sc.paperColor = m_document->isPdfPageAt(c.pageIndex)
                 ? pdfPaperColor() : m_document->defaultBackgroundColor;
             scene.containers.append(std::move(sc));
-            ++scene.pendingContainers;
+            if (m_document->pageReadable(c.pageIndex) == Document::Readable::Yes) {
+                ++scene.pendingContainers;
+            } else {
+                addUnreadableNotice(scene.viewportOverlays, c);
+            }
             continue;
         }
         Page* page = m_document->page(c.pageIndex);
-        if (!page) continue;
+        if (!page) {
+            addUnreadableNotice(scene.viewportOverlays, c);
+            continue;
+        }
 
         // Partial updates only draw the pages the damage reaches
         if (scene.partial) {
@@ -260,9 +267,12 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
         if (m_loader && !m_document->isTileLoaded(c.tile) && m_document->isLazyLoadEnabled()
             && m_document->tileExistsOnDisk(c.tile)) {
             missing.append(m_document->tileRequest(c.tile));  // so do these, meanwhile
-            pending = true;
+            pending = m_document->tileReadable(c.tile) == Document::Readable::Yes;
         } else {
             c.content = m_document->getTile(c.tile.first, c.tile.second);
+        }
+        if (!c.content && m_document->tileReadable(c.tile) == Document::Readable::No) {
+            addUnreadableNotice(scene.viewportOverlays, c);
         }
 
         SceneContainer sc;
@@ -297,6 +307,32 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
         addTileBoundaryOverlays(scene.documentOverlays, viewRect);
     }
     loadAhead(scene, std::move(missing));
+}
+
+void DocumentViewport::addUnreadableNotice(OverlayList& out, const CanvasContainer& c) const
+{
+    const bool page = !m_document->isEdgeless();
+    const QSizeF size = page ? m_document->pageSizeAt(c.pageIndex)
+                             : QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE);
+    const QRectF area(documentToViewport(c.originDoc),
+                      documentToViewport(c.originDoc + QPointF(size.width(), size.height())));
+    // Opaque, so that the text is readable on any paper and window colour
+    out << Overlay::rect(area.adjusted(1, 1, -1, -1), QPen(QColor(214, 138, 124), 1.0),
+                         QColor(249, 235, 233), false);
+
+    OverlayItem text;
+    text.kind = OverlayItem::Kind::Text;
+    text.rect = area.intersected(QRectF(rect())).adjusted(8, 8, -8, -8);
+    text.text = !page ? tr("This part of the canvas can't be read right now.")
+        : m_document->pageReadable(c.pageIndex) == Document::Readable::Missing
+            ? tr("The file of this page is missing.")
+            : tr("This page can't be read right now.");
+    text.textFlags = Qt::AlignCenter | Qt::TextWordWrap;
+    text.pen = QPen(QColor(150, 45, 30));
+    text.font = font();
+    if (text.rect.width() > 40 && text.rect.height() > 20) {
+        out << text;
+    }
 }
 
 void DocumentViewport::trackViewMotion()

@@ -1,4 +1,5 @@
 #include "NotebookExporter.h"
+#include "../core/BundleSave.h"
 #include "../core/Document.h"
 
 #include <QDir>
@@ -56,6 +57,13 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
              << "to" << options.destPath
              << "(includePdf:" << options.includePdf << ")";
     #endif
+    // Half of a save would be in the package
+    if (!BundleSave::finish(bundlePath)) {
+        result.errorMessage = QObject::tr("The last save of this notebook could not be completed. "
+                                          "Another program may be using its files.");
+        return result;
+    }
+    
     // Create parent directory for destination if needed
     QFileInfo destInfo(options.destPath);
     QDir destDir = destInfo.absoluteDir();
@@ -103,6 +111,10 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
     while (it.hasNext()) {
         QString filePath = it.next();
         QString relativePath = bundleDir.relativeFilePath(filePath);
+        if (relativePath.startsWith(QLatin1String(BundleSave::kFolder) + QLatin1Char('/'))
+            || relativePath.startsWith(QLatin1String(Document::kUnsavedFolder) + QLatin1Char('/'))) {
+            continue;  // not part of the notebook
+        }
         QString zipEntryPath = notebookName + "/" + relativePath;
         QByteArray zipEntryPathUtf8 = zipEntryPath.toUtf8();
         

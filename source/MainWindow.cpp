@@ -685,6 +685,8 @@ MainWindow::MainWindow(QWidget *parent)
                 // setTabTitle/markTabModified signals above (when index is
                 // the current tab) and by activeViewportChanged after the
                 // closeTab() below switches to a sibling tab.
+            } else {
+                doc->discardUnsaved();
             }
         } else {
             // Plan B2: no save prompt was shown because the document has no unsaved
@@ -9362,6 +9364,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     // The mobile suspend hook still uses it, where that behavior is needed.)
     if (m_splitViewManager && m_documentManager) {
         if (m_searchEngine) m_searchEngine->cancelAndWait();
+        QVector<Document*> discarded;
         auto checkPane = [&](TabManager* tm, TabBar* bar) -> bool {
             if (!tm) return true;
             for (int i = 0; i < tm->tabCount(); ++i) {
@@ -9425,6 +9428,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
                                 return false;
                             }
                         }
+                    } else {
+                        discarded.append(doc);
                     }
                 } else {
                     // Plan B2: no prompt because there are no unsaved changes (e.g.
@@ -9451,6 +9456,10 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         if (!checkPane(m_splitViewManager->rightTabManager(), m_splitViewManager->rightTabBar())) {
             event->ignore();
             return;
+        }
+        // Only now, as quitting can be cancelled at the next notebook
+        for (Document* doc : std::as_const(discarded)) {
+            doc->discardUnsaved();
         }
     }
     // ===========================================================
@@ -9735,7 +9744,22 @@ void MainWindow::cleanupSharedResources()
 #endif
 }
 
-bool MainWindow::closeDocumentById(const QString& documentId, bool discardChanges)
+bool MainWindow::isOpenAs(const Document* doc, const QString& documentId,
+                          const QString& bundlePath) const
+{
+    if (!doc || doc->id != documentId) {
+        return false;
+    }
+    // Up to 2.0.0-alpha1, duplicated and imported notebooks kept the id. They are
+    // two different ones as long as both folders exist.
+    const QString openPath = m_documentManager ? m_documentManager->documentPath(const_cast<Document*>(doc))
+                                               : QString();
+    return bundlePath.isEmpty() || openPath.isEmpty() || !QFileInfo::exists(openPath)
+        || QFileInfo(openPath).canonicalFilePath() == QFileInfo(bundlePath).canonicalFilePath();
+}
+
+bool MainWindow::closeDocumentById(const QString& documentId, bool discardChanges,
+                                   const QString& bundlePath)
 {
     if (!m_splitViewManager) return true;
 
@@ -9745,7 +9769,7 @@ bool MainWindow::closeDocumentById(const QString& documentId, bool discardChange
         if (found) return;
         for (int i = 0; i < tm->tabCount(); ++i) {
             Document* doc = tm->documentAt(i);
-            if (doc && doc->id == documentId) {
+            if (isOpenAs(doc, documentId, bundlePath)) {
                 found = true;
                 if (!discardChanges) {
                     if (m_documentManager && m_documentManager->hasUnsavedChanges(doc)) {
@@ -9814,7 +9838,7 @@ void MainWindow::openFileInNewTab(const QString &filePath)
                 if (found) return;
                 for (int i = 0; i < tm->tabCount(); ++i) {
                     Document* existingDoc = tm->documentAt(i);
-                    if (existingDoc && existingDoc->id == docId) {
+                    if (isOpenAs(existingDoc, docId, filePath)) {
                         TabBar* bar = (pane == SplitViewManager::Left)
                             ? m_splitViewManager->leftTabBar()
                             : m_splitViewManager->rightTabBar();
@@ -9858,6 +9882,15 @@ void MainWindow::openFileInNewTab(const QString &filePath)
     }
     
     // Step 4: createTab already switches to the new tab
+    
+    if (const int recovered = doc->recoveredPageCount(); recovered > 0) {
+        // Once the tab is visible, and not in the way of whoever called this
+        QTimer::singleShot(0, this, [this, recovered] {
+            QMessageBox::information(this, tr("Pages Recovered"),
+                tr("SpeedyNote was closed unexpectedly before this notebook was saved.\n\n"
+                   "%n page(s) were recovered and added at the end.", nullptr, recovered));
+        });
+    }
     
     // Step 5: Mode-specific initial positioning
     // Use QTimer::singleShot(0) to ensure viewport geometry is ready

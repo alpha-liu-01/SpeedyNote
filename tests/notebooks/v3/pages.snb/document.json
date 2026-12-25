@@ -1,0 +1,100 @@
+{
+    "author": "SpeedyNote",
+    "bundle_format_version": 3,
+    "created": "2026-12-25T01:09:55",
+    "default_background": {
+        "color": "#ffffffff",
+        "grid_color": "#c8c8c8",
+        "grid_spacing": 32,
+        "line_spacing": 32,
+        "page_height": 1056,
+        "page_width": 816,
+        "type": "none"
+    },
+    "last_accessed_page": 0,
+    "last_modified": "2026-12-25T01:09:55",
+    "mode": "paged",
+    "name": "Pages of 1.6.3",
+    "notebook_id": "97ce81b2-36ee-4ee7-9ead-091b26d0ecb8",
+    "ocr_language": "en",
+    "page_count": 8,
+    "page_metadata": {
+        "2a5a12bd-66eb-4612-a913-c72e6cdb0ce6": {
+            "height": 793.3333333333333,
+            "pdf_page": 2,
+            "pdf_source": "90d096a9-61fe-425a-8dba-fab87b912691",
+            "width": 560
+        },
+        "7282c96f-addf-4d72-bb3d-eacb88a3dc76": {
+            "height": 793.3333333333333,
+            "pdf_page": 1,
+            "width": 560
+        },
+        "88b2c3fd-b766-4926-8bb6-f97f76425564": {
+            "height": 793.3333333333333,
+            "pdf_page": 0,
+            "width": 560
+        },
+        "a760119a-af9d-4e00-b3d8-9cd5f9aa93f1": {
+            "height": 793.3333333333333,
+            "pdf_page": 2,
+            "width": 560
+        },
+        "bbe72cd0-acc2-46bf-936a-43f275d205d1": {
+            "height": 1056,
+            "width": 816
+        },
+        "d22c2f9f-4d90-40b6-88b2-5e45c6771c91": {
+            "height": 793.3333333333333,
+            "pdf_page": 0,
+            "pdf_source": "90d096a9-61fe-425a-8dba-fab87b912691",
+            "width": 560
+        },
+        "dd42c5e1-d743-47be-963c-8a80be5ba488": {
+            "height": 793.3333333333333,
+            "pdf_page": 3,
+            "width": 560
+        },
+        "fbb26519-41a8-4f51-a307-5ab5a74e7a2b": {
+            "height": 1056,
+            "width": 816
+        }
+    },
+    "page_order": [
+        "88b2c3fd-b766-4926-8bb6-f97f76425564",
+        "7282c96f-addf-4d72-bb3d-eacb88a3dc76",
+        "a760119a-af9d-4e00-b3d8-9cd5f9aa93f1",
+        "dd42c5e1-d743-47be-963c-8a80be5ba488",
+        "bbe72cd0-acc2-46bf-936a-43f275d205d1",
+        "fbb26519-41a8-4f51-a307-5ab5a74e7a2b",
+        "d22c2f9f-4d90-40b6-88b2-5e45c6771c91",
+        "2a5a12bd-66eb-4612-a913-c72e6cdb0ce6"
+    ],
+    "pdf_hash": "sha256:5a1f71369cbce1b292a273ff22788b27edf9f6cad348cdfa60b5d7588c910a09",
+    "pdf_path": "/nowhere/paper.pdf",
+    "pdf_primary_id": "ba6ae946-3297-42f7-9bb5-33c706d75231",
+    "pdf_relative_path": "../paper.pdf",
+    "pdf_size": 8848,
+    "pdf_sources": [
+        {
+            "hash": "sha256:5a1f71369cbce1b292a273ff22788b27edf9f6cad348cdfa60b5d7588c910a09",
+            "id": "ba6ae946-3297-42f7-9bb5-33c706d75231",
+            "path": "/nowhere/paper.pdf",
+            "relative_path": "../paper.pdf",
+            "size": 8848
+        },
+        {
+            "bundled": true,
+            "bundled_file": "pdfs/src-90d096a9-61fe-425a-8dba-fab87b912691.pdf",
+            "hash": "sha256:8dffb878227b8e4a402d602842d5214e140e51e4b08b5ddeff7c962b839ecfa5",
+            "id": "90d096a9-61fe-425a-8dba-fab87b912691",
+            "page_map": {
+                "0": 0,
+                "2": 1
+            },
+            "path": "/nowhere/second.pdf",
+            "relative_path": "../second.pdf",
+            "size": 8004
+        }
+    ]
+}

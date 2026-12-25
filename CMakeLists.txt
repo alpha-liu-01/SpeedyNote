@@ -982,6 +982,7 @@ endif()
 set(CORE_SOURCES
     source/core/Page.cpp
     source/core/PageBackground.cpp
+    source/core/BundleSave.cpp
     source/core/ContainerFile.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp

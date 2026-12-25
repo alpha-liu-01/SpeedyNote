@@ -617,6 +617,8 @@ static void applyAndroidFonts(QApplication& app)
 #undef near
 #undef far
 #include "core/PageTests.h"
+#include "core/BundleSaveTests.h"
+#include "core/FutureNotebookTests.h"
 #include "core/DocumentTests.h"
 #include "core/NotebookLibraryTests.h"
 #include "core/SandboxPdfOwnershipTests.h"
@@ -1043,6 +1045,10 @@ static int runTests(const QString& testType)
         success = PageTests::runAllTests();
     } else if (testType == "document") {
         success = DocumentTests::runAllTests();
+    } else if (testType == "bundle-save") {
+        success = BundleSaveTests::runAllTests();
+    } else if (testType == "future-notebook") {
+        success = FutureNotebookTests::runAllTests();
     } else if (testType == "notebooklibrary") {
         success = NotebookLibraryTests::runAllTests();
     } else if (testType == "sandboxpdf") {
@@ -1456,6 +1462,14 @@ int main(int argc, char* argv[])
             testToRun = "page";
         } else if (arg == "--test-document") {
             testToRun = "document";
+        } else if (arg == "--test-bundle-save") {
+            testToRun = "bundle-save";
+        } else if (arg == "--test-bundle-save-victim" && i + 2 < argc) {
+            const QCoreApplication victim(argc, argv);
+            return BundleSaveTests::runVictim(QString::fromLocal8Bit(argv[i + 1]),
+                                              qstrcmp(argv[i + 2], "evict") == 0);
+        } else if (arg == "--test-future-notebook") {
+            testToRun = "future-notebook";
         } else if (arg == "--test-notebooklibrary") {
             testToRun = "notebooklibrary";
         } else if (arg == "--test-sandboxpdf") {

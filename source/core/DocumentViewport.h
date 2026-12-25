@@ -2885,6 +2885,9 @@ private:
     /// Debug tile grid and origin marker, document coordinates.
     void addTileBoundaryOverlays(OverlayList& out, const QRectF& viewRect) const;
 
+    /// Says over a page or tile that its file cannot be read.
+    void addUnreadableNotice(OverlayList& out, const CanvasContainer& c) const;
+
     /// Build the scene and draw it into @p target.
     void renderFrame(CanvasRenderer& renderer, const RenderTarget& target, const QRect& dirtyRect);
     /// Create the GPU surface if CanvasChoice or SPEEDYNOTE_RENDERER asks for it.

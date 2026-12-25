@@ -57,14 +57,19 @@ void ContentLoader::readNext()
 {
     while (!m_wanted.isEmpty() && m_reading.size() < canvasWorkers().maxThreadCount()) {
         const ContainerRequest request = m_wanted.takeFirst();
-        // A failed one is tried again only after the bundle was written
-        const auto failed = [&](const ContainerRequest& r) {
-            return r.sameContainer(request) && r.bundleWrites == request.bundleWrites;
+        // A failed one is tried again after the bundle was written, or after a
+        // while: another program may have been busy with it
+        const auto failed = [&](const Failed& f) {
+            return f.request.sameContainer(request)
+                && f.request.bundleWrites == request.bundleWrites && !f.retry.hasExpired();
         };
         if (contains(m_reading, request)
             || std::any_of(m_failed.cbegin(), m_failed.cend(), failed)) {
             continue;
         }
+        m_failed.erase(std::remove_if(m_failed.begin(), m_failed.end(),
+                                      [&](const Failed& f) { return f.request.sameContainer(request); }),
+                       m_failed.end());
         m_reading.append(request);
 
         auto* watcher = new QFutureWatcher<Result>(this);
@@ -90,7 +95,7 @@ void ContentLoader::finished(const ContainerRequest& request, ContainerFile&& fi
                     m_reading.end());
     const Document::Adoption result = m_document->adopt(request, std::move(file));
     if (result == Document::Adoption::Failed) {
-        m_failed.append(request);
+        m_failed.append({request, QDeadlineTimer(Document::kUnreadRetryMs)});
     }
     readNext();
     // Also when outdated: the next frame asks again if it still needs it.

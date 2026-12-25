@@ -39,7 +39,7 @@ struct ContainerFile {
     enum class Status {
         Ok,
         Missing,   ///< No file
-        Broken,    ///< See error
+        Broken,    ///< Damaged, or cannot be opened. See error
     };
     Status status = Status::Missing;
     QString error;
