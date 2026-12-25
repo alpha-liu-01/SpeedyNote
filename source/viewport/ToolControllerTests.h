@@ -216,7 +216,7 @@ private:
         Fixture f;
         f.layer()->addStroke(line(QPointF(300, 50), QPointF(300, 400)));
         const int before = f.layer()->strokeCount();
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
         f.view->setCurrentTool(ToolType::Pen);
         // The tip presses; the driver reports the eraser from the first move on
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(200, 200)));
@@ -229,7 +229,7 @@ private:
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(400, 200), true));
         check(!f.view->m_input.pointerActive() && !f.view->m_input.hardwareEraserActive(),
               "the release ended the sequence and the latch");
-        check(f.view->m_undoStack.size() >= undoBefore + 1, "the erase is undoable");
+        check(f.view->undoStack().size() >= undoBefore + 1, "the erase is undoable");
         return true;
     }
 
@@ -521,14 +521,14 @@ private:
         check(f.layer()->strokes().first().points.first().pos == QPointF(100, 100),
               "the layer is untouched until the selection is released");
 
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
         f.view->setCurrentTool(ToolType::Pen);
         check(!lasso.hasSelection() && selectionSignals == (QVector<bool>{true, false}),
               "leaving the tool releases the selection");
         check(f.layer()->strokeCount() == 1
                   && f.layer()->strokes().first().points.first().pos == QPointF(150, 180),
               "leaving the tool writes the move");
-        check(f.view->m_undoStack.size() == undoBefore + 1, "as one undo entry");
+        check(f.view->undoStack().size() == undoBefore + 1, "as one undo entry");
         f.view->undo();
         check(f.layer()->strokeCount() == 1
                   && f.layer()->strokes().first().points.first().pos == QPointF(100, 100),
@@ -655,7 +655,7 @@ private:
         InsertedObject* obj = addImage(f, QPointF(200, 150));
         f.view->setCurrentTool(ToolType::ObjectSelect);
         ObjectSelectController& objects = *f.view->m_objectTool;
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
 
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(240, 180)));
         check(objects.selectedObjects() == QList<InsertedObject*>{obj} && objects.m_isDraggingObjects,
@@ -676,7 +676,7 @@ private:
               "the release ends the drag and the sequence");
         check(QLineF(obj->position, QPointF(250, 180)).length() < 0.5,
               QStringLiteral("moved by (50, 30): (%1, %2)").arg(obj->position.x()).arg(obj->position.y()));
-        check(f.view->m_undoStack.size() == undoBefore + 1, "one undo entry");
+        check(f.view->undoStack().size() == undoBefore + 1, "one undo entry");
         f.view->undo();
         check(QLineF(obj->position, QPointF(200, 150)).length() < 0.5, "undo moves it back");
         return true;
@@ -1076,11 +1076,11 @@ private:
         f.view->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
         box->text = QStringLiteral("changed, never committed");
         f.view->m_textBoxes->objectGoingAway(box->id);
         check(!f.view->m_textBoxes->inlineEditActive(), "the edit ended");
-        check(f.view->m_undoStack.size() == undoBefore, "and pushed no undo entry");
+        check(f.view->undoStack().size() == undoBefore, "and pushed no undo entry");
         return true;
     }
 

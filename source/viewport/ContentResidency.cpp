@@ -25,7 +25,7 @@ int ContentResidency::keepMargin(qreal effectiveScale)
 }
 
 void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisible,
-                                   qreal zoom, qreal dpr, const PageHooks& hooks)
+                                   qreal zoom, qreal dpr)
 {
     const int pageCount = doc->pageCount();
     const qreal effScale = zoom * dpr;
@@ -37,6 +37,9 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
     const int pageBuffer = keepMarginInUse(effScale);
     const int keepStart = qMax(0, firstVisible - pageBuffer);
     const int keepEnd = qMin(pageCount - 1, lastVisible + pageBuffer);
+    m_hasWindow = true;
+    m_firstKept = keepStart;
+    m_lastKept = keepEnd;
     const int preloadStart = qMax(qMax(0, firstVisible - 1), keepStart);
     const int preloadEnd = qMin(qMin(pageCount - 1, lastVisible + 1), keepEnd);
 
@@ -47,16 +50,7 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
             if (i >= keepStart && i <= keepEnd) {
                 continue;
             }
-            if (hooks.isPinned && hooks.isPinned(i)) {
-                continue;
-            }
-            // CR-O1: references to the page's objects go first
-            if (Page* page = doc->page(i)) {  // Already loaded, no disk I/O
-                if (hooks.willEvict) {
-                    hooks.willEvict(page);
-                }
-            }
-            doc->evictPage(i);  // Saves if dirty, removes from memory
+            doc->evictPage(i);  // Saves if dirty, unless another view needs it
         }
     } else {
         // Resident document: free the caches of tracked pages that left the
@@ -78,8 +72,7 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
                     page->releaseLayerCaches();
                 }
                 // Of a PDF, with nothing on it: it is made again when it is needed
-                if (page->isPlainPdfPage() && !doc->isPageDirty(i)
-                    && !(hooks.isPinned && hooks.isPinned(i))) {
+                if (page->isPlainPdfPage() && !doc->isPageDirty(i)) {
                     doc->evictPage(i);
                 }
             }
@@ -120,35 +113,40 @@ void ContentResidency::updatePaged(Document* doc, int firstVisible, int lastVisi
     }
 }
 
-bool ContentResidency::evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom,
-                                         qreal dpr, const TileHooks& hooks, qreal reach)
+void ContentResidency::clear()
+{
+    m_mayHoldCaches.clear();
+    m_hasWindow = false;
+    m_firstKept = 0;
+    m_lastKept = -1;
+    m_keptRect = QRectF();
+    m_keptAround.clear();
+}
+
+bool ContentResidency::keepsTile(Document::TileCoord coord) const
+{
+    const int size = Document::EDGELESS_TILE_SIZE;
+    return m_keptRect.intersects(QRectF(coord.first * size, coord.second * size, size, size))
+        || m_keptAround.contains(coord);
+}
+
+void ContentResidency::evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom,
+                                         qreal dpr, qreal reach)
 {
     const int tileSize = Document::EDGELESS_TILE_SIZE;
     const qreal keep = qMax<qreal>(keepMarginInUse(zoom * dpr) * tileSize, reach);
-    const QRectF keepRect = viewRect.adjusted(-keep, -keep, keep, keep);
+    m_hasWindow = true;
+    m_keptRect = viewRect.adjusted(-keep, -keep, keep, keep);
+    const auto around = doc->tilesReachingInto(viewRect);
+    m_keptAround = QSet<Document::TileCoord>(around.cbegin(), around.cend());
 
     // O(loaded tiles), bounded the same way as the paged loaded set
-    const QVector<Document::TileCoord> loadedTiles = doc->allLoadedTileCoords();
-
     int evictedCount = 0;
-    bool selectionChanged = false;
-    for (const auto& coord : loadedTiles) {
-        if (hooks.isPinned && hooks.isPinned(coord)) {
-            continue;
+    for (const Document::TileCoord& coord : doc->allLoadedTileCoords()) {
+        if (!keepsTile(coord)) {
+            doc->evictTile(coord);  // unless another view needs it
+            ++evictedCount;
         }
-        const QRectF tileRect(coord.first * tileSize, coord.second * tileSize,
-                              tileSize, tileSize);
-        if (keepRect.intersects(tileRect)) {
-            continue;
-        }
-        // CR-O1: references to the tile's objects go first
-        if (hooks.willEvict) {
-            if (Page* tile = doc->getTile(coord.first, coord.second)) {
-                selectionChanged |= hooks.willEvict(tile);
-            }
-        }
-        doc->evictTile(coord);
-        ++evictedCount;
     }
 
     // The document's index covers every tile on disk, so its links are the same.
@@ -159,7 +157,6 @@ bool ContentResidency::evictDistantTiles(Document* doc, const QRectF& viewRect, 
 #else
     Q_UNUSED(evictedCount);
 #endif
-    return selectionChanged;
 }
 
 void ContentResidency::releaseFocusCaches(Document* doc, const QVector<int>& visiblePages,

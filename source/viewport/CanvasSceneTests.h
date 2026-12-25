@@ -242,10 +242,9 @@ private:
         check(!doc->isLazyLoadEnabled(), "an unsaved document is resident");
 
         ContentResidency residency;
-        const ContentResidency::PageHooks noHooks;
 
         // Visible 0..1: keep 0..3, preload 0..2
-        residency.updatePaged(doc.get(), 0, 1, 1.0, 1.0, noHooks);
+        residency.updatePaged(doc.get(), 0, 1, 1.0, 1.0);
         check(hasCache(*doc, 0) && hasCache(*doc, 1) && hasCache(*doc, 2),
               "visible +- 1 preloaded");
         check(!hasCache(*doc, 3) && !hasCache(*doc, 10), "nothing beyond the preload range");
@@ -258,7 +257,7 @@ private:
         check(hasCache(*doc, 10), "drawing built a cache");
 
         // Visible 20..21: keep 18..23
-        residency.updatePaged(doc.get(), 20, 21, 1.0, 1.0, noHooks);
+        residency.updatePaged(doc.get(), 20, 21, 1.0, 1.0);
         check(!hasCache(*doc, 0) && !hasCache(*doc, 1) && !hasCache(*doc, 2),
               "the old window's caches are freed");
         check(!hasCache(*doc, 10), "the displayed page's cache is freed too");
@@ -271,10 +270,27 @@ private:
         // A tracked page that gets deleted is dropped, not dereferenced
         const QString doomed = doc->pageUuidAt(21);
         doc->removePage(21);
-        residency.updatePaged(doc.get(), 20, 20, 1.0, 1.0, noHooks);
+        residency.updatePaged(doc.get(), 20, 20, 1.0, 1.0);
         check(!residency.m_mayHoldCaches.contains(doomed), "a deleted page is forgotten");
         return true;
     }
+
+    /// Another view of the document, which needs one page or tile.
+    struct OtherView final : SessionView {
+        int page = -1;
+        Document::TileCoord tile = {-1000, 0};
+        std::set<Page*> gone;
+
+        void documentChanged(const DocumentChange&) override {}
+        void historyChanged() override {}
+        void recognizedTextChanged(int) override {}
+        void indexRead() override {}
+        void finishEditing() override {}
+        void objectGoingAway(const QString&) override {}
+        void containerGoingAway(Page* container) override { gone.insert(container); }
+        bool needsPage(int index) const override { return index == page; }
+        bool needsTile(Document::TileCoord coord) const override { return coord == tile; }
+    };
 
     static bool testLazyPageEviction()
     {
@@ -288,20 +304,21 @@ private:
             doc->page(i);  // everything resident to start with
         }
 
-        std::set<Page*> evicted;
-        ContentResidency::PageHooks hooks;
-        hooks.isPinned = [](int i) { return i == 9; };
-        hooks.willEvict = [&](Page* page) { evicted.insert(page); };
+        const auto session = DocumentSession::of(doc.get());
+        OtherView other;
+        other.page = 9;
+        session->addView(&other);
+        const std::set<Page*>& evicted = other.gone;
         Page* p5 = doc->page(5);
         Page* p9 = doc->page(9);
 
         ContentResidency residency;
-        residency.updatePaged(doc.get(), 0, 0, 1.0, 1.0, hooks);  // keep 0..2
+        residency.updatePaged(doc.get(), 0, 0, 1.0, 1.0);  // keep 0..2
         check(doc->isPageLoaded(0) && doc->isPageLoaded(2), "the window stays");
         check(!doc->isPageLoaded(3) && !doc->isPageLoaded(11), "outside the window is evicted");
-        check(doc->isPageLoaded(9), "the pinned page stays");
+        check(doc->isPageLoaded(9), "the page another view needs stays");
         check(evicted.size() == 8 && evicted.count(p5) && !evicted.count(p9),
-              QStringLiteral("willEvict ran for exactly the evicted pages (%1)").arg(evicted.size()));
+              QStringLiteral("the views were told of exactly the evicted pages (%1)").arg(evicted.size()));
         check(doc->page(5) && doc->page(5)->activeLayer()->strokeCount() == 1,
               "an evicted page reloads with its content");
         return true;
@@ -323,22 +340,18 @@ private:
         }
         Page* t5 = doc->getTile(5, 0);
 
-        std::set<Page*> evicted;
-        ContentResidency::TileHooks hooks;
-        hooks.isPinned = [](Document::TileCoord c) { return c == Document::TileCoord{10, 0}; };
-        hooks.willEvict = [&](Page* tile) {
-            evicted.insert(tile);
-            return tile == t5;
-        };
+        const auto session = DocumentSession::of(doc.get());
+        OtherView other;
+        other.tile = {10, 0};
+        session->addView(&other);
+        const std::set<Page*>& evicted = other.gone;
         ContentResidency residency;
         // Keep margin 2 tiles: tile 5 (x 5120) is outside -2048..2848
-        const bool changed =
-            residency.evictDistantTiles(doc.get(), QRectF(0, 0, 800, 600), 1.0, 1.0, hooks);
+        residency.evictDistantTiles(doc.get(), QRectF(0, 0, 800, 600), 1.0, 1.0);
         check(doc->isTileLoaded({0, 0}), "the visible tile stays");
         check(!doc->isTileLoaded({5, 0}), "the distant tile is evicted");
-        check(doc->isTileLoaded({10, 0}), "the pinned tile stays");
-        check(evicted.size() == 1 && evicted.count(t5), "willEvict ran for the evicted tile only");
-        check(changed, "the hook's selection change is reported");
+        check(doc->isTileLoaded({10, 0}), "the tile another view needs stays");
+        check(evicted.size() == 1 && evicted.count(t5), "the views were told of the evicted tile only");
         return true;
     }
 
@@ -349,7 +362,7 @@ private:
         check(doc->saveBundle(dir.filePath(QStringLiteral("window.snb"))), "bundle saved");
         ContentResidency residency;
         residency.setUsesStrokeCaches(false);
-        residency.updatePaged(doc.get(), 5, 5, 8.0, 2.0, {});
+        residency.updatePaged(doc.get(), 5, 5, 8.0, 2.0);
         QVector<int> loaded = doc->loadedPageIndices();
         std::sort(loaded.begin(), loaded.end());
         check(loaded == QVector<int>({3, 4, 5, 6, 7}), "two pages each side stay at 1600%");
@@ -604,6 +617,14 @@ private:
             } while (!view.m_loader->idle() && timer.elapsed() < 5000);
         };
 
+        const auto unloadAll = [&] {
+            view.session()->removeView(&view);  // or it needs them
+            for (const Document::TileCoord& c : doc->allLoadedTileCoords()) {
+                doc->evictTile(c);
+            }
+            view.session()->addView(&view);
+        };
+
         draw();
         const int inView = frame.pending;
         check(inView > 0 && frame.shown == 0 && doc->tileCount() == 0,
@@ -620,9 +641,7 @@ private:
             view.m_camera.setPan(view.m_camera.pan() + QPointF(5, 0));
             draw();
         }
-        for (const Document::TileCoord& c : doc->allLoadedTileCoords()) {
-            doc->evictTile(c);
-        }
+        unloadAll();
         view.m_loader->clear();
         draw();
         const auto& wanted = view.m_loader->m_wanted;
@@ -647,9 +666,7 @@ private:
 
         // Nothing arrives for a document that was closed
         view.m_loader->clear();
-        for (const Document::TileCoord& c : doc->allLoadedTileCoords()) {
-            doc->evictTile(c);
-        }
+        unloadAll();
         draw();
         view.setDocument(nullptr);
         arrivals = 0;

@@ -837,6 +837,7 @@ private:
     friend class GpuGoldenTests;
     friend class GpuHostTests;
     friend class ToolControllerTests;
+    friend class DocumentSessionTests;
     friend class EdgelessBorderTests;
     friend class ObjectLocatorTests;
 };

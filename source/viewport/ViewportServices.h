@@ -82,6 +82,9 @@ public:
     /// Content changed under the OCR engine: re-run it for this page or tile.
     virtual void markOcrDirtyPage(int pageIndex) = 0;
     virtual void markOcrDirtyTile(Document::TileCoord tile) = 0;
+    /// Remove an object from a page or tile and free it, after other views of the
+    /// document let go of it. The caller sees to its own view, and marks the change.
+    virtual void removeObject(Page* container, const QString& objectId) = 0;
     /// Every edgeless tile an undo action touches (no-op for paged documents).
     void markOcrDirtyTiles(const UndoAction& action)
     {

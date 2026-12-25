@@ -113,10 +113,9 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   is on which page: files, links, bookmarks, how far objects reach. It is checked in the background
   after opening. Closing a 5,000-page notebook took 200 ms, now 0.1 ms; its link markers 145 ms,
   now 0.5 ms.
-- **N2: `DocumentSession`.** Today `Document` cannot tell anyone that it changed, and the
-  undo history belongs to the viewport. The session owns the open notebook: its change
-  events, its undo history and which pages are loaded. **Five features need this one
-  piece:** autosave, two views of one notebook, applying changes from sync, OCR, and
+- **N2: `DocumentSession`** (done). The open notebook, whoever looks at it: it reports every
+  change, has the one undo history, and decides which pages stay in memory. **Five features need
+  this one piece:** autosave, two views of one notebook, applying changes from sync, OCR, and
   extensions.
 - **F1**: autosave and recovery after a crash.
 - **E1**: complete PDF export. Text boxes and all other objects are in the PDF (#383, done), and

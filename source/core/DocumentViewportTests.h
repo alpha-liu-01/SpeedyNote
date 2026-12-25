@@ -1712,9 +1712,9 @@ public:
         viewport.resize(800, 600);
         viewport.setDocument(undoDoc.get());
         viewport.m_objectTool->insertPreparedImage(decoded, jpegBytes, "jpeg");
-        if (viewport.m_undoStack.isEmpty()
-            || viewport.m_undoStack.top().objectImageEncodedData != jpegBytes
-            || viewport.m_undoStack.top().objectData.contains("embeddedImageData")) {
+        if (viewport.undoStack().isEmpty()
+            || viewport.undoStack().top().objectImageEncodedData != jpegBytes
+            || viewport.undoStack().top().objectData.contains("embeddedImageData")) {
             printf("FAILED: image insertion undo did not retain compact source data\n");
             return false;
         }
@@ -1726,7 +1726,7 @@ public:
         }
         viewport.redo();
         InsertedObject* restored = undoDoc->page(0)->objectById(
-            viewport.m_undoStack.top().objectId);
+            viewport.undoStack().top().objectId);
         auto* restoredImage = dynamic_cast<ImageObject*>(restored);
         if (!restoredImage || !restoredImage->isLoaded()) {
             printf("FAILED: image redo did not restore recovery pixels\n");
@@ -2192,7 +2192,7 @@ public:
             ? nullptr
             : dynamic_cast<TextBoxObject*>(page->objects.back().get());
         if (!box || !viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || !viewport.m_undoStack.isEmpty())
+            || !viewport.undoStack().isEmpty())
             return fail("new box was not a deferred inline session");
 
         const QString boxId = box->id;
@@ -2234,8 +2234,8 @@ public:
         QApplication::sendEvent(
             viewport.m_textBoxes->m_inlineTextBoxEditor->editor(), &commitKey);
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || viewport.m_undoStack.size() != 1
-            || viewport.m_undoStack.top().type
+            || viewport.undoStack().size() != 1
+            || viewport.undoStack().top().type
                 != UndoAction::ObjectInsert
             || documentSpy.count() != 1
             || pageSpy.count() != 1
@@ -2261,9 +2261,9 @@ public:
         pageSpy.clear();
         layoutSpy.clear();
         viewport.commitInlineTextEdit();
-        if (viewport.m_undoStack.top().type
+        if (viewport.undoStack().top().type
                 != UndoAction::ObjectTextEdit
-            || !viewport.m_undoStack.top().objectHasTextBoxState
+            || !viewport.undoStack().top().objectHasTextBoxState
             || documentSpy.count() != 1
             || pageSpy.count() != 1
             || layoutSpy.count() != 1)
@@ -2318,7 +2318,7 @@ public:
 #endif
         viewport.mousePressEvent(&outsidePress);
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || viewport.m_undoStack.top().type
+            || viewport.undoStack().top().type
                 != UndoAction::ObjectTextEdit)
             return fail("outside canvas click did not commit");
 
@@ -2338,7 +2338,7 @@ public:
             return fail("legacy edit cancellation did not restore version 0");
 
         const int undoCountBeforeEmpty =
-            viewport.m_undoStack.size();
+            viewport.undoStack().size();
         const int objectCountBeforeEmpty =
             static_cast<int>(page->objects.size());
         viewport.createTextBoxAtRect(
@@ -2349,7 +2349,7 @@ public:
             viewport.m_textBoxes->m_inlineTextBoxEditor->editor(), &cancelKey);
         if (static_cast<int>(page->objects.size())
                 != objectCountBeforeEmpty
-            || viewport.m_undoStack.size()
+            || viewport.undoStack().size()
                 != undoCountBeforeEmpty)
             return fail("empty new-box cancellation created history");
 
@@ -2363,7 +2363,7 @@ public:
         viewport.m_objectTool->deleteSelectedObjects();
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || page->objectById(boxId)
-            || viewport.m_undoStack.top().type
+            || viewport.undoStack().top().type
                 != UndoAction::ObjectDelete)
             return fail("deletion did not safely terminate edit session");
         viewport.undo();
@@ -2380,7 +2380,7 @@ public:
         viewport.setCurrentTool(ToolType::Pen);
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || !box->text.endsWith(QStringLiteral(" tool"))
-            || viewport.m_undoStack.top().type
+            || viewport.undoStack().top().type
                 != UndoAction::ObjectTextEdit)
             return fail("tool change did not commit active edit");
         viewport.setCurrentTool(ToolType::ObjectSelect);
@@ -2489,7 +2489,7 @@ public:
                    alternateFamily, Qt::CaseInsensitive) != 0
             || alternateLayout->document->defaultFont().family().compare(
                    alternateFamily, Qt::CaseInsensitive) != 0
-            || viewport.m_undoStack.size() != 1)
+            || viewport.undoStack().size() != 1)
             return fail("font selector reverted instead of applying family");
         viewport.undo();
         if (!box->fontFamily.isEmpty())
@@ -2514,8 +2514,8 @@ public:
                                       Qt::CaseInsensitive) != 0)
             return fail("inline editor font did not follow the box family");
 
-        viewport.m_undoStack.clear();
-        viewport.m_redoStack.clear();
+        viewport.undoStack().clear();
+        viewport.redoStack().clear();
         if (!QRect(8, 8, viewport.width() - 16,
                    viewport.height() - 16)
                  .contains(viewport.m_textBoxes->m_textBoxFormatBar->geometry()))
@@ -2605,8 +2605,8 @@ public:
             &viewport, &DocumentViewport::pageModified);
         QSignalSpy layoutSpy(
             &viewport, &DocumentViewport::textBoxLayoutCommitted);
-        viewport.m_undoStack.clear();
-        viewport.m_redoStack.clear();
+        viewport.undoStack().clear();
+        viewport.redoStack().clear();
 
         const TextBoxState formatStart = box->captureState();
         auto worldTopLeft = [](const TextBoxState& state) {
@@ -2641,7 +2641,7 @@ public:
         viewport.m_textBoxes->applyTextBoxFormatPreview(
             TextBoxController::TextBoxFormatChange::Border, false);
         if (documentSpy.count() || pageSpy.count()
-            || layoutSpy.count() || !viewport.m_undoStack.isEmpty())
+            || layoutSpy.count() || !viewport.undoStack().isEmpty())
             return fail("format previews emitted persistent invalidation");
         viewport.finishTextBoxFormatInteraction(true);
 
@@ -2655,10 +2655,10 @@ public:
             || QLineF(worldTopLeft(formatEnd), anchoredTop).length()
                 > 0.01)
             return fail("accepted formatting lost values or top anchor");
-        if (viewport.m_undoStack.size() != 1
-            || viewport.m_undoStack.top().type
+        if (viewport.undoStack().size() != 1
+            || viewport.undoStack().top().type
                 != UndoAction::ObjectTextEdit
-            || !viewport.m_undoStack.top().objectHasTextBoxState
+            || !viewport.undoStack().top().objectHasTextBoxState
             || documentSpy.count() != 1 || pageSpy.count() != 1
             || layoutSpy.count() != 1
             || !viewport.m_objectTool->m_pendingThumbnailPages.contains(0))
@@ -2679,28 +2679,28 @@ public:
                 box->captureState(), formatEnd))
             return fail("format redo did not restore complete state");
 
-        const int undoCount = viewport.m_undoStack.size();
+        const int undoCount = viewport.undoStack().size();
         viewport.m_textBoxes->beginTextBoxFormatInteraction();
         viewport.m_textBoxes->applyTextBoxFormatPreview(
             TextBoxController::TextBoxFormatChange::FontSize, 31.0);
         viewport.finishTextBoxFormatInteraction(false);
         if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), formatEnd)
-            || viewport.m_undoStack.size() != undoCount)
+            || viewport.undoStack().size() != undoCount)
             return fail("cancelled format interaction created history");
         viewport.m_textBoxes->beginTextBoxFormatInteraction();
         viewport.m_textBoxes->applyTextBoxFormatPreview(
             TextBoxController::TextBoxFormatChange::FontSize,
             formatEnd.fontSize);
         viewport.finishTextBoxFormatInteraction(true);
-        if (viewport.m_undoStack.size() != undoCount)
+        if (viewport.undoStack().size() != undoCount)
             return fail("net-zero format interaction created history");
 
         auto* opacityControl =
             viewport.m_textBoxes->m_textBoxFormatBar->findChild<QSlider*>();
         if (!opacityControl)
             return fail("background opacity control was missing");
-        const int beforeSliderUndo = viewport.m_undoStack.size();
+        const int beforeSliderUndo = viewport.undoStack().size();
         QMetaObject::invokeMethod(
             opacityControl, "sliderPressed", Qt::DirectConnection);
         opacityControl->setValue(80);
@@ -2708,7 +2708,7 @@ public:
         opacityControl->setValue(60);
         QMetaObject::invokeMethod(
             opacityControl, "sliderReleased", Qt::DirectConnection);
-        if (viewport.m_undoStack.size() != beforeSliderUndo + 1
+        if (viewport.undoStack().size() != beforeSliderUndo + 1
             || box->backgroundColor.alpha() != 60)
             return fail("continuous slider changes did not coalesce");
         viewport.undo();
@@ -2735,7 +2735,7 @@ public:
             QApplication::processEvents();
         };
 
-        const int beforeColorUndo = viewport.m_undoStack.size();
+        const int beforeColorUndo = viewport.undoStack().size();
         const QColor startFontColor = box->fontColor;
         clickSwatch(swatches.at(0));
         // A press that leaks to the canvas would clear the selection and
@@ -2755,7 +2755,7 @@ public:
         fontColorDialog->accept();
         QApplication::processEvents();
         if (box->fontColor != pickedFontColor
-            || viewport.m_undoStack.size() != beforeColorUndo + 1
+            || viewport.undoStack().size() != beforeColorUndo + 1
             || viewport.m_textBoxes->m_textBoxFormatTransaction.active)
             return fail("accepted text color was not committed once");
         const auto coloredLayout =
@@ -2769,7 +2769,7 @@ public:
             return fail("text color undo did not restore the old color");
         viewport.redo();
 
-        const int beforeBackgroundUndo = viewport.m_undoStack.size();
+        const int beforeBackgroundUndo = viewport.undoStack().size();
         const int keptAlpha = box->backgroundColor.alpha();
         clickSwatch(swatches.at(1));
         auto* backgroundDialog =
@@ -2785,7 +2785,7 @@ public:
         backgroundDialog->accept();
         QApplication::processEvents();
         if (box->backgroundColor.rgb() != pickedBackground.rgb()
-            || viewport.m_undoStack.size() != beforeBackgroundUndo + 1)
+            || viewport.undoStack().size() != beforeBackgroundUndo + 1)
             return fail("accepted background color was not committed");
 
         QMetaObject::invokeMethod(
@@ -2803,7 +2803,7 @@ public:
             return fail("selection replacement did not tear down popup");
         viewport.selectObject(box, false);
 
-        const int beforeOverflowUndo = viewport.m_undoStack.size();
+        const int beforeOverflowUndo = viewport.undoStack().size();
         box->rotation = 0.0;
         box->position.setY(
             page->size.height() - box->size.height());
@@ -2814,13 +2814,13 @@ public:
         viewport.finishTextBoxFormatInteraction(true);
         if (!TextBoxController::textBoxStatesEqual(
                 box->captureState(), overflowStart)
-            || viewport.m_undoStack.size() != beforeOverflowUndo
+            || viewport.undoStack().size() != beforeOverflowUndo
             || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
             return fail("paged formatting overflow was not atomic");
 
         box->position = QPointF(160.0, 180.0);
         const TextBoxState inlineStart = box->captureState();
-        viewport.m_undoStack.clear();
+        viewport.undoStack().clear();
         documentSpy.clear();
         pageSpy.clear();
         layoutSpy.clear();
@@ -2836,13 +2836,13 @@ public:
             TextBoxController::TextBoxFormatChange::Alignment,
             static_cast<int>(TextAlignment::Center));
         viewport.finishTextBoxFormatInteraction(true);
-        if (!viewport.m_undoStack.isEmpty()
+        if (!viewport.undoStack().isEmpty()
             || documentSpy.count() || layoutSpy.count())
             return fail("inline formatting committed separately");
         viewport.commitInlineTextEdit();
         const TextBoxState inlineEnd = box->captureState();
-        if (viewport.m_undoStack.size() != 1
-            || viewport.m_undoStack.top().type
+        if (viewport.undoStack().size() != 1
+            || viewport.undoStack().top().type
                 != UndoAction::ObjectTextEdit
             || inlineEnd.fontSize != 19.0
             || inlineEnd.alignment != TextAlignment::Center
@@ -2896,7 +2896,7 @@ public:
             TextBoxController::TextBoxFormatChange::FontSize, 18.0);
         viewport.finishTextBoxFormatInteraction(true);
         if (!legacyRaw->usesCurrentLayout()
-            || viewport.m_undoStack.top().objectOldTextBoxState
+            || viewport.undoStack().top().objectOldTextBoxState
                    .textLayoutVersion != 0)
             return fail("legacy conversion was not in format undo");
         viewport.undo();
@@ -2966,7 +2966,7 @@ public:
         edgeViewport.finishTextBoxFormatInteraction(true);
         if (edgeBox->fontSize != 72.0
             || edgeBox->size.height() <= edgeStart.size.height()
-            || edgeViewport.m_undoStack.size() != 1)
+            || edgeViewport.undoStack().size() != 1)
             return fail("edgeless formatting growth was capped");
         edgeViewport.undo();
         if (!TextBoxController::textBoxStatesEqual(
@@ -3126,19 +3126,19 @@ public:
             return fail("page delete undo lost the in-progress text");
 
         // An owner outside the viewport (the OCR rescan) frees objects
-        // directly, so forgetObject has to drop every reference first.
+        // directly, so the view has to drop every reference first.
         TextBoxObject* target = addBox(0, QStringLiteral("Forget me"));
         const QString targetId = target->id;
         viewport.selectObject(target, false);
         viewport.m_objectTool->m_hoveredObject = target;
         viewport.startInlineTextEdit(target, false);
         viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.forgetObject(targetId);
+        viewport.objectGoingAway(targetId);
         if (viewport.hasSelectedObjects()
             || viewport.m_objectTool->m_hoveredObject
             || viewport.m_textBoxes->hasActiveInlineTextEdit()
             || viewport.m_textBoxes->m_textBoxFormatTransaction.active)
-            return fail("forgetObject left a reference behind");
+            return fail("objectGoingAway() left a reference behind");
         doc->page(0)->removeObject(targetId);
 
         // A right-click in Select mode creates a text box, leaving the new
@@ -3432,8 +3432,8 @@ public:
         // A multi-line highlight is a single record, so a single Ctrl+Z, and it
         // emits no ink at all.
         viewport.m_objectTool->deselectAllObjects();
-        viewport.m_undoStack.clear();
-        viewport.m_redoStack.clear();
+        viewport.undoStack().clear();
+        viewport.redoStack().clear();
         viewport.setCurrentTool(ToolType::Highlighter);
         viewport.m_highlighter->m_autoHighlightStyle = DocumentViewport::HighlightStyle::Cover;
         viewport.m_highlighter->m_textSelection.clear();
@@ -3456,7 +3456,7 @@ public:
         if (page->activeLayer()
             && page->activeLayer()->strokes().size() != strokesBefore)
             return fail("highlight commit still emitted ink");
-        if (viewport.m_undoStack.size() != 1)
+        if (viewport.undoStack().size() != 1)
             return fail("highlight commit was not a single undo entry");
 
         // position/size are the region bounding box, which is what makes
@@ -3486,7 +3486,7 @@ public:
             return fail("highlight commit did not surface the link bar");
 
         viewport.undo();
-        if (!viewport.m_undoStack.isEmpty())
+        if (!viewport.undoStack().isEmpty())
             return fail("one undo did not unwind the highlight commit");
 
         viewport.setDocument(nullptr);
@@ -3863,7 +3863,7 @@ public:
 
         viewport.setCurrentTool(ToolType::ObjectSelect);
         viewport.selectObject(mark, false);
-        viewport.m_undoStack.clear();
+        viewport.undoStack().clear();
 
         const QPointF markCentre(mark->position.x() + mark->size.width() / 2.0,
                                  mark->position.y() + mark->size.height() / 2.0);
@@ -3882,7 +3882,7 @@ public:
             return fail("the annotation moved off its text");
         if (mark->region.rects != markRects)
             return fail("the drag rewrote the annotation's rects");
-        if (!viewport.m_undoStack.isEmpty())
+        if (!viewport.undoStack().isEmpty())
             return fail("a refused drag pushed an undo entry");
         // Refusing the drag must not cost the selection: delete, recolour,
         // copy-text and Adjust all still act on it.
@@ -3916,7 +3916,7 @@ public:
         viewport.selectObject(mark, true);
         if (viewport.m_objectTool->m_selectedObjects.size() != 2)
             return fail("the mixed selection did not take");
-        viewport.m_undoStack.clear();
+        viewport.undoStack().clear();
 
         const QPointF imageOrigin = imageRaw->position;
         const QPointF small(40.0, 30.0);
@@ -3926,8 +3926,8 @@ public:
             return fail("the image did not move by the full delta");
         if (mark->position != markOrigin)
             return fail("a moving image dragged the annotation along");
-        if (viewport.m_undoStack.size() != 1
-            || viewport.m_undoStack.last().objectId != imageRaw->id)
+        if (viewport.undoStack().size() != 1
+            || viewport.undoStack().last().objectId != imageRaw->id)
             return fail("the mixed drag did not push exactly the image's undo");
 
         // ----- The refusal cursor -----
@@ -4197,7 +4197,7 @@ public:
 
             const HighlightRegion original = mark->region;
             const QPointF originalPosition = mark->position;
-            const int stackAfterCommit = viewport.m_undoStack.size();
+            const int stackAfterCommit = viewport.undoStack().size();
 
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust on a selected highlight");
@@ -4222,18 +4222,18 @@ public:
                 return fail("third Adjust tweak did not reach the region");
             if (mark->region.rects == original.rects)
                 return fail("the tweaks left the region unchanged");
-            if (viewport.m_undoStack.size() != stackAfterCommit)
+            if (viewport.undoStack().size() != stackAfterCommit)
                 return fail("a mid-session tweak pushed its own undo entry");
 
             viewport.commitHighlightAdjust();
             if (viewport.isAdjustingHighlight())
                 return fail("commit left the session active");
-            if (viewport.m_undoStack.size() != stackAfterCommit + 1)
+            if (viewport.undoStack().size() != stackAfterCommit + 1)
                 return fail("a three-tweak session was not one undo entry");
-            if (viewport.m_undoStack.top().type
+            if (viewport.undoStack().top().type
                 != UndoAction::ObjectRegionChange)
                 return fail("the session pushed the wrong undo type");
-            if (viewport.m_undoStack.top().objectNewRegion.rects
+            if (viewport.undoStack().top().objectNewRegion.rects
                 != mark->region.rects)
                 return fail("the undo entry did not capture the new region");
             if (mark->region.sourceRange.stale
@@ -4254,7 +4254,7 @@ public:
                 return fail("redo did not reapply the adjusted region");
 
             // Esc abandons a session without leaving an entry behind.
-            const int stackBeforeEsc = viewport.m_undoStack.size();
+            const int stackBeforeEsc = viewport.undoStack().size();
             seedOcrBlock(viewport, text, QRectF(50.0, 200.0, 160.0, 16.0));
             viewport.selectObject(mark, false);
             if (!viewport.beginHighlightAdjust())
@@ -4270,7 +4270,7 @@ public:
             if (mark->region.rects != adjusted.rects
                 || mark->position != adjustedPosition)
                 return fail("Esc did not restore the region it started with");
-            if (viewport.m_undoStack.size() != stackBeforeEsc)
+            if (viewport.undoStack().size() != stackBeforeEsc)
                 return fail("Esc still pushed an undo entry");
 
             viewport.setDocument(nullptr);
@@ -4504,7 +4504,7 @@ public:
             const QColor originalTint = mark->iconColor;
             const QPointF originalPosition = mark->position;
             const QSizeF originalSize = mark->size;
-            const int stackAfterCommit = viewport.m_undoStack.size();
+            const int stackAfterCommit = viewport.undoStack().size();
 
             // The bar hands over an opaque colour; the mark is stored at 50%.
             viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
@@ -4518,14 +4518,14 @@ public:
             if (mark->position != originalPosition || mark->size != originalSize)
                 return fail("a recolour moved the annotation");
 
-            if (viewport.m_undoStack.size() != stackAfterCommit + 1)
+            if (viewport.undoStack().size() != stackAfterCommit + 1)
                 return fail("a recolour was not exactly one undo entry");
-            if (viewport.m_undoStack.top().type != UndoAction::ObjectRegionChange)
+            if (viewport.undoStack().top().type != UndoAction::ObjectRegionChange)
                 return fail("a recolour pushed the wrong undo type");
 
             // Re-picking the same colour is not a change.
             viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
-            if (viewport.m_undoStack.size() != stackAfterCommit + 1)
+            if (viewport.undoStack().size() != stackAfterCommit + 1)
                 return fail("re-picking the same colour pushed an entry");
 
             const QColor recolouredMark = mark->region.color;
@@ -4561,11 +4561,11 @@ public:
                 || styleButton->menu()->actions().size() != 3)
                 return fail("the style dropdown does not offer exactly 3 styles");
 
-            const int stackBeforeStyle = viewport.m_undoStack.size();
+            const int stackBeforeStyle = viewport.undoStack().size();
             styleButton->menu()->actions().at(1)->trigger();  // Underline
             if (mark->region.style != HighlightRegion::Style::Underline)
                 return fail("the dropdown did not restyle the mark");
-            if (viewport.m_undoStack.size() != stackBeforeStyle + 1)
+            if (viewport.undoStack().size() != stackBeforeStyle + 1)
                 return fail("a restyle was not exactly one undo entry");
 
             viewport.undo();
@@ -4605,18 +4605,18 @@ public:
             if (styleButton->isVisibleTo(viewport.m_links->m_linkObjectBar))
                 return fail("the style dropdown showed for an icon-only link");
 
-            const int stackBefore = viewport.m_undoStack.size();
+            const int stackBefore = viewport.undoStack().size();
             viewport.m_links->setSelectedLinkColor(QColor(10, 20, 30));
             if (icon->iconColor != QColor(10, 20, 30))
                 return fail("an icon-only link did not take the new tint");
-            if (viewport.m_undoStack.size() != stackBefore)
+            if (viewport.undoStack().size() != stackBefore)
                 return fail("a badge-tint edit became undoable");
 
             // The region path must refuse an annotation with no mark.
             viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
             if (icon->region.color.isValid())
                 return fail("an icon-only link accepted a mark colour");
-            if (viewport.m_undoStack.size() != stackBefore)
+            if (viewport.undoStack().size() != stackBefore)
                 return fail("a refused recolour still pushed an entry");
 
             viewport.setDocument(nullptr);
@@ -4642,7 +4642,7 @@ public:
 
             const QColor startColor = mark->region.color;
             const QColor startTint = mark->iconColor;
-            const int stackAfterCommit = viewport.m_undoStack.size();
+            const int stackAfterCommit = viewport.undoStack().size();
 
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust for the fold-in case");
@@ -4650,7 +4650,7 @@ public:
             viewport.m_links->setSelectedLinkRegionColor(QColor(0, 0, 255));
             if (mark->region.color.blue() != 255)
                 return fail("a mid-session recolour did not reach the mark");
-            if (viewport.m_undoStack.size() != stackAfterCommit)
+            if (viewport.undoStack().size() != stackAfterCommit)
                 return fail("a mid-session recolour pushed its own entry");
 
             viewport.m_highlighter->m_textSelection.startCharIndex = 0;
@@ -4661,7 +4661,7 @@ public:
                 return fail("the fold-in tweak did not reach the region");
 
             viewport.commitHighlightAdjust();
-            if (viewport.m_undoStack.size() != stackAfterCommit + 1)
+            if (viewport.undoStack().size() != stackAfterCommit + 1)
                 return fail("a recolour plus a tweak was not one entry");
             viewport.undo();
             if (mark->region.color != startColor || mark->iconColor != startTint)
@@ -4675,7 +4675,7 @@ public:
             viewport.selectObject(mark, false);
             const QColor beforeEsc = mark->region.color;
             const QColor beforeEscTint = mark->iconColor;
-            const int stackBeforeEsc = viewport.m_undoStack.size();
+            const int stackBeforeEsc = viewport.undoStack().size();
 
             if (!viewport.beginHighlightAdjust())
                 return fail("could not enter Adjust for the Esc case");
@@ -4686,7 +4686,7 @@ public:
                 return fail("Esc did not report handling the session");
             if (mark->region.color != beforeEsc || mark->iconColor != beforeEscTint)
                 return fail("Esc did not revert the appearance change");
-            if (viewport.m_undoStack.size() != stackBeforeEsc)
+            if (viewport.undoStack().size() != stackBeforeEsc)
                 return fail("the Esc-case recolour left an undo entry");
 
             viewport.setDocument(nullptr);
@@ -5398,8 +5398,8 @@ public:
         if (page->ocrTextBlocks.size() != 1
             || page->ocrTextBlocks.first().id != neighbour.id)
             return fail("conversion removed the wrong OCR block");
-        if (viewport.m_undoStack.isEmpty()
-            || viewport.m_undoStack.top().type
+        if (viewport.undoStack().isEmpty()
+            || viewport.undoStack().top().type
                 != UndoAction::OcrConvertToTextBox)
             return fail("conversion did not push one atomic undo action");
         if (viewport.m_objectTool->m_selectedObjects.size() != 1
@@ -5456,8 +5456,8 @@ public:
             return fail("redo left stale OCR state behind");
         page->removeObject(textBoxId);
         viewport.m_objectTool->m_selectedObjects.clear();
-        viewport.m_undoStack.clear();
-        viewport.m_redoStack.clear();
+        viewport.undoStack().clear();
+        viewport.redoStack().clear();
 
         // A block with no source strokes can still be converted; there is
         // simply nothing to suppress.
@@ -5479,8 +5479,8 @@ public:
         if (!page->objectById(orphanId))
             return fail("undo did not restore the stroke-less OCR object");
         page->removeObject(orphanId);
-        viewport.m_undoStack.clear();
-        viewport.m_redoStack.clear();
+        viewport.undoStack().clear();
+        viewport.redoStack().clear();
 
         // A block whose reflow cannot fit the page is rejected outright.
         QString longText = QStringLiteral("overflow");
@@ -5501,7 +5501,7 @@ public:
         if (!page->objectById(tallId)
             || page->ocrTextBlocks.size() != blocksBefore
             || page->suppressedStrokeIds.contains(QStringLiteral("s5"))
-            || !viewport.m_undoStack.isEmpty())
+            || !viewport.undoStack().isEmpty())
             return fail("rejected conversion still mutated the page");
         page->removeObject(tallId);
         page->ocrTextBlocks.removeLast();
@@ -5553,8 +5553,8 @@ public:
             || !tile->ocrTextBlocks.isEmpty()
             || !tile->suppressedStrokeIds.contains(QStringLiteral("t1")))
             return fail("edgeless conversion left stale tile state");
-        if (edgeViewport.m_undoStack.isEmpty()
-            || edgeViewport.m_undoStack.top().objectTileCoord
+        if (edgeViewport.undoStack().isEmpty()
+            || edgeViewport.undoStack().top().objectTileCoord
                 != Document::TileCoord(1, 2))
             return fail("edgeless conversion recorded the wrong tile");
         edgeViewport.undo();
@@ -7473,12 +7473,12 @@ public:
             vp.handlePointerEvent(eraserEventAt(vp, PointerEvent::Press, o0 + QPointF(200, 300)));
             if (page->layer(0)->strokeCount() != 0) return fail("setup: eraser did not remove the stroke");
             // The release never comes; a pen stroke is recorded meanwhile.
-            vp.pushPageStrokeUndo(0, UndoAction::AddStroke,
+            vp.pushPageStroke(0, UndoAction::AddStroke,
                                   eraserTestLine("pen", QPointF(10, 10), QPointF(60, 10), 5, 3.0), 0);
-            if (vp.m_undoStack.size() != 1)
+            if (vp.undoStack().size() != 1)
                 return fail("the pen stroke's undo entry was swallowed by the eraser buffer");
             vp.m_eraserTool->cancelGesture();
-            if (vp.m_undoStack.size() != 2)
+            if (vp.undoStack().size() != 2)
                 return fail("cancelling the gesture should commit the erase as its own entry");
         }
 

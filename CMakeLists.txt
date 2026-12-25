@@ -992,6 +992,8 @@ set(CORE_SOURCES
     source/core/TileReach.cpp
     source/core/NotebookIndex.cpp
     source/core/IndexReader.cpp
+    source/core/DocumentSession.cpp
+    source/core/DocumentUndo.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp

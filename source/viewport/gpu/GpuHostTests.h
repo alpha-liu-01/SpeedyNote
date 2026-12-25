@@ -30,6 +30,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QScreen>
@@ -70,6 +71,7 @@ public:
         testLasso();
         testObjectDrag();
         testWriting();
+        testTwoViews();
         testZoomedOut();
         testSelection();
         qputenv("SPEEDYNOTE_RENDERER", before);
@@ -1346,6 +1348,69 @@ private:
         check(std::abs(red->size.width() / 2 - (whole.width() / 2 - 60)) < 0.01,
               "and none is lost when the pen is lifted at once");
         view->m_surface->onFrame = draw;
+    }
+
+    /// Two views of one document, each with a surface of its own.
+    static void testTwoViews()
+    {
+        printf(" two views of a document\n");
+        const std::unique_ptr<Document> doc = paperDocument();
+        qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        QWidget window;
+        window.resize(1200, 600);
+        CanvasSurface::prepareWindow(&window);
+        auto* layout = new QHBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        DocumentViewport* views[2];
+        for (DocumentViewport*& view : views) {
+            view = new DocumentViewport(&window);
+            view->setDarkMode(false);
+            view->setDocument(doc.get());
+            layout->addWidget(view);
+        }
+        window.show();
+        pump(300);
+        if (!views[0]->m_surface || !views[1]->m_surface) {
+            check(false, "the viewports have surfaces");
+            return;
+        }
+        for (DocumentViewport* view : views) {
+            view->setZoomLevel(1.0);
+            view->setPanOffset(QPointF(0, 0));
+        }
+        pump();
+        const auto isInk = [&](DocumentViewport& view) {
+            const QPointF px = view.pageToViewport(0, QPointF(200, 200)) * view.devicePixelRatioF();
+            return surfaceFrame(view).pixelColor(px.toPoint()).lightness() < 60;
+        };
+        check(!isInk(*views[0]) && !isInk(*views[1]), "nothing yet");
+
+        DocumentViewport& first = *views[0];
+        first.setCurrentTool(ToolType::Pen);
+        first.m_penTool->setPenColor(Qt::black);
+        first.m_penTool->setPenThickness(10.0);
+        const std::shared_ptr<int> frames = countFrames(*views[1]);
+        for (int i = 0; i <= 20; ++i) {
+            PointerEvent pe;
+            pe.type = i == 0 ? PointerEvent::Press : i == 20 ? PointerEvent::Release : PointerEvent::Move;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = first.pageToViewport(0, QPointF(100 + 10 * i, 200));
+            pe.button = Qt::LeftButton;
+            pe.buttons = pe.type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+            pe.pressure = 1.0;
+            pe.pageHit = first.viewportToPage(pe.viewportPos);
+            first.handlePointerEvent(pe);
+        }
+        pump();
+        check(isInk(first), "a stroke in the first");
+        check(*frames > 0 && isInk(*views[1]), "shows in the second, which draws by itself");
+        *frames = 0;
+        views[1]->undo();
+        pump();
+        check(!isInk(*views[1]) && !isInk(first), "undone in the second, it is gone from both");
+        first.redo();
+        pump();
+        check(isInk(first) && isInk(*views[1]), "and back in both");
     }
 
     /// A pen that writes: every frame shows how far it got, and stays cheap.

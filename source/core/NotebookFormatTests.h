@@ -776,13 +776,13 @@ private:
         DocumentManager manager;
         Document* open = manager.loadDocument(asked);
         open->name = QStringLiteral("y");
-        manager.markModified(open);
+        open->markModified();
         int questions = 0;
         manager.setUpgradeHandler([&](Document*) { ++questions; return false; });
         check(!manager.saveDocument(open) && manager.wasSaveCancelled() && NotebookFile::read(asked).old, "no");
         manager.setUpgradeHandler([&](Document* d) { ++questions; d->setUpgradeWithoutCopy(); return true; });
         check(manager.saveDocument(open) && !manager.wasSaveCancelled() && !NotebookFile::read(asked).old, "yes");
-        manager.markModified(open);
+        open->markModified();
         check(manager.saveDocument(open) && questions == 2, "and not again");
         NotebookLibrary::instance()->removeFromRecent(asked);
     }
@@ -975,7 +975,7 @@ private:
             Document* doc = manager.loadDocument(path);
             check(doc && doc->readOnly() == Document::ReadOnly::NoPermission, "a folder without permission");
             check(!doc->addPage() && !doc->insertPage(0) && !doc->removePage(0) && !doc->movePage(0, 1), "pages stay");
-            manager.markModified(doc);
+            doc->markModified();
             doc->markPageDirty(0);
             check(!doc->modified, "nothing counts as a change");
             check(!doc->saveBundle(path) && !doc->savePage(0), "nothing is written");

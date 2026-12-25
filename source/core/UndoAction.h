@@ -1,8 +1,7 @@
 #pragma once
 
-// UndoAction: one undoable step, shared by the viewport, its tool controllers
-// (through UndoSink) and the undo/redo code. Moved out of DocumentViewport.h
-// in R1 Phase 4 unchanged.
+// UndoAction: one undoable step, made by the tool controllers, kept and applied by
+// the DocumentSession.
 
 #include "Document.h"
 #include "../objects/HighlightRegion.h"
@@ -14,6 +13,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QPointF>
+#include <QSet>
 #include <QSizeF>
 #include <QString>
 #include <QVector>
@@ -84,6 +84,12 @@ struct UndoAction {
         }
     }
 
+    /// Whether the text that is recognized may be another one after it.
+    static bool affectsInk(Type type) {
+        return type == AddStroke || type == RemoveStroke || type == RemoveMultiple
+            || type == TransformSelection || type == ErasePartial;
+    }
+
     Type type = AddStroke;
     int layerIndex = 0;
 
@@ -98,6 +104,7 @@ struct UndoAction {
     struct DeletedPageSnapshot {
         int index = -1;         ///< Notebook page index the page occupied
         QJsonObject pageJson;   ///< Page::toJson() snapshot
+        QString previousUuid;   ///< Page before it, empty if it was the first
     };
 
     // Page-structure payload (grouped: a batch delete/import pushes one action).
@@ -113,6 +120,7 @@ struct UndoAction {
      */
     struct StrokeSegment {
         int pageIndex = -1;
+        QString pageUuid;  ///< Which page that is, see DocumentSession::push()
         Document::TileCoord tileCoord = {0, 0};
         VectorStroke stroke;
         /// Layer this stroke lives in. -1 means "use the action's layerIndex".
@@ -137,6 +145,24 @@ struct UndoAction {
     // preserving each stroke's existing alpha (so marker / highlighter
     // opacity is kept).
     QColor recolorNewColor;
+    /// The colour of a stroke on the wanted side, if it has @p current now and had
+    /// @p old before.
+    QColor recolored(const QColor& current, const QColor& old, bool back) const {
+        if (back) return old;
+        QColor color = recolorNewColor;
+        color.setAlpha(current.alpha());
+        return color;
+    }
+
+    /// Pages of a paged document that it changes.
+    QSet<int> pages() const {
+        QSet<int> result;
+        for (const auto* list : {&segments, &removedSegments, &addedSegments})
+            for (const StrokeSegment& segment : *list) result.insert(segment.pageIndex);
+        result << objectPageIndex << objectOldPageIndex << objectNewPageIndex;
+        result.remove(-1);
+        return result;
+    }
 
     // ===== Object fields =====
     int objectPageIndex = -1;                      ///< Container page (paged mode)
@@ -150,6 +176,9 @@ struct UndoAction {
     QPointF objectNewPosition;
     int objectOldPageIndex = -1;                   ///< Cross-page move: source page
     int objectNewPageIndex = -1;                   ///< Cross-page move: destination page
+    QString objectPageUuid;                        ///< Which pages these are, see DocumentSession::push()
+    QString objectOldPageUuid;
+    QString objectNewPageUuid;
     Document::TileCoord objectOldTile = {0, 0};    ///< Cross-tile move: source tile
     Document::TileCoord objectNewTile = {0, 0};    ///< Cross-tile move: destination tile
     int objectOldAffinity = -1;

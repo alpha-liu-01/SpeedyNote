@@ -74,6 +74,7 @@
 #include <QRegularExpression>  // BUG-A002: For filename sanitization on Android
 #include <QSettings>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QComboBox>
 #include <QCompleter>
 #include <QDialogButtonBox>
@@ -343,6 +344,16 @@ MainWindow::MainWindow(QWidget *parent)
         // Later: it may be about to be closed, or the app to go to the background
         QTimer::singleShot(0, this, [this, name = doc->displayName(), copy = doc->oldCopy()] {
             NotebookUpgradeDialog::tellOnce(this, name, copy);
+        });
+    });
+    connect(m_documentManager, &DocumentManager::documentModified, this, [this](Document* doc) {
+        if (!m_splitViewManager) return;
+        m_splitViewManager->forEachTabManager([doc](TabManager* tm, SplitViewManager::Pane) {
+            for (int i = 0; i < tm->tabCount(); ++i) {
+                if (tm->documentAt(i) == doc) {
+                    tm->markTabModified(i, true);
+                }
+            }
         });
     });
     // Saved at another place, a notebook that could only be read can be changed
@@ -838,14 +849,6 @@ void MainWindow::setupUi() {
     // or Page (for paged mode). Document methods sync changes to all loaded tiles.
     // MainWindow just needs to handle viewport updates.
     
-    // Visibility change → repaint viewport
-    connect(m_layerPanel, &LayerPanel::layerVisibilityChanged, this, [this](int /*layerIndex*/, bool /*visible*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            vp->update();
-        }
-    });
-    
     // Active layer change → update drawing target for edgeless mode
     connect(m_layerPanel, &LayerPanel::activeLayerChanged, this, [this](int layerIndex) {
         if (DocumentViewport* vp = currentViewport()) {
@@ -858,56 +861,26 @@ void MainWindow::setupUi() {
         }
     });
     
-    // Layer structural changes → mark modified and repaint
-    connect(m_layerPanel, &LayerPanel::layerAdded, this, [this](int /*layerIndex*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            emit vp->documentModified();
-            vp->update();
+    // The panel changed the page itself, or the canvas, which reports that.
+    const auto layersChanged = [this] {
+        DocumentViewport* vp = currentViewport();
+        Document* doc = vp ? vp->document() : nullptr;
+        if (!doc) {
+            return;
         }
-    });
-    
-    connect(m_layerPanel, &LayerPanel::layerRemoved, this, [this](int /*layerIndex*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            emit vp->documentModified();
-            vp->update();
+        if (const Page* page = m_layerPanel->currentPage(); page && !doc->isEdgeless()) {
+            doc->markPageDirty(doc->pageIndexByUuid(page->uuid));
         }
-    });
-    
-    connect(m_layerPanel, &LayerPanel::layerMoved, this, [this](int /*fromIndex*/, int /*toIndex*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            emit vp->documentModified();
-            vp->update();
-        }
-    });
-    
-    // Layer rename → mark modified (no repaint needed, name doesn't affect rendering)
-    connect(m_layerPanel, &LayerPanel::layerRenamed, this, [this](int /*layerIndex*/, const QString& /*newName*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            emit vp->documentModified();
-        }
-    });
-    
-    // Phase 5.4: Layer merge → mark modified and repaint
-    connect(m_layerPanel, &LayerPanel::layersMerged, this, [this](int /*targetIndex*/, QVector<int> /*mergedIndices*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            emit vp->documentModified();
-            vp->update();
-        }
-    });
-    
-    // Phase 5.5: Layer duplicate → mark modified and repaint
-    connect(m_layerPanel, &LayerPanel::layerDuplicated, this, [this](int /*originalIndex*/, int /*newIndex*/) {
-        if (DocumentViewport* vp = currentViewport()) {
-            // LayerPanel already updated manifest/page, Document synced to tiles
-            emit vp->documentModified();
-            vp->update();
-        }
-    });
+        emit vp->documentModified();
+        vp->update();
+    };
+    connect(m_layerPanel, &LayerPanel::layerVisibilityChanged, this, layersChanged);
+    connect(m_layerPanel, &LayerPanel::layerAdded, this, layersChanged);
+    connect(m_layerPanel, &LayerPanel::layerRemoved, this, layersChanged);
+    connect(m_layerPanel, &LayerPanel::layerMoved, this, layersChanged);
+    connect(m_layerPanel, &LayerPanel::layerRenamed, this, layersChanged);
+    connect(m_layerPanel, &LayerPanel::layersMerged, this, layersChanged);
+    connect(m_layerPanel, &LayerPanel::layerDuplicated, this, layersChanged);
     
     // 🌟 Markdown Notes Sidebar
     markdownNotesSidebar = new MarkdownNotesSidebar(this);
@@ -2473,11 +2446,6 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         disconnect(m_pageStructureUndoConn);
         m_pageStructureUndoConn = {};
     }
-    // BUG FIX: Disconnect documentModified connection
-    if (m_documentModifiedConn) {
-        disconnect(m_documentModifiedConn);
-        m_documentModifiedConn = {};
-    }
     if (m_markdownNotesPageConn) {
         disconnect(m_markdownNotesPageConn);
         m_markdownNotesPageConn = {};
@@ -2852,41 +2820,13 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         m_pagePanel->onCurrentPageChanged(viewport->currentPageIndex());
     }
     
-    // =========================================================================
-    // BUG FIX: Connect documentModified to mark document and tab as modified
-    // This was missing, causing the save prompt to never show when closing tabs
-    // =========================================================================
-    if (viewport && m_splitViewManager) {
-        m_documentModifiedConn = connect(viewport, &DocumentViewport::documentModified,
-                                          this, [this, viewport]() {
-            if (!viewport || !m_splitViewManager) return;
-            
-            Document* doc = viewport->document();
-            if (doc && !doc->isReadOnly()) {
-                doc->markModified();
-                
-                // Find which TabManager owns this viewport and mark tab modified
-                m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-                    for (int i = 0; i < tm->tabCount(); ++i) {
-                        if (tm->viewportAt(i) == viewport) {
-                            tm->markTabModified(i, true);
-                            return;
-                        }
-                    }
-                });
-            }
-        });
-    }
-    
     // Plan A2: React to undo/redo of a page delete (page structure changed).
-    // Refresh the page panel, navigate to the focused page, and mark modified.
+    // Refresh the page panel and navigate to the focused page.
     m_pageStructureUndoConn = connect(viewport, &DocumentViewport::pageStructureChangedByUndo,
                                       this, [this, viewport](int focusPageIndex) {
         if (!viewport) return;
         Document* doc = viewport->document();
         if (!doc) return;
-
-        viewport->notifyDocumentStructureChanged();
 
         int newPage = qBound(0, focusPageIndex, doc->pageCount() - 1);
         viewport->scrollToPage(newPage);
@@ -2905,18 +2845,6 @@ void MainWindow::connectViewportScrollSignals(DocumentViewport* viewport) {
         updatePdfSourceUi(viewport);
         if (currentViewport() != viewport) {
             updatePdfSourceUi(currentViewport());
-        }
-
-        // Mark the owning tab modified.
-        if (m_splitViewManager) {
-            m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-                for (int i = 0; i < tm->tabCount(); ++i) {
-                    if (tm->viewportAt(i) == viewport) {
-                        tm->markTabModified(i, true);
-                        return;
-                    }
-                }
-            });
         }
     });
 
@@ -3752,6 +3680,12 @@ void MainWindow::notifyPageStructureChanged(Document* doc, int currentPage)
         m_pagePanel->onPageCountChanged();
     }
     
+    // The page it shows may be gone, or have another index
+    if (DocumentViewport* vp = currentViewport();
+        m_layerPanel && vp && vp->document() == doc && doc && !doc->isEdgeless()) {
+        m_layerPanel->setCurrentPage(doc->page(vp->currentPageIndex()));
+    }
+    
     // Update action bar page count and optionally current page
     if (m_pagePanelActionBar && doc) {
         m_pagePanelActionBar->setPageCount(doc->pageCount());
@@ -4181,30 +4115,13 @@ bool MainWindow::appendPageToViewport(DocumentViewport* viewport)
         return false;
     }
 
-    if (!doc->addPage()) {
+    if (!viewport->session()->appendPage()) {
         return false;
     }
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "appendPageToViewport: Added page" << doc->pageCount()
              << "to document" << doc->name;
 #endif
-
-    // Lays out the new last page, repositions the add-page button and repaints.
-    viewport->notifyDocumentStructureChanged(doc->pageCount() - 1);
-
-    // Mark the owning tab, in whichever pane it lives. Resolving through the
-    // active tab manager instead would mark the wrong tab when the request came
-    // from a background pane's viewport.
-    if (m_splitViewManager) {
-        m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-            for (int i = 0; i < tm->tabCount(); ++i) {
-                if (tm->viewportAt(i) == viewport) {
-                    tm->markTabModified(i, true);
-                    return;
-                }
-            }
-        });
-    }
 
     // The page panel is bound to the active document, so it is only this
     // document's panel when this viewport is the active one.
@@ -4275,26 +4192,12 @@ void MainWindow::insertPageInDocument()
     int currentPageIndex = viewport->currentPageIndex();
     int insertIndex = currentPageIndex + 1;
     
-    // Clear undo/redo for pages >= insertIndex (they're shifting)
-    // This must be done BEFORE the insert to avoid stale undo applying to wrong pages
-    viewport->clearUndoStacksFrom(insertIndex);
-    
     // Insert page after current
-    Page* newPage = doc->insertPage(insertIndex);
-    if (newPage) {
+    if (viewport->session()->insertPage(insertIndex)) {
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "insertPageInDocument: Inserted page at" << insertIndex
                  << "in document" << doc->name << "(now" << doc->pageCount() << "pages)";
 #endif
-        
-        // Notify viewport that document structure changed
-        viewport->notifyDocumentStructureChanged(insertIndex);
-        
-        // Mark tab as modified
-        int tabIndex = tabManager()->currentIndex();
-        if (tabIndex >= 0) {
-            tabManager()->markTabModified(tabIndex, true);
-        }
         
         // Update PagePanel and action bar
         notifyPageStructureChanged(doc);
@@ -4363,19 +4266,10 @@ void MainWindow::deletePageInDocument()
              << "in document" << doc->name << "(now" << doc->pageCount() << "pages)";
 #endif
     
-    // Notify viewport that document structure changed
-    viewport->notifyDocumentStructureChanged(currentPageIndex);
-    
     // Navigate to appropriate page (stay at same index or go to last page)
     int newPage = qMin(currentPageIndex, doc->pageCount() - 1);
     viewport->scrollToPage(newPage);
         
-    // Mark tab as modified
-    int tabIndex = tabManager()->currentIndex();
-    if (tabIndex >= 0) {
-        tabManager()->markTabModified(tabIndex, true);
-    }
-    
     // Update PagePanel and action bar
     notifyPageStructureChanged(doc, newPage);
 
@@ -4575,7 +4469,6 @@ void MainWindow::refreshDestinationAfterImport(DocumentViewport* destVp, int des
         return;
     }
 
-    destVp->notifyDocumentStructureChanged();
     destVp->scrollToPage(qBound(0, destIndex, qMax(0, destDoc->pageCount() - 1)));
     // OUT1: a cross-document import can add a new PDF source, so fully rebuild the
     // outline (new source roots appear) when the destination owns the panel;
@@ -4584,18 +4477,6 @@ void MainWindow::refreshDestinationAfterImport(DocumentViewport* destVp, int des
         updateOutlinePanelForDocument(destDoc);
     } else {
         refreshOutlineAvailability(destDoc);
-    }
-
-    // Mark the owning tab modified (in whichever pane it lives).
-    if (m_splitViewManager) {
-        m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-            for (int i = 0; i < tm->tabCount(); ++i) {
-                if (tm->viewportAt(i) == destVp) {
-                    tm->markTabModified(i, true);
-                    return;
-                }
-            }
-        });
     }
 
     // If the destination happens to be the active viewport, also refresh the
@@ -5484,59 +5365,16 @@ void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor
         return;
     }
     
-    // Update document defaults for future pages
-    doc->defaultBackgroundType = type;
-    doc->defaultBackgroundColor = bgColor;
-    doc->defaultGridColor = gridColor;
-    doc->defaultGridSpacing = gridSpacing;
-    doc->defaultLineSpacing = lineSpacing;
-    
-    // Apply to all existing pages in the document
-    // IMPORTANT: Skip pages with PDF backgrounds - they should never be overwritten
-    for (int i = 0; i < doc->pageCount(); ++i) {
-        if (!doc->isPageLoaded(i) && !doc->pageNeedsFile(i)) {
-            continue;  // a PDF page with nothing on it
-        }
-        Page* page = doc->page(i);
-        if (page) {
-            // A PDF page draws only its raster: the renderer takes the PDF branch
-            // of the backgroundType switch and never reaches the grid/lines
-            // pattern, and OCR snapping gates on backgroundIsGrid/backgroundIsLines,
-            // which are both false here. So none of these settings apply to it,
-            // and writing them anyway silently mutated imported pages and left a
-            // stale paper colour for MuPdfExporter::renderBlankPage() to find.
-            if (page->backgroundType != Page::BackgroundType::PDF) {
-                page->backgroundType = type;
-                page->backgroundColor = bgColor;
-                page->gridColor = gridColor;
-                page->gridSpacing = gridSpacing;
-                page->lineSpacing = lineSpacing;
-            }
-        }
-    }
-    
-    // For edgeless documents, also update tiles
-    if (doc->mode == Document::Mode::Edgeless) {
-        QVector<Document::TileCoord> tileCoords = doc->allTileCoords();
-        for (const auto& coord : tileCoords) {
-            Page* tile = doc->getTile(coord.first, coord.second);
-            if (tile) {
-                // Preserve PDF backgrounds - see the page loop above for why the
-                // colours and spacings are skipped along with the type.
-                if (tile->backgroundType != Page::BackgroundType::PDF) {
-                    tile->backgroundType = type;
-                    tile->backgroundColor = bgColor;
-                    tile->gridColor = gridColor;
-                    tile->gridSpacing = gridSpacing;
-                    tile->lineSpacing = lineSpacing;
-                }
-            }
-        }
-    }
-    
-    // Mark document as modified and trigger redraw
-    doc->markModified();
-    viewport->update();
+    // Shows up if it takes longer. Modal: nothing else may change the notebook meanwhile.
+    QProgressDialog dialog(tr("Changing the background of all pages..."), QString(), 0, 0, this);
+    dialog.setWindowModality(Qt::ApplicationModal);
+    dialog.setMinimumDuration(700);
+    viewport->session()->setPaperOfAllPages(
+        {type, bgColor, gridColor, gridSpacing, lineSpacing}, [&dialog](int done, int total) {
+            dialog.setMaximum(total);
+            dialog.setValue(done);
+        });
+    dialog.reset();
 
     // Refresh page panel thumbnails so they reflect the new colours
     if (m_pagePanel) {
@@ -6877,69 +6715,101 @@ void MainWindow::triggerOcrForAllPages()
     Document* doc = currentViewport() ? currentViewport()->document() : nullptr;
     if (!doc || !m_ocrWorker) return;
 
-    // Evict any leftover temp tiles from a previous scan-all that may not have finished
-    if (!m_ocrTempLoadedTiles.empty() && m_ocrTempLoadedDoc &&
-        m_ocrTempLoadedDoc->isEdgeless()) {
-        for (const auto& coord : m_ocrTempLoadedTiles)
-            m_ocrTempLoadedDoc->evictTile(coord);
-    }
-    m_ocrTempLoadedTiles.clear();
-    m_ocrTempLoadedDoc = nullptr;
-
     QMetaObject::invokeMethod(m_ocrWorker, "setLanguage", Qt::QueuedConnection,
         Q_ARG(QString, resolveOcrLanguage(doc)));
 
     m_toolbar->ocrSubToolbar()->setStatusText(tr("Scanning all pages..."));
 
+    // If there is a run already, this one goes on after its last batch
+    const bool waiting = m_ocrRun.batchSent;
+    m_ocrRun = {};
+    m_ocrRun.docTag = doc->sessionId();
+    m_ocrRun.batchSent = waiting;
+    m_ocrRun.batchOfOther = waiting;
+    if (doc->isEdgeless()) {
+        m_ocrRun.tiles = doc->allKnownTileCoords();
+    } else {
+        m_ocrRun.pages.reserve(doc->pageCount());
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            m_ocrRun.pages.append(doc->pageUuidAt(i));
+        }
+    }
+    if (!waiting) {
+        sendOcrBatch();
+    }
+}
+
+void MainWindow::sendOcrBatch()
+{
+    // However many pages there are, only these are in memory at a time
+    constexpr int kPagesTogether = 8;
+
+    Document* doc = documentBySessionId(m_ocrRun.docTag);
     QVector<QString> pageIds;
     QVector<QVector<VectorStroke>> strokeSets;
     QVector<QSet<QString>> suppressedSets;
     QVector<OcrSnapParams> snapParamsVec;
+    const auto add = [&](const QString& id, Page* page) {
+        pageIds.append(m_ocrRun.docTag + QLatin1Char('|') + id);
+        strokeSets.append(collectPageStrokes(page));
+        suppressedSets.append(page->suppressedStrokeIds);
+        snapParamsVec.append(buildOcrSnapParams(doc, page));
+    };
 
-    const QString docTag = doc->sessionId();
-
-    if (doc->isEdgeless()) {
-        auto allCoords = doc->allKnownTileCoords();
-        auto loadedBefore = doc->allLoadedTileCoords();
-        std::set<Document::TileCoord> loadedSet(loadedBefore.begin(), loadedBefore.end());
-
-        for (const auto& coord : allCoords) {
-            Page* tile = doc->getTile(coord.first, coord.second);
-            if (!tile) continue;
-            QVector<VectorStroke> strokes = collectPageStrokes(tile);
-            if (strokes.isEmpty()) {
-                if (loadedSet.count(coord) == 0)
-                    doc->evictTile(coord);
-                continue;
-            }
-            if (loadedSet.count(coord) == 0)
-                m_ocrTempLoadedTiles.insert(coord);
-            pageIds.append(docTag + QStringLiteral("|") +
-                           QString("%1,%2").arg(coord.first).arg(coord.second));
-            strokeSets.append(strokes);
-            suppressedSets.append(tile->suppressedStrokeIds);
-            snapParamsVec.append(buildOcrSnapParams(doc, tile));
+    while (doc && pageIds.size() < kPagesTogether && !m_ocrRun.tiles.isEmpty()) {
+        const Document::TileCoord coord = m_ocrRun.tiles.takeLast();
+        const bool wasLoaded = doc->isTileLoaded(coord);
+        Page* tile = doc->getTile(coord.first, coord.second);
+        if (tile && !collectPageStrokes(tile).isEmpty()) {
+            add(QStringLiteral("%1,%2").arg(coord.first).arg(coord.second), tile);
         }
-
-        if (!m_ocrTempLoadedTiles.empty())
-            m_ocrTempLoadedDoc = doc;
-    } else {
-        for (int i = 0; i < doc->pageCount(); ++i) {
-            Page* page = doc->page(i);
-            if (!page) continue;
-            pageIds.append(docTag + QStringLiteral("|") + page->uuid);
-            strokeSets.append(collectPageStrokes(page));
-            suppressedSets.append(page->suppressedStrokeIds);
-            snapParamsVec.append(buildOcrSnapParams(doc, page));
+        if (!wasLoaded && doc->isLazyLoadEnabled()) {
+            doc->evictTile(coord);
+        }
+    }
+    while (doc && pageIds.size() < kPagesTogether && m_ocrRun.next < m_ocrRun.pages.size()) {
+        const QString uuid = m_ocrRun.pages.at(m_ocrRun.next++);
+        const int index = doc->pageIndexByUuid(uuid);
+        if (index < 0) {
+            continue;  // deleted meanwhile
+        }
+        const bool wasLoaded = doc->isPageLoaded(index);
+        if (!wasLoaded && !doc->pageNeedsFile(index)) {
+            ++m_ocrRun.scanned;  // a PDF page with nothing on it
+            continue;
+        }
+        if (Page* page = doc->page(index)) {
+            add(uuid, page);
+        }
+        if (!wasLoaded && doc->isLazyLoadEnabled()) {
+            doc->evictPage(index);
         }
     }
 
-    if (!pageIds.isEmpty())
+    m_ocrRun.batchSent = !pageIds.isEmpty();
+    if (m_ocrRun.batchSent) {
         QMetaObject::invokeMethod(m_ocrWorker, "processBatch", Qt::QueuedConnection,
             Q_ARG(QVector<QString>, pageIds),
             Q_ARG(QVector<QVector<VectorStroke>>, strokeSets),
             Q_ARG(QVector<QSet<QString>>, suppressedSets),
             Q_ARG(QVector<OcrSnapParams>, snapParamsVec));
+        return;
+    }
+    m_toolbar->ocrSubToolbar()->setStatusText(
+        tr("OCR complete: %1 pages scanned, %2 with text")
+            .arg(m_ocrRun.scanned).arg(m_ocrRun.withText));
+    m_toolbar->ocrSubToolbar()->clearStatusAfterDelay(8000);
+}
+
+Document* MainWindow::documentBySessionId(const QString& id) const
+{
+    for (int i = 0; i < m_documentManager->documentCount(); ++i) {
+        Document* doc = m_documentManager->documentAt(i);
+        if (doc && doc->sessionId() == id) {
+            return doc;
+        }
+    }
+    return nullptr;
 }
 
 void MainWindow::onDebounceTimeout()
@@ -6954,7 +6824,7 @@ void MainWindow::onDebounceTimeout()
     const QString docTag = doc->sessionId();
 
     if (doc->isEdgeless()) {
-        auto dirtyTiles = vp->takeOcrDirtyTiles();
+        auto dirtyTiles = vp->session()->takeOcrDirtyTiles();
         if (dirtyTiles.empty()) return;
 
         bool anyQueued = false;
@@ -6982,7 +6852,7 @@ void MainWindow::onDebounceTimeout()
         // one, so writing on multiple pages within one window OCRs them all.
         // Fallback to the current page keeps any stroke path that only emits
         // strokesChanged (without marking a dirty page) working.
-        auto dirtyPages = vp->takeOcrDirtyPages();
+        auto dirtyPages = vp->session()->takeOcrDirtyPages();
         if (dirtyPages.empty())
             dirtyPages.insert(vp->currentPageIndex());
 
@@ -7013,93 +6883,29 @@ void MainWindow::onDebounceTimeout()
 
 void MainWindow::onOcrResultsReady(const QString& pageId, const QVector<OcrTextBlock>& blocks)
 {
-    Page* page = nullptr;
-    Document* doc = nullptr;
-    Document::TileCoord tileCoord{0, 0};
-    bool tileCoordResolved = false;
-
-    // Split the tag prefix (docSessionId|localId). The docTag ties this result
-    // back to the exact Document that queued it, so sibling edgeless notebooks
-    // with the same tile coords can never receive each other's OCR output.
-    QString docTag;
-    QString localId = pageId;
+    // "document's session id|page UUID or tile x,y": the document is exactly the one
+    // it was read from, whatever else is open. It may have been closed meanwhile.
     const int sep = pageId.indexOf(QLatin1Char('|'));
-    if (sep > 0) {
-        docTag  = pageId.left(sep);
-        localId = pageId.mid(sep + 1);
-    }
+    Document* doc = sep > 0 ? documentBySessionId(pageId.left(sep)) : nullptr;
+    if (!doc) return;
+    const QString localId = pageId.mid(sep + 1);
 
-    Document* targetDoc = nullptr;
-    if (!docTag.isEmpty()) {
-        for (int d = 0; d < m_documentManager->documentCount(); ++d) {
-            Document* candidate = m_documentManager->documentAt(d);
-            if (candidate && candidate->sessionId() == docTag) {
-                targetDoc = candidate;
-                break;
-            }
-        }
-        // Owning document was closed between queue and response -> drop.
-        if (!targetDoc) return;
+    Page* page = nullptr;
+    int pageIndex = -1;
+    Document::TileCoord tileCoord{0, 0};
+    bool wasLoaded = false;
+    if (doc->isEdgeless()) {
+        const QStringList parts = localId.split(QLatin1Char(','));
+        if (parts.size() != 2) return;
+        tileCoord = {parts[0].toInt(), parts[1].toInt()};
+        wasLoaded = doc->isTileLoaded(tileCoord);
+        page = doc->getTile(tileCoord.first, tileCoord.second);
+    } else {
+        pageIndex = doc->pageIndexByUuid(localId);
+        wasLoaded = doc->isPageLoaded(pageIndex);
+        page = doc->page(pageIndex);
     }
-
-    // Edgeless tile lookup ("tx,ty"). When tagged, restrict to targetDoc;
-    // when untagged (legacy), fall back to the first match across all docs.
-    QStringList parts = localId.split(',');
-    if (parts.size() == 2) {
-        bool okX, okY;
-        int tx = parts[0].toInt(&okX);
-        int ty = parts[1].toInt(&okY);
-        if (okX && okY) {
-            if (targetDoc) {
-                if (targetDoc->isEdgeless()) {
-                    if (Page* tile = targetDoc->getTile(tx, ty)) {
-                        page = tile;
-                        doc = targetDoc;
-                        tileCoord = {tx, ty};
-                        tileCoordResolved = true;
-                    }
-                }
-            } else {
-                for (int d = 0; d < m_documentManager->documentCount(); ++d) {
-                    Document* candidate = m_documentManager->documentAt(d);
-                    if (candidate && candidate->isEdgeless()) {
-                        Page* tile = candidate->getTile(tx, ty);
-                        if (tile) {
-                            page = tile;
-                            doc = candidate;
-                            tileCoord = {tx, ty};
-                            tileCoordResolved = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Fallback: UUID-based lookup (paged mode).
-    if (!page) {
-        if (targetDoc) {
-            int idx = targetDoc->pageIndexByUuid(localId);
-            if (idx >= 0) {
-                page = targetDoc->page(idx);
-                doc = targetDoc;
-            }
-        } else {
-            for (int d = 0; d < m_documentManager->documentCount(); ++d) {
-                Document* candidate = m_documentManager->documentAt(d);
-                if (!candidate) continue;
-
-                int idx = candidate->pageIndexByUuid(localId);
-                if (idx >= 0) {
-                    page = candidate->page(idx);
-                    doc = candidate;
-                    break;
-                }
-            }
-        }
-    }
-    if (!page || !doc) return;
+    if (!page) return;
 
     // A scan that started before the user deleted or converted a block still
     // reports that block, because the worker filtered its stroke list before
@@ -7118,27 +6924,18 @@ void MainWindow::onOcrResultsReady(const QString& pageId, const QVector<OcrTextB
 
     syncOcrTextObjects(doc, page, acceptedBlocks);
 
-    // Invalidate the Highlighter's OCR-block cache on any viewport currently
-    // showing this document, so a new drag will see the refreshed OCR data.
-    // For tiles we can't cheaply compute a "page index" - invalidate wholesale.
-    if (m_splitViewManager) {
-        const int pageIdx = tileCoordResolved ? -1 : doc->pageIndexByUuid(localId);
-        m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-            if (!tm) return;
-            const int n = tm->tabCount();
-            for (int i = 0; i < n; ++i) {
-                DocumentViewport* vp = tm->viewportAt(i);
-                if (vp && vp->document() == doc) {
-                    vp->invalidateOcrBlockCache(pageIdx);
-                }
-            }
-        });
-    }
+    DocumentSession::of(doc)->noteRecognizedText(pageIndex);
 
-    if (tileCoordResolved)
+    if (doc->isEdgeless())
         doc->saveTileOcr(tileCoord);
     else
         doc->savePageOcr(localId, page);
+    if (!wasLoaded && doc->isLazyLoadEnabled()) {
+        if (doc->isEdgeless())
+            doc->evictTile(tileCoord);
+        else
+            doc->evictPage(pageIndex);
+    }
 
     int wordCount = 0;
     for (const auto& b : acceptedBlocks)
@@ -7156,17 +6953,11 @@ void MainWindow::onOcrResultsReady(const QString& pageId, const QVector<OcrTextB
 
 void MainWindow::onOcrBatchFinished(int pagesScanned, int pagesWithText)
 {
-    m_toolbar->ocrSubToolbar()->setStatusText(
-        tr("OCR complete: %1 pages scanned, %2 with text")
-            .arg(pagesScanned).arg(pagesWithText));
-    m_toolbar->ocrSubToolbar()->clearStatusAfterDelay(8000);
-
-    if (!m_ocrTempLoadedTiles.empty() && m_ocrTempLoadedDoc) {
-        for (const auto& coord : m_ocrTempLoadedTiles)
-            m_ocrTempLoadedDoc->evictTile(coord);
+    if (!std::exchange(m_ocrRun.batchOfOther, false)) {
+        m_ocrRun.scanned += pagesScanned;
+        m_ocrRun.withText += pagesWithText;
     }
-    m_ocrTempLoadedTiles.clear();
-    m_ocrTempLoadedDoc = nullptr;
+    sendOcrBatch();
 }
 
 void MainWindow::onOcrError(const QString& pageId, const QString& message)
@@ -7208,24 +6999,6 @@ QVector<VectorStroke> MainWindow::collectPageStrokes(const Page* page) const
     return allStrokes;
 }
 
-void MainWindow::forgetObjectsInViewports(Document* owner,
-                                          const QVector<QString>& objectIds)
-{
-    if (!owner || objectIds.isEmpty() || !m_splitViewManager)
-        return;
-
-    m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
-        if (!tm) return;
-        const int n = tm->tabCount();
-        for (int i = 0; i < n; ++i) {
-            DocumentViewport* vp = tm->viewportAt(i);
-            if (!vp || vp->document() != owner) continue;
-            for (const auto& objectId : objectIds)
-                vp->forgetObject(objectId);
-        }
-    });
-}
-
 void MainWindow::syncOcrTextObjects(Document* owner, Page* page,
                                     const QVector<OcrTextBlock>& blocks)
 {
@@ -7248,9 +7021,11 @@ void MainWindow::syncOcrTextObjects(Document* owner, Page* page,
     // Selection and hover point straight at these objects, and a scan can land
     // while the user has one selected (the convert dialog even runs a nested
     // event loop), so clear those references before the memory goes away.
-    forgetObjectsInViewports(owner, toRemove);
-    for (const auto& oid : toRemove)
+    const auto session = DocumentSession::of(owner);
+    for (const auto& oid : toRemove) {
+        if (session) session->forgetObject(oid);
         page->removeObject(oid);
+    }
 
     // Read visibility and snapping from the document that owns the page, not
     // from the active viewport: a scan can finish while a different tab is in
@@ -7934,8 +7709,6 @@ void MainWindow::setupPagePanelActionBar()
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "Page Panel: Page" << deleteIndex << "permanently deleted";
 #endif
-            vp->notifyDocumentStructureChanged(deleteIndex);
-            
             // Navigate to appropriate page
             int newPage = qMin(deleteIndex, doc->pageCount() - 1);
             vp->scrollToPage(newPage);
@@ -7946,11 +7719,6 @@ void MainWindow::setupPagePanelActionBar()
             // Re-grey any outline entries whose PDF target page was just deleted.
             refreshOutlineAvailability(doc);
             
-            // Mark tab as modified (page deleted)
-            int tabIndex = tabManager()->currentIndex();
-            if (tabIndex >= 0) {
-                tabManager()->markTabModified(tabIndex, true);
-            }
         } else {
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "Page Panel: Delete failed for page" << deleteIndex;
@@ -8116,11 +7884,7 @@ void MainWindow::setupPagePanelConnections()
     connect(pagePanel, &PagePanel::pageDropped, this, [this](int fromIndex, int toIndex) {
         if (DocumentViewport* vp = currentViewport()) {
             if (Document* doc = vp->document()) {
-                if (doc->movePage(fromIndex, toIndex)) {
-                    // Pages between the two positions moved (and may differ
-                    // in size): relayout from the first of them and repaint.
-                    vp->notifyDocumentStructureChanged(qMin(fromIndex, toIndex));
-                    
+                if (vp->session()->movePage(fromIndex, toIndex)) {
                     // Update page panel to reflect new order
                     if (m_pagePanel) {
                         m_pagePanel->invalidateAllThumbnails();
@@ -8129,12 +7893,6 @@ void MainWindow::setupPagePanelConnections()
                     // Outline targets are position-independent, but recompute
                     // greying defensively after any structure change (Plan A2).
                     refreshOutlineAvailability(doc);
-                    
-                    // Mark tab as modified (page order changed)
-                    int tabIndex = tabManager()->currentIndex();
-                    if (tabIndex >= 0) {
-                        tabManager()->markTabModified(tabIndex, true);
-                    }
                     
 #ifdef SPEEDYNOTE_DEBUG
                     qDebug() << "Page Panel: Moved page" << fromIndex << "to" << toIndex;
@@ -8178,18 +7936,10 @@ void MainWindow::setupPagePanelConnections()
         }
         // deletePagesWithUndo() already refuses to delete every page and dedups.
         if (vp->deletePagesWithUndo(indices)) {
-            vp->notifyDocumentStructureChanged(
-                indices.isEmpty() ? 0 : *std::min_element(indices.cbegin(), indices.cend()));
             const int newPage = qBound(0, vp->currentPageIndex(), doc->pageCount() - 1);
             vp->scrollToPage(newPage);
             notifyPageStructureChanged(doc, newPage);
             refreshOutlineAvailability(doc);
-            if (tabManager()) {
-                int tabIndex = tabManager()->currentIndex();
-                if (tabIndex >= 0) {
-                    tabManager()->markTabModified(tabIndex, true);
-                }
-            }
         }
         // Selection indices are now stale regardless of success.
         if (m_pagePanel) {

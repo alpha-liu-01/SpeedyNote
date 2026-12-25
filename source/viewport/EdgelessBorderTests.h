@@ -179,9 +179,11 @@ private:
         void unload(const QString& path)
         {
             check(doc->saveBundle(path), "saved");
+            view->session()->removeView(view.get());  // or it needs those in view
             for (const Coord& coord : doc->allTileCoords()) {
                 doc->evictTile(coord);
             }
+            view->session()->addView(view.get());
         }
         /// As versions before 2.0.0-alpha2 stored them
         void withoutJoints()
@@ -789,10 +791,10 @@ private:
     static void waitForReader(Canvas& c)
     {
         QDeadlineTimer limit(20000);
-        while (!c.view->m_indexReader.idle() && !limit.hasExpired()) {
+        while (!c.view->session()->m_indexReader.idle() && !limit.hasExpired()) {
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
         }
-        check(c.view->m_indexReader.idle(), "the reader finishes");
+        check(c.view->session()->m_indexReader.idle(), "the reader finishes");
     }
 
     static void testSpans()

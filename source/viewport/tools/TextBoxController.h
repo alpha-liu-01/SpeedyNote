@@ -243,6 +243,7 @@ private:
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;
     friend class ToolControllerTests;
+    friend class DocumentSessionTests;
 };
 
 template <typename Widget, typename Signal, typename Slot>

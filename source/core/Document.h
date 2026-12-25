@@ -16,6 +16,7 @@
 // ============================================================================
 
 #include "ContainerFile.h"
+#include "DocumentListener.h"
 #include "Page.h"
 #include "NotebookIndex.h"
 #include "TileReach.h"
@@ -326,10 +327,14 @@ public:
     void markModified()
     {
         if (!isReadOnly()) {
-            modified = true;
-            lastModified = QDateTime::currentDateTime();
+            noteModified();
+            if (m_listener) m_listener->settingsChanged();
         }
     }
+    
+    /// The session it is open in, see DocumentSession. Null if there is none.
+    DocumentListener* listener() const { return m_listener; }
+    void setListener(DocumentListener* listener) { m_listener = listener; }
     
     // ===== Reading only =====
     
@@ -751,6 +756,7 @@ public:
      * @param coord Tile coordinate to evict.
      * 
      * The tile coord remains in m_tileIndex so it can be reloaded later.
+     * Nothing happens as long as a view needs it (DocumentListener).
      */
     void evictTile(TileCoord coord);
     
@@ -1712,6 +1718,7 @@ public:
      * 
      * The page UUID remains in m_pageOrder so it can be reloaded later.
      * Use for memory management when pages are no longer visible.
+     * Nothing happens as long as a view needs it (DocumentListener).
      */
     void evictPage(int index);
     
@@ -2167,6 +2174,20 @@ private:
     bool m_ocrTextVisible = false;  ///< Persisted as "ocr_show_text"
     bool m_ocrDarkMode = false;
     bool m_ocrShowConfidence = false;
+
+    DocumentListener* m_listener = nullptr;
+    void noteModified()
+    {
+        modified = true;
+        lastModified = QDateTime::currentDateTime();
+    }
+    void noteTileChanged(TileCoord coord);
+    /// After the list of pages was changed, from this one on.
+    void notePageListChanged(int firstChanged)
+    {
+        noteModified();
+        if (m_listener) m_listener->pageListChanged(firstChanged);
+    }
 
     /// Per-instance session id used to tag OCR requests so asynchronous
     /// results can be routed back to the exact Document that queued them.

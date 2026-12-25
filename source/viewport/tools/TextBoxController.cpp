@@ -400,7 +400,7 @@ void TextBoxController::removeUncommittedInlineTextBox()
             m_inlineEditSession.tileCoord.first,
             m_inlineEditSession.tileCoord.second);
         if (tile)
-            tile->removeObject(objectId);
+            m_services.removeObject(tile, objectId);
         document()->removeTileIfEmpty(
             m_inlineEditSession.tileCoord.first,
             m_inlineEditSession.tileCoord.second);
@@ -408,7 +408,7 @@ void TextBoxController::removeUncommittedInlineTextBox()
         Page* page = document()->page(
             m_inlineEditSession.pageIndex);
         if (page)
-            page->removeObject(objectId);
+            m_services.removeObject(page, objectId);
     }
     m_services.notify(ViewportEvent::ObjectSelectionChanged);
     if (!dirty.isEmpty())

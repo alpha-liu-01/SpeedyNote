@@ -43,7 +43,7 @@ enum class TouchGestureMode {
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentLoader.h"
-#include "IndexReader.h"
+#include "DocumentSession.h"
 #include "../viewport/ContentResidency.h"
 #include "../viewport/ObjectLocator.h"
 #include "../viewport/tools/SelectionHandles.h"
@@ -108,7 +108,7 @@ struct LinkSlot;
  * One DocumentViewport instance per tab (each tab has its own view state).
  */
 class DocumentViewport : public QWidget, private ViewportServices, private UndoSink,
-                         private ObjectHost {
+                         private ObjectHost, private SessionView {
     Q_OBJECT
     
     // Allow test class to access private members
@@ -119,6 +119,7 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
     friend class EdgelessBorderTests;
+    friend class DocumentSessionTests;
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
@@ -666,37 +667,16 @@ public:
     bool canUndo() const;
     bool canRedo() const;
     
-    /**
-     * @brief Remove undo/redo entries that reference pages >= pageIndex.
-     * 
-     * Used when inserting/deleting pages to prevent stale undo history
-     * from being applied to wrong pages.
-     * 
-     * @param pageIndex First page index to clear (inclusive)
-     */
-    void clearUndoStacksFrom(int pageIndex);
+    /// What this view shares with others of the same document. Null without one.
+    DocumentSession* session() const { return m_session.get(); }
 
-    /**
-     * @brief Delete one or more pages as a single undoable action (Plan A2).
-     *
-     * Snapshots each page (Page::toJson), removes them from the document, drops
-     * now-stale stroke/object undo history for shifted pages, and pushes one
-     * grouped PageDelete undo action so a single Ctrl+Z restores the whole set.
-     *
-     * The document's last-page guard is respected: the call fails (returns
-     * false, deleting nothing) if it would leave the document with zero pages.
-     *
-     * @param indices Notebook page indices to delete (order-independent).
-     * @return True if at least one page was deleted.
-     */
+    /// DocumentSession::deletePages()
     bool deletePagesWithUndo(const QList<int>& indices);
 
     /**
      * @brief Import (deep-copy) pages from another document as one undoable action (Plan B).
      *
-     * Delegates the deep copy to Document::importPagesFrom, then pushes one
-     * grouped PageInsert undo action so a single Ctrl+Z removes the whole imported
-     * batch and Ctrl+Y re-inserts it. Emits pageStructureChangedByUndo so the UI
+     * DocumentSession::importPages(). Emits pageStructureChangedByUndo so the UI
      * refreshes and navigates to the insertion point.
      *
      * @param srcDoc The source document to copy pages from.
@@ -711,13 +691,6 @@ public:
     void pushObjectInsertUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0}) override;
     void pushOcrLockUndo(const QVector<QString>& objectIds, bool newState);
-
-    std::set<Document::TileCoord> takeOcrDirtyTiles();
-
-    /// Paged-mode counterpart to takeOcrDirtyTiles(): returns and clears the set
-    /// of page indices edited since the last call, so the OCR debounce can scan
-    /// every touched page (not just the current one).
-    std::set<int> takeOcrDirtyPages();
 
     // ===== Affinity Helpers (Phase O3.5.3) =====
     
@@ -738,15 +711,6 @@ public:
      */
     InsertedObject* objectById(const QString& objectId) const;
 
-    /**
-     * @brief Drop every viewport-side reference to an object about to be freed.
-     *
-     * Code outside the viewport (the OCR rescan, for instance) destroys objects
-     * directly on the Page. Selection and hover hold raw pointers into them, so
-     * that owner must call this first for each id it is about to remove.
-     * Safe to call for ids this viewport never referenced.
-     */
-    void forgetObject(const QString& objectId);
 
     // ===== Layer Management (Phase 5) =====
     
@@ -1398,9 +1362,6 @@ public:
     Page* locateObjectContainer(const QString& objectId, int& pageIndex,
                                 Document::TileCoord& tileCoord) const override;
     void applyOcrConversion(const UndoAction& action) override;
-    void revertOcrConversion(const UndoAction& action);
-    void persistOcrSidecar(Page* container, int pageIndex,
-                           Document::TileCoord tileCoord);
 
     void startInlineTextEdit(TextBoxObject* textBox, bool newBox) override;
     /**
@@ -2409,7 +2370,6 @@ private:
     
     // ----- Performance/Memory Settings -----
     /// CUSTOMIZABLE: Max undo actions - higher = more RAM (range: 10-200)
-    static const int MAX_UNDO_ACTIONS = 100;
     
     // =========================================================================
     // END CUSTOMIZABLE VALUES
@@ -2457,14 +2417,24 @@ private:
     static constexpr int EDGELESS_STROKE_MARGIN = StrokeTiles::kEdgelessStrokeMargin;
     
 
-    // ===== Undo/Redo State (unified) =====
-    QStack<UndoAction> m_undoStack;   ///< Global undo stack (both paged and edgeless)
-    QStack<UndoAction> m_redoStack;   ///< Global redo stack (both paged and edgeless)
-    static constexpr int MAX_UNDO = 100;  ///< Max undo actions
+    // ===== The document's session =====
+    std::shared_ptr<DocumentSession> m_session;
+    // SessionView
+    void documentChanged(const DocumentChange& change) override;
+    void historyChanged() override;
+    void recognizedTextChanged(int pageIndex) override;
+    void indexRead() override;
+    void finishEditing() override;
+    void objectGoingAway(const QString& objectId) override;
+    void containerGoingAway(Page* container) override;
+    bool needsPage(int index) const override;
+    bool needsTile(Document::TileCoord coord) const override;
 
-    std::set<Document::TileCoord> m_ocrDirtyTiles;
-    // Paged-mode dirty page indices awaiting OCR (edgeless uses m_ocrDirtyTiles).
-    std::set<int> m_ocrDirtyPages;
+    /// Goes where something was undone or redone, and tells the others about it.
+    void showStep(const std::optional<DocumentSession::Step>& step, bool back);
+    /// For the tests
+    QStack<UndoAction>& undoStack() const { return m_session->m_undoStack; }
+    QStack<UndoAction>& redoStack() const { return m_session->m_redoStack; }
     
     // ===== Edgeless Position History (Phase 4) =====
     QList<QPointF> m_edgelessPositionHistory;         ///< Previous viewport positions (oldest first)
@@ -2774,25 +2744,6 @@ private:
     
     
 
-    // ===== Undo/Redo Helpers (unified) =====
-    
-    /**
-     * @brief Push a complete undo action to the global stack.
-     */
-    void pushUndoAction(const UndoAction& action);
-    
-    /**
-     * @brief Convenience: push a single-stroke undo on a given page (paged mode).
-     * @param layerIndex Layer the stroke was added to/removed from, so undo/redo
-     *                   restores it onto the correct layer (defaults to active layer).
-     */
-    void pushPageStrokeUndo(int pageIndex, UndoAction::Type type, const VectorStroke& stroke, int layerIndex);
-    
-    /**
-     * @brief Trim undo stack to MAX_UNDO_ACTIONS if exceeded.
-     */
-    void trimUndoStack();
-    
     // ===== Edgeless Tile Splitting Helpers =====
     
     // ===== Rendering Helpers (Task 1.3.3) =====
@@ -2837,6 +2788,9 @@ private:
     void notify(ViewportEvent event, int pageIndex = -1) override;
     void markOcrDirtyPage(int pageIndex) override;
     void markOcrDirtyTile(Document::TileCoord tile) override;
+    void removeObject(Page* container, const QString& objectId) override;
+    /// The document was changed in this view.
+    void noteModified();
     void requestRepaint() override;
     void requestRepaint(const QRect& viewportRect) override;
     void requestRepaint(const QRegion& viewportRegion) override;
@@ -2915,10 +2869,6 @@ private:
     QString m_whyCpu;                           ///< If it should have been the GPU
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.
     std::unique_ptr<ContentLoader> m_loader;
-    IndexReader m_indexReader{[this] {
-        update();
-        emit documentIndexed();
-    }};
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
     QRectF m_lastView;                          ///< The same, also within a gesture
     QPair<int, int> m_lastPages{0, -1};         ///< First and last page of that
@@ -3003,5 +2953,4 @@ private:
     void boundLoadedContent();
     /// Lets go of the pages far from these.
     void keepPagesAround(int first, int last);
-    void forgetObjects();
 };

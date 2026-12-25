@@ -93,6 +93,9 @@ Document::Document()
 
 Document::~Document()
 {
+    if (m_listener) {
+        m_listener->documentGoingAway();
+    }
     // A worker must never outlive the Document or write into a bundle after
     // close-time orphan cleanup has completed.
     flushPendingImageWrites();
@@ -1734,7 +1737,7 @@ void Document::setPageSize(int index, const QSizeF& size)
         m_dirtyPages.insert(uuid);
     }
     
-    markModified();
+    notePageListChanged(index);
 }
 
 bool Document::loadPageFromDisk(int index) const
@@ -2108,6 +2111,9 @@ void Document::evictPage(int index)
     if (it == m_loadedPages.end()) {
         return;  // Not loaded, nothing to evict
     }
+    if (m_listener && m_listener->isPageNeeded(index)) {
+        return;
+    }
     
     // Save if dirty
     if (m_dirtyPages.count(uuid) > 0) {
@@ -2118,6 +2124,9 @@ void Document::evictPage(int index)
     }
     
     // Remove from memory
+    if (m_listener) {
+        m_listener->containerGoingAway(it->second.get());
+    }
     m_loadedPages.erase(it);
     
 #ifdef SPEEDYNOTE_DEBUG
@@ -2132,7 +2141,12 @@ void Document::markPageDirty(int index)
     }
     QString uuid = m_pageOrder[index];
     m_dirtyPages.insert(uuid);
-    markModified();
+    if (!isReadOnly()) {
+        noteModified();
+        if (m_listener) {
+            m_listener->pageChanged(index);
+        }
+    }
 }
 
 bool Document::isPageDirty(int index) const
@@ -2251,7 +2265,7 @@ Page* Document::addPage()
     m_dirtyPages.insert(uuid);
     invalidateUuidCache();
 
-    markModified();
+    notePageListChanged(static_cast<int>(m_pageOrder.size()) - 1);
     return pagePtr;
 }
 
@@ -2282,7 +2296,7 @@ Page* Document::insertPage(int index)
     m_dirtyPages.insert(uuid);
     invalidateUuidCache();
 
-    markModified();
+    notePageListChanged(index);
     return pagePtr;
 }
 
@@ -2307,7 +2321,12 @@ bool Document::removePage(int index)
     m_pageOrder.removeAt(index);
     
     // Evict from memory if loaded
-    m_loadedPages.erase(uuid);
+    if (const auto it = m_loadedPages.find(uuid); it != m_loadedPages.end()) {
+        if (m_listener) {
+            m_listener->containerGoingAway(it->second.get());
+        }
+        m_loadedPages.erase(it);
+    }
     
     // Remove from dirty tracking
     m_dirtyPages.erase(uuid);
@@ -2326,7 +2345,7 @@ bool Document::removePage(int index)
 
     removeFromIndex(uuid);
 
-    markModified();
+    notePageListChanged(index);
     return true;
 }
 
@@ -2371,7 +2390,7 @@ bool Document::restorePageFromSnapshot(int index, const QJsonObject& pageJson)
 
     invalidateUuidCache();
 
-    markModified();
+    notePageListChanged(index);
     return true;
 }
 
@@ -2757,7 +2776,7 @@ bool Document::movePage(int from, int to)
     
     invalidateUuidCache();
 
-    markModified();
+    notePageListChanged(qMin(from, to));
     return true;
 }
 
@@ -2973,7 +2992,7 @@ Page* Document::getOrCreateTile(int tx, int ty)
     // Mark new tile as dirty (needs saving)
     m_dirtyTiles.insert(coord);
     m_reachToUpdate.insert(coord);
-    markModified();
+    noteTileChanged(coord);
     
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "Document: Created tile at (" << tx << "," << ty << ") total tiles:" << m_tiles.size();
@@ -3033,7 +3052,7 @@ void Document::removeTileIfEmpty(int tx, int ty)
             m_tiles.erase(it);
             m_dirtyTiles.erase(coord);
             ++m_tileLoadVersion;
-            markModified();
+            noteTileChanged(coord);
             return;
         }
         // Remove from memory
@@ -3057,7 +3076,7 @@ void Document::removeTileIfEmpty(int tx, int ty)
 
         removeFromIndex(tileKey(coord));
 
-        markModified();
+        noteTileChanged(coord);
         
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "Document: Removed empty tile at (" << tx << "," << ty << ") remaining tiles:" << m_tiles.size();
@@ -3772,7 +3791,17 @@ void Document::markTileDirty(TileCoord coord)
 {
     m_dirtyTiles.insert(coord);
     m_reachToUpdate.insert(coord);
-    markModified();
+    noteTileChanged(coord);
+}
+
+void Document::noteTileChanged(TileCoord coord)
+{
+    if (!isReadOnly()) {
+        noteModified();
+        if (m_listener) {
+            m_listener->tileChanged(coord);
+        }
+    }
 }
 
 QByteArray Document::tileData(TileCoord coord, bool forOldFormat) const
@@ -4127,6 +4156,9 @@ void Document::evictTile(TileCoord coord)
     if (it == m_tiles.end()) {
         return;  // Not loaded, nothing to evict
     }
+    if (m_listener && m_listener->isTileNeeded(coord)) {
+        return;
+    }
     
     // Save if dirty
     if (m_dirtyTiles.count(coord) > 0) {
@@ -4137,6 +4169,9 @@ void Document::evictTile(TileCoord coord)
     }
     
     // Remove from memory
+    if (m_listener) {
+        m_listener->containerGoingAway(it->second.get());
+    }
     updateReach();
     m_tiles.erase(it);
     ++m_tileLoadVersion;

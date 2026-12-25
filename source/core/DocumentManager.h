@@ -12,8 +12,8 @@
 // - Tracking which Documents have unsaved changes
 // - Managing recent documents list
 //
-// DocumentManager OWNS all Document instances. When a document is closed,
-// DocumentManager deletes it. DocumentViewport only holds a pointer.
+// DocumentManager holds the DocumentSession of every open document. When a document
+// is closed, it is deleted; views only refer to it.
 // ============================================================================
 
 #include <QObject>
@@ -26,6 +26,7 @@
 #include <memory>
 
 class Document;
+class DocumentSession;
 
 /**
  * @brief Centralized manager for Document lifecycle.
@@ -219,22 +220,6 @@ public:
      */
     void setDocumentPath(Document* doc, const QString& path);
 
-    /**
-     * @brief Mark a document as modified.
-     * @param doc Document to mark.
-     * 
-     * Called internally when document changes. Also emits documentModified().
-     */
-    void markModified(Document* doc);
-
-    /**
-     * @brief Clear the modified flag for a document.
-     * @param doc Document to mark as clean.
-     * 
-     * Called after successful save.
-     */
-    void clearModified(Document* doc);
-
     // =========================================================================
     // Recent Documents
     // =========================================================================
@@ -304,10 +289,7 @@ signals:
      */
     void documentClosed(Document* doc);
 
-    /**
-     * @brief Emitted when a document is modified.
-     * @param doc The modified document.
-     */
+    /// With every change, whoever made it.
     void documentModified(Document* doc);
 
     /**
@@ -316,12 +298,13 @@ signals:
     void recentDocumentsChanged();
 
 private:
-    // Owned documents
+    // Open documents, which their sessions own
     QVector<Document*> m_documents;
+    QMap<Document*, std::shared_ptr<DocumentSession>> m_sessions;
+    Document* add(std::unique_ptr<Document> document, const QString& path = QString());
 
     // Document metadata (keyed by Document pointer)
     QMap<Document*, QString> m_documentPaths;     // Document → file path
-    QMap<Document*, bool> m_modifiedFlags;        // Document → has unsaved changes
     QMap<Document*, QString> m_tempBundlePaths;   // Document → temp bundle path (for unsaved edgeless)
 
     // Recent documents

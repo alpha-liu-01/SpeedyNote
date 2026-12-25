@@ -2288,7 +2288,7 @@ void ObjectSelectController::deleteSelectedObjects()
                 m_host.invalidateOcrBlockCache(pageIndex);
             }
             
-            page->removeObject(ocrObj->id);
+            m_services.removeObject(page, ocrObj->id);
             
             if (document()->isEdgeless()) {
                 document()->markTileDirty(tileCoord);
@@ -2366,7 +2366,7 @@ void ObjectSelectController::deleteSelectedObjects()
             bool found = false;
             if (const ObjectLocator::Location located = m_services.objectLocator().locate(obj->id)) {
                 pushObjectDeleteUndo(obj, -1, located.tile);
-                located.container->removeObject(obj->id);
+                m_services.removeObject(located.container, obj->id);
                 document()->markTileDirty(located.tile);
                 deletedCount++;
                 found = true;
@@ -2387,14 +2387,14 @@ void ObjectSelectController::deleteSelectedObjects()
                 
                 if (currentPage->objectById(obj->id)) {
                     pushObjectDeleteUndo(obj, m_services.currentPage(), {});
-                    currentPage->removeObject(obj->id);
+                    m_services.removeObject(currentPage, obj->id);
                     document()->markPageDirty(m_services.currentPage());
                     deletedCount++;
                 } else {
                     bool found = false;
                     if (const ObjectLocator::Location located = m_services.objectLocator().locate(obj->id, m_services.currentPage())) {
                         pushObjectDeleteUndo(obj, located.pageIndex, {});
-                        located.container->removeObject(obj->id);
+                        m_services.removeObject(located.container, obj->id);
                         document()->markPageDirty(located.pageIndex);
                         deletedCount++;
                         found = true;

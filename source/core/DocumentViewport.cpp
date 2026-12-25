@@ -271,9 +271,10 @@ DocumentViewport::~DocumentViewport()
     // Clear text/link caches
     m_links->releaseCaches();
     
-    // Clear undo/redo stacks (can hold stroke data)
-    m_undoStack.clear();
-    m_redoStack.clear();
+    if (m_session) {
+        m_session->removeView(this);
+        m_session.reset();
+    }
     
     // Unbind the camera before the document pointer goes away
     m_camera.setDocument(nullptr);
@@ -292,7 +293,6 @@ void DocumentViewport::setDocument(Document* doc)
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
     m_lastPages = {0, -1};
-    m_indexReader.clear();
     if (m_loader) {
         m_loader->clear();
     }
@@ -301,8 +301,7 @@ void DocumentViewport::setDocument(Document* doc)
     m_links->closeLinkObjectBarPopups(true);
     m_textBoxes->finishTextBoxFormatInteraction(true);
     m_textBoxes->commitInlineTextEdit();
-    // The session's target belongs to the outgoing document and the undo stacks
-    // are cleared below, so there is nothing to commit into.
+    // The adjusted highlight belongs to the outgoing document.
     m_highlighter->discardHighlightAdjust();
     // Same reasoning: a position link is intra-document, so its armed origin
     // means nothing once the document changes.
@@ -315,8 +314,7 @@ void DocumentViewport::setDocument(Document* doc)
     }
     m_input.resetKeyTracking();  // Held keys belong to the old document
     
-    // An eraser gesture refers to the outgoing document and the undo stacks
-    // are cleared below, so drop it rather than commit into them.
+    // An eraser gesture refers to the outgoing document, so drop it.
     m_eraserTool->cancelGesture(false);
 
     // Cancel live object previews while their source objects are still valid,
@@ -324,11 +322,12 @@ void DocumentViewport::setDocument(Document* doc)
     m_objectTool->cancelObjectPointerGesture();
     bool hadSelection = m_objectTool->dropSelectionSilently();
     
-    // Clear undo/redo stacks (actions refer to old document)
-    bool hadUndo = canUndo();
-    bool hadRedo = canRedo();
-    m_undoStack.clear();
-    m_redoStack.clear();
+    const bool hadUndo = canUndo();
+    const bool hadRedo = canRedo();
+    if (m_session) {
+        m_session->removeView(this);
+    }
+    m_session = DocumentSession::of(doc);  // with its history, if it is open already
     
     m_document = doc;
     m_camera.setDocument(doc);
@@ -340,8 +339,8 @@ void DocumentViewport::setDocument(Document* doc)
     }
     
     // Emit signals if undo/redo availability changed
-    if (hadUndo) emit undoAvailableChanged(false);
-    if (hadRedo) emit redoAvailableChanged(false);
+    if (hadUndo != canUndo()) emit undoAvailableChanged(canUndo());
+    if (hadRedo != canRedo()) emit redoAvailableChanged(canRedo());
     
     m_readOnlyDismissed = false;
     if (isReadOnly()) {
@@ -431,7 +430,9 @@ void DocumentViewport::setDocument(Document* doc)
         }
     }
     
-    m_indexReader.start(m_document);
+    if (m_session) {
+        m_session->addView(this);
+    }
     
     // Trigger repaint (skip for edgeless with saved position - restore will trigger it)
     if (!deferUpdateForEdgeless) {
@@ -2964,6 +2965,9 @@ bool DocumentViewport::event(QEvent* event)
     // R2 Task 4.4: moved to a screen with another DPR. Paint already uses the
     // live DPR (new tile scale, old tiles as placeholders); keep the tile
     // budget in step too, since no resize may follow.
+    if (event->type() == QEvent::FocusIn && m_session) {
+        m_session->setActiveView(this);
+    }
     if (event->type() == QEvent::ScreenChangeInternal
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
         || event->type() == QEvent::DevicePixelRatioChange
@@ -3177,26 +3181,7 @@ void DocumentViewport::preloadStrokeCaches()
 
 void DocumentViewport::keepPagesAround(int first, int last)
 {
-    ContentResidency::PageHooks hooks;
-    hooks.isPinned = [this](int pageIndex) {
-        return !m_textBoxes->editedObjectOnPage(m_document, pageIndex).isEmpty();
-    };
-    // CR-O1: no dangling pointers in the selection or hover after eviction
-    hooks.willEvict = [this](Page* page) {
-        if (page->objects.empty()) {
-            return;
-        }
-        bool selectionChanged = false;
-        for (const auto& obj : page->objects) {
-            if (m_objectTool->releaseObject(obj.get())) {
-                selectionChanged = true;
-            }
-        }
-        if (selectionChanged) {
-            emit objectSelectionChanged();
-        }
-    };
-    m_residency.updatePaged(m_document, first, last, m_camera.zoom(), devicePixelRatioF(), hooks);
+    m_residency.updatePaged(m_document, first, last, m_camera.zoom(), devicePixelRatioF());
 }
 
 void DocumentViewport::evictDistantTiles()
@@ -3206,33 +3191,12 @@ void DocumentViewport::evictDistantTiles()
         return;
     }
 
-    ContentResidency::TileHooks hooks;
-    QSet<Document::TileCoord> reaching;  // into what stays
-    hooks.isPinned = [this, &reaching](Document::TileCoord coord) {
-        return reaching.contains(coord)
-            || !m_textBoxes->editedObjectInTile(m_document, coord).isEmpty();
-    };
-    // CR-O1: no dangling pointers in the selection or hover after eviction
-    hooks.willEvict = [this](Page* tile) {
-        bool selectionChanged = false;
-        for (const auto& obj : tile->objects) {
-            if (m_objectTool->releaseObject(obj.get())) {
-                selectionChanged = true;
-            }
-        }
-        return selectionChanged;
-    };
     // The GPU canvas shows a gesture's view, not yet the camera's, and loads a ring
     // around the tiles it draws.
     const bool live = m_loader && m_gesture.isActive();
     const QRectF view = live ? m_lastView : visibleRect();
     const qreal reach = !m_loader ? 0.0 : Document::EDGELESS_TILE_SIZE + EDGELESS_STROKE_MARGIN;
-    const auto pinned = m_document->tilesReachingInto(view);
-    reaching = QSet<Document::TileCoord>(pinned.cbegin(), pinned.cend());
-    if (m_residency.evictDistantTiles(m_document, view, m_camera.zoom(), devicePixelRatioF(),
-                                      hooks, reach)) {
-        emit objectSelectionChanged();
-    }
+    m_residency.evictDistantTiles(m_document, view, m_camera.zoom(), devicePixelRatioF(), reach);
 }
 
 void DocumentViewport::boundLoadedContent()
@@ -3285,6 +3249,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     if (!hasFocus()) {
         setFocus(Qt::OtherFocusReason);
     }
+    m_session->setActiveView(this);
     
     // Start the pointer sequence (active, source, position, eraser end)
     m_input.beginPointer(pe);
@@ -3433,7 +3398,7 @@ UndoSink& DocumentViewport::undoSink() { return *this; }
 void DocumentViewport::notify(ViewportEvent event, int pageIndex)
 {
     switch (event) {
-    case ViewportEvent::DocumentModified: emit documentModified(); break;
+    case ViewportEvent::DocumentModified: noteModified(); break;
     case ViewportEvent::StrokesChanged: emit strokesChanged(); break;
     case ViewportEvent::PageModified: emit pageModified(pageIndex); break;
     case ViewportEvent::LassoSelectionChanged:
@@ -3470,8 +3435,26 @@ void DocumentViewport::notify(ViewportEvent event, int pageIndex)
     }
 }
 
-void DocumentViewport::markOcrDirtyPage(int pageIndex) { m_ocrDirtyPages.insert(pageIndex); }
-void DocumentViewport::markOcrDirtyTile(Document::TileCoord tile) { m_ocrDirtyTiles.insert(tile); }
+void DocumentViewport::noteModified()
+{
+    if (m_document && !m_document->modified) {
+        m_document->markModified();
+    }
+    emit documentModified();
+}
+
+void DocumentViewport::markOcrDirtyPage(int pageIndex)
+{
+    if (m_session) m_session->markOcrDirtyPage(pageIndex);
+}
+void DocumentViewport::markOcrDirtyTile(Document::TileCoord tile)
+{
+    if (m_session) m_session->markOcrDirtyTile(tile);
+}
+void DocumentViewport::removeObject(Page* container, const QString& objectId)
+{
+    m_session->removeObject(container, objectId);
+}
 void DocumentViewport::requestRepaint() { update(); }
 void DocumentViewport::requestRepaint(const QRect& viewportRect) { update(viewportRect); }
 void DocumentViewport::requestRepaint(const QRegion& viewportRegion) { update(viewportRegion); }
@@ -3614,12 +3597,29 @@ void DocumentViewport::finishPointerSequence()
     update();
 }
 
-void DocumentViewport::push(const UndoAction& action) { pushUndoAction(action); }
+void DocumentViewport::push(const UndoAction& action)
+{
+    if (m_session) {
+        m_session->push(action);
+    }
+}
 
 void DocumentViewport::pushPageStroke(int pageIndex, UndoAction::Type type,
                                       const VectorStroke& stroke, int layerIndex)
 {
-    pushPageStrokeUndo(pageIndex, type, stroke, layerIndex);
+    UndoAction action;
+    action.type = type;
+    action.layerIndex = layerIndex;
+    UndoAction::StrokeSegment segment;
+    segment.pageIndex = pageIndex;
+    segment.stroke = stroke;
+    action.segments.append(segment);
+    push(action);
+    if (!m_document->isEdgeless()) {
+        emit pageModified(pageIndex);
+        markOcrDirtyPage(pageIndex);
+    }
+    emit strokesChanged();
 }
 
 // =============================================================================
@@ -3663,135 +3663,11 @@ InsertedObject* DocumentViewport::objectById(const QString& objectId) const
     return container ? container->objectById(objectId) : nullptr;
 }
 
-void DocumentViewport::forgetObject(const QString& objectId)
-{
-    if (objectId.isEmpty())
-        return;
-    m_objectLocator.forget(objectId);
-
-    // An edit or format preview on the doomed object cannot commit into it
-    m_textBoxes->objectGoingAway(objectId);
-
-    // A pending link description edit, or a half-made position link starting
-    // at it, has nowhere to land
-    m_links->objectGoingAway(objectId);
-
-    if (m_objectTool->hoveredObject() && m_objectTool->hoveredObject()->id == objectId)
-        m_objectTool->clearHover();
-
-    m_objectTool->deselectObjectById(objectId);
-}
-
-void DocumentViewport::persistOcrSidecar(Page* container, int pageIndex,
-                                         Document::TileCoord tileCoord)
-{
-    if (!m_document || !container)
-        return;
-
-    if (m_document->isEdgeless()) {
-        m_document->markTileDirty(tileCoord);
-        m_document->saveTileOcr(tileCoord);
-    } else {
-        if (pageIndex >= 0)
-            m_document->markPageDirty(pageIndex);
-        m_document->savePageOcr(container->uuid, container);
-    }
-    m_highlighter->invalidateOcrBlockCache(pageIndex);
-}
-
 void DocumentViewport::applyOcrConversion(const UndoAction& action)
 {
-    if (!m_document)
-        return;
-
-    // The container may have been evicted since the action was recorded, so
-    // reload it the way the other object undo paths do.
-    Page* container = m_document->isEdgeless()
-        ? m_document->getOrCreateTile(action.objectTileCoord.first,
-                                      action.objectTileCoord.second)
-        : m_document->page(action.objectPageIndex);
-    if (!container)
-        return;
-
-    const QString ocrId =
-        action.ocrSourceObjectData.value(QStringLiteral("id")).toString();
-
-    for (const auto& strokeId : action.ocrSuppressedStrokeIdsAdded)
-        container->suppressedStrokeIds.insert(strokeId);
-    if (!action.ocrDismissedBlockKeyAdded.isEmpty()) {
-        container->dismissedOcrBlockKeys.insert(
-            action.ocrDismissedBlockKeyAdded);
+    if (m_session) {
+        m_session->applyOcrConversion(action);
     }
-
-    for (int i = container->ocrTextBlocks.size() - 1; i >= 0; --i) {
-        if (container->ocrTextBlocks[i].id == ocrId) {
-            container->ocrTextBlocks.removeAt(i);
-            break;
-        }
-    }
-
-    if (!ocrId.isEmpty()) {
-        forgetObject(ocrId);
-        container->removeObject(ocrId);
-    }
-
-    auto textBox = InsertedObject::fromJson(action.objectData);
-    if (textBox) {
-        container->addObject(std::move(textBox));
-    }
-
-    persistOcrSidecar(container, action.objectPageIndex,
-                      action.objectTileCoord);
-}
-
-void DocumentViewport::revertOcrConversion(const UndoAction& action)
-{
-    if (!m_document)
-        return;
-
-    Page* container = m_document->isEdgeless()
-        ? m_document->getOrCreateTile(action.objectTileCoord.first,
-                                      action.objectTileCoord.second)
-        : m_document->page(action.objectPageIndex);
-    if (!container)
-        return;
-
-    forgetObject(action.objectId);
-    container->removeObject(action.objectId);
-
-    // Only the ids this conversion added: a stroke suppressed by an earlier
-    // OCR deletion must stay suppressed.
-    for (const auto& strokeId : action.ocrSuppressedStrokeIdsAdded)
-        container->suppressedStrokeIds.remove(strokeId);
-    if (!action.ocrDismissedBlockKeyAdded.isEmpty()) {
-        container->dismissedOcrBlockKeys.remove(
-            action.ocrDismissedBlockKeyAdded);
-    }
-
-    if (action.ocrSourceBlockValid) {
-        const int index = qBound(0, action.ocrSourceBlockIndex,
-                                 container->ocrTextBlocks.size());
-        container->ocrTextBlocks.insert(
-            index, OcrTextBlock::fromJson(action.ocrSourceBlock));
-    }
-
-    auto ocrObject = InsertedObject::fromJson(action.ocrSourceObjectData);
-    if (auto* restored = dynamic_cast<OcrTextObject*>(ocrObject.get())) {
-        restored->showConfidence = action.ocrSourceObjectData
-            .value(QStringLiteral("uiShowConfidence")).toBool(false);
-        restored->ocrSnapEnabled = action.ocrSourceObjectData
-            .value(QStringLiteral("uiSnapEnabled")).toBool(false);
-        restored->ocrCjkGridMode = action.ocrSourceObjectData
-            .value(QStringLiteral("uiCjkGridMode")).toBool(false);
-        restored->ocrGridSpacing = action.ocrSourceObjectData
-            .value(QStringLiteral("uiGridSpacing")).toInt(32);
-    }
-    if (ocrObject) {
-        container->addObject(std::move(ocrObject));
-    }
-
-    persistOcrSidecar(container, action.objectPageIndex,
-                      action.objectTileCoord);
 }
 
 // ===== Phase 2C: Text Box Creation =====
@@ -4147,183 +4023,6 @@ QPixmap DocumentViewport::grabOpaqueViewport()
     return snapshot;
 }
 
-// ===== Undo/Redo System (unified) =====
-
-void DocumentViewport::pushUndoAction(const UndoAction& action)
-{
-    m_undoStack.push(action);
-    trimUndoStack();
-    m_redoStack.clear();
-    emit undoAvailableChanged(canUndo());
-    emit redoAvailableChanged(false);
-}
-
-std::set<Document::TileCoord> DocumentViewport::takeOcrDirtyTiles()
-{
-    std::set<Document::TileCoord> result;
-    result.swap(m_ocrDirtyTiles);
-    return result;
-}
-
-std::set<int> DocumentViewport::takeOcrDirtyPages()
-{
-    std::set<int> result;
-    result.swap(m_ocrDirtyPages);
-    return result;
-}
-
-void DocumentViewport::pushPageStrokeUndo(int pageIndex, UndoAction::Type type, const VectorStroke& stroke, int layerIndex)
-{
-    UndoAction action;
-    action.type = type;
-    action.layerIndex = layerIndex;
-    UndoAction::StrokeSegment seg;
-    seg.pageIndex = pageIndex;
-    seg.stroke = stroke;
-    action.segments.append(seg);
-    pushUndoAction(action);
-    if (!m_document->isEdgeless()) {
-        emit pageModified(pageIndex);
-        m_ocrDirtyPages.insert(pageIndex);
-    }
-    emit strokesChanged();
-}
-
-void DocumentViewport::clearUndoStacksFrom(int pageIndex)
-{
-    bool hadUndo = canUndo();
-    bool hadRedo = canRedo();
-    
-    auto referencesPage = [pageIndex](const UndoAction& a) {
-        for (const auto& seg : a.segments)
-            if (seg.pageIndex >= pageIndex) return true;
-        for (const auto& seg : a.removedSegments)
-            if (seg.pageIndex >= pageIndex) return true;
-        for (const auto& seg : a.addedSegments)
-            if (seg.pageIndex >= pageIndex) return true;
-        if (a.objectPageIndex >= pageIndex) return true;
-        if (a.objectOldPageIndex >= pageIndex) return true;
-        if (a.objectNewPageIndex >= pageIndex) return true;
-        return false;
-    };
-    
-    QStack<UndoAction> kept;
-    for (const auto& a : m_undoStack)
-        if (!referencesPage(a)) kept.push(a);
-    m_undoStack = kept;
-    
-    QStack<UndoAction> keptRedo;
-    for (const auto& a : m_redoStack)
-        if (!referencesPage(a)) keptRedo.push(a);
-    m_redoStack = keptRedo;
-    
-    if (hadUndo && !canUndo()) emit undoAvailableChanged(false);
-    if (hadRedo && !canRedo()) emit redoAvailableChanged(false);
-
-    // Pages at/after pageIndex are shifting, so any pending OCR dirty indices in
-    // that range now point at the wrong page. Drop them (same reasoning as the
-    // undo-stack purge above); the affected pages re-mark themselves dirty on the
-    // next edit.
-    m_ocrDirtyPages.erase(m_ocrDirtyPages.lower_bound(pageIndex), m_ocrDirtyPages.end());
-}
-
-bool DocumentViewport::deletePagesWithUndo(const QList<int>& indices)
-{
-    if (!m_document || indices.isEmpty()) {
-        return false;
-    }
-
-    // Collect valid, unique indices.
-    QList<int> targets;
-    for (int i : indices) {
-        if (i >= 0 && i < m_document->pageCount() && !targets.contains(i)) {
-            targets.append(i);
-        }
-    }
-    if (targets.isEmpty()) {
-        return false;
-    }
-
-    // Respect the document's minimum-page guard: never delete every page.
-    if (targets.size() >= m_document->pageCount()) {
-        return false;
-    }
-
-    forgetObjects();
-
-    // Remove in descending index order so earlier removals don't shift the
-    // indices of pages we have yet to remove.
-    std::sort(targets.begin(), targets.end(), [](int a, int b) { return a > b; });
-    const int minIndex = targets.last();  // smallest index (sorted descending)
-
-    UndoAction action;
-    action.type = UndoAction::PageDelete;
-
-    for (int idx : targets) {
-        Page* page = m_document->page(idx);  // ensures the page is loaded
-        if (!page) {
-            continue;
-        }
-        UndoAction::DeletedPageSnapshot snap;
-        snap.index = idx;
-        snap.pageJson = page->toJson();
-        if (m_document->removePage(idx)) {
-            action.deletedPages.append(snap);
-        }
-    }
-
-    if (action.deletedPages.isEmpty()) {
-        return false;
-    }
-
-    action.focusPageIndex = qBound(0, minIndex, m_document->pageCount() - 1);
-
-    // Drop now-stale stroke/object undo history for shifted pages, then push the
-    // grouped PageDelete on top so one Ctrl+Z restores the whole set. Pushing
-    // AFTER the purge prevents the action from clearing itself.
-    clearUndoStacksFrom(minIndex);
-    pushUndoAction(action);
-
-    return true;
-}
-
-bool DocumentViewport::importPagesWithUndo(Document* srcDoc, const QStringList& srcPageUuids, int destIndex)
-{
-    if (!m_document || !srcDoc || srcPageUuids.isEmpty()) {
-        return false;
-    }
-
-    PageImportResult result = m_document->importPagesFrom(srcDoc, srcPageUuids, destIndex);
-    if (result.insertedPageJson.isEmpty()) {
-        return false;
-    }
-
-    UndoAction action;
-    action.type = UndoAction::PageInsert;
-    QSet<QString> retainedSourceIds;
-    for (int k = 0; k < result.insertedPageJson.size(); ++k) {
-        UndoAction::DeletedPageSnapshot snap;
-        snap.index = result.destStartIndex + k;
-        snap.pageJson = result.insertedPageJson[k];
-        action.deletedPages.append(snap);
-
-        const QString sourceId = snap.pageJson.value(QStringLiteral("pdfSourceId")).toString();
-        if (!sourceId.isEmpty()) retainedSourceIds.insert(sourceId);
-    }
-    for (const QString& sourceId : retainedSourceIds) {
-        m_document->retainPdfSourceForUndo(sourceId);
-    }
-
-    const int focusIndex = result.destStartIndex >= 0 ? result.destStartIndex : destIndex;
-    action.focusPageIndex = qBound(0, focusIndex, m_document->pageCount() - 1);
-
-    clearUndoStacksFrom(focusIndex);
-    pushUndoAction(action);
-
-    emit pageStructureChangedByUndo(action.focusPageIndex);
-    return true;
-}
-
 // ============================================================================
 // Layer Management (Phase 5)
 // ============================================================================
@@ -4334,1061 +4033,167 @@ void DocumentViewport::setEdgelessActiveLayerIndex(int layerIndex)
     m_edgelessActiveLayerIndex = layerIndex;
 }
 
-void DocumentViewport::trimUndoStack()
+// ===== The document's session (see DocumentSession) =====
+
+void DocumentViewport::documentChanged(const DocumentChange& change)
 {
-    while (m_undoStack.size() > MAX_UNDO_ACTIONS) {
-        m_undoStack.remove(0);
-    }
-
-    // Count limits alone are unsafe for image history: 100 clipboard 4K
-    // snapshots can retain several GiB. Preserve the newest action while
-    // evicting older history until recovery payloads fit a platform budget.
-    const qint64 imageRecoveryBudget = sizeof(void*) >= 8
-        ? 512LL * 1024 * 1024
-        : 128LL * 1024 * 1024;
-    auto recoveryBytes = [](const UndoAction& action) {
-        return static_cast<qint64>(action.objectImageEncodedData.size())
-            + (action.objectImageSnapshot.isNull()
-                   ? 0
-                   : static_cast<qint64>(
-                         action.objectImageSnapshot.sizeInBytes()));
-    };
-    qint64 retainedBytes = 0;
-    for (const UndoAction& action : m_undoStack) {
-        retainedBytes += recoveryBytes(action);
-    }
-    while (m_undoStack.size() > 1 && retainedBytes > imageRecoveryBudget) {
-        retainedBytes -= recoveryBytes(m_undoStack.first());
-        m_undoStack.remove(0);
-    }
-}
-
-// ============================================================================
-// Unified undo/redo helpers
-// ============================================================================
-
-static Page* getContainer(Document* doc, const UndoAction::StrokeSegment& seg, bool create)
-{
-    if (doc->isEdgeless()) {
-        return create
-            ? doc->getOrCreateTile(seg.tileCoord.first, seg.tileCoord.second)
-            : doc->getTile(seg.tileCoord.first, seg.tileCoord.second);
-    }
-    return doc->page(seg.pageIndex);
-}
-
-/// Layer a segment belongs to: its own when it names one, else the action's.
-static int segmentLayerIndex(const UndoAction& action, const UndoAction::StrokeSegment& seg)
-{
-    return seg.layerIndex >= 0 ? seg.layerIndex : action.layerIndex;
-}
-
-/// Segments ordered by ascending draw-order slot (stable, so segments without
-/// a slot keep their recorded order). Re-inserting in this order reproduces the
-/// layer exactly: each insertion lands at an index no later insertion shifts.
-static QVector<UndoAction::StrokeSegment> inDrawOrder(const QVector<UndoAction::StrokeSegment>& segs)
-{
-    QVector<UndoAction::StrokeSegment> sorted = segs;
-    std::stable_sort(sorted.begin(), sorted.end(),
-                     [](const UndoAction::StrokeSegment& a, const UndoAction::StrokeSegment& b) {
-                         return a.zIndex < b.zIndex;
-                     });
-    return sorted;
-}
-
-/// Put a stroke back in a layer: at its recorded slot when it has one,
-/// otherwise on top (the historical behaviour for other action types).
-static void restoreStroke(VectorLayer* layer, const UndoAction::StrokeSegment& seg)
-{
-    if (seg.zIndex >= 0) {
-        layer->insertStroke(seg.zIndex, seg.stroke);
-    } else {
-        layer->addStroke(seg.stroke);
-    }
-}
-
-static void markSegDirty(Document* doc, const UndoAction::StrokeSegment& seg)
-{
-    if (doc->isEdgeless())
-        doc->markTileDirty(seg.tileCoord);
-    else
-        doc->markPageDirty(seg.pageIndex);
-}
-
-static void tryRemoveEmptyTile(Document* doc, const UndoAction::StrokeSegment& seg)
-{
-    if (doc->isEdgeless())
-        doc->removeTileIfEmpty(seg.tileCoord.first, seg.tileCoord.second);
-}
-
-static Page* getObjContainer(Document* doc, const UndoAction& a, bool create)
-{
-    if (doc->isEdgeless()) {
-        return create
-            ? doc->getOrCreateTile(a.objectTileCoord.first, a.objectTileCoord.second)
-            : doc->getTile(a.objectTileCoord.first, a.objectTileCoord.second);
-    }
-    return doc->page(a.objectPageIndex);
-}
-
-static void markObjDirty(Document* doc, const UndoAction& a)
-{
-    if (doc->isEdgeless())
-        doc->markTileDirty(a.objectTileCoord);
-    else
-        doc->markPageDirty(a.objectPageIndex);
-}
-
-/**
- * @brief Apply one side of an ObjectRegionChange to its annotation.
- * @param toOld true to restore the pre-Adjust snapshot, false for the new one.
- *
- * Re-ranging moves the region's bounding box, which is the object's position,
- * so in edgeless mode an Adjust can push the annotation into a different tile.
- * That is why this mirrors ObjectTextEdit's extract-and-rehome shape rather
- * than mutating in place: the object has to physically leave its old tile.
- */
-static void applyObjectRegionChange(Document* doc, const UndoAction& a, bool toOld)
-{
-    const HighlightRegion& region = toOld ? a.objectOldRegion : a.objectNewRegion;
-    const QPointF& pos = toOld ? a.objectOldPosition : a.objectNewPosition;
-    const QSizeF& size = toOld ? a.objectOldSize : a.objectNewSize;
-    const QColor& tint = toOld ? a.objectOldIconColor : a.objectNewIconColor;
-
-    auto assign = [](InsertedObject* obj, const HighlightRegion& r,
-                     const QPointF& p, const QSizeF& s, const QColor& t) {
-        if (auto* link = dynamic_cast<LinkObject*>(obj)) {
-            link->region = r;
-            link->position = p;
-            link->size = s;
-            if (t.isValid())
-                link->iconColor = t;
+    const bool mine = change.view == this;
+    LassoController& lasso = *m_lassoTool;
+    if (change.kind == DocumentChange::Kind::PageList) {
+        // It knows its page by the index
+        if (lasso.hasSelection() && !m_document->isEdgeless()
+            && lasso.selection().sourcePageIndex >= change.firstPage) {
+            lasso.clearSelection();
         }
-    };
-
-    // Tile the object currently sits in is the one it was moved *to* by the
-    // direction being reversed, so undo pulls from newTile and redo from oldTile.
-    const Document::TileCoord from = toOld ? a.objectNewTile : a.objectOldTile;
-    const Document::TileCoord to = toOld ? a.objectOldTile : a.objectNewTile;
-
-    if (doc->isEdgeless() && from != to) {
-        Page* source = doc->getTile(from.first, from.second);
-        std::unique_ptr<InsertedObject> moved =
-            source ? source->extractObject(a.objectId) : nullptr;
-        if (!moved)
-            return;
-        assign(moved.get(), region, pos, size, tint);
-        if (Page* target = doc->getOrCreateTile(to.first, to.second)) {
-            target->addObject(std::move(moved));
-            doc->markTileDirty(to);
-            doc->markTileDirty(from);
-            doc->removeTileIfEmpty(from.first, from.second);
-        } else if (source) {
-            // Target tile could not be created; roll the object back into its
-            // old tile with the state it arrived with rather than dropping it.
-            assign(moved.get(),
-                   toOld ? a.objectNewRegion : a.objectOldRegion,
-                   toOld ? a.objectNewPosition : a.objectOldPosition,
-                   toOld ? a.objectNewSize : a.objectOldSize,
-                   toOld ? a.objectNewIconColor : a.objectOldIconColor);
-            source->addObject(std::move(moved));
+        notifyDocumentStructureChanged(change.firstPage);
+        if (!mine && m_currentPageIndex >= m_document->pageCount()) {
+            updateCurrentPageIndex();
         }
         return;
     }
-
-    if (Page* c = getObjContainer(doc, a, false)) {
-        assign(c->objectById(a.objectId), region, pos, size, tint);
-        markObjDirty(doc, a);
+    if (mine) {
+        return;
     }
-}
-
-static QSet<int> collectAffectedPages(const UndoAction& action)
-{
-    QSet<int> pages;
-    for (const auto& s : action.segments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
-    for (const auto& s : action.removedSegments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
-    for (const auto& s : action.addedSegments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
-    if (action.objectPageIndex >= 0) pages.insert(action.objectPageIndex);
-    if (action.objectOldPageIndex >= 0) pages.insert(action.objectOldPageIndex);
-    if (action.objectNewPageIndex >= 0) pages.insert(action.objectNewPageIndex);
-    return pages;
-}
-
-/// Before pages are removed: Document::removePage() frees their objects, and the
-/// selection and the hover point to those.
-void DocumentViewport::forgetObjects()
-{
-    if (hasSelectedObjects()) {
-        m_objectTool->deselectAllObjects();
+    // Copies of strokes that may be others now
+    if (change.kind == DocumentChange::Kind::Content && lasso.hasSelection()
+        && change.origin != DocumentChange::Origin::Ocr
+        && change.origin != DocumentChange::Origin::Program) {
+        const LassoController::LassoSelection& selection = lasso.selection();
+        const bool touched = m_document->isEdgeless()
+            ? std::any_of(selection.pieces.cbegin(), selection.pieces.cend(),
+                          [&](const auto& piece) { return piece.tile == change.tile; })
+            : selection.sourcePageIndex == change.page;
+        if (touched) {
+            lasso.clearSelection();
+        }
     }
-    m_objectTool->clearHover();
+    update();
 }
 
-void DocumentViewport::undo()
+void DocumentViewport::historyChanged()
+{
+    emit undoAvailableChanged(canUndo());
+    emit redoAvailableChanged(canRedo());
+}
+
+void DocumentViewport::recognizedTextChanged(int pageIndex)
+{
+    m_highlighter->invalidateOcrBlockCache(pageIndex);
+    update();
+}
+
+void DocumentViewport::indexRead()
+{
+    update();
+    emit documentIndexed();
+}
+
+void DocumentViewport::finishEditing()
 {
     m_textBoxes->closeTextBoxFormatPopups(true);
     m_links->closeLinkObjectBarPopups(true);
     m_textBoxes->finishTextBoxFormatInteraction(true);
-    if (m_textBoxes->inlineEditActive())
+    if (m_textBoxes->inlineEditActive()) {
         m_textBoxes->commitInlineTextEdit();
-    // Land the session's own entry on the stack before popping, so the first
-    // Ctrl+Z undoes the adjusting rather than whatever came before it.
+    }
     m_highlighter->commitHighlightAdjust();
-    if (m_undoStack.isEmpty() || !m_document) return;
+}
 
-    UndoAction action = m_undoStack.pop();
+void DocumentViewport::objectGoingAway(const QString& objectId)
+{
+    m_objectLocator.forget(objectId);
 
-    if (action.type == UndoAction::PageDelete) {
-        // Restore removed pages in ascending index order (Plan A2).
-        QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
-        std::sort(snaps.begin(), snaps.end(),
-                  [](const UndoAction::DeletedPageSnapshot& a,
-                     const UndoAction::DeletedPageSnapshot& b) { return a.index < b.index; });
-        for (const auto& snap : snaps) {
-            m_document->restorePageFromSnapshot(snap.index, snap.pageJson);
-        }
-        m_redoStack.push(action);
-        emit undoAvailableChanged(canUndo());
-        emit redoAvailableChanged(canRedo());
-        int focus = snaps.isEmpty() ? action.focusPageIndex : snaps.first().index;
-        emit pageStructureChangedByUndo(qBound(0, focus, m_document->pageCount() - 1));
-        return;
+    // An edit or format preview on the doomed object cannot commit into it
+    m_textBoxes->objectGoingAway(objectId);
+
+    // A pending link description edit, or a half-made position link starting
+    // at it, has nowhere to land
+    m_links->objectGoingAway(objectId);
+
+    if (m_objectTool->hoveredObject() && m_objectTool->hoveredObject()->id == objectId)
+        m_objectTool->clearHover();
+
+    m_objectTool->deselectObjectById(objectId);
+}
+
+void DocumentViewport::containerGoingAway(Page* container)
+{
+    bool selectionChanged = false;
+    for (const auto& obj : container->objects) {
+        selectionChanged |= m_objectTool->releaseObject(obj.get());
     }
-
-    if (action.type == UndoAction::PageInsert) {
-        // Remove imported pages in descending index order (Plan B).
-        forgetObjects();
-        QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
-        std::sort(snaps.begin(), snaps.end(),
-                  [](const UndoAction::DeletedPageSnapshot& a,
-                     const UndoAction::DeletedPageSnapshot& b) { return a.index > b.index; });
-        for (const auto& snap : snaps) {
-            m_document->removePage(snap.index);
-        }
-        m_redoStack.push(action);
-        emit undoAvailableChanged(canUndo());
-        emit redoAvailableChanged(canRedo());
-        emit pageStructureChangedByUndo(qBound(0, action.focusPageIndex, m_document->pageCount() - 1));
-        return;
+    if (selectionChanged) {
+        emit objectSelectionChanged();
     }
+}
 
-    bool isObjectAction = (action.type == UndoAction::ObjectInsert ||
-                           action.type == UndoAction::ObjectDelete ||
-                           action.type == UndoAction::ObjectMove ||
-                           action.type == UndoAction::ObjectAffinityChange ||
-                           action.type == UndoAction::ObjectResize ||
-                           action.type == UndoAction::ObjectTextEdit ||
-                           action.type == UndoAction::ObjectRegionChange ||
-                           action.type == UndoAction::OcrLockChange ||
-                           action.type == UndoAction::OcrConvertToTextBox);
+bool DocumentViewport::needsPage(int index) const
+{
+    // Before it has let go of anything for the first time: what is in view
+    return (m_residency.hasWindow() ? m_residency.keepsPage(index)
+                                    : visiblePages().contains(index))
+        || !m_textBoxes->editedObjectOnPage(m_document, index).isEmpty();
+}
 
-    if (isObjectAction) {
-        switch (action.type) {
-            case UndoAction::OcrConvertToTextBox: {
-                revertOcrConversion(action);
-                break;
-            }
-            case UndoAction::ObjectInsert: {
-                m_objectTool->deselectObjectById(action.objectId);
-                Page* c = getObjContainer(m_document, action, false);
-                if (c) {
-                    c->removeObject(action.objectId);
-                    markObjDirty(m_document, action);
-                    if (m_document->isEdgeless())
-                        m_document->removeTileIfEmpty(action.objectTileCoord.first,
-                                                      action.objectTileCoord.second);
-                }
-                break;
-            }
-            case UndoAction::ObjectDelete: {
-                Page* c = getObjContainer(m_document, action, true);
-                if (c) {
-                    auto obj = InsertedObject::fromJson(action.objectData);
-                    if (obj) {
-                        if (dynamic_cast<ImageObject*>(obj.get())
-                            && action.objectImageSnapshot.isNull()
-                            && action.objectImageEncodedData.isEmpty()) {
-                            m_document->flushPendingImageWrites();
-                        }
-                        const bool assetLoaded = obj->loadAssets(m_document->bundlePath());
-                        if (!assetLoaded) {
-                            if (auto* image = dynamic_cast<ImageObject*>(obj.get())) {
-                                QImage recovery = action.objectImageSnapshot;
-                                if (recovery.isNull() && !action.objectImageEncodedData.isEmpty()) {
-                                    recovery.loadFromData(action.objectImageEncodedData);
-                                }
-                                if (!recovery.isNull()) {
-                                    image->setSourceImage(recovery,
-                                                          action.objectImageEncodedData,
-                                                          action.objectImageFormat);
-                                }
-                            }
-                        }
-                        c->addObject(std::move(obj));
-                        markObjDirty(m_document, action);
-                    }
-                }
-                break;
-            }
-            case UndoAction::ObjectMove: {
-                bool crossContainer = m_document->isEdgeless()
-                    ? (action.objectOldTile != action.objectNewTile)
-                    : (action.objectOldPageIndex != action.objectNewPageIndex
-                       && action.objectOldPageIndex >= 0 && action.objectNewPageIndex >= 0);
-                if (crossContainer) {
-                    Page* newC = m_document->isEdgeless()
-                        ? m_document->getTile(action.objectNewTile.first, action.objectNewTile.second)
-                        : m_document->page(action.objectNewPageIndex);
-                    if (newC) {
-                        auto obj = newC->extractObject(action.objectId);
-                        if (obj) {
-                            obj->position = action.objectOldPosition;
-                            Page* oldC = m_document->isEdgeless()
-                                ? m_document->getOrCreateTile(action.objectOldTile.first, action.objectOldTile.second)
-                                : m_document->page(action.objectOldPageIndex);
-                            if (oldC) {
-                                oldC->addObject(std::move(obj));
-                                if (m_document->isEdgeless())
-                                    m_document->markTileDirty(action.objectOldTile);
-                                else
-                                    m_document->markPageDirty(action.objectOldPageIndex);
-                            }
-                            if (m_document->isEdgeless()) {
-                                m_document->markTileDirty(action.objectNewTile);
-                                m_document->removeTileIfEmpty(action.objectNewTile.first,
-                                                              action.objectNewTile.second);
-                            } else {
-                                m_document->markPageDirty(action.objectNewPageIndex);
-                            }
-                        }
-                    }
-                } else {
-                    Page* c = getObjContainer(m_document, action, false);
-                    if (c) {
-                        InsertedObject* obj = c->objectById(action.objectId);
-                        if (obj) obj->position = action.objectOldPosition;
-                        markObjDirty(m_document, action);
-                    }
-                }
-                break;
-            }
-            case UndoAction::ObjectAffinityChange: {
-                Page* c = getObjContainer(m_document, action, false);
-                if (c) {
-                    c->updateObjectAffinity(action.objectId, action.objectOldAffinity);
-                    markObjDirty(m_document, action);
-                }
-                break;
-            }
-            case UndoAction::ObjectResize: {
-                Page* c = nullptr;
-                const bool crossTile = m_document->isEdgeless()
-                    && action.objectOldTile != action.objectNewTile;
-                std::unique_ptr<InsertedObject> movedObject;
-                Page* sourceTile = nullptr;
-                if (crossTile) {
-                    sourceTile = m_document->getTile(
-                        action.objectNewTile.first,
-                        action.objectNewTile.second);
-                    if (sourceTile)
-                        movedObject =
-                            sourceTile->extractObject(action.objectId);
-                } else {
-                    c = getObjContainer(m_document, action, false);
-                }
-                InsertedObject* obj = movedObject
-                    ? movedObject.get()
-                    : (c ? c->objectById(action.objectId) : nullptr);
-                if (obj) {
-                    if (action.objectHasTextBoxState) {
-                        if (auto* textBox =
-                                dynamic_cast<TextBoxObject*>(obj)) {
-                            textBox->applyState(
-                                action.objectOldTextBoxState);
-                        }
-                    } else {
-                        obj->position = action.objectOldPosition;
-                        obj->size = action.objectOldSize;
-                        obj->rotation = action.objectOldRotation;
-                    }
-                    if (obj->type() == "image") {
-                        if (auto* img = dynamic_cast<ImageObject*>(obj))
-                            img->maintainAspectRatio =
-                                action.objectOldAspectLock;
-                    }
-                }
-                if (movedObject) {
-                    Page* oldTile = m_document->getOrCreateTile(
-                        action.objectOldTile.first,
-                        action.objectOldTile.second);
-                    if (oldTile) {
-                        oldTile->addObject(std::move(movedObject));
-                        m_document->markTileDirty(action.objectOldTile);
-                        m_document->markTileDirty(action.objectNewTile);
-                        m_document->removeTileIfEmpty(
-                            action.objectNewTile.first,
-                            action.objectNewTile.second);
-                    } else if (sourceTile) {
-                        if (action.objectHasTextBoxState) {
-                            if (auto* textBox =
-                                    dynamic_cast<TextBoxObject*>(
-                                        movedObject.get())) {
-                                textBox->applyState(
-                                    action.objectNewTextBoxState);
-                            }
-                        } else {
-                            movedObject->position =
-                                action.objectNewPosition;
-                            movedObject->size = action.objectNewSize;
-                            movedObject->rotation =
-                                action.objectNewRotation;
-                        }
-                        sourceTile->addObject(std::move(movedObject));
-                    }
-                } else if (c) {
-                    markObjDirty(m_document, action);
-                }
-                break;
-            }
-            case UndoAction::ObjectTextEdit: {
-                if (m_document->isEdgeless()
-                    && action.objectOldTile != action.objectNewTile) {
-                    Page* source = m_document->getTile(
-                        action.objectNewTile.first,
-                        action.objectNewTile.second);
-                    std::unique_ptr<InsertedObject> moved =
-                        source ? source->extractObject(action.objectId)
-                               : nullptr;
-                    if (moved) {
-                        if (auto* textBox =
-                                dynamic_cast<TextBoxObject*>(moved.get())) {
-                            textBox->applyState(
-                                action.objectOldTextBoxState);
-                        }
-                        Page* target = m_document->getOrCreateTile(
-                            action.objectOldTile.first,
-                            action.objectOldTile.second);
-                        if (target) {
-                            target->addObject(std::move(moved));
-                            m_document->markTileDirty(
-                                action.objectOldTile);
-                            m_document->markTileDirty(
-                                action.objectNewTile);
-                            m_document->removeTileIfEmpty(
-                                action.objectNewTile.first,
-                                action.objectNewTile.second);
-                        } else {
-                            if (auto* textBox =
-                                    dynamic_cast<TextBoxObject*>(
-                                        moved.get())) {
-                                textBox->applyState(
-                                    action.objectNewTextBoxState);
-                            }
-                            source->addObject(std::move(moved));
-                        }
-                    }
-                } else {
-                    Page* c = getObjContainer(
-                        m_document, action, false);
-                    if (c) {
-                        InsertedObject* obj =
-                            c->objectById(action.objectId);
-                        if (auto* tbox =
-                                dynamic_cast<TextBoxObject*>(obj)) {
-                            tbox->applyState(
-                                action.objectOldTextBoxState);
-                        }
-                        markObjDirty(m_document, action);
-                    }
-                }
-                break;
-            }
-            case UndoAction::ObjectRegionChange: {
-                applyObjectRegionChange(m_document, action, true);
-                break;
-            }
-            case UndoAction::OcrLockChange: {
-                if (m_document->isEdgeless()) {
-                    for (const auto& coord : m_document->allLoadedTileCoords()) {
-                        Page* tile = m_document->getTile(coord.first, coord.second);
-                        if (!tile) continue;
-                        bool modified = false;
-                        for (const auto& oid : action.ocrLockObjectIds) {
-                            InsertedObject* obj = tile->objectById(oid);
-                            if (auto* ocr = dynamic_cast<OcrTextObject*>(obj)) {
-                                ocr->ocrLocked = !action.ocrLockNewState;
-                                modified = true;
-                            }
-                        }
-                        if (modified)
-                            m_document->markTileDirty(coord);
-                    }
-                } else {
-                    Page* c = m_document->page(action.objectPageIndex);
-                    if (c) {
-                        for (const auto& oid : action.ocrLockObjectIds) {
-                            InsertedObject* obj = c->objectById(oid);
-                            if (auto* ocr = dynamic_cast<OcrTextObject*>(obj))
-                                ocr->ocrLocked = !action.ocrLockNewState;
-                        }
-                        m_document->markPageDirty(action.objectPageIndex);
-                    }
-                }
-                break;
-            }
-            default: break;
-        }
-    } else if (action.type == UndoAction::TransformSelection
-               || action.type == UndoAction::ErasePartial) {
-        // ErasePartial carries the same payload as TransformSelection (originals
-        // in removedSegments, replacements in addedSegments), so one branch
-        // serves both.
-        // Remove added strokes
-        for (const auto& seg : action.addedSegments) {
-            Page* c = getContainer(m_document, seg, false);
-            if (!c) continue;
-            VectorLayer* layer = c->layer(segmentLayerIndex(action, seg));
-            if (layer) layer->removeStroke(seg.stroke.id);
-            markSegDirty(m_document, seg);
-            tryRemoveEmptyTile(m_document, seg);
-        }
-        // Restore removed strokes (at their old draw-order slot when recorded)
-        for (const auto& seg : inDrawOrder(action.removedSegments)) {
-            Page* c = getContainer(m_document, seg, true);
-            if (!c) continue;
-            const int layerIndex = segmentLayerIndex(action, seg);
-            while (c->layerCount() <= layerIndex)
-                c->addLayer(QString("Layer %1").arg(c->layerCount() + 1));
-            VectorLayer* layer = c->layer(layerIndex);
-            if (layer) restoreStroke(layer, seg);
-            markSegDirty(m_document, seg);
-        }
-    } else if (action.type == UndoAction::RecolorStrokes) {
-        // In-place restore of each stroke's OLD color (the snapshot in
-        // seg.stroke carries the pre-recolor color verbatim, alpha included).
-        for (const auto& seg : action.segments) {
-            Page* c = getContainer(m_document, seg, /*createIfMissing*/false);
-            if (!c) continue;
-            VectorLayer* layer = c->layer(action.layerIndex);
-            if (!layer) continue;
-            QVector<VectorStroke>& strokes = layer->strokes();
-            for (VectorStroke& s : strokes) {
-                if (s.id == seg.stroke.id) {
-                    s.color = seg.stroke.color;
-                    break;
-                }
-            }
-            layer->invalidateStrokeCache();
-            markSegDirty(m_document, seg);
-        }
-        // Keep the lasso selection overlay in sync with the layer. The
-        // recolor flow intentionally leaves the selection alive (so the user
-        // can re-recolor / transform), which means its cached stroke copies
-        // and rasterized overlay would otherwise still paint the post-recolor
-        // color even after undo restored the underlying layer to OLD colors.
-        if (m_lassoTool->hasSelection()) {
-            QHash<QString, QColor> oldById;
-            oldById.reserve(action.segments.size());
-            for (const auto& seg : action.segments)
-                oldById.insert(seg.stroke.id, seg.stroke.color);
-            m_lassoTool->patchSelectedStrokes([&oldById](VectorStroke& s) {
-                auto it = oldById.constFind(s.id);
-                if (it == oldById.constEnd()) return false;
-                s.color = it.value();
-                return true;
-            });
-        }
-    } else {
-        for (const auto& seg : action.segments) {
-            Page* c = getContainer(m_document, seg,
-                                   action.type != UndoAction::AddStroke);
-            if (!c) continue;
-            const int layerIndex = segmentLayerIndex(action, seg);
-            while (c->layerCount() <= layerIndex)
-                c->addLayer(QString("Layer %1").arg(c->layerCount() + 1));
-            VectorLayer* layer = c->layer(layerIndex);
-            if (!layer) continue;
+bool DocumentViewport::needsTile(Document::TileCoord coord) const
+{
+    constexpr int size = Document::EDGELESS_TILE_SIZE;
+    return (m_residency.hasWindow()
+                ? m_residency.keepsTile(coord)
+                : visibleRect().intersects(QRectF(coord.first * size, coord.second * size, size, size)))
+        || !m_textBoxes->editedObjectInTile(m_document, coord).isEmpty();
+}
 
-            switch (action.type) {
-                case UndoAction::AddStroke:
-                    layer->removeStroke(seg.stroke.id);
-                    markSegDirty(m_document, seg);
-                    tryRemoveEmptyTile(m_document, seg);
-                    break;
-                case UndoAction::RemoveStroke:
-                case UndoAction::RemoveMultiple:
-                    layer->addStroke(seg.stroke);
-                    markSegDirty(m_document, seg);
-                    break;
-                default: break;
-            }
-        }
-    }
+// ===== Undo and redo =====
 
-    // Auto-navigate if the action's page differs from current view (paged mode)
-    if (!m_document->isEdgeless()) {
-        int actionPage = -1;
-        if (!action.segments.isEmpty())
-            actionPage = action.segments.first().pageIndex;
-        else if (!action.removedSegments.isEmpty())
-            actionPage = action.removedSegments.first().pageIndex;
-        else if (action.objectPageIndex >= 0)
-            actionPage = action.objectPageIndex;
-        else if (action.objectOldPageIndex >= 0)
-            actionPage = action.objectOldPageIndex;
-        if (actionPage >= 0 && !visiblePages().contains(actionPage))
-            scrollToPage(actionPage);
-    }
+bool DocumentViewport::canUndo() const { return m_session && m_session->canUndo(); }
+bool DocumentViewport::canRedo() const { return m_session && m_session->canRedo(); }
 
-    m_redoStack.push(action);
-    emit undoAvailableChanged(canUndo());
-    emit redoAvailableChanged(canRedo());
-    emit documentModified();
-    if (UndoAction::affectsTextLayout(action.type)) {
-        emit textBoxLayoutCommitted();
+void DocumentViewport::undo()
+{
+    if (m_session) {
+        m_session->setActiveView(this);
+        showStep(m_session->undo(this), true);
     }
-    if (action.type == UndoAction::ObjectInsert || action.type == UndoAction::ObjectDelete) {
-        emit linkObjectListMayHaveChanged();
-    }
-    if (action.type == UndoAction::AddStroke || action.type == UndoAction::RemoveStroke ||
-        action.type == UndoAction::RemoveMultiple || action.type == UndoAction::TransformSelection ||
-        action.type == UndoAction::ErasePartial ||
-        action.type == UndoAction::RecolorStrokes) {
-        // RecolorStrokes leaves the stroke set unchanged (only colours move),
-        // so it gets the strokesChanged repaint but skips OCR dirty-marking
-        // (text content is unaffected by colour).
-        if (action.type != UndoAction::RecolorStrokes) {
-            markOcrDirtyTiles(action);
-            if (!m_document->isEdgeless())
-                for (int p : collectAffectedPages(action)) m_ocrDirtyPages.insert(p);
-        }
-        emit strokesChanged();
-    }
-    if (!m_document->isEdgeless())
-        for (int p : collectAffectedPages(action)) emit pageModified(p);
-    update();
 }
 
 void DocumentViewport::redo()
 {
-    m_textBoxes->closeTextBoxFormatPopups(true);
-    m_links->closeLinkObjectBarPopups(true);
-    m_textBoxes->finishTextBoxFormatInteraction(true);
-    if (m_textBoxes->inlineEditActive())
-        m_textBoxes->commitInlineTextEdit();
-    // Committing pushes onto the undo stack, which clears the redo stack, so an
-    // active session makes this redo a no-op by design.
-    m_highlighter->commitHighlightAdjust();
-    if (m_redoStack.isEmpty() || !m_document) return;
+    if (m_session) {
+        m_session->setActiveView(this);
+        showStep(m_session->redo(this), false);
+    }
+}
 
-    UndoAction action = m_redoStack.pop();
-
-    if (action.type == UndoAction::PageDelete) {
-        // Re-remove pages in descending index order (Plan A2).
-        forgetObjects();
-        QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
-        std::sort(snaps.begin(), snaps.end(),
-                  [](const UndoAction::DeletedPageSnapshot& a,
-                     const UndoAction::DeletedPageSnapshot& b) { return a.index > b.index; });
-        for (const auto& snap : snaps) {
-            m_document->removePage(snap.index);
-        }
-        m_undoStack.push(action);
-        emit undoAvailableChanged(canUndo());
-        emit redoAvailableChanged(canRedo());
-        emit pageStructureChangedByUndo(qBound(0, action.focusPageIndex, m_document->pageCount() - 1));
+void DocumentViewport::showStep(const std::optional<DocumentSession::Step>& step, bool back)
+{
+    if (!step || !m_document) {
+        return;
+    }
+    const UndoAction& action = step->action;
+    if (step->pageList) {
+        emit pageStructureChangedByUndo(step->focusPage);
         return;
     }
 
-    if (action.type == UndoAction::PageInsert) {
-        // Re-insert imported pages in ascending index order (Plan B).
-        QVector<UndoAction::DeletedPageSnapshot> snaps = action.deletedPages;
-        std::sort(snaps.begin(), snaps.end(),
-                  [](const UndoAction::DeletedPageSnapshot& a,
-                     const UndoAction::DeletedPageSnapshot& b) { return a.index < b.index; });
-        for (const auto& snap : snaps) {
-            m_document->restorePageFromSnapshot(snap.index, snap.pageJson);
+    if (action.type == UndoAction::RecolorStrokes && m_lassoTool->hasSelection()) {
+        // The selection stays, to be recoloured again or moved, and shows copies
+        QHash<QString, QColor> before;
+        for (const auto& segment : action.segments) {
+            before.insert(segment.stroke.id, segment.stroke.color);
         }
-        m_undoStack.push(action);
-        emit undoAvailableChanged(canUndo());
-        emit redoAvailableChanged(canRedo());
-        int focus = snaps.isEmpty() ? action.focusPageIndex : snaps.first().index;
-        emit pageStructureChangedByUndo(qBound(0, focus, m_document->pageCount() - 1));
-        return;
+        m_lassoTool->patchSelectedStrokes([&](VectorStroke& stroke) {
+            const auto it = before.constFind(stroke.id);
+            if (it == before.constEnd()) return false;
+            stroke.color = action.recolored(stroke.color, *it, back);
+            return true;
+        });
     }
 
-    bool isObjectAction = (action.type == UndoAction::ObjectInsert ||
-                           action.type == UndoAction::ObjectDelete ||
-                           action.type == UndoAction::ObjectMove ||
-                           action.type == UndoAction::ObjectAffinityChange ||
-                           action.type == UndoAction::ObjectResize ||
-                           action.type == UndoAction::ObjectTextEdit ||
-                           action.type == UndoAction::ObjectRegionChange ||
-                           action.type == UndoAction::OcrLockChange ||
-                           action.type == UndoAction::OcrConvertToTextBox);
-
-    if (isObjectAction) {
-        switch (action.type) {
-            case UndoAction::OcrConvertToTextBox: {
-                applyOcrConversion(action);
-                break;
-            }
-            case UndoAction::ObjectInsert: {
-                Page* c = getObjContainer(m_document, action, true);
-                if (c) {
-                    auto obj = InsertedObject::fromJson(action.objectData);
-                    if (obj) {
-                        if (dynamic_cast<ImageObject*>(obj.get())
-                            && action.objectImageSnapshot.isNull()
-                            && action.objectImageEncodedData.isEmpty()) {
-                            m_document->flushPendingImageWrites();
-                        }
-                        const bool assetLoaded = obj->loadAssets(m_document->bundlePath());
-                        if (!assetLoaded) {
-                            if (auto* image = dynamic_cast<ImageObject*>(obj.get())) {
-                                QImage recovery = action.objectImageSnapshot;
-                                if (recovery.isNull() && !action.objectImageEncodedData.isEmpty()) {
-                                    recovery.loadFromData(action.objectImageEncodedData);
-                                }
-                                if (!recovery.isNull()) {
-                                    image->setSourceImage(recovery,
-                                                          action.objectImageEncodedData,
-                                                          action.objectImageFormat);
-                                }
-                            }
-                        }
-                        c->addObject(std::move(obj));
-                        markObjDirty(m_document, action);
-                    }
-                }
-                break;
-            }
-            case UndoAction::ObjectDelete: {
-                m_objectTool->deselectObjectById(action.objectId);
-                if (m_objectTool->hoveredObject() && m_objectTool->hoveredObject()->id == action.objectId) {
-                    m_objectTool->clearHover();
-                }
-                Page* c = getObjContainer(m_document, action, false);
-                if (c) {
-                    c->removeObject(action.objectId);
-                    markObjDirty(m_document, action);
-                    if (m_document->isEdgeless())
-                        m_document->removeTileIfEmpty(action.objectTileCoord.first,
-                                                      action.objectTileCoord.second);
-                }
-                break;
-            }
-            case UndoAction::ObjectMove: {
-                bool crossContainer = m_document->isEdgeless()
-                    ? (action.objectOldTile != action.objectNewTile)
-                    : (action.objectOldPageIndex != action.objectNewPageIndex
-                       && action.objectOldPageIndex >= 0 && action.objectNewPageIndex >= 0);
-                if (crossContainer) {
-                    Page* oldC = m_document->isEdgeless()
-                        ? m_document->getTile(action.objectOldTile.first, action.objectOldTile.second)
-                        : m_document->page(action.objectOldPageIndex);
-                    if (oldC) {
-                        auto obj = oldC->extractObject(action.objectId);
-                        if (obj) {
-                            obj->position = action.objectNewPosition;
-                            Page* newC = m_document->isEdgeless()
-                                ? m_document->getOrCreateTile(action.objectNewTile.first, action.objectNewTile.second)
-                                : m_document->page(action.objectNewPageIndex);
-                            if (newC) {
-                                newC->addObject(std::move(obj));
-                                if (m_document->isEdgeless())
-                                    m_document->markTileDirty(action.objectNewTile);
-                                else
-                                    m_document->markPageDirty(action.objectNewPageIndex);
-                            }
-                            if (m_document->isEdgeless()) {
-                                m_document->markTileDirty(action.objectOldTile);
-                                m_document->removeTileIfEmpty(action.objectOldTile.first,
-                                                              action.objectOldTile.second);
-                            } else {
-                                m_document->markPageDirty(action.objectOldPageIndex);
-                            }
-                        }
-                    }
-                } else {
-                    Page* c = getObjContainer(m_document, action, false);
-                    if (c) {
-                        InsertedObject* obj = c->objectById(action.objectId);
-                        if (obj) obj->position = action.objectNewPosition;
-                        markObjDirty(m_document, action);
-                    }
-                }
-                break;
-            }
-            case UndoAction::ObjectAffinityChange: {
-                Page* c = getObjContainer(m_document, action, false);
-                if (c) {
-                    c->updateObjectAffinity(action.objectId, action.objectNewAffinity);
-                    markObjDirty(m_document, action);
-                }
-                break;
-            }
-            case UndoAction::ObjectResize: {
-                Page* c = nullptr;
-                const bool crossTile = m_document->isEdgeless()
-                    && action.objectOldTile != action.objectNewTile;
-                std::unique_ptr<InsertedObject> movedObject;
-                Page* sourceTile = nullptr;
-                if (crossTile) {
-                    sourceTile = m_document->getTile(
-                        action.objectOldTile.first,
-                        action.objectOldTile.second);
-                    if (sourceTile)
-                        movedObject =
-                            sourceTile->extractObject(action.objectId);
-                } else {
-                    c = getObjContainer(m_document, action, false);
-                }
-                InsertedObject* obj = movedObject
-                    ? movedObject.get()
-                    : (c ? c->objectById(action.objectId) : nullptr);
-                if (obj) {
-                    if (action.objectHasTextBoxState) {
-                        if (auto* textBox =
-                                dynamic_cast<TextBoxObject*>(obj)) {
-                            textBox->applyState(
-                                action.objectNewTextBoxState);
-                        }
-                    } else {
-                        obj->position = action.objectNewPosition;
-                        obj->size = action.objectNewSize;
-                        obj->rotation = action.objectNewRotation;
-                    }
-                    if (obj->type() == "image") {
-                        if (auto* img = dynamic_cast<ImageObject*>(obj))
-                            img->maintainAspectRatio =
-                                action.objectNewAspectLock;
-                    }
-                }
-                if (movedObject) {
-                    Page* newTile = m_document->getOrCreateTile(
-                        action.objectNewTile.first,
-                        action.objectNewTile.second);
-                    if (newTile) {
-                        newTile->addObject(std::move(movedObject));
-                        m_document->markTileDirty(action.objectOldTile);
-                        m_document->markTileDirty(action.objectNewTile);
-                        m_document->removeTileIfEmpty(
-                            action.objectOldTile.first,
-                            action.objectOldTile.second);
-                    } else if (sourceTile) {
-                        if (action.objectHasTextBoxState) {
-                            if (auto* textBox =
-                                    dynamic_cast<TextBoxObject*>(
-                                        movedObject.get())) {
-                                textBox->applyState(
-                                    action.objectOldTextBoxState);
-                            }
-                        } else {
-                            movedObject->position =
-                                action.objectOldPosition;
-                            movedObject->size = action.objectOldSize;
-                            movedObject->rotation =
-                                action.objectOldRotation;
-                        }
-                        sourceTile->addObject(std::move(movedObject));
-                    }
-                } else if (c) {
-                    markObjDirty(m_document, action);
-                }
-                break;
-            }
-            case UndoAction::ObjectTextEdit: {
-                if (m_document->isEdgeless()
-                    && action.objectOldTile != action.objectNewTile) {
-                    Page* source = m_document->getTile(
-                        action.objectOldTile.first,
-                        action.objectOldTile.second);
-                    std::unique_ptr<InsertedObject> moved =
-                        source ? source->extractObject(action.objectId)
-                               : nullptr;
-                    if (moved) {
-                        if (auto* textBox =
-                                dynamic_cast<TextBoxObject*>(moved.get())) {
-                            textBox->applyState(
-                                action.objectNewTextBoxState);
-                        }
-                        Page* target = m_document->getOrCreateTile(
-                            action.objectNewTile.first,
-                            action.objectNewTile.second);
-                        if (target) {
-                            target->addObject(std::move(moved));
-                            m_document->markTileDirty(
-                                action.objectOldTile);
-                            m_document->markTileDirty(
-                                action.objectNewTile);
-                            m_document->removeTileIfEmpty(
-                                action.objectOldTile.first,
-                                action.objectOldTile.second);
-                        } else {
-                            if (auto* textBox =
-                                    dynamic_cast<TextBoxObject*>(
-                                        moved.get())) {
-                                textBox->applyState(
-                                    action.objectOldTextBoxState);
-                            }
-                            source->addObject(std::move(moved));
-                        }
-                    }
-                } else {
-                    Page* c = getObjContainer(
-                        m_document, action, false);
-                    if (c) {
-                        InsertedObject* obj =
-                            c->objectById(action.objectId);
-                        if (auto* tbox =
-                                dynamic_cast<TextBoxObject*>(obj)) {
-                            tbox->applyState(
-                                action.objectNewTextBoxState);
-                        }
-                        markObjDirty(m_document, action);
-                    }
-                }
-                break;
-            }
-            case UndoAction::ObjectRegionChange: {
-                applyObjectRegionChange(m_document, action, false);
-                break;
-            }
-            case UndoAction::OcrLockChange: {
-                if (m_document->isEdgeless()) {
-                    for (const auto& coord : m_document->allLoadedTileCoords()) {
-                        Page* tile = m_document->getTile(coord.first, coord.second);
-                        if (!tile) continue;
-                        bool modified = false;
-                        for (const auto& oid : action.ocrLockObjectIds) {
-                            InsertedObject* obj = tile->objectById(oid);
-                            if (auto* ocr = dynamic_cast<OcrTextObject*>(obj)) {
-                                ocr->ocrLocked = action.ocrLockNewState;
-                                modified = true;
-                            }
-                        }
-                        if (modified)
-                            m_document->markTileDirty(coord);
-                    }
-                } else {
-                    Page* c = m_document->page(action.objectPageIndex);
-                    if (c) {
-                        for (const auto& oid : action.ocrLockObjectIds) {
-                            InsertedObject* obj = c->objectById(oid);
-                            if (auto* ocr = dynamic_cast<OcrTextObject*>(obj))
-                                ocr->ocrLocked = action.ocrLockNewState;
-                        }
-                        m_document->markPageDirty(action.objectPageIndex);
-                    }
-                }
-                break;
-            }
-            default: break;
-        }
-    } else if (action.type == UndoAction::TransformSelection
-               || action.type == UndoAction::ErasePartial) {
-        // Same payload as TransformSelection; see the undo branch.
-        // Remove original strokes (redo the remove)
-        for (const auto& seg : action.removedSegments) {
-            Page* c = getContainer(m_document, seg, false);
-            if (!c) continue;
-            VectorLayer* layer = c->layer(segmentLayerIndex(action, seg));
-            if (layer) layer->removeStroke(seg.stroke.id);
-            markSegDirty(m_document, seg);
-            tryRemoveEmptyTile(m_document, seg);
-        }
-        // Add transformed strokes (redo the add), at their recorded slot if any
-        for (const auto& seg : inDrawOrder(action.addedSegments)) {
-            Page* c = getContainer(m_document, seg, true);
-            if (!c) continue;
-            const int layerIndex = segmentLayerIndex(action, seg);
-            while (c->layerCount() <= layerIndex)
-                c->addLayer(QString("Layer %1").arg(c->layerCount() + 1));
-            VectorLayer* layer = c->layer(layerIndex);
-            if (layer) restoreStroke(layer, seg);
-            markSegDirty(m_document, seg);
-        }
-    } else if (action.type == UndoAction::RecolorStrokes) {
-        // In-place re-apply of the stored target color, preserving each
-        // stroke's existing alpha (matches recolorLassoSelection's policy).
-        QSet<QString> actionIds;
-        actionIds.reserve(action.segments.size());
-        for (const auto& seg : action.segments) {
-            actionIds.insert(seg.stroke.id);
-            Page* c = getContainer(m_document, seg, /*createIfMissing*/false);
-            if (!c) continue;
-            VectorLayer* layer = c->layer(action.layerIndex);
-            if (!layer) continue;
-            QVector<VectorStroke>& strokes = layer->strokes();
-            for (VectorStroke& s : strokes) {
-                if (s.id == seg.stroke.id) {
-                    QColor cnew = action.recolorNewColor;
-                    cnew.setAlpha(s.color.alpha());
-                    s.color = cnew;
-                    break;
-                }
-            }
-            layer->invalidateStrokeCache();
-            markSegDirty(m_document, seg);
-        }
-        // Mirror the layer patch into the lasso selection overlay (see undo()
-        // for the full rationale). Single colour source here, alpha kept per-
-        // stroke to preserve marker / highlighter opacity.
-        if (m_lassoTool->hasSelection()) {
-            m_lassoTool->patchSelectedStrokes([&](VectorStroke& s) {
-                if (!actionIds.contains(s.id)) return false;
-                QColor cnew = action.recolorNewColor;
-                cnew.setAlpha(s.color.alpha());
-                s.color = cnew;
-                return true;
-            });
-        }
-    } else {
-        for (const auto& seg : action.segments) {
-            Page* c = getContainer(m_document, seg,
-                                   action.type == UndoAction::AddStroke);
-            if (!c) continue;
-            const int layerIndex = segmentLayerIndex(action, seg);
-            while (c->layerCount() <= layerIndex)
-                c->addLayer(QString("Layer %1").arg(c->layerCount() + 1));
-            VectorLayer* layer = c->layer(layerIndex);
-            if (!layer) continue;
-
-            switch (action.type) {
-                case UndoAction::AddStroke:
-                    layer->addStroke(seg.stroke);
-                    markSegDirty(m_document, seg);
-                    break;
-                case UndoAction::RemoveStroke:
-                case UndoAction::RemoveMultiple:
-                    layer->removeStroke(seg.stroke.id);
-                    markSegDirty(m_document, seg);
-                    tryRemoveEmptyTile(m_document, seg);
-                    break;
-                default: break;
-            }
-        }
+    if (step->focusPage >= 0 && !visiblePages().contains(step->focusPage)) {
+        scrollToPage(step->focusPage);
     }
 
-    // Auto-navigate if the action's page differs from current view (paged mode)
-    if (!m_document->isEdgeless()) {
-        int actionPage = -1;
-        if (!action.segments.isEmpty())
-            actionPage = action.segments.first().pageIndex;
-        else if (!action.addedSegments.isEmpty())
-            actionPage = action.addedSegments.first().pageIndex;
-        else if (action.objectPageIndex >= 0)
-            actionPage = action.objectPageIndex;
-        else if (action.objectNewPageIndex >= 0)
-            actionPage = action.objectNewPageIndex;
-        if (actionPage >= 0 && !visiblePages().contains(actionPage))
-            scrollToPage(actionPage);
-    }
-
-    m_undoStack.push(action);
-    emit undoAvailableChanged(canUndo());
-    emit redoAvailableChanged(canRedo());
     emit documentModified();
     if (UndoAction::affectsTextLayout(action.type)) {
         emit textBoxLayoutCommitted();
@@ -5396,33 +4201,28 @@ void DocumentViewport::redo()
     if (action.type == UndoAction::ObjectInsert || action.type == UndoAction::ObjectDelete) {
         emit linkObjectListMayHaveChanged();
     }
-    if (action.type == UndoAction::AddStroke || action.type == UndoAction::RemoveStroke ||
-        action.type == UndoAction::RemoveMultiple || action.type == UndoAction::TransformSelection ||
-        action.type == UndoAction::ErasePartial ||
-        action.type == UndoAction::RecolorStrokes) {
-        // RecolorStrokes leaves the stroke set unchanged (only colours move),
-        // so it gets the strokesChanged repaint but skips OCR dirty-marking
-        // (text content is unaffected by colour).
-        if (action.type != UndoAction::RecolorStrokes) {
-            markOcrDirtyTiles(action);
-            if (!m_document->isEdgeless())
-                for (int p : collectAffectedPages(action)) m_ocrDirtyPages.insert(p);
-        }
+    if (UndoAction::affectsInk(action.type) || action.type == UndoAction::RecolorStrokes) {
         emit strokesChanged();
     }
-    if (!m_document->isEdgeless())
-        for (int p : collectAffectedPages(action)) emit pageModified(p);
+    if (!m_document->isEdgeless()) {
+        for (const int page : action.pages()) emit pageModified(page);
+    }
     update();
 }
 
-bool DocumentViewport::canUndo() const
+bool DocumentViewport::deletePagesWithUndo(const QList<int>& indices)
 {
-    return !m_undoStack.isEmpty();
+    return m_session && m_session->deletePages(indices) >= 0;
 }
 
-bool DocumentViewport::canRedo() const
+bool DocumentViewport::importPagesWithUndo(Document* srcDoc, const QStringList& srcPageUuids, int destIndex)
 {
-    return !m_redoStack.isEmpty();
+    const int focus = m_session ? m_session->importPages(srcDoc, srcPageUuids, destIndex) : -1;
+    if (focus < 0) {
+        return false;
+    }
+    emit pageStructureChangedByUndo(focus);
+    return true;
 }
 
 // ===== Object Undo Helpers (unified) =====
@@ -5450,7 +4250,7 @@ void DocumentViewport::pushObjectInsertUndo(InsertedObject* obj, int pageIndex,
     } else {
         action.objectPageIndex = (pageIndex >= 0) ? pageIndex : m_currentPageIndex;
     }
-    pushUndoAction(action);
+    push(action);
 }
 
 void DocumentViewport::pushOcrLockUndo(const QVector<QString>& objectIds, bool newState)
@@ -5468,8 +4268,8 @@ void DocumentViewport::pushOcrLockUndo(const QVector<QString>& objectIds, bool n
     } else {
         action.objectPageIndex = m_currentPageIndex;
     }
-    pushUndoAction(action);
-    emit documentModified();
+    push(action);
+    noteModified();
 }
 
 // -----------------------------------------------------------------------------

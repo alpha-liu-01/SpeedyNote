@@ -8,6 +8,7 @@
 #include "BundleSave.h"
 #include "NotebookFile.h"
 #include "Document.h"
+#include "DocumentSession.h"
 #include "NotebookLibrary.h"
 #include "../sharing/NotebookImporter.h"
 
@@ -54,7 +55,7 @@ DocumentManager::~DocumentManager()
             doc->cleanUpInBackground();
         }
         
-        delete doc;
+        m_sessions.take(doc)->close();
     }
     m_documents.clear();
     m_tempBundlePaths.clear();
@@ -64,6 +65,17 @@ DocumentManager::~DocumentManager()
 // ============================================================================
 // Document Lifecycle
 // ============================================================================
+
+Document* DocumentManager::add(std::unique_ptr<Document> document, const QString& path)
+{
+    Document* const doc = document.get();
+    const std::shared_ptr<DocumentSession> session = DocumentSession::open(std::move(document));
+    connect(session.get(), &DocumentSession::changed, this, [this, doc] { emit documentModified(doc); });
+    m_documents.append(doc);
+    m_sessions.insert(doc, session);
+    m_documentPaths[doc] = path;
+    return doc;
+}
 
 Document* DocumentManager::createDocument(const QString& name)
 {
@@ -75,11 +87,7 @@ Document* DocumentManager::createDocument(const QString& name)
         return nullptr;
     }
     
-    Document* doc = docPtr.release();  // Transfer ownership to DocumentManager
-    
-    m_documents.append(doc);
-    m_documentPaths[doc] = QString();  // New document has no path yet
-    m_modifiedFlags[doc] = false;      // New document is not modified
+    Document* doc = add(std::move(docPtr));  // it has no path yet
     
     emit documentCreated(doc);
     return doc;
@@ -98,11 +106,7 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
         return nullptr;
     }
     
-    Document* doc = docPtr.release();  // Transfer ownership to DocumentManager
-    
-    m_documents.append(doc);
-    m_documentPaths[doc] = QString();  // New document has no path yet
-    m_modifiedFlags[doc] = false;      // New document is not modified
+    Document* doc = add(std::move(docPtr));  // it has no path yet
     
     // ========== TEMP BUNDLE CREATION (A3: Create immediately) ==========
     // Create a temp .snb bundle directory immediately to enable tile eviction.
@@ -159,10 +163,7 @@ Document* DocumentManager::loadDocument(const QString& path, QString* error)
             return nullptr;
         }
         
-        Document* doc = docPtr.release();
-        m_documents.append(doc);
-        m_documentPaths[doc] = QString();  // PDF-based doc has no .snx path yet
-        m_modifiedFlags[doc] = false;
+        Document* doc = add(std::move(docPtr));  // it has no path yet
         
         addToRecent(path);
         emit documentLoaded(doc);
@@ -236,10 +237,7 @@ Document* DocumentManager::loadDocument(const QString& path, QString* error)
                 return nullptr;
             }
             
-            Document* doc = docPtr.release();
-            m_documents.append(doc);
-            m_documentPaths[doc] = path;
-            m_modifiedFlags[doc] = false;
+            Document* doc = add(std::move(docPtr), path);
             
             // Copies for 1.x are not among the user's notebooks
             if (doc->readOnly() != Document::ReadOnly::OldCopy) {
@@ -327,7 +325,6 @@ void DocumentManager::closeDocument(Document* doc)
     // Remove from collections
     m_documents.removeAt(index);
     m_documentPaths.remove(doc);
-    m_modifiedFlags.remove(doc);
     // Note: m_tempBundlePaths already cleaned by cleanupTempBundle()
     
     // Model-based cleanup is safe only when it matches persisted JSON. If the
@@ -337,7 +334,7 @@ void DocumentManager::closeDocument(Document* doc)
     }
     
     // Delete the document
-    delete doc;
+    m_sessions.take(doc)->close();
 }
 
 // ============================================================================
@@ -371,7 +368,7 @@ bool DocumentManager::hasUnsavedChanges(Document* doc) const
     if (!doc) {
         return false;
     }
-    return m_modifiedFlags.value(doc, false) || doc->modified;
+    return doc->modified;
 }
 
 QString DocumentManager::documentPath(Document* doc) const
@@ -397,31 +394,6 @@ void DocumentManager::setDocumentPath(Document* doc, const QString& path)
             doc->setBundlePath(path);
         }
     }
-}
-
-void DocumentManager::markModified(Document* doc)
-{
-    if (!doc || !m_documents.contains(doc)) {
-        return;
-    }
-    
-    bool wasModified = m_modifiedFlags.value(doc, false);
-    m_modifiedFlags[doc] = true;
-    doc->markModified();
-    
-    if (!wasModified) {
-        emit documentModified(doc);
-    }
-}
-
-void DocumentManager::clearModified(Document* doc)
-{
-    if (!doc || !m_documents.contains(doc)) {
-        return;
-    }
-    
-    m_modifiedFlags[doc] = false;
-    doc->clearModified();
 }
 
 // ============================================================================
@@ -566,7 +538,7 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
     // ==========================================
     
     // Update state
-    clearModified(doc);
+    doc->clearModified();
     addToRecent(bundlePath);
     
     // Phase P.2.8: Update NotebookLibrary for launcher
@@ -756,10 +728,6 @@ int DocumentManager::autoSaveModifiedDocuments()
     for (Document* doc : m_documents) {
         if (!doc) continue;
         
-        // Check if document has unsaved changes
-        // IMPORTANT: Use hasUnsavedChanges() which checks both m_modifiedFlags
-        // AND doc->modified. User edits often set doc->modified directly
-        // (e.g., when writing strokes), not through DocumentManager::markModified()
         if (!hasUnsavedChanges(doc)) {
             continue;  // No changes to save
         }
@@ -808,7 +776,7 @@ int DocumentManager::autoSaveModifiedDocuments()
             }
             
             // Clear modified flag
-            clearModified(doc);
+            doc->clearModified();
             
             // Add to NotebookLibrary so it appears in Launcher
             NotebookLibrary::instance()->addToRecent(savePath);

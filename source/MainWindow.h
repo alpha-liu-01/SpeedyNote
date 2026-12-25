@@ -818,7 +818,6 @@ private:
     QMetaObject::Connection m_pagePanelPageModConn;  // For pageModified → targeted thumbnail invalidation
     QMetaObject::Connection m_pagePanelActionBarConn;  // For currentPageChanged → action bar sync
     QMetaObject::Connection m_pageStructureUndoConn;   // Plan A2: PageDelete undo/redo → refresh page panel
-    QMetaObject::Connection m_documentModifiedConn;    // BUG FIX: documentModified → mark doc/tab modified
     QMetaObject::Connection m_markdownNotesPageConn;  // Phase M.3: For page change → notes reload
     QMetaObject::Connection m_markdownNoteOpenConn;   // Phase M.5: For requestOpenMarkdownNote
     QMetaObject::Connection m_userWarningConn;        // For viewport userWarning → QMessageBox
@@ -878,6 +877,21 @@ private:
     void setupOcr();
     void triggerOcrForCurrentPage();
     void triggerOcrForAllPages();
+    /// The next pages of m_ocrRun, or if there are none, its result.
+    void sendOcrBatch();
+    Document* documentBySessionId(const QString& id) const;
+    /// Reading a whole notebook
+    struct OcrRun {
+        QString docTag;
+        QVector<QString> pages;              ///< UUIDs
+        int next = 0;                        ///< Of those
+        QVector<Document::TileCoord> tiles;  ///< Still to be read
+        int scanned = 0;
+        int withText = 0;
+        bool batchSent = false;              ///< Its result isn't back yet
+        bool batchOfOther = false;           ///< And it is of the run before this one
+    } m_ocrRun;
+    friend class DocumentSessionTests;
     void onDebounceTimeout();
     void onOcrResultsReady(const QString& pageId, const QVector<OcrTextBlock>& blocks);
     void onOcrBatchFinished(int pagesScanned, int pagesWithText);
@@ -885,14 +899,6 @@ private:
     QVector<VectorStroke> collectPageStrokes(const Page* page) const;
     void syncOcrTextObjects(Document* owner, Page* page,
                             const QVector<OcrTextBlock>& blocks);
-    /**
-     * @brief Drop viewport references to objects about to be destroyed.
-     *
-     * Selection and hover hold raw pointers, so any code that frees objects
-     * directly on a Page must notify every viewport showing @p owner first.
-     */
-    void forgetObjectsInViewports(Document* owner,
-                                  const QVector<QString>& objectIds);
     void setOcrTextVisibility(bool visible);
     void setOcrConfidenceVisibility(bool enabled);
     // MAC.6: showOcrLanguageDialog() promoted to private slots: above.
