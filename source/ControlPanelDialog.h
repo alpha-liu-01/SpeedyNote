@@ -12,36 +12,32 @@
 #include <QDoubleSpinBox>
 #include <QTreeWidget>
 
-#include "ui/dialogs/KeyCaptureDialog.h"
+#include "app/Settings.h"
 
-// Forward declarations
-class MainWindow;
+class DocumentViewport;
+class Ocr;
 
 /**
- * @brief Control Panel dialog for application settings.
- * 
- * Phase CP.1: Cleaned up after migration. Contains only working tabs:
- * - Theme: Custom accent color settings
- * - Language: Language selection
- * - Cache: Cache management (TODO: integrate with NotebookLibrary)
- * - About: Application info
+ * @brief The settings of the app.
+ *
+ * It only stores them, in Settings. Whoever a setting is for listens there.
  */
 class ControlPanelDialog : public QDialog {
     Q_OBJECT
 
 public:
-    /**
-     * @brief Construct the Control Panel dialog.
-     * @param mainWindow Reference to MainWindow for settings access.
-     * @param parent Parent widget.
-     */
-    explicit ControlPanelDialog(MainWindow *mainWindow, QWidget *parent = nullptr);
+    /// @p ocr knows the languages, @p view (may be null) how pages are drawn.
+    ControlPanelDialog(const Ocr* ocr, const DocumentViewport* view, QWidget* parent = nullptr);
     
     /**
      * @brief Switch to the Keyboard Shortcuts tab.
      * Used by keyboard shortcut Ctrl+Alt+Shift+K.
      */
     void switchToKeyboardShortcutsTab();
+
+signals:
+    /// Other paper than before was applied, not only another size.
+    void paperChanged(const Settings::Paper& paper);
 
 protected:
     /**
@@ -58,7 +54,11 @@ private slots:
     void loadSettings();
 
 private:
-    MainWindow *mainWindowRef;
+    friend class WindowTests;
+    const Ocr* m_ocr;
+    const DocumentViewport* m_view;
+    Settings::Paper m_paper;  ///< As it is stored
+    Settings::Paper chosenPaper() const;
 
     // === Dialog widgets ===
     QTabWidget *tabWidget;

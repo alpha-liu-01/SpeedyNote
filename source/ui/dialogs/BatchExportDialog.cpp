@@ -1,4 +1,5 @@
 #include "BatchExportDialog.h"
+#include "../../app/Settings.h"
 
 #include "DialogSizing.h"
 #include "../../core/NotebookFile.h"
@@ -19,7 +20,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QSettings>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStyle>
@@ -336,27 +336,21 @@ QWidget* BatchExportDialog::createSnbxTab()
 
 void BatchExportDialog::loadSettings()
 {
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("BatchPdfExport"));
-    const int lastDpi = settings.value(QStringLiteral("dpi"), DpiDraft).toInt();
+    const int lastDpi = Settings::get(Option::exportDpi);
     m_annotationsOnlyCheckbox->setChecked(
-        settings.value(QStringLiteral("annotationsOnly"), false).toBool());
+        Settings::get(Option::exportAnnotationsOnly));
     m_darkModeBgCheckbox->setChecked(
-        settings.value(QStringLiteral("darkModeBackground"), false).toBool());
+        Settings::get(Option::exportDarkBackground));
     m_darkenStrokesCheckbox->setChecked(
-        settings.value(QStringLiteral("darkenStrokes"), false).toBool());
+        Settings::get(Option::exportDarkenStrokes));
     m_includeMetadataCheckbox->setChecked(
-        settings.value(QStringLiteral("includeMetadata"), true).toBool());
+        Settings::get(Option::exportMetadata));
     m_includeOutlineCheckbox->setChecked(
-        settings.value(QStringLiteral("includeOutline"), true).toBool());
+        Settings::get(Option::exportOutline));
     m_canvasLayoutCombo->setCurrentIndex(qMax(0, m_canvasLayoutCombo->findData(
-        settings.value(QStringLiteral("canvasLayout"), 0).toInt())));
+        Settings::get(Option::exportCanvasLayout))));
     m_sheetSizeCombo->setCurrentIndex(qMax(0, m_sheetSizeCombo->findData(
-        settings.value(QStringLiteral("sheetSize"), -1).toInt())));
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-    QString pdfOutput = settings.value(QStringLiteral("outputDirectory")).toString();
-#endif
-    settings.endGroup();
+        Settings::get(Option::exportSheetSize))));
 
     if (lastDpi == DpiScreen) m_dpiScreenRadio->setChecked(true);
     else if (lastDpi == DpiPrint) m_dpiPrintRadio->setChecked(true);
@@ -367,47 +361,35 @@ void BatchExportDialog::loadSettings()
         m_dpiSpinBox->setEnabled(true);
     }
 
-    settings.beginGroup(QStringLiteral("BatchSnbxExport"));
     m_includePdfCheckbox->setChecked(
-        settings.value(QStringLiteral("includePdf"), true).toBool());
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-    QString snbxOutput = settings.value(QStringLiteral("outputDirectory")).toString();
-#endif
-    settings.endGroup();
+        Settings::get(Option::exportIncludePdf));
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
     const QString documents =
         PlatformPaths::documentsDirectory();
-    m_pdfOutputEdit->setText(
-        !pdfOutput.isEmpty() && QDir(pdfOutput).exists() ? pdfOutput : documents);
-    m_snbxOutputEdit->setText(
-        !snbxOutput.isEmpty() && QDir(snbxOutput).exists() ? snbxOutput : documents);
+    m_pdfOutputEdit->setText(Settings::folder(Option::exportPdfFolder, documents));
+    m_snbxOutputEdit->setText(Settings::folder(Option::exportPackageFolder, documents));
 #endif
 }
 
 void BatchExportDialog::saveSettings() const
 {
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("BatchPdfExport"));
-    settings.setValue(QStringLiteral("dpi"), dpi());
-    settings.setValue(QStringLiteral("annotationsOnly"), annotationsOnly());
-    settings.setValue(QStringLiteral("darkModeBackground"), darkModeBackground());
-    settings.setValue(QStringLiteral("darkenStrokes"), darkenStrokes());
-    settings.setValue(QStringLiteral("includeMetadata"), includeMetadata());
-    settings.setValue(QStringLiteral("includeOutline"), includeOutline());
-    settings.setValue(QStringLiteral("canvasLayout"), int(canvasLayout()));
-    settings.setValue(QStringLiteral("sheetSize"), sheetSize());
+    const Settings::Together together;
+    Settings::set(Option::exportDpi, dpi());
+    Settings::set(Option::exportAnnotationsOnly, annotationsOnly());
+    Settings::set(Option::exportDarkBackground, darkModeBackground());
+    Settings::set(Option::exportDarkenStrokes, darkenStrokes());
+    Settings::set(Option::exportMetadata, includeMetadata());
+    Settings::set(Option::exportOutline, includeOutline());
+    Settings::set(Option::exportCanvasLayout, int(canvasLayout()));
+    Settings::set(Option::exportSheetSize, sheetSize());
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-    settings.setValue(QStringLiteral("outputDirectory"), m_pdfOutputEdit->text().trimmed());
+    Settings::set(Option::exportPdfFolder, m_pdfOutputEdit->text().trimmed());
 #endif
-    settings.endGroup();
-
-    settings.beginGroup(QStringLiteral("BatchSnbxExport"));
-    settings.setValue(QStringLiteral("includePdf"), includePdf());
+    Settings::set(Option::exportIncludePdf, includePdf());
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-    settings.setValue(QStringLiteral("outputDirectory"), m_snbxOutputEdit->text().trimmed());
+    Settings::set(Option::exportPackageFolder, m_snbxOutputEdit->text().trimmed());
 #endif
-    settings.endGroup();
 }
 
 BatchExportDialog::ExportFormat BatchExportDialog::selectedFormat() const

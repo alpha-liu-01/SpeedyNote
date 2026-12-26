@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "NotebookUpgradeDialog.h"
+#include "../../app/Settings.h"
 
 #include "../../core/DeviceStore.h"
 #include "../../core/Document.h"
@@ -15,7 +16,6 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
-#include <QSettings>
 #include <QTimer>
 #include <QtConcurrent>
 
@@ -26,7 +26,6 @@ struct Text {
 };
 
 constexpr int kShowProgressAfterMs = 400;
-constexpr const char* kToldKey = "notebooks/toldAboutUpgrade";
 
 } // namespace
 
@@ -99,11 +98,10 @@ bool makeOldCopy(QWidget* parent, Document* doc)
 
 void tellOnce(QWidget* parent, const QString& name, const NotebookUpgrade::Result& copy)
 {
-    QSettings settings(QStringLiteral("SpeedyNote"), QStringLiteral("App"));
-    if (!copy.done() || settings.value(QLatin1String(kToldKey)).toBool()) {
+    if (!copy.done() || Settings::get(Option::toldAboutUpgrade)) {
         return;
     }
-    settings.setValue(QLatin1String(kToldKey), true);
+    Settings::set(Option::toldAboutUpgrade, true);
     const QString where = copy.insideApp
         ? Text::tr("A copy that SpeedyNote 1.x can open is kept in the app for %n day(s). To get it, long-press the "
                    "notebook in the list and choose \"Share 1.x Copy...\".", nullptr, DeviceStore::kOldCopyDays)

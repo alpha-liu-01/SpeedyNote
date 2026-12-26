@@ -3,17 +3,16 @@
 // ============================================================================
 
 #include "AutoSave.h"
+#include "../app/Settings.h"
 
 #include "DocumentManager.h"
 
-#include <QSettings>
 
 #include <algorithm>
 #include <optional>
 
 namespace {
 
-constexpr const char* kSetting = "autosave/on";
 std::optional<bool> s_on;  // asked with every change
 
 } // namespace
@@ -34,8 +33,10 @@ AutoSave::~AutoSave() = default;
 bool AutoSave::isOn()
 {
     if (!s_on) {
-        s_on = QSettings(QStringLiteral("SpeedyNote"), QStringLiteral("App"))
-                   .value(QLatin1String(kSetting), true).toBool();
+        s_on = Settings::get(Option::autoSave);
+        static const auto follow = Settings::instance().onChange(
+            Option::autoSave, &Settings::instance(), [] { s_on = Settings::get(Option::autoSave); });
+        Q_UNUSED(follow)
     }
     return *s_on;
 }
@@ -43,7 +44,7 @@ bool AutoSave::isOn()
 void AutoSave::setOn(bool on)
 {
     s_on = on;
-    QSettings(QStringLiteral("SpeedyNote"), QStringLiteral("App")).setValue(QLatin1String(kSetting), on);
+    Settings::set(Option::autoSave, on);
 }
 
 // ===== When =====

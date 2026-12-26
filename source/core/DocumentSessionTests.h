@@ -13,6 +13,7 @@
 #include "DocumentViewport.h"
 #include "Page.h"
 #include "../MainWindow.h"
+#include "../app/Ocr.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
@@ -764,8 +765,8 @@ private:
                 path = doc->bundlePath();
             }
             MainWindow window;
-            QMetaObject::invokeMethod(window.m_ocrWorker, [&] {
-                window.m_ocrWorker->setEngine(std::make_unique<FakeOcr>());
+            QMetaObject::invokeMethod(window.m_ocr->m_worker, [&] {
+                window.m_ocr->m_worker->setEngine(std::make_unique<FakeOcr>());
             }, Qt::BlockingQueuedConnection);
             window.openFileInNewTab(path);
             auto* view = window.findChild<DocumentViewport*>();
@@ -776,19 +777,19 @@ private:
                 int most = 0;
                 QElapsedTimer limit;
                 limit.start();
-                while (window.m_ocrRun.batchSent && !limit.hasExpired(20000)) {
+                while (window.m_ocr->m_run.waiting && !limit.hasExpired(20000)) {
                     QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
                     most = std::max(most, inMemory());
                 }
                 QCoreApplication::processEvents();
                 return most;
             };
-            window.triggerOcrForAllPages();
-            window.triggerOcrForAllPages();  // again: only this one counts
+            window.ocr()->readAll();
+            window.ocr()->readAll();  // again: only this one counts
             const int most = run();
-            check(!window.m_ocrRun.batchSent && window.m_ocrRun.withText == kPages
-                      && window.m_ocrRun.scanned == kPages,
-                  QStringLiteral("%1 pages have text").arg(window.m_ocrRun.withText));
+            check(!window.m_ocr->m_run.waiting && window.m_ocr->m_run.withText == kPages
+                      && window.m_ocr->m_run.read == kPages,
+                  QStringLiteral("%1 pages have text").arg(window.m_ocr->m_run.withText));
             check(most <= 16, QStringLiteral("at most %1 pages in memory").arg(most));
             check(!doc->modified, "reading is no change");
             int found = 0;
@@ -800,15 +801,15 @@ private:
             check(found == kPages, QStringLiteral("%1 pages keep their text").arg(found));
 
             // Closed in the middle
-            window.triggerOcrForAllPages();
+            window.ocr()->readAll();
             view->setDocument(nullptr);
             window.m_documentManager->closeDocument(doc);
             QElapsedTimer limit;
             limit.start();
-            while (window.m_ocrRun.batchSent && !limit.hasExpired(20000)) {
+            while (window.m_ocr->m_run.waiting && !limit.hasExpired(20000)) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
             }
-            check(!window.m_ocrRun.batchSent, "closing the notebook ends it");
+            check(!window.m_ocr->m_run.waiting, "closing the notebook ends it");
         }
         return true;
     }

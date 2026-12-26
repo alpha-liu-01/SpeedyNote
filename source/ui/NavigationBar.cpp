@@ -10,7 +10,7 @@ NavigationBar::NavigationBar(QWidget *parent)
 {
     setupUi();
     connectSignals();
-    // Note: Don't call updateTheme() here - MainWindow::loadThemeSettings() 
+    // Note: Don't call updateTheme() here - MainWindow::loadUserSettings() 
     // will call it after loading user preferences to avoid double initialization
 }
 

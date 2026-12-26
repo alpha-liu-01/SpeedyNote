@@ -16,7 +16,9 @@ class PenSubToolbar;
 class MarkerSubToolbar;
 class EraserSubToolbar;
 class HighlighterSubToolbar;
+class Ocr;
 class OcrSubToolbar;
+class ToolChoice;
 
 /**
  * Toolbar - Tab-specific tool selection and actions with inline subtoolbars.
@@ -45,21 +47,11 @@ public:
     void setRedoEnabled(bool enabled);
     void setStraightLineMode(bool enabled);
 
-    // Per-tab state management keyed by unique tab IDs (from TabManager)
-    void onTabChanged(int newTabId, int oldTabId);
-    void clearTabState(int tabId);
+    /// The view in use: the pens' buttons show and change what it has picked.
+    void setToolChoice(ToolChoice* choice);
 
-    // Subtoolbar accessors for MainWindow signal wiring
-    PenSubToolbar* penSubToolbar() const { return m_penSubToolbar; }
-    MarkerSubToolbar* markerSubToolbar() const { return m_markerSubToolbar; }
-    EraserSubToolbar* eraserSubToolbar() const { return m_eraserSubToolbar; }
-    HighlighterSubToolbar* highlighterSubToolbar() const { return m_highlighterSubToolbar; }
-    OcrSubToolbar* ocrSubToolbar() const { return m_ocrSubToolbar; }
 
-    void setOcrAvailable(bool available);
-    // Separate from setOcrAvailable: cached text stays viewable without an
-    // engine, but a confidence score depends on what produced the data.
-    void setOcrConfidenceSupported(bool supported);
+    void setOcr(Ocr* ocr);
 
     /**
      * @brief The wider single page plus one pager, not the whole row.

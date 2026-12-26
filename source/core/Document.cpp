@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "Document.h"
+#include "../app/Settings.h"
 #include "ContainerFile.h"
 #include "../objects/ImageObject.h"
 #include "../objects/OcrTextObject.h"
@@ -24,7 +25,6 @@
 #include "NotebookFile.h"
 #include "NotebookHistory.h"
 #include "UnknownFields.h"
-#include <QSettings>
 #include <QtConcurrent>
 #ifdef Q_OS_WIN
 #include <QNtfsPermissionCheckGuard>
@@ -5236,8 +5236,7 @@ QString Document::resolveOcrLanguage() const
 {
     if (!ocrLanguage.isEmpty())
         return ocrLanguage;
-    QSettings settings("SpeedyNote", "App");
-    return settings.value("ocrLanguage").toString();
+    return Settings::get(Option::ocrLanguage);
 }
 
 bool Document::resolveOcrCjkGridMode() const
@@ -5246,8 +5245,7 @@ bool Document::resolveOcrCjkGridMode() const
     if (ocrCjkGridModeOverride >= 0) {
         enabled = (ocrCjkGridModeOverride == 1);
     } else {
-        QSettings settings("SpeedyNote", "App");
-        enabled = settings.value("ocrCjkGridMode", false).toBool();
+        enabled = Settings::get(Option::ocrCjkGridMode);
     }
     // Grid-cell snapping exists only for CJK: for every other language we fall
     // back to line snapping regardless of background (see OcrWorker grouping).

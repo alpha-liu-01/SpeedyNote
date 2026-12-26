@@ -14,6 +14,7 @@
 // ============================================================================
 
 #include "../viewport/PanMomentum.h"
+#include "ToolType.h"
 
 #include <QObject>
 #include <QPointF>
@@ -25,16 +26,6 @@
 // Forward declarations
 class QTouchEvent;
 class DocumentViewport;
-
-// TouchGestureMode enum (shared definition with MainWindow.h)
-#ifndef TOUCHGESTUREMODE_DEFINED
-#define TOUCHGESTUREMODE_DEFINED
-enum class TouchGestureMode {
-    Disabled,     // Touch gestures completely off
-    YAxisOnly,    // Only Y-axis panning allowed (no X-axis, no zoom)
-    Full          // Full touch gestures (pan + pinch-to-zoom)
-};
-#endif
 
 /**
  * @brief Handles touch gestures for DocumentViewport.

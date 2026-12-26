@@ -1,22 +1,26 @@
 #ifndef SUBTOOLBAR_H
 #define SUBTOOLBAR_H
 
-#include <QWidget>
-#include <QHBoxLayout>
+#include "../../app/ToolState.h"
 
+#include <QHBoxLayout>
+#include <QPointer>
+#include <QWidget>
+
+class ColorPresetButton;
 class QFrame;
+class ThicknessPresetButton;
 
 /**
- * @brief Abstract base class for all subtoolbars.
+ * @brief Base class for the subtoolbars.
  *
  * Subtoolbars provide tool-specific option buttons (color presets,
  * thickness presets, toggles, etc.) arranged horizontally and embedded
  * inline within an ExpandableToolButton on the main Toolbar.
  *
- * Subclasses must implement:
- * - refreshFromSettings(): Load preset values from QSettings
- * - restoreTabState(int): Restore per-tab state when switching tabs
- * - saveTabState(int): Save per-tab state before switching away
+ * They keep nothing themselves. The presets are ToolState's, and which of them
+ * is picked is up to the ToolChoice of the view in use: a click changes those,
+ * and refresh() shows what they have become, whoever changed them.
  */
 class SubToolbar : public QWidget {
     Q_OBJECT
@@ -25,36 +29,8 @@ public:
     explicit SubToolbar(QWidget* parent = nullptr);
     virtual ~SubToolbar() = default;
 
-    /**
-     * @brief Refresh button values from QSettings.
-     */
-    virtual void refreshFromSettings() = 0;
-
-    /**
-     * @brief Restore per-tab state when switching to a tab.
-     * @param tabId Unique tab identifier (from TabManager::tabIdAt()).
-     */
-    virtual void restoreTabState(int tabId) = 0;
-
-    /**
-     * @brief Save per-tab state before switching away from a tab.
-     * @param tabId Unique tab identifier (from TabManager::tabIdAt()).
-     */
-    virtual void saveTabState(int tabId) = 0;
-
-    /**
-     * @brief Clear per-tab state when a tab is closed.
-     * @param tabId Unique tab identifier (from TabManager::tabIdAt()).
-     */
-    virtual void clearTabState(int tabId) { Q_UNUSED(tabId); }
-
-    /**
-     * @brief Sync shared state from QSettings.
-     *
-     * Called when switching to this subtoolbar to sync values shared with
-     * other subtoolbars (e.g., Marker and Highlighter share colors).
-     */
-    virtual void syncSharedState() {}
+    /// The view in use. Without one, picks are kept for the next view.
+    void setChoice(ToolChoice* choice);
 
     /**
      * @brief Set dark mode and update all button icons accordingly.
@@ -73,6 +49,21 @@ signals:
     void contentSizeChanged();
 
 protected:
+    static constexpr int PRESETS = 3;  ///< Buttons of a kind, however long the lists are
+
+    ToolChoice& choice() const { return *m_choice; }
+
+    /// Shows what the tools are like now.
+    virtual void refresh();
+
+    /// Buttons for a kit's colors. Clicking the picked one again edits it.
+    /// @param tip has %1 for the number of the button
+    void addColorButtons(Kit kit, const QString& tip, const QString& dialogTitle);
+    void addWidthButtons(Kit kit, const QString& tip, const QString& dialogTitle);
+    /// The width buttons show another kit's from now on.
+    void setWidthKit(Kit kit) { m_widthKit = kit; }
+    void setWidthsVisible(bool visible);
+
     /**
      * @brief Add a vertical separator line between button groups.
      * @return Pointer to the created separator (so callers can show/hide it).
@@ -102,6 +93,20 @@ protected:
     static constexpr int PADDING_LEFT = 2;
     static constexpr int PADDING_RIGHT = 6;
     static constexpr int SEPARATOR_HEIGHT = 20;
+
+private:
+    void editColor(int index, const QString& dialogTitle);
+    void editWidth(int index, const QString& dialogTitle);
+
+    ToolChoice* m_own = nullptr;  ///< While there is no view
+    QPointer<ToolChoice> m_choice;
+    QMetaObject::Connection m_choiceChanged;
+
+    ColorPresetButton* m_colorButtons[PRESETS] = {};
+    ThicknessPresetButton* m_widthButtons[PRESETS] = {};
+    bool m_widthsVisible = true;
+    Kit m_colorKit = Kit::Pen;
+    Kit m_widthKit = Kit::Pen;
 };
 
 #endif // SUBTOOLBAR_H

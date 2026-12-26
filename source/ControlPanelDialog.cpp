@@ -1,10 +1,11 @@
-#include "core/AutoSave.h"
-#include "core/StorageCare.h"
 #include "ControlPanelDialog.h"
-#include "MainWindow.h"
+#include "app/Ocr.h"
 #include "core/Page.h"
 #include "core/ShortcutManager.h"
 #include "core/DocumentViewport.h"
+#include "core/StorageCare.h"
+#include "ui/SplitViewManager.h"
+#include "ui/dialogs/KeyCaptureDialog.h"
 #include "viewport/CanvasChoice.h"
 
 #include <QVBoxLayout>
@@ -163,8 +164,8 @@ QList<LanguageEntry> discoverAvailableLanguages(const QString& savedOverrideCode
 
 } // namespace
 
-ControlPanelDialog::ControlPanelDialog(MainWindow *mainWindow, QWidget *parent)
-    : QDialog(parent), mainWindowRef(mainWindow) {
+ControlPanelDialog::ControlPanelDialog(const Ocr* ocr, const DocumentViewport* view, QWidget *parent)
+    : QDialog(parent), m_ocr(ocr), m_view(view) {
 
     setWindowTitle(tr("Settings"));
     resize(450, 400);
@@ -266,13 +267,8 @@ void ControlPanelDialog::done(int result)
 
 void ControlPanelDialog::loadSettings()
 {
-    QSettings settings("SpeedyNote", "App");
-    
-    // Load page size setting
-    // Default: US Letter (816 × 1056 px at 96 DPI)
-    qreal defaultWidth = settings.value("page/width", 816).toReal();
-    qreal defaultHeight = settings.value("page/height", 1056).toReal();
-    QSizeF savedSize(defaultWidth, defaultHeight);
+    const Settings::Paper paper = Settings::paper(palette().color(QPalette::Window).lightness() < 128);
+    const QSizeF savedSize = paper.size;
     
     // Find the matching preset (or default to US Letter if no match)
     int pageSizeIndex = 5;  // Default: US Letter (index 5)
@@ -288,42 +284,37 @@ void ControlPanelDialog::loadSettings()
     onPageSizePresetChanged(pageSizeIndex);
     
     // Load background settings
-    // Default: Grid (enum value 3)
-    int bgType = settings.value("background/type", static_cast<int>(Page::BackgroundType::Grid)).toInt();
-    int comboIndex = styleCombo->findData(bgType);
+    int comboIndex = styleCombo->findData(paper.type);
     if (comboIndex >= 0) {
         styleCombo->setCurrentIndex(comboIndex);
     }
     
-    // Dark-mode-aware fallback colours for background and grid
-    bool darkMode = palette().color(QPalette::Window).lightness() < 128;
-    QString defaultBg    = darkMode ? "#2b2b2b" : "#ffffff";
-    QString defaultGrid  = darkMode ? "#404040" : "#c8c8c8";
-    
-    selectedBgColor = QColor(settings.value("background/color", defaultBg).toString());
+    selectedBgColor = paper.color;
     bgColorButton->setStyleSheet(QString("background-color: %1").arg(selectedBgColor.name()));
     
-    selectedGridColor = QColor(settings.value("background/gridColor", defaultGrid).toString());
+    selectedGridColor = paper.gridColor;
     gridColorButton->setStyleSheet(QString("background-color: %1").arg(selectedGridColor.name()));
     
-    gridSpacingSpin->setValue(settings.value("background/gridSpacing", 32).toInt());
-    lineSpacingSpin->setValue(settings.value("background/lineSpacing", 32).toInt());
+    gridSpacingSpin->setValue(paper.gridSpacing);
+    lineSpacingSpin->setValue(paper.lineSpacing);
+    m_paper = chosenPaper();
     
     // Load theme settings
-    if (mainWindowRef) {
-        useCustomAccentCheckbox->setChecked(mainWindowRef->isUsingCustomAccentColor());
-        selectedAccentColor = mainWindowRef->getCustomAccentColor();
-        accentColorButton->setStyleSheet(QString("background-color: %1").arg(selectedAccentColor.name()));
-        accentColorButton->setEnabled(useCustomAccentCheckbox->isChecked());
+    useCustomAccentCheckbox->setChecked(Settings::get(Option::useCustomAccentColor));
+    selectedAccentColor = QColor(Settings::get(Option::customAccentColor));
+    if (!selectedAccentColor.isValid()) {
+        selectedAccentColor = QColor(Option::customAccentColor.fallback);
     }
+    accentColorButton->setStyleSheet(QString("background-color: %1").arg(selectedAccentColor.name()));
+    accentColorButton->setEnabled(useCustomAccentCheckbox->isChecked());
     
     // Load PDF dark mode setting (defaults to true)
-    pdfDarkModeCheckbox->setChecked(settings.value("display/pdfDarkMode", true).toBool());
-    skipImageMaskingCheckbox->setChecked(settings.value("display/skipImageMasking", false).toBool());
+    pdfDarkModeCheckbox->setChecked(Settings::get(Option::pdfDarkMode));
+    skipImageMaskingCheckbox->setChecked(Settings::get(Option::skipImageMasking));
     
     // Load language settings
-    bool useSystemLang = settings.value("useSystemLanguage", true).toBool();
-    QString overrideLang = settings.value("languageOverride", "en").toString();
+    const bool useSystemLang = Settings::get(Option::useSystemLanguage);
+    const QString overrideLang = Settings::get(Option::language);
     
     useSystemLanguageCheckbox->setChecked(useSystemLang);
     languageCombo->setEnabled(!useSystemLang);
@@ -338,634 +329,51 @@ void ControlPanelDialog::loadSettings()
 
 void ControlPanelDialog::applyChanges()
 {
-    if (!mainWindowRef) return;
-    
-    QSettings settings("SpeedyNote", "App");
-    
-    AutoSave::setOn(autoSaveCheck->isChecked());
-    
-    // Apply page size settings to QSettings (for new documents only)
-    QSizeF selectedPageSize = pageSizeCombo->currentData().toSizeF();
-    settings.setValue("page/width", selectedPageSize.width());
-    settings.setValue("page/height", selectedPageSize.height());
-    // Note: Page size is NOT applied to current document - only affects new documents
-    
-    // Apply background settings to QSettings (for new documents)
-    // Use the data value (enum value), not the combo index
-    int bgTypeValue = styleCombo->currentData().toInt();
-    settings.setValue("background/type", bgTypeValue);
-    settings.setValue("background/color", selectedBgColor.name());
-    settings.setValue("background/gridColor", selectedGridColor.name());
-    settings.setValue("background/gridSpacing", gridSpacingSpin->value());
-    settings.setValue("background/lineSpacing", lineSpacingSpin->value());
-    
-    // Apply background settings to current document (if any)
-    mainWindowRef->applyBackgroundSettings(
-        static_cast<Page::BackgroundType>(bgTypeValue),
-        selectedBgColor,
-        selectedGridColor,
-        gridSpacingSpin->value(),
-        lineSpacingSpin->value()
-    );
-    
-    // Apply theme settings
-    mainWindowRef->setUseCustomAccentColor(useCustomAccentCheckbox->isChecked());
-    if (selectedAccentColor.isValid()) {
-        mainWindowRef->setCustomAccentColor(selectedAccentColor);
-    }
-    
-    // Apply PDF dark mode settings
-    bool pdfDarkMode = pdfDarkModeCheckbox->isChecked();
-    settings.setValue("display/pdfDarkMode", pdfDarkMode);
-    mainWindowRef->setPdfDarkModeEnabled(pdfDarkMode);
+    const Settings::Together together;
 
-    bool skipMasking = skipImageMaskingCheckbox->isChecked();
-    settings.setValue("display/skipImageMasking", skipMasking);
-    mainWindowRef->setSkipImageMasking(skipMasking);
-    
-    // Apply tools settings
-    // Note: "minimum stroke width" has moved to per-preset state on each Pen
-    // thickness preset (see PenSubToolbar / ThicknessEditDialog).  The legacy
-    // tools/minStrokeWidth key remains on disk only as a one-shot migration
-    // seed for PenSubToolbar::loadFromSettings.
-    qreal wheelSpeed = wheelScrollSpeedSpin->value();
-    settings.setValue("tools/wheelScrollSpeed", wheelSpeed);
-    DocumentViewport::setWheelScrollSpeed(wheelSpeed);
+    Settings::set(Option::autoSave, autoSaveCheck->isChecked());
 
-    if (panOutsidePagesCheck) {
-        bool panOutsidePages = panOutsidePagesCheck->isChecked();
-        settings.setValue("tools/panOutsidePages", panOutsidePages);
-        DocumentViewport::setPanOutsidePagesEnabled(panOutsidePages);
+    // Left alone, colors nobody has chosen go on following dark mode.
+    const Settings::Paper paper = chosenPaper();
+    if (!(paper == m_paper)) {
+        const bool onlySize = [&] {
+            Settings::Paper other = paper;
+            other.size = m_paper.size;
+            return other == m_paper;
+        }();
+        Settings::setPaper(paper);
+        m_paper = paper;
+        if (!onlySize) {
+            emit paperChanged(paper);
+        }
     }
 
-    if (eraserUndoGroupingCombo) {
-        const int grouping = eraserUndoGroupingCombo->currentIndex();
-        settings.setValue("tools/eraserUndoGrouping", grouping);
-        DocumentViewport::setEraserUndoGrouping(
-            grouping == 1 ? DocumentViewport::EraserUndoGrouping::PerStroke
-                          : DocumentViewport::EraserUndoGrouping::PerGesture);
-    }
+    Settings::set(Option::useCustomAccentColor, useCustomAccentCheckbox->isChecked());
+    Settings::set(Option::customAccentColor, selectedAccentColor.name());
+    Settings::set(Option::pdfDarkMode, pdfDarkModeCheckbox->isChecked());
+    Settings::set(Option::skipImageMasking, skipImageMaskingCheckbox->isChecked());
 
+    Settings::set(Option::wheelScrollSpeed, wheelScrollSpeedSpin->value());
+    Settings::set(Option::panOutsidePages, panOutsidePagesCheck->isChecked());
+    Settings::set(Option::eraserUndoGrouping, eraserUndoGroupingCombo->currentIndex());
     if (canvasRendererCombo) {
-        const auto renderer =
-            static_cast<CanvasChoice::Setting>(canvasRendererCombo->currentData().toInt());
-        if (renderer != CanvasChoice::setting()) {
-            CanvasChoice::setSetting(renderer);
-        }
-    }
-    if (canvasRateCombo) {
-        const auto rate = static_cast<CanvasChoice::Rate>(canvasRateCombo->currentData().toInt());
-        if (rate != CanvasChoice::rateSetting()) {
-            CanvasChoice::setRateSetting(rate);
-        }
+        Settings::set(Option::canvasRenderer, canvasRendererCombo->currentData().toString());
+        Settings::set(Option::canvasFrameRate, canvasRateCombo->currentData().toString());
     }
 
-    if (ocrCjkGridModeCheck)
-        settings.setValue("ocrCjkGridMode", ocrCjkGridModeCheck->isChecked());
-
-    // Apply language settings
-    settings.setValue("useSystemLanguage", useSystemLanguageCheckbox->isChecked());
+    Settings::set(Option::useSystemLanguage, useSystemLanguageCheckbox->isChecked());
     if (!useSystemLanguageCheckbox->isChecked()) {
-        QString selectedLang = languageCombo->currentData().toString();
-        settings.setValue("languageOverride", selectedLang);
+        Settings::set(Option::language, languageCombo->currentData().toString());
     }
-
-    // Apply OCR language setting
-    if (ocrLanguageCombo)
-        settings.setValue("ocrLanguage", ocrLanguageCombo->currentData().toString());
+    Settings::set(Option::ocrLanguage, ocrLanguageCombo->currentData().toString());
+    Settings::set(Option::ocrCjkGridMode, ocrCjkGridModeCheck->isChecked());
 }
 
-/*
-void ControlPanelDialog::createBackgroundTab() {
-    backgroundTab = new QWidget(this);
-
-    QLabel *styleLabel = new QLabel(tr("Background Style:"));
-    styleCombo = new QComboBox();
-    styleCombo->addItem(tr("None"), static_cast<int>(BackgroundStyle::None));
-    styleCombo->addItem(tr("Grid"), static_cast<int>(BackgroundStyle::Grid));
-    styleCombo->addItem(tr("Lines"), static_cast<int>(BackgroundStyle::Lines));
-
-    QLabel *colorLabel = new QLabel(tr("Background Color:"));
-    colorButton = new QPushButton();
-    connect(colorButton, &QPushButton::clicked, this, &ControlPanelDialog::chooseColor);
-
-    QLabel *densityLabel = new QLabel(tr("Density:"));
-    densitySpin = new QSpinBox();
-    densitySpin->setRange(10, 200);
-    densitySpin->setSuffix(" px");
-    densitySpin->setSingleStep(5);
-    
-    // PDF inversion checkbox
-    pdfInversionCheckbox = new QCheckBox(tr("Invert PDF Colors (Dark Mode)"), this);
-    QLabel *pdfInversionNote = new QLabel(tr("Inverts PDF colors for better readability in dark mode. Useful for PDFs with light backgrounds."), this);
-    pdfInversionNote->setWordWrap(true);
-    pdfInversionNote->setStyleSheet("color: gray; font-size: 10px;");
-
-    QGridLayout *layout = new QGridLayout(backgroundTab);
-    layout->addWidget(styleLabel, 0, 0);
-    layout->addWidget(styleCombo, 0, 1);
-    layout->addWidget(colorLabel, 1, 0);
-    layout->addWidget(colorButton, 1, 1);
-    layout->addWidget(densityLabel, 2, 0);
-    layout->addWidget(densitySpin, 2, 1);
-    layout->addWidget(pdfInversionCheckbox, 3, 0, 1, 2);
-    layout->addWidget(pdfInversionNote, 4, 0, 1, 2);
-    // layout->setColumnStretch(1, 1); // Stretch the second column
-    layout->setRowStretch(5, 1); // Stretch the last row
+Settings::Paper ControlPanelDialog::chosenPaper() const
+{
+    return {pageSizeCombo->currentData().toSizeF(), styleCombo->currentData().toInt(),
+            selectedBgColor, selectedGridColor, gridSpacingSpin->value(), lineSpacingSpin->value()};
 }
-
-void ControlPanelDialog::chooseColor() {
-    QColor chosen = QColorDialog::getColor(selectedColor, this, tr("Select Background Color"));
-    if (chosen.isValid()) {
-        selectedColor = chosen;
-        colorButton->setStyleSheet(QString("background-color: %1").arg(selectedColor.name()));
-    }
-}
-*/
-
-/*
-void ControlPanelDialog::applyChanges() {
-    if (!canvas) return;
-
-    BackgroundStyle style = static_cast<BackgroundStyle>(
-        styleCombo->currentData().toInt()
-    );
-
-    canvas->setBackgroundStyle(style);
-    canvas->setBackgroundColor(selectedColor);
-    canvas->setBackgroundDensity(densitySpin->value());
-    canvas->setPdfInversionEnabled(pdfInversionCheckbox->isChecked());
-    canvas->update();
-    canvas->saveBackgroundMetadata();
-
-    // ✅ Save these settings as defaults for new tabs
-    if (mainWindowRef) {
-        mainWindowRef->saveDefaultBackgroundSettings(style, selectedColor, densitySpin->value());
-    }
-
-    // ✅ Apply button mappings back to MainWindow with internal keys
-    if (mainWindowRef) {
-        for (const QString &buttonKey : holdMappingCombos.keys()) {
-            QString displayString = holdMappingCombos[buttonKey]->currentText();
-            QString internalKey = ButtonMappingHelper::displayToInternalKey(displayString, true);  // true = isDialMode
-            mainWindowRef->setHoldMapping(buttonKey, internalKey);
-        }
-        for (const QString &buttonKey : pressMappingCombos.keys()) {
-            QString displayString = pressMappingCombos[buttonKey]->currentText();
-            QString internalKey = ButtonMappingHelper::displayToInternalKey(displayString, false);  // false = isAction
-            mainWindowRef->setPressMapping(buttonKey, internalKey);
-        }
-
-        // ✅ Save to persistent settings
-        mainWindowRef->saveButtonMappings();
-        
-        // ✅ Apply theme settings
-        mainWindowRef->setUseCustomAccentColor(useCustomAccentCheckbox->isChecked());
-        if (selectedAccentColor.isValid()) {
-            mainWindowRef->setCustomAccentColor(selectedAccentColor);
-        }
-        
-        // ✅ Apply color palette setting
-        mainWindowRef->setUseBrighterPalette(useBrighterPaletteCheckbox->isChecked());
-        
-        // ✅ Apply mouse dial mappings
-        for (const QString &combination : mouseDialMappingCombos.keys()) {
-            QString displayString = mouseDialMappingCombos[combination]->currentText();
-            QString internalKey = ButtonMappingHelper::displayToInternalKey(displayString, true); // true = isDialMode
-            mainWindowRef->setMouseDialMapping(combination, internalKey);
-        }
-        
-        // ✅ Apply language settings
-        QSettings settings("SpeedyNote", "App");
-        settings.setValue("useSystemLanguage", useSystemLanguageCheckbox->isChecked());
-        if (!useSystemLanguageCheckbox->isChecked()) {
-            QString selectedLang = languageCombo->currentData().toString();
-            settings.setValue("languageOverride", selectedLang);
-        }
-    }
-}
-*/
-
-/*
-void ControlPanelDialog::loadFromCanvas() {
-    styleCombo->setCurrentIndex(static_cast<int>(canvas->getBackgroundStyle()));
-    densitySpin->setValue(canvas->getBackgroundDensity());
-    selectedColor = canvas->getBackgroundColor();
-    pdfInversionCheckbox->setChecked(canvas->isPdfInversionEnabled());
-
-    colorButton->setStyleSheet(QString("background-color: %1").arg(selectedColor.name()));
-
-    if (mainWindowRef) {
-        for (const QString &buttonKey : holdMappingCombos.keys()) {
-            QString internalKey = mainWindowRef->getHoldMapping(buttonKey);
-            QString displayString = ButtonMappingHelper::internalKeyToDisplay(internalKey, true);  // true = isDialMode
-            int index = holdMappingCombos[buttonKey]->findText(displayString);
-            if (index >= 0) holdMappingCombos[buttonKey]->setCurrentIndex(index);
-        }
-
-        for (const QString &buttonKey : pressMappingCombos.keys()) {
-            QString internalKey = mainWindowRef->getPressMapping(buttonKey);
-            QString displayString = ButtonMappingHelper::internalKeyToDisplay(internalKey, false);  // false = isAction
-            int index = pressMappingCombos[buttonKey]->findText(displayString);
-            if (index >= 0) pressMappingCombos[buttonKey]->setCurrentIndex(index);
-        }
-        
-        // Load theme settings
-        useCustomAccentCheckbox->setChecked(mainWindowRef->isUsingCustomAccentColor());
-        
-        // Get the stored custom accent color
-        selectedAccentColor = mainWindowRef->getCustomAccentColor();
-        
-        accentColorButton->setStyleSheet(QString("background-color: %1").arg(selectedAccentColor.name()));
-        accentColorButton->setEnabled(useCustomAccentCheckbox->isChecked());
-        
-        // Load color palette setting
-        useBrighterPaletteCheckbox->setChecked(mainWindowRef->isUsingBrighterPalette());
-        
-        // Load mouse dial mappings
-        for (const QString &combination : mouseDialMappingCombos.keys()) {
-            QString internalKey = mainWindowRef->getMouseDialMapping(combination);
-            QString displayString = ButtonMappingHelper::internalKeyToDisplay(internalKey, true); // true = isDialMode
-            int index = mouseDialMappingCombos[combination]->findText(displayString);
-            if (index >= 0) mouseDialMappingCombos[combination]->setCurrentIndex(index);
-        }
-    }
-}
-*/
-/*
-void ControlPanelDialog::createPerformanceTab() {
-    performanceTab = new QWidget();
-    QVBoxLayout *layout = new QVBoxLayout(performanceTab);
-
-    QCheckBox *previewToggle = new QCheckBox(tr("Enable Low-Resolution PDF Previews"));
-    previewToggle->setChecked(mainWindowRef->isLowResPreviewEnabled());
-
-    connect(previewToggle, &QCheckBox::toggled, mainWindowRef, &MainWindow::setLowResPreviewEnabled);
-
-    QLabel *note = new QLabel(tr("Disabling this may improve dial smoothness on low-end devices."));
-    note->setWordWrap(true);
-    note->setStyleSheet("color: gray; font-size: 10px;");
-
-    QLabel *dpiLabel = new QLabel(tr("PDF Rendering DPI:"));
-    QComboBox *dpiSelector = new QComboBox();
-    dpiSelector->addItems({"96", "120", "144", "168", "192"});
-    dpiSelector->setCurrentText(QString::number(mainWindowRef->getPdfDPI()));
-
-    connect(dpiSelector, &QComboBox::currentTextChanged, this, [=](const QString &value) {
-        mainWindowRef->setPdfDPI(value.toInt());
-    });
-
-    QLabel *notePDF = new QLabel(tr("Adjust how the PDF is rendered. Higher DPI means better quality but slower performance. DO NOT CHANGE THIS OPTION WHEN MULTIPLE TABS ARE OPEN. THIS MAY LEAD TO UNDEFINED BEHAVIOR!"));
-    notePDF->setWordWrap(true);
-    notePDF->setStyleSheet("color: gray; font-size: 10px;");
-    
-    // Wayland DPI scale override
-    QLabel *waylandDpiLabel = new QLabel(tr("Wayland DPI Scale Override:"));
-    waylandDpiScaleSpinBox = new QDoubleSpinBox();
-    waylandDpiScaleSpinBox->setRange(0.0, 3.0);  // Start at 0.0 to allow "Auto" as separate option
-    waylandDpiScaleSpinBox->setSingleStep(0.05);
-    waylandDpiScaleSpinBox->setDecimals(2);
-    waylandDpiScaleSpinBox->setSpecialValueText(tr("Auto"));  // 0.0 = Auto
-    
-    QSettings settings;
-    qreal savedScale = settings.value("display/waylandDpiScale", 0.0).toReal();
-    waylandDpiScaleSpinBox->setValue(savedScale);
-    
-    connect(waylandDpiScaleSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [](double value) {
-        QSettings settings;
-        settings.setValue("display/waylandDpiScale", value);
-    });
-    
-    QLabel *noteWaylandDpi = new QLabel(tr("Wayland DPI scale override. Auto = system default, 1.00 = 100%, 1.50 = 150%, 2.00 = 200%. Only affects Wayland. Requires restart."));
-    noteWaylandDpi->setWordWrap(true);
-    noteWaylandDpi->setStyleSheet("color: gray; font-size: 10px;");
-
-    layout->addWidget(previewToggle);
-    layout->addWidget(note);
-    layout->addWidget(dpiLabel);
-    layout->addWidget(dpiSelector);
-    layout->addWidget(notePDF);
-    layout->addWidget(waylandDpiLabel);
-    layout->addWidget(waylandDpiScaleSpinBox);
-    layout->addWidget(noteWaylandDpi);
-
-    layout->addStretch();
-
-    // return performanceTab;
-}
-*/
-/*
-void ControlPanelDialog::createToolbarTab(){
-    toolbarTab = new QWidget(this);
-    QVBoxLayout *toolbarLayout = new QVBoxLayout(toolbarTab);
-
-    // ✅ Checkbox to show/hide benchmark controls
-    QCheckBox *benchmarkVisibilityCheckbox = new QCheckBox(tr("Show Benchmark Controls"), toolbarTab);
-    benchmarkVisibilityCheckbox->setChecked(mainWindowRef->areBenchmarkControlsVisible());
-    toolbarLayout->addWidget(benchmarkVisibilityCheckbox);
-    QLabel *benchmarkNote = new QLabel(tr("This will show/hide the benchmark controls on the toolbar. Press the clock button to start/stop the benchmark."));
-    benchmarkNote->setWordWrap(true);
-    benchmarkNote->setStyleSheet("color: gray; font-size: 10px;");
-    toolbarLayout->addWidget(benchmarkNote);
-
-#ifdef Q_OS_LINUX
-    // Palm rejection settings (Linux only - Windows has built-in palm rejection)
-    toolbarLayout->addSpacing(15);
-    
-    QLabel *palmRejectionSectionLabel = new QLabel(tr("Palm Rejection (Linux Only)"), toolbarTab);
-    palmRejectionSectionLabel->setStyleSheet("font-weight: bold; margin-top: 10px;");
-    toolbarLayout->addWidget(palmRejectionSectionLabel);
-    
-    palmRejectionCheckbox = new QCheckBox(tr("Disable touch gestures when stylus is active"), toolbarTab);
-    palmRejectionCheckbox->setChecked(mainWindowRef->isPalmRejectionEnabled());
-    toolbarLayout->addWidget(palmRejectionCheckbox);
-    
-    QHBoxLayout *palmDelayLayout = new QHBoxLayout();
-    QLabel *palmDelayLabel = new QLabel(tr("Restore delay:"), toolbarTab);
-    palmRejectionDelaySpinBox = new QSpinBox(toolbarTab);
-    palmRejectionDelaySpinBox->setRange(0, 5000);
-    palmRejectionDelaySpinBox->setSingleStep(100);
-    palmRejectionDelaySpinBox->setSuffix(" ms");
-    palmRejectionDelaySpinBox->setValue(mainWindowRef->getPalmRejectionDelay());
-    palmRejectionDelaySpinBox->setEnabled(palmRejectionCheckbox->isChecked());
-    palmDelayLayout->addWidget(palmDelayLabel);
-    palmDelayLayout->addWidget(palmRejectionDelaySpinBox);
-    palmDelayLayout->addStretch();
-    toolbarLayout->addLayout(palmDelayLayout);
-    
-    QLabel *palmRejectionNote = new QLabel(tr("When enabled, touch gestures are temporarily disabled while the stylus is hovering or touching the screen. "
-                                              "After the stylus leaves, touch gestures are restored after the specified delay. "
-                                              "This helps prevent accidental palm touches while writing."), toolbarTab);
-    palmRejectionNote->setWordWrap(true);
-    palmRejectionNote->setStyleSheet("color: gray; font-size: 10px;");
-    toolbarLayout->addWidget(palmRejectionNote);
-    
-    // Connect checkbox to enable/disable delay spinbox
-    connect(palmRejectionCheckbox, &QCheckBox::toggled, palmRejectionDelaySpinBox, &QSpinBox::setEnabled);
-    
-    // Apply settings immediately when changed
-    connect(palmRejectionCheckbox, &QCheckBox::toggled, this, [this](bool checked) {
-        mainWindowRef->setPalmRejectionEnabled(checked);
-    });
-    
-    connect(palmRejectionDelaySpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
-        mainWindowRef->setPalmRejectionDelay(value);
-    });
-#endif
-
-    // Stylus Side Button Mapping
-    toolbarLayout->addSpacing(15);
-    
-    QLabel *stylusSectionLabel = new QLabel(tr("Stylus Side Buttons"), toolbarTab);
-    stylusSectionLabel->setStyleSheet("font-weight: bold; margin-top: 10px;");
-    toolbarLayout->addWidget(stylusSectionLabel);
-    
-    // Action options for stylus buttons
-    QStringList stylusActionOptions = {
-        tr("None"),
-        tr("Hold Straight Line"),
-        tr("Hold Lasso"),
-        tr("Hold Eraser"),
-        tr("Hold Text Selection")
-    };
-    
-    // Button A row
-    QHBoxLayout *buttonALayout = new QHBoxLayout();
-    QString buttonAQtName = (mainWindowRef->getStylusButtonAQt() == Qt::MiddleButton) ? tr("Middle") : tr("Right");
-    stylusButtonALabel = new QLabel(tr("Button A (%1):").arg(buttonAQtName), toolbarTab);
-    stylusButtonALabel->setMinimumWidth(100);
-    buttonALayout->addWidget(stylusButtonALabel);
-    
-    stylusButtonACombo = new QComboBox(toolbarTab);
-    stylusButtonACombo->addItems(stylusActionOptions);
-    stylusButtonACombo->setCurrentIndex(static_cast<int>(mainWindowRef->getStylusButtonAAction()));
-    buttonALayout->addWidget(stylusButtonACombo);
-    
-    detectButtonAButton = new QPushButton(tr("Detect"), toolbarTab);
-    detectButtonAButton->setFixedWidth(70);
-    buttonALayout->addWidget(detectButtonAButton);
-    buttonALayout->addStretch();
-    toolbarLayout->addLayout(buttonALayout);
-    
-    // Button B row
-    QHBoxLayout *buttonBLayout = new QHBoxLayout();
-    QString buttonBQtName = (mainWindowRef->getStylusButtonBQt() == Qt::MiddleButton) ? tr("Middle") : tr("Right");
-    stylusButtonBLabel = new QLabel(tr("Button B (%1):").arg(buttonBQtName), toolbarTab);
-    stylusButtonBLabel->setMinimumWidth(100);
-    buttonBLayout->addWidget(stylusButtonBLabel);
-    
-    stylusButtonBCombo = new QComboBox(toolbarTab);
-    stylusButtonBCombo->addItems(stylusActionOptions);
-    stylusButtonBCombo->setCurrentIndex(static_cast<int>(mainWindowRef->getStylusButtonBAction()));
-    buttonBLayout->addWidget(stylusButtonBCombo);
-    
-    detectButtonBButton = new QPushButton(tr("Detect"), toolbarTab);
-    detectButtonBButton->setFixedWidth(70);
-    buttonBLayout->addWidget(detectButtonBButton);
-    buttonBLayout->addStretch();
-    toolbarLayout->addLayout(buttonBLayout);
-    
-    QLabel *stylusNote = new QLabel(tr("Map stylus side buttons to tools. Hold button to enable, release to disable. "
-                                       "Use 'Detect' to identify which physical button is which. "
-                                       "Button mapping may vary by tablet and driver configuration."), toolbarTab);
-    stylusNote->setWordWrap(true);
-    stylusNote->setStyleSheet("color: gray; font-size: 10px;");
-    toolbarLayout->addWidget(stylusNote);
-    
-    // Connect stylus button combos
-    connect(stylusButtonACombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        mainWindowRef->setStylusButtonAAction(static_cast<StylusButtonAction>(index));
-    });
-    
-    connect(stylusButtonBCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        mainWindowRef->setStylusButtonBAction(static_cast<StylusButtonAction>(index));
-    });
-    
-    // Connect detect buttons
-    connect(detectButtonAButton, &QPushButton::clicked, this, [this]() {
-        detectStylusButton(true);
-    });
-    
-    connect(detectButtonBButton, &QPushButton::clicked, this, [this]() {
-        detectStylusButton(false);
-    });
-
-    toolbarLayout->addStretch();
-    toolbarTab->setLayout(toolbarLayout);
-    tabWidget->addTab(toolbarTab, tr("Features"));
-
-
-    // Connect the checkbox
-    connect(benchmarkVisibilityCheckbox, &QCheckBox::toggled, mainWindowRef, &MainWindow::setBenchmarkControlsVisible);
-}
-*/
-/*
-void ControlPanelDialog::createButtonMappingTab() {
-    QWidget *buttonTab = new QWidget(this);
-    QVBoxLayout *layout = new QVBoxLayout(buttonTab);
-
-    QStringList buttonKeys = ButtonMappingHelper::getInternalButtonKeys();
-    QStringList buttonDisplayNames = ButtonMappingHelper::getTranslatedButtons();
-    QStringList dialModes = ButtonMappingHelper::getTranslatedDialModes();
-    QStringList actions = ButtonMappingHelper::getTranslatedActions();
-
-    for (int i = 0; i < buttonKeys.size(); ++i) {
-        const QString &buttonKey = buttonKeys[i];
-        const QString &buttonDisplayName = buttonDisplayNames[i];
-        
-        QHBoxLayout *h = new QHBoxLayout();
-        h->addWidget(new QLabel(buttonDisplayName));  // Use translated button name
-
-        QComboBox *holdCombo = new QComboBox();
-        holdCombo->addItems(dialModes);  // Add translated dial mode names
-        holdMappingCombos[buttonKey] = holdCombo;
-        h->addWidget(new QLabel(tr("Hold:")));
-        h->addWidget(holdCombo);
-
-        QComboBox *pressCombo = new QComboBox();
-        pressCombo->addItems(actions);  // Add translated action names
-        pressMappingCombos[buttonKey] = pressCombo;
-        h->addWidget(new QLabel(tr("Press:")));
-        h->addWidget(pressCombo);
-
-        layout->addLayout(h);
-    }
-
-    layout->addStretch();
-    buttonTab->setLayout(layout);
-    tabWidget->addTab(buttonTab, tr("Button Mapping"));
-}
-*/
-
-/*
-
-void ControlPanelDialog::createKeyboardMappingTab() {
-    keyboardTab = new QWidget(this);
-    QVBoxLayout *layout = new QVBoxLayout(keyboardTab);
-    
-    // Instructions
-    QLabel *instructionLabel = new QLabel(tr("Configure custom keyboard shortcuts for application actions:"), keyboardTab);
-    instructionLabel->setWordWrap(true);
-    layout->addWidget(instructionLabel);
-    
-    // Table to show current mappings
-    keyboardTable = new QTableWidget(0, 2, keyboardTab);
-    keyboardTable->setHorizontalHeaderLabels({tr("Key Sequence"), tr("Action")});
-    keyboardTable->horizontalHeader()->setStretchLastSection(true);
-    keyboardTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    keyboardTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    layout->addWidget(keyboardTable);
-    
-    // Buttons
-    QHBoxLayout *buttonLayout = new QHBoxLayout();
-    addKeyboardMappingButton = new QPushButton(tr("Add Mapping"), keyboardTab);
-    removeKeyboardMappingButton = new QPushButton(tr("Remove Mapping"), keyboardTab);
-    
-    buttonLayout->addWidget(addKeyboardMappingButton);
-    buttonLayout->addWidget(removeKeyboardMappingButton);
-    buttonLayout->addStretch();
-    
-    layout->addLayout(buttonLayout);
-    
-    // Connections
-    connect(addKeyboardMappingButton, &QPushButton::clicked, this, &ControlPanelDialog::addKeyboardMapping);
-    connect(removeKeyboardMappingButton, &QPushButton::clicked, this, &ControlPanelDialog::removeKeyboardMapping);
-    
-    // Load current mappings
-    if (mainWindowRef) {
-        QMap<QString, QString> mappings = mainWindowRef->getKeyboardMappings();
-        keyboardTable->setRowCount(mappings.size());
-        int row = 0;
-        for (auto it = mappings.begin(); it != mappings.end(); ++it) {
-            keyboardTable->setItem(row, 0, new QTableWidgetItem(it.key()));
-            QString displayAction = ButtonMappingHelper::internalKeyToDisplay(it.value(), false);
-            keyboardTable->setItem(row, 1, new QTableWidgetItem(displayAction));
-            row++;
-        }
-    }
-    
-    tabWidget->addTab(keyboardTab, tr("Keyboard Shortcuts"));
-}
-*/
-/*
-void ControlPanelDialog::createMouseDialTab() {
-    mouseDialTab = new QWidget(this);
-    QVBoxLayout *layout = new QVBoxLayout(mouseDialTab);
-    
-    // Instructions
-    QLabel *instructionLabel = new QLabel(tr("Configure mouse button combinations for dial control:"), mouseDialTab);
-    instructionLabel->setWordWrap(true);
-    layout->addWidget(instructionLabel);
-    
-    QLabel *usageLabel = new QLabel(tr("Hold mouse button combination for 0.5+ seconds, then use mouse wheel to control the dial."), mouseDialTab);
-    usageLabel->setWordWrap(true);
-    usageLabel->setStyleSheet("color: gray; font-size: 11px; margin-bottom: 15px;");
-    layout->addWidget(usageLabel);
-    
-    // Available combinations and their mappings
-    QStringList combinations = {
-        tr("Right Button"),
-        tr("Side Button 1"),  
-        tr("Side Button 2"),
-        tr("Right + Side 1"),
-        tr("Right + Side 2"),
-        tr("Side 1 + Side 2")
-    };
-    
-    QStringList internalCombinations = {
-        "Right",
-        "Side1",
-        "Side2", 
-        "Right+Side1",
-        "Right+Side2",
-        "Side1+Side2"
-    };
-    
-    QStringList dialModes = ButtonMappingHelper::getTranslatedDialModes();
-    
-    for (int i = 0; i < combinations.size(); ++i) {
-        const QString &combination = combinations[i];
-        const QString &internalCombination = internalCombinations[i];
-        
-        QHBoxLayout *h = new QHBoxLayout();
-        
-        QLabel *label = new QLabel(combination + ":", mouseDialTab);
-        label->setMinimumWidth(120);
-        h->addWidget(label);
-        
-        QComboBox *combo = new QComboBox(mouseDialTab);
-        combo->addItems(dialModes);
-        mouseDialMappingCombos[internalCombination] = combo;
-        h->addWidget(combo);
-        
-        h->addStretch(); // Push everything to the left
-        layout->addLayout(h);
-    }
-    
-    // Add some spacing
-    layout->addSpacing(20);
-    
-    // Step size information
-    QLabel *stepLabel = new QLabel(tr("Mouse wheel step sizes per dial mode:"), mouseDialTab);
-    stepLabel->setStyleSheet("font-weight: bold;");
-    layout->addWidget(stepLabel);
-    
-    QLabel *stepInfo = new QLabel(
-        tr("• Page Switching: 45° per wheel step (8 pages per rotation)\n"
-           "• Color Presets: 60° per wheel step (6 presets per rotation)\n" 
-           "• Zoom Control: 30° per wheel step (12 steps per rotation)\n"
-           "• Thickness: 20° per wheel step (18 steps per rotation)\n"
-           "• Tool Switching: 120° per wheel step (3 tools per rotation)\n"
-           "• Pan & Scroll: 15° per wheel step (24 steps per rotation)"), mouseDialTab);
-    stepInfo->setWordWrap(true);
-    stepInfo->setStyleSheet("color: gray; font-size: 10px; margin: 5px 0px 15px 15px;");
-    layout->addWidget(stepInfo);
-    
-    layout->addStretch();
-    
-    tabWidget->addTab(mouseDialTab, tr("Mouse Dial Control"));
-}
-*/
 
 void ControlPanelDialog::createBackgroundTab() {
     backgroundTab = new QWidget(this);
@@ -1138,8 +546,6 @@ void ControlPanelDialog::createToolsTab()
     toolsTab = new QWidget(this);
     QVBoxLayout *layout = new QVBoxLayout(toolsTab);
 
-    QSettings settings("SpeedyNote", "App");
-
     // The old global "Minimum stroke width" row has moved to the Pen
     // thickness-preset editor (each preset owns its own min width now).
 
@@ -1152,7 +558,7 @@ void ControlPanelDialog::createToolsTab()
     wheelScrollSpeedSpin->setSingleStep(5.0);
     wheelScrollSpeedSpin->setDecimals(1);
     wheelScrollSpeedSpin->setSuffix(tr(" px"));
-    wheelScrollSpeedSpin->setValue(settings.value("tools/wheelScrollSpeed", 40.0).toDouble());
+    wheelScrollSpeedSpin->setValue(Settings::get(Option::wheelScrollSpeed));
 
     panLayout->addRow(tr("Mouse wheel scroll speed:"), wheelScrollSpeedSpin);
 
@@ -1168,7 +574,7 @@ void ControlPanelDialog::createToolsTab()
     panOutsidePagesCheck = new QCheckBox(
         tr("Pan the view by dragging the empty space around pages"), panGroup);
     panOutsidePagesCheck->setChecked(
-        settings.value("tools/panOutsidePages", true).toBool());
+        Settings::get(Option::panOutsidePages));
     panLayout->addRow(panOutsidePagesCheck);
 
     QLabel *offPagePanHint = new QLabel(
@@ -1194,7 +600,7 @@ void ControlPanelDialog::createToolsTab()
     eraserUndoGroupingCombo->addItem(
         tr("One step per stroke"), 1);       // EraserUndoGrouping::PerStroke
     eraserUndoGroupingCombo->setCurrentIndex(
-        settings.value("tools/eraserUndoGrouping", 0).toInt() == 1 ? 1 : 0);
+        Settings::get(Option::eraserUndoGrouping) == 1 ? 1 : 0);
     eraserLayout->addRow(tr("Undo for the stroke eraser:"), eraserUndoGroupingCombo);
 
     QLabel *eraserUndoHint = new QLabel(
@@ -1216,28 +622,24 @@ void ControlPanelDialog::createToolsTab()
         QFormLayout *canvasLayout = new QFormLayout(canvasGroup);
 
         canvasRendererCombo = new QComboBox(canvasGroup);
-        using Setting = CanvasChoice::Setting;
-        canvasRendererCombo->addItem(tr("Automatic"), int(Setting::Auto));
-        canvasRendererCombo->addItem(tr("Graphics processor (GPU)"), int(Setting::Gpu));
-        canvasRendererCombo->addItem(tr("Main processor (CPU)"), int(Setting::Cpu));
+        canvasRendererCombo->addItem(tr("Automatic"), QStringLiteral("auto"));
+        canvasRendererCombo->addItem(tr("Graphics processor (GPU)"), QStringLiteral("gpu"));
+        canvasRendererCombo->addItem(tr("Main processor (CPU)"), QStringLiteral("cpu"));
         canvasRendererCombo->setCurrentIndex(
-            canvasRendererCombo->findData(int(CanvasChoice::setting())));
+            qMax(0, canvasRendererCombo->findData(Settings::get(Option::canvasRenderer))));
         canvasLayout->addRow(tr("Draw pages with:"), canvasRendererCombo);
 
         canvasRateCombo = new QComboBox(canvasGroup);
-        using Rate = CanvasChoice::Rate;
-        canvasRateCombo->addItem(tr("Automatic"), int(Rate::Auto));
-        canvasRateCombo->addItem(tr("Once per screen refresh"), int(Rate::Once));
-        canvasRateCombo->addItem(tr("Twice per screen refresh"), int(Rate::Twice));
+        canvasRateCombo->addItem(tr("Automatic"), QStringLiteral("auto"));
+        canvasRateCombo->addItem(tr("Once per screen refresh"), QStringLiteral("once"));
+        canvasRateCombo->addItem(tr("Twice per screen refresh"), QStringLiteral("twice"));
         canvasRateCombo->setCurrentIndex(
-            canvasRateCombo->findData(int(CanvasChoice::rateSetting())));
+            qMax(0, canvasRateCombo->findData(Settings::get(Option::canvasFrameRate))));
         canvasRateCombo->setEnabled(CanvasChoice::canPaintTwice());
         canvasLayout->addRow(tr("GPU drawing rate:"), canvasRateCombo);
 
-        const DocumentViewport *viewport =
-            mainWindowRef ? mainWindowRef->currentViewport() : nullptr;
         QLabel *canvasHint = new QLabel(canvasGroup);
-        const QString now = viewport ? tr("In use now: %1.").arg(viewport->canvasRendererName())
+        const QString now = m_view ? tr("In use now: %1.").arg(m_view->canvasRendererName())
                                      : QString();
         canvasHint->setText((now + QLatin1Char(' ')
                              + tr("The GPU is usually smoother; choose the CPU if pages look "
@@ -1266,7 +668,7 @@ void ControlPanelDialog::createToolsTab()
     QVBoxLayout *ocrLayout = new QVBoxLayout(ocrGroup);
 
     ocrCjkGridModeCheck = new QCheckBox(tr("CJK grid-cell mode (box-by-box character detection)"), ocrGroup);
-    ocrCjkGridModeCheck->setChecked(settings.value("ocrCjkGridMode", false).toBool());
+    ocrCjkGridModeCheck->setChecked(Settings::get(Option::ocrCjkGridMode));
     ocrLayout->addWidget(ocrCjkGridModeCheck);
 
     QLabel *ocrHint = new QLabel(
@@ -1414,10 +816,19 @@ void ControlPanelDialog::updateShortcutDisplay(QTreeWidgetItem* item, const QStr
     QString displayName = sm->displayNameForAction(actionId);
     QString currentShortcut = sm->shortcutForAction(actionId);
     QString defaultShortcut = sm->defaultShortcutForAction(actionId);
+    const QString mouse = sm->mouseForAction(actionId);
     bool isOverridden = sm->isUserOverridden(actionId);
     
+    QStringList current{currentShortcut, KeyCaptureDialog::mouseText(mouse)};
+    current.removeAll(QString());
+    QString text = current.join(QStringLiteral(", "));
+    if (!text.isEmpty() && sm->how(actionId) == ShortcutManager::How::Hold) {
+        text = tr("%1 (hold)").arg(text);
+    } else if (!text.isEmpty() && sm->how(actionId) == ShortcutManager::How::Switch) {
+        text = tr("%1 (switch)").arg(text);
+    }
     item->setText(0, displayName);
-    item->setText(1, currentShortcut);
+    item->setText(1, text);
     item->setText(2, defaultShortcut);
     
     // Highlight if overridden
@@ -1434,7 +845,7 @@ void ControlPanelDialog::updateShortcutDisplay(QTreeWidgetItem* item, const QStr
     }
     
     // Check for conflicts
-    QStringList conflicts = sm->findConflicts(currentShortcut, actionId);
+    QStringList conflicts = sm->findConflicts(currentShortcut, actionId) + sm->findMouseConflicts(mouse, actionId);
     if (!conflicts.isEmpty()) {
         item->setForeground(1, QColor("#e74c3c"));  // Red for conflict
         QString conflictNames;
@@ -1457,47 +868,40 @@ void ControlPanelDialog::onShortcutItemDoubleClicked(QTreeWidgetItem* item, int 
     QString actionId = item->data(0, Qt::UserRole).toString();
     if (actionId.isEmpty()) return;  // Category item
     
-    // Open key capture dialog
-    KeyCaptureDialog dialog(this);
+    KeyCaptureDialog dialog(actionId, this);
     dialog.setWindowTitle(tr("Capture Shortcut for: %1").arg(item->text(0)));
-    
-    if (dialog.exec() == QDialog::Accepted) {
-        QString newShortcut = dialog.getCapturedKeySequence();
-        if (!newShortcut.isEmpty()) {
-            ShortcutManager* sm = ShortcutManager::instance();
-            
-            // Check for conflicts
-            QStringList conflicts = sm->findConflicts(newShortcut, actionId);
-            if (!conflicts.isEmpty()) {
-                QString conflictNames;
-                for (const QString& conflictId : conflicts) {
-                    if (!conflictNames.isEmpty()) conflictNames += "\n";
-                    conflictNames += "• " + sm->displayNameForAction(conflictId);
-                }
-                
-                QMessageBox::StandardButton reply = QMessageBox::warning(
-                    this,
-                    tr("Shortcut Conflict"),
-                    tr("The shortcut '%1' is already used by:\n%2\n\nDo you want to use it anyway?")
-                        .arg(newShortcut)
-                        .arg(conflictNames),
-                    QMessageBox::Yes | QMessageBox::No,
-                    QMessageBox::No
-                );
-                
-                if (reply != QMessageBox::Yes) {
-                    return;
-                }
-            }
-            
-            // Set the new shortcut
-            sm->setUserShortcut(actionId, newShortcut);
-            sm->saveUserShortcuts();
-            
-            // Update display
-            updateShortcutDisplay(item, actionId);
-        }
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
     }
+
+    ShortcutManager* sm = ShortcutManager::instance();
+    const bool newKey = dialog.key() != sm->shortcutForAction(actionId);
+    const bool newMouse = dialog.mouse() != sm->mouseForAction(actionId);
+    const auto mayUse = [&](const QString& shortcut, const QStringList& conflicts) {
+        if (conflicts.isEmpty()) {
+            return true;
+        }
+        QStringList names;
+        for (const QString& conflictId : conflicts) {
+            names.append(QStringLiteral("• ") + sm->displayNameForAction(conflictId));
+        }
+        return QMessageBox::warning(this, tr("Shortcut Conflict"),
+                   tr("The shortcut '%1' is already used by:\n%2\n\nDo you want to use it anyway?")
+                       .arg(shortcut, names.join(QLatin1Char('\n'))),
+                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+    };
+    if ((newKey && !mayUse(dialog.key(), sm->findConflicts(dialog.key(), actionId)))
+        || (newMouse && !mayUse(KeyCaptureDialog::mouseText(dialog.mouse()),
+                                sm->findMouseConflicts(dialog.mouse(), actionId)))) {
+        return;
+    }
+    if (newKey) {
+        sm->setUserShortcut(actionId, dialog.key());
+    }
+    sm->setMouse(actionId, dialog.mouse());
+    sm->setHow(actionId, dialog.how());
+    sm->saveUserShortcuts();
+    updateShortcutDisplay(item, actionId);
 }
 
 void ControlPanelDialog::onEditShortcut()
@@ -1709,22 +1113,20 @@ void ControlPanelDialog::createThemeTab() {
     scrollBarNote->setStyleSheet("color: gray; font-size: 10px;");
     layout->addWidget(scrollBarNote);
 
-    if (mainWindowRef) {
-        vEdgeCombo->setCurrentIndex(mainWindowRef->scrollBarVerticalOnRight() ? 1 : 0);
-        hEdgeCombo->setCurrentIndex(mainWindowRef->scrollBarHorizontalOnBottom() ? 1 : 0);
-        pinScrollBarsCheckbox->setChecked(mainWindowRef->scrollBarsPinned());
-    }
+    vEdgeCombo->setCurrentIndex(Settings::get(Option::scrollBarVerticalEdge) == QLatin1String("Right") ? 1 : 0);
+    hEdgeCombo->setCurrentIndex(Settings::get(Option::scrollBarHorizontalEdge) == QLatin1String("Bottom") ? 1 : 0);
+    pinScrollBarsCheckbox->setChecked(
+        Settings::get(Option::scrollBarPinned, SplitViewManager::defaultScrollBarsPinned()));
 
-    // Apply live as the user changes the controls.
-    connect(vEdgeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        if (mainWindowRef) mainWindowRef->setScrollBarVerticalOnRight(index == 1);
+    // Right away, to see what it is like
+    connect(vEdgeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [](int index) {
+        Settings::set(Option::scrollBarVerticalEdge, index == 1 ? QStringLiteral("Right") : QStringLiteral("Left"));
     });
-    connect(hEdgeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        if (mainWindowRef) mainWindowRef->setScrollBarHorizontalOnBottom(index == 1);
+    connect(hEdgeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [](int index) {
+        Settings::set(Option::scrollBarHorizontalEdge, index == 1 ? QStringLiteral("Bottom") : QStringLiteral("Top"));
     });
-    connect(pinScrollBarsCheckbox, &QCheckBox::toggled, this, [this](bool checked) {
-        if (mainWindowRef) mainWindowRef->setScrollBarsPinned(checked);
-    });
+    connect(pinScrollBarsCheckbox, &QCheckBox::toggled, this,
+            [](bool checked) { Settings::set(Option::scrollBarPinned, checked); });
 
     layout->addStretch();
     
@@ -1739,80 +1141,6 @@ void ControlPanelDialog::chooseAccentColor() {
     }
 }
 
-/*
-void ControlPanelDialog::addKeyboardMapping() {
-    // Step 1: Capture key sequence
-    KeyCaptureDialog captureDialog(this);
-    if (captureDialog.exec() != QDialog::Accepted) {
-        return;
-    }
-    
-    QString keySequence = captureDialog.getCapturedKeySequence();
-    if (keySequence.isEmpty()) {
-        return;
-    }
-    
-    // Check if key sequence already exists
-    if (mainWindowRef && mainWindowRef->getKeyboardMappings().contains(keySequence)) {
-        QMessageBox::warning(this, tr("Key Already Mapped"), 
-            tr("The key sequence '%1' is already mapped. Please choose a different key combination.").arg(keySequence));
-        return;
-    }
-    
-    // Step 2: Choose action
-    QStringList actions = ButtonMappingHelper::getTranslatedActions();
-    bool ok;
-    QString selectedAction = QInputDialog::getItem(this, tr("Select Action"), 
-        tr("Choose the action to perform when '%1' is pressed:").arg(keySequence), 
-        actions, 0, false, &ok);
-    
-    if (!ok || selectedAction.isEmpty()) {
-        return;
-    }
-    
-    // Convert display name to internal key
-    QString internalKey = ButtonMappingHelper::displayToInternalKey(selectedAction, false);
-    
-    // Add the mapping
-    if (mainWindowRef) {
-        mainWindowRef->addKeyboardMapping(keySequence, internalKey);
-        
-        // Update table
-        int row = keyboardTable->rowCount();
-        keyboardTable->insertRow(row);
-        keyboardTable->setItem(row, 0, new QTableWidgetItem(keySequence));
-        keyboardTable->setItem(row, 1, new QTableWidgetItem(selectedAction));
-    }
-}
-
-void ControlPanelDialog::removeKeyboardMapping() {
-    int currentRow = keyboardTable->currentRow();
-    if (currentRow < 0) {
-        QMessageBox::information(this, tr("No Selection"), tr("Please select a mapping to remove."));
-        return;
-    }
-    
-    QTableWidgetItem *keyItem = keyboardTable->item(currentRow, 0);
-    if (!keyItem) return;
-    
-    QString keySequence = keyItem->text();
-    
-    // Confirm removal
-    int ret = QMessageBox::question(this, tr("Remove Mapping"), 
-        tr("Are you sure you want to remove the keyboard shortcut '%1'?").arg(keySequence),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    
-    if (ret == QMessageBox::Yes) {
-        // Remove from MainWindow
-        if (mainWindowRef) {
-            mainWindowRef->removeKeyboardMapping(keySequence);
-        }
-        
-        // Remove from table
-        keyboardTable->removeRow(currentRow);
-    }
-}
-*/
 
 void ControlPanelDialog::createAboutTab() {
     aboutTab = new QWidget(this);
@@ -1940,7 +1268,7 @@ void ControlPanelDialog::createCacheTab() {
     QVBoxLayout *layout = new QVBoxLayout(cacheTab);
 
     autoSaveCheck = new QCheckBox(tr("Save notebooks automatically"), cacheTab);
-    autoSaveCheck->setChecked(AutoSave::isOn());
+    autoSaveCheck->setChecked(Settings::get(Option::autoSave));
     layout->addWidget(autoSaveCheck);
     QLabel *autoSaveNote = new QLabel(
         tr("Otherwise they are only saved when you do it, and closing one asks."), cacheTab);
@@ -2052,10 +1380,8 @@ void ControlPanelDialog::createLanguageTab() {
     
     // Read saved language settings once — used both for combo population (so
     // a saved-but-uninstalled language still appears) and for initial state.
-    QSettings settings(QStringLiteral("SpeedyNote"), QStringLiteral("App"));
-    const bool useSystemLang   = settings.value(QStringLiteral("useSystemLanguage"), true).toBool();
-    const QString overrideLang = settings.value(QStringLiteral("languageOverride"),
-                                                QStringLiteral("en")).toString();
+    const bool useSystemLang   = Settings::get(Option::useSystemLanguage);
+    const QString overrideLang = Settings::get(Option::language);
 
     languageCombo = new QComboBox(languageTab);
     for (const auto& lang : discoverAvailableLanguages(overrideLang)) {
@@ -2117,39 +1443,26 @@ void ControlPanelDialog::createLanguageTab() {
     layout->addWidget(ocrDesc);
 
     ocrLanguageCombo = new QComboBox(languageTab);
-    {
-        const bool autoDetect = mainWindowRef ? mainWindowRef->ocrSupportsAutoLanguage() : true;
-        ocrLanguageCombo->addItem(MainWindow::ocrAutoLanguageLabel(autoDetect), QString());
-        ocrLanguageCombo->setItemData(0, MainWindow::ocrAutoLanguageTooltip(autoDetect),
-                                      Qt::ToolTipRole);
-    }
-    if (mainWindowRef) {
-        const QStringList langs = mainWindowRef->ocrAvailableLanguages();
-        const QStringList downloaded = mainWindowRef->ocrDownloadedLanguages();
-        for (const auto& lang : langs) {
-            // Friendly name from the BCP-47 tag, e.g. "Russian (ru-RU)".
-            const QLocale loc(lang);
-            const QString name = QLocale::languageToString(loc.language());
-            QString label = (name.isEmpty() || name == QLatin1String("C"))
-                                ? lang
-                                : tr("%1 (%2)").arg(name, lang);
-            // Flag languages whose recognition model is not present yet (Linux
-            // PaddleOCR fetches it on first use). Guard against an empty
-            // downloaded list (not yet reported) to avoid falsely flagging all.
-            if (!downloaded.isEmpty() && !downloaded.contains(lang))
-                label += tr(" - needs download");
-            ocrLanguageCombo->addItem(label, lang);
+    ocrLanguageCombo->addItem(m_ocr->anyLanguageName(), QString());
+    ocrLanguageCombo->setItemData(0, m_ocr->anyLanguageHint(), Qt::ToolTipRole);
+    const QStringList languages = m_ocr->languages();
+    for (const QString& lang : languages) {
+        // Friendly name from the BCP-47 tag, e.g. "Russian (ru-RU)".
+        const QString name = QLocale::languageToString(QLocale(lang).language());
+        QString label = name.isEmpty() || name == QLatin1String("C") ? lang : tr("%1 (%2)").arg(name, lang);
+        if (m_ocr->needsDownload(lang)) {
+            label += tr(" - needs download");
         }
+        ocrLanguageCombo->addItem(label, lang);
     }
     layout->addWidget(ocrLanguageCombo);
 
-    if (mainWindowRef) {
-        QSettings settings("SpeedyNote", "App");
-        QString savedOcrLang = settings.value("ocrLanguage").toString();
-        int ocrIdx = ocrLanguageCombo->findData(savedOcrLang);
-        if (ocrIdx >= 0)
-            ocrLanguageCombo->setCurrentIndex(ocrIdx);
+    // The engine may not have told its languages yet: then the choice is kept all the same.
+    const QString savedOcrLang = Settings::get(Option::ocrLanguage);
+    if (ocrLanguageCombo->findData(savedOcrLang) < 0) {
+        ocrLanguageCombo->addItem(savedOcrLang, savedOcrLang);
     }
+    ocrLanguageCombo->setCurrentIndex(ocrLanguageCombo->findData(savedOcrLang));
 
     // Add stretch to push everything to the top
     layout->addStretch();
@@ -2171,7 +1484,7 @@ void ControlPanelDialog::createStylusTab() {
     layout->addWidget(palmRejectionSectionLabel);
     
     palmRejectionCheckbox = new QCheckBox(tr("Disable touch gestures when stylus is active"), stylusTab);
-    palmRejectionCheckbox->setChecked(mainWindowRef->isPalmRejectionEnabled());
+    palmRejectionCheckbox->setChecked(Settings::get(Option::palmRejection));
     layout->addWidget(palmRejectionCheckbox);
     
     // Delay spinbox row
@@ -2181,7 +1494,7 @@ void ControlPanelDialog::createStylusTab() {
     palmRejectionDelaySpinBox->setRange(0, 5000);
     palmRejectionDelaySpinBox->setSingleStep(100);
     palmRejectionDelaySpinBox->setSuffix(" ms");
-    palmRejectionDelaySpinBox->setValue(mainWindowRef->getPalmRejectionDelay());
+    palmRejectionDelaySpinBox->setValue(Settings::get(Option::palmRejectionDelayMs));
     palmRejectionDelaySpinBox->setEnabled(palmRejectionCheckbox->isChecked());
     palmDelayLayout->addWidget(palmDelayLabel);
     palmDelayLayout->addWidget(palmRejectionDelaySpinBox);
@@ -2202,192 +1515,14 @@ void ControlPanelDialog::createStylusTab() {
     connect(palmRejectionCheckbox, &QCheckBox::toggled, palmRejectionDelaySpinBox, &QSpinBox::setEnabled);
     
     // Apply settings immediately when changed
-    connect(palmRejectionCheckbox, &QCheckBox::toggled, this, [this](bool checked) {
-        mainWindowRef->setPalmRejectionEnabled(checked);
-    });
+    connect(palmRejectionCheckbox, &QCheckBox::toggled, this,
+            [](bool checked) { Settings::set(Option::palmRejection, checked); });
     
-    connect(palmRejectionDelaySpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
-        mainWindowRef->setPalmRejectionDelay(value);
-    });
+    connect(palmRejectionDelaySpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [](int value) { Settings::set(Option::palmRejectionDelayMs, value); });
     
     layout->addStretch();
     tabWidget->addTab(stylusTab, tr("Stylus"));
 }
 #endif
 
-/*
-// ===== Compatibility Tab =====
-
-void ControlPanelDialog::createCompatibilityTab() {
-    compatibilityTab = new QWidget(this);
-    QVBoxLayout *layout = new QVBoxLayout(compatibilityTab);
-    
-    // Add some spacing at the top
-    layout->addSpacing(10);
-    
-    // Title and description
-    QLabel *titleLabel = new QLabel(tr("Compatibility Features"), compatibilityTab);
-    titleLabel->setStyleSheet("font-size: 16px; font-weight: bold;");
-    layout->addWidget(titleLabel);
-    
-    layout->addSpacing(10);
-    
-    // Folder selection section
-    QLabel *folderSectionLabel = new QLabel(tr("Manual Folder Selection"), compatibilityTab);
-    folderSectionLabel->setStyleSheet("font-size: 14px; font-weight: bold;");
-    layout->addWidget(folderSectionLabel);
-    
-    QLabel *folderDescriptionLabel = new QLabel(tr("This feature allows you to manually select a save folder for your notes. "
-                                                  "SpeedyNote uses .snb folder bundles for notebook storage."), compatibilityTab);
-    folderDescriptionLabel->setWordWrap(true);
-    folderDescriptionLabel->setStyleSheet("font-size: 11px; margin-bottom: 10px;");
-    layout->addWidget(folderDescriptionLabel);
-    
-    // Folder selection button
-    selectFolderCompatibilityButton = new QPushButton(tr("Select Save Folder"), compatibilityTab);
-    selectFolderCompatibilityButton->setIcon(QIcon(":/resources/icons/folder.png"));
-    selectFolderCompatibilityButton->setMinimumHeight(40);
-    selectFolderCompatibilityButton->setStyleSheet(
-        "QPushButton {"
-        "    background-color: #3498db;"
-        "    color: white;"
-        "    border: none;"
-        "    padding: 8px 16px;"
-        "    border-radius: 4px;"
-        "    font-weight: bold;"
-        "}"
-        "QPushButton:hover {"
-        "    background-color: #2980b9;"
-        "}"
-        "QPushButton:pressed {"
-        "    background-color: #21618c;"
-        "}"
-    );
-    
-    connect(selectFolderCompatibilityButton, &QPushButton::clicked, this, &ControlPanelDialog::selectFolderCompatibility);
-    layout->addWidget(selectFolderCompatibilityButton);
-    
-    // Warning note
-    QLabel *warningLabel = new QLabel(tr("⚠️ Note: Make sure to select a folder that is empty or an old folder-based notebook. Otherwise, data may be lost."), compatibilityTab);
-    warningLabel->setWordWrap(true);
-    warningLabel->setStyleSheet("color: #e67e22; font-size: 10px; font-weight: bold; margin-top: 10px; "
-                               "background-color: #fef9e7; padding: 8px; border-radius: 4px; border: 1px solid #f39c12;");
-    layout->addWidget(warningLabel);
-    
-    // Add stretch to push everything to the top
-    layout->addStretch();
-    
-    tabWidget->addTab(compatibilityTab, tr("Compatibility"));
-}
-
-void ControlPanelDialog::selectFolderCompatibility() {
-    if (!mainWindowRef) {
-        QMessageBox::warning(this, tr("Error"), tr("MainWindow reference not available."));
-        return;
-    }
-    
-    // Call the existing selectFolder method from MainWindow
-    bool success = mainWindowRef->selectFolder();
-    
-    if (success) {
-        // Show a confirmation message only if successful
-        QMessageBox::information(this, tr("Folder Selection"), 
-            tr("Folder selection completed successfully. You can now start taking notes in the selected folder."));
-    } else {
-        // Show appropriate message for cancellation
-        QMessageBox::information(this, tr("Folder Selection Cancelled"), 
-            tr("Folder selection was cancelled. No changes were made."));
-    }
-}
-
-void ControlPanelDialog::detectStylusButton(bool isButtonA) {
-    // Create a simple dialog that waits for a stylus button press
-    QDialog detectDialog(this);
-    detectDialog.setWindowTitle(isButtonA ? tr("Detect Button A") : tr("Detect Button B"));
-    detectDialog.setFixedSize(350, 200);
-    
-    QVBoxLayout *layout = new QVBoxLayout(&detectDialog);
-    
-    QLabel *instructionLabel = new QLabel(
-        tr("Press and hold a stylus side button on your tablet surface.\n\n"
-           "The button you press will be assigned to '%1'.\n\n"
-           "Press Cancel to abort.")
-            .arg(isButtonA ? tr("Button A") : tr("Button B")), 
-        &detectDialog);
-    instructionLabel->setAlignment(Qt::AlignCenter);
-    instructionLabel->setWordWrap(true);
-    layout->addWidget(instructionLabel);
-    
-    QLabel *statusLabel = new QLabel(tr("Waiting for stylus button press..."), &detectDialog);
-    statusLabel->setAlignment(Qt::AlignCenter);
-    statusLabel->setStyleSheet("font-weight: bold; color: #3498db;");
-    layout->addWidget(statusLabel);
-    
-    QPushButton *cancelButton = new QPushButton(tr("Cancel"), &detectDialog);
-    layout->addWidget(cancelButton);
-    
-    Qt::MouseButton detectedButton = Qt::NoButton;
-    
-    // Install event filter to catch tablet events
-    class TabletEventFilter : public QObject {
-    public:
-        Qt::MouseButton &detectedButton;
-        QDialog *dialog;
-        QLabel *statusLabel;
-        bool isButtonA;
-        
-        TabletEventFilter(Qt::MouseButton &btn, QDialog *dlg, QLabel *lbl, bool btnA) 
-            : detectedButton(btn), dialog(dlg), statusLabel(lbl), isButtonA(btnA) {}
-        
-        bool eventFilter(QObject *obj, QEvent *event) override {
-            if (event->type() == QEvent::TabletPress) {
-                QTabletEvent *tabletEvent = static_cast<QTabletEvent*>(event);
-                Qt::MouseButtons buttons = tabletEvent->buttons();
-                
-                // Check for side button press (not just tip)
-                if (buttons & Qt::MiddleButton) {
-                    detectedButton = Qt::MiddleButton;
-                    statusLabel->setText(QObject::tr("Detected: Middle Button"));
-                    statusLabel->setStyleSheet("font-weight: bold; color: #27ae60;");
-                    QTimer::singleShot(500, dialog, &QDialog::accept);
-                    return true;
-                } else if (buttons & Qt::RightButton) {
-                    detectedButton = Qt::RightButton;
-                    statusLabel->setText(QObject::tr("Detected: Right Button"));
-                    statusLabel->setStyleSheet("font-weight: bold; color: #27ae60;");
-                    QTimer::singleShot(500, dialog, &QDialog::accept);
-                    return true;
-                }
-            }
-            return QObject::eventFilter(obj, event);
-        }
-    };
-    
-    TabletEventFilter *filter = new TabletEventFilter(detectedButton, &detectDialog, statusLabel, isButtonA);
-    detectDialog.installEventFilter(filter);
-    
-    connect(cancelButton, &QPushButton::clicked, &detectDialog, &QDialog::reject);
-    
-    int result = detectDialog.exec();
-    
-    delete filter;
-    
-    if (result == QDialog::Accepted && detectedButton != Qt::NoButton) {
-        // Update the appropriate button mapping
-        if (isButtonA) {
-            mainWindowRef->setStylusButtonAQt(detectedButton);
-            QString buttonName = (detectedButton == Qt::MiddleButton) ? tr("Middle") : tr("Right");
-            stylusButtonALabel->setText(tr("Button A (%1):").arg(buttonName));
-        } else {
-            mainWindowRef->setStylusButtonBQt(detectedButton);
-            QString buttonName = (detectedButton == Qt::MiddleButton) ? tr("Middle") : tr("Right");
-            stylusButtonBLabel->setText(tr("Button B (%1):").arg(buttonName));
-        }
-        
-        QMessageBox::information(this, tr("Button Detected"), 
-            tr("Stylus button successfully detected and assigned to %1.")
-                .arg(isButtonA ? tr("Button A") : tr("Button B")));
-    }
-}
-
-*/

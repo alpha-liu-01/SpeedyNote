@@ -21,7 +21,6 @@
 #include <QMap>
 #include <QSet>
 #include <QStringList>
-#include <QSettings>
 
 #include <functional>
 #include <memory>
@@ -335,9 +334,6 @@ private:
     QStringList m_recentPaths;
     static const int MAX_RECENT = 10;
 
-    // Settings key for recent documents
-    static const QString SETTINGS_RECENT_KEY;
-    
     // Load/save recent documents from/to QSettings
     void loadRecentFromSettings();
     void saveRecentToSettings();

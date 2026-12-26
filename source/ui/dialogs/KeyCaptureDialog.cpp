@@ -1,22 +1,33 @@
 #include "./KeyCaptureDialog.h"
+#include "../../app/Actions.h"
+#include "../../app/AppState.h"
+
 #include <QApplication>
+#include <QComboBox>
+#include <QMouseEvent>
 #include <QKeySequence>
 
-KeyCaptureDialog::KeyCaptureDialog(QWidget *parent) : QDialog(parent) {
+KeyCaptureDialog::KeyCaptureDialog(const QString& actionId, QWidget *parent) : QDialog(parent) {
+    const ShortcutManager* shortcuts = ShortcutManager::instance();
+    keyBefore = capturedSequence = shortcuts->shortcutForAction(actionId);
+    capturedMouse = shortcuts->mouseForAction(actionId);
+
     setWindowTitle(tr("Capture Key Sequence"));
-    setFixedSize(350, 150);
+    setMinimumWidth(350);
     setModal(true);
     
     // Ensure we can capture all key events including Tab
     setFocusPolicy(Qt::StrongFocus);
     
     // Create UI elements
-    instructionLabel = new QLabel(tr("Press the key combination you want to use:"), this);
+    instructionLabel = new QLabel(tr("Press the keys or the mouse button you want to use:"), this);
     instructionLabel->setWordWrap(true);
     
-    capturedLabel = new QLabel(tr("(No key captured yet)"), this);
+    capturedLabel = new QLabel(this);
     capturedLabel->setStyleSheet("QLabel { padding: 8px; border: 1px solid #ccc; }");
     capturedLabel->setAlignment(Qt::AlignCenter);
+    // Room for a key and a mouse button
+    capturedLabel->setMinimumHeight(2 * capturedLabel->fontMetrics().lineSpacing() + 20);
     
     // Buttons
     clearButton = new QPushButton(tr("Clear"), this);
@@ -24,12 +35,28 @@ KeyCaptureDialog::KeyCaptureDialog(QWidget *parent) : QDialog(parent) {
     cancelButton = new QPushButton(tr("Cancel"), this);
     
     okButton->setDefault(true);
-    okButton->setEnabled(false);  // Disabled until a key is captured
+
+    // Tools and what is on or off can do more than being pressed
+    const Actions& actions = Actions::instance();
+    if (actions.allows(actionId, How::Hold)) {
+        howCombo = new QComboBox(this);
+        howCombo->addItem(tr("When pressed"), int(How::Press));
+        howCombo->addItem(tr("As long as it is held down"), int(How::Hold));
+        if (actions.allows(actionId, How::Switch)) {
+            howCombo->addItem(tr("Press to switch there, press again to go back"), int(How::Switch));
+        }
+        howCombo->setCurrentIndex(qMax(0, howCombo->findData(int(shortcuts->how(actionId)))));
+        // The keys are for the dialog
+        howCombo->setFocusPolicy(Qt::NoFocus);
+    }
     
     // Layout
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
     mainLayout->addWidget(instructionLabel);
     mainLayout->addWidget(capturedLabel);
+    if (howCombo) {
+        mainLayout->addWidget(howCombo);
+    }
     
     QHBoxLayout *buttonLayout = new QHBoxLayout();
     buttonLayout->addWidget(clearButton);
@@ -45,7 +72,43 @@ KeyCaptureDialog::KeyCaptureDialog(QWidget *parent) : QDialog(parent) {
     connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
     
     // Set focus to capture keys immediately
+    updateDisplay();
     setFocus();
+}
+
+KeyCaptureDialog::How KeyCaptureDialog::how() const
+{
+    return howCombo ? static_cast<How>(howCombo->currentData().toInt()) : How::Press;
+}
+
+QString KeyCaptureDialog::mouseText(const QString& mouse)
+{
+    const int split = mouse.lastIndexOf(QLatin1Char('+')) + 1;
+    const QString button = mouse.mid(split);
+    QString text;
+    if (button.isEmpty()) {
+        return {};
+    } else if (button == QLatin1String("Middle")) {
+        text = tr("Middle mouse button");
+    } else if (button == QLatin1String("Back")) {
+        text = tr("Back mouse button");
+    } else if (button == QLatin1String("Forward")) {
+        text = tr("Forward mouse button");
+    } else {
+        text = tr("Mouse button %1").arg(button.mid(int(qstrlen("Button"))));
+    }
+    return mouse.left(split) + text;
+}
+
+void KeyCaptureDialog::mousePressEvent(QMouseEvent *event)
+{
+    const QString mouse = ShortcutManager::mouseName(event->modifiers(), event->button());
+    if (mouse.isEmpty()) {
+        QDialog::mousePressEvent(event);
+        return;
+    }
+    capturedMouse = mouse;
+    updateDisplay();
 }
 
 void KeyCaptureDialog::keyPressEvent(QKeyEvent *event) {
@@ -123,17 +186,15 @@ bool KeyCaptureDialog::event(QEvent *event) {
 }
 
 void KeyCaptureDialog::clearSequence() {
-    capturedSequence.clear();
+    // An action always has the key it came with, or another one
+    capturedSequence = keyBefore;
+    capturedMouse.clear();
     updateDisplay();
     setFocus();  // Return focus to dialog for key capture
 }
 
 void KeyCaptureDialog::updateDisplay() {
-    if (capturedSequence.isEmpty()) {
-        capturedLabel->setText(tr("(No key captured yet)"));
-        okButton->setEnabled(false);
-    } else {
-        capturedLabel->setText(capturedSequence);
-        okButton->setEnabled(true);
-    }
-} 
+    QStringList captured{capturedSequence, mouseText(capturedMouse)};
+    captured.removeAll(QString());
+    capturedLabel->setText(captured.isEmpty() ? tr("(No key captured yet)") : captured.join(QLatin1Char('\n')));
+}

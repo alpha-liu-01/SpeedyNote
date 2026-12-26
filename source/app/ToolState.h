@@ -1,0 +1,159 @@
+#pragma once
+
+// ============================================================================
+// ToolState, ToolChoice - The user's pens, and which of them a view has in hand
+// ============================================================================
+// The pens belong to the app: every window and tab offers the same colours and
+// widths, and editing one changes it everywhere. Which one is picked belongs to
+// the view, so two tabs can write with different ones.
+//
+// The lists may have any length. SpeedyNote 1.x has three of each: it reads the
+// first three and ignores the count.
+// ============================================================================
+
+#include "../core/ToolType.h"
+
+#include <QColor>
+#include <QList>
+#include <QObject>
+
+#include <array>
+#include <optional>
+
+/// A tool with presets of its own. Marker and Highlighter share their colours.
+enum class Kit { Pen, Marker, Highlighter, WholeEraser, PartialEraser };
+inline constexpr int kKits = 5;
+
+/// A pen kept as a whole, to be picked with one tap.
+struct FavoriteTool {
+    Kit kit = Kit::Pen;
+    QColor color;
+    qreal width = 0;
+    qreal minWidth = 0;
+
+    bool operator==(const FavoriteTool& other) const
+    {
+        return kit == other.kit && color == other.color && width == other.width && minWidth == other.minWidth;
+    }
+};
+
+class ToolState : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(EraserMode eraserMode READ eraserMode WRITE setEraserMode NOTIFY changed)
+    Q_PROPERTY(HighlightStyle highlightStyle READ highlightStyle WRITE setHighlightStyle NOTIFY changed)
+    Q_PROPERTY(bool highlightOnRelease READ highlightOnRelease WRITE setHighlightOnRelease NOTIFY changed)
+    Q_PROPERTY(HighlighterMode highlighterMode READ highlighterMode WRITE setHighlighterMode NOTIFY changed)
+
+public:
+    static constexpr qreal kMinEraser = 2.0;
+    static constexpr qreal kMaxEraser = 100.0;
+    static constexpr int kMarkerAlpha = 128;
+
+    struct Width {
+        qreal width = 0;
+        qreal min = 0;  ///< Where no pressure ends; for the pen only
+
+        bool operator==(const Width& other) const { return width == other.width && min == other.min; }
+    };
+
+    /// Which preset of each kit, by place in its list
+    struct Picked {
+        std::array<int, kKits> color{};
+        std::array<int, kKits> width{};
+    };
+
+    static ToolState& instance();
+
+    /// Reads everything again.
+    void load();
+
+    /// The kit that belongs to a tool, if it has one.
+    static std::optional<Kit> kitFor(ToolType tool, EraserMode mode);
+
+    // ===== Presets =====
+
+    /// Without the marker's transparency
+    const QList<QColor>& colors(Kit kit) const;
+    const QList<Width>& widths(Kit kit) const { return m_widths[int(kit)]; }
+
+    void setColor(Kit kit, int index, const QColor& color);
+    void addColor(Kit kit, const QColor& color);
+    void removeColor(Kit kit, int index);  ///< Not the last one
+
+    void setWidth(Kit kit, int index, const Width& width);
+    void addWidth(Kit kit, const Width& width);
+    void removeWidth(Kit kit, int index);  ///< Not the last one
+
+    const QList<FavoriteTool>& favorites() const { return m_favorites; }
+    void setFavorites(const QList<FavoriteTool>& favorites);
+
+    // ===== The same in all views =====
+
+    EraserMode eraserMode() const { return m_eraserMode; }
+    void setEraserMode(EraserMode mode);
+    HighlightStyle highlightStyle() const { return m_highlightStyle; }
+    void setHighlightStyle(HighlightStyle style);  ///< Not None: that is highlightOnRelease
+    bool highlightOnRelease() const { return m_highlightOnRelease; }
+    void setHighlightOnRelease(bool on);
+    HighlighterMode highlighterMode() const { return m_highlighterMode; }
+    void setHighlighterMode(HighlighterMode mode);
+
+signals:
+    void changed();
+    /// A preset is gone; those behind it have moved up.
+    void colorRemoved(Kit kit, int index);
+    void widthRemoved(Kit kit, int index);
+
+private:
+    friend class ToolChoice;
+
+    ToolState();
+
+    static Kit colorKit(Kit kit) { return kit == Kit::Highlighter ? Kit::Marker : kit; }
+    static Width allowed(Kit kit, const Width& width);
+    void migrateEraser();
+    static void storeCount(const QString& name, int count);
+    void storeWidth(Kit kit, int index) const;
+    void storeColors(Kit kit) const;
+    void storeWidths(Kit kit) const;
+
+    std::array<QList<QColor>, kKits> m_colors;
+    std::array<QList<Width>, kKits> m_widths;
+    QList<FavoriteTool> m_favorites;
+    EraserMode m_eraserMode = EraserMode::Normal;
+    HighlightStyle m_highlightStyle = HighlightStyle::Cover;
+    bool m_highlightOnRelease = true;
+    HighlighterMode m_highlighterMode = HighlighterMode::Pdf;
+    Picked m_last;  ///< What the view in use has picked; new views start with it
+};
+
+/// What one view has in hand. A new one starts with what the last view had.
+class ToolChoice : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit ToolChoice(QObject* parent = nullptr);
+
+    int colorIndex(Kit kit) const;
+    int widthIndex(Kit kit) const;
+    void pickColor(Kit kit, int index);
+    void pickWidth(Kit kit, int index);
+    void nextColor(Kit kit);
+    void nextWidth(Kit kit);
+
+    /// As the tool draws: with transparency for marker and highlighter
+    QColor color(Kit kit) const;
+    ToolState::Width width(Kit kit) const;
+
+    /// The view is in use now, so new views start with this.
+    void makeLast() const;
+
+signals:
+    /// Something is picked, or a preset or the tools have changed.
+    void changed();
+
+private:
+    ToolState::Picked m_picked;
+};

@@ -8,6 +8,8 @@
 #include <QStringList>
 #include <QAction>
 
+#include <optional>
+
 /**
  * @brief Centralized keyboard shortcut management system.
  * 
@@ -57,6 +59,13 @@ public:
         EdgelessOnly  ///< Only applies to edgeless documents
     };
     
+    /// What a key or mouse button does with its action
+    enum class How {
+        Press,  ///< Does it once
+        Hold,   ///< Does it for as long as it is down (Actions sees to that)
+        Switch  ///< Does it, and the next time goes back to what was before
+    };
+
     /**
      * @brief Register an action with its default shortcut.
      * 
@@ -100,8 +109,27 @@ public:
      */
     QString defaultShortcutForAction(const QString& actionId) const;
     
+    // ========== Holding, taking turns, mouse buttons ==========
+
+    How how(const QString& actionId) const;
+    /// Does NOT auto-save, like setUserShortcut()
+    void setHow(const QString& actionId, How how);
+    /// Those that are done for as long as their key is down
+    QStringList heldActions() const;
+
+    /// The mouse button that does it as well as the key, such as "Back" or
+    /// "Ctrl+Middle". Empty if there is none.
+    QString mouseForAction(const QString& actionId) const;
+    void setMouse(const QString& actionId, const QString& mouse);
+    QStringList actionsForMouse(const QString& mouse) const;
+    /// Empty for the left and right button, which belong to what is below them.
+    static QString mouseName(Qt::KeyboardModifiers modifiers, Qt::MouseButton button);
+
+    /// "Ctrl+Shift+@" is "Ctrl+Shift+2"
+    static QString normalized(const QString& shortcut);
+
     /**
-     * @brief Check if the action has a user override.
+     * @brief Check if the user has changed the action's key, mouse button or how it works.
      */
     bool isUserOverridden(const QString& actionId) const;
     
@@ -118,7 +146,7 @@ public:
     void setUserShortcut(const QString& actionId, const QString& shortcut);
     
     /**
-     * @brief Clear user override, reverting to default.
+     * @brief Clear what the user has changed, reverting to default.
      * Emits shortcutChanged signal if the shortcut actually changes.
      */
     void clearUserShortcut(const QString& actionId);
@@ -147,6 +175,8 @@ public:
      * @brief Get the path to the shortcuts config file.
      */
     QString configFilePath() const;
+    /// Another file from now on, for tests. Doesn't load it.
+    void setConfigFilePath(const QString& path) { m_configPath = path; }
     
     // ========== Conflict Detection ==========
     
@@ -159,6 +189,8 @@ public:
      */
     QStringList findConflicts(const QString& shortcut, 
                               const QString& excludeActionId = QString()) const;
+    /// The same for a mouse button
+    QStringList findMouseConflicts(const QString& mouse, const QString& excludeActionId) const;
     
     // ========== UI Helpers ==========
     
@@ -274,6 +306,10 @@ private:
         QString defaultShortcut;   ///< The built-in default
         QString macosDefault;      ///< MAC.1: optional macOS-only default (takes precedence over defaultShortcut on macOS)
         QString userShortcut;      ///< User override (empty = use default)
+        How defaultHow = How::Press;
+        std::optional<How> userHow;
+        QString defaultMouse;
+        std::optional<QString> userMouse;  ///< Empty: none
         QString displayName;       ///< Human-readable name for UI
         QString category;          ///< Category for grouping
         Scope scope = Scope::Global;  ///< Document mode scope for conflict detection
@@ -281,6 +317,12 @@ private:
         QAction* action = nullptr; ///< MAC.1: lazily-created QAction parented to ShortcutManager
     };
     
+    static bool isChanged(const ShortcutEntry& entry);
+    /// Clears what the user has changed. False if there was nothing.
+    static bool clear(ShortcutEntry& entry);
+    /// Held actions leave their key to Actions, as a QAction only knows pressing.
+    void applyKey(const QString& actionId);
+
     /**
      * @brief Check if two scopes can conflict.
      * 

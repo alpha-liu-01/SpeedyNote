@@ -15,7 +15,6 @@
 #include <QHash>
 #include <set>
 #include <QSpinBox>
-#include "pdf/PdfSearchEngine.h"  // SBS2: PdfSearchMatch complete type for scan aggregate
 #include <QResizeEvent>
 #include <QKeyEvent>
 #include <QMenu>
@@ -51,9 +50,7 @@ class QThread;
 
 // PDF Search
 class PdfSearchBar;
-class PdfSearchEngine;
 struct PdfSearchMatch;
-struct PdfSearchState;
 // PdfOutlineItem must be a COMPLETE type here (not just forward-declared): a
 // private slot takes const QVector<PdfOutlineItem>&, and stricter moc/QMetaType
 // toolchains (Qt on Linux / GCC 15 / Flatpak) require the full definition to
@@ -61,11 +58,9 @@ struct PdfSearchState;
 #include "pdf/PdfProvider.h"
 
 // OCR
-class OcrWorker;
-class OcrSubToolbar;
-struct OcrSnapParams;
+class Ocr;
+class Search;
 
-#include "ocr/OcrTextBlock.h"
 
 // Action Bar includes
 class ActionBarContainer;
@@ -73,22 +68,11 @@ class LassoActionBar;
 class ObjectSelectActionBar;
 class PagePanelActionBar;
 
-// Phase 3.1.8: TouchGestureMode - extracted from InkCanvas.h for palm rejection
-// Will be reimplemented in Phase 3.3 if needed
-// Guard to prevent redefinition if InkCanvas.h is also included
-#ifndef TOUCHGESTUREMODE_DEFINED
-#define TOUCHGESTUREMODE_DEFINED
-enum class TouchGestureMode {
-    Disabled,     // Touch gestures completely off
-    YAxisOnly,    // Only Y-axis panning allowed (X-axis and zoom locked)
-    Full          // Full touch gestures (panning and zoom)
-};
-#endif
-
 
 // Forward declarations
 class QTreeWidgetItem;
 class QProgressDialog;
+class AppState;
 class DocumentViewport;
 class LayerPanel;
 class PagePanel;
@@ -124,57 +108,12 @@ public:
     void setTouchGestureMode(TouchGestureMode mode);
     void cycleTouchGestureMode(); // Cycle through: Disabled -> YAxisOnly -> Full -> Disabled
 
-#ifdef Q_OS_LINUX
-    // Palm rejection (Linux only - Windows/macOS/Android have built-in palm rejection)
-    bool isPalmRejectionEnabled() const;
-    void setPalmRejectionEnabled(bool enabled);
-    int getPalmRejectionDelay() const;
-    void setPalmRejectionDelay(int delayMs);
-#endif
+    Ocr* ocr() const { return m_ocr; }
 
-    // Scroll-bar placement settings (Plan SB4); delegate to SplitViewManager.
-    // Page-axis (vertical) bar: false = left edge, true = right edge.
-    bool scrollBarVerticalOnRight() const;
-    void setScrollBarVerticalOnRight(bool onRight);
-    // Cross-axis (horizontal) bar: false = top edge, true = bottom edge.
-    bool scrollBarHorizontalOnBottom() const;
-    void setScrollBarHorizontalOnBottom(bool onBottom);
-    // Keep bars pinned (visible; disables proximity auto-hide).
-    bool scrollBarsPinned() const;
-    void setScrollBarsPinned(bool pinned);
-
-    // OCR language query (for ControlPanelDialog and per-document dialog)
-    QStringList ocrAvailableLanguages() const { return m_ocrAvailableLanguages; }
-    // Subset already present locally; the rest need an on-demand download.
-    QStringList ocrDownloadedLanguages() const { return m_ocrDownloadedLanguages; }
-    // False when the engine's "auto" option is really "whatever recognizer the
-    // system picked" (Windows Ink), so the language combos can say so.
-    bool ocrSupportsAutoLanguage() const { return m_ocrAutoLanguageSupported; }
-    // Wording for the first entry of every OCR language combo. Shared so the
-    // three of them cannot drift apart.
-    static QString ocrAutoLanguageLabel(bool autoDetectSupported);
-    static QString ocrAutoLanguageTooltip(bool autoDetectSupported);
-
-    // Apply a per-document OCR recognizer language override (empty = global
-    // fallback). Marks the document modified and refreshes the OCR worker.
-    // Shared by showOcrLanguageDialog() and DocumentSettingsDialog.
-    void applyDocumentOcrLanguage(Document* doc, const QString& lang);
-
-    // Re-apply a document's four OCR settings after DocumentSettingsDialog
-    // edits them: re-seeds the subtoolbar buttons and re-derives the render
-    // fields on every loaded OCR object. No-op unless the document is the one
-    // in the active viewport, which is the only pane those two act on.
-    void refreshOcrSettingsForDocument(Document* doc);
-
-    // Theme settings
-    QColor customAccentColor;
-    bool useCustomAccentColor = false;
-    
     QColor getAccentColor() const;
-    QColor getCustomAccentColor() const { return customAccentColor; }
-    void setCustomAccentColor(const QColor &color);
-    bool isUsingCustomAccentColor() const { return useCustomAccentColor; }
-    void setUseCustomAccentColor(bool use);
+
+    /// The settings of the app, or the page with the shortcuts in it
+    void showSettings(bool shortcuts = false);
 
     /**
      * @brief Apply background settings to the current document and viewport.
@@ -188,8 +127,6 @@ public:
                                  const QColor& gridColor, int gridSpacing, int lineSpacing);
 
     QColor getDefaultPenColor();
-    void setPdfDarkModeEnabled(bool enabled);
-    void setSkipImageMasking(bool skip);
 
     // Per-document PDF display overrides (PDF-backed documents only). Resolve to
     // the document's tri-state override when set (>= 0), else the global
@@ -250,8 +187,6 @@ public:
      */
     void showOpenPdfDialog();
     
-    void saveThemeSettings();
-    void loadThemeSettings();
     void updateTheme(); // Apply current theme settings
     // REMOVED: updateTabSizes removed - tab sizing functionality deleted
     
@@ -390,11 +325,12 @@ private slots:
     // void toggleThicknessSlider(); // Added function to toggle thickness slider
     void toggleFullscreen();
     void showJumpToPageDialog();
-    void goToPreviousPage(); // Go to previous page
-    void goToNextPage();     // Go to next page
 
     // REMOVED MW7.2: updateDialDisplay removed - dial functionality deleted
-    void connectViewportScrollSignals(DocumentViewport* viewport);  // Phase 3.3
+    void followView();  // Connects to the view in use, whichever it is
+    void showView(DocumentViewport* view);  // Everything around the view shows what it is like
+    void showCurrentPage(int page);
+    void syncObjectBar();
     /// Rebuild the active pane's scroll-bar overlay data (link markers, PDF
     /// source accents, page-wheel range). The markers depend on which
     /// LinkObjects exist, how many slots each has filled, and their colour and
@@ -415,13 +351,8 @@ private slots:
     void showHistory();
     void updatePdfSourceUi(DocumentViewport* viewport);
     void showExportDialog();
-    void applySubToolbarValuesToViewport(ToolType tool);  // Phase D: Apply subtoolbar presets to viewport (via signals)
-    void applyAllSubToolbarValuesToViewport(DocumentViewport* viewport);  // Phase D: Apply ALL tool presets directly
-    /// Push the Highlighter's four global settings into a viewport. Called from
-    /// both the tab-switch path and connectViewportScrollSignals(), which run
-    /// from different signal handlers in no guaranteed order, so they have to
-    /// push the same way.
-    void applyHighlighterSettingsToViewport(DocumentViewport* viewport);
+    void useToolsOf(DocumentViewport* viewport);  // The toolbar shows and changes what this view has in hand
+    void syncLassoColor();  // The lasso's color swatch follows the pen
     
     // Phase doc-1: Document operations
     void saveDocument();          // doc-1.1: Save document to JSON file (Ctrl+S)
@@ -465,25 +396,6 @@ private slots:
     void showOcrLanguageDialog();
     void lockAllOcrText();
 
-    // MAC.7: Sync the 7 object Z-order + affinity QActions' enabled state to
-    // the active viewport's currentTool() == ObjectSelect && hasSelectedObjects().
-    // Called from connectViewportScrollSignals (extends the existing
-    // m_toolChangedConn / m_selectionChangedConn lambdas), from changeEvent's
-    // ActivationChange branch, and once after binding in setupManagedShortcuts.
-    void updateObjectActionsEnabled();
-
-    // MAC.6 review fix: Push this window's OcrSubToolbar button states onto
-    // the 3 checkable OCR QActions. Called from connectViewportScrollSignals
-    // after a tab switch (toolbar's restoreTabState uses blockSignals so the
-    // user-driven sync edge in setupConnections doesn't fire) and from
-    // changeEvent's ActivationChange branch (multi-window: the QActions are
-    // app-global, so switching focus between two MainWindows whose toolbars
-    // disagree must re-seed the menu checkmarks from the now-active window).
-    void syncOcrCheckActions();
-
-    // Keep the macOS Object Mode menu checkmarks aligned with the active
-    // viewport's per-tab insert and action modes.
-    void syncObjectModeCheckActions();
 
     /**
      * @brief Refresh the OS window title and NavigationBar filename label.
@@ -692,29 +604,14 @@ private:
     
     // PDF Search
     PdfSearchBar *m_pdfSearchBar = nullptr;
-    PdfSearchEngine *m_searchEngine = nullptr;
-    std::unique_ptr<PdfSearchState> m_searchState;
-
-    // SBS2: whole-document streaming scan (live match count + SBS3 marker store)
-    QTimer *m_searchScanDebounce = nullptr;
-    QHash<int, QVector<PdfSearchMatch>> m_searchResultsByPage;
-    int m_searchTotalMatches = 0;
-    // SBS3: coalesces scroll-bar search-marker refreshes during streaming
-    QTimer *m_searchMarkerRefresh = nullptr;
+    Search *m_search = nullptr;
+    Ocr *m_ocr = nullptr;
     
-    // OCR
-    QThread *m_ocrThread = nullptr;
-    OcrWorker *m_ocrWorker = nullptr;
-    QTimer *m_ocrDebounceTimer = nullptr;
-    bool m_autoOcrEnabled = false;
-    QStringList m_ocrAvailableLanguages;
-    QStringList m_ocrDownloadedLanguages;
-    bool m_ocrAutoLanguageSupported = true;
-    std::set<std::pair<int,int>> m_ocrTempLoadedTiles;
-    Document* m_ocrTempLoadedDoc = nullptr;
-    
-    // Page Panel: Task 5.3: Pending delete state for undo support
-    int m_pendingDeletePageIndex = -1;
+    /// Waits for the user to change their mind
+    struct {
+        QPointer<DocumentViewport> view;
+        QString uuid;
+    } m_pageToDelete;
     
     // Phase C.1.5: addTabButton removed - functionality now in NavigationBar
     QWidget *tabBarContainer;      // Container for horizontal tab bar (legacy, hidden)
@@ -762,8 +659,6 @@ private:
     // ✅ Mouse dial controls
     
     // ✅ Override mouse events for dial control
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
 
 
@@ -786,77 +681,9 @@ private:
 
     void loadUserSettings();
 
-    QPointer<DocumentViewport> m_connectedViewport;  // QPointer for safe dangling check
-    
-    // CR-2B: Tool/mode signal connections (for keyboard shortcut sync)
-    QMetaObject::Connection m_toolChangedConn;
-    QMetaObject::Connection m_straightLineModeConn;
-    
-    // Phase D: Auto-highlight sync connection (subtoolbar ↔ viewport)
-    QMetaObject::Connection m_autoHighlightConn;
-
-    // Select-vs-highlight sync connection (viewport -> subtoolbar)
-    QMetaObject::Connection m_highlightOnReleaseConn;
-
-    // Highlighter selection-source sync connection (viewport -> subtoolbar)
-    QMetaObject::Connection m_highlighterModeConn;
-
-    // Phase D: Object mode sync connections (subtoolbar ↔ viewport)
-    QMetaObject::Connection m_insertModeConn;
-    QMetaObject::Connection m_actionModeConn;
-    QMetaObject::Connection m_selectionChangedConn;
-    
-    // Action Bar: Selection state connections (viewport → action bar container)
-    QMetaObject::Connection m_lassoSelectionConn;
-    /// Lasso swatch sync: re-seeds LassoActionBar's recolor swatch from the
-    /// current pen color whenever a fresh selection appears on the active
-    /// viewport. Tracked separately from m_lassoSelectionConn so it can be
-    /// disconnected on viewport switch (otherwise duplicates accumulate per
-    /// switch and stale viewports keep firing the lambda).
-    QMetaObject::Connection m_lassoSwatchSyncConn;
-    QMetaObject::Connection m_objectSelectionForActionBarConn;
-    QMetaObject::Connection m_textSelectionConn;
-    QMetaObject::Connection m_strokeClipboardConn;
-    QMetaObject::Connection m_objectClipboardConn;
-    
-    // Smart tool auto-switch: clipboard signals → tool override connections
-    QMetaObject::Connection m_strokeClipboardOverrideConn;
-    QMetaObject::Connection m_objectClipboardOverrideConn;
-    
-    // Smart tool auto-switch state (split-view copy/paste assistance)
-    QPointer<DocumentViewport> m_toolOverrideViewport;
-    ToolType m_toolOverrideSavedTool = ToolType::Pen;
-    void applyToolOverrideForClipboard(ToolType requiredTool);
-    void clearToolOverride(bool revert);
-    
-    // Phase 5.1: LayerPanel page change connection
-    QMetaObject::Connection m_layerPanelPageConn;
-    
-    // Phase E.2: OutlinePanel page change connection (for section highlighting)
-    QMetaObject::Connection m_outlinePageConn;
-    
-    // Page Panel: Task 5.2: PagePanel page change connection
-    QMetaObject::Connection m_pagePanelPageConn;
-    QMetaObject::Connection m_pagePanelContentConn;  // For documentModified → thumbnail invalidation
-    QMetaObject::Connection m_pagePanelPageModConn;  // For pageModified → targeted thumbnail invalidation
-    QMetaObject::Connection m_pagePanelActionBarConn;  // For currentPageChanged → action bar sync
-    QMetaObject::Connection m_pageStructureUndoConn;   // Plan A2: PageDelete undo/redo → refresh page panel
-    QMetaObject::Connection m_markdownNotesPageConn;  // Phase M.3: For page change → notes reload
-    QMetaObject::Connection m_markdownNoteOpenConn;   // Phase M.5: For requestOpenMarkdownNote
-    QMetaObject::Connection m_userWarningConn;        // For viewport userWarning → QMessageBox
-    QMetaObject::Connection m_linkObjectListConn;     // M.7.3: For linkObjectListMayHaveChanged
-    QMetaObject::Connection m_linkAppearanceConn;     // For linkObjectAppearanceChanged
-    QMetaObject::Connection m_documentIndexedConn;
-    QMetaObject::Connection m_linkSlotsConn;          // SB2: For linkSlotsChanged
-    QMetaObject::Connection m_pdfBannerReserveConn;  // Banner height → search bar Y
-    QMetaObject::Connection m_strokesChangedConn;      // OCR: For strokesChanged → debounce
-    QMetaObject::Connection m_ocrConvertConn;          // For convertOcrTextRequested
-    QMetaObject::Connection m_textBoxLayoutConn;       // Text-box commit → search invalidation
-    
-    // Pan tool hold (H key spring-loaded activation)
-    bool m_panHoldActive = false;
-    ToolType m_toolBeforePanHold = ToolType::Pen;
-    int m_panHoldKey = 0;
+    AppState* m_app = nullptr;  // What this window shows, and what can be done with it
+    QPointer<DocumentViewport> m_shownView;
+    QMetaObject::Connection m_toolChoiceConn;
     
     // Event filter for scrollbar hover detection
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -883,51 +710,9 @@ private:
     void updatePdfSearchBarPosition(); // Update position on viewport resize
     void showPdfSearchBar();           // Show and focus search bar (Ctrl+F)
     void hidePdfSearchBar();           // Hide search bar and clear highlights
-    void onSearchNext(const QString& text, bool caseSensitive, bool wholeWord);
-    void onSearchPrev(const QString& text, bool caseSensitive, bool wholeWord);
-    void onSearchMatchFound(const PdfSearchMatch& match, const QVector<PdfSearchMatch>& pageMatches);
-    void onSearchNotFound(bool wrapped);
-    // SBS2: live whole-document scan (debounced) + streamed aggregation
-    void onSearchTextChanged(const QString& text);
-    void onSearchScanPage(int pageIndex, const QVector<PdfSearchMatch>& matches);
-    void onSearchScanComplete(int totalMatches);
-    void updateSearchCountStatus();    // Reflect m_searchTotalMatches in the bar
-    // SBS3: scroll-bar search-hit ticks
-    void refreshSearchMarkers();       // Push current aggregate to the active bar
-    void onSearchMarkerActivated(DocumentViewport* vp, int pageIndex, qreal normY, int matchIndex);
-    
-    // OCR
-    void setupOcr();
-    void triggerOcrForCurrentPage();
-    void triggerOcrForAllPages();
-    /// The next pages of m_ocrRun, or if there are none, its result.
-    void sendOcrBatch();
-    Document* documentBySessionId(const QString& id) const;
-    /// Reading a whole notebook
-    struct OcrRun {
-        QString docTag;
-        QVector<QString> pages;              ///< UUIDs
-        int next = 0;                        ///< Of those
-        QVector<Document::TileCoord> tiles;  ///< Still to be read
-        int scanned = 0;
-        int withText = 0;
-        bool batchSent = false;              ///< Its result isn't back yet
-        bool batchOfOther = false;           ///< And it is of the run before this one
-    } m_ocrRun;
     friend class DocumentSessionTests;
-    void onDebounceTimeout();
-    void onOcrResultsReady(const QString& pageId, const QVector<OcrTextBlock>& blocks);
-    void onOcrBatchFinished(int pagesScanned, int pagesWithText);
-    void onOcrError(const QString& pageId, const QString& message);
-    QVector<VectorStroke> collectPageStrokes(const Page* page) const;
-    void syncOcrTextObjects(Document* owner, Page* page,
-                            const QVector<OcrTextBlock>& blocks);
-    void setOcrTextVisibility(bool visible);
-    void setOcrConfidenceVisibility(bool enabled);
-    // MAC.6: showOcrLanguageDialog() promoted to private slots: above.
-    QString resolveOcrLanguage(Document* doc) const;
-    OcrSnapParams buildOcrSnapParams(Document* doc, Page* page) const;
-    
+    friend class ActionsTests;
+    friend class WindowTests;
     /// Confirms with the user, then asks the viewport to replace a recognized
     /// OCR block with an editable text box.
     void convertOcrTextToTextBox(InsertedObject* obj);
@@ -939,25 +724,12 @@ private:
     
     // Layout timers and separators - REMOVED MW4.3: No longer needed
     
-    // Keyboard Shortcut Hub
-    //
-    // Almost every keyboard shortcut now lives on a registry QAction (owned
-    // by ShortcutManager, dispatched via wireQActionDispatchers). m_escapeShortcut
-    // is the lone exception — it's a per-window QShortcut because Escape
-    // dismissal walks a per-window priority list (modal -> search bar ->
-    // viewport -> launcher) that doesn't fit the activeMainWindow() dispatch
-    // model and needs Qt::WindowShortcut scope.
-    // setupManagedShortcuts() also installs an unnamed Cmd+K alternate for
-    // Settings on macOS (parent-owned by `this`, no separate handle needed).
+    void provideActions();         // What Actions can do that needs this window
+    void setupManagedShortcuts();  // The keys of all actions work in this window
+    void showLeftSidebar(bool show);
+    // Escape is no action: it closes what is open in its own window, one thing
+    // after the other, so each window has its own shortcut.
     QShortcut* m_escapeShortcut = nullptr;
-    void setupManagedShortcuts();  // Wires every registry QAction to this window plus the two non-registry cases above.
-
-    // MAC.3: One-time, app-wide wiring of QAction triggered() signals to their
-    // handlers via MainWindow::activeMainWindow() dispatch. Static so it runs
-    // exactly once per process regardless of how many MainWindows are created;
-    // each MainWindow still calls addAction() per migrated id so the QAction's
-    // shortcut is registered in that window's shortcut map.
-    static void wireQActionDispatchers();
 
 #ifdef Q_OS_LINUX
     // Palm rejection state (Linux only)

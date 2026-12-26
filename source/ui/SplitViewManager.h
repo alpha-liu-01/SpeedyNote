@@ -138,23 +138,10 @@ public:
     // Enhanced scroll bars (Plan SB1)
     // =========================================================================
 
-    /**
-     * @brief Pin the overlay scroll bars visible (disable proximity auto-hide).
-     *
-     * Persisted to QSettings; SB4's settings UI can flip this live.
-     */
-    void setScrollBarsPinned(bool pinned);
+    // Where the bars are and whether they stay visible is in Settings.
     bool scrollBarsPinned() const { return m_scrollBarsPinned; }
-
-    /**
-     * @brief Choose which edge each overlay bar docks against (Plan SB4).
-     *
-     * The page-axis (vertical) bar accepts Left/Right; the cross-axis
-     * (horizontal) bar accepts Top/Bottom. Persisted to QSettings and applied
-     * live to both panes.
-     */
-    void setScrollBarVerticalEdge(ViewportScrollBar::DockEdge edge);
-    void setScrollBarHorizontalEdge(ViewportScrollBar::DockEdge edge);
+    /// Unless the user has chosen: with a keyboard
+    static bool defaultScrollBarsPinned();
     ViewportScrollBar::DockEdge scrollBarVerticalEdge() const { return m_vEdge; }
     ViewportScrollBar::DockEdge scrollBarHorizontalEdge() const { return m_hEdge; }
 
@@ -339,9 +326,10 @@ private:
     bool paneIsEdgeless(Pane pane) const;
     void applyEdgelessVisibility(Pane pane);
     void applyScrollBarDarkMode();
+    void applyScrollBarsPinned();
+    void applyScrollBarEdges();
     void proximityFloatCheck(QEvent* event);
     void checkPaneProximity(Pane pane, const QPointF& globalPos);
-    static bool defaultScrollBarsPinned();
 
     // Left pane (always exists)
     TabBar* m_leftTabBar = nullptr;

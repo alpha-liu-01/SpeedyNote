@@ -53,6 +53,7 @@ int TabManager::createTab(Document* doc, const QString& title)
     
     // Create the viewport
     DocumentViewport* viewport = new DocumentViewport(m_viewportStack);
+    viewport->followTools();
     viewport->setDocument(doc);
     
     // BUG FIX: Block signals during tab creation to prevent currentChanged

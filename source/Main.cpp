@@ -17,6 +17,7 @@
 #include <algorithm>
 
 #include "core/DeviceStore.h"
+#include "app/Settings.h"
 #include "core/StorageCare.h"
 #include "core/DocumentManager.h"
 #include "MainWindow.h"
@@ -653,6 +654,9 @@ static void applyAndroidFonts(QApplication& app)
 #include "core/AutoSaveTests.h"
 #include "core/NotebookHistoryTests.h"
 #include "viewport/ToolControllerTests.h"
+#include "app/SettingsTests.h"
+#include "app/ActionsTests.h"
+#include "app/WindowTests.h"
 #include "viewport/ObjectLocatorTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
@@ -791,8 +795,7 @@ static void isolateSettings()
 
 static void loadTranslations(QApplication& app, QTranslator& translator)
 {
-    QSettings settings("SpeedyNote", "App");
-    bool useSystemLanguage = settings.value("useSystemLanguage", true).toBool();
+    const bool useSystemLanguage = Settings::get(Option::useSystemLanguage);
 
     // Preserve the full BCP-47 / region-tagged code when in system mode so the
     // QTranslator::load(QLocale, ...) overload below can probe regional Qt
@@ -803,7 +806,7 @@ static void loadTranslations(QApplication& app, QTranslator& translator)
         fullLocale = QLocale::system().name();
         langCode   = fullLocale.section('_', 0, 0);
     } else {
-        langCode   = settings.value("languageOverride", "en").toString();
+        langCode   = Settings::get(Option::language);
         fullLocale = langCode;
     }
     QLocale uiLocale(fullLocale);
@@ -1106,6 +1109,14 @@ static int runTests(const QString& testType)
         success = DocumentSessionTests::runAllTests();
     } else if (testType == "notebook-index") {
         success = NotebookIndexTests::runAllTests();
+    } else if (testType == "settings") {
+        success = SettingsTests::runAllTests();
+    } else if (testType == "window") {
+        success = WindowTests::runAllTests();
+    } else if (testType == "actions") {
+        success = ActionsTests::runAllTests();
+    } else if (testType == "tool-state") {
+        success = ToolStateTests::runAllTests();
     } else if (testType == "edgeless-borders") {
         success = EdgelessBorderTests::runAllTests();
     } else if (testType == "tool-controllers") {
@@ -1429,21 +1440,9 @@ int main(int argc, char* argv[])
     QTranslator translator;
     loadTranslations(app, translator);
 
-    // ========== Initialize Tool Settings ==========
-    // Note: the old global minimum stroke width has moved to per-preset state
-    // on PenSubToolbar.  The legacy `tools/minStrokeWidth` key is read there
-    // as a one-shot migration seed and requires no bootstrap here.
-    {
-        QSettings toolSettings("SpeedyNote", "App");
-        DocumentViewport::setWheelScrollSpeed(
-            toolSettings.value("tools/wheelScrollSpeed", 40.0).toDouble());
-        DocumentViewport::setPanOutsidePagesEnabled(
-            toolSettings.value("tools/panOutsidePages", true).toBool());
-        DocumentViewport::setEraserUndoGrouping(
-            toolSettings.value("tools/eraserUndoGrouping", 0).toInt() == 1
-                ? DocumentViewport::EraserUndoGrouping::PerStroke
-                : DocumentViewport::EraserUndoGrouping::PerGesture);
-    }
+    // ========== Those who listen to settings by themselves ==========
+    DocumentViewport::followSettings();
+    Settings::instance().onChange(Option::canvasRenderer, qApp, [] { CanvasChoice::tryGpuAgain(); });
 
     // ========== Initialize System Notifications ==========
     // Step 3.11: Initialize notification system for export/import completion
@@ -1550,6 +1549,14 @@ int main(int argc, char* argv[])
             testToRun = "notebook-index";
         } else if (arg == "--test-edgeless-borders") {
             testToRun = "edgeless-borders";
+        } else if (arg == "--test-settings") {
+            testToRun = "settings";
+        } else if (arg == "--test-window") {
+            testToRun = "window";
+        } else if (arg == "--test-actions") {
+            testToRun = "actions";
+        } else if (arg == "--test-tool-state") {
+            testToRun = "tool-state";
         } else if (arg == "--test-tool-controllers") {
             testToRun = "tool-controllers";
         } else if (arg == "--test-object-locator") {
@@ -1684,14 +1691,13 @@ int main(int argc, char* argv[])
 #endif
 
     // ========== Session Restore ==========
-    QSettings sessionSettings("SpeedyNote", "App");
-    QStringList sessionTabs = sessionSettings.value("session/lastOpenTabs").toStringList();
-    int sessionActiveIndex = sessionSettings.value("session/activeTabIndex", 0).toInt();
+    QStringList sessionTabs = Settings::get(Option::lastOpenTabs);
+    int sessionActiveIndex = Settings::get(Option::lastActiveTab);
 
     // Clear immediately so a crash during restore doesn't loop
-    sessionSettings.remove("session/lastOpenTabs");
-    sessionSettings.remove("session/activeTabIndex");
-    sessionSettings.sync();
+    Settings::remove(Option::lastOpenTabs);
+    Settings::remove(Option::lastActiveTab);
+    Settings::sync();
 
     // Filter out files that no longer exist
     sessionTabs.erase(std::remove_if(sessionTabs.begin(), sessionTabs.end(),

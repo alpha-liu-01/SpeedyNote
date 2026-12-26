@@ -1,5 +1,7 @@
 #include "ShortcutManager.h"
 
+#include <algorithm>
+
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
@@ -50,6 +52,13 @@ static QString normalizeShortcut(const QString& shortcut)
     return shortcut;
 }
 
+/// As stored, in the order of ShortcutManager::How
+static const QStringList& howNames()
+{
+    static const QStringList names = {QStringLiteral("press"), QStringLiteral("hold"), QStringLiteral("switch")};
+    return names;
+}
+
 // ============================================================================
 // Singleton Instance
 // ============================================================================
@@ -89,13 +98,7 @@ ShortcutManager::ShortcutManager(QObject* parent)
     // (set/clear user override). If a QAction has been instantiated for the
     // affected ID, refresh its shortcut so menu items / addAction consumers
     // reflect the new binding immediately.
-    connect(this, &ShortcutManager::shortcutChanged,
-            this, [this](const QString& actionId, const QString& newShortcut) {
-        auto it = m_shortcuts.find(actionId);
-        if (it != m_shortcuts.end() && it.value().action) {
-            it.value().action->setShortcut(QKeySequence(newShortcut));
-        }
-    });
+    connect(this, &ShortcutManager::shortcutChanged, this, &ShortcutManager::applyKey);
 
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[ShortcutManager] Config path:" << m_configPath;
@@ -247,6 +250,11 @@ void ShortcutManager::registerDefaults()
     registerAction("edgeless.home", "Home", tr("Return to Origin"), tr("Edgeless"), Scope::EdgelessOnly);
     registerAction("edgeless.go_back", "Backspace", tr("Go Back"), tr("Edgeless"), Scope::EdgelessOnly);
 
+    // ===== More than a key press =====
+    m_shortcuts["tool.pan"].defaultHow = How::Hold;
+    m_shortcuts["navigation.prev_page"].defaultMouse = QStringLiteral("Back");
+    m_shortcuts["navigation.next_page"].defaultMouse = QStringLiteral("Forward");
+
     // ===== Platform-specific defaults (MAC.1) =====
     // Per QA Q3.2 / Q4.3.d / Q4.5: macOS users get Apple-conventional bindings
     // for these three actions. Other platforms keep the cross-platform default.
@@ -381,7 +389,136 @@ bool ShortcutManager::isUserOverridden(const QString& actionId) const
     if (it == m_shortcuts.constEnd()) {
         return false;
     }
-    return !it.value().userShortcut.isEmpty();
+    return isChanged(it.value());
+}
+
+// ============================================================================
+// Holding, taking turns, mouse buttons
+// ============================================================================
+
+QString ShortcutManager::normalized(const QString& shortcut)
+{
+    return normalizeShortcut(shortcut);
+}
+
+ShortcutManager::How ShortcutManager::how(const QString& actionId) const
+{
+    const auto it = m_shortcuts.constFind(actionId);
+    return it == m_shortcuts.constEnd() ? How::Press : it->userHow.value_or(it->defaultHow);
+}
+
+void ShortcutManager::setHow(const QString& actionId, How how)
+{
+    const auto it = m_shortcuts.find(actionId);
+    if (it == m_shortcuts.end() || this->how(actionId) == how) {
+        return;
+    }
+    it->userHow = how == it->defaultHow ? std::nullopt : std::optional(how);
+    emit shortcutChanged(actionId, shortcutForAction(actionId));
+}
+
+QStringList ShortcutManager::heldActions() const
+{
+    QStringList held;
+    for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
+        if (it->userHow.value_or(it->defaultHow) == How::Hold) {
+            held.append(it.key());
+        }
+    }
+    return held;
+}
+
+QString ShortcutManager::mouseForAction(const QString& actionId) const
+{
+    const auto it = m_shortcuts.constFind(actionId);
+    return it == m_shortcuts.constEnd() ? QString() : it->userMouse.value_or(it->defaultMouse);
+}
+
+void ShortcutManager::setMouse(const QString& actionId, const QString& mouse)
+{
+    const auto it = m_shortcuts.find(actionId);
+    if (it == m_shortcuts.end() || mouseForAction(actionId) == mouse) {
+        return;
+    }
+    it->userMouse = mouse == it->defaultMouse ? std::nullopt : std::optional(mouse);
+    emit shortcutChanged(actionId, shortcutForAction(actionId));
+}
+
+QStringList ShortcutManager::actionsForMouse(const QString& mouse) const
+{
+    QStringList actions;
+    if (!mouse.isEmpty()) {
+        for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
+            if (it->userMouse.value_or(it->defaultMouse) == mouse) {
+                actions.append(it.key());
+            }
+        }
+        actions.sort();
+    }
+    return actions;
+}
+
+QStringList ShortcutManager::findMouseConflicts(const QString& mouse, const QString& excludeActionId) const
+{
+    QStringList conflicts = actionsForMouse(mouse);
+    const Scope scope = m_shortcuts.value(excludeActionId).scope;
+    conflicts.erase(std::remove_if(conflicts.begin(), conflicts.end(), [&](const QString& id) {
+        return id == excludeActionId || !scopesCanConflict(scope, m_shortcuts.value(id).scope);
+    }), conflicts.end());
+    return conflicts;
+}
+
+QString ShortcutManager::mouseName(Qt::KeyboardModifiers modifiers, Qt::MouseButton button)
+{
+    QString name;
+    switch (button) {
+    case Qt::NoButton:
+    case Qt::LeftButton:
+    case Qt::RightButton:
+        return {};
+    case Qt::MiddleButton:
+        name = QStringLiteral("Middle");
+        break;
+    case Qt::BackButton:
+        name = QStringLiteral("Back");
+        break;
+    case Qt::ForwardButton:
+        name = QStringLiteral("Forward");
+        break;
+    default:  // as mice count them, from 6
+        name = QStringLiteral("Button%1").arg(qCountTrailingZeroBits(quint32(button)) + 1);
+        break;
+    }
+    const std::pair<Qt::KeyboardModifier, const char*> keys[] = {
+        {Qt::ShiftModifier, "Shift+"}, {Qt::AltModifier, "Alt+"}, {Qt::ControlModifier, "Ctrl+"}, {Qt::MetaModifier, "Meta+"}};
+    for (const auto& [key, text] : keys) {
+        if (modifiers & key) {
+            name.prepend(QLatin1String(text));
+        }
+    }
+    return name;
+}
+
+bool ShortcutManager::isChanged(const ShortcutEntry& entry)
+{
+    return !entry.userShortcut.isEmpty() || entry.userHow || entry.userMouse;
+}
+
+bool ShortcutManager::clear(ShortcutEntry& entry)
+{
+    const bool changed = isChanged(entry);
+    entry.userShortcut.clear();
+    entry.userHow.reset();
+    entry.userMouse.reset();
+    return changed;
+}
+
+void ShortcutManager::applyKey(const QString& actionId)
+{
+    const auto it = m_shortcuts.constFind(actionId);
+    if (it != m_shortcuts.constEnd() && it->action) {
+        it->action->setShortcut(how(actionId) == How::Hold ? QKeySequence() : keySequenceForAction(actionId));
+    }
 }
 
 // ============================================================================
@@ -432,22 +569,10 @@ void ShortcutManager::clearUserShortcut(const QString& actionId)
 
     ShortcutEntry& entry = it.value();
 
-    if (entry.userShortcut.isEmpty()) {
-        return;  // No override to clear
-    }
-
-    QString oldShortcut = entry.userShortcut;
-    entry.userShortcut.clear();
-
     // Use shortcutForAction so the signal carries the actual new effective
     // binding (which on macOS may be macosDefault, not defaultShortcut).
-    QString newShortcut = shortcutForAction(actionId);
-    if (oldShortcut != newShortcut) {
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "[ShortcutManager] Reverted to default:" << actionId
-                 << "->" << newShortcut;
-#endif
-        emit shortcutChanged(actionId, newShortcut);
+    if (clear(entry)) {
+        emit shortcutChanged(actionId, shortcutForAction(actionId));
     }
 }
 
@@ -457,7 +582,7 @@ void ShortcutManager::resetAllToDefaults()
 
     // Collect all actions that have overrides
     for (auto it = m_shortcuts.begin(); it != m_shortcuts.end(); ++it) {
-        if (!it.value().userShortcut.isEmpty()) {
+        if (isChanged(it.value())) {
             changedActions.append(it.key());
         }
     }
@@ -466,7 +591,7 @@ void ShortcutManager::resetAllToDefaults()
     // emitting so that any listener that re-queries shortcutForAction (e.g.
     // for conflict detection) sees the post-reset state for every action.
     for (const QString& actionId : changedActions) {
-        m_shortcuts[actionId].userShortcut.clear();
+        clear(m_shortcuts[actionId]);
     }
     for (const QString& actionId : changedActions) {
         // Emit the resolved shortcut so listeners get the correct platform
@@ -564,6 +689,23 @@ void ShortcutManager::loadUserShortcuts()
         }
     }
     
+    // Written by 2.0 and later. 1.x reads the keys above and does as it always did.
+    const QJsonObject hows = root.value("how").toObject();
+    for (auto it = hows.begin(); it != hows.end(); ++it) {
+        const auto entry = m_shortcuts.find(it.key());
+        const int how = howNames().indexOf(it.value().toString());
+        if (entry != m_shortcuts.end() && how >= 0) {
+            entry->userHow = How(how);
+        }
+    }
+    const QJsonObject mouse = root.value("mouse").toObject();
+    for (auto it = mouse.begin(); it != mouse.end(); ++it) {
+        const auto entry = m_shortcuts.find(it.key());
+        if (entry != m_shortcuts.end()) {
+            entry->userMouse = it.value().toString();
+        }
+    }
+
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[ShortcutManager] Loaded" << loadedCount << "shortcut overrides";
 #endif
@@ -572,6 +714,8 @@ void ShortcutManager::loadUserShortcuts()
 void ShortcutManager::saveUserShortcuts()
 {
     QJsonObject overrides;
+    QJsonObject hows;
+    QJsonObject mouse;
     
     // Collect all overrides
     for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
@@ -579,12 +723,24 @@ void ShortcutManager::saveUserShortcuts()
         if (!entry.userShortcut.isEmpty()) {
             overrides.insert(it.key(), entry.userShortcut);
         }
+        if (entry.userHow) {
+            hows.insert(it.key(), howNames().at(int(*entry.userHow)));
+        }
+        if (entry.userMouse) {
+            mouse.insert(it.key(), *entry.userMouse);
+        }
     }
     
     // Build JSON document
     QJsonObject root;
     root.insert("version", 1);
     root.insert("overrides", overrides);
+    if (!hows.isEmpty()) {
+        root.insert("how", hows);
+    }
+    if (!mouse.isEmpty()) {
+        root.insert("mouse", mouse);
+    }
     
     QJsonDocument doc(root);
     
@@ -731,7 +887,7 @@ QAction* ShortcutManager::action(const QString& actionId)
     ShortcutEntry& entry = it.value();
     if (!entry.action) {
         entry.action = new QAction(entry.displayName, this);
-        entry.action->setShortcut(QKeySequence(shortcutForAction(actionId)));
+        applyKey(actionId);
         entry.action->setShortcutContext(entry.context);
         entry.action->setObjectName(actionId);  // for debugging / accessibility
         // Apply current scope state in case the scope was set before this
@@ -751,9 +907,7 @@ void ShortcutManager::setMacosDefault(const QString& actionId, const QString& sh
     it.value().macosDefault = shortcut;
     // If a QAction already exists, refresh its shortcut: on macOS the new
     // macosDefault may now be the effective binding.
-    if (it.value().action) {
-        it.value().action->setShortcut(QKeySequence(shortcutForAction(actionId)));
-    }
+    applyKey(actionId);
 }
 
 void ShortcutManager::setActionContext(const QString& actionId, Qt::ShortcutContext ctx)

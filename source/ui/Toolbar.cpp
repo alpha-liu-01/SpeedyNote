@@ -7,6 +7,7 @@
 #include "subtoolbars/EraserSubToolbar.h"
 #include "subtoolbars/HighlighterSubToolbar.h"
 #include "subtoolbars/OcrSubToolbar.h"
+#include "../app/Ocr.h"
 
 #include <QHBoxLayout>
 #include <QGuiApplication>
@@ -259,23 +260,8 @@ void Toolbar::expandToolButton(ToolType tool)
     if (m_currentTool == tool)
         return;
 
-    // Sync shared state when switching between Marker/Highlighter
-    SubToolbar* newSub = nullptr;
     ExpandableToolButton* newExp = expandableForTool(tool);
-
-    switch (tool) {
-        case ToolType::Pen:       newSub = m_penSubToolbar; break;
-        case ToolType::Marker:    newSub = m_markerSubToolbar; break;
-        case ToolType::Eraser:    newSub = m_eraserSubToolbar; break;
-        case ToolType::Highlighter: newSub = m_highlighterSubToolbar; break;
-        default: break;
-    }
-
     collapseAllToolButtons();
-
-    if (newSub) {
-        newSub->syncSharedState();
-    }
     if (newExp) {
         newExp->setExpanded(true);
     }
@@ -682,51 +668,23 @@ void Toolbar::setStraightLineMode(bool enabled)
     m_straightLineButton->blockSignals(false);
 }
 
-void Toolbar::onTabChanged(int newTabId, int oldTabId)
+void Toolbar::setToolChoice(ToolChoice* choice)
 {
-    // Save state for old tab across all subtoolbars
-    if (oldTabId >= 0) {
-        m_penSubToolbar->saveTabState(oldTabId);
-        m_markerSubToolbar->saveTabState(oldTabId);
-        m_highlighterSubToolbar->saveTabState(oldTabId);
-        m_eraserSubToolbar->saveTabState(oldTabId);
-        m_ocrSubToolbar->saveTabState(oldTabId);
-    }
-
-    // Restore state for new tab across all subtoolbars
-    if (newTabId >= 0) {
-        m_penSubToolbar->restoreTabState(newTabId);
-        m_markerSubToolbar->restoreTabState(newTabId);
-        m_highlighterSubToolbar->restoreTabState(newTabId);
-        m_eraserSubToolbar->restoreTabState(newTabId);
-        m_ocrSubToolbar->restoreTabState(newTabId);
-    }
+    m_penSubToolbar->setChoice(choice);
+    m_markerSubToolbar->setChoice(choice);
+    m_highlighterSubToolbar->setChoice(choice);
+    m_eraserSubToolbar->setChoice(choice);
 }
 
-void Toolbar::clearTabState(int tabId)
+void Toolbar::setOcr(Ocr* ocr)
 {
-    m_penSubToolbar->clearTabState(tabId);
-    m_markerSubToolbar->clearTabState(tabId);
-    m_highlighterSubToolbar->clearTabState(tabId);
-    m_eraserSubToolbar->clearTabState(tabId);
-    m_ocrSubToolbar->clearTabState(tabId);
-}
-
-void Toolbar::setOcrAvailable(bool available)
-{
-    // Always keep the expandable trigger enabled so users can access cached
-    // OCR text even on platforms without an OCR engine.
-    m_ocrExpandable->toolButton()->setEnabled(true);
-    m_ocrSubToolbar->setOcrAvailable(available);
-    if (!available) {
+    m_ocrSubToolbar->setOcr(ocr);
+    // Always enabled: text that was read before can be shown without an engine.
+    const auto showState = [this, ocr] {
         m_ocrExpandable->toolButton()->setToolTip(
-            tr("OCR - View cached text (engine unavailable on this platform)"));
-    } else {
-        m_ocrExpandable->toolButton()->setToolTip(tr("OCR - Text Recognition"));
-    }
-}
-
-void Toolbar::setOcrConfidenceSupported(bool supported)
-{
-    m_ocrSubToolbar->setConfidenceSupported(supported);
+            ocr->isAvailable() ? tr("OCR - Text Recognition")
+                               : tr("OCR - View cached text (engine unavailable on this platform)"));
+    };
+    connect(ocr, &Ocr::changed, this, showState);
+    showState();
 }

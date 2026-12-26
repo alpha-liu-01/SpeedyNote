@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "DocumentManager.h"
+#include "../app/Settings.h"
 #include "AutoSave.h"
 #include "BundleSave.h"
 #include "DeviceStore.h"
@@ -30,7 +31,6 @@
 #include <algorithm>
 
 // Settings key for recent documents persistence
-const QString DocumentManager::SETTINGS_RECENT_KEY = QStringLiteral("RecentDocuments");
 
 // ============================================================================
 // Constructor / Destructor
@@ -453,8 +453,7 @@ void DocumentManager::removeFromRecent(const QString& path)
 
 void DocumentManager::loadRecentFromSettings()
 {
-    QSettings settings;
-    m_recentPaths = settings.value(SETTINGS_RECENT_KEY).toStringList();
+    m_recentPaths = Settings::get(Option::recentDocuments);
     
     // Validate paths - remove non-existent files
     QStringList validPaths;
@@ -472,8 +471,7 @@ void DocumentManager::loadRecentFromSettings()
 
 void DocumentManager::saveRecentToSettings()
 {
-    QSettings settings;
-    settings.setValue(SETTINGS_RECENT_KEY, m_recentPaths);
+    Settings::set(Option::recentDocuments, m_recentPaths);
 }
 
 bool DocumentManager::doSave(Document* doc, const QString& path)

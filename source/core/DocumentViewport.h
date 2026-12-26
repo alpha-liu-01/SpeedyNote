@@ -14,17 +14,6 @@
 // Replaces: InkCanvas (view/input portions)
 // ============================================================================
 
-// TouchGestureMode enum - shared with MainWindow.h and InkCanvas.h
-// Guard prevents redefinition when multiple headers are included
-#ifndef TOUCHGESTUREMODE_DEFINED
-#define TOUCHGESTUREMODE_DEFINED
-enum class TouchGestureMode {
-    Disabled,     // Touch gestures completely off
-    YAxisOnly,    // Only Y-axis panning allowed (X-axis and zoom locked)
-    Full          // Full touch gestures (panning and zoom)
-};
-#endif
-
 #include "Document.h"
 #include "UndoAction.h"
 #include "Page.h"
@@ -71,6 +60,7 @@ class ObjectSelectController;
 class TextBoxController;
 class LinkController;
 class HighlighterController;
+class ToolChoice;
 
 
 #include <QWidget>
@@ -164,21 +154,7 @@ public:
     };
     Q_ENUM(ObjectActionMode)
 
-    /**
-     * @brief Eraser mode for the Eraser tool.
-     *
-     * Normal: point-based stroke eraser (original behavior).
-     * Partial: disc eraser that cuts strokes instead of deleting them.
-     * Lasso: draw a freeform region, delete all strokes inside on release.
-     * LassoPartial: the same region, but strokes are cut at its edge.
-     */
-    enum class EraserMode {
-        Normal,       ///< Whole-stroke eraser: touching a stroke deletes all of it
-        Partial,      ///< Split eraser: removes only the stretch the disc covered
-        Lasso,        ///< Draw a region, delete all strokes touching it on release
-        LassoPartial  ///< Draw a region, cut strokes at its edge and keep the rest
-    };
-    Q_ENUM(EraserMode)
+    using EraserMode = ::EraserMode;
 
     /**
      * @brief Whether this eraser mode is driven by a disc (and thus has a size).
@@ -356,6 +332,8 @@ public:
 
     // ===== Mouse Wheel Scroll Speed =====
 
+    /// The scroll speed and other settings that are the same in all views, now and after changes
+    static void followSettings();
     static void setWheelScrollSpeed(qreal speed) { s_wheelScrollSpeed = qBound(5.0, speed, 200.0); }
     static qreal wheelScrollSpeed() { return s_wheelScrollSpeed; }
 
@@ -448,6 +426,18 @@ public:
     ToolType currentTool() const override { return m_currentTool; }
     
     /**
+     * @brief Follow the user's pens from now on: the colors, widths and modes
+     * of ToolState, as this view's toolChoice() picks them.
+     *
+     * Without this a view has the tools' plain defaults, or what the setters
+     * below are given.
+     */
+    void followTools();
+
+    /// What this view has in hand, or null if it doesn't follow the user's pens.
+    ToolChoice* toolChoice() const { return m_toolChoice; }
+
+    /**
      * @brief Set the pen color for drawing.
      * @param color The color to use.
      */
@@ -509,8 +499,8 @@ public:
     /**
      * @brief Allowed eraser radius range, in document units.
      *
-     * EraserSubToolbar clamps its presets to these so the UI cannot offer a
-     * size setEraserSize() would silently alter.
+     * The same as ToolState's, so the UI cannot offer a size that
+     * setEraserSize() would silently alter.
      */
     static constexpr qreal ERASER_MIN_SIZE_DOC_UNITS = 2.0;
     static constexpr qreal ERASER_MAX_SIZE_DOC_UNITS = 100.0;
@@ -564,26 +554,7 @@ public:
     
     // ===== Auto-Highlight Mode (Phase D) =====
 
-    /**
-     * @brief Style of auto-generated highlight stroke.
-     *
-     * - None:            auto-highlight is off; selection remains until copy/cancel.
-     * - Cover:           thick horizontal line covering the text (original behavior).
-     * - Underline:       thin solid line along the bottom of each highlight rect.
-     * - DottedUnderline: sequence of round dots along the bottom of each highlight
-     *                    rect (materialized as tiny solid `VectorStroke` dots
-     *                    grouped into a single `UndoAction` per line).
-     *
-     * Persisted values: None=0, Cover=1, Underline=2, DottedUnderline=3. The 0/1
-     * mapping preserves backward-compat with the pre-existing `autoHighlight`
-     * boolean QSetting (false=>None, true=>Cover).
-     */
-    enum class HighlightStyle {
-        None = 0,
-        Cover = 1,
-        Underline = 2,
-        DottedUnderline = 3,
-    };
+    using HighlightStyle = ::HighlightStyle;
 
     /**
      * @brief Set the style a committed highlight is given.
@@ -616,15 +587,7 @@ public:
 
     // ===== Highlighter Selection Source (PDF vs OCR) =====
 
-    /**
-     * @brief What layer the Highlighter tool extracts text from.
-     *
-     * - Pdf: selects embedded PDF text (requires a PDF background).
-     * - Ocr: selects per-character text from OCR blocks attached to the page
-     *        (works for any page that has OCR results, regardless of whether
-     *        the "show recognized text" overlay is visible).
-     */
-    enum class HighlighterMode { Pdf = 0, Ocr = 1 };
+    using HighlighterMode = ::HighlighterMode;
 
     /**
      * @brief Get the current highlighter selection source.
@@ -2330,6 +2293,7 @@ private:
     
     // ----- Tool Defaults -----
     // These are initial values; MainWindow will set them from user preferences.
+    ToolChoice* m_toolChoice = nullptr;  ///< Child object; see followTools()
     ToolType m_currentTool = ToolType::Pen;
     // Pen and Marker settings: PenController (R1 Phase 4)
     // Eraser settings and state: EraserController (R1 Phase 4)

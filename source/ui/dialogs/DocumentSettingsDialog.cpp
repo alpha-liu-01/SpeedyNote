@@ -1,5 +1,6 @@
 #include "DocumentSettingsDialog.h"
 #include "../../MainWindow.h"
+#include "../../app/Ocr.h"
 #include "../../core/Document.h"
 #include "../../core/Page.h"
 
@@ -307,13 +308,10 @@ void DocumentSettingsDialog::createOcrTab()
 
     ocrLanguageCombo = new QComboBox(ocrTab);
     ocrLanguageCombo->addItem(tr("Use global setting"), QStringLiteral(""));
-    {
-        const bool autoDetect = mainWindowRef ? mainWindowRef->ocrSupportsAutoLanguage() : true;
-        ocrLanguageCombo->addItem(MainWindow::ocrAutoLanguageLabel(autoDetect),
-                                  QStringLiteral("auto"));
-        ocrLanguageCombo->setItemData(1, MainWindow::ocrAutoLanguageTooltip(autoDetect),
-                                      Qt::ToolTipRole);
-    }
+    ocrLanguageCombo->addItem(mainWindowRef ? mainWindowRef->ocr()->anyLanguageName() : QStringLiteral("auto"),
+                              QStringLiteral("auto"));
+    ocrLanguageCombo->setItemData(1, mainWindowRef ? mainWindowRef->ocr()->anyLanguageHint() : QString(),
+                                  Qt::ToolTipRole);
 
     // Partition languages: common first, then the rest sorted by display name
     // (same behavior as the former MainWindow::showOcrLanguageDialog()).
@@ -335,7 +333,7 @@ void DocumentSettingsDialog::createOcrTab()
     };
 
     const QStringList available =
-        mainWindowRef ? mainWindowRef->ocrAvailableLanguages() : QStringList();
+        mainWindowRef ? mainWindowRef->ocr()->languages() : QStringList();
 
     QStringList common, rest;
     for (const auto& lang : available) {
@@ -661,7 +659,7 @@ void DocumentSettingsDialog::applyChanges()
     if (ocrLanguageCombo && mainWindowRef) {
         const QString selectedLang = ocrLanguageCombo->currentData().toString();
         if (selectedLang != m_doc->ocrLanguage) {
-            mainWindowRef->applyDocumentOcrLanguage(m_doc, selectedLang);
+            mainWindowRef->ocr()->setLanguage(m_doc, selectedLang);
         }
     }
 
@@ -688,7 +686,7 @@ void DocumentSettingsDialog::applyChanges()
         }
         if (changed) {
             m_doc->markModified();
-            mainWindowRef->refreshOcrSettingsForDocument(m_doc);
+            mainWindowRef->ocr()->settingsChanged(m_doc);
         }
     }
 

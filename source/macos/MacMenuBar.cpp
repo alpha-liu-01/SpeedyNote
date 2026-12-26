@@ -102,9 +102,8 @@ void MacMenuBar::buildAppMenu()
     // PreferencesRole moves the item into the App menu and renames it
     // "Settings…".
     //
-    // MAC.3: the triggered() handler is wired centrally in
-    // MainWindow::wireQActionDispatchers() (with activeMainWindow() dispatch).
-    // We just set MenuRole and add the action to the menu here — no connect.
+    // Actions does what it is for, in the window in use. We just set MenuRole
+    // and add the action to the menu here — no connect.
     QAction* settingsAction = ShortcutManager::instance()->action("app.settings");
     if (!settingsAction) {
         // Loud warning rather than silent skip: a missing app.settings would
@@ -344,8 +343,7 @@ void MacMenuBar::populateViewMenu()
 
 #ifdef SPEEDYNOTE_DEBUG
     // Per QA Q4.3.a: debug overlay is hidden from the menu in release builds.
-    // The keyboard shortcut (F12) is wired unconditionally in
-    // wireQActionDispatchers() so it works in any build that ships the id.
+    // The keyboard shortcut (F12) works in every build.
     m_viewMenu->addSeparator();
     add(m_viewMenu, "view.debug_overlay");
 #endif
@@ -415,7 +413,7 @@ void MacMenuBar::populateToolsMenu()
     }
 
     // Submenu 3: Object — Z-order (4 items) + separator + Affinity (3 items).
-    // All 7 grey out via MainWindow::updateObjectActionsEnabled() when the
+    // All 7 grey out via Actions::refresh() when the
     // active viewport's tool is not ObjectSelect or no objects are selected.
     QMenu* obj = m_toolsMenu->addMenu(tr("Object"));
     add(obj, "object.bring_front");
@@ -459,8 +457,7 @@ void MacMenuBar::populateOcrMenu()
     };
 
     // Group 1: Scan + Auto OCR.
-    // ocr.auto_ocr is a checkable toggle (made checkable + state-synced in
-    // MainWindow's setupConnections ocrST block per MAC.6) and lives in this
+    // ocr.auto_ocr is a checkable toggle (see Actions::refresh()) and lives in this
     // group rather than the toggle group because the QA structure pairs it
     // with the Scan items; it still renders a checkmark.
     add(m_ocrMenu, "ocr.scan_page");
@@ -468,9 +465,7 @@ void MacMenuBar::populateOcrMenu()
     add(m_ocrMenu, "ocr.auto_ocr");
     m_ocrMenu->addSeparator();
 
-    // Group 2: Display toggles. Both checkable; menu-checkmark sync is wired
-    // at the MainWindow side so it follows toolbar / shortcut / tab-switch
-    // changes alike.
+    // Group 2: Display toggles, both checkable as well.
     add(m_ocrMenu, "ocr.show_text");
     add(m_ocrMenu, "ocr.snap_grid");
     m_ocrMenu->addSeparator();

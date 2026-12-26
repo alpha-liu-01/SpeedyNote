@@ -1030,6 +1030,16 @@ set(CORE_SOURCES
     source/core/DarkModeUtils.cpp
 )
 
+# What the app keeps and offers, without any widgets
+set(APP_SOURCES
+    source/app/Settings.cpp
+    source/app/ToolState.cpp
+    source/app/AppState.cpp
+    source/app/Actions.cpp
+    source/app/Ocr.cpp
+    source/app/Search.cpp
+)
+
 # Inserted objects (images, links, etc.)
 set(OBJECT_SOURCES
     source/objects/InsertedObject.cpp
@@ -1342,6 +1352,7 @@ set(APP_SOURCES
     source/text/MarkdownNoteEntry.cpp
     source/ui/MarkdownNotesSidebar.cpp
         ${CORE_SOURCES}
+    ${APP_SOURCES}
     ${OBJECT_SOURCES}
     ${OCR_SOURCES}
         ${UI_SOURCES}

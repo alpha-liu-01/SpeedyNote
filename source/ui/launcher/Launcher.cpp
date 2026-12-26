@@ -1,4 +1,5 @@
 #include "Launcher.h"
+#include "../../app/Settings.h"
 #include "../../compat/qt_compat.h"
 #include "LauncherNavButton.h"
 #include "TimelineModel.h"
@@ -52,7 +53,6 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QSet>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QEventLoop>
 #include <QTimer>
@@ -1702,8 +1702,7 @@ void Launcher::showExportDialog(const QStringList& bundlePaths, bool preferSnbx)
     options.annotationsOnly = dialog.annotationsOnly();
     options.darkModeBackground = dialog.darkModeBackground();
     options.darkenStrokes = dialog.darkenStrokes();
-    options.skipImageMasking = QSettings("SpeedyNote", "App")
-        .value("display/skipImageMasking", false).toBool();
+    options.skipImageMasking = Settings::get(Option::skipImageMasking);
     options.preserveMetadata = dialog.includeMetadata();
     options.preserveOutline = dialog.includeOutline();
     options.canvasLayout = dialog.canvasLayout();

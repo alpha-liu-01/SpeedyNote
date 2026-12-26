@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "SplitViewManager.h"
+#include "../app/Settings.h"
 #include "TabBar.h"
 #include "TabManager.h"
 #include "widgets/ViewportScrollBar.h"
@@ -20,7 +21,6 @@
 #include <QTabletEvent>
 #include <QApplication>
 #include <QTimer>
-#include <QSettings>
 #include <QHash>
 
 namespace {
@@ -100,18 +100,22 @@ SplitViewManager::SplitViewManager(QWidget* parent)
     // Enhanced scroll bars (SB1): read the persisted pin state, then create
     // the always-present left pane's overlay bars.
     {
-        QSettings settings;
-        m_scrollBarsPinned = settings.value(QStringLiteral("scrollbar/pinned"),
-                                             defaultScrollBarsPinned()).toBool();
-        // SB4: docked edges (page-axis Left/Right, cross-axis Top/Bottom).
-        m_vEdge = settings.value(QStringLiteral("scrollbar/verticalEdge"),
-                                 QStringLiteral("Left")).toString() == QLatin1String("Right")
-                      ? ViewportScrollBar::DockEdge::Right
-                      : ViewportScrollBar::DockEdge::Left;
-        m_hEdge = settings.value(QStringLiteral("scrollbar/horizontalEdge"),
-                                 QStringLiteral("Top")).toString() == QLatin1String("Bottom")
-                      ? ViewportScrollBar::DockEdge::Bottom
-                      : ViewportScrollBar::DockEdge::Top;
+        const auto readSettings = [this] {
+            using Edge = ViewportScrollBar::DockEdge;
+            m_scrollBarsPinned = Settings::get(Option::scrollBarPinned, defaultScrollBarsPinned());
+            m_vEdge = Settings::get(Option::scrollBarVerticalEdge) == QLatin1String("Right") ? Edge::Right : Edge::Left;
+            m_hEdge = Settings::get(Option::scrollBarHorizontalEdge) == QLatin1String("Bottom") ? Edge::Bottom : Edge::Top;
+        };
+        readSettings();
+        const auto follow = [this, readSettings](const auto& setting, void (SplitViewManager::*apply)()) {
+            Settings::instance().onChange(setting, this, [this, readSettings, apply] {
+                readSettings();
+                (this->*apply)();
+            });
+        };
+        follow(Option::scrollBarPinned, &SplitViewManager::applyScrollBarsPinned);
+        follow(Option::scrollBarVerticalEdge, &SplitViewManager::applyScrollBarEdges);
+        follow(Option::scrollBarHorizontalEdge, &SplitViewManager::applyScrollBarEdges);
     }
     createScrollBars(Left);
 }
@@ -1324,18 +1328,12 @@ void SplitViewManager::applyScrollBarDarkMode()
     }
 }
 
-void SplitViewManager::setScrollBarsPinned(bool pinned)
+void SplitViewManager::applyScrollBarsPinned()
 {
-    if (m_scrollBarsPinned == pinned) {
-        return;
-    }
-    m_scrollBarsPinned = pinned;
-    QSettings().setValue(QStringLiteral("scrollbar/pinned"), pinned);
-
     for (int i = 0; i < 2; ++i) {
         PaneBars& b = m_paneBars[i];
         if (!b.vBar) continue;
-        if (pinned) {
+        if (m_scrollBarsPinned) {
             // Show for paged panes; edgeless panes stay hidden (single source
             // of truth for the pinned/edgeless decision).
             applyEdgelessVisibility(static_cast<Pane>(i));
@@ -1347,19 +1345,11 @@ void SplitViewManager::setScrollBarsPinned(bool pinned)
     }
 }
 
-void SplitViewManager::setScrollBarVerticalEdge(ViewportScrollBar::DockEdge edge)
+void SplitViewManager::applyScrollBarEdges()
 {
-    if (edge != ViewportScrollBar::DockEdge::Left &&
-        edge != ViewportScrollBar::DockEdge::Right) {
-        return;  // page-axis bar only lives on the left/right edges
-    }
-    if (m_vEdge == edge) return;
-    m_vEdge = edge;
-    QSettings().setValue(QStringLiteral("scrollbar/verticalEdge"),
-                         edge == ViewportScrollBar::DockEdge::Right
-                             ? QStringLiteral("Right") : QStringLiteral("Left"));
     for (int i = 0; i < 2; ++i) {
-        if (m_paneBars[i].vBar) m_paneBars[i].vBar->setDockEdge(edge);
+        if (m_paneBars[i].vBar) m_paneBars[i].vBar->setDockEdge(m_vEdge);
+        if (m_paneBars[i].hBar) m_paneBars[i].hBar->setDockEdge(m_hEdge);
         repositionScrollBars(static_cast<Pane>(i));
         // SP3: moving to/from the left edge changes the action-bar conflict.
         syncPageWheelVisibility(static_cast<Pane>(i));
@@ -1373,23 +1363,6 @@ void SplitViewManager::setPagePanelActionBarShown(bool shown)
     // Only affects the floating page-wheel; re-evaluate it for both panes.
     for (int i = 0; i < 2; ++i) {
         syncPageWheelVisibility(static_cast<Pane>(i));
-    }
-}
-
-void SplitViewManager::setScrollBarHorizontalEdge(ViewportScrollBar::DockEdge edge)
-{
-    if (edge != ViewportScrollBar::DockEdge::Top &&
-        edge != ViewportScrollBar::DockEdge::Bottom) {
-        return;  // cross-axis bar only lives on the top/bottom edges
-    }
-    if (m_hEdge == edge) return;
-    m_hEdge = edge;
-    QSettings().setValue(QStringLiteral("scrollbar/horizontalEdge"),
-                         edge == ViewportScrollBar::DockEdge::Bottom
-                             ? QStringLiteral("Bottom") : QStringLiteral("Top"));
-    for (int i = 0; i < 2; ++i) {
-        if (m_paneBars[i].hBar) m_paneBars[i].hBar->setDockEdge(edge);
-        repositionScrollBars(static_cast<Pane>(i));
     }
 }
 

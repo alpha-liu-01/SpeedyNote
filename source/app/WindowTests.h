@@ -1,0 +1,463 @@
+#pragma once
+
+// ============================================================================
+// WindowTests - The window with its models: search, handwriting, settings
+// ============================================================================
+// Run with: speedynote --test-window (debug-output builds)
+// ============================================================================
+
+#include "Ocr.h"
+#include "Search.h"
+#include "SettingsTests.h"
+#include "../ControlPanelDialog.h"
+#include "../MainWindow.h"
+#include "../objects/OcrTextObject.h"
+#include "../objects/TextBoxObject.h"
+#include "../ui/SplitViewManager.h"
+#include "../ui/TabManager.h"
+#include "../ui/actionbars/PagePanelActionBar.h"
+#include "../ui/dialogs/KeyCaptureDialog.h"
+#include "../ui/widgets/PdfSearchBar.h"
+
+#include <QCheckBox>
+#include <QTest>
+#include <QTreeWidget>
+
+class WindowTests : private AppTests
+{
+public:
+    static bool runAllTests()
+    {
+        QTemporaryDir folder;
+        ShortcutManager::instance()->setConfigFilePath(folder.filePath(QStringLiteral("shortcuts.json")));
+        const bool ok = run({
+            {"finding text", search},
+            {"search and other notebooks", searchElsewhere},
+            {"reading handwriting", reading},
+            {"reading by itself", readingAlone},
+            {"settings that nobody touched", settingsUntouched},
+            {"settings change what they are for", settingsApplied},
+            {"asking for a key", capture},
+            {"shortcuts in the settings", shortcutList},
+            {"a page is deleted in its own notebook", deletePage},
+        });
+        ShortcutManager::instance()->resetAllToDefaults();
+        return ok;
+    }
+
+private:
+    using View = DocumentViewport;
+    using How = ShortcutManager::How;
+
+    /// The app with this many notebooks of 6 pages
+    struct App
+    {
+        explicit App(int notebooks = 1)
+        {
+            window.resize(1200, 800);
+            window.show();
+            for (int i = 0; i < notebooks; ++i) {
+                window.addNewTab();
+                while (doc()->pageCount() < 6) {
+                    window.addPageToDocument();
+                }
+            }
+            QTest::qWait(1);
+        }
+        ~App()
+        {
+            for (int i = 0; i < window.m_documentManager->documentCount(); ++i) {
+                window.m_documentManager->documentAt(i)->clearModified();
+            }
+        }
+        View* view() const { return window.m_app->view(); }
+        Document* doc() const { return window.m_app->notebook(); }
+        TabManager* tabs() const { return window.m_splitViewManager->activeTabManager(); }
+
+        MainWindow window;
+    };
+
+    static void addText(Document* doc, int page, const QString& text)
+    {
+        auto box = std::make_unique<TextBoxObject>();
+        box->text = text;
+        box->position = QPointF(50, 400);
+        box->size = QSizeF(300, 60);
+        doc->page(page)->addObject(std::move(box));
+    }
+
+    static VectorStroke ink(const QString& id)
+    {
+        VectorStroke stroke;
+        stroke.id = id;
+        for (int i = 0; i < 5; ++i) {
+            StrokePoint point;
+            point.pos = QPointF(100 + 10 * i, 100);
+            point.pressure = 0.5;
+            stroke.points.append(point);
+        }
+        stroke.updateBoundingBox();
+        return stroke;
+    }
+
+    /// Reads "word" wherever there is ink.
+    struct Reader final : OcrEngine {
+        QVector<VectorStroke> strokes;
+        QString engineId() const override { return QStringLiteral("test"); }
+        bool isAvailable() const override { return true; }
+        QStringList availableLanguages() const override { return {}; }
+        void setLanguage(const QString&) override {}
+        QString language() const override { return {}; }
+        void addStrokes(const QVector<VectorStroke>& more) override { strokes += more; }
+        void removeStrokes(const QVector<QString>&) override {}
+        bool supportsIncrementalUpdates() const override { return false; }
+        void clearStrokes() override { strokes.clear(); }
+        QVector<Result> analyze() override
+        {
+            if (strokes.isEmpty()) return {};
+            Result result;
+            result.text = QStringLiteral("word");
+            result.boundingRect = strokes.first().boundingBox;
+            result.sourceStrokeIds = {strokes.first().id};
+            return {result};
+        }
+    };
+
+    static const OcrTextObject* recognized(const Page* page)
+    {
+        for (const auto& object : page->objects) {
+            if (const auto* text = dynamic_cast<const OcrTextObject*>(object.get())) {
+                return text;
+            }
+        }
+        return nullptr;
+    }
+
+    // ===== Search =====
+
+    static void search()
+    {
+        const SettingsFile file;
+        App app;
+        addText(app.doc(), 1, QStringLiteral("a needle"));
+        addText(app.doc(), 4, QStringLiteral("needle and Needle"));
+        Search& find = *app.window.m_search;
+        PdfSearchBar& bar = *app.window.m_pdfSearchBar;
+        auto* input = bar.findChild<QLineEdit*>();
+        const auto status = [&] {
+            QStringList texts;
+            for (const auto* label : bar.findChildren<QLabel*>()) texts += label->text();
+            return texts.join(QString());
+        };
+        app.window.showPdfSearchBar();
+        check(bar.isVisible() && find.count() == -1 && status().isEmpty(), "nothing to say yet");
+        input->setText(QStringLiteral("n"));
+        QTest::qWait(300);
+        check(find.count() == -1, "a letter is too little");
+        input->setText(QStringLiteral("needle"));
+        check(QTest::qWaitFor([&] { return find.count() == 3; }), "all are counted");
+        check(status().contains(QLatin1Char('3')) && find.matches().size() == 2, "and shown");
+
+        emit bar.searchNextRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return find.page() == 1; }) && app.view()->hasSearchMatches(), "the first");
+        emit bar.searchNextRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return find.page() == 4; }) && app.view()->currentPageIndex() == 4,
+              "the next, and the view goes there");
+        emit bar.searchPrevRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return find.page() == 1; }), "back");
+        emit app.window.m_splitViewManager->searchMarkerActivated(app.view(), 4, 0.5, 1);
+        check(find.page() == 4 && find.match() == 1, "a mark on the scroll bar");
+        emit bar.searchNextRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return find.page() == 1; }), "next goes on from there");
+
+        input->setText(QStringLiteral("nothing like it"));
+        check(QTest::qWaitFor([&] { return find.count() == 0; }) && !status().isEmpty(), "none");
+        input->setText(QStringLiteral("needle"));
+        check(QTest::qWaitFor([&] { return find.count() == 3; }), "again");
+        app.window.hidePdfSearchBar();
+        check(!bar.isVisible() && find.count() == -1 && find.matches().isEmpty() && !app.view()->hasSearchMatches(),
+              "all gone");
+        app.window.showPdfSearchBar();
+        emit bar.searchNextRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return find.page() >= 0; }) && find.count() != 0,
+              "one is found, so it doesn't say there is none");
+    }
+
+    static void searchElsewhere()
+    {
+        const SettingsFile file;
+        App app(2);
+        View* second = app.view();
+        addText(app.doc(), 0, QStringLiteral("needle"));
+        Search& find = *app.window.m_search;
+        app.window.showPdfSearchBar();
+        app.window.m_pdfSearchBar->findChild<QLineEdit*>()->setText(QStringLiteral("needle"));
+        emit app.window.m_pdfSearchBar->searchNextRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return find.count() == 1 && find.page() == 0; }), "found");
+        find.forget();
+        check(find.matches().isEmpty() && !second->hasSearchMatches(), "the notebook has changed");
+        find.again(app.tabs()->viewportAt(0));
+        QTest::qWait(300);
+        check(find.matches().isEmpty(), "not for another notebook");
+        find.again(second);
+        check(QTest::qWaitFor([&] { return find.matches().size() == 1; }), "looked again");
+        emit app.window.m_pdfSearchBar->searchNextRequested(QStringLiteral("needle"), false, false);
+        check(QTest::qWaitFor([&] { return second->hasSearchMatches(); }), "marked");
+        app.tabs()->switchToNextTab();
+        check(app.view() != second && !app.window.m_pdfSearchBar->isVisible(), "another notebook closes the bar");
+        check(!second->hasSearchMatches(), "and nothing stays marked in the first one");
+    }
+
+    // ===== Handwriting =====
+
+    static void useReader(Ocr& ocr)
+    {
+        QMetaObject::invokeMethod(ocr.m_worker, [&] { ocr.m_worker->setEngine(std::make_unique<Reader>()); },
+                                  Qt::BlockingQueuedConnection);
+    }
+
+    static void reading()
+    {
+        const SettingsFile file;
+        App app(2);
+        Ocr& ocr = *app.window.ocr();
+        useReader(ocr);
+        Document* doc = app.doc();
+        Page* page = doc->page(0);
+        page->activeLayer()->addStroke(ink(QStringLiteral("a")));
+        app.view()->scrollToPage(0);
+        doc->clearModified();
+        QStringList told;
+        QObject::connect(&ocr, &Ocr::told, &app.window, [&](const QString& message) { told += message; });
+
+        ocr.readPage();
+        check(QTest::qWaitFor([&] { return recognized(page) != nullptr; }), "read");
+        check(told.size() >= 2 && !doc->modified, "and said so, without changing the notebook");
+        check(!recognized(page)->visible, "not shown yet");
+        ocr.setTextShown(true);
+        check(recognized(page)->visible && doc->ocrTextVisible() && doc->modified, "shown");
+        const QColor light = recognized(page)->backgroundColor;
+        ocr.setDark(true);
+        check(recognized(page)->backgroundColor != light, "dark");
+        ocr.setDark(false);
+        page->backgroundType = Page::BackgroundType::Lines;
+        page->lineSpacing = 40;
+        ocr.setSnapped(!ocr.isSnapped());
+        const bool snapped = ocr.isSnapped();
+        check(recognized(page)->ocrSnapEnabled == snapped, "along the lines");
+        ocr.setSnapped(!snapped);
+        check(recognized(page)->ocrSnapEnabled == !snapped, "or not");
+        for (const bool scores : {false, true}) {
+            emit ocr.m_worker->confidenceSupported(scores);
+            ocr.setUnsureMarked(true);
+            check(ocr.isUnsureMarked() == scores && recognized(page)->showConfidence == scores,
+                  "marked if the engine knows how sure it is");
+        }
+
+        app.tabs()->switchToNextTab();
+        check(!ocr.isTextShown(), "the other notebook has switches of its own");
+        app.tabs()->switchToNextTab();
+        check(ocr.isTextShown() && app.doc() == doc, "and these are back");
+
+        ocr.lockAll();
+        check(recognized(page)->ocrLocked, "locked");
+        const QString id = recognized(page)->id;
+        ocr.readPage();
+        told.clear();
+        check(QTest::qWaitFor([&] { return !told.isEmpty(); }) && recognized(page)->id == id
+                  && page->objects.size() == 1, "it stays when the page is read again");
+        app.view()->undo();
+        check(!recognized(page)->ocrLocked, "undone");
+    }
+
+    static void readingAlone()
+    {
+        const SettingsFile file;
+        App app(2);
+        Ocr& ocr = *app.window.ocr();
+        useReader(ocr);
+        ocr.m_readSoon.setInterval(20);
+        Page* page = app.doc()->page(0);
+        app.view()->scrollToPage(0);
+        page->activeLayer()->addStroke(ink(QStringLiteral("a")));
+        emit app.view()->strokesChanged();
+        QTest::qWait(60);
+        check(!recognized(page), "only if it is switched on");
+        ocr.setAutomatic(true);
+        emit app.view()->strokesChanged();
+        check(QTest::qWaitFor([&] { return recognized(page) != nullptr; }), "when the pen rests");
+        page->activeLayer()->removeStroke(QStringLiteral("a"));
+        emit app.view()->strokesChanged();
+        check(QTest::qWaitFor([&] { return !recognized(page); }), "what is erased is no text any more");
+        ocr.m_readSoon.setInterval(5000);
+        emit app.view()->strokesChanged();
+        check(ocr.m_readSoon.isActive(), "soon");
+        app.tabs()->switchToNextTab();
+        check(!ocr.m_readSoon.isActive(), "not in the other notebook");
+    }
+
+    // ===== Settings =====
+
+    static void settingsUntouched()
+    {
+        const SettingsFile file;
+        App app;
+        Page* page = app.doc()->page(0);
+        page->backgroundType = Page::BackgroundType::Lines;
+        app.doc()->clearModified();
+        ControlPanelDialog dialog(app.window.ocr(), app.view());
+        int papers = 0;
+        QObject::connect(&dialog, &ControlPanelDialog::paperChanged, &dialog, [&] { ++papers; });
+        dialog.applyChanges();
+        check(!papers && !app.doc()->modified, "the notebook stays as it is");
+        check(!Settings::has(Option::paperColor), "and new ones go on following dark mode");
+        dialog.pageSizeCombo->setCurrentIndex(dialog.pageSizeCombo->currentIndex() == 2 ? 3 : 2);
+        dialog.applyChanges();
+        check(!papers && Settings::get(Option::pageWidth) == dialog.pageSizeCombo->currentData().toSizeF().width(),
+              "another size is for new ones only");
+        dialog.gridSpacingSpin->setValue(48);
+        dialog.applyChanges();
+        dialog.applyChanges();
+        check(papers == 1 && Settings::get(Option::paperGridSpacing) == 48, "other paper is, once");
+    }
+
+    static void settingsApplied()
+    {
+        const SettingsFile file;
+        App app;
+        ControlPanelDialog dialog(app.window.ocr(), app.view());
+        DocumentViewport::followSettings();
+        dialog.pdfDarkModeCheckbox->setChecked(false);
+        dialog.useCustomAccentCheckbox->setChecked(true);
+        dialog.selectedAccentColor = QColor(1, 2, 3);
+        dialog.wheelScrollSpeedSpin->setValue(90);
+        dialog.panOutsidePagesCheck->setChecked(false);
+        dialog.eraserUndoGroupingCombo->setCurrentIndex(1);
+        dialog.autoSaveCheck->setChecked(false);
+        check(app.view()->isPdfDarkModeEnabled(), "not before they are applied");
+        dialog.applyChanges();
+        check(!app.view()->isPdfDarkModeEnabled(), "PDFs keep their colors");
+        check(app.window.getAccentColor() == QColor(1, 2, 3), "accent color");
+        check(DocumentViewport::wheelScrollSpeed() == 90 && !DocumentViewport::panOutsidePagesEnabled(), "scrolling");
+        check(DocumentViewport::eraserUndoGrouping() == DocumentViewport::EraserUndoGrouping::PerStroke, "eraser");
+        check(!AutoSave::isOn(), "autosave");
+
+        const SplitViewManager& panes = *app.window.m_splitViewManager;
+        const bool pinned = panes.scrollBarsPinned();
+        Settings::set(Option::scrollBarPinned, !pinned);
+        Settings::set(Option::scrollBarVerticalEdge, QStringLiteral("Right"));
+        Settings::set(Option::scrollBarHorizontalEdge, QStringLiteral("Bottom"));
+        check(panes.scrollBarsPinned() != pinned && panes.scrollBarVerticalEdge() == ViewportScrollBar::DockEdge::Right
+                  && panes.scrollBarHorizontalEdge() == ViewportScrollBar::DockEdge::Bottom, "scroll bars, right away");
+
+        for (const auto& setting : {Option::panOutsidePages, Option::autoSave}) {
+            Settings::set(setting, true);
+        }
+        Settings::set(Option::wheelScrollSpeed, 40);
+        Settings::set(Option::eraserUndoGrouping, 0);
+    }
+
+    // ===== Shortcuts =====
+
+    static void capture()
+    {
+        const SettingsFile file;
+        App app;
+        const auto combo = [](const QDialog& dialog) { return dialog.findChild<QComboBox*>(); };
+        KeyCaptureDialog eraser(QStringLiteral("tool.eraser"));
+        eraser.show();
+        check(eraser.key() == QLatin1String("E") && eraser.mouse().isEmpty() && eraser.how() == How::Press, "as it is");
+        check(combo(eraser) && combo(eraser)->count() == 3, "a tool can do all three");
+        QTest::keyClick(&eraser, Qt::Key_X, Qt::ControlModifier);
+        QTest::mouseClick(&eraser, Qt::ForwardButton, Qt::ShiftModifier);
+        QTest::mouseClick(&eraser, Qt::LeftButton);
+        combo(eraser)->setCurrentIndex(1);
+        if (qEnvironmentVariableIsSet("SPEEDYNOTE_TEST_SHOTS")) {
+            eraser.grab().save(qEnvironmentVariable("SPEEDYNOTE_TEST_SHOTS") + QStringLiteral("/shortcut.png"));
+        }
+        check(eraser.key() == QLatin1String("Ctrl+X") && eraser.mouse() == QLatin1String("Shift+Forward")
+                  && eraser.how() == How::Hold, "key, button and hold");
+        eraser.findChild<QPushButton*>()->click();
+        check(eraser.key() == QLatin1String("E") && eraser.mouse().isEmpty(), "cleared");
+        const KeyCaptureDialog undo(QStringLiteral("edit.undo"));
+        check(!combo(undo) && undo.how() == How::Press, "undo can only be pressed");
+        const KeyCaptureDialog sidebar(QStringLiteral("ocr.show_text"));
+        check(combo(sidebar) && combo(sidebar)->count() == 2, "what is on or off can be held");
+        const KeyCaptureDialog page(QStringLiteral("navigation.next_page"));
+        check(page.mouse() == QLatin1String("Forward"), "the side buttons are there to be changed");
+        check(KeyCaptureDialog::mouseText(QStringLiteral("Ctrl+Button6")).startsWith(QLatin1String("Ctrl+"))
+                  && KeyCaptureDialog::mouseText(QStringLiteral("Ctrl+Button6")).contains(QLatin1Char('6'))
+                  && KeyCaptureDialog::mouseText(QString()).isEmpty(), "their names");
+    }
+
+    static void shortcutList()
+    {
+        const SettingsFile file;
+        App app;
+        ShortcutManager& keys = *ShortcutManager::instance();
+        ControlPanelDialog dialog(app.window.ocr(), app.view());
+        const auto row = [&](const char* id) -> QTreeWidgetItem* {
+            for (QTreeWidgetItemIterator it(dialog.shortcutsTree); *it; ++it) {
+                if ((*it)->data(0, Qt::UserRole).toString() == QLatin1String(id)) return *it;
+            }
+            return nullptr;
+        };
+        if (qEnvironmentVariableIsSet("SPEEDYNOTE_TEST_SHOTS")) {
+            dialog.switchToKeyboardShortcutsTab();
+            dialog.resize(700, 600);
+            dialog.shortcutsTree->scrollToItem(row("navigation.next_page"));
+            dialog.grab().save(qEnvironmentVariable("SPEEDYNOTE_TEST_SHOTS") + QStringLiteral("/shortcuts.png"));
+        }
+        check(row("tool.pan")->text(1).startsWith(QLatin1String("H ")), "H is held");
+        const QString mouse = KeyCaptureDialog::mouseText(QStringLiteral("Back"));
+        check(row("navigation.prev_page")->text(1).contains(mouse), "the mouse button is in the list");
+        const auto edit = [&](const char* id, const std::function<void(KeyCaptureDialog&)>& work) {
+            QTimer::singleShot(0, &dialog, [&] {
+                auto* asking = qobject_cast<KeyCaptureDialog*>(QApplication::activeModalWidget());
+                check(asking, "it asks");
+                if (asking) {
+                    work(*asking);
+                    asking->accept();
+                }
+            });
+            dialog.onShortcutItemDoubleClicked(row(id), 0);
+        };
+        edit("tool.eraser", [](KeyCaptureDialog& asking) {
+            QTest::mouseClick(&asking, Qt::MiddleButton, Qt::ControlModifier);
+            asking.findChild<QComboBox*>()->setCurrentIndex(1);
+        });
+        check(keys.mouseForAction(QStringLiteral("tool.eraser")) == QLatin1String("Ctrl+Middle")
+                  && keys.how(QStringLiteral("tool.eraser")) == How::Hold
+                  && keys.shortcutForAction(QStringLiteral("tool.eraser")) == QLatin1String("E"), "changed");
+        check(QFile::exists(keys.configFilePath()), "and kept");
+        check(keys.findMouseConflicts(QStringLiteral("Back"), QStringLiteral("tool.eraser"))
+                  == QStringList{QStringLiteral("navigation.prev_page")}, "a button that has something to do already");
+        dialog.shortcutsTree->setCurrentItem(row("tool.eraser"));
+        dialog.onResetShortcut();
+        check(keys.mouseForAction(QStringLiteral("tool.eraser")).isEmpty()
+                  && row("tool.eraser")->text(1) == QLatin1String("E"), "reset");
+    }
+
+    // ===== Pages =====
+
+    static void deletePage()
+    {
+        const SettingsFile file;
+        App app(2);
+        PagePanelActionBar* bar = app.window.m_pagePanelActionBar;
+        Document* second = app.doc();
+        app.view()->scrollToPage(2);
+        const QString uuid = second->pageUuidAt(2);
+        emit bar->deletePageClicked();
+        second->movePage(2, 4);
+        app.tabs()->switchToNextTab();
+        Document* first = app.doc();
+        emit bar->deleteConfirmed();
+        check(first != second && first->pageCount() == 6, "not in the notebook the user is in now");
+        check(second->pageCount() == 5 && second->pageIndexByUuid(uuid) < 0, "but the page that was meant");
+        emit bar->deletePageClicked();
+        emit bar->undoDeleteClicked();
+        emit bar->deleteConfirmed();
+        check(first->pageCount() == 6, "taken back in time");
+    }
+};

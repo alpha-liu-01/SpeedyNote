@@ -1,5 +1,7 @@
 #include "OcrSubToolbar.h"
 
+#include "../../app/Ocr.h"
+
 #include <QPushButton>
 #include <QLabel>
 #include <QTimer>
@@ -11,7 +13,6 @@ OcrSubToolbar::OcrSubToolbar(QWidget* parent)
 {
     m_darkMode = isDarkMode();
     createWidgets();
-    setupConnections();
 }
 
 static QPushButton* makeIconButton(QWidget* parent, int size)
@@ -50,8 +51,7 @@ void OcrSubToolbar::createWidgets()
     m_confidenceButton = makeIconButton(this, BUTTON_SIZE);
     m_confidenceButton->setCheckable(true);
     m_confidenceButton->setToolTip(tr("Mark Low-Confidence Text"));
-    // Hidden until an engine claims a real score, so it never flashes on
-    // platforms that will not keep it.
+    // Without a real score, there is nothing it could mark.
     m_confidenceButton->setVisible(false);
     addWidget(m_confidenceButton);
 
@@ -76,15 +76,42 @@ void OcrSubToolbar::createWidgets()
     applyButtonStyle();
 }
 
-void OcrSubToolbar::setupConnections()
+void OcrSubToolbar::setOcr(Ocr* ocr)
 {
-    connect(m_scanPageButton, &QPushButton::clicked, this, &OcrSubToolbar::scanPageClicked);
-    connect(m_scanAllButton, &QPushButton::clicked, this, &OcrSubToolbar::scanAllClicked);
+    m_ocr = ocr;
+    connect(m_scanPageButton, &QPushButton::clicked, ocr, &Ocr::readPage);
+    connect(m_scanAllButton, &QPushButton::clicked, ocr, &Ocr::readAll);
+    connect(m_autoOcrButton, &QPushButton::clicked, ocr, &Ocr::setAutomatic);
+    connect(m_showTextButton, &QPushButton::clicked, ocr, &Ocr::setTextShown);
+    connect(m_confidenceButton, &QPushButton::clicked, ocr, &Ocr::setUnsureMarked);
+    connect(m_snapButton, &QPushButton::clicked, ocr, &Ocr::setSnapped);
+    connect(ocr, &Ocr::changed, this, &OcrSubToolbar::showState);
+    connect(ocr, &Ocr::told, this, [this](const QString& message, int forMs) {
+        m_statusClearTimer->stop();
+        m_statusLabel->setText(message);
+        if (forMs > 0) {
+            m_statusClearTimer->start(forMs);
+        }
+    });
+    showState();
+}
 
-    connect(m_autoOcrButton, &QPushButton::toggled, this, &OcrSubToolbar::autoOcrToggled);
-    connect(m_showTextButton, &QPushButton::toggled, this, &OcrSubToolbar::showTextToggled);
-    connect(m_confidenceButton, &QPushButton::toggled, this, &OcrSubToolbar::confidenceToggled);
-    connect(m_snapButton, &QPushButton::toggled, this, &OcrSubToolbar::snapToGridToggled);
+void OcrSubToolbar::showState()
+{
+    m_autoOcrButton->setChecked(m_ocr->isAutomatic());
+    m_showTextButton->setChecked(m_ocr->isTextShown());
+    m_confidenceButton->setChecked(m_ocr->isUnsureMarked());
+    m_snapButton->setChecked(m_ocr->isSnapped());
+
+    m_confidenceButton->setVisible(m_ocr->hasScores());
+    if (m_available != m_ocr->isAvailable()) {
+        m_available = m_ocr->isAvailable();
+        m_scanPageButton->setVisible(m_available);
+        m_scanAllButton->setVisible(m_available);
+        m_autoOcrButton->setVisible(m_available);
+        m_scanSeparator->setVisible(m_available);
+        m_statusLabel->setText(m_available ? QString() : tr("Cached text only"));
+    }
 }
 
 void OcrSubToolbar::updateIcons()
@@ -139,160 +166,4 @@ void OcrSubToolbar::setDarkMode(bool darkMode)
     m_darkMode = darkMode;
     updateIcons();
     applyButtonStyle();
-}
-
-void OcrSubToolbar::refreshFromSettings()
-{
-}
-
-void OcrSubToolbar::restoreTabState(int tabId)
-{
-    if (!m_tabStates.contains(tabId))
-        return;
-
-    const TabState& state = m_tabStates[tabId];
-    if (!state.initialized)
-        return;
-
-    if (m_confidenceSupported) {
-        m_confidenceButton->blockSignals(true);
-        m_confidenceButton->setChecked(state.confidenceEnabled);
-        m_confidenceButton->blockSignals(false);
-    }
-
-    // Auto-OCR, show-text and snap-to-grid are NOT restored here. They live on
-    // the Document and are synced by
-    // MainWindow::connectViewportScrollSignals() on every viewport switch.
-}
-
-void OcrSubToolbar::saveTabState(int tabId)
-{
-    TabState state;
-    // Never cache the flag while the toggle is hidden: restoring it later would
-    // switch the marking back on with no control to switch it off again.
-    state.confidenceEnabled = m_confidenceSupported && m_confidenceButton->isChecked();
-    // The three document-backed toggles are intentionally not saved; see the
-    // TabState comment.
-    state.initialized = true;
-    m_tabStates[tabId] = state;
-}
-
-void OcrSubToolbar::clearTabState(int tabId)
-{
-    m_tabStates.remove(tabId);
-}
-
-void OcrSubToolbar::setOcrAvailable(bool available)
-{
-    // Engine-dependent controls: hidden when no engine is available
-    m_scanPageButton->setVisible(available);
-    m_scanAllButton->setVisible(available);
-    m_autoOcrButton->setVisible(available);
-    if (m_scanSeparator)
-        m_scanSeparator->setVisible(available);
-
-    // Display-only controls: always enabled (work on cached OCR data)
-    m_showTextButton->setEnabled(true);
-    m_confidenceButton->setEnabled(true);
-    m_snapButton->setEnabled(true);
-    // Visibility of the confidence toggle is owned by setConfidenceSupported:
-    // cached text stays viewable without an engine, but a score depends on
-    // which engine produced the data.
-
-    if (!available) {
-        m_statusLabel->setText(tr("Cached text only"));
-    } else {
-        m_statusLabel->clear();
-    }
-}
-
-void OcrSubToolbar::setConfidenceSupported(bool supported)
-{
-    m_confidenceSupported = supported;
-    m_confidenceButton->setVisible(supported);
-
-    // Signals stay live on the way down so MainWindow clears showConfidence on
-    // the OCR objects. Hiding a checked button would otherwise leave the
-    // marking painted with no way to turn it off.
-    if (!supported && m_confidenceButton->isChecked())
-        m_confidenceButton->setChecked(false);
-}
-
-void OcrSubToolbar::setStatusText(const QString& text)
-{
-    m_statusClearTimer->stop();
-    m_statusLabel->setText(text);
-}
-
-void OcrSubToolbar::clearStatusAfterDelay(int ms)
-{
-    m_statusClearTimer->start(ms);
-}
-
-bool OcrSubToolbar::isAutoOcrEnabled() const
-{
-    return m_autoOcrButton && m_autoOcrButton->isChecked();
-}
-
-bool OcrSubToolbar::isShowTextEnabled() const
-{
-    return m_showTextButton && m_showTextButton->isChecked();
-}
-
-bool OcrSubToolbar::isConfidenceEnabled() const
-{
-    return m_confidenceButton && m_confidenceButton->isChecked();
-}
-
-bool OcrSubToolbar::isSnapToGridEnabled() const
-{
-    return m_snapButton && m_snapButton->isChecked();
-}
-
-void OcrSubToolbar::setAutoOcrChecked(bool checked)
-{
-    if (m_autoOcrButton)
-        m_autoOcrButton->setChecked(checked);
-}
-
-void OcrSubToolbar::setShowTextChecked(bool checked)
-{
-    if (m_showTextButton)
-        m_showTextButton->setChecked(checked);
-}
-
-void OcrSubToolbar::setSnapToGridChecked(bool checked)
-{
-    if (m_snapButton)
-        m_snapButton->setChecked(checked);
-}
-
-void OcrSubToolbar::triggerScanPage()
-{
-    if (m_scanPageButton && m_scanPageButton->isEnabled())
-        m_scanPageButton->click();
-}
-
-void OcrSubToolbar::triggerScanAll()
-{
-    if (m_scanAllButton && m_scanAllButton->isEnabled())
-        m_scanAllButton->click();
-}
-
-void OcrSubToolbar::toggleAutoOcr()
-{
-    if (m_autoOcrButton && m_autoOcrButton->isEnabled())
-        m_autoOcrButton->toggle();
-}
-
-void OcrSubToolbar::toggleShowText()
-{
-    if (m_showTextButton && m_showTextButton->isEnabled())
-        m_showTextButton->toggle();
-}
-
-void OcrSubToolbar::toggleSnapToGrid()
-{
-    if (m_snapButton && m_snapButton->isEnabled())
-        m_snapButton->toggle();
 }

@@ -12,8 +12,8 @@
 #include "widgets/ExpandableToolButton.h"
 #include "widgets/IconPresetButton.h"
 #include "subtoolbars/EraserSubToolbar.h"
+#include "../app/SettingsTests.h"
 #include "widgets/ThicknessPresetButton.h"
-#include <QSettings>
 
 /**
  * Unit tests for ToolbarButton classes.
@@ -277,40 +277,15 @@ private slots:
     // values (and the selection), and lasso - which has no size - must hide the
     // row instead of showing dead controls.
     void testEraserSizePresetsArePerMode() {
-        // The bar reads the real QSettings, so snapshot the eraser group and
-        // put it back afterwards: a test run must not wipe the developer's
-        // saved presets.
-        auto snapshotEraserGroup = []() {
-            QMap<QString, QVariant> saved;
-            QSettings settings;
-            for (const QString& key : settings.allKeys()) {
-                if (key.startsWith(QStringLiteral("eraser/"))) {
-                    saved.insert(key, settings.value(key));
-                }
-            }
-            return saved;
-        };
-        auto restoreEraserGroup = [](const QMap<QString, QVariant>& saved) {
-            QSettings settings;
-            settings.beginGroup(QStringLiteral("eraser"));
-            settings.remove(QString());
-            settings.endGroup();
-            for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
-                settings.setValue(it.key(), it.value());
-            }
-        };
+        const SettingsFile file;  // nothing chosen yet
 
-        const QMap<QString, QVariant> savedSettings = snapshotEraserGroup();
-
-        // Start from a clean slate so the built-in defaults are what we see.
-        {
-            QSettings settings;
-            settings.beginGroup(QStringLiteral("eraser"));
-            settings.remove(QString());
-            settings.endGroup();
-        }
-
+        ToolChoice choice;
         EraserSubToolbar bar;
+        bar.setChoice(&choice);
+        const auto mode = [] { return int(ToolState::instance().eraserMode()); };
+        const auto size = [&choice] {
+            return choice.width(*ToolState::kitFor(ToolType::Eraser, ToolState::instance().eraserMode())).width;
+        };
         const QList<ThicknessPresetButton*> sizes =
             bar.findChildren<ThicknessPresetButton*>();
         QCOMPARE(sizes.size(), 3);
@@ -328,7 +303,7 @@ private slots:
         };
 
         // Whole-stroke is the default mode and shows its own three sizes.
-        QCOMPARE(bar.currentModeIndex(), 0);
+        QCOMPARE(mode(), 0);
         QCOMPARE(thicknesses(), QList<qreal>({5.0, 15.0, 40.0}));
         for (ThicknessPresetButton* button : sizes) {
             QVERIFY(!button->isHidden());
@@ -337,44 +312,42 @@ private slots:
         // Edit the whole-stroke presets through the selection path, then pick
         // the third one, so the mode has a distinctive set + selection.
         QTest::mouseClick(sizes.at(indexOf(sizes.at(2))), Qt::LeftButton);
-        QCOMPARE(bar.currentSize(), 40.0);
+        QCOMPARE(size(), 40.0);
 
         // Switching to partial brings its own values, not the shared ones.
         const QList<IconPresetButton*> modes = bar.findChildren<IconPresetButton*>();
         QCOMPARE(modes.size(), 4);
         QTest::mouseClick(modes.at(1), Qt::LeftButton);
-        QCOMPARE(bar.currentModeIndex(), 1);
+        QCOMPARE(mode(), 1);
         QCOMPARE(thicknesses(), QList<qreal>({8.0, 15.0, 25.0}));
-        QCOMPARE(bar.currentSize(), 15.0);   // partial starts on its middle preset
+        QCOMPARE(size(), 15.0);   // partial starts on its middle preset
 
         // Remember the partial selection, then bounce back: whole-stroke must
         // still have its own values and its third preset selected.
         QTest::mouseClick(sizes.at(0), Qt::LeftButton);
-        QCOMPARE(bar.currentSize(), 8.0);
+        QCOMPARE(size(), 8.0);
         QTest::mouseClick(modes.at(0), Qt::LeftButton);
-        QCOMPARE(bar.currentModeIndex(), 0);
+        QCOMPARE(mode(), 0);
         QCOMPARE(thicknesses(), QList<qreal>({5.0, 15.0, 40.0}));
-        QCOMPARE(bar.currentSize(), 40.0);
+        QCOMPARE(size(), 40.0);
 
         // And back to partial: its first preset is still selected.
         QTest::mouseClick(modes.at(1), Qt::LeftButton);
-        QCOMPARE(bar.currentSize(), 8.0);
+        QCOMPARE(size(), 8.0);
 
         // Lasso has no size, so the whole row disappears.
         QTest::mouseClick(modes.at(2), Qt::LeftButton);
-        QCOMPARE(bar.currentModeIndex(), 2);
+        QCOMPARE(mode(), 2);
         for (ThicknessPresetButton* button : sizes) {
             QVERIFY(button->isHidden());
         }
 
         // Cycling the size does nothing while lasso is active.
-        const int beforeCycle = bar.currentModeIndex();
-        bar.cycleSize();
-        QCOMPARE(bar.currentModeIndex(), beforeCycle);
+        QVERIFY(!ToolState::kitFor(ToolType::Eraser, ToolState::instance().eraserMode()));
 
         // The partial lasso also works on a region, so it has no size either.
         QTest::mouseClick(modes.at(3), Qt::LeftButton);
-        QCOMPARE(bar.currentModeIndex(), 3);
+        QCOMPARE(mode(), 3);
         for (ThicknessPresetButton* button : sizes) {
             QVERIFY(button->isHidden());
         }
@@ -386,15 +359,14 @@ private slots:
             QVERIFY(!button->isHidden());
         }
         QCOMPARE(thicknesses(), QList<qreal>({8.0, 15.0, 25.0}));
-        QCOMPARE(bar.currentSize(), 8.0);
-
-        // Leave the developer's settings exactly as they were.
-        restoreEraserGroup(savedSettings);
+        QCOMPARE(size(), 8.0);
     }
 
     // The eraser mode picker must be three side-by-side choices, with exactly
     // one selected - not a single button that cycles through hidden states.
     void testEraserModeButtons() {
+        const SettingsFile file;
+        const auto current = [] { return int(ToolState::instance().eraserMode()); };
         EraserSubToolbar bar;
 
         const QList<IconPresetButton*> buttons = bar.findChildren<IconPresetButton*>();
@@ -412,31 +384,30 @@ private slots:
         };
 
         // Whole-stroke is the default and must be the visible selection.
-        QCOMPARE(bar.currentModeIndex(), 0);
+        QCOMPARE(current(), 0);
         QCOMPARE(selectedCount(), 1);
         QVERIFY(buttons.at(0)->isSelected());
 
         // Picking a mode selects it, deselects the rest, and reports the change.
         for (int mode : {1, 2, 3, 0}) {
-            QSignalSpy spy(&bar, &EraserSubToolbar::eraserModeChanged);
+            QSignalSpy spy(&ToolState::instance(), &ToolState::changed);
             QTest::mouseClick(buttons.at(mode), Qt::LeftButton);
-            QCOMPARE(bar.currentModeIndex(), mode);
+            QCOMPARE(current(), mode);
             QCOMPARE(spy.count(), 1);
-            QCOMPARE(spy.first().first().toInt(), mode);
             QCOMPARE(selectedCount(), 1);
             QVERIFY(buttons.at(mode)->isSelected());
         }
 
         // Clicking the already-active mode is a no-op, not a toggle-off.
-        QSignalSpy repeat(&bar, &EraserSubToolbar::eraserModeChanged);
+        QSignalSpy repeat(&ToolState::instance(), &ToolState::changed);
         QTest::mouseClick(buttons.at(0), Qt::LeftButton);
         QCOMPARE(repeat.count(), 0);
-        QCOMPARE(bar.currentModeIndex(), 0);
+        QCOMPARE(current(), 0);
         QCOMPARE(selectedCount(), 1);
 
         // External state changes (e.g. shortcut) move the ring with them.
-        bar.setModeState(2);
-        QCOMPARE(bar.currentModeIndex(), 2);
+        ToolState::instance().setEraserMode(EraserMode::Lasso);
+        QCOMPARE(current(), 2);
         QCOMPARE(selectedCount(), 1);
         QVERIFY(buttons.at(2)->isSelected());
     }

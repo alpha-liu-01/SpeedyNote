@@ -62,7 +62,12 @@ Document::SaveProblem problemOf(const QString& bundlePath)
     if (StorageCare::freeBytes(bundlePath) < kFullBytes) {
         return Document::SaveProblem::NoSpace;
     }
-    if (!folder.isWritable() || QStorageInfo(bundlePath).isReadOnly()) {
+#ifdef Q_OS_WIN
+    const bool readOnlyDisk = QStorageInfo(bundlePath).isReadOnly();
+#else
+    const bool readOnlyDisk = false;  // isWritable() knows. On macOS, all folders seem to be on the system's disk.
+#endif
+    if (!folder.isWritable() || readOnlyDisk) {
         return Document::SaveProblem::NoPermission;
     }
     return Document::SaveProblem::Other;

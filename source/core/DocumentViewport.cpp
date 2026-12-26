@@ -5,6 +5,8 @@
 // ============================================================================
 
 #include "DocumentViewport.h"
+#include "../app/Settings.h"
+#include "../app/ToolState.h"
 #include "../viewport/CanvasChoice.h"
 #include "../viewport/QPainterCanvasRenderer.h"
 #ifdef SPEEDYNOTE_GPU_CANVAS
@@ -814,6 +816,35 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     update();
     
     emit toolChanged(tool);
+}
+
+void DocumentViewport::followTools()
+{
+    static_assert(ToolState::kMinEraser == ERASER_MIN_SIZE_DOC_UNITS
+                  && ToolState::kMaxEraser == ERASER_MAX_SIZE_DOC_UNITS);
+    if (m_toolChoice) {
+        return;
+    }
+    m_toolChoice = new ToolChoice(this);
+    const auto follow = [this] {
+        const ToolState& tools = ToolState::instance();
+        const ToolState::Width pen = m_toolChoice->width(Kit::Pen);
+        setPenColor(m_toolChoice->color(Kit::Pen));
+        setPenThickness(pen.width);
+        setPenMinStrokeWidth(pen.min);
+        setMarkerColor(m_toolChoice->color(Kit::Marker));
+        setMarkerThickness(m_toolChoice->width(Kit::Marker).width);
+        setHighlighterColor(m_toolChoice->color(Kit::Highlighter));
+        setAutoHighlightStyle(tools.highlightStyle());
+        setHighlightOnRelease(tools.highlightOnRelease());
+        setHighlighterMode(tools.highlighterMode());
+        setEraserMode(tools.eraserMode());
+        if (const auto eraser = ToolState::kitFor(ToolType::Eraser, tools.eraserMode())) {
+            setEraserSize(m_toolChoice->width(*eraser).width);
+        }
+    };
+    connect(m_toolChoice, &ToolChoice::changed, this, follow);
+    follow();
 }
 
 void DocumentViewport::setPenColor(const QColor& color)
@@ -4599,6 +4630,20 @@ bool DocumentViewport::straightLineMode() const { return m_penTool->straightLine
 
 qreal DocumentViewport::eraserSize() const { return m_eraserTool->size(); }
 DocumentViewport::EraserMode DocumentViewport::eraserMode() const { return m_eraserTool->mode(); }
+
+void DocumentViewport::followSettings()
+{
+    const auto follow = [](const auto& setting, auto apply) {
+        apply();
+        Settings::instance().onChange(setting, qApp, apply);
+    };
+    follow(Option::wheelScrollSpeed, [] { setWheelScrollSpeed(Settings::get(Option::wheelScrollSpeed)); });
+    follow(Option::panOutsidePages, [] { setPanOutsidePagesEnabled(Settings::get(Option::panOutsidePages)); });
+    follow(Option::eraserUndoGrouping, [] {
+        setEraserUndoGrouping(Settings::get(Option::eraserUndoGrouping) == 1 ? EraserUndoGrouping::PerStroke
+                                                                            : EraserUndoGrouping::PerGesture);
+    });
+}
 
 void DocumentViewport::setEraserUndoGrouping(EraserUndoGrouping grouping)
 {

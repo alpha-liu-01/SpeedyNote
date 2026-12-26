@@ -1,4 +1,5 @@
 #include "BatchImportDialog.h"
+#include "../../app/Settings.h"
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)  // Desktop only
 
@@ -18,7 +19,6 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QSettings>
 #include <QMessageBox>
 #include <QApplication>
 #include <QStyle>
@@ -39,12 +39,8 @@ BatchImportDialog::BatchImportDialog(QWidget* parent)
     setupUi();
     
     // Load last used destination directory
-    QSettings settings;
-    settings.beginGroup("BatchImport");
-    QString lastDestDir = settings.value("destinationDirectory").toString();
-    settings.endGroup();
-    
-    if (!lastDestDir.isEmpty() && QDir(lastDestDir).exists()) {
+    const QString lastDestDir = Settings::folder(Option::importFolder, QString());
+    if (!lastDestDir.isEmpty()) {
         m_destEdit->setText(lastDestDir);
     } else {
         // Default to Documents/SpeedyNote
@@ -203,14 +199,7 @@ void BatchImportDialog::setupUi()
 
 void BatchImportDialog::onAddFilesClicked()
 {
-    QSettings settings;
-    settings.beginGroup("BatchImport");
-    QString lastDir = settings.value("lastBrowseDirectory").toString();
-    settings.endGroup();
-    
-    if (lastDir.isEmpty() || !QDir(lastDir).exists()) {
-        lastDir = PlatformPaths::documentsDirectory();
-    }
+    const QString lastDir = Settings::folder(Option::importBrowseFolder, PlatformPaths::documentsDirectory());
     
     QStringList files = QFileDialog::getOpenFileNames(
         this,
@@ -221,9 +210,7 @@ void BatchImportDialog::onAddFilesClicked()
     
     if (!files.isEmpty()) {
         // Save last browse directory
-        settings.beginGroup("BatchImport");
-        settings.setValue("lastBrowseDirectory", QFileInfo(files.first()).absolutePath());
-        settings.endGroup();
+        Settings::set(Option::importBrowseFolder, QFileInfo(files.first()).absolutePath());
         
         addFiles(files);
     }
@@ -231,14 +218,7 @@ void BatchImportDialog::onAddFilesClicked()
 
 void BatchImportDialog::onAddFolderClicked()
 {
-    QSettings settings;
-    settings.beginGroup("BatchImport");
-    QString lastDir = settings.value("lastBrowseDirectory").toString();
-    settings.endGroup();
-    
-    if (lastDir.isEmpty() || !QDir(lastDir).exists()) {
-        lastDir = PlatformPaths::documentsDirectory();
-    }
+    const QString lastDir = Settings::folder(Option::importBrowseFolder, PlatformPaths::documentsDirectory());
     
     QString folder = QFileDialog::getExistingDirectory(
         this,
@@ -249,9 +229,7 @@ void BatchImportDialog::onAddFolderClicked()
     
     if (!folder.isEmpty()) {
         // Save last browse directory
-        settings.beginGroup("BatchImport");
-        settings.setValue("lastBrowseDirectory", folder);
-        settings.endGroup();
+        Settings::set(Option::importBrowseFolder, folder);
         
         // Scan folder for .snbx files
         QStringList foundFiles;
@@ -311,11 +289,7 @@ void BatchImportDialog::onBrowseDestClicked()
 
 void BatchImportDialog::onImportClicked()
 {
-    // Save settings
-    QSettings settings;
-    settings.beginGroup("BatchImport");
-    settings.setValue("destinationDirectory", destinationDirectory());
-    settings.endGroup();
+    Settings::set(Option::importFolder, destinationDirectory());
     
     accept();
 }
