@@ -1,5 +1,6 @@
 #include "MarkdownNoteEntry.h"
 #include "../../markdown/qmarkdowntextedit.h"
+#include "MarkdownMath.h"
 #include <QTextDocument>
 #include <QApplication>
 #include <QPalette>
@@ -210,6 +211,7 @@ void MarkdownNoteEntry::applyStyle() {
             isDarkMode ? "rgba(255, 255, 255, 0.15)" : "rgba(0, 0, 0, 0.15)"));
 
     // Preview browser
+    m_previewTextColor = QColor(textColor);
     previewBrowser->setStyleSheet(QString(R"(
         QTextBrowser {
             color: %1;
@@ -266,7 +268,16 @@ void MarkdownNoteEntry::updatePreview() {
         previewBrowser->setHtml(
             QStringLiteral("<i style='color:gray'>") + tr("(empty note)") + QStringLiteral("</i>"));
     } else {
-        previewBrowser->document()->setMarkdown(noteData.content);
+        qreal maxWidth = -1.0;
+        const int viewportWidth = previewBrowser->viewport()->width();
+        if (viewportWidth > 0)
+            maxWidth = qMax<qreal>(60.0, viewportWidth - 16.0);
+        MarkdownMath::renderMarkdown(previewBrowser->document(),
+                                     noteData.content,
+                                     previewBrowser->font(),
+                                     m_previewTextColor,
+                                     maxWidth);
+        m_renderedPreviewWidth = viewportWidth;
     }
     adjustPreviewHeight();
 }
@@ -459,7 +470,13 @@ bool MarkdownNoteEntry::eventFilter(QObject *obj, QEvent *event) {
         if (event->type() == QEvent::Resize && !m_adjustingHeight) {
             auto *re = static_cast<QResizeEvent *>(event);
             if (re->size().width() != re->oldSize().width()) {
-                QTimer::singleShot(0, this, &MarkdownNoteEntry::adjustPreviewHeight);
+                const int width = re->size().width();
+                if (width > 0 && (m_renderedPreviewWidth <= 0
+                                  || qAbs(width - m_renderedPreviewWidth) > 4)) {
+                    QTimer::singleShot(0, this, &MarkdownNoteEntry::updatePreview);
+                } else {
+                    QTimer::singleShot(0, this, &MarkdownNoteEntry::adjustPreviewHeight);
+                }
             }
         }
     }

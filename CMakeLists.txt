@@ -1312,6 +1312,8 @@ set(APP_SOURCES
     source/ui/dialogs/BatchExportDialog.cpp
     source/ui/dialogs/ExportResultsDialog.cpp
     source/ui/dialogs/DocumentSettingsDialog.cpp
+    source/text/LatexMath.cpp
+    source/text/MarkdownMath.cpp
     source/text/MarkdownNoteEntry.cpp
     source/ui/MarkdownNotesSidebar.cpp
         ${CORE_SOURCES}

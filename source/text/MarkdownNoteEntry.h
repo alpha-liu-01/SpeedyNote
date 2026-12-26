@@ -161,6 +161,8 @@ private:
     bool previewMode = true;
     bool isDarkMode = false;
     bool m_adjustingHeight = false;
+    QColor m_previewTextColor;
+    int m_renderedPreviewWidth = -1;
 };
 
 #endif // MARKDOWNNOTEENTRY_H
