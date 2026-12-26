@@ -8,8 +8,8 @@
 
 ## 1. What 2.0 is
 
-**Where we are (Dec 2026):** 2.0.0-alpha1 is out. The new canvas (workstream R) is done.
-Next are the notebooks themselves, then the new UI, then sync (§3).
+**Where we are (Dec 2026):** 2.0.0-alpha1 is out: the new canvas (workstream R). 2.0.0-alpha2,
+safe notebooks, is done and being tested. Next is the new UI, then sync (§3).
 
 2.0 is a **re-platforming of the canvas and the UI shell on top of the existing data
 model**, not a rewrite. `Document`, `Page`, `VectorLayer`, the objects, MuPDF, the

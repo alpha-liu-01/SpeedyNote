@@ -101,8 +101,9 @@ file is missing. It is shown as missing and stays in the list, as a sync program
 later. (Both cases look the same for a PDF page whose file is late. Sync has to tell them apart; the
 app doesn't yet.)
 
-**A page file that isn't in the list** is added at the end if it is newer than the main file and not in
-`deleted`. It is what a crash left behind. Tiles are always taken in, as their name says where they
+**A page file that isn't in the list** is added at the end if it isn't in `deleted`, and is newer than the
+main file or has another `modified_by`. The first is what a crash leaves behind. The second happens if two
+devices add pages at the same time: a sync program keeps the main file of only one of them. Tiles are always taken in, as their name says where they
 belong.
 
 An entry in `pdfs`:

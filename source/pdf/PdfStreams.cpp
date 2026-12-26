@@ -64,6 +64,17 @@ void PdfStreams::keep(pdf_obj* object)
     }
 }
 
+const uchar* PdfStreams::map(qint64 from, qint64 size)
+{
+#ifdef Q_OS_WIN
+    // On Windows, a QFile maps the file as large as it was the first time
+    m_views.push_back(std::make_unique<QFile>(m_file.fileName()));
+    return m_views.back()->open(QIODevice::ReadOnly) ? m_views.back()->map(from, size) : nullptr;
+#else
+    return m_file.map(from, size);
+#endif
+}
+
 void PdfStreams::moveToFile()
 {
     QByteArray all;
@@ -86,7 +97,7 @@ void PdfStreams::moveToFile()
 
         const bool written = (m_file.isOpen() || m_file.open()) && m_file.seek(m_fileSize)
             && m_file.write(all) == all.size() && m_file.flush();
-        const uchar* place = written ? m_file.map(m_fileSize, all.size()) : nullptr;
+        const uchar* place = written ? map(m_fileSize, all.size()) : nullptr;
         if (!place) {
             qWarning() << "[PdfStreams] The PDF stays in memory:" << m_file.errorString();
             m_useFile = false;

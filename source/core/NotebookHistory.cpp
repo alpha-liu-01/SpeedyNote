@@ -12,6 +12,7 @@
 #include "Page.h"
 #include "Revision.h"
 #include "StorageCare.h"
+#include "../platform/Patiently.h"
 
 #include <QDateTime>
 #include <QDebug>
@@ -65,7 +66,8 @@ struct Points {
     {
         Points points;
         QFile file(path(folder));
-        if (!file.open(QIODevice::ReadOnly)) {
+        // Without this, a list that can't be read right now would be replaced by an empty one
+        if (!patiently([&] { return !file.exists() || file.open(QIODevice::ReadOnly); }) || !file.isOpen()) {
             return points;
         }
         const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
@@ -110,9 +112,11 @@ struct Points {
                                                           {QStringLiteral("opened"), opened},
                                                           {QStringLiteral("points"), array}})
                                     .toJson(QJsonDocument::Compact);
-        QSaveFile file(path(folder));
-        return QDir().mkpath(folder) && file.open(QIODevice::WriteOnly)
-            && file.write(data) == data.size() && file.commit();
+        return patiently([&] {
+            QSaveFile file(path(folder));
+            return QDir().mkpath(folder) && file.open(QIODevice::WriteOnly)
+                && file.write(data) == data.size() && file.commit();
+        });
     }
 
     /// Never twice the same, nor an earlier one, also if the clock is set back.
@@ -289,7 +293,7 @@ bool NotebookHistory::store(const QString& source, const QString& folder, qint64
         QFile::remove(unfinished);
         return false;
     }
-    return QFile::rename(unfinished, stem + QLatin1String(packed ? kPacked : kPlain));
+    return patiently([&] { return QFile::rename(unfinished, stem + QLatin1String(packed ? kPacked : kPlain)); });
 }
 
 void NotebookHistory::replacing(const QStringList& files, const Before& before)
@@ -407,6 +411,7 @@ bool NotebookHistory::keep(const QString& file)
 
 QList<Point> NotebookHistory::points() const
 {
+    const QMutexLocker lock(&s_mutex);  // on Windows, it can't be replaced while it is being read
     return m_folder.isEmpty() ? QList<Point>() : Points::read(m_folder).list;
 }
 

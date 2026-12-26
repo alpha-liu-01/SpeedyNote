@@ -733,8 +733,10 @@ private:
 
         // Another notebook with that name
         const QString second = oldNotebook(dir, QStringLiteral("canvas.snb"));
-        QDir().rename(path, dir.filePath(QStringLiteral("notes/first.snb")));
-        QDir().rename(second, path);
+        doc.reset();  // on Windows, a folder can't be renamed while a file in it is open
+        old.reset();
+        check(QDir().rename(path, dir.filePath(QStringLiteral("notes/first.snb"))) && QDir().rename(second, path),
+              "another one is in its place");
         doc = Document::loadBundle(path);
         doc->name = QStringLiteral("x");
         check(doc->saveBundle(path) && doc->oldCopy().copy.endsWith(QLatin1String("pages 2.snb")), "gets another one");

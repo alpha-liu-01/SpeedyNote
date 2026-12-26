@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "Document.h"
+#include "ContainerFile.h"
 #include "../objects/ImageObject.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/LinkObject.h"
@@ -4543,7 +4544,8 @@ bool Document::deletedSince(const QMap<QString, QJsonObject>& gone, const QStrin
                                  : revision.at <= deletedAt;
 }
 
-QFileInfoList Document::unlistedPages(const QString& path, const QSet<QString>& listed)
+QFileInfoList Document::unlistedPages(const QString& path, const QSet<QString>& listed,
+                                      const Revision& list)
 {
     // Asking for the age of every file would slow down opening large notebooks
     const QDateTime manifestTime = QFileInfo(NotebookFile::currentPath(path)).lastModified();
@@ -4555,8 +4557,16 @@ QFileInfoList Document::unlistedPages(const QString& path, const QSet<QString>& 
         if (name.endsWith(QLatin1String(".json")) && !listed.contains(uuid)
             && !QUuid::fromString(uuid).isNull()) {
             const QFileInfo info(folder.filePath(name));
-            // Older ones are leftovers, for example of pages that were discarded
-            if (info.lastModified() > manifestTime) {
+            // Older ones are leftovers, for example of pages that were discarded. But not if
+            // another device wrote them: if two of them add pages at the same time, a sync
+            // program keeps one of the lists, and that one never knew the other's pages.
+            const auto isOfAnotherDevice = [&] {
+                QFile file(info.filePath());
+                bool ok = !list.by.isEmpty() && file.open(QIODevice::ReadOnly);
+                const QString by = ok ? Revision::read(ContainerFile::withoutStrokes(file.readAll(), ok)).by : QString();
+                return ok && !by.isEmpty() && by != list.by;
+            };
+            if (info.lastModified() > manifestTime || isOfAnotherDevice()) {
                 unlisted.append(info);
             }
         }
@@ -4601,7 +4611,7 @@ void Document::takeInUnlistedFiles()
     }
 
     const QFileInfoList unlisted =
-        unlistedPages(m_bundlePath, QSet<QString>(m_pageOrder.cbegin(), m_pageOrder.cend()));
+        unlistedPages(m_bundlePath, QSet<QString>(m_pageOrder.cbegin(), m_pageOrder.cend()), m_revision);
     for (const QFileInfo& info : unlisted) {
         const QString uuid = info.completeBaseName();
         QFile file(info.filePath());
@@ -4686,7 +4696,7 @@ bool Document::changeMainFile(const QString& path,
     for (const auto& page : pages) {
         listed.insert(page.toObject().value(QStringLiteral("id")).toString());
     }
-    const QFileInfoList unlisted = unlistedPages(path, listed);
+    const QFileInfoList unlisted = unlistedPages(path, listed, Revision::read(contents.json));
     BundleSave save(path);
     save.write(name, NotebookFile::toData(json));
     if (!save.commit()) {

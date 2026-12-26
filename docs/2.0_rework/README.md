@@ -21,8 +21,8 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 | [08_FEATURES.md](08_FEATURES.md) | Workstreams F and E: new features (autosave, two views, templates, tools, converters, extensions) and gaps in existing ones |
 | [09_UI_LIST.md](09_UI_LIST.md) | Every part of today's UI, and what replaces it |
 
-**State (Dec 2026):** the GPU canvas is done and released as 2.0.0-alpha1. Next is alpha2,
-"safe notebooks".
+**State (Dec 2026):** the GPU canvas is released as 2.0.0-alpha1. alpha2, "safe notebooks", is
+done and being tested. Next is alpha3, the foundations of the new UI.
 
 ## The short version
 

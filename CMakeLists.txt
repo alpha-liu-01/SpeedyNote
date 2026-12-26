@@ -4,7 +4,7 @@ cmake_policy(SET CMP0074 NEW)
 project(SpeedyNote VERSION 2.0.0 LANGUAGES C CXX)
 # "alpha1", "beta2" or "rc1" before a release, "" for the release itself. The packaging
 # scripts and workflows get both from tools/version.sh.
-set(SPEEDYNOTE_PRERELEASE "alpha1")
+set(SPEEDYNOTE_PRERELEASE "alpha2")
 set(SPEEDYNOTE_VERSION "${PROJECT_VERSION}")
 if(SPEEDYNOTE_PRERELEASE)
     string(APPEND SPEEDYNOTE_VERSION "-${SPEEDYNOTE_PRERELEASE}")

@@ -806,8 +806,12 @@ private:
         QDirIterator it(path, {QStringLiteral("*.json")}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             QFile file(it.next());
+            const QString name = QDir(path).relativeFilePath(it.filePath());
+            if (name.startsWith(QLatin1Char('.'))) {
+                continue;  // of a save; not hidden on Windows
+            }
             check(file.open(QIODevice::ReadOnly), "read");
-            files.insert(QDir(path).relativeFilePath(it.filePath()), file.readAll());
+            files.insert(name, file.readAll());
         }
         return files;
     }

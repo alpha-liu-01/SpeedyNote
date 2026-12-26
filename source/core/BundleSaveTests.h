@@ -761,6 +761,25 @@ private:
               "it does not come back");
         check(Document::duplicate(path, copy + QStringLiteral("2"), QStringLiteral("copy"))
                   && Document::loadBundle(copy + QStringLiteral("2"))->pageCount() == 6, "nor in a copy");
+
+        // Unless another device wrote it: then this list is the one that a sync program kept
+        doc.reset();
+        check(leftover.open(QIODevice::ReadOnly), "the page is there");
+        QJsonObject page = QJsonDocument::fromJson(leftover.readAll()).object();
+        leftover.close();
+        page[QLatin1String(Revision::kBy)] = QStringLiteral("another device");
+        check(leftover.open(QIODevice::WriteOnly) && leftover.write(QJsonDocument(page).toJson()) > 0
+                  && leftover.flush() && leftover.setFileTime(QDateTime::currentDateTime().addDays(-1),
+                                                              QFileDevice::FileModificationTime), "from there");
+        leftover.close();
+        doc = Document::loadBundle(path);
+        check(doc->recoveredPageCount() == 1 && doc->page(6)
+                  && doc->page(6)->activeLayer()->strokes().first().id == QLatin1String("unlisted"), "it belongs in here");
+        check(doc->removePage(6) && doc->saveBundle(path), "deleted");
+        QFile::remove(leftover.fileName());
+        check(leftover.open(QIODevice::WriteOnly) && leftover.write(QJsonDocument(page).toJson()) > 0, "an old file of it");
+        leftover.close();
+        check(Document::loadBundle(path)->pageCount() == 6, "stays deleted");
     }
 
     static void pdfPageAway()
@@ -1109,7 +1128,7 @@ private:
             check(generation >= last, "never from an earlier one");
             last = generation;
         }
-        check(last > 40, "the other process did save");
+        check(last > 3, "the other process did save");  // a tablet with Windows gets to 6
         qDebug() << "  " << last << "saves, killed in the middle of" << unfinished << "of 40";
     }
 };

@@ -2433,8 +2433,10 @@ private:
     /// Whether the file is of a page or tile from before it was deleted.
     static bool deletedSince(const QMap<QString, QJsonObject>& gone, const QString& id,
                              const QFileInfo& file, const QJsonObject& json);
-    /// Page files newer than the list that does not mention them, oldest first.
-    static QFileInfoList unlistedPages(const QString& path, const QSet<QString>& listed);
+    /// Page files that the list doesn't mention though they belong in it, oldest first: newer
+    /// than it, or from another device than @p list says it is from.
+    static QFileInfoList unlistedPages(const QString& path, const QSet<QString>& listed,
+                                       const Revision& list);
     int m_recoveredPages = 0;
     
     /**

@@ -5,6 +5,7 @@
 #include "BundleSave.h"
 
 #include "../platform/BundleFile.h"
+#include "../platform/Patiently.h"
 
 #include <QDebug>
 #include <QDir>
@@ -15,7 +16,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutex>
-#include <QThread>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -42,15 +42,12 @@ bool replaceFile(const QString& source, const QString& target)
         return false;
     }
 #ifdef Q_OS_WIN
-    const std::wstring from = QDir::toNativeSeparators(source).toStdWString();
-    const std::wstring to = QDir::toNativeSeparators(target).toStdWString();
-    // Virus scanners and sync programs keep files open for a moment
-    for (int attempt = 0; attempt < 5; ++attempt) {
-        if (MoveFileExW(from.c_str(), to.c_str(),
-                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            return true;
-        }
-        QThread::msleep(20);
+    const std::wstring from = windowsPath(source);
+    const std::wstring to = windowsPath(target);
+    if (patiently([&] {
+            return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        })) {
+        return true;
     }
 #else
     if (std::rename(QFile::encodeName(source).constData(),
@@ -213,13 +210,18 @@ bool BundleSave::stage(const NewFile& file) const
     if (!data) {
         return false;
     }
-    BundleFile out(path);
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly) || !writeInPieces(out, *data) || !out.commit()) {
-        qWarning() << "BundleSave: cannot write" << path << out.errorString();
-        return false;
+    QString error;
+    const bool written = patiently([&] {
+        BundleFile out(path);
+        out.setDirectWriteFallback(false);
+        const bool done = out.open(QIODevice::WriteOnly) && writeInPieces(out, *data) && out.commit();
+        error = out.errorString();
+        return done;
+    });
+    if (!written) {
+        qWarning() << "BundleSave: cannot write" << path << error;
     }
-    return true;
+    return written;
 }
 
 bool BundleSave::commit()
@@ -266,10 +268,12 @@ bool BundleSave::commit()
     if (!QDir().mkpath(staging)) {  // nothing was staged if files are only removed
         return fail();
     }
-    BundleFile out(notePath(m_bundle));
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit()) {
-        qWarning() << "BundleSave: cannot complete the save of" << m_bundle << out.errorString();
+    if (!patiently([&] {
+            BundleFile out(notePath(m_bundle));
+            out.setDirectWriteFallback(false);
+            return out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
+        })) {
+        qWarning() << "BundleSave: cannot complete the save of" << m_bundle;
         return fail();
     }
     return finish(m_bundle);

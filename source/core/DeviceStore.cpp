@@ -4,6 +4,8 @@
 
 #include "DeviceStore.h"
 
+#include "../platform/Patiently.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
@@ -34,12 +36,14 @@ QJsonObject readJson(const QString& path)
 
 bool writeData(const QString& path, const QByteArray& data)
 {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-        qWarning() << "DeviceStore: cannot write" << path << file.errorString();
-        return false;
+    const bool written = patiently([&] {
+        QSaveFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+    });
+    if (!written) {
+        qWarning() << "DeviceStore: cannot write" << path;
     }
-    return true;
+    return written;
 }
 
 bool writeJson(const QString& path, const QJsonObject& json)

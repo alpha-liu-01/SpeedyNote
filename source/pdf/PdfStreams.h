@@ -15,6 +15,7 @@
 #include <QString>
 #include <QTemporaryFile>
 
+#include <memory>
 #include <vector>
 
 struct fz_context;
@@ -43,10 +44,14 @@ public:
 private:
     Q_DISABLE_COPY_MOVE(PdfStreams)
     void moveToFile();
+    const uchar* map(qint64 from, qint64 size);
 
     fz_context* const m_ctx;
     pdf_document* const m_document;
     QTemporaryFile m_file;
+#ifdef Q_OS_WIN
+    std::vector<std::unique_ptr<QFile>> m_views;  ///< See map()
+#endif
     qint64 m_fileSize = 0;
     bool m_useFile = true;
     std::vector<int> m_inMemory;  ///< Object numbers
