@@ -2,7 +2,7 @@
 // MuPdfExporter - PDF Export Engine using MuPDF
 // ============================================================================
 
-#include "MuPdfExporter.h"
+#include "MuPdfExporterParts.h"
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
 
@@ -18,9 +18,6 @@
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
 #include "../objects/UnknownObject.h"
-
-#include <mupdf/fitz.h>
-#include <mupdf/pdf.h>
 
 #include <QBuffer>
 #include <QDebug>
@@ -39,6 +36,8 @@
 #include <unordered_map> // OUT2: notebook-page -> export-index lookup
 #include <vector>    // for content stream tokenizer
 
+using namespace PdfParts;
+
 // Forward declarations for static helper functions defined later in this file
 // OUT2: build the exported bookmark tree from Document::aggregatedOutline() so the
 // export matches the on-screen panel exactly (multi-source grouped roots,
@@ -47,89 +46,6 @@
 static pdf_obj* buildAggregatedOutline(fz_context* ctx, pdf_document* outputDoc,
                                        const QVector<PdfOutlineItem>& items,
                                        const std::function<int(const PdfOutlineItem&)>& exportIndexOf);
-/**
- * @brief Scale factor from SpeedyNote units (96 DPI) to PDF points (72 DPI).
- * 
- * PDF points are 1/72 inch, SpeedyNote uses 96 pixels per inch.
- * Scale = 72/96 = 0.75
- */
-static constexpr float SN_TO_PDF_SCALE = 72.0f / 96.0f;
-
-// ============================================================================
-// Content streams
-// ============================================================================
-
-namespace {
-
-/**
- * @brief Append a number and a space: up to four decimals, always with a point.
- *
- * Never printf(): it follows the system's language, and a decimal comma makes
- * a page that other programs show empty (#393).
- */
-void appendNumber(QByteArray& out, double value)
-{
-    if (!(std::abs(value) < 1e12)) {
-        value = 0.0;  // not a number, or no place on any page
-    }
-    const qint64 scaled = std::llround(value * 10000.0);
-    quint64 digits = scaled < 0 ? quint64(-scaled) : quint64(scaled);
-    char text[24];
-    char* const end = text + sizeof(text);
-    char* p = end;
-    int decimals = 4;
-    while (decimals > 0 && digits % 10 == 0) {
-        digits /= 10;
-        --decimals;
-    }
-    if (decimals > 0) {
-        for (; decimals > 0; --decimals, digits /= 10) {
-            *--p = char('0' + digits % 10);
-        }
-        *--p = '.';
-    }
-    do {
-        *--p = char('0' + digits % 10);
-        digits /= 10;
-    } while (digits > 0);
-    if (scaled < 0) {
-        *--p = '-';
-    }
-    out.append(p, int(end - p));
-    out.append(' ');
-}
-
-QByteArray operands(std::initializer_list<qreal> values)
-{
-    QByteArray out;
-    for (const qreal v : values) {
-        appendNumber(out, v);
-    }
-    return out;
-}
-
-QByteArray colorOperands(const QColor& c)
-{
-    return operands({c.redF(), c.greenF(), c.blueF()});
-}
-
-QByteArray matrixOperator(const QTransform& m)
-{
-    // The scale and the turn need more decimals than a place on the page
-    QByteArray out;
-    for (const qreal v : {m.m11(), m.m12(), m.m21(), m.m22()}) {
-        out += QByteArray::number(v, 'f', 6) + ' ';
-    }
-    return out + operands({m.dx(), m.dy()}) + "cm\n";
-}
-
-/// Page units (96 per inch, y downwards) to PDF points (72, upwards).
-QTransform toPdfSpace(qreal pageHeightSn)
-{
-    return QTransform(SN_TO_PDF_SCALE, 0, 0, -SN_TO_PDF_SCALE, 0, pageHeightSn * SN_TO_PDF_SCALE);
-}
-
-} // namespace
 
 // ============================================================================
 // Content Stream Color Rewriting (for vector-preserving dark mode export)
@@ -770,70 +686,80 @@ void MuPdfExporter::setDocument(Document* document)
 PdfExportResult MuPdfExporter::exportPdf(const PdfExportOptions& options)
 {
     PdfExportResult result;
-    
-    // Validate inputs
-    if (!m_document) {
-        result.errorMessage = tr("No document set for export");
-        emit exportFailed(result.errorMessage);
-        return result;
-    }
-    
-    if (options.outputPath.isEmpty()) {
-        result.errorMessage = tr("No output path specified");
-        emit exportFailed(result.errorMessage);
-        return result;
-    }
-    
-    // Parse page range
-    QVector<int> pageIndices = parsePageRange(options.pageRange, m_document->pageCount());
-    if (pageIndices.isEmpty()) {
-        result.errorMessage = tr("Invalid page range");
-        emit exportFailed(result.errorMessage);
-        return result;
-    }
-    
     m_options = options;
     m_isExporting = true;
     m_cancelled.store(false);
     m_lastError.clear();
     m_objectsLeftOut = 0;
     
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[MuPdfExporter] Starting export:"
-             << pageIndices.size() << "pages at" << options.dpi << "DPI"
-             << "to" << options.outputPath;
-    #endif
+    result.errorMessage = makePdf(result);
+    cleanup();
+    result.objectsLeftOut = m_objectsLeftOut;
+    result.success = result.errorMessage.isEmpty();
+    m_isExporting = false;
     
-    // Initialize MuPDF
-    if (!initContext()) {
-        result.errorMessage = tr("Failed to initialize PDF engine");
-        cleanup();
+    if (result.success) {
+        result.fileSizeBytes = QFileInfo(options.outputPath).size();
+        #ifdef SPEEDYNOTE_DEBUG
+        qDebug() << "[MuPdfExporter] Export complete:" << result.pagesExported << "pages,"
+                 << (result.fileSizeBytes / 1024) << "KB";
+        #endif
+        emit exportComplete();
+    } else if (m_cancelled.load()) {
+        emit exportCancelled();
+    } else {
         emit exportFailed(result.errorMessage);
-        m_isExporting = false;
-        return result;
+    }
+    return result;
+}
+
+/// @return what went wrong, or an empty string
+QString MuPdfExporter::makePdf(PdfExportResult& result)
+{
+    if (!m_document) {
+        return tr("No document set for export");
+    }
+    if (m_options.outputPath.isEmpty()) {
+        return tr("No output path specified");
+    }
+    const bool isCanvas = m_document->isEdgeless();
+    const QVector<int> pageIndices = isCanvas
+        ? QVector<int>() : parsePageRange(m_options.pageRange, m_document->pageCount());
+    if (!isCanvas && pageIndices.isEmpty()) {
+        return tr("Invalid page range");
+    }
+    if (!initContext()) {
+        return tr("Failed to initialize PDF engine");
     }
     
+    const QString problem = isCanvas ? addCanvas(result) : addPages(pageIndices, result);
+    if (!problem.isEmpty()) {
+        return problem;
+    }
+    if (m_options.preserveMetadata && !writeMetadata()) {
+        qWarning() << "[MuPdfExporter] Failed to write metadata (non-fatal)";
+    }
+    if (m_options.preserveOutline && !(isCanvas ? writeCanvasOutline() : writeOutline(pageIndices))) {
+        qWarning() << "[MuPdfExporter] Failed to write outline (non-fatal)";
+    }
+    if (!saveDocument(m_options.outputPath)) {
+        QFile::remove(m_options.outputPath);  // what there is of it
+        return tr("Failed to save PDF file");
+    }
+    return QString();
+}
+
+QString MuPdfExporter::addPages(const QVector<int>& pageIndices, PdfExportResult& result)
+{
     // Open source PDF if document has one
     if (!openSourcePdf()) {
-        // Use detailed error message if available
-        result.errorMessage = m_lastError.isEmpty() 
-            ? tr("Failed to open source PDF") 
-            : m_lastError;
-        cleanup();
-        emit exportFailed(result.errorMessage);
-        m_isExporting = false;
-        return result;
+        return m_lastError.isEmpty() ? tr("Failed to open source PDF") : m_lastError;
     }
     
-    // Process each page
-    int total = static_cast<int>(pageIndices.size());
+    const int total = static_cast<int>(pageIndices.size());
     for (int i = 0; i < total; ++i) {
         if (m_cancelled.load()) {
-            result.errorMessage = tr("Export cancelled");
-            cleanup();
-            emit exportCancelled();
-            m_isExporting = false;
-            return result;
+            return tr("Export cancelled");
         }
         
         int pageIndex = pageIndices[i];
@@ -846,7 +772,6 @@ PdfExportResult MuPdfExporter::exportPdf(const PdfExportOptions& options)
         Page* currentPage = m_document->page(pageIndex);
         if (!currentPage) {
             qWarning() << "[MuPdfExporter] Failed to get page" << pageIndex;
-            pageSuccess = false;
         } else {
             // Point the active-source aliases at THIS page's own PDF source so that
             // graft/render/import operate on the correct source (multi-source docs).
@@ -865,11 +790,7 @@ PdfExportResult MuPdfExporter::exportPdf(const PdfExportOptions& options)
         }
         
         if (!pageSuccess) {
-            result.errorMessage = tr("Failed to export page %1").arg(pageIndex + 1);
-            cleanup();
-            emit exportFailed(result.errorMessage);
-            m_isExporting = false;
-            return result;
+            return tr("Failed to export page %1").arg(pageIndex + 1);
         }
         
         result.pagesExported++;
@@ -881,61 +802,13 @@ PdfExportResult MuPdfExporter::exportPdf(const PdfExportOptions& options)
     }
     
     if (!placeObjects()) {
-        result.errorMessage = tr("Failed to add text boxes and other objects to the PDF");
-        cleanup();
-        emit exportFailed(result.errorMessage);
-        m_isExporting = false;
-        return result;
+        return tr("Failed to add text boxes and other objects to the PDF");
     }
     
     // Metadata and outline are taken from the PRIMARY source; re-activate it since
     // the page loop may have left another source active.
     activateSource(QString());
-
-    // Write metadata
-    if (options.preserveMetadata && !writeMetadata()) {
-        qWarning() << "[MuPdfExporter] Failed to write metadata (non-fatal)";
-    }
-    
-    // Write outline
-    if (options.preserveOutline && !writeOutline(pageIndices)) {
-        qWarning() << "[MuPdfExporter] Failed to write outline (non-fatal)";
-    }
-    
-    // Save to disk
-    if (!saveDocument(options.outputPath)) {
-        result.errorMessage = tr("Failed to save PDF file");
-        cleanup();
-        
-        // Clean up partial output file if it exists
-        if (QFile::exists(options.outputPath)) {
-            QFile::remove(options.outputPath);
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "[MuPdfExporter] Removed partial output file";
-            #endif
-        }
-        
-        emit exportFailed(result.errorMessage);
-        m_isExporting = false;
-        return result;
-    }
-    
-    // Get file size
-    QFileInfo fileInfo(options.outputPath);
-    result.fileSizeBytes = fileInfo.size();
-    
-    // Cleanup and signal success
-    cleanup();
-    result.objectsLeftOut = m_objectsLeftOut;
-    result.success = true;
-    m_isExporting = false;
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[MuPdfExporter] Export complete:"
-             << result.pagesExported << "pages,"
-             << (result.fileSizeBytes / 1024) << "KB";
-    #endif
-    emit exportComplete();
-    return result;
+    return QString();
 }
 
 void MuPdfExporter::cancel()
@@ -1079,9 +952,7 @@ bool MuPdfExporter::initContext()
         return false;
     }
     
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[MuPdfExporter] Context initialized";
-    #endif
+    m_streams = std::make_unique<PdfStreams>(m_ctx, m_outputDoc, m_options.outputPath);
     return true;
 }
 
@@ -1093,6 +964,12 @@ void MuPdfExporter::cleanup()
     }
     m_placedObjects.clear();
     m_objectPdf.reset();
+    if (m_canvas) {
+        for (pdf_obj* page : m_canvas->pages) {
+            pdf_drop_obj(m_ctx, page);
+        }
+        m_canvas.reset();
+    }
     
     // Drop every cached source's handles. Graft maps reference both documents, so
     // drop them before the source documents. m_sourcePdf aliases m_sourceDoc, so the
@@ -1121,6 +998,7 @@ void MuPdfExporter::cleanup()
         pdf_drop_document(m_ctx, m_outputDoc);
         m_outputDoc = nullptr;
     }
+    m_streams.reset();  // the document had streams in it
     
     if (m_ctx) {
         fz_drop_context(m_ctx);
@@ -1316,58 +1194,7 @@ bool MuPdfExporter::graftPage(int pageIndex)
 // Building a page
 // ============================================================================
 
-/// A page while it is being put together: its content stream and what that uses.
-struct MuPdfExporter::PageContent {
-    const Page* page = nullptr;
-    qreal heightSn = 0.0;
-    QByteArray ops;
-    pdf_obj* resources = nullptr;  ///< ours
-    int images = 0;
-    std::map<int, QByteArray> opacities;  ///< per mille -> its graphics state
-    int objects = 0;                      ///< from m_firstObject on
-    size_t firstObject = 0;               ///< in m_placedObjects
-};
-
 namespace {
-
-/// Objects of affinity K belong to layer K + 1, and are hidden with it.
-bool isLayerShown(const Page* page, int affinity)
-{
-    const size_t layer = size_t(std::max(affinity, -1) + 1);
-    return layer >= page->vectorLayers.size()
-        || (page->vectorLayers[layer] && page->vectorLayers[layer]->visible);
-}
-
-/// Put @p object (our reference, which is taken) into a category of the resources.
-void addResource(fz_context* ctx, pdf_document* doc, pdf_obj* resources, pdf_obj* category,
-                 const char* name, pdf_obj* object)
-{
-    pdf_obj* dict = pdf_dict_get(ctx, resources, category);
-    if (!dict) {
-        // resources keeps it alive; dict stays a borrowed pointer.
-        dict = pdf_new_dict(ctx, doc, 4);
-        pdf_dict_put_drop(ctx, resources, category, dict);
-    }
-    pdf_dict_puts_drop(ctx, dict, name, object);
-}
-
-QByteArray pathOperators(const QPainterPath& path)
-{
-    QByteArray out;
-    for (int i = 0; i < path.elementCount(); ++i) {
-        const QPainterPath::Element e = path.elementAt(i);
-        if (e.isMoveTo()) {
-            out += operands({e.x, e.y}) + "m\n";
-        } else if (e.isLineTo()) {
-            out += operands({e.x, e.y}) + "l\n";
-        } else {  // a curve's first control point; the other two follow
-            const QPainterPath::Element b = path.elementAt(++i);
-            const QPainterPath::Element c = path.elementAt(++i);
-            out += operands({e.x, e.y, b.x, b.y, c.x, c.y}) + "c\n";
-        }
-    }
-    return out;
-}
 
 /**
  * @brief Content stream operators for one item of a paper template.
@@ -1453,45 +1280,6 @@ QTransform imageMatrix(const QRectF& rect)
     return QTransform(rect.width(), 0, 0, -rect.height(), rect.left(), rect.bottom());
 }
 
-/// Kappa for approximating a quarter circle with a cubic curve: 4 * (sqrt(2) - 1) / 3.
-constexpr qreal CIRCLE_KAPPA = 0.5522847498;
-
-/**
- * @brief Append a circle as a subpath, in PDF space.
- *
- * Doesn't fill it: the caller does that once for all subpaths, so that shapes
- * that overlap (a stroke and its round ends) are one area, and translucent ink
- * isn't twice as dark there. For that all circles must turn the same way.
- */
-void appendCircle(QByteArray& ops, const QPointF& center, qreal radius, qreal pageHeightSn)
-{
-    if (!(radius > 0)) {
-        return;
-    }
-    const qreal cx = center.x() * SN_TO_PDF_SCALE;
-    const qreal cy = (pageHeightSn - center.y()) * SN_TO_PDF_SCALE;
-    const qreal r = radius * SN_TO_PDF_SCALE;
-    const qreal k = r * CIRCLE_KAPPA;
-    ops += operands({cx + r, cy}) + "m\n"
-        + operands({cx + r, cy + k, cx + k, cy + r, cx, cy + r}) + "c\n"
-        + operands({cx - k, cy + r, cx - r, cy + k, cx - r, cy}) + "c\n"
-        + operands({cx - r, cy - k, cx - k, cy - r, cx, cy - r}) + "c\n"
-        + operands({cx + k, cy - r, cx + r, cy - k, cx + r, cy}) + "c\nh\n";
-}
-
-/// Append a polygon as a subpath, in PDF space. Not filled, see appendCircle().
-void appendPolygon(QByteArray& ops, const QPolygonF& polygon, qreal pageHeightSn)
-{
-    for (int i = 0; i < polygon.size(); ++i) {
-        appendNumber(ops, polygon[i].x() * SN_TO_PDF_SCALE);
-        appendNumber(ops, (pageHeightSn - polygon[i].y()) * SN_TO_PDF_SCALE);
-        ops += i == 0 ? "m\n" : "l\n";
-    }
-    if (!polygon.isEmpty()) {
-        ops += "h\n";
-    }
-}
-
 } // namespace
 
 bool MuPdfExporter::renderPage(int pageIndex)
@@ -1506,15 +1294,16 @@ bool MuPdfExporter::renderPage(int pageIndex)
 
     PageContent content;
     content.page = page;
-    content.heightSn = page->size.height();
+    content.toPdf = toPdfSpace(page->size.height());
+    for (const auto& layer : page->vectorLayers) {
+        content.layersShown.append(layer && layer->visible);
+    }
     content.firstObject = m_placedObjects.size();
     pdf_obj* pageObj = nullptr;
     pdf_obj* annots = nullptr;
-    fz_buffer* buffer = nullptr;
     bool ok = true;
     fz_var(pageObj);
     fz_var(annots);
-    fz_var(buffer);
     fz_var(ok);
     fz_try(m_ctx) {
         content.resources = pdf_new_dict(m_ctx, m_outputDoc, 4);
@@ -1522,30 +1311,21 @@ bool MuPdfExporter::renderPage(int pageIndex)
             addPageBackground(content);
         }
         addLayersAndObjects(content);
-        annots = buildAnnots(page, content.heightSn);
+        Marks marks;
+        collectMarks(content, QPointF(0, 0), marks);
+        annots = buildAnnots(marks, content.toPdf);
 
-        const bool empty = content.ops.isEmpty();
-        if (!empty) {
-            buffer = fz_new_buffer_from_copied_data(
-                m_ctx, reinterpret_cast<const unsigned char*>(content.ops.constData()),
-                size_t(content.ops.size()));
-        }
-        const fz_rect mediabox = fz_make_rect(0, 0, page->size.width() * SN_TO_PDF_SCALE,
-                                              page->size.height() * SN_TO_PDF_SCALE);
-        pageObj = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, empty ? nullptr : content.resources,
-                               buffer);
+        pageObj = newPage(page->size * SN_TO_PDF_SCALE, content.ops, content.resources);
         if (annots) {
             // Annotations rather than content: a reader can list and remove them
             pdf_dict_put(m_ctx, pageObj, PDF_NAME(Annots), annots);
         }
-        pdf_insert_page(m_ctx, m_outputDoc, -1, pageObj);
         for (size_t i = content.firstObject; i < m_placedObjects.size(); ++i) {
             m_placedObjects[i].page = pdf_keep_obj(m_ctx, pageObj);
         }
     }
     fz_always(m_ctx) {
         // Our own references: the page tree and the page keep theirs.
-        fz_drop_buffer(m_ctx, buffer);
         pdf_drop_obj(m_ctx, annots);
         pdf_drop_obj(m_ctx, pageObj);
         pdf_drop_obj(m_ctx, content.resources);
@@ -1556,6 +1336,21 @@ bool MuPdfExporter::renderPage(int pageIndex)
         ok = false;
     }
     return ok;
+}
+
+/// Add a page, at the end. @return our reference to it. Inside fz_try.
+pdf_obj* MuPdfExporter::newPage(const QSizeF& sizePt, const QByteArray& ops, pdf_obj* resources)
+{
+    const fz_rect mediabox = fz_make_rect(0, 0, float(sizePt.width()), float(sizePt.height()));
+    pdf_obj* page = pdf_add_page(m_ctx, m_outputDoc, mediabox, 0, ops.isEmpty() ? nullptr : resources,
+                                 nullptr);
+    if (!ops.isEmpty()) {
+        pdf_obj* contents = pdf_add_object_drop(m_ctx, m_outputDoc, pdf_new_dict(m_ctx, m_outputDoc, 2));
+        pdf_dict_put_drop(m_ctx, page, PDF_NAME(Contents), contents);
+        m_streams->set(contents, ops);
+    }
+    pdf_insert_page(m_ctx, m_outputDoc, -1, page);
+    return page;
 }
 
 // ----- Background -----------------------------------------------------------
@@ -1609,7 +1404,7 @@ bool MuPdfExporter::addPdfBackground(PageContent& content, int sourcePage)
         }
         content.ops += "q\n"
             + matrixOperator(imageMatrix(QRectF(QPointF(0, 0), page->size))
-                             * toPdfSpace(content.heightSn))
+                             * content.toPdf)
             + '/' + name + " Do\nQ\n";
         return true;
     }
@@ -1635,29 +1430,39 @@ bool MuPdfExporter::addPdfBackground(PageContent& content, int sourcePage)
     return true;
 }
 
+/// Dark mode on paper: darkModeBackground alone doesn't invert (the user has set
+/// a dark colour already), darkenStrokes does (it is for printing).
+QColor MuPdfExporter::exportedPaper(const QColor& color) const
+{
+    return m_options.darkenStrokes ? DarkModeUtils::invertColorLightness(color) : color;
+}
+
 void MuPdfExporter::addPaperBackground(PageContent& content)
 {
     const Page* page = content.page;
-    // Dark mode on paper: darkModeBackground alone doesn't invert (the user has
-    // set a dark colour already), darkenStrokes does (it is for printing).
     const auto background = PageBackground::of(PageBackground::Style::of(*page), page->size);
-    const auto exported = [&](const QColor& color) {
-        return m_options.darkenStrokes ? DarkModeUtils::invertColorLightness(color) : color;
-    };
-    const QColor paper = exported(page->backgroundColor);
+    const QColor paper = exportedPaper(page->backgroundColor);
     if (paper == Qt::white && background->items().isEmpty()) {
         return;
     }
 
     // Page units with y downwards from here to the Q, as the items have
-    content.ops += "q\n" + matrixOperator(toPdfSpace(content.heightSn));
+    content.ops += "q\n" + matrixOperator(content.toPdf);
     if (paper != Qt::white) {
         content.ops += colorOperands(paper) + "rg\n"
             + operands({0, 0, page->size.width(), page->size.height()}) + "re f\n";
     }
-    for (const PageBackground::Item& item : background->items()) {
+    addBackgroundItems(content, *background, paper);
+    content.ops += "Q\n";
+}
+
+/// @p content has the matrix for page units already. @p paper: as exported.
+void MuPdfExporter::addBackgroundItems(PageContent& content, const PageBackground& background,
+                                       const QColor& paper)
+{
+    for (const PageBackground::Item& item : background.items()) {
         if (item.kind != PageBackground::Item::Kind::Image) {
-            content.ops += backgroundItemOperators(item, onPaper(exported(item.color), paper));
+            content.ops += backgroundItemOperators(item, onPaper(exportedPaper(item.color), paper));
             continue;
         }
         const QImage image = item.image.toImage();
@@ -1671,7 +1476,6 @@ void MuPdfExporter::addPaperBackground(PageContent& content)
                 + '/' + name + " Do\nQ\n";
         });
     }
-    content.ops += "Q\n";
 }
 
 // ----- Layers and objects ---------------------------------------------------
@@ -1696,7 +1500,7 @@ void MuPdfExporter::addLayersAndObjects(PageContent& content)
 void MuPdfExporter::addObjects(PageContent& content, int affinity)
 {
     const auto it = content.page->objectsByAffinity.find(affinity);
-    if (it == content.page->objectsByAffinity.end() || !isLayerShown(content.page, affinity)) {
+    if (it == content.page->objectsByAffinity.end() || !content.areObjectsShown(affinity)) {
         return;
     }
     std::vector<InsertedObject*> sorted = it->second;
@@ -1707,11 +1511,15 @@ void MuPdfExporter::addObjects(PageContent& content, int affinity)
         if (!object->visible) {
             continue;
         }
+        const qsizetype before = content.ops.size();
         const auto* image = dynamic_cast<const ImageObject*>(object);
         if (image && image->isLoaded()) {
             addImage(content, image);
         } else {
             addDrawnObject(content, object);
+        }
+        if (content.ops.size() > before) {
+            content.areas.append(object->coveredRect());
         }
     }
 }
@@ -1736,7 +1544,7 @@ void MuPdfExporter::addDrawnObject(PageContent& content, const InsertedObject* o
     // page refers to an object that placeObjects() fills in.
     PlacedObject placed;
     placed.objectPage = objectPage;
-    placed.origin = toPdfSpace(content.heightSn).map(rect.bottomLeft());
+    placed.origin = content.toPdf.map(rect.bottomLeft());
     placed.form = pdf_new_indirect(m_ctx, m_outputDoc, pdf_create_object(m_ctx, m_outputDoc), 0);
     m_placedObjects.push_back(placed);
     const QByteArray name = "Obj" + QByteArray::number(content.objects++);
@@ -1839,13 +1647,20 @@ void MuPdfExporter::copyWebLinks(pdf_document* source, const PlacedObject& place
                 continue;
             }
             const fz_rect r = pdf_dict_get_rect(m_ctx, link, PDF_NAME(Rect));
+            const QRectF rect =
+                QRectF(QPointF(r.x0, r.y0), QPointF(r.x1, r.y1)).translated(placed.origin);
+            if (!placed.page) {
+                // On a canvas, where it can be on several sheets
+                const QTransform toTile = toPdfSpace(Document::EDGELESS_TILE_SIZE).inverted();
+                m_canvas->marks.webLinks.push_back(
+                    {toTile.mapRect(rect).translated(placed.tileOrigin), url.toEncoded()});
+                continue;
+            }
             pdf_obj* annots = pdf_dict_get(m_ctx, placed.page, PDF_NAME(Annots));
             if (!annots) {
                 annots = pdf_dict_put_array(m_ctx, placed.page, PDF_NAME(Annots), 4);
             }
-            pdf_array_push_drop(m_ctx, annots,
-                                newWebLink(QRectF(QPointF(r.x0, r.y0), QPointF(r.x1, r.y1))
-                                               .translated(placed.origin), url.toEncoded()));
+            pdf_array_push_drop(m_ctx, annots, newWebLink(rect, url.toEncoded()));
         }
     }
     fz_catch(m_ctx) {
@@ -1862,8 +1677,8 @@ void MuPdfExporter::addStrokes(PageContent& content, const VectorLayer* layer)
     }
     QByteArray& ops = content.ops;
     for (const VectorStroke& stroke : layer->strokes()) {
-        const VectorLayer::StrokePolygonResult shape = VectorLayer::buildStrokePolygon(stroke);
-        if (!shape.isSinglePoint && shape.polygon.isEmpty()) {
+        const QPainterPath shape = StrokeOutline::path(stroke);
+        if (shape.isEmpty()) {
             continue;
         }
         const qreal opacity = stroke.color.alphaF() * layer->opacity;
@@ -1874,15 +1689,8 @@ void MuPdfExporter::addStrokes(PageContent& content, const VectorLayer* layer)
         ops += colorOperands(m_options.darkenStrokes
                                  ? DarkModeUtils::darkenColorForExport(stroke.color) : stroke.color)
             + "rg\n";
-        if (shape.isSinglePoint) {
-            appendCircle(ops, shape.startCapCenter, shape.startCapRadius, content.heightSn);
-        } else {
-            appendPolygon(ops, shape.polygon, content.heightSn);
-            if (shape.hasRoundCaps) {
-                appendCircle(ops, shape.startCapCenter, shape.startCapRadius, content.heightSn);
-                appendCircle(ops, shape.endCapCenter, shape.endCapRadius, content.heightSn);
-            }
-        }
+        content.inkArea = content.inkArea.united(shape.controlPointRect());
+        appendPath(ops, content.toPdf.map(shape));
         ops += translucent ? "f\nQ\n" : "f\n";
     }
 }
@@ -1932,8 +1740,9 @@ QByteArray MuPdfExporter::addImageResource(PageContent& content, const QImage& i
         buffer = fz_new_buffer_from_copied_data(
             m_ctx, reinterpret_cast<const unsigned char*>(data.constData()), size_t(data.size()));
         decoded = fz_new_image_from_buffer(m_ctx, buffer);
-        addResource(m_ctx, m_outputDoc, content.resources, PDF_NAME(XObject), name.constData(),
-                    pdf_add_image(m_ctx, m_outputDoc, decoded));
+        pdf_obj* added = pdf_add_image(m_ctx, m_outputDoc, decoded);
+        addResource(m_ctx, m_outputDoc, content.resources, PDF_NAME(XObject), name.constData(), added);
+        m_streams->keep(added);
     }
     fz_always(m_ctx) {
         fz_drop_image(m_ctx, decoded);
@@ -1959,7 +1768,7 @@ void MuPdfExporter::addImage(PageContent& content, const ImageObject* object)
     turn.translate(rect.center().x(), rect.center().y());
     turn.rotate(object->rotation);
     turn.translate(-rect.center().x(), -rect.center().y());
-    content.ops += "q\n" + matrixOperator(imageMatrix(rect) * turn * toPdfSpace(content.heightSn))
+    content.ops += "q\n" + matrixOperator(imageMatrix(rect) * turn * content.toPdf)
         + '/' + name + " Do\nQ\n";
 }
 
@@ -2096,17 +1905,12 @@ pdf_obj* MuPdfExporter::importPageAsXObject(pdf_document* source, pdf_graft_map*
 // ============================================================================
 
 QVector<QRectF> MuPdfExporter::highlightRectsToPdfSpace(const QVector<QRectF>& pageRects,
-                                                        qreal pageHeightSn)
+                                                        const QTransform& toPdf)
 {
     QVector<QRectF> out;
     out.reserve(pageRects.size());
     for (const QRectF& r : pageRects) {
-        // Same scale and flip as toPdfSpace(), applied to the corners: the
-        // page-space bottom edge is the PDF-space lower edge.
-        out.append(QRectF(r.left() * SN_TO_PDF_SCALE,
-                          (pageHeightSn - r.bottom()) * SN_TO_PDF_SCALE,
-                          r.width() * SN_TO_PDF_SCALE,
-                          r.height() * SN_TO_PDF_SCALE));
+        out.append(toPdf.mapRect(r));  // the lower edge is the smaller y now
     }
     return out;
 }
@@ -2136,7 +1940,7 @@ static QVector<QRectF> usableHighlightRects(const LinkObject* link)
  * @param bbox Annotation rectangle in PDF space; also the form's BBox
  * @param style Highlight style (never None here)
  * @param color Fill colour, drawn OPAQUE -- alpha lives on the annot's /CA
- * @param pageHeightSn Page height in SpeedyNote units, for the dot transform
+ * @param toPdf What led from the former to the latter
  * @return Indirect Form XObject, or nullptr on failure
  *
  * Supplying our own appearance is the whole point of exporting highlights this
@@ -2151,7 +1955,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
                                          const QRectF& bbox,
                                          HighlightRegion::Style style,
                                          const QColor& color,
-                                         qreal pageHeightSn)
+                                         const QTransform& toPdf)
 {
     pdf_obj* form = nullptr;
     fz_buffer* content = nullptr;
@@ -2167,7 +1971,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
             // way renderRegion() does it. Deriving it from the PDF-space rect
             // instead would clear the 1.5 floor at a different text size.
             const qreal tSn = HighlightRegion::underlineThickness(snRects[i]);
-            const qreal tPt = tSn * SN_TO_PDF_SCALE;
+            const qreal tPt = tSn * toPdf.m11();
             
             switch (style) {
                 case HighlightRegion::Style::Cover:
@@ -2193,7 +1997,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
                     if (lastX < firstX) break;
                     
                     for (qreal x = firstX; x <= lastX; x += step) {
-                        appendCircle(ops, QPointF(x, y), tSn * 0.5, pageHeightSn);
+                        appendCircle(ops, QPointF(x, y), tSn * 0.5, toPdf);
                     }
                     break;
                 }
@@ -2278,7 +2082,8 @@ QString MuPdfExporter::highlightComment(const LinkObject* link) const
     return parts.join(QStringLiteral("\n\n"));
 }
 
-pdf_obj* MuPdfExporter::newWebLink(const QRectF& rectPt, const QByteArray& address)
+/// A link that leads nowhere yet.
+pdf_obj* MuPdfExporter::newLink(const QRectF& rectPt)
 {
     // Called inside fz_try: what fails here is dropped with the document
     pdf_obj* annot = pdf_new_dict(m_ctx, m_outputDoc, 6);
@@ -2290,29 +2095,31 @@ pdf_obj* MuPdfExporter::newWebLink(const QRectF& rectPt, const QByteArray& addre
     for (int i = 0; i < 3; ++i) {
         pdf_array_push_int(m_ctx, border, 0);
     }
-    pdf_obj* action = pdf_dict_put_dict(m_ctx, annot, PDF_NAME(A), 2);
-    pdf_dict_put(m_ctx, action, PDF_NAME(S), PDF_NAME(URI));
-    pdf_dict_put_string(m_ctx, action, PDF_NAME(URI), address.constData(), size_t(address.size()));
     return pdf_add_object_drop(m_ctx, m_outputDoc, annot);
 }
 
-pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
+pdf_obj* MuPdfExporter::newWebLink(const QRectF& rectPt, const QByteArray& address)
 {
-    if (!page || !m_ctx || !m_outputDoc) {
-        return nullptr;
-    }
-    
+    pdf_obj* annot = newLink(rectPt);
+    pdf_obj* action = pdf_dict_put_dict(m_ctx, annot, PDF_NAME(A), 2);
+    pdf_dict_put(m_ctx, action, PDF_NAME(S), PDF_NAME(URI));
+    pdf_dict_put_string(m_ctx, action, PDF_NAME(URI), address.constData(), size_t(address.size()));
+    return annot;
+}
+
+/// Add the marks on @p content's page. @p offset: from its units to those of @p marks.
+void MuPdfExporter::collectMarks(const PageContent& content, const QPointF& offset, Marks& marks) const
+{
     std::vector<const LinkObject*> highlights;
-    std::vector<QPair<QRectF, QByteArray>> webLinks;  // page units, address
-    for (const auto& obj : page->objects) {
+    for (const auto& obj : content.page->objects) {
         const LinkObject* link = dynamic_cast<const LinkObject*>(obj.get());
-        if (!link || !link->visible || !isLayerShown(page, link->layerAffinity)) continue;
+        if (!link || !link->visible || !content.areObjectsShown(link->layerAffinity)) continue;
         if (const QByteArray address = webAddress(link); !address.isEmpty()) {
             // The badge isn't exported, but where it was still leads there
             const QVector<QRectF> rects = link->region.isEmpty()
                 ? QVector<QRectF>{link->iconRect()} : usableHighlightRects(link);
             for (const QRectF& r : rects) {
-                webLinks.push_back({r, address});
+                marks.webLinks.push_back({r.translated(offset), address});
             }
         }
         // An empty region is a standalone link icon, which has no geometry to
@@ -2321,9 +2128,6 @@ pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
         if (link->region.style == HighlightRegion::Style::None) continue;
         if (!link->region.color.isValid()) continue;
         highlights.push_back(link);
-    }
-    if (highlights.empty() && webLinks.empty()) {
-        return nullptr;
     }
     
     // Ordered the way the page paints them, so where two highlights overlap the
@@ -2335,18 +2139,32 @@ pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
                   }
                   return a->zOrder < b->zOrder;
               });
+    for (const LinkObject* link : highlights) {
+        Marks::Highlight mark{usableHighlightRects(link), link->region.style, link->region.color,
+                              link->id, highlightComment(link)};
+        for (QRectF& r : mark.rects) {
+            r.translate(offset);
+        }
+        if (!mark.rects.isEmpty()) {
+            marks.highlights.push_back(std::move(mark));
+        }
+    }
+}
+
+pdf_obj* MuPdfExporter::buildAnnots(const Marks& marks, const QTransform& toPdf)
+{
+    if (!m_ctx || !m_outputDoc || (marks.highlights.empty() && marks.webLinks.empty())) {
+        return nullptr;
+    }
     
     pdf_obj* annots = nullptr;
     fz_var(annots);
     
     fz_try(m_ctx) {
-        annots = pdf_new_array(m_ctx, m_outputDoc, static_cast<int>(highlights.size() + webLinks.size()));
+        annots = pdf_new_array(m_ctx, m_outputDoc, static_cast<int>(marks.highlights.size() + marks.webLinks.size()));
         
-        for (const LinkObject* link : highlights) {
-            const QVector<QRectF> snRects = usableHighlightRects(link);
-            if (snRects.isEmpty()) continue;
-            
-            const QVector<QRectF> pdfRects = highlightRectsToPdfSpace(snRects, pageHeightSn);
+        for (const Marks::Highlight& mark : marks.highlights) {
+            const QVector<QRectF> pdfRects = highlightRectsToPdfSpace(mark.rects, toPdf);
             
             QRectF bbox;
             for (const QRectF& r : pdfRects) {
@@ -2354,7 +2172,7 @@ pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
             }
             if (bbox.isNull()) continue;
             
-            QColor color = link->region.color;
+            QColor color = mark.color;
             if (m_options.darkenStrokes) {
                 color = DarkModeUtils::darkenColorForExport(color);
             }
@@ -2366,7 +2184,7 @@ pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
             // is the closest standard type -- PDF has no dotted variant, so
             // DottedUnderline relies on the appearance stream below.
             pdf_dict_put(m_ctx, annot, PDF_NAME(Subtype),
-                         link->region.style == HighlightRegion::Style::Cover
+                         mark.style == HighlightRegion::Style::Cover
                              ? PDF_NAME(Highlight)
                              : PDF_NAME(Underline));
             
@@ -2404,20 +2222,19 @@ pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
             
             pdf_dict_put_int(m_ctx, annot, PDF_NAME(F), 4);  // Print
             pdf_dict_put_text_string(m_ctx, annot, PDF_NAME(T), "SpeedyNote");
-            if (!link->id.isEmpty()) {
+            if (!mark.id.isEmpty()) {
                 pdf_dict_puts_drop(m_ctx, annot, "NM",
-                                   pdf_new_text_string(m_ctx, link->id.toUtf8().constData()));
+                                   pdf_new_text_string(m_ctx, mark.id.toUtf8().constData()));
             }
-            const QByteArray comment = highlightComment(link).toUtf8();
+            const QByteArray comment = mark.comment.toUtf8();
             if (!comment.isEmpty()) {
                 pdf_dict_put_text_string(m_ctx, annot, PDF_NAME(Contents), comment.constData());
             }
             
             // Deliberately no /BM /Multiply: the app composites with plain
             // source-over, and multiply would not match what the user saw.
-            pdf_obj* form = buildHighlightAppearance(m_ctx, m_outputDoc, snRects, pdfRects,
-                                                     bbox, link->region.style,
-                                                     color, pageHeightSn);
+            pdf_obj* form = buildHighlightAppearance(m_ctx, m_outputDoc, mark.rects, pdfRects,
+                                                     bbox, mark.style, color, toPdf);
             if (form) {
                 pdf_obj* ap = pdf_new_dict(m_ctx, m_outputDoc, 1);
                 pdf_dict_put_drop(m_ctx, ap, PDF_NAME(N), form);
@@ -2431,9 +2248,8 @@ pdf_obj* MuPdfExporter::buildAnnots(const Page* page, qreal pageHeightSn)
         }
         
         // Last, so that they are on top, where a click finds them
-        for (const auto& [rect, address] : webLinks) {
-            const QRectF r = toPdfSpace(pageHeightSn).mapRect(rect);
-            pdf_array_push_drop(m_ctx, annots, newWebLink(r, address));
+        for (const Marks::WebLink& link : marks.webLinks) {
+            pdf_array_push_drop(m_ctx, annots, newWebLink(toPdf.mapRect(link.rect), link.address));
         }
     }
     fz_catch(m_ctx) {
@@ -2575,7 +2391,9 @@ bool MuPdfExporter::writeMetadata()
         }
         
         // Copy metadata from source PDF if available
-        if (m_sourceDoc) {
+        if (!m_sourceDoc) {
+            pdf_dict_put_text_string(m_ctx, info, PDF_NAME(Title), m_document->name.toUtf8().constData());
+        } else {
             // Copy Title
             char titleBuf[512] = {0};
             if (fz_lookup_metadata(m_ctx, m_sourceDoc, 
@@ -2682,6 +2500,12 @@ bool MuPdfExporter::writeOutline(const QVector<int>& exportedPages)
         return (f != notebookToExport.end()) ? f->second : -1;
     };
 
+    return addOutline(outline, exportIndexOf);
+}
+
+bool MuPdfExporter::addOutline(const QVector<PdfOutlineItem>& outline,
+                               const std::function<int(const PdfOutlineItem&)>& exportIndexOf)
+{
     fz_try(m_ctx) {
         pdf_obj* root = buildAggregatedOutline(m_ctx, m_outputDoc, outline, exportIndexOf);
         if (root) {
@@ -2698,9 +2522,6 @@ bool MuPdfExporter::writeOutline(const QVector<int>& exportedPages)
         return false;
     }
 
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[MuPdfExporter] Wrote aggregated outline with" << outline.size() << "top-level item(s)";
-    #endif
     return true;
 }
 

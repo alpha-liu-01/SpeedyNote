@@ -25,7 +25,7 @@ public:
      * @brief Bring the mesh up to date with @p stroke, which has got more points
      *        or a new pressure at its last one; anything else starts it anew.
      * @param base Subtracted from the points, to keep the vertices near 0.
-     * @param tolerance See InkRibbon::build(). A mesh that is fine enough for it
+     * @param tolerance See StrokeOutline::centreline(). A mesh that is fine enough for it
      *        stays as it is.
      */
     void update(const VectorStroke& stroke, const QPointF& base, qreal tolerance);

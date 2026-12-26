@@ -24,6 +24,7 @@
 #include "NotebookHistory.h"
 #include "PageSnapshot.h"
 #include "StorageCare.h"
+#include "../platform/BackgroundThread.h"
 #include "../platform/BundleFile.h"
 
 #include <QDirIterator>
@@ -820,7 +821,10 @@ QFuture<void> Document::startSaving(const QString& path)
     if (!m_saving) {
         return {};
     }
-    m_savingDone = QtConcurrent::run(&savePool(), [saving = m_saving] { saving->write(); });
+    m_savingDone = QtConcurrent::run(&savePool(), [saving = m_saving] {
+        BackgroundThread::giveWay();
+        saving->write();
+    });
     return m_savingDone;
 }
 

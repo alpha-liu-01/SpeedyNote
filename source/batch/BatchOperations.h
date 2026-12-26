@@ -17,6 +17,8 @@
  * @see docs/private/BATCH_OPERATIONS.md for design documentation
  */
 
+#include "../pdf/MuPdfExporter.h"
+
 #include <QString>
 #include <QStringList>
 #include <QList>
@@ -34,7 +36,7 @@ namespace BatchOps {
  */
 enum class FileStatus {
     Success,        ///< Operation completed successfully
-    Skipped,        ///< Skipped (output exists, edgeless for PDF, etc.)
+    Skipped,        ///< Skipped (output exists, cancelled, etc.)
     Error           ///< Operation failed
 };
 
@@ -128,6 +130,8 @@ struct ExportPdfOptions {
     QString outputPath;             ///< Output file (single) or directory (batch)
     int dpi = 150;                  ///< Export resolution (DPI)
     QString pageRange;              ///< Page range (e.g., "1-10,15") or empty for all
+    PdfExportOptions::CanvasLayout canvasLayout = PdfExportOptions::CanvasLayout::Automatic;
+    int sheetSize = -1;             ///< Of an edgeless canvas, as in PdfExportOptions
     bool preserveMetadata = true;   ///< Preserve PDF metadata from source
     bool preserveOutline = true;    ///< Preserve PDF outline/bookmarks from source
     bool annotationsOnly = false;   ///< Export strokes only on blank background
@@ -180,7 +184,7 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
  * Iterates through bundle paths, loads each document, and exports to PDF format.
  * 
  * Important notes:
- * - Edgeless notebooks are skipped with FileStatus::Skipped
+ * - An edgeless canvas becomes one page or an overview and sheets, see canvasLayout
  * - Page range applies to all documents (pages out of range are clamped)
  * - annotationsOnly mode exports strokes on blank background
  * 

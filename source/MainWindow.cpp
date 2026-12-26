@@ -3371,22 +3371,6 @@ void MainWindow::showExportDialog()
             return;
         }
 
-        // Get valid bundles (dialog filters out edgeless)
-        QStringList validBundles = dialog.validPdfBundles();
-        if (validBundles.isEmpty()) {
-            return;
-        }
-
-        // The dialog classifies bundles by what is on disk. The open
-        // document is the authoritative answer, and MuPdfExporter has no edgeless
-        // support at all: pageCount() is 0, which surfaces as "Invalid page range".
-        if (doc->isEdgeless()) {
-            QMessageBox::warning(this, dialogTitle,
-                tr("Edgeless canvases cannot be exported to PDF. "
-                   "Export as a notebook package instead."));
-            return;
-        }
-        
         // Single-file export: use direct export for immediate feedback
         // (ExportQueueManager is for batch exports from Launcher)
         QString outputDir = dialog.outputDirectory();
@@ -3414,6 +3398,8 @@ void MainWindow::showExportDialog()
         options.dpi = dialog.dpi();
         options.preserveMetadata = dialog.includeMetadata();
         options.preserveOutline = dialog.includeOutline();
+        options.canvasLayout = dialog.canvasLayout();
+        options.sheetSize = dialog.sheetSize();
         options.annotationsOnly = dialog.annotationsOnly();
         options.darkModeBackground = dialog.darkModeBackground();
         options.darkenStrokes = dialog.darkenStrokes();

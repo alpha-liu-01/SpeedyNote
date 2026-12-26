@@ -6398,7 +6398,11 @@ public:
             QRect diffBounds;
             for (int y = 0; y < reference.height(); ++y) {
                 for (int x = 0; x < reference.width(); ++x) {
-                    if (partial.pixel(x, y) == reference.pixel(x, y)) {
+                    // A long edge that is clipped is rounded a little differently.
+                    // What this test looks for, missing paint, is far more than that.
+                    const QRgb a = partial.pixel(x, y), b = reference.pixel(x, y);
+                    if (qAbs(qRed(a) - qRed(b)) <= 3 && qAbs(qGreen(a) - qGreen(b)) <= 3
+                        && qAbs(qBlue(a) - qBlue(b)) <= 3 && qAbs(qAlpha(a) - qAlpha(b)) <= 3) {
                         continue;
                     }
                     ++diff;

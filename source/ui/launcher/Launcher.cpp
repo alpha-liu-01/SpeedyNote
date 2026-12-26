@@ -1695,9 +1695,6 @@ void Launcher::showExportDialog(const QStringList& bundlePaths, bool preferSnbx)
         return;
     }
 
-    const QStringList validBundles = dialog.validPdfBundles();
-    if (validBundles.isEmpty()) return;
-
     BatchOps::ExportPdfOptions options;
     options.outputPath = dialog.outputDirectory();
     options.dpi = dialog.dpi();
@@ -1709,7 +1706,9 @@ void Launcher::showExportDialog(const QStringList& bundlePaths, bool preferSnbx)
         .value("display/skipImageMasking", false).toBool();
     options.preserveMetadata = dialog.includeMetadata();
     options.preserveOutline = dialog.includeOutline();
-    ExportQueueManager::instance()->enqueuePdfExport(validBundles, options);
+    options.canvasLayout = dialog.canvasLayout();
+    options.sheetSize = dialog.sheetSize();
+    ExportQueueManager::instance()->enqueuePdfExport(bundlePaths, options);
 }
 
 // =============================================================================

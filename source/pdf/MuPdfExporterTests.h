@@ -15,6 +15,7 @@
 #include "MuPdfExporter.h"
 #include "../core/PageBackgroundTests.h"
 #include "ObjectExportTests.h"
+#include "CanvasExportTests.h"
 #include <QDebug>
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
@@ -339,13 +340,14 @@ inline bool testHighlightRectsToPdfSpace()
     bool success = true;
     
     auto nearly = [](qreal a, qreal b) { return std::fabs(a - b) < 0.001; };
+    const auto toPdf = [](qreal height) { return QTransform(0.75, 0, 0, -0.75, 0, height * 0.75); };
     
     // Test 1: a mid-page rect, scale and flip together
     {
         // Page-space (100, 200) 300x20 on a 1000-unit-tall page. Scale is 0.75,
         // and the PDF-space lower edge comes from the page-space bottom (220).
         const QVector<QRectF> in{QRectF(100, 200, 300, 20)};
-        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, 1000.0);
+        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, toPdf(1000.0));
         
         if (out.size() != 1) {
             qDebug() << "FAIL: expected 1 rect, got" << out.size();
@@ -362,7 +364,7 @@ inline bool testHighlightRectsToPdfSpace()
     // Test 2: a rect flush with the top of the page stays flush with the top
     {
         const QVector<QRectF> in{QRectF(0, 0, 96, 96)};
-        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, 1000.0);
+        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, toPdf(1000.0));
         
         const qreal expectedTop = 1000.0 * 0.75;  // page top in PDF space
         if (out.size() != 1 || !nearly(out[0].y() + out[0].height(), expectedTop)) {
@@ -378,7 +380,7 @@ inline bool testHighlightRectsToPdfSpace()
     {
         const QVector<QRectF> in{QRectF(0, 0, 10, 10), QRectF(5, 5, 0, 0),
                                  QRectF(20, 20, 10, 10)};
-        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, 500.0);
+        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, toPdf(500.0));
         
         if (out.size() != in.size()) {
             qDebug() << "FAIL: mapping should be 1:1, got" << out.size()
@@ -391,7 +393,7 @@ inline bool testHighlightRectsToPdfSpace()
     
     // Test 4: empty input
     {
-        if (!MuPdfExporter::highlightRectsToPdfSpace({}, 100.0).isEmpty()) {
+        if (!MuPdfExporter::highlightRectsToPdfSpace({}, toPdf(100.0)).isEmpty()) {
             qDebug() << "FAIL: empty input should give empty output";
             success = false;
         } else {
@@ -983,6 +985,7 @@ inline bool runAllTests()
     allPassed &= testPdfBackedExportPaths();
     allPassed &= testTemplateExport();
     allPassed &= ObjectExportTests::runAllTests();
+    allPassed &= CanvasExportTests::runAllTests();
     #endif
     
     qDebug() << "";

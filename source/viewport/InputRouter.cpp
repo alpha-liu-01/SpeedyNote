@@ -23,6 +23,8 @@
 #include <QWheelEvent>
 #include <QtMath>
 
+#include <utility>
+
 #ifdef Q_OS_ANDROID
 #include <QJniObject>       // BUG-A008: JNI for eraser tool type detection
 #include <QJniEnvironment>  // BUG-A008: For cached JNI method calls
@@ -99,6 +101,22 @@ bool InputRouter::isSynthesizedMouse(const QMouseEvent* event)
         || event->source() == Qt::MouseEventSynthesizedByQt;
 }
 
+/// Windows takes a short, quick stroke for a tap, and clicks with the mouse where
+/// the pen came down, after it was lifted. Not all drivers mark that as made by the
+/// system. As a mouse has full pressure, it left a thick dot on the stroke (#349).
+bool InputRouter::isClickOfPenTap(const QMouseEvent* event) const
+{
+    constexpr qint64 kLatest = 700;   // ms; a tap may wait for a second one
+    constexpr qreal kNearby = 12.0;   // pixels
+    if (!m_sincePenUp.isValid() || m_sincePenUp.elapsed() > kLatest) {
+        return false;
+    }
+    const auto isNear = [pos = SN_MOUSE_POS(event)](const QPointF& pen) {
+        return QLineF(pos, pen).length() <= kNearby;
+    };
+    return isNear(m_penDown) || isNear(m_penUp);
+}
+
 // ============================================================================
 // Mouse
 // ============================================================================
@@ -106,6 +124,12 @@ bool InputRouter::isSynthesizedMouse(const QMouseEvent* event)
 void InputRouter::mousePress(QMouseEvent* event)
 {
     const QPointF pos = SN_MOUSE_POS(event);
+
+    m_droppingClick = !m_pointerActive && isClickOfPenTap(event);
+    if (m_droppingClick) {
+        event->accept();
+        return;
+    }
 
     if (m_host.claimPressForInlineEditor(event->button(), pos)) {
         event->accept();
@@ -170,6 +194,12 @@ void InputRouter::mouseMove(QMouseEvent* event)
 {
     const QPointF pos = SN_MOUSE_POS(event);
 
+    if (m_droppingClick && event->buttons() != Qt::NoButton) {
+        event->accept();
+        return;
+    }
+    m_droppingClick = false;
+
     // Middle mouse pan (independent of tool system)
     if (m_isMiddleMousePanning && (event->buttons() & Qt::MiddleButton)) {
         const QPointF delta = pos - m_middleMouseLastPos;
@@ -211,6 +241,11 @@ void InputRouter::mouseMove(QMouseEvent* event)
 
 void InputRouter::mouseRelease(QMouseEvent* event)
 {
+    if (std::exchange(m_droppingClick, false)) {
+        event->accept();
+        return;
+    }
+
     // Middle mouse pan release
     if (event->button() == Qt::MiddleButton && m_isMiddleMousePanning) {
         m_host.endPanGesture();
@@ -297,6 +332,7 @@ void InputRouter::tablet(QTabletEvent* event)
     switch (event->type()) {
         case QEvent::TabletPress:
             type = PointerEvent::Press;
+            m_penDown = SN_EVENT_POS(event);
             m_host.dismissEditorsForCanvasPress();
             m_host.stopCoasting();  // before anything looks at what is below the pen
             break;
@@ -305,6 +341,8 @@ void InputRouter::tablet(QTabletEvent* event)
             break;
         case QEvent::TabletRelease:
             type = PointerEvent::Release;
+            m_penUp = SN_EVENT_POS(event);
+            m_sincePenUp.start();
             break;
         default:
             event->ignore();

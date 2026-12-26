@@ -45,6 +45,7 @@ public:
             {"middle button pans regardless of tool", testMiddleButtonPan},
             {"synthesised mouse never reaches the tool", testSynthesizedMouseRejected},
             {"mouse is ignored while the stylus is down", testStylusOwnsSequence},
+            {"the click Windows makes of a pen tap is no dot", testClickOfPenTap},
             {"hardware eraser latch and effective tool", testEraserLatch},
             {"stylus hover tracks the eraser cursor only", testTabletHover},
             {"the cursor is hidden while the pen is down", testPenCursor},
@@ -330,6 +331,39 @@ private:
         check(!f.router().pointerActive()
                   && f.router().activeSource() == PointerEvent::Unknown,
               "the stylus release ends the sequence");
+        return true;
+    }
+
+    static bool testClickOfPenTap()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        const QPointF at = f.pageCentre();
+        const auto strokes = [&]() { return f.doc->page(0)->activeLayer()->strokeCount(); };
+        const auto click = [&](const QPointF& pos) {
+            mouse(*f.view, QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton);
+            mouse(*f.view, QEvent::MouseMove, pos + QPointF(1, 0), Qt::NoButton, Qt::LeftButton);
+            mouse(*f.view, QEvent::MouseButtonRelease, pos, Qt::LeftButton, Qt::NoButton);
+        };
+        const auto write = [&]() {
+            tablet(*f.view, QEvent::TabletPress, at);
+            tablet(*f.view, QEvent::TabletMove, at + QPointF(30, 5));
+            tablet(*f.view, QEvent::TabletRelease, at + QPointF(30, 5));
+        };
+        write();
+        check(strokes() == 1, "a short stroke");
+        click(at + QPointF(1, 1));
+        check(strokes() == 1 && !f.router().pointerActive(), "a click where it began: no dot");
+        click(at + QPointF(30, 6));
+        check(strokes() == 1, "a click where it ended: no dot");
+        click(at + QPointF(0, 60));
+        check(strokes() == 2, "a click elsewhere draws");
+        write();
+        QTest::qWait(800);
+        click(at);
+        check(strokes() == 4, QStringLiteral("a click later draws (%1)").arg(strokes()));
+#endif
         return true;
     }
 

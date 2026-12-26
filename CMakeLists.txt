@@ -981,6 +981,7 @@ endif()
 # Core document architecture
 set(CORE_SOURCES
     source/core/Page.cpp
+    source/strokes/StrokeOutline.cpp
     source/core/PageBackground.cpp
     source/core/AutoSave.cpp
     source/core/BundleSave.cpp
@@ -1184,6 +1185,9 @@ set(PDF_SOURCES
     source/pdf/ThreadPdfProviders.cpp
     source/pdf/PdfSearchEngine.cpp
     source/pdf/MuPdfExporter.cpp
+    source/pdf/MuPdfCanvasExport.cpp
+    source/pdf/CanvasSheets.cpp
+    source/pdf/PdfStreams.cpp
     source/pdf/ObjectPdf.cpp
     source/pdf/PdfMaterializer.cpp
 )

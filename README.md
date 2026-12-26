@@ -222,6 +222,8 @@ speedynote export-pdf [OPTIONS] <input>... -o <output>
 | `-o, --output`       | Output file (single) or directory (batch) |
 | `--dpi <N>`          | Export resolution (default: 150)          |
 | `--pages <RANGE>`    | Page range, e.g., "1-10,15,20-25"         |
+| `--canvas <LAYOUT>`  | Edgeless canvas: `page`, `sheets` or `auto` (default) |
+| `--sheet-size <SIZE>` | Size of these sheets: `A4` to `A0`, or `auto` (default) |
 | `--no-metadata`      | Don't preserve PDF metadata               |
 | `--no-outline`       | Don't preserve PDF bookmarks              |
 | `--annotations-only` | Export strokes only (blank background)    |
@@ -243,7 +245,13 @@ speedynote export-pdf ~/Notes/*.snb -o ~/PDFs/ --annotations-only
 
 # Preview what would be exported
 speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dry-run
+
+# An edgeless canvas on A3 sheets
+speedynote export-pdf ~/Notes/Map.snb -o ~/map.pdf --canvas sheets --sheet-size A3
 ```
+
+An edgeless canvas becomes one page at full size. If it is larger than 200 x 200 inches, which not
+every viewer can open, it becomes an overview and sheets of paper (A1, B1, …) that link to each other.
 
 ### Export to SNBX
 

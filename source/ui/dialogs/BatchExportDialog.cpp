@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -43,13 +44,13 @@ BatchExportDialog::BatchExportDialog(const QStringList& bundlePaths,
     setWindowIcon(QIcon(QStringLiteral(":/resources/icons/mainicon.svg")));
     setModal(true);
 
-    filterEdgelessNotebooks();
+    for (const QString& path : bundlePaths) {
+        (NotebookFile::read(path).isEdgeless() ? m_hasCanvases : m_hasPages) = true;
+    }
     setupUi();
     loadSettings();
 
-    // Index-free, because setupUi() drops the PDF tab when nothing can use it.
-    const int wanted = m_tabs->indexOf(initialFormat == Snbx ? m_snbxTab : m_pdfTab);
-    m_tabs->setCurrentIndex(wanted >= 0 ? wanted : m_tabs->indexOf(m_snbxTab));
+    m_tabs->setCurrentWidget(initialFormat == Snbx ? m_snbxTab : m_pdfTab);
     validateExportButton();
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -64,31 +65,16 @@ BatchExportDialog::BatchExportDialog(const QStringList& bundlePaths,
 #endif
 }
 
-void BatchExportDialog::filterEdgelessNotebooks()
-{
-    for (const QString& bundlePath : m_bundlePaths) {
-        const bool edgeless = NotebookFile::read(bundlePath).isEdgeless();
-        (edgeless ? m_skippedPdfBundles : m_validPdfBundles).append(bundlePath);
-    }
-}
-
 void BatchExportDialog::setupUi()
 {
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(20, 20, 20, 20);
     mainLayout->setSpacing(14);
 
-    // With nothing PDF-exportable the PDF tab is dropped below, leaving no format
-    // to choose between.
-    const bool pdfAvailable = !m_validPdfBundles.isEmpty();
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    const QString headingText = pdfAvailable
-        ? tr("Choose how to share the selected notebook(s).")
-        : tr("Share the selected notebook(s) as a notebook package.");
+    const QString headingText = tr("Choose how to share the selected notebook(s).");
 #else
-    const QString headingText = pdfAvailable
-        ? tr("Choose an export format and configure its options.")
-        : tr("Export the selected notebook(s) as a notebook package.");
+    const QString headingText = tr("Choose an export format and configure its options.");
 #endif
     auto* heading = new QLabel(headingText, this);
     heading->setWordWrap(true);
@@ -103,13 +89,6 @@ void BatchExportDialog::setupUi()
     m_snbxTab = createSnbxTab();
     m_tabs->addTab(m_pdfTab, tr("PDF"));
     m_tabs->addTab(m_snbxTab, tr("Notebook Package (.snbx)"));
-    // Auto-hide keys off tab count, so removing the page also retires the tab bar
-    // and leaves a single-purpose dialog rather than one greyed-out tab.
-    m_tabs->setTabBarAutoHide(true);
-    if (!pdfAvailable) {
-        m_tabs->removeTab(m_tabs->indexOf(m_pdfTab));
-        m_pdfTab->hide();  // removeTab does not delete the page
-    }
     connect(m_tabs, &QTabWidget::currentChanged,
             this, &BatchExportDialog::validateExportButton);
     mainLayout->addWidget(m_tabs, 1);
@@ -154,26 +133,9 @@ QWidget* BatchExportDialog::createPdfTab()
     layout->setSpacing(10);
 
     auto* description = new QLabel(
-        tr("Export paged notebooks as PDF documents."), tab);
+        tr("Export notebooks as PDF documents."), tab);
     description->setAlignment(Qt::AlignCenter);
     layout->addWidget(description);
-
-    m_pdfWarningLabel = new QLabel(tab);
-    m_pdfWarningLabel->setWordWrap(true);
-    m_pdfWarningLabel->setStyleSheet(QStringLiteral(
-        "QLabel { color: #e67e22; padding: 8px;"
-        " background: rgba(230, 126, 34, 0.1); border-radius: 6px; }"));
-    m_pdfWarningLabel->setFont(DialogSizing::scaledFont(m_pdfWarningLabel->font(), 0.9));
-    const int skipped = m_skippedPdfBundles.size();
-    if (skipped > 0) {
-        m_pdfWarningLabel->setText(skipped == 1
-            ? tr("1 edgeless notebook will be skipped because it cannot be exported to PDF.")
-            : tr("%1 edgeless notebooks will be skipped because they cannot be exported to PDF.")
-                  .arg(skipped));
-    } else {
-        m_pdfWarningLabel->hide();
-    }
-    layout->addWidget(m_pdfWarningLabel);
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
     auto* outputGroup = new QGroupBox(tr("Output Folder"), tab);
@@ -212,7 +174,9 @@ QWidget* BatchExportDialog::createPdfTab()
             this, &BatchExportDialog::validateExportButton);
     rangeLayout->addWidget(m_pageRangeEdit, 1);
     pagesLayout->addLayout(rangeLayout);
-    auto* rangeNote = new QLabel(tr("Page range applies to all notebooks"), pagesGroup);
+    auto* rangeNote = new QLabel(m_hasCanvases
+        ? tr("Page range applies to all notebooks with pages")
+        : tr("Page range applies to all notebooks"), pagesGroup);
     rangeNote->setStyleSheet(QStringLiteral("color: palette(placeholderText);"));
     rangeNote->setFont(DialogSizing::scaledFont(rangeNote->font(), 0.9));
     pagesLayout->addWidget(rangeNote);
@@ -222,6 +186,37 @@ QWidget* BatchExportDialog::createPdfTab()
     connect(m_pageRangeRadio, &QRadioButton::toggled, this,
             &BatchExportDialog::onPageRangeToggled);
     layout->addWidget(pagesGroup);
+    pagesGroup->setVisible(m_hasPages);
+
+    auto* canvasGroup = new QGroupBox(tr("Edgeless Canvas"), tab);
+    auto* canvasLayout = new QGridLayout(canvasGroup);
+    m_canvasLayoutCombo = new QComboBox(canvasGroup);
+    m_canvasLayoutCombo->setMinimumHeight(34);
+    using CanvasLayout = PdfExportOptions::CanvasLayout;
+    m_canvasLayoutCombo->addItem(tr("Automatic"), int(CanvasLayout::Automatic));
+    m_canvasLayoutCombo->addItem(tr("One page"), int(CanvasLayout::OnePage));
+    m_canvasLayoutCombo->addItem(tr("Overview and sheets"), int(CanvasLayout::Sheets));
+    m_sheetSizeCombo = new QComboBox(canvasGroup);
+    m_sheetSizeCombo->setMinimumHeight(34);
+    m_sheetSizeCombo->addItem(tr("Automatic"), -1);
+    for (int size = 4; size >= 0; --size) {
+        m_sheetSizeCombo->addItem(QStringLiteral("A%1").arg(size), size);
+    }
+    canvasLayout->addWidget(new QLabel(tr("Layout:"), canvasGroup), 0, 0);
+    canvasLayout->addWidget(m_canvasLayoutCombo, 0, 1);
+    canvasLayout->addWidget(new QLabel(tr("Sheet size:"), canvasGroup), 1, 0);
+    canvasLayout->addWidget(m_sheetSizeCombo, 1, 1);
+    canvasLayout->setColumnStretch(1, 1);
+    m_canvasNote = new QLabel(canvasGroup);
+    m_canvasNote->setWordWrap(true);
+    m_canvasNote->setStyleSheet(QStringLiteral("color: palette(placeholderText);"));
+    m_canvasNote->setFont(DialogSizing::scaledFont(m_canvasNote->font(), 0.9));
+    canvasLayout->addWidget(m_canvasNote, 2, 0, 1, 2);
+    connect(m_canvasLayoutCombo, &QComboBox::currentIndexChanged,
+            this, &BatchExportDialog::onCanvasLayoutChanged);
+    onCanvasLayoutChanged();
+    layout->addWidget(canvasGroup);
+    canvasGroup->setVisible(m_hasCanvases);
 
     auto* qualityGroup = new QGroupBox(tr("Quality"), tab);
     auto* qualityLayout = new QGridLayout(qualityGroup);
@@ -354,6 +349,10 @@ void BatchExportDialog::loadSettings()
         settings.value(QStringLiteral("includeMetadata"), true).toBool());
     m_includeOutlineCheckbox->setChecked(
         settings.value(QStringLiteral("includeOutline"), true).toBool());
+    m_canvasLayoutCombo->setCurrentIndex(qMax(0, m_canvasLayoutCombo->findData(
+        settings.value(QStringLiteral("canvasLayout"), 0).toInt())));
+    m_sheetSizeCombo->setCurrentIndex(qMax(0, m_sheetSizeCombo->findData(
+        settings.value(QStringLiteral("sheetSize"), -1).toInt())));
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
     QString pdfOutput = settings.value(QStringLiteral("outputDirectory")).toString();
 #endif
@@ -396,6 +395,8 @@ void BatchExportDialog::saveSettings() const
     settings.setValue(QStringLiteral("darkenStrokes"), darkenStrokes());
     settings.setValue(QStringLiteral("includeMetadata"), includeMetadata());
     settings.setValue(QStringLiteral("includeOutline"), includeOutline());
+    settings.setValue(QStringLiteral("canvasLayout"), int(canvasLayout()));
+    settings.setValue(QStringLiteral("sheetSize"), sheetSize());
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
     settings.setValue(QStringLiteral("outputDirectory"), m_pdfOutputEdit->text().trimmed());
 #endif
@@ -486,12 +487,31 @@ void BatchExportDialog::onDpiPresetChanged()
     }
 }
 
+void BatchExportDialog::onCanvasLayoutChanged()
+{
+    using CanvasLayout = PdfExportOptions::CanvasLayout;
+    switch (canvasLayout()) {
+    case CanvasLayout::Automatic:
+        m_canvasNote->setText(tr("One page at full size. A canvas larger than 200 x 200 inches "
+                                 "becomes an overview and sheets."));
+        break;
+    case CanvasLayout::OnePage:
+        m_canvasNote->setText(tr("A canvas larger than 200 x 200 inches is made smaller to fit."));
+        break;
+    case CanvasLayout::Sheets:
+        m_canvasNote->setText(tr("Sheets at full size, for printing or for viewers that are slow with "
+                                 "large pages. Tap a sheet on the overview to go there, and the arrows "
+                                 "at its edges to go on."));
+        break;
+    }
+    m_sheetSizeCombo->setEnabled(canvasLayout() != CanvasLayout::OnePage);
+}
+
 void BatchExportDialog::validateExportButton()
 {
     if (!m_exportButton || !m_tabs) return;
     bool valid = !m_bundlePaths.isEmpty();
     if (selectedFormat() == Pdf) {
-        valid = valid && !m_validPdfBundles.isEmpty();
         if (m_pageRangeRadio->isChecked()) {
             valid = valid && !m_pageRangeEdit->text().trimmed().isEmpty();
         }
@@ -549,6 +569,16 @@ bool BatchExportDialog::includeMetadata() const
 bool BatchExportDialog::includeOutline() const
 {
     return m_includeOutlineCheckbox->isChecked();
+}
+
+PdfExportOptions::CanvasLayout BatchExportDialog::canvasLayout() const
+{
+    return PdfExportOptions::CanvasLayout(m_canvasLayoutCombo->currentData().toInt());
+}
+
+int BatchExportDialog::sheetSize() const
+{
+    return m_sheetSizeCombo->currentData().toInt();
 }
 
 bool BatchExportDialog::includePdf() const

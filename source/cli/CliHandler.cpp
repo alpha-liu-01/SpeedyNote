@@ -7,6 +7,9 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QDir>
+#include <QRegularExpression>
+
+#include <array>
 
 /**
  * @file CliHandler.cpp
@@ -116,6 +119,22 @@ int handleExportPdf(const QCommandLineParser& parser)
     
     // Page range
     options.pageRange = parser.value(QStringLiteral("pages"));
+    
+    // Edgeless canvases
+    using CanvasLayout = PdfExportOptions::CanvasLayout;
+    const QStringList layouts{QStringLiteral("auto"), QStringLiteral("page"), QStringLiteral("sheets")};
+    const qsizetype layout = layouts.indexOf(parser.value(QStringLiteral("canvas")).toLower());
+    const QString sheetSize = parser.value(QStringLiteral("sheet-size")).toLower();
+    static const QRegularExpression paper(QStringLiteral("^a[0-4]$"));
+    const bool isPaper = paper.match(sheetSize).hasMatch();
+    if (layout < 0 || (!isPaper && sheetSize != QStringLiteral("auto"))) {
+        progress.reportError(QCoreApplication::translate("CLI",
+            "--canvas is auto, page or sheets, and --sheet-size is auto or A4 to A0."));
+        return ExitCode::InvalidArgs;
+    }
+    options.canvasLayout = std::array{CanvasLayout::Automatic, CanvasLayout::OnePage,
+                                      CanvasLayout::Sheets}[size_t(layout)];
+    options.sheetSize = isPaper ? sheetSize.at(1).digitValue() : -1;
     
     // Metadata and outline
     options.preserveMetadata = !parser.isSet(QStringLiteral("no-metadata"));

@@ -1675,7 +1675,8 @@ private:
         QRandomGenerator rng(7);
         bool whole = true, keeps = true;
         qsizetype longest = 0;
-        for (int round = 0; round < 8; ++round) {
+        for (int round = 0; round < 12; ++round) {
+            const bool shaky = round >= 8;  // with sharp turns and jumps in pressure
             LiveInkMesh live;
             VectorStroke stroke;
             stroke.id = QString::number(round);
@@ -1688,6 +1689,11 @@ private:
                 count += rng.bounded(40) == 0 ? 150 : 1 + rng.bounded(6);
                 while (stroke.points.size() < count) {
                     stroke.points.append(loopPoint(int(stroke.points.size()), base));
+                    if (shaky) {
+                        StrokePoint& p = stroke.points.last();
+                        p.pos += QPointF(rng.bounded(9.0), rng.bounded(9.0));
+                        p.pressure = rng.bounded(5) == 0 ? rng.bounded(1.0) : p.pressure;
+                    }
                 }
                 const QVector<InkVertex> before = live.settled();
                 live.update(stroke, base, tolerance);

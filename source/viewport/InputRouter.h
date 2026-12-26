@@ -143,6 +143,7 @@ private:
     static constexpr qreal OFF_PAGE_PAN_TAP_SLOP_PX = 4.0;
 
     static bool isSynthesizedMouse(const QMouseEvent* event);
+    bool isClickOfPenTap(const QMouseEvent* event) const;
     bool stylusActive() const
     {
         return m_pointerActive && m_activeSource == PointerEvent::Stylus;
@@ -190,6 +191,12 @@ private:
 
     // ----- Touch -----
     QElapsedTimer m_touchCooldownTimer;
+    
+    // Where the pen was last down, for isClickOfPenTap()
+    QPointF m_penDown;
+    QPointF m_penUp;
+    QElapsedTimer m_sincePenUp;
+    bool m_droppingClick = false;
     bool m_touchCooldownActive = false;
     static constexpr qint64 TOUCH_COOLDOWN_MS = 300;
     /// True while the touch sequence in flight began on a child widget. Only

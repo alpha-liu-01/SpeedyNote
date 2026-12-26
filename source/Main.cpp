@@ -634,6 +634,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "objects/ObjectPictureTests.h"
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
+#include "strokes/StrokeOutlineTests.h"
 #include "pdf/PdfTileTests.h"
 #include "pdf/PdfSearchEngineTests.h"
 #include "core/ViewportGoldenTests.h"
@@ -1074,6 +1075,8 @@ static int runTests(const QString& testType)
         success = ObjectPictureTests::runAllTests();
     } else if (testType == "textboxobject") {
         success = TextBoxObjectTests::runAllTests();
+    } else if (testType == "stroke-outline") {
+        success = StrokeOutlineTests::runAllTests();
     } else if (testType == "pdfexporter") {
         success = MuPdfExporterTests::runAllTests();
     } else if (testType == "viewport-golden") {
@@ -1517,6 +1520,8 @@ int main(int argc, char* argv[])
             testToRun = "objectpicture";
         } else if (arg == "--test-textboxobject") {
             testToRun = "textboxobject";
+        } else if (arg == "--test-stroke-outline") {
+            testToRun = "stroke-outline";
         } else if (arg == "--test-pdfexporter") {
             testToRun = "pdfexporter";
         } else if (arg == "--test-viewport-golden") {

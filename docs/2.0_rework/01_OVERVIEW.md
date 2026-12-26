@@ -102,7 +102,7 @@ hardware it was designed for and does not scale beyond it. The existing
 or PRESENT-BOUND verdict per frame path. Phase 0 of the roadmap uses them to confirm
 this on real devices.
 
-**Already GPU-friendly:** `buildStrokePolygon` produces pure geometry, the PDF
+**Already GPU-friendly:** `StrokeOutline` (once `buildStrokePolygon`) produces pure geometry, the PDF
 provider already returns `QImage`s from worker threads, and the data model has
 almost no rendering dependencies. The only exceptions are `Page::customBackground`
 and `ImageObject`'s cached pixmap.

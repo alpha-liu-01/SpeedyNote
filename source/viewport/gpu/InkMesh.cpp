@@ -25,33 +25,64 @@ void InkMesh::appendRibbon(const InkPoint* ribbon, int count, const QColor& colo
     v.color[2] = byte(color.blueF());
     v.color[3] = quint8(color.alpha());
 
-    const auto pair = [&](const InkPoint& p, const QPointF& along, float code) {
+    const auto pair = [&](const InkPoint& p, const QPointF& normal, const QPointF& along, float code) {
         v.centre[0] = float(p.pos.x());
         v.centre[1] = float(p.pos.y());
         v.shape[2] = qfloat16(float(p.halfWidth));
         for (const float side : {1.0f, -1.0f}) {
-            const QPointF direction = p.normal * side + along;
+            const QPointF direction = normal * side + along;
             v.shape[0] = qfloat16(float(direction.x()));
             v.shape[1] = qfloat16(float(direction.y()));
             v.shape[3] = qfloat16(side * code);
             out.append(v);
         }
     };
-    const auto tangent = [](const InkPoint& p) { return QPointF(p.normal.y(), -p.normal.x()); };
-
-    const InkPoint& last = ribbon[count - 1];
-    if (starts) {
+    const auto line = [&](const InkPoint& p, const QPointF& normal) { pair(p, normal, QPointF(), 1.0f); };
+    const auto tangent = [](const QPointF& normal) { return QPointF(normal.y(), -normal.x()); };
+    const auto startCap = [&](const InkPoint& p, const QPointF& normal) {
         const qsizetype start = out.size();
         out.append(v);  // the doubled first vertex, filled in below
-        pair(ribbon[0], -tangent(ribbon[0]), 3.0f);
+        pair(p, normal, -tangent(normal), 3.0f);
         out[start] = out[start + 1];
-    }
-    for (int i = 0; i < count; ++i) {
-        pair(ribbon[i], QPointF(), 1.0f);
-    }
-    if (ends) {
-        pair(last, tangent(last), 3.0f);
+    };
+    const auto endCap = [&](const InkPoint& p, const QPointF& normal) {
+        pair(p, normal, tangent(normal), 3.0f);
         out.append(InkVertex(out.last()));
+    };
+    const auto brush = [&](const InkPoint& p) {
+        if (p.joint == InkPoint::Joint::Brush) {
+            startCap(p, p.normal);
+            line(p, p.normal);
+            endCap(p, p.normal);
+        }
+    };
+
+    for (int i = 0; i < count; ++i) {
+        const InkPoint& p = ribbon[i];
+        const bool isJoint = p.joint != InkPoint::Joint::None;
+        const QPointF& onwards = isJoint ? p.nextNormal : p.normal;
+        if (i == 0) {
+            // Without a start, what comes before it is there already
+            if (starts) {
+                brush(p);
+                startCap(p, onwards);
+            }
+            line(p, onwards);
+            if (count == 1 && ends) {
+                endCap(p, onwards);
+            }
+            continue;
+        }
+        line(p, p.normal);
+        const bool isEnd = ends && i == count - 1;
+        if (isJoint || isEnd) {
+            endCap(p, p.normal);
+            brush(p);
+        }
+        if (isJoint && !isEnd) {
+            startCap(p, p.nextNormal);
+            line(p, p.nextNormal);
+        }
     }
 }
 
@@ -80,7 +111,7 @@ void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, q
         }
         Run& run = runs.last();
         ++run.strokes;
-        InkRibbon::build(stroke, tolerance, ribbon);
+        StrokeOutline::centreline(stroke, tolerance, ribbon);
         if (!ribbon.isEmpty()) {
             appendRibbon(ribbon.constData(), int(ribbon.size()), stroke.color, true, true, vertices);
             run.count = quint32(vertices.size()) - run.first;

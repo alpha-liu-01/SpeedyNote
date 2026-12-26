@@ -101,7 +101,7 @@ bool BundleSave::copyFile(const QString& source, const QString& target)
     constexpr qint64 kChunk = 1024 * 1024;
     while (!in.atEnd()) {
         const QByteArray chunk = in.read(kChunk);
-        if (chunk.isEmpty() || out.write(chunk) != chunk.size()) {
+        if (chunk.isEmpty() || !writeInPieces(out, chunk)) {
             out.cancelWriting();
             return false;
         }
@@ -215,7 +215,7 @@ bool BundleSave::stage(const NewFile& file) const
     }
     BundleFile out(path);
     out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly) || out.write(*data) != data->size() || !out.commit()) {
+    if (!out.open(QIODevice::WriteOnly) || !writeInPieces(out, *data) || !out.commit()) {
         qWarning() << "BundleSave: cannot write" << path << out.errorString();
         return false;
     }

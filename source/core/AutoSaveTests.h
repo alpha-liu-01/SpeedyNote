@@ -567,6 +567,7 @@ private:
         check(!manager.saveDocument(doc) && !QFileInfo::exists(path), "by hand neither");
         QDir().rename(away, path);
         check(waitFor([&] { return !doc->modified; }), "when it is back, it is saved");
+        doc->finishSaving();
         check(idsOnDisk(path, 0).size() == 2 && idsOnDisk(path, 2).size() == 1, "all of it");
         manager.closeDocument(doc);
         NotebookLibrary::instance()->removeFromRecent(path);

@@ -80,7 +80,7 @@ void ConsoleProgress::reportFile(int index, int total, const BatchOps::FileResul
 void ConsoleProgress::reportFileSimple(const BatchOps::FileResult& result)
 {
     // Format: [1/10] MyNote.snb... OK
-    // Format: [2/10] Canvas.snb... SKIPPED (edgeless)
+    // Format: [2/10] Other.snb... SKIPPED (reason)
     // Format: [3/10] Broken.snb... ERROR: message
     
     QString statusStr;

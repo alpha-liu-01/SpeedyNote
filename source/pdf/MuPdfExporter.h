@@ -22,9 +22,11 @@
 #include <QCoreApplication>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -45,6 +47,15 @@ struct PdfExportOptions {
     bool darkModeBackground = false; ///< Apply HSL lightness inversion to PDF background (dark mode)
     bool darkenStrokes = false;      ///< Darken light-coloured strokes for printing (L>0.5 -> 1-L)
     bool skipImageMasking = false;   ///< Bypass image-region detection (invert everything)
+    
+    /// An edgeless canvas (which has no pages: pageRange isn't for it)
+    enum class CanvasLayout {
+        Automatic,  ///< One page up to 200 x 200 inches, otherwise sheets
+        OnePage,    ///< Made smaller if it is larger than that
+        Sheets      ///< An overview, and sheets of paper that lead to each other
+    };
+    CanvasLayout canvasLayout = CanvasLayout::Automatic;
+    int sheetSize = -1;              ///< 4 to 0 for A4 to A0; -1: the smallest that gives few sheets
 };
 
 /**
@@ -55,14 +66,27 @@ struct PdfExportResult {
     QString errorMessage;
     int pagesExported = 0;
     int objectsLeftOut = 0;         ///< Of types only a newer version can show
+    int tilesLeftOut = 0;           ///< Parts of a canvas that can't be read
+    int canvasPercent = 100;        ///< Less if one page would have been too large
     qint64 fileSizeBytes = 0;
 
     /// For the user, if a successful export isn't complete. Otherwise empty.
     QString note() const
     {
-        return objectsLeftOut == 0 ? QString()
-            : QCoreApplication::translate("MuPdfExporter",
-                  "%n object(s) left out, which need a newer SpeedyNote", nullptr, objectsLeftOut);
+        QStringList notes;
+        if (objectsLeftOut > 0) {
+            notes += QCoreApplication::translate("MuPdfExporter",
+                "%n object(s) left out, which need a newer SpeedyNote", nullptr, objectsLeftOut);
+        }
+        if (tilesLeftOut > 0) {
+            notes += QCoreApplication::translate("MuPdfExporter",
+                "%n part(s) of the canvas left out, which can't be read", nullptr, tilesLeftOut);
+        }
+        if (canvasPercent < 100) {
+            notes += QCoreApplication::translate("MuPdfExporter",
+                "Made smaller (%1 %) to fit on one page of 200 x 200 inches").arg(qMax(1, canvasPercent));
+        }
+        return notes.join(QLatin1Char('\n'));
     }
 };
 
@@ -74,6 +98,7 @@ struct PdfExportResult {
 #include <QSet>
 #include <QSizeF>
 #include <QRectF>
+#include <QTransform>
 
 // Forward declarations for MuPDF implementation
 class Page;
@@ -81,7 +106,10 @@ class ImageObject;
 class InsertedObject;
 class LinkObject;
 class ObjectPdf;
+class PageBackground;
+class PdfStreams;
 class VectorLayer;
+struct PdfOutlineItem;
 
 // Forward declarations for MuPDF types (avoid exposing mupdf headers in public API)
 // Note: fz_buffer cannot be forward declared (it's a typedef in MuPDF)
@@ -194,7 +222,7 @@ public:
     /**
      * @brief Convert highlight rects from page space to PDF user space.
      * @param pageRects Rects in SpeedyNote page coordinates (96 DPI, Y down)
-     * @param pageHeightSn Page height in SpeedyNote units, for the Y-axis flip
+     * @param toPdf Scales, and flips the Y axis
      * @return Rects in PDF points (72 DPI, Y up), one per input
      *
      * Each returned rect's x()/y() is the PDF-space LOWER-left corner with
@@ -208,7 +236,7 @@ public:
      * Public only so MuPdfExporterTests can reach it, like parsePageRange().
      */
     static QVector<QRectF> highlightRectsToPdfSpace(const QVector<QRectF>& pageRects,
-                                                    qreal pageHeightSn);
+                                                    const QTransform& toPdf);
 
 signals:
     /**
@@ -284,6 +312,11 @@ private:
      */
     void activateSource(const QString& sourceId);
     
+    // Each returns what went wrong, or an empty string.
+    QString makePdf(PdfExportResult& result);
+    QString addPages(const QVector<int>& pageIndices, PdfExportResult& result);
+    QString addCanvas(PdfExportResult& result);
+    
     // ===== Page Processing =====
     
     /**
@@ -301,13 +334,18 @@ private:
     bool renderPage(int pageIndex);
     
     struct PageContent;  // a page while renderPage() puts it together
+    struct Marks;        // what becomes its annotations
     
     // The add…() functions are called inside renderPage()'s fz_try.
+    pdf_obj* newPage(const QSizeF& sizePt, const QByteArray& ops, pdf_obj* resources);
     void addPageBackground(PageContent& content);
     bool addPdfBackground(PageContent& content, int sourcePage);
     void addPaperBackground(PageContent& content);
+    void addBackgroundItems(PageContent& content, const PageBackground& background, const QColor& paper);
+    QColor exportedPaper(const QColor& color) const;
     void addLayersAndObjects(PageContent& content);
     void addStrokes(PageContent& content, const VectorLayer* layer);
+    void addSimpleStrokes(PageContent& content, const VectorLayer* layer, qreal tolerance);
     void addObjects(PageContent& content, int affinity);
     void addImage(PageContent& content, const ImageObject* object);
     QByteArray addImageResource(PageContent& content, const QImage& image, bool hasAlpha,
@@ -329,7 +367,8 @@ private:
         int objectPage = 0;        ///< in m_objectPdf
         QPointF origin;            ///< its lower left corner, in PDF space
         pdf_obj* form = nullptr;   ///< ours; empty until placeObjects()
-        pdf_obj* page = nullptr;   ///< ours; the page it is on
+        pdf_obj* page = nullptr;   ///< ours; the page it is on. Null on a canvas
+        QPointF tileOrigin;        ///< on a canvas
     };
     
     void addDrawnObject(PageContent& content, const InsertedObject* object);
@@ -341,8 +380,7 @@ private:
     
     /**
      * @brief Build the /Annots array for a page: highlights and web addresses.
-     * @param page The notebook page being exported
-     * @param pageHeightSn Page height in SpeedyNote units (96 DPI)
+     * @param toPdf From the units of @p marks to the page of the PDF
      * @return The array, or nullptr when the page has neither
      *
      * Highlights are LinkObjects with a non-empty HighlightRegion. They become
@@ -351,14 +389,28 @@ private:
      * after the content stream, so an exported highlight sits above ink it
      * renders beneath in the app; at 50% alpha that tints rather than hides.
      */
-    pdf_obj* buildAnnots(const Page* page, qreal pageHeightSn);
+    pdf_obj* buildAnnots(const Marks& marks, const QTransform& toPdf);
+    void collectMarks(const PageContent& content, const QPointF& offset, Marks& marks) const;
     QString highlightComment(const LinkObject* link) const;
+    pdf_obj* newLink(const QRectF& rectPt);
     pdf_obj* newWebLink(const QRectF& rectPt, const QByteArray& address);
     
     // Note: buildHighlightAppearance() is a static helper in MuPdfExporter.cpp;
     // it builds the /AP normal-appearance Form XObject, which is what makes the
     // exported mark match LinkObject::renderRegion() instead of whatever the
     // viewer would synthesize (no viewer draws a dotted underline).
+    
+    // ===== Edgeless canvas (MuPdfCanvasExport.cpp) =====
+    
+    struct Canvas;
+    class CanvasView;
+    bool storeTile(int tx, int ty, PdfExportResult& result);
+    void storePart(PageContent& content, int step, int tx, int ty, PageContent* simple = nullptr);
+    int storeForm(PageContent& content, const QRectF& box);
+    size_t paperFor(const QColor& color, const PageBackground& background);
+    bool addOnePage(PdfExportResult& result);
+    bool addSheets(PdfExportResult& result);
+    bool writeCanvasOutline();
     
     // ===== Metadata and Outline =====
     
@@ -374,6 +426,8 @@ private:
      * @return true if successful
      */
     bool writeOutline(const QVector<int>& exportedPages);
+    bool addOutline(const QVector<PdfOutlineItem>& outline,
+                    const std::function<int(const PdfOutlineItem&)>& exportIndexOf);
     // Note: buildAggregatedOutline is a static helper in MuPdfExporter.cpp; it
     // renders Document::aggregatedOutline() into the output PDF's bookmark tree.
     
@@ -407,6 +461,8 @@ private:
     
     std::unique_ptr<ObjectPdf> m_objectPdf;    ///< made for the first such object
     std::vector<PlacedObject> m_placedObjects;
+    std::unique_ptr<PdfStreams> m_streams;
+    std::unique_ptr<Canvas> m_canvas;
     
     // Export state
     bool m_isExporting = false;

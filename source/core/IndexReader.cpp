@@ -5,6 +5,7 @@
 #include "IndexReader.h"
 
 #include "Document.h"
+#include "../platform/BackgroundThread.h"
 
 #include <QThread>
 
@@ -16,7 +17,10 @@ void IndexReader::start(Document* document)
     }
     m_cancelled = std::make_shared<std::atomic_bool>(false);
     auto result = std::make_shared<IndexCheck>(document->indexCheck());
-    m_thread.reset(QThread::create([result, cancelled = m_cancelled] { result->run(*cancelled); }));
+    m_thread.reset(QThread::create([result, cancelled = m_cancelled] {
+        BackgroundThread::giveWay();
+        result->run(*cancelled);
+    }));
     connect(m_thread.get(), &QThread::finished, this,
             [this, document, result, cancelled = m_cancelled] {
         if (*cancelled) {

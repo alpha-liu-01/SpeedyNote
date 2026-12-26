@@ -13,6 +13,7 @@
 #include "Page.h"
 
 #include "../objects/LinkObject.h"
+#include "../platform/BackgroundThread.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -439,7 +440,10 @@ void IndexWork::start(const QString& bundlePath, std::function<void(const std::a
     Work entry;
     entry.place = placeOf(bundlePath);
     entry.cancelled = std::make_shared<std::atomic_bool>(false);
-    entry.thread.reset(QThread::create([work = std::move(work), cancelled = entry.cancelled] { work(*cancelled); }));
+    entry.thread.reset(QThread::create([work = std::move(work), cancelled = entry.cancelled] {
+        BackgroundThread::giveWay();
+        work(*cancelled);
+    }));
     entry.thread->start(QThread::LowPriority);
     const QMutexLocker lock(&s_workMutex);
     s_work.push_back(std::move(entry));

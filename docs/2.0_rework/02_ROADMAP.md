@@ -118,11 +118,11 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   this one piece:** autosave, two views of one notebook, applying changes from sync, OCR, and
   extensions.
 - **F1**: autosave and recovery after a crash (done). At most the last seconds are lost.
-- **E1**: complete PDF export. Text boxes and all other objects are in the PDF (#383, done), and
-  edgeless notebooks can be exported too (#398, to do).
+- **E1**: complete PDF export (done). Text boxes and all other objects are in the PDF (#383), and
+  edgeless notebooks can be exported too (#398), as one page or as sheets with an overview.
 - **Edgeless canvases across tile borders**: a line that crosses a border is one line for the
   eraser and the lasso, and large objects are always drawn (done).
-- **E2**: better stroke outlines.
+- **E2**: better stroke outlines (done).
 - **U0 runs in parallel**: what replaces today's UI ([list](09_UI_LIST.md)), then mockups. It
   needs the maintainer more than code, and it is what would hold up beta1.
 - **U0b, also in parallel**: Widgets or Qt Quick, decided by measuring on the tablets

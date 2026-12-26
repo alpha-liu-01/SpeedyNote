@@ -105,13 +105,16 @@ any language and break without breaking the app.
 **E1 PDF export.** *Done:* text boxes and all other objects are exported (#383). They draw
 themselves into the PDF with the same code as on the screen, so later tools (F6, F8) are exported
 without changing the exporter. Exports that other programs show as an empty page (#393) were a
-decimal comma, on Linux systems in German, French and other languages. *Still to do:* edgeless
-notebooks are refused (#398). Export them as one large page, or, if they are larger than a PDF page
-can be, as sheets with an overview and links between neighbours.
+decimal comma, on Linux systems in German, French and other languages. Edgeless notebooks (#398)
+become one page at full size. A canvas larger than 200 × 200 inches, which not every viewer can open,
+becomes an overview and sheets of paper named like on a map (A1, B1, …), with links to the neighbours.
+Everything stays vector, and each part of the canvas is in the file once, however many sheets show it.
 
-**E2 Stroke outlines.** Dots at the start of a stroke (#349), joints and end caps. Both canvases
-and the PDF export share the outline, so it is fixed once. PR #397 has a rewrite to learn from.
-Needs golden images and a benchmark on the N4000.
+**E2 Stroke outlines.** *Done:* a stroke is what a round brush covers, also at sharp turns, where the
+pressure jumps, and at both ends. Both canvases and the PDF export take the shape from one place
+(`StrokeOutline`). The dots at the start of a stroke (#349) most likely come from the mouse click that
+Windows makes of a pen tap, with full pressure; it is ignored now. *Still to do:* a check of
+#349 with a pen on Windows.
 
 **E3 Dark mode rules.** Which colours are inverted, on which paper, for PDF pages, images and
 ink. Write the rules down first, as a table; the code follows from the theme tokens (U2).

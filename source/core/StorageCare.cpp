@@ -7,6 +7,7 @@
 #include "DeviceStore.h"
 #include "NotebookFile.h"
 #include "NotebookHistory.h"
+#include "../platform/BackgroundThread.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -173,7 +174,10 @@ void start()
             return;
         }
         timer->start(kEveryMs);
-        running = QThread::create([] { clean(QDateTime::currentMSecsSinceEpoch()); });
+        running = QThread::create([] {
+            BackgroundThread::giveWay();
+            clean(QDateTime::currentMSecsSinceEpoch());
+        });
         QObject::connect(running, &QThread::finished, qApp, [] {
             running->deleteLater();
             running = nullptr;

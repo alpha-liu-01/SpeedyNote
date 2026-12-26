@@ -139,6 +139,7 @@ private:
             {"selection_transform", [] { return selectionTransformScene(); }},
             {"object_drag", [] { return objectDragScene(false); }},
             {"object_drag_multi", [] { return objectDragScene(true); }},
+            {"stroke_shapes", [] { return strokeShapesScene(); }},
         };
     }
 
@@ -299,6 +300,45 @@ private:
         f.view->setLayoutMode(layout);
         f.view->setDarkMode(dark);
         frame(*f.view, zoom, QPointF(-20, -20));
+        return shot(*f.view);
+    }
+
+    /// Where the shape of a stroke is more than its two edges (StrokeOutline): sharp
+    /// turns, a pen that lands or lifts abruptly, turns tighter than the pen is
+    /// wide. Opaque and translucent.
+    static QImage strokeShapesScene()
+    {
+        struct P { qreal x, y, pressure; };
+        QVector<QVector<P>> shapes{
+            {{0, 0, 1}, {70, 0, 1}, {2, 3, 1}},
+            {{0, 0, 1}, {15, 60, 1}, {30, 0, 1}, {45, 60, 1}, {60, 0, 1}, {75, 60, 1}},
+            {{0, 0, 1}, {1, 0, 0.9}, {3, 0, 0.4}, {10, 0, 0.3}, {40, 2, 0.3}, {70, 0, 0.3}},
+            {{0, 0, 0.65}, {50, 2, 0.65}, {57, 3, 0.55}, {54, 2.6, 0.3}, {51, 2, 0.15}},
+            {{0, 0, 0.8}, {60, 0, 0.8}, {62, 0, 0.4}, {63, 0, 0.1}},
+            {{0, 0, 0.7}},
+            {}, {}};
+        for (int i = 0; i <= 40; ++i) {
+            const qreal a = i * M_PI / 10;
+            shapes[6].append({i + 7 * std::sin(a), -7 * std::cos(a), 0.8});
+            // Shaky, and always the same
+            shapes[7].append({i * 1.8 + 0.6 * std::sin(i * 12.9), 8 * std::sin(i * 0.2) + 0.6 * std::cos(i * 78.2), 1});
+        }
+        Fixture f = pagedFixture(1);
+        Page* page = f.doc->page(0);
+        for (int i = 0; i < 16; ++i) {
+            VectorStroke stroke;
+            stroke.color = i < 8 ? QColor(20, 30, 90) : QColor(180, 30, 60, 110);
+            stroke.baseThickness = 18.0;
+            for (const P& p : std::as_const(shapes[i % 8])) {
+                StrokePoint point;
+                point.pos = QPointF(60 + (i % 4) * 125 + p.x, 60 + (i / 4) * 100 + p.y);
+                point.pressure = p.pressure;
+                stroke.points.append(point);
+            }
+            stroke.updateBoundingBox();
+            page->activeLayer()->addStroke(stroke);
+        }
+        frame(*f.view, 1.4, QPointF(20, 20));
         return shot(*f.view);
     }
 

@@ -135,6 +135,18 @@ void setupParser(QCommandLineParser& parser, Command cmd)
                 QStringLiteral("range")));
             
             parser.addOption(QCommandLineOption(
+                QStringLiteral("canvas"),
+                QCoreApplication::translate("CLI", "Edgeless canvas: auto, page or sheets (default: auto)"),
+                QStringLiteral("layout"),
+                QStringLiteral("auto")));
+            
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("sheet-size"),
+                QCoreApplication::translate("CLI", "Edgeless canvas: size of the sheets, A4 to A0 (default: auto)"),
+                QStringLiteral("size"),
+                QStringLiteral("auto")));
+            
+            parser.addOption(QCommandLineOption(
                 QStringLiteral("no-metadata"),
                 QCoreApplication::translate("CLI", "Don't preserve PDF metadata")));
             
@@ -369,6 +381,9 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  --dpi <N>               Export resolution (default: 150)\n"
             "                          Common values: 96 (screen), 150 (draft), 300 (print)\n"
             "  --pages <RANGE>         Page range, e.g., \"1-10,15,20-25\"\n"
+            "  --canvas <LAYOUT>       Edgeless canvas: page (one page), sheets (an overview and\n"
+            "                          sheets), or auto (sheets if larger than 200 x 200 inches)\n"
+            "  --sheet-size <SIZE>     Size of these sheets: A4, A3, A2, A1, A0, or auto\n"
             "  --annotations-only      Export strokes only (blank background, no PDF/grid)\n"
             "  --dark-background      Apply dark mode lightness inversion to PDF backgrounds\n"
             "  --darken-strokes       Darken light-coloured strokes for printing\n"
@@ -400,7 +415,8 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  # Preview what would be exported\n"
             "  speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dry-run\n"
             "\n"
-            "NOTE: Edgeless canvas notebooks are skipped (PDF export requires pages).\n");
+            "  # An edgeless canvas on A3 sheets\n"
+            "  speedynote export-pdf ~/Notes/Map.snb -o ~/map.pdf --canvas sheets --sheet-size A3\n");
     } else if (cmd == Command::ExportSnbx) {
         // SNBX export help
         out << QCoreApplication::translate("CLI",

@@ -409,15 +409,6 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
             continue;
         }
         
-        // Check if edgeless - PDF export not supported for edgeless notebooks
-        if (doc->isEdgeless()) {
-            fr.status = FileStatus::Skipped;
-            fr.message = QObject::tr("Edgeless notebooks cannot be exported to PDF");
-            result.skippedCount++;
-            emitResult(i, fr);
-            continue;
-        }
-        
         // Dry run - just report what would happen
         if (options.dryRun) {
             fr.status = FileStatus::Success;
@@ -443,12 +434,21 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         pdfOpts.outputPath = outputPath;
         pdfOpts.dpi = options.dpi;
         pdfOpts.pageRange = options.pageRange;
+        pdfOpts.canvasLayout = options.canvasLayout;
+        pdfOpts.sheetSize = options.sheetSize;
         pdfOpts.preserveMetadata = options.preserveMetadata;
         pdfOpts.preserveOutline = options.preserveOutline;
         pdfOpts.annotationsOnly = options.annotationsOnly;
         pdfOpts.darkModeBackground = options.darkModeBackground;
         pdfOpts.darkenStrokes = options.darkenStrokes;
         pdfOpts.skipImageMasking = options.skipImageMasking;
+        
+        // One notebook can take long as well
+        QObject::connect(&exporter, &MuPdfExporter::progressUpdated, &exporter, [&]() {
+            if (cancelled && cancelled->load()) {
+                exporter.cancel();
+            }
+        }, Qt::DirectConnection);
         
         // Perform export
         PdfExportResult exportResult = exporter.exportPdf(pdfOpts);
@@ -460,6 +460,10 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
             fr.message = exportResult.note();
             result.successCount++;
             result.totalOutputSize += exportResult.fileSizeBytes;
+        } else if (cancelled && cancelled->load()) {
+            fr.status = FileStatus::Skipped;
+            fr.message = QObject::tr("Cancelled");
+            result.skippedCount++;
         } else {
             fr.status = FileStatus::Error;
             fr.message = exportResult.errorMessage;
