@@ -1,6 +1,8 @@
 #include "LatexMath.h"
 
 #include <QCache>
+#include <QDir>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QHash>
@@ -25,8 +27,73 @@ namespace {
 // Fonts and symbols
 // ============================================================================
 
+void ensureLatexFontsRegistered()
+{
+    static const bool done = []() {
+        QStringList roots;
+        auto addRoot = [&roots](const QString& root) {
+            if (!root.isEmpty() && QDir(root).exists()
+                && !roots.contains(root)) {
+                roots.append(root);
+            }
+        };
+        const QString texmfDist = qEnvironmentVariable("TEXMFDIST");
+        addRoot(texmfDist);
+        addRoot(QStringLiteral("/usr/share/texmf-dist"));
+        addRoot(QStringLiteral("/usr/share/texlive/texmf-dist"));
+        addRoot(QStringLiteral("/usr/share/texmf"));
+        addRoot(QStringLiteral("/Library/TeX/Root/texmf-dist"));
+        addRoot(QStringLiteral("/usr/local/texlive/texmf-dist"));
+        addRoot(QStringLiteral("/opt/texlive/texmf-dist"));
+        for (const QString& parent : {QStringLiteral("/usr/local/texlive"),
+                                      QStringLiteral("/opt/texlive"),
+                                      QStringLiteral("C:/texlive")}) {
+            const QDir dir(parent);
+            for (const QString& sub : dir.entryList(
+                     QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+                addRoot(parent + QLatin1Char('/') + sub
+                        + QStringLiteral("/texmf-dist"));
+            }
+        }
+        addRoot(QStringLiteral("C:/Program Files/MiKTeX"));
+
+        auto registerIfPresent = [](const QString& path) {
+            if (QFileInfo::exists(path))
+                QFontDatabase::addApplicationFont(path);
+        };
+        for (const QString& root : roots) {
+            const QString lm = root + QStringLiteral("/fonts/opentype/public/lm");
+            const QString lmMath = root
+                + QStringLiteral("/fonts/opentype/public/lm-math");
+            const QString cmu = root
+                + QStringLiteral("/fonts/opentype/public/cm-unicode");
+
+            for (const char* name : {
+                     "lmroman10-regular.otf", "lmroman10-italic.otf",
+                     "lmroman10-bold.otf", "lmroman10-bolditalic.otf",
+                     "lmsans10-regular.otf", "lmsans10-oblique.otf",
+                     "lmsans10-bold.otf", "lmsans10-boldoblique.otf",
+                     "lmmono10-regular.otf", "lmmono10-italic.otf"}) {
+                registerIfPresent(lm + QLatin1Char('/')
+                                  + QString::fromLatin1(name));
+            }
+            registerIfPresent(lmMath
+                              + QStringLiteral("/latinmodern-math.otf"));
+            for (const char* name : {
+                     "cmunrm.otf", "cmunri.otf", "cmunbx.otf", "cmunbi.otf",
+                     "cmunss.otf", "cmunsi.otf", "cmuntt.otf", "cmunti.otf"}) {
+                registerIfPresent(cmu + QLatin1Char('/')
+                                  + QString::fromLatin1(name));
+            }
+        }
+        return true;
+    }();
+    Q_UNUSED(done);
+}
+
 QStringList availableFamilies()
 {
+    ensureLatexFontsRegistered();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     return QFontDatabase::families();
 #else
@@ -36,6 +103,7 @@ QStringList availableFamilies()
 
 const QStringList& installedFamilies()
 {
+    ensureLatexFontsRegistered();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     static const QStringList families = QFontDatabase::families();
 #else
@@ -54,9 +122,8 @@ QString pickFirstFamily(std::initializer_list<QString> wanted)
     return QString();
 }
 
-// LaTeX's default text/roman typeface is Computer Modern.  Prefer the
-// Unicode distribution of it (Latin Modern / CMU / New Computer Modern) and
-// fall back to the Computer Modern faces shipped with jsMath when present.
+// LaTeX's default Computer Modern family, preferring the Unicode OpenType
+// distribution (Latin Modern / CM Unicode / New Computer Modern).
 QString latexTextFamily()
 {
     static const QString family = pickFirstFamily({
@@ -69,84 +136,65 @@ QString latexTextFamily()
     return family;
 }
 
-QString latexMathFallbackFamily()
+QString latexSansFamily()
 {
     static const QString family = pickFirstFamily({
-        QStringLiteral("Latin Modern Math"),
-        QStringLiteral("New Computer Modern Math"),
-        QStringLiteral("DejaVu Math TeX Gyre"),
-        QStringLiteral("STIX Two Math"),
-        QStringLiteral("Cambria Math"),
-        QStringLiteral("Noto Serif"),
-        QStringLiteral("DejaVu Serif"),
+        QStringLiteral("Latin Modern Sans"),
+        QStringLiteral("CMU Sans Serif"),
+        QStringLiteral("Computer Modern Sans"),
+        QStringLiteral("Noto Sans"),
+        QStringLiteral("DejaVu Sans"),
+        QStringLiteral("Liberation Sans"),
+        QStringLiteral("Arial"),
     });
     return family;
 }
 
-QString latexMathItalicFamily()
+QString latexMonoFamily()
 {
-    static const QString family = []() {
-        QString f = pickFirstFamily({
-            QStringLiteral("CMU Serif"),
-            QStringLiteral("Latin Modern Roman"),
-            QStringLiteral("Computer Modern"),
-            QStringLiteral("New Computer Modern"),
-        });
-        if (!f.isEmpty())
-            return f;
-        f = pickFirstFamily({QStringLiteral("jsMath-cmmi10")});
-        if (!f.isEmpty())
-            return f;
-        return pickFirstFamily({
-            QStringLiteral("Latin Modern Math"),
-            QStringLiteral("New Computer Modern Math"),
-            QStringLiteral("DejaVu Math TeX Gyre"),
-            QStringLiteral("STIX Two Math"),
-            QStringLiteral("Cambria Math"),
-        });
-    }();
+    static const QString family = pickFirstFamily({
+        QStringLiteral("Latin Modern Mono"),
+        QStringLiteral("CMU Typewriter Text"),
+        QStringLiteral("Computer Modern Typewriter"),
+        QStringLiteral("DejaVu Sans Mono"),
+        QStringLiteral("Liberation Mono"),
+        QStringLiteral("Noto Sans Mono"),
+        QStringLiteral("Consolas"),
+        QStringLiteral("Courier New"),
+    });
     return family;
 }
 
-QString latexMathUprightFamily(bool bold)
+QString latexMathFamily()
 {
-    if (bold) {
-        const QString boldFamily = pickFirstFamily({QStringLiteral("jsMath-cmbx10")});
-        if (!boldFamily.isEmpty())
-            return boldFamily;
+    static const QString family = pickFirstFamily({
+        QStringLiteral("Latin Modern Math"),
+        QStringLiteral("New Computer Modern Math"),
+        QStringLiteral("STIX Two Math"),
+        QStringLiteral("DejaVu Math TeX Gyre"),
+        QStringLiteral("Cambria Math"),
+        QStringLiteral("Noto Sans Math"),
+    });
+    return family;
+}
+
+QString latexMathFallback(const QString& primary)
+{
+    static const QStringList candidates = {
+        QStringLiteral("Latin Modern Math"),
+        QStringLiteral("New Computer Modern Math"),
+        QStringLiteral("STIX Two Math"),
+        QStringLiteral("DejaVu Math TeX Gyre"),
+        QStringLiteral("Cambria Math"),
+        QStringLiteral("Noto Sans Math"),
+        QStringLiteral("DejaVu Sans"),
+    };
+    const QStringList& have = installedFamilies();
+    for (const QString& candidate : candidates) {
+        if (candidate != primary && have.contains(candidate))
+            return candidate;
     }
-    static const QString family = []() {
-        QString f = pickFirstFamily({
-            QStringLiteral("Latin Modern Roman"),
-            QStringLiteral("CMU Serif"),
-            QStringLiteral("Computer Modern"),
-            QStringLiteral("New Computer Modern"),
-        });
-        if (!f.isEmpty())
-            return f;
-        f = pickFirstFamily({QStringLiteral("jsMath-cmr10")});
-        if (!f.isEmpty())
-            return f;
-        return pickFirstFamily({
-            QStringLiteral("Latin Modern Math"),
-            QStringLiteral("New Computer Modern Math"),
-            QStringLiteral("DejaVu Math TeX Gyre"),
-            QStringLiteral("STIX Two Math"),
-            QStringLiteral("Cambria Math"),
-        });
-    }();
-    return family;
-}
-
-bool familyIsPreItalic(const QString& family)
-{
-    return family.startsWith(QLatin1String("jsMath-cmmi"))
-           || family.startsWith(QLatin1String("jsMath-cmti"));
-}
-
-bool familyIsPreBold(const QString& family)
-{
-    return family.startsWith(QLatin1String("jsMath-cmbx"));
+    return QString();
 }
 
 void setFontFamilies(QFont& font, const QString& primary,
@@ -168,7 +216,7 @@ void setFontFamilies(QFont& font, const QString& primary,
 
 QString mathFamily()
 {
-    return latexMathFallbackFamily();
+    return latexMathFamily();
 }
 
 QFont makeMathFont(const QFont& base, bool bold, bool italic, bool roman)
@@ -181,17 +229,14 @@ QFont makeMathFont(const QFont& base, bool bold, bool italic, bool roman)
         font.setBold(bold);
         font.setItalic(italic);
     } else {
-        QString family = italic ? latexMathItalicFamily()
-                                : latexMathUprightFamily(bold);
-        if (family.isEmpty())
-            family = mathFamily();
-        setFontFamilies(font, family, latexMathFallbackFamily());
-        if (familyIsPreItalic(family))
-            italic = false;
-        if (familyIsPreBold(family))
-            bold = false;
+        const QString family = latexMathFamily();
+        setFontFamilies(font, family.isEmpty() ? base.family() : family,
+                        latexMathFallback(family));
         font.setBold(bold);
-        font.setItalic(italic);
+        // Math italic glyphs are selected by Unicode code point in
+        // mathItalicGlyph(); never ask Qt to synthesize an oblique face on the
+        // upright OpenType math font.
+        font.setItalic(false);
     }
     font.setHintingPreference(QFont::PreferNoHinting);
     return font;
@@ -199,41 +244,12 @@ QFont makeMathFont(const QFont& base, bool bold, bool italic, bool roman)
 
 QString sansFamily()
 {
-    static const QString family = []() {
-        static const QStringList wanted = {
-            QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans"),
-            QStringLiteral("Liberation Sans"), QStringLiteral("Arial"),
-        };
-        const QStringList have = availableFamilies();
-        for (const QString& candidate : wanted) {
-            if (have.contains(candidate))
-                return candidate;
-        }
-        return QString();
-    }();
-    return family;
+    return latexSansFamily();
 }
 
 QString monoFamily()
 {
-    static const QString family = []() {
-        static const QStringList wanted = {
-            QStringLiteral("DejaVu Sans Mono"), QStringLiteral("Liberation Mono"),
-            QStringLiteral("Noto Sans Mono"), QStringLiteral("Consolas"),
-            QStringLiteral("Courier New"),
-        };
-        const QStringList have = availableFamilies();
-        for (const QString& candidate : wanted) {
-            if (have.contains(candidate))
-                return candidate;
-        }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        return QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
-#else
-        return QFontDatabase().systemFont(QFontDatabase::FixedFont).family();
-#endif
-    }();
-    return family;
+    return latexMonoFamily();
 }
 
 const QHash<QString, QColor>& dvipsColors()
@@ -1006,6 +1022,30 @@ QString fromCodePoint(uint cp)
     out.append(QChar(static_cast<ushort>(0xD800 + (cp >> 10))));
     out.append(QChar(static_cast<ushort>(0xDC00 + (cp & 0x3FF))));
     return out;
+}
+
+QString mathItalicGlyph(const QString& glyph)
+{
+    if (glyph.size() != 1)
+        return glyph;
+    const uint cp = glyph.at(0).unicode();
+    if (cp >= 'A' && cp <= 'Z')
+        return fromCodePoint(0x1D434u + (cp - 'A'));
+    if (cp >= 'a' && cp <= 'z') {
+        if (cp == 'h')
+            return QStringLiteral("\u210E");
+        return fromCodePoint(0x1D44Eu + (cp - 'a'));
+    }
+    if (cp >= 0x03B1 && cp <= 0x03C9)
+        return fromCodePoint(0x1D6FCu + (cp - 0x03B1));
+    static const QHash<uint, uint> greekVariants = {
+        {0x03F5, 0x1D716}, {0x03D1, 0x1D717}, {0x03F0, 0x1D718},
+        {0x03D5, 0x1D719}, {0x03F1, 0x1D71A}, {0x03D6, 0x1D71B},
+    };
+    const auto it = greekVariants.constFind(cp);
+    if (it != greekVariants.constEnd())
+        return fromCodePoint(it.value());
+    return glyph;
 }
 
 const QHash<QString, QString>& mathbbTable()
@@ -2152,18 +2192,28 @@ private:
     {
         QFont font = style.font;
         if (style.mathDefault) {
-            QString family = italic ? latexMathItalicFamily()
-                                    : latexMathUprightFamily(bold);
-            if (family.isEmpty())
-                family = mathFamily();
-            setFontFamilies(font, family, latexMathFallbackFamily());
-            if (familyIsPreItalic(family))
-                italic = false;
-            if (familyIsPreBold(family))
-                bold = false;
+            if (bold && style.roman && !italic) {
+                // \mathbf / f: upright bold Computer Modern Roman.
+                const QString family = latexTextFamily();
+                if (!family.isEmpty())
+                    setFontFamilies(font, family, m_baseFont.family());
+                font.setBold(true);
+                font.setItalic(false);
+            } else {
+                QString family = latexMathFamily();
+                if (family.isEmpty())
+                    family = latexTextFamily();
+                if (!family.isEmpty())
+                    setFontFamilies(font, family, latexMathFallback(family));
+                font.setBold(bold);
+                // Italic math glyphs come from Unicode math-italic code
+                // points, not from a synthetically slanted face.
+                font.setItalic(false);
+            }
+        } else {
+            font.setBold(bold);
+            font.setItalic(italic);
         }
-        font.setBold(bold);
-        font.setItalic(italic);
         font.setHintingPreference(QFont::PreferNoHinting);
         return font;
     }
@@ -2680,6 +2730,8 @@ private:
             }
             const bool upright = mapped || style.roman || c.unicode() > 0x2E80;
             const bool italic = !upright && (style.italic || !style.roman);
+            if (italic && !mapped)
+                glyph = mathItalicGlyph(glyph);
             QFont font = fontFor(style, style.bold, italic);
             return std::make_shared<TextBox>(glyph, font, ink(style));
         }
@@ -4109,7 +4161,10 @@ private:
             }
             if (spacingOut)
                 *spacingOut = info.spacing;
-            BoxPtr box = std::make_shared<TextBox>(info.glyph, font, ink(style));
+            QString glyph = info.glyph;
+            if (italic)
+                glyph = mathItalicGlyph(glyph);
+            BoxPtr box = std::make_shared<TextBox>(glyph, font, ink(style));
             box->bigOperator = info.bigOperator;
             box->sideScripts = info.bigOperator
                 && (name == QLatin1String("int")
