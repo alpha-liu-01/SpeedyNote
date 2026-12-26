@@ -26,7 +26,7 @@
 | E1 | Complete PDF export | — | alpha2 | M |
 | E2 | Stroke outlines | — | alpha2 | M |
 | E3 | Dark mode rules | U2 | beta1 | S–M |
-| E4 | Pressure curve, pen cursor | U1 | alpha3 | S |
+| E4 | Pen cursor, soft start | U1 | alpha3 | S |
 | E5 | Finding your way on edgeless canvases | — | beta1 | S–M |
 | E6 | Drop and paste images with any tool | U1 | beta1 | S |
 | E7 | Draw with a finger | P1 | beta1 | M |
@@ -119,7 +119,8 @@ Windows makes of a pen tap, with full pressure; it is ignored now. *Still to do:
 **E3 Dark mode rules.** Which colours are inverted, on which paper, for PDF pages, images and
 ink. Write the rules down first, as a table; the code follows from the theme tokens (U2).
 
-**E4 Pen settings.** A pressure curve (#396) and a dot instead of an arrow as the cursor (#361).
+**E4 Pen settings.** A dot instead of an arrow as the cursor (#361), and a soft start for strokes that begin too thick.
+**No pressure curve** (#396, decided Dec 2026): tablet drivers have one, and StylusCtrl on Android.
 
 **E5 Edgeless canvases.** "Show everything", a way back to the content, and zooming out
 without being thrown back (#333, #382).

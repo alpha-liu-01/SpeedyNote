@@ -72,7 +72,7 @@ PlatformServices
   ├─ insets()              → system bars / notch / home indicator (safe area)
   ├─ handleBack()          → back gesture / key routing
   ├─ accentColor()         → Material You / Windows / macOS accent
-  ├─ stylusButtons()       → barrel button, eraser end, double-tap, squeeze
+  ├─ penSignals()          → eraser end, hover, Pencil double-tap
   ├─ haptic(kind)          → tool-switch / snap feedback
   ├─ keepAwake(bool)       → while a document is open
   ├─ share(...) / pickFile(...) / pickFolder(...)
@@ -101,7 +101,7 @@ largest Android wins, and they are planned elsewhere. On top of those:
 |---|---|---|---|
 | A1 | **Edge-to-edge and insets.** The app targets SDK 35 (`CMakeLists.txt:1228`), so **Android 15 forces edge-to-edge**, and nothing in `source/` reads safe-area insets. Verify on an Android 15 device whether the toolbar and tab bar sit under the status or navigation bar. Then lay the chrome out inside `QWindow::safeAreaMargins()` (Qt 6.9+), let the canvas extend under the bars, and set status and navigation bar icon colours to match the theme. | Correctness on every new device | S–M |
 | A2 | **Back-gesture routing.** Nothing handles `Qt::Key_Back`, so the back gesture falls through to Qt's default behaviour. Route it as a stack: close popup or menu → close sheet or sidebar → cancel selection or lasso → leave the notebook to the Launcher → move the app to the background (never quit with unsaved state). Later, opt in to **predictive back** (`android:enableOnBackInvokedCallback`, Android 13+; it becomes the default for apps targeting Android 16). | The most frequent navigation action on Android | S |
-| A3 | **Stylus hardware.** Read `BUTTON_STYLUS_PRIMARY` and `SECONDARY` (S Pen and USI barrel buttons) in `SpeedyNoteActivity.dispatchTouchEvent`, the way the eraser workaround already does, and map them to a configurable action (hold for eraser, hold for lasso, or toggle the last tool). Add **hover** (`ACTION_HOVER_*`) for a brush-size cursor preview on S Pen and USI devices. | Stylus users expect it; Samsung tablets are a large share of Android stylus devices | M |
+| A3 | **Pen hover.** Use `ACTION_HOVER_*` for the pen's cursor and for previews (S Pen, USI). **No actions for barrel buttons** (decided Dec 2026): they differ on every platform, and drivers or tools such as StylusCtrl map them, for example to keys. SpeedyNote gets richer keyboard shortcuts instead (press, hold, switch). | Hovering is hardly used today | S |
 | A4 | **App icon and launch.** Add an adaptive icon (`mipmap-anydpi-v26`, foreground and background layers) plus a **monochrome themed icon** (Android 13+). Today there are only PNG mipmaps, which launchers put on a white plate. Add a proper splash (Android 12 SplashScreen theme attributes) so there is no blank Qt window during startup. | The first impression, for almost no effort | S |
 | A5 | **Material You accent.** On Android 12+, read `system_accent1_*` through JNI and feed it to ThemeManager as the default accent. The user override still wins. | The app picks up the system colour, as native apps do | S |
 | A6 | **System theme integration.** Replace the hand-built Fusion dark palette in `Main.cpp:431` with token-driven theming (U2). Base the activity theme on `Theme.DeviceDefault.DayNight` so the system window background matches before Qt draws. | Removes the white or black flash and mismatched bars | S |
@@ -126,7 +126,7 @@ Android-only features.
 | ID | Item | Why | Size |
 |---|---|---|---|
 | W1 | **Native window chrome.** Dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) that follows the theme live, and optionally a Mica backdrop on Windows 11. Stop switching between `windowsvista` (light) and Fusion (dark) (`Main.cpp:622`); one token-driven style (U3) is used in both modes. | The most visible "looks old" signal on Windows | S–M |
-| W2 | **Pen and 2-in-1 hardware.** Verify the barrel button, the eraser end and pen hover on Wacom AES, MPP and EMR through Qt tablet events. Show the touch keyboard when a text box or markdown note gets focus in tablet posture. | The design-target audience | S–M |
+| W2 | **Pen and 2-in-1 hardware.** Verify the eraser end and pen hover on Wacom AES, MPP and EMR through Qt tablet events. Show the touch keyboard when a text box or markdown note gets focus in tablet posture. | The design-target audience | S–M |
 | W3 | **System accent and high contrast.** Use the Windows accent as the default. Respect high-contrast mode, or at least don't break it. | Native expectation, and accessibility | S |
 | W4 | **Shell integration.** File associations for `.snbx` and `.pdf` ("Open with SpeedyNote"), and recent notebooks in the taskbar jump list. | Convenience | S |
 | W5 | **Windows on ARM.** Keep the arm64 installer. Check that the GPU canvas uses D3D11 or D3D12 on Snapdragon, with no emulation. | 7% of Windows downloads and growing | S |
@@ -170,7 +170,6 @@ scheduled job is something no App Store app can do. The audience is small (45 do
   - XDG portals for file dialogs (correct inside Flatpak).
   - Correct Wayland `tablet-v2` behaviour (pressure, eraser, hover).
   - Follow the KDE and GNOME colour scheme through `QStyleHints::colorScheme`.
-  - Optionally use Breeze icons when running under Plasma.
 
   Most Linux needs are covered by the shared work.
 - **HarmonyOS**:
@@ -199,14 +198,10 @@ phones too, but they are not the design target.
 ## 9. The Plasma look and mobile Linux (maintainer's wish, at low cost)
 
 The community isn't asking for a Plasma look, but most of it comes free with 2.0:
-- **The default design language is already Breeze-inspired** ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer)):
-  neutral surfaces, one accent, restraint. Every platform gets it, so it is not a
-  Linux-only skin that has to be maintained separately.
+- **A Plasma look would be a style** ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer), [04 §3](04_UI_AND_PLATFORM.md#styles)):
+  one file and icons, no code. The default on Linux is Adwaita; the Breeze icons were tried in the mockups and not chosen.
 - **On Plasma desktop** (cheap Linux-tier items):
   - Follow the KDE colour scheme and accent through `QStyleHints` and the platform theme.
-  - Optionally use the system **Breeze QStyle** for standard widgets instead of the
-    bundled style.
-  - Use Breeze icons where the chosen icon set has no custom glyph.
 - **On Plasma Mobile and postmarketOS:** the `FormFactor` Compact and Medium layouts
   and Touch density (U5) are exactly what mobile Linux needs. The **same code paths
   serve Android tablets and Linux tablets and phones**, so mobile Linux gets the

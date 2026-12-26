@@ -70,15 +70,28 @@ So the fix is about **80% design system and redesign, and 20% library choice**.
 
 **Icons:** a single monochrome **SVG** set, tinted at runtime through a small
 `QIconEngine` that paints with the current token colour. This retires all 78 PNG
-pairs and the string-based `_reversed` selection. Candidate sets: Breeze icons
-(LGPL; fits the KDE look), Lucide (ISC), Phosphor (MIT), Material Symbols (Apache-2.0).
+pairs and the string-based `_reversed` selection. Each style has its own set ([below](#styles)).
 Keep stylus-specific glyphs (pen, marker, highlighter, lasso) as custom SVGs.
+
+### Styles
+
+**Decided (Dec 2026):** the app comes with three styles, Material 3, WinUI 3 and Adwaita, and starts with the one that belongs to the
+platform. Every style works on every platform. Mac and iPad wait for an Apple-like style of their own.
+
+- **A style is data, not code:** a folder with one JSON file (colours for light and dark, corners, shadows, font, a few choices such as
+  how a tab looks) and SVG icons. The UI reads tokens only and doesn't know which style is on.
+- **Users can make their own.** What a style leaves out comes from the one it is based on, so changing one colour takes a few lines.
+- **A style can't break the app:** values are limited to sensible ranges, the smallest tap target is fixed, and layout and behaviour are not
+  part of it. A style's SVG files must not be able to load other files.
+- **Fonts by size and weight:** Windows 11 has families of its own for semibold and for large text. Asked for weight 600,
+  "Segoe UI Variable Text" gives full bold in Qt, so a style can name them. WinUI uses semibold for headings only.
+- **Icons:** Material Symbols, Fluent UI System Icons and GNOME's, plus our own for pens. Not Breeze, Lucide or Phosphor.
 
 **Design direction**, proposed for a design subplan with mockups first:
 - **Content-first.** The canvas is the app. Chrome floats over it as rounded, slightly
   elevated surfaces (a tool "pill"), not as a full-width toolbar strip. It should
   collapse to a minimal pen tray when you are writing.
-- **Plasma or Breeze restraint**: neutral greys, one accent, generous spacing,
+- **Restraint**: neutral greys, one accent, generous spacing,
   little decoration. Plus **iPad note-app conventions** users already know: a
   tool tray, a colour row, a thickness row, and a page-strip sidebar.
 - **Uniform chrome, native edges.** The canvas toolbars look the same everywhere.
@@ -87,8 +100,8 @@ Keep stylus-specific glyphs (pen, marker, highlighter, lasso) as custom SVGs.
 
 ## 4. Widgets or Qt Quick?
 
-**Open again (Dec 2026), to be decided by measuring, before alpha3.** The first version of
-this plan said "stay on Widgets", assuming that they are fast enough for animations once the
+**Decided (Dec 2026): Qt Quick for the whole UI**, after measuring ([the result](#the-result)).
+The first version of this plan said "stay on Widgets", assuming that they are fast enough for animations once the
 canvas is on the GPU. Our own measurements say otherwise.
 
 ### What we know
@@ -155,6 +168,26 @@ The same three screens, built both ways, with the real canvas and a real noteboo
 either way. U2 and U3 depend on it: with B there is no point in cleaning up the stylesheets of
 widgets that go.
 
+### The result
+
+Qt Quick passed on seven devices: N4000, W737, Galaxy Note 8.0, Galaxy Tab S6 Lite, Acer (Linux),
+MacBook Pro and iPad 6.
+
+| | Result |
+|---|---|
+| The three screens | Acer 58–59 fps shown, N4000 60. The others paint at 93–120 fps; the iPad at the 60 of its screen. |
+| Lag, where it could be measured | No worse than alpha2 |
+| Memory | 9–25 MB more |
+| Android app | 14–19 MB larger |
+| Start | 0.1–0.45 s longer. The Galaxy Note is close to the limit of 0.5 s. |
+| Chinese keyboard on Android, no usable GPU | Both work |
+
+- **Lag is only this good because we decide when a frame is painted**, not Qt. That has to stay so in the
+  real UI.
+- **Only B was built.** Its limits are absolute, and nothing suggested that widgets could reach these numbers.
+- **Not tested:** Android on the Acer, two canvases side by side (comes with the canvas work in alpha3),
+  and X11 without Wayland.
+
 ## 5. Adaptive layout (replacing `#ifdef Q_OS_ANDROID`)
 
 Add a runtime **`FormFactor`** service:
@@ -210,7 +243,7 @@ The redesign is much cheaper once **MainWindow stops being the mediator**:
 
 | ID | Sub-phase | Size | Exit criteria |
 |---|---|---|---|
-| U0b | **Widgets or Qt Quick**: the gate in §4 | M | Decided with numbers from the devices, before alpha3. |
+| U0b | **Widgets or Qt Quick**: the gate in §4 | M | **Done: Qt Quick.** |
 | U0 | **Design direction.** First the [list of today's UI](09_UI_LIST.md), each part marked keep, change, replace or drop. Then mockups of the canvas chrome (Compact and Expanded), launcher and settings, in light and dark. Choose an icon set. | M | List and mockups approved. Tokens drafted. |
 | U1 | **AppState / ToolState model** and Settings model (§7). No visual change. | L | MainWindow's `currentViewport()` calls are reduced by at least 70%. Tests pass. |
 | U2 | **ThemeManager, tokens and SVG icon engine.** With Widgets (§4): remove all inline `setStyleSheet` calls and the `_reversed` PNGs. Live theme switching. | L | `grep setStyleSheet source/` returns zero (or only documented exceptions). |

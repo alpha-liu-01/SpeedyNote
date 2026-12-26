@@ -3,7 +3,7 @@
 This describes how SpeedyNote 2.0 stores a notebook, for people who work on SpeedyNote and for those
 who write a tool that reads its files.
 
-- **It is a draft.** Until 2.0.0-beta1 it may still change. The field `draft` counts these changes;
+- **It is a draft.** Until 2.0.0-beta2 it may still change. The field `draft` counts these changes;
   the final version won't have that field.
 - **Programs that convert notes from other apps** should wait for the exchange format, which gets a
   document of its own and will change less often than this one.

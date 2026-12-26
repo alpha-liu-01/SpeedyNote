@@ -63,8 +63,13 @@ int ViewportBenchmark::runAutoSave(const QString& outDir)
     QTextStream out(stdout);
     const QString dir = outDir.isEmpty() ? QStringLiteral("bench-autosave") : outDir;
     QDir().mkpath(dir);
-    const int strokes = qEnvironmentVariableIntegerValue("SPEEDYNOTE_BENCH_STROKES").value_or(4000);
-    const int pages = qEnvironmentVariableIntegerValue("SPEEDYNOTE_BENCH_PAGES").value_or(1000);
+    const auto number = [](const char* variable, int otherwise) {
+        bool ok = false;
+        const int value = qEnvironmentVariableIntValue(variable, &ok);
+        return ok ? value : otherwise;
+    };
+    const int strokes = number("SPEEDYNOTE_BENCH_STROKES", 4000);
+    const int pages = number("SPEEDYNOTE_BENCH_PAGES", 1000);
     constexpr int kParts = 4;       // of each kind
     constexpr int kPartMs = 6000;
 

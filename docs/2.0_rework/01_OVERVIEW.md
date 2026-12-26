@@ -28,7 +28,7 @@ About **139k lines** of first-party C++ in `source/`, excluding vendored code
 | Canvas tests | `core/DocumentViewportTests.h` | 7.2k | A useful safety net for any refactor. |
 | Data model | `core/Document`, `Page`, `layers/VectorLayer`, `strokes/`, `objects/` | ~15k | Clean and mostly free of rendering code. |
 | App shell | `MainWindow.cpp/.h` | ~10.9k | Mediates between all UI pieces and the active viewport. |
-| Settings | `ControlPanelDialog.cpp` | 2.3k | 13 tabs; writes directly into MainWindow. |
+| Settings | `ControlPanelDialog.cpp` | 2.3k | 8 tabs, and about 770 lines of commented-out older ones; writes directly into MainWindow. |
 | UI components | `ui/` (launcher, toolbars, subtoolbars, action bars, sidebars, dialogs, widgets) | ~42.7k | 43 custom-painted widgets. |
 | PDF | `pdf/` (MuPDF provider, exporter, search) | ~6k | MuPDF 1.24 for both rendering and export. |
 | OCR | `ocr/` + 4 engine back-ends | ~5k | Windows Ink, ML Kit, Apple Vision, PaddleOCR/ONNX. |

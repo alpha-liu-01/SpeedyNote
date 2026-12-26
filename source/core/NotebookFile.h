@@ -22,7 +22,7 @@ inline constexpr const char* kName = "notebook.json";
 inline constexpr const char* kOldName = "document.json";
 
 inline constexpr int kFormat = 4;
-/// Until 2.0.0-beta1 the format may still change. Drafts before this one can be
+/// Until 2.0.0-beta2 the format may still change. Drafts before this one can be
 /// read, later ones and the final one (without a number) can't.
 inline constexpr int kDraft = 1;
 

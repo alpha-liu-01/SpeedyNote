@@ -846,7 +846,8 @@ private:
     {
         const QTemporaryDir dir;
         const QString path = notebook(dir, false, 5);
-        const int rounds = qEnvironmentVariableIntegerValue("SPEEDYNOTE_KILLS").value_or(12);
+        const bool asked = qEnvironmentVariableIsSet("SPEEDYNOTE_KILLS");
+        const int rounds = asked ? qEnvironmentVariableIntValue("SPEEDYNOTE_KILLS") : 12;
         qint64 most = 0;
         int unfinished = 0;
         int strokes = 0;

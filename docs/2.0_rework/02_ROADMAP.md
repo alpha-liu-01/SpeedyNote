@@ -9,7 +9,8 @@
 ## 1. What 2.0 is
 
 **Where we are (Dec 2026):** 2.0.0-alpha1 is out: the new canvas (workstream R). 2.0.0-alpha2,
-safe notebooks, is done and being tested. Next is the new UI, then sync (§3).
+safe notebooks, is done, but not published on its own. Neither will alpha3 be: beta1 is the next
+public release and brings both. Next is the new UI, then sync (§3).
 
 2.0 is a **re-platforming of the canvas and the UI shell on top of the existing data
 model**, not a rewrite. `Document`, `Page`, `VectorLayer`, the objects, MuPDF, the
@@ -18,7 +19,7 @@ OCR engines, the CLI and the test suites all carry over. What changes:
 | Complaint | 2.0 answer | Workstream |
 |---|---|---|
 | Low frame rate on high-DPI / 120 Hz Android | GPU canvas (QRhi) with ink as retained GPU geometry, a tiled PDF pyramid, and vsync-paced gestures. The CPU renderer stays as a fallback. | [R: Rendering](03_RENDERING.md) |
-| UI looks dated, especially on mobile | **A remake, not a reskin:** one window for the whole app, a design system (tokens, SVG icons, ThemeManager), new canvas chrome, adaptive layouts, and motion that runs on the GPU. **Widgets or Qt Quick is open** ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). | [U: UI & Platform](04_UI_AND_PLATFORM.md) |
+| UI looks dated, especially on mobile | **A remake, not a reskin:** one window for the whole app, a design system (tokens, SVG icons, ThemeManager), new canvas chrome, adaptive layouts, and motion that runs on the GPU. **Built with Qt Quick** ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). | [U: UI & Platform](04_UI_AND_PLATFORM.md) |
 | Linux OCR accuracy | An eval harness, preprocessing fixes, LM decoding, and model upgrades chosen by measurement. A portable engine for Android without GMS and for HarmonyOS. | [O: OCR](05_OCR.md) |
 | No GUI sync | Sync-safe bundle format v4, page-level 3-way merge, folder-sync support, then built-in WebDAV. Experimental in 2.0. | [S: Sync](06_SYNC.md) |
 | Android performs and looks worst, yet is ≈ 52% of downloads | Android becomes the **primary reference platform**. `PlatformServices` handles system integration (insets, back, stylus buttons, accent, icons), with tiered polish per platform. | [P: Platforms](07_PLATFORMS.md) |
@@ -41,7 +42,7 @@ compare items with each other, not as promises.
 | Qt for official builds | 6.9.3 (Android, iOS, macOS); Linux ≥ 6.4 | **Qt 6.12 LTS** everywhere (released 30 Sep 2026, 5-year LTS; **HarmonyOS is an official LTS platform**) |
 | Minimum Qt for distro builds | 6.4 | 6.8 (Qlementine's floor, if adopted). The GPU canvas is compiled only on Qt 6.9 or newer; older Qt gets the CPU renderer. |
 | Qt5 / Windows 7 / 32-bit | Supported | **Dropped from 2.0.** Served by a `release/1.x` maintenance branch (bug fixes and format-compatible backports only). |
-| New Qt modules | none | Qt ShaderTools, at build time only and only for the GPU canvas. Qt Quick, if it wins the gate (D4). |
+| New Qt modules | none | Qt ShaderTools, at build time only and only for the GPU canvas. Qt Quick for the new UI (D4). |
 
 **Qt 6.12 on Android (done, Dec 2026):** the hang that pinned Android to 6.9.3 was not
 an OpenGL deadlock. Newer Qt versions abort when the soft keyboard is forced open while
@@ -102,6 +103,9 @@ guards it.
 
 ### alpha2: Safe notebooks
 
+**Done (Dec 2026), not published on its own.** Its release notes, with the warning about the
+format, and the checks on Android, macOS and iPad go with beta1.
+
 It looks the same as alpha1. What it gives users: nothing gets lost.
 
 - **S0 and S1**: safe saves and bundle format v4 ([specification](../FORMAT_V4.md)), and
@@ -126,7 +130,7 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 - **U0 runs in parallel**: what replaces today's UI ([list](09_UI_LIST.md)), then mockups. It
   needs the maintainer more than code, and it is what would hold up beta1.
 - **U0b, also in parallel**: Widgets or Qt Quick, decided by measuring on the tablets
-  ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). alpha3 needs the answer.
+  ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)) (done: Qt Quick).
 - **A notebook saved by alpha2 no longer opens in 1.x or alpha1.** The first change keeps a v3
   copy, and the release notes must say so at the top. This has to be enforced by the format:
   1.6.3 would open a v4 notebook and save it back with losses
@@ -134,8 +138,11 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 
 ### alpha3: Foundations of the new UI
 
+**A milestone, not a release** (decided Dec 2026).
+
 - **U1**: AppState, ToolState and Settings models, so MainWindow stops being the mediator.
-- **U2**: ThemeManager, tokens and SVG icons. This is the first visible change.
+- **U2**: ThemeManager, tokens and SVG icons, only in the new UI: the old one is replaced soon
+  after.
 - **`PlatformServices`** ([07 §2](07_PLATFORMS.md#2-principle-platform-code-at-the-edges-not-in-the-layout)),
   and **P1**: one touch path instead of `TouchGestureHandler`'s workarounds.
 - **F7** (laser pointer) and **F3** (page layouts). Both are small in the UI; the laser is
@@ -236,7 +243,7 @@ format migration tests, or the version history that has to ship with any sync.
 | Android Qt GL bugs (6.10 and 6.11 aborted at startup; solved in R3.3) | Medium | Try the Vulkan back-end if new ones appear. Keep the CPU fallback and Android on its own Qt pin if needed. |
 | New chrome over the canvas brings back repaint bugs (black bars on Android and iPadOS) | Medium | Known cause and rule: next to a GPU canvas, at least one widget in the window stays non-opaque. Test on real devices early in U7. |
 | One maintainer, six platforms | High | Phase gates. Cut lines (§6). Keep the 1.x branch narrow (serious fixes only). |
-| Qt Quick makes the pen slower or needs too much memory on small devices | High | The gate U0b measures it first, on the slowest devices. Pen lag may not get worse. |
+| Qt Quick makes the pen slower or needs too much memory on small devices | High | Measured in U0b on seven devices: pen lag is no worse than alpha2, memory is within the limits. Both are checked again when the real UI is built. |
 | Sync data loss | Critical | Version history first. Merge property tests. Experimental label. Never silently drop. |
 
 ## 8. Decisions needed from the maintainer
@@ -246,9 +253,9 @@ format migration tests, or the version history that has to ship with any sync.
 | D1 | Drop Qt5, Windows 7 and 32-bit from 2.0, served by a 1.x branch | **Decided: yes, with a longer-lived 1.x branch.** x86_32 has 246 downloads (≈ 10% of Windows, more than all of macOS), so commit to 1.x bug-fix releases for a stated period, e.g. 12 months after 2.0. **Android arm32 (≈ 7% of Android) is *not* dropped.** It is Qt 6, and the GPU canvas works there too. |
 | D2 | Qt 6.12 LTS as the official baseline on all platforms | **Yes.** The Android hang is solved (§2) |
 | D3 | Canvas Painter vs raw QRhi for ink | **Decided (Dec 2026): raw QRhi**, for the whole canvas ([03 §4](03_RENDERING.md#4-gpu-technology-choice)) |
-| D4 | Widgets or Qt Quick for the new UI | **Open, decided by measuring (U0b), before alpha3.** Widgets are not GPU accelerated: a single one that repaints 30 times a second takes the canvas on the Acer from 50–60 to 17 fps. Qt Quick is the expected winner, if pen lag and memory hold up ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). |
-| D5 | Standard-widget style | Only if D4 is Widgets: spike Qlementine, otherwise our own `QProxyStyle`. **No Fluent libraries** either way. |
-| D6 | Design language | A Plasma/Breeze-inspired neutral look plus iPad note-app conventions. Finalized in U0 mockups. This is the maintainer's preference, and it costs nothing extra because it is the default for every platform. Plasma desktop integration and mobile Linux ride on shared work ([07 §9](07_PLATFORMS.md#9-the-plasma-look-and-mobile-linux-maintainers-wish-at-low-cost)). |
+| D4 | Widgets or Qt Quick for the new UI | **Decided (Dec 2026): Qt Quick**, measured on seven devices ([04 §4](04_UI_AND_PLATFORM.md#the-result)). Widgets are not GPU accelerated: a single one that repaints 30 times a second takes the canvas on the Acer from 50–60 to 17 fps. |
+| D5 | Standard-widget style | **No longer needed**, because D4 is Qt Quick. The new UI draws its own controls from the design tokens. **No Fluent libraries.** |
+| D6 | Design language | **Decided (Dec 2026), from running mockups: three styles, each where it belongs.** Material 3 on Android, WinUI 3 on Windows, Adwaita on Linux. Mac and iPad get an Apple-like style, and don't ship the new UI before it is ready. A style is a folder with values and icons, no code, so users can make their own ([04 §3](04_UI_AND_PLATFORM.md#styles)). Layout and behaviour are the same in all of them. This replaces the earlier plan of one Breeze-inspired look. |
 | D7 | Sync scope for 2.0 | Format v4, version history, folder-sync merging, and WebDAV marked *Experimental*. No provider-specific OAuth APIs. |
 | D8 | OCR model licensing | Ship only weights with redistributable licenses. No research-only datasets (e.g. IAM-OnDB) in shipped models. |
 | D9 | Primary reference platform for performance gates and mockups | **An Android tablet**, then a Windows 2-in-1 |

@@ -22,7 +22,8 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 | [09_UI_LIST.md](09_UI_LIST.md) | Every part of today's UI, and what replaces it |
 
 **State (Dec 2026):** the GPU canvas is released as 2.0.0-alpha1. alpha2, "safe notebooks", is
-done and being tested. Next is alpha3, the foundations of the new UI.
+done, but not published on its own. Next is alpha3, the foundations of the new UI. It is a
+milestone too; beta1 is the next public release.
 
 ## The short version
 
@@ -37,7 +38,7 @@ done and being tested. Next is alpha3, the foundations of the new UI.
 - **UI.** Most of the dated look comes from our own custom-painted chrome and about
   209 inline stylesheets, so no library can fix it alone. **2.0 builds a design
   system** (tokens, SVG icons, a ThemeManager), redesigns the chrome, and adds
-  adaptive layouts, in one window. **Widgets or Qt Quick is decided by measuring**: widgets
+  adaptive layouts, in one window. **It is built with Qt Quick**, decided by measuring: widgets
   are not GPU accelerated, which shows in everything that moves.
 - **OCR.** Windows uses an online handwriting recognizer with a language model. Linux
   uses a small printed-text raster model with greedy decoding and lossy

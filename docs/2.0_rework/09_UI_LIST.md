@@ -16,8 +16,8 @@ Most of this is about replacing, not removing: what people can do stays, how the
 
 | Part | Today | Problem | Direction | Decision |
 |---|---|---|---|---|
-| Action bars | A bar at the left edge of the canvas for the lasso, one for objects (up to 14 buttons), one for pages | Far from what it acts on, icons nobody can guess, covers the page | A small menu next to the selection, with the few common actions and "more". Pages get their own place (§3). | **Replace** (how: open) |
-| Annotations (`LinkObject`) | One class for highlights, link icons and notes, each with exactly three "slots" for a position, URL or note | You have to understand slots before you can use it. Three is arbitrary. | See §2 | **Replace** (how: open) |
+| Action bars | A bar at the left edge of the canvas for the lasso, one for objects (up to 14 buttons), one for pages | Far from what it acts on, icons nobody can guess, covers the page | A small menu next to the selection, with the few common actions and "more". Pages get their own place (§3). | **Replace** (how: I ran out of ideas. Maybe combine the sidebar tabs and these action bar buttons into 1 bar? But I still think certain features, like search should be positioned somewhere more accessible.) |
+| Annotations (`LinkObject`) | One class for highlights, link icons and notes, each with exactly three "slots" for a position, URL or note | You have to understand slots before you can use it. Three is arbitrary. | See §2 | **Replace** (how: REMOVE LINKOBJECT COPY. As I said below, stylus hovering might be something to make use of. I might need more brainstorming on that. Leading it to another position in the viewport is definitely a good idea to keep. We might also be able to get some kind of mind map layout that brings the user to different positions of the viewport (?)) |
 | Bar for a selected annotation | Colour, description, three slot buttons, "Adjust" | Same | Part of §2 | |
 | Text boxes | Markdown source editor and a format bar | [F8](08_FEATURES.md#2-new-features) | Edit rich text right on the page | **Replace** |
 | Object modes | Separate "add" and "select" modes for images, text and links | Modes are easy to lose track of | Insert once, then back to selecting | |
@@ -50,20 +50,29 @@ them can be a new object type, added at any time after
 | Navigation bar | Launcher, sidebar, file name, save, new, export/share, notes, fullscreen, menu | A full row for rarely used things | Merge with the tabs. "Save" goes once autosave is there. | |
 | Tab bar | Tabs per pane, "Split", "Merge" | Takes a third row | One row with the above; panes by dragging a tab (F4) | |
 | Toolbar | Drawing tools, a second page behind "More tools", undo/redo, touch mode, straight line | Fixed strip, two pages | Floating tool tray, order chosen by the user | |
-| Subtoolbars | Colour and size presets per tool; click again to edit | "Click again to edit" is hidden | Colours and sizes in the tray, long press to edit | |
+| Subtoolbars | Colour and size presets per tool; click again to edit | "Click again to edit" is hidden | Colours and sizes in the tray, long press to edit. We might not be able to keep the Qt color panel on certain platforms, like Android. | |
 | Eraser | Four modes on a subtoolbar | — | Keep the modes, simplify the choice | |
 | OCR subtoolbar | Scan page or all, automatic, show text, confidence, snap to grid | Seven switches for one job | Automatic by default; the rest in the settings of the notebook | |
 | Touch mode button | Off, vertical only, full | — | Quick settings | |
-| Left sidebar | Layers, pages, outline as tabs | Fixed place | Pages and outline in one overview; layers as a panel. Either side (F4). | |
+| Left sidebar | Layers, pages, outline as tabs | Fixed place | Pages and outline in one overview; layers as a panel. Either side (F4). In mobile layouts, the sidebar may take the lower 60% of the screen. | |
 | PDF search bar | Bar over the canvas | — | Keep, and search notes, ink and PDF together | |
+
+**Decided from the first mockups (Dec 2026):**
+- **Two layouts for writing, and the user can switch:** *tabs and tray* (one row with the tabs, a floating tool tray, a sidebar
+  that can stay open) and *pens at the edge* (the page has the whole screen). They share everything else.
+- **Phones always get *pens at the edge*.** A typical one is only 800 × 360 logical pixels in landscape.
+  Upright (360 × 800), the pens stand along the lower edge, and everything that opens slides up from below.
+- **The sidebar opens on the side away from the writing hand**, because hand and wrist lie on the screen. So do the
+  pens: the free hand uses both. One setting says which hand writes.
+- **Three styles**, one per platform by default, and users can add their own ([04 §3](04_UI_AND_PLATFORM.md#styles)).
+- **Hovering with the pen opens notes.** Tapping does too, for fingers and for pens that can't hover.
 
 ## 4. Outside the notebook
 
 | Part | Today | Problem | Direction | Decision |
 |---|---|---|---|---|
-| Launcher | A window of its own; Timeline, Starred with folders, Search | Second window; folders only under "Starred" (#381) | A page in the one window, folders as the main structure | |
-| Settings | 13 tabs: Features, Button Mapping, Keyboard Shortcuts, Mouse Dial Control, Page, Tools, Shortcuts, Theme, About, Cache, Language, Stylus, Compatibility | Too many, overlapping, desktop layout | About five pages: Pen and touch, Canvas, Appearance, Notebooks and sync, About. With search. | |
-| Mouse Dial, Button Mapping | Two tabs | Who still uses them? | Merge into Shortcuts, or drop | |
+| Launcher | A window of its own; Timeline, Starred with folders, Search | Second window; folders only under "Starred" (#381) | A page in the one window, folders as the main structure |**Folders at the side** (Dec 2026): recent, all, starred and the folder tree at the side, notebooks beside them; on a phone a bar at the bottom |
+| Settings | 8 tabs: Page, Tools, Shortcuts, Theme, Language, Stylus, Storage, About | Overlapping, desktop layout | About five pages: Pen and touch, Canvas, Appearance, Notebooks and sync, About. With search. |**A page of its own** (Dec 2026), six parts: pen and touch, appearance, new notebooks, notebooks, keyboard, about. With search. Changes apply at once. On a phone the list first, then the part |
 | Notebook settings | Dialog | — | A sheet | |
 | History (new in alpha2) | Dialog: versions of a page or the notebook, with preview | — | A sheet | |
 | Dialogs for batch export, import, copying pages | A window each | — | Sheets ([04 §6](04_UI_AND_PLATFORM.md#6-one-window)) | |
@@ -73,3 +82,12 @@ them can be a new object type, added at any time after
 ## 5. Not in the list yet
 
 Add what bothers you, even without an idea for a better way. A problem is enough for a mockup.
+
+1. Potrait and landscape UI layouts. On cellphones it's literally impossible to have some panel at half the width. In these cases, having something sliding up from the bottom (like the iOS 7 control center) might be a better UX. If a feature doesn't fit such layouts, go fullscreen instead. 
+So 2 UI layouts in 1.
+
+2. Stylus hovering has a huge potential. Now it's definitely not used enough. 
+
+3. Text inputs need a more straightfoward UX, especially on mobile devices. 
+
+4. ... it takes... time to crank more ideas out of my brain. 
