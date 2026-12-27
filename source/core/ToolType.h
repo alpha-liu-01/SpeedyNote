@@ -22,7 +22,8 @@ enum class ToolType {
     Highlighter,///< Vector highlighter - highlight blend mode (Phase 2B)
     Lasso,      ///< Selection tool - select and manipulate strokes (Phase 2B)
     ObjectSelect,///< Object selection tool - select and manipulate inserted objects (Phase O2)
-    Pan         ///< Hand tool - click-drag to pan the viewport
+    Pan,        ///< Hand tool - click-drag to pan the viewport
+    Laser       ///< Laser pointer - glows for a moment, never part of the notebook
 };
 
 /// What the eraser does

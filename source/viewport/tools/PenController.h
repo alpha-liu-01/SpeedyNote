@@ -10,6 +10,7 @@
 // pressure.
 // ============================================================================
 
+#include "DotCursor.h"
 #include "ToolController.h"
 #include "../OverlayCaches.h"  // LiveStrokeCache
 
@@ -28,6 +29,9 @@ public:
 
     void contributeOverlays(OverlayList& out, OverlaySlot slot) override;
     bool contributeLiveStroke(LiveStroke& out) override;
+
+    /// A dot, as large as the line at full pressure
+    void updateCursor() override;
 
     // ----- State -----
     bool isDrawing() const { return m_isDrawing; }
@@ -48,6 +52,16 @@ public:
     void setPenMinStrokeWidth(qreal minWidth);  ///< Clamped to 0-100
     void setMarkerColor(const QColor& color);
     void setMarkerThickness(qreal thickness);   ///< Clamped to 1-100
+
+    /**
+     * @brief Soft start: a pen that lands hard still begins thin.
+     *
+     * Over the first few points of a stroke the pressure can't be higher than a
+     * limit that rises. Those that begin lightly anyway don't change, nor do dots.
+     * It only changes how thick these points are, so it adds no lag.
+     */
+    bool softStart() const { return m_softStart; }
+    void setSoftStart(bool on) { m_softStart = on; }
 
     bool straightLineMode() const { return m_straightLineMode; }
     void setStraightLineMode(bool enabled) { m_straightLineMode = enabled; }
@@ -74,6 +88,11 @@ private:
     void finishStrokeEdgeless();
     /// Stores a finished stroke (document coordinates), as one undo entry.
     void addEdgelessStroke(const VectorStroke& stroke);
+    /// Adds a point to the stroke, in its coordinates. @return false if it is too
+    /// close to the last one, which then only takes its pressure.
+    bool takePoint(const QPointF& pos, qreal pressure, qint64 timestamp);
+    /// What soft start allows at this point of the stroke.
+    qreal mostPressureAt(qsizetype index) const;
     void addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp = 0);
     void createStraightLineStroke(const QPointF& start, const QPointF& end);
     void resetLiveStrokeCache();
@@ -85,9 +104,15 @@ private:
     /// so decimation granularity is constant on screen at any zoom.
     static constexpr qreal MIN_SCREEN_DISTANCE = 1.5;
 
+    /// Soft start, from recordings of four devices: natural strokes need as long to
+    /// reach their full pressure, some 12 pixels or 45 ms.
+    static constexpr int SOFT_START_POINTS = 6;
+    static constexpr qreal SOFT_START_PRESSURE = 0.3;
+
     // ----- Stroke in progress -----
     VectorStroke m_currentStroke;
     bool m_isDrawing = false;
+    bool m_softens = false;            ///< Soft start applies to this stroke
     LiveStrokeCache m_liveStroke;                     ///< The stroke at viewport size
     Document::TileCoord m_edgelessDrawingTile = {0, 0};  ///< Edgeless: tile the stroke started in
 
@@ -98,12 +123,15 @@ private:
     QPointF m_straightLinePreviewEnd;  ///< Current preview end point
     int m_straightLinePageIndex = -1;  ///< Paged: the line's page
 
+    DotCursor m_cursor;
+
     // ----- Settings (CUSTOMIZABLE: user preferences) -----
     QColor m_penColor = Qt::black;
     qreal m_penThickness = 5.0;        ///< Document units (range 1-50 in the UI)
     /// Per-preset minimum stroke width (pt) for the active Pen preset: the
     /// floor of pressure sensitivity. Equal to m_penThickness = uniform stroke.
     qreal m_penMinStrokeWidth = 0.3;
+    bool m_softStart = false;
     QColor m_markerColor = QColor(0xE6, 0xFF, 0x6E, 128);  ///< #E6FF6E at 50% opacity
     qreal m_markerThickness = 8.0;     ///< Wider than the pen, no pressure
 
@@ -115,4 +143,5 @@ private:
     friend class EdgelessBorderTests;
     friend class GpuGoldenTests;
     friend class GpuHostTests;
+    friend class PenToolsTests;
 };

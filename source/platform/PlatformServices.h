@@ -20,6 +20,7 @@
 #include <memory>
 
 class QApplication;
+class QCursor;
 class CanvasHost;
 class QWidget;
 class QWindow;
@@ -85,6 +86,10 @@ public:
     virtual bool fingerPositions(const CanvasHost& canvas, QPointF& first, QPointF& second) const;
     /// The pen is turned around, and Qt may not say so.
     virtual bool penIsEraser() const;
+
+    /// How the system shows a mouse or a hovering pen while it is over a canvas. Only for
+    /// systems where Qt sets no cursor. Null: as the system likes.
+    virtual void setPointer(const QCursor* cursor);
 
     /// What a double tap on the pen should do; the user chose it in the system's settings.
     enum class PenTap { SwitchEraser, PreviousTool, ShowColors };

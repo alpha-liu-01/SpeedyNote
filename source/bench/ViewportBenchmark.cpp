@@ -9,6 +9,7 @@
 #include "SyntheticInk.h"
 
 #include "../viewport/CanvasWidget.h"
+#include "../app/Settings.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../ui/widgets/ViewportScrollBar.h"
@@ -2368,13 +2369,25 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 pump(400);
             };
 
-            // Words, and one long stroke, by a pen that moves some 400 px/s
-            for (const bool words : {true, false}) {
-                if (!wanted.contains(words ? QLatin1String("write") : QLatin1String("stroke"))) {
+            // Words, and one long stroke, by a pen that moves some 400 px/s. The same
+            // words with the laser pointer, as many of them glowing as there can be.
+            for (const char* what : {"write", "stroke", "laser"}) {
+                if (!wanted.contains(QLatin1String(what))) {
                     continue;
                 }
+                const bool words = std::strcmp(what, "stroke") != 0;
+                const bool laser = !std::strcmp(what, "laser");
                 prepare();
-                vp.setCurrentTool(ToolType::Pen);
+                if (qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SOFT_START")) {
+                    // The setting reaches views that follow the tools; the pen stays as it was
+                    const qreal width = vp.penThickness();
+                    const QColor color = vp.penColor();
+                    Settings::set(Option::softStart, true);
+                    vp.followTools();
+                    vp.setPenThickness(width);
+                    vp.setPenColor(color);
+                }
+                vp.setCurrentTool(laser ? ToolType::Laser : ToolType::Pen);
                 bool down = false;
                 QPointF last;
                 const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
@@ -2389,8 +2402,14 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                     vp.benchmarkPointer(pe);
                     last = at;
                 };
+                for (int i = 0; laser && i < 3000; ++i) {
+                    const QPointF at(vp.width() * (0.5 + 0.4 * std::sin(i * 0.031)),
+                                     vp.height() * (0.5 + 0.4 * std::cos(i * 0.047)));
+                    pen(i % 50 == 0 ? PointerEvent::Press : i % 50 == 49 ? PointerEvent::Release
+                                                                        : PointerEvent::Move, at);
+                }
                 record(runGesture(
-                    vp, ctx, name, words ? QStringLiteral("write") : QStringLiteral("stroke"), zoom,
+                    vp, ctx, name, QLatin1String(what), zoom,
                     kWriteSeconds,
                     [&](double t) {
                         const double width = vp.width() * 0.6, line = t * 160.0 / width;

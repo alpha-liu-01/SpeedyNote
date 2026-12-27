@@ -62,6 +62,7 @@ Whether a notebook is read from right to left is in the notebook (`Document::rig
 | `PenController` | Pen, Marker | Strokes, straight lines, the live stroke, pen and marker settings |
 | `EraserController` | Eraser (and the stylus eraser end) | The four erase modes, one undo entry per pass, the eraser cursor |
 | `PanController` | Pan | The drag (also used by the off-page pan) |
+| `LaserController` | Laser | The trail that glows and fades. Never in the notebook or the undo history |
 | `LassoController` | Lasso | Selecting ink, moving/rotating/scaling it, recolour, the stroke clipboard |
 | `ObjectSelectController` | ObjectSelect | The object selection (shared by all tools), drag and resize, insert, delete, z-order, the object clipboard |
 | `HighlighterController` | Highlighter | Text selection over PDF and OCR text, highlight annotations, Adjust |
@@ -100,6 +101,14 @@ pointer handler, or sets `property bool solid: true`. Everything else lets it th
    right-button rules and the context menu go to the current tool's controller
    through `ToolController` virtuals. Switching tools calls `deactivate()` on
    the controller being left.
+5. **Fingers** move the view (`TouchGestures`), unless the current tool takes them
+   (`ToolController::takesFinger()`, the laser pointer): then one finger is its
+   pointer. A second finger, or the pen, ends that with `abandon()`, and two fingers
+   move the page as always.
+
+The **cursor** of a tool that draws is a dot of its colour and size (`DotCursor`), which
+the system moves, so that the canvas has nothing to repaint. It is hidden while the pen
+is down. Qt sets no cursors on Android: there `PlatformServices::setPointer()` does.
 
 A controller sees the viewport only through **`ViewportServices`**: the document,
 a read-only camera, repaint requests, undo (`UndoSink`), navigation, and
@@ -176,6 +185,7 @@ viewport and the controllers.
   method in `CanvasHost`, and both hosts. The canvas never opens a widget itself.
 - **A new tool:** a `ToolController` subclass, a case in
   `DocumentViewport::controllerFor()`, and its place in
-  `overlayControllers()` if it draws overlays.
+  `overlayControllers()` if it draws overlays. If the user can choose its colours, a
+  `Kit` in `ToolState` that `followTools()` passes on; and an action in `Actions.cpp`.
 - **A new signal from a controller:** a `ViewportEvent`. The viewport emits the
   signal, with any value read back from the controller.

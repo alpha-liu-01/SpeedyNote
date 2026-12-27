@@ -14,6 +14,7 @@ class QPaintEvent;
 class ExpandableToolButton;
 class PenSubToolbar;
 class MarkerSubToolbar;
+class LaserSubToolbar;
 class EraserSubToolbar;
 class HighlighterSubToolbar;
 class Ocr;
@@ -120,6 +121,7 @@ private:
     ExpandableToolButton *m_markerExpandable;
     ExpandableToolButton *m_eraserExpandable;
     ExpandableToolButton *m_textExpandable;
+    ExpandableToolButton *m_laserExpandable;
     ExpandableToolButton *m_ocrExpandable;
 
     // Plain tool buttons (no subtoolbar)
@@ -155,6 +157,7 @@ private:
     MarkerSubToolbar *m_markerSubToolbar;
     EraserSubToolbar *m_eraserSubToolbar;
     HighlighterSubToolbar *m_highlighterSubToolbar;
+    LaserSubToolbar *m_laserSubToolbar;
     OcrSubToolbar *m_ocrSubToolbar;
 
     // State

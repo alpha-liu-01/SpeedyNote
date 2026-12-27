@@ -77,8 +77,8 @@ file is mostly that list, written down.
 straighten. A shape is its own object type and stays editable, instead of turning into a
 stroke.
 
-**F7 Laser pointer.** A trail that fades and is never saved. The canvas already has an
-overlay for things like that.
+**F7 Laser pointer.** A trail that fades and is never saved, with pen, mouse or finger. As
+long as the user goes on everything stays; 1.5 seconds after the last line it fades.
 
 **F8 Text.** Text boxes use a Markdown source editor (`QMarkdownTextEdit`). People expect to
 select a word and make it bold (#354), and Markdown can't express colours and sizes.
@@ -119,7 +119,7 @@ Windows makes of a pen tap, with full pressure; it is ignored now. *Still to do:
 **E3 Dark mode rules.** Which colours are inverted, on which paper, for PDF pages, images and
 ink. Write the rules down first, as a table; the code follows from the theme tokens (U2).
 
-**E4 Pen settings.** A dot instead of an arrow as the cursor (#361), and a soft start for strokes that begin too thick.
+**E4 Pen settings.** A dot instead of an arrow as the cursor (#361), and a soft start for strokes that begin too thick (a switch, off by default).
 **No pressure curve** (#396, decided Dec 2026): tablet drivers have one, and StylusCtrl on Android.
 
 **E5 Edgeless canvases.** "Show everything", a way back to the content, and zooming out

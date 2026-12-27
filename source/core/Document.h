@@ -2063,6 +2063,7 @@ public:
 private:
     friend class FutureNotebookTests;
     friend class PageLayoutTests;
+    friend class PenToolsTests;
     struct PendingImageWrite {
         QString objectId;
         QString fullPath;

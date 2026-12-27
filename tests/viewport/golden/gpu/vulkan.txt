@@ -27,6 +27,8 @@ dfdd0326f34c90b0ecdc ink_refined@1x
 70e2bf31f5edb0a0bd40 ink_refined@2x
 dfdd0326f34c90b0ecdc ink_replaced@1x
 70e2bf31f5edb0a0bd40 ink_replaced@2x
+e8d58387bdb3c2e00ee1 laser@1x
+59f4b9af0b479bac1821 laser@2x
 730f8a2c883ead175b2c lasso_selection@1x
 0dd4413dc4e99717d395 lasso_selection@2x
 20fb79c4290a439d5b38 lasso_zoomed@1x

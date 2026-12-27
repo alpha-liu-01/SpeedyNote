@@ -313,10 +313,26 @@ bool CanvasWidget::uiAt(const QPointF& pos) const
     return childAt(pos.toPoint()) != nullptr;
 }
 
+void CanvasWidget::childEvent(QChildEvent* event)
+{
+    // What lies on the canvas has the arrow, unless it chooses another cursor, and
+    // not the tool's, which it would have as a child.
+    if (event->added() && event->child()->isWidgetType()) {
+        auto* child = static_cast<QWidget*>(event->child());
+        if (!child->testAttribute(Qt::WA_SetCursor)) {
+            child->setCursor(Qt::ArrowCursor);
+        }
+    }
+    QWidget::childEvent(event);
+}
+
 CanvasSurface* CanvasWidget::createCanvasSurface()
 {
     CanvasSurface* surface = CanvasSurface::create(requestedCanvasBackend(), this);
     m_surface = surface ? surface->widget() : nullptr;
+    if (m_surface) {
+        m_surface->unsetCursor();  // the canvas itself: see childEvent()
+    }
     return surface;
 }
 

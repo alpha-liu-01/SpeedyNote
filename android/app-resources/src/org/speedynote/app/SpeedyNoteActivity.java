@@ -1,11 +1,15 @@
 package org.speedynote.app;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
+import android.view.ViewGroup;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -93,6 +97,51 @@ public class SpeedyNoteActivity extends QtActivity {
         final SpeedyNoteActivity activity = sInstance;
         if (activity != null) {
             activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+        }
+    }
+    
+    /**
+     * What is shown where a pen hovers or a mouse is: a square picture (ARGB) with the point in its
+     * middle, or null for what the system shows. Called from C++ (AndroidServices).
+     */
+    public static void setPointer(int[] pixels, int size) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            PointerView view = activity.mPointerView;
+            if (view == null) {
+                view = activity.mPointerView = new PointerView(activity);
+            }
+            if (view.getParent() == null) {
+                activity.addContentView(view, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+            view.mIcon = pixels == null ? null : PointerIcon.create(
+                Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888), size / 2f, size / 2f);
+        });
+    }
+    
+    private PointerView mPointerView = null;
+    
+    /**
+     * Lies on everything and shows nothing, but says what the pointer looks like. A view
+     * has to be asked for that: setPointerIcon() is only for the mouse, not for the pen.
+     * It takes no input, so all of that goes to Qt's views below.
+     */
+    private static final class PointerView extends View {
+        PointerIcon mIcon = null;
+        
+        PointerView(Context context) {
+            super(context);
+            setWillNotDraw(true);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        
+        @Override
+        public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return mIcon != null ? mIcon : super.onResolvePointerIcon(event, pointerIndex);
         }
     }
     

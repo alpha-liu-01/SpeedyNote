@@ -154,6 +154,7 @@ private:
             {"add_page_down", [] { return addPageScene({Flow::Down, Across::Two, false}, false, false); }},
             {"add_page_row_from_right", [] { return addPageScene({Flow::Sideways, Across::One, false}, true, true); }},
             {"add_page_single", [] { return addPageScene({Flow::Single, Across::One, false}, false, true); }},
+            {"laser", [] { return laserScene(); }},
         };
     }
 
@@ -349,6 +350,35 @@ private:
         const QPointF button = f.view->viewportToDocument(f.view->addPageButtonRect().center());
         frame(*f.view, 0.45, button - QPointF(f.view->width() * 0.7, f.view->height() * 0.8) / 0.45);
         return shot(*f.view);
+    }
+    /// Something circled, something underlined, and the pen still down
+    static QImage laserScene()
+    {
+        Fixture f = arrangedFixture({Flow::Down, Across::One, false}, false, 0.6, 1);
+        DocumentViewport& view = *f.view;
+        view.setCurrentTool(ToolType::Laser);
+        const auto draw = [&view](PointerEvent::Type type, QPointF at) {
+            PointerEvent pe;
+            pe.type = type;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = at;
+            pe.pageHit = view.viewportToPage(at);
+            view.handlePointerEvent(pe);
+        };
+        // Few points, as from a finger that moves fast
+        for (int i = 0; i <= 14; ++i) {
+            const qreal angle = i * 2.0 * M_PI / 13;
+            draw(i == 0 ? PointerEvent::Press : PointerEvent::Move,
+                 QPointF(230 + 110 * std::cos(angle), 150 + 70 * std::sin(angle)));
+        }
+        draw(PointerEvent::Release, QPointF(230, 150));
+        draw(PointerEvent::Press, QPointF(420, 120));
+        draw(PointerEvent::Release, QPointF(420, 120));
+        draw(PointerEvent::Press, QPointF(120, 300));
+        for (int i = 1; i <= 12; ++i) {
+            draw(PointerEvent::Move, QPointF(120 + 30 * i, 300 + (i % 3) * 4));
+        }
+        return shot(view);
     }
     static QImage turningScene(bool rightToLeft)
     {

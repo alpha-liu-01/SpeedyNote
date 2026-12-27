@@ -21,8 +21,8 @@
 #include <optional>
 
 /// A tool with presets of its own. Marker and Highlighter share their colours.
-enum class Kit { Pen, Marker, Highlighter, WholeEraser, PartialEraser };
-inline constexpr int kKits = 5;
+enum class Kit { Pen, Marker, Highlighter, WholeEraser, PartialEraser, Laser };
+inline constexpr int kKits = 6;
 
 /// A pen kept as a whole, to be picked with one tap.
 struct FavoriteTool {

@@ -75,7 +75,6 @@ static qreal zoomScaleFactorFromNativeGestureValue(qreal value)
 InputRouter::InputRouter(DocumentViewport& host)
     : m_host(host)
     , m_touchGestures(host)
-    , m_hidesPenCursor(QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
 {
     PenNearby::instance();  // listens from now on
 }
@@ -395,6 +394,10 @@ void InputRouter::tablet(QTabletEvent* event)
         leaveButton();
     }
 
+    if (event->type() == QEvent::TabletPress) {
+        takeFingerFromTool();  // it was a palm
+    }
+
     // A mouse press whose release never arrived leaves an armed off-page pan
     // behind, and the mouse-gesture guard further down would then swallow every
     // pen event for the rest of the session. Only a pan that has started
@@ -469,7 +472,7 @@ void InputRouter::tablet(QTabletEvent* event)
 
 void InputRouter::setPenCursorHidden(bool hidden)
 {
-    if (hidden == m_penCursorHidden || (hidden && !m_hidesPenCursor)) {
+    if (hidden == m_penCursorHidden) {
         return;
     }
     m_penCursorHidden = hidden;
@@ -544,6 +547,19 @@ PointerEvent InputRouter::fromMouse(QMouseEvent* event, PointerEvent::Type type)
     pe.modifiers = event->modifiers();
     pe.timestamp = QDateTime::currentMSecsSinceEpoch();
 
+    return pe;
+}
+
+PointerEvent InputRouter::fromFinger(PointerEvent::Type type) const
+{
+    PointerEvent pe;
+    pe.type = type;
+    pe.source = PointerEvent::Touch;
+    pe.viewportPos = m_fingerPos;
+    pe.pageHit = m_host.viewportToPage(pe.viewportPos);
+    pe.button = type == PointerEvent::Move ? Qt::NoButton : Qt::LeftButton;
+    pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
+    pe.timestamp = QDateTime::currentMSecsSinceEpoch();
     return pe;
 }
 
@@ -1030,6 +1046,7 @@ void InputRouter::forgetTouch()
     if (m_buttonBy == ButtonBy::Finger) {
         leaveButton();
     }
+    takeFingerFromTool();
     m_fingers.clear();
     m_touchGestures.reset();
 }
@@ -1040,6 +1057,7 @@ void InputRouter::setTouchMode(TouchGestureMode mode)
         if (m_buttonBy == ButtonBy::Finger) {
             leaveButton();
         }
+        takeFingerFromTool();
         m_fingers.clear();
         m_touchGestures.setMode(mode);
     }
@@ -1207,8 +1225,46 @@ bool InputRouter::touch(const TouchFrame& frame)
     if (penNear) {
         m_touchGestures.penDown();
     }
-    m_touchGestures.fingers(m_fingers.update(frame, m_host.host()), penNear || penWrites());
+    const FingersDown now = m_fingers.update(frame, m_host.host());
+    const bool palm = penNear || penWrites();
+    if (!fingerToTool(now, frame.kind == TouchFrame::Begin, palm)) {
+        m_touchGestures.fingers(now, palm);
+    }
     return true;
+}
+
+bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
+{
+    const bool one = now.count == 1 && !now.fingers.isEmpty() && !palm;
+    if (m_fingerDraws) {
+        if (now.count == 0) {
+            m_fingerDraws = false;
+            toTool(fromFinger(PointerEvent::Release));
+        } else if (one) {
+            m_fingerPos = now.fingers[0].pos;
+            toTool(fromFinger(PointerEvent::Move));
+        } else {
+            takeFingerFromTool();
+            return false;  // two move the page
+        }
+        return true;
+    }
+    if (!lands || !one || m_pointerActive || !m_host.toolTakesFinger()) {
+        return false;
+    }
+    m_fingerDraws = true;
+    m_fingerPos = now.fingers[0].pos;
+    m_host.dismissEditorsForCanvasPress();
+    toTool(fromFinger(PointerEvent::Press));
+    return true;
+}
+
+void InputRouter::takeFingerFromTool()
+{
+    if (m_fingerDraws) {
+        m_fingerDraws = false;
+        m_host.abandonToolSequence();
+    }
 }
 
 bool InputRouter::nativeGestureEvent(QEvent* event)

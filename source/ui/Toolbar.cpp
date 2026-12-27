@@ -4,6 +4,7 @@
 #include "widgets/ExpandableToolButton.h"
 #include "subtoolbars/PenSubToolbar.h"
 #include "subtoolbars/MarkerSubToolbar.h"
+#include "subtoolbars/LaserSubToolbar.h"
 #include "subtoolbars/EraserSubToolbar.h"
 #include "subtoolbars/HighlighterSubToolbar.h"
 #include "subtoolbars/OcrSubToolbar.h"
@@ -146,6 +147,15 @@ void Toolbar::setupUi()
     m_toolGroup->addButton(m_panButton);
     mainLayout->addWidget(m_panButton);
 
+    // --- Laser pointer ---
+    m_laserSubToolbar = new LaserSubToolbar();
+    m_laserExpandable = new ExpandableToolButton(this);
+    m_laserExpandable->setThemedIcon("laser");
+    m_laserExpandable->toolButton()->setToolTip(tr("Laser Pointer (P)"));
+    m_laserExpandable->setContentWidget(m_laserSubToolbar);
+    m_toolGroup->addButton(m_laserExpandable->toolButton());
+    mainLayout->addWidget(m_laserExpandable);
+
     // Real widgets rather than addSpacing(): a QSpacerItem cannot be hidden,
     // so the gaps would survive on page 1 as a hole where this group was.
     QWidget* undoGap = createGapWidget(16);
@@ -172,7 +182,7 @@ void Toolbar::setupUi()
     mainLayout->addWidget(m_touchGestureButton);
 
     m_page2Widgets = {
-        m_ocrExpandable, m_panButton, undoGap,
+        m_ocrExpandable, m_panButton, m_laserExpandable, undoGap,
         m_undoButton, m_redoButton, touchGap, m_touchGestureButton
     };
 
@@ -242,6 +252,10 @@ void Toolbar::connectSignals()
         expandToolButton(ToolType::Pan);
         emit toolSelected(ToolType::Pan);
     });
+    connect(m_laserExpandable->toolButton(), &QPushButton::clicked, this, [this]() {
+        expandToolButton(ToolType::Laser);
+        emit toolSelected(ToolType::Laser);
+    });
 
     connect(m_straightLineButton, &ToggleButton::toggled,
             this, &Toolbar::straightLineToggled);
@@ -282,6 +296,7 @@ void Toolbar::collapseAllToolButtons()
     m_markerExpandable->setExpanded(false);
     m_eraserExpandable->setExpanded(false);
     m_textExpandable->setExpanded(false);
+    m_laserExpandable->setExpanded(false);
 }
 
 void Toolbar::onOcrExpanded(bool expanded)
@@ -305,6 +320,7 @@ ExpandableToolButton* Toolbar::expandableForTool(ToolType tool) const
         case ToolType::Marker:       return m_markerExpandable;
         case ToolType::Eraser:       return m_eraserExpandable;
         case ToolType::Highlighter:  return m_textExpandable;
+        case ToolType::Laser:        return m_laserExpandable;
         default: return nullptr;
     }
 }
@@ -405,6 +421,7 @@ void Toolbar::updateTheme(bool darkMode)
     m_markerExpandable->setDarkMode(darkMode);
     m_eraserExpandable->setDarkMode(darkMode);
     m_textExpandable->setDarkMode(darkMode);
+    m_laserExpandable->setDarkMode(darkMode);
     m_ocrExpandable->setDarkMode(darkMode);
 
     // Update subtoolbars
@@ -412,6 +429,7 @@ void Toolbar::updateTheme(bool darkMode)
     m_markerSubToolbar->setDarkMode(darkMode);
     m_eraserSubToolbar->setDarkMode(darkMode);
     m_highlighterSubToolbar->setDarkMode(darkMode);
+    m_laserSubToolbar->setDarkMode(darkMode);
     m_ocrSubToolbar->setDarkMode(darkMode);
 
     // Update plain buttons
@@ -674,6 +692,7 @@ void Toolbar::setToolChoice(ToolChoice* choice)
     m_markerSubToolbar->setChoice(choice);
     m_highlighterSubToolbar->setChoice(choice);
     m_eraserSubToolbar->setChoice(choice);
+    m_laserSubToolbar->setChoice(choice);
 }
 
 void Toolbar::setOcr(Ocr* ocr)

@@ -84,6 +84,7 @@ private:
     QWidget *toolsTab;
     QDoubleSpinBox *wheelScrollSpeedSpin;
     QCheckBox *panOutsidePagesCheck = nullptr;
+    QCheckBox *softStartCheck = nullptr;
     QCheckBox *ocrCjkGridModeCheck = nullptr;
     QComboBox *eraserUndoGroupingCombo = nullptr;
     QComboBox *canvasRendererCombo = nullptr;  // null in builds without the GPU canvas

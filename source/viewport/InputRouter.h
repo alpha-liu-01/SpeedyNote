@@ -160,8 +160,8 @@ private:
     // KWin draws the cursor of a pen into the frame itself, and every move of
     // it asks for another frame of the whole screen, out of step with the
     // canvas's. On a slow GPU that held every second frame of ink back by a
-    // refresh. Under the tip the cursor tells the user nothing, so on Wayland
-    // it is hidden from press to release; a hovering pen keeps it.
+    // refresh. Under the tip the cursor tells the user nothing and covers the ink,
+    // so it is hidden from press to release; a hovering pen keeps it.
 
     /// Hide the cursor or give it back; asking twice does no harm.
     void setPenCursorHidden(bool hidden);
@@ -218,7 +218,6 @@ private:
     bool m_hardwareEraserActive = false;  ///< The stylus eraser end is in use
 
     // ----- Pen cursor -----
-    bool m_hidesPenCursor = false;  ///< The platform is one where it helps
     bool m_penCursorHidden = false;
 
     // ----- Off-page pan -----
@@ -243,6 +242,15 @@ private:
     void moveOnButton(QPointF pos);
     void leaveButton();
     void releaseButton(bool clicked);
+
+    // ----- A finger that uses the tool (ToolController::takesFinger) -----
+    bool m_fingerDraws = false;
+    QPointF m_fingerPos;
+    /// @return true if the finger is the tool's.
+    bool fingerToTool(const FingersDown& now, bool lands, bool palm);
+    PointerEvent fromFinger(PointerEvent::Type type) const;
+    /// It belongs to something else from now on.
+    void takeFingerFromTool();
 
     // ----- Touch -----
     FingerTracker m_fingers;

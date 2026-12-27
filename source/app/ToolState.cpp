@@ -37,6 +37,7 @@ const Place& place(Kit kit)
         {QStringLiteral("marker/color"), {}, {}, QStringLiteral("highlighter/selectedColor"), {}},
         {{}, QStringLiteral("eraser/whole/size"), {}, {}, QStringLiteral("eraser/whole/selectedSize")},
         {{}, QStringLiteral("eraser/partial/size"), {}, {}, QStringLiteral("eraser/partial/selectedSize")},
+        {QStringLiteral("laser/color"), {}, {}, QStringLiteral("laser/selectedColor"), {}},
     }};
     return places[int(kit)];
 }
@@ -71,6 +72,9 @@ QList<QColor> defaultColors(Kit kit)
     if (kit == Kit::Marker) {
         return {QColor(0xFF, 0xAA, 0xAA), QColor(0xFF, 0xFF, 0x00), QColor(0xAA, 0xAA, 0xFF)};
     }
+    if (kit == Kit::Laser) {
+        return {QColor(0xFF, 0x20, 0x20), QColor(0x00, 0xC8, 0x53), QColor(0x29, 0x79, 0xFF)};
+    }
     if (kit != Kit::Pen) {
         return {};
     }
@@ -91,14 +95,15 @@ QList<qreal> defaultWidths(Kit kit)
     case Kit::PartialEraser:
         return {8.0, 15.0, 25.0};  // large enough to cut a stroke cleanly
     case Kit::Highlighter:
+    case Kit::Laser:
         break;
     }
     return {};
 }
 
 constexpr std::array<Kit, kKits> kAll = {Kit::Pen, Kit::Marker, Kit::Highlighter, Kit::WholeEraser,
-                                         Kit::PartialEraser};
-constexpr const char* kKitNames[kKits] = {"pen", "marker", "highlighter", "eraser", "partialEraser"};
+                                         Kit::PartialEraser, Kit::Laser};
+constexpr const char* kKitNames[kKits] = {"pen", "marker", "highlighter", "eraser", "partialEraser", "laser"};
 
 } // namespace
 
@@ -131,6 +136,8 @@ std::optional<Kit> ToolState::kitFor(ToolType tool, EraserMode mode)
         return mode == EraserMode::Normal    ? std::optional(Kit::WholeEraser)
                : mode == EraserMode::Partial ? std::optional(Kit::PartialEraser)
                                              : std::nullopt;
+    case ToolType::Laser:
+        return Kit::Laser;
     default:
         return std::nullopt;
     }
@@ -496,7 +503,7 @@ QColor ToolChoice::color(Kit kit) const
         return {};
     }
     QColor color = colors[colorIndex(kit)];
-    if (kit != Kit::Pen) {
+    if (kit == Kit::Marker || kit == Kit::Highlighter) {
         color.setAlpha(ToolState::kMarkerAlpha);
     }
     return color;

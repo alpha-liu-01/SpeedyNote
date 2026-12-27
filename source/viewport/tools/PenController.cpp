@@ -143,6 +143,14 @@ bool PenController::contributeLiveStroke(LiveStroke& out)
     return false;
 }
 
+void PenController::updateCursor()
+{
+    const bool marker = m_services.currentTool() == ToolType::Marker;
+    m_services.setToolCursor(m_cursor.get(marker ? m_markerColor : m_penColor,
+                                          (marker ? m_markerThickness : m_penThickness) * camera().zoom(),
+                                          m_services.viewportDpr()));
+}
+
 // ============================================================================
 // Settings
 // ============================================================================
@@ -208,6 +216,9 @@ void PenController::startStroke(const PointerEvent& pe)
         useFixedPressure = false;           // Pen uses pressure for thickness
     }
     
+    // A mouse has no pressure that could rise
+    const bool softens = m_softStart && !useFixedPressure && pe.source == PointerEvent::Stylus;
+    
     // For edgeless mode, we don't require a page hit - we use document coordinates
     if (document()->isEdgeless()) {
         m_isDrawing = true;
@@ -225,6 +236,8 @@ void PenController::startStroke(const PointerEvent& pe)
         // Reset incremental rendering cache
         resetLiveStrokeCache();
         
+        m_softens = softens;
+        
         // Get document coordinates for the first point
         QPointF docPt = camera().viewportToDocument(pe.viewportPos);
         
@@ -233,12 +246,7 @@ void PenController::startStroke(const PointerEvent& pe)
         
         // Add first point (stored in DOCUMENT coordinates for edgeless)
         // Marker uses fixed pressure (1.0) for consistent thickness.
-        // Pen applies the preset's min-width floor at capture time.
-        StrokePoint pt;
-        pt.pos = docPt;
-        pt.pressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
-        pt.timestamp = pe.timestamp;
-        m_currentStroke.points.append(pt);
+        takePoint(docPt, useFixedPressure ? 1.0 : pe.pressure, pe.timestamp);
         return;
     }
     
@@ -256,6 +264,7 @@ void PenController::startStroke(const PointerEvent& pe)
     
     // Reset incremental rendering cache (Task 2.3)
     resetLiveStrokeCache();
+    m_softens = softens;
     
     // Add first point (in page-local coordinates)
     // Marker uses fixed pressure (1.0) for consistent thickness
@@ -268,39 +277,16 @@ void PenController::continueStroke(const PointerEvent& pe)
     if (!m_isDrawing || !document()) return;
     
     // Task 2.8: Marker uses fixed pressure (1.0) for consistent thickness.
-    // Pen applies the active preset's min-width floor (baked into pressure).
     bool useFixedPressure = (m_services.currentTool() == ToolType::Marker);
-    qreal effectivePressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
+    qreal effectivePressure = useFixedPressure ? 1.0 : pe.pressure;
 
     // For edgeless mode, use document coordinates directly
     if (document()->isEdgeless()) {
         QPointF docPt = camera().viewportToDocument(pe.viewportPos);
 
-        // Point decimation (same logic as addPointToStroke but for document coords)
-        // Zoom-aware: threshold is constant in screen pixels, not document space.
-        if (!m_currentStroke.points.isEmpty()) {
-            const QPointF& lastPos = m_currentStroke.points.last().pos;
-            qreal dx = docPt.x() - lastPos.x();
-            qreal dy = docPt.y() - lastPos.y();
-            qreal distSq = dx * dx + dy * dy;
-
-            qreal docThreshold = MIN_SCREEN_DISTANCE / camera().zoom();
-            if (distSq < docThreshold * docThreshold) {
-                // Point too close - but update pressure peak if higher.
-                // Compare the floored effective pressure, not the raw reading,
-                // so the stored pressure can never slip below the min-width floor.
-                if (!useFixedPressure && effectivePressure > m_currentStroke.points.last().pressure) {
-                    m_currentStroke.points.last().pressure = effectivePressure;
-                }
-                return;
-            }
+        if (!takePoint(docPt, effectivePressure, pe.timestamp)) {
+            return;
         }
-
-        StrokePoint pt;
-        pt.pos = docPt;
-        pt.pressure = effectivePressure;
-        pt.timestamp = pe.timestamp;
-        m_currentStroke.points.append(pt);
         
         // Dirty region update for edgeless (document coords → viewport coords)
         // Use current stroke thickness (may be pen or marker)
@@ -512,7 +498,7 @@ void PenController::createStraightLineStroke(const QPointF& start, const QPointF
     m_services.notify(ViewportEvent::DocumentModified);
 }
 
-void PenController::addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp)
+bool PenController::takePoint(const QPointF& pos, qreal pressure, qint64 timestamp)
 {
     // ========== OPTIMIZATION: Point Decimation ==========
     // At 360Hz, consecutive points are often <1 pixel apart.
@@ -520,36 +506,49 @@ void PenController::addPointToStroke(const QPointF& pagePos, qreal pressure, qin
     // This typically reduces point count by 50-70% with no visible quality loss.
     // The threshold is zoom-aware: MIN_SCREEN_DISTANCE screen pixels mapped to
     // document space, so decimation granularity stays constant on screen.
-    
-    // Apply the pen preset's min-width floor here as well so callers that
-    // forward raw pressure (e.g. paged-mode startStroke) inherit the floor
-    // without every call site having to remember.  For markers this is a
-    // no-op since useFixedPressure already clamps pressure to 1.0 upstream.
-    const qreal flooredPressure = applyPenPressureFloor(pressure);
-
-    if (!m_currentStroke.points.isEmpty()) {
-        const QPointF& lastPos = m_currentStroke.points.last().pos;
-        qreal dx = pagePos.x() - lastPos.x();
-        qreal dy = pagePos.y() - lastPos.y();
-        qreal distSq = dx * dx + dy * dy;
-
-        qreal docThreshold = MIN_SCREEN_DISTANCE / camera().zoom();
-        if (distSq < docThreshold * docThreshold) {
-            // Point too close - but update pressure peak if higher.
-            // Compare the *floored* pressure so the stored peak never slips
-            // below the preset's min-width floor.
-            if (flooredPressure > m_currentStroke.points.last().pressure) {
-                m_currentStroke.points.last().pressure = flooredPressure;
-            }
-            return;  // Skip this point
+    QVector<StrokePoint>& points = m_currentStroke.points;
+    if (!points.isEmpty()) {
+        const QPointF d = pos - points.last().pos;
+        const qreal docThreshold = MIN_SCREEN_DISTANCE / camera().zoom();
+        if (QPointF::dotProduct(d, d) < docThreshold * docThreshold) {
+            // Too close, but the pressure counts if it is higher. As long as there is
+            // only one point it may be a dot, which is as thick as it was pressed.
+            const qreal most = points.size() > 1 ? mostPressureAt(points.size() - 1) : 1.0;
+            points.last().pressure = qMax(points.last().pressure,
+                                          applyPenPressureFloor(qMin(pressure, most)));
+            return false;
+        }
+        if (points.size() == 1) {
+            // Not a dot, so it begins a line
+            points.first().pressure =
+                applyPenPressureFloor(qMin(points.first().pressure, mostPressureAt(0)));
         }
     }
 
+    // The preset's min-width floor is baked into the pressure, here for all callers.
+    // For markers this is a no-op, as their pressure is always 1.0.
     StrokePoint pt;
-    pt.pos = pagePos;
-    pt.pressure = flooredPressure;
+    pt.pos = pos;
+    pt.pressure = applyPenPressureFloor(points.isEmpty() ? pressure
+                                                         : qMin(pressure, mostPressureAt(points.size())));
     pt.timestamp = timestamp;
-    m_currentStroke.points.append(pt);
+    points.append(pt);
+    return true;
+}
+
+qreal PenController::mostPressureAt(qsizetype index) const
+{
+    if (!m_softens || index >= SOFT_START_POINTS) {
+        return 1.0;
+    }
+    return SOFT_START_PRESSURE + (1.0 - SOFT_START_PRESSURE) * qreal(index) / SOFT_START_POINTS;
+}
+
+void PenController::addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp)
+{
+    if (!takePoint(pagePos, pressure, timestamp)) {
+        return;
+    }
     
     // ========== OPTIMIZATION: Dirty Region Update ==========
     // Only repaint the small region around the new point instead of the entire widget.

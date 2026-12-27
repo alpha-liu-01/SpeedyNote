@@ -11,8 +11,10 @@
 #include "../viewport/CanvasHost.h"
 
 #include <QApplication>
+#include <QCursor>
 #include <QDebug>
 #include <QFont>
+#include <QImage>
 #include <QJniEnvironment>
 #include <QJniObject>
 #include <QKeyEvent>
@@ -158,6 +160,24 @@ public:
             }
         }
         return method && env->CallStaticBooleanMethod(activity, method);
+    }
+
+    /// Qt has no cursors on Android. A picture is needed, so only the tools' dots.
+    void setPointer(const QCursor* cursor) override
+    {
+        const QImage image = cursor ? cursor->pixmap().toImage().convertToFormat(QImage::Format_ARGB32)
+                                    : QImage();
+        QJniEnvironment env;
+        jintArray pixels = nullptr;
+        if (!image.isNull()) {
+            pixels = env->NewIntArray(image.width() * image.height());
+            env->SetIntArrayRegion(pixels, 0, image.width() * image.height(),
+                                   reinterpret_cast<const jint*>(image.constBits()));
+        }
+        QJniObject::callStaticMethod<void>(kActivity, "setPointer", "([II)V", pixels, jint(image.width()));
+        if (pixels) {
+            env->DeleteLocalRef(pixels);
+        }
     }
 
 private:

@@ -14,8 +14,10 @@
 #endif
 #include "../viewport/tools/StrokeTiles.h"
 #include "../viewport/tools/PanController.h"
+#include "../platform/PlatformServices.h"
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
+#include "../viewport/tools/LaserController.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
@@ -80,6 +82,7 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
     m_panTool = std::make_unique<PanController>(services());
     m_penTool = std::make_unique<PenController>(services());
     m_eraserTool = std::make_unique<EraserController>(services());
+    m_laserTool = std::make_unique<LaserController>(services());
     m_lassoTool = std::make_unique<LassoController>(services());
     m_objectTool = std::make_unique<ObjectSelectController>(services(), objectHost());
     m_textBoxes = std::make_unique<TextBoxController>(services(), objectHost(), *m_objectTool);
@@ -97,6 +100,9 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
 
     connect(this, &DocumentViewport::zoomChanged, this,
             [this]() {
+        if (m_currentTool == ToolType::Pen || m_currentTool == ToolType::Marker) {
+            updateToolCursor();  // as large as the line
+        }
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
@@ -171,6 +177,7 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
             
             // Hide the eraser cursor
             m_eraserTool->pointerLeft();
+            setHovered(false);
         }
     });
 
@@ -284,6 +291,7 @@ void DocumentViewport::setDocument(Document* doc)
     
     // An eraser gesture refers to the outgoing document, so drop it.
     m_eraserTool->cancelGesture(false);
+    m_laserTool->clear();
 
     // Cancel live object previews while their source objects are still valid,
     // then clear selection before changing m_document to avoid dangling access.
@@ -801,7 +809,7 @@ void DocumentViewport::notifyPdfChanged()
 
 void DocumentViewport::setCurrentTool(ToolType tool)
 {
-    if (isReadOnly()) {
+    if (isReadOnly() && tool != ToolType::Laser) {  // which changes nothing
         tool = ToolType::Pan;
     }
     if (m_currentTool == tool) {
@@ -865,9 +873,14 @@ void DocumentViewport::followTools()
         if (const auto eraser = ToolState::kitFor(ToolType::Eraser, tools.eraserMode())) {
             setEraserSize(m_toolChoice->width(*eraser).width);
         }
+        m_laserTool->setColor(m_toolChoice->color(Kit::Laser));
+        updateToolCursor();
     };
     connect(m_toolChoice, &ToolChoice::changed, this, follow);
     follow();
+    const auto soften = [this] { m_penTool->setSoftStart(Settings::get(Option::softStart)); };
+    Settings::instance().onChange(Option::softStart, this, soften);
+    soften();
 }
 
 void DocumentViewport::setPenColor(const QColor& color)
@@ -1908,6 +1921,7 @@ bool DocumentViewport::hostEvent(QEvent* event)
         case QEvent::Leave:
             m_pointerInViewport = false;
             m_eraserTool->pointerLeft();
+            setHovered(false);
             setAddPageLook(ButtonLook::Rests);
             return true;
         case QEvent::TabletEnterProximity:
@@ -1917,6 +1931,7 @@ bool DocumentViewport::hostEvent(QEvent* event)
             m_pointerInViewport = false;
             m_tabletHoverTimer->stop();  // no need to wait for it
             m_eraserTool->pointerLeft();
+            setHovered(false);
             return true;
 
         case QEvent::FocusIn:
@@ -2388,6 +2403,8 @@ bool DocumentViewport::toolGestureInFlight() const
 
 void DocumentViewport::onMouseHover(QPointF viewportPos)
 {
+    setHovered(true);  // on Android, also by a pen
+
     // Track position for eraser cursor even when not pressing (hover)
     const QPointF oldPos = m_input.trackPointer(viewportPos);
 
@@ -2401,7 +2418,7 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
         m_addPageCursor = onButton;
         m_offPageHoverCursor = false;
         if (onButton) {
-            m_host.setCanvasCursor(Qt::PointingHandCursor);
+            showCursor(Qt::PointingHandCursor);
         } else {
             refreshCursor();
         }
@@ -2420,7 +2437,7 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
     if (offPageHover != m_offPageHoverCursor) {
         m_offPageHoverCursor = offPageHover;
         if (offPageHover) {
-            m_host.setCanvasCursor(Qt::OpenHandCursor);
+            showCursor(Qt::OpenHandCursor);
         } else {
             refreshCursor();
         }
@@ -2446,6 +2463,8 @@ void DocumentViewport::onTabletHover(QPointF viewportPos, bool eraserEnd)
     if (m_tabletHoverTimer) {
         m_tabletHoverTimer->start();
     }
+
+    setHovered(m_pointerInViewport);
 
     // The eraser cursor follows the pen (Eraser tool, or the eraser end)
     m_eraserTool->stylusHover(viewportPos, eraserEnd);
@@ -2567,6 +2586,8 @@ void DocumentViewport::hidden()
     
     m_input.viewportHidden();
     m_panTool->forgetDrag();
+    m_laserTool->clear();
+    setHovered(false);
 
     if (m_objectTool->hasActiveObjectPointerGesture()) {
         m_objectTool->cancelObjectPointerGesture();
@@ -3570,6 +3591,8 @@ ToolController* DocumentViewport::controllerFor(ToolType tool) const
         return m_objectTool.get();
     case ToolType::Highlighter:
         return m_highlighter.get();
+    case ToolType::Laser:
+        return m_laserTool.get();
     }
     Q_UNREACHABLE();
     return m_penTool.get();
@@ -3584,13 +3607,14 @@ ToolController* DocumentViewport::sequenceController() const
 
 QVector<ToolController*> DocumentViewport::overlayControllers() const
 {
-    // Fixed order within each overlay slot: pen, lasso, objects, eraser (the
+    // Fixed order within each overlay slot: pen, lasso, objects, eraser, laser (the
     // Highlighter's text selection is drawn per container, not as a tool overlay)
     QVector<ToolController*> out;
     for (ToolController* c : {controllerFor(ToolType::Pen),
                               controllerFor(ToolType::Lasso),
                               controllerFor(ToolType::ObjectSelect),
-                              controllerFor(ToolType::Eraser)}) {
+                              controllerFor(ToolType::Eraser),
+                              controllerFor(ToolType::Laser)}) {
         if (c && !out.contains(c)) {
             out.append(c);
         }
@@ -3670,7 +3694,28 @@ void DocumentViewport::removeObject(Page* container, const QString& objectId)
 void DocumentViewport::requestRepaint() { update(); }
 void DocumentViewport::requestRepaint(const QRect& viewportRect) { update(viewportRect); }
 void DocumentViewport::requestRepaint(const QRegion& viewportRegion) { update(viewportRegion); }
-void DocumentViewport::setToolCursor(const QCursor& cursor) { m_host.setCanvasCursor(cursor); }
+void DocumentViewport::setToolCursor(const QCursor& cursor) { showCursor(cursor); }
+void DocumentViewport::showCursor(const QCursor& cursor)
+{
+    m_cursor = cursor;
+    m_host.setCanvasCursor(cursor);
+    if (m_hovered) {
+        PlatformServices::instance().setPointer(&m_cursor);
+    }
+}
+void DocumentViewport::setHovered(bool hovers)
+{
+    if (m_hovered != hovers) {
+        m_hovered = hovers;
+        PlatformServices::instance().setPointer(hovers ? &m_cursor : nullptr);
+    }
+}
+void DocumentViewport::updateToolCursor()
+{
+    if (!m_offPageHoverCursor && !m_addPageCursor) {
+        refreshCursor();
+    }
+}
 void DocumentViewport::refreshCursor()
 {
     // The current tool owns the cursor (the Pan hand, the Highlighter's I-beam
@@ -3687,6 +3732,20 @@ void DocumentViewport::selectTool(ToolType tool) { setCurrentTool(tool); }
 const ObjectLocator& DocumentViewport::objectLocator() const { return m_objectLocator; }
 CanvasHost& DocumentViewport::canvasHost() { return m_host; }
 QObject* DocumentViewport::context() { return this; }
+
+bool DocumentViewport::toolTakesFinger() const
+{
+    return controllerFor(m_currentTool)->takesFinger();
+}
+
+void DocumentViewport::abandonToolSequence()
+{
+    if (ToolController* owner = std::exchange(m_pointerOwner, nullptr)) {
+        owner->abandon();
+    }
+    m_activeDrawingPage = -1;
+    abortPointerSequence();
+}
 
 void DocumentViewport::abortPointerSequence()
 {

@@ -520,12 +520,6 @@ private:
             f.view->setCurrentTool(ToolType::Pen);
             const QPointF at = f.pageCentre();
 
-            f.router().m_hidesPenCursor = false;
-            tablet(*f.view, QEvent::TabletPress, at);
-            check(!hidden(), "elsewhere than on Wayland the cursor is left alone");
-            tablet(*f.view, QEvent::TabletRelease, at);
-
-            f.router().m_hidesPenCursor = true;
             hover(*f.view, at);
             check(!hidden(), "a hovering pen keeps its cursor");
             tablet(*f.view, QEvent::TabletPress, at);

@@ -42,6 +42,12 @@ public:
     virtual void move(const PointerEvent& pe) = 0;
     virtual void release(const PointerEvent& pe) = 0;
 
+    /// One finger uses the tool instead of moving the page.
+    virtual bool takesFinger() const { return false; }
+    /// The sequence is over without a release: a second finger has landed, or the pen,
+    /// or the system took the finger away.
+    virtual void abandon() {}
+
     // ----- Commands (false / no-op = not handled) -----
     /// Escape, first round: abandon a gesture in progress. Runs before the
     /// viewport's position-link pairing is cancelled.

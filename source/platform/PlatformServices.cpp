@@ -140,3 +140,5 @@ bool PlatformServices::penIsEraser() const
 {
     return false;
 }
+
+void PlatformServices::setPointer(const QCursor*) {}

@@ -1041,6 +1041,8 @@ set(CORE_SOURCES
     source/viewport/tools/PanController.cpp
     source/viewport/tools/PenController.cpp
     source/viewport/tools/EraserController.cpp
+    source/viewport/tools/LaserController.cpp
+    source/viewport/tools/DotCursor.cpp
     source/viewport/tools/LassoController.cpp
     source/viewport/tools/ObjectSelectController.cpp
     source/viewport/tools/TextBoxController.cpp
@@ -1170,6 +1172,7 @@ set(UI_SOURCES
     
     source/ui/subtoolbars/PenSubToolbar.cpp
     source/ui/subtoolbars/MarkerSubToolbar.cpp
+    source/ui/subtoolbars/LaserSubToolbar.cpp
     source/ui/subtoolbars/EraserSubToolbar.cpp
     source/ui/subtoolbars/HighlighterSubToolbar.cpp
     source/ui/subtoolbars/OcrSubToolbar.cpp

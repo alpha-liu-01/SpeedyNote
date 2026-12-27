@@ -375,6 +375,7 @@ void MacMenuBar::populateToolsMenu()
     add(m_toolsMenu, "tool.eraser");
     add(m_toolsMenu, "tool.lasso");
     add(m_toolsMenu, "tool.object_select");
+    add(m_toolsMenu, "tool.laser");
     m_toolsMenu->addSeparator();
 
     // Submenu 1: Highlighter Style — 4 mutually-exclusive auto-style items

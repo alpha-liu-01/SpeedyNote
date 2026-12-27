@@ -55,6 +55,7 @@ class OcrTextObject;
 class PanController;
 class PenController;
 class EraserController;
+class LaserController;
 class LassoController;
 class ObjectSelectController;
 class TextBoxController;
@@ -70,6 +71,7 @@ class ToolChoice;
 #include <QLineF>
 #include <QVector>
 #include <QColor>
+#include <QCursor>
 #include <QTimer>
 // Forward declarations
 class QContextMenuEvent;
@@ -116,6 +118,7 @@ class DocumentViewport : public QObject, private ViewportServices, private UndoS
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
     friend class QuickHostTests;       // alpha3 4.5 (test-only)
     friend class PageLayoutTests;      // alpha3 5 (test-only)
+    friend class PenToolsTests;         // alpha3 6 (test-only)
     friend class GpuInkBench;          // R3.5 --bench-ink
     
 public:
@@ -2726,6 +2729,16 @@ private:
      * transform handles, object resize/rotate handles, and rotated objects.
      */
     bool toolClaimsOffPagePress(const PointerEvent& pe) const;
+    bool toolTakesFinger() const;
+    /// The sequence ends without a release (ToolController::abandon).
+    void abandonToolSequence();
+    /// The tool's cursor looks different now. Not where another one is shown.
+    void updateToolCursor();
+    void showCursor(const QCursor& cursor);
+    /// A mouse or a pen is over the canvas.
+    void setHovered(bool hovers);
+    QCursor m_cursor;          ///< The one shown now
+    bool m_hovered = false;
 
     /**
      * @brief True if the point is outside every page plus the edge tolerance.
@@ -2766,6 +2779,7 @@ private:
     std::unique_ptr<PanController> m_panTool;
     std::unique_ptr<PenController> m_penTool;
     std::unique_ptr<EraserController> m_eraserTool;
+    std::unique_ptr<LaserController> m_laserTool;
     std::unique_ptr<LassoController> m_lassoTool;
     std::unique_ptr<ObjectSelectController> m_objectTool;
     std::unique_ptr<TextBoxController> m_textBoxes;  ///< Not a tool: text box editing (R1 Task 6.2)

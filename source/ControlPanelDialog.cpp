@@ -355,6 +355,7 @@ void ControlPanelDialog::applyChanges()
 
     Settings::set(Option::wheelScrollSpeed, wheelScrollSpeedSpin->value());
     Settings::set(Option::panOutsidePages, panOutsidePagesCheck->isChecked());
+    Settings::set(Option::softStart, softStartCheck->isChecked());
     Settings::set(Option::eraserUndoGrouping, eraserUndoGroupingCombo->currentIndex());
     if (canvasRendererCombo) {
         Settings::set(Option::canvasRenderer, canvasRendererCombo->currentData().toString());
@@ -589,6 +590,25 @@ void ControlPanelDialog::createToolsTab()
     panLayout->addRow(offPagePanHint);
 
     layout->addWidget(panGroup);
+
+    // --- Pen settings group ---
+    QGroupBox *penGroup = new QGroupBox(tr("Pen"), toolsTab);
+    QFormLayout *penLayout = new QFormLayout(penGroup);
+
+    softStartCheck = new QCheckBox(tr("Soft start"), penGroup);
+    softStartCheck->setChecked(Settings::get(Option::softStart));
+    penLayout->addRow(softStartCheck);
+
+    QLabel *softStartHint = new QLabel(
+        tr("Every line begins thin and reaches its full thickness within a few "
+           "points, even if the pen lands hard. For pens with which lines begin "
+           "too thick."),
+        penGroup);
+    softStartHint->setWordWrap(true);
+    softStartHint->setStyleSheet("color: gray; font-size: 11px;");
+    penLayout->addRow(softStartHint);
+
+    layout->addWidget(penGroup);
 
     // --- Eraser settings group ---
     QGroupBox *eraserGroup = new QGroupBox(tr("Eraser"), toolsTab);

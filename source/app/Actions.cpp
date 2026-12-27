@@ -607,6 +607,7 @@ void Actions::addAll()
     addTool(QStringLiteral("tool.lasso"), ToolType::Lasso);
     addTool(QStringLiteral("tool.object_select"), ToolType::ObjectSelect);
     addTool(QStringLiteral("tool.pan"), ToolType::Pan);
+    addTool(QStringLiteral("tool.laser"), ToolType::Laser);
     const auto addNext = [this](const char* id, void (ToolChoice::*next)(Kit)) {
         m_actions[QLatin1String(id)].run = [next](AppState& app) {
             const auto kit = ToolState::kitFor(app.tool(), ToolState::instance().eraserMode());
