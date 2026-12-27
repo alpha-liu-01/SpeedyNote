@@ -159,7 +159,7 @@ private:
     {
         printf(" starts\n");
 #ifndef Q_OS_LINUX
-        const bool separate = qEnvironmentVariableIntValue("SPEEDYNOTE_ISOLATED") != 0;
+        const bool separate = !qEnvironmentVariableIsEmpty("SPEEDYNOTE_ISOLATED");
 #else
         const bool separate = true;  // the folder is enough
 #endif

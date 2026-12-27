@@ -1061,13 +1061,13 @@ private:
         page->backgroundColor = Qt::white;
     }
 
-    /// The CPU renderer's frame without overlays, pages on whole pixels.
+    /// The CPU renderer's frame, pages on whole pixels.
     static QImage contentFrame(DocumentViewport& view)
     {
         QImage frame(CanvasWidget::of(view).grab().size(), kReferenceFormat);
         frame.setDevicePixelRatio(view.devicePixelRatioF());
         QPainterCanvasRenderer cpu;
-        ContentRenderer content(cpu, false);
+        ContentRenderer content(cpu);
         view.renderFrame(content, RenderTarget::forPaintDevice(&frame), view.rect());
         return frame;
     }
@@ -2936,7 +2936,7 @@ private:
             }
             void drawContainers(const CanvasScene&) override { m_cpu.drawContainers(m_scene); }
             void drawLiveStroke(const LiveStroke&) override {}
-            void drawOverlays(const OverlayList&) override {}
+            void drawOverlays(const OverlayList& overlays) override { m_cpu.drawOverlays(overlays); }
             void endFrame() override { m_cpu.endFrame(); }
             bool supportsSnapshots() const override { return false; }
             void drawCachedFrame(const SnapshotFrame&) override {}

@@ -83,11 +83,12 @@ public:
 private:
     static inline int s_failures = 0;
 
-    static void check(bool ok, const char* what)
+    static bool check(bool ok, const char* what)
     {
         printf("  %s %s\n", ok ? "PASS" : "FAIL", what);
         fflush(stdout);
         s_failures += ok ? 0 : 1;
+        return ok;
     }
 
     static void pump(int ms = 150)
@@ -505,7 +506,7 @@ private:
         settle();
 
         // An edit shows at once, also while the layer is being meshed
-        const int here = view->visiblePages().last();
+        const int here = view->pageAtPoint(view->visibleRect().center());
         VectorLayer* layer = doc->page(here)->activeLayer();
         QSemaphore workersHeld;  // or a fast machine is done before it is seen
         const int workers = canvasWorkers().maxThreadCount();
@@ -535,8 +536,11 @@ private:
         const QImage frame = surfaceFrame(*view);
         const QPointF at = view->documentToViewport(view->pagePosition(here)
                                                     + QPointF(320, centre.y()));
-        check(frame.pixelColor((at * view->devicePixelRatioF()).toPoint()) == QColor(Qt::red),
-              "a stroke shows in the next frame, also on a layer still being meshed");
+        if (!check(frame.pixelColor((at * view->devicePixelRatioF()).toPoint()) == QColor(Qt::red),
+                   "a stroke shows in the next frame, also on a layer still being meshed")) {
+            printf("       page %d, (%g, %g) in %d x %d\n", here, at.x(), at.y(), view->width(), view->height());
+            save(frame, "meshing");
+        }
         settle();
 
         const QImage shown = surfaceFrame(*view);

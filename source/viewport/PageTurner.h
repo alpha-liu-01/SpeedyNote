@@ -12,9 +12,11 @@
 //   - A page that is larger moves up to its edge first. Only a drag that began at
 //     the edge goes on to the next page.
 //   - Past the last page it gives way a little and comes back.
-//   - Only fingers turn pages by dragging. The pen and the mouse move the page.
+//   - Only fingers turn pages by dragging, on the screen or on a touchpad that says
+//     when they are put down and lifted. The pen and the mouse move the page.
 // ============================================================================
 
+#include "PanMomentum.h"
 #include "ViewportCamera.h"
 
 #include <QPointF>
@@ -80,12 +82,38 @@ public:
         bool begins = false;   ///< The fingers were put on the touchpad
         bool coasts = false;   ///< They have left it, and the system goes on by itself
         qint64 ms = 0;         ///< When
+        bool ends = false;     ///< They have just left it
     };
     struct Move {
         QPointF pan;           ///< Within the page
         int turn = 0;          ///< Or one page on (1) or back (-1)
     };
     Move wheel(const Wheel& event);
+    /// The wheel or touchpad moved while a page was still sliding into place: that
+    /// doesn't count, but it is no new movement either.
+    void wheelWhileSliding(qint64 ms) { m_lastMs = ms; }
+
+    // Two fingers on a touchpad that tells when a movement begins and ends. Sideways
+    // from where the page can't move any further they hold it like a finger on the
+    // screen does. All else is for wheel().
+
+    enum class Pad {
+        Scrolls,   ///< Not for turning: wheel(), with the event as it is now
+        Waits,     ///< Nothing to do
+        Grabs,     ///< Start dragging, by the event's delta
+        Drags,     ///< Drag on by the event's delta
+        LetsGo,    ///< See padVelocity()
+    };
+    Pad pad(Wheel& event);
+    /// Whether with @p event the fingers begin to say where they go. A page that
+    /// slides has to be in its place before, as they may take hold of it.
+    bool padSetsOut(const Wheel& event) const
+    {
+        return (m_hold == Hold::Begun || m_hold == Hold::Open) && !event.begins && !event.ends
+            && !event.coasts && !event.delta.isNull();
+    }
+    /// For release(). Zero for a short way: the page then slides back.
+    QPointF padVelocity(qint64 ms) const;
 
     // ----- Sliding -----
 
@@ -116,6 +144,17 @@ private:
     qreal m_turned = 0.0;   ///< Towards the next turn: steps of a wheel, or pixels
     qint64 m_lastMs = 0;
     bool m_done = false;    ///< This movement on the touchpad has scrolled or turned
-    static constexpr qreal kPadTurns = 40.0;    ///< Pixels on a touchpad for one turn
+    static constexpr qreal kPadTurns = 150.0;   ///< Pixels on a touchpad for one turn
     static constexpr qint64 kPadRests = 200;    ///< ms without events: a new movement
+
+    // Touchpad that tells when a movement begins
+    /// Begun: by fingers, if they go on. What macOS adds after they have left may
+    /// begin like a movement of its own, and is still part of the one before.
+    enum class Hold { None, Begun, Open, Page, Scroll, Over };
+    Hold m_hold = Hold::None;
+    Hold m_before = Hold::Over;   ///< Of the movement before
+    qint64 m_begunMs = 0;
+    QPointF m_padWay;             ///< Pixels, since the movement began
+    FlickVelocity m_padSpeed;
+    static constexpr qreal kPadFlick = 60.0;    ///< Pixels, for the speed to count
 };

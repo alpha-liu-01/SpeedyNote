@@ -33,22 +33,6 @@ CanvasItem {
     onTextRequested: (title, label) => question.open(title, label)
     onPressed: menu.close()
 
-    // ----- New page -----
-    Rectangle {
-        objectName: "addPage"
-        visible: canvas.addPagePlace.width > 0
-        x: canvas.addPagePlace.x
-        y: canvas.addPagePlace.y
-        width: canvas.addPagePlace.width
-        height: canvas.addPagePlace.height
-        radius: width / 2
-        color: canvas.addPageDark ? (add.pressed ? "#5a6067" : "#3b4045") : (add.pressed ? "#d0d5da" : "#f7f8f9")
-        border.color: canvas.addPageDark ? "#5a6067" : "#c8ccd0"
-        Rectangle { anchors.centerIn: parent; width: 16; height: 2; color: canvas.addPageDark ? "white" : "#232629" }
-        Rectangle { anchors.centerIn: parent; width: 2; height: 16; color: canvas.addPageDark ? "white" : "#232629" }
-        TapHandler { id: add; onTapped: canvas.addPage() }
-    }
-
     // ----- Menus -----
     Rectangle {
         id: menu

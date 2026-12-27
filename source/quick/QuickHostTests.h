@@ -750,7 +750,7 @@ private:
         const int last = doc->pageCount() - 1;
         a->viewport().setPanOffset(a->viewport().pagePosition(last) + QPointF(0, doc->pageSizeAt(last).height() - 300));
         pump(200);
-        click(stage, at("addPage"));
+        click(stage, a->mapToScene(a->viewport().addPageButtonRect().center()));
         check(added.count == 1, "the button for a new page works");
     }
 

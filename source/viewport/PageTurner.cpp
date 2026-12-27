@@ -76,7 +76,9 @@ int PageTurner::release(QPointF pan, QPointF velocity) const
 PageTurner::Move PageTurner::wheel(const Wheel& event)
 {
     const bool pad = qFuzzyIsNull(event.steps);
-    if (event.begins || event.ms - m_lastMs > kPadRests) {
+    // Where the end of a movement is known, resting fingers don't end it
+    const bool rested = !(pad && m_hold == Hold::Scroll) && event.ms - m_lastMs > kPadRests;
+    if (event.begins || rested) {
         m_done = false;
         m_turned = 0.0;
     }
@@ -93,7 +95,7 @@ PageTurner::Move PageTurner::wheel(const Wheel& event)
         return move;
     }
     move.pan = pan;
-    if (pad && (m_done || event.coasts)) {
+    if (pad && m_done) {
         return move;
     }
 
@@ -113,6 +115,70 @@ PageTurner::Move PageTurner::wheel(const Wheel& event)
         move.turn = turn;
     }
     return move;
+}
+
+PageTurner::Pad PageTurner::pad(Wheel& event)
+{
+    if (event.begins) {
+        // Nothing is decided before the next event (see Hold::Begun)
+        if (m_hold != Hold::Begun) {
+            m_before = m_hold == Hold::None ? Hold::Over : m_hold;
+        }
+        m_hold = Hold::Begun;
+        m_padWay = event.delta * m_camera.zoom();
+        m_begunMs = event.ms;
+        return Pad::Waits;
+    }
+    if (m_hold == Hold::Begun) {
+        if (event.coasts || event.ends) {
+            m_hold = m_before;
+        } else {
+            m_hold = Hold::Open;
+            m_padSpeed.clear();
+            m_padSpeed.add(m_begunMs, m_padWay);
+            m_done = false;
+            m_turned = 0.0;
+        }
+    }
+    if (m_hold == Hold::None || !qFuzzyIsNull(event.steps)) {
+        return Pad::Scrolls;  // a wheel, or a touchpad that doesn't tell
+    }
+    if (event.ends || (event.coasts && (m_hold == Hold::Page || m_hold == Hold::Open))) {
+        const bool held = m_hold == Hold::Page;
+        // What the system adds now goes where the movement went
+        m_hold = held ? Hold::Over : m_hold == Hold::Open ? Hold::Scroll : m_hold;
+        return held ? Pad::LetsGo : Pad::Waits;
+    }
+    if (m_hold == Hold::Over || event.delta.isNull()) {
+        return Pad::Waits;
+    }
+    if (m_hold == Hold::Scroll) {
+        return Pad::Scrolls;
+    }
+    m_padWay += event.delta * m_camera.zoom();
+    m_padSpeed.add(event.ms, m_padWay);
+    if (m_hold == Hold::Page) {
+        return Pad::Drags;
+    }
+    if (std::hypot(m_padWay.x(), m_padWay.y()) <= kDecided) {
+        return Pad::Waits;
+    }
+    // All of the way so far
+    event.delta = m_padWay / m_camera.zoom();
+    const QPointF pan = m_camera.pan();
+    const qreal room = m_camera.restingPan(m_camera.group(), pan + QPointF(event.delta.x(), 0)).x() - pan.x();
+    const bool sideways = std::abs(m_padWay.x()) > std::abs(m_padWay.y());
+    if (sideways && std::abs(room) * m_camera.zoom() < 0.5) {
+        m_hold = Hold::Page;
+        return Pad::Grabs;
+    }
+    m_hold = Hold::Scroll;
+    return Pad::Scrolls;
+}
+
+QPointF PageTurner::padVelocity(qint64 ms) const
+{
+    return std::abs(m_padWay.x()) < kPadFlick ? QPointF() : m_padSpeed.at(ms) / m_camera.zoom();
 }
 
 // ===== Sliding =====

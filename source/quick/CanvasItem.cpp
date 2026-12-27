@@ -411,20 +411,6 @@ void CanvasItem::askForImage(std::function<void(const QString&)> done)
     dialog->show();
 }
 
-void CanvasItem::setAddPageButton(const QRect& place, bool dark)
-{
-    if (m_addPagePlace != QRectF(place) || m_addPageDark != dark) {
-        m_addPagePlace = place;
-        m_addPageDark = dark;
-        emit addPageButtonChanged();
-    }
-}
-
-void CanvasItem::addPage()
-{
-    emit m_viewport->addPageRequested();
-}
-
 // ============================================================================
 // The canvas
 // ============================================================================

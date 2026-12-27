@@ -18,6 +18,7 @@
 #include "core/DeviceStore.h"
 #include "app/Back.h"
 #include "app/Settings.h"
+#include <QDir>
 #include "core/StorageCare.h"
 #include "core/DocumentManager.h"
 #include "MainWindow.h"
@@ -138,28 +139,39 @@ static void enableDebugConsole()
 #endif
 }
 
-#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG) || defined(SPEEDYNOTE_INPUT_RECORDER)
+#endif // Q_OS_WIN
+
+#if (defined(Q_OS_WIN) || defined(Q_OS_MACOS)) \
+    && (defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG) || defined(SPEEDYNOTE_INPUT_RECORDER))
+#define SPEEDYNOTE_CAN_ISOLATE
 /// Keeps a benchmark or test build away from an installed SpeedyNote's settings
-/// when SPEEDYNOTE_ISOLATED=1 (tools/w737). Linux has XDG_CONFIG_HOME for this;
-/// here QSettings goes to HKEY_CURRENT_USER, which is redirected for this
-/// process to a key of its own.
+/// when SPEEDYNOTE_ISOLATED=1, or any other word: each has settings of its own.
+/// Linux has XDG_CONFIG_HOME for this. The registry is the user's, and so are the
+/// settings macOS keeps, whatever $HOME says.
 static void isolateSettings()
 {
-    if (qEnvironmentVariableIntValue("SPEEDYNOTE_ISOLATED") == 0) {
+    const QString word = qEnvironmentVariable("SPEEDYNOTE_ISOLATED");
+    if (word.isEmpty() || word == QLatin1String("0")) {
         return;
     }
+    const QString name = QStringLiteral("SpeedyNote-bench")
+        + (word == QLatin1String("1") ? QString() : QLatin1Char('-') + word);
+#ifdef Q_OS_WIN
     QStandardPaths::setTestModeEnabled(true);
+    const std::wstring path = (QStringLiteral("Software\\") + name).toStdWString();
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\SpeedyNote-bench", 0, nullptr, 0,
-                        KEY_ALL_ACCESS, nullptr, &key, nullptr) != ERROR_SUCCESS
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr,
+                        &key, nullptr) != ERROR_SUCCESS
         || RegOverridePredefKey(HKEY_CURRENT_USER, key) != ERROR_SUCCESS) {
         fprintf(stderr, "Could not isolate the settings\n");
         exit(1);
     }
     RegCloseKey(key);
+#else
+    Settings::useFile(QDir::homePath() + QStringLiteral("/Library/Preferences/%1.ini").arg(name));
+#endif
 }
 #endif
-#endif // Q_OS_WIN
 
 // ============================================================================
 // Translation Loading
@@ -758,9 +770,9 @@ int main(int argc, char* argv[])
 
 #ifdef Q_OS_WIN
     enableDebugConsole();
-#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG) || defined(SPEEDYNOTE_INPUT_RECORDER)
-    isolateSettings();
 #endif
+#ifdef SPEEDYNOTE_CAN_ISOLATE
+    isolateSettings();
 #endif
 
     // ========== GUI Mode ==========

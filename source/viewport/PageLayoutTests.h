@@ -10,6 +10,7 @@
 // ============================================================================
 
 #include "CanvasWidget.h"
+#include "CpuCanvas.h"
 #include "InputSystem.h"
 #include "PageTurner.h"
 #include "../app/Settings.h"
@@ -46,6 +47,8 @@ public:
             {"zoomed in: to the edge first", testFingerZoomedIn},
             {"the pen never turns pages", testPenNeverTurns},
             {"wheel on the canvas", testWheelOnCanvas},
+            {"two fingers on a touchpad", testPadOnCanvas},
+            {"a touchpad without phases", testPlainPad},
             {"turning by key, in every layout", testTurnPage},
             {"the neighbours are loaded before they are turned to", testNeighboursLoaded},
             {"fitting stays until the user zooms", testFitStays},
@@ -56,6 +59,7 @@ public:
             {"an object dragged onto the next page", testObjectToNextPage},
             {"where a dropped page goes", testDropIndex},
             {"the button for a new page", testAddPageButton},
+            {"it moves with the pages", testAddPageButtonMoves},
         };
         // What the user of this computer has chosen is put back
         const QString chosen = Settings::get(Option::pageLayout);
@@ -515,6 +519,172 @@ private:
         return true;
     }
 
+    /// Two fingers on a touchpad that tells when they are put down and lifted.
+    /// @p way in pixels of the page, so to the left is on.
+    struct Pad {
+        DocumentViewport& view;
+        /// How Qt on macOS tells of what the system adds, which depends on whether it
+        /// has come already when the fingers lift: the lifting is left out, or the
+        /// rest begins like another movement.
+        enum class Rest { Plain, NoLifting, BeginsAgain } rest = Rest::Plain;
+        void down() { wheel(view, {}, {}, Qt::ScrollBegin); }
+        void move(QPoint way, int steps = 10, Qt::ScrollPhase phase = Qt::ScrollUpdate)
+        {
+            for (int i = 0; i < steps; ++i) {
+                QTest::qWait(4);
+                wheel(view, way * 2, way, phase);
+            }
+        }
+        /// @p coasts: events that macOS adds.
+        void up(QPoint way = {}, int coasts = 0)
+        {
+            if (coasts == 0 || rest != Rest::NoLifting) {
+                wheel(view, {}, {}, Qt::ScrollEnd);
+            }
+            if (coasts > 0 && rest != Rest::Plain) {
+                wheel(view, way * 2, way, rest == Rest::NoLifting ? Qt::ScrollUpdate : Qt::ScrollBegin);
+            }
+            for (int i = 0; i < coasts; ++i) {
+                wheel(view, way * 2, way, Qt::ScrollMomentum);
+                wheel(view, {way.x() < 0 ? -1 : 1, 0}, {}, Qt::ScrollMomentum);  // less than a pixel
+            }
+            if (coasts > 0) {
+                wheel(view, {}, {}, Qt::ScrollEnd);
+            }
+        }
+    };
+
+    static bool testPadOnCanvas()
+    {
+        using Rest = Pad::Rest;
+        for (bool rightToLeft : {false, true}) {
+            for (Rest rest : {Rest::Plain, Rest::NoLifting, Rest::BeginsAgain}) {
+                Fixture f(single(), rightToLeft);
+                f.view->setTouchGestureMode(rightToLeft ? TouchGestureMode::YAxisOnly : TouchGestureMode::Full);
+                f.view->scrollToPage(2);
+                const int on = rightToLeft ? -1 : 1;
+                Pad pad{*f.view, rest};
+
+                // Slowly: only the way counts
+                const QPointF still = f.view->panOffset();
+                pad.down();
+                pad.move({-10, 0});
+                check(near((f.shownPan().x() - still.x()) * f.view->zoomLevel(), 100, 0.02),
+                      QStringLiteral("the page follows: %1").arg(f.shownPan().x() - still.x()));
+                QTest::qWait(150);
+                pad.up();
+                check(f.view->isGestureActive(), "it slides back");
+                f.atRest();
+                check(f.page() == 2 && f.view->panOffset() == still, "a little: the same page");
+
+                pad.down();
+                pad.move({-10, 0}, 30);
+                QTest::qWait(150);
+                check(f.page() == 2, "still held");
+                pad.up({-30, 0}, 20);
+                check(f.view->isGestureActive(), "what macOS adds doesn't cut the slide short");
+                f.atRest();
+                check(f.page() == 2 + on && f.centred(), QStringLiteral("one on: %1").arg(f.page()));
+                pad.move({-10, 0}, 20, Qt::ScrollMomentum);
+                f.atRest();
+                check(f.page() == 2 + on, "and no further");
+
+                // The fingers rest on it for a moment, then swipe on: that is a new one
+                pad.down();
+                pad.move({-20, 0});
+                pad.up({-40, 0}, 30);
+                pad.down();
+                pad.move({20, 0});
+                pad.up({40, 0}, 30);
+                f.atRest();
+                check(f.page() == 2 + on, QStringLiteral("one on, one back: %1").arg(f.page()));
+
+                pad.down();
+                pad.move({12, 0});
+                pad.up({30, 0}, 20);
+                f.atRest();
+                check(f.page() == 2 && f.centred(), QStringLiteral("back by a flick: %1").arg(f.page()));
+
+                pad.down();
+                pad.move({-10, 0}, 3);
+                pad.up();
+                f.atRest();
+                check(f.page() == 2 && f.view->panOffset() == still, "a short twitch");
+
+                // Up and down, the page fits: a longer way, one page, with the slide
+                f.view->setZoomLevel(0.5);
+                pad.down();
+                pad.move({0, -10}, 12);
+                pad.up();
+                f.atRest();
+                check(f.page() == 2 && f.centred(), "a little up");
+                pad.down();
+                pad.move({0, -10}, 16);
+                check(f.view->isGestureActive(), "far enough: it slides");
+                wheel(*f.view, {0, -20}, {0, -10}, Qt::ScrollUpdate);
+                check(f.view->isGestureActive(), "and goes on sliding");
+                pad.move({0, -10}, 60);
+                pad.up({0, -30}, 20);
+                f.atRest();
+                check(f.page() == 3 && f.centred(), QStringLiteral("one movement, one page: %1").arg(f.page()));
+            }
+        }
+        {
+            Fixture f(single());
+            f.view->scrollToPage(5);
+            const QPointF rest = f.view->panOffset();
+            Pad pad{*f.view};
+            pad.down();
+            pad.move({-30, 0});
+            check(f.shownPan().x() > rest.x(), "behind the last page it gives way");
+            pad.up({-30, 0}, 10);
+            f.atRest();
+            check(f.page() == 5 && f.view->panOffset() == rest, "and comes back");
+        }
+        {
+            Fixture f(single());
+            f.view->scrollToPage(1);
+            f.view->setZoomLevel(2.0);
+            f.view->setPanOffset(f.view->pageRect(1).topLeft());
+            Pad pad{*f.view, Rest::BeginsAgain};
+            pad.down();
+            pad.move({-50, 0});
+            pad.up({-50, 0}, 20);
+            f.atRest();
+            check(f.page() == 1 && near(f.view->visibleRect().right(), f.view->pageRect(1).right()),
+                  "zoomed in: to its edge, however fast");
+            pad.down();
+            pad.move({-50, 0});
+            pad.up();
+            f.atRest();
+            check(f.page() == 2 && near(f.view->visibleRect().left(), f.view->pageRect(2).left()), "then on");
+        }
+        return true;
+    }
+
+    static bool testPlainPad()
+    {
+        Fixture f(single());
+        f.view->setZoomLevel(0.5);
+        Pad pad{*f.view};
+        pad.move({-10, 0}, 12, Qt::NoScrollPhase);
+        check(f.page() == 0 && !f.view->isGestureActive(), "not yet");
+        pad.move({-10, 0}, 5, Qt::NoScrollPhase);
+        check(f.view->isGestureActive(), "it slides on");
+        pad.move({-10, 0}, 100, Qt::NoScrollPhase);
+        f.atRest();
+        check(f.page() == 1 && f.centred(), QStringLiteral("one page: %1").arg(f.page()));
+
+        // Of a finer wheel, too, what is less than a step doesn't end the slide
+        QTest::qWait(250);
+        wheel(*f.view, {0, -120});
+        wheel(*f.view, {0, -15});
+        check(f.view->isGestureActive(), "a finer wheel");
+        f.atRest();
+        check(f.page() == 2, "one step");
+        return true;
+    }
+
     static bool testTurnPage()
     {
         for (Flow flow : {Flow::Down, Flow::Sideways, Flow::Single}) {
@@ -803,8 +973,87 @@ private:
             check(rightToLeft ? side >= band - 1 : side <= 800 - band + 1,
                   QStringLiteral("beside the last page: %1").arg(side));
         }
-        Fixture f(single());
-        check(f.view->addPageBandHeight() == 0.0, "one at a time: none");
+        // One at a time: at the last page only, and never out of sight
+        for (bool rightToLeft : {false, true}) {
+            for (QSizeF size : {QSizeF(600, 800), QSizeF(800, 600), QSizeF(800, 560), QSizeF(700, 600)}) {
+                Fixture f(notebook(6, size), single(), rightToLeft);
+                for (qreal zoom : {0.3, 0.6, 1.0, 1.3, 2.0}) {
+                    const QString at = QStringLiteral("%1 x %2 at %3").arg(size.width()).arg(size.height()).arg(zoom);
+                    f.view->scrollToPage(3);
+                    f.view->setZoomLevel(zoom);
+                    check(f.view->addPageButtonRect().isEmpty(), at + QStringLiteral(": not before the last page"));
+                    f.view->scrollToPage(5);
+                    const QRectF rests = f.camera().restingPans(5);
+                    f.view->setPanOffset({rests.center().x(), rests.bottom()});
+                    const QRectF button = f.view->addPageButtonRect();
+                    check(QRectF(0, 0, 800, 600).contains(button), at + QStringLiteral(": in sight"));
+                    const QRectF page(f.view->documentToViewport(f.view->pageRect(5).topLeft()),
+                                      f.view->documentToViewport(f.view->pageRect(5).bottomRight()));
+                    const bool room = page.width() < 700 || page.height() < 500 || page.height() > 601;
+                    check(!room || !button.intersects(page), at + QStringLiteral(": beside the page"));
+                    check(!room || page.width() > 700 || page.height() > 601
+                              || (rightToLeft ? button.right() <= page.left() : button.left() >= page.right()),
+                          at + QStringLiteral(": where the next one will be"));
+                }
+            }
+        }
+        {
+            Fixture f(single());
+            f.view->scrollToPage(5);
+            QObject::connect(f.view.get(), &DocumentViewport::addPageRequested, f.view.get(), [&] {
+                f.doc->addPage();
+                f.view->notifyDocumentStructureChanged(6);
+            });
+            const QPointF at = f.view->addPageButtonRect().center();
+            QWidget* canvas = CanvasWidget::of(f.view);
+            QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, at.toPoint());
+            check(f.view->isGestureActive(), "it slides to the new page");
+            f.atRest();
+            check(f.doc->pageCount() == 7 && f.page() == 6 && f.centred(), "a new page, and there it is");
+            check(!f.view->addPageButtonRect().isEmpty(), "with the button");
+        }
+        return true;
+    }
+
+    /// The button is where the pages are, in every frame of a gesture.
+    static bool testAddPageButtonMoves()
+    {
+        const CpuCanvas cpu;  // to look at the pictures
+        for (PageLayout layout : {PageLayout(), row(), single()}) {
+            Fixture f(layout);
+            f.view->setZoomLevel(0.5);
+            f.view->scrollToPage(5);
+            f.view->setPanOffset(f.view->pageRect(5).center() - QPointF(800, 600));
+            const QRectF button = f.view->addPageButtonRect();
+            check(QRectF(0, 0, 800, 600).contains(button), "in sight");
+            const QPoint ground = (button.center() + QPointF(13, 0)).toPoint();  // beside the plus
+            const auto shown = [&] { return CanvasWidget::of(f.view)->grab().toImage(); };
+            const auto colour = [&](const QImage& frame, QPoint at) {
+                return frame.pixelColor(at * frame.devicePixelRatio());
+            };
+            const QColor its = colour(shown(), ground);
+            check(its == QColor(60, 60, 60) || its == QColor(220, 220, 220), its.name());
+
+            const QPoint way(layout.flow == Flow::Down ? 0 : 60, layout.flow == Flow::Down ? 60 : 0);
+            f.view->beginPanGesture();
+            f.view->letPanTurnPages();
+            f.view->updatePanGesture(-QPointF(way) / f.view->zoomLevel());
+            const QPointF went = (f.view->panOffset() - f.shownPan()) * f.view->zoomLevel();
+            const QImage frame = shown();
+            check(colour(frame, ground + went.toPoint()) == its && colour(frame, ground) != its,
+                  layout.toString() + QStringLiteral(": a picture that is moved"));
+
+            // Drawn live
+            const qreal zoom = f.view->zoomLevel();
+            const QPointF pan = f.view->panOffset();
+            f.camera().showGesture(f.view->m_gesture.view);
+            const QPointF live = f.view->addPageButtonRect().center() - button.center();
+            check(QLineF(live, went).length() < 1.1, layout.toString() + QStringLiteral(": live"));
+            f.camera().setZoom(zoom);
+            f.camera().setPan(pan);
+            f.view->endPanGesture();
+            f.atRest();
+        }
         return true;
     }
 };

@@ -56,6 +56,7 @@
 #include <QScreen>         // For refresh rate in the perf HUD context
 #include <QElapsedTimer>
 #include <QFile>
+#include <QPointer>
 #include <QMimeData>      // For clipboard content type check (O2.4)
 #include <QDragEnterEvent> // Plan D2: cross-document page-transfer drops
 #include <QDragMoveEvent>
@@ -88,7 +89,7 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
     m_highlighter = std::make_unique<HighlighterController>(services(), objectHost(),
                                                             *m_objectTool, *m_links);
     // Space below the last page for the add-page button (see addPageBandHeight()).
-    m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + CanvasHost::kAddPageButtonSize);
+    m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + ADD_PAGE_BUTTON_SIZE);
 
     // R2: PDF tiles are rendered and cached app-wide; repaint when ours arrive.
     connect(&PdfTileCache::instance(), &PdfTileCache::tilesReady,
@@ -99,14 +100,12 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
-        updateAddPageButton();
     });
     connect(this, &DocumentViewport::panChanged, this,
             [this]() {
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
-        updateAddPageButton();
     });
     connect(this, &DocumentViewport::objectSelectionChanged,
             this, [this]() { m_textBoxes->syncTextBoxFormatBar(); });
@@ -427,9 +426,6 @@ void DocumentViewport::setDocument(Document* doc)
     emitScrollFractions();
     m_textBoxes->syncTextBoxFormatBar();
     m_links->syncLinkObjectBar();
-    // Paged and edgeless documents disagree about whether the button exists at
-    // all, so a document swap has to re-decide rather than just reposition.
-    updateAddPageButton();
 }
 
 // ===== PDF source warning banner =====
@@ -526,7 +522,7 @@ void DocumentViewport::setChangedElsewhere(bool changed)
 void DocumentViewport::readOnlyChanged()
 {
     m_readOnlyDismissed = false;
-    updateAddPageButton();
+    update();  // with or without the button for a new page
     refreshCursor();
     emit pdfWarningChanged();
     emit topBannerReserveChanged();
@@ -587,7 +583,6 @@ void DocumentViewport::setDarkMode(bool dark)
 
     m_textBoxes->setDarkMode(dark);
     m_links->setDarkMode(dark);
-    updateAddPageButton();
 
     // Trigger repaint
     update();
@@ -637,8 +632,6 @@ void DocumentViewport::setPageLayout(const PageLayout& layout)
     } else if (m_document && !m_document->isEdgeless()) {
         scrollToPage(page);
     }
-    // The button anchors to the last pages, which are elsewhere in another layout.
-    updateAddPageButton();
     update();
     emitScrollFractions();
     emit pageLayoutChanged();
@@ -673,7 +666,6 @@ void DocumentViewport::readingDirectionChanged()
     m_rightToLeft = m_document->rightToLeft;
     if (!m_document->isEdgeless()) {
         scrollToPage(m_currentPageIndex);
-        updateAddPageButton();
         emitScrollFractions();
         emit pageLayoutChanged();
     }
@@ -715,7 +707,6 @@ void DocumentViewport::checkPagesAcross()
     const QPointF at = documentToViewport(pageRect(page).topLeft());
     if (m_camera.setTwoAcross(m_camera.twoFitAcross(zoom))) {
         putPageBack(page, at);
-        updateAddPageButton();
         update();
         emit panChanged(m_camera.pan());
         emitScrollFractions();
@@ -780,10 +771,6 @@ void DocumentViewport::notifyDocumentStructureChanged(int firstChangedPage)
         clampPanOffset();  // the page it is on may be elsewhere
     }
     
-    // The last page moved, and the count may have crossed zero in either
-    // direction, so re-decide rather than just reposition.
-    updateAddPageButton();
-    
     // Trigger repaint to show new/removed pages
     update();
     
@@ -843,6 +830,7 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     // tool's and the next hover has to be free to claim it back.
     m_input.cancelOffPagePan();
     m_offPageHoverCursor = false;
+    m_addPageCursor = false;
     
     // Update cursor based on tool and page type
     refreshCursor();
@@ -1627,7 +1615,8 @@ qreal DocumentViewport::addPageBandHeight() const
 {
     // Returning zero when there is no affordance keeps the reserved space and
     // the button itself from ever disagreeing about whether they exist:
-    // syncAddPageButton() shows the button on exactly this condition. The
+    // addPageButtonRect() has the button on exactly this condition (one page at a
+    // time there is nothing to reserve, it finds a place of its own). The
     // camera divides the button's on-screen footprint by the zoom, so the band
     // fits the button at every zoom level.
     return m_camera.trailingBand();
@@ -1759,11 +1748,10 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
 
 // ===== Add-page affordance =====
 //
-// A round button anchored under the last page, so appending a page does not
-// require opening the page panel or having a keyboard attached. Built as a
-// viewport-owned child widget rather than painted canvas chrome, following
-// TextBoxFormatBar and LinkObjectBar: a widget receives its own clicks, so the
-// press pipeline, the per-tool dispatch and off-page pan arming are untouched.
+// A round button at the last page, so appending a page does not require opening the
+// page panel or having a keyboard attached. It is painted with the pages: a widget
+// had to be moved after them, and stood still while a gesture moved the page.
+// InputRouter has the presses.
 //
 // The viewport only asks for a page. MainWindow owns the append itself, since
 // that also has to mark the owning tab modified and refresh the page panel.
@@ -1776,31 +1764,89 @@ QRectF DocumentViewport::lastRowRect() const
     return m_camera.groupRect(m_camera.groupCount() - 1);
 }
 
-void DocumentViewport::updateAddPageButton()
+QRectF DocumentViewport::addPageButtonRect() const
 {
-    // Same predicate as the reserved band, so the button never appears without
-    // room to scroll to it and the band is never reserved for nothing.
-    const QRectF row = addPageBandHeight() > 0.0 && !isReadOnly() ? lastRowRect() : QRectF();
-    if (row.isEmpty()) {
-        m_host.setAddPageButton(QRect(), m_isDarkMode);
-        return;
+    const QRectF pages = lastRowRect();
+    if (pages.isEmpty() || isReadOnly()) {
+        return QRectF();
+    }
+    const bool single = m_camera.isSingle();
+    if (single && !m_camera.isTurning() && m_camera.group() != m_camera.groupCount() - 1) {
+        return QRectF();
     }
 
-    // Deliberately not clamped into the viewport the way placeFloatingBar()
-    // clamps the object bars: this button belongs to the document's end and
-    // should scroll away with it.
-    const int size = CanvasHost::kAddPageButtonSize;
-    if (m_camera.flowAxis() == Qt::Horizontal) {
-        const bool left = m_camera.isMirrored();
-        const QPointF side = documentToViewport(QPointF(left ? row.left() : row.right(), row.center().y()));
-        m_host.setAddPageButton(QRect(qRound(side.x()) + (left ? -ADD_PAGE_BUTTON_GAP - size : ADD_PAGE_BUTTON_GAP),
-                                      qRound(side.y()) - size / 2, size, size), m_isDarkMode);
+    // Deliberately not kept inside the view the way placeFloatingBar() keeps the
+    // object bars: this button belongs to the document's end and goes away with it.
+    constexpr qreal size = ADD_PAGE_BUTTON_SIZE;
+    const QRectF row(documentToViewport(pages.topLeft()), documentToViewport(pages.bottomRight()));
+    bool beside = m_camera.flowAxis() == Qt::Horizontal;
+    qreal gap = ADD_PAGE_BUTTON_GAP;
+    if (single && row.height() > height() + 0.5) {
+        beside = false;  // at the end of what is scrolled through
+    } else if (single) {
+        // Nothing to scroll to, so it has to be seen beside or below the page at
+        // rest. If there is no room at all, it lies on the page's edge.
+        constexpr qreal least = 4.0;
+        const qreal sideways = (width() - row.width()) / 2.0;
+        const qreal below = (height() - row.height()) / 2.0;
+        beside = sideways >= size + 2 * least || sideways >= below;
+        gap = qMin(gap, (beside ? sideways : below) - size - least);
+    }
+
+    QPointF at(row.center().x() - size / 2.0, row.bottom() + gap);
+    if (beside) {
+        at = QPointF(m_camera.isMirrored() ? row.left() - gap - size : row.right() + gap,
+                     row.center().y() - size / 2.0);
+    }
+    const qreal dpr = devicePixelRatioF();
+    return QRectF(std::round(at.x() * dpr) / dpr, std::round(at.y() * dpr) / dpr, size, size);
+}
+
+bool DocumentViewport::addPageButtonAt(QPointF viewportPos, qreal around) const
+{
+    const QRectF place = addPageButtonRect();
+    return !place.isEmpty()
+        && QLineF(place.center(), viewportPos).length() <= place.width() / 2.0 + around;
+}
+
+void DocumentViewport::contributeAddPageButton(OverlayList& overlays) const
+{
+    const QRectF place = addPageButtonRect();
+    if (!place.intersects(QRectF(rect()))) {
         return;
     }
-    const QPointF anchor = documentToViewport(QPointF(row.center().x(), row.bottom()));
-    m_host.setAddPageButton(QRect(qRound(anchor.x()) - size / 2,
-                                  qRound(anchor.y()) + ADD_PAGE_BUTTON_GAP,
-                                  size, size), m_isDarkMode);
+    // Looks like an ActionBarButton
+    QColor ground = m_isDarkMode ? QColor(60, 60, 60) : QColor(220, 220, 220);
+    if (m_addPageLook == ButtonLook::Pressed) {
+        ground = ground.darker(120);
+    } else if (m_addPageLook == ButtonLook::Hovered) {
+        ground = ground.lighter(110);
+    }
+    const QPointF middle = place.center();
+    overlays << Overlay::ellipse(middle, place.width() / 2.0, place.height() / 2.0, QPen(Qt::NoPen), ground);
+    const QPen plus(m_isDarkMode ? QColor(Qt::white) : QColor(40, 40, 40), 2.0, Qt::SolidLine, Qt::FlatCap);
+    constexpr qreal arm = 8.0;
+    overlays << Overlay::line(QLineF(middle - QPointF(arm, 0), middle + QPointF(arm, 0)), plus)
+             << Overlay::line(QLineF(middle - QPointF(0, arm), middle + QPointF(0, arm)), plus);
+}
+
+void DocumentViewport::setAddPageLook(ButtonLook look)
+{
+    if (m_addPageLook != look) {
+        m_addPageLook = look;
+        update();
+    }
+}
+
+void DocumentViewport::requestNewPage()
+{
+    const int groups = m_camera.groupCount();
+    const QPointer<DocumentViewport> self(this);
+    emit addPageRequested();
+    // One at a time, the new page would be out of sight
+    if (self && m_camera.isSingle() && m_camera.groupCount() > groups) {
+        turnPage(1);
+    }
 }
 
 // ===== Object Resize (Phase O3.1) =====
@@ -1862,6 +1908,7 @@ bool DocumentViewport::hostEvent(QEvent* event)
         case QEvent::Leave:
             m_pointerInViewport = false;
             m_eraserTool->pointerLeft();
+            setAddPageLook(ButtonLook::Rests);
             return true;
         case QEvent::TabletEnterProximity:
             m_pointerInViewport = true;
@@ -2250,7 +2297,6 @@ void DocumentViewport::resized(const QSize& oldSize)
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
-        updateAddPageButton();
         update();
         emitScrollFractions();
         return;
@@ -2288,7 +2334,6 @@ void DocumentViewport::resized(const QSize& oldSize)
     m_textBoxes->updateInlineTextEditorGeometry();
     m_textBoxes->updateTextBoxFormatBarGeometry();
     m_links->updateLinkObjectBarGeometry();
-    updateAddPageButton();
 }
 
 // ===== Qt input events =====
@@ -2348,6 +2393,22 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
 
     // The eraser cursor follows (Eraser tool only)
     m_eraserTool->hoverMoved(oldPos, viewportPos);
+
+    // The canvas draws this one, so the canvas has to say that it is a button.
+    const bool onButton = addPageButtonAt(viewportPos);
+    setAddPageLook(onButton ? ButtonLook::Hovered : ButtonLook::Rests);
+    if (onButton != m_addPageCursor) {
+        m_addPageCursor = onButton;
+        m_offPageHoverCursor = false;
+        if (onButton) {
+            m_host.setCanvasCursor(Qt::PointingHandCursor);
+        } else {
+            refreshCursor();
+        }
+    }
+    if (onButton) {
+        return;
+    }
 
     // Advertise the empty space around the pages as a pan target. This
     // takes precedence over the tool cursors while hovering there, and the
@@ -2974,8 +3035,40 @@ bool DocumentViewport::wheelTurns(PageTurner::Wheel& event)
         }
         return false;
     }
+    if (m_turner.padSetsOut(event)) {
+        stopCoasting();
+    }
+    const PageTurner::Pad pad = m_turner.pad(event);
+    if (pad == PageTurner::Pad::Grabs) {
+        if (startPan()) {
+            letPanTurnPages();
+            updatePanGesture(event.delta);
+        }
+        return true;
+    }
+    // Something else may have ended the gesture, or have the page
+    if (pad == PageTurner::Pad::Drags || pad == PageTurner::Pad::LetsGo) {
+        if (!isPanGestureActive() || m_gesture.coasting) {
+            return true;
+        }
+        if (pad == PageTurner::Pad::Drags) {
+            updatePanGesture(event.delta);
+        } else {
+            coastPanGesture(m_turner.padVelocity(event.ms));
+        }
+        return true;
+    }
+    if (pad == PageTurner::Pad::Waits || event.delta.isNull()) {
+        return true;
+    }
     if (m_gesture.isActive() && !m_gesture.coasting) {
         return true;  // a finger has the page
+    }
+    if (m_gesture.glide.active() && std::abs(event.steps) < 0.99) {
+        // The rest of a movement that has turned the page. Only another full step of
+        // a wheel is quicker than the slide.
+        m_turner.wheelWhileSliding(event.ms);
+        return true;
     }
     stopCoasting();
     const PageTurner::Move move = m_turner.wheel(event);

@@ -31,7 +31,7 @@ a **host**, either a widget or a Qt Quick item.
 | **InputRouter** | `source/viewport/InputRouter.{h,cpp}` | Turns mouse, tablet and touch events into `PointerEvent`s; tracks the pointer sequence, the stylus eraser end and the off-page pan |
 | **Fingers** | `FingerTracker`, `TouchGestures`, `PenNearby` (in `source/viewport/`) | `FingerTracker` works out which fingers are really down, with every correction for Android and iPadOS. `TouchGestures` makes pan, flick and pinch of them, and knows no platform |
 | **ViewportCamera** | `source/viewport/ViewportCamera.{h,cpp}` | Zoom, pan and page layout: document ↔ viewport ↔ page conversions, which pages are visible, binary-searched page lookups |
-| **PageTurner** | `source/viewport/PageTurner.{h,cpp}` | One page at a time: what a finger, a wheel or a key does to the page. Plain logic without a clock |
+| **PageTurner** | `source/viewport/PageTurner.{h,cpp}` | One page at a time: what a finger, a touchpad, a wheel or a key does to the page. Plain logic without a clock |
 | **Tool controllers** | `source/viewport/tools/` | Everything a tool does (table below) |
 | **CanvasScene** | `source/viewport/CanvasScene.h`, `CanvasContainer.h`, `CanvasOverlay.h` | What one frame shows, as plain data: the visible pages or tiles, their layers and objects, the live stroke, overlays, or a snapshot to blit |
 | **CanvasRenderer** | `source/viewport/CanvasRenderer.h`, `QPainterCanvasRenderer.{h,cpp}` | Draws a `CanvasScene`. The QPainter renderer is the CPU canvas; `gpu/GpuCanvasRenderer` is the GPU one |
@@ -78,7 +78,7 @@ For the new UI; until beta1 only in test and benchmark builds (`SPEEDYNOTE_QUICK
 
 | Piece (in `source/quick/`) | Does |
 |---|---|
-| `CanvasItem`, `CanvasView.qml` | The host, and its menu, question and new-page button |
+| `CanvasItem`, `CanvasView.qml` | The host, and its menu and question |
 | `QuickFrames` | One per window: when it draws. `CanvasPacer` decides that, not Qt, or the pen lags behind. The canvas is drawn in Qt Quick's own pass, below all items |
 | `QuickInput` | Decides what goes to a canvas and what to the UI on top of it, for the mouse, the pen and each finger on its own |
 | `QuickWindow` | The window. On Wayland there is a plain one behind it, which passes on keys, focus and closing |
@@ -120,6 +120,10 @@ ways:
 - **Tool overlays**, collected from the controllers slot by slot
   (`BelowSelection`, `Selection`, `Cursor`) in a fixed order, so the draw order
   never depends on which tool is current.
+
+The **button for a new page** is drawn here too, below the tools' overlays, so that it
+stays with the pages in every frame of a gesture. `addPageButtonRect()` says where it
+is, and `InputRouter` handles its presses.
 
 The renderer then draws the scene. Nothing in the scene build paints, and nothing
 in the renderer decides what to show.

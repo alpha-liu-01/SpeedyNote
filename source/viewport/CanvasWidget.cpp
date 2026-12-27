@@ -11,7 +11,6 @@
 #include "../ui/panels/InlineTextBoxEditor.h"
 #include "../ui/panels/LinkObjectBar.h"
 #include "../ui/panels/TextBoxFormatBar.h"
-#include "../ui/widgets/ActionBarButton.h"
 #include "../../markdown/qmarkdowntextedit.h"
 
 #include <QApplication>
@@ -22,8 +21,8 @@
 #include <QPaintEvent>
 #include <QPainter>
 #include <QTextCursor>
+#include <QToolTip>
 
-static_assert(CanvasHost::kAddPageButtonSize == ActionBarButton::BUTTON_SIZE);
 static_assert(CanvasLinkBar::kSlots == LinkObjectBar::NUM_SLOTS);
 
 namespace {
@@ -229,31 +228,6 @@ LinkObjectBar* CanvasWidget::linkBarWidget() const
     return m_linkBar ? m_linkBar->widget() : nullptr;
 }
 
-void CanvasWidget::setAddPageButton(const QRect& place, bool dark)
-{
-    if (place.isEmpty()) {
-        if (m_addPageButton) {
-            m_addPageButton->hide();
-        }
-        return;
-    }
-    if (!m_addPageButton) {
-        m_addPageButton = new ActionBarButton(this);
-        m_addPageButton->setIconName(QStringLiteral("addtab"));
-        m_addPageButton->setToolTip(text(QT_TRANSLATE_NOOP("DocumentViewport", "Add Page at End")));
-        connect(m_addPageButton, &ActionBarButton::clicked, m_viewport.get(),
-                &DocumentViewport::addPageRequested);
-        m_addPageButton->setDarkMode(dark);
-        m_addPageButton->hide();
-    }
-    m_addPageButton->setDarkMode(dark);
-    m_addPageButton->setGeometry(place);
-    if (m_addPageButton->isHidden()) {
-        m_addPageButton->show();
-        m_addPageButton->raise();
-    }
-}
-
 void CanvasWidget::showMenu(const CanvasMenu& menu, const QPoint& globalPos, bool dark)
 {
     QMenu shown(this);
@@ -394,6 +368,15 @@ bool CanvasWidget::event(QEvent* event)
                 return true;
             }
             break;
+        case QEvent::ToolTip: {
+            const auto* help = static_cast<QHelpEvent*>(event);
+            if (m_viewport && m_viewport->addPageButtonAt(help->pos())) {
+                QToolTip::showText(help->globalPos(),
+                                   text(QT_TRANSLATE_NOOP("DocumentViewport", "Add Page at End")), this);
+                return true;
+            }
+            break;
+        }
         default:
             break;
     }

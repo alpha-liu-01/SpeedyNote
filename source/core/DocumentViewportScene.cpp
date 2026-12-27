@@ -124,6 +124,7 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
 
     // Tool overlays, slot by slot (R1 Phase 4). Partial pen updates skip the
     // cursor slot: the eraser cursor is not part of a pen stroke's damage.
+    contributeAddPageButton(scene.viewportOverlays);
     using Slot = ToolController::OverlaySlot;
     const bool skipCursor = m_penTool->isDrawing() && scene.partial;
     for (Slot slot : {Slot::BelowSelection, Slot::Selection, Slot::Cursor}) {

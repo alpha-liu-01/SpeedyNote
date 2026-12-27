@@ -1,4 +1,10 @@
 # OpenGL / Mesa llvmpipe (LLVM 23.1.8, 256 bits) 4.6 (Compatibility Profile) Mesa 26.3.3, Qt 6.12.1
+f300af2b82b1ea9efabf add_page_down@1x
+04fcff5529dfcf3ef91a add_page_down@2x
+f4118ad3cf499349c922 add_page_row_from_right@1x
+dd234a94998e8d1075f6 add_page_row_from_right@2x
+ed79fd268f7e5c20dbc3 add_page_single@1x
+50033d622b119437d742 add_page_single@2x
 e1769c8f540949b5be22 edgeless@1x
 1ba4e1c006e6aa1d8b6e edgeless@2x
 e0280e6e521e73ce069b empty@1x
@@ -11,8 +17,8 @@ d310d427df3d13a8b3a1 gesture_pan@2x
 71eadf909a56e2bb91dd ink@2x
 31b018027b73bb06a5fd ink_125@1x
 86b0e6b96a56cad66066 ink_125@2x
-d473adb795e5c287b495 ink_30@1x
-50e3e7165905bd7c85db ink_30@2x
+8204beeca326a2f540a5 ink_30@1x
+32ac8fd913de3ffcb20a ink_30@2x
 7018f0df6952d250ba7d ink_900@1x
 f104e08e31d6cc6f4c38 ink_900@2x
 69d8d6af0296a67a1739 ink_other_size@1x
@@ -29,8 +35,8 @@ ecb17bd91af2db510be5 lasso_zoomed@1x
 4ea827e22b50bcda3feb layers@2x
 d0631f8a158e7b59c75e layers_other_size@1x
 6b2253c016a9954210f2 layers_other_size@2x
-d61c1d8aef4ec6a4c164 layers_two_pages@1x
-69d6fbf77e62e0075242 layers_two_pages@2x
+33c4eace90c54947b110 layers_two_pages@1x
+4d150b063d838924dd84 layers_two_pages@2x
 8070fea4c663180bf862 layout_cover@1x
 72cb972f02be8d5e8864 layout_cover@2x
 914eeaccec909f7375d5 layout_row@1x
@@ -123,10 +129,10 @@ c174c2030d70d662423e objects@1x
 c373043b43c31297af7a objects_160@2x
 b2b902a050271c02cc38 objects_300@1x
 56832036f24063c93429 objects_300@2x
-e888a5311881879af788 objects_40@1x
-81b0dfc4548883c1029c objects_40@2x
-7a3dda1cab8d5f33924c objects_large@1x
-a8275ab27cb9fa553949 objects_large@2x
+65722f46af93f2623866 objects_40@1x
+7161897fde7d5c166655 objects_40@2x
+77fdafcfa0d7bba0b9b6 objects_large@1x
+46c5d8952b191a3c6ed1 objects_large@2x
 5a97311c09afc7f510c0 objects_large_400@1x
 3ebe6fcff62526ebd924 objects_large_400@2x
 7261fcbc2bf27d079c16 objects_tiles@1x

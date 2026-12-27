@@ -150,6 +150,10 @@ private:
             {"layout_single_two", [] { return layoutScene({Flow::Single, Across::Two, true}, true, 0.45, 2); }},
             {"layout_turning", [] { return turningScene(false); }},
             {"layout_turning_from_right", [] { return turningScene(true); }},
+            // The button for a new page
+            {"add_page_down", [] { return addPageScene({Flow::Down, Across::Two, false}, false, false); }},
+            {"add_page_row_from_right", [] { return addPageScene({Flow::Sideways, Across::One, false}, true, true); }},
+            {"add_page_single", [] { return addPageScene({Flow::Single, Across::One, false}, false, true); }},
         };
     }
 
@@ -338,6 +342,14 @@ private:
     }
 
     /// A finger has the page and takes the next one along.
+    static QImage addPageScene(const PageLayout& layout, bool rightToLeft, bool dark)
+    {
+        Fixture f = arrangedFixture(layout, rightToLeft, 0.45, 5);
+        f.view->setDarkMode(dark);
+        const QPointF button = f.view->viewportToDocument(f.view->addPageButtonRect().center());
+        frame(*f.view, 0.45, button - QPointF(f.view->width() * 0.7, f.view->height() * 0.8) / 0.45);
+        return shot(*f.view);
+    }
     static QImage turningScene(bool rightToLeft)
     {
         Fixture f = arrangedFixture({Flow::Single, Across::One, false}, rightToLeft, 0.5, 1);

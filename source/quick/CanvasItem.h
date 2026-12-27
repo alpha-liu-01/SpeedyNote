@@ -30,8 +30,6 @@ class QRhiTexture;
 class CanvasItem : public QQuickItem, public CanvasHost {
     Q_OBJECT
     /// Where the button for a new page goes; empty: there is none.
-    Q_PROPERTY(QRectF addPagePlace READ addPagePlace NOTIFY addPageButtonChanged)
-    Q_PROPERTY(bool addPageDark READ addPageDark NOTIFY addPageButtonChanged)
 
 public:
     explicit CanvasItem(QQuickItem* parent = nullptr);
@@ -42,13 +40,10 @@ public:
 
     DocumentViewport& viewport() { return *m_viewport; }
 
-    QRectF addPagePlace() const { return m_addPagePlace; }
-    bool addPageDark() const { return m_addPageDark; }
 
     // The answers to menuRequested() and textRequested(). -1: none was chosen.
     Q_INVOKABLE void chooseFromMenu(int index);
     Q_INVOKABLE void answerText(const QString& text);
-    Q_INVOKABLE void addPage();
 
     /// The item for editing text, null until it was needed. For tests.
     QQuickItem* textEditorItem() const;
@@ -83,7 +78,6 @@ public:
     // Come with the new UI (beta1)
     CanvasFormatBar* formatBar() override { return nullptr; }
     CanvasLinkBar* linkBar() override { return nullptr; }
-    void setAddPageButton(const QRect& place, bool dark) override;
 
 signals:
     /// Finger, pen or mouse went down on it: menus should close.
@@ -91,7 +85,6 @@ signals:
     /// @p entries: maps with text (empty: a line) and enabled. @p at: on the canvas.
     void menuRequested(const QVariantList& entries, const QPointF& at, bool dark);
     void textRequested(const QString& title, const QString& label);
-    void addPageButtonChanged();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData& value) override;
@@ -136,8 +129,6 @@ private:
     CanvasMenu m_menu;                  ///< Open while it has entries
     std::function<void(const QString&)> m_textWanted;
     bool m_choosingImage = false;
-    QRectF m_addPagePlace;
-    bool m_addPageDark = false;
 
     std::unique_ptr<DocumentViewport> m_viewport;  ///< Last, it says goodbye to the others
 };

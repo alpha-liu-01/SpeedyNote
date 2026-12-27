@@ -9,6 +9,8 @@
 #include <QMap>
 #include <QThread>
 
+#include <utility>
+
 namespace {
 
 const QString kOrganization = QStringLiteral("SpeedyNote");
@@ -42,9 +44,9 @@ Settings& Settings::instance()
     return *settings;
 }
 
-void Settings::useFile(const QString& path)
+QString Settings::useFile(const QString& path)
 {
-    s_file = path;
+    return std::exchange(s_file, path);
 }
 
 bool Settings::contains(const QString& key)

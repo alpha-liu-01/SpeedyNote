@@ -98,8 +98,8 @@ public:
     }
 
     /// Keeps the settings in @p path instead, an INI file. For tests, which must not
-    /// touch the user's. Empty: back to the usual place.
-    static void useFile(const QString& path);
+    /// touch the user's. Empty: the usual place. @return what it was before.
+    static QString useFile(const QString& path);
 
     /// Writes to disk now instead of soon, for marks that must outlive a crash.
     static void sync();

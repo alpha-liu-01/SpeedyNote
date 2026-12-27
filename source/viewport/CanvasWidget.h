@@ -15,7 +15,6 @@
 
 #include <memory>
 
-class ActionBarButton;
 class DocumentViewport;
 class InlineTextBoxEditor;
 class LinkObjectBar;
@@ -49,7 +48,6 @@ public:
     InlineTextBoxEditor* textEditorWidget() const;
     TextBoxFormatBar* formatBarWidget() const;
     LinkObjectBar* linkBarWidget() const;
-    ActionBarButton* addPageButton() const { return m_addPageButton; }
 
     // ----- CanvasHost -----
     QSize canvasSize() const override { return size(); }
@@ -80,7 +78,6 @@ public:
     CanvasTextEditor* textEditor() override;
     CanvasFormatBar* formatBar() override;
     CanvasLinkBar* linkBar() override;
-    void setAddPageButton(const QRect& place, bool dark) override;
 
 protected:
     bool event(QEvent* event) override;
@@ -111,7 +108,6 @@ private:
 
     QPointer<QWidget> m_surface;
     QColor m_color{64, 64, 64};
-    ActionBarButton* m_addPageButton = nullptr;
     std::unique_ptr<Editor> m_editor;
     std::unique_ptr<FormatBar> m_formatBar;
     std::unique_ptr<LinkBar> m_linkBar;

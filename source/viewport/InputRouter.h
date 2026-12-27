@@ -231,6 +231,19 @@ private:
     bool m_isMiddleMousePanning = false;
     QPointF m_middleMouseLastPos;
 
+    // ----- The button for a new page -----
+    // The canvas draws it, so it is pressed here. What presses it doesn't reach the
+    // tools and moves nothing; only a finger that wanders off moves the page.
+    enum class ButtonBy { None, Mouse, Pen, Finger };
+    ButtonBy m_buttonBy = ButtonBy::None;
+    QPointF m_buttonDown;                          ///< Where the finger landed
+    static constexpr qreal BUTTON_SLOP_PX = 12.0;  ///< How far it may move and still click
+    /// @return true if @p pos is on the button.
+    bool pressButton(ButtonBy by, QPointF pos);
+    void moveOnButton(QPointF pos);
+    void leaveButton();
+    void releaseButton(bool clicked);
+
     // ----- Touch -----
     FingerTracker m_fingers;
     TouchGestures m_touchGestures;

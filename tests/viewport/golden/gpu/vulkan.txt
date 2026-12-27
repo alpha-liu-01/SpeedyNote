@@ -1,4 +1,10 @@
 # Vulkan / llvmpipe (LLVM 23.1.8, 256 bits), Qt 6.12.1
+e5375fec0e6350432432 add_page_down@1x
+69082e90649980b8a3b4 add_page_down@2x
+f8c8620f95c06ce7276a add_page_row_from_right@1x
+0df7821564a093472b58 add_page_row_from_right@2x
+22df473153873b3acc1e add_page_single@1x
+dcd1f30382e7ccc02e77 add_page_single@2x
 daf9955f9bdd95d76894 edgeless@1x
 cd85a6d7982d3d1e49b0 edgeless@2x
 e0280e6e521e73ce069b empty@1x
@@ -11,8 +17,8 @@ e0280e6e521e73ce069b empty@1x
 75410073f10e89bfe7f5 ink@2x
 01b51edc1c816a082c2a ink_125@1x
 9902790815cb973a6b6a ink_125@2x
-cbdad710e3827869763e ink_30@1x
-c33bf0d80e963b866cec ink_30@2x
+4da6e5d95b0940ed3e85 ink_30@1x
+55b67e4af8500f5bfa4c ink_30@2x
 dfdd0326f34c90b0ecdc ink_900@1x
 70e2bf31f5edb0a0bd40 ink_900@2x
 23331cd5843088a62a99 ink_other_size@1x
@@ -29,8 +35,8 @@ dfdd0326f34c90b0ecdc ink_replaced@1x
 42c6cacbea274b41f24e layers@2x
 f5d9e9a32d2bd5c0067e layers_other_size@1x
 f3b0878e2308fbeeb7a7 layers_other_size@2x
-f2adc04ed8d0058057c5 layers_two_pages@1x
-85bde4257ba1e63dfcf1 layers_two_pages@2x
+069e1fd605054fa01547 layers_two_pages@1x
+5870269f2a6636058f14 layers_two_pages@2x
 63d993c72e7cbacbf427 layout_cover@1x
 f245e5bc167ae04e24bf layout_cover@2x
 45f0b11d3e5f1f9fccd9 layout_row@1x
@@ -123,10 +129,10 @@ af66a58ed59f4dc00a69 object_selection@1x
 dc43a0149539510c2a17 objects_160@2x
 ac62faebfdfabf2338d5 objects_300@1x
 689433614fccb3daeef1 objects_300@2x
-075ec4b581807de06b8f objects_40@1x
-2552ddcb3edee87d683c objects_40@2x
-5c42bfd098cd13b118e3 objects_large@1x
-a8275ab27cb9fa553949 objects_large@2x
+5fb21c28f7dc768aaddd objects_40@1x
+9b556fe89e7ffef21826 objects_40@2x
+13102cee768291ef0d45 objects_large@1x
+fdeebacf1c92906704a8 objects_large@2x
 5a97311c09afc7f510c0 objects_large_400@1x
 3ebe6fcff62526ebd924 objects_large_400@2x
 d308bab7b17373dab4e1 objects_tiles@1x

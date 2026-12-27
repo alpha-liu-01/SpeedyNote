@@ -345,6 +345,9 @@ public:
      */
     bool isDarkMode() const { return m_isDarkMode; }
 
+    /// How the button for a new page looks (addPageButtonRect()).
+    enum class ButtonLook { Rests, Hovered, Pressed };
+
     /**
      * @brief Enable/disable PDF dark mode (lightness inversion on PDF backgrounds).
      *
@@ -866,8 +869,8 @@ public:
 
     /**
      * @brief Room reserved after the last page for the add-page button.
-     * @return Document-space length, or 0 when there is no button to reserve
-     *         for (no document, edgeless, no pages, or one page at a time).
+     * @return Document-space length, or 0 when there is nothing to reserve (no
+     *         document, edgeless, no pages, or one page at a time).
      *
      * Zoom-dependent: the band is the button's fixed on-screen footprint
      * converted to document units, so the button always fits inside it.
@@ -1402,8 +1405,16 @@ public:
      * its left partner when that page is the right half of a full row.
      */
     QRectF lastRowRect() const;
-    /// Show the button iff there is a paged document to append to, and place it.
-    void updateAddPageButton();
+    /**
+     * @brief Where the button for a new page is, in viewport coordinates.
+     *
+     * The canvas draws it together with the pages, so it is where they are in every
+     * frame of a gesture. Below the last row, or beside it if the pages follow each
+     * other sideways. One page at a time only with the last one.
+     * @return Empty if there is none: no pages, edgeless, read only.
+     */
+    QRectF addPageButtonRect() const;
+    void contributeAddPageButton(OverlayList& overlays) const;
 
     /**
      * @brief Position a floating control bar next to an anchor rect.
@@ -1830,6 +1841,13 @@ public slots:
     /// A wheel or touchpad where the pages don't follow each other downwards.
     /// @return true if it is done; else @p event.delta is what to scroll by.
     bool wheelTurns(PageTurner::Wheel& event);
+
+    // ----- The button for a new page (InputRouter) -----
+    /// @p around: pixels beside it that count too, for fingers.
+    bool addPageButtonAt(QPointF viewportPos, qreal around = 0.0) const;
+    void setAddPageLook(ButtonLook look);
+    /// It was clicked.
+    void requestNewPage();
 
     /// If the page is coasting, let it rest where it is now.
     void stopCoasting();
@@ -2310,8 +2328,11 @@ private:
     // ===== Object Selection (Phase O2) =====
     
     // ===== Add-page affordance =====
-    // Below the last page in paged mode, so appending a page does not require the
-    // page panel or a keyboard. The button is the host's.
+    // At the last page in paged mode, so appending a page does not require the
+    // page panel or a keyboard.
+    ButtonLook m_addPageLook = ButtonLook::Rests;
+    bool m_addPageCursor = false;  ///< The mouse is on it, and has the hand for it
+    static constexpr int ADD_PAGE_BUTTON_SIZE = 36;
     /// Clearance above and below the button, in viewport pixels. Also sizes the
     /// band reserved for it, so the two cannot drift apart.
     static constexpr int ADD_PAGE_BUTTON_GAP = 12;

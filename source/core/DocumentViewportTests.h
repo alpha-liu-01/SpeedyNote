@@ -5660,12 +5660,12 @@ public:
         viewport.setZoomLevel(1.0);
         viewport.setPageLayout(PageLayout::column());
 
-        if (!CanvasWidget::of(viewport).addPageButton() || CanvasWidget::of(viewport).addPageButton()->isHidden())
+        if (viewport.addPageButtonRect().isEmpty())
             return fail("a paged document did not get an add-page button");
 
         // ----- The reserved band -----
         const qreal footprint =
-            2 * DocumentViewport::ADD_PAGE_BUTTON_GAP + ActionBarButton::BUTTON_SIZE;
+            2 * DocumentViewport::ADD_PAGE_BUTTON_GAP + DocumentViewport::ADD_PAGE_BUTTON_SIZE;
         const qreal pagesBottom = viewport.pageRect(doc->pageCount() - 1).bottom();
         if (!close(viewport.totalContentSize().height(), pagesBottom + footprint))
             return fail("the band is missing from the scroll extent at 1.0 zoom");
@@ -5688,27 +5688,28 @@ public:
         const qreal viewHeight = viewport.height() / viewport.zoomLevel();
         viewport.setPanOffset(
             QPointF(0, viewport.totalContentSize().height() - viewHeight));
-        if (!viewport.rect().contains(CanvasWidget::of(viewport).addPageButton()->geometry()))
+        if (!QRectF(viewport.rect()).contains(viewport.addPageButtonRect()))
             return fail("the button is not fully visible at maximum scroll");
 
         // ----- Placement, single column -----
-        auto expectedGeometry = [&](const QRectF& row) {
+        auto expectedCentre = [&](const QRectF& row) {
             const QPointF anchor =
                 viewport.documentToViewport(QPointF(row.center().x(), row.bottom()));
-            const int size = ActionBarButton::BUTTON_SIZE;
-            return QRect(qRound(anchor.x()) - size / 2,
-                         qRound(anchor.y()) + DocumentViewport::ADD_PAGE_BUTTON_GAP,
-                         size, size);
+            const int size = DocumentViewport::ADD_PAGE_BUTTON_SIZE;
+            return QPointF(anchor.x(),
+                           anchor.y() + DocumentViewport::ADD_PAGE_BUTTON_GAP + size / 2);
+        };
+        auto isAt = [&](const QPointF& centre) {
+            return QLineF(viewport.addPageButtonRect().center(), centre).length() < 1.0;
         };
         const QRectF lastPage = viewport.pageRect(doc->pageCount() - 1);
-        if (CanvasWidget::of(viewport).addPageButton()->geometry() != expectedGeometry(lastPage))
+        if (!isAt(expectedCentre(lastPage)))
             return fail("single column did not centre the button on the last page");
 
         // ----- Placement, two column with an odd count -----
         // Page index 2 is even, so it sits alone and the row is just that page.
         viewport.setPageLayout(PageLayout::twoColumns());
-        if (CanvasWidget::of(viewport).addPageButton()->geometry()
-            != expectedGeometry(viewport.pageRect(2)))
+        if (!isAt(expectedCentre(viewport.pageRect(2))))
             return fail("a lone last page did not anchor the button to itself");
 
         // ----- Placement, two column with an even count -----
@@ -5716,47 +5717,75 @@ public:
         doc->addPage();
         viewport.notifyDocumentStructureChanged(3);  // appended: relayout one row
         const QRectF spread = viewport.pageRect(2).united(viewport.pageRect(3));
-        if (CanvasWidget::of(viewport).addPageButton()->geometry() != expectedGeometry(spread))
+        if (!isAt(expectedCentre(spread)))
             return fail("a full last row did not centre the button on the spread");
-        if (CanvasWidget::of(viewport).addPageButton()->geometry()
-            == expectedGeometry(viewport.pageRect(3)))
+        if (isAt(expectedCentre(viewport.pageRect(3))))
             return fail("the button anchored to the right page instead of the row");
 
-        // ----- Stylus hover pass-through -----
-        // Hover moves over the button reach the canvas by propagation, and have
-        // to be left unhandled rather than treated as a canvas interaction.
-        if (!CanvasWidget::of(viewport).uiAt(
-                QRectF(CanvasWidget::of(viewport).addPageButton()->geometry()).center()))
-            return fail("the button area was not excluded from canvas input");
-
-        // ----- The request reaches the signal -----
+        // ----- The mouse -----
         QSignalSpy requested(&viewport, &DocumentViewport::addPageRequested);
-        ActionBarButton* button = CanvasWidget::of(viewport).addPageButton();
-        const QPointF centre(button->width() / 2.0, button->height() / 2.0);
-        QMouseEvent press(QEvent::MouseButtonPress, centre, centre,
-                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-        QMouseEvent release(QEvent::MouseButtonRelease, centre, centre,
-                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(button, &press);
-
-        // ----- The press must not leak into the canvas -----
-        // sendEvent() runs Qt's mouse propagation loop, so an unaccepted press
-        // climbs to DocumentViewport and is run as a canvas gesture. The button
-        // sits below the last page, where that arms an off-page pan whose flags
-        // then swallow the pen release that would complete the click. Checked
-        // between the press and the release, because the leaked release would
-        // balance the leaked press and hide the problem.
+        QWidget* canvas = CanvasWidget::of(&viewport);
+        const QPointF centre = viewport.addPageButtonRect().center();
+        const QPointF beside = centre + QPointF(60, 0);
+        const auto mouse = [&](QEvent::Type type, const QPointF& pos, bool down) {
+            QMouseEvent ev(type, pos, pos, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                           down ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(canvas, &ev);
+        };
+        mouse(QEvent::MouseMove, centre, false);
+        if (canvas->cursor().shape() != Qt::PointingHandCursor)
+            return fail("the button does not look like one to the mouse");
+        mouse(QEvent::MouseMove, beside, false);
+        if (canvas->cursor().shape() == Qt::PointingHandCursor)
+            return fail("the hand stayed beside the button");
+        mouse(QEvent::MouseButtonPress, centre, true);
+        // Below the last page a press that got through would arm an off-page pan
         if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a press on the button started a canvas gesture");
-
-        QApplication::sendEvent(button, &release);
+        if (viewport.m_addPageLook != DocumentViewport::ButtonLook::Pressed)
+            return fail("a pressed button does not show it");
+        mouse(QEvent::MouseButtonRelease, centre, false);
         if (requested.count() != 1)
             return fail("clicking the button did not request a page");
-        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
-            return fail("a release on the button started a canvas gesture");
+        mouse(QEvent::MouseButtonPress, centre, true);
+        mouse(QEvent::MouseMove, beside, true);
+        mouse(QEvent::MouseButtonRelease, beside, false);
+        if (requested.count() != 1)
+            return fail("a click that ended beside the button requested a page");
+        if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed
+            || viewport.isGestureActive())
+            return fail("a drag off the button started a canvas gesture");
+
+        // ----- A finger, also where fingers may not move the view -----
+        const auto tap = [&](QPointF way) {
+            viewport.m_input.m_touchCooldownActive = false;
+            const auto finger = [&](TouchFrame::Kind kind, TouchFrame::State state, const QPointF& pos) {
+                TouchFrame frame;
+                frame.kind = kind;
+                frame.points.append({0, state, pos, 1.0});
+                viewport.m_input.touch(frame);
+            };
+            finger(TouchFrame::Begin, TouchFrame::Pressed, centre);
+            finger(TouchFrame::Update, TouchFrame::Updated, centre + way);
+            const bool moves = viewport.isPanGestureActive();
+            finger(TouchFrame::End, TouchFrame::Released, centre + way);
+            viewport.endPanGesture();
+            return moves;
+        };
+        const QPointF before = viewport.panOffset();
+        for (TouchGestureMode mode : {TouchGestureMode::Disabled, TouchGestureMode::Full}) {
+            viewport.setTouchGestureMode(mode);
+            requested.clear();
+            if (tap({3, 2}) || requested.count() != 1)
+                return fail("a tap on the button did not request a page");
+            if (tap({0, 80}) != (mode == TouchGestureMode::Full) || requested.count() != 1)
+                return fail("a finger that moved on from the button did not move the page");
+            viewport.setPanOffset(before);
+        }
+        requested.clear();
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        // ----- A stylus reaches the button without the canvas involved -----
+        // ----- The pen -----
         const QPointingDevice* pen = QPointingDevice::primaryPointingDevice();
         QTabletEvent penPress(QEvent::TabletPress, pen, centre, centre,
                               1.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
@@ -5764,12 +5793,17 @@ public:
         QTabletEvent penRelease(QEvent::TabletRelease, pen, centre, centre,
                                 0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
                                 Qt::LeftButton, Qt::NoButton);
-        QApplication::sendEvent(button, &penPress);
+        QApplication::sendEvent(canvas, &penPress);
         if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a stylus press on the button started a canvas gesture");
-        QApplication::sendEvent(button, &penRelease);
-        if (requested.count() != 2)
+        QApplication::sendEvent(canvas, &penRelease);
+        if (requested.count() != 1)
             return fail("a stylus press on the button did not request a page");
+        // Windows may click with the mouse for the same tap
+        mouse(QEvent::MouseButtonPress, centre, true);
+        mouse(QEvent::MouseButtonRelease, centre, false);
+        if (requested.count() != 1)
+            return fail("one tap of the pen requested two pages");
 
         // ----- A stale armed pan cannot deafen the stylus -----
         // An unbalanced mouse press leaves this state behind, and the router's
@@ -5799,18 +5833,18 @@ public:
         // ----- Documents with nothing to append to -----
         auto edgeless = Document::createNew("Edgeless", Document::Mode::Edgeless);
         viewport.setDocument(edgeless.get());
-        if (!CanvasWidget::of(viewport).addPageButton()->isHidden())
+        if (!viewport.addPageButtonRect().isEmpty())
             return fail("an edgeless document showed the add-page button");
         if (viewport.addPageBandHeight() != 0.0)
             return fail("an edgeless document reserved a band");
 
         Document pageless;
         viewport.setDocument(&pageless);
-        if (!CanvasWidget::of(viewport).addPageButton()->isHidden())
+        if (!viewport.addPageButtonRect().isEmpty())
             return fail("a document with no pages showed the add-page button");
 
         viewport.setDocument(nullptr);
-        if (!CanvasWidget::of(viewport).addPageButton()->isHidden())
+        if (!viewport.addPageButtonRect().isEmpty())
             return fail("a viewport with no document showed the add-page button");
 
         CanvasWidget::of(viewport).hide();
@@ -5821,12 +5855,9 @@ public:
     /**
      * @brief Pointer input over a viewport child belongs to that child.
      *
-     * pointerOverViewportWidget() used to name individual widgets one by one,
-     * which is how the add-page button ended up left out. A press there is
-     * especially damaging because the button sits in the band below the last
-     * page, so falling through to the canvas arms an off-page pan, and for a
-     * stylus the canvas accepting the event is what suppresses the mouse event
-     * the button needs.
+     * A press that falls through to the canvas draws, or arms an off-page pan, and
+     * for a stylus the canvas accepting the event is what suppresses the mouse
+     * event the child needs.
      *
      * The events go straight to the viewport rather than through the widget
      * tree on purpose: that is the propagated event, the one that only reaches
@@ -5854,19 +5885,18 @@ public:
         viewport.setPageLayout(PageLayout::column());
         viewport.setCurrentTool(ToolType::Pen);
 
-        // Scroll to the very bottom so the add-page band, and the button in it,
-        // are on screen.
+        // At the very bottom, with something of the UI below the last page
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
-        ActionBarButton* addPage = CanvasWidget::of(viewport).addPageButton();
-        if (!addPage || addPage->isHidden())
-            return fail("a paged document did not show the add-page button");
-        if (!viewport.rect().contains(addPage->geometry()))
-            return fail("the add-page button did not land inside the viewport");
+        QWidget* overlay = new QWidget(CanvasWidget::of(&viewport));
+        overlay->setAutoFillBackground(true);
+        overlay->setPalette(QPalette(Qt::red));
+        overlay->setGeometry(200, 640, 40, 40);
+        overlay->show();
 
         // ----- The overlay hit test -----
-        const QPointF overlayCentre = QRectF(addPage->geometry()).center();
+        const QPointF overlayCentre = QRectF(overlay->geometry()).center();
         if (!CanvasWidget::of(viewport).uiAt(overlayCentre))
-            return fail("the add-page button was not excluded from canvas input");
+            return fail("the overlay was not excluded from canvas input");
         if (CanvasWidget::of(viewport).uiAt(QPointF(450, 40)))
             return fail("bare canvas was treated as an overlay");
         // childAt() has to recurse, so check a nested child too. The inline
@@ -5941,7 +5971,7 @@ public:
             return fail("a press on the page did not start a gesture");
 
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
-        const QPointF overOverlay = QRectF(addPage->geometry()).center();
+        const QPointF overOverlay = QRectF(overlay->geometry()).center();
         QMouseEvent drawMove(QEvent::MouseMove, overOverlay, overOverlay,
                              Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(CanvasWidget::of(&viewport), &drawMove);
@@ -5990,19 +6020,17 @@ public:
         viewport.setZoomLevel(1.0);
         viewport.setPageLayout(PageLayout::column());
 
-        // The add-page button stands in for all five overlays: it is the one
-        // that needs no selection to appear.
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
-        ActionBarButton* addPage = CanvasWidget::of(viewport).addPageButton();
-        if (!addPage || addPage->isHidden())
-            return fail("a paged document did not show the add-page button");
-        if (!viewport.rect().contains(addPage->geometry()))
-            return fail("the add-page button did not land inside the viewport");
+        QWidget* overlay = new QWidget(CanvasWidget::of(&viewport));
+        overlay->setAutoFillBackground(true);
+        overlay->setPalette(QPalette(Qt::red));
+        overlay->setGeometry(200, 440, 40, 40);
+        overlay->show();
 
         const QImage shown = viewport.grabOpaqueViewport().toImage();
-        addPage->hide();
+        overlay->hide();
         const QImage hidden = viewport.grabOpaqueViewport().toImage();
-        addPage->show();
+        overlay->show();
 
         if (shown.isNull() || hidden.isNull())
             return fail("the snapshot came back null");
@@ -6013,11 +6041,11 @@ public:
         // button has to actually be painting something at that spot, which
         // grab() shows because it always includes children.
         const QImage grabbedShown = CanvasWidget::of(viewport).grab().toImage();
-        addPage->hide();
+        overlay->hide();
         const QImage grabbedHidden = CanvasWidget::of(viewport).grab().toImage();
-        addPage->show();
+        overlay->show();
         if (grabbedShown == grabbedHidden)
-            return fail("the add-page button painted nothing to exclude");
+            return fail("the overlay painted nothing to exclude");
 
         CanvasWidget::of(viewport).hide();
         printf("PASSED\n");

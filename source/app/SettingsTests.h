@@ -34,12 +34,12 @@ public:
             file.write(content);
         }
         file.close();
-        Settings::useFile(path());
+        m_before = Settings::useFile(path());
         ToolState::instance().load();
     }
     ~SettingsFile()
     {
-        Settings::useFile(QString());
+        Settings::useFile(m_before);
         ToolState::instance().load();
     }
 
@@ -173,6 +173,7 @@ minStrokeWidth=0.8
 
 private:
     QTemporaryDir m_folder;
+    QString m_before;
 };
 
 /// What these tests share

@@ -206,9 +206,4 @@ public:
     virtual CanvasTextEditor* textEditor() = 0;
     virtual CanvasFormatBar* formatBar() = 0;
     virtual CanvasLinkBar* linkBar() = 0;
-
-    /// The button for a new page at the end, below the last one. An empty @p place
-    /// hides it. Pressed, it emits DocumentViewport::addPageRequested().
-    virtual void setAddPageButton(const QRect& place, bool dark) = 0;
-    static constexpr int kAddPageButtonSize = 36;
 };
