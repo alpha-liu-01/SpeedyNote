@@ -56,6 +56,7 @@ public class SpeedyNoteActivity extends QtActivity {
     
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
+        setTheme(R.style.SpeedyNote);  // no longer the start screen
         super.onCreate(savedInstanceState);
         sInstance = this;
     }
@@ -85,6 +86,14 @@ public class SpeedyNoteActivity extends QtActivity {
         boolean isDark = (nightMode == Configuration.UI_MODE_NIGHT_YES);
         Log.d(TAG, "isDarkMode: " + isDark + " (uiMode=" + config.uiMode + ")");
         return isDark;
+    }
+    
+    /** Puts the app in the background, as Home does. Called from C++ (AndroidServices). */
+    public static void toBackground() {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+        }
     }
     
     /**
@@ -144,12 +153,7 @@ public class SpeedyNoteActivity extends QtActivity {
      */
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        // Detect eraser tool type before Qt processes the event
-        // Only check for stylus events (optimization: skip finger events)
-        int toolType = event.getToolType(0);
-        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
-            sEraserToolActive = (toolType == MotionEvent.TOOL_TYPE_ERASER);
-        }
+        noteEraser(event);
         
         // ===== Track native touch count for gesture reliability =====
         // Qt's touch tracking can become corrupted after sleep/wake.
@@ -189,6 +193,21 @@ public class SpeedyNoteActivity extends QtActivity {
             }
         }
         return super.dispatchTouchEvent(event);
+    }
+    
+    /** The pen hovers: its eraser end shows a cursor before it touches. */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        noteEraser(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+    
+    /** Which end of the pen it is, before Qt gets the event. Fingers don't change it. */
+    private static void noteEraser(MotionEvent event) {
+        int toolType = event.getToolType(0);
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+            sEraserToolActive = (toolType == MotionEvent.TOOL_TYPE_ERASER);
+        }
     }
     
     @Override

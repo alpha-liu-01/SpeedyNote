@@ -9,7 +9,7 @@
  * - Dark mode detection
  * - System palette/font application
  *
- * @see source/Main.cpp (Android equivalents: isAndroidDarkMode, applyAndroidPalette, etc.)
+ * Used through IOSServices.
  */
 
 #include <QtGlobal>

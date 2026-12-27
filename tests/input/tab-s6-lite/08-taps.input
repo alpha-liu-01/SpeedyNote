@@ -76,25 +76,25 @@ view 1143,532 pan -163.5,2414 zoom 1
 2731.352 touch begin at=8435 native=1,0 1:pressed:694.286,216.857:0.075
 = view pan -162.929 2414.571 1.000000
 2739.454 touch update at=8442 native=1,1 1:updated:694.286,217.429:0.14
-= view pan -162.929 2414.000 1.000000
+= view pan -162.929 2413.999 1.000000
 2746.661 touch update at=8450 native=1,0 1:updated:694.286,217.429:0.195
 2754.956 touch update at=8458 native=1,1 1:updated:694.286,218:0.245
-= view pan -162.929 2413.429 1.000000
+= view pan -162.929 2413.428 1.000000
 2762.839 touch update at=8466 native=1,1 1:updated:694.286,218.571:0.285
 = view pan -162.929 2412.857 1.000000
 2771.336 touch update at=8475 native=1,0 1:updated:694.286,218.571:0.32
 2779.701 touch update at=8483 native=1,1 1:updated:694.286,219.714:0.355
 = view pan -162.929 2411.714 1.000000
 2787.737 touch update at=8491 native=1,1 1:updated:694.286,220.286:0.385
-= view pan -162.929 2411.143 1.000000
+= view pan -162.929 2411.142 1.000000
 2795.807 touch update at=8499 native=1,1 1:updated:693.714,219.714:0.41
 = view pan -162.357 2411.714 1.000000
 2804.538 touch update at=8508 native=1,0 1:updated:693.143,219.143:0.43
-= view pan -161.786 2412.286 1.000000
+= view pan -161.786 2412.285 1.000000
 2813.797 touch end at=8517 native=0,1 1:released:693.143,219.143:0
-= view rest -161.786 2412.286 1.000000
+= view rest -161.786 2412.285 1.000000
 4116.936 touch begin at=9820 native=1,1 1:pressed:682.857,206.571:0.075
-= view pan -161.786 2412.286 1.000000
+= view pan -161.786 2412.285 1.000000
 4123.478 touch update at=9827 native=1,0 1:updated:682.857,206.571:0.14
 4131.046 touch update at=9835 native=1,0 1:updated:682.857,206.571:0.195
 4139.86 touch update at=9843 native=1,1 1:updated:682.857,206.571:0.245
@@ -103,28 +103,28 @@ view 1143,532 pan -163.5,2414 zoom 1
 4164.963 touch update at=9868 native=1,1 1:updated:682.857,206.571:0.355
 4173.014 touch update at=9877 native=1,1 1:updated:682.857,206.571:0.385
 4182.379 touch end at=9886 native=0,0 1:released:682.857,206.571:0
-= view rest -161.786 2412.286 1.000000
+= view rest -161.786 2412.285 1.000000
 4300.383 touch begin at=10003 native=1,1 1:pressed:682.857,196.857:0.11
-= view pan -161.786 2412.286 1.000000
+= view pan -161.786 2412.285 1.000000
 4308.097 touch update at=10011 native=1,1 1:updated:682.857,196.857:0.17
 4315.41 touch update at=10019 native=1,0 1:updated:682.857,196.857:0.22
 4324.081 touch update at=10028 native=1,0 1:updated:682.857,196.857:0.265
 4331.62 touch update at=10035 native=1,0 1:updated:682.857,197.429:0.305
-= view pan -161.786 2411.714 1.000000
+= view pan -161.786 2411.713 1.000000
 4339.897 touch update at=10043 native=1,1 1:updated:683.429,198.571:0.34
-= view pan -162.357 2410.571 1.000000
+= view pan -162.358 2410.571 1.000000
 4348.316 touch update at=10052 native=1,0 1:updated:683.429,199.143:0.37
-= view pan -162.357 2410.000 1.000000
+= view pan -162.358 2409.999 1.000000
 4358.606 touch end at=10062 native=0,0 1:released:683.429,199.143:0
-= view coast -162.357 2410.000 1.000000
+= view coast -162.358 2409.999 1.000000
 4467.027 touch begin at=10170 native=1,1 1:pressed:685.143,198:0.115
-= view pan -162.690 2408.667 1.000000
+= view pan -162.692 2408.665 1.000000
 4472.797 touch update at=10176 native=1,1 1:updated:685.143,198:0.175
 4482.213 touch update at=10186 native=1,0 1:updated:685.143,198:0.225
 4490.986 touch end at=10195 native=0,1 1:released:685.143,198:0
-= view rest -162.690 2408.667 1.000000
+= view rest -162.692 2408.665 1.000000
 4918.43 touch begin at=10622 native=1,0 1:pressed:697.714,206.571:0.075
-= view pan -162.690 2408.667 1.000000
+= view pan -162.692 2408.665 1.000000
 4924.802 touch update at=10628 native=1,1 1:updated:697.714,206.571:0.14
 4932.776 touch update at=10636 native=1,1 1:updated:697.714,206.571:0.195
 4941.19 touch update at=10644 native=1,1 1:updated:697.714,206.571:0.245
@@ -132,9 +132,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 4957.604 touch update at=10661 native=1,0 1:updated:697.714,206.571:0.32
 4966.068 touch update at=10670 native=1,1 1:updated:697.714,206.571:0.355
 4976.259 touch end at=10679 native=0,1 1:released:697.714,206.571:0
-= view rest -162.690 2408.667 1.000000
+= view rest -162.692 2408.665 1.000000
 5076.259 touch begin at=10779 native=1,1 1:pressed:696.571,203.714:0.125
-= view pan -162.690 2408.667 1.000000
+= view pan -162.692 2408.665 1.000000
 5084.142 touch update at=10787 native=1,1 1:updated:696.571,203.714:0.18
 5091.142 touch update at=10795 native=1,0 1:updated:696.571,203.714:0.23
 5099.88 touch update at=10803 native=1,1 1:updated:696.571,203.714:0.275
@@ -143,9 +143,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 5124.395 touch update at=10828 native=1,0 1:updated:696.571,203.714:0.38
 5132.791 touch update at=10836 native=1,1 1:updated:696.571,203.714:0.405
 5141.638 touch end at=10845 native=0,1 1:released:696.571,203.714:0
-= view rest -162.690 2408.667 1.000000
+= view rest -162.692 2408.665 1.000000
 5585.886 touch begin at=11289 native=1,1 1:pressed:702.857,195.714:0.075
-= view pan -162.690 2408.667 1.000000
+= view pan -162.692 2408.665 1.000000
 5593.722 touch update at=11297 native=1,2 1:updated:702.857,195.714:0.14
 5600.246 touch update at=11304 native=1,0 1:updated:702.857,195.714:0.195
 5608.559 touch update at=11312 native=1,0 1:updated:702.857,195.714:0.245
@@ -153,9 +153,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 5624.928 touch update at=11328 native=1,1 1:updated:702.857,195.714:0.32
 5633.396 touch update at=11337 native=1,0 1:updated:702.857,195.714:0.355
 5642.847 touch end at=11346 native=0,1 1:released:702.857,195.714:0
-= view rest -162.690 2408.667 1.000000
+= view rest -162.692 2408.665 1.000000
 5735.833 touch begin at=11439 native=1,2 1:pressed:704,188.286:0.135
-= view pan -162.690 2408.667 1.000000
+= view pan -162.692 2408.665 1.000000
 5743.087 touch update at=11447 native=1,1 1:updated:704,188.286:0.19
 5752.045 touch update at=11455 native=1,1 1:updated:704,188.286:0.24
 5758.747 touch update at=11462 native=1,1 1:updated:704,188.286:0.285
@@ -164,20 +164,20 @@ view 1143,532 pan -163.5,2414 zoom 1
 5783.818 touch update at=11487 native=1,1 1:updated:704,188.286:0.385
 5791.932 touch update at=11495 native=1,1 1:updated:704,188.286:0.41
 5800.895 touch end at=11504 native=0,1 1:released:704,188.286:0
-= view rest -162.690 2408.667 1.000000
+= view rest -162.692 2408.665 1.000000
 6880.007 touch begin at=12583 native=1,1 1:pressed:627.429,252.857:0.075
-= view pan -162.690 2408.667 1.000000
+= view pan -162.692 2408.665 1.000000
 6886.163 touch update at=12590 native=1,0 1:updated:627.429,252.857:0.14
 6893.55 touch update at=12597 native=1,0 1:updated:627.429,252.857:0.195
 6902.144 touch update at=12606 native=1,0 1:updated:627.429,252.857:0.245
 6919.145 touch update at=12623 native=1,1 1:updated:627.429,252.857:0.285
 6926.964 touch update at=12630 native=1,1 1:updated:627.429,252.857:0.32
 6929.317 touch update at=12631 native=2,2,627.429,280.857,733.714,140.857 1:stationary:627.429,252.857:0.32 2:pressed:733.714,112.857:0.075
-= view zoom -162.690 2408.667 1.000000
+= view zoom -162.692 2408.665 1.000000
 6935.714 touch update at=12639 native=2,1,628,279.714,733.714,140.857 1:updated:628,251.714:0.355 2:updated:733.714,112.857:0.14
-= view zoom -162.976 2409.239 1.000000
+= view zoom -162.977 2409.236 1.000000
 6943.506 touch update at=12647 native=1,0 1:released:628,251.714:0 2:stationary:733.714,112.857:0.195
-= view pan -162.976 2409.239 1.000000
+= view pan -162.977 2409.236 1.000000
 6945.092 touch update at=12648 native=1,1 2:updated:733.714,112.857:0.195
 6952.039 touch update at=12656 native=1,1 2:updated:733.714,112.857:0.245
 6960.072 touch update at=12664 native=1,0 2:updated:733.714,112.857:0.285
@@ -188,9 +188,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7001.812 touch update at=12705 native=1,1 2:updated:733.714,112.857:0.43
 7011.115 touch update at=12715 native=1,0 2:updated:733.714,112.857:0.45
 7019.144 touch end at=12723 native=0,1 2:released:733.714,112.857:0
-= view rest -162.976 2409.239 1.000000
+= view rest -162.977 2409.236 1.000000
 7052.601 touch begin at=12756 native=1,1 1:pressed:640.571,242:0.115
-= view pan -162.976 2409.239 1.000000
+= view pan -162.977 2409.236 1.000000
 7061.075 touch update at=12765 native=1,1 1:updated:640.571,242:0.175
 7070.401 touch update at=12773 native=1,1 1:updated:640.571,242:0.225
 7077.139 touch update at=12781 native=1,1 1:updated:640.571,242:0.27
@@ -199,15 +199,14 @@ view 1143,532 pan -163.5,2414 zoom 1
 7101.933 touch update at=12805 native=1,1 1:updated:640.571,242:0.375
 7110.781 touch update at=12814 native=1,1 1:updated:640.571,242:0.4
 7119.079 touch update at=12823 native=1,1 1:updated:640.571,241.429:0.425
-= view pan -162.976 2409.810 1.000000
+= view pan -162.977 2409.807 1.000000
 7127.805 touch update at=12831 native=2,1,641.143,268.286,744,131.143 1:updated:641.143,240.286:0.445
-= view zoom -162.976 2409.810 1.000000
+= view zoom -162.977 2409.807 1.000000
 7128.182 touch update at=12831 native=2,1,641.143,268.286,744,131.143 1:stationary:641.143,240.286:0.445 2:pressed:744,103.143:0.13
-= view zoom -162.976 2437.810 1.000000
 7136.601 touch update at=12840 native=2,1,642.286,267.143,744,131.143 1:updated:642.286,239.143:0.46 2:updated:744,103.143:0.185
-= view zoom -163.547 2438.382 1.000000
+= view zoom -163.549 2410.379 1.000000
 7143.571 touch update at=12847 native=1,1 1:released:642.286,239.143:0 2:stationary:744,103.143:0.235
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7144.152 touch update at=12847 native=1,1 2:updated:744,103.143:0.235
 7152.139 touch update at=12856 native=1,0 2:updated:744,103.143:0.28
 7160.256 touch update at=12864 native=1,0 2:updated:744,103.143:0.32
@@ -217,9 +216,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7193.708 touch update at=12897 native=1,1 2:updated:744,103.143:0.43
 7202.878 touch update at=12906 native=1,1 2:updated:744,103.143:0.45
 7210.732 touch end at=12914 native=0,1 2:released:744,103.143:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7245.789 touch begin at=12949 native=1,1 1:pressed:642.857,237.429:0.145
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7253.373 touch update at=12957 native=1,0 1:updated:642.857,237.429:0.2
 7261.585 touch update at=12965 native=1,0 1:updated:642.857,237.429:0.25
 7269.186 touch update at=12973 native=1,1 1:updated:642.857,237.429:0.29
@@ -229,9 +228,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7302.551 touch update at=13006 native=1,0 1:updated:642.857,237.429:0.41
 7310.876 touch update at=13014 native=1,1 1:updated:642.857,237.429:0.43
 7319.522 touch end at=13023 native=0,0 1:released:642.857,237.429:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7336.133 touch begin at=13040 native=1,1 1:pressed:753.143,100.857:0.415
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7344.016 touch update at=13047 native=1,1 1:updated:753.143,100.857:0.435
 7352.373 touch update at=13056 native=1,0 1:updated:753.143,100.857:0.455
 7360.684 touch update at=13064 native=1,1 1:updated:753.143,100.857:0.47
@@ -241,9 +240,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7393.896 touch update at=13097 native=1,1 1:updated:753.143,100.857:0.515
 7403.248 touch update at=13107 native=1,0 1:updated:753.143,100.857:0.525
 7411.035 touch end at=13114 native=0,1 1:released:753.143,100.857:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7436.349 touch begin at=13140 native=1,0 1:pressed:642.286,232.286:0.375
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7444.184 touch update at=13148 native=1,1 1:updated:642.286,232.286:0.4
 7452.852 touch update at=13156 native=1,1 1:updated:642.286,232.286:0.425
 7461.037 touch update at=13165 native=1,1 1:updated:642.286,232.286:0.445
@@ -253,9 +252,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7494.191 touch update at=13198 native=1,0 1:updated:642.286,232.286:0.5
 7502.782 touch update at=13206 native=1,1 1:updated:642.286,232.286:0.51
 7511.358 touch end at=13214 native=0,1 1:released:642.286,232.286:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7528.467 touch begin at=13232 native=1,1 1:pressed:757.143,98.571:0.47
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7536.057 touch update at=13240 native=1,1 1:updated:757.143,98.571:0.485
 7544.361 touch update at=13248 native=1,0 1:updated:757.143,98.571:0.495
 7552.843 touch update at=13256 native=1,1 1:updated:757.143,98.571:0.505
@@ -265,9 +264,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7586.129 touch update at=13290 native=1,0 1:updated:757.143,98.571:0.535
 7594.853 touch update at=13298 native=1,1 1:updated:757.143,98.571:0.54
 7603.309 touch end at=13307 native=0,0 1:released:757.143,98.571:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7629.541 touch begin at=13332 native=1,1 1:pressed:642.857,230.571:0.385
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7636.155 touch update at=13340 native=1,0 1:updated:642.857,230.571:0.41
 7644.295 touch update at=13348 native=1,0 1:updated:642.857,230.571:0.43
 7652.803 touch update at=13356 native=1,1 1:updated:642.857,230.571:0.45
@@ -279,9 +278,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7702.966 touch update at=13406 native=1,1 1:updated:642.857,230.571:0.525
 7711.056 touch update at=13415 native=1,1 1:updated:642.857,230.571:0.53
 7720.019 touch end at=13423 native=0,1 1:released:642.857,230.571:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7736.792 touch begin at=13440 native=1,1 1:pressed:756,98.571:0.48
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7744.518 touch update at=13448 native=1,0 1:updated:756,98.571:0.495
 7753.195 touch update at=13457 native=1,0 1:updated:756,98.571:0.505
 7761.482 touch update at=13465 native=1,0 1:updated:756,98.571:0.515
@@ -291,9 +290,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7794.417 touch update at=13498 native=1,0 1:updated:756,98.571:0.54
 7803.721 touch update at=13507 native=1,1 1:updated:756,98.571:0.545
 7811.716 touch end at=13515 native=0,1 1:released:756,98.571:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7837.004 touch begin at=13540 native=1,1 1:pressed:634.286,236.286:0.39
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7844.427 touch update at=13548 native=1,0 1:updated:634.286,236.286:0.415
 7854.702 touch update at=13558 native=1,2 1:updated:634.286,236.286:0.435
 7861.642 touch update at=13565 native=1,0 1:updated:634.286,236.286:0.455
@@ -306,9 +305,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 7919.86 touch update at=13623 native=1,1 1:updated:634.286,236.286:0.53
 7928.182 touch update at=13632 native=1,0 1:updated:634.286,236.286:0.535
 7936.97 touch end at=13640 native=0,1 1:released:634.286,236.286:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 7953.684 touch begin at=13657 native=1,1 1:pressed:755.429,98:0.485
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 7961.303 touch update at=13665 native=1,0 1:updated:755.429,98:0.495
 7969.999 touch update at=13674 native=1,1 1:updated:755.429,98:0.505
 7979.675 touch update at=13683 native=1,1 1:updated:755.429,98:0.515
@@ -318,9 +317,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 8011.305 touch update at=13715 native=1,0 1:updated:755.429,98:0.54
 8020.578 touch update at=13724 native=1,1 1:updated:755.429,98:0.545
 8028.256 touch end at=13732 native=0,0 1:released:755.429,98:0
-= view rest -163.547 2438.382 1.000000
+= view rest -163.549 2410.379 1.000000
 8047.191 touch begin at=13750 native=1,1 1:pressed:625.714,243.143:0.435
-= view pan -163.547 2438.382 1.000000
+= view pan -163.549 2410.379 1.000000
 8053.522 touch update at=13757 native=1,0 1:updated:625.714,243.143:0.455
 8061.56 touch update at=13765 native=1,0 1:updated:625.714,243.143:0.47
 8070.24 touch update at=13774 native=1,0 1:updated:625.714,243.143:0.485
@@ -331,42 +330,41 @@ view 1143,532 pan -163.5,2414 zoom 1
 8111.534 touch update at=13815 native=1,0 1:updated:625.714,243.143:0.53
 8119.937 touch update at=13823 native=1,1 1:updated:625.714,243.143:0.535
 8128.322 touch update at=13832 native=1,0 1:updated:625.714,242.571:0.54
-= view pan -163.547 2438.953 1.000000
+= view pan -163.549 2410.951 1.000000
 8136.92 touch update at=13840 native=1,1 1:updated:625.714,241.429:0.545
-= view pan -163.547 2440.096 1.000000
+= view pan -163.549 2412.093 1.000000
 8145.307 touch update at=13849 native=1,0 1:updated:625.714,240.857:0.55
-= view pan -163.547 2440.667 1.000000
+= view pan -163.549 2412.665 1.000000
 8153.761 touch update at=13857 native=1,1 1:updated:625.714,239.714:0.555
-= view pan -163.547 2441.810 1.000000
+= view pan -163.549 2413.808 1.000000
 8162.153 touch update at=13866 native=1,0 1:updated:625.714,239.143:0.56
-= view pan -163.547 2442.382 1.000000
+= view pan -163.549 2414.379 1.000000
 8171.032 touch update at=13874 native=2,0,625.714,267.143,756.571,119.714 1:updated:625.714,239.143:0.565
-= view zoom -163.547 2442.382 1.000000
+= view zoom -163.549 2414.379 1.000000
 8171.366 touch update at=13875 native=2,0,625.714,267.143,756.571,119.714 1:stationary:625.714,239.143:0.565 2:pressed:756.571,91.714:0.075
-= view zoom -163.547 2470.382 1.000000
 8178.688 touch update at=13882 native=2,1,625.714,267.143,756.571,119.714 1:updated:625.714,239.143:0.565 2:updated:756.571,91.714:0.14
 8187.288 touch update at=13891 native=2,0,625.714,267.143,756.571,119.714 1:updated:625.714,239.143:0.565 2:updated:756.571,91.714:0.195
 8195.378 touch update at=13899 native=2,0,625.714,267.143,756.571,119.714 1:updated:625.714,239.143:0.565 2:updated:756.571,91.714:0.245
 8203.746 touch update at=13907 native=2,1,625.714,267.143,756.571,119.714 1:updated:625.714,239.143:0.565 2:updated:756.571,91.714:0.285
 8212.328 touch update at=13916 native=2,0,625.714,267.714,756.571,119.714 1:updated:625.714,239.714:0.565 2:updated:756.571,91.714:0.32
-= view zoom -163.547 2470.096 1.000000
+= view zoom -163.549 2414.093 1.000000
 8220.43 touch update at=13924 native=1,0 1:stationary:626.286,240.286:0.565 2:released:756.571,91.714:0
-= view pan -163.547 2470.096 1.000000
+= view pan -163.549 2414.093 1.000000
 8220.819 touch update at=13924 native=1,1 1:updated:626.286,240.286:0.565
 8237.102 touch update at=13940 native=1,1 1:updated:626.286,240.857:0.565
-= view pan -163.547 2469.525 1.000000
+= view pan -163.549 2413.522 1.000000
 8253.623 touch update at=13957 native=1,0 1:updated:626.286,240.857:0.565
 8279.9 touch update at=13983 native=1,1 1:updated:626.286,240.857:0.565
 8286.971 touch update at=13990 native=1,1 1:updated:626.286,240.857:0.565
 8295.985 touch update at=13999 native=1,1 1:updated:626.286,240.857:0.565
 8303.584 touch update at=14007 native=1,0 1:updated:626.286,240.286:0.565
-= view pan -163.547 2470.096 1.000000
+= view pan -163.549 2414.093 1.000000
 8312.22 touch update at=14016 native=1,0 1:updated:626.857,239.714:0.565
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8320.519 touch end at=14024 native=0,0 1:released:626.857,239.714:0
-= view rest -164.119 2470.667 1.000000
+= view rest -164.120 2414.665 1.000000
 8337.191 touch begin at=14041 native=1,1 1:pressed:741.143,99.714:0.5
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8344.903 touch update at=14048 native=1,1 1:updated:741.143,99.714:0.51
 8353.992 touch update at=14057 native=1,1 1:updated:741.143,99.714:0.52
 8362.143 touch update at=14066 native=1,0 1:updated:741.143,99.714:0.53
@@ -378,9 +376,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 8412.028 touch update at=14116 native=1,1 1:updated:741.143,99.714:0.56
 8421.34 touch update at=14125 native=1,0 1:updated:741.143,99.714:0.565
 8429.752 touch end at=14133 native=0,1 1:released:741.143,99.714:0
-= view rest -164.119 2470.667 1.000000
+= view rest -164.120 2414.665 1.000000
 8454.102 touch begin at=14158 native=1,1 1:pressed:635.429,239.143:0.395
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8463.547 touch update at=14166 native=1,1 1:updated:635.429,239.143:0.42
 8470.47 touch update at=14174 native=1,0 1:updated:635.429,239.143:0.44
 8479.344 touch update at=14183 native=1,0 1:updated:635.429,239.143:0.46
@@ -391,9 +389,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 8520.8 touch update at=14224 native=1,1 1:updated:635.429,239.143:0.52
 8529.076 touch update at=14233 native=1,1 1:updated:635.429,239.143:0.53
 8537.626 touch end at=14241 native=0,0 1:released:635.429,239.143:0
-= view rest -164.119 2470.667 1.000000
+= view rest -164.120 2414.665 1.000000
 8554.492 touch begin at=14258 native=1,0 1:pressed:730.857,108.286:0.48
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8562.174 touch update at=14266 native=1,0 1:updated:730.857,108.286:0.495
 8570.779 touch update at=14274 native=1,1 1:updated:730.857,108.286:0.505
 8579.062 touch update at=14283 native=1,0 1:updated:730.857,108.286:0.515
@@ -404,9 +402,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 8620.574 touch update at=14324 native=1,1 1:updated:730.857,108.286:0.545
 8629.745 touch update at=14333 native=1,1 1:updated:730.857,108.286:0.55
 8638.072 touch end at=14341 native=0,1 1:released:730.857,108.286:0
-= view rest -164.119 2470.667 1.000000
+= view rest -164.120 2414.665 1.000000
 8662.791 touch begin at=14366 native=1,1 1:pressed:625.143,251.714:0.39
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8670.882 touch update at=14374 native=1,1 1:updated:625.143,251.714:0.415
 8679.106 touch update at=14383 native=1,0 1:updated:625.143,251.714:0.435
 8687.443 touch update at=14391 native=1,0 1:updated:625.143,251.714:0.455
@@ -418,9 +416,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 8737.712 touch update at=14441 native=1,1 1:updated:625.143,251.714:0.525
 8746.01 touch update at=14449 native=1,1 1:updated:625.143,251.714:0.53
 8754.443 touch end at=14458 native=0,0 1:released:625.143,251.714:0
-= view rest -164.119 2470.667 1.000000
+= view rest -164.120 2414.665 1.000000
 8771.487 touch begin at=14475 native=1,0 1:pressed:735.429,101.429:0.48
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8780.032 touch update at=14483 native=1,1 1:updated:735.429,101.429:0.495
 8787.708 touch update at=14491 native=1,1 1:updated:735.429,101.429:0.505
 8795.826 touch update at=14499 native=1,1 1:updated:735.429,101.429:0.515
@@ -432,9 +430,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 8845.71 touch update at=14549 native=1,1 1:updated:735.429,101.429:0.55
 8855.048 touch update at=14559 native=1,1 1:updated:735.429,101.429:0.555
 8863.178 touch end at=14567 native=0,1 1:released:735.429,101.429:0
-= view rest -164.119 2470.667 1.000000
+= view rest -164.120 2414.665 1.000000
 8888.509 touch begin at=14592 native=1,0 1:pressed:620,254.571:0.39
-= view pan -164.119 2470.667 1.000000
+= view pan -164.120 2414.665 1.000000
 8896.091 touch update at=14599 native=1,1 1:updated:620,254.571:0.415
 8906.081 touch update at=14609 native=1,1 1:updated:620,254.571:0.435
 8912.96 touch update at=14616 native=1,1 1:updated:620,254.571:0.455
@@ -446,11 +444,11 @@ view 1143,532 pan -163.5,2414 zoom 1
 8963.024 touch update at=14667 native=1,1 1:updated:620,254.571:0.525
 8971.54 touch update at=14675 native=1,0 1:updated:620,254.571:0.53
 8979.42 touch update at=14683 native=1,0 1:updated:620.571,253.429:0.535
-= view pan -164.690 2471.810 1.000000
+= view pan -164.691 2415.807 1.000000
 8981.276 touch update at=14683 native=2,2,620.571,281.429,745.714,123.143 1:stationary:620.571,253.429:0.535 2:pressed:745.714,95.143:0.075
-= view zoom -164.690 2471.810 1.000000
+= view zoom -164.691 2415.807 1.000000
 8987.864 touch update at=14691 native=1,1 1:released:620.571,253.429:0 2:stationary:745.714,95.143:0.14
-= view pan -164.690 2471.810 1.000000
+= view pan -164.691 2415.807 1.000000
 8989.461 touch update at=14692 native=1,1 2:updated:745.714,95.143:0.14
 8996.142 touch update at=14700 native=1,0 2:updated:745.714,95.143:0.195
 9004.704 touch update at=14708 native=1,1 2:updated:745.714,95.143:0.245
@@ -463,9 +461,9 @@ view 1143,532 pan -163.5,2414 zoom 1
 9062.659 touch update at=14766 native=1,1 2:updated:745.714,95.143:0.45
 9071.897 touch update at=14775 native=1,1 2:updated:745.714,95.143:0.465
 9079.48 touch end at=14783 native=0,0 2:released:745.714,95.143:0
-= view rest -164.690 2471.810 1.000000
+= view rest -164.691 2415.807 1.000000
 9096.721 touch begin at=14800 native=1,1 1:pressed:626.286,254:0.145
-= view pan -164.690 2471.810 1.000000
+= view pan -164.691 2415.807 1.000000
 9104.952 touch update at=14808 native=1,1 1:updated:626.286,254:0.2
 9113.012 touch update at=14817 native=1,1 1:updated:626.286,254:0.25
 9121.536 touch update at=14825 native=1,0 1:updated:626.286,254:0.29
@@ -475,13 +473,12 @@ view 1143,532 pan -163.5,2414 zoom 1
 9155.015 touch update at=14859 native=1,1 1:updated:626.286,254:0.41
 9163.587 touch update at=14867 native=1,0 1:updated:626.286,254:0.43
 9172.201 touch update at=14875 native=2,0,626.857,280.857,737.143,125.429 1:updated:626.857,252.857:0.45
-= view zoom -164.690 2471.810 1.000000
+= view zoom -164.691 2415.807 1.000000
 9172.516 touch update at=14876 native=2,0,626.857,280.857,737.143,125.429 1:stationary:626.857,252.857:0.45 2:pressed:737.143,97.429:0.155
-= view zoom -164.690 2499.810 1.000000
 9179.956 touch update at=14883 native=2,1,627.429,279.143,737.143,125.429 1:updated:627.429,251.143:0.465 2:updated:737.143,97.429:0.21
-= view zoom -164.976 2500.667 1.000000
+= view zoom -164.977 2416.664 1.000000
 9188.367 touch update at=14892 native=1,0 1:released:627.429,251.143:0 2:stationary:737.143,97.429:0.255
-= view pan -164.976 2500.667 1.000000
+= view pan -164.977 2416.664 1.000000
 9189.994 touch update at=14892 native=1,2 2:updated:737.143,97.429:0.255
 9196.736 touch update at=14900 native=1,1 2:updated:737.143,97.429:0.295
 9205.081 touch update at=14909 native=1,1 2:updated:737.143,97.429:0.33
@@ -490,6 +487,6 @@ view 1143,532 pan -163.5,2414 zoom 1
 9229.718 touch update at=14933 native=1,1 2:updated:737.143,97.429:0.415
 9238.982 touch update at=14943 native=1,1 2:updated:737.143,97.429:0.435
 9246.71 touch end at=14950 native=0,1 2:released:737.143,97.429:0
-= view rest -164.976 2500.667 1.000000
+= view rest -164.977 2416.664 1.000000
 10651.805 notice end
-= view rest -164.976 2500.667 1.000000
+= view rest -164.977 2416.664 1.000000

@@ -1,6 +1,7 @@
 #include "PdfSourcesDialog.h"
 
 #include "../../core/Document.h"
+#include "../../platform/PlatformServices.h"
 
 #include <QApplication>
 #include <QDesktopServices>
@@ -20,14 +21,6 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
-
-#ifdef Q_OS_ANDROID
-#include "../../android/PdfPickerAndroid.h"
-#elif defined(Q_OS_IOS)
-#include "../../ios/PdfPickerIOS.h"
-#elif defined(Q_OS_HARMONY)
-#include "../../harmony/HarmonyPdfImport.h"
-#endif
 
 namespace {
 
@@ -180,46 +173,19 @@ void PdfSourcesDialog::updateButtonStates()
     m_showFolderButton->setEnabled(!activePath.isEmpty());
 }
 
-QString PdfSourcesDialog::choosePdfFile(const QString& startPath)
-{
-#ifdef Q_OS_ANDROID
-    Q_UNUSED(startPath)
-    return PdfPickerAndroid::pickPdfFile();
-#elif defined(Q_OS_IOS)
-    Q_UNUSED(startPath)
-    return QString();
-#else
-    QString directory = QFileInfo(startPath).absolutePath();
-    if (directory.isEmpty() || !QDir(directory).exists()) directory = QDir::homePath();
-    const QString picked = QFileDialog::getOpenFileName(
-        this, tr("Locate PDF Source"), directory,
-        tr("PDF Files (*.pdf);;All Files (*)"));
-#ifdef Q_OS_HARMONY
-    // Without this the relink succeeds and then expires with the process, which
-    // is the failure a tester described as "it will never relink".
-    return HarmonyPdfImport::ensureReachable(picked);
-#else
-    return picked;
-#endif
-#endif
-}
-
 void PdfSourcesDialog::locateSelectedSource()
 {
     if (!m_document || !m_sources->currentItem()) return;
     const QString sourceId = selectedSourceId();
     const PdfSource* source = m_document->pdfSourceById(sourceId);
-    const QString startPath = source ? source->path : QString();
+    QString folder = source ? QFileInfo(source->path).absolutePath() : QString();
+    if (folder.isEmpty() || !QDir(folder).exists()) folder = QDir::homePath();
 
-#ifdef Q_OS_IOS
-    const QPointer<PdfSourcesDialog> guard(this);
-    PdfPickerIOS::pickPdfFile([guard, sourceId](const QString& path) {
-        if (guard && !path.isEmpty()) guard->handleLocatedPath(sourceId, path);
-    });
-#else
-    const QString path = choosePdfFile(startPath);
-    if (!path.isEmpty()) handleLocatedPath(sourceId, path);
-#endif
+    PlatformServices::instance().pickPdf(
+        this, tr("Locate PDF Source"), folder,
+        [guard = QPointer<PdfSourcesDialog>(this), sourceId](const QString& path, const QString&) {
+            if (guard) guard->handleLocatedPath(sourceId, path);
+        });
 }
 
 void PdfSourcesDialog::handleLocatedPath(const QString& sourceId, const QString& path)

@@ -27,6 +27,7 @@ now a thin host that owns the parts and connects them.
 |---|---|---|
 | **DocumentViewport** | `source/core/DocumentViewport.{h,cpp}`, `DocumentViewportScene.cpp` | The `QWidget`. Owns everything below, the public API MainWindow uses, undo/redo, navigation, search highlights, context menus, child widgets (inline text editor, format bar, link bar, banners). Implements `ViewportServices`, `UndoSink` and `ObjectHost` privately |
 | **InputRouter** | `source/viewport/InputRouter.{h,cpp}` | Turns mouse, tablet and touch events into `PointerEvent`s; tracks the pointer sequence, the stylus eraser end and the off-page pan |
+| **Fingers** | `FingerTracker`, `TouchGestures`, `PenNearby` (in `source/viewport/`) | `FingerTracker` works out which fingers are really down, with every correction for Android and iPadOS. `TouchGestures` makes pan, flick and pinch of them, and knows no platform |
 | **ViewportCamera** | `source/viewport/ViewportCamera.{h,cpp}` | Zoom, pan and page layout: document ↔ viewport ↔ page conversions, which pages are visible, binary-searched page lookups |
 | **Tool controllers** | `source/viewport/tools/` | Everything a tool does (table below) |
 | **CanvasScene** | `source/viewport/CanvasScene.h`, `CanvasContainer.h`, `CanvasOverlay.h` | What one frame shows, as plain data: the visible pages or tiles, their layers and objects, the live stroke, overlays, or a snapshot to blit |

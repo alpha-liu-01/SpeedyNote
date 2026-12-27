@@ -1,0 +1,100 @@
+#pragma once
+
+// ============================================================================
+// PlatformServices - What SpeedyNote asks the system for
+// ============================================================================
+// One interface, one implementation per platform (source/android, ios, macos,
+// harmony, and WindowsServices.cpp here). What a platform doesn't answer has a
+// default that is right for a desktop or does nothing, so callers need no #ifdef.
+//
+// GUI thread only, except where noted.
+// ============================================================================
+
+#include "../viewport/InputSystem.h"
+
+#include <QMargins>
+#include <QObject>
+#include <QStringList>
+
+#include <functional>
+#include <memory>
+
+class QApplication;
+class QWidget;
+class QWindow;
+
+class PlatformServices : public QObject
+{
+    Q_OBJECT
+
+public:
+    /// Of the platform SpeedyNote runs on
+    static PlatformServices& instance();
+    /// For tests: @p other answers from now on; null: the platform again.
+    static void replace(PlatformServices* other);
+
+    PlatformServices() = default;
+    ~PlatformServices() override = default;
+
+    // ===== Start and look =====
+
+    /// Colours, fonts, and what the platform needs from every window
+    virtual void start(QApplication& app);
+    virtual bool isDark() const;
+    /// A window with something to write on or type into has come up.
+    virtual void windowShown(QWidget* window);
+    /// Parts of the window that the system covers: status bar, camera, rounded corners
+    virtual QMargins safeArea(const QWindow* window) const;
+
+    // ===== Window =====
+
+    /// Fullscreen and back to what it was before
+    virtual void setFullScreen(QWidget* window, bool on);
+    /// The app goes away without ending. @return false if there is no such thing
+    virtual bool toBackground();
+
+    // ===== Files =====
+
+    /// The system has a sheet for giving files to other apps.
+    virtual bool canShare() const;
+    virtual void share(const QStringList& files, const QString& mimeType, const QString& title);
+
+    /// @p folder: where the user found it, to start there next time. Empty if unknown.
+    using Picked = std::function<void(const QString& file, const QString& folder)>;
+    using PickedNotebooks = std::function<void(const QStringList& files, const QString& folder)>;
+
+    /// Lets the user choose a PDF and calls @p done, now or later; not at all if they cancel.
+    /// @p folder is where to look first, if the platform has folders.
+    virtual void pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done);
+    /// Exported notebooks (.snbx), and where to put them (empty: the usual folder)
+    virtual void pickNotebooks(QWidget* parent, const PickedNotebooks& done);
+
+    // ===== Notifications =====
+
+    enum class Notice { Export, Import };
+    virtual bool canNotify() const;
+    virtual void notify(Notice about, const QString& title, const QString& text, bool success);
+
+    // ===== Touch and pen =====
+    // Asked through InputSystem, where a recording can answer instead.
+
+    /// How many fingers the system counts, if it does
+    virtual InputSystem::Fingers fingers() const;
+    /// Where the first two are, in the coordinates of @p view
+    virtual bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second) const;
+    /// The pen is turned around, and Qt may not say so.
+    virtual bool penIsEraser() const;
+
+    /// What a double tap on the pen should do; the user chose it in the system's settings.
+    enum class PenTap { SwitchEraser, PreviousTool, ShowColors };
+
+signals:
+    /// Dark or light has changed while SpeedyNote runs.
+    void lookChanged();
+    void penTapped(PlatformServices::PenTap what);
+    /// Android's Back button or gesture
+    void backPressed();
+};
+
+/// Each platform's file defines this one.
+std::unique_ptr<PlatformServices> makePlatformServices();

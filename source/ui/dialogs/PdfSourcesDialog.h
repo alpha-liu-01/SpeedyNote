@@ -28,7 +28,6 @@ private slots:
 private:
     QString selectedSourceId() const;
     void handleLocatedPath(const QString& sourceId, const QString& path);
-    QString choosePdfFile(const QString& startPath);
 
     Document* m_document = nullptr;
     QTreeWidget* m_sources = nullptr;

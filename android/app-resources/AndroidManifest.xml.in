@@ -45,7 +45,7 @@
         android:fullBackupOnly="false"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="false"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/SpeedyNote">
 
         <!-- Main activity - custom class to handle PDF picker results -->
         <activity
@@ -53,6 +53,7 @@
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:label="SpeedyNote"
             android:launchMode="singleTop"
+            android:theme="@style/SpeedyNote.Start"
             android:screenOrientation="unspecified"
             android:exported="true"
             android:windowSoftInputMode="adjustPan">
@@ -82,6 +83,9 @@
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="speedynote"/>
+            <meta-data
+                android:name="android.app.splash_screen_drawable"
+                android:resource="@drawable/splash"/>
         </activity>
 
         <!-- File provider for sharing files -->

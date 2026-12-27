@@ -14,9 +14,6 @@
 #include "../ThemeColors.h"
 #include "../dialogs/BatchExportDialog.h"
 #include "../dialogs/ExportResultsDialog.h"
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-#include "../dialogs/BatchImportDialog.h"
-#endif
 #include "../widgets/ExportProgressWidget.h"
 #include "../../MainWindow.h"
 #include "../../core/BundleSave.h"
@@ -26,14 +23,14 @@
 #include "../../core/SandboxPdfOwnership.h"
 #include "../../core/Document.h"
 #include "../../batch/ExportQueueManager.h"
-#include "../../android/AndroidShareHelper.h"
 #include "../../platform/DocumentsDirectory.h"
-#include "../../platform/SystemNotification.h"
+#include "../../platform/PlatformServices.h"
 #include "../../harmony/HarmonyWindowSwitch.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QPainter>
+#include <QPointer>
 #include <QKeyEvent>
 #include <QResizeEvent>
 #include <QShowEvent>
@@ -54,7 +51,6 @@
 #include <QUrl>
 #include <QSet>
 #include <QStandardPaths>
-#include <QEventLoop>
 #include <QTimer>
 #include <QWindow>  // For windowHandle()->setWindowState() in transitions
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -63,142 +59,6 @@
 #include <QDropEvent>
 #include <QMimeData>
 #endif
-
-#ifdef Q_OS_ANDROID
-#include <QJniObject>
-#include <QCoreApplication>
-#include <jni.h>
-#elif defined(Q_OS_IOS)
-#include "ios/IOSShareHelper.h"
-#include "ios/SnbxPickerIOS.h"
-#include "ios/IOSPlatformHelper.h"
-#endif
-
-// ============================================================================
-// Android Package Picker (JNI Integration)
-// ============================================================================
-#ifdef Q_OS_ANDROID
-
-namespace {
-    // Static variables for async package picker result
-    static QStringList s_pickedPackagePaths;  // Supports multi-file selection
-    static bool s_packagePickerCancelled = false;
-    static QEventLoop* s_packagePickerLoop = nullptr;
-}
-
-// JNI callback: Called from Java when a single package file is picked and copied
-extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackageFilePicked(JNIEnv *env, jclass /*clazz*/, jstring localPath)
-{
-    const char* pathChars = env->GetStringUTFChars(localPath, nullptr);
-    s_pickedPackagePaths.clear();
-    s_pickedPackagePaths.append(QString::fromUtf8(pathChars));
-    env->ReleaseStringUTFChars(localPath, pathChars);
-    
-    s_packagePickerCancelled = false;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "JNI callback: Package picked -" << s_pickedPackagePaths;
-#endif
-    
-    if (s_packagePickerLoop) {
-        s_packagePickerLoop->quit();
-    }
-}
-
-// JNI callback: Called from Java when multiple package files are picked and copied
-extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackageFilesPicked(JNIEnv *env, jclass /*clazz*/, jobjectArray localPaths)
-{
-    s_pickedPackagePaths.clear();
-    
-    int count = env->GetArrayLength(localPaths);
-    for (int i = 0; i < count; i++) {
-        jstring jPath = (jstring)env->GetObjectArrayElement(localPaths, i);
-        const char* pathChars = env->GetStringUTFChars(jPath, nullptr);
-        s_pickedPackagePaths.append(QString::fromUtf8(pathChars));
-        env->ReleaseStringUTFChars(jPath, pathChars);
-        env->DeleteLocalRef(jPath);
-    }
-    
-    s_packagePickerCancelled = false;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "JNI callback: Multiple packages picked -" << s_pickedPackagePaths.size() << "files";
-#endif
-    
-    if (s_packagePickerLoop) {
-        s_packagePickerLoop->quit();
-    }
-}
-
-// JNI callback: Called from Java when package picking is cancelled or fails
-extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackagePickCancelled(JNIEnv * /*env*/, jclass /*clazz*/)
-{
-    s_pickedPackagePaths.clear();
-    s_packagePickerCancelled = true;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "JNI callback: Package pick cancelled";
-#endif
-    
-    if (s_packagePickerLoop) {
-        s_packagePickerLoop->quit();
-    }
-}
-
-// Helper function to pick .snbx package file(s) on Android via SAF
-// Supports multi-file selection (Phase 3: Batch Import)
-static QStringList pickSnbxFilesAndroid()
-{
-    // Reset state
-    s_pickedPackagePaths.clear();
-    s_packagePickerCancelled = false;
-    
-    // Get the destination directory for imported packages
-    QString destDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/imports";
-    QDir().mkpath(destDir);
-    
-    // Clean up any leftover files from previous failed/interrupted imports
-    // This prevents disk space leaks from accumulated import failures
-    QDir importsDir(destDir);
-    for (const QString& entry : importsDir.entryList(QDir::Files | QDir::NoDotAndDotDot)) {
-        QString filePath = importsDir.absoluteFilePath(entry);
-        QFile::remove(filePath);
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pickSnbxFilesAndroid: Cleaned up old import:" << filePath;
-#endif
-    }
-    
-    // Get the Activity
-    QJniObject activity = QNativeInterface::QAndroidApplication::context();
-    if (!activity.isValid()) {
-        qWarning() << "pickSnbxFilesAndroid: Failed to get Android context";
-        return QStringList();
-    }
-    
-    // Call ImportHelper.pickPackageFile(activity, destDir)
-    // Java side now enables EXTRA_ALLOW_MULTIPLE for multi-file selection
-    QJniObject::callStaticMethod<void>(
-        "org/speedynote/app/ImportHelper",
-        "pickPackageFile",
-        "(Landroid/app/Activity;Ljava/lang/String;)V",
-        activity.object<jobject>(),
-        QJniObject::fromString(destDir).object<jstring>()
-    );
-    
-    // Wait for the result (file picker is async)
-    QEventLoop loop;
-    s_packagePickerLoop = &loop;
-    loop.exec();
-    s_packagePickerLoop = nullptr;
-    
-    if (s_packagePickerCancelled || s_pickedPackagePaths.isEmpty()) {
-        return QStringList();
-    }
-    
-    return s_pickedPackagePaths;
-}
-
-#endif // Q_OS_ANDROID
 
 Launcher::Launcher(QWidget* parent)
     : QMainWindow(parent)
@@ -569,30 +429,11 @@ void Launcher::setupFAB()
     connect(m_fab, &FloatingActionButton::openPdf, this, &Launcher::openPdfRequested);
     connect(m_fab, &FloatingActionButton::openNotebook, this, &Launcher::openNotebookRequested);
     
-    // Import package - platform-specific handling (Phase 3: Batch Import)
     connect(m_fab, &FloatingActionButton::importPackage, this, [this]() {
-#ifdef Q_OS_ANDROID
-        // Android: Use ImportHelper to pick .snbx file(s) via SAF
-        // Supports multi-file selection (Phase 3: Batch Import)
-        QStringList packagePaths = pickSnbxFilesAndroid();
-        if (!packagePaths.isEmpty()) {
-            performBatchImport(packagePaths);
-        }
-#elif defined(Q_OS_IOS)
-        SnbxPickerIOS::pickSnbxFiles([this](const QStringList& packagePaths) {
-            if (!packagePaths.isEmpty()) {
-                performBatchImport(packagePaths);
-            }
-        });
-#else
-        // Desktop: Show BatchImportDialog for full batch import experience
-        QString destDir;
-        QStringList files = BatchImportDialog::getImportFiles(this, &destDir);
-        
-        if (!files.isEmpty() && !destDir.isEmpty()) {
-            performBatchImport(files, destDir);
-        }
-#endif
+        PlatformServices::instance().pickNotebooks(
+            this, [self = QPointer<Launcher>(this)](const QStringList& files, const QString& folder) {
+                if (self) self->performBatchImport(files, folder);
+            });
     });
 }
 
@@ -792,9 +633,7 @@ void Launcher::showEvent(QShowEvent* event)
         m_timelineModel->refreshIfDateChanged();
     }
 
-#ifdef Q_OS_IOS
-    QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
-#endif
+    PlatformServices::instance().windowShown(this);
 }
 
 // =============================================================================
@@ -914,17 +753,28 @@ void Launcher::onTimelineItemClicked(const QModelIndex& index)
     }
 }
 
+bool Launcher::goBack()
+{
+    if (m_fab && m_fab->isExpanded()) {
+        m_fab->setExpanded(false);
+        return true;
+    }
+    if (m_currentView == View::Timeline && m_timelineList->isSelectMode()) {
+        m_timelineList->exitSelectMode();
+        return true;
+    }
+    if (m_currentView == View::Starred && m_starredView->isSelectModeActive()) {
+        m_starredView->exitSelectMode();
+        return true;
+    }
+    return false;
+}
+
 void Launcher::keyPressEvent(QKeyEvent* event)
 {
     // Escape key: first exit select mode if active, then return to MainWindow
     if (event->key() == Qt::Key_Escape) {
-        // Check if any view is in batch select mode and exit it first
-        if (m_currentView == View::Timeline && m_timelineList->isSelectMode()) {
-            m_timelineList->exitSelectMode();
-            return;
-        }
-        if (m_currentView == View::Starred && m_starredView->isSelectModeActive()) {
-            m_starredView->exitSelectMode();
+        if (goBack()) {
             return;
         }
         
@@ -1781,7 +1631,7 @@ void Launcher::onExportJobComplete(const BatchOps::BatchResult& result, const QS
     
     // Show system notification (especially useful when app is backgrounded)
     // Check if notifications are available and app is not in foreground
-    if (SystemNotification::isAvailable()) {
+    if (PlatformServices::instance().canNotify()) {
         QString title;
         QString message;
         bool success = (failCount == 0);
@@ -1800,54 +1650,23 @@ void Launcher::onExportJobComplete(const BatchOps::BatchResult& result, const QS
             message = tr("%1 exported, %2 skipped").arg(successCount).arg(skipCount);
         }
         
-        SystemNotification::showExportNotification(title, message, success);
+        PlatformServices::instance().notify(PlatformServices::Notice::Export, title, message, success);
     }
     
-#ifdef Q_OS_ANDROID
-    // On Android, trigger share sheet with exported files
-    if (!successfulOutputs.isEmpty() && AndroidShareHelper::isAvailable()) {
-        // Determine MIME type from first output file
-        QString firstOutput = successfulOutputs.first();
-        QString mimeType = "application/octet-stream";  // Default
-        QString chooserTitle = tr("Share Files");
-        
-        if (firstOutput.endsWith(".pdf", Qt::CaseInsensitive)) {
-            mimeType = "application/pdf";
-            chooserTitle = successfulOutputs.size() == 1 
-                ? tr("Share PDF") 
-                : tr("Share %1 PDFs").arg(successfulOutputs.size());
-        } else if (firstOutput.endsWith(".snbx", Qt::CaseInsensitive)) {
-            mimeType = "application/octet-stream";
-            chooserTitle = successfulOutputs.size() == 1 
-                ? tr("Share Notebook") 
-                : tr("Share %1 Notebooks").arg(successfulOutputs.size());
-        }
-        
-        AndroidShareHelper::shareMultipleFiles(successfulOutputs, mimeType, chooserTitle);
-    }
-#elif defined(Q_OS_IOS)
-    if (!successfulOutputs.isEmpty() && IOSShareHelper::isAvailable()) {
-        QString firstOutput = successfulOutputs.first();
-        QString mimeType = "application/octet-stream";
+    PlatformServices& system = PlatformServices::instance();
+    if (!successfulOutputs.isEmpty() && system.canShare()) {
+        const int count = int(successfulOutputs.size());
+        const QString& first = successfulOutputs.first();
+        QString mimeType = QStringLiteral("application/octet-stream");
         QString title = tr("Share Files");
-
-        if (firstOutput.endsWith(".pdf", Qt::CaseInsensitive)) {
-            mimeType = "application/pdf";
-            title = successfulOutputs.size() == 1
-                ? tr("Share PDF")
-                : tr("Share %1 PDFs").arg(successfulOutputs.size());
-        } else if (firstOutput.endsWith(".snbx", Qt::CaseInsensitive)) {
-            mimeType = "application/octet-stream";
-            title = successfulOutputs.size() == 1
-                ? tr("Share Notebook")
-                : tr("Share %1 Notebooks").arg(successfulOutputs.size());
+        if (first.endsWith(".pdf", Qt::CaseInsensitive)) {
+            mimeType = QStringLiteral("application/pdf");
+            title = count == 1 ? tr("Share PDF") : tr("Share %1 PDFs").arg(count);
+        } else if (first.endsWith(".snbx", Qt::CaseInsensitive)) {
+            title = count == 1 ? tr("Share Notebook") : tr("Share %1 Notebooks").arg(count);
         }
-
-        IOSShareHelper::shareMultipleFiles(successfulOutputs, mimeType, title);
+        system.share(successfulOutputs, mimeType, title);
     }
-#else
-    Q_UNUSED(successfulOutputs)
-#endif
 }
 
 void Launcher::onExportDetailsRequested()
@@ -1961,7 +1780,7 @@ void Launcher::performBatchImport(const QStringList& snbxFiles, const QString& d
     }
     
     // Show system notification for import completion
-    if (SystemNotification::isAvailable()) {
+    if (PlatformServices::instance().canNotify()) {
         QString title;
         QString message;
         bool success = (result.errorCount == 0);
@@ -1980,7 +1799,7 @@ void Launcher::performBatchImport(const QStringList& snbxFiles, const QString& d
             message = tr("%1 imported, %2 skipped").arg(result.successCount).arg(result.skippedCount);
         }
         
-        SystemNotification::showImportNotification(title, message, success);
+        PlatformServices::instance().notify(PlatformServices::Notice::Import, title, message, success);
     }
     
     // Refresh views to show newly imported notebooks

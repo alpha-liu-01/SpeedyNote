@@ -1,0 +1,89 @@
+#pragma once
+
+// ============================================================================
+// TouchGestures - what fingers do to the view
+// ============================================================================
+// One finger moves the page and flicks it, two zoom and move it, three hold it.
+// The number of fingers alone decides which, and a finger that takes the place
+// of another starts from where it is. While the pen writes, everything on the
+// screen is a palm. (The systems filter that themselves, as far as we have seen; it
+// is for those that don't.)
+//
+// It gets clean fingers from FingerTracker and doesn't know about platforms.
+// ============================================================================
+
+#include "FingerTracker.h"
+#include "PanMomentum.h"
+#include "../core/ToolType.h"
+
+#include <QPointF>
+
+class DocumentViewport;
+
+class TouchGestures {
+public:
+    /// @p host must outlive this.
+    explicit TouchGestures(DocumentViewport& host) : m_host(host) {}
+
+    /// @p penWrites: the pen is on the screen, so fingers that land now are a palm.
+    void fingers(const FingersDown& now, bool penWrites);
+
+    /// The pen has come down: what the fingers were doing is over, and until all
+    /// have lifted they are a palm.
+    void penDown();
+
+    /// Forget everything. The view's own gesture, a coasting page included, is
+    /// left to the caller.
+    void reset();
+
+    TouchGestureMode mode() const { return m_mode; }
+    /// Ends the gesture if the mode is another one.
+    void setMode(TouchGestureMode mode);
+
+    /// Three fingers touched the screen for a moment. Nothing does that yet.
+    int threeFingerTaps() const { return m_threeFingerTaps; }
+
+private:
+    enum class State {
+        None,
+        Pan,    ///< One finger
+        Pinch,  ///< Two
+        Hold,   ///< Three and more: nothing moves
+        Palm    ///< Any number, until all have lifted
+    };
+
+    void enter(State state, const FingersDown& now);
+    /// @p velocity: what the page coasts on with, viewport pixels per ms.
+    void leave(QPointF velocity = QPointF());
+    void pan(const FingersDown& now);
+    void pinch(const FingersDown& now);
+
+    DocumentViewport& m_host;
+    TouchGestureMode m_mode = TouchGestureMode::Disabled;
+    State m_state = State::None;
+
+    // ----- Pan -----
+    int m_first = 0;        ///< The finger that moves the page, or one of the two that pinch
+    QPointF m_lastPos;
+    FlickVelocity m_flick;
+
+    // ----- Pinch -----
+    int m_second = 0;
+    qreal m_startDistance = 0.0;
+    qreal m_lastDistance = 0.0;
+    bool m_zooms = false;   ///< The fingers have moved apart or together enough
+    qreal m_scale = 1.0;    ///< Smoothed, from one event to the next
+
+    /// Two fingers that move the page never stay at the same distance. Only from
+    /// this part of the first distance on is it a zoom.
+    static constexpr qreal kZoomStarts = 0.1;
+    /// Smaller changes from event to event are jitter.
+    static constexpr qreal kZoomJitter = 0.007;
+    /// How much of a change shows at once: more is quicker but restless.
+    static constexpr qreal kZoomSmoothing = 0.4;
+
+    // ----- Three fingers -----
+    qint64 m_threeSince = -1;  ///< ms; -1: there were no three
+    int m_threeFingerTaps = 0;
+    static constexpr qint64 kTapMs = 300;
+};

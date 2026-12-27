@@ -6,6 +6,7 @@
 // Run with: speedynote --test-window (debug-output builds)
 // ============================================================================
 
+#include "Back.h"
 #include "Ocr.h"
 #include "Search.h"
 #include "SettingsTests.h"
@@ -16,10 +17,15 @@
 #include "../ui/SplitViewManager.h"
 #include "../ui/TabManager.h"
 #include "../ui/actionbars/PagePanelActionBar.h"
+#include "../platform/PlatformServices.h"
 #include "../ui/dialogs/KeyCaptureDialog.h"
+#include "../ui/launcher/Launcher.h"
 #include "../ui/widgets/PdfSearchBar.h"
 
 #include <QCheckBox>
+#include <QMenu>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QTest>
 #include <QTreeWidget>
 
@@ -40,6 +46,10 @@ public:
             {"asking for a key", capture},
             {"shortcuts in the settings", shortcutList},
             {"a page is deleted in its own notebook", deletePage},
+            {"Back, one step at a time", back},
+            {"what the system is asked for", system},
+            {"a double tap on the pen", penTap},
+            {"fullscreen and back", fullScreen},
         });
         ShortcutManager::instance()->resetAllToDefaults();
         return ok;
@@ -459,5 +469,154 @@ private:
         emit bar->undoDeleteClicked();
         emit bar->deleteConfirmed();
         check(first->pageCount() == 6, "taken back in time");
+    }
+
+    // ===== The system =====
+
+    /// Remembers what it was asked for.
+    struct System final : PlatformServices {
+        QStringList asked;
+        QString pdf;
+        bool turned = false;
+
+        System() { replace(this); }
+        ~System() override { replace(nullptr); }
+        bool toBackground() override
+        {
+            asked << QStringLiteral("background");
+            return true;
+        }
+        void pickPdf(QWidget*, const QString& title, const QString&, const Picked& done) override
+        {
+            asked << title;
+            if (!pdf.isEmpty()) done(pdf, QStringLiteral("/where/it/was"));
+        }
+        InputSystem::Fingers fingers() const override
+        {
+            InputSystem::Fingers now;
+            now.count = 2;
+            return now;
+        }
+        bool penIsEraser() const override { return turned; }
+    };
+
+    static void back()
+    {
+        const SettingsFile file;
+        System system;
+        App app;
+        Launcher launcher;
+        MainWindow& window = app.window;
+        const auto shown = [](const QWidget* widget) { return widget->isVisible(); };
+
+        window.showLeftSidebar(true);
+        window.toggleMarkdownNotesSidebar();
+        window.showPdfSearchBar();
+        app.doc()->page(0)->activeLayer()->addStroke(ink(QStringLiteral("s")));
+        app.view()->setCurrentTool(ToolType::ObjectSelect);
+        addText(app.doc(), 0, QStringLiteral("word"));
+        app.view()->selectObject(app.doc()->page(0)->objects.back().get(), false);
+        app.doc()->markModified();
+        check(app.view()->hasSelectedObjects(), "something is selected");
+
+        QMenu menu(&window);
+        menu.addAction(QStringLiteral("a"));
+        menu.popup(window.mapToGlobal(QPoint(50, 50)));
+        check(Back::go() && !shown(&menu) && shown(window.m_pdfSearchBar), "first the menu");
+        check(Back::go() && !shown(window.m_pdfSearchBar) && shown(window.m_leftSidebar), "the search");
+        check(Back::go() && !shown(window.m_leftSidebar) && shown(window.markdownNotesSidebar), "the sidebar");
+        check(Back::go() && !shown(window.markdownNotesSidebar) && app.view()->hasSelectedObjects(), "the other one");
+        check(Back::go() && !app.view()->hasSelectedObjects() && shown(&window), "the selection");
+        check(window.m_documentManager->hasUnsavedChanges(app.doc()), "not saved so far");
+        check(Back::go(), "the notebook");
+        QTest::qWait(300);
+        check(!shown(&window) && shown(&launcher) && system.asked.isEmpty(), "the launcher is shown");
+        check(!window.m_documentManager->hasUnsavedChanges(app.doc())
+                  && QFile::exists(app.doc()->bundlePath()), "and the notebook saved");
+        check(Back::go() && system.asked == QStringList{QStringLiteral("background")}, "then the app goes away");
+    }
+
+    static void system()
+    {
+        const SettingsFile file;
+        QTemporaryDir folder;
+        {
+            // What no platform has answered must do no harm.
+            PlatformServices none;
+            QPointF first;
+            QPointF second;
+            check(!none.canShare() && !none.toBackground() && !none.penIsEraser() && none.fingers().count == 0
+                      && !none.fingerPositions(QWidget(), first, second) && none.safeArea(nullptr).isNull(),
+                  "defaults");
+        }
+        System system;
+        check(InputSystem::fingers().count == 2 && !InputSystem::penIsEraser(), "input asks it");
+        system.turned = true;
+        check(InputSystem::penIsEraser(), "each time");
+
+        App app;
+        const int tabs = app.tabs()->tabCount();
+        app.window.openPdfDocument();
+        check(app.tabs()->tabCount() == tabs && system.asked.size() == 1, "nothing chosen, nothing opened");
+        system.pdf = folder.filePath(QStringLiteral("two.pdf"));
+        {
+            QPdfWriter writer(system.pdf);
+            QPainter painter(&writer);
+            painter.drawText(100, 100, QStringLiteral("one"));
+            writer.newPage();
+            painter.drawText(100, 100, QStringLiteral("two"));
+        }
+        app.window.openPdfDocument();
+        check(app.tabs()->tabCount() == tabs + 1 && app.doc()->pageCount() == 2, "the PDF that was chosen");
+        check(Settings::get(Option::lastOpenFolder) == QLatin1String("/where/it/was"), "and where it was");
+    }
+
+    static void penTap()
+    {
+        const SettingsFile file;
+        App app;
+        using Tap = PlatformServices::PenTap;
+        const auto tap = [](Tap what) { emit PlatformServices::instance().penTapped(what); };
+        Actions::instance().setApp(app.window.m_app);
+        app.window.m_app->pickTool(ToolType::Marker);
+        app.window.m_app->pickTool(ToolType::Highlighter);
+        tap(Tap::SwitchEraser);
+        check(app.view()->currentTool() == ToolType::Eraser, "to the eraser");
+        tap(Tap::SwitchEraser);
+        check(app.view()->currentTool() == ToolType::Highlighter, "and back");
+        app.window.m_app->pickTool(ToolType::Marker);
+        tap(Tap::PreviousTool);
+        check(app.view()->currentTool() == ToolType::Highlighter, "the tool before");
+        tap(Tap::PreviousTool);
+        check(app.view()->currentTool() == ToolType::Marker, "and that before it");
+        tap(Tap::ShowColors);
+        check(app.view()->currentTool() == ToolType::Marker, "nothing to show yet");
+    }
+
+    static void fullScreen()
+    {
+        const SettingsFile file;
+        App app;
+        MainWindow& window = app.window;
+        // Windows says a moment later what the window is now.
+        const auto becomes = [&window](Qt::WindowStates state) {
+            return QTest::qWaitFor([&] { return window.windowState() == state; }, 2000);
+        };
+        const Qt::WindowStates normal = Qt::WindowNoState;
+        const Qt::WindowStates full = Qt::WindowFullScreen;
+        const Qt::WindowStates maximized = Qt::WindowMaximized;
+        window.toggleFullscreen();
+        check(becomes(full), "on");
+        window.toggleFullscreen();
+        check(becomes(normal), "off");
+        window.showMaximized();
+        QTest::qWait(300);
+        window.toggleFullscreen();
+        check(becomes(full | maximized), "from a maximized window");
+        window.toggleFullscreen();
+        QTest::qWait(300);
+        check(becomes(maximized), "which it is again");
+        window.showNormal();
+        check(QTest::qWaitFor([&] { return qAbs(window.width() - 1200) < 50; }, 2000), "and then its size before that");
     }
 };

@@ -17,7 +17,7 @@
  * @brief Unified pointer event for all input types (Task 1.3.8).
  *
  * This abstracts mouse, tablet, and single-touch input into a common format.
- * Multi-touch gestures go to TouchGestureHandler instead.
+ * Multi-touch gestures go to TouchGestures instead.
  */
 struct PointerEvent {
     enum Type { Press, Move, Release };

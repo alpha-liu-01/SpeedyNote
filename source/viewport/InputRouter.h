@@ -8,8 +8,8 @@
 // turns mouse and tablet events into PointerEvents, drops the ones the canvas
 // must not see (synthesised mouse, child-widget presses, the second source of
 // a gesture), runs the view gestures that belong to no tool (middle-button pan,
-// wheel scroll and zoom, off-page pan, trackpad pinch) and hands touch to
-// TouchGestureHandler. Everything else goes to the host's handlePointerEvent(),
+// wheel scroll and zoom, off-page pan, trackpad pinch) and those of fingers
+// (FingerTracker, TouchGestures). Everything else goes to the host's handlePointerEvent(),
 // which is also the seam the tests drive.
 //
 // Not here: keyboard shortcuts (MainWindow's QShortcut system) and tool
@@ -18,6 +18,7 @@
 
 #include "InputSystem.h"
 #include "PointerEvent.h"
+#include "TouchGestures.h"
 #include "../core/ToolType.h"
 
 #include <QPointF>
@@ -84,6 +85,10 @@ public:
     /// Reject touch briefly. After sleep/wake or a tab switch, Android may
     /// deliver stale touch events that crash Qt's touch processing.
     void startTouchCooldown();
+
+    /// What fingers may do to the view. Ends what they are doing if it changes.
+    void setTouchMode(TouchGestureMode mode);
+    TouchGestureMode touchMode() const { return m_touchGestures.mode(); }
 
     /// A new document was loaded; held keys belong to the old one.
     void resetKeyTracking() { m_backtickHeld = false; }
@@ -227,6 +232,12 @@ private:
     QPointF m_middleMouseLastPos;
 
     // ----- Touch -----
+    FingerTracker m_fingers;
+    TouchGestures m_touchGestures;
+    void forgetTouch();
+    /// The pen is on the screen. If it says nothing for a second, its release got lost.
+    bool penWrites() const;
+    qint64 m_penSeenMs = 0;           ///< The last pen event, InputSystem's clock
     qint64 m_touchCooldownSince = 0;  ///< ms, InputSystem's clock
     
     // Where the pen was last down, for isClickOfPenTap()

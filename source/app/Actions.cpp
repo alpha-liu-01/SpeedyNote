@@ -142,6 +142,7 @@ Actions::Actions()
     for (const char* id : {"ocr.auto_ocr", "ocr.show_text", "ocr.snap_grid"}) {
         shortcuts->action(QLatin1String(id))->setCheckable(true);
     }
+    connect(&PlatformServices::instance(), &PlatformServices::penTapped, this, &Actions::penTapped);
     connect(shortcuts, &ShortcutManager::shortcutChanged, this, [this](const QString& id) {
         endHold();
         m_wayBack.remove(id);
@@ -271,6 +272,23 @@ void Actions::takeTurns(const QString& id)
         back();
     } else {
         m_app->pickTool(m_app->previousTool());  // picked in another way
+    }
+}
+
+void Actions::penTapped(PlatformServices::PenTap what)
+{
+    if (!m_app || !m_app->view() || QApplication::activeModalWidget() || QApplication::activePopupWidget()) {
+        return;
+    }
+    switch (what) {
+    case PlatformServices::PenTap::SwitchEraser:
+        takeTurns(QStringLiteral("tool.eraser"));
+        break;
+    case PlatformServices::PenTap::PreviousTool:
+        m_app->pickTool(m_app->previousTool());
+        break;
+    case PlatformServices::PenTap::ShowColors:
+        break;  // the toolbar always shows them; the new UI has something to open
     }
 }
 

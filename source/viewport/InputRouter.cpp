@@ -7,8 +7,8 @@
 #include "InputRouter.h"
 
 #include "../core/DocumentViewport.h"
-#include "../core/TouchGestureHandler.h"
 #include "InputSystem.h"
+#include "PenNearby.h"
 #include "tools/PanController.h"
 #include "tools/TextBoxController.h"
 #include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
@@ -25,6 +25,21 @@
 #include <QtMath>
 
 #include <utility>
+
+/// The pen is turned around. Which way it is said depends on the driver and the system.
+static bool isEraserEnd(const QTabletEvent* event)
+{
+    if (SN_IS_ERASER_TABLET(event)) {
+        return true;
+    }
+#ifdef SN_HAS_POINTING_DEVICE
+    const QPointingDevice* device = event->pointingDevice();
+    if (SN_IS_STYLUS_TABLET(event) && device && device->name().contains(QLatin1String("eraser"), Qt::CaseInsensitive)) {
+        return true;
+    }
+#endif
+    return InputSystem::penIsEraser();
+}
 
 // ============================================================================
 // Trackpad pinch: turning QNativeGestureEvent::value() into a scale factor
@@ -59,8 +74,10 @@ static qreal zoomScaleFactorFromNativeGestureValue(qreal value)
 
 InputRouter::InputRouter(DocumentViewport& host)
     : m_host(host)
+    , m_touchGestures(host)
     , m_hidesPenCursor(QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
 {
+    PenNearby::instance();  // listens from now on
 }
 
 InputRouter::~InputRouter()
@@ -392,16 +409,15 @@ void InputRouter::tablet(QTabletEvent* event)
     // The host's dispatch ignores moves without an active pointer, so hover
     // (the eraser cursor) is handled separately.
     if (type == PointerEvent::Move && !m_pointerActive) {
-        // Looking up how to ask Android for the eraser end is slow (20-50 ms):
-        // while hovering, not when the pen comes down.
-        InputSystem::preparePenIsEraser();
-        m_host.onTabletHover(SN_EVENT_POS(event), SN_IS_ERASER_TABLET(event));
+        m_host.onTabletHover(SN_EVENT_POS(event), isEraserEnd(event));
         event->accept();
         return;
     }
 
+    m_penSeenMs = InputSystem::nowMs();
     if (type == PointerEvent::Press) {
         setPenCursorHidden(true);
+        m_touchGestures.penDown();
     }
     toTool(fromTablet(event, type));
     event->accept();
@@ -465,27 +481,7 @@ PointerEvent InputRouter::fromTablet(QTabletEvent* event, PointerEvent::Type typ
     pe.tiltY = event->yTilt();
     pe.rotation = event->rotation();
 
-    // Check for eraser - either eraser end of stylus or eraser button
-    // Qt6: pointerType() returns the type of pointing device
-    // Also check deviceType() as a fallback - some drivers report eraser via device type
-    pe.isEraser = SN_IS_ERASER_TABLET(event);
-
-    // Alternative detection: some tablets report eraser via deviceType() instead of pointerType()
-    if (!pe.isEraser && SN_IS_STYLUS_TABLET(event)) {
-#ifdef SN_HAS_POINTING_DEVICE
-        // Qt6 only: check device name for eraser identification
-        const QPointingDevice* device = event->pointingDevice();
-        if (device && device->name().contains("eraser", Qt::CaseInsensitive)) {
-            pe.isEraser = true;
-        }
-#endif
-    }
-
-    // BUG-A008: Qt on Android doesn't translate TOOL_TYPE_ERASER to
-    // QPointingDevice::PointerType::Eraser, so ask Android.
-    if (!pe.isEraser) {
-        pe.isEraser = InputSystem::penIsEraser();
-    }
+    pe.isEraser = isEraserEnd(event);
 
     // Barrel buttons - Qt provides via buttons()
     // Common mappings: barrel button 1 = Qt::MiddleButton, barrel button 2 = Qt::RightButton
@@ -670,7 +666,7 @@ QPointF InputRouter::applyTrackpadAxisLock(const QWheelEvent* event,
     }
 
     // The toolbar's Y-axis-only mode is a hard lock, matching what
-    // TouchGestureHandler applies to touchscreen pans.  Disabled is deliberately
+    // TouchGestures applies to touchscreen pans.  Disabled is deliberately
     // not treated as "no lock": it means no touchscreen gestures, and on a Mac
     // the trackpad is the primary way to scroll.
     if (m_host.touchGestureMode() == TouchGestureMode::YAxisOnly) {
@@ -918,11 +914,32 @@ void InputRouter::viewportHidden()
     // A sequence interrupted by a tab switch never gets its TouchEnd, so clear
     // the latch here rather than leaving the next sequence routed to a child.
     m_touchSequenceOnChild = false;
+    forgetTouch();
+}
+
+void InputRouter::forgetTouch()
+{
+    m_fingers.clear();
+    m_touchGestures.reset();
+}
+
+void InputRouter::setTouchMode(TouchGestureMode mode)
+{
+    if (mode != m_touchGestures.mode()) {
+        m_fingers.clear();
+        m_touchGestures.setMode(mode);
+    }
+}
+
+bool InputRouter::penWrites() const
+{
+    return stylusActive() && InputSystem::nowMs() - m_penSeenMs < 1000;
 }
 
 void InputRouter::startTouchCooldown()
 {
     const Traced traced(*this, "cooldown");
+    forgetTouch();
     m_touchCooldownActive = true;
     m_touchCooldownSince = InputSystem::nowMs();
 }
@@ -1042,7 +1059,15 @@ bool InputRouter::touch(const TouchFrame& frame)
         return false;
     }
 
-    return m_host.m_touchHandler && m_host.m_touchHandler->handleTouch(frame);
+    if (touchMode() == TouchGestureMode::Disabled) {
+        return false;
+    }
+    const bool penNear = PenNearby::instance().isNear();
+    if (penNear) {
+        m_touchGestures.penDown();
+    }
+    m_touchGestures.fingers(m_fingers.update(frame, m_host), penNear || penWrites());
+    return true;
 }
 
 bool InputRouter::nativeGestureEvent(QEvent* event)

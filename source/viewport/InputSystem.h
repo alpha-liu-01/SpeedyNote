@@ -6,8 +6,8 @@
 // The time, which platform's corrections apply, how many fingers the system
 // itself counts, and whether the pen is turned around. In one place, so that a
 // recording can answer instead (InputPlayer): then a gesture made on an Android
-// tablet takes the same way through InputRouter and TouchGestureHandler in a
-// test on any computer.
+// tablet takes the same way through InputRouter in a test on any computer.
+// The system's own answers come from PlatformServices.
 //
 // GUI thread only.
 // ============================================================================
@@ -73,8 +73,6 @@ bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second);
 
 /// The pen is turned to its eraser end, and Qt may not have noticed (Android).
 bool penIsEraser();
-/// Do the slow part of penIsEraser() now, before the pen comes down.
-void preparePenIsEraser();
 
 /// From now on @p answers count instead of the system; null: the system again.
 /// They are read at every question, so the caller may change them in between.

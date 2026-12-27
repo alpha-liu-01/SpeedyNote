@@ -35,6 +35,10 @@ public:
             {"Android: a finger that Qt loses", testAndroid},
             {"Android: a finger that lands during an event", testSameFingers},
             {"iOS: the second finger begins anew", testIos},
+            {"one finger lifts as another lands: the page stays", testChange},
+            {"Android: its positions include the status bar", testStatusBar},
+            {"iOS: three fingers of which Qt knows one", testThree},
+            {"a palm while the pen writes", testPalm},
             {"macOS: a crooked scroll stays straight", testMac},
             {"Android: the eraser end", testEraser},
             {"the player notices differences", testDifferences},
@@ -355,6 +359,99 @@ private:
             return played.steps[2].results.join(QLatin1Char(';'));
         };
         check(play(Platform::IOS).startsWith(QLatin1String("view zoom")), "it becomes a zoom");
+    }
+
+    static QPointF panOf(const InputRecording& r)
+    {
+        const QStringList view = lastView(r);
+        return QPointF(view[2].toDouble(), view[3].toDouble());
+    }
+
+    static void testChange()
+    {
+        InputRecording r = empty(Platform::Other);
+        r.steps << touch(0, TouchFrame::Begin, {{1, TouchFrame::Pressed, {300, 300}}})
+                << touch(50, TouchFrame::Update, {{1, TouchFrame::Released, {300, 300}},
+                                                  {2, TouchFrame::Pressed, {500, 400}}})
+                << touch(60, TouchFrame::Update, {{2, TouchFrame::Updated, {500, 390}}});
+        const QPointF pan = panOf(InputPlayer::play(r));
+        check(pan == r.startPan + QPointF(0, 10), QStringLiteral("it moves with the new one only: %1").arg(pan.y()));
+        // The same with one of two
+        r.steps.resize(1);
+        r.steps << touch(50, TouchFrame::Update, {{1, TouchFrame::Stationary, {300, 300}},
+                                                  {2, TouchFrame::Pressed, {500, 300}}})
+                << touch(60, TouchFrame::Update, {{1, TouchFrame::Released, {300, 300}},
+                                                  {2, TouchFrame::Stationary, {500, 300}},
+                                                  {3, TouchFrame::Pressed, {600, 500}}});
+        const InputRecording two = InputPlayer::play(r);
+        check(zoomOf(two) == r.startZoom && panOf(two) == r.startPan, "two of three: it stays as well");
+    }
+
+    static void testStatusBar()
+    {
+        InputRecording r = empty(Platform::Android);
+        const QPointF bar(0, 28);
+        r.steps << native(touch(0, TouchFrame::Begin, {{1, TouchFrame::Pressed, {300, 300}}}), 2,
+                          QPointF(300, 300) + bar, QPointF(500, 300) + bar)
+                << native(touch(1, TouchFrame::Update, {{1, TouchFrame::Stationary, {300, 300}},
+                                                        {2, TouchFrame::Pressed, {500, 300}}}), 2,
+                          QPointF(300, 300) + bar, QPointF(500, 300) + bar);
+        const InputRecording played = InputPlayer::play(r);
+        check(lastView(played)[1] == QLatin1String("zoom") && panOf(played) == r.startPan,
+              QStringLiteral("the page doesn't jump by it: %1").arg(panOf(played).y()));
+    }
+
+    static void testThree()
+    {
+        InputRecording r = empty(Platform::IOS);
+        r.steps << native(touch(0, TouchFrame::Begin, {{1, TouchFrame::Pressed, {300, 300}}}), 1, {}, {});
+        for (int i = 1; i <= 5; ++i) {
+            const QPointF by(10 * i, 8 * i);
+            r.steps << native(touch(100 * i, TouchFrame::Update, {{1, TouchFrame::Updated, QPointF(300, 300) + by}}), 3,
+                              QPointF(500, 200) + by, QPointF(300, 300) + by);
+        }
+        // Qt says that it is over, and begins again with one, while all are still there
+        r.steps << native(touch(520, TouchFrame::End, {{1, TouchFrame::Released, {350, 340}}}), 3, {550, 240}, {350, 340})
+                << native(touch(540, TouchFrame::Begin, {{2, TouchFrame::Pressed, {352, 342}}}), 3, {552, 242}, {352, 342});
+        const InputRecording played = InputPlayer::play(r);
+        check(lastView(played)[1] == QLatin1String("rest") && panOf(played) == r.startPan && zoomOf(played) == r.startZoom,
+              QStringLiteral("nothing moves: ") + lastView(played).join(QLatin1Char(' ')));
+    }
+
+    static void testPalm()
+    {
+        const auto pen = [](qreal ms, QEvent::Type type) {
+            Step step;
+            step.kind = Step::Pen;
+            step.ns = qRound64(ms * 1.0e6);
+            step.type = type;
+            step.pos = QPointF(400, 300);
+            step.button = type == QEvent::TabletMove ? 0 : int(Qt::LeftButton);
+            step.buttons = type == QEvent::TabletRelease ? 0 : int(Qt::LeftButton);
+            step.pressure = 0.5;
+            return step;
+        };
+        const auto palm = [](qreal ms, TouchFrame::Kind kind, qreal y) {
+            return touch(ms, kind, {{1, kind == TouchFrame::Begin ? TouchFrame::Pressed
+                                        : kind == TouchFrame::End ? TouchFrame::Released : TouchFrame::Updated, {600, y}}});
+        };
+        // It lands while the pen is down, and stays longer
+        InputRecording r = empty(Platform::Other);
+        r.steps << pen(0, QEvent::TabletPress) << palm(10, TouchFrame::Begin, 500) << palm(20, TouchFrame::Update, 450)
+                << pen(30, QEvent::TabletRelease) << palm(40, TouchFrame::Update, 400);
+        check(panOf(InputPlayer::play(r)) == r.startPan, "it moves nothing");
+        r.steps << palm(50, TouchFrame::End, 400) << palm(100, TouchFrame::Begin, 500) << palm(110, TouchFrame::Update, 450);
+        check(panOf(InputPlayer::play(r)).y() == r.startPan.y() + 50, "the next finger does");
+        // It was there first
+        r.steps.clear();
+        r.steps << palm(0, TouchFrame::Begin, 500) << palm(10, TouchFrame::Update, 490) << pen(20, QEvent::TabletPress)
+                << palm(30, TouchFrame::Update, 400);
+        const InputRecording first = InputPlayer::play(r);
+        check(panOf(first).y() == r.startPan.y() + 10 && lastView(first)[1] == QLatin1String("rest"), "the pen ends it");
+        // The pen's release got lost: fingers work again after a while
+        r.steps.clear();
+        r.steps << pen(0, QEvent::TabletPress) << palm(1500, TouchFrame::Begin, 500) << palm(1510, TouchFrame::Update, 450);
+        check(panOf(InputPlayer::play(r)).y() == r.startPan.y() + 50, "a pen that says nothing doesn't write");
     }
 
     static void testMac()

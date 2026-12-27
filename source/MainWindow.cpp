@@ -50,9 +50,6 @@
 #include <QHBoxLayout>
 #include <QScreen>
 #include <QApplication>
-#ifdef Q_OS_WIN
-#include <windows.h>  // For MSG struct in nativeEvent (theme change detection)
-#endif
 #include <QGuiApplication>
 #include <QLineEdit>
 #include <QTextBrowser>
@@ -74,7 +71,6 @@
 #include <QInputDialog>
 #include <QStandardPaths>
 #include <QRegularExpression>  // BUG-A002: For filename sanitization on Android
-#include <QSettings>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QComboBox>
@@ -104,36 +100,14 @@
 #include <QJsonDocument>  // Phase doc-1: JSON serialization
 #include <QThread>
 
-// Android JNI support for PDF file picking (BUG-A003)
-#ifdef Q_OS_ANDROID
-#include <QJniObject>
-#include <QJniEnvironment>
-#include <QCoreApplication>
-#include <QEventLoop>
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
 #include "ui/dialogs/SaveDocumentDialog.h"  // BUG-A002: Touch-friendly save dialog
-
-// ============================================================================
-// Android PDF File Picker (BUG-A003)
-// ============================================================================
-// Uses shared PdfPickerAndroid utility (source/android/PdfPickerAndroid.cpp)
-// which wraps PdfFileHelper.java for proper SAF permission handling.
-// ============================================================================
-
-#include "android/PdfPickerAndroid.h"
-
-#elif defined(Q_OS_IOS)
-#include "ui/dialogs/SaveDocumentDialog.h"
-#include "ios/PdfPickerIOS.h"
-#include "ios/IOSShareHelper.h"
-#include "ios/IOSPlatformHelper.h"
-
-#endif // Q_OS_ANDROID / Q_OS_IOS
-
+#endif
 #ifdef Q_OS_HARMONY
 #include "harmony/HarmonyEnvironment.h"
-#include "harmony/HarmonyPdfImport.h"
 #endif
 
+#include "platform/PlatformServices.h"
 #include "harmony/HarmonyWindowSwitch.h"
 
 // ============================================================================
@@ -159,9 +133,6 @@ static QFileDialog::Options bundleDialogOptions()
 #endif
 }
 
-#ifdef Q_OS_MACOS
-#include "macos/MacPlatformHelper.h"
-#endif
 // #include "HandwritingLineEdit.h"
 #include "ControlPanelDialog.h"  // Phase CP.1: Re-enabled with cleaned up tabs
 #include "ui/dialogs/DocumentSettingsDialog.h"  // Per-document override panel
@@ -243,6 +214,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     // Phase 3.1: Always using new DocumentViewport architecture
 
+    connect(&PlatformServices::instance(), &PlatformServices::lookChanged, this, &MainWindow::updateTheme);
+
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
     // Setup signal handlers for proper cleanup on Linux (not Android)
     setupLinuxSignalHandlers();
@@ -266,30 +239,7 @@ MainWindow::MainWindow(QWidget *parent)
                      state == Qt::ApplicationInactive ? "Inactive" : "Hidden");
 #endif
         if (state == Qt::ApplicationSuspended || state == Qt::ApplicationInactive) {
-            // Fold in-progress inline text into the model first, otherwise its
-            // page is not dirty and autosave persists the pre-edit text.
-            commitAllInlineTextEdits();
-
-            // Sync positions for all documents before auto-save
-            // This ensures lastAccessedPage/edgeless position is saved
-            keepAllPositions();
-            
-            if (m_documentManager) {
-                // saveAll() also saves NotebookLibrary internally
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[MainWindow] Triggering auto-save, document count:" << m_documentManager->documentCount();
-#endif
-                int saved = m_documentManager->saveAll();
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[MainWindow] Auto-saved" << saved << "documents";
-#endif
-            } else {
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[MainWindow] m_documentManager is null, only saving NotebookLibrary";
-#endif
-                // Fallback: save NotebookLibrary directly if DocumentManager not ready
-                NotebookLibrary::instance()->save();
-            }
+            saveEverything();
         }
     });
 #else
@@ -474,14 +424,7 @@ MainWindow::MainWindow(QWidget *parent)
         
         // TG.6: Apply touch gesture mode to new viewport
         if (vp) {
-            TouchGestureMode effectiveMode = touchGestureMode;
-#ifdef Q_OS_LINUX
-            // If palm rejection is currently active, keep touch disabled on new viewport
-            if (m_palmRejectionActive && effectiveMode != TouchGestureMode::Disabled) {
-                effectiveMode = TouchGestureMode::Disabled;
-            }
-#endif
-            vp->setTouchGestureMode(effectiveMode);
+            vp->setTouchGestureMode(touchGestureMode);
         }
         
         // Refresh OS window title + NavigationBar filename label from the
@@ -679,22 +622,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     // toggleFullscreen(); // ✅ Toggle fullscreen to adjust layout
 
-#ifdef Q_OS_LINUX
-    // Palm rejection: install application-wide event filter to catch tablet proximity events.
-    // This intercepts TabletEnterProximity/TabletLeaveProximity before any widget processes them.
-    m_palmRejectionTimer = new QTimer(this);
-    m_palmRejectionTimer->setSingleShot(true);
-    connect(m_palmRejectionTimer, &QTimer::timeout, this, [this]() {
-        if (m_palmRejectionActive) {
-            m_palmRejectionActive = false;
-            // Restore user's configured touch gesture mode
-            if (DocumentViewport* vp = currentViewport()) {
-                vp->setTouchGestureMode(touchGestureMode);
-            }
-        }
-    });
-#endif
-    
     qApp->installEventFilter(this);
     
     loadUserSettings();
@@ -1801,11 +1728,8 @@ void MainWindow::showPdfSourcesDialog(DocumentViewport* viewport)
 
 void MainWindow::showExportDialog()
 {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    const QString dialogTitle = tr("Share Notebook");
-#else
-    const QString dialogTitle = tr("Export Notebook");
-#endif
+    PlatformServices& system = PlatformServices::instance();
+    const QString dialogTitle = system.canShare() ? tr("Share Notebook") : tr("Export Notebook");
     
     DocumentViewport* viewport = currentViewport();
     if (!viewport) {
@@ -1889,19 +1813,10 @@ void MainWindow::showExportDialog()
                 QMessageBox::warning(this, tr("Export Failed"), result.errorMessage);
                 return;
             }
-#ifdef Q_OS_ANDROID
-            QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject::callStaticMethod<void>(
-                "org/speedynote/app/ShareHelper",
-                "shareFile",
-                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V",
-                activity.object<jobject>(),
-                QJniObject::fromString(outputPath).object<jstring>(),
-                QJniObject::fromString("application/octet-stream").object<jstring>());
-#elif defined(Q_OS_IOS)
-            IOSShareHelper::shareFile(
-                outputPath, "application/octet-stream", tr("Share Notebook Package"));
-#else
+            if (system.canShare()) {
+                system.share({outputPath}, QStringLiteral("application/octet-stream"), tr("Share Notebook Package"));
+                return;
+            }
             const double sizeMb =
                 static_cast<double>(result.fileSize) / (1024.0 * 1024.0);
             QMessageBox::information(
@@ -1909,7 +1824,6 @@ void MainWindow::showExportDialog()
                 tr("Notebook exported successfully.\n\nFile: %1\nSize: %2 MB")
                     .arg(QFileInfo(outputPath).fileName())
                     .arg(sizeMb, 0, 'f', 1));
-#endif
             return;
         }
 
@@ -1956,21 +1870,10 @@ void MainWindow::showExportDialog()
         QApplication::restoreOverrideCursor();
         
         if (result.success) {
-#ifdef Q_OS_ANDROID
-            // Android: Share the exported PDF via share sheet
-            QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject::callStaticMethod<void>(
-                "org/speedynote/app/ShareHelper",
-                "shareFileWithTitle",
-                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                activity.object<jobject>(),
-                QJniObject::fromString(outputPath).object<jstring>(),
-                QJniObject::fromString("application/pdf").object<jstring>(),
-                QJniObject::fromString(tr("Share PDF")).object<jstring>()
-            );
-#elif defined(Q_OS_IOS)
-            IOSShareHelper::shareFile(outputPath, "application/pdf", tr("Share PDF"));
-#else
+            if (system.canShare()) {
+                system.share({outputPath}, QStringLiteral("application/pdf"), tr("Share PDF"));
+                return;
+            }
             // Desktop: Show success message
             QMessageBox::information(this, tr("Export Complete"),
                                      tr("PDF exported successfully!\n\n"
@@ -1980,7 +1883,6 @@ void MainWindow::showExportDialog()
                                      .arg(result.fileSizeBytes / 1024)
                                      + (result.note().isEmpty() ? QString()
                                                                 : QStringLiteral("\n\n") + result.note()));
-#endif
         } else {
             QMessageBox::warning(this, tr("Export Failed"),
                                  tr("Failed to export PDF:\n%1").arg(result.errorMessage));
@@ -3100,7 +3002,19 @@ void MainWindow::handlePageTransferDrop(const QString& srcToken,
     refreshDestinationAfterImport(destVp, clampedIndex);
 }
 
-void MainWindow::addPagesFromPdf(const QString& filePath,
+/// Lets the user choose a PDF, starting where the last one was opened.
+void MainWindow::pickPdf(const QString& title, const std::function<void(const QString&)>& use)
+{
+    PlatformServices& system = PlatformServices::instance();
+    system.pickPdf(this, title, Settings::folder(Option::lastOpenFolder, QDir::homePath()),
+                   [self = QPointer<MainWindow>(this), use](const QString& picked, const QString& folder) {
+                       if (!self) return;
+                       if (!folder.isEmpty()) Settings::set(Option::lastOpenFolder, folder);
+                       use(picked);
+                   });
+}
+
+void MainWindow::addPagesFromPdf(const QString& pdfPath,
                                  DocumentViewport* targetViewport)
 {
     DocumentViewport* destination = targetViewport ? targetViewport : currentViewport();
@@ -3111,34 +3025,14 @@ void MainWindow::addPagesFromPdf(const QString& filePath,
     const QPointer<DocumentViewport> destinationGuard(destination);
     Document* const destinationDocument = destination->document();
 
-    QString pdfPath = filePath;
     if (pdfPath.isEmpty()) {
-#ifdef Q_OS_ANDROID
-        pdfPath = PdfPickerAndroid::pickPdfFile();
-#elif defined(Q_OS_IOS)
-        const QPointer<MainWindow> windowGuard(this);
-        const QPointer<DocumentViewport> destinationGuard(destination);
-        PdfPickerIOS::pickPdfFile([windowGuard, destinationGuard](const QString& picked) {
-            if (windowGuard && destinationGuard && !picked.isEmpty()) {
-                windowGuard->addPagesFromPdf(picked, destinationGuard);
+        pickPdf(tr("Add Pages from PDF"), [=, this](const QString& picked) {
+            if (destinationGuard && destinationGuard->document() == destinationDocument) {
+                addPagesFromPdf(picked, destinationGuard);
             }
         });
         return;
-#else
-        const QString startDir = Settings::folder(Option::lastOpenFolder, QDir::homePath());
-        pdfPath = QFileDialog::getOpenFileName(
-            this, tr("Add Pages from PDF"), startDir,
-            tr("PDF Files (*.pdf);;All Files (*)"));
-        if (!pdfPath.isEmpty()) {
-            Settings::set(Option::lastOpenFolder, QFileInfo(pdfPath).absolutePath());
-        }
-#ifdef Q_OS_HARMONY
-        pdfPath = HarmonyPdfImport::ensureReachable(pdfPath);
-#endif
-#endif
     }
-    if (pdfPath.isEmpty()) return;
-    if (!destinationGuard || destinationGuard->document() != destinationDocument) return;
 
     std::unique_ptr<Document> source =
         Document::createForPdf(QFileInfo(pdfPath).completeBaseName(), pdfPath);
@@ -3184,7 +3078,7 @@ void MainWindow::addPagesFromPdf(const QString& filePath,
     m_search->again(destination);
 }
 
-void MainWindow::openPdfDocument(const QString &filePath)
+void MainWindow::openPdfDocument(const QString &pdfPath)
 {
     // Phase doc-1.4: Open PDF file and create PDF-backed document
     // Uses DocumentManager for proper document ownership
@@ -3194,56 +3088,11 @@ void MainWindow::openPdfDocument(const QString &filePath)
         return;
     }
 
-    QString pdfPath = filePath;
-
-    // If no file path provided, open file dialog for PDF selection
     if (pdfPath.isEmpty()) {
-#ifdef Q_OS_ANDROID
-        // BUG-A003: Use shared Android PDF picker that handles SAF permissions properly.
-        // See source/android/PdfPickerAndroid.cpp for implementation.
-        pdfPath = PdfPickerAndroid::pickPdfFile();
-        
-        if (pdfPath.isEmpty()) {
-            // User cancelled or error
-            return;
-        }
-#elif defined(Q_OS_IOS)
-        // Async: UIDocumentPickerViewController is a remote VC whose result
-        // is delivered via XPC — cannot be received in a nested QEventLoop.
-        // Re-call openPdfDocument(path) once the user has picked a file.
-        const QPointer<MainWindow> windowGuard(this);
-        PdfPickerIOS::pickPdfFile([windowGuard](const QString& picked) {
-            if (windowGuard && !picked.isEmpty()) {
-                windowGuard->openPdfDocument(picked);
-            }
-        });
+        pickPdf(tr("Open PDF"), [this](const QString& picked) { openPdfDocument(picked); });
         return;
-#else
-        const QString lastPdfDir = Settings::folder(Option::lastOpenFolder, QDir::homePath());
-        
-        QString filter = tr("PDF Files (*.pdf);;All Files (*)");
-        pdfPath = QFileDialog::getOpenFileName(
-            this,
-            tr("Open PDF"),
-            lastPdfDir,
-            filter
-        );
-
-        if (pdfPath.isEmpty()) {
-            // User cancelled
-            return;
-        }
-        
-        Settings::set(Option::lastOpenFolder, QFileInfo(pdfPath).absolutePath());
-
-#ifdef Q_OS_HARMONY
-        // The picker's grant dies with the process, so a path from outside the
-        // sandbox has to be copied in before the notebook records it.
-        pdfPath = HarmonyPdfImport::ensureReachable(pdfPath);
-#endif
-#endif
     }
-    
+
     // Use DocumentManager to load the PDF
     // DocumentManager::loadDocument() handles .pdf extension:
     // - Calls Document::createForPdf(baseName, path)
@@ -3264,7 +3113,7 @@ void MainWindow::openPdfDocument(const QString &filePath)
         // for new paged documents, which also handles horizontal centering.
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "openPdfDocument: Loaded PDF with" << doc->pageCount() 
-                 << "pages from" << filePath;
+                 << "pages from" << pdfPath;
 #endif
     } else {
         qWarning() << "openPdfDocument: Failed to create tab for document";
@@ -3495,14 +3344,9 @@ void MainWindow::switchToTabIndex(int index) {
 
 
 void MainWindow::toggleFullscreen() {
-    bool goingFullscreen = !isFullScreen();
-    if (goingFullscreen) {
-        showFullScreen();
-    } else {
-        showNormal();
-    }
+    PlatformServices::instance().setFullScreen(this, !isFullScreen());
     if (m_navigationBar) {
-        m_navigationBar->setFullscreenChecked(goingFullscreen);
+        m_navigationBar->setFullscreenChecked(isFullScreen());
     }
 }
 
@@ -3531,19 +3375,6 @@ void MainWindow::showJumpToPageDialog() {
 
 
 bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
-#ifdef Q_OS_LINUX
-    // Palm rejection: catch tablet proximity events at application level.
-    // These fire once when stylus enters/leaves the tablet's detection range.
-    if (event->type() == QEvent::TabletEnterProximity) {
-        onStylusProximityEnter();
-        return false;  // Don't consume - let DocumentViewport handle it too
-    }
-    if (event->type() == QEvent::TabletLeaveProximity) {
-        onStylusProximityLeave();
-        return false;  // Don't consume
-    }
-#endif
-
     // Handle IME focus events for text input widgets
     QLineEdit *lineEdit = qobject_cast<QLineEdit*>(obj);
     if (lineEdit) {
@@ -3576,120 +3407,9 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
 }
 
 
-// Static method to update Qt application palette based on Windows dark mode
-void MainWindow::updateApplicationPalette() {
-#ifdef Q_OS_WIN
-    // Detect if Windows is in dark mode
-    QSettings settings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 
-                       QSettings::NativeFormat);
-    int appsUseLightTheme = settings.value("AppsUseLightTheme", 1).toInt();
-    bool isDarkMode = (appsUseLightTheme == 0);
-    
-    if (isDarkMode) {
-        // Switch to Fusion style on Windows for proper dark mode support
-        // The default Windows style doesn't respect custom palettes properly
-        QApplication::setStyle("Fusion");
-        
-        // Create a comprehensive dark palette for Qt widgets
-        QPalette darkPalette;
-        
-        // Base colors
-        QColor darkGray(53, 53, 53);
-        QColor gray(128, 128, 128);
-        QColor black(25, 25, 25);
-        QColor blue("#316882");  // SpeedyNote default teal accent
-        QColor lightGray(180, 180, 180);
-        
-        // Window colors (main background)
-        darkPalette.setColor(QPalette::Window, QColor(45, 45, 45));
-        darkPalette.setColor(QPalette::WindowText, Qt::white);
-        
-        // Base (text input background) colors
-        darkPalette.setColor(QPalette::Base, QColor(35, 35, 35));
-        darkPalette.setColor(QPalette::AlternateBase, darkGray);
-        darkPalette.setColor(QPalette::Text, Qt::white);
-        
-        // Tooltip colors
-        darkPalette.setColor(QPalette::ToolTipBase, QColor(60, 60, 60));
-        darkPalette.setColor(QPalette::ToolTipText, Qt::white);
-        
-        // Button colors (critical for dialogs)
-        darkPalette.setColor(QPalette::Button, darkGray);
-        darkPalette.setColor(QPalette::ButtonText, Qt::white);
-        
-        // 3D effects and borders (critical for proper widget rendering)
-        darkPalette.setColor(QPalette::Light, QColor(80, 80, 80));
-        darkPalette.setColor(QPalette::Midlight, QColor(65, 65, 65));
-        darkPalette.setColor(QPalette::Dark, QColor(35, 35, 35));
-        darkPalette.setColor(QPalette::Mid, QColor(50, 50, 50));
-        darkPalette.setColor(QPalette::Shadow, QColor(20, 20, 20));
-        
-        // Bright text
-        darkPalette.setColor(QPalette::BrightText, Qt::red);
-        
-        // Link colors
-        darkPalette.setColor(QPalette::Link, blue);
-        darkPalette.setColor(QPalette::LinkVisited, QColor(blue).lighter());
-        
-        // Highlight colors (selection)
-        darkPalette.setColor(QPalette::Highlight, blue);
-        darkPalette.setColor(QPalette::HighlightedText, Qt::white);
-        
-        // Placeholder text (for line edits, spin boxes, etc.)
-        darkPalette.setColor(QPalette::PlaceholderText, gray);
-        
-        // Disabled colors (all color groups)
-        darkPalette.setColor(QPalette::Disabled, QPalette::WindowText, gray);
-        darkPalette.setColor(QPalette::Disabled, QPalette::Text, gray);
-        darkPalette.setColor(QPalette::Disabled, QPalette::ButtonText, gray);
-        darkPalette.setColor(QPalette::Disabled, QPalette::Base, QColor(50, 50, 50));
-        darkPalette.setColor(QPalette::Disabled, QPalette::Button, QColor(50, 50, 50));
-        darkPalette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(80, 80, 80));
-        
-        QApplication::setPalette(darkPalette);
-    } else {
-        // Use default Windows style and palette for light mode
-        QApplication::setStyle("windowsvista");
-        QApplication::setPalette(QPalette());
-    }
-#endif
-    // On Linux, don't override palette - desktop environment handles it
-}
-
 // to support dark mode icon switching.
 bool MainWindow::isDarkMode() {
-#ifdef Q_OS_WIN
-    // On Windows, read the registry to detect dark mode
-    // This works on Windows 10 1809+ and Windows 11
-    QSettings settings("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 
-                       QSettings::NativeFormat);
-    
-    // AppsUseLightTheme: 0 = dark mode, 1 = light mode
-    // If the key doesn't exist (older Windows), default to light mode
-    int appsUseLightTheme = settings.value("AppsUseLightTheme", 1).toInt();
-    return (appsUseLightTheme == 0);
-#elif defined(Q_OS_ANDROID)
-    // On Android, query the system via JNI
-    // Calls SpeedyNoteActivity.isDarkMode() which checks Configuration.UI_MODE_NIGHT_MASK
-    // callStaticMethod<jboolean> returns the primitive directly, not a QJniObject
-    return QJniObject::callStaticMethod<jboolean>(
-        "org/speedynote/app/SpeedyNoteActivity",
-        "isDarkMode",
-        "()Z"
-    );
-#elif defined(Q_OS_IOS)
-    return IOSPlatformHelper::isDarkMode();
-#elif defined(Q_OS_MACOS)
-    // Ask AppKit rather than the palette: nothing forces a palette on macOS
-    // (updateApplicationPalette and applyWindowsPalette are both Windows-only),
-    // so the heuristic below only reports dark if the Qt build in use happens to
-    // pick up the system appearance.
-    return MacPlatformHelper::isDarkMode();
-#else
-    // On Linux and other platforms, use palette-based detection
-    QColor bg = palette().color(QPalette::Window);
-    return bg.lightness() < 128;  // Lightness scale: 0 (black) - 255 (white)
-#endif
+    return PlatformServices::instance().isDark();
 }
 
 QColor MainWindow::getDefaultPenColor() {
@@ -3874,30 +3594,8 @@ TouchGestureMode MainWindow::getTouchGestureMode() const {
 void MainWindow::setTouchGestureMode(TouchGestureMode mode) {
     touchGestureMode = mode;
     
-#ifdef Q_OS_LINUX
-    // If user explicitly sets Disabled, palm rejection override is no longer needed.
-    // If user changes to a non-Disabled mode while palm rejection is active (stylus in
-    // proximity), save the preference but keep viewport at Disabled - the restore timer
-    // will apply the new preference when the stylus leaves.
-    if (m_palmRejectionActive) {
-        if (mode == TouchGestureMode::Disabled) {
-            // User disabled touch manually - clear palm rejection state entirely
-            m_palmRejectionTimer->stop();
-            m_palmRejectionActive = false;
-        }
-        // For non-Disabled modes: save preference (done below), but skip viewport
-        // update to keep palm rejection override in effect.
-    }
-#endif
-    
     // TG.6: Apply touch gesture mode to current DocumentViewport
     if (DocumentViewport* vp = currentViewport()) {
-#ifdef Q_OS_LINUX
-        // Don't override palm rejection - viewport stays Disabled until stylus leaves
-        if (m_palmRejectionActive) {
-            vp->setTouchGestureMode(TouchGestureMode::Disabled);
-        } else
-#endif
         vp->setTouchGestureMode(mode);
     }
     
@@ -3934,22 +3632,6 @@ void MainWindow::loadUserSettings() {
     const auto follow = [this](const auto& setting, auto apply) {
         Settings::instance().onChange(setting, this, apply);
     };
-#ifdef Q_OS_LINUX
-    const auto readPalmRejection = [this] {
-        m_palmRejectionDelayMs = Settings::get(Option::palmRejectionDelayMs);
-        m_palmRejectionEnabled = Settings::get(Option::palmRejection);
-        if (!m_palmRejectionEnabled && m_palmRejectionActive) {
-            m_palmRejectionTimer->stop();
-            m_palmRejectionActive = false;
-            if (DocumentViewport* view = m_app->view()) {
-                view->setTouchGestureMode(touchGestureMode);
-            }
-        }
-    };
-    readPalmRejection();
-    follow(Option::palmRejection, readPalmRejection);
-    follow(Option::palmRejectionDelayMs, readPalmRejection);
-#endif
     follow(Option::useCustomAccentColor, [this] { updateTheme(); });
     follow(Option::customAccentColor, [this] { updateTheme(); });
     follow(Option::pdfDarkMode, [this] { refreshPdfDisplaySettingsForDocument(nullptr); });
@@ -3972,35 +3654,6 @@ void MainWindow::showSettings(bool shortcuts)
     }
     dialog.exec();
 }
-
-// ==================== Palm Rejection (Linux Only) ====================
-
-#ifdef Q_OS_LINUX
-void MainWindow::onStylusProximityEnter() {
-    if (!m_palmRejectionEnabled) return;
-    
-    // Only affect active touch gesture modes (YAxisOnly and Full)
-    if (touchGestureMode == TouchGestureMode::Disabled) return;
-    
-    // Cancel any pending restore (stylus came back before delay elapsed)
-    m_palmRejectionTimer->stop();
-    m_palmRejectionActive = true;
-    
-    // Directly disable touch on current viewport without changing the user's setting.
-    // touchGestureMode remains unchanged so toolbar/settings stay correct.
-    if (DocumentViewport* vp = currentViewport()) {
-        vp->setTouchGestureMode(TouchGestureMode::Disabled);
-    }
-}
-
-void MainWindow::onStylusProximityLeave() {
-    if (!m_palmRejectionEnabled || !m_palmRejectionActive) return;
-    
-    // Start delay timer - touch gestures will be restored when it fires.
-    // This delay prevents accidental palm touches immediately after lifting the stylus.
-    m_palmRejectionTimer->start(m_palmRejectionDelayMs);
-}
-#endif
 
 void MainWindow::wheelEvent(QWheelEvent *event) {
     // MW2.2: Forward to base class - dial wheel handling removed
@@ -5066,6 +4719,40 @@ void MainWindow::toggleLauncher() {
     }
 }
 
+void MainWindow::saveEverything()
+{
+    if (!m_documentManager) {
+        NotebookLibrary::instance()->save();
+        return;
+    }
+    // First, or a page with text that is still being typed is not known to have changed
+    commitAllInlineTextEdits();
+    keepAllPositions();
+    m_documentManager->saveAll();  // the library, too
+}
+
+bool MainWindow::goBack()
+{
+    if (m_pdfSearchBar->isVisible()) {
+        hidePdfSearchBar();
+        return true;
+    }
+    if (m_leftSidebar->isVisible()) {
+        showLeftSidebar(false);
+        return true;
+    }
+    if (markdownNotesSidebar->isVisible()) {
+        toggleMarkdownNotesSidebar();
+        return true;
+    }
+    if (DocumentViewport* view = currentViewport(); view && view->handleEscapeKey()) {
+        return true;
+    }
+    saveEverything();
+    toggleLauncher();
+    return !isVisible();
+}
+
 void MainWindow::showAddMenu() {
     // Phase P.4.3: Show dropdown menu for new document options
     if (!m_navigationBar) {
@@ -5115,9 +4802,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 
 void MainWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
-#ifdef Q_OS_IOS
-    QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
-#endif
+    PlatformServices::instance().windowShown(this);
     if (CanvasChoice::takeCrashNotice()) {
         QTimer::singleShot(0, this, &MainWindow::showCanvasCrashNotice);
     }
@@ -5558,37 +5243,6 @@ QVariant MainWindow::inputMethodQuery(Qt::InputMethodQuery query) const {
 }
 
 
-
-#ifdef Q_OS_WIN
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result) {
-#else
-bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *result) {
-#endif
-    // Detect Windows theme changes at runtime
-    if (eventType == "windows_generic_MSG") {
-        MSG *msg = static_cast<MSG *>(message);
-        
-        // WM_SETTINGCHANGE (0x001A) is sent when system settings change
-        if (msg->message == 0x001A) {
-            // Check if this is a theme-related setting change
-            if (msg->lParam != 0) {
-                const wchar_t *lparam = reinterpret_cast<const wchar_t *>(msg->lParam);
-                if (lparam && wcscmp(lparam, L"ImmersiveColorSet") == 0) {
-                    // Windows theme changed - update Qt palette and our UI
-                    // Use a small delay to ensure registry has been updated
-                    QTimer::singleShot(100, this, [this]() {
-                        MainWindow::updateApplicationPalette(); // Update Qt's global palette
-                        updateTheme(); // Update our custom theme
-                    });
-                }
-            }
-        }
-    }
-    
-    return QMainWindow::nativeEvent(eventType, message, result);
-}
-#endif
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
 

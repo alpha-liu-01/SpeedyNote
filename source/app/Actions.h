@@ -17,6 +17,7 @@
 
 #include "../core/ShortcutManager.h"
 #include "../core/ToolType.h"
+#include "../platform/PlatformServices.h"
 
 #include <QHash>
 #include <QObject>
@@ -81,6 +82,7 @@ private:
     void connectShortcut(const QString& id);
 
     void pressed(const QString& id);  ///< By key or menu
+    void penTapped(PlatformServices::PenTap what);
     void takeTurns(const QString& id);
     bool startHold(const QString& id, int key, Qt::MouseButton button);
     bool isWindowInUse() const;

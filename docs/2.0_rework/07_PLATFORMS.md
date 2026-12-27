@@ -82,7 +82,7 @@ PlatformServices
 Each method has a no-op or default implementation, so a platform without the feature
 just doesn't do it.
 
-**P1: one touch path.** `TouchGestureHandler` corrects what Android and iOS report with
+**P1: one touch path** (done in alpha3: `FingerTracker` and `TouchGestures`). `TouchGestureHandler` corrected what Android and iOS report with
 workarounds of its own, next to the `InputRouter` that R1 introduced for exactly that.
 - Platform corrections move to the edge (`PlatformServices`), so that the canvas sees clean
   touches: which finger, where, when.

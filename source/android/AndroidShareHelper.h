@@ -23,20 +23,6 @@
 namespace AndroidShareHelper {
 
 /**
- * @brief Share a single file using Android's share sheet.
- * 
- * Opens the system share sheet allowing the user to send the file
- * to any app that accepts the given MIME type.
- * 
- * @param filePath Absolute path to the file to share
- * @param mimeType MIME type (e.g., "application/pdf", "application/octet-stream")
- * @param chooserTitle Title for the share sheet (e.g., "Share PDF")
- * 
- * @note No-op on non-Android platforms.
- */
-void shareFile(const QString& filePath, const QString& mimeType, const QString& chooserTitle);
-
-/**
  * @brief Share multiple files using Android's share sheet.
  * 
  * Uses ACTION_SEND_MULTIPLE for 2+ files, falls back to ACTION_SEND for

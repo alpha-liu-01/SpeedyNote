@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A page with lines, larger than any mask -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M0,0 h108 v108 h-108 z"/>
+    <path android:fillColor="#E3E6E8" android:pathData="M0,18 h108 v3 h-108 z M0,32 h108 v3 h-108 z M0,46 h108 v3 h-108 z M0,60 h108 v3 h-108 z M0,74 h108 v3 h-108 z M0,88 h108 v3 h-108 z"/>
+</vector>

@@ -68,6 +68,9 @@ public:
      */
     void importFiles(const QStringList& snbxFiles);
 
+    /// One step back within the launcher. @return false if there is none.
+    bool goBack();
+
 signals:
     /**
      * @brief Emitted when a notebook is selected from the list.

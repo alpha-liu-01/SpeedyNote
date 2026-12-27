@@ -12,6 +12,8 @@
 // ============================================================================
 
 #include "InputRouter.h"
+#include "InputSystem.h"
+#include "../app/Settings.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "tools/PenController.h"
@@ -49,6 +51,7 @@ public:
             {"hardware eraser latch and effective tool", testEraserLatch},
             {"stylus hover tracks the eraser cursor only", testTabletHover},
             {"the cursor is hidden while the pen is down", testPenCursor},
+            {"no gestures while the pen is near, if the user wants that", testPenNearby},
             {"touch: touchpad, cooldown, child latch", testTouchFiltering},
             {"native pinch: delta and ratio forms", testNativePinch},
             {"a flicked page coasts to a stop", testFlick},
@@ -436,6 +439,62 @@ private:
               QStringLiteral("eraser hover tracks the cursor: %1")
                   .arg(str(f.router().lastPointerPos())));
         check(!f.router().pointerActive(), "hover starts no sequence");
+
+        // Android says itself that the pen is turned around.
+        f.view->setCurrentTool(ToolType::Pen);
+        InputSystem::Answers answers;
+        answers.penIsEraser = true;
+        InputSystem::answerWith(&answers);
+        hover(QPointF(230, 240));
+        InputSystem::answerWith(nullptr);
+        check(f.router().lastPointerPos() == QPointF(230, 240), "the eraser end shows its cursor with the pen tool");
+#endif
+        return true;
+    }
+
+    static bool testPenNearby()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        f.view->setTouchGestureMode(TouchGestureMode::Full);
+        InputSystem::Answers answers;
+        answers.nowNs = InputSystem::nowNs() + 1000000000;  // whatever the window waits for is over
+        InputSystem::answerWith(&answers);
+        const auto pen = [](QEvent::Type type) {
+            QEvent event(type);
+            QApplication::sendEvent(qApp, &event);
+        };
+        // A finger drags the page up by 100 px. How far does it go?
+        const auto drag = [&] {
+            const qreal before = f.view->panOffset().y();
+            for (int i = 0; i <= 11; ++i) {
+                TouchFrame frame;
+                frame.kind = i == 0 ? TouchFrame::Begin : i == 11 ? TouchFrame::End : TouchFrame::Update;
+                answers.nowNs += i == 11 ? 1000000000 : 100000000;  // it waits, or the page coasts on
+                frame.stamp = answers.nowNs / 1000000;
+                frame.points.append({1, i == 0    ? TouchFrame::Pressed
+                                        : i == 11 ? TouchFrame::Released
+                                                  : TouchFrame::Updated,
+                                     QPointF(400, 400 - 10 * qMin(i, 10)), 1.0});
+                f.router().touch(frame);
+            }
+            return f.view->panOffset().y() - before;
+        };
+
+        const bool was = Settings::get(Option::palmRejection);
+        Settings::set(Option::palmRejection, false);
+        pen(QEvent::TabletEnterProximity);
+        const qreal free = drag();
+        check(near(free, 100, 1e-3), QStringLiteral("without the setting the pen changes nothing: %1").arg(free));
+        Settings::set(Option::palmRejection, true);
+        check(near(drag(), 0), "with it the page stays");
+        pen(QEvent::TabletLeaveProximity);
+        answers.nowNs += qint64(Settings::get(Option::palmRejectionDelayMs) / 2) * 1000000;
+        check(near(drag(), 0), "also shortly after the pen has gone");
+        answers.nowNs += qint64(Settings::get(Option::palmRejectionDelayMs)) * 1000000;
+        check(near(drag(), 100, 1e-3), "and then it moves again");
+        Settings::set(Option::palmRejection, was);
+        InputSystem::answerWith(nullptr);
 #endif
         return true;
     }

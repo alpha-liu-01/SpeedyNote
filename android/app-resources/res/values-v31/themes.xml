@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- From Android 12 on, the system draws the start screen itself. -->
+    <style name="SpeedyNote.Start" parent="SpeedyNote">
+        <item name="android:windowSplashScreenBackground">@color/start_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+    </style>
+</resources>

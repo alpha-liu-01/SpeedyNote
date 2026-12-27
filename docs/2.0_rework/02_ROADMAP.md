@@ -192,8 +192,8 @@ from the 1.6.3 release.
 | **Text boxes in PDF export** (part of E1) | Done | alpha2, not ported |
 | Smooth inertia on 90 and 120 Hz screens | Done in 2.0 (R5) | not ported |
 | PDF cache entries kept across zoom changes | Replaced by R2 | not ported |
-| Android Back (A2) | Partly done: Back closes the open menu or dialog. Sidebars, selections and leaving a notebook come with U7. | alpha3 and beta1 |
-| Adaptive icon and splash on Android (A4) | Open | alpha3 |
+| Android Back (A2) | Done for the old UI: menu or dialog, search, sidebars, selection, leaving the notebook (saved first), background. Sheets come with U7. | alpha3 and beta1 |
+| Adaptive icon and splash on Android (A4) | Done, with a themed icon | alpha3 |
 | Edge-to-edge on Android 15 and newer (A1) | Open, needs a check on a recent device | check in alpha2, layout in beta1 |
 | OCR preprocessing (O2) | Open | any time |
 

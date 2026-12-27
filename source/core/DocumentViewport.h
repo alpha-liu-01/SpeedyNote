@@ -81,7 +81,6 @@ class QDragEnterEvent;
 class QDragMoveEvent;
 class QDragLeaveEvent;
 class QDropEvent;
-class TouchGestureHandler;
 class LinkObject;
 struct LinkSlot;
 
@@ -2268,11 +2267,6 @@ private:
     /// Presses within this many viewport pixels of a page still reach the tool,
     /// so a near-miss at the page edge does not yank the view.
     static constexpr qreal OFF_PAGE_EDGE_TOLERANCE_PX = 6.0;
-    
-    // ===== Touch Gesture Handler =====
-    // Touch gesture logic is encapsulated in TouchGestureHandler (see
-    // TouchGestureHandler.h). InputRouter filters touch before it gets here.
-    TouchGestureHandler* m_touchHandler = nullptr;  ///< Handles touch pan/zoom/tap
     
     // =========================================================================
     // CUSTOMIZABLE VALUES

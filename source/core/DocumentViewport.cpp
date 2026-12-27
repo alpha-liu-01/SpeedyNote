@@ -23,7 +23,6 @@
 #include "../viewport/tools/HighlighterController.h"
 #include "../viewport/tools/ObjectGeometry.h"
 #include "DarkModeUtils.h"
-#include "TouchGestureHandler.h"
 // Note: ShortcutManager.h no longer needed here - all shortcuts handled by MainWindow
 #include "../ui/MenuPopup.h"
 #include "../layers/VectorLayer.h"
@@ -173,9 +172,6 @@ DocumentViewport::DocumentViewport(QWidget* parent)
         }
     });
     
-    // Touch gesture handler (encapsulates pan/zoom/tap logic)
-    m_touchHandler = new TouchGestureHandler(this, this);
-    
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     // Handle app suspend/resume (screen lock, home button, etc.)
     // Resets touch state when app returns to foreground to fix gesture reliability
@@ -244,11 +240,8 @@ DocumentViewport::~DocumentViewport()
         m_focusRebuildTimer->stop();
     }
     
-    // Stop touch handler gestures (including inertia timer)
-    // Must happen before m_gesture.reset() to avoid accessing stale gesture state
-    if (m_touchHandler) {
-        m_touchHandler->setMode(TouchGestureMode::Disabled);
-    }
+    // Before m_gesture.reset(): it ends what the fingers are doing
+    m_input.setTouchMode(TouchGestureMode::Disabled);
     
     // Drop this viewport's PDF tile requests and its share of the tile budget.
     // existingInstance(): never create the cache during shutdown.
@@ -2559,12 +2552,6 @@ void DocumentViewport::hideEvent(QHideEvent* event)
     
     m_input.viewportHidden();
     m_panTool->forgetDrag();
-    
-    // Also reset touch handler state including inertia
-    // This prevents inertia callbacks from accessing invalid widget state
-    if (m_touchHandler) {
-        m_touchHandler->reset();
-    }
 
     if (m_objectTool->hasActiveObjectPointerGesture()) {
         m_objectTool->cancelObjectPointerGesture();
@@ -2590,11 +2577,6 @@ void DocumentViewport::showEvent(QShowEvent* event)
     // that can crash Qt's touch event processing. Reject all touch events
     // for a brief period to let the system stabilize.
     m_input.startTouchCooldown();
-    
-    // Also ensure touch handler is reset
-    if (m_touchHandler) {
-        m_touchHandler->reset();
-    }
     
     // BUG FIX: For edgeless documents with saved position, set pan offset NOW
     // BEFORE the base class processes showEvent (which may trigger a paint).
@@ -2625,9 +2607,6 @@ void DocumentViewport::onApplicationStateChanged(Qt::ApplicationState state)
         // App returning to foreground - reset ALL touch state
         // This is critical for Android where Qt's touch tracking gets corrupted
         // after screen lock/unlock or app switching
-        if (m_touchHandler) {
-            m_touchHandler->reset();
-        }
         if (m_gesture.isActive()) {
             m_gesture.reset();
             m_gestureTimeoutTimer->stop();
@@ -3012,17 +2991,12 @@ void DocumentViewport::onGestureTimeout()
 
 void DocumentViewport::setTouchGestureMode(TouchGestureMode mode)
 {
-    if (m_touchHandler) {
-        m_touchHandler->setMode(mode);
-    }
+    m_input.setTouchMode(mode);
 }
 
 TouchGestureMode DocumentViewport::touchGestureMode() const
 {
-    if (m_touchHandler) {
-        return m_touchHandler->mode();
-    }
-    return TouchGestureMode::Disabled;
+    return m_input.touchMode();
 }
 
 bool DocumentViewport::event(QEvent* event)
@@ -3065,7 +3039,7 @@ bool DocumentViewport::event(QEvent* event)
         return true;
     }
     
-    // Touch (to TouchGestureHandler) and trackpad pinch.
+    // Touch and trackpad pinch.
     if (m_input.gestureEvent(event)) {
         return true;
     }

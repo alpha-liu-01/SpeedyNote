@@ -25,6 +25,7 @@
 #include <QDropEvent>
 #endif
 #include <QShortcut>  // For m_escapeShortcut + the macOS Cmd+K Settings alternate
+#include <functional>
 #include <memory>     // For std::unique_ptr
 // Note: ControlPanelDialog is included in MainWindow.cpp (Phase CP.1)
 #include <QLocalServer>
@@ -159,9 +160,11 @@ public:
      * Phase P.1: Extracted from LauncherWindow for reuse.
      */
     void preserveWindowState(QWidget* sourceWindow, bool isExistingWindow = false);
+
+    /// One step back, as Android's Back button goes; the notebook is saved before it
+    /// is left. @return false if there is nowhere to go.
+    bool goBack();
     
-    // Theme/palette management
-    static void updateApplicationPalette(); // Update Qt application palette based on dark mode
     void openFileInNewTab(const QString &filePath); // Open file (PDF, .snb) in new tab via single-instance
     
     /**
@@ -292,13 +295,6 @@ protected:
     void changeEvent(QEvent *event) override;        // Sync nav bar fullscreen button when window state changes (e.g. macOS green button)
     // REMOVED: tabletEvent removed - tablet event handling deleted
 
-#ifdef Q_OS_WIN
-#  if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
-#  else
-    bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
-#  endif
-#endif
     void closeEvent(QCloseEvent *event) override;
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
@@ -383,8 +379,8 @@ private slots:
     void handlePageTransferDrop(const QString& srcToken, const QStringList& srcUuids, int destIndex);
     // Shared post-import refresh of a (possibly non-active) destination viewport.
     void refreshDestinationAfterImport(DocumentViewport* destVp, int destIndex);
-    void openPdfDocument(const QString &filePath = QString());       // doc-1.4: Open PDF file (Ctrl+Shift+O)
-    void addPagesFromPdf(const QString& filePath = QString(),
+    void openPdfDocument(const QString &pdfPath = QString());       // empty: asks for one (Ctrl+Shift+O)
+    void addPagesFromPdf(const QString& pdfPath = QString(),
                          DocumentViewport* targetViewport = nullptr);
     bool isDarkMode();
 
@@ -731,17 +727,8 @@ private:
     // after the other, so each window has its own shortcut.
     QShortcut* m_escapeShortcut = nullptr;
 
-#ifdef Q_OS_LINUX
-    // Palm rejection state (Linux only)
-    // Temporarily disables touch gestures while the stylus is in proximity.
-    // Restores the user's configured mode after a delay when the stylus leaves.
-    bool m_palmRejectionEnabled = false;
-    int m_palmRejectionDelayMs = 500;
-    QTimer* m_palmRejectionTimer = nullptr;
-    bool m_palmRejectionActive = false;  ///< Whether currently suppressing touch gestures
-    void onStylusProximityEnter();
-    void onStylusProximityLeave();
-#endif
+    void pickPdf(const QString& title, const std::function<void(const QString&)>& use);
+    void saveEverything();
 };
 
 #endif // MAINWINDOW_H

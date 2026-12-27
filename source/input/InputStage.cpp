@@ -7,7 +7,6 @@
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
-#include "../core/TouchGestureHandler.h"
 #include "../viewport/tools/PanController.h"
 
 #include <QCoreApplication>
@@ -104,7 +103,6 @@ bool InputStage::notice(const QString& what)
     const bool cooldown = what == QLatin1String("cooldown");
     // DocumentViewport's hideEvent(), and coming back on Android and iOS
     if (hidden || cooldown) {
-        m_view->m_touchHandler->reset();
         m_view->m_gesture.reset();
     }
     if (hidden) {

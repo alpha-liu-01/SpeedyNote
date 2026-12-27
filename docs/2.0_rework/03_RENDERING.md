@@ -45,7 +45,7 @@ these remove both the DPI cap and the RAM explosion.
 ```
                   ┌──────────────────────────── DocumentViewport (thin host QWidget) ─┐
  input ──────────►│ InputRouter ─► ToolControllers (Pen, Eraser, Lasso, Object, Text…)│
-                  │ GestureController (existing TouchGestureHandler, vsync-paced)     │
+                  │ FingerTracker ─► TouchGestures (vsync-paced)                      │
                   │ ViewportCamera (pan, zoom, page layout, visible set)              │
                   └───────────────────────────────┬───────────────────────────────────┘
                                                   │ builds

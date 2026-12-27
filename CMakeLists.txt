@@ -1006,6 +1006,9 @@ set(CORE_SOURCES
     source/viewport/ViewportCamera.cpp
     source/viewport/InputRouter.cpp
     source/viewport/InputSystem.cpp
+    source/viewport/FingerTracker.cpp
+    source/viewport/PenNearby.cpp
+    source/viewport/TouchGestures.cpp
     source/core/DocumentViewportScene.cpp
     source/viewport/QPainterCanvasRenderer.cpp
     source/viewport/CanvasSurface.cpp
@@ -1026,7 +1029,6 @@ set(CORE_SOURCES
     source/viewport/tools/HighlighterController.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
-    source/core/TouchGestureHandler.cpp
     source/core/MarkdownNote.cpp
     source/core/ShortcutManager.cpp
     source/core/DarkModeUtils.cpp
@@ -1038,6 +1040,7 @@ set(APP_SOURCES
     source/app/ToolState.cpp
     source/app/AppState.cpp
     source/app/Actions.cpp
+    source/app/Back.cpp
     source/app/Ocr.cpp
     source/app/Search.cpp
 )
@@ -1269,6 +1272,8 @@ if(ANDROID)
     set(ANDROID_PLATFORM_SOURCES
         source/android/PdfPickerAndroid.cpp
         source/android/AndroidShareHelper.cpp
+        source/android/AndroidServices.cpp
+        source/android/SnbxPickerAndroid.cpp
         source/ui/dialogs/SaveDocumentDialog.cpp  # BUG-A002: Touch-friendly save dialog
     )
 endif()
@@ -1282,6 +1287,7 @@ if(IOS)
         source/ios/IOSShareHelper.mm
         source/ios/IOSPlatformHelper.mm
         source/ios/IOSTouchTracker.mm
+        source/ios/IOSServices.mm
         source/ui/dialogs/SaveDocumentDialog.cpp  # Reuse Android's touch-friendly save dialog
     )
     # Enable Objective-C++ compilation for .mm files
@@ -1291,6 +1297,7 @@ if(IOS)
         source/ios/IOSShareHelper.mm
         source/ios/IOSPlatformHelper.mm
         source/ios/IOSTouchTracker.mm
+        source/ios/IOSServices.mm
         PROPERTIES LANGUAGE OBJCXX
     )
 endif()
@@ -1304,6 +1311,7 @@ if(APPLE AND NOT IOS)
         source/macos/MacMenuBar.cpp
         source/macos/AboutDialog.cpp
         source/macos/MacPlatformHelper.mm
+        source/macos/MacServices.cpp
     )
     # Enable Objective-C++ compilation for .mm files
     set_source_files_properties(
@@ -1322,6 +1330,7 @@ if(OHOS)
         source/harmony/HarmonyEnvironment.cpp
         source/harmony/HarmonyPdfImport.cpp
         source/harmony/HarmonyPersistentGrant.cpp
+        source/harmony/HarmonyServices.cpp
         source/ui/dialogs/SaveDocumentDialog.cpp
     )
 endif()
@@ -1331,9 +1340,14 @@ endif()
 # reason it exists, but it carries the shared Launcher/MainWindow switch for every
 # platform, so it is built unconditionally.
 set(PLATFORM_SOURCES
+    source/platform/PlatformServices.cpp
     source/platform/SystemNotification.cpp
     source/harmony/HarmonyWindowSwitch.cpp
 )
+
+if(WIN32)
+    list(APPEND PLATFORM_SOURCES source/platform/WindowsServices.cpp)
+endif()
 
 # Desktop-only sources (tests require Qt::Test, debug builds only)
 set(DESKTOP_ONLY_SOURCES "")
@@ -1409,7 +1423,7 @@ if(ANDROID)
         QT_ANDROID_PACKAGE_SOURCE_DIR "${ANDROID_CONFIGURED_DIR}"
         QT_ANDROID_COMPILE_SDK_VERSION 36
         QT_ANDROID_TARGET_SDK_VERSION 36
-        QT_ANDROID_MIN_SDK_VERSION 26
+        QT_ANDROID_MIN_SDK_VERSION 28
     )
     
     target_include_directories(speedynote PRIVATE

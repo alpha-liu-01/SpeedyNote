@@ -7,11 +7,14 @@
 | Build Type | Release |
 | Qt Version | 6.12.1 ⏳ smoke checklist pending (6.10.x/6.11.x abort on first MainWindow show, fixed on our side in R3.3; 6.7.x has keyboard crash; 6.9.3 was the previous baseline) |
 | Target API | 36 |
-| Min API | 26 |
+| Min API | 28 |
 | ABI | arm64-v8a |
 | NDK Version | r27 (27.2.12479018) |
 | PDF Backend | MuPDF |
 | Test Device | Samsung Galaxy Tab S6 Lite 2024 (Android 16 / API 36) |
+
+> `TouchGestureHandler`, named below, is gone since 2.0. Its corrections are in
+> `source/viewport/FingerTracker.cpp`, the gestures in `TouchGestures.cpp`.
 
 ## Bug Summary
 

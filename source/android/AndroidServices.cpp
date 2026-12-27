@@ -1,0 +1,203 @@
+// ============================================================================
+// AndroidServices - What SpeedyNoteActivity.java and the helpers know
+// ============================================================================
+
+#include "AndroidShareHelper.h"
+#include "PdfPickerAndroid.h"
+#include "SnbxPickerAndroid.h"
+#include "../platform/AppPalette.h"
+#include "../platform/MobileDialogFilter.h"
+#include "../platform/PlatformServices.h"
+
+#include <QApplication>
+#include <QDebug>
+#include <QFont>
+#include <QJniEnvironment>
+#include <QJniObject>
+#include <QKeyEvent>
+#include <QLocale>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QWidget>
+
+namespace {
+
+constexpr const char* kActivity = "org/speedynote/app/SpeedyNoteActivity";
+
+/// Back never reaches a widget: Qt would put the app in the background.
+class BackFilter final : public QObject
+{
+public:
+    explicit BackFilter(PlatformServices& services) : m_services(services) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        const QEvent::Type type = event->type();
+        if ((type != QEvent::KeyPress && type != QEvent::KeyRelease)
+            || static_cast<QKeyEvent*>(event)->key() != Qt::Key_Back) {
+            return QObject::eventFilter(watched, event);
+        }
+        // Later, because Android's UI thread waits for this event, and going back may
+        // open a question. Once, because Qt may offer the event to two windows.
+        if (type == QEvent::KeyRelease && !m_pending) {
+            m_pending = true;
+            QTimer::singleShot(0, this, [this] {
+                m_pending = false;
+                emit m_services.backPressed();
+            });
+        }
+        event->accept();
+        return true;
+    }
+
+private:
+    PlatformServices& m_services;
+    bool m_pending = false;
+};
+
+class AndroidServices final : public PlatformServices
+{
+public:
+    void start(QApplication& app) override
+    {
+        for (const auto where : {QStandardPaths::AppDataLocation, QStandardPaths::DocumentsLocation,
+                                 QStandardPaths::DownloadLocation, QStandardPaths::CacheLocation}) {
+            qDebug() << QStandardPaths::displayName(where) << QStandardPaths::writableLocation(where);
+        }
+
+        app.setStyle(QStringLiteral("Fusion"));
+        app.setPalette(isDark() ? AppPalette::dark() : AppPalette::light(QColor(0xcf, 0xff, 0xf5), Qt::black));
+        app.setFont(font());
+        app.installEventFilter(new MobileDialogFilter(&app));
+        app.installEventFilter(&m_back);
+    }
+
+    bool isDark() const override
+    {
+        return QJniObject::callStaticMethod<jboolean>(kActivity, "isDarkMode", "()Z");
+    }
+
+    bool toBackground() override
+    {
+        QJniObject::callStaticMethod<void>(kActivity, "toBackground", "()V");
+        return true;
+    }
+
+    // ===== Files =====
+
+    bool canShare() const override { return true; }
+
+    void share(const QStringList& files, const QString& mimeType, const QString& title) override
+    {
+        AndroidShareHelper::shareMultipleFiles(files, mimeType, title);
+    }
+
+    void pickPdf(QWidget*, const QString&, const QString&, const Picked& done) override
+    {
+        const QString file = PdfPickerAndroid::pickPdfFile();
+        if (!file.isEmpty()) {
+            done(file, QString());
+        }
+    }
+
+    void pickNotebooks(QWidget*, const PickedNotebooks& done) override
+    {
+        const QStringList files = SnbxPickerAndroid::pickSnbxFiles();
+        if (!files.isEmpty()) {
+            done(files, QString());
+        }
+    }
+
+    // ===== Touch and pen =====
+
+    InputSystem::Fingers fingers() const override
+    {
+        InputSystem::Fingers now;
+        now.count = int(QJniObject::callStaticMethod<jint>(kActivity, "getNativeTouchCount", "()I"));
+        now.ageMs = qint64(QJniObject::callStaticMethod<jlong>(kActivity, "getTimeSinceLastTouch", "()J"));
+        return now;
+    }
+
+    bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second) const override
+    {
+        const QJniObject array = QJniObject::callStaticObjectMethod(kActivity, "getNativeTouchPositions", "()[F");
+        if (!array.isValid()) {
+            return false;
+        }
+        QJniEnvironment env;
+        const auto floats = array.object<jfloatArray>();
+        if (env->GetArrayLength(floats) < 4) {
+            return false;
+        }
+        jfloat at[4] = {};  // x1, y1, x2, y2 in physical pixels of the screen
+        env->GetFloatArrayRegion(floats, 0, 4, at);
+
+        const QPointF origin = view.mapToGlobal(QPointF(0, 0));
+        const qreal dpr = view.devicePixelRatio();
+        first = QPointF(at[0], at[1]) / dpr - origin;
+        second = QPointF(at[2], at[3]) / dpr - origin;
+        return true;
+    }
+
+    /// Qt doesn't pass on that Android calls the tool an eraser (BUG-A008).
+    /// Looking the method up takes 20-50 ms on slow devices. That happens once,
+    /// while the pen still hovers.
+    bool penIsEraser() const override
+    {
+        static jclass activity = nullptr;
+        static jmethodID method = nullptr;
+        QJniEnvironment env;
+        if (static bool lookedUp = false; !lookedUp) {
+            lookedUp = true;
+            if (jclass local = env->FindClass(kActivity)) {
+                activity = static_cast<jclass>(env->NewGlobalRef(local));
+                method = env->GetStaticMethodID(activity, "isEraserToolActive", "()Z");
+                env->DeleteLocalRef(local);
+            }
+        }
+        return method && env->CallStaticBooleanMethod(activity, method);
+    }
+
+private:
+    BackFilter m_back{*this};
+
+    /// Qt doesn't choose Android's fonts by language, which mixes Chinese,
+    /// Japanese and Korean forms of the same characters. The first font that has
+    /// a character wins.
+    static QFont font()
+    {
+        const QString locale = QLocale::system().name();
+        QStringList families{QStringLiteral("Roboto")};
+        const auto add = [&families](const char* region, bool sourceHan = true) {
+            const QString suffix = QLatin1String(region);
+            families << QStringLiteral("Noto Sans CJK ") + suffix << QStringLiteral("Noto Sans ") + suffix;
+            if (sourceHan) {
+                families << QStringLiteral("Source Han Sans ") + suffix;
+            }
+        };
+        if (locale.startsWith(QLatin1String("zh_TW")) || locale.startsWith(QLatin1String("zh_HK"))
+            || locale.startsWith(QLatin1String("zh_Hant"))) {
+            add("TC");
+        } else if (locale.startsWith(QLatin1String("ja"))) {
+            add("JP");
+        } else if (locale.startsWith(QLatin1String("ko"))) {
+            add("KR");
+        } else {
+            add("SC", locale.startsWith(QLatin1String("zh")));
+        }
+        families << QStringLiteral("Droid Sans Fallback");
+
+        QFont font(QStringLiteral("Roboto"), 14);  // larger than on a desktop, for fingers
+        font.setStyleHint(QFont::SansSerif);
+        font.setFamilies(families);
+        return font;
+    }
+};
+
+} // namespace
+
+std::unique_ptr<PlatformServices> makePlatformServices()
+{
+    return std::make_unique<AndroidServices>();
+}

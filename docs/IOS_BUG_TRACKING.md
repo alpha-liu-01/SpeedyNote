@@ -11,6 +11,9 @@
 | PDF Backend | MuPDF (patched HarfBuzz) |
 | Test Device | iPad Pro M4 (real), iPad Simulator on MacBookPro15,4 (x86_64) |
 
+> `TouchGestureHandler`, named below, is gone since 2.0. Its corrections are in
+> `source/viewport/FingerTracker.cpp`, the gestures in `TouchGestures.cpp`.
+
 ## Bug Summary
 
 | Bug | Description | Status |
