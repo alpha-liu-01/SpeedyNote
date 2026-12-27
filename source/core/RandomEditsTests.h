@@ -45,7 +45,7 @@ public:
 
 private:
     static inline int s_failures = 0;
-    static inline int s_known = 0;
+    static inline int s_emptied = 0;
 
     static bool check(bool condition, const QString& what)
     {
@@ -138,7 +138,7 @@ private:
             check(count < 10 || done[size_t(k)] > 0, QStringLiteral("never done: ") + QLatin1String(RandomEdits::name(k)));
         }
         qInfo().noquote() << "   " << counts.join(QStringLiteral(", "));
-        qInfo().noquote() << QStringLiteral("    %1 deletions not noted, on tiles that were empty for a while (known, for the merge)").arg(s_known);
+        qInfo().noquote() << QStringLiteral("    %1 deletions on tiles that were empty for a while").arg(s_emptied);
     }
 
     static QStringList idsIn(Document& doc)
@@ -160,8 +160,6 @@ private:
     }
 
     /// What a merge relies on: whatever was there @p before and is gone, is noted.
-    /// Known until Phase 8.3: when a tile gets empty, only the tile is noted as
-    /// deleted. If it is drawn on again, what was on it before isn't noted at all.
     static void sound(const NotebookContents& before, const NotebookContents& after, const QString& which,
                       const QSet<QString>& emptied = {})
     {
@@ -178,10 +176,7 @@ private:
             if ((now != after.items.cend() && now->place == it->place) || !after.places.contains(it->place)) {
                 continue;
             }
-            if (emptied.contains(it->place) && !after.deleted.value(it->place).contains(it.key())) {
-                ++s_known;
-                continue;
-            }
+            s_emptied += emptied.contains(it->place);
             check(after.deleted.value(it->place).contains(it.key()),
                   which + QStringLiteral(": %1 %2 left %3, but that isn't noted").arg(it->kind, it.key(), it->place));
         }

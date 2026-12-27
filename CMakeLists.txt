@@ -1019,6 +1019,11 @@ set(CORE_SOURCES
     source/core/NotebookFile.cpp
     source/core/NotebookUpgrade.cpp
     source/core/Revision.cpp
+    source/core/ChangeList.cpp
+    source/sync/MergeRules.cpp
+    source/sync/StrokeMerge.cpp
+    source/sync/ContainerMerge.cpp
+    source/sync/NotebookMerge.cpp
     source/core/ContainerFile.cpp
     source/core/PageSnapshot.cpp
     source/core/NotebookHistory.cpp

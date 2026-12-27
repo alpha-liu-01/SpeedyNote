@@ -6,6 +6,7 @@
 
 #include "BundleSave.h"
 #include "DeviceStore.h"
+#include "Revision.h"
 #include "UnknownFields.h"
 
 #include <QCoreApplication>
@@ -344,6 +345,69 @@ QJsonObject fromV3(const QJsonObject& v3, QJsonObject& view)
     toView("last_position", "position");
     toView("position_history", "position_history");
     return json;
+}
+
+QStringList changes(const QJsonObject& before, const QJsonObject& now)
+{
+    QStringList changed;
+    if (before.isEmpty()) {
+        return changed;
+    }
+    // The rest isn't changed, follows from something else, or has notes of its own
+    static constexpr const char* kOthers[] = {
+        "format", "draft", "id", "mode", "tile_size", "old_layer_order", "reach_margin", "layers", "pdfs",
+        "pages", "tiles", "deleted", "changed", Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown};
+    for (const QJsonObject* names : {&now, &before}) {
+        for (auto it = names->constBegin(); it != names->constEnd(); ++it) {
+            const QString name = it.key();
+            if (!UnknownFields::contains(kOthers, name) && !changed.contains(name)
+                && now.value(name) != before.value(name)) {
+                changed.append(name);
+            }
+        }
+    }
+
+    for (const char* list : {"layers", "pdfs", "pages"}) {
+        const QString name = QLatin1String(list);
+        const QJsonArray is = now.value(name).toArray();
+        const QJsonArray was = before.value(name).toArray();
+        if (is == was) {
+            continue;
+        }
+        const auto idOf = [](const QJsonValue& value) { return value.toObject().value(QLatin1String("id")).toString(); };
+        QHash<QString, qsizetype> places;
+        for (qsizetype i = 0; i < was.size(); ++i) {
+            places.insert(idOf(was.at(i)), i);
+        }
+        qsizetype last = -1;
+        bool moved = false;
+        for (const auto& value : is) {
+            const QString id = idOf(value);
+            const auto place = places.constFind(id);
+            if (place == places.cend()) {
+                continue;
+            }
+            moved = moved || *place < last;
+            last = *place;
+            const QJsonObject thing = value.toObject();
+            const QJsonObject earlier = was.at(*place).toObject();
+            // The rest of it follows from the file, and from where that is
+            if (name == QLatin1String("pdfs")
+                && thing.value(QLatin1String("hash")) != earlier.value(QLatin1String("hash"))) {
+                changed.append(id);
+            } else if (name == QLatin1String("layers")) {
+                for (auto it = thing.constBegin(); it != thing.constEnd(); ++it) {
+                    if (it.value() != earlier.value(it.key())) {
+                        changed.append(id + QLatin1Char('/') + it.key());
+                    }
+                }
+            }
+        }
+        if (moved && name != QLatin1String("pdfs")) {
+            changed.append(name);
+        }
+    }
+    return changed;
 }
 
 } // namespace NotebookFile

@@ -604,7 +604,9 @@ private:
         const QByteArray tile = bytes(canvas + QStringLiteral("/tiles/5,5.json"));
         doc->getTile(5, 5)->clearContent();
         doc->removeTileIfEmpty(5, 5);
-        check(doc->saveBundle(canvas) && !QFile::exists(canvas + QStringLiteral("/tiles/5,5.json")), "a tile");
+        check(doc->saveBundle(canvas)
+                  && json(canvas + QStringLiteral("/tiles/5,5.json")).value(QStringLiteral("empty")).toBool(), "a tile");
+        check(Document::loadBundle(canvas)->tileIndexCount() == 1, "its file only says what was deleted");
         write(canvas + QStringLiteral("/tiles/5,5.json"), tile);
         doc = Document::loadBundle(canvas);
         check(doc->tileIndexCount() == 1, "stays deleted, too");
@@ -1162,7 +1164,11 @@ private:
         DeviceStore::remove(doc->id, moved);
         // The path isn't changed back and forth between devices
         doc = Document::loadBundle(moved);
-        const QByteArray before = bytes(mainFile(moved));
+        QByteArray before = bytes(mainFile(moved));
+        doc->page(0)->activeLayer()->addStroke(stroke(QStringLiteral("w")));
+        doc->markPageDirty(0);
+        check(doc->saveBundle(moved) && bytes(mainFile(moved)) != before, "that the page has a file now is noted once");
+        before = bytes(mainFile(moved));
         doc->page(0)->activeLayer()->addStroke(stroke(QStringLiteral("x")));
         doc->markPageDirty(0);
         QFile::rename(pdf, pdf + QStringLiteral(".x"));

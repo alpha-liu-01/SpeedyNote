@@ -5,7 +5,9 @@
 // ============================================================================
 
 #include "Page.h"
+
 #include "BundleAssets.h"
+#include "ChangeList.h"
 #include "NewId.h"
 #include "PageBackground.h"
 #include "UnknownFields.h"
@@ -413,6 +415,9 @@ std::unique_ptr<InsertedObject> Page::extractObject(const QString& id)
             std::unique_ptr<InsertedObject> extracted = std::move(objects[i]);
             objects.erase(objects.begin() + i);
             modified = true;
+            if (const QJsonObject saved = m_fileContent.object(id); !saved.isEmpty()) {
+                extracted->cameAs = saved;
+            }
             return extracted;
         }
     }
@@ -664,8 +669,8 @@ constexpr const char* kPageFields[] = {
     "uuid", "pageIndex", "width", "height", "backgroundType", "pdfPageNumber", "pdfSourceId",
     "backgroundColor", "gridColor", "gridSpacing", "lineSpacing", "isBookmarked", "bookmarkLabel",
     "activeLayerIndex", "layers", "objects",
-    "deleted", Revision::kNumber, Revision::kBy, Revision::kAt,
-    "coord_x", "coord_y"  // of tiles, see Document::tileData()
+    "deleted", "changed", Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown,
+    "coord_x", "coord_y", "empty"  // of tiles, see PageSnapshot
 };
 
 } // namespace
@@ -686,6 +691,9 @@ QJsonObject Page::toJson() const
     revision.write(obj);
     if (!deleted.isEmpty()) {
         obj["deleted"] = deleted;
+    }
+    if (!changed.isEmpty()) {
+        obj["changed"] = changed;
     }
     
     return obj;
@@ -774,18 +782,6 @@ bool Page::tieToLayer(InsertedObject& object, const QString& layerId) const
     return false;
 }
 
-QStringList Page::contentIds() const
-{
-    QStringList ids;
-    for (const auto& layer : vectorLayers) {
-        ids.append(layer->id);
-        for (const VectorStroke& stroke : layer->strokes()) {
-            ids.append(stroke.id);
-        }
-    }
-    return ids + objectIds();
-}
-
 QStringList Page::objectIds() const
 {
     QStringList ids;
@@ -797,57 +793,346 @@ QStringList Page::objectIds() const
     return ids;
 }
 
-void Page::noteFileContent()
+void Page::noteFileContent(bool isTile)
 {
-    m_fileIds = contentIds();
+    m_fileContent = {};
+    QJsonArray layers;
+    for (const auto& layer : vectorLayers) {
+        m_fileContent.ids.append(layer->id);
+        m_fileContent.colors.append(0);
+        for (const VectorStroke& stroke : layer->strokes()) {
+            m_fileContent.addStroke(stroke);
+        }
+        if (!isTile) {
+            layers.append(layer->propertiesToJson());
+        }
+    }
+    if (!isTile) {  // the main file has the properties of its layers
+        m_fileContent.fields = propertiesToJson();
+        m_fileContent.fields[QStringLiteral("layers")] = layers;
+    }
+    if (!objects.empty()) {
+        m_fileContent.ids += objectIds();
+        m_fileContent.fields[QStringLiteral("objects")] = objectsToJson();
+    }
 }
 
 void Page::setFileState(const FileState& state)
 {
     revision = state.revision;
     deleted = state.deleted;
-    m_fileIds = state.ids;
+    changed = state.changed;
+    m_fileContent = state.content;
+    for (const auto& object : objects) {
+        if (m_fileContent.ids.contains(object->id)) {
+            object->cameAs = {};
+        }
+    }
 }
 
-void Page::FileState::next(const QStringList& now)
+QJsonObject Page::FileContent::object(const QString& id) const
 {
-    revision.next();
-    if (!ids.isEmpty() || !deleted.isEmpty()) {
-        const QSet<QString> here(now.cbegin(), now.cend());
-        QJsonArray gone;
-        for (const QString& id : std::as_const(ids)) {
-            if (!here.contains(id)) {
-                gone.append(id);
+    const QJsonArray objects = fields.value(QLatin1String("objects")).toArray();
+    for (const auto& object : objects) {
+        if (object.toObject().value(QLatin1String("id")).toString() == id) {
+            return object.toObject();
+        }
+    }
+    return {};
+}
+
+void Page::FileContent::addStroke(const VectorStroke& stroke)
+{
+    ids.append(stroke.id);
+    colors.append(stroke.color.rgba());
+    if (stroke.part.isOf(stroke.id)) {
+        partOf.insert(stroke.id, stroke.part.of());
+    }
+}
+
+Page::FileContent Page::FileContent::of(const QJsonObject& json)
+{
+    FileContent content;
+    content.fields = json;
+    QJsonArray layers;
+    const QJsonArray array = json.value(QLatin1String("layers")).toArray();
+    for (const auto& value : array) {
+        QJsonObject layer = value.toObject();
+        content.ids.append(layer.value(QLatin1String("id")).toString());
+        content.colors.append(0);
+        const QJsonArray strokes = layer.take(QLatin1String("strokes")).toArray();
+        for (const auto& stroke : strokes) {
+            const QJsonObject o = stroke.toObject();
+            content.ids.append(o.value(QLatin1String("id")).toString());
+            content.colors.append(QColor(o.value(QLatin1String("color")).toString()).rgba());
+            if (const QString whole = o.value(QLatin1String("part_of")).toString(); !whole.isEmpty()) {
+                content.partOf.insert(content.ids.last(), whole);
             }
         }
-        const QDateTime limit = QDateTime::currentDateTimeUtc().addDays(-kKeepDeletedDays);
-        QJsonArray kept;
-        for (const auto& value : std::as_const(deleted)) {
-            QJsonObject group = value.toObject();
-            if (Revision::toDateTime(group.value(QStringLiteral("at")).toString()) < limit) {
+        layers.append(layer);
+    }
+    content.fields[QStringLiteral("layers")] = layers;
+    const QJsonArray objects = json.value(QLatin1String("objects")).toArray();
+    for (const auto& object : objects) {
+        content.ids.append(object.toObject().value(QLatin1String("id")).toString());
+    }
+    return content;
+}
+
+QLatin1String Page::objectPart(const QString& field)
+{
+    static constexpr const char* kPlace[] = {"x", "y", "rotation", "zOrder", "layer", "visible", "locked"};
+    if (UnknownFields::contains(kPlace, field)) {
+        return QLatin1String("/place");
+    }
+    return field == QLatin1String("width") || field == QLatin1String("height") ? QLatin1String("/size")
+                                                                               : QLatin1String("");
+}
+
+QLatin1String Page::pagePart(const QString& field)
+{
+    static constexpr const char* kBackground[] = {"backgroundType", "pdfPageNumber", "pdfSourceId",
+                                                  "backgroundColor", "gridColor", "gridSpacing", "lineSpacing"};
+    if (UnknownFields::contains(kBackground, field)) {
+        return QLatin1String("background");
+    }
+    if (field == QLatin1String("width") || field == QLatin1String("height")) {
+        return QLatin1String("size");
+    }
+    return field == QLatin1String("isBookmarked") || field == QLatin1String("bookmarkLabel")
+        ? QLatin1String("bookmark") : QLatin1String();
+}
+
+QStringList Page::FileContent::changedSince(const FileContent& before) const
+{
+    QStringList changed;
+    const auto note = [&changed](const QString& name) {
+        if (!changed.contains(name)) {
+            changed.append(name);
+        }
+    };
+    // Names of the fields with different values. Numbers may be kept in different ways.
+    const auto differing = [](const QJsonObject& was, const QJsonObject& is, auto found) {
+        const auto look = [&](const QString& name) {
+            const QJsonValue a = was.value(name);
+            const QJsonValue b = is.value(name);
+            if (a != b && !(a.isDouble() && b.isDouble() && a.toDouble() == b.toDouble())) {
+                found(name);
+            }
+        };
+        for (auto it = is.constBegin(); it != is.constEnd(); ++it) {
+            look(it.key());
+        }
+        for (auto it = was.constBegin(); it != was.constEnd(); ++it) {
+            if (!is.contains(it.key())) {
+                look(it.key());
+            }
+        }
+    };
+    const auto byId = [](const QJsonValue& list) {
+        QHash<QString, QJsonObject> things;
+        const QJsonArray array = list.toArray();
+        for (const auto& value : array) {
+            const QJsonObject thing = value.toObject();
+            things.insert(thing.value(QLatin1String("id")).toString(), thing);
+        }
+        return things;
+    };
+
+    if (colors != before.colors || ids != before.ids) {
+        QHash<QString, QRgb> were;
+        were.reserve(before.ids.size());
+        for (qsizetype i = 0; i < before.ids.size(); ++i) {
+            were.insert(before.ids.at(i), before.colors.value(i));
+        }
+        // Cut and recoloured in one save: the pieces are new, but not their colour
+        QHash<QString, QRgb> ofPieces;
+        for (auto it = before.partOf.cbegin(); it != before.partOf.cend(); ++it) {
+            ofPieces.insert(it.value(), were.value(it.key()));
+        }
+        for (qsizetype i = 0; i < colors.size(); ++i) {
+            const QString& id = ids.at(i);
+            const QString whole = were.contains(id) ? QString() : partOf.value(id);
+            const QRgb was = whole.isEmpty() ? were.value(id, colors.at(i))
+                                             : were.value(whole, ofPieces.value(whole, colors.at(i)));
+            if (was != colors.at(i)) {
+                note(id);
+            }
+        }
+    }
+
+    const QJsonValue objects = fields.value(QLatin1String("objects"));
+    const QJsonValue earlier = before.fields.value(QLatin1String("objects"));
+    if (objects != earlier && !earlier.isUndefined()) {
+        const QHash<QString, QJsonObject> were = byId(earlier);
+        const QJsonArray array = objects.toArray();
+        for (const auto& value : array) {
+            const QJsonObject object = value.toObject();
+            const QString id = object.value(QLatin1String("id")).toString();
+            if (const auto was = were.constFind(id); was != were.cend()) {
+                differing(*was, object, [&](const QString& field) {
+                    if (field != QLatin1String("layerAffinity")) {  // for 1.x only
+                        note(id + objectPart(field));
+                    }
+                });
+            }
+        }
+    }
+
+    const QJsonArray layers = fields.value(QLatin1String("layers")).toArray();
+    const QJsonArray layersBefore = before.fields.value(QLatin1String("layers")).toArray();
+    if (layers != layersBefore) {
+        const QHash<QString, QJsonObject> were = byId(layersBefore);
+        QStringList order, orderBefore;
+        for (const auto& value : layers) {
+            const QJsonObject layer = value.toObject();
+            const QString id = layer.value(QLatin1String("id")).toString();
+            if (const auto was = were.constFind(id); was != were.cend()) {
+                order.append(id);
+                differing(*was, layer, [&](const QString& field) { note(id + QLatin1Char('/') + field); });
+            }
+        }
+        for (const auto& value : layersBefore) {
+            const QString id = value.toObject().value(QLatin1String("id")).toString();
+            if (order.contains(id)) {
+                orderBefore.append(id);
+            }
+        }
+        if (order != orderBefore) {
+            note(QStringLiteral("layers"));
+        }
+    }
+
+    differing(before.fields, fields, [&](const QString& field) {
+        if (const QLatin1String part = pagePart(field); !part.isEmpty()) {
+            note(part);
+        }
+    });
+    return changed;
+}
+
+/// Changes of what wasn't in the file the last time, but isn't new either: pieces of
+/// strokes, objects from other pages, and what undo brought back.
+QStringList Page::FileState::broughtChanges(const FileContent& now) const
+{
+    QStringList found;
+    const QSet<QString> were(content.ids.cbegin(), content.ids.cend());
+    if (!now.partOf.isEmpty() && !changed.isEmpty()) {
+        // Pieces of a stroke that had got another colour before
+        const QHash<QString, ChangeStamp> earlier = ChangeList::read(changed);
+        QSet<QString> recoloured;
+        for (const QString& id : content.ids) {
+            if (earlier.contains(id)) {
+                recoloured.insert(content.partOf.value(id, id));
+            }
+        }
+        for (auto it = now.partOf.cbegin(); it != now.partOf.cend(); ++it) {
+            if (!were.contains(it.key()) && recoloured.contains(it.value())) {
+                found.append(it.key());
+            }
+        }
+    }
+    const QHash<QString, ChangeStamp> gone = ChangeList::read(deleted);
+    if (!gone.isEmpty()) {
+        QSet<QString> inPieces;
+        for (const QString& whole : content.partOf) {
+            inPieces.insert(whole);
+        }
+        for (qsizetype i = 0; i < now.colors.size(); ++i) {
+            const QString& id = now.ids.at(i);
+            const QString whole = now.partOf.value(id);
+            if (now.colors.at(i) == 0 || were.contains(id) || (!gone.contains(id) && !gone.contains(whole))) {
                 continue;
             }
-            // Undo may have brought some back
-            const QJsonArray before = group.value(QStringLiteral("ids")).toArray();
-            QJsonArray still;
-            for (const auto& id : before) {
-                if (!here.contains(id.toString())) {
-                    still.append(id);
+            const auto was = content.goneStrokes.constFind(content.goneStrokes.contains(id) ? id : whole);
+            // Unless other pieces show it, nobody can tell after the page was read again
+            if (was != content.goneStrokes.cend() ? *was != now.colors.at(i)
+                                                  : !were.contains(whole) && !inPieces.contains(whole)) {
+                found.append(id);
+            }
+        }
+    }
+    const QJsonArray objects = now.fields.value(QLatin1String("objects")).toArray();
+    if (!objects.isEmpty() && (!deleted.isEmpty() || !now.cameAs.isEmpty())) {
+        const auto saying = [](const QJsonObject& object) {
+            QJsonObject says;
+            for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+                if (objectPart(it.key()).isEmpty() && it.key() != QLatin1String("layerAffinity")) {
+                    says.insert(it.key(), it.value());
                 }
             }
-            if (!still.isEmpty()) {
-                group[QStringLiteral("ids")] = still;
-                kept.append(group);
+            // Through text and back, as numbers are kept in different ways
+            return QJsonDocument(says).toJson(QJsonDocument::Compact);
+        };
+        for (const auto& value : objects) {
+            const QJsonObject object = value.toObject();
+            const QString id = object.value(QLatin1String("id")).toString();
+            const bool isBack = gone.contains(id);
+            if (were.contains(id) || (!isBack && !now.cameAs.contains(id))) {
+                continue;
+            }
+            // Since it left the other page, and since it was here before
+            const QList<QJsonObject> earlier{now.cameAs.value(id), content.goneObjects.value(id)};
+            const bool canTell = !earlier.at(0).isEmpty() || !earlier.at(1).isEmpty();
+            if (!canTell || std::any_of(earlier.cbegin(), earlier.cend(), [&](const QJsonObject& was) {
+                    return !was.isEmpty() && saying(was) != saying(object);
+                })) {
+                found.append(id);
+            }
+            found.append(id + QStringLiteral("/place"));
+        }
+    }
+    return found;
+}
+
+void Page::FileState::next(const FileContent& now)
+{
+    revision.next();
+    QHash<QString, QRgb> goneStrokes = content.goneStrokes;
+    QHash<QString, QJsonObject> goneObjects = content.goneObjects;
+    if (!content.ids.isEmpty() || !deleted.isEmpty() || !changed.isEmpty() || !now.cameAs.isEmpty()) {
+        const QSet<QString> here(now.ids.cbegin(), now.ids.cend());
+        const QHash<QString, ChangeStamp> changedBefore = ChangeList::read(changed);
+        QStringList gone;
+        for (qsizetype i = 0; i < content.ids.size(); ++i) {
+            const QString& id = content.ids.at(i);
+            if (here.contains(id)) {
+                continue;
+            }
+            gone.append(id);
+            // Whoever has other pieces of the same stroke has to know as well
+            const QString whole = content.partOf.value(id);
+            if (!whole.isEmpty() && !here.contains(whole) && !gone.contains(whole)) {
+                gone.append(whole);
+            }
+            if (content.colors.value(i) != 0) {
+                // If its colour was noted, that goes now, and it needs a new note later
+                goneStrokes.insert(id, changedBefore.contains(id) ? 0 : content.colors.at(i));
+            } else if (const QJsonObject object = content.object(id); !object.isEmpty()) {
+                goneObjects.insert(id, object);
             }
         }
-        if (!gone.isEmpty()) {
-            kept.append(QJsonObject{{QStringLiteral("at"), revision.at},
-                                    {QStringLiteral("by"), revision.by},
-                                    {QStringLiteral("ids"), gone}});
+        QStringList different = now.changedSince(content);
+        const QStringList brought = broughtChanges(now);
+        for (const QString& name : brought) {
+            if (!different.contains(name)) {
+                different.append(name);
+            }
         }
-        deleted = kept;
+        // Undo may have brought some back. Whoever knows of the deletion sees that this
+        // version was made after it.
+        deleted = ChangeList::next(deleted, gone, revision.stamp(),
+                                   [&](const QString& id) { return here.contains(id); });
+        const QSet<QString> left(gone.cbegin(), gone.cend());
+        changed = ChangeList::next(changed, different, revision.stamp(), [&](const QString& name) {
+            // An object may only have moved to another page: what it says was changed here
+            return !left.isEmpty() && left.contains(name.section(QLatin1Char('/'), 0, 0)) && !goneObjects.contains(name);
+        });
     }
-    ids = now;
+    content = now;
+    content.cameAs.clear();
+    content.goneStrokes = std::move(goneStrokes);
+    content.goneObjects = std::move(goneObjects);
 }
 
 std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj)
@@ -923,6 +1208,7 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
     page->unknown = unknownOf(obj);
     page->revision = Revision::read(obj);
     page->deleted = obj["deleted"].toArray();
+    page->changed = obj["changed"].toArray();
     page->noteFileContent();
     
     // Build affinity map after loading all objects
@@ -1066,8 +1352,8 @@ bool Page::hasUnknown() const
 bool Page::isPlainPdfPage() const
 {
     if (backgroundType != BackgroundType::PDF || isBookmarked || hasContent() || hasUnknown()
-        || vectorLayers.size() != 1) {
-        return false;
+        || vectorLayers.size() != 1 || revision.number > 0) {
+        return false;  // a file says what was deleted there
     }
     const VectorLayer& layer = *vectorLayers.front();
     return layer.visible && !layer.locked && layer.opacity == 1.0

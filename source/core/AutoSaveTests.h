@@ -287,7 +287,7 @@ private:
     static void snapshots()
     {
         const auto same = [](QJsonObject file, QJsonObject page, const QString& what) {
-            for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt}) {
+            for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown}) {
                 file.remove(QLatin1String(field));
                 page.remove(QLatin1String(field));
             }
@@ -310,7 +310,7 @@ private:
         page->layer(0)->strokes().first().points.first().pressure = 0.9;
         page->layer(1)->strokes().clear();
         same(QJsonDocument::fromJson(snapshot.toData()).object(), before, "later changes aren't in it");
-        check(snapshot.fileState().revision.number == 1 && snapshot.fileState().ids.size() == 5, "one more revision");
+        check(snapshot.fileState().revision.number == 1 && snapshot.fileState().content.ids.size() == 5, "one more revision");
 
         // What was deleted is noted, from one save to the next
         page->setFileState(snapshot.fileState());
@@ -388,7 +388,17 @@ private:
             check(doc->saveBundle(path) && canvas->saveBundle(canvasPath), "saved");
             check(!QFileInfo::exists(path + QStringLiteral("/pages/") + uuid + QStringLiteral(".json")), "the page's file is gone");
             check(QDir(canvasPath + QStringLiteral("/tiles")).entryList(QDir::Files)
-                      == QStringList({QStringLiteral("0,0.json"), QStringLiteral("2,0.json")}), "and the tiles'");
+                      == QStringList({QStringLiteral("0,0.json"), QStringLiteral("1,0.json"), QStringLiteral("2,0.json")})
+                          + (worked ? QStringList(QStringLiteral("5,0.json")) : QStringList()), "those of tiles stay");
+            for (const char* file : {"/tiles/1,0.json", worked ? "/tiles/5,0.json" : "/tiles/1,0.json"}) {
+                QFile tile(canvasPath + QLatin1String(file));
+                check(tile.open(QIODevice::ReadOnly), "to be read");
+                const QJsonObject json = QJsonDocument::fromJson(tile.readAll()).object();
+                check(json.value(QStringLiteral("empty")).toBool() && json.value(QStringLiteral("layers")).toArray().isEmpty()
+                          && !json.value(QStringLiteral("deleted")).toArray().isEmpty(),
+                      "and only say what was deleted");
+            }
+            check(Document::loadBundle(canvasPath)->tileIndexCount() == 2, "they don't count as tiles");
             check(Document::loadBundle(path)->pageCount() == 2, "nothing comes back");
             check(Document::loadBundle(canvasPath)->tileIndexCount() == 2, "on the canvas neither");
         }

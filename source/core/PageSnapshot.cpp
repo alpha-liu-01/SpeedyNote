@@ -14,6 +14,11 @@ PageSnapshot::PageSnapshot(const Page& page)
     , m_ocrSuppressed(page.suppressedStrokeIds)
     , m_ocrDismissed(page.dismissedOcrBlockKeys)
 {
+    for (const auto& object : page.objects) {
+        if (!object->cameAs.isEmpty()) {
+            m_cameAs.insert(object->id, object->cameAs);
+        }
+    }
 }
 
 void PageSnapshot::add(const VectorLayer& layer, const QJsonObject& properties, bool listed)
@@ -35,6 +40,7 @@ PageSnapshot PageSnapshot::ofPage(const Page& page, bool forOldFormat)
 PageSnapshot PageSnapshot::ofTile(const Page& tile, std::pair<int, int> coord, bool forOldFormat)
 {
     PageSnapshot snapshot(tile);
+    snapshot.m_isTile = true;
     snapshot.m_json = tile.unknown;
     if (!tile.objects.empty()) {
         snapshot.m_json[QStringLiteral("objects")] = tile.objectsToJson(forOldFormat);
@@ -42,7 +48,6 @@ PageSnapshot PageSnapshot::ofTile(const Page& tile, std::pair<int, int> coord, b
     // Only for debugging: the name of the file counts
     snapshot.m_json[QStringLiteral("coord_x")] = coord.first;
     snapshot.m_json[QStringLiteral("coord_y")] = coord.second;
-
     const auto add = [&](const VectorLayer& layer, bool listed) {
         // Without content it is only noted that it was there
         QJsonObject properties;
@@ -61,16 +66,29 @@ PageSnapshot PageSnapshot::ofTile(const Page& tile, std::pair<int, int> coord, b
     return snapshot;
 }
 
+PageSnapshot PageSnapshot::ofEmptyTile(const Page::FileState& state, std::pair<int, int> coord)
+{
+    PageSnapshot snapshot;
+    snapshot.m_isTile = true;
+    snapshot.m_state = state;
+    snapshot.m_json[QStringLiteral("empty")] = true;
+    snapshot.m_json[QStringLiteral("coord_x")] = coord.first;
+    snapshot.m_json[QStringLiteral("coord_y")] = coord.second;
+    return snapshot;
+}
+
 QByteArray PageSnapshot::toData()
 {
-    QStringList ids;
-    QJsonArray layers;
+    Page::FileContent content;
+    QJsonArray layers, properties;
     for (const Layer& layer : m_layers) {
         if (layer.listed) {
-            ids.append(layer.id);
+            content.ids.append(layer.id);
+            content.colors.append(0);
             for (const VectorStroke& stroke : layer.strokes) {
-                ids.append(stroke.id);
+                content.addStroke(stroke);
             }
+            properties.append(layer.properties);
         }
         if (!layer.properties.isEmpty()) {
             QJsonObject json = layer.properties;
@@ -78,13 +96,24 @@ QByteArray PageSnapshot::toData()
             layers.append(json);
         }
     }
-    m_state.next(ids + m_objectIds);
+    content.ids += m_objectIds;
+    if (!m_isTile) {  // the main file has the properties of its layers
+        content.fields = m_json;
+        content.fields[QStringLiteral("layers")] = properties;
+    } else if (!m_objectIds.isEmpty()) {
+        content.fields[QStringLiteral("objects")] = m_json.value(QStringLiteral("objects"));
+    }
+    content.cameAs = m_cameAs;
+    m_state.next(content);
 
     QJsonObject json = m_json;
     json[QStringLiteral("layers")] = layers;
     m_state.revision.write(json);
     if (!m_state.deleted.isEmpty()) {
         json[QStringLiteral("deleted")] = m_state.deleted;
+    }
+    if (!m_state.changed.isEmpty()) {
+        json[QStringLiteral("changed")] = m_state.changed;
     }
     return QJsonDocument(json).toJson(QJsonDocument::Compact);
 }

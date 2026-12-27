@@ -44,6 +44,10 @@ public:
     bool visible = true;      ///< Whether object is rendered
     qreal rotation = 0.0;     ///< Rotation in degrees (for future use)
     
+    /// Moved here from another page or tile: as it is in the file of that one. Until it is
+    /// saved here, for noting what else was changed. See Page::FileContent.
+    QJsonObject cameAs;
+    
     /**
      * @brief Layer affinity - determines rendering order relative to stroke layers.
      * 

@@ -2392,6 +2392,9 @@ private:
     QJsonObject m_deletedUnknown;
     QHash<QString, QJsonObject> m_tileUnknown;  ///< Like m_pageMetadataUnknown, by tileKey()
     void notePageSize(const QString& uuid, const QSizeF& size);
+    /// Pages of a PDF that have a file as well. If it isn't there, it is late.
+    QSet<QString> m_pdfPagesWithFile;
+    void noteHasFile(const QString& uuid, bool has);
     
     /// Deleted pages, tiles and layers, by id, as they are in the file. So that a
     /// device that still has them doesn't take them for new.
@@ -2405,6 +2408,12 @@ private:
     QHash<QString, Page::FileState> m_statesOfGone;
     void keepState(const QString& key, const Page& page);
     void giveStateBack(const QString& key, Page& page);
+    /// The file of a tile that nothing is on any more, see PageSnapshot::ofEmptyTile().
+    static bool isOfEmptyTile(const QJsonObject& json);
+    /// What was changed in the main file, by the names of its fields, "<layer id>/name",
+    /// "layers" and "pages" for their order.
+    QJsonArray m_changed;
+    bool m_pagesMoved = false;  ///< Since the last save
     void noteLayerDeleted(int index, const QString& into = QString());
     
     bool m_oldFormat = false;

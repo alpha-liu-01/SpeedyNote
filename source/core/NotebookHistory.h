@@ -29,6 +29,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -70,6 +71,8 @@ public:
     QList<Point> points() const;
     /// The file as it was then; nothing if there was none.
     std::optional<QByteArray> at(qint64 point, const QString& file) const;
+    /// The latest earlier version of a file that @p fits.
+    std::optional<QByteArray> latest(const QString& file, const std::function<bool(const QByteArray&)>& fits) const;
     /// Files that have been replaced, deleted or made since then.
     QStringList changedSince(qint64 point) const;
     /// The notebook's main file, in format 4 whatever it was then.

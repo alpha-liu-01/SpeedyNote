@@ -6,6 +6,7 @@
 
 #include "BundleAssets.h"
 #include "BundleSave.h"
+#include "ChangeList.h"
 #include "DeviceStore.h"
 #include "NotebookFile.h"
 #include "NotebookIndex.h"
@@ -135,24 +136,6 @@ bool isPacked(const QString& file)
     return file.endsWith(QLatin1String(".json")) || file.endsWith(QLatin1String(".md"));
 }
 
-QStringList idsOf(const QJsonObject& container)
-{
-    QStringList ids;
-    const auto add = [&ids](const QJsonValue& list) {
-        const QJsonArray array = list.toArray();
-        for (const auto& value : array) {
-            ids.append(value.toObject().value(QLatin1String("id")).toString());
-        }
-    };
-    const QJsonArray layers = container.value(QLatin1String("layers")).toArray();
-    add(layers);
-    for (const auto& layer : layers) {
-        add(layer.toObject().value(QLatin1String("strokes")));
-    }
-    add(container.value(QLatin1String("objects")));
-    return ids;
-}
-
 QJsonObject readJson(const QString& path)
 {
     QFile file(path);
@@ -161,19 +144,23 @@ QJsonObject readJson(const QString& path)
 
 /// The earlier version of a page or tile as the next change of the current one: other
 /// devices must not take it for an old file, nor what is no longer on it for new.
-QByteArray asNextChange(const QByteArray& earlier, const QString& currentPath)
+QByteArray asNextChange(const QJsonObject& earlier, const QString& currentPath)
 {
-    QJsonObject json = QJsonDocument::fromJson(earlier).object();
+    QJsonObject json = earlier;
     QJsonObject current = readJson(currentPath);
     if (current.isEmpty()) {
         current = json;
     }
-    Page::FileState state{Revision::read(current), current.value(QLatin1String("deleted")).toArray(), idsOf(current)};
-    state.next(idsOf(json));
+    Page::FileState state{Revision::read(current), current.value(QLatin1String("deleted")).toArray(),
+                          current.value(QLatin1String("changed")).toArray(), Page::FileContent::of(current)};
+    state.next(Page::FileContent::of(json));
+    json.remove(QLatin1String(Revision::kKnown));
     state.revision.write(json);
-    json.remove(QStringLiteral("deleted"));
-    if (!state.deleted.isEmpty()) {
-        json[QStringLiteral("deleted")] = state.deleted;
+    for (const auto& [name, list] : {std::pair{"deleted", state.deleted}, {"changed", state.changed}}) {
+        json.remove(QLatin1String(name));
+        if (!list.isEmpty()) {
+            json[QLatin1String(name)] = list;
+        }
     }
     return QJsonDocument(json).toJson(QJsonDocument::Compact);
 }
@@ -191,7 +178,7 @@ QJsonObject entryOf(const QJsonObject& main, const QString& list, const QString&
 
 /// The same for the main file: pages and tiles that aren't in the earlier one are
 /// noted as deleted.
-QJsonObject mainAsNextChange(QJsonObject json, const QJsonObject& current)
+QJsonObject mainAsNextChange(QJsonObject json, const QJsonObject& current, const QString& bundle)
 {
     Revision revision = Revision::read(current);
     revision.next();
@@ -212,12 +199,25 @@ QJsonObject mainAsNextChange(QJsonObject json, const QJsonObject& current)
             }
         }
         const QJsonArray now = current.value(list).toArray();
+        QString last;
         for (const auto& entry : now) {
+            const QString after = std::exchange(last, entry.toObject().value(QLatin1String("id")).toString());
             const QString id = entry.toObject().value(QLatin1String("id")).toString();
             if (!there.contains(id)) {
-                gone.append(QJsonObject{{QStringLiteral("id"), id},
-                                        {QStringLiteral("deleted_by"), revision.by},
-                                        {QStringLiteral("deleted_at"), revision.at}});
+                QJsonObject note{{QStringLiteral("id"), id},
+                                 {QStringLiteral("deleted_by"), revision.by},
+                                 {QStringLiteral("deleted_at"), revision.at}};
+                if (list == QLatin1String("pages")) {
+                    if (!after.isEmpty()) {
+                        note[QStringLiteral("after")] = after;
+                    }
+                    const QJsonValue known = readJson(bundle + QStringLiteral("/pages/") + id + QStringLiteral(".json"))
+                                                 .value(QLatin1String(Revision::kKnown));
+                    if (known.isArray()) {
+                        note[QLatin1String(Revision::kKnown)] = known;
+                    }
+                }
+                gone.append(note);
             }
         }
         deleted.remove(list);
@@ -228,6 +228,13 @@ QJsonObject mainAsNextChange(QJsonObject json, const QJsonObject& current)
     json.remove(QStringLiteral("deleted"));
     if (!deleted.isEmpty()) {
         json[QStringLiteral("deleted")] = deleted;
+    }
+    const QJsonArray changed = ChangeList::next(current.value(QLatin1String("changed")).toArray(),
+                                                NotebookFile::changes(current, json), revision.stamp(),
+                                                [](const QString&) { return false; });
+    json.remove(QStringLiteral("changed"));
+    if (!changed.isEmpty()) {
+        json[QStringLiteral("changed")] = changed;
     }
     return json;
 }
@@ -443,6 +450,23 @@ std::optional<QByteArray> NotebookHistory::at(qint64 point, const QString& file)
     return look(point, file, data) == Found::Yes ? std::optional<QByteArray>(data) : std::nullopt;
 }
 
+std::optional<QByteArray> NotebookHistory::latest(const QString& file,
+                                                 const std::function<bool(const QByteArray&)>& fits) const
+{
+    const QList<Copy> all = m_folder.isEmpty() ? QList<Copy>() : copies(copiesOf(file));
+    for (auto copy = all.crbegin(); copy != all.crend(); ++copy) {
+        QFile in(copy->path);
+        if (copy->none || !in.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QByteArray data = isPacked(file) ? qUncompress(in.readAll()) : in.readAll();
+        if (!data.isEmpty() && fits(data)) {
+            return data;
+        }
+    }
+    return {};
+}
+
 QStringList NotebookHistory::filesIn(const QString& folder)
 {
     // The folders in which the copies are, whose names are the files'
@@ -532,11 +556,16 @@ bool NotebookHistory::restore(qint64 point)
             qWarning() << "NotebookHistory: a copy is damaged, nothing is restored:" << file;
             return false;
         case Found::Yes:
-            save.write(file, [=] { return isContainer && !toOld ? asNextChange(data, path) : data; });
+            save.write(file, [=] {
+                return isContainer && !toOld ? asNextChange(QJsonDocument::fromJson(data).object(), path) : data;
+            });
             break;
         case Found::No:
             // Other files that came since do no harm, and are cleaned up if nothing uses them
-            if (isContainer) {
+            if (isContainer && !toOld && file.startsWith(QLatin1String("tiles/")) && QFileInfo::exists(path)) {
+                const QJsonObject empty{{QStringLiteral("empty"), true}, {QStringLiteral("layers"), QJsonArray()}};
+                save.write(file, [=] { return asNextChange(empty, path); });  // see PageSnapshot::ofEmptyTile()
+            } else if (isContainer) {
                 save.remove(file);
             }
             break;
@@ -549,7 +578,7 @@ bool NotebookHistory::restore(qint64 point)
         save.write(oldMain, *at(point, oldMain));
         save.remove(main);
     } else {
-        save.write(main, NotebookFile::toData(mainAsNextChange(target, current)));
+        save.write(main, NotebookFile::toData(mainAsNextChange(target, current, m_bundle)));
         save.remove(oldMain);
     }
     save.setBeforeReplacing([this](const QStringList& replaced) {
@@ -637,7 +666,7 @@ bool NotebookHistory::restorePage(qint64 point, const QString& pageId)
         for (const QString& asset : assets) {
             bringBack(asset);
         }
-        save.write(file, asNextChange(data, m_bundle + QLatin1Char('/') + file));
+        save.write(file, asNextChange(QJsonDocument::fromJson(data).object(), m_bundle + QLatin1Char('/') + file));
         break;
     }
     case Found::No:
@@ -646,7 +675,7 @@ bool NotebookHistory::restorePage(qint64 point, const QString& pageId)
     }
     save.remove(file.chopped(5) + QStringLiteral(".ocr.json"));
     // It is what is there now with one more page, so nothing is noted as deleted
-    save.write(QLatin1String(NotebookFile::kName), NotebookFile::toData(mainAsNextChange(main, contents.json)));
+    save.write(QLatin1String(NotebookFile::kName), NotebookFile::toData(mainAsNextChange(main, contents.json, m_bundle)));
     save.setBeforeReplacing([this](const QStringList& replaced) {
         replacing(replaced, {0, Kind::BeforeRestore});
     });

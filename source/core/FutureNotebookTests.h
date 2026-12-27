@@ -74,6 +74,7 @@ public:
             {"no field is known here and missing in the lists", listsAreComplete},
             {"points are only looked for in strokes", pointsInStrokes},
             {"PDF pages with nothing but unknown things", almostPlainPdfPages},
+            {"PDF page whose file is still to come", pageStillToCome},
             {"the notebook's only PDF source", onlyPdfSource},
             {"pages copied to another notebook", copiedPages},
             {"names that lead out of the notebook", namesOutside},
@@ -309,13 +310,13 @@ private:
                     QJsonObject is = readJson(now + QLatin1Char('/') + file);
                     // Of the save itself, or the time and place of it. An edgeless
                     // notebook has no PDF, so that source goes.
-                    for (const char* name : {"rev", "modified_by", "modified_at", edgeless ? "pdfs" : ""}) {
+                    for (const char* name : {"rev", "modified_by", "modified_at", "known", edgeless ? "pdfs" : ""}) {
                         was.remove(QLatin1String(name));
                         is.remove(QLatin1String(name));
                     }
                     QStringList changed = differences(was, is, file);
                     changed.removeIf([](const QString& at) {
-                        return at.endsWith(QLatin1String("/relative_path"));
+                        return at.endsWith(QLatin1String("/relative_path")) || at.endsWith(QLatin1String("/has_file"));
                     });
                     check(changed.isEmpty(), what + QStringLiteral(": ") + changed.join(QStringLiteral(", ")));
                 }
@@ -519,6 +520,27 @@ private:
         return doc;
     }
 
+    /// The main file has arrived from another device, the page not yet. It must not look
+    /// like a page without notes, or somebody writes on it and there are two versions.
+    static void pageStillToCome()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("n.snb"));
+        const DocPtr written = pdfNotebook(path);
+        const QString file = path + QStringLiteral("/pages/%1.json").arg(written->pageUuidAt(2));
+        const QString elsewhere = dir.filePath(QStringLiteral("late.json"));
+        check(QFile::rename(file, elsewhere), "one is missing");
+        DocPtr doc = Document::loadBundle(path);
+        check(doc && doc->pageCount() == 6 && doc->page(1), "the notebook opens, with all pages listed");
+        check(!doc->page(2), "it isn't taken for an empty page");
+        doc->page(1)->isBookmarked = false;
+        doc->markPageDirty(1);
+        check(doc->saveBundle(path) && !QFile::exists(file), "saving doesn't make one up");
+        check(QFile::rename(elsewhere, file), "it arrives");
+        doc = Document::loadBundle(path);
+        check(doc && doc->pageCount() == 6 && doc->page(2) && doc->page(2)->isBookmarked, "and is there as it was");
+    }
+
     static void almostPlainPdfPages()
     {
         QTemporaryDir dir;
@@ -547,8 +569,9 @@ private:
         doc = Document::loadBundle(path);
         touchAll(*doc);
         check(doc->saveBundle(path), "saved again");
-        check(!QFile::exists(file(*doc, 0)), "a plain page needs no file");
-        for (int i = 1; i < 6; ++i) {
+        // Page 0 is plain, but its file knows which versions there were. Without it another
+        // device could not tell an emptied page from one that was never written on.
+        for (int i = 0; i < 6; ++i) {
             check(QFile::exists(file(*doc, i)), QStringLiteral("page %1 keeps its file").arg(i));
         }
         const DocPtr again = Document::loadBundle(path);

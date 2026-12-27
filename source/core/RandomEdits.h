@@ -47,6 +47,7 @@ public:
         Type, MoveObject, DeleteObject,
         AddPage, InsertPage, MovePage, DeletePage,
         AddLayer, RemoveLayer, MoveLayer, RenameLayer, ChooseLayer,
+        Recolour, Rewrite, MergeLayers,
         Kinds
     };
     static const char* name(int kind)
@@ -56,6 +57,7 @@ public:
             "type", "move an object", "delete an object",
             "add a page", "insert a page", "move a page", "delete a page",
             "add a layer", "remove a layer", "move a layer", "rename a layer", "choose a layer",
+            "recolour a stroke", "change a text", "merge layers",
         };
         return names[kind];
     }
@@ -73,9 +75,9 @@ public:
     QString step()
     {
         // How often, compared to the others
-        static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3};
+        static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3, 4, 3, 1};
         for (;;) {
-            int pick = below(98);
+            int pick = below(106);
             int kind = 0;
             while (pick >= weights[size_t(kind)]) {
                 pick -= weights[size_t(kind)];
@@ -187,7 +189,8 @@ private:
             case Draw: return draw();
             case EraseStroke: return erase(EraserMode::Normal, what);
             case ErasePart: return erase(EraserMode::Partial, what);
-            case MoveStroke: return moveStroke();
+            case MoveStroke:
+            case Recolour: return lasso(kind == Recolour);
             case Undo:
             case Redo: {
                 const bool undo = kind == Undo;
@@ -200,6 +203,7 @@ private:
                 return done ? QStringLiteral("%1 %2 times").arg(what).arg(done) : QString();
             }
             case Type: return type();
+            case Rewrite: return rewrite();
             case MoveObject:
             case DeleteObject: return object(kind == DeleteObject);
             case AddPage:
@@ -225,7 +229,8 @@ private:
             case RemoveLayer:
             case MoveLayer:
             case RenameLayer:
-            case ChooseLayer: return layer(kind);
+            case ChooseLayer:
+            case MergeLayers: return layer(kind);
             case Kinds: break;
         }
         return {};
@@ -266,7 +271,8 @@ private:
         return QStringLiteral("%1 of stroke %2 on %3").arg(what, id, where(m_doc, place));
     }
 
-    QString moveStroke()
+    /// Moves a stroke, or gives it another colour.
+    QString lasso(bool recolour)
     {
         const Place place = anyPlace(true);
         const VectorStroke* stroke = anyStroke(place);
@@ -285,9 +291,22 @@ private:
         const QPointF by = pointBetween(-80, 80, -80, 80);
         m_view.setCurrentTool(ToolType::Lasso);
         drag(around);
-        drag({inside, inside + by / 2, inside + by});
+        recolour ? m_view.recolorLassoSelection(QColor::fromRgb(QRgb(0xff000000u | uint(below(0x1000000)))))
+                 : drag({inside, inside + by / 2, inside + by});
         m_view.setCurrentTool(ToolType::Pen);  // that is when it is written
-        return QStringLiteral("move stroke %1 on %2").arg(id, where(m_doc, place));
+        return QStringLiteral("%1 stroke %2 on %3").arg(QLatin1String(recolour ? "recolour" : "move"), id, where(m_doc, place));
+    }
+
+    QString rewrite()
+    {
+        const Place place = anyPlace(true);
+        if (!place.page || place.page->objects.empty()) return {};
+        InsertedObject* object = place.page->objects[size_t(below(int(place.page->objects.size())))].get();
+        auto* box = dynamic_cast<TextBoxObject*>(object);
+        if (!box) return {};
+        box->text = QStringLiteral("text %1").arg(below(1000));
+        m_doc.isEdgeless() ? m_doc.markTileDirty(place.tile) : m_doc.markPageDirty(place.index);
+        return QStringLiteral("change the text of %1 on %2").arg(box->id.left(8), where(m_doc, place));
     }
 
     QString type()
@@ -347,6 +366,9 @@ private:
             case MoveLayer:
                 ok = at != to && (canvas ? m_doc.moveEdgelessLayer(at, to) : page->moveLayer(at, to));
                 break;
+            case MergeLayers:
+                ok = at != to && (canvas ? m_doc.mergeEdgelessLayers(to, {at}) : page->mergeLayers(to, {at}));
+                break;
             case RenameLayer:
                 if (canvas) m_doc.setEdgelessLayerName(at, title);
                 else page->layer(at)->name = title;
@@ -380,7 +402,7 @@ struct NotebookContents {
     struct Item {
         QString kind;       ///< "stroke", or the type of the object
         QString place;      ///< Id of the page, or "x,y" of the tile
-        QString layer;      ///< Strokes: id of the layer
+        QString layer;      ///< Id of the layer
         QByteArray content; ///< Hash of what it says
         bool operator==(const Item& o) const
         {
@@ -400,9 +422,11 @@ struct NotebookContents {
         return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
     }
 
-    static NotebookContents read(const QString& path)
+    /// @p joints Whether it counts which pieces continue in the next tile.
+    static NotebookContents read(const QString& path, bool joints = true)
     {
         NotebookContents c;
+        c.m_joints = joints;
         const QJsonObject main = json(path + QStringLiteral("/notebook.json"));
         const bool canvas = main.contains(QStringLiteral("tiles"));
         if (main.isEmpty()) c.problems << QStringLiteral("no main file");
@@ -413,6 +437,9 @@ struct NotebookContents {
             c.layers[QString()] << layer.toObject()[QStringLiteral("id")].toString();
         }
         const QJsonObject deleted = main[QStringLiteral("deleted")].toObject();
+        for (const auto& entry : deleted[QStringLiteral("layers")].toArray()) {
+            c.m_goneLayers.insert(entry.toObject()[QStringLiteral("id")].toString(), entry.toObject());
+        }
         for (const auto& list : deleted) {
             for (const auto& entry : list.toArray()) c.deletedPlaces << entry.toObject()[QStringLiteral("id")].toString();
         }
@@ -450,6 +477,21 @@ struct NotebookContents {
     }
 
 private:
+    QMap<QString, QJsonObject> m_goneLayers;  ///< Of a canvas
+    bool m_joints = true;
+
+    /// Tiles that didn't change may name a layer that was deleted: where that leads.
+    QString layerNow(QString id, const char* where) const
+    {
+        const QStringList& all = layers[QString()];
+        for (int steps = 0; !all.contains(id) && steps < 50; ++steps) {
+            const QString next = m_goneLayers.value(id)[QLatin1String(where)].toString();
+            if (next.isEmpty()) return m_goneLayers.contains(id) && qstrcmp(where, "below") == 0 ? all.value(0) : id;
+            id = next;
+        }
+        return id;
+    }
+
     void add(const QString& id, const Item& item)
     {
         if (id.isEmpty()) problems << QStringLiteral("a %1 without an id on %2").arg(item.kind, item.place);
@@ -466,19 +508,26 @@ private:
         };
         for (const auto& value : page[QStringLiteral("layers")].toArray()) {
             const QJsonObject layer = value.toObject();
-            const QString layerId = layer[QStringLiteral("id")].toString();
+            const QString ownId = layer[QStringLiteral("id")].toString();
+            const QString layerId = canvas ? layerNow(ownId, "into") : ownId;
             if (canvas && !layers[QString()].contains(layerId)) {
                 problems << QStringLiteral("tile %1 has a layer that the canvas hasn't: %2").arg(place, layerId);
             }
             if (!canvas) layers[place] << layerId;
             for (const auto& stroke : layer[QStringLiteral("strokes")].toArray()) {
-                const QJsonObject o = stroke.toObject();
+                QJsonObject o = stroke.toObject();
+                if (!m_joints) {
+                    o.remove(QStringLiteral("joint_start"));
+                    o.remove(QStringLiteral("joint_end"));
+                }
                 add(o[QStringLiteral("id")].toString(), {QStringLiteral("stroke"), place, layerId, hash(o)});
             }
         }
         for (const auto& value : page[QStringLiteral("objects")].toArray()) {
-            const QJsonObject o = value.toObject();
-            add(o[QStringLiteral("id")].toString(), {o[QStringLiteral("type")].toString(), place, QString(), hash(o)});
+            QJsonObject o = value.toObject();
+            QString layer = o.take(QStringLiteral("layer")).toString();
+            if (canvas && !layer.isEmpty()) layer = layerNow(layer, "below");
+            add(o[QStringLiteral("id")].toString(), {o[QStringLiteral("type")].toString(), place, layer, hash(o)});
         }
         for (const auto& value : page[QStringLiteral("deleted")].toArray()) {
             for (const auto& id : value.toObject()[QStringLiteral("ids")].toArray()) deleted[place] << id.toString();
@@ -533,6 +582,19 @@ public:
         change(*doc, i, steps);
         return doc->saveBundle(path(i));
     }
+
+    /// Something else on device @p i, or -1.
+    template <typename Do>
+    auto on(int i, Do what)
+    {
+        ++m_rounds;  // for ids of its own
+        const OnDevice device(*this, i);
+        s_nowMs += 1000;
+        return what();
+    }
+
+    /// Time goes by on all devices.
+    static void wait(qint64 ms) { s_nowMs += ms; }
 
     /// Canvas: tiles that were empty for a while on device @p i, though not before.
     QSet<QString> emptied(int i) const { return m_emptied.value(i); }

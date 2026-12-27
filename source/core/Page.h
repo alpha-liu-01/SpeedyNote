@@ -88,10 +88,11 @@ public:
     
     // ===== Changes =====
     Revision revision;                  ///< As in the page's file
-    /// Strokes, objects and layers that were deleted: [{"at", "by", "ids"}]. Tells
-    /// a device that still has them that they are not new.
+    /// Strokes, objects and layers that were deleted (see ChangeList). Tells a device
+    /// that still has them that they are not new.
     QJsonArray deleted;
-    static constexpr int kKeepDeletedDays = 90;
+    /// What was changed after it was made, by the names changedSince() has for it.
+    QJsonArray changed;
     
     // ===== Inserted Objects =====
     std::vector<std::unique_ptr<InsertedObject>> objects;    ///< All inserted objects
@@ -454,21 +455,60 @@ public:
     /// then it is above all, but the id is kept.
     bool tieToLayer(InsertedObject& object, const QString& layerId) const;
     
+    /// What is in a page's file, as far as it takes to see what a save changes.
+    struct FileContent {
+        QStringList ids;       ///< Layers, strokes, objects
+        QList<QRgb> colors;    ///< Of the strokes, 0 for the rest. Their points never change.
+        QJsonObject fields;    ///< The page as in the file, with its layers but no strokes
+        QHash<QString, QString> partOf;  ///< Pieces of strokes: which one, see StrokePart
+        /// Objects that came from another page or tile: as they were there
+        QHash<QString, QJsonObject> cameAs;
+        // What was deleted since it was read, for undo
+        QHash<QString, QRgb> goneStrokes;
+        QHash<QString, QJsonObject> goneObjects;
+
+        void addStroke(const VectorStroke& stroke);
+        /// Empty if there is none
+        QJsonObject object(const QString& id) const;
+
+        /// @p json is the file.
+        static FileContent of(const QJsonObject& json);
+        /**
+         * What is different, of what was there @p before and still is:
+         *
+         *     "<id>"              the colour of a stroke, the content of an object
+         *     "<id>/place"        where an object is, in which layer, whether it is shown
+         *     "<id>/size"
+         *     "<layer id>/name"   and so on
+         *     "layers"            their order
+         *     "size", "background", "bookmark"    of the page
+         */
+        QStringList changedSince(const FileContent& before) const;
+    };
+    /// To which of these a field of an object belongs: "/place", "/size" or "".
+    static QLatin1String objectPart(const QString& field);
+    /// The same for a field of the page: empty if it isn't noted.
+    static QLatin1String pagePart(const QString& field);
+
     /// What the page's file says about changes. `deleted` needs the ids that were in
     /// the file before.
     struct FileState {
         Revision revision;
         QJsonArray deleted;
-        QStringList ids;
+        QJsonArray changed;
+        FileContent content;
         /// The file is written again, now with these ids: one more revision, and what
-        /// is gone since the last time is noted in `deleted`.
-        void next(const QStringList& now);
+        /// is gone or different since the last time is noted.
+        void next(const FileContent& now);
+
+    private:
+        QStringList broughtChanges(const FileContent& now) const;
     };
-    FileState fileState() const { return {revision, deleted, m_fileIds}; }
+    FileState fileState() const { return {revision, deleted, changed, m_fileContent}; }
     /// To be called when the page's file was written.
     void setFileState(const FileState& state);
-    /// To be called when the page was read from its file.
-    void noteFileContent();
+    /// To be called when the page or tile was read from its file.
+    void noteFileContent(bool isTile = false);
     /// The ids of the objects that are saved.
     QStringList objectIds() const;
     
@@ -546,6 +586,5 @@ public:
     QRectF contentBoundingRect() const;
 
 private:
-    QStringList contentIds() const;
-    QStringList m_fileIds;  ///< Strokes, objects and layers that are in the page's file
+    FileContent m_fileContent;
 };

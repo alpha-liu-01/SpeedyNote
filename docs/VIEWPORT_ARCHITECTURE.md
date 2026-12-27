@@ -169,6 +169,8 @@ makes a viewport row grow with the page count is a regression.
 | `--test-quick-host` | The Qt Quick host in a real window: pictures, frames, input, menus, text editor |
 | `--test-input-recordings` | Gestures recorded on real devices do what they did before (`tests/input/`) |
 | `--test-random-edits` | Notebooks changed at random by two devices, through the tools; each can be repeated by its number |
+| `--test-merge` | Merging two copies of a notebook: each rule by itself |
+| `--test-merge-random` | Copies changed at random by up to three devices, merged in every order: nothing lost, and the same result |
 
 Run them with `QT_QPA_PLATFORM=offscreen ./speedynote --test-<name>`, once more
 with `QT_SCALE_FACTOR=2`. Tests reach private state as `friend`s of the

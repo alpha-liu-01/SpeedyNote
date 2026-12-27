@@ -1811,6 +1811,7 @@ bool Document::pageNeedsFile(int index) const
         return false;
     }
     return m_pagePdfIndex.find(m_pageOrder[index]) == m_pagePdfIndex.end()
+        || m_pdfPagesWithFile.contains(m_pageOrder[index])
         || QFile::exists(pageRequest(index).pathStem() + QStringLiteral(".json"));
 }
 
@@ -1826,7 +1827,7 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
     if (file.status == ContainerFile::Status::Missing) {
         // File doesn't exist - check if we can synthesize a pristine PDF page
         auto pdfIt = m_pagePdfIndex.find(uuid);
-        if (pdfIt != m_pagePdfIndex.end()) {
+        if (pdfIt != m_pagePdfIndex.end() && !m_pdfPagesWithFile.contains(uuid)) {
             m_onDisk.insert(uuid, {});
             // Synthesize pristine PDF page from manifest metadata
             auto page = std::make_unique<Page>();
@@ -1869,7 +1870,7 @@ bool Document::adoptPage(int index, ContainerFile&& file) const
             return true;
         }
         
-        // Not a PDF page and file doesn't exist - actual error
+        // It should have a file. A sync program may bring it later.
         noteUnread(uuid, file);
         return false;
     }
@@ -2135,6 +2136,13 @@ bool Document::removePage(int index)
         keepState(uuid, *it->second);
         m_loadedPages.erase(it);
     }
+    Page::FileState state = m_statesOfGone.value(uuid);
+    if (state.revision.number == 0 && !m_bundlePath.isEmpty()) {
+        QFile file(containerPath(m_bundlePath, uuid));
+        if (bool ok = file.open(QIODevice::ReadOnly)) {
+            state.revision = Revision::read(ContainerFile::withoutStrokes(file.readAll(), ok));
+        }
+    }
     
     // Remove from dirty tracking
     m_dirtyPages.erase(uuid);
@@ -2148,6 +2156,14 @@ bool Document::removePage(int index)
     // Track for deletion on next save
     m_deletedPages.insert(uuid);
     noteDeleted(m_gonePages, uuid);
+    if (index > 0) {  // so that others can tell where it was
+        m_gonePages[uuid][QStringLiteral("after")] = m_pageOrder.value(index - 1);
+    }
+    if (!state.revision.known.isEmpty()) {
+        // Another device may have a later version. Then the page isn't gone for good.
+        m_gonePages[uuid][QLatin1String(Revision::kKnown)] = Revision::toJson(state.revision.known);
+    }
+    m_pdfPagesWithFile.remove(uuid);
     
     invalidateUuidCache();
 
@@ -2245,7 +2261,7 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     out["layers"] = layers;
     
     // What happened to the original is not what happened to the copy
-    for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt, "deleted"}) {
+    for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown, "deleted", "changed"}) {
         out.remove(QLatin1String(field));
     }
 
@@ -2582,6 +2598,7 @@ bool Document::movePage(int from, int to)
     QString uuid = m_pageOrder[from];
     m_pageOrder.removeAt(from);
     m_pageOrder.insert(to, uuid);
+    m_pagesMoved = true;
     
     invalidateUuidCache();
 
@@ -3391,7 +3408,8 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
         "tile_size",
         "old_layer_order", "reach_margin",
         // Added by mainFile()
-        "pages", "tiles", "deleted", Revision::kNumber, Revision::kBy, Revision::kAt};
+        "pages", "tiles", "deleted", "changed", Revision::kNumber, Revision::kBy, Revision::kAt,
+        Revision::kKnown};
     doc->m_unknown = UnknownFields::of(obj, kFields);
     
     // Without it, or with another one, "reach" in the list of tiles is of no use
@@ -3672,7 +3690,12 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
                 continue;
             }
             // Deleted while this tile could not be read, or merged into another
-            const int target = edgelessLayerIndex(gone->value(QStringLiteral("into")).toString());
+            int target = -1;
+            QString into = saved->id;
+            for (qsizetype i = 0; i <= m_goneLayers.size() && target < 0 && m_goneLayers.contains(into); ++i) {
+                into = m_goneLayers.value(into).value(QStringLiteral("into")).toString();
+                target = edgelessLayerIndex(into);
+            }
             if (target >= 0) {
                 for (VectorStroke& stroke : saved->strokes()) {
                     tile->vectorLayers[target]->addStroke(std::move(stroke));
@@ -3704,7 +3727,8 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
         
         tile->revision = Revision::read(obj);
         tile->deleted = obj["deleted"].toArray();
-        tile->noteFileContent();
+        tile->changed = obj["changed"].toArray();
+        tile->noteFileContent(true);
         applyOcrSidecar(tile.get(), file.ocr);
         return tile;
     } else {
@@ -4204,8 +4228,15 @@ bool Document::saveNote(const MarkdownNote& note)
     if (notesPath().isEmpty() || isReadOnly() || BundleAssets::note(note.id).isEmpty()) {
         return false;
     }
+    const MarkdownNote before = MarkdownNote::loadFromFile(m_bundlePath + QLatin1Char('/') + BundleAssets::note(note.id));
+    if (before.isValid() && before.title == note.title && before.content == note.content) {
+        return true;
+    }
+    MarkdownNote next = note;
+    next.revision = before.revision;
+    next.revision.next();
     bool saved = false;
-    changeNote(note.id, [&](const QString& path) { saved = note.saveToFile(path); });
+    changeNote(note.id, [&](const QString& path) { saved = next.saveToFile(path); });
     return saved;
 }
 
@@ -4246,12 +4277,40 @@ void Document::giveStateBack(const QString& key, Page& page)
     if (const auto it = m_statesOfGone.constFind(key); it != m_statesOfGone.cend()) {
         page.setFileState(*it);
         m_statesOfGone.erase(it);
+        return;
     }
+    if (!isEdgeless() || !m_goneTiles.contains(key) || m_bundlePath.isEmpty()) {
+        return;
+    }
+    // It was emptied before the notebook was opened
+    QFile file(containerPath(m_bundlePath, key));
+    if (bool ok = file.open(QIODevice::ReadOnly)) {
+        const QJsonObject json = ContainerFile::withoutStrokes(file.readAll(), ok);
+        if (ok && isOfEmptyTile(json)) {
+            page.setFileState({Revision::read(json), json.value(QLatin1String("deleted")).toArray(),
+                               json.value(QLatin1String("changed")).toArray(), {}});
+        }
+    }
+}
+
+bool Document::isOfEmptyTile(const QJsonObject& json)
+{
+    return json.value(QLatin1String("empty")).toBool();
+}
+
+void Document::noteHasFile(const QString& uuid, bool has)
+{
+    if (m_pagePdfIndex.count(uuid) == 0 || m_pdfPagesWithFile.contains(uuid) == has) {
+        return;  // all others have one anyway
+    }
+    has ? void(m_pdfPagesWithFile.insert(uuid)) : void(m_pdfPagesWithFile.remove(uuid));
+    m_listChanged = true;
 }
 
 void Document::readLists(const QJsonObject& json)
 {
     m_revision = Revision::read(json);
+    m_changed = json.value(QStringLiteral("changed")).toArray();
     const QJsonObject deleted = json.value(QStringLiteral("deleted")).toObject();
     const auto readDeleted = [&](const char* kind, QMap<QString, QJsonObject>& gone) {
         const QJsonArray list = deleted.value(QLatin1String(kind)).toArray();
@@ -4308,7 +4367,10 @@ void Document::readLists(const QJsonObject& json)
         if (const QString pdf = entry.value(QStringLiteral("pdf")).toString(); !pdf.isEmpty()) {
             m_pagePdfSource[uuid] = pdf;
         }
-        static constexpr const char* kFields[] = {"id", "width", "height", "pdf_page", "pdf"};
+        if (entry.value(QStringLiteral("has_file")).toBool()) {
+            m_pdfPagesWithFile.insert(uuid);
+        }
+        static constexpr const char* kFields[] = {"id", "width", "height", "pdf_page", "pdf", "has_file"};
         if (const QJsonObject unknown = UnknownFields::of(entry, kFields); !unknown.isEmpty()) {
             m_pageMetadataUnknown.insert(uuid, unknown);
         }
@@ -4626,13 +4688,13 @@ void Document::takeInUnlistedFiles()
                 continue;
             }
             const QString key = tileKey(coord);
-            if (m_goneTiles.contains(key)) {
-                QFile tile(m_bundlePath + QStringLiteral("/tiles/") + file);
-                if (!tile.open(QIODevice::ReadOnly)
-                    || deletedSince(m_goneTiles, key, QFileInfo(tile),
-                                    QJsonDocument::fromJson(tile.readAll()).object())) {
-                    continue;
-                }
+            QFile tile(m_bundlePath + QStringLiteral("/tiles/") + file);
+            bool ok = tile.open(QIODevice::ReadOnly);
+            const QJsonObject json = ok ? ContainerFile::withoutStrokes(tile.readAll(), ok) : QJsonObject();
+            // Tiles that nothing is on any more have a file as well
+            if (ok ? isOfEmptyTile(json) || deletedSince(m_goneTiles, key, QFileInfo(tile), json)
+                   : m_goneTiles.contains(key)) {
+                continue;
             }
             // Whatever its age: up to 2.0.0-alpha1, a tile that could not be read
             // once was dropped from the list, but its file stayed.
@@ -4665,6 +4727,7 @@ void Document::takeInUnlistedFiles()
         const int pdfPage = json.value(QStringLiteral("pdfPageNumber")).toInt(-1);
         if (pdfPage >= 0) {
             bindToPdf(uuid, pdfPage, json.value(QStringLiteral("pdfSourceId")).toString());
+            noteHasFile(uuid, true);
         }
         ++m_recoveredPages;
         qInfo() << "Recovered page" << uuid << "of" << m_bundlePath;

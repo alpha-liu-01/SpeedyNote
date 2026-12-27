@@ -19,6 +19,7 @@
 #include "Document.h"
 
 #include "BundleSave.h"
+#include "ChangeList.h"
 #include "DeviceStore.h"
 #include "NotebookFile.h"
 #include "NotebookHistory.h"
@@ -91,6 +92,7 @@ struct Document::MainFile {
     std::map<QString, QString> pdfs;     ///< Without the primary one
 
     QHash<QString, QJsonObject> unknown;  ///< Of pages or tiles
+    QSet<QString> withFile;               ///< See m_pdfPagesWithFile
 
     QJsonObject toJson() const;
 };
@@ -130,6 +132,7 @@ struct Document::Saving {
     std::set<QString> dirtyPages, deletedPages;
     std::set<TileCoord> dirtyTiles, deletedTiles, newTiles;
     bool listChanged = false;
+    bool pagesMoved = false;
     bool modified = false;
 
     // For afterwards
@@ -310,9 +313,6 @@ void Document::takeSaved(const Saving& saving)
         const QString& key = container.key;
         m_onDisk.insert(key, {container.stamp,
                               container.snapshot ? container.snapshot->fileState().revision : Revision(), {}});
-        if (const auto gone = m_statesOfGone.find(key); gone != m_statesOfGone.end() && container.snapshot) {
-            *gone = container.snapshot->fileState();
-        }
         Page* page = nullptr;
         if (TileCoord coord; isEdgeless() && coordOfKey(key, coord)) {
             const auto it = m_tiles.find(coord);
@@ -320,12 +320,17 @@ void Document::takeSaved(const Saving& saving)
             if (m_tileIndex.count(coord) == 0) {
                 if (page && container.snapshot) {  // deleted meanwhile, and drawn on again
                     page->setFileState(container.snapshot->fileState());
+                } else if (container.snapshot) {
+                    m_statesOfGone.insert(key, container.snapshot->fileState());
                 }
                 continue;
             }
             m_unread.remove(key);
         } else {
             if (m_pageMetadata.count(key) == 0) {
+                if (container.snapshot) {
+                    m_statesOfGone.insert(key, container.snapshot->fileState());
+                }
                 continue;
             }
             const auto it = m_loadedPages.find(key);
@@ -380,6 +385,7 @@ bool Document::savePage(int index)
         return false;
     }
     m_dirtyPages.erase(uuid);
+    noteHasFile(uuid, true);
     notePageSize(uuid, page.size);
     takeSaved(saving);
     return true;
@@ -441,6 +447,7 @@ bool Document::saveDirtyContainers()
         m_dirtyTiles.erase(coord);
     }
     for (const QString& uuid : pages) {
+        noteHasFile(uuid, true);
         notePageSize(uuid, m_loadedPages.at(uuid)->size);
         m_dirtyPages.erase(uuid);
     }
@@ -665,6 +672,9 @@ QJsonObject Document::MainFile::toJson() const
         if (const auto pdf = pdfs.find(uuid); pdf != pdfs.end() && !pdf->second.isEmpty()) {
             entry[QStringLiteral("pdf")] = pdf->second;
         }
+        if (withFile.contains(uuid)) {
+            entry[QStringLiteral("has_file")] = true;
+        }
         list.append(entry);
     }
     json[QStringLiteral("pages")] = list;
@@ -675,7 +685,7 @@ Document::MainFile Document::mainFile(const std::set<TileCoord>& tiles)
 {
     MainFile file;
     file.header = toJson();
-    const QDateTime limit = QDateTime::currentDateTimeUtc().addDays(-Page::kKeepDeletedDays);
+    const QDateTime limit = QDateTime::currentDateTimeUtc().addDays(-ChangeList::kKeepDays);
     // Undo may have brought it back
     const auto stillDeleted = [&](QMap<QString, QJsonObject>& gone, const auto& isBack) {
         QJsonArray list;
@@ -717,6 +727,7 @@ Document::MainFile Document::mainFile(const std::set<TileCoord>& tiles)
         file.pdfPages = m_pagePdfIndex;
         file.pdfs = m_pagePdfSource;
         file.unknown = m_pageMetadataUnknown;
+        file.withFile = m_pdfPagesWithFile;
         setDeleted("pages", stillDeleted(m_gonePages, [&](const QString& uuid) {
             return m_pageMetadata.find(uuid) != m_pageMetadata.end();
         }));
@@ -724,7 +735,27 @@ Document::MainFile Document::mainFile(const std::set<TileCoord>& tiles)
     if (!deleted.isEmpty()) {
         file.header[QStringLiteral("deleted")] = deleted;
     }
-    m_revision.next();
+    QStringList changed = NotebookFile::changes(m_writtenHeader, file.header);
+    if (m_pagesMoved) {
+        changed.append(QStringLiteral("pages"));
+    }
+    QString since;  // what was deleted has the time at which that was
+    for (const auto* gone : {&m_gonePages, &m_goneTiles, &m_goneLayers}) {
+        for (const QJsonObject& entry : *gone) {
+            const QString at = entry.value(QStringLiteral("deleted_at")).toString();
+            if (entry.value(QStringLiteral("deleted_by")).toString() == DeviceStore::deviceId() && at > m_revision.at
+                && (since.isEmpty() || at < since)) {
+                since = at;
+            }
+        }
+    }
+    m_revision.next(since);
+    m_changed = ChangeList::next(m_changed, changed, m_revision.stamp(), [&](const QString& name) {
+        return m_gonePages.contains(name) || m_goneLayers.contains(name.section(QLatin1Char('/'), 0, 0));
+    });
+    if (!m_changed.isEmpty()) {
+        file.header[QStringLiteral("changed")] = m_changed;
+    }
     m_revision.write(file.header);
     return file;
 }
@@ -733,11 +764,13 @@ Document::MainFile Document::mainFile(const std::set<TileCoord>& tiles)
 bool Document::mainFileIsCurrent(const QString& path)
 {
     const Revision before = m_revision;
+    const QJsonArray changedBefore = m_changed;
     std::set<TileCoord> tiles = m_tileIndex;
     QJsonObject should = mainFile(tiles).toJson();
     m_revision = before;
+    m_changed = changedBefore;
     QJsonObject is = NotebookFile::read(path).json;
-    for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt}) {
+    for (const char* field : {Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown, "changed"}) {
         should.remove(QLatin1String(field));
         is.remove(QLatin1String(field));
     }
@@ -957,6 +990,12 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
                 return fail();
             }
         }
+        for (auto it = m_goneTiles.cbegin(); it != m_goneTiles.cend(); ++it) {
+            if (TileCoord coord; coordOfKey(it.key(), coord) && m_tileIndex.count(coord) == 0
+                && m_tiles.count(coord) == 0 && !m_statesOfGone.contains(it.key())) {
+                copyContainer(save, oldBundlePath, stemOf(it.key()));  // says what was deleted there
+            }
+        }
         const QStringList others = unknownFiles(oldBundlePath);
         for (const QString& file : others) {
             save.copy(oldBundle.filePath(file), file);
@@ -1067,9 +1106,19 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
             }
         }
         for (const TileCoord& coord : m_deletedTiles) {
-            if (m_tileIndex.count(coord) == 0 && saving->newTiles.count(coord) == 0) {
-                removeContainer(save, QStringLiteral("tiles/") + tileKey(coord));
+            if (m_tileIndex.count(coord) != 0 || saving->newTiles.count(coord) != 0) {
+                continue;
             }
+            const QString key = tileKey(coord);
+            const auto state = m_statesOfGone.constFind(key);
+            if (state == m_statesOfGone.cend()) {
+                removeContainer(save, stemOf(key));
+                continue;
+            }
+            const auto snapshot = std::make_shared<PageSnapshot>(PageSnapshot::ofEmptyTile(*state, coord));
+            save.write(stemOf(key) + QStringLiteral(".json"), [snapshot] { return snapshot->toData(); });
+            save.remove(stemOf(key) + QStringLiteral(".ocr.json"));
+            saving->containers.push_back({key, snapshot, {}, {}});
         }
     } else {
         for (const auto& [uuid, page] : m_loadedPages) {
@@ -1079,6 +1128,7 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
             if (!page->isPlainPdfPage()) {
                 if (isDirty) {
                     addContainer(*saving, uuid, PageSnapshot::ofPage(*page), *page);
+                    noteHasFile(uuid, true);
                 }
                 continue;
             }
@@ -1095,6 +1145,7 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
             // Its file is from when it had content. If nothing was changed
             // here, there was none, and one that is there now was away.
             if (isDirty) {
+                noteHasFile(uuid, false);
                 save.remove(QStringLiteral("pages/%1.json").arg(uuid));
                 saving->containers.push_back({uuid, nullptr, {}, {}});
             }
@@ -1121,7 +1172,13 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
     std::set<TileCoord> listedTiles = m_tileIndex;
     listedTiles.insert(saving->newTiles.cbegin(), saving->newTiles.cend());
     if (newPlace) {
-        removeContainersOfOthers(save, listedTiles);
+        std::set<TileCoord> ours = listedTiles;
+        for (auto it = m_goneTiles.cbegin(); it != m_goneTiles.cend(); ++it) {
+            if (TileCoord coord; coordOfKey(it.key(), coord)) {
+                ours.insert(coord);
+            }
+        }
+        removeContainersOfOthers(save, ours);
     }
     
     // ========== MAIN FILE ==========
@@ -1137,9 +1194,17 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
     }
 #endif
     if (saving->wroteMain) {
+        const QStringList gone = m_goneTiles.keys();
+        MainFile file = mainFile(listedTiles);
+        for (const QString& key : gone) {  // long ago
+            if (TileCoord coord; !m_goneTiles.contains(key) && coordOfKey(key, coord) && listedTiles.count(coord) == 0
+                && !saving->has(key)) {
+                removeContainer(save, stemOf(key));
+            }
+        }
         // Last, for programs that read the folder while it is being changed
         save.write(QLatin1String(NotebookFile::kName),
-                   [file = mainFile(listedTiles)] { return NotebookFile::toData(file.toJson()); });
+                   [file = std::move(file)] { return NotebookFile::toData(file.toJson()); });
         saving->mainRevision = m_revision;
         save.remove(QLatin1String(NotebookFile::kOldName));
     }
@@ -1160,6 +1225,7 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
     saving->modified = modified;
     modified = false;
     m_listChanged = false;
+    saving->pagesMoved = std::exchange(m_pagesMoved, false);
     m_tileIndex = std::move(listedTiles);
     saving->dirtyPages = std::exchange(m_dirtyPages, {});
     saving->deletedPages = std::exchange(m_deletedPages, {});
@@ -1189,6 +1255,7 @@ bool Document::completeSave(const Saving& saving)
         m_bundlePath = saving.oldPath;
         modified = modified || saving.modified;
         m_listChanged = m_listChanged || saving.listChanged;
+        m_pagesMoved = m_pagesMoved || saving.pagesMoved;
         for (const QString& uuid : saving.dirtyPages) {
             if (m_loadedPages.count(uuid) > 0) {
                 m_dirtyPages.insert(uuid);

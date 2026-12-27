@@ -75,6 +75,8 @@
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include "input/InputRecordingTests.h"
 #include "core/RandomEditsTests.h"
+#include "sync/MergeTests.h"
+#include "sync/MergeRandomTests.h"
 #endif
 #include "pdf/PdfTileTests.h"
 #include "pdf/PdfSearchEngineTests.h"
@@ -542,6 +544,10 @@ static int runTests(const QString& testType)
         success = InputRecordingTests::runAllTests();
     } else if (testType == "random-edits") {
         success = RandomEditsTests::runAllTests();
+    } else if (testType == "merge") {
+        success = MergeTests::runAllTests();
+    } else if (testType == "merge-random") {
+        success = MergeRandomTests::runAllTests();
 #endif
     } else if (testType == "actionbars") {
         success = ActionBarContainerTests::runAllTests();
@@ -1004,6 +1010,10 @@ int main(int argc, char* argv[])
             qputenv("SPEEDYNOTE_TEST_PDF_DIR", QByteArray(argv[++i]));
         } else if (arg == "--test-random-edits") {
             testToRun = QStringLiteral("random-edits");
+        } else if (arg == "--test-merge") {
+            testToRun = QStringLiteral("merge");
+        } else if (arg == "--test-merge-random") {
+            testToRun = QStringLiteral("merge-random");
         } else if (arg == "--test-input-recordings") {
             testToRun = QStringLiteral("input-recordings");
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)

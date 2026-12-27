@@ -96,11 +96,12 @@ An entry in `pages`:
 | `width`, `height` | So that the notebook can be laid out without reading its pages |
 | `pdf_page` | Page of the PDF, counted from 0, if there is one in the background |
 | `pdf` | `id` of the PDF, unless it is the primary one |
+| `has_file` | `true` for a page with `pdf_page` that has a file. Others always have one. |
 
-**A page without a file:** if it has `pdf_page`, it is that PDF page without any notes. Otherwise its
-file is missing. It is shown as missing and stays in the list, as a sync program may bring the file
-later. (Both cases look the same for a PDF page whose file is late. Sync has to tell them apart; the
-app doesn't yet.)
+**A page without a file:** if it has `pdf_page` and no `has_file`, it is that PDF page without any notes.
+Otherwise its file is missing. It is shown as missing and stays in the list, as a sync program may bring
+the file later. Once a page has a file, it keeps it, even if everything on it was erased: the file says
+what was deleted there.
 
 **A page file that isn't in the list** is added at the end if it isn't in `deleted`, and is newer than the
 main file or has another `modified_by`. The first is what a crash leaves behind. The second happens if two
@@ -155,12 +156,16 @@ If `reach_margin` is missing or isn't 100, `reach` means nothing and has to be w
 tiles. Also, tile files that are newer than the main file may reach further than it says: they are
 written first. Who changes objects without updating `reach` has to remove `reach_margin`.
 
+**A tile on which nothing is left** isn't in the list, but its file stays: `"empty": true`, no strokes or
+objects, and `deleted`, which is needed for merging. Who draws there again goes on from that file.
+
 A tile has `layers` with only `id` and `strokes`, and leaves out those without strokes; the rest is in
 the main file. It also has `objects`, `assets`, `deleted`, `rev`, `modified_by` and `modified_at` like
 a page, and `coord_x` and `coord_y`, which nobody reads.
 
 **A layer that the main file doesn't list:** if it is in `deleted.layers`, its strokes are gone, or
-belong to the layer it was merged `into`. Otherwise an app keeps them and doesn't show them: the main
+belong to the layer it was merged `into`. That one may be deleted as well: follow `into` until a layer is
+there. Otherwise an app keeps them and doesn't show them: the main
 file may be older than the tile.
 
 ## Strokes
@@ -168,7 +173,13 @@ file may be older than the tile.
 `{"id": …, "color": …, "thickness": 3, "points": [{"x": 40, "y": 40, "p": 0.4, "t": 12}, …]}`
 
 `p` is the pressure from 0 to 1, and `t` a time in milliseconds, which may be missing. `thickness` is
-the width at full pressure. Erasing a part of a stroke replaces it with new strokes.
+the width at full pressure. Moving a stroke, or erasing a part of it, replaces it with new strokes: the
+points that belong to an `id` never change. Only the colour does.
+
+**What is left after erasing a part** has `part_of`, the id of the original stroke, and `part`:
+`[2.25, 7]` is from a quarter of the way between points 2 and 3 to point 7, counted from 0 along the points
+of the original. A part of a part names the original as well. If two devices erase different parts, only this
+tells what both still have. A copy or a stroke that was moved doesn't have these fields.
 
 ### Strokes across tiles
 
@@ -222,28 +233,47 @@ What the types add:
 
 ## Changes
 
-Made for merging the changes of several devices. SpeedyNote writes them since 2.0.0-alpha2, and
-uses little of them so far.
+Made for merging the changes of several devices. How that is done is in
+[06_SYNC.md](2.0_rework/06_SYNC.md#3-phase-s2-the-merge-model).
 
 - **`rev`** goes up by one with each save of the file. Of two versions where one was made from the
   other, the higher one is newer.
 - **`modified_by`** is the id of the device. It is made up once per installation and says nothing about
-  the device or its user.
+  the device or its user. A version that came from merging has an id made from what was merged.
 - **`modified_at`** is `2026-12-25T14:03:11.123Z`, in UTC. Several changes in one millisecond have
   `/0001` and so on at the end. Comparing the texts compares the times. A device whose clock is slow
   uses the time of the change it follows, plus one. A time more than a day ahead isn't followed.
+- **`known`** says from which versions this one was made: `[["<device>", "<from>", "<to>"], …]`. Each row
+  stands for changes that one device made one after the other, this version included. If neither of two
+  versions knows the other, both were changed apart. At most 40 rows; the oldest go first.
 
 Older files don't have these fields until they are written again.
 
-What was deleted is listed, so that nobody takes it for something new when it turns up again:
+**What was deleted** is listed, so that nobody takes it for something new when it turns up again:
 
 - In the main file: `"deleted": {"pages": […], "tiles": […], "layers": […]}` with `id`, `deleted_at` and
-  `deleted_by`. Layers also have `below` (the id of the layer that its objects went to) and `into` (that
-  of the one it was merged into).
-- In pages and tiles: `"deleted": [{"at": …, "by": …, "ids": […]}]` with the ids of strokes and objects.
+  `deleted_by`, and
+  - pages: `after`, the id of the page before it (missing or `""` for the first), and `known`, that of the page's
+    file at that time. Who has a version that isn't in there has changed the page since.
+  - layers: `below`, the id of the layer that its objects went to, and `into`, that of the one it was
+    merged into. Either may be deleted as well.
+- In pages and tiles: `"deleted": [{"at": …, "by": …, "ids": […]}]` with the ids of strokes and objects, and
+  on pages, layers. If a part of a stroke is erased, the original is listed too.
 
-Entries are dropped after 90 days, except layers: a tile may be read for the first time years later.
-A page or tile that was changed after it was deleted comes back.
+**What was changed** is listed in the same way, `"changed": [{"at": …, "by": …, "ids": […]}]`, if it isn't new.
+The last change of each counts. The names are
+
+- `<stroke>`: its colour. `<object>`: its content, `<object>/place` (`x`, `y`, `rotation`, `zOrder`, `layer`,
+  `visible`, `locked`) and `<object>/size`. An object that comes from another page has `/place` there.
+- `<layer>/<field>`, and `layers` for their order
+- on a page: `background`, `size`, `bookmark`
+- in the main file: `pages` for the order, and the names of its fields
+
+Entries of both lists are dropped after 90 days, except layers: a tile may be read for the first time years
+later. A page or tile that was changed after it was deleted comes back.
+
+Notes (`assets/notes/<noteId>.md`) have the same fields in the lines at their top, as
+`revision: {"rev": …, …}`.
 
 ## Saving
 

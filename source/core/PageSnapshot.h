@@ -21,6 +21,9 @@ public:
     static PageSnapshot ofPage(const Page& page, bool forOldFormat = false);
     /// Tiles leave to the notebook what it knows about their layers.
     static PageSnapshot ofTile(const Page& tile, std::pair<int, int> coord, bool forOldFormat = false);
+    /// A tile with nothing on it any more. Its file stays for a while, as it says what
+    /// was deleted there: somebody may draw there again, here or on another device.
+    static PageSnapshot ofEmptyTile(const Page::FileState& state, std::pair<int, int> coord);
 
     /// The file. Counts as a change of the page: afterwards, it is to get fileState().
     QByteArray toData();
@@ -31,6 +34,7 @@ public:
     QByteArray ocrToData() const;
 
 private:
+    PageSnapshot() = default;
     explicit PageSnapshot(const Page& page);
 
     struct Layer {
@@ -43,7 +47,9 @@ private:
 
     QJsonObject m_json;  ///< Everything but the layers and the file state
     std::vector<Layer> m_layers;
+    bool m_isTile = false;
     QStringList m_objectIds;
+    QHash<QString, QJsonObject> m_cameAs;  ///< See Page::FileContent
     Page::FileState m_state;
 
     QVector<OcrTextBlock> m_ocrBlocks;

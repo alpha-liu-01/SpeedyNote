@@ -997,6 +997,19 @@ private:
                     if (!pdfs.isEmpty()) {
                         is[QStringLiteral("pdfs")] = pdfs;
                     }
+                    // New: which pages of a PDF have a file
+                    QJsonArray pages = is.value(QStringLiteral("pages")).toArray();
+                    for (auto value : pages) {
+                        QJsonObject page = value.toObject();
+                        check(page.take(QStringLiteral("has_file")).toBool()
+                                  == (page.contains(QStringLiteral("pdf_page"))
+                                      && after.contains(QStringLiteral("pages/%1.json").arg(page.value(QStringLiteral("id")).toString()))),
+                              "a page's file is noted");
+                        value = page;
+                    }
+                    if (!pages.isEmpty()) {
+                        is[QStringLiteral("pages")] = pages;
+                    }
                     check(doc->isEdgeless() ? !doc->edgelessLastPosition().isNull()
                                             : doc->lastAccessedPage == view.value(QStringLiteral("last_page")).toInt(),
                           "the position is known");
@@ -1016,7 +1029,7 @@ private:
                         was[QStringLiteral("objects")] = objects;
                     }
                 }
-                for (const char* key : {Revision::kNumber, Revision::kBy, Revision::kAt}) {
+                for (const char* key : {Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown}) {
                     check(it.key().endsWith(QLatin1String(".ocr.json")) || is.contains(QLatin1String(key)),
                           QStringLiteral("%1 has %2").arg(it.key(), QLatin1String(key)));
                     is.remove(QLatin1String(key));

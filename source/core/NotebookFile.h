@@ -71,6 +71,11 @@ QString mainPdfName(const QJsonObject& json);
 /// (@p old: a document.json, which has the absolute path as well).
 void setMainPdf(QJsonObject& raw, bool old, const QString& relativePath, const QString& absolutePath);
 
+/// What is different in the main file, of what was there before and still is: the names
+/// of its fields, "<layer id>/name" and so on, the ids of PDFs that are other files, and "layers" and
+/// "pages" for their order. Nothing if @p before is empty.
+QStringList changes(const QJsonObject& before, const QJsonObject& now);
+
 /// The bytes of the file.
 QByteArray toData(const QJsonObject& json);
 
