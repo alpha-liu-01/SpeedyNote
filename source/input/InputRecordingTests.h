@@ -214,43 +214,43 @@ private:
         {
             InputStage stage;
             DocumentViewport& view = stage.view();
-            view.resize(800, 600);
-            view.show();
-            (void)QTest::qWaitForWindowExposed(&view);
+            CanvasWidget::of(view).resize(800, 600);
+            CanvasWidget::of(view).show();
+            (void)QTest::qWaitForWindowExposed(CanvasWidget::of(&view));
             stage.settle(QPointF(0, 1500), 1.0);
             InputTape tape(stage);
             tape.start(InputSystem::nowNs());
             std::unique_ptr<QPointingDevice> device(QTest::createTouchDevice());
-            const auto fingers = [&] { return QTest::touchEvent(&view, device.get()); };
+            const auto fingers = [&] { return QTest::touchEvent(CanvasWidget::of(&view), device.get()); };
 
             // Drag, and stop before lifting: no coasting, whose way depends on the frames
-            fingers().press(0, QPoint(400, 400), &view);
+            fingers().press(0, QPoint(400, 400), CanvasWidget::of(&view));
             for (int i = 1; i <= 10; ++i) {
                 QTest::qWait(5);
-                fingers().move(0, QPoint(400 - i, 400 - 9 * i), &view);
+                fingers().move(0, QPoint(400 - i, 400 - 9 * i), CanvasWidget::of(&view));
             }
             QTest::qWait(120);
-            fingers().release(0, QPoint(390, 310), &view);
+            fingers().release(0, QPoint(390, 310), CanvasWidget::of(&view));
             // Two fingers, one after the other, and one stays longer. (Not stationary():
             // QTest says of such a finger that it is at -2, -2.)
-            fingers().press(0, QPoint(300, 300), &view);
+            fingers().press(0, QPoint(300, 300), CanvasWidget::of(&view));
             QTest::qWait(5);
-            fingers().move(0, QPoint(300, 300), &view).press(1, QPoint(500, 300), &view);
+            fingers().move(0, QPoint(300, 300), CanvasWidget::of(&view)).press(1, QPoint(500, 300), CanvasWidget::of(&view));
             for (int i = 1; i <= 10; ++i) {
                 QTest::qWait(5);
-                fingers().move(0, QPoint(300 - 8 * i, 300), &view).move(1, QPoint(500 + 8 * i, 300 + i), &view);
+                fingers().move(0, QPoint(300 - 8 * i, 300), CanvasWidget::of(&view)).move(1, QPoint(500 + 8 * i, 300 + i), CanvasWidget::of(&view));
             }
-            fingers().release(0, QPoint(220, 300), &view).move(1, QPoint(580, 310), &view);
-            fingers().move(1, QPoint(560, 330), &view);
+            fingers().release(0, QPoint(220, 300), CanvasWidget::of(&view)).move(1, QPoint(580, 310), CanvasWidget::of(&view));
+            fingers().move(1, QPoint(560, 330), CanvasWidget::of(&view));
             QTest::qWait(120);
-            fingers().release(1, QPoint(560, 330), &view);
+            fingers().release(1, QPoint(560, 330), CanvasWidget::of(&view));
             // The pen
             const auto pen = [&view](QEvent::Type type, QPointF pos, qreal pressure) {
-                QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos, view.mapToGlobal(pos),
+                QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos, CanvasWidget::of(view).mapToGlobal(pos),
                                 pressure, 0, 0, 0, 0, 0, Qt::NoModifier,
                                 type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                                 type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton);
-                QApplication::sendEvent(&view, &ev);
+                QApplication::sendEvent(CanvasWidget::of(&view), &ev);
             };
             pen(QEvent::TabletPress, QPointF(300.25, 200), 0.25);
             pen(QEvent::TabletMove, QPointF(310, 210.5), 0.75);
@@ -334,10 +334,10 @@ private:
             static_cast<InputTrace&>(tape).touch(frame);
             answers.fingers = {2, 0, QPointF(100, 100), QPointF(300, 100), true};
             QPointF a, b;
-            check(InputSystem::fingers().count == 1 && !InputSystem::fingerPositions(stage.view(), a, b),
+            check(InputSystem::fingers().count == 1 && !InputSystem::fingerPositions(stage.view().host(), a, b),
                   "during an event the fingers are those in the recording");
             static_cast<InputTrace&>(tape).handled();
-            check(InputSystem::fingers().count == 2 && InputSystem::fingerPositions(stage.view(), a, b),
+            check(InputSystem::fingers().count == 2 && InputSystem::fingerPositions(stage.view().host(), a, b),
                   "after it the system is asked again");
         }
         InputSystem::answerWith(nullptr);

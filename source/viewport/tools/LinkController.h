@@ -14,6 +14,7 @@
 // ============================================================================
 
 #include "ObjectHost.h"
+#include "../CanvasHost.h"
 #include "../ViewportServices.h"
 #include "../../pdf/PdfProvider.h"  // PdfLink
 
@@ -24,7 +25,6 @@
 
 struct HighlightRegion;
 class LinkObject;
-class LinkObjectBar;
 struct LinkSlot;
 class ObjectSelectController;
 class ViewportCamera;
@@ -288,14 +288,6 @@ public:
 private:
     Document* document() const { return m_services.document(); }
     const ViewportCamera& camera() const { return m_services.camera(); }
-    /// Connect a link bar signal; disconnected when this controller goes away,
-    /// since the bar outlives it (the viewport deletes it).
-    template <typename Widget, typename Signal, typename Slot>
-    void connectWidget(Widget* widget, Signal signal, Slot slot)
-    {
-        m_widgetConnections << QObject::connect(widget, signal, widget, std::move(slot));
-    }
-
     void ensureLinkObjectBar();
 
     /**
@@ -347,7 +339,6 @@ private:
     ViewportServices& m_services;
     ObjectHost& m_host;
     ObjectSelectController& m_objects;
-    QList<QMetaObject::Connection> m_widgetConnections;
     bool m_isDarkMode = false;  ///< Set by the viewport (setDarkMode)
 
     /// Document units of drift before a position slot's coordinate is rewritten.
@@ -362,7 +353,7 @@ private:
 
     /// Floating controls for the selected LinkObject (color, description, 3
     /// slots). Created lazily, one per viewport, and anchored to the object.
-    LinkObjectBar* m_linkObjectBar = nullptr;
+    CanvasLinkBar* m_linkObjectBar = nullptr;  ///< The host's
 
     friend class DocumentViewportTests;
     friend class ToolControllerTests;

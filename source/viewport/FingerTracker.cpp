@@ -59,19 +59,20 @@ void FingerTracker::takePoint(const TouchFrame::Point& point, qint64 now)
 bool FingerTracker::othersAreDown(const TouchFrame& frame)
 {
     const InputSystem::Fingers system = InputSystem::fingers();
-    return system.fresh() && system.count > frame.points.size();
+    return system.fresh() && system.count - frame.elsewhere > frame.points.size();
 }
 
-int FingerTracker::askSystem(const QWidget& view)
+int FingerTracker::askSystem(const CanvasHost& canvas, int elsewhere)
 {
-    const InputSystem::Fingers system = InputSystem::fingers();
+    InputSystem::Fingers system = InputSystem::fingers();
+    system.count -= elsewhere;
     if (system.count < 2 || !system.fresh()) {
         return 0;
     }
     const auto told = std::count_if(m_fingers.cbegin(), m_fingers.cend(),
                                     [](const Finger& f) { return f.inEvent; });
     QPointF places[2];
-    if (told >= system.count || told >= 2 || !InputSystem::fingerPositions(view, places[0], places[1])) {
+    if (told >= system.count || told >= 2 || !InputSystem::fingerPositions(canvas, places[0], places[1])) {
         return system.count;
     }
 
@@ -106,7 +107,7 @@ int FingerTracker::askSystem(const QWidget& view)
     return system.count;
 }
 
-FingersDown FingerTracker::update(const TouchFrame& frame, const QWidget& view)
+FingersDown FingerTracker::update(const TouchFrame& frame, const CanvasHost& canvas)
 {
     const qint64 now = InputSystem::nowMs();
     FingersDown down;
@@ -132,7 +133,7 @@ FingersDown FingerTracker::update(const TouchFrame& frame, const QWidget& view)
             finger.qtId = finger.inEvent ? finger.qtId : -1;  // Qt has forgotten it
         }
     }
-    const int counted = askSystem(view);
+    const int counted = askSystem(canvas, frame.elsewhere);
 
     // Gone: those that neither Qt nor the system tells of
     const bool tooMany = counted > 0 && m_fingers.size() > counted;

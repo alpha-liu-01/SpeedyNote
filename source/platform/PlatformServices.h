@@ -20,6 +20,7 @@
 #include <memory>
 
 class QApplication;
+class CanvasHost;
 class QWidget;
 class QWindow;
 
@@ -81,7 +82,7 @@ public:
     /// How many fingers the system counts, if it does
     virtual InputSystem::Fingers fingers() const;
     /// Where the first two are, in the coordinates of @p view
-    virtual bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second) const;
+    virtual bool fingerPositions(const CanvasHost& canvas, QPointF& first, QPointF& second) const;
     /// The pen is turned around, and Qt may not say so.
     virtual bool penIsEraser() const;
 

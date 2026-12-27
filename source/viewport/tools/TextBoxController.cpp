@@ -18,15 +18,9 @@
 #include "../../core/Document.h"
 #include "../../core/Page.h"
 #include "../../objects/TextBoxObject.h"
-#include "../../ui/panels/InlineTextBoxEditor.h"
-#include "../../ui/panels/TextBoxFormatBar.h"
-#include "../../../markdown/qmarkdowntextedit.h"
 
-#include <QApplication>
 #include <QCoreApplication>
-#include <QTextEdit>
 #include <QUuid>
-#include <QWidget>
 
 #include <cmath>
 
@@ -40,10 +34,19 @@ TextBoxController::TextBoxController(ViewportServices& services, ObjectHost& hos
 
 TextBoxController::~TextBoxController()
 {
-    // The editor and the format bar are the viewport's children and outlive
-    // this controller; nothing they emit may reach it any more.
-    for (const QMetaObject::Connection& connection : std::as_const(m_widgetConnections)) {
-        QObject::disconnect(connection);
+    // The editor and the format bar are the host's and outlive this controller;
+    // nothing the user does with them may reach it any more.
+    if (m_inlineTextBoxEditor) {
+        m_inlineTextBoxEditor->onTextChanged = [](const QString&) {};
+        m_inlineTextBoxEditor->onCommit = [] {};
+        m_inlineTextBoxEditor->onCancel = [] {};
+    }
+    if (m_textBoxFormatBar) {
+        m_textBoxFormatBar->onStarted = [] {};
+        m_textBoxFormatBar->onPreview = [](TextBoxFormatChange, const QVariant&) {};
+        m_textBoxFormatBar->onFinished = [](bool) {};
+        m_textBoxFormatBar->onCancelEdit = [] {};
+        m_textBoxFormatBar->onCommitEdit = [] {};
     }
 }
 
@@ -71,14 +74,14 @@ bool TextBoxController::showEditorContextMenu(const QPoint& globalPos)
     if (!m_inlineTextBoxEditor || !m_inlineEditSession.active) {
         return false;
     }
-    m_inlineTextBoxEditor->showTextContextMenu(globalPos);
+    m_inlineTextBoxEditor->showTextMenu(globalPos);
     return true;
 }
 
 void TextBoxController::suppressNextEditorContextMenu()
 {
     if (m_inlineEditSession.active && m_inlineTextBoxEditor) {
-        m_inlineTextBoxEditor->suppressNextContextMenu();
+        m_inlineTextBoxEditor->suppressNextMenu();
     }
 }
 
@@ -137,8 +140,8 @@ bool TextBoxController::inlineEditTargetContains(
 {
     if (!m_inlineEditSession.active || !m_inlineTextBoxEditor)
         return false;
-    if (m_inlineTextBoxEditor->isVisible()
-        && m_inlineTextBoxEditor->geometry().contains(
+    if (m_inlineTextBoxEditor->isShown()
+        && m_inlineTextBoxEditor->place().contains(
                viewportPos.toPoint())) {
         return true;
     }
@@ -150,9 +153,7 @@ bool TextBoxController::inlineEditTargetContains(
 bool TextBoxController::inlineTextEditorHasFocus() const
 {
     return m_inlineTextBoxEditor && m_inlineEditSession.active
-        && (m_inlineTextBoxEditor->hasFocus()
-            || m_inlineTextBoxEditor->isAncestorOf(
-                QApplication::focusWidget()));
+        && m_inlineTextBoxEditor->hasFocus();
 }
 
 TextBoxObject* TextBoxController::resolveInlineTextBox() const
@@ -211,7 +212,7 @@ void TextBoxController::updateInlineTextEditorGeometry()
 
     TextBoxObject* textBox = resolveInlineTextBox();
     if (!textBox) {
-        m_inlineTextBoxEditor->hide();
+        m_inlineTextBoxEditor->setShown(false);
         m_inlineEditSession.clear();
         const bool hadSelection = m_objects.dropSelectionSilently();
         if (hadSelection)
@@ -226,8 +227,7 @@ void TextBoxController::updateInlineTextEditorGeometry()
         .adjusted(-1.0, -1.0, 1.0, 1.0).toAlignedRect();
     geometry.setWidth(qMax(8, geometry.width()));
     geometry.setHeight(qMax(8, geometry.height()));
-    m_inlineTextBoxEditor->setGeometry(geometry);
-    m_inlineTextBoxEditor->raise();
+    m_inlineTextBoxEditor->place(geometry);
 }
 
 void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
@@ -276,25 +276,20 @@ void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
     syncTextBoxFormatBar();
 
     if (!m_inlineTextBoxEditor) {
-        m_inlineTextBoxEditor = new InlineTextBoxEditor(m_services.hostWidget());
-        connectWidget(m_inlineTextBoxEditor,
-                &InlineTextBoxEditor::sourceChanged,
-                [this](const QString& source) { handleInlineTextSourceChanged(source); });
-        connectWidget(m_inlineTextBoxEditor,
-                &InlineTextBoxEditor::commitRequested,
-                [this]() { commitInlineTextEdit(); });
-        connectWidget(m_inlineTextBoxEditor,
-                &InlineTextBoxEditor::cancelRequested,
-                [this]() { cancelInlineTextEdit(); });
+        m_inlineTextBoxEditor = m_services.canvasHost().textEditor();
+        m_inlineTextBoxEditor->onTextChanged = [this](const QString& source) {
+            handleInlineTextSourceChanged(source);
+        };
+        m_inlineTextBoxEditor->onCommit = [this] { commitInlineTextEdit(); };
+        m_inlineTextBoxEditor->onCancel = [this] { cancelInlineTextEdit(); };
     }
 
     m_inlineTextBoxEditor->configure(
         session.lastAcceptedState, camera().zoom(), m_isDarkMode);
     m_inlineTextBoxEditor->setText(session.lastAcceptedState.text);
     updateInlineTextEditorGeometry();
-    m_inlineTextBoxEditor->show();
-    m_inlineTextBoxEditor->raise();
-    m_inlineTextBoxEditor->editor()->setFocus(Qt::OtherFocusReason);
+    m_inlineTextBoxEditor->setShown(true);
+    m_inlineTextBoxEditor->takeFocus();
     updateTextBoxFormatBarGeometry();
     m_services.requestRepaint();
 }
@@ -309,7 +304,7 @@ void TextBoxController::handleInlineTextSourceChanged(
 
     TextBoxObject* textBox = resolveInlineTextBox();
     if (!textBox) {
-        m_inlineTextBoxEditor->hide();
+        m_inlineTextBoxEditor->setShown(false);
         m_inlineEditSession.clear();
         const bool hadSelection = m_objects.dropSelectionSilently();
         if (hadSelection)
@@ -318,7 +313,7 @@ void TextBoxController::handleInlineTextSourceChanged(
         return;
     }
 
-    const QTextCursor cursorBeforeChange =
+    const CanvasTextEditor::Cursor cursorBeforeChange =
         m_inlineTextBoxEditor->takeCursorBeforeLastChange();
     const QRectF oldBounds = m_objects.objectBoundsInViewport(textBox);
     const TextBoxState previous =
@@ -338,14 +333,9 @@ void TextBoxController::handleInlineTextSourceChanged(
         textBox->applyState(previous);
         m_revertingInlineText = true;
         const int documentLength = previous.text.size();
-        QTextCursor restored(
-            m_inlineTextBoxEditor->editor()->document());
-        const int anchor =
-            qBound(0, cursorBeforeChange.anchor(), documentLength);
-        const int position =
-            qBound(0, cursorBeforeChange.position(), documentLength);
-        restored.setPosition(anchor);
-        restored.setPosition(position, QTextCursor::KeepAnchor);
+        const CanvasTextEditor::Cursor restored{
+            int(qBound(0, cursorBeforeChange.anchor, documentLength)),
+            int(qBound(0, cursorBeforeChange.position, documentLength))};
         m_inlineTextBoxEditor->setText(previous.text, &restored);
         m_revertingInlineText = false;
         m_objects.showObjectGeometryFeedback(
@@ -426,7 +416,7 @@ void TextBoxController::endInlineTextEdit(bool commit,
     TextBoxObject* textBox = resolveInlineTextBox();
     if (!textBox) {
         if (m_inlineTextBoxEditor)
-            m_inlineTextBoxEditor->hide();
+            m_inlineTextBoxEditor->setShown(false);
         m_inlineEditSession.clear();
         const bool hadSelection = m_objects.dropSelectionSilently();
         if (hadSelection)
@@ -480,7 +470,7 @@ void TextBoxController::endInlineTextEdit(bool commit,
     }
 
     if (m_inlineTextBoxEditor)
-        m_inlineTextBoxEditor->hide();
+        m_inlineTextBoxEditor->setShown(false);
     m_inlineEditSession.clear();
     m_services.requestRepaint();
 }
@@ -507,7 +497,7 @@ void TextBoxController::cancelInlineTextEdit()
 
 bool TextBoxController::textBoxFormatBarHasFocus() const
 {
-    return m_textBoxFormatBar && m_textBoxFormatBar->controlHasFocus();
+    return m_textBoxFormatBar && m_textBoxFormatBar->hasFocus();
 }
 
 TextBoxObject* TextBoxController::selectedTextBoxForFormatting() const
@@ -582,65 +572,17 @@ void TextBoxController::ensureTextBoxFormatBar()
     if (m_textBoxFormatBar)
         return;
 
-    m_textBoxFormatBar = new TextBoxFormatBar(m_services.hostWidget());
+    m_textBoxFormatBar = m_services.canvasHost().formatBar();
+    if (!m_textBoxFormatBar)
+        return;
     m_textBoxFormatBar->setDarkMode(m_isDarkMode);
-    m_textBoxFormatBar->hide();
-
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::interactionStarted,
-            [this]() { beginTextBoxFormatInteraction(); });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::fontSizePreviewRequested,
-            [this](qreal value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::FontSize, value);
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::fontFamilyPreviewRequested,
-            [this](const QString& value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::FontFamily, value);
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::alignmentPreviewRequested,
-            [this](TextAlignment value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::Alignment,
-            static_cast<int>(value));
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::fontColorPreviewRequested,
-            [this](const QColor& value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::FontColor, value);
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::backgroundColorPreviewRequested,
-            [this](const QColor& value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::BackgroundColor, value);
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::backgroundOpacityPreviewRequested,
-            [this](int value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::BackgroundOpacity, value);
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::borderPreviewRequested,
-            [this](bool value) {
-        applyTextBoxFormatPreview(
-            TextBoxFormatChange::Border, value);
-    });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::interactionFinished,
-            [this](bool accept) { finishTextBoxFormatInteraction(accept); });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::cancelInlineEditRequested,
-            [this]() { cancelInlineTextEdit(); });
-    connectWidget(m_textBoxFormatBar,
-            &TextBoxFormatBar::commitInlineEditRequested,
-            [this]() { commitInlineTextEdit(); });
+    m_textBoxFormatBar->onStarted = [this] { beginTextBoxFormatInteraction(); };
+    m_textBoxFormatBar->onPreview = [this](TextBoxFormatChange change, const QVariant& value) {
+        applyTextBoxFormatPreview(change, value);
+    };
+    m_textBoxFormatBar->onFinished = [this](bool accept) { finishTextBoxFormatInteraction(accept); };
+    m_textBoxFormatBar->onCancelEdit = [this] { cancelInlineTextEdit(); };
+    m_textBoxFormatBar->onCommitEdit = [this] { commitInlineTextEdit(); };
 }
 
 void TextBoxController::syncTextBoxFormatBar()
@@ -650,25 +592,26 @@ void TextBoxController::syncTextBoxFormatBar()
         closeTextBoxFormatPopups(true);
         finishTextBoxFormatInteraction(true);
         if (m_textBoxFormatBar)
-            m_textBoxFormatBar->hide();
+            m_textBoxFormatBar->setShown(false);
         return;
     }
 
     ensureTextBoxFormatBar();
+    if (!m_textBoxFormatBar)
+        return;
     if (!m_textBoxFormatTransaction.active)
         m_textBoxFormatBar->setValues(textBox->captureState());
-    m_textBoxFormatBar->show();
+    m_textBoxFormatBar->setShown(true);
     updateTextBoxFormatBarGeometry();
-    m_textBoxFormatBar->raise();
 }
 
 void TextBoxController::updateTextBoxFormatBarGeometry()
 {
-    if (!m_textBoxFormatBar || m_textBoxFormatBar->isHidden())
+    if (!m_textBoxFormatBar || !m_textBoxFormatBar->isShown())
         return;
     TextBoxObject* textBox = selectedTextBoxForFormatting();
     if (!textBox) {
-        m_textBoxFormatBar->hide();
+        m_textBoxFormatBar->setShown(false);
         return;
     }
 
@@ -678,7 +621,7 @@ void TextBoxController::updateTextBoxFormatBarGeometry()
     const QRectF objectRect = ObjectGeometry::rotatedViewportBounds(
         unrotated, unrotated.center(), textBox->rotation);
 
-    m_host.placeFloatingBar(m_textBoxFormatBar, objectRect);
+    m_host.placeFloatingBar(*m_textBoxFormatBar, objectRect);
 }
 
 void TextBoxController::beginTextBoxFormatInteraction()

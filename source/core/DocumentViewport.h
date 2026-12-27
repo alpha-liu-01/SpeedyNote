@@ -1,11 +1,11 @@
 #pragma once
 
 // ============================================================================
-// DocumentViewport - The main canvas widget for displaying documents
+// DocumentViewport - The canvas for displaying and editing documents
 // ============================================================================
 // Part of the new SpeedyNote document architecture (Phase 1.3)
 //
-// DocumentViewport is a QWidget that:
+// It lives in a CanvasHost, a widget or a Qt Quick item, and:
 // - Displays pages from a Document with pan/zoom
 // - Routes input to the correct page
 // - Manages caching for smooth scrolling
@@ -29,6 +29,7 @@
 #include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
 #include "../viewport/InputRouter.h"     // PointerEvent, input state
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
+#include "../viewport/CanvasHost.h"
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
 #include "../viewport/ContentLoader.h"
@@ -48,8 +49,6 @@
 #include <QSet>
 
 class QContextMenuEvent;
-class QMenu;
-class ActionBarButton;
 class ImageObject;
 class OcrTextObject;
 class PanController;
@@ -63,7 +62,7 @@ class HighlighterController;
 class ToolChoice;
 
 
-#include <QWidget>
+#include <QObject>
 #include <QPointF>
 #include <QSizeF>
 #include <QRectF>
@@ -72,7 +71,8 @@ class ToolChoice;
 #include <QColor>
 #include <QTimer>
 // Forward declarations
-class QPaintEvent;
+class QContextMenuEvent;
+class QPaintDevice;
 class QResizeEvent;
 class QMouseEvent;
 class QTabletEvent;
@@ -85,7 +85,7 @@ class LinkObject;
 struct LinkSlot;
 
 /**
- * @brief The main canvas widget for displaying and interacting with documents.
+ * @brief The canvas for displaying and interacting with documents.
  * 
  * DocumentViewport handles:
  * - Rendering pages with backgrounds, PDF content, strokes, and objects
@@ -95,7 +95,7 @@ struct LinkSlot;
  * 
  * One DocumentViewport instance per tab (each tab has its own view state).
  */
-class DocumentViewport : public QWidget, private ViewportServices, private UndoSink,
+class DocumentViewport : public QObject, private ViewportServices, private UndoSink,
                          private ObjectHost, private SessionView {
     Q_OBJECT
     
@@ -113,6 +113,7 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
+    friend class QuickHostTests;       // alpha3 4.5 (test-only)
     friend class GpuInkBench;          // R3.5 --bench-ink
     
 public:
@@ -192,23 +193,47 @@ public:
     
     /**
      * @brief Construct a new DocumentViewport.
-     * @param parent Parent widget (typically the tab container).
+     * @param host Where it is shown. Owns it: to delete a viewport, delete its host.
+     * @param parent The host as an object, for findChild().
      */
-    explicit DocumentViewport(QWidget* parent = nullptr);
+    DocumentViewport(CanvasHost& host, QObject* parent);
     
     /**
      * @brief Destructor.
      */
     ~DocumentViewport() override;
 
+    // ===== The host =====
+
+    CanvasHost& host() const { return m_host; }
+
+    /**
+     * @brief Something happened to the host: input, focus, size, shown or hidden.
+     * @return false if the host may do with it what it does without a canvas. For
+     *         mouse and pen, whether the event was accepted counts instead.
+     */
+    bool hostEvent(QEvent* event);
+    /// The same for fingers, for a host that shares them out itself.
+    bool touch(const TouchFrame& frame) { return m_input.touch(frame); }
+
+    /// Draw this part of the canvas. For a host whose surface Qt paints.
+    void paint(QPaintDevice* device, const QRect& dirtyRect);
+
+    QSize size() const;
+    int width() const { return size().width(); }
+    int height() const { return size().height(); }
+    QRect rect() const { return QRect(QPoint(0, 0), size()); }
+    qreal devicePixelRatioF() const;
+    bool isVisible() const;
+    bool hasFocus() const;
+    void setFocus();
+
     // ===== Repaints =====
 
     /**
      * @brief Schedule a repaint, whichever renderer draws the canvas.
      *
-     * These hide QWidget::update(): with a GPU surface the canvas is the
-     * surface's to draw, so the request goes there (always a full frame), and
-     * repainting this widget would show nothing.
+     * A GPU surface always draws the full frame.
      */
     void update();
     void update(const QRect& viewportRect);
@@ -1338,7 +1363,7 @@ public:
      * @brief The menu for the object under a right-click.
      *
      * Raised under ObjectSelect for any object, and under the Highlighter for
-     * an annotation. See @ref populateObjectContextMenu for what it holds.
+     * an annotation. See @ref objectContextMenu for what it holds.
      */
     void showObjectContextMenu(const QPoint& globalPos) override;
 
@@ -1353,7 +1378,7 @@ public:
      * Split out from @ref showObjectContextMenu because exec() is modal and so
      * cannot be driven from a test; this is the seam the tests use.
      */
-    void populateObjectContextMenu(QMenu& menu);
+    CanvasMenu objectContextMenu();
 
     /**
      * @brief The one-entry Copy menu for a right-clicked text selection.
@@ -1362,7 +1387,7 @@ public:
      * PDF or OCR text.
      */
     void showTextSelectionContextMenu(const QPoint& globalPos) override;
-    void populateTextSelectionContextMenu(QMenu& menu);
+    CanvasMenu textSelectionContextMenu();
 
     void endInlineTextEdit(bool commit, bool targetBeingDeleted = false) override;
 
@@ -1375,21 +1400,6 @@ public:
      */
     void discardHighlightAdjust() override;
 
-    /**
-     * @brief Whether a viewport point belongs to one of the child widgets the
-     *        viewport floats over its canvas.
-     *
-     * Answered by childAt(), so every child is covered without being named:
-     * the inline text editor, the two object bars and the add-page button.
-     * Pointer events are delivered to the deepest child and propagate back up
-     * when that child does not handle them. Consuming those here would make the
-     * canvas react to overlay interactions and, for a stylus, would suppress
-     * the mouse events those widgets rely on.
-     *
-     * Overlays that are not viewport children, such as the pane's missing-PDF
-     * banner, never reach the canvas at all and need no test here.
-     */
-    bool pointerOverViewportWidget(const QPointF& viewportPos) const;
     void updateTextBoxFormatBarGeometry() override;
 
     // ===== Add-page affordance =====
@@ -1401,14 +1411,12 @@ public:
      * its left partner when that page is the right half of a full row.
      */
     QRectF lastRowRect() const;
-    void ensureAddPageButton();
     /// Show the button iff there is a paged document to append to, and place it.
-    void syncAddPageButton();
-    void updateAddPageButtonGeometry();
+    void updateAddPageButton();
 
     /**
      * @brief Position a floating control bar next to an anchor rect.
-     * @param bar The bar to move (a child widget of this viewport).
+     * @param bar The bar to move.
      * @param anchorRect The anchor, in viewport coordinates.
      *
      * Tries above, below, right and left in that order, takes the first
@@ -1416,7 +1424,7 @@ public:
      * and clamps it inside the viewport. Shared by the text box format bar and
      * the LinkObject bar.
      */
-    void placeFloatingBar(QWidget* bar, const QRectF& anchorRect) override;
+    void placeFloatingBar(CanvasBar& bar, const QRectF& anchorRect) override;
 
     LinkObject* selectedLinkForBar() const override;
 
@@ -2181,35 +2189,19 @@ signals:
      */
     void convertOcrTextRequested(InsertedObject* obj);
     
-protected:
-    // ===== Qt Event Overrides =====
-    
-    void paintEvent(QPaintEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-    void contextMenuEvent(QContextMenuEvent* event) override;
-    void wheelEvent(QWheelEvent* event) override;
-    void keyPressEvent(QKeyEvent* event) override;
-    void keyReleaseEvent(QKeyEvent* event) override;
-    void focusOutEvent(QFocusEvent* event) override;
-    void hideEvent(QHideEvent* event) override;     ///< Clear gesture state when hidden
-    void showEvent(QShowEvent* event) override;     ///< Start touch cooldown after becoming visible
-    void tabletEvent(QTabletEvent* event) override;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    void enterEvent(QEnterEvent* event) override;   ///< Track pointer entering viewport
-#else
-    void enterEvent(QEvent* event) override;        ///< Track pointer entering viewport
-#endif
-    void leaveEvent(QEvent* event) override;        ///< Track pointer leaving viewport
-    bool event(QEvent* event) override;  ///< Forwards touch events to handler
-
+private:
+    // ===== What the host says (see hostEvent()) =====
+    void shown();
+    void hidden();
+    void resized(const QSize& oldSize);
+    void focusLost();
+    void tellTileCacheSize();
+    bool contextMenu(QContextMenuEvent* event);
     // Plan D2: cross-document page-transfer drop target.
-    void dragEnterEvent(QDragEnterEvent* event) override;
-    void dragMoveEvent(QDragMoveEvent* event) override;
-    void dragLeaveEvent(QDragLeaveEvent* event) override;
-    void dropEvent(QDropEvent* event) override;
+    void dragEnter(QDragEnterEvent* event);
+    void dragMove(QDragMoveEvent* event);
+    void dragLeave();
+    void drop(QDropEvent* event);
     
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
 private slots:
@@ -2223,6 +2215,8 @@ private slots:
 #endif
     
 private:
+    CanvasHost& m_host;
+
     // ===== Document Reference =====
     Document* m_document = nullptr;
     
@@ -2312,9 +2306,8 @@ private:
     // ===== Object Selection (Phase O2) =====
     
     // ===== Add-page affordance =====
-    /// Anchored below the last page in paged mode so appending a page does not
-    /// require the page panel or a keyboard. Created lazily, one per viewport.
-    ActionBarButton* m_addPageButton = nullptr;
+    // Below the last page in paged mode, so appending a page does not require the
+    // page panel or a keyboard. The button is the host's.
     /// Clearance above and below the button, in viewport pixels. Also sizes the
     /// band reserved for it, so the two cannot drift apart.
     static constexpr int ADD_PAGE_BUTTON_GAP = 12;
@@ -2769,7 +2762,8 @@ private:
     int currentPage() const override;
     void selectTool(ToolType tool) override;
     const ObjectLocator& objectLocator() const override;
-    QWidget* hostWidget() override;
+    CanvasHost& canvasHost() override;
+    QObject* context() override;
     void abortPointerSequence() override;
     bool pointerInViewport() const override;
     void finishPointerSequence() override;

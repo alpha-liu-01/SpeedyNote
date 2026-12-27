@@ -141,6 +141,9 @@ public:
         return qMax(0, int(m_dueMs - nowMs));
     }
 
+    /// The next one comes a period later than it would.
+    void leaveOut(double nowMs, double periodMs) { m_dueMs = qMax(m_dueMs, nowMs) + periodMs; }
+
 private:
     double m_dueMs = 0.0;
 };

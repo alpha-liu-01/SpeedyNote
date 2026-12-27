@@ -187,7 +187,7 @@ void InputRouter::mousePress(QMouseEvent* event)
     // label, or a bar's background - and running it as a canvas press would
     // pan or draw underneath the overlay. Skipped while a gesture is in flight
     // so a stroke that passes under a bar is not cut short.
-    if (!m_pointerActive && m_host.pointerOverViewportWidget(pos)) {
+    if (!m_pointerActive && m_host.host().uiAt(pos)) {
         event->ignore();
         return;
     }
@@ -202,7 +202,7 @@ void InputRouter::mousePress(QMouseEvent* event)
         m_host.beginPanGesture();
         m_middleMouseLastPos = pos;
         m_isMiddleMousePanning = true;
-        m_host.setCursor(Qt::ClosedHandCursor);
+        m_host.host().setCanvasCursor(Qt::ClosedHandCursor);
         event->accept();
         return;
     }
@@ -271,7 +271,7 @@ void InputRouter::mouseMove(QMouseEvent* event)
     // Over a child widget the canvas has no business reacting, not even to
     // hover: the off-page hover would otherwise advertise the pan cursor
     // across an overlay that will not pan.
-    if (!m_pointerActive && m_host.pointerOverViewportWidget(pos)) {
+    if (!m_pointerActive && m_host.host().uiAt(pos)) {
         event->ignore();
         return;
     }
@@ -316,7 +316,7 @@ void InputRouter::mouseRelease(QMouseEvent* event)
 
     // A release over a child with no gesture in flight is the tail of a press
     // the canvas already declined, so it has nothing to finish here.
-    if (!m_pointerActive && m_host.pointerOverViewportWidget(SN_MOUSE_POS(event))) {
+    if (!m_pointerActive && m_host.host().uiAt(SN_MOUSE_POS(event))) {
         event->ignore();
         return;
     }
@@ -372,7 +372,7 @@ void InputRouter::tablet(QTabletEvent* event)
     // propagation. Leave them unhandled so a mouse event is synthesized for
     // that child instead of the pen being treated as a canvas interaction.
     // Accepting one is what once kept the missing-PDF banner pen-unreachable.
-    if (!m_pointerActive && m_host.pointerOverViewportWidget(SN_EVENT_POS(event))) {
+    if (!m_pointerActive && m_host.host().uiAt(SN_EVENT_POS(event))) {
         event->ignore();
         return;
     }
@@ -1041,10 +1041,9 @@ bool InputRouter::touch(const TouchFrame& frame)
     if (frame.kind == TouchFrame::Begin) {
         m_touchSequenceOnChild = false;
         if (!frame.points.isEmpty()) {
-            QWidget* child = m_host.childAt(frame.points.first().pos.toPoint());
-            if (child && child != &m_host) {
-                // Don't intercept - let the event propagate to child widgets
-                // so their buttons and fields receive touch input
+            if (m_host.host().uiAt(frame.points.first().pos)) {
+                // Don't intercept - let the event propagate, so that buttons and
+                // fields receive touch input
                 m_touchSequenceOnChild = true;
                 return false;
             }
@@ -1066,7 +1065,7 @@ bool InputRouter::touch(const TouchFrame& frame)
     if (penNear) {
         m_touchGestures.penDown();
     }
-    m_touchGestures.fingers(m_fingers.update(frame, m_host), penNear || penWrites());
+    m_touchGestures.fingers(m_fingers.update(frame, m_host.host()), penNear || penWrites());
     return true;
 }
 

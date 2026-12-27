@@ -65,7 +65,7 @@ QTransform moved(const QTransform& t, const QPointF& to)
 void GpuCanvasRenderer::addShape(const Shape& shape)
 {
     const float reach = std::hypot(shape.half[0], shape.half[1]) + shape.outline + 1.0f;
-    const QSize view = m_target.rt->pixelSize();
+    const QSize view = viewPixels();
     if (shape.color[3] <= 0.0f || shape.centre[0] + reach < 0.0f || shape.centre[1] + reach < 0.0f
         || shape.centre[0] - reach > float(view.width())
         || shape.centre[1] - reach > float(view.height())) {
@@ -353,7 +353,7 @@ void GpuCanvasRenderer::addLabel(const OverlayItem& item, const QTransform& t)
     const QTransform turn = moved(t, QPointF());
     const QRectF px = turn.mapRect(bounds.adjusted(-reach, -reach, reach, reach));
     const QSize size(int(std::ceil(px.width())), int(std::ceil(px.height())));
-    const QSize view = m_target.rt->pixelSize();
+    const QSize view = viewPixels();
     const QPointF anchor = turn.map(bounds.topLeft());
     const QPointF topLeft = t.map(bounds.topLeft()) + px.topLeft() - anchor;
     const QRectF target(QPointF(std::round(topLeft.x()), std::round(topLeft.y())), size);
@@ -541,7 +541,7 @@ void GpuCanvasRenderer::addSelectedStrokes(const OverlayItem& item, const QTrans
         thickest = std::max(thickest, stroke.baseThickness);
     }
     const qreal reach = thickest * scale + 1.0;  // they don't get thinner with the rest
-    const QRect clip(QPoint(0, 0), m_target.rt->pixelSize());
+    const QRect clip(QPoint(0, 0), viewPixels());
     addSolidStep();
     const int first = int(m_inkDraws.size());
     for (const InkRun& run : ink->runs) {

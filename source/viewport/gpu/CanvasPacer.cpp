@@ -95,6 +95,7 @@ void CanvasPacer::paint()
 {
     const bool timed = m_paced && (!m_asks || paintsTwice());
     double refreshMs = 0.0;
+    bool behind = false;
     const QVector<Canvas*> canvases = m_canvases;
     for (Canvas* canvas : canvases) {
         // One can go while another paints
@@ -118,6 +119,7 @@ void CanvasPacer::paint()
         if (timed) {
             canvas->m_inFlight = false;
             refreshMs = canvas->refreshMs();
+            behind |= canvas->isBehind();
         } else if (!m_watchdog.isActive()) {
             m_watchdog.start();
         }
@@ -139,6 +141,9 @@ void CanvasPacer::paint()
         const double periodMs = m_rate == Rate::Twice ? refreshMs / 2.0
                               : m_rate == Rate::Once  ? refreshMs
                                                       : FrameCap::periodMs(refreshMs);
+        if (behind) {
+            m_frameCap.leaveOut(m_clock.nsecsElapsed() / 1.0e6, periodMs);
+        }
         m_wait.start(m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6, periodMs));
     }
 }

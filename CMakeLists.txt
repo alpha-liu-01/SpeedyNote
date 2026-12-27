@@ -975,6 +975,23 @@ else()
     message(STATUS "GPU canvas: OFF (SPEEDYNOTE_GPU_CANVAS=${SPEEDYNOTE_GPU_CANVAS})")
 endif()
 
+# The canvas in Qt Quick (alpha3), source/quick/. The app has no UI for it before
+# beta1, so until then AUTO builds it for tests and benchmarks only.
+set(SPEEDYNOTE_QUICK AUTO CACHE STRING "Build the canvas for Qt Quick (AUTO, ON, OFF)")
+set_property(CACHE SPEEDYNOTE_QUICK PROPERTY STRINGS AUTO ON OFF)
+set(SN_QUICK FALSE)
+if(SPEEDYNOTE_QUICK AND SN_GPU_CANVAS
+   AND (NOT SPEEDYNOTE_QUICK STREQUAL "AUTO" OR ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK))
+    find_package(Qt6 QUIET COMPONENTS Quick QuickPrivate Qml)
+    if(TARGET Qt6::QuickPrivate AND TARGET Qt6::Qml)
+        set(SN_QUICK TRUE)
+    endif()
+endif()
+if(NOT SN_QUICK AND SPEEDYNOTE_QUICK AND NOT SPEEDYNOTE_QUICK STREQUAL "AUTO")
+    message(FATAL_ERROR "SPEEDYNOTE_QUICK=ON needs the GPU canvas and Qt Quick with its private headers")
+endif()
+message(STATUS "Canvas for Qt Quick: ${SN_QUICK}")
+
 # ============================================================================
 # Source Files
 # ============================================================================
@@ -1012,6 +1029,7 @@ set(CORE_SOURCES
     source/core/DocumentViewportScene.cpp
     source/viewport/QPainterCanvasRenderer.cpp
     source/viewport/CanvasSurface.cpp
+    source/viewport/CanvasWidget.cpp
     source/viewport/CanvasChoice.cpp
     source/viewport/CanvasWidgets.cpp
     source/viewport/OverlayCaches.cpp
@@ -1212,6 +1230,7 @@ message(STATUS "   PDF provider: MuPDF (all platforms)")
 if(ENABLE_BENCHMARK)
     add_compile_definitions(SPEEDYNOTE_BENCH)
     list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp source/bench/ScreenWatch.cpp
+         source/bench/BenchStage.cpp
          source/bench/AutoSaveBench.cpp)
     message(STATUS "Canvas benchmark (--bench-pdf): ENABLED")
 endif()
@@ -1839,6 +1858,29 @@ if(SN_GPU_CANVAS)
         target_link_libraries(speedynote PRIVATE Qt6::GuiPrivate)
     else()
         target_link_libraries(speedynote Qt6::GuiPrivate)
+    endif()
+endif()
+
+if(SN_QUICK)
+    target_sources(speedynote PRIVATE
+        source/quick/CanvasItem.cpp
+        source/quick/CanvasItem.h
+        source/quick/QuickFrames.cpp
+        source/quick/QuickInput.cpp
+        source/quick/QuickWindow.cpp)
+    qt_add_resources(speedynote "quick_qml" PREFIX "/quick" BASE "source/quick"
+        FILES source/quick/CanvasView.qml)
+    if(ENABLE_BENCHMARK)
+        qt_add_resources(speedynote "bench_qml" PREFIX "/bench" BASE "source/bench"
+            FILES source/bench/BenchUi.qml)
+    endif()
+    # Where static builds look for the QML modules they need
+    set_property(TARGET speedynote PROPERTY QT_QML_ROOT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/source/quick")
+    target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_QUICK)
+    if(IOS OR ANDROID OR OHOS)
+        target_link_libraries(speedynote PRIVATE Qt6::Quick Qt6::QuickPrivate Qt6::Qml)
+    else()
+        target_link_libraries(speedynote Qt6::Quick Qt6::QuickPrivate Qt6::Qml)
     endif()
 endif()
 

@@ -11,6 +11,8 @@
 
 #include "HighlighterController.h"
 
+#include "../CanvasHost.h"
+
 #include "LinkController.h"
 #include "ObjectSelectController.h"
 #include "../InputRouter.h"
@@ -27,7 +29,6 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QUuid>
-#include <QWidget>
 
 #include <algorithm>
 #include <cmath>
@@ -371,7 +372,7 @@ void HighlighterController::updateCursor()
 {
     // Phase D.1: Use link-aware cursor update (hand on links, I-beam otherwise)
     // Get CURRENT mouse position (not cached) since view may have changed
-    updateLinkCursor(m_services.hostWidget()->mapFromGlobal(QCursor::pos()));
+    updateLinkCursor(m_services.canvasHost().canvasFromGlobal(QCursor::pos()));
 }
 
 void HighlighterController::hover(QPointF viewportPos)

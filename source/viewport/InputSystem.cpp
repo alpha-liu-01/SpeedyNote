@@ -59,7 +59,7 @@ Fingers fingers()
     return PlatformServices::instance().fingers();
 }
 
-bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second)
+bool fingerPositions(const CanvasHost& canvas, QPointF& first, QPointF& second)
 {
     if (s_held) {
         first = s_held->first;
@@ -71,7 +71,7 @@ bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second)
         second = s_answers->fingers.second;
         return s_answers->fingers.positions;
     }
-    return PlatformServices::instance().fingerPositions(view, first, second);
+    return PlatformServices::instance().fingerPositions(canvas, first, second);
 }
 
 bool penIsEraser()

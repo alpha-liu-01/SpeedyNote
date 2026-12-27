@@ -16,6 +16,7 @@
 #
 # Environment:
 #   SN_CROSS_DIR    output root            default <repo>/build-cross
+#   SN_CROSS_IMAGE  the cross image         default speedynote-cross-aarch64
 #   SN_DEVICE       ssh target for deploy  (required for deploy/smoke)
 #   SN_DEVICE_DIR   absolute install dir   default /home/user/sn-bench/qt612
 #
@@ -24,7 +25,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${SN_CROSS_DIR:-$ROOT/build-cross}
-IMAGE=speedynote-cross-aarch64
+IMAGE=${SN_CROSS_IMAGE:-speedynote-cross-aarch64}
 DEVICE_DIR=${SN_DEVICE_DIR:-/home/user/sn-bench/qt612}
 
 mkdir -p "$OUT/build" "$OUT/ccache" "$OUT/smoke-build"

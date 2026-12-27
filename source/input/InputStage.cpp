@@ -6,6 +6,7 @@
 
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
+#include "../viewport/CanvasWidget.h"
 #include "../core/Page.h"
 #include "../viewport/tools/PanController.h"
 
@@ -31,7 +32,7 @@ using Step = InputRecording::Step;
 
 InputStage::InputStage(QWidget* parent)
     : m_document(Document::createNew(QStringLiteral("Input")))
-    , m_view(new DocumentViewport(parent))
+    , m_view(CanvasWidget::create(parent))
 {
     while (m_document->pageCount() < 5) {
         m_document->addPage();
@@ -46,7 +47,7 @@ InputStage::InputStage(QWidget* parent)
 
 InputStage::~InputStage()
 {
-    delete m_view;  // before its document
+    delete CanvasWidget::of(m_view);  // before its document
 }
 
 InputRouter& InputStage::router() { return m_view->m_input; }
@@ -161,7 +162,7 @@ void InputTape::touch(const TouchFrame& frame)
     now.touch = frame;
     now.fingers = InputSystem::fingers();
     if (now.fingers.count >= 2 && !now.fingers.positions) {
-        now.fingers.positions = InputSystem::fingerPositions(m_stage.view(), now.fingers.first,
+        now.fingers.positions = InputSystem::fingerPositions(m_stage.view().host(), now.fingers.first,
                                                              now.fingers.second);
     }
     InputSystem::holdFingers(&now.fingers);  // until handled()
@@ -349,7 +350,7 @@ void send(InputStage& stage, InputTape& tape, const Step& step)
     const auto button = Qt::MouseButton(step.button);
     const auto buttons = Qt::MouseButtons::fromInt(step.buttons);
     const auto modifiers = Qt::KeyboardModifiers::fromInt(step.modifiers);
-    const QPointF global = stage.view().mapToGlobal(step.pos);
+    const QPointF global = CanvasWidget::of(stage.view()).mapToGlobal(step.pos);
     switch (step.kind) {
         case Step::Touch:
             router.touch(step.touch);
@@ -395,7 +396,7 @@ void send(InputStage& stage, InputTape& tape, const Step& step)
             }
             break;
         case Step::Resize:
-            stage.view().resize(step.size);
+            CanvasWidget::of(stage.view()).resize(step.size);
             tape.resized(step.size);
             break;
     }
@@ -431,8 +432,8 @@ InputRecording play(const InputRecording& recording)
     const AnswersInstead instead(answers);
 
     InputStage stage;
-    stage.view().resize(recording.viewSize);
-    stage.view().show();
+    CanvasWidget::of(stage.view()).resize(recording.viewSize);
+    CanvasWidget::of(stage.view()).show();
     stage.settle(recording.startPan, recording.startZoom);
 
     InputTape tape(stage);

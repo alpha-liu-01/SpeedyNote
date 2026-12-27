@@ -21,6 +21,8 @@
 //   SPEEDYNOTE_GPU_GOLDEN_KEEP=1                    of every scene
 //   SPEEDYNOTE_GPU_GOLDEN_PART=own|live|shared      a part of the suite, to run
 //                                                   them side by side
+//   SPEEDYNOTE_GPU_TEST_PART=1                      each frame as a part of a larger
+//                                                   one, as in Qt Quick
 //   SPEEDYNOTE_GEN_GOLDEN=1                         record the GPU's frames, which
 //                                                   GpuFrameRecord compares later
 //                                                   ones with
@@ -28,6 +30,7 @@
 //
 // ============================================================================
 
+#include "../CanvasWidget.h"
 #include "../ContentLoader.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
@@ -101,7 +104,7 @@ private:
     struct Scene {
         const char* name;
         std::unique_ptr<Document> doc;  // outlives the view
-        std::unique_ptr<DocumentViewport> view;
+        CanvasWidget::Owned view;
         QVector<QColor> paper;          // flat colours besides the canvas
         bool exactReference = false;    // see exactFrame()
         QImage reference;               // if not of the same document
@@ -368,7 +371,7 @@ private:
         const char* name = nullptr;
         int compared = 0;
         ViewportGoldenTests::s_shot = [&](DocumentViewport& view) {
-            const QImage whole = view.grab().toImage();
+            const QImage whole = CanvasWidget::of(view).grab().toImage();
             // Without snapshots every frame is drawn from the content, at the
             // view a gesture shows.
             view.m_gesture.cachedFrame = QPixmap();
@@ -510,7 +513,7 @@ private:
     static QImage framed(OffscreenCanvas& canvas, CanvasRenderer& renderer, DocumentViewport& view)
     {
         const qreal dpr = view.devicePixelRatioF();
-        return canvas.render(view.grab().size(), dpr, [&](const RenderTarget& target) {
+        return canvas.render(CanvasWidget::of(view).grab().size(), dpr, [&](const RenderTarget& target) {
             view.renderFrame(renderer, target, view.rect());
         });
     }
@@ -572,7 +575,7 @@ private:
                 if (state.before) {
                     state.before(*s.view);
                 }
-                QImage reference(s.view->grab().size(), kReferenceFormat);
+                QImage reference(CanvasWidget::of(s.view)->grab().size(), kReferenceFormat);
                 reference.setDevicePixelRatio(s.view->devicePixelRatioF());
                 QPainterCanvasRenderer cpu;
                 PlanRenderer reduced(cpu, [&](const SceneContainer& sc, Plan& plan) {
@@ -649,13 +652,13 @@ private:
             check(within && most > view, "never more on the GPU than in the tile cache");
             QThread::msleep(PdfTileStore::kPinMs + 20);
             cache.trim();
-            s.view->resize(120, 80);
+            CanvasWidget::of(s.view)->resize(120, 80);
             (void)framed(canvas, renderer, *s.view);
             const PdfTileCache::Stats stats = cache.stats();
             check(renderer.pdfBytes() <= stats.detailBytes + stats.baseBytes
                       && renderer.pdfBytes() < most,
                   "what the cache trims goes from the GPU");
-            s.view->resize(800, 600);
+            CanvasWidget::of(s.view)->resize(800, 600);
             s.view->setZoomLevel(1.5);
             s.view->setPanOffset(QPointF(200, 300) / 1.5);
 
@@ -682,7 +685,7 @@ private:
             s.doc->unloadPdf();
             s.view->notifyPdfChanged();
             QFile::remove(changed);
-            (void)s.view->grab();
+            (void)CanvasWidget::of(s.view)->grab();
             QImage reference(after.size(), kReferenceFormat);
             reference.setDevicePixelRatio(s.view->devicePixelRatioF());
             QPainterCanvasRenderer cpu;
@@ -709,7 +712,7 @@ private:
         if (!s.view) {
             return false;
         }
-        (void)s.view->grab();
+        (void)CanvasWidget::of(s.view)->grab();
         GpuCanvasRenderer renderer;
         renderer.setBackground([] {});
         renderer.setRestMs(60000);  // however slow the frames are
@@ -799,7 +802,7 @@ private:
         }
         s.view = makeView(s.doc.get());
         if (size.isValid()) {
-            s.view->resize(size);
+            CanvasWidget::of(s.view)->resize(size);
         }
         s.view->setZoomLevel(zoom);
         // Multiples of 40 logical pixels are whole at every scale tested
@@ -950,7 +953,7 @@ private:
         s.view = makeView(s.doc.get());
         s.view->setLayoutMode(LayoutMode::TwoColumn);
         if (size.isValid()) {
-            s.view->resize(size);
+            CanvasWidget::of(s.view)->resize(size);
         }
         s.view->setZoomLevel(zoom);
         s.view->setPanOffset(pan);
@@ -1061,7 +1064,7 @@ private:
     /// The CPU renderer's frame without overlays, pages on whole pixels.
     static QImage contentFrame(DocumentViewport& view)
     {
-        QImage frame(view.grab().size(), kReferenceFormat);
+        QImage frame(CanvasWidget::of(view).grab().size(), kReferenceFormat);
         frame.setDevicePixelRatio(view.devicePixelRatioF());
         QPainterCanvasRenderer cpu;
         ContentRenderer content(cpu, false);
@@ -1809,7 +1812,7 @@ private:
                 all += renderer.liveUploaded();
                 sameInFloats &= gpuFrame(canvas, floats, view) == frame;
                 if (lengths.contains(i)) {
-                    const QImage cpu = view.grab().toImage();  // from its cached picture
+                    const QImage cpu = CanvasWidget::of(view).grab().toImage();  // from its cached picture
                     const GpuGoldenResult r =
                         GpuGolden::compare(cpu, frame, {QColor(Qt::white), view.m_backgroundColor});
                     keepFrames(cpu, frame, r, qPrintable(QStringLiteral("%1_%2")
@@ -2486,7 +2489,7 @@ private:
             before = after;
         }
         const qint64 held = renderer.imageBytes();
-        scene.view->resize(120, 80);  // many frames, so small ones
+        CanvasWidget::of(scene.view)->resize(120, 80);  // many frames, so small ones
         for (int i = 0; i < 125; ++i) {
             (void)gpuFrame(canvas, renderer, *scene.view);
         }
@@ -2768,7 +2771,7 @@ private:
         const Scene once = markerScene("once", 1.0, false);
         const Scene twice = markerScene("twice", 1.0, true);
         const GpuGoldenResult r = GpuGolden::compare(
-            once.view->grab().toImage(), twice.view->grab().toImage(),
+            CanvasWidget::of(once.view)->grab().toImage(), CanvasWidget::of(twice.view)->grab().toImage(),
             {QColor(Qt::white), once.view->m_backgroundColor});
         const bool caught = !r.colourOk;
         printf("  %s compare: darkened crossings  %s\n", caught ? "PASS" : "FAIL (not caught)",
@@ -2776,14 +2779,14 @@ private:
         return caught;
     }
 
-    static std::unique_ptr<DocumentViewport> makeView(Document* doc)
+    static CanvasWidget::Owned makeView(Document* doc)
     {
-        auto view = std::make_unique<DocumentViewport>();
-        view->resize(800, 600);
+        auto view = CanvasWidget::createOwned();
+        CanvasWidget::of(view)->resize(800, 600);
         view->setDarkMode(false);
         view->setDocument(doc);
         view->m_showTileBoundaries = false;
-        view->grab();  // applies the initial fit-to-width zoom
+        CanvasWidget::of(view)->grab();  // applies the initial fit-to-width zoom
         QCoreApplication::processEvents();
         return view;
     }
@@ -2841,7 +2844,7 @@ private:
         const QImage reference =
             !scene.reference.isNull() ? scene.reference
             : scene.exactReference    ? layeredFrame(view, *scene.doc)
-                                      : view.grab().toImage();
+                                      : CanvasWidget::of(view).grab().toImage();
         const QImage frame = canvas.render(
             reference.size(), reference.devicePixelRatio(),
             [&](const RenderTarget& target) { view.renderFrame(renderer, target, view.rect()); });
@@ -2946,7 +2949,7 @@ private:
         // Less on dense screens: past 10,000 px the CPU renderer gives up on
         // blending a translucent stroke as one.
         const int scale = dpr >= 2.0 ? 2 : 4;
-        const QSize pixels = view.grab().size();
+        const QSize pixels = CanvasWidget::of(view).grab().size();
         QImage large(pixels * scale, QImage::Format_RGB32);
         large.setDevicePixelRatio(dpr * scale);
         DirectRenderer direct;

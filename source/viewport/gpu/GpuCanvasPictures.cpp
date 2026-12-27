@@ -137,7 +137,7 @@ void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& o
     const QRectF upright(origin + bounds.topLeft() * scale, bounds.size() * scale);
     const QTransform turn = place.rotation != 0.0
         ? turnAround(place.centre, place.rotation) : QTransform();
-    const QRectF view(QPointF(0, 0), m_target.rt->pixelSize());
+    const QRectF view(QPointF(0, 0), viewPixels());
     if (bounds.isEmpty() || !turn.mapRect(upright).intersects(view)) {
         return;
     }
@@ -194,7 +194,7 @@ void GpuCanvasRenderer::addLiftedObject(const OverlayItem& item, const QTransfor
 /// per page unit on the screen.
 void GpuCanvasRenderer::showPicture(PictureRequest& request, PicturePlace place, qreal scale)
 {
-    const QRectF view(QPointF(0, 0), m_target.rt->pixelSize());
+    const QRectF view(QPointF(0, 0), viewPixels());
     const QTransform turn = place.rotation != 0.0
         ? turnAround(place.centre, place.rotation) : QTransform();
     const auto toUnits = [&](const QRectF& px) {
@@ -284,7 +284,7 @@ void GpuCanvasRenderer::addLink(const LinkObject& link, const QPointF& origin, q
             for (const InkMesh::Run& run : std::as_const(dots->made.mesh.runs)) {
                 m_inkDraws.append({dots->vertices.get(), run.first, run.count,
                                    int(m_placements.size()), false,
-                                   QRect(QPoint(0, 0), m_target.rt->pixelSize())});
+                                   QRect(QPoint(0, 0), viewPixels())});
             }
             m_placements.append(placementAt(at, scale));
             addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);

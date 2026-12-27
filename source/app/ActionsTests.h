@@ -65,10 +65,10 @@ private:
         explicit Window(bool edgeless = false, int pages = 5)
             : doc(edgeless ? Document::createNew(QStringLiteral("Actions"), Document::Mode::Edgeless)
                            : Document::createNew(QStringLiteral("Actions")))
-            , view(new View(this))
+            , view(CanvasWidget::create(this))
         {
             resize(800, 600);
-            view->resize(800, 600);
+            CanvasWidget::of(view)->resize(800, 600);
             for (int i = 1; i < pages && !edgeless; ++i) {
                 doc->addPage();
             }
@@ -88,7 +88,7 @@ private:
         {
             Actions::instance().setApp(nullptr);
             app.setView(nullptr);
-            delete view;  // before its notebook
+            delete CanvasWidget::of(view);  // before its notebook
         }
         void use()
         {
@@ -120,8 +120,9 @@ private:
     {
         const SettingsFile file;
         const auto doc = Document::createNew(QStringLiteral("a"));
-        View first;
-        View second;
+        CanvasWidget widgets[2];
+        View& first = widgets[0].viewport();
+        View& second = widgets[1].viewport();
         first.setDocument(doc.get());
         second.setDocument(doc.get());
         AppState app;
@@ -193,8 +194,9 @@ private:
     {
         const SettingsFile file;
         const auto doc = Document::createNew(QStringLiteral("a"));
-        View left;
-        View right;
+        CanvasWidget widgets[2];
+        View& left = widgets[0].viewport();
+        View& right = widgets[1].viewport();
         left.setDocument(doc.get());
         right.setDocument(doc.get());
         right.setCurrentTool(ToolType::Marker);
@@ -275,9 +277,9 @@ private:
         window.down(Qt::Key_H);
         check(window.tool() == ToolType::Pan && Actions::instance().isHolding(), "while it is down");
         QKeyEvent repeat(QEvent::KeyPress, Qt::Key_H, {}, QStringLiteral("h"), true);
-        QCoreApplication::sendEvent(window.view, &repeat);
+        QCoreApplication::sendEvent(CanvasWidget::of(window.view), &repeat);
         QKeyEvent repeatUp(QEvent::KeyRelease, Qt::Key_H, {}, QStringLiteral("h"), true);
-        QCoreApplication::sendEvent(window.view, &repeatUp);
+        QCoreApplication::sendEvent(CanvasWidget::of(window.view), &repeatUp);
         check(window.tool() == ToolType::Pan, "however long");
         window.up(Qt::Key_H);
         check(window.tool() == ToolType::Marker && !Actions::instance().isHolding(), "and back");
@@ -341,7 +343,8 @@ private:
         check(window.tool() == ToolType::Eraser, "a tool picked meanwhile stays");
 
         start();
-        View other(&window);
+        CanvasWidget otherWidget(&window);
+        View& other = otherWidget.viewport();
         other.setDocument(window.doc.get());
         window.app.setView(&other);
         check(window.tool() == ToolType::Marker && other.currentTool() == ToolType::Pen, "another tab");
@@ -454,7 +457,7 @@ private:
         const Defaults defaults;
         Window window;
         const auto click = [&](Qt::MouseButton button, Qt::KeyboardModifiers keys = {}) {
-            QTest::mouseClick(window.view, button, keys, QPoint(300, 300));
+            QTest::mouseClick(CanvasWidget::of(window.view), button, keys, QPoint(300, 300));
         };
         click(Qt::ForwardButton);
         click(Qt::ForwardButton);
@@ -466,9 +469,9 @@ private:
 
         shortcuts().setMouse(QStringLiteral("tool.eraser"), QStringLiteral("Forward"));
         shortcuts().setHow(QStringLiteral("tool.eraser"), How::Hold);
-        QTest::mousePress(window.view, Qt::ForwardButton, {}, QPoint(300, 300));
+        QTest::mousePress(CanvasWidget::of(window.view), Qt::ForwardButton, {}, QPoint(300, 300));
         check(window.tool() == ToolType::Eraser, "held");
-        QTest::mouseRelease(window.view, Qt::ForwardButton, {}, QPoint(300, 300));
+        QTest::mouseRelease(CanvasWidget::of(window.view), Qt::ForwardButton, {}, QPoint(300, 300));
         check(window.tool() == ToolType::Pen, "and back");
         window.down(Qt::Key_E);
         check(window.tool() == ToolType::Eraser, "the key does the same");

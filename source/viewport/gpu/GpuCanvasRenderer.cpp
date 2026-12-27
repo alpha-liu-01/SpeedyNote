@@ -385,9 +385,15 @@ void GpuCanvasRenderer::beginFrame(const CanvasScene& scene, const RenderTarget&
     m_labels.nextFrame();
     m_pdf.nextFrame();
     m_pictures.nextFrame();
-    const QSize pixels = target.rt->pixelSize();
+    const QSize pixels = viewPixels();
     m_projection = m_rhi->clipSpaceCorrMatrix();
     m_projection.ortho(0, pixels.width(), pixels.height(), 0, -1, 1);
+    if (m_target.inPass && m_target.clearedTo != m_clearColor.rgb()) {
+        m_instances.append(Instance{{0, 0, float(pixels.width()), float(pixels.height())},
+                                    {m_clearColor.redF(), m_clearColor.greenF(),
+                                     m_clearColor.blueF(), 1.0f}});
+        m_flatCount = 1;
+    }
 }
 
 /// The whole pixels of the paper as flat rectangles, then its edges, which may
@@ -698,7 +704,7 @@ void GpuCanvasRenderer::addPattern(const CanvasScene& scene, int container, cons
         m_placements.append(p);
     }
     const QRect clip =
-        m_containerPx.at(container) & QRect(QPoint(0, 0), m_target.rt->pixelSize());
+        m_containerPx.at(container) & QRect(QPoint(0, 0), viewPixels());
     const QRectF view = SceneBackground::visiblePart(scene, scene.containers.at(container));
     for (int r = part.firstRun; r < part.firstRun + part.runs; ++r) {
         const InkMesh::Run& run = pattern.made.mesh.runs.at(r);
@@ -1013,7 +1019,7 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
 /// no memory for it.
 GpuCanvasRenderer::ApartLayer* GpuCanvasRenderer::apartLayer(int index)
 {
-    const QSize size = m_target.rt->pixelSize();
+    const QSize size = viewPixels();
     if (m_apartSize != size) {
         m_apart.clear();
         m_apartSize = size;
@@ -1115,7 +1121,7 @@ QRect GpuCanvasRenderer::addInk(const CanvasScene& scene, int container, int lay
     // A page ends the ink on it. Tiles don't, or a thick stroke along an edge
     // would be cut; but a translucent stroke that crosses an edge is in both
     // tiles, with the piece across it twice, and must not be blended twice.
-    const QRect whole(QPoint(0, 0), m_target.rt->pixelSize());
+    const QRect whole(QPoint(0, 0), viewPixels());
     const QRect own = m_containerPx.at(container);
     const QSizeF tile = sc.container.content->size;
     const qreal scale = scene.zoom * scene.devicePixelRatio;
@@ -1221,7 +1227,7 @@ void GpuCanvasRenderer::drawLiveStroke(const LiveStroke& live)
 
     const int placement = int(m_placements.size());
     m_placements.append(placementAt(at + live.base * scale, scale));
-    const QRect clip(QPoint(0, 0), m_target.rt->pixelSize());
+    const QRect clip(QPoint(0, 0), viewPixels());
     const bool translucent = live.stroke->color.alpha() < 255;
     const int first = int(m_inkDraws.size());
     if (!settled.isEmpty()) {
@@ -1343,7 +1349,7 @@ void GpuCanvasRenderer::endFrame()
         m_picturesAheadOf = nullptr;
     }
     addWidgets();
-    const QSize pixels = m_target.rt->pixelSize();
+    const QSize pixels = viewPixels();
 
     // Covers everything, for the stencil clear
     const int fullRect = int(m_instances.size());
@@ -1374,9 +1380,34 @@ void GpuCanvasRenderer::endFrame()
                                    &m_placements.at(i));
     }
 
-    QRhiCommandBuffer* cb = m_target.cb;
     m_updates = nullptr;
     m_inkVertices = 0;
+    m_ready = ready;
+    m_fullRect = fullRect;
+    if (m_target.inPass) {
+        record(batch, true, false);
+        *m_target.inPass = [this] {
+            if (m_target.rhi) {  // not released since
+                record(nullptr, false, true);
+                afterFrame();
+            }
+        };
+        return;
+    }
+    record(batch, true, true);
+    afterFrame();
+}
+
+void GpuCanvasRenderer::record(QRhiResourceUpdateBatch* batch, bool apart, bool frame)
+{
+    QRhiCommandBuffer* cb = m_target.cb;
+    const QSize pixels = viewPixels();
+    const quint32 stride = m_rhi->ubufAligned(sizeof(Placement));
+    const bool ready = m_ready;
+    const int fullRect = m_fullRect;
+    const bool passIsOpen = m_target.inPass != nullptr;
+    // Where the canvas begins in what is drawn on, QRhi counts from the bottom
+    QPoint corner;
 
     const QRhiGraphicsPipeline* bound = nullptr;
     QRect clip;
@@ -1390,7 +1421,8 @@ void GpuCanvasRenderer::endFrame()
     const auto bind = [&](const std::unique_ptr<QRhiGraphicsPipeline>& pipeline) {
         if (bound != pipeline.get()) {
             cb->setGraphicsPipeline(pipeline.get());
-            cb->setViewport({0, 0, float(pixels.width()), float(pixels.height())});
+            cb->setViewport({float(corner.x()), float(corner.y()), float(pixels.width()),
+                             float(pixels.height())});
             bound = pipeline.get();
             clip = QRect();
         }
@@ -1447,7 +1479,8 @@ void GpuCanvasRenderer::endFrame()
                 bind(pipeline);
                 if (clip != draw.clip) {
                     clip = draw.clip;
-                    cb->setScissor({clip.x(), pixels.height() - clip.y() - clip.height(),
+                    cb->setScissor({corner.x() + clip.x(),
+                                    corner.y() + pixels.height() - clip.y() - clip.height(),
                                     clip.width(), clip.height()});
                 }
                 if (draw.translucent) {
@@ -1485,14 +1518,25 @@ void GpuCanvasRenderer::endFrame()
     };
 
     for (const ApartLayer& layer : m_apart) {
-        if (ready && !layer.draws.isEmpty()) {
+        if (apart && ready && !layer.draws.isEmpty()) {
             beginPass(layer.target.get(), Qt::transparent);
             drawInk(layer.draws, 0, int(layer.draws.size()), m_pipelines.apart);
             cb->endPass();
         }
     }
 
-    beginPass(m_target.rt, m_clearColor);
+    if (!frame) {
+        if (batch) {
+            cb->resourceUpdate(batch);
+        }
+        return;
+    }
+    if (const QRect& part = m_target.part; !part.isEmpty()) {
+        corner = QPoint(part.x(), m_target.rt->pixelSize().height() - part.y() - part.height());
+    }
+    if (!passIsOpen) {
+        beginPass(m_target.rt, m_clearColor);
+    }
     if (ready) {
         if (m_flatCount > 0) {
             bind(m_pipelines.flat);
@@ -1515,8 +1559,16 @@ void GpuCanvasRenderer::endFrame()
             }
         }
     }
-    cb->endPass();
+    if (!passIsOpen) {
+        cb->endPass();
+    } else if (stencilRef > 0 && ready) {
+        bind(m_pipelines.ink.stencilClear);  // whoever is next expects a clear one
+        drawRects(m_solidBindings.get(), fullRect, 1);
+    }
+}
 
+void GpuCanvasRenderer::afterFrame()
+{
     while (!m_apart.empty() && m_frame - m_apart.back().frame > kKeepApart) {
         m_apart.pop_back();
     }

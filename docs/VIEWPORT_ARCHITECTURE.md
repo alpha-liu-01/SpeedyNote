@@ -6,7 +6,8 @@ code comments carry the detail; this page is the map.
 
 The canvas used to be one class, `DocumentViewport`, of about 20,000 lines. The R1
 rework (2.0) split it into the parts below without changing what users see. It is
-now a thin host that owns the parts and connects them.
+now a thin object that owns the parts and connects them. It is not a widget: it lives in
+a **host**, either a widget or a Qt Quick item.
 
 ---
 
@@ -14,18 +15,19 @@ now a thin host that owns the parts and connects them.
 
 ```
  Qt events ──► InputRouter ──► DocumentViewport::handlePointerEvent ──► ToolController
-                                     (host QWidget)                    (one per tool)
+                                     (in a CanvasHost)                 (one per tool)
                                           │
                      ViewportCamera ◄─────┤ owns ──► ObjectLocator, ContentResidency,
-                     (pan, zoom, layout)  │          the child widgets, undo/redo
+                     (pan, zoom, layout)  │          undo/redo
                                           │
-                     paintEvent ──► buildScene ──► CanvasScene ──► CanvasRenderer
-                                    (each frame)   (plain data)    (QPainter today)
+                     host draws ──► buildScene ──► CanvasScene ──► CanvasRenderer
+                                    (each frame)   (plain data)    (QPainter or GPU)
 ```
 
 | Piece | Files | Does |
 |---|---|---|
-| **DocumentViewport** | `source/core/DocumentViewport.{h,cpp}`, `DocumentViewportScene.cpp` | The `QWidget`. Owns everything below, the public API MainWindow uses, undo/redo, navigation, search highlights, context menus, child widgets (inline text editor, format bar, link bar, banners). Implements `ViewportServices`, `UndoSink` and `ObjectHost` privately |
+| **DocumentViewport** | `source/core/DocumentViewport.{h,cpp}`, `DocumentViewportScene.cpp` | Owns everything below, the public API MainWindow uses, undo/redo, navigation, search highlights, and what the context menus hold. Implements `ViewportServices`, `UndoSink` and `ObjectHost` privately |
+| **CanvasHost** | `source/viewport/CanvasHost.h` | What the canvas needs from around it: size, scale, repaints, cursor, focus, menus, the inline text editor, choosing a picture. `CanvasWidget` is the one for widgets, `source/quick/CanvasItem` the one for Qt Quick |
 | **InputRouter** | `source/viewport/InputRouter.{h,cpp}` | Turns mouse, tablet and touch events into `PointerEvent`s; tracks the pointer sequence, the stylus eraser end and the off-page pan |
 | **Fingers** | `FingerTracker`, `TouchGestures`, `PenNearby` (in `source/viewport/`) | `FingerTracker` works out which fingers are really down, with every correction for Android and iPadOS. `TouchGestures` makes pan, flick and pinch of them, and knows no platform |
 | **ViewportCamera** | `source/viewport/ViewportCamera.{h,cpp}` | Zoom, pan and page layout: document ↔ viewport ↔ page conversions, which pages are visible, binary-searched page lookups |
@@ -51,6 +53,20 @@ Text boxes and links are objects, not tools. Their controllers serve
 ObjectSelect and the Highlighter, and are plain classes rather than
 `ToolController`s.
 
+### The Qt Quick host
+
+For the new UI; until beta1 only in test and benchmark builds (`SPEEDYNOTE_QUICK`).
+
+| Piece (in `source/quick/`) | Does |
+|---|---|
+| `CanvasItem`, `CanvasView.qml` | The host, and its menu, question and new-page button |
+| `QuickFrames` | One per window: when it draws. `CanvasPacer` decides that, not Qt, or the pen lags behind. The canvas is drawn in Qt Quick's own pass, below all items |
+| `QuickInput` | Decides what goes to a canvas and what to the UI on top of it, for the mouse, the pen and each finger on its own |
+| `QuickWindow` | The window. On Wayland there is a plain one behind it, which passes on keys, focus and closing |
+
+An item on top of a canvas takes the input if it accepts mouse buttons or touch, has a
+pointer handler, or sets `property bool solid: true`. Everything else lets it through.
+
 ---
 
 ## How input flows
@@ -75,7 +91,7 @@ viewport. To change the view, a controller asks the viewport (pan gestures,
 
 ## How a frame is built
 
-`paintEvent` calls `buildScene()`, which fills a `CanvasScene` in one of three
+The host asks for a frame, and `buildScene()` fills a `CanvasScene` in one of three
 ways:
 - **A snapshot frame** during a view gesture, a lasso transform or an object
   drag: a pixmap of the canvas, moved or scaled, with the moving thing drawn
@@ -114,6 +130,8 @@ makes a viewport row grow with the page count is a regression.
 | `--test-tool-controllers` | Sequence ownership, command routing, overlay order, each controller's wiring |
 | `--test-viewport-camera`, `--test-input-router`, `--test-canvas-scene`, `--test-object-locator` | One component each |
 | `--test-viewport-unit` | The viewport as a whole, driven by synthetic pointer events |
+| `--test-gpu-golden`, `--test-gpu-host` | The GPU canvas: the same frames, and in a real window. `tools/cross/cross.sh gpu-test` runs them in a container |
+| `--test-quick-host` | The Qt Quick host in a real window: pictures, frames, input, menus, text editor |
 | `--test-input-recordings` | Gestures recorded on real devices do what they did before (`tests/input/`) |
 | `--test-random-edits` | Notebooks changed at random by two devices, through the tools; each can be repeated by its number |
 
@@ -129,6 +147,8 @@ viewport and the controllers.
 - **Something every tool draws the same way:** the scene build
   (`DocumentViewportScene.cpp`), or the renderer if it is about *how* things are
   drawn.
+- **Something from the window system or the UI** (a menu, a dialog, a cursor): a
+  method in `CanvasHost`, and both hosts. The canvas never opens a widget itself.
 - **A new tool:** a `ToolController` subclass, a case in
   `DocumentViewport::controllerFor()`, and its place in
   `overlayControllers()` if it draws overlays.

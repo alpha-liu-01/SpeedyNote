@@ -77,6 +77,9 @@
 #include "viewport/gpu/GpuGoldenTests.h"
 #include "viewport/gpu/GpuHostTests.h"
 #endif
+#ifdef SPEEDYNOTE_QUICK
+#include "quick/QuickHostTests.h"
+#endif
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
 #include "viewport/CanvasSceneTests.h"
@@ -459,6 +462,12 @@ static int runTests(const QString& testType)
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
+    } else if (testType == "quick-host") {
+#ifdef SPEEDYNOTE_QUICK
+        success = QuickHostTests::runAllTests();
+#else
+        printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
+#endif
     } else if (testType == "viewport-camera") {
         success = ViewportCameraTests::runAllTests();
     } else if (testType == "input-router") {
@@ -809,6 +818,7 @@ int main(int argc, char* argv[])
     bool benchScaling = false;
     bool benchAutoSave = false;
     QString benchPan;
+    bool benchLive = false;
     bool benchInk = false;
 #endif
 
@@ -871,6 +881,8 @@ int main(int argc, char* argv[])
             testToRun = "gpu-golden";
         } else if (arg == "--test-gpu-host") {
             testToRun = "gpu-host";
+        } else if (arg == "--test-quick-host") {
+            testToRun = "quick-host";
         } else if (arg == "--test-viewport-camera") {
             testToRun = "viewport-camera";
         } else if (arg == "--test-input-router") {
@@ -945,6 +957,8 @@ int main(int argc, char* argv[])
             benchScaling = true;
         } else if (arg == "--bench-autosave") {
             benchAutoSave = true;
+        } else if (arg == "--bench-live") {
+            benchLive = true;
         } else if (arg == "--bench-pan" && i + 1 < argc) {
             benchPan = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--bench-ink") {
@@ -959,7 +973,7 @@ int main(int argc, char* argv[])
 #ifdef SPEEDYNOTE_BENCH
     // Scripted canvas benchmark (ENABLE_BENCHMARK builds): runs before the
     // single-instance check so an installed SpeedyNote cannot swallow it.
-    if (benchScaling || benchAutoSave || benchInk || !benchPan.isEmpty() || !benchPdf.isEmpty()) {
+    if (benchScaling || benchAutoSave || benchInk || benchLive || !benchPan.isEmpty() || !benchPdf.isEmpty()) {
         CanvasChoice::ignoreSettings();  // SPEEDYNOTE_RENDERER alone decides
     }
     if (benchAutoSave) {
@@ -975,6 +989,9 @@ int main(int argc, char* argv[])
         printf("--bench-ink needs a build with the GPU canvas\n");
         return 1;
 #endif
+    }
+    if (benchLive) {
+        return ViewportBenchmark::runLive();
     }
     if (!benchPan.isEmpty()) {
         return ViewportBenchmark::runPan(benchPan, benchOut, benchLabel);

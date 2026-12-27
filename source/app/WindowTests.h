@@ -10,6 +10,7 @@
 #include "Ocr.h"
 #include "Search.h"
 #include "SettingsTests.h"
+#include "../viewport/CanvasWidget.h"
 #include "../ControlPanelDialog.h"
 #include "../MainWindow.h"
 #include "../objects/OcrTextObject.h"
@@ -546,7 +547,7 @@ private:
             QPointF first;
             QPointF second;
             check(!none.canShare() && !none.toBackground() && !none.penIsEraser() && none.fingers().count == 0
-                      && !none.fingerPositions(QWidget(), first, second) && none.safeArea(nullptr).isNull(),
+                      && !none.fingerPositions(CanvasWidget(), first, second) && none.safeArea(nullptr).isNull(),
                   "defaults");
         }
         System system;

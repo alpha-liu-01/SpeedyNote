@@ -62,9 +62,9 @@ public:
 
     RandomEdits(Document& doc, quint64 number) : m_doc(doc), m_random(number)
     {
-        m_view.resize(800, 600);
+        CanvasWidget::of(m_view).resize(800, 600);
         m_view.setDocument(&doc);
-        m_view.grab();  // laid out, though nobody sees it
+        CanvasWidget::of(m_view).grab();  // laid out, though nobody sees it
         m_view.setZoomLevel(1.0);
         m_view.setPenThickness(3.0);
     }
@@ -370,7 +370,8 @@ private:
 
     Document& m_doc;
     std::mt19937_64 m_random;
-    DocumentViewport m_view;
+    CanvasWidget m_widget;
+    DocumentViewport& m_view = m_widget.viewport();
     std::array<int, Kinds> m_done{};
 };
 

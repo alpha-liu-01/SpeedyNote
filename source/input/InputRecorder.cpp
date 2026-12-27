@@ -6,6 +6,8 @@
 
 #include "InputRecorder.h"
 
+#include "../viewport/CanvasWidget.h"
+
 #include "../core/DocumentViewport.h"
 #include "../viewport/CanvasSurface.h"
 
@@ -187,8 +189,8 @@ void InputRecorder::begin(int index)
     // A view of its own for each: whatever the last gesture left behind is gone,
     // and the player starts the same way.
     m_stage = std::make_unique<InputStage>(this);
-    m_layout->addWidget(&m_stage->view(), 1000);
-    m_stage->view().show();
+    m_layout->addWidget(CanvasWidget::of(&m_stage->view()), 1000);
+    CanvasWidget::of(m_stage->view()).show();
 
     // The layout has to give it its size, and the finger has to leave the button
     QTimer::singleShot(400, &m_stage->view(), [this] {

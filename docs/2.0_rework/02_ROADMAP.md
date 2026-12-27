@@ -145,6 +145,7 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
   after.
 - **`PlatformServices`** ([07 §2](07_PLATFORMS.md#2-principle-platform-code-at-the-edges-not-in-the-layout)),
   and **P1**: one touch path instead of `TouchGestureHandler`'s workarounds.
+- **The canvas without a widget:** it runs in the old UI and in Qt Quick, which beta1 needs.
 - **F7** (laser pointer) and **F3** (page layouts). Both are small in the UI; the laser is
   the first tool built on ToolState and shows whether U1 works.
 - **S2** and the CLI half of **S3b**: `speedynote sync` runs from scripts before there is

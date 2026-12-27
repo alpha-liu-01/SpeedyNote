@@ -74,6 +74,8 @@ public:
     void drawLiveStroke(const LiveStroke& stroke) override;
     void drawOverlays(const OverlayList& overlays) override;
     void endFrame() override;
+    /// What is around the pages.
+    QColor clearColor() const { return m_clearColor; }
 
     bool supportsSnapshots() const override { return false; }
     bool wantsOverlayPixmaps() const override { return false; }
@@ -407,8 +409,20 @@ private:
                   qreal tolerance);
     void stopJobs();
 
+    /// Bind, set and draw what endFrame() has uploaded: the layers of their own
+    /// (@p apart) and the frame.
+    void record(QRhiResourceUpdateBatch* batch, bool apart, bool frame);
+    void afterFrame();
+    /// The canvas, in device pixels: all of the target, or its part of it.
+    QSize viewPixels() const
+    {
+        return m_target.part.isEmpty() ? m_target.rt->pixelSize() : m_target.part.size();
+    }
+
     // ----- This frame -----
     RenderTarget m_target;
+    bool m_ready = false;            ///< There are pipelines
+    int m_fullRect = 0;              ///< An instance that covers everything
     QMatrix4x4 m_projection;         ///< Device pixels to clip space
     QColor m_clearColor;
     QRhiResourceUpdateBatch* m_updates = nullptr;

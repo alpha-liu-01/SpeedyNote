@@ -6,6 +6,7 @@
 // Run with: speedynote --test-document-session (debug-output builds)
 // ============================================================================
 
+#include "../viewport/CanvasWidget.h"
 #include "AutoSave.h"
 #include "Document.h"
 #include "DocumentManager.h"
@@ -85,14 +86,14 @@ private:
         return condition;
     }
 
-    using View = std::unique_ptr<DocumentViewport>;
+    using View = CanvasWidget::Owned;
 
     static View viewOf(Document* doc)
     {
-        View view = std::make_unique<DocumentViewport>();
-        view->resize(800, 600);
+        View view = CanvasWidget::createOwned();
+        CanvasWidget::of(view)->resize(800, 600);
         view->setDocument(doc);
-        view->grab();
+        CanvasWidget::of(view)->grab();
         QCoreApplication::processEvents();  // it fits the width first
         view->setZoomLevel(1.0);
         view->setPanOffset(QPointF(-20, -20));
@@ -211,15 +212,15 @@ private:
         for (const auto mode : {Document::Mode::Paged, Document::Mode::Edgeless}) {
             Two t(2, mode);
             check(t.a->session() == t.b->session(), "they share a session");
-            const QImage before = t.b->grab().toImage();
+            const QImage before = CanvasWidget::of(t.b)->grab().toImage();
             QSignalSpy modified(t.a.get(), &DocumentViewport::documentModified);
             draw(*t.a, {150, 150}, {400, 300});
             check(modified.count() == 1, "the view it was drawn in tells the app");
-            const QImage after = t.b->grab().toImage();
+            const QImage after = CanvasWidget::of(t.b)->grab().toImage();
             check(after != before, "the other one shows it");
-            check(after == t.a->grab().toImage(), "the same as the one it was drawn in");
+            check(after == CanvasWidget::of(t.a)->grab().toImage(), "the same as the one it was drawn in");
             t.b->undo();
-            check(t.a->grab().toImage() == before && t.b->grab().toImage() == before,
+            check(CanvasWidget::of(t.a)->grab().toImage() == before && CanvasWidget::of(t.b)->grab().toImage() == before,
                   "undone in the other, it is gone from both");
         }
         return true;
@@ -293,7 +294,7 @@ private:
         const QString id = box->id;
         t.b->startInlineTextEdit(box, false);
         check(t.b->m_textBoxes->hasActiveInlineTextEdit(), "typing in the second view");
-        t.b->m_textBoxes->m_inlineTextBoxEditor->editor()->setPlainText(QStringLiteral("After"));
+        CanvasWidget::of(t.b)->textEditorWidget()->editor()->setPlainText(QStringLiteral("After"));
         draw(*t.a, {100, 300}, {300, 300});
         t.a->undo();
         check(!t.b->m_textBoxes->hasActiveInlineTextEdit(), "undo in the first ends that");
@@ -324,7 +325,7 @@ private:
         check(!t.doc->page(0)->objectById(id), "deleted in the first view");
         check(!t.b->hasSelectedObjects() && !t.b->m_objectTool->hoveredObject() && told.count() == 1,
               "the second has no pointer to it");
-        t.b->grab();
+        CanvasWidget::of(t.b)->grab();
 
         t.a->undo();
         InsertedObject* back = t.doc->page(0)->objectById(id);
@@ -337,7 +338,7 @@ private:
         t.b->selectObject(t.doc->page(0)->objectById(id));
         t.a->deletePagesWithUndo({0});
         check(!t.b->hasSelectedObjects(), "and so does deleting its page");
-        t.b->grab();
+        CanvasWidget::of(t.b)->grab();
         return true;
     }
 
@@ -426,8 +427,8 @@ private:
         View b = viewOf(doc.get());
         const int size = Document::EDGELESS_TILE_SIZE;
         b->setPanOffset(QPointF(15 * size, 0));
-        a->grab();
-        b->grab();
+        CanvasWidget::of(a)->grab();
+        CanvasWidget::of(b)->grab();
         a->evictDistantTiles();
         check(doc->isTileLoaded({0, 0}), "the first view's tile");
         b->evictDistantTiles();
@@ -436,7 +437,7 @@ private:
         doc->evictTile({15, 0});
         check(doc->isTileLoaded({15, 0}), "nobody can unload those");
         b->setPanOffset(QPointF(0, 0));
-        b->grab();
+        CanvasWidget::of(b)->grab();
         b->evictDistantTiles();
         check(!doc->isTileLoaded({15, 0}) && doc->isTileLoaded({0, 0}), "until the view moves on");
         a.reset();
@@ -498,7 +499,8 @@ private:
             for (const char* name : {"B", "C"}) {
                 edgeless ? void(doc->addEdgelessLayer(QLatin1String(name))) : void(page->addLayer(QLatin1String(name)));
             }
-            DocumentViewport view;
+            CanvasWidget viewWidget;
+            DocumentViewport& view = viewWidget.viewport();
             view.setDocument(doc.get());
             const QString c = page->layer(2)->id;
             const auto stroke = [&](const QString& id) {
@@ -582,7 +584,8 @@ private:
             const QString file = path + QStringLiteral("/pages/") + doc->pageUuidAt(1) + QStringLiteral(".json");
             doc->markPageDirty(1);
             check(doc->saveBundle(path) && !notes(file), "nothing gone yet");
-            DocumentViewport view;
+            CanvasWidget viewWidget;
+            DocumentViewport& view = viewWidget.viewport();
             view.setDocument(doc.get());
             doc->page(1)->activeLayer()->removeStroke(QStringLiteral("first"));
             doc->markPageDirty(1);
@@ -635,7 +638,7 @@ private:
         check(firstPages == QVector<int>{2}, "four pages, one report");
         check(t.b->currentPageIndex() == 1 && moved.count() == 1, "it is on a page that exists");
         check(t.b->totalContentSize().height() < height / 2, "and knows how long the document is");
-        t.b->grab();
+        CanvasWidget::of(t.b)->grab();
         t.a->undo();
         check(firstPages.size() == 2 && qAbs(t.b->totalContentSize().height() - height) < 1,
               "undo in the first view reaches it too");
@@ -754,7 +757,7 @@ private:
         QTemporaryDir dir;
         auto doc = saved(dir, 70, true);
         View view = viewOf(doc.get());
-        view->grab();
+        CanvasWidget::of(view)->grab();
         const int before = doc->tileCount();
         view->session()->setPaperOfAllPages({Page::BackgroundType::Lines, Qt::white, Qt::blue, 32, 24});
         check(doc->tileCount() == before, "the same tiles in memory as before");

@@ -4,9 +4,11 @@
 
 #include "ViewportBenchmark.h"
 
+#include "BenchStage.h"
 #include "ScreenWatch.h"
 #include "SyntheticInk.h"
 
+#include "../viewport/CanvasWidget.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../ui/widgets/ViewportScrollBar.h"
@@ -45,6 +47,7 @@
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QSysInfo>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
@@ -129,8 +132,8 @@ void pump(int ms)
 /// the reply arrives.
 void showSized(DocumentViewport& vp)
 {
-    vp.resize(vp.screen()->size());
-    vp.showFullScreen();
+    CanvasWidget::of(vp).resize(CanvasWidget::of(vp).screen()->size());
+    CanvasWidget::of(vp).showFullScreen();
 }
 
 struct Phase {
@@ -307,9 +310,9 @@ double waitReady(DocumentViewport& vp, int timeoutMs = kReadyTimeoutMs)
 void sendWheel(DocumentViewport& vp, int dy, Qt::ScrollPhase phase)
 {
     const QPointF pos = QRectF(vp.rect()).center();
-    QWheelEvent ev(pos, vp.mapToGlobal(pos), QPoint(0, dy), QPoint(0, dy), Qt::NoButton,
+    QWheelEvent ev(pos, CanvasWidget::of(vp).mapToGlobal(pos), QPoint(0, dy), QPoint(0, dy), Qt::NoButton,
                    Qt::NoModifier, phase, false);
-    QCoreApplication::sendEvent(&vp, &ev);
+    QCoreApplication::sendEvent(CanvasWidget::of(&vp), &ev);
 }
 
 /// The PDF text boxes of a notebook page (empty for image-only pages).
@@ -440,8 +443,9 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
 
     // Declared first so it outlives the viewport.
     std::unique_ptr<Document> doc;
-    DocumentViewport vp;
-    vp.setWindowTitle(QStringLiteral("SpeedyNote benchmark"));
+    CanvasWidget vpWidget;
+    DocumentViewport& vp = vpWidget.viewport();
+    CanvasWidget::of(vp).setWindowTitle(QStringLiteral("SpeedyNote benchmark"));
     Recorder rec(&vp);
 
     // ----- Open -----
@@ -455,7 +459,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
     showSized(vp);
     QElapsedTimer exposeTimer;
     exposeTimer.start();
-    while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
+    while (!(CanvasWidget::of(vp).windowHandle() && CanvasWidget::of(vp).windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
         pump(5);
     }
     rec.end(waitSettled(vp, rec));
@@ -478,7 +482,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
         rec.inputEnded();
         rec.end(waitSettled(vp, rec));
         pump(300);
-        vp.grab().save(dir.filePath(tag + QStringLiteral("_settled.png")));
+        CanvasWidget::of(vp).grab().save(dir.filePath(tag + QStringLiteral("_settled.png")));
         pump(300);
 
         // Touchpad scroll.
@@ -527,14 +531,14 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
             sendWheel(vp, -4 * kScrollPx, Qt::ScrollUpdate);
             pump(kStepMs);
         }
-        vp.grab().save(dir.filePath(tag + QStringLiteral("_midscroll.png")));
+        CanvasWidget::of(vp).grab().save(dir.filePath(tag + QStringLiteral("_midscroll.png")));
         sendWheel(vp, 0, Qt::ScrollEnd);
         waitReady(vp);
         pump(300);
     }
 
     // ----- Report -----
-    QScreen* screen = vp.screen();
+    QScreen* screen = CanvasWidget::of(vp).screen();
     QJsonObject env;
     env["label"] = label;
     env["pdf"] = pdfInfo.fileName();
@@ -612,7 +616,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
     }
     out << md << Qt::endl;
 
-    vp.hide();
+    CanvasWidget::of(vp).hide();
     return 0;
 }
 
@@ -634,13 +638,14 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
         out << "bench: failed to open " << pdfPath << Qt::endl;
         return 3;
     }
-    DocumentViewport vp;
-    vp.setWindowTitle(QStringLiteral("SpeedyNote soak"));
+    CanvasWidget vpWidget;
+    DocumentViewport& vp = vpWidget.viewport();
+    CanvasWidget::of(vp).setWindowTitle(QStringLiteral("SpeedyNote soak"));
     vp.setDocument(doc.get());
     showSized(vp);
     QElapsedTimer exposeTimer;
     exposeTimer.start();
-    while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
+    while (!(CanvasWidget::of(vp).windowHandle() && CanvasWidget::of(vp).windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
         pump(5);
     }
     waitReady(vp);
@@ -891,7 +896,7 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
         summary.write(md.toUtf8());
     }
     out << md << Qt::endl;
-    vp.hide();
+    CanvasWidget::of(vp).hide();
     return 0;
 }
 
@@ -1147,9 +1152,9 @@ int runScaling(const QString& outDir, const QString& label)
                 }
                 const bool edgeless = isEdgeless(kind);
 
-                auto vp = std::make_unique<DocumentViewport>();
+                auto vp = CanvasWidget::createOwned();
                 Recorder rec(vp.get());
-                vp->resize(1200, 800);
+                CanvasWidget::of(vp)->resize(1200, 800);
                 // From binding the document: the first painted frame (viewport
                 // work), then until the visible PDF is final. The latter includes
                 // the PDF engine opening the file on its worker, which for MuPDF
@@ -1157,7 +1162,7 @@ int runScaling(const QString& outDir, const QString& label)
                 rec.begin(QStringLiteral("first_frame"), 0.0);
                 t.restart();
                 vp->setDocument(doc.get());
-                vp->show();
+                CanvasWidget::of(vp)->show();
                 while (rec.framesSinceSettleStart() == 0 && t.elapsed() < 10000) {
                     pump(1);
                 }
@@ -1220,7 +1225,7 @@ int runScaling(const QString& outDir, const QString& label)
                 } else {
                     vp->setPanOffset(QPointF(6 * 1024.0, 0.0));  // tile (6,0): same jump at every N
                 }
-                vp->repaint();
+                CanvasWidget::of(vp)->repaint();
                 waitReady(*vp);
                 samples["navigate_far"].append(t.nsecsElapsed() / 1e6);
                 noteGpuBytes();
@@ -1235,7 +1240,7 @@ int runScaling(const QString& outDir, const QString& label)
                     vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Move, a + (b - a) * (i / 20.0)));
                 }
                 vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Release, b));
-                vp->repaint();
+                CanvasWidget::of(vp)->repaint();
                 samples["draw_stroke"].append(t.nsecsElapsed() / 1e6);
 
                 if (edgeless) {
@@ -1243,7 +1248,7 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     vp->setZoomLevel(0.01);
                     vp->setPanOffset(QPointF(2.2 * 1024.0, -1024.0));
-                    vp->repaint();
+                    CanvasWidget::of(vp)->repaint();
                     while (vp->benchmarkPending() > 0 && t.elapsed() < 10000) {
                         pump(1);
                     }
@@ -1272,7 +1277,7 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     doc->insertPage(mid);
                     vp->notifyDocumentStructureChanged(mid);
-                    vp->repaint();
+                    CanvasWidget::of(vp)->repaint();
                     samples["insert_page"].append(t.nsecsElapsed() / 1e6);
                     if (kind != Kind::Paged) {
                         QString source;
@@ -1291,7 +1296,7 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     doc->movePage(mid, mid + 1);
                     vp->notifyDocumentStructureChanged(mid);
-                    vp->repaint();
+                    CanvasWidget::of(vp)->repaint();
                     samples["move_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();
                     doc->saveBundle(bundle);
@@ -1300,7 +1305,7 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     doc->removePage(mid + 1);
                     vp->notifyDocumentStructureChanged(mid + 1);
-                    vp->repaint();
+                    CanvasWidget::of(vp)->repaint();
                     samples["delete_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();
                     doc->saveBundle(bundle);
@@ -1318,7 +1323,7 @@ int runScaling(const QString& outDir, const QString& label)
                 noteGpuBytes();
                 samples["gpu_memory_kb"].append(gpuBytes / 1024.0);
 
-                vp->hide();
+                CanvasWidget::of(vp)->hide();
                 vp.reset();
                 doc.reset();
                 pump(20);
@@ -1971,9 +1976,10 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
 }
 
 /// How long a jump of a page that moves under a finger takes to reach the screen.
-void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArray& lags,
+void measureLag(BenchStage& stage, const QString& name, double zoom, QJsonArray& lags,
                 QTextStream& out)
 {
+    DocumentViewport& vp = stage.viewport();
     constexpr double kSeconds = 12.0, kJumpPx = 260.0, kFingerPx = 12.0;
     // A red block in the middle, by the pen
     const QPointF centre = QRectF(vp.rect()).center();
@@ -1998,8 +2004,8 @@ void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArr
     waitReady(vp);
     pump(600);
 
-    const QPointF at = vp.windowHandle()->mapToGlobal(centre) - vp.screen()->geometry().topLeft();
-    auto watch = ScreenWatch::start(vp.screen()->geometry().topLeft()
+    const QPointF at = stage.window()->mapToGlobal(centre) - stage.window()->screen()->geometry().topLeft();
+    auto watch = ScreenWatch::start(stage.window()->screen()->geometry().topLeft()
                                     + (at * vp.devicePixelRatioF()).toPoint());
     if (!watch) {
         out << "lag: the screen can't be watched here" << Qt::endl;
@@ -2090,6 +2096,69 @@ void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArr
         << seen.size() << " pictures of the screen" << Qt::endl;
 }
 
+/// Three kinds of UI in Qt Quick, see BenchUi.qml.
+void measureUi(DocumentViewport& vp, QObject& ui, PanContext& ctx, const QString& notebook,
+               const QStringList& wanted, const std::function<void(const PanPhase&)>& record)
+{
+    constexpr double kSeconds = 5.0;
+    if (wanted.contains(QLatin1String("launcher"))) {
+        ui.setProperty("launcherShown", true);
+        pump(1500);
+        ctx.idle = true;  // what an input shows isn't known here
+        int flicks = 0;
+        record(runGesture(vp, ctx, notebook, QStringLiteral("launcher"), 1.0, kSeconds, [&](double t) {
+            if (t >= flicks) {
+                QMetaObject::invokeMethod(&ui, "flick", Q_ARG(QVariant, flicks < 3 ? -4500.0 : 4500.0));
+                ++flicks;
+            }
+        }, [] {}, [] {}));
+        ctx.idle = false;
+        ui.setProperty("launcherShown", false);
+        pump(500);
+    }
+    if (wanted.contains(QLatin1String("sheet"))) {
+        double panned = 0.0;
+        ui.setProperty("sheetPos", 0.7);
+        pump(800);
+        record(runGesture(vp, ctx, notebook, QStringLiteral("sheet"), 1.0, kSeconds, [&](double t) {
+            ui.setProperty("sheetPos", 0.5 - 0.45 * std::cos(t * 3.0));
+            const double y = 500.0 * std::sin(t * 1.5);
+            vp.updatePanGesture(QPointF(0.0, y - panned));
+            panned = y;
+        }, [&] { vp.beginPanGesture(); }, [&] { vp.endPanGesture(); }));
+        ui.setProperty("sheetPos", 0.0);
+        pump(400);
+    }
+    if (wanted.contains(QLatin1String("tray"))) {
+        const ToolType tool = vp.currentTool();
+        vp.setCurrentTool(ToolType::Pen);
+        for (const bool moving : {false, true}) {
+            QPointF last;
+            bool down = false;
+            int toggles = 0;
+            const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
+                vp.benchmarkPointer(scalingPointer(vp, type, at));
+                last = at;
+            };
+            record(runGesture(vp, ctx, notebook, moving ? QStringLiteral("tray") : QStringLiteral("no tray"),
+                              1.0, kSeconds, [&](double t) {
+                const double width = vp.width() * 0.6, line = t * 160.0 / width;
+                const QPointF at(vp.width() * 0.2 + width * (line - std::floor(line)) + 10 * std::sin(t * 25),
+                                 vp.height() * 0.4 + 60 * std::floor(line) + 18 * std::cos(t * 25));
+                pen(down ? PointerEvent::Move : PointerEvent::Press, at);
+                down = true;
+                if (moving && t >= toggles * 0.4) {
+                    ui.setProperty("trayOpen", toggles % 2 == 0);
+                    ++toggles;
+                }
+            }, [] {}, [&] { pen(PointerEvent::Release, last); }));
+        }
+        ui.setProperty("trayOpen", false);
+        vp.setCurrentTool(tool);
+        pump(500);
+    }
+}
+
 } // namespace
 
 int runPan(const QString& specs, const QString& outDir, const QString& label)
@@ -2144,17 +2213,21 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             return 3;
         }
 
-        DocumentViewport vp;
-        vp.setWindowTitle(QStringLiteral("SpeedyNote pan benchmark"));
+        const std::unique_ptr<BenchStage> stage =
+            BenchStage::create(QStringLiteral("SpeedyNote pan benchmark"));
+        if (!stage) {
+            return 4;
+        }
+        DocumentViewport& vp = stage->viewport();
         vp.setDocument(doc.get());
         // An ordinary widget over the canvas that repaints with every frame, as
         // when MainWindow's scroll bar is dragged.
         std::unique_ptr<ViewportScrollBar> bar;
         QTimer barTimer;
-        if (qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SCROLLBAR") != 0) {
+        if (stage->widget() && qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SCROLLBAR") != 0) {
             bar = std::make_unique<ViewportScrollBar>(Qt::Vertical,
-                                                      ViewportScrollBar::DockEdge::Right, &vp);
-            const QSize size = vp.screen()->size();
+                                                      ViewportScrollBar::DockEdge::Right, stage->widget());
+            const QSize size = stage->widget()->screen()->size();
             bar->setGeometry(size.width() - 28, 0, 24, size.height());
             QObject::connect(&barTimer, &QTimer::timeout, bar.get(), [&bar, &ctx] {
                 if (ctx.phase && ctx.phase->inputEndNs == 0) {  // then the canvas can come to rest
@@ -2163,24 +2236,32 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             });
             barTimer.start(8);
         }
-        showSized(vp);
-        QElapsedTimer expose;
-        expose.start();
-        while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && expose.elapsed() < 10000) {
-            pump(5);
-        }
+        stage->show();
         waitReady(vp);
         pump(500);
 
-        QWidget* const surface = vp.findChild<QWidget*>(QStringLiteral("canvasSurface"));
-        auto* const canvas = dynamic_cast<CanvasSurface*>(surface);
-        QWindow* const shows = canvas ? canvas->frameWindow() : vp.windowHandle();
-        const bool own = shows != vp.windowHandle();
+        QWidget* const surface = stage->widget()
+            ? stage->widget()->findChild<QWidget*>(QStringLiteral("canvasSurface")) : nullptr;
+        QWindow* const shows = stage->frameWindow();
+        const bool own = !stage->widget() || shows != stage->window();
+        const double refreshMs = 1000.0 / std::max(1.0, stage->window()->screen()->refreshRate());
         ctx.presentation = WaylandPresentation::create(shows);
         havePresentation = ctx.presentation != nullptr;
-        UpdateWatch watch(&vp, surface, own ? shows : nullptr);
-        vp.setPerfFrameSink([&ctx, &watch, &vp, own](const ViewportPerfMonitor::FrameRecord& r) {
-            if (!ctx.phase) {
+        UpdateWatch watch(stage->widget(), surface, own ? shows : nullptr);
+        bool uiFrames = false;  // count the window's frames, not the canvas's
+        stage->onFrame([&ctx, &uiFrames] {
+            if (!ctx.phase || !uiFrames) {
+                return;
+            }
+            const qint64 tag = ctx.phase->paints.size();
+            ctx.phase->paints.append({monoNs(), 0.0, ctx.inputSinceNs});
+            ctx.inputSinceNs = -1;
+            if (ctx.presentation) {
+                ctx.presentation->request(tag);
+            }
+        });
+        vp.setPerfFrameSink([&ctx, &watch, &vp, &uiFrames, own](const ViewportPerfMonitor::FrameRecord& r) {
+            if (!ctx.phase || uiFrames) {
                 return;
             }
             const qint64 tag = ctx.phase->paints.size();
@@ -2222,7 +2303,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         const auto record = [&](const PanPhase& phase) {
             lastPhase = phase;
             frameRows += frameCsv(phase);
-            phases.append(panPhaseJson(phase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
+            phases.append(panPhaseJson(phase, refreshMs,
                                        havePresentation));
         };
         const QPointF centre = QRectF(vp.rect()).center();
@@ -2242,6 +2323,11 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             }
         }
         vp.setZoomLevel(1.0);
+        if (QObject* const ui = stage->ui()) {
+            uiFrames = true;
+            measureUi(vp, *ui, ctx, name, wanted, record);
+            uiFrames = false;
+        }
         for (const double zoom : zooms) {
             auto prepare = [&] {
                 centreOn(vp, anchor);
@@ -2414,8 +2500,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 double lastY = 0.0;
                 const auto finger = [&](QEventPoint::State state, double y) {
                     const QPointF at(centre.x(), y);
-                    qt_handleTouchEventv2(vp.windowHandle(), screen,
-                                          {QEventPoint(1, state, at, vp.mapToGlobal(at))},
+                    qt_handleTouchEventv2(stage->window(), screen,
+                                          {QEventPoint(1, state, at, stage->window()->mapToGlobal(at))},
                                           Qt::NoModifier);
                     lastY = y;
                 };
@@ -2439,7 +2525,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 ctx.idle = false;
                 lastPhase.lifts = lifts;
                 phases.removeLast();
-                phases.append(panPhaseJson(lastPhase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
+                phases.append(panPhaseJson(lastPhase, refreshMs,
                                            havePresentation));
                 const QJsonObject o = phases.last().toObject();
                 out << "fling: " << name << " " << qRound(zoom * 100) << "%: coasted "
@@ -2457,7 +2543,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             // waiting to be shown.
             if (wanted.contains(QLatin1String("lag"))) {
                 prepare();
-                measureLag(vp, name, zoom, lags, out);
+                measureLag(*stage, name, zoom, lags, out);
             }
             if (!wanted.contains(QLatin1String("pan"))) {
                 continue;
@@ -2488,7 +2574,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         }
 
         if (env.isEmpty()) {
-            QScreen* screen = vp.screen();
+            QScreen* screen = stage->window()->screen();
             const qreal dpr = vp.devicePixelRatioF();
             env["screen_px"] = screen ? QStringLiteral("%1x%2").arg(qRound(screen->size().width() * dpr))
                                             .arg(qRound(screen->size().height() * dpr)) : QString();
@@ -2498,8 +2584,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         }
         vp.setPerfFrameSink({});
         vp.stopBenchmark();
+        stage->onFrame({});
         ctx.presentation.reset();
-        vp.hide();
+        stage->hide();
         pump(200);
     }
 
@@ -2562,6 +2649,66 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     out << md << Qt::endl;
     QDir(work).removeRecursively();
     return 0;
+}
+
+int runLive()
+{
+    QTemporaryDir work;
+    const QString bundle = buildPanNotebook(work.path(), QStringLiteral("ink"));
+    const qint64 builtNs = monoNs();
+    // For screenshots that are to show how far the canvas is behind a finger
+    const int blockAt = qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_BLOCK");
+    const std::unique_ptr<Document> doc = blockAt > 0
+        ? Document::createNew(QStringLiteral("block"), Document::Mode::Edgeless)
+        : Document::loadBundle(bundle);
+    const std::unique_ptr<BenchStage> stage = BenchStage::create(QStringLiteral("SpeedyNote canvas"));
+    if (!doc || !stage) {
+        return 3;
+    }
+    DocumentViewport& vp = stage->viewport();
+    qint64 firstNs = -1;
+    vp.setPerfFrameSink([&firstNs](const ViewportPerfMonitor::FrameRecord&) {
+        if (firstNs < 0) {
+            firstNs = monoNs();
+        }
+    });
+    vp.startBenchmark();
+    vp.setDocument(doc.get());
+    vp.setTouchGestureMode(TouchGestureMode::Full);
+    vp.setCurrentTool(ToolType::Pen);
+    stage->show();
+    if (blockAt > 0) {
+        pump(800);
+        const QColor colour = vp.penColor();
+        const qreal thickness = vp.penThickness(), dpr = vp.devicePixelRatioF();
+        vp.setPenColor(QColor(255, 0, 0));
+        vp.setPenThickness(12.0 / dpr);
+        for (int row = 0; row < 5; ++row) {
+            const double y = blockAt + row * 8;
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Press, QPointF(60, y) / dpr));
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Move, QPointF(105, y) / dpr));
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Move, QPointF(150, y) / dpr));
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Release, QPointF(150, y) / dpr));
+        }
+        vp.setPenColor(colour);
+        vp.setPenThickness(thickness);
+    } else {
+        vp.scrollToPage(1);
+    }
+    waitReady(vp);
+    pump(1500);
+    vp.setPerfFrameSink({});
+    vp.stopBenchmark();
+    QTextStream(stdout) << "live: " << vp.canvasRendererName() << "; first frame "
+                        << qRound((firstNs - builtNs) / 1.0e6) << " ms after opening began; "
+                        << fmt(procStatusKb("VmRSS:") / 1024.0) << " MB, of it its own "
+                        << fmt(procStatusKb("RssAnon:") / 1024.0) << Qt::endl;
+
+    // Not a loop of its own: only in this one Qt says that the last window was closed
+    if (const int seconds = qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SECONDS")) {
+        QTimer::singleShot(seconds * 1000, qGuiApp, &QCoreApplication::quit);
+    }
+    return QCoreApplication::exec();
 }
 
 } // namespace ViewportBenchmark

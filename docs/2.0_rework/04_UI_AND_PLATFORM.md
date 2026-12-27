@@ -185,8 +185,10 @@ MacBook Pro and iPad 6.
 - **Lag is only this good because we decide when a frame is painted**, not Qt. That has to stay so in the
   real UI.
 - **Only B was built.** Its limits are absolute, and nothing suggested that widgets could reach these numbers.
-- **Not tested:** Android on the Acer, two canvases side by side (comes with the canvas work in alpha3),
-  and X11 without Wayland.
+- **Not tested:** Android on the Acer, and X11 without Wayland.
+- **The real canvas has a Qt Quick host since alpha3** and passed the same limits again, also with several
+  canvases in one window (pictures and input; their speed side by side is not measured). The
+  exception: the very first start on the Acer takes 1.8 s, as the driver compiles the shaders once.
 
 ## 5. Adaptive layout (replacing `#ifdef Q_OS_ANDROID`)
 

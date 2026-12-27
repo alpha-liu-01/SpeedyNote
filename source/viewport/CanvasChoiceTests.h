@@ -11,6 +11,7 @@
 // settings are in a temporary folder.
 // ============================================================================
 
+#include "CanvasWidget.h"
 #include "CanvasChoice.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
@@ -237,10 +238,11 @@ private:
         QWidget window;
         CanvasSurface::prepareWindow(&window);
         const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("CanvasChoice"));
-        DocumentViewport view(&window);
+        CanvasWidget viewWidget(&window);
+        DocumentViewport& view = viewWidget.viewport();
         view.setDocument(doc.get());
         window.resize(500, 400);
-        view.setGeometry(window.rect());
+        CanvasWidget::of(view).setGeometry(window.rect());
         window.show();
 
         const auto frames = [&](int count, int ms) {

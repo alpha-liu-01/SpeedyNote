@@ -8,6 +8,7 @@
 #include "../platform/AppPalette.h"
 #include "../platform/MobileDialogFilter.h"
 #include "../platform/PlatformServices.h"
+#include "../viewport/CanvasHost.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -119,7 +120,7 @@ public:
         return now;
     }
 
-    bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second) const override
+    bool fingerPositions(const CanvasHost& canvas, QPointF& first, QPointF& second) const override
     {
         const QJniObject array = QJniObject::callStaticObjectMethod(kActivity, "getNativeTouchPositions", "()[F");
         if (!array.isValid()) {
@@ -133,8 +134,8 @@ public:
         jfloat at[4] = {};  // x1, y1, x2, y2 in physical pixels of the screen
         env->GetFloatArrayRegion(floats, 0, 4, at);
 
-        const QPointF origin = view.mapToGlobal(QPointF(0, 0));
-        const qreal dpr = view.devicePixelRatio();
+        const QPointF origin = canvas.canvasToGlobal(QPointF(0, 0));
+        const qreal dpr = canvas.canvasDpr();
         first = QPointF(at[0], at[1]) / dpr - origin;
         second = QPointF(at[2], at[3]) / dpr - origin;
         return true;

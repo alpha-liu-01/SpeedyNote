@@ -2,8 +2,9 @@
 # Builds SpeedyNote for x86_64 and runs the GPU suites on Mesa's software
 # drivers. Runs inside the speedynote-gpu-test image; see cross.sh gpu-test.
 #
-# Every suite x API x scale runs at the same time, each with its own settings, X
-# server and log; then the other suites, with each renderer. Logs, and the frames
+# The golden frames and the Qt Quick host run at the same time for every API and
+# scale, each with its own settings, X server and log; then the widget host, and
+# then the other suites, with each renderer. Logs, and the frames
 # of failing scenes, go to /out/gpu-test/results.
 set -u
 cd /src || exit 1
@@ -24,13 +25,17 @@ cmake --build "$BUILD" --parallel "$(nproc)" || exit 1
 rm -rf "$RESULTS"
 mkdir -p "$RESULTS"
 
-run() {  # <X display> <suite> <api> <scale> [renderer, or own: the canvas on its own surface]
-    local out="$RESULTS/$2-$3-$4x${5:+-$5}" home own=0 renderer=${5:-}
+run() {  # <X display> <suite> <api> <scale> [renderer, or own: the canvas on its own surface,
+         #                                    or part: frames as a part of someone else's pass]
+    local out="$RESULTS/$2-$3-$4x${5:+-$5}" home own=0 part= quick=opengl renderer=${5:-}
     [ "$renderer" = own ] && own=1 renderer=gpu
+    [ "$renderer" = part ] && part=1 renderer=
+    [ "$3" = vulkan ] && quick=vulkan
     home=$(mktemp -d)
     mkdir -p "$out" "$home/config" "$home/data" "$home/tmp"
     HOME=$home XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_RUNTIME_DIR=$home TMPDIR=$home/tmp \
     LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 SPEEDYNOTE_RENDERER=$renderer SPEEDYNOTE_CANVAS_WINDOW=$own \
+    SPEEDYNOTE_GPU_TEST_PART=$part QSG_RHI_BACKEND=$quick \
     SPEEDYNOTE_GPU_TEST_API=$3 SPEEDYNOTE_GPU_TEST_VALIDATE=1 SPEEDYNOTE_GPU_GOLDEN_OUT=$out \
         timeout 180 xvfb-run -n "$1" -e "$out/xvfb.txt" -s "-screen 0 2000x1600x24" \
         "$BUILD/speedynote" "--test-$2" > "$out/log.txt" 2>&1
@@ -42,7 +47,16 @@ for scale in 1 1.25 1.5 2; do
     for api in gl vulkan; do
         display=$((display + 1))
         run $display gpu-golden $api $scale &
+        [ -n "${SPEEDYNOTE_GEN_GOLDEN:-}" ] && continue
+        display=$((display + 1))
+        run $display gpu-golden $api $scale part &
+        display=$((display + 1))
+        run $display quick-host $api $scale &
     done
+done
+wait
+# Not beside the others: it counts what single frames do, which depends on the load
+for scale in 1 1.25 1.5 2; do
     display=$((display + 1))
     run $display gpu-host gl $scale &
     display=$((display + 1))

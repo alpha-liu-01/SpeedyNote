@@ -8,38 +8,26 @@
 // resizes them); this controller adds what is particular to them: creating one
 // from a dragged rectangle, the inline editor session (a live preview that
 // becomes one undo entry, or nothing if cancelled), and the format bar's
-// preview-then-commit transaction. The editor and the format bar are child
-// widgets of the viewport (it owns them); this controller drives them.
+// preview-then-commit transaction. The editor and the format bar are the host's
+// (CanvasHost); this controller drives them.
 // ============================================================================
 
 #include "ObjectHost.h"
+#include "../CanvasHost.h"
 #include "../ViewportServices.h"
 #include "../../objects/TextBoxObject.h"  // TextBoxState
 
-#include <QList>
-#include <QMetaObject>
-#include <QObject>
 #include <QPoint>
 #include <QPointF>
 #include <QRectF>
 #include <QVariant>
 
-class InlineTextBoxEditor;
 class ObjectSelectController;
-class TextBoxFormatBar;
 class ViewportCamera;
 
 class TextBoxController {
 public:
-    enum class TextBoxFormatChange {
-        FontSize,
-        FontFamily,
-        Alignment,
-        FontColor,
-        BackgroundColor,
-        BackgroundOpacity,
-        Border
-    };
+    using TextBoxFormatChange = ::TextBoxFormatChange;
 
     struct InlineTextEditSession {
         Document* document = nullptr;
@@ -179,11 +167,6 @@ public:
 private:
     Document* document() const { return m_services.document(); }
     const ViewportCamera& camera() const { return m_services.camera(); }
-    /// Connect a widget signal; disconnected when this controller goes away,
-    /// since the widgets outlive it (the viewport deletes them).
-    template <typename Widget, typename Signal, typename Slot>
-    void connectWidget(Widget* widget, Signal signal, Slot slot);
-
     TextBoxObject* resolveTextBoxFormatTarget() const;
 
     void ensureTextBoxFormatBar();
@@ -221,10 +204,9 @@ private:
     ViewportServices& m_services;
     ObjectHost& m_host;
     ObjectSelectController& m_objects;
-    QList<QMetaObject::Connection> m_widgetConnections;
     bool m_isDarkMode = false;
 
-    InlineTextBoxEditor* m_inlineTextBoxEditor = nullptr;
+    CanvasTextEditor* m_inlineTextBoxEditor = nullptr;  ///< The host's
 
     InlineTextEditSession m_inlineEditSession;
 
@@ -236,7 +218,7 @@ private:
     /// was on bare page.
     bool m_contextMenuTargetsInlineEditor = false;
 
-    TextBoxFormatBar* m_textBoxFormatBar = nullptr;
+    CanvasFormatBar* m_textBoxFormatBar = nullptr;  ///< The host's
 
     TextBoxFormatTransaction m_textBoxFormatTransaction;
 
@@ -245,9 +227,3 @@ private:
     friend class ToolControllerTests;
     friend class DocumentSessionTests;
 };
-
-template <typename Widget, typename Signal, typename Slot>
-void TextBoxController::connectWidget(Widget* widget, Signal signal, Slot slot)
-{
-    m_widgetConnections << QObject::connect(widget, signal, widget, std::move(slot));
-}

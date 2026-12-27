@@ -10,6 +10,7 @@
 // the end does it for real, to a second process.
 // ============================================================================
 
+#include "../viewport/CanvasWidget.h"
 #include "BundleSave.h"
 #include "Document.h"
 #include "DocumentManager.h"
@@ -818,14 +819,15 @@ private:
                                 : path + QStringLiteral("/pages/%1.json").arg(doc->pageUuidAt(0)));
             check(file.open(QIODevice::WriteOnly), "damaged");
             file.close();
-            DocumentViewport view;
-            view.resize(700, 700);
+            CanvasWidget viewWidget;
+            DocumentViewport& view = viewWidget.viewport();
+            CanvasWidget::of(view).resize(700, 700);
             view.setDocument(doc.get());
-            view.show();
+            CanvasWidget::of(view).show();
             view.setZoomLevel(0.5);
             view.setPanOffset(QPointF(-50, -50));
-            view.grab();
-            const QImage shot = view.grab().toImage();
+            CanvasWidget::of(view).grab();
+            const QImage shot = CanvasWidget::of(view).grab().toImage();
             if (qEnvironmentVariableIsSet("SPEEDYNOTE_TEST_SHOTS")) {
                 shot.save(qEnvironmentVariable("SPEEDYNOTE_TEST_SHOTS")
                           + (edgeless ? QStringLiteral("/tile.png") : QStringLiteral("/page.png")));

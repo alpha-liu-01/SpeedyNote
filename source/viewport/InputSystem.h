@@ -16,7 +16,7 @@
 #include <QVector>
 #include <QtGlobal>
 
-class QWidget;
+class CanvasHost;
 
 /// One touch event, with positions in viewport coordinates.
 struct TouchFrame {
@@ -33,6 +33,7 @@ struct TouchFrame {
     bool touchpad = false;   ///< From a touchpad, not a screen
     qint64 stamp = 0;        ///< When it happened (ms), if the system says; else 0
     QVector<Point> points;
+    int elsewhere = 0;       ///< Fingers on the UI, that the system counts as well
 };
 
 namespace InputSystem {
@@ -69,7 +70,7 @@ inline qint64 nowMs() { return nowNs() / 1000000; }
 /// Android and iOS count the fingers themselves; elsewhere count is 0.
 Fingers fingers();
 /// Where the first two are, in the coordinates of @p view. @return false if unknown.
-bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second);
+bool fingerPositions(const CanvasHost& canvas, QPointF& first, QPointF& second);
 
 /// The pen is turned to its eraser end, and Qt may not have noticed (Android).
 bool penIsEraser();

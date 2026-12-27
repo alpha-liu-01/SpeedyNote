@@ -42,7 +42,7 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     scene.pan = m_camera.pan();
     scene.devicePixelRatio = devicePixelRatioF();
     scene.backgroundColor = m_backgroundColor;
-    scene.font = font();
+    scene.font = m_host.canvasFont();
 
     // ========== Snapshot: viewport gesture (zoom or pan) ==========
     // The cached frame, transformed, instead of a re-render: smooth FPS during
@@ -339,7 +339,7 @@ void DocumentViewport::addUnreadableNotice(OverlayList& out, const CanvasContain
             : tr("This page can't be read right now.");
     text.textFlags = Qt::AlignCenter | Qt::TextWordWrap;
     text.pen = QPen(QColor(150, 45, 30));
-    text.font = font();
+    text.font = m_host.canvasFont();
     if (text.rect.width() > 40 && text.rect.height() > 20) {
         out << text;
     }

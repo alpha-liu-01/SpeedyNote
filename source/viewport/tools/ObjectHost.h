@@ -21,10 +21,10 @@
 #include <QRectF>
 #include <QString>
 
+class CanvasBar;
 class InsertedObject;
 struct HighlightRegion;
 class LinkObject;
-class QWidget;
 class Page;
 class TextBoxObject;
 struct TextBoxState;
@@ -55,7 +55,7 @@ public:
     /// Background a new text box gets on @p page (paper colour, dark mode).
     virtual QColor textBackdropForPage(const Page* page) const = 0;
     /// Position a floating bar (format bar, link bar) next to @p anchorRect.
-    virtual void placeFloatingBar(QWidget* bar, const QRectF& anchorRect) = 0;
+    virtual void placeFloatingBar(CanvasBar& bar, const QRectF& anchorRect) = 0;
 
     // ----- Text boxes (TextBoxController, Task 6.2) -----
     virtual void closeTextBoxFormatPopups(bool acceptPreview) = 0;

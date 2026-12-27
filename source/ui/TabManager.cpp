@@ -6,6 +6,7 @@
 
 #include "TabManager.h"
 #include "../core/DocumentViewport.h"
+#include "../viewport/CanvasWidget.h"
 #include "../core/Document.h"
 
 int TabManager::s_nextTabId = 0;
@@ -36,7 +37,7 @@ TabManager::~TabManager()
     // Note: QStackedWidget will have already removed them as widgets,
     // but we still own the objects
     for (DocumentViewport* viewport : m_viewports) {
-        delete viewport;
+        delete CanvasWidget::of(viewport);
     }
     m_viewports.clear();
 }
@@ -52,7 +53,7 @@ int TabManager::createTab(Document* doc, const QString& title)
     }
     
     // Create the viewport
-    DocumentViewport* viewport = new DocumentViewport(m_viewportStack);
+    DocumentViewport* viewport = CanvasWidget::create(m_viewportStack);
     viewport->followTools();
     viewport->setDocument(doc);
     
@@ -66,7 +67,7 @@ int TabManager::createTab(Document* doc, const QString& title)
     int index = m_tabBar->addTab(title);
     
     // Add to viewport stack
-    m_viewportStack->addWidget(viewport);
+    m_viewportStack->addWidget(CanvasWidget::of(viewport));
     
     // Track in our vectors
     m_viewports.append(viewport);
@@ -111,7 +112,7 @@ void TabManager::closeTab(int index)
     m_tabBar->blockSignals(false);
     
     // Remove from viewport stack
-    m_viewportStack->removeWidget(viewport);
+    m_viewportStack->removeWidget(CanvasWidget::of(viewport));
     
     // Remove from our tracking
     m_viewports.removeAt(index);
@@ -120,7 +121,7 @@ void TabManager::closeTab(int index)
     m_tabIds.removeAt(index);
     
     // Delete the viewport (we own it)
-    delete viewport;
+    delete CanvasWidget::of(viewport);
     
     // Sync stacked widget with tab bar (since we blocked signals)
     if (m_viewportStack && m_tabBar) {
@@ -158,7 +159,7 @@ TabManager::DetachedTab TabManager::detachTab(int index)
     m_tabBar->removeTab(index);
     m_tabBar->blockSignals(false);
 
-    m_viewportStack->removeWidget(result.viewport);
+    m_viewportStack->removeWidget(CanvasWidget::of(result.viewport));
 
     m_viewports.removeAt(index);
     m_baseTitles.removeAt(index);
@@ -189,7 +190,7 @@ int TabManager::attachTab(DocumentViewport* viewport, const QString& title,
 
     QString displayTitle = modified ? (QStringLiteral("* ") + title) : title;
     int index = m_tabBar->addTab(displayTitle);
-    m_viewportStack->addWidget(viewport);
+    m_viewportStack->addWidget(CanvasWidget::of(viewport));
 
     m_viewports.append(viewport);
     m_baseTitles.append(title);

@@ -10,6 +10,7 @@
 
 #include "SyntheticInk.h"
 
+#include "../viewport/CanvasWidget.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../viewport/QPainterCanvasRenderer.h"
@@ -148,14 +149,14 @@ private:
         return median(costs);
     }
 
-    static std::unique_ptr<DocumentViewport> makeView(Document* doc, qreal zoom, QPointF pan)
+    static CanvasWidget::Owned makeView(Document* doc, qreal zoom, QPointF pan)
     {
-        auto view = std::make_unique<DocumentViewport>();
-        view->resize((QSizeF(kPixels) / view->devicePixelRatioF()).toSize());
+        auto view = CanvasWidget::createOwned();
+        CanvasWidget::of(view)->resize((QSizeF(kPixels) / view->devicePixelRatioF()).toSize());
         view->setDarkMode(false);
         view->setDocument(doc);
         view->m_showTileBoundaries = false;
-        view->grab();  // applies the initial zoom
+        CanvasWidget::of(view)->grab();  // applies the initial zoom
         view->m_camera.setZoom(zoom);
         view->m_camera.setPan(pan);
         return view;

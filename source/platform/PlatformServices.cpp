@@ -131,7 +131,7 @@ InputSystem::Fingers PlatformServices::fingers() const
     return {};
 }
 
-bool PlatformServices::fingerPositions(const QWidget&, QPointF&, QPointF&) const
+bool PlatformServices::fingerPositions(const CanvasHost&, QPointF&, QPointF&) const
 {
     return false;
 }

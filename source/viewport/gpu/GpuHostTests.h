@@ -11,6 +11,7 @@
 // window.
 // ============================================================================
 
+#include "../CanvasWidget.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
@@ -175,10 +176,10 @@ private:
         const WId id = handle->winId();
         SurfaceWatch watch(window.windowHandle());
 
-        auto* a = new DocumentViewport(tabs);
+        auto* a = CanvasWidget::create(tabs);
         a->setDarkMode(false);
         a->setDocument(docA.get());
-        auto* b = new DocumentViewport(tabs);
+        auto* b = CanvasWidget::create(tabs);
         b->setDarkMode(false);
         b->setDocument(docB.get());
         if (!a->m_surface || !b->m_surface) {
@@ -187,8 +188,8 @@ private:
         }
         const auto framesA = countFrames(*a);
         const auto framesB = countFrames(*b);
-        tabs->addWidget(a);
-        tabs->addWidget(b);
+        tabs->addWidget(CanvasWidget::of(a));
+        tabs->addWidget(CanvasWidget::of(b));
         pump(300);
         if (!a->m_surface) {
             check(false, "the surface renders (it fell back to the CPU)");
@@ -208,18 +209,18 @@ private:
         {
             // As a tab of the same window: with fractional scaling, a viewport
             // that was never shown has another device pixel ratio.
-            auto* cpu = new DocumentViewport(tabs);
+            auto* cpu = CanvasWidget::create(tabs);
             cpu->setDarkMode(false);
             cpu->setDocument(docA.get());
-            tabs->addWidget(cpu);
-            tabs->setCurrentWidget(cpu);
+            tabs->addWidget(CanvasWidget::of(cpu));
+            tabs->setCurrentWidget(CanvasWidget::of(cpu));
             pump();
             cpu->setZoomLevel(0.8);
             cpu->setPanOffset(QPointF(-100, 700));
-            check(!cpu->m_surface && samePicture(cpu->grab().toImage(), shown, *cpu),
+            check(!cpu->m_surface && samePicture(CanvasWidget::of(cpu)->grab().toImage(), shown, *cpu),
                   "the window shows the CPU renderer's picture");
-            tabs->setCurrentWidget(a);
-            delete cpu;
+            tabs->setCurrentWidget(CanvasWidget::of(a));
+            delete CanvasWidget::of(cpu);
         }
         qputenv("SPEEDYNOTE_RENDERER", "gpu");
 
@@ -239,21 +240,21 @@ private:
         check(*framesB == 0, "a hidden tab does not render");
 
         // ----- Input and stacking -----
-        check(!a->childAt(a->rect().center()), "input goes to the viewport, not the surface");
-        auto* overlay = new QWidget(a);
+        check(!CanvasWidget::of(a)->childAt(a->rect().center()), "input goes to the viewport, not the surface");
+        auto* overlay = new QWidget(CanvasWidget::of(a));
         overlay->setGeometry(20, 20, 60, 40);
         overlay->show();
-        check(a->childAt(30, 30) == overlay
-                  && a->children().indexOf(overlay)
-                         > a->children().indexOf(a->m_surface->widget()),
+        check(CanvasWidget::of(a)->childAt(30, 30) == overlay
+                  && CanvasWidget::of(a)->children().indexOf(overlay)
+                         > CanvasWidget::of(a)->children().indexOf(a->m_surface->widget()),
               "overlay widgets are above the surface");
         delete overlay;
 
         // ----- Other widgets repainting with the canvas -----
         // Qt would paint and upload everything under the canvas with them, seen
         // here by the neighbour being painted (FramePacer).
-        auto* moving = new Overlay(a, QRect(20, 20, 60, 40));
-        auto* still = new Overlay(a, QRect(200, 20, 60, 40));
+        auto* moving = new Overlay(CanvasWidget::of(a), QRect(20, 20, 60, 40));
+        auto* still = new Overlay(CanvasWidget::of(a), QRect(200, 20, 60, 40));
         a->setPanOffset(QPointF(-100, 0));
         pump(300);
         *framesA = moving->paints = still->paints = 0;
@@ -321,7 +322,7 @@ private:
                   && surfaceFrame(*a).size() == (QSizeF(a->size()) * a->devicePixelRatioF()).toSize(),
               "the surface follows a resize");
         *framesA = 0;
-        tabs->setCurrentWidget(b);
+        tabs->setCurrentWidget(CanvasWidget::of(b));
         pump();
         a->update();
         pump();
@@ -332,7 +333,7 @@ private:
         const QImage dark = surfaceFrame(*b);
         check(QColor(dark.pixel(1, dark.height() / 2)) == b->m_backgroundColor,
               "the canvas colour follows dark mode");
-        delete a;
+        delete CanvasWidget::of(a);
         pump(50);
         check(!surfaceFrame(*b).isNull(), "closing a tab leaves the other one working");
 
@@ -343,7 +344,7 @@ private:
         const QImage gpu = surfaceFrame(*b);
         b->m_surface->onFailed(QStringLiteral("a test"));
         pump();
-        check(!b->m_surface && samePicture(b->grab().toImage(), gpu, *b),
+        check(!b->m_surface && samePicture(CanvasWidget::of(b)->grab().toImage(), gpu, *b),
               "after a GPU failure the CPU renderer takes over");
 
         printf("       without prepareWindow, the first tab: %s\n",
@@ -396,10 +397,10 @@ private:
         pump();
         const QSurface::SurfaceType type = window.windowHandle()->surfaceType();
         SurfaceWatch watch(window.windowHandle());
-        auto* view = new DocumentViewport(tabs);
+        auto* view = CanvasWidget::create(tabs);
         view->setDocument(doc);
         const auto frames = countFrames(*view);
-        tabs->addWidget(view);
+        tabs->addWidget(CanvasWidget::of(view));
         pump(300);
         return QStringLiteral("%1 native surface events, surface type %2 -> %3, %4 GPU frames, "
                               "canvas on %5")
@@ -434,7 +435,7 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
         if (!view->m_surface) {
@@ -458,7 +459,7 @@ private:
             framesWithPaper += missing || ink.pendingLayers() > 0 ? 1 : 0;
             most = std::max(most, int(doc->loadedPageIndices().size()));
         };
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         const auto settle = [&] {
             QElapsedTimer t;
@@ -578,7 +579,7 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
         if (!view->m_surface) {
@@ -602,7 +603,7 @@ private:
                 uploaded += gpu.pdfUploaded();
             }
         };
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         pump(300);
         const auto settle = [&] {
@@ -696,7 +697,7 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
         if (!view->m_surface) {
@@ -716,7 +717,7 @@ private:
                 uploaded += gpu.picturesUploaded();
             }
         };
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         const auto settle = [&] {
             QElapsedTimer t;
@@ -779,10 +780,10 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         pump(300);
         view->setZoomLevel(0.8);
@@ -819,11 +820,11 @@ private:
         printf(" coasting\n");
         const std::unique_ptr<Document> doc = paperDocument();
         qputenv("SPEEDYNOTE_RENDERER", "gpu");
-        auto view = std::make_unique<DocumentViewport>();
-        CanvasSurface::prepareWindow(view.get());
-        view->resize(700, 600);
+        auto view = CanvasWidget::createOwned();
+        CanvasSurface::prepareWindow(CanvasWidget::of(view.get()));
+        CanvasWidget::of(view)->resize(700, 600);
         view->setDocument(doc.get());
-        view->show();
+        CanvasWidget::of(view)->show();
         pump(300);
         if (!view->m_surface) {
             check(false, "the viewport has a surface");
@@ -870,12 +871,12 @@ private:
 
         fling();
         pump(100);
-        view->hide();
+        CanvasWidget::of(view)->hide();
         check(!view->isGestureActive(), "it stops when the view is hidden");
         // Shown again at once, KWin can still have the last frame of a slow GPU, and
         // closes the connection ("xdg_surface must not have a buffer at creation")
         pump(300);
-        view->show();
+        CanvasWidget::of(view)->show();
         pump(300);
 
         fling();
@@ -904,8 +905,8 @@ private:
         window.resize(700, 600);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
-        layout->addWidget(view);
+        auto* view = CanvasWidget::create(&window);
+        layout->addWidget(CanvasWidget::of(view));
         view->setDocument(doc.get());
         window.show();
         pump(300);
@@ -918,7 +919,7 @@ private:
                 pump(8);
             }
             // The window, and a tab
-            QWidget* const hidden = i % 2 ? static_cast<QWidget*>(view) : &window;
+            QWidget* const hidden = i % 2 ? static_cast<QWidget*>(CanvasWidget::of(view)) : &window;
             hidden->hide();
             hidden->show();
             *frames = 0;
@@ -962,13 +963,13 @@ private:
         layout->setContentsMargins(0, 0, 0, 0);
         auto* tabs = new QStackedWidget(&window);
         layout->addWidget(tabs);
-        auto* view = new DocumentViewport(tabs);
+        auto* view = CanvasWidget::create(tabs);
         view->setDarkMode(false);
         view->setDocument(doc.get());
-        auto* second = new DocumentViewport(tabs);
+        auto* second = CanvasWidget::create(tabs);
         second->setDocument(other.get());
-        tabs->addWidget(view);
-        tabs->addWidget(second);
+        tabs->addWidget(CanvasWidget::of(view));
+        tabs->addWidget(CanvasWidget::of(second));
         window.show();
         pump(300);
         auto& gpu = static_cast<GpuCanvasRenderer&>(view->m_surface->renderer());
@@ -986,7 +987,7 @@ private:
             settle();
         }
         const qint64 before = held();
-        tabs->setCurrentWidget(second);
+        tabs->setCurrentWidget(CanvasWidget::of(second));
         pump();
         const qint64 hidden = held();
         printf("       %lld KB in front, %lld KB behind another tab\n", (long long)before / 1024,
@@ -998,7 +999,7 @@ private:
             draw(t);
             gaps += gpu.pendingLayers();
         };
-        tabs->setCurrentWidget(view);
+        tabs->setCurrentWidget(CanvasWidget::of(view));
         pump();
         check(gaps == 0 && gpu.strokesMeshedInFrames() == meshed,
               "which is there at once when it comes back");
@@ -1008,7 +1009,7 @@ private:
         pump(300);
         check(!view->m_surface && second->m_surface,
               "a canvas whose shaders the GPU refuses goes to the CPU");
-        const QImage cpu = view->grab().toImage();
+        const QImage cpu = CanvasWidget::of(view)->grab().toImage();
         const QPointF margin = view->documentToViewport(
             view->pagePosition(doc->pageCount() - 1) + QPointF(8, 60)) * view->devicePixelRatioF();
         check(cpu.rect().contains(margin.toPoint())
@@ -1054,10 +1055,10 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         pump(300);
         if (!view->m_surface) {
@@ -1195,10 +1196,10 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         pump(300);
         if (!view->m_surface) {
@@ -1363,10 +1364,10 @@ private:
         layout->setContentsMargins(0, 0, 0, 0);
         DocumentViewport* views[2];
         for (DocumentViewport*& view : views) {
-            view = new DocumentViewport(&window);
+            view = CanvasWidget::create(&window);
             view->setDarkMode(false);
             view->setDocument(doc.get());
-            layout->addWidget(view);
+            layout->addWidget(CanvasWidget::of(view));
         }
         window.show();
         pump(300);
@@ -1424,10 +1425,10 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         pump(300);
         if (!view->m_surface) {
@@ -1505,7 +1506,7 @@ private:
         view->m_surface->onFrame = draw;
         view->m_surface->onFailed(QStringLiteral("a test"));
         pump(300);
-        check(!view->m_surface && samePicture(view->grab().toImage(), gone, *view),
+        check(!view->m_surface && samePicture(CanvasWidget::of(view)->grab().toImage(), gone, *view),
               "after a GPU failure the CPU goes on with the stroke");
         pen(PointerEvent::Release, place(200) + QPointF(0, 200));
     }
@@ -1543,10 +1544,10 @@ private:
         CanvasSurface::prepareWindow(&window);
         auto* layout = new QVBoxLayout(&window);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto* view = new DocumentViewport(&window);
+        auto* view = CanvasWidget::create(&window);
         view->setDarkMode(false);
         view->setDocument(doc.get());
-        layout->addWidget(view);
+        layout->addWidget(CanvasWidget::of(view));
         window.show();
         pump(300);
         if (!view->m_surface) {
@@ -1858,10 +1859,10 @@ private:
         Document* docs[2] = {docA.get(), docB.get()};
         std::shared_ptr<int> frames[2];
         for (int i = 0; i < 2; ++i) {
-            view[i] = new DocumentViewport(panes);
+            view[i] = CanvasWidget::create(panes);
             view[i]->setDarkMode(false);
             view[i]->setDocument(docs[i]);
-            panes->addWidget(view[i]);
+            panes->addWidget(CanvasWidget::of(view[i]));
             frames[i] = countFrames(*view[i]);
         }
         window.show();
@@ -1896,7 +1897,7 @@ private:
               "the handle between them does not keep them busy");
 
         // ----- A scroll bar -----
-        auto* bar = new ViewportScrollBar(Qt::Vertical, ViewportScrollBar::DockEdge::Right, view[0]);
+        auto* bar = new ViewportScrollBar(Qt::Vertical, ViewportScrollBar::DockEdge::Right, CanvasWidget::of(view[0]));
         bar->setGeometry(100, 0, 16, 400);
         bar->show();
         bar->setHandleFraction(0.3);
@@ -1937,9 +1938,9 @@ private:
         other.show();
         pump();
         const QImage before = surfaceFrame(*view[1]);
-        view[1]->setParent(&other);
-        otherLayout->addWidget(view[1]);
-        view[1]->show();
+        CanvasWidget::of(view[1])->setParent(&other);
+        otherLayout->addWidget(CanvasWidget::of(view[1]));
+        CanvasWidget::of(view[1])->show();
         pump(400);
         *frames[0] = *frames[1] = 0;
         view[1]->update();
@@ -1959,14 +1960,14 @@ private:
               "hidden it does not render, shown again it does");
 
         // ----- Failure -----
-        auto* label = new Overlay(view[0], QRect(20, 20, 60, 40));
+        auto* label = new Overlay(CanvasWidget::of(view[0]), QRect(20, 20, 60, 40));
         pump();
         static_cast<GpuCanvasRenderer&>(view[0]->m_surface->renderer()).setFailed();
         view[0]->update();
         pump(300);
         label->paints = 0;
         pump();
-        const QImage cpu = view[0]->grab().toImage();
+        const QImage cpu = CanvasWidget::of(view[0])->grab().toImage();
         check(!view[0]->m_surface && view[1]->m_surface && at(cpu, QPointF(50, 40)) == label->colour,
               "after a failure Qt paints canvas and widgets, and the other canvas goes on");
     }
@@ -2083,7 +2084,8 @@ private:
         check(requestedCanvasBackend() == CanvasBackend::Cpu, "the default is the CPU");
         qputenv("SPEEDYNOTE_RENDERER", "nonsense");
         check(requestedCanvasBackend() == CanvasBackend::Cpu, "an unknown name falls back to it");
-        DocumentViewport view;
+        CanvasWidget viewWidget;
+        DocumentViewport& view = viewWidget.viewport();
         check(!view.m_surface && view.canvasRendererName().startsWith(QLatin1String("CPU")),
               "which creates no surface");
     }

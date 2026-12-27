@@ -341,8 +341,7 @@ void Actions::endHold()
 
 bool Actions::isWindowInUse() const
 {
-    return m_app && m_app->view() && QApplication::activeWindow() == m_app->view()->window()
-        && !QApplication::activeModalWidget() && !QApplication::activePopupWidget();
+    return m_app && m_app->view() && m_app->view()->host().canvasWindowActive();
 }
 
 QString Actions::heldBy(const QKeyEvent& event) const
@@ -426,7 +425,7 @@ bool Actions::eventFilter(QObject* watched, QEvent* event)
         endHold();  // the release goes to another app
         return false;
     case QEvent::WindowDeactivate:
-        if (m_letGo && m_app && (!m_app->view() || watched == m_app->view()->window())) {
+        if (m_letGo && m_app && (!m_app->view() || watched == m_app->view()->host().canvasWindow())) {
             endHold();
         }
         return false;

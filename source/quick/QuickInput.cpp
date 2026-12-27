@@ -1,0 +1,427 @@
+// ============================================================================
+// QuickInput - Implementation
+// ============================================================================
+
+#include "QuickInput.h"
+
+#include "CanvasItem.h"
+#include "QuickFrames.h"
+#include "../core/DocumentViewport.h"
+
+#include <QContextMenuEvent>
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QPointingDevice>
+#include <QQuickWindow>
+#include <QStyleHints>
+#include <QTabletEvent>
+#include <QTouchEvent>
+#include <QWheelEvent>
+
+#include <QtGui/private/qpointingdevice_p.h>
+#include <QtQuick/private/qquickitem_p.h>
+
+#include <QtQuick/private/qquickwindow_p.h>
+
+#include <algorithm>
+
+namespace {
+
+bool takesInput(const QQuickItem* item)
+{
+    return item->acceptedMouseButtons() != Qt::NoButton || item->acceptTouchEvents()
+        || QQuickItemPrivate::get(item)->hasPointerHandlers()
+        || item->property("solid").toBool();
+}
+
+/// The topmost of @p item and what is in it: null in @p found is the UI.
+bool lookAt(QQuickItem* item, const QPointF& scenePos, CanvasItem*& found)
+{
+    if (!item->isVisible() || item->opacity() <= 0.0) {
+        return false;
+    }
+    const bool inside = item->contains(item->mapFromScene(scenePos));
+    if (!inside && item->clip()) {
+        return false;
+    }
+    const QList<QQuickItem*> children = QQuickItemPrivate::get(item)->paintOrderChildItems();
+    int i = int(children.size()) - 1;
+    for (; i >= 0 && children.at(i)->z() >= 0; --i) {
+        if (lookAt(children.at(i), scenePos, found)) {
+            return true;
+        }
+    }
+    if (inside) {
+        if (auto* canvas = qobject_cast<CanvasItem*>(item)) {
+            found = canvas;
+            return true;
+        }
+        if (takesInput(item)) {
+            found = nullptr;
+            return true;
+        }
+    }
+    for (; i >= 0; --i) {
+        if (lookAt(children.at(i), scenePos, found)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QPointF in(const CanvasItem& canvas, const QPointF& scenePos) { return canvas.mapFromScene(scenePos); }
+
+} // namespace
+
+QuickInput* QuickInput::of(QQuickWindow* window)
+{
+    const QObjectList children = window->children();
+    for (QObject* child : children) {
+        if (auto* input = dynamic_cast<QuickInput*>(child)) {
+            return input;
+        }
+    }
+    return new QuickInput(window);
+}
+
+QuickInput::QuickInput(QQuickWindow* window)
+    : QObject(window)
+    , m_window(window)
+{
+    m_window->installEventFilter(this);
+}
+
+CanvasItem* QuickInput::canvasAt(const QPointF& scenePos) const
+{
+    CanvasItem* found = nullptr;
+    lookAt(m_window->contentItem(), scenePos, found);
+    return found;
+}
+
+/// Qt Quick may do with it what it wants, and shows it at once.
+bool QuickInput::toUi()
+{
+    QuickFrames::of(m_window)->request();
+    return false;
+}
+
+void QuickInput::hover(CanvasItem* canvas)
+{
+    if (m_under == canvas) {
+        return;
+    }
+    if (m_under) {
+        QEvent leave(QEvent::Leave);
+        m_under->viewport().hostEvent(&leave);
+    }
+    m_under = canvas;
+    if (m_under) {
+        QEvent enter(QEvent::Enter);
+        m_under->viewport().hostEvent(&enter);
+    }
+}
+
+bool QuickInput::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != m_window || m_passing) {
+        return false;
+    }
+    switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::MouseButtonRelease:
+            return mouse(static_cast<QMouseEvent*>(event));
+        case QEvent::TabletPress:
+        case QEvent::TabletMove:
+        case QEvent::TabletRelease:
+            return pen(static_cast<QTabletEvent*>(event));
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+            return touch(static_cast<QTouchEvent*>(event));
+        case QEvent::Leave:
+            hover(nullptr);
+            return false;
+        case QEvent::Wheel: {
+            const auto& wheel = *static_cast<QWheelEvent*>(event);
+            CanvasItem* canvas = canvasAt(wheel.position());
+            if (!canvas) {
+                return toUi();
+            }
+            QWheelEvent here(in(*canvas, wheel.position()), wheel.globalPosition(), wheel.pixelDelta(),
+                             wheel.angleDelta(), wheel.buttons(), wheel.modifiers(), wheel.phase(),
+                             wheel.inverted(), wheel.source(), wheel.pointingDevice());
+            here.setTimestamp(wheel.timestamp());
+            canvas->viewport().hostEvent(&here);
+            event->accept();
+            return true;
+        }
+        case QEvent::NativeGesture: {
+            const auto& pinch = *static_cast<QNativeGestureEvent*>(event);
+            CanvasItem* canvas = canvasAt(pinch.position());
+            if (!canvas) {
+                return toUi();
+            }
+            QNativeGestureEvent here(pinch.gestureType(), pinch.pointingDevice(), pinch.fingerCount(),
+                                     in(*canvas, pinch.position()), pinch.position(),
+                                     pinch.globalPosition(), pinch.value(), pinch.delta());
+            here.setTimestamp(pinch.timestamp());
+            if (!canvas->viewport().hostEvent(&here)) {
+                return false;
+            }
+            event->accept();
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+// ============================================================================
+// Mouse and pen
+// ============================================================================
+
+void QuickInput::send(CanvasItem& canvas, const QMouseEvent& event)
+{
+    QMouseEvent here(event.type(), in(canvas, event.position()), event.position(),
+                     event.globalPosition(), event.button(), event.buttons(), event.modifiers(),
+                     event.source(), event.pointingDevice());
+    here.setTimestamp(event.timestamp());
+    canvas.viewport().hostEvent(&here);
+}
+
+void QuickInput::press(CanvasItem& canvas)
+{
+    if (!canvas.hasActiveFocus()) {
+        canvas.focusCanvas();
+    }
+    emit canvas.pressed();
+}
+
+/// Qt makes this event from the click, but only if the window saw the click.
+void QuickInput::sendMenu(CanvasItem& canvas, const QMouseEvent& event)
+{
+    QContextMenuEvent menu(QContextMenuEvent::Mouse, in(canvas, event.position()).toPoint(),
+                           event.globalPosition().toPoint(), event.modifiers());
+    canvas.viewport().hostEvent(&menu);
+}
+
+bool QuickInput::mouse(QMouseEvent* event)
+{
+    const bool right = event->button() == Qt::RightButton;
+    const bool menuOnPress =
+        QGuiApplication::styleHints()->contextMenuTrigger() == Qt::ContextMenuTrigger::Press;
+    if (event->type() == QEvent::MouseMove) {
+        if (event->buttons() == Qt::NoButton) {
+            CanvasItem* canvas = canvasAt(event->position());
+            hover(canvas);
+            if (canvas) {
+                send(*canvas, *event);
+                return false;  // Qt Quick sets the cursor, and forgets which button it was on
+            }
+            return toUi();
+        }
+        if (!m_mouse) {
+            return toUi();
+        }
+        send(*m_mouse, *event);
+    } else if (event->type() == QEvent::MouseButtonRelease) {
+        if (!m_mouse) {
+            return toUi();
+        }
+        const QPointer<CanvasItem> canvas = m_mouse;
+        if (event->buttons() == Qt::NoButton) {
+            m_mouse = nullptr;
+        }
+        send(*canvas, *event);
+        if (canvas && right && !menuOnPress) {
+            sendMenu(*canvas, *event);
+        }
+    } else {
+        // Another button of a mouse that is already down goes where the first one went
+        if (!m_mouse && (event->buttons() & ~event->button()) == Qt::NoButton) {
+            m_mouse = canvasAt(event->position());
+        }
+        if (!m_mouse) {
+            return toUi();
+        }
+        const QPointer<CanvasItem> canvas = m_mouse;
+        hover(canvas);
+        press(*canvas);
+        if (canvas) {
+            send(*canvas, *event);
+        }
+        if (canvas && right && menuOnPress) {
+            sendMenu(*canvas, *event);
+        }
+    }
+    event->accept();
+    return true;
+}
+
+bool QuickInput::pen(QTabletEvent* event)
+{
+    const QPointF scenePos = event->position();
+    const bool hovers = event->type() == QEvent::TabletMove && event->buttons() == Qt::NoButton;
+    QPointer<CanvasItem> canvas = m_pen;
+    bool arrives = false;
+    if (hovers) {
+        canvas = canvasAt(scenePos);
+        arrives = canvas != m_under;
+        hover(canvas);
+    } else if (event->type() == QEvent::TabletPress && !m_pen) {
+        canvas = m_pen = canvasAt(scenePos);
+        if (canvas) {
+            hover(canvas);
+            press(*canvas);
+        }
+    } else if (event->type() == QEvent::TabletRelease && event->buttons() == Qt::NoButton) {
+        m_pen = nullptr;
+    }
+    if (!canvas) {
+        return toUi();
+    }
+    QTabletEvent here(event->type(), event->pointingDevice(), in(*canvas, scenePos),
+                      event->globalPosition(), event->pressure(), event->xTilt(), event->yTilt(),
+                      event->tangentialPressure(), event->rotation(), event->z(), event->modifiers(),
+                      event->button(), event->buttons());
+    here.setTimestamp(event->timestamp());
+    canvas->viewport().hostEvent(&here);
+    if (arrives) {
+        return false;  // as for the mouse; Qt makes a mouse event of it
+    }
+    if (hovers) {
+        QQuickWindowPrivate::get(m_window)->updateCursor(scenePos);
+    }
+    event->accept();
+    return true;
+}
+
+// ============================================================================
+// Fingers
+// ============================================================================
+
+/// Qt Quick (6.12) forgets to tell the handlers that only watch a finger, like
+/// TapHandler. A button would stay pressed, and its next tap would be lost.
+void QuickInput::letGo(const QTouchEvent& event)
+{
+    auto* device = const_cast<QPointingDevice*>(event.pointingDevice());
+    const auto points = QPointingDevicePrivate::get(device)->activePoints.values();
+    for (const QPointingDevicePrivate::EventPointData& point : points) {
+        for (const QPointer<QObject>& watcher : point.passiveGrabbers) {
+            if (watcher) {
+                emit device->grabChanged(watcher, QPointingDevice::CancelGrabPassive, &event, point.eventPoint);
+            }
+        }
+    }
+}
+
+bool QuickInput::touch(QTouchEvent* event)
+{
+    // QEventPoint::scenePosition() is the position on the screen here (6.12)
+    if (event->device() && event->device()->type() == QInputDevice::DeviceType::TouchPad) {
+        return false;
+    }
+    const bool cancelled = event->type() == QEvent::TouchCancel;
+    if (event->type() == QEvent::TouchBegin) {
+        m_fingers.clear();  // whose lifting was never reported
+        m_uiTouched = false;
+    }
+
+    // Who had fingers down before, and who gets which of these
+    QHash<CanvasItem*, int> before;
+    int uiBefore = 0;
+    for (const Finger& finger : std::as_const(m_fingers)) {
+        if (finger.canvas) {
+            ++before[finger.canvas];
+        }
+        uiBefore += finger.onUi;
+    }
+    QHash<CanvasItem*, TouchFrame> frames;
+    QList<QEventPoint> ui;
+    const QList<QEventPoint>& points = event->points();
+    for (const QEventPoint& point : points) {
+        if (point.state() == QEventPoint::Pressed || !m_fingers.contains(point.id())) {
+            CanvasItem* canvas = canvasAt(point.position());
+            m_fingers.insert(point.id(), {canvas, !canvas});
+        }
+        const Finger finger = m_fingers.value(point.id());
+        if (finger.onUi) {
+            ui.append(point);
+        } else if (finger.canvas) {
+            TouchFrame::State state = TouchFrame::Updated;
+            switch (point.state()) {
+                case QEventPoint::Pressed: state = TouchFrame::Pressed; break;
+                case QEventPoint::Stationary: state = TouchFrame::Stationary; break;
+                case QEventPoint::Released: state = TouchFrame::Released; break;
+                default: break;
+            }
+            frames[finger.canvas].points.append(
+                {point.id(), state, in(*finger.canvas, point.position()), point.pressure()});
+        }
+    }
+    if (cancelled) {
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            frames[it.key()];  // even if it names no points
+        }
+        m_fingers.clear();
+    }
+    for (const QEventPoint& point : points) {
+        if (point.state() == QEventPoint::Released) {
+            m_fingers.remove(point.id());
+        }
+    }
+
+    for (auto it = frames.begin(); it != frames.end(); ++it) {
+        CanvasItem* canvas = it.key();
+        TouchFrame& frame = it.value();
+        const auto lifted = [](const TouchFrame::Point& p) { return p.state == TouchFrame::Released; };
+        const bool over = std::all_of(frame.points.cbegin(), frame.points.cend(), lifted);
+        const bool begins = !before.value(canvas);
+        frame.kind = cancelled ? TouchFrame::Cancel
+                     : begins  ? TouchFrame::Begin
+                     : over    ? TouchFrame::End
+                               : TouchFrame::Update;
+        frame.stamp = qint64(event->timestamp());
+        frame.elsewhere = int(std::count_if(m_fingers.cbegin(), m_fingers.cend(), [canvas](const Finger& f) {
+            return f.canvas != canvas;
+        }));
+        if (begins) {
+            press(*canvas);
+        }
+        canvas->viewport().touch(frame);
+    }
+
+    if (cancelled) {
+        letGo(*event);
+        return std::exchange(m_uiTouched, false) ? toUi() : true;
+    }
+    if (ui.isEmpty()) {
+        event->accept();
+        return true;
+    }
+    if (frames.isEmpty()) {
+        m_uiTouched = uiBefore > 0 || !ui.isEmpty();
+        return toUi();
+    }
+    // Some of each: Qt Quick gets an event with its own only
+    const bool over = std::all_of(ui.cbegin(), ui.cend(), [](const QEventPoint& p) {
+        return p.state() == QEventPoint::Released;
+    });
+    const QEvent::Type type = uiBefore == 0 ? QEvent::TouchBegin
+                              : over         ? QEvent::TouchEnd
+                                             : QEvent::TouchUpdate;
+    QTouchEvent rest(type, event->pointingDevice(), event->modifiers(), ui);
+    rest.setTimestamp(event->timestamp());
+    m_uiTouched = !over;
+    m_passing = true;
+    QCoreApplication::sendEvent(m_window, &rest);
+    m_passing = false;
+    QuickFrames::of(m_window)->request();
+    event->accept();
+    return true;
+}

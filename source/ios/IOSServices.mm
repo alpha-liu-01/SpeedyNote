@@ -9,6 +9,7 @@
 #include "SnbxPickerIOS.h"
 #include "../platform/MobileDialogFilter.h"
 #include "../platform/PlatformServices.h"
+#include "../viewport/CanvasHost.h"
 
 #include <QApplication>
 #include <QTimer>
@@ -103,13 +104,13 @@ public:
         return now;
     }
 
-    bool fingerPositions(const QWidget& view, QPointF& first, QPointF& second) const override
+    bool fingerPositions(const CanvasHost& canvas, QPointF& first, QPointF& second) const override
     {
         if (!IOSTouchTracker::getNativeTouchPositions(first, second)) {
             return false;
         }
-        first = view.mapFromGlobal(first);
-        second = view.mapFromGlobal(second);
+        first = canvas.canvasFromGlobal(first);
+        second = canvas.canvasFromGlobal(second);
         return true;
     }
 

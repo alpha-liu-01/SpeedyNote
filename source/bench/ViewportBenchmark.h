@@ -63,6 +63,8 @@ int runScaling(const QString& outDir, const QString& label);
 /// be at that moment.
 /// "lag" (Windows only, where the rest can't tell when a frame is shown) watches the
 /// screen itself: how long a jump of a moving page takes to get there.
+/// SPEEDYNOTE_CANVAS_QUICK=1 shows the canvas in Qt Quick instead of a widget. There
+/// "launcher", "sheet" and "tray" move some UI as well (BenchUi.qml).
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland
 /// wp_presentation feedback (whether and when the compositor displayed each
@@ -70,6 +72,11 @@ int runScaling(const QString& outDir, const QString& label);
 /// latency (of the oldest input that a shown frame is the first to show), and CPU ms per shown frame for the app, its GUI thread and the
 /// compositor. Writes pan.json and summary.md.
 int runPan(const QString& specs, const QString& outDir, const QString& label);
+
+/// --bench-live: a notebook to write in and to move by hand, until the window is closed
+/// or for SPEEDYNOTE_BENCH_SECONDS. Says how long the first frame took, and the memory.
+/// SPEEDYNOTE_BENCH_BLOCK=<y>: only a red block at the left, that far down (device px).
+int runLive();
 
 #ifdef SPEEDYNOTE_GPU_CANVAS
 /// R3.5: what ink costs each renderer, without a compositor or vsync.

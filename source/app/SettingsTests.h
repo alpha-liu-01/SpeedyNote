@@ -8,6 +8,7 @@
 // They use files of their own, never the user's settings.
 // ============================================================================
 
+#include "../viewport/CanvasWidget.h"
 #include "Settings.h"
 #include "ToolState.h"
 #include "../core/Document.h"
@@ -519,9 +520,12 @@ private:
     {
         const SettingsFile file;
         const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("ToolState"));
-        DocumentViewport left;
-        DocumentViewport right;
-        DocumentViewport apart;
+        CanvasWidget leftWidget;
+        DocumentViewport& left = leftWidget.viewport();
+        CanvasWidget rightWidget;
+        DocumentViewport& right = rightWidget.viewport();
+        CanvasWidget apartWidget;
+        DocumentViewport& apart = apartWidget.viewport();
         const QColor plain = apart.penColor();
         for (DocumentViewport* view : {&left, &right}) {
             view->followTools();

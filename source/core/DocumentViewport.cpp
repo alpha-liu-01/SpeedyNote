@@ -24,7 +24,6 @@
 #include "../viewport/tools/ObjectGeometry.h"
 #include "DarkModeUtils.h"
 // Note: ShortcutManager.h no longer needed here - all shortcuts handled by MainWindow
-#include "../ui/MenuPopup.h"
 #include "../layers/VectorLayer.h"
 #include "../pdf/PdfProvider.h"     // Use abstract interface, not concrete impl
 #include "../objects/ImageObject.h"
@@ -32,11 +31,10 @@
 #include "../objects/OcrTextObject.h"  // Phase 1D: OCR text object deletion
 #include "../objects/TextBoxObject.h"
 #include "../ui/banners/MissingPdfBanner.h"  // Phase R.3: Missing PDF notification
-#include "../ui/widgets/ActionBarButton.h"
 
-#include <QPaintEvent>
 #include <QPainter>
 #include <QRegion>
+#include <QPixmap>
 #include <QResizeEvent>
 #include <QMouseEvent>
 #include <QContextMenuEvent>
@@ -48,6 +46,7 @@
 #include <cmath>      // For std::floor, std::ceil
 #include <algorithm>  // For std::remove_if
 #include <limits>
+#include <utility>
 #include <cstdlib>    // For std::abort
 #include <climits>    // For INT_MIN (Phase O3.5.5: affinity filtering)
 #include <set>        // For touched-container tracking (Phase M.9)
@@ -64,18 +63,17 @@
 #include <QDropEvent>
 #include "PageTransferMime.h"
 
-#include <QMenu>
-#include "../ui/ThemeColors.h"
 
 // ===== Constructor & Destructor =====
 
-DocumentViewport::DocumentViewport(QWidget* parent)
-    : QWidget(parent)
+DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
+    : QObject(parent)
+    , m_host(host)
 {
-    // R1: the camera reads the widget's size on demand, so it is never stale
+    // R1: the camera reads the host's size on demand, so it is never stale
     // (a hidden widget's size changes without a resize event until shown).
     m_camera.setViewportSizeSource([this] { return QSizeF(size()); });
-    // R1 Phase 3: paintEvent builds a CanvasScene, this draws it
+    // R1 Phase 3: renderFrame() builds a CanvasScene, this draws it
     m_renderer = std::make_unique<QPainterCanvasRenderer>();
     // R1 Phases 4-6: tool controllers, and the text box and link controllers
     m_panTool = std::make_unique<PanController>(services());
@@ -90,38 +88,8 @@ DocumentViewport::DocumentViewport(QWidget* parent)
     m_highlighter = std::make_unique<HighlighterController>(services(), objectHost(),
                                                             *m_objectTool, *m_links);
     // Space below the last page for the add-page button (see addPageBandHeight()).
-    m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + ActionBarButton::BUTTON_SIZE);
+    m_camera.setTrailingBandPixels(2 * ADD_PAGE_BUTTON_GAP + CanvasHost::kAddPageButtonSize);
 
-    // Enable mouse tracking for hover effects (future)
-    setMouseTracking(true);
-    
-    // Accept tablet events
-    setAttribute(Qt::WA_TabletTracking, true);
-    
-    // Enable touch events for touch gesture support (pan, zoom)
-    // Note: Touch-synthesized mouse events are still rejected in mouse handlers
-    // to prevent touch from triggering drawing (drawing is stylus/mouse only)
-    setAttribute(Qt::WA_AcceptTouchEvents, true);
-    
-    // Plan D2: accept cross-document page-transfer drops onto the canvas.
-    setAcceptDrops(true);
-    
-    // Set focus policy for keyboard shortcuts
-    setFocusPolicy(Qt::StrongFocus);
-    
-    // This widget is a drawing canvas, not a text input field.
-    // Explicitly disable input method so that setFocus() on Android doesn't
-    // ping the InputMethodManager (which adds ~50-100ms latency on slow devices).
-    setAttribute(Qt::WA_InputMethodEnabled, false);
-    
-    // Performance: we paint the entire widget ourselves (background + pages), so tell Qt
-    // not to auto-erase before paintEvent. This eliminates a redundant full-screen fill
-    // per frame, which matters on Android where each pixel write goes through an extra
-    // buffer copy to the Surface.
-    setAttribute(Qt::WA_OpaquePaintEvent, true);
-    setAttribute(Qt::WA_NoSystemBackground, true);
-    setAutoFillBackground(false);
-    
     // R2: PDF tiles are rendered and cached app-wide; repaint when ours arrive.
     connect(&PdfTileCache::instance(), &PdfTileCache::tilesReady,
             this, &DocumentViewport::onPdfTilesReady);
@@ -131,14 +99,14 @@ DocumentViewport::DocumentViewport(QWidget* parent)
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
-        updateAddPageButtonGeometry();
+        updateAddPageButton();
     });
     connect(this, &DocumentViewport::panChanged, this,
             [this]() {
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
-        updateAddPageButtonGeometry();
+        updateAddPageButton();
     });
     connect(this, &DocumentViewport::objectSelectionChanged,
             this, [this]() { m_textBoxes->syncTextBoxFormatBar(); });
@@ -213,11 +181,7 @@ DocumentViewport::DocumentViewport(QWidget* parent)
 DocumentViewport::~DocumentViewport()
 {
     // First: its frame callback uses everything below.
-    if (m_surface) {
-        QWidget* surface = m_surface->widget();
-        m_surface = nullptr;
-        delete surface;
-    }
+    delete std::exchange(m_surface, nullptr);
 
     m_textBoxes->closeTextBoxFormatPopups(true);
     m_links->closeLinkObjectBarPopups(true);
@@ -445,7 +409,7 @@ void DocumentViewport::setDocument(Document* doc)
     m_links->syncLinkObjectBar();
     // Paged and edgeless documents disagree about whether the button exists at
     // all, so a document swap has to re-decide rather than just reposition.
-    syncAddPageButton();
+    updateAddPageButton();
 }
 
 // ===== PDF source warning banner =====
@@ -542,7 +506,7 @@ void DocumentViewport::setChangedElsewhere(bool changed)
 void DocumentViewport::readOnlyChanged()
 {
     m_readOnlyDismissed = false;
-    syncAddPageButton();
+    updateAddPageButton();
     refreshCursor();
     emit pdfWarningChanged();
     emit topBannerReserveChanged();
@@ -593,10 +557,7 @@ void DocumentViewport::setDarkMode(bool dark)
     // Unified gray colors: dark #4d4d4d (secondary), light #D0D0D0 (secondary)
     m_backgroundColor = dark ? QColor(0x4d, 0x4d, 0x4d) : QColor(0xD0, 0xD0, 0xD0);
     
-    // Update palette for auto-fill background
-    QPalette pal = palette();
-    pal.setColor(QPalette::Window, m_backgroundColor);
-    setPalette(pal);
+    m_host.setCanvasColor(m_backgroundColor);
     
     // PDF dark mode depends on overall dark mode. The tile style changes, so
     // new tiles are requested; old-style tiles stand in until they arrive.
@@ -606,9 +567,7 @@ void DocumentViewport::setDarkMode(bool dark)
 
     m_textBoxes->setDarkMode(dark);
     m_links->setDarkMode(dark);
-    if (m_addPageButton)
-        m_addPageButton->setDarkMode(dark);
-    updateAddPageButtonGeometry();
+    updateAddPageButton();
 
     // Trigger repaint
     update();
@@ -681,7 +640,7 @@ void DocumentViewport::setLayoutMode(LayoutMode mode)
     clampPanOffset();
     // The button anchors to the last row, which is a different shape and place
     // in the other layout mode.
-    updateAddPageButtonGeometry();
+    updateAddPageButton();
     update();
     emitScrollFractions();
 }
@@ -740,7 +699,7 @@ void DocumentViewport::notifyDocumentStructureChanged(int firstChangedPage)
     
     // The last page moved, and the count may have crossed zero in either
     // direction, so re-decide rather than just reposition.
-    syncAddPageButton();
+    updateAddPageButton();
     
     // Trigger repaint to show new/removed pages
     update();
@@ -1741,57 +1700,24 @@ QRectF DocumentViewport::lastRowRect() const
     return row;
 }
 
-void DocumentViewport::ensureAddPageButton()
-{
-    if (m_addPageButton)
-        return;
-
-    m_addPageButton = new ActionBarButton(this);
-    m_addPageButton->setIconName(QStringLiteral("addtab"));
-    // Same string as PagePanelActionBar's button, so the two share a translation.
-    m_addPageButton->setToolTip(tr("Add Page at End"));
-    m_addPageButton->setDarkMode(m_isDarkMode);
-    m_addPageButton->hide();
-
-    connect(m_addPageButton, &ActionBarButton::clicked,
-            this, &DocumentViewport::addPageRequested);
-}
-
-void DocumentViewport::syncAddPageButton()
+void DocumentViewport::updateAddPageButton()
 {
     // Same predicate as the reserved band, so the button never appears without
     // room to scroll to it and the band is never reserved for nothing.
-    if (addPageBandHeight() <= 0.0 || isReadOnly()) {
-        if (m_addPageButton)
-            m_addPageButton->hide();
-        return;
-    }
-
-    ensureAddPageButton();
-    m_addPageButton->show();
-    updateAddPageButtonGeometry();
-    m_addPageButton->raise();
-}
-
-void DocumentViewport::updateAddPageButtonGeometry()
-{
-    if (!m_addPageButton || m_addPageButton->isHidden())
-        return;
-
-    const QRectF row = lastRowRect();
+    const QRectF row = addPageBandHeight() > 0.0 && !isReadOnly() ? lastRowRect() : QRectF();
     if (row.isEmpty()) {
-        m_addPageButton->hide();
+        m_host.setAddPageButton(QRect(), m_isDarkMode);
         return;
     }
 
     // Deliberately not clamped into the viewport the way placeFloatingBar()
     // clamps the object bars: this button belongs to the document's end and
-    // should scroll away with it. Qt clips it to the viewport on its own.
+    // should scroll away with it.
     const QPointF anchor = documentToViewport(QPointF(row.center().x(), row.bottom()));
-    const int size = ActionBarButton::BUTTON_SIZE;
-    m_addPageButton->setGeometry(qRound(anchor.x()) - size / 2,
-                                 qRound(anchor.y()) + ADD_PAGE_BUTTON_GAP,
-                                 size, size);
+    const int size = CanvasHost::kAddPageButtonSize;
+    m_host.setAddPageButton(QRect(qRound(anchor.x()) - size / 2,
+                                  qRound(anchor.y()) + ADD_PAGE_BUTTON_GAP,
+                                  size, size), m_isDarkMode);
 }
 
 // ===== Object Resize (Phase O3.1) =====
@@ -1806,18 +1732,113 @@ QVector<int> DocumentViewport::visiblePages() const
     return m_camera.visiblePages();
 }
 
-// ===== Qt Event Overrides =====
+// ===== The host =====
 
-void DocumentViewport::paintEvent(QPaintEvent* event)
+QSize DocumentViewport::size() const { return m_host.canvasSize(); }
+qreal DocumentViewport::devicePixelRatioF() const { return m_host.canvasDpr(); }
+bool DocumentViewport::isVisible() const { return m_host.canvasVisible(); }
+bool DocumentViewport::hasFocus() const { return m_host.canvasHasFocus(); }
+void DocumentViewport::setFocus() { m_host.focusCanvas(); }
+
+bool DocumentViewport::hostEvent(QEvent* event)
 {
-    if (m_surface) {
-        // The surface covers this widget and draws the canvas. Anything Qt
-        // still asks for (a resize the surface has not caught up with) gets
-        // the background colour.
-        QPainter(this).fillRect(event->rect(), m_backgroundColor);
-        return;
+    switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonDblClick:
+            m_input.mousePress(static_cast<QMouseEvent*>(event));
+            return true;
+        case QEvent::MouseMove:
+            m_input.mouseMove(static_cast<QMouseEvent*>(event));
+            return true;
+        case QEvent::MouseButtonRelease:
+            m_input.mouseRelease(static_cast<QMouseEvent*>(event));
+            return true;
+        case QEvent::TabletPress:
+        case QEvent::TabletMove:
+        case QEvent::TabletRelease:
+            m_input.tablet(static_cast<QTabletEvent*>(event));
+            return true;
+        case QEvent::Wheel:
+            m_input.wheel(static_cast<QWheelEvent*>(event));
+            return true;
+        // Of the keys only those that move the view. The shortcuts are the window's.
+        case QEvent::KeyPress:
+            return m_input.keyPress(static_cast<QKeyEvent*>(event));
+        case QEvent::KeyRelease:
+            return m_input.keyRelease(static_cast<QKeyEvent*>(event));
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+        case QEvent::NativeGesture:
+            return m_input.gestureEvent(event);
+
+        case QEvent::Enter:
+            m_pointerInViewport = true;
+            return true;
+        case QEvent::Leave:
+            m_pointerInViewport = false;
+            m_eraserTool->pointerLeft();
+            return true;
+        case QEvent::TabletEnterProximity:
+            m_pointerInViewport = true;
+            return true;
+        case QEvent::TabletLeaveProximity:
+            m_pointerInViewport = false;
+            m_tabletHoverTimer->stop();  // no need to wait for it
+            m_eraserTool->pointerLeft();
+            return true;
+
+        case QEvent::FocusIn:
+            if (m_session) {
+                m_session->setActiveView(this);
+            }
+            return false;
+        case QEvent::FocusOut:
+            focusLost();
+            return true;
+        case QEvent::Show:
+            shown();
+            return true;
+        case QEvent::Hide:
+            hidden();
+            return true;
+        case QEvent::Resize:
+            resized(static_cast<QResizeEvent*>(event)->oldSize());
+            return true;
+        case QEvent::ScreenChangeInternal:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        case QEvent::DevicePixelRatioChange:
+#endif
+            // R2 Task 4.4: a screen with another DPR. Paint already uses the live
+            // DPR (new tile scale, old tiles as placeholders); keep the tile budget
+            // in step too, since no resize may follow.
+            tellTileCacheSize();
+            update();
+            return false;
+
+        case QEvent::ContextMenu:
+            return contextMenu(static_cast<QContextMenuEvent*>(event));
+        case QEvent::DragEnter:
+            dragEnter(static_cast<QDragEnterEvent*>(event));
+            return true;
+        case QEvent::DragMove:
+            dragMove(static_cast<QDragMoveEvent*>(event));
+            return true;
+        case QEvent::DragLeave:
+            dragLeave();
+            return true;
+        case QEvent::Drop:
+            drop(static_cast<QDropEvent*>(event));
+            return true;
+        default:
+            return false;
     }
-    renderFrame(*m_renderer, RenderTarget::forPaintDevice(this), event->rect());
+}
+
+void DocumentViewport::paint(QPaintDevice* device, const QRect& dirtyRect)
+{
+    renderFrame(*m_renderer, RenderTarget::forPaintDevice(device), dirtyRect);
     coastOn();
 }
 
@@ -1868,7 +1889,7 @@ const CanvasRenderer& DocumentViewport::activeRenderer() const
 
 void DocumentViewport::createCanvasSurface()
 {
-    m_surface = CanvasSurface::create(requestedCanvasBackend(), this);
+    m_surface = m_host.createCanvasSurface();
     if (!m_surface) {
         if (qEnvironmentVariableIsEmpty("SPEEDYNOTE_RENDERER")) {
             m_whyCpu = CanvasChoice::current().reason;
@@ -1900,9 +1921,7 @@ void DocumentViewport::createCanvasSurface()
             m_whyCpu = why;
             qWarning().noquote() << "DocumentViewport: the GPU canvas failed (" + why
                                         + "); using the CPU renderer";
-            QWidget* surface = m_surface->widget();
-            m_surface = nullptr;
-            delete surface;
+            delete std::exchange(m_surface, nullptr);
             m_loader.reset();
             m_residency.setUsesStrokeCaches(true);
             enforceMinZoom();  // this one can't be zoomed out as far
@@ -1925,7 +1944,7 @@ void DocumentViewport::update()
     if (m_surface) {
         m_surface->requestFrame();
     } else {
-        QWidget::update();
+        m_host.requestPaint(rect());
     }
 }
 
@@ -1934,7 +1953,7 @@ void DocumentViewport::update(const QRect& viewportRect)
     if (m_surface) {
         m_surface->requestFrame();
     } else {
-        QWidget::update(viewportRect);
+        m_host.requestPaint(viewportRect);
     }
 }
 
@@ -1943,7 +1962,7 @@ void DocumentViewport::update(const QRegion& viewportRegion)
     if (m_surface) {
         m_surface->requestFrame();
     } else {
-        QWidget::update(viewportRegion);
+        m_host.requestPaint(viewportRegion);
     }
 }
 
@@ -1977,7 +1996,7 @@ static bool acceptablePageTransfer(const QMimeData* mime, const Document* destDo
     return true;
 }
 
-void DocumentViewport::dragEnterEvent(QDragEnterEvent* event)
+void DocumentViewport::dragEnter(QDragEnterEvent* event)
 {
     if (!isReadOnly() && acceptablePageTransfer(event->mimeData(), m_document)) {
         m_dropIndicatorActive = true;
@@ -1989,7 +2008,7 @@ void DocumentViewport::dragEnterEvent(QDragEnterEvent* event)
     event->ignore();
 }
 
-void DocumentViewport::dragMoveEvent(QDragMoveEvent* event)
+void DocumentViewport::dragMove(QDragMoveEvent* event)
 {
     if (!acceptablePageTransfer(event->mimeData(), m_document)) {
         event->ignore();
@@ -2004,9 +2023,8 @@ void DocumentViewport::dragMoveEvent(QDragMoveEvent* event)
     update();
 }
 
-void DocumentViewport::dragLeaveEvent(QDragLeaveEvent* event)
+void DocumentViewport::dragLeave()
 {
-    Q_UNUSED(event);
     if (m_dropIndicatorActive) {
         m_dropIndicatorActive = false;
         m_dropInsertIndex = -1;
@@ -2015,7 +2033,7 @@ void DocumentViewport::dragLeaveEvent(QDragLeaveEvent* event)
     }
 }
 
-void DocumentViewport::dropEvent(QDropEvent* event)
+void DocumentViewport::drop(QDropEvent* event)
 {
     QString token;
     QStringList uuids;
@@ -2163,17 +2181,17 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
     return qBound(0, rightIdx + 1, pageCount);
 }
 
-void DocumentViewport::resizeEvent(QResizeEvent* event)
+/// The PDF tile budget scales with the largest viewport (Q2.2).
+void DocumentViewport::tellTileCacheSize()
 {
-    QWidget::resizeEvent(event);
-    if (m_surface) {
-        m_surface->widget()->setGeometry(rect());
-    }
-
-    // The PDF tile budget scales with the largest viewport (Q2.2).
     const qreal dpr = devicePixelRatioF();
     PdfTileCache::instance().setViewportSize(
         pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
+}
+
+void DocumentViewport::resized(const QSize& oldSize)
+{
+    tellTileCacheSize();
     
     // End any gesture if active (cached frame size no longer matches)
     if (m_gesture.isActive()) {
@@ -2187,7 +2205,7 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     // Keep the same document point at viewport center after resize
     // This ensures content doesn't jump around during window resize or rotation
     
-    if (!m_document || event->oldSize().isEmpty()) {
+    if (!m_document || oldSize.isEmpty()) {
         // No document or first resize
         
         // BUG FIX: If edgeless position restore is pending (showEvent couldn't do it
@@ -2202,7 +2220,7 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
-        updateAddPageButtonGeometry();
+        updateAddPageButton();
         update();
         emitScrollFractions();
         return;
@@ -2210,7 +2228,7 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     
     // Keep the document point that was at the old centre at the new centre
     // (the camera clamps to the new bounds).
-    m_camera.keepCenterAcrossResize(QSizeF(event->oldSize()));
+    m_camera.keepCenterAcrossResize(QSizeF(oldSize));
     if (m_surface) {
         enforceMinZoom();  // a larger view would show more tiles
     }
@@ -2240,27 +2258,12 @@ void DocumentViewport::resizeEvent(QResizeEvent* event)
     m_textBoxes->updateInlineTextEditorGeometry();
     m_textBoxes->updateTextBoxFormatBarGeometry();
     m_links->updateLinkObjectBarGeometry();
-    updateAddPageButtonGeometry();
+    updateAddPageButton();
 }
 
 // ===== Qt input events =====
-// Normalisation and routing live in InputRouter (R1 Phase 2). The overrides
-// delegate; the hooks below are the tool-specific parts the router asks for.
-
-void DocumentViewport::mousePressEvent(QMouseEvent* event)
-{
-    m_input.mousePress(event);
-}
-
-void DocumentViewport::mouseMoveEvent(QMouseEvent* event)
-{
-    m_input.mouseMove(event);
-}
-
-void DocumentViewport::mouseReleaseEvent(QMouseEvent* event)
-{
-    m_input.mouseRelease(event);
-}
+// Normalisation and routing live in InputRouter (R1 Phase 2), see hostEvent().
+// The hooks below are the tool-specific parts the router asks for.
 
 void DocumentViewport::dismissEditorsForCanvasPress()
 {
@@ -2326,7 +2329,7 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
     if (offPageHover != m_offPageHoverCursor) {
         m_offPageHoverCursor = offPageHover;
         if (offPageHover) {
-            setCursor(Qt::OpenHandCursor);
+            m_host.setCanvasCursor(Qt::OpenHandCursor);
         } else {
             refreshCursor();
         }
@@ -2357,165 +2360,87 @@ void DocumentViewport::onTabletHover(QPointF viewportPos, bool eraserEnd)
     m_eraserTool->stylusHover(viewportPos, eraserEnd);
 }
 
-void DocumentViewport::contextMenuEvent(QContextMenuEvent* event)
+bool DocumentViewport::contextMenu(QContextMenuEvent* event)
 {
     if (m_textBoxes->contextMenuTargetsInlineEditor()) {
         m_textBoxes->clearContextMenuTargetsInlineEditor();
         if (m_textBoxes->showEditorContextMenu(event->globalPos())) {
             event->accept();
-            return;
+            return true;
         }
     }
 
-    // Right-clicking an overlay child is not a request for canvas actions.
+    // Right-clicking something on the canvas is not a request for canvas actions.
     // Unlike the pointer handlers this needs no gesture check: a menu request
     // is never part of one.
-    if (pointerOverViewportWidget(event->pos())) {
+    if (m_host.uiAt(event->pos())) {
         event->ignore();
-        return;
+        return true;
     }
 
     if (controllerFor(m_currentTool)->contextMenu(event->pos(), event->globalPos())) {
         event->accept();
-        return;
+        return true;
     }
-    QWidget::contextMenuEvent(event);
+    return false;
 }
 
 void DocumentViewport::showObjectContextMenu(const QPoint& globalPos)
 {
-    QMenu menu(this);
-    ThemeColors::styleMenu(&menu, m_isDarkMode);
-    populateObjectContextMenu(menu);
-    execMenuAt(menu, globalPos);
+    m_host.showMenu(objectContextMenu(), globalPos, m_isDarkMode);
 }
 
-void DocumentViewport::populateObjectContextMenu(QMenu& menu)
+CanvasMenu DocumentViewport::objectContextMenu()
 {
+    // Copy and Delete go through the policy functions rather than straight to
+    // the object clipboard, so this menu, the action bar and Ctrl+C / Delete
+    // cannot disagree about what the selection means.
+    const auto copy = [this] { handleCopyAction(); };
+    const auto remove = [this] { handleDeleteAction(); };
+    CanvasMenu menu;
+
     // A link object's copyable content is its text, and its slots mean nothing
     // at a second location, so it gets its own menu rather than the object
     // clipboard one. Same reasoning as the action bar's Copy.
     if (LinkObject* link = m_links->selectedLinkForBar()) {
-        QAction* copyTextAction = menu.addAction(tr("Copy Text"));
         // Copying an annotation with no description is a silent no-op, which is
         // worse to click than a greyed entry.
-        copyTextAction->setEnabled(!link->description.isEmpty());
-        connect(copyTextAction, &QAction::triggered,
-                this, &DocumentViewport::handleCopyAction);
-
+        menu.add(tr("Copy Text"), copy, !link->description.isEmpty());
         menu.addSeparator();
-
-        QAction* deleteLinkAction = menu.addAction(tr("Delete"));
-        connect(deleteLinkAction, &QAction::triggered,
-                this, &DocumentViewport::handleDeleteAction);
-        return;
+        menu.add(tr("Delete"), remove);
+        return menu;
     }
 
-    const bool hasSelection = !m_objectTool->selectedObjects().isEmpty();
-
-    // Copy and Delete go through the policy functions rather than straight to
-    // the object clipboard, so this menu, the action bar and Ctrl+C / Delete
-    // cannot disagree about what the selection means.
-    QAction* cutAction = menu.addAction(tr("Cut"));
-    cutAction->setEnabled(hasSelection);
-    connect(cutAction, &QAction::triggered, this, [this]() {
-        handleCopyAction();
-        handleDeleteAction();
-    });
-
-    QAction* copyAction = menu.addAction(tr("Copy"));
-    copyAction->setEnabled(hasSelection);
-    connect(copyAction, &QAction::triggered,
-            this, &DocumentViewport::handleCopyAction);
-
-    QAction* pasteAction = menu.addAction(tr("Paste"));
-    connect(pasteAction, &QAction::triggered,
-            this, &DocumentViewport::pasteForObjectSelect);
-
+    const QList<InsertedObject*>& selected = m_objectTool->selectedObjects();
+    menu.add(tr("Cut"), [copy, remove] { copy(); remove(); }, !selected.isEmpty());
+    menu.add(tr("Copy"), copy, !selected.isEmpty());
+    menu.add(tr("Paste"), [this] { pasteForObjectSelect(); });
     menu.addSeparator();
-
-    if (m_objectTool->selectedObjects().size() == 1
-        && m_objectTool->selectedObjects().first()->type() == QLatin1String("textbox")) {
-        const QString textBoxId = m_objectTool->selectedObjects().first()->id;
-        QAction* editAction = menu.addAction(tr("Edit Text"));
-        connect(editAction, &QAction::triggered, this, [this, textBoxId]() {
-            InsertedObject* object = objectById(textBoxId);
+    if (selected.size() == 1 && selected.first()->type() == QLatin1String("textbox")) {
+        menu.add(tr("Edit Text"), [this, id = selected.first()->id] {
+            InsertedObject* object = objectById(id);
             if (object && object->type() == QLatin1String("textbox"))
                 m_textBoxes->startInlineTextEdit(static_cast<TextBoxObject*>(object), false);
         });
         menu.addSeparator();
     }
-
-    QAction* deleteAction = menu.addAction(tr("Delete"));
-    deleteAction->setEnabled(hasSelection);
-    connect(deleteAction, &QAction::triggered,
-            this, &DocumentViewport::handleDeleteAction);
+    menu.add(tr("Delete"), remove, !selected.isEmpty());
+    return menu;
 }
 
 void DocumentViewport::showTextSelectionContextMenu(const QPoint& globalPos)
 {
-    QMenu menu(this);
-    ThemeColors::styleMenu(&menu, m_isDarkMode);
-    populateTextSelectionContextMenu(menu);
-    execMenuAt(menu, globalPos);
+    m_host.showMenu(textSelectionContextMenu(), globalPos, m_isDarkMode);
 }
 
-void DocumentViewport::populateTextSelectionContextMenu(QMenu& menu)
+CanvasMenu DocumentViewport::textSelectionContextMenu()
 {
-    QAction* copyAction = menu.addAction(tr("Copy"));
-    connect(copyAction, &QAction::triggered,
-            this, &DocumentViewport::handleCopyAction);
+    CanvasMenu menu;
+    menu.add(tr("Copy"), [this] { handleCopyAction(); });
+    return menu;
 }
 
-void DocumentViewport::wheelEvent(QWheelEvent* event)
-{
-    m_input.wheel(event);
-}
-
-void DocumentViewport::keyPressEvent(QKeyEvent* event)
-{
-    // Gesture keys (backtick pan) are the router's.
-    if (m_input.keyPress(event)) {
-        return;
-    }
-    
-    // ===== Note: Most keyboard shortcuts moved to MainWindow =====
-    // The following shortcuts are now handled by MainWindow's QShortcut system
-    // so they work regardless of which widget has focus:
-    // - Tool shortcuts (B, E, L, T, M, V)
-    // - Edit shortcuts (Undo, Redo, Copy, Cut, Paste, Delete)
-    // - Object manipulation (Z-order, Affinity, Mode switching, Link slots)
-    // - Edgeless navigation (Home, Backspace)
-    // - PDF/Highlighter features (Auto-highlight)
-    //
-    // Escape key handling is done via handleEscapeKey() called from MainWindow.
-    
-    // ===== Note: Tool/Edit/Edgeless shortcuts moved to MainWindow =====
-    // Tool shortcuts (B, E, L, T, M, V), Undo/Redo, and Edgeless navigation
-    // are now handled by MainWindow's QShortcut system so they work 
-    // regardless of which widget has focus.
-    
-    // ===== Note: perf HUD toggle moved to MainWindow =====
-    // The paint instrumentation toggle is registered as "view.perf_hud" in
-    // ShortcutManager so it works in release builds, is remappable, and does
-    // not require the viewport to hold keyboard focus.
-    
-    // Pass unhandled keys to parent
-    QWidget::keyPressEvent(event);
-}
-
-void DocumentViewport::keyReleaseEvent(QKeyEvent* event)
-{
-    // Modifier and backtick releases end deferred view gestures.
-    if (m_input.keyRelease(event)) {
-        return;
-    }
-    
-    // Pass unhandled keys to parent
-    QWidget::keyReleaseEvent(event);
-}
-
-void DocumentViewport::focusOutEvent(QFocusEvent* event)
+void DocumentViewport::focusLost()
 {
     // Held keys, deferred view gestures and an off-page pan all wait for
     // releases that can no longer arrive.
@@ -2525,14 +2450,12 @@ void DocumentViewport::focusOutEvent(QFocusEvent* event)
     if (m_objectTool->hasActiveObjectPointerGesture()) {
         m_objectTool->cancelObjectPointerGesture();
     }
-    
-    QWidget::focusOutEvent(event);
 }
 
-void DocumentViewport::hideEvent(QHideEvent* event)
+void DocumentViewport::hidden()
 {
 #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[DocumentViewport] hideEvent - clearing gesture state"
+    qDebug() << "[DocumentViewport] hidden - clearing gesture state"
              << "wasActive:" << m_gesture.isActive();
 #endif
     m_textBoxes->closeTextBoxFormatPopups(true);
@@ -2562,14 +2485,12 @@ void DocumentViewport::hideEvent(QHideEvent* event)
     if (m_surface) {
         m_surface->renderer().trimToView();
     }
-    
-    QWidget::hideEvent(event);
 }
 
-void DocumentViewport::showEvent(QShowEvent* event)
+void DocumentViewport::shown()
 {
 #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[DocumentViewport] showEvent - starting touch cooldown";
+    qDebug() << "[DocumentViewport] shown - starting touch cooldown";
 #endif
     
     // Start touch cooldown period
@@ -2579,8 +2500,7 @@ void DocumentViewport::showEvent(QShowEvent* event)
     m_input.startTouchCooldown();
     
     // BUG FIX: For edgeless documents with saved position, set pan offset NOW
-    // BEFORE the base class processes showEvent (which may trigger a paint).
-    // This ensures the first paint uses the correct pan offset.
+    // before the first paint.
     if (m_document && m_document->isEdgeless() && m_needsPositionRestore) {
         if (applyRestoredEdgelessPosition()) {
             m_needsPositionRestore = false;
@@ -2588,7 +2508,6 @@ void DocumentViewport::showEvent(QShowEvent* event)
         // If restore failed (invalid dimensions), resizeEvent will handle it
     }
     
-    QWidget::showEvent(event);
     m_textBoxes->syncTextBoxFormatBar();
     m_links->syncLinkObjectBar();
 }
@@ -2617,31 +2536,6 @@ void DocumentViewport::onApplicationStateChanged(Qt::ApplicationState state)
     }
 }
 #endif
-
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-void DocumentViewport::enterEvent(QEnterEvent* event)
-#else
-void DocumentViewport::enterEvent(QEvent* event)
-#endif
-{
-    m_pointerInViewport = true;
-    QWidget::enterEvent(event);
-}
-
-void DocumentViewport::leaveEvent(QEvent* event)
-{
-    m_pointerInViewport = false;
-    
-    // Hide the eraser cursor when the pointer leaves the viewport
-    m_eraserTool->pointerLeft();
-    
-    QWidget::leaveEvent(event);
-}
-
-void DocumentViewport::tabletEvent(QTabletEvent* event)
-{
-    m_input.tablet(event);
-}
 
 // ===== Coordinate Transforms (Task 1.3.5) =====
 
@@ -2724,7 +2618,7 @@ void DocumentViewport::beginZoomGesture(QPointF centerPoint)
     }
     
     // Safety check: don't start gesture if widget is not in a valid state
-    if (!isVisible() || !isEnabled()) {
+    if (!isVisible() || !m_host.canvasEnabled()) {
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[DocumentViewport] beginZoomGesture BLOCKED - widget not visible/enabled";
 #endif
@@ -2744,7 +2638,7 @@ void DocumentViewport::beginZoomGesture(QPointF centerPoint)
     m_gesture.frameDevicePixelRatio = m_gesture.cachedFrame.devicePixelRatio();
     
     // Grab keyboard focus to receive keyReleaseEvent when modifier is released
-    setFocus(Qt::OtherFocusReason);
+    setFocus();
     
     // Start timeout timer (fallback for gesture end detection)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -2838,7 +2732,7 @@ void DocumentViewport::beginPanGesture()
     }
     
     // Safety check: don't start gesture if widget is not in a valid state
-    if (!isVisible() || !isEnabled()) {
+    if (!isVisible() || !m_host.canvasEnabled()) {
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[DocumentViewport] beginPanGesture BLOCKED - widget not visible/enabled";
 #endif
@@ -2853,7 +2747,7 @@ void DocumentViewport::beginPanGesture()
     m_gesture.frameDevicePixelRatio = m_gesture.cachedFrame.devicePixelRatio();
     
     // Grab keyboard focus to receive keyReleaseEvent when modifier is released
-    setFocus(Qt::OtherFocusReason);
+    setFocus();
     
     // Start timeout timer (fallback for gesture end detection)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -2970,7 +2864,7 @@ void DocumentViewport::coastOn()
     if (m_coastTimer->isActive()) {
         return;  // a repaint in between
     }
-    const qreal rate = screen() ? screen()->refreshRate() : 0.0;
+    const qreal rate = m_host.canvasScreen() ? m_host.canvasScreen()->refreshRate() : 0.0;
     m_coastFrameMs += 1000.0 / (rate >= 20.0 && rate <= 500.0 ? rate : 60.0);
     const qreal now = (InputSystem::nowNs() - m_coastStart) / 1.0e6;
     m_coastFrameMs = qMax(m_coastFrameMs, now);  // late: not two in a row to catch up
@@ -2997,54 +2891,6 @@ void DocumentViewport::setTouchGestureMode(TouchGestureMode mode)
 TouchGestureMode DocumentViewport::touchGestureMode() const
 {
     return m_input.touchMode();
-}
-
-bool DocumentViewport::event(QEvent* event)
-{
-    // R2 Task 4.4: moved to a screen with another DPR. Paint already uses the
-    // live DPR (new tile scale, old tiles as placeholders); keep the tile
-    // budget in step too, since no resize may follow.
-    if (event->type() == QEvent::FocusIn && m_session) {
-        m_session->setActiveView(this);
-    }
-    if (event->type() == QEvent::ScreenChangeInternal
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-        || event->type() == QEvent::DevicePixelRatioChange
-#endif
-    ) {
-        const qreal dpr = devicePixelRatioF();
-        PdfTileCache::instance().setViewportSize(
-            pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
-        update();
-    }
-
-    // ===== Tablet Proximity Events =====
-    // These are sent when the stylus enters or leaves the detection range of the tablet.
-    // Used to hide eraser cursor when pen is lifted away from the tablet surface.
-    if (event->type() == QEvent::TabletEnterProximity) {
-        m_pointerInViewport = true;
-        return true;
-    }
-    
-    if (event->type() == QEvent::TabletLeaveProximity) {
-        m_pointerInViewport = false;
-        
-        // Stop hover timer - no need to wait for timeout, we know stylus left
-        if (m_tabletHoverTimer) {
-            m_tabletHoverTimer->stop();
-        }
-        
-        // Hide the eraser cursor when the pen leaves proximity
-        m_eraserTool->pointerLeft();
-        return true;
-    }
-    
-    // Touch and trackpad pinch.
-    if (m_input.gestureEvent(event)) {
-        return true;
-    }
-    
-    return QWidget::event(event);
 }
 
 // ===== PDF Tiles (R2: docs/private/R2_PDF_TILES_SUBPLAN.md) =====
@@ -3286,7 +3132,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     
     // Ensure keyboard focus for shortcuts (stylus events don't auto-focus like mouse)
     if (!hasFocus()) {
-        setFocus(Qt::OtherFocusReason);
+        setFocus();
     }
     m_session->setActiveView(this);
     
@@ -3497,7 +3343,7 @@ void DocumentViewport::removeObject(Page* container, const QString& objectId)
 void DocumentViewport::requestRepaint() { update(); }
 void DocumentViewport::requestRepaint(const QRect& viewportRect) { update(viewportRect); }
 void DocumentViewport::requestRepaint(const QRegion& viewportRegion) { update(viewportRegion); }
-void DocumentViewport::setToolCursor(const QCursor& cursor) { setCursor(cursor); }
+void DocumentViewport::setToolCursor(const QCursor& cursor) { m_host.setCanvasCursor(cursor); }
 void DocumentViewport::refreshCursor()
 {
     // The current tool owns the cursor (the Pan hand, the Highlighter's I-beam
@@ -3512,7 +3358,8 @@ QPixmap DocumentViewport::grabViewport() { return grabOpaqueViewport(); }
 int DocumentViewport::currentPage() const { return m_currentPageIndex; }
 void DocumentViewport::selectTool(ToolType tool) { setCurrentTool(tool); }
 const ObjectLocator& DocumentViewport::objectLocator() const { return m_objectLocator; }
-QWidget* DocumentViewport::hostWidget() { return this; }
+CanvasHost& DocumentViewport::canvasHost() { return m_host; }
+QObject* DocumentViewport::context() { return this; }
 
 void DocumentViewport::abortPointerSequence()
 {
@@ -3711,26 +3558,16 @@ void DocumentViewport::applyOcrConversion(const UndoAction& action)
 
 // ===== Phase 2C: Text Box Creation =====
 
-bool DocumentViewport::pointerOverViewportWidget(const QPointF& viewportPos) const
+void DocumentViewport::placeFloatingBar(CanvasBar& bar, const QRectF& anchorRect)
 {
-    // childAt() is the same hit test Qt uses to deliver the event in the first
-    // place: deepest visible child, skipping anything transparent for mouse
-    // events. Naming individual widgets here is what left the missing-PDF
-    // banner unreachable with a stylus, so let the widget tree answer instead.
-    const QWidget* child = childAt(viewportPos.toPoint());
-    return child && child != this;
-}
-
-void DocumentViewport::placeFloatingBar(QWidget* bar, const QRectF& anchorRect)
-{
-    if (!bar || anchorRect.isEmpty())
+    if (anchorRect.isEmpty())
         return;
 
     const int inset = 8;
     const qreal gap = 8.0;
     const QRectF available = QRectF(rect()).adjusted(
         inset, inset, -inset, -inset);
-    QSize size = bar->sizeHint();
+    QSize size = bar.wantedSize();
     size.setWidth(qMin(size.width(),
                        qMax(1, available.toAlignedRect().width())));
     size.setHeight(qMin(size.height(),
@@ -3781,8 +3618,7 @@ void DocumentViewport::placeFloatingBar(QWidget* bar, const QRectF& anchorRect)
                               available.bottom() - chosen.height()));
     }
 
-    bar->setGeometry(chosen.toAlignedRect());
-    bar->raise();
+    bar.place(chosen.toAlignedRect());
 }
 
 // ===== LinkObject floating controls =====
@@ -4032,30 +3868,26 @@ QPixmap DocumentViewport::grabOpaqueViewport()
         return QPixmap();
     }
     
-    // Mirrors what grab() does, differing in the format it renders into and in
-    // leaving the child widgets out. Callers all blit this frame translated or
-    // scaled while the overlay children stay live at their fixed positions, so
-    // an included child would show up a second time as a ghost alongside the
-    // real one. render() draws children by default; the flags below say not to.
+    // Only the canvas, without what the host shows on it: callers all blit this
+    // frame translated or scaled while that stays where it is, so it would be seen
+    // twice.
     const qreal dpr = devicePixelRatioF();
-    QImage frame(QSize(qRound(width() * dpr), qRound(height() * dpr)),
-                 QImage::Format_RGB32);
+    const QSize pixels(qRound(width() * dpr), qRound(height() * dpr));
+    QImage frame(pixels, QImage::Format_RGB32);
     if (frame.isNull()) {
-        // Allocation failed; the slower snapshot beats none at all. Not grab(),
-        // which takes no flags and would bake the overlays back in.
-        QPixmap fallback(QSize(qRound(width() * dpr), qRound(height() * dpr)));
+        // Allocation failed; the slower snapshot beats none at all.
+        QPixmap fallback(pixels);
         fallback.setDevicePixelRatio(dpr);
         fallback.fill(m_backgroundColor);
-        render(&fallback, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+        m_host.paintInto(&fallback);
         return fallback;
     }
     frame.setDevicePixelRatio(dpr);
-    
-    // RGB32 has no transparency to start from, so any pixel render() leaves
-    // untouched would show uninitialized memory rather than blank canvas.
+    // RGB32 has no transparency to start from, so any pixel left untouched would
+    // show uninitialized memory rather than blank canvas.
     frame.fill(m_backgroundColor);
-    render(&frame, QPoint(), QRegion(), QWidget::DrawWindowBackground);
-    
+    m_host.paintInto(&frame);
+
     QPixmap snapshot = QPixmap::fromImage(std::move(frame));
     // fromImage() may or may not carry the ratio across; callers scale by it.
     snapshot.setDevicePixelRatio(dpr);
@@ -4450,7 +4282,7 @@ DocumentViewport::PerfContext DocumentViewport::perfContext() const
     ctx.viewportPhysical = QSize(qRound(width() * dpr), qRound(height() * dpr));
     ctx.devicePixelRatio = dpr;
     
-    if (const QScreen* s = screen()) {
+    if (const QScreen* s = m_host.canvasScreen()) {
         ctx.screenRefreshRate = s->refreshRate();
     }
     

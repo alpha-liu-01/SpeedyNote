@@ -43,6 +43,8 @@ public:
         /// Have the compositor call asked() when it wants the next frame.
         virtual void waitForCompositor() = 0;
         virtual double refreshMs() const = 0;
+        /// Its last frame had to wait for older ones: leave one out, or that stays so.
+        virtual bool isBehind() const { return false; }
 
     private:
         friend class CanvasPacer;

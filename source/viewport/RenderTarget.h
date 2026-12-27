@@ -9,7 +9,11 @@
 // frame only.
 // ============================================================================
 
+#include <QRect>
+#include <QRgb>
 #include <QtGlobal>
+
+#include <functional>
 
 QT_BEGIN_NAMESPACE
 class QPaintDevice;
@@ -26,6 +30,14 @@ struct RenderTarget {
     QRhi* rhi = nullptr;
     QRhiCommandBuffer* cb = nullptr;   ///< Recording, no pass begun
     QRhiRenderTarget* rt = nullptr;
+
+    /// The canvas's part of rt, in device pixels from the top left. Empty: all of it.
+    QRect part;
+    /// Set by a host that opens the pass itself, with this colour: then endFrame() only
+    /// prepares, and leaves here what the host has to call in the pass. Several
+    /// canvases can share one.
+    std::function<void()>* inPass = nullptr;
+    QRgb clearedTo = 0;
 
     qreal dpr = 1.0;                   ///< Device pixels per logical pixel
 

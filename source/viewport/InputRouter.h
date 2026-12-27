@@ -68,7 +68,7 @@ public:
     bool keyRelease(QKeyEvent* event);
 
     /// Touch and native (trackpad) gestures. @return true if consumed; false
-    /// means the caller should hand the event to QWidget::event().
+    /// means the caller should let the host have the event.
     bool gestureEvent(QEvent* event);
 
     /// Touch, from Qt by way of gestureEvent() or from a recording.

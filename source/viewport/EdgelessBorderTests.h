@@ -10,6 +10,7 @@
 // nothing that a tool does may leave parts behind or make more of them.
 // ============================================================================
 
+#include "CanvasWidget.h"
 #include "tools/EraserController.h"
 #include "tools/LassoController.h"
 #include "tools/PenController.h"
@@ -104,13 +105,13 @@ private:
     struct Canvas {
         std::unique_ptr<Document> doc =
             Document::createNew(QStringLiteral("Borders"), Document::Mode::Edgeless);
-        std::unique_ptr<DocumentViewport> view = std::make_unique<DocumentViewport>();
+        CanvasWidget::Owned view = CanvasWidget::createOwned();
 
         Canvas() { show(); }
         ~Canvas() { view->setDocument(nullptr); }
         void show()
         {
-            view->resize(800, 600);
+            CanvasWidget::of(view)->resize(800, 600);
             view->setDocument(doc.get());
             view->setZoomLevel(1.0);
             view->setPanOffset(QPointF(700, -100));
@@ -783,7 +784,7 @@ private:
 
     static bool greenInTheMiddle(Canvas& c)
     {
-        const QImage image = c.view->grab().toImage();
+        const QImage image = CanvasWidget::of(c.view)->grab().toImage();
         const QColor colour = image.pixelColor(image.width() / 2, image.height() / 2);
         return colour.green() > colour.red() + 50;
     }

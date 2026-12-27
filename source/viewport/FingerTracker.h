@@ -17,7 +17,7 @@
 #include <QPointF>
 #include <QVector>
 
-class QWidget;
+class CanvasHost;
 
 /// The fingers after one touch event.
 struct FingersDown {
@@ -34,7 +34,7 @@ struct FingersDown {
 class FingerTracker {
 public:
     /// @p view: to ask the system for places in its coordinates.
-    FingersDown update(const TouchFrame& frame, const QWidget& view);
+    FingersDown update(const TouchFrame& frame, const CanvasHost& canvas);
 
     /// Forget all fingers.
     void clear() { m_fingers.clear(); }
@@ -51,7 +51,7 @@ private:
     void takePoint(const TouchFrame::Point& point, qint64 now);
     static bool othersAreDown(const TouchFrame& frame);
     /// Adds and moves the fingers that Qt leaves out. @return how many the system counts, 0 if unknown.
-    int askSystem(const QWidget& view);
+    int askSystem(const CanvasHost& canvas, int elsewhere);
     Finger* nearest(QPointF pos, bool (*wanted)(const Finger&), qreal within);
 
     QVector<Finger> m_fingers;

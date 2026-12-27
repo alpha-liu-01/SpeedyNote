@@ -11,6 +11,8 @@
 
 #include "ObjectSelectController.h"
 
+#include "../CanvasHost.h"
+
 #include "../../core/NewId.h"
 #include "SelectionHandles.h"
 #include "../InputRouter.h"
@@ -34,7 +36,6 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QGuiApplication>
@@ -43,7 +44,6 @@
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QUrl>
-#include <QWidget>
 #include <QtMath>
 
 #include <algorithm>
@@ -159,14 +159,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
             // Open file dialog and insert image
             // Note: insertImageFromDialog() positions at viewport center for now
             // TODO: Create insertImageAtPosition() for click-to-place
-            insertImageFromDialog();   // blocking modal
-            // Defer clearing the guard by one event-loop tick so any tablet
-            // events delivered during the modal (and still queued when it
-            // closes) are drained and rejected by the guard before we accept
-            // a fresh canvas tap.
-            QTimer::singleShot(0, m_services.hostWidget(), [this]() {
-                m_objectInsertDialogActive = false;
-            });
+            insertImageFromDialog();   // may block, or answer later
             cancelObjectPointerGesture();
         } else if (m_objectInsertMode == ObjectInsertMode::Link) {
             // Create empty LinkObject at position
@@ -799,7 +792,7 @@ void ObjectSelectController::contributeOverlays(OverlayList& out, OverlaySlot sl
         m_resizeStepShown = true;
         if (m_waitingResize) {
             // Not here: laying out text and moving bars has no place in a paint
-            QTimer::singleShot(0, m_services.hostWidget(), [this] {
+            QTimer::singleShot(0, m_services.context(), [this] {
                 if (m_waitingResize && m_isResizingObject) {
                     applyWaitingResize();
                 }
@@ -814,7 +807,7 @@ void ObjectSelectController::updateCursor()
     // and with no move cursor to withhold, saying so needs a cursor of its
     // own. Reaches mouse users only - a pen or a finger shows no cursor -
     // so the refusal itself is what carries the behaviour.
-    const QPointF pos = m_services.hostWidget()->mapFromGlobal(QCursor::pos());
+    const QPointF pos = m_services.canvasHost().canvasFromGlobal(QCursor::pos());
     m_services.setToolCursor(pointerOverUndraggableAnnotation(pos) ? Qt::ForbiddenCursor
                                                                    : Qt::ArrowCursor);
 }
@@ -2192,25 +2185,21 @@ void ObjectSelectController::insertPreparedImage(const QImage& image,
 
 void ObjectSelectController::insertImageFromDialog()
 {
-    // Phase C.0.5: Open file dialog to select an image.
-    // Parent to the top-level window (not `this`) so Qt applies its
-    // strongest available modal grab; on platforms that respect it this
-    // helps suppress stray tablet events leaking to widgets behind the
-    // dialog. The m_objectInsertDialogActive guard is the actual safety
-    // net for platforms that ignore the grab.
-    QString filePath = QFileDialog::getOpenFileName(
-        m_services.hostWidget()->window(),
-        QCoreApplication::translate("DocumentViewport", "Insert Image"),
-        QString(),
-        QCoreApplication::translate("DocumentViewport", "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All Files (*)")
-    );
-    
-    if (filePath.isEmpty()) {
-        return;  // User cancelled
-    }
-    
-    // Insert at viewport center (handled by insertImageFromFile)
-    insertImageFromFile(filePath);
+    const QPointer<QObject> alive = m_services.context();
+    m_services.canvasHost().askForImage([this, alive](const QString& path) {
+        if (!alive) {
+            return;
+        }
+        if (!path.isEmpty()) {
+            insertImageFromFile(path);  // in the middle of the view
+        }
+        // Clear the guard one event-loop tick later, so that pen events from while
+        // the dialog was open, still queued when it closes, are turned away before a
+        // fresh tap is accepted.
+        QTimer::singleShot(0, m_services.context(), [this] {
+            m_objectInsertDialogActive = false;
+        });
+    });
 }
 
 void ObjectSelectController::deleteSelectedObjects()
@@ -2541,7 +2530,7 @@ void ObjectSelectController::pasteObjects()
     std::set<int> touchedPages;
     
     // Calculate paste position based on mouse cursor
-    QPoint cursorViewport = m_services.hostWidget()->mapFromGlobal(QCursor::pos());
+    const QPoint cursorViewport = m_services.canvasHost().canvasFromGlobal(QCursor::pos()).toPoint();
     bool useCursorPosition = false;
     QPointF pastePagePos;
     
@@ -3788,8 +3777,8 @@ void ObjectSelectController::addObjectSelectionOverlays(OverlayList& out)
 
     // ===== Geometry feedback message =====
     if (!m_objectGeometryFeedbackText.isEmpty()) {
-        // The painter's own font: the widget's, resolved for this widget
-        QFont feedbackFont(m_services.hostWidget()->font(), m_services.hostWidget());
+        // The painter's own font
+        QFont feedbackFont = m_services.canvasHost().canvasFont();
         feedbackFont.setBold(true);
         const QFontMetricsF metrics(feedbackFont);
         const QSizeF textSize(
