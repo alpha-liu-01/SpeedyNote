@@ -9,6 +9,7 @@
 #include "../ViewportCamera.h"
 
 #include <QLineF>
+#include <QPolygonF>
 
 #include <cmath>
 #include <utility>
@@ -34,7 +35,16 @@ void LaserController::press(const PointerEvent& pe)
         repaint(bounds());
     }
     m_pressed = true;
-    m_lines.append(QPolygonF());
+    if (!glows()) {
+        const QPointF at = m_services.camera().viewportToDocument(pe.viewportPos);
+        m_origin = QPointF(std::floor(at.x()), std::floor(at.y()));
+        m_thickness = kWidth / m_services.camera().zoom();
+    }
+    VectorStroke line;
+    line.id = QString::number(++m_drawn);
+    line.color = m_color;
+    line.baseThickness = m_thickness;
+    m_lines.append(line);
     m_last.clear();
     add(m_services.camera().viewportToDocument(pe.viewportPos));
 }
@@ -57,10 +67,10 @@ void LaserController::abandon()
     if (!m_pressed) {
         return;
     }
-    const QPolygonF& line = m_lines.last();
+    const QVector<StrokePoint>& line = m_lines.last().points;
     qreal length = 0.0;
     for (int i = 1; i < line.size(); ++i) {
-        length += QLineF(line.at(i - 1), line.at(i)).length();
+        length += QLineF(line.at(i - 1).pos, line.at(i).pos).length();
     }
     if (length * m_services.camera().zoom() < kMeantPixels) {
         m_points -= int(line.size());
@@ -82,6 +92,9 @@ void LaserController::end()
         return;
     }
     m_last.clear();
+    if (glows()) {
+        m_lines.last().updateBoundingBox();
+    }
     m_ended = InputSystem::nowMs();
     if (glows()) {
         m_timer.start(int(kStays));
@@ -89,47 +102,61 @@ void LaserController::end()
     }
 }
 
-void LaserController::add(const QPointF& at)
+void LaserController::add(const QPointF& documentPos)
 {
     const qreal zoom = m_services.camera().zoom();
-    QPolygonF& line = m_lines.last();
+    const QPointF at = documentPos - m_origin;
     if (!m_last.isEmpty() && QLineF(m_last.last(), at).length() * zoom < kPointDistance) {
         return;
     }
+    QVector<StrokePoint>& line = m_lines.last().points;
+    const auto append = [&line](const QPointF& pos) {
+        StrokePoint point;
+        point.pos = pos;
+        line.append(point);
+    };
 
-    // Fingers report 60 points a second, which are corners when they move fast. The
-    // line is a curve up to the last point but one, and straight from there.
-    qsizetype changed = qMax(qsizetype(0), line.size() - 1);
+    // Drawn like the pen's strokes, a curve through all points. But fingers report only
+    // 60 points a second, and of those that are far apart one would see the corners.
+    // Never changes more than the last point: see LiveInkMesh.
     if (m_last.size() >= 2) {
         const QPointF p1 = m_last.at(m_last.size() - 2), p2 = m_last.last();
         const QPointF p0 = m_last.size() > 2 ? m_last.first() : p1;
-        line.removeLast();
-        changed = line.size() - 1;
-        const int steps = qBound(1, int(QLineF(p1, p2).length() * zoom / kCurveStep), 16);
-        for (int i = 1; i <= steps; ++i) {
-            const qreal t = qreal(i) / steps, t2 = t * t, t3 = t2 * t;
-            line << 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - at) * t2
-                           + (3.0 * p1 - p0 - 3.0 * p2 + at) * t3);
+        const int steps = qBound(1, int(std::ceil(QLineF(p1, p2).length() * zoom / kWideGap)), 8);
+        if (steps > 1) {
+            line.removeLast();
+            for (int i = 1; i <= steps; ++i) {
+                const qreal t = qreal(i) / steps, t2 = t * t, t3 = t2 * t;
+                append(0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - at) * t2
+                              + (3.0 * p1 - p0 - 3.0 * p2 + at) * t3));
+            }
+            m_points += steps - 1;
         }
-        m_points += steps - 1;
     }
-    line << at;
+    append(at);
     ++m_points;
+
+    // The curve changes up to two points back, and swings out a little
+    QPolygonF changed(m_last);
+    changed << at;
+    const QRectF rect = changed.boundingRect().translated(m_origin);
+    const qreal swing = qMax(rect.width(), rect.height()) / 4.0;
+    repaint(rect.adjusted(-swing, -swing, swing, swing));
     m_last << at;
     if (m_last.size() > 3) {
         m_last.removeFirst();
     }
-    repaint(QPolygonF(line.mid(changed)).boundingRect());
 
     if (m_points > kMostPoints) {
-        QPolygonF& oldest = m_lines.first();
-        const int gone = qMin(int(oldest.size()), kMostPoints / 10);
-        repaint(QPolygonF(oldest.mid(0, gone)).boundingRect());
+        VectorStroke& oldest = m_lines.first();
+        const int gone = qMin(int(oldest.points.size()), kMostPoints / 10);
+        repaint(bounds());
         m_points -= gone;
-        if (gone == oldest.size() && m_lines.size() > 1) {
+        if (gone == oldest.points.size() && m_lines.size() > 1) {
             m_lines.removeFirst();
         } else {
-            oldest.remove(0, gone);
+            oldest.points.remove(0, gone);
+            oldest.updateBoundingBox();
         }
     }
 }
@@ -178,18 +205,20 @@ QRectF LaserController::bounds() const
     // Not united(), for which a dot is nothing
     qreal left = 0, top = 0, right = 0, bottom = 0;
     bool first = true;
-    for (const QPolygonF& line : m_lines) {
-        if (line.isEmpty()) {
-            continue;
+    for (const VectorStroke& line : m_lines) {
+        for (const StrokePoint& point : line.points) {
+            const QPointF& at = point.pos;
+            left = first ? at.x() : qMin(left, at.x());
+            top = first ? at.y() : qMin(top, at.y());
+            right = first ? at.x() : qMax(right, at.x());
+            bottom = first ? at.y() : qMax(bottom, at.y());
+            first = false;
         }
-        const QRectF r = line.boundingRect();
-        left = first ? r.left() : qMin(left, r.left());
-        top = first ? r.top() : qMin(top, r.top());
-        right = first ? r.right() : qMax(right, r.right());
-        bottom = first ? r.bottom() : qMax(bottom, r.bottom());
-        first = false;
     }
-    return QRectF(QPointF(left, top), QPointF(right, bottom));
+    // With what the curve swings out between the points
+    const qreal swing = kWideGap / m_services.camera().zoom();
+    return QRectF(QPointF(left, top), QPointF(right, bottom))
+        .translated(m_origin).adjusted(-swing, -swing, swing, swing);
 }
 
 void LaserController::repaint(const QRectF& documentRect)
@@ -211,24 +240,14 @@ void LaserController::contributeOverlays(OverlayList& out, OverlaySlot slot)
     if (slot != OverlaySlot::Cursor || !glows()) {
         return;
     }
-    // It fades by getting thinner: see-through lines are darker at their joints
-    // where a renderer draws them in pieces.
-    const ViewportCamera& camera = m_services.camera();
-    const QTransform toView = camera.toViewport(QPointF());
-    const QPen pen(m_color, kWidth * m_strength, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    const auto dot = [&](const QPointF& at, qreal size) {
-        out << Overlay::ellipse(toView.map(at), size / 2, size / 2, Qt::NoPen, m_color);
-    };
-    for (const QPolygonF& line : std::as_const(m_lines)) {
-        if (line.size() == 1) {
-            dot(line.first(), pen.widthF());
-        } else {
-            out << Overlay::path(&line, toView, pen);
-        }
-    }
+    // It fades by getting thinner: a see-through line would be darker where it
+    // crosses another one.
+    const QTransform toView = m_services.camera().toViewport(m_origin);
+    out << Overlay::lines(m_lines, toView, kWidth * m_strength, m_pressed);
     // The cursor is hidden under a pen, and a finger has none.
-    if (m_pressed && !m_lines.last().isEmpty()) {
-        dot(m_lines.last().last(), kDot);
+    if (m_pressed) {
+        out << Overlay::ellipse(toView.map(m_lines.last().points.last().pos), kDot / 2, kDot / 2,
+                                Qt::NoPen, m_color);
     }
 }
 
@@ -241,6 +260,9 @@ void LaserController::setColor(const QColor& color)
 {
     if (m_color != color) {
         m_color = color;
+        for (VectorStroke& line : m_lines) {
+            line.color = color;
+        }
         repaint(bounds());
     }
 }

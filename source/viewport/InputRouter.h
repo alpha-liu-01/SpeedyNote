@@ -132,6 +132,9 @@ public:
     /// Some tablet drivers report the eraser only on moves, not the press:
     /// once any event of the sequence is an eraser event, all of it is.
     void latchHardwareEraser(bool isEraser);
+    /// The eraser end is above the canvas: it is the tool from now on, not only once
+    /// it touches. @return true if that is new.
+    bool setEraserHovers(bool hovers);
     /// End the sequence but keep the hardware eraser flag for the cursor.
     void releasePointer();
     /// End the sequence completely.
@@ -216,6 +219,7 @@ private:
     QPointF m_lastPointerPos;           ///< Last position, kept while hovering for the eraser cursor
     QPointF m_previousPointerPos;       ///< Position before the last trackPointer()
     bool m_hardwareEraserActive = false;  ///< The stylus eraser end is in use
+    bool m_eraserHovers = false;          ///< It is about to be
 
     // ----- Pen cursor -----
     bool m_penCursorHidden = false;

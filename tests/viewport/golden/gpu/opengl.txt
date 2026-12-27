@@ -27,8 +27,8 @@ f104e08e31d6cc6f4c38 ink_900@2x
 f104e08e31d6cc6f4c38 ink_refined@2x
 7018f0df6952d250ba7d ink_replaced@1x
 f104e08e31d6cc6f4c38 ink_replaced@2x
-548b43af396e56d23914 laser@1x
-3cac0219c221d0afc8af laser@2x
+e24135fd353f811ef4fb laser@1x
+f7ffc01ee00f012a622b laser@2x
 076da5a455d189ce955c lasso_selection@1x
 8e5010604d11863a6d59 lasso_selection@2x
 ecb17bd91af2db510be5 lasso_zoomed@1x

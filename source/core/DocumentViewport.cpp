@@ -15,6 +15,7 @@
 #include "../viewport/tools/StrokeTiles.h"
 #include "../viewport/tools/PanController.h"
 #include "../platform/PlatformServices.h"
+#include "../viewport/InputSystem.h"
 #include "../viewport/tools/PenController.h"
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LaserController.h"
@@ -2403,7 +2404,17 @@ bool DocumentViewport::toolGestureInFlight() const
 
 void DocumentViewport::onMouseHover(QPointF viewportPos)
 {
-    setHovered(true);  // on Android, also by a pen
+    setHovered(true);
+    if (InputSystem::penIsEraser()) {
+        // On Android a hovering pen is a mouse, and nobody says when it has left
+        m_pointerInViewport = true;
+        m_eraserIsMouse = true;
+        m_tabletHoverTimer->start();
+        setEraserHovers(true);
+    } else if (m_eraserIsMouse || !m_tabletHoverTimer->isActive()) {  // or it is a pen that is a mouse, too
+        m_eraserIsMouse = false;
+        setEraserHovers(false);
+    }
 
     // Track position for eraser cursor even when not pressing (hover)
     const QPointF oldPos = m_input.trackPointer(viewportPos);
@@ -2447,7 +2458,7 @@ void DocumentViewport::onMouseHover(QPointF viewportPos)
     // refused drags) refresh it on every move; the transition above is too
     // coarse to catch that.
     if (!offPageHover) {
-        controllerFor(m_currentTool)->hover(viewportPos);
+        controllerFor(m_input.effectiveTool())->hover(viewportPos);
     }
 }
 
@@ -2465,6 +2476,7 @@ void DocumentViewport::onTabletHover(QPointF viewportPos, bool eraserEnd)
     }
 
     setHovered(m_pointerInViewport);
+    setEraserHovers(m_pointerInViewport && eraserEnd);
 
     // The eraser cursor follows the pen (Eraser tool, or the eraser end)
     m_eraserTool->stylusHover(viewportPos, eraserEnd);
@@ -3703,8 +3715,18 @@ void DocumentViewport::showCursor(const QCursor& cursor)
         PlatformServices::instance().setPointer(&m_cursor);
     }
 }
+void DocumentViewport::setEraserHovers(bool hovers)
+{
+    if (m_input.setEraserHovers(hovers)) {
+        updateToolCursor();
+        update();  // its circle
+    }
+}
 void DocumentViewport::setHovered(bool hovers)
 {
+    if (!hovers) {
+        setEraserHovers(false);
+    }
     if (m_hovered != hovers) {
         m_hovered = hovers;
         PlatformServices::instance().setPointer(hovers ? &m_cursor : nullptr);
@@ -3720,7 +3742,7 @@ void DocumentViewport::refreshCursor()
 {
     // The current tool owns the cursor (the Pan hand, the Highlighter's I-beam
     // and link hand, ObjectSelect's refusal over an undraggable annotation)
-    controllerFor(m_currentTool)->updateCursor();
+    controllerFor(m_input.effectiveTool())->updateCursor();
 }
 bool DocumentViewport::overlaysAsGeometry() const
 {

@@ -248,7 +248,7 @@ void EraserController::setSize(qreal size)
 
 void EraserController::hoverMoved(QPointF from, QPointF to)
 {
-    if (m_services.currentTool() == ToolType::Eraser) {
+    if (m_services.input().effectiveTool() == ToolType::Eraser) {
         QRegion dirtyRegion = cursorRegion(from);
         dirtyRegion += cursorRegion(to);
         m_services.requestRepaint(dirtyRegion);

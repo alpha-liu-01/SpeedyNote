@@ -216,6 +216,8 @@ void GpuCanvasRenderer::addOverlays(const OverlayList& items, int begin, int end
         const OverlayItem& item = items.at(i);
         if (item.kind == OverlayItem::Kind::Strokes) {
             addSelectedStrokes(item, toPixels);
+        } else if (item.kind == OverlayItem::Kind::Lines) {
+            addLines(item, toPixels);
         } else if (item.kind == OverlayItem::Kind::Object) {
             addLiftedObject(item, toPixels);
         } else if (!addShapes(item, item.transform * toPixels)) {
@@ -326,6 +328,7 @@ bool GpuCanvasRenderer::addShapes(const OverlayItem& item, const QTransform& t)
     case Kind::Pixmap:   // see wantsOverlayPixmaps()
     case Kind::Object:
     case Kind::Strokes:
+    case Kind::Lines:
         break;
     }
     return false;
@@ -422,36 +425,42 @@ void GpuCanvasRenderer::keepSelectedInk(bool selected)
         m_ink.remove(kSelectionKey);
         m_selectedPoints = SelectedPoints();
     }
+    if (m_linesFrame != 0 && m_linesFrame + 1 >= m_frame) {
+        m_ink.find(kLinesKey);
+    } else {
+        m_ink.remove(kLinesKey);
+    }
 }
 
 /// The ink of @p strokes, at once: they have just left their layer, and must not
-/// be gone for a frame.
+/// be gone for a frame. It is kept under @p key.
 const GpuCanvasRenderer::LayerInk*
-GpuCanvasRenderer::selectedInk(const QVector<VectorStroke>& strokes, qreal tolerance)
+GpuCanvasRenderer::overlayInk(quint64 key, const QVector<VectorStroke>& strokes,
+                              qreal tolerance)
 {
-    LayerInk* ink = m_ink.find(kSelectionKey);
+    LayerInk* ink = m_ink.find(key);
     if (!ink) {
         LayerInk made;
         made.tolerance = tolerance;
-        ink = &m_ink.insert(kSelectionKey, std::move(made), 0);
+        ink = &m_ink.insert(key, std::move(made), 0);
     }
     const auto same = [](const QVector<VectorStroke>& a, const QVector<VectorStroke>& b) {
         return a.constData() == b.constData() && a.size() == b.size();
     };
     if (!same(ink->strokes, strokes)) {
         updateInk(*ink, strokes, tolerance);
-        m_ink.resize(kSelectionKey, ink->bytes);
+        m_ink.resize(key, ink->bytes);
     }
 
     // Finer once the zoom has settled, as for a layer
-    const auto job = m_jobs.find(kSelectionKey);
+    const auto job = m_jobs.find(key);
     if (job != m_jobs.end()) {
         job->frame = m_frame;
         if (job->result->done) {
             job->future.waitForFinished();
             if (same(job->strokes, strokes)) {
                 const LayerInk finer = uploadInk(*job);
-                ink = &m_ink.insert(kSelectionKey, finer, finer.bytes);
+                ink = &m_ink.insert(key, finer, finer.bytes);
             }
             m_jobs.erase(job);
         }
@@ -459,12 +468,12 @@ GpuCanvasRenderer::selectedInk(const QVector<VectorStroke>& strokes, qreal toler
         if (!m_zoomSettled) {
             m_needsFrame = true;
         } else if (m_wake) {
-            startJob(kSelectionKey, 0, 0, strokes, tolerance);
+            startJob(key, 0, 0, strokes, tolerance);
         } else {
             LayerInk finer;
             updateInk(finer, strokes, tolerance);
             const qint64 bytes = finer.bytes;
-            ink = &m_ink.insert(kSelectionKey, std::move(finer), bytes);
+            ink = &m_ink.insert(key, std::move(finer), bytes);
         }
     }
     return ink;
@@ -522,7 +531,7 @@ void GpuCanvasRenderer::addSelectedStrokes(const OverlayItem& item, const QTrans
         return;  // scaled down to nothing
     }
 
-    const LayerInk* ink = selectedInk(strokes, inkTolerance(along));
+    const LayerInk* ink = overlayInk(kSelectionKey, strokes, inkTolerance(along));
 
     const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
     Placement p{};
@@ -552,6 +561,46 @@ void GpuCanvasRenderer::addSelectedStrokes(const OverlayItem& item, const QTrans
         }
     }
     addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);
+}
+
+/// Lines are ink, too: one piece each, so their edges are smooth where a chain of
+/// shapes would cover the pixels at its joints twice. How wide they are is up to the
+/// shader, so zooming and fading mesh nothing.
+void GpuCanvasRenderer::addLines(const OverlayItem& item, const QTransform& toPixels)
+{
+    const QTransform view = item.strokesTransform * item.transform * toPixels;
+    const qreal scale = scaleOf(view);
+    if (scale <= 0.0 || item.strokes.isEmpty() || item.lineWidth <= 0.0) {
+        return;
+    }
+    const qreal width = item.lineWidth * scaleOf(item.transform * toPixels);
+    Placement p = placementAt(QPointF(view.dx(), view.dy()), scale);
+    p.pixelsPerUnit = float(width / item.strokes.first().baseThickness);
+    const int placement = int(m_placements.size());
+    m_placements.append(p);
+    m_linesFrame = m_frame;
+
+    const qreal tolerance = inkTolerance(scale);
+    QVector<VectorStroke> finished = item.strokes;
+    if (item.growing) {
+        finished.removeLast();
+    }
+    addSolidStep();
+    if (!finished.isEmpty()) {
+        const QRect clip(QPoint(0, 0), viewPixels());
+        const int first = int(m_inkDraws.size());
+        for (const InkRun& run : overlayInk(kLinesKey, finished, tolerance)->runs) {
+            const QRectF seen = view.mapRect(run.bounds).adjusted(-width, -width, width, width);
+            if (run.count > 0 && seen.intersects(QRectF(clip))) {
+                m_inkDraws.append({run.vertices.get(), run.first, run.count, placement,
+                                   run.translucent, clip});
+            }
+        }
+        addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);
+    }
+    if (item.growing) {
+        addGrowingInk(m_growingLine, m_lineTail, item.strokes.last(), QPointF(), tolerance, placement);
+    }
 }
 
 void GpuCanvasRenderer::drawOverlays(const OverlayList& overlays)

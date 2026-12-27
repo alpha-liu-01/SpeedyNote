@@ -251,10 +251,14 @@ public class SpeedyNoteActivity extends QtActivity {
         return super.dispatchGenericMotionEvent(event);
     }
     
-    /** Which end of the pen it is, before Qt gets the event. Fingers don't change it. */
+    /**
+     * Which end of the pen it is, before Qt gets the event. Fingers don't change it, but a
+     * mouse does: to Qt a pen that hovers is one, too.
+     */
     private static void noteEraser(MotionEvent event) {
         int toolType = event.getToolType(0);
-        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+            || toolType == MotionEvent.TOOL_TYPE_MOUSE) {
             sEraserToolActive = (toolType == MotionEvent.TOOL_TYPE_ERASER);
         }
     }

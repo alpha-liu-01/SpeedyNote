@@ -2399,6 +2399,7 @@ private:
     /// (active, source, last position, hardware eraser). R1 Phase 2.
     InputRouter m_input{*this};
     bool m_pointerInViewport = false;   ///< True when pointer is hovering inside viewport (for eraser cursor)
+    bool m_eraserIsMouse = false;         ///< The eraser end hovers as a mouse (Android)
     QTimer* m_tabletHoverTimer = nullptr; ///< Timer to detect when tablet stylus leaves (no events = left)
 
     
@@ -2736,6 +2737,7 @@ private:
     void updateToolCursor();
     void showCursor(const QCursor& cursor);
     /// A mouse or a pen is over the canvas.
+    void setEraserHovers(bool hovers);
     void setHovered(bool hovers);
     QCursor m_cursor;          ///< The one shown now
     bool m_hovered = false;

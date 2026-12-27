@@ -48,6 +48,7 @@ struct OverlayItem {
         Pixmap,       ///< pixmap at point, or into rect from source (null = whole)
         Path,         ///< path through pathTransform, an open line
         Strokes,      ///< strokes through strokesTransform, like a layer's strokes
+        Lines,        ///< strokes through strokesTransform, all lineWidth wide
         Object,       ///< object, drawn like on its page (zoom 1)
     };
 
@@ -80,6 +81,8 @@ struct OverlayItem {
     /// Moves the strokes' points before the item's transform; they keep their
     /// thickness, as when a transformed selection is put down.
     QTransform strokesTransform;
+    qreal lineWidth = 0.0;  ///< Lines: in the item's space, whatever strokesTransform does
+    bool growing = false;   ///< Lines: the last one is still being drawn
     const InsertedObject* object = nullptr;  ///< Not owned; alive for the frame
 };
 
@@ -155,6 +158,20 @@ inline OverlayItem path(const QPolygonF* p, const QTransform& toSpace, const QPe
     it.path = p;
     it.pathTransform = toSpace;
     it.pen = pen;
+    return it;
+}
+
+/// Lines with the shape of pen strokes, but as wide at any zoom. They have the same
+/// baseThickness and no pressure.
+inline OverlayItem lines(const QVector<VectorStroke>& strokes, const QTransform& toSpace,
+                         qreal width, bool growing)
+{
+    OverlayItem it;
+    it.kind = OverlayItem::Kind::Lines;
+    it.strokes = strokes;
+    it.strokesTransform = toSpace;
+    it.lineWidth = width;
+    it.growing = growing;
     return it;
 }
 

@@ -596,7 +596,13 @@ PointerEvent InputRouter::fromTablet(QTabletEvent* event, PointerEvent::Type typ
 
 ToolType InputRouter::effectiveTool() const
 {
-    return m_hardwareEraserActive && !m_host.isReadOnly() ? ToolType::Eraser : m_host.m_currentTool;
+    const bool erases = m_hardwareEraserActive || (m_eraserHovers && !m_pointerActive);
+    return erases && !m_host.isReadOnly() ? ToolType::Eraser : m_host.m_currentTool;
+}
+
+bool InputRouter::setEraserHovers(bool hovers)
+{
+    return std::exchange(m_eraserHovers, hovers) != hovers;
 }
 
 void InputRouter::beginPointer(const PointerEvent& pe)

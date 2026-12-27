@@ -12,6 +12,7 @@
 #include "../core/Page.h"
 #include "../objects/InsertedObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../strokes/StrokeOutline.h"
 
 #include <QPaintDevice>
 
@@ -20,6 +21,9 @@
 #include <vector>
 
 namespace {
+
+/// How far an overlay's lines may be off, in pixels.
+constexpr qreal kLineTolerance = 0.07;
 
 /// The part of the document this frame draws.
 QRectF documentView(const CanvasScene& scene)
@@ -528,6 +532,7 @@ void QPainterCanvasRenderer::drawItem(QPainter& p, const OverlayItem& it)
     // take the item's.
     const bool usesPen = it.kind != OverlayItem::Kind::Pixmap
                       && it.kind != OverlayItem::Kind::Strokes
+                      && it.kind != OverlayItem::Kind::Lines
                       && it.kind != OverlayItem::Kind::Object;
     if (usesPen) {
         p.setPen(it.pen);
@@ -580,6 +585,25 @@ void QPainterCanvasRenderer::drawItem(QPainter& p, const OverlayItem& it)
             VectorLayer::renderStroke(p, stroke);
         }
         break;
+    case OverlayItem::Kind::Lines: {
+        const qreal scale = std::hypot(it.strokesTransform.m11(), it.strokesTransform.m12());
+        QVector<InkPoint> curve;
+        QPolygonF line;
+        for (const VectorStroke& stroke : it.strokes) {
+            StrokeOutline::centreline(stroke, kLineTolerance / qMax(scale, 1e-6), curve);
+            line.clear();
+            for (const InkPoint& point : std::as_const(curve)) {
+                line << it.strokesTransform.map(point.pos);
+            }
+            p.setPen(QPen(stroke.color, it.lineWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (line.size() == 1) {
+                p.drawPoint(line.first());
+            } else {
+                p.drawPolyline(line);
+            }
+        }
+        break;
+    }
     case OverlayItem::Kind::Object:
         if (it.object) {
             it.object->render(p, 1.0);

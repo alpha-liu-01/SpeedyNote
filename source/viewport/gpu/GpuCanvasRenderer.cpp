@@ -70,7 +70,9 @@ void GpuCanvasRenderer::releaseResources()
     m_apartPass.reset();
     m_ink.clear();
     m_live = LiveInk();
+    m_growingLine = LiveInk();
     m_liveTail.reset();
+    m_lineTail.reset();
     m_uploads.clear();
     m_patterns.clear();
     m_textures.clear();
@@ -101,6 +103,7 @@ void GpuCanvasRenderer::trimToView()
     m_apartStencil.reset();
     m_apartSize = QSize();
     m_live = LiveInk();
+    m_growingLine = LiveInk();
     m_uploads.clear();
     m_retired.clear();
     m_ink.trim(0, [](LayerInk&) {});
@@ -1195,46 +1198,53 @@ void GpuCanvasRenderer::drawLiveStroke(const LiveStroke& live)
     const QPointF at(std::floor(live.toViewport.dx() * m_target.dpr + 0.5),
                      std::floor(live.toViewport.dy() * m_target.dpr + 0.5));
 
-    LiveInkMesh& mesh = m_live.mesh;
-    mesh.update(*live.stroke, live.base, inkTolerance(scale));
-    m_live.frame = m_frame;
-    if (m_live.starts != mesh.starts()) {
-        m_live.starts = mesh.starts();
-        m_live.uploaded = 0;
-        m_live.settled.reset();
+    const int placement = int(m_placements.size());
+    m_placements.append(placementAt(at + live.base * scale, scale));
+    addGrowingInk(m_live, m_liveTail, *live.stroke, live.base, inkTolerance(scale), placement);
+}
+
+/// A stroke that gets longer, and what of it is on the GPU already.
+void GpuCanvasRenderer::addGrowingInk(LiveInk& ink, std::unique_ptr<QRhiBuffer>& tailBuffer,
+                                      const VectorStroke& stroke, const QPointF& base,
+                                      qreal tolerance, int placement)
+{
+    LiveInkMesh& mesh = ink.mesh;
+    mesh.update(stroke, base, tolerance);
+    ink.frame = m_frame;
+    if (ink.starts != mesh.starts()) {
+        ink.starts = mesh.starts();
+        ink.uploaded = 0;
+        ink.settled.reset();
     }
     // Appended to where no frame has read yet, so no driver has to wait or copy
     const QVector<InkVertex>& settled = mesh.settled();
-    if (m_live.uploaded < settled.size()) {
-        if (!m_live.settled || m_live.settled->size() < inkSize(settled.size())) {
-            m_live.settled.reset(m_rhi->newBuffer(
+    if (ink.uploaded < settled.size()) {
+        if (!ink.settled || ink.settled->size() < inkSize(settled.size())) {
+            ink.settled.reset(m_rhi->newBuffer(
                 QRhiBuffer::Static, QRhiBuffer::VertexBuffer,
                 std::max(inkSize(kLiveVertices), 2 * inkSize(settled.size()))));
-            m_live.settled->create();
-            m_live.uploaded = 0;
+            ink.settled->create();
+            ink.uploaded = 0;
         }
-        const qsizetype added = settled.size() - m_live.uploaded;
-        writeInk(m_live.settled.get(), m_live.uploaded, settled.constData() + m_live.uploaded,
-                 added);
-        m_uploads.append(m_live.settled);
-        m_live.uploaded = int(settled.size());
+        const qsizetype added = settled.size() - ink.uploaded;
+        writeInk(ink.settled.get(), ink.uploaded, settled.constData() + ink.uploaded, added);
+        m_uploads.append(ink.settled);
+        ink.uploaded = int(settled.size());
         m_liveUploaded += inkSize(added);
     }
     const QVector<InkVertex>& tail = mesh.tail();
-    ensureDynamicBuffer(m_liveTail, QRhiBuffer::VertexBuffer, inkSize(tail.size()));
-    writeInk(m_liveTail.get(), 0, tail.constData(), tail.size());
+    ensureDynamicBuffer(tailBuffer, QRhiBuffer::VertexBuffer, inkSize(tail.size()));
+    writeInk(tailBuffer.get(), 0, tail.constData(), tail.size());
     m_liveUploaded += inkSize(tail.size());
 
-    const int placement = int(m_placements.size());
-    m_placements.append(placementAt(at + live.base * scale, scale));
     const QRect clip(QPoint(0, 0), viewPixels());
-    const bool translucent = live.stroke->color.alpha() < 255;
+    const bool translucent = stroke.color.alpha() < 255;
     const int first = int(m_inkDraws.size());
     if (!settled.isEmpty()) {
-        m_inkDraws.append({m_live.settled.get(), 0, quint32(settled.size()), placement,
+        m_inkDraws.append({ink.settled.get(), 0, quint32(settled.size()), placement,
                            translucent, clip, false, true});
     }
-    m_inkDraws.append({m_liveTail.get(), 0, quint32(tail.size()), placement, translucent, clip});
+    m_inkDraws.append({tailBuffer.get(), 0, quint32(tail.size()), placement, translucent, clip});
     addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);
 }
 
@@ -1579,6 +1589,9 @@ void GpuCanvasRenderer::afterFrame()
     m_ink.trim(m_inkBudget, [](LayerInk&) {});
     if (m_live.frame != m_frame) {
         m_live = LiveInk();  // put down, or given up
+    }
+    if (m_growingLine.frame != m_frame) {
+        m_growingLine = LiveInk();
     }
     // Finished, but nothing asked for it: scrolled past. Not when it only is done, or
     // stopJobs() would not wait for it to have called m_wake.

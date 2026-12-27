@@ -26,6 +26,7 @@
 #include <QtQuick/private/qquickwindow_p.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -69,6 +70,15 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, CanvasItem*& found)
         }
     }
     return false;
+}
+
+/// Where the pen is in the window. Windows rounds that to whole pixels, which makes steps
+/// in what it writes, but is exact about the place on the screen. Widgets use that too.
+QPointF exactPlace(const QWindow& window, const QTabletEvent& event)
+{
+    const QPointF exact = window.mapFromGlobal(event.globalPosition());
+    const QPointF off = exact - event.position();
+    return std::max(std::abs(off.x()), std::abs(off.y())) <= 1.0 ? exact : event.position();
 }
 
 QPointF in(const CanvasItem& canvas, const QPointF& scenePos) { return canvas.mapFromScene(scenePos); }
@@ -265,7 +275,7 @@ bool QuickInput::mouse(QMouseEvent* event)
 
 bool QuickInput::pen(QTabletEvent* event)
 {
-    const QPointF scenePos = event->position();
+    const QPointF scenePos = exactPlace(*m_window, *event);
     const bool hovers = event->type() == QEvent::TabletMove && event->buttons() == Qt::NoButton;
     QPointer<CanvasItem> canvas = m_pen;
     bool arrives = false;

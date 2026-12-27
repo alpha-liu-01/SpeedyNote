@@ -20,6 +20,7 @@
 
 #include <QApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QLabel>
 
@@ -39,6 +40,7 @@ public:
             {"cursor: a dot of the pen's colour and size", testCursor},
             {"cursor: limits, and an outline for any paper", testCursorLook},
             {"cursor: not on what lies on the canvas", testCursorOnChildren},
+            {"cursor: the eraser end, before it touches", testCursorEraserEnd},
             {"laser: glows, and leaves the notebook alone", testLaserLeavesNothing},
             {"laser: stays while the user goes on, then fades", testLaserTime},
             {"laser: one finger draws, two move the page", testLaserFinger},
@@ -347,6 +349,50 @@ private:
         return true;
     }
 
+    /// Turned around, the pen is an eraser: its circle, not the dot of the pen.
+    static bool testCursorEraserEnd()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        const auto circle = [&f] {
+            OverlayList out;
+            f.view->m_eraserTool->contributeOverlays(out, ToolController::OverlaySlot::Cursor);
+            return !out.isEmpty();
+        };
+        const auto dot = [&f] { return !f.view->m_cursor.pixmap().isNull(); };
+        f.view->onTabletHover(QPointF(200, 200), false);
+        check(dot() && !circle(), "the tip has the dot");
+        f.view->onTabletHover(QPointF(210, 200), true);
+        check(!dot() && circle(), "the eraser end has the circle");
+        f.view->onMouseHover(QPointF(210, 200));
+        check(circle(), "also if the pen is a mouse at the same time");
+        f.point(PointerEvent::Press, QPointF(210, 200));
+        check(!circle(), "what counts is the end that touches");
+        f.point(PointerEvent::Release, QPointF(210, 200));
+        f.view->onTabletHover(QPointF(220, 200), false);
+        check(dot() && !circle(), "turned back");
+        f.view->onTabletHover(QPointF(220, 200), true);
+        f.view->setHovered(false);
+        check(dot() && !circle(), "gone with the pen");
+
+        // Android: only the system knows, and hovering is the mouse's
+        f.view->m_tabletHoverTimer->stop();
+        f.answers.penIsEraser = true;
+        f.view->onMouseHover(QPointF(230, 200));
+        check(!dot() && circle(), "on Android");
+        QElapsedTimer waiting;
+        for (waiting.start(); circle() && waiting.elapsed() < 2000;) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        check(dot() && !circle(), "gone when nothing more comes");
+        f.view->onMouseHover(QPointF(235, 200));
+        check(!dot() && circle(), "there again");
+        f.answers.penIsEraser = false;
+        f.view->onMouseHover(QPointF(240, 200));
+        check(dot() && !circle(), "and back");
+        return true;
+    }
+
     // ===== Laser =====
 
     static bool testLaserLeavesNothing()
@@ -450,8 +496,9 @@ private:
                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
         QApplication::sendEvent(CanvasWidget::of(f.view), &press);
         f.touch(TouchFrame::Update, {QPointF(505, 420)});
-        check(f.laser().m_lines.size() == 1 && f.laser().m_lines.first().size() == 1
-                  && QLineF(f.view->documentToViewport(f.laser().m_lines.first().first()), at).length() < 1.0,
+        check(f.laser().m_lines.size() == 1 && f.laser().m_lines.first().points.size() == 1
+                  && QLineF(f.view->documentToViewport(f.laser().m_origin
+                                                       + f.laser().m_lines.first().points.first().pos), at).length() < 1.0,
               "then only the pen draws");
         QTabletEvent release(QEvent::TabletRelease, QPointingDevice::primaryPointingDevice(), at,
                              CanvasWidget::of(f.view)->mapToGlobal(at.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
@@ -484,7 +531,7 @@ private:
         f.view->setCurrentTool(ToolType::Pen);  // a key that was held is let go
         f.point(PointerEvent::Move, QPointF(400, 200));
         f.point(PointerEvent::Release, QPointF(400, 200));
-        check(f.laser().glows() && f.laser().m_lines.first().size() < 25, "it stays, but nothing is added");
+        check(f.laser().glows() && f.laser().m_lines.first().points.size() < 25, "it stays, but nothing is added");
         check(f.doc->page(0)->activeLayer()->strokeCount() == 0, "nor does the pen draw");
         f.later(2000);
         check(!f.laser().glows(), "and fades as always");
@@ -514,7 +561,7 @@ private:
             f.line(QPointF(200, 100 + n % 300), QPointF(500, 100 + n % 300));
         }
         int points = 0;
-        for (const QPolygonF& line : f.laser().m_lines) points += int(line.size());
+        for (const VectorStroke& line : f.laser().m_lines) points += int(line.points.size());
         check(points == f.laser().m_points && points <= LaserController::kMostPoints && points > 3000,
               QStringLiteral("the oldest go: %1 points, counted %2").arg(points).arg(f.laser().m_points));
         // One that never ends

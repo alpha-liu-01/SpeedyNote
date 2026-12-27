@@ -62,7 +62,7 @@ Whether a notebook is read from right to left is in the notebook (`Document::rig
 | `PenController` | Pen, Marker | Strokes, straight lines, the live stroke, pen and marker settings |
 | `EraserController` | Eraser (and the stylus eraser end) | The four erase modes, one undo entry per pass, the eraser cursor |
 | `PanController` | Pan | The drag (also used by the off-page pan) |
-| `LaserController` | Laser | The trail that glows and fades. Never in the notebook or the undo history |
+| `LaserController` | Laser | The trail that glows and fades. Its lines are `VectorStroke`s, drawn like the pen's (`Overlay::lines()`), but never in the notebook or the undo history |
 | `LassoController` | Lasso | Selecting ink, moving/rotating/scaling it, recolour, the stroke clipboard |
 | `ObjectSelectController` | ObjectSelect | The object selection (shared by all tools), drag and resize, insert, delete, z-order, the object clipboard |
 | `HighlighterController` | Highlighter | Text selection over PDF and OCR text, highlight annotations, Adjust |
@@ -81,7 +81,7 @@ For the new UI; until beta1 only in test and benchmark builds (`SPEEDYNOTE_QUICK
 |---|---|
 | `CanvasItem`, `CanvasView.qml` | The host, and its menu and question |
 | `QuickFrames` | One per window: when it draws. `CanvasPacer` decides that, not Qt, or the pen lags behind. The canvas is drawn in Qt Quick's own pass, below all items |
-| `QuickInput` | Decides what goes to a canvas and what to the UI on top of it, for the mouse, the pen and each finger on its own |
+| `QuickInput` | Decides what goes to a canvas and what to the UI on top of it, for the mouse, the pen and each finger on its own. Takes the pen's place from the screen, as Windows rounds the one in the window to whole pixels |
 | `QuickWindow` | The window. On Wayland there is a plain one behind it, which passes on keys, focus and closing |
 
 An item on top of a canvas takes the input if it accepts mouse buttons or touch, has a
@@ -93,7 +93,8 @@ pointer handler, or sets `property bool solid: true`. Everything else lets it th
 
 1. `InputRouter` receives the Qt event and builds a `PointerEvent`.
 2. On a **press**, the viewport gives the sequence to the controller of the
-   current tool. The stylus eraser end selects the eraser, whatever the tool.
+   current tool. The stylus eraser end selects the eraser, whatever the tool, and
+   shows its circle while it hovers.
 3. **Moves and the release go to that same controller**, even if the tool
    changes in between. The exception: once the stylus reports its eraser end,
    moves erase.

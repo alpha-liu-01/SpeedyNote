@@ -257,14 +257,14 @@ private:
         mouse(stage, QEvent::MouseButtonRelease, at, button, Qt::NoButton);
         pump(60);
     }
-    static void pen(const Stage& stage, QEvent::Type type, QPointF at)
+    static void pen(const Stage& stage, QEvent::Type type, QPointF at, bool rounded = false)
     {
         static const QPointingDevice device(QStringLiteral("test pen"), 77, QInputDevice::DeviceType::Stylus,
                                             QPointingDevice::PointerType::Pen,
                                             QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
                                             1, 1);
         const bool down = type != QEvent::TabletRelease;
-        QTabletEvent event(type, &device, at, stage.content()->mapToGlobal(at), down ? 0.6 : 0.0, 0, 0,
+        QTabletEvent event(type, &device, rounded ? QPointF(at.toPoint()) : at, stage.content()->mapToGlobal(at), down ? 0.6 : 0.0, 0, 0,
                            0, 0, 0, Qt::NoModifier,
                            type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                            down ? Qt::LeftButton : Qt::NoButton);
@@ -602,6 +602,21 @@ private:
         const QPointF scene = b->mapToScene(b->viewport().documentToViewport(
             b->viewport().pagePosition(0) + last.points.first().pos));
         check(QLineF(scene, start).length() < 1.5, "where it was put down");
+
+        // As on Windows: whole pixels in the window, but not on the screen
+        const QPointF from(150, 340), step(3.3, 1.7);
+        for (int i = 0; i <= 12; ++i) {
+            pen(stage, i == 0 ? QEvent::TabletPress : i < 12 ? QEvent::TabletMove : QEvent::TabletRelease,
+                from + step * i, true);
+        }
+        qreal off = 0.0;
+        const QVector<StrokePoint> points = doc->page(0)->activeLayer()->strokes().last().points;
+        for (int i = 0; i < points.size(); ++i) {
+            const QPointF at = a->mapToScene(a->viewport().documentToViewport(
+                a->viewport().pagePosition(0) + points.at(i).pos));
+            off = std::max(off, QLineF(at, from + step * i).length());
+        }
+        check(points.size() == 12 && off < 0.05, "exact to less than a pixel");
     }
 
     static void testFingers()

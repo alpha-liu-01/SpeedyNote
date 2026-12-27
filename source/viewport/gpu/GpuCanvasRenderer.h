@@ -376,6 +376,7 @@ private:
     /// The key of selected strokes in m_ink and m_jobs, where the others are
     /// VectorLayer::instance().
     static constexpr quint64 kSelectionKey = ~quint64(0);
+    static constexpr quint64 kLinesKey = kSelectionKey - 1;
     void keepSelectedInk(bool selected);
     void addShape(const Shape& shape);
     static Shape shapeOf(const QPointF& centre, const QPointF& along, qreal halfLength,
@@ -387,8 +388,12 @@ private:
     bool addShapes(const OverlayItem& item, const QTransform& t);
     void addLabel(const OverlayItem& item, const QTransform& t);
     void addWidgets();
-    const LayerInk* selectedInk(const QVector<VectorStroke>& strokes, qreal tolerance);
+    const LayerInk* overlayInk(quint64 key, const QVector<VectorStroke>& strokes, qreal tolerance);
     void addSelectedStrokes(const OverlayItem& item, const QTransform& toPixels);
+    void addLines(const OverlayItem& item, const QTransform& toPixels);
+    void addGrowingInk(LiveInk& ink, std::unique_ptr<QRhiBuffer>& tailBuffer,
+                       const VectorStroke& stroke, const QPointF& base, qreal tolerance,
+                       int placement);
 
     qreal inkTolerance(qreal pixelsPerUnit) const;
     Placement placementAt(const QPointF& originPx, qreal pixelsPerUnit) const;
@@ -495,6 +500,8 @@ private:
     FrameCache<size_t, QPixmap> m_labels;    ///< Text over the canvas, in m_textures too
     SelectedPoints m_selectedPoints;
     LiveInk m_live;
+    LiveInk m_growingLine;                   ///< The same, of an overlay's lines
+    quint64 m_linesFrame = 0;                ///< Last one that had any
     quint64 m_pdfRemovals = 0;               ///< PdfTileCache::removals() m_pdf is up to date with
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;
@@ -517,7 +524,7 @@ private:
     bool m_floatInk = false;         ///< Ink is uploaded as FloatInkVertex
     bool m_forceFloatInk = false;
     std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer,
-        m_liveTail;
+        m_liveTail, m_lineTail;
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_solidBindings, m_inkBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_imageLayout;  ///< Never drawn with

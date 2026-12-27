@@ -11,13 +11,14 @@
 // works in notebooks that can't be changed. Nothing is drawn, and no timer runs, when
 // nothing glows.
 //
-// It knows its colour (Kit::Laser) and the canvas, nothing else.
+// It knows its colour (Kit::Laser) and the canvas, nothing else. Its lines are strokes
+// of the pen, so that they are as smooth, but no layer ever has them.
 // ============================================================================
 
 #include "DotCursor.h"
 #include "ToolController.h"
+#include "../../strokes/VectorStroke.h"
 
-#include <QPolygonF>
 #include <QTimer>
 
 class LaserController final : public ToolController {
@@ -62,9 +63,10 @@ private:
     /// The oldest go beyond this, half a minute of quick circles, so that a frame
     /// never takes long however long someone goes on.
     static constexpr int kMostPoints = 4000;
-    /// Pixels between points
-    static constexpr qreal kPointDistance = 2.0;
-    static constexpr qreal kCurveStep = 6.0;
+    /// Pixels between points, as for the pen
+    static constexpr qreal kPointDistance = 1.5;
+    /// Where they are further apart, points on the curve are put in between
+    static constexpr qreal kWideGap = 24.0;
     /// A finger that has drawn less than this when a second one lands was the first
     /// of two that move the page.
     static constexpr qreal kMeantPixels = 24.0;
@@ -72,9 +74,12 @@ private:
     QColor m_color = Qt::red;
     DotCursor m_cursor;
 
-    QVector<QPolygonF> m_lines;  ///< Document coordinates
-    int m_points = 0;            ///< In all lines
-    QPolygonF m_last;            ///< Up to three points as they came, the curve's end
+    QVector<VectorStroke> m_lines;  ///< Relative to m_origin, in document units
+    QPointF m_origin;               ///< Floats are exact only near 0
+    qreal m_thickness = 0.0;        ///< Of all lines, only for their shape
+    quint64 m_drawn = 0;            ///< Lines so far, which gives each its id
+    int m_points = 0;               ///< In all lines
+    QVector<QPointF> m_last;        ///< Up to three points as they came, the curve's end
     bool m_pressed = false;
     qint64 m_ended = 0;          ///< The last line, InputSystem's clock
     qreal m_strength = 1.0;      ///< Less than 1 while it fades
