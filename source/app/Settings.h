@@ -207,6 +207,8 @@ inline const Declared<QString> canvasRenderer(QStringLiteral("display/canvasRend
                                               QStringLiteral("auto"));  // auto, gpu, cpu
 inline const Declared<QString> canvasFrameRate(QStringLiteral("display/canvasFrameRate"),
                                                QStringLiteral("auto"));  // auto, once, twice
+inline const Declared<QString> pageLayout(QStringLiteral("display/pageLayout"),
+                                          QStringLiteral("down"));  // for new notebooks, see PageLayout
 inline const Declared<bool> scrollBarPinned(QStringLiteral("scrollbar/pinned"));  // default: with a keyboard
 inline const Declared<QString> scrollBarVerticalEdge(QStringLiteral("scrollbar/verticalEdge"),
                                                      QStringLiteral("Left"));  // Left, Right

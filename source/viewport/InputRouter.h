@@ -295,6 +295,7 @@ private:
 
     friend class InputStage;
     friend class DocumentViewportTests;
+    friend class PageLayoutTests;
     friend class InputRouterTests;
     friend class ToolControllerTests;
     friend class EdgelessBorderTests;

@@ -3292,6 +3292,8 @@ QJsonObject Document::toJson() const
         obj["pdf_invert_dark"] = (pdfInvertDarkOverride == 1);
     if (pdfInvertIncludeImagesOverride >= 0)
         obj["pdf_invert_include_images"] = (pdfInvertIncludeImagesOverride == 1);
+    if (rightToLeft)
+        obj["right_to_left"] = true;
     
     return obj;
 }
@@ -3378,13 +3380,15 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
         ? (obj["pdf_invert_dark"].toBool() ? 1 : 0) : -1;
     doc->pdfInvertIncludeImagesOverride = obj.contains("pdf_invert_include_images")
         ? (obj["pdf_invert_include_images"].toBool() ? 1 : 0) : -1;
+    doc->rightToLeft = obj["right_to_left"].toBool(false);
     
     // "needs_to_open" and "needs_to_edit" are not in here on purpose: what a newer
     // version demands stays in the notebook
     static constexpr const char* kFields[] = {
         "format", "draft", "id", "name", "author", "created", "mode", "pdfs", "default_background",
         "ocr_language", "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
-        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "layers", "tile_size",
+        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "right_to_left", "layers",
+        "tile_size",
         "old_layer_order", "reach_margin",
         // Added by mainFile()
         "pages", "tiles", "deleted", Revision::kNumber, Revision::kBy, Revision::kAt};
@@ -4329,6 +4333,12 @@ QJsonObject Document::viewToJson() const
         view[QStringLiteral("position_history")] = history;
     } else {
         view[QStringLiteral("last_page")] = lastAccessedPage;
+        if (pageLayout) {
+            view[QStringLiteral("layout")] = pageLayout->toString();
+        }
+        if (pageFit != PageFit::None) {
+            view[QStringLiteral("fit")] = pageFitName(pageFit);
+        }
     }
     QJsonObject paths;
     for (const PdfSource& source : m_pdfSources) {
@@ -4345,13 +4355,17 @@ QJsonObject Document::viewToJson() const
 void Document::readView(const QJsonObject& view)
 {
     static constexpr const char* kFields[] = {"active_layer", "position", "position_history",
-                                              "last_page", "pdf_paths"};
+                                              "last_page", "pdf_paths", "layout", "fit"};
     m_viewUnknown = UnknownFields::of(view, kFields);
     const auto toPoint = [](const QJsonValue& value) {
         const QJsonObject json = value.toObject();
         return QPointF(json.value(QStringLiteral("x")).toDouble(), json.value(QStringLiteral("y")).toDouble());
     };
     lastAccessedPage = view.value(QStringLiteral("last_page")).toInt(0);
+    if (const QString layout = view.value(QStringLiteral("layout")).toString(); !layout.isEmpty()) {
+        pageLayout = PageLayout::fromString(layout);
+    }
+    pageFit = pageFitFrom(view.value(QStringLiteral("fit")).toString());
     m_edgelessActiveLayerIndex = qBound(0, view.value(QStringLiteral("active_layer")).toInt(0),
                                         qMax(0, static_cast<int>(m_edgelessLayers.size()) - 1));
     m_edgelessLastPosition = toPoint(view.value(QStringLiteral("position")));

@@ -117,9 +117,9 @@ private:
     static QVector<Scene> allScenes(const QString& shapesPdf, const QString& textPdf)
     {
         return {
-            {"paged_light", [] { return pagedScene(false, LayoutMode::SingleColumn, 1.0); }},
-            {"paged_dark", [] { return pagedScene(true, LayoutMode::SingleColumn, 1.0); }},
-            {"two_column_zoomed_out", [] { return pagedScene(false, LayoutMode::TwoColumn, 0.4); }},
+            {"paged_light", [] { return pagedScene(false, PageLayout::column(), 1.0); }},
+            {"paged_dark", [] { return pagedScene(true, PageLayout::column(), 1.0); }},
+            {"two_column_zoomed_out", [] { return pagedScene(false, PageLayout::twoColumns(), 0.4); }},
             {"pdf_light", [=] { return pdfScene(shapesPdf, false); }},
             {"pdf_dark", [=] { return pdfScene(shapesPdf, true); }},
             {"edgeless", [] { return edgelessScene(); }},
@@ -141,6 +141,15 @@ private:
             {"object_drag", [] { return objectDragScene(false); }},
             {"object_drag_multi", [] { return objectDragScene(true); }},
             {"stroke_shapes", [] { return strokeShapesScene(); }},
+            // F3: the other ways to arrange the pages
+            {"layout_cover", [] { return layoutScene({Flow::Down, Across::Two, true}, false, 0.4, 0); }},
+            {"layout_two_from_right", [] { return layoutScene({Flow::Down, Across::Two, false}, true, 0.4, 0); }},
+            {"layout_row", [] { return layoutScene({Flow::Sideways, Across::One, false}, false, 0.45, 2); }},
+            {"layout_row_from_right", [] { return layoutScene({Flow::Sideways, Across::One, false}, true, 0.45, 2); }},
+            {"layout_single", [] { return layoutScene({Flow::Single, Across::One, false}, false, 0.5, 1); }},
+            {"layout_single_two", [] { return layoutScene({Flow::Single, Across::Two, true}, true, 0.45, 2); }},
+            {"layout_turning", [] { return turningScene(false); }},
+            {"layout_turning_from_right", [] { return turningScene(true); }},
         };
     }
 
@@ -295,13 +304,53 @@ private:
         return s_shot ? s_shot(view) : CanvasWidget::of(view).grab().toImage();
     }
 
-    static QImage pagedScene(bool dark, LayoutMode layout, qreal zoom)
+    static QImage pagedScene(bool dark, PageLayout layout, qreal zoom)
     {
-        Fixture f = pagedFixture(layout == LayoutMode::TwoColumn ? 6 : 2);
-        f.view->setLayoutMode(layout);
+        Fixture f = pagedFixture(layout == PageLayout::twoColumns() ? 6 : 2);
+        f.view->setPageLayout(layout);
         f.view->setDarkMode(dark);
         frame(*f.view, zoom, QPointF(-20, -20));
         return shot(*f.view);
+    }
+
+    using Flow = PageLayout::Flow;
+    using Across = PageLayout::Across;
+
+    static Fixture arrangedFixture(const PageLayout& layout, bool rightToLeft, qreal zoom, int page)
+    {
+        Fixture f = pagedFixture(6);
+        // Of different sizes, as in a notebook with a PDF
+        f.doc->setPageSize(1, QSizeF(1000, 700));
+        f.doc->setPageSize(4, QSizeF(600, 900));
+        f.view->notifyDocumentStructureChanged();
+        f.view->setRightToLeft(rightToLeft);
+        f.view->setPageLayout(layout);
+        f.view->setZoomLevel(zoom);
+        f.view->scrollToPage(page);
+        frame(*f.view, zoom, f.view->panOffset());
+        return f;
+    }
+
+    static QImage layoutScene(const PageLayout& layout, bool rightToLeft, qreal zoom, int page)
+    {
+        Fixture f = arrangedFixture(layout, rightToLeft, zoom, page);
+        return shot(*f.view);
+    }
+
+    /// A finger has the page and takes the next one along.
+    static QImage turningScene(bool rightToLeft)
+    {
+        Fixture f = arrangedFixture({Flow::Single, Across::One, false}, rightToLeft, 0.5, 1);
+        DocumentViewport& view = *f.view;
+        CanvasWidget::of(view).show();
+        view.scrollToPage(2);
+        frame(view, 0.5, view.panOffset());
+        view.beginPanGesture();
+        view.letPanTurnPages();
+        view.updatePanGesture(QPointF(rightToLeft ? -700 : 700, 0));
+        const QImage image = view.m_gesture.isActive() ? shot(view) : QImage();
+        view.endPanGesture();
+        return image;
     }
 
     /// Where the shape of a stroke is more than its two edges (StrokeOutline): sharp

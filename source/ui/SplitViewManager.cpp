@@ -717,8 +717,11 @@ void SplitViewManager::destroyScrollBars(Pane pane)
     disconnect(b.cViewToH);
     disconnect(b.cVToView);
     disconnect(b.cHToView);
-    disconnect(b.cMarker);
-    disconnect(b.cSearchMarker);
+    for (int i = 0; i < 2; ++i) {
+        disconnect(b.cMarker[i]);
+        disconnect(b.cSearchMarker[i]);
+    }
+    disconnect(b.cLayout);
     disconnect(b.cIndexed);
     disconnect(b.cViewToWheel);
     disconnect(b.cWheelToView);
@@ -903,15 +906,18 @@ void SplitViewManager::bindScrollBars(Pane pane, DocumentViewport* vp)
     disconnect(b.cViewToH);
     disconnect(b.cVToView);
     disconnect(b.cHToView);
-    disconnect(b.cMarker);
-    disconnect(b.cSearchMarker);
+    for (int i = 0; i < 2; ++i) {
+        disconnect(b.cMarker[i]);
+        disconnect(b.cSearchMarker[i]);
+    }
+    disconnect(b.cLayout);
     disconnect(b.cIndexed);
     disconnect(b.cViewToWheel);
     disconnect(b.cWheelToView);
     disconnect(b.cPdfWarning);
-    b.cViewToV = b.cViewToH = b.cVToView = b.cHToView = b.cMarker
-              = b.cSearchMarker = b.cIndexed = b.cViewToWheel = b.cWheelToView
-              = b.cPdfWarning = QMetaObject::Connection{};
+    b.cViewToV = b.cViewToH = b.cVToView = b.cHToView = b.cMarker[0] = b.cMarker[1]
+              = b.cSearchMarker[0] = b.cSearchMarker[1] = b.cIndexed = b.cLayout
+              = b.cViewToWheel = b.cWheelToView = b.cPdfWarning = QMetaObject::Connection{};
 
     b.bound = vp;
 
@@ -927,18 +933,8 @@ void SplitViewManager::bindScrollBars(Pane pane, DocumentViewport* vp)
 
     // Initialize handle sizes and positions from the viewport's current state.
     refreshHandleSizes(pane);
-    {
-        qreal zoom = vp->zoomLevel();
-        if (zoom <= 0) zoom = 1.0;
-        const QPointF panOffset = vp->panOffset();
-        const QSizeF content = vp->totalContentSize();
-        const qreal viewW = vp->width() / zoom;
-        const qreal viewH = vp->height() / zoom;
-        const qreal scrollW = content.width() - viewW;
-        const qreal scrollH = content.height() - viewH;
-        b.vBar->setFraction(scrollH > 0 ? qBound(0.0, panOffset.y() / scrollH, 1.0) : 0.0);
-        b.hBar->setFraction(scrollW > 0 ? qBound(0.0, panOffset.x() / scrollW, 1.0) : 0.0);
-    }
+    b.vBar->setFraction(vp->scrollFractions().vertical);
+    b.hBar->setFraction(vp->scrollFractions().horizontal);
 
     // Viewport -> bar (programmatic; does not feed back).
     b.cViewToV = connect(vp, &DocumentViewport::verticalScrollChanged, this,
@@ -978,25 +974,36 @@ void SplitViewManager::bindScrollBars(Pane pane, DocumentViewport* vp)
         if (pb.bound) pb.bound->setHorizontalScrollFraction(f);
     });
 
-    // SB2: clicking a link marker jumps the bound viewport to that page.
-    // scrollToPage emits no scroll fractions, so re-align the handle afterwards
-    // (otherwise the tick jumps the page but the handle stays put).
-    b.cMarker = connect(b.vBar, &ViewportScrollBar::markerActivated, this,
-                        [this, pane](int pageIndex) {
-        PaneBars& pb = m_paneBars[static_cast<int>(pane)];
-        if (pb.bound && pageIndex >= 0) {
-            pb.bound->scrollToPage(pageIndex);
-            realignVerticalBarToViewport(pane);
-            repositionPageWheel(pane);
-        }
-    });
+    // The bar along the pages has the markers; which one that is depends on the
+    // layout.
+    ViewportScrollBar* const bars[2] = {b.vBar, b.hBar};
+    for (int i = 0; i < 2; ++i) {
+        // SB2: clicking a link marker jumps the bound viewport to that page.
+        // scrollToPage emits no scroll fractions, so re-align the handles afterwards
+        // (otherwise the tick jumps the page but the handle stays put).
+        b.cMarker[i] = connect(bars[i], &ViewportScrollBar::markerActivated, this,
+                               [this, pane](int pageIndex) {
+            PaneBars& pb = m_paneBars[static_cast<int>(pane)];
+            if (pb.bound && pageIndex >= 0) {
+                pb.bound->scrollToPage(pageIndex);
+                realignBarsToViewport(pane);
+                repositionPageWheel(pane);
+            }
+        });
 
-    // SBS3: forward a search-tick click up to MainWindow (tagged with the vp)
-    // so it can reveal + select the exact match and keep Next/Prev in sync.
-    b.cSearchMarker = connect(b.vBar, &ViewportScrollBar::searchMarkerActivated, this,
-                              [this, pane](int pageIndex, qreal normY, int matchIndex) {
-        PaneBars& pb = m_paneBars[static_cast<int>(pane)];
-        if (pb.bound) emit searchMarkerActivated(pb.bound, pageIndex, normY, matchIndex);
+        // SBS3: forward a search-tick click up to MainWindow (tagged with the vp)
+        // so it can reveal + select the exact match and keep Next/Prev in sync.
+        b.cSearchMarker[i] = connect(bars[i], &ViewportScrollBar::searchMarkerActivated, this,
+                                     [this, pane](int pageIndex, qreal normY, int matchIndex) {
+            PaneBars& pb = m_paneBars[static_cast<int>(pane)];
+            if (pb.bound) emit searchMarkerActivated(pb.bound, pageIndex, normY, matchIndex);
+        });
+    }
+    b.cLayout = connect(vp, &DocumentViewport::pageLayoutChanged, this, [this, pane, vp] {
+        refreshHandleSizes(pane);
+        realignBarsToViewport(pane);
+        repositionPageWheel(pane);
+        updateScrollBarDocumentMap(vp);
     });
 
     // SP3: initialize the floating page-wheel from the viewport, then wire the
@@ -1028,7 +1035,7 @@ void SplitViewManager::bindScrollBars(Pane pane, DocumentViewport* vp)
             PaneBars& pb = m_paneBars[static_cast<int>(pane)];
             if (!pb.bound || !pb.vBar) return;
             pb.bound->scrollToPage(p);
-            realignVerticalBarToViewport(pane);
+            realignBarsToViewport(pane);
             repositionPageWheel(pane);
         });
     }
@@ -1063,17 +1070,22 @@ void SplitViewManager::updateScrollBarDocumentMap(DocumentViewport* vp)
     if (paneIdx < 0) return;
 
     PaneBars& b = m_paneBars[paneIdx];
-    if (!b.vBar) return;
+    if (!b.vBar || !b.hBar) return;
 
     Document* doc = vp->document();
+    const bool down = vp->flowAxis() == Qt::Vertical;
+    ViewportScrollBar* const bar = down ? b.vBar : b.hBar;
+    ViewportScrollBar* const other = down ? b.hBar : b.vBar;
+    other->setAccentRegions({});
+    other->setMarkers({});
 
     // SP3: keep the floating page-wheel's range current across add/insert/delete/
     // import (MainWindow calls this on page-structure changes).
     if (b.wheel) b.wheel->setPageCount(doc ? qMax(1, doc->pageCount()) : 1);
 
     if (!doc) {
-        b.vBar->setAccentRegions({});
-        b.vBar->setMarkers({});
+        bar->setAccentRegions({});
+        bar->setMarkers({});
         return;
     }
 
@@ -1083,13 +1095,13 @@ void SplitViewManager::updateScrollBarDocumentMap(DocumentViewport* vp)
     const QVector<Document::SourceRun> runs = doc->sourceRuns();
     for (const Document::SourceRun& run : runs) {
         const qreal start = vp->pageTrackFraction(run.firstPage);
-        const qreal end = vp->pageTrackFraction(run.lastPage + 1);  // bottom of last page
+        const qreal end = vp->pageTrackFraction(run.lastPage + 1);  // end of last page
         const QColor c = DarkModeUtils::sourceAccentColor(run.slot, m_darkMode);
-        if (start >= 0.0 && end > start && c.isValid()) {
-            accents.push_back({ start, end, c });
+        if (start >= 0.0 && end >= 0.0 && end != start && c.isValid()) {
+            accents.push_back({ qMin(start, end), qMax(start, end), c });
         }
     }
-    b.vBar->setAccentRegions(accents);
+    bar->setAccentRegions(accents);
 
     // --- Link markers ---------------------------------------------------
     QVector<ViewportScrollBar::BarMarker> markers;
@@ -1106,7 +1118,7 @@ void SplitViewManager::updateScrollBarDocumentMap(DocumentViewport* vp)
         m.tooltip = pm.description;
         markers.push_back(std::move(m));
     }
-    b.vBar->setMarkers(markers);
+    bar->setMarkers(markers);
 }
 
 void SplitViewManager::updateScrollBarSearchMarkers(
@@ -1124,13 +1136,15 @@ void SplitViewManager::updateScrollBarSearchMarkers(
     if (paneIdx < 0) return;
 
     PaneBars& b = m_paneBars[paneIdx];
-    if (!b.vBar) return;
+    if (!b.vBar || !b.hBar) return;
 
     Document* doc = vp->document();
     if (!doc || doc->isEdgeless() || resultsByPage.isEmpty()) {
-        b.vBar->clearSearchMarkers();
+        clearScrollBarSearchMarkers(vp);
         return;
     }
+    const bool down = vp->flowAxis() == Qt::Vertical;
+    (down ? b.hBar : b.vBar)->clearSearchMarkers();
 
     // A global cap keeps huge result sets cheap to build/paint. Beyond it we
     // coarsen to one tick per page (page-top) that still counts all matches.
@@ -1152,7 +1166,7 @@ void SplitViewManager::updateScrollBarSearchMarkers(
         const qreal f0 = vp->pageTrackFraction(page);
         if (f0 < 0.0) continue;  // unmappable (e.g. layout not ready)
         const qreal f1 = vp->pageTrackFraction(page + 1);
-        const qreal span = (f1 > f0) ? (f1 - f0) : 0.0;
+        const qreal span = f1 >= 0.0 ? f1 - f0 : 0.0;  // below 0 from right to left
 
         if (coarsen) {
             // One page-level tick summarizing the whole page.
@@ -1173,7 +1187,7 @@ void SplitViewManager::updateScrollBarSearchMarkers(
             const qreal normY = vp->searchMatchPageYFraction(match);
             if (normY < 0.0) continue;  // tile/edgeless source: no page-axis pos
             ViewportScrollBar::BarMarker m;
-            m.pos = f0 + normY * span;
+            m.pos = f0 + (down ? normY : 0.5) * span;
             m.kind = ViewportScrollBar::MarkerKind::SearchHit;
             m.pageIndex = page;
             m.matchIndex = match.matchIndex;
@@ -1184,15 +1198,16 @@ void SplitViewManager::updateScrollBarSearchMarkers(
         }
     }
 
-    b.vBar->setSearchMarkers(raw);
+    (down ? b.vBar : b.hBar)->setSearchMarkers(raw);
 }
 
 void SplitViewManager::clearScrollBarSearchMarkers(DocumentViewport* vp)
 {
     if (!vp) return;
     for (int i = 0; i < 2; ++i) {
-        if (m_paneBars[i].bound == vp && m_paneBars[i].vBar) {
+        if (m_paneBars[i].bound == vp && m_paneBars[i].vBar && m_paneBars[i].hBar) {
             m_paneBars[i].vBar->clearSearchMarkers();
+            m_paneBars[i].hBar->clearSearchMarkers();
             return;
         }
     }
@@ -1204,31 +1219,22 @@ void SplitViewManager::refreshHandleSizes(Pane pane)
     DocumentViewport* vp = b.bound;
     if (!vp || !b.vBar || !b.hBar) return;
 
-    qreal zoom = vp->zoomLevel();
-    if (zoom <= 0) zoom = 1.0;
-    const QSizeF content = vp->totalContentSize();
-    if (content.width() <= 0 || content.height() <= 0) return;
-
-    const qreal viewW = vp->width() / zoom;
-    const qreal viewH = vp->height() / zoom;
-    b.vBar->setHandleFraction(qBound(0.0, viewH / content.height(), 1.0));
-    b.hBar->setHandleFraction(qBound(0.0, viewW / content.width(), 1.0));
+    const ScrollFractions handles = vp->scrollHandles();
+    b.vBar->setHandleFraction(handles.vertical);
+    b.hBar->setHandleFraction(handles.horizontal);
 }
 
-void SplitViewManager::realignVerticalBarToViewport(Pane pane)
+void SplitViewManager::realignBarsToViewport(Pane pane)
 {
     PaneBars& b = m_paneBars[static_cast<int>(pane)];
     DocumentViewport* vp = b.bound;
-    if (!vp || !b.vBar) return;
+    if (!vp || !b.vBar || !b.hBar) return;
 
-    qreal zoom = vp->zoomLevel();
-    if (zoom <= 0) zoom = 1.0;
-    const QPointF panOffset = vp->panOffset();
-    const QSizeF content = vp->totalContentSize();
-    const qreal scrollH = content.height() - vp->height() / zoom;
     // setFraction is a silent display update (no fractionChanged), so it never
-    // feeds back into setVerticalScrollFraction.
-    b.vBar->setFraction(scrollH > 0 ? qBound(0.0, panOffset.y() / scrollH, 1.0) : 0.0);
+    // feeds back into the view.
+    const ScrollFractions at = vp->scrollFractions();
+    b.vBar->setFraction(at.vertical);
+    b.hBar->setFraction(at.horizontal);
 }
 
 bool SplitViewManager::paneIsEdgeless(Pane pane) const

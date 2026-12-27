@@ -67,6 +67,11 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
             perfSample.setPath(ViewportPerfMonitor::FramePath::GesturePan);
             scene.snapshot.fill = SnapshotFrame::Fill::Around;
             scene.snapshot.target = QRectF(frameRect.topLeft(), logicalSize);
+            if (!m_gesture.besideFrame.isNull()) {
+                scene.snapshot.beside = &m_gesture.besideFrame;
+                scene.snapshot.besideAt =
+                    (m_gesture.besidePan - m_gesture.view.targetPan) * m_camera.zoom();
+            }
         }
         return;
     }
@@ -360,8 +365,9 @@ void DocumentViewport::trackViewMotion()
 
 QVector<int> DocumentViewport::pagesBeside(int first, int last) const
 {
-    const int reach = m_camera.layoutMode() == LayoutMode::TwoColumn ? 2 : 1;
-    const bool backwards = m_viewMotion.y() < 0;
+    const int reach = m_camera.pagesAcross();
+    const bool backwards = m_camera.flowAxis() == Qt::Vertical ? m_viewMotion.y() < 0
+        : m_viewMotion.x() != 0 && (m_viewMotion.x() < 0) != m_camera.isMirrored();
     QVector<int> pages;
     for (const bool before : {backwards, !backwards}) {
         for (int i = 1; i <= reach; ++i) {

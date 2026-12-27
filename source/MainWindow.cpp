@@ -1217,8 +1217,6 @@ void MainWindow::provideActions()
         markdownNotesSidebarVisible = show;
         m_navigationBar->setRightSidebarChecked(show);
     }, [this] { return markdownNotesSidebar->isVisible(); });
-    provide("view.auto_layout", [this] { toggleAutoLayout(); },
-            [this] { return m_app->view() && m_app->view()->autoLayoutEnabled(); });
     provide("view.split_right", [this] {
         TabManager* tabs = tabManager();
         if (tabs && tabs->tabCount() > 1) {
@@ -1532,7 +1530,7 @@ void MainWindow::showView(DocumentViewport* view)
     markdownNotesSidebar->setEdgelessMode(doc && doc->isEdgeless());
     if (doc) {
         m_pagePanelActionBar->setPageCount(doc->pageCount());
-        m_pagePanelActionBar->setAutoLayoutEnabled(view->autoLayoutEnabled());
+        m_pagePanelActionBar->setPageLayout(view->pageLayout());
         showCurrentPage(view->currentPageIndex());
     }
     if (markdownNotesSidebar->isVisible()) {
@@ -1579,6 +1577,11 @@ void MainWindow::centerViewportContent(int tabIndex) {
     DocumentViewport* viewport = tabManager()->viewportAt(tabIndex);
     if (!viewport) return;
     
+    if (viewport->document() && !viewport->document()->isEdgeless()) {
+        viewport->recenterAcross();
+        return;
+    }
+
     // Get content and viewport dimensions in document units
     QSizeF contentSize = viewport->totalContentSize();
     qreal zoomLevel = viewport->zoomLevel();
@@ -3845,10 +3848,12 @@ void MainWindow::setupPdfSearch()
                                   : count == 0 ? tr("No results found")
                                                : tr("%n match(es)", "", count));
     });
-    connect(m_search, &Search::marksChanged, this, [this] {
+    const auto showMarks = [this] {
         m_splitViewManager->updateScrollBarSearchMarkers(m_search->view(), m_search->matches(),
                                                          m_search->page(), m_search->match());
-    });
+    };
+    connect(m_search, &Search::marksChanged, this, showMarks);
+    m_app->follow(&DocumentViewport::pageLayoutChanged, this, showMarks);
     connect(m_splitViewManager, &SplitViewManager::searchMarkerActivated, this,
             [this](DocumentViewport* view, int page, qreal y, int match) {
         if (view == m_search->view()) {
@@ -4157,9 +4162,9 @@ void MainWindow::setupPagePanelActionBar()
     connect(m_pagePanelActionBar, &PagePanelActionBar::jumpToPageRequested,
             this, &MainWindow::showJumpToPageDialog);
     
-    // Layout toggle: Switch between 1-column and auto 1/2 column mode
-    connect(m_pagePanelActionBar, &PagePanelActionBar::layoutToggleClicked, this, [this]() {
-        toggleAutoLayout();
+    connect(m_pagePanelActionBar, &PagePanelActionBar::layoutClicked, this, &MainWindow::showLayoutMenu);
+    m_app->follow(&DocumentViewport::pageLayoutChanged, this, [this] {
+        m_pagePanelActionBar->setPageLayout(m_app->view()->pageLayout());
     });
     
     // Search: Toggle the PDF search bar (Ctrl+F)
@@ -4272,7 +4277,7 @@ void MainWindow::updatePagePanelActionBarVisibility()
     if (documentHasPages && (panelActive || m_pagePanelActionBar->isLocked())) {
         m_pagePanelActionBar->setPageCount(m_app->pageCount());
         m_pagePanelActionBar->setCurrentPage(m_app->page());
-        m_pagePanelActionBar->setAutoLayoutEnabled(m_app->view()->autoLayoutEnabled());
+        m_pagePanelActionBar->setPageLayout(m_app->view()->pageLayout());
     }
 }
 
@@ -4499,6 +4504,8 @@ bool MainWindow::syncDocumentPosition(Document* doc, DocumentViewport* vp)
         // lets autosavePositionOnlyChange skip a full bundle rewrite.
         return vp->syncPositionToDocument();
     } else {
+        doc->pageLayout = vp->pageLayout();
+        doc->pageFit = vp->pageFit();
         // Paged: update lastAccessedPage if changed
         int currentPage = vp->currentPageIndex();
         if (doc->lastAccessedPage != currentPage) {
@@ -4910,31 +4917,55 @@ void MainWindow::applyPerfHudToViewport(DocumentViewport* viewport) {
     }
 }
 
-void MainWindow::toggleAutoLayout() {
-    DocumentViewport* viewport = currentViewport();
-    if (!viewport) return;
-    
-    Document* doc = viewport->document();
-    if (!doc || doc->isEdgeless()) {
-        // Auto layout only applies to paged documents
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Auto layout not available for edgeless canvas";
-#endif
+void MainWindow::showLayoutMenu(const QPoint& globalPos)
+{
+    if (!m_app->isPaged()) {
         return;
     }
-    
-    bool newState = !viewport->autoLayoutEnabled();
-    viewport->setAutoLayoutEnabled(newState);
-    m_pagePanelActionBar->setAutoLayoutEnabled(newState);
-    
-    // Show status feedback via debug console
-#ifdef SPEEDYNOTE_DEBUG
-    if (newState) {
-        qDebug() << "Auto layout enabled (1/2 columns)";
-    } else {
-        qDebug() << "Single column layout";
-    }
-#endif
+    using Flow = PageLayout::Flow;
+    using Across = PageLayout::Across;
+    const QPointer<DocumentViewport> view = m_app->view();
+    const PageLayout now = view->pageLayout();
+    QMenu menu(this);
+    const auto add = [&menu](const QString& text, bool on, std::function<void()> run) {
+        QAction* action = menu.addAction(text);
+        action->setCheckable(true);
+        action->setChecked(on);
+        connect(action, &QAction::triggered, action, std::move(run));
+        return action;
+    };
+    const auto choose = [&](const QString& text, bool on, auto change) {
+        return add(text, on, [view, now, change] {
+            PageLayout layout = now;
+            change(layout);
+            if (view) view->choosePageLayout(layout);
+        });
+    };
+    choose(tr("Scroll Down"), now.flow == Flow::Down, [](PageLayout& l) { l.flow = Flow::Down; });
+    choose(tr("Scroll Sideways"), now.flow == Flow::Sideways, [](PageLayout& l) { l.flow = Flow::Sideways; });
+    choose(tr("One Page at a Time"), now.flow == Flow::Single, [](PageLayout& l) { l.flow = Flow::Single; });
+    menu.addSeparator();
+    const bool pairs = now.flow != Flow::Sideways;
+    choose(tr("One Page"), now.across == Across::One, [](PageLayout& l) { l.across = Across::One; })
+        ->setEnabled(pairs);
+    choose(tr("Two Pages"), now.across == Across::Two, [](PageLayout& l) { l.across = Across::Two; })
+        ->setEnabled(pairs);
+    choose(tr("Two Pages If They Fit"), now.across == Across::WhatFits,
+           [](PageLayout& l) { l.across = Across::WhatFits; })->setEnabled(pairs);
+    choose(tr("First Page on Its Own"), now.coverAlone, [](PageLayout& l) { l.coverAlone = !l.coverAlone; })
+        ->setEnabled(pairs && now.across != Across::One);
+    menu.addSeparator();
+    const PageFit fit = view->pageFit();
+    add(tr("Fit Width"), fit == PageFit::Width,
+        [view, fit] { if (view) view->setPageFit(fit == PageFit::Width ? PageFit::None : PageFit::Width); });
+    add(tr("Fit Page"), fit == PageFit::Page,
+        [view, fit] { if (view) view->setPageFit(fit == PageFit::Page ? PageFit::None : PageFit::Page); });
+    menu.addSeparator();
+    const bool rightToLeft = m_app->notebook()->rightToLeft;
+    add(tr("Read from Right to Left"), rightToLeft,
+        [view, rightToLeft] { if (view) view->setRightToLeft(!rightToLeft); })
+        ->setEnabled(!m_app->notebook()->isReadOnly());
+    menu.exec(globalPos);
 }
 
 // REMOVED MW7.4: onBookmarkItemClicked function removed - bookmark implementation deleted

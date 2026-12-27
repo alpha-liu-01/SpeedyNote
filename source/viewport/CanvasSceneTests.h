@@ -135,8 +135,8 @@ private:
         cam.setDocument(doc.get());
         cam.setViewportSize(QSizeF(800, 600));
         QVector<CanvasContainer> out;
-        for (LayoutMode mode : {LayoutMode::SingleColumn, LayoutMode::TwoColumn}) {
-            cam.setLayoutMode(mode);
+        for (PageLayout mode : {PageLayout::column(), PageLayout::twoColumns()}) {
+            cam.setPageLayout(mode);
             for (qreal y : {0.0, 3000.0, 9000.0}) {
                 cam.setPan(QPointF(-20, y));
                 cam.visibleContainers(out);

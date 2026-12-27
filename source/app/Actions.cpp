@@ -28,7 +28,7 @@ bool isWindowSwitch(const QString& id)
 {
     static const QSet<QString> ids = {
         QStringLiteral("view.fullscreen"),   QStringLiteral("view.debug_overlay"), QStringLiteral("view.perf_hud"),
-        QStringLiteral("view.auto_layout"),  QStringLiteral("view.left_sidebar"),  QStringLiteral("view.right_sidebar"),
+        QStringLiteral("view.left_sidebar"),  QStringLiteral("view.right_sidebar"),
         QStringLiteral("ocr.auto_ocr"),      QStringLiteral("ocr.show_text"),      QStringLiteral("ocr.snap_grid"),
     };
     return ids.contains(id);
@@ -553,16 +553,49 @@ void Actions::addAll()
     };
     addPage("navigation.first_page", false);
     addPage("navigation.last_page", true);
-    const auto addTurn = [this](const char* id, int by) {
-        m_actions[QLatin1String(id)].run = [by](AppState& app) {
-            const int page = app.page() + by;
-            if (app.isPaged() && page >= 0 && page < app.pageCount()) {
-                app.view()->scrollToPage(page);
-            }
-        };
+    const auto addTurn = [&add](const char* id, int by) {
+        add(id, [by](View& view) { view.turnPage(by); });
     };
     addTurn("navigation.prev_page", -1);
     addTurn("navigation.next_page", 1);
+
+    // ----- How the pages are arranged. Pressed again: back to normal -----
+    const auto addLayout = [this](const char* id, std::function<bool(const PageLayout&)> isOn,
+                                  std::function<void(PageLayout&, bool)> change) {
+        Action action;
+        action.isOn = [isOn](AppState& app) { return app.isPaged() && isOn(app.view()->pageLayout()); };
+        action.run = [isOn, change](AppState& app) {
+            if (app.isPaged()) {
+                PageLayout layout = app.view()->pageLayout();
+                change(layout, !isOn(layout));
+                app.view()->choosePageLayout(layout);
+            }
+        };
+        m_actions.insert(QLatin1String(id), action);
+    };
+    const auto addFlow = [&addLayout](const char* id, PageLayout::Flow flow) {
+        addLayout(id, [flow](const PageLayout& l) { return l.flow == flow; },
+                  [flow](PageLayout& l, bool on) { l.flow = on ? flow : PageLayout::Flow::Down; });
+    };
+    addFlow("view.layout_sideways", PageLayout::Flow::Sideways);
+    addFlow("view.layout_single", PageLayout::Flow::Single);
+    const auto addAcross = [&addLayout](const char* id, PageLayout::Across across) {
+        addLayout(id, [across](const PageLayout& l) { return l.across == across; },
+                  [across](PageLayout& l, bool on) { l.across = on ? across : PageLayout::Across::One; });
+    };
+    addAcross("view.two_pages", PageLayout::Across::Two);
+    addAcross("view.auto_layout", PageLayout::Across::WhatFits);
+    addLayout("view.cover_alone", [](const PageLayout& l) { return l.coverAlone; },
+              [](PageLayout& l, bool on) { l.coverAlone = on; });
+    Action rightToLeft;
+    rightToLeft.isOn = [](AppState& app) { return app.isPaged() && app.notebook()->rightToLeft; };
+    rightToLeft.run = [](AppState& app) {
+        if (app.isPaged()) {
+            app.view()->setRightToLeft(!app.notebook()->rightToLeft);
+        }
+    };
+    m_actions.insert(QStringLiteral("view.right_to_left"), rightToLeft);
+
     add("edgeless.home", [](View& view) { view.returnToOrigin(); });
     add("edgeless.go_back", [](View& view) { view.goBackPosition(); });
 

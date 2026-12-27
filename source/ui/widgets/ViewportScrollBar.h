@@ -86,16 +86,14 @@ public:
     // The fixed thickness of the bar along its minor axis.
     static int barThickness() { return 16; }
 
-    // SB2: document-map content. Both are no-ops on horizontal bars (the map
-    // is a page-axis concept). Stored and repainted; positions are track
-    // fractions already mapped by the controller.
+    // SB2: document-map content, for the bar along the pages. Stored and
+    // repainted; positions are track fractions already mapped by the controller.
     void setAccentRegions(const QVector<AccentRegion>& regions);
     void setMarkers(const QVector<BarMarker>& markers);
 
     // SBS3: search-hit ticks live in a separate channel so they coexist with
     // (never replace) the SB2 link markers. Positions are track fractions; the
-    // bar merges them by pixel proximity at paint/hit-test time. No-op on
-    // horizontal bars.
+    // bar merges them by pixel proximity at paint/hit-test time.
     void setSearchMarkers(const QVector<BarMarker>& markers);
     void clearSearchMarkers();
 
@@ -126,6 +124,7 @@ protected:
     void leaveEvent(QEvent* event) override;
 
 private:
+    friend class WindowTests;
     bool isVertical() const { return m_orientation == Qt::Vertical; }
     qreal trackMargin() const { return 2.0; }
     qreal trackLength() const;              // usable length along the major axis

@@ -44,6 +44,7 @@ public:
             {"reading by itself", readingAlone},
             {"settings that nobody touched", settingsUntouched},
             {"settings change what they are for", settingsApplied},
+            {"how the pages are arranged", layouts},
             {"asking for a key", capture},
             {"shortcuts in the settings", shortcutList},
             {"a page is deleted in its own notebook", deletePage},
@@ -366,6 +367,44 @@ private:
         }
         Settings::set(Option::wheelScrollSpeed, 40);
         Settings::set(Option::eraserUndoGrouping, 0);
+    }
+
+    static void layouts()
+    {
+        const SettingsFile file;
+        App app;
+        View* view = app.view();
+        QTest::qWait(50);  // the zoom it begins with
+        addText(app.doc(), 3, QStringLiteral("needle"));
+        app.window.m_search->look(QStringLiteral("needle"), false, false);
+        SplitViewManager& panes = *app.window.m_splitViewManager;
+        const auto& bars = panes.m_paneBars[0];
+        const auto marks = [](const ViewportScrollBar* bar) { return bar->m_searchMarkers.size(); };
+        check(QTest::qWaitFor([&] { return marks(bars.vBar) == 1; }, 3000), "found: on the bar beside the pages");
+
+        view->choosePageLayout({PageLayout::Flow::Sideways, PageLayout::Across::One, false});
+        check(marks(bars.vBar) == 0 && marks(bars.hBar) == 1, "the pages go sideways: on the other bar");
+        const auto at = [&] { return bars.hBar->m_searchMarkers.isEmpty() ? -1.0 : bars.hBar->m_searchMarkers[0].pos; };
+        const qreal place = at();
+        check(place > 0.5 && place < 0.7, "at the fourth of six pages");
+        view->setRightToLeft(true);
+        check(marks(bars.hBar) == 1 && qAbs(at() - (1.0 - place)) < 0.01, "from right to left: at the other side");
+        view->setZoomLevel(1.0);
+        view->scrollToPage(0);
+        bars.hBar->setFractionFromUser(0.0);
+        check(view->visiblePages().contains(5) && view->currentPageIndex() >= 4, "the last page is at its left end");
+
+        // What the notebook looked like is kept when its tab is closed
+        view->choosePageLayout({PageLayout::Flow::Single, PageLayout::Across::Two, true});
+        view->setPageFit(PageFit::Page);
+        app.window.syncDocumentPosition(app.doc(), view);
+        check(app.doc()->pageLayout && app.doc()->pageLayout->toString() == QLatin1String("single two cover")
+                  && app.doc()->pageFit == PageFit::Page, "kept");
+
+        // The next one begins with the layout, and is read from the left
+        app.window.addNewTab();
+        check(app.view() != view && app.view()->pageLayout() == view->pageLayout(), "the layout chosen last");
+        check(!app.doc()->rightToLeft, "each notebook has its own direction");
     }
 
     // ===== Shortcuts =====

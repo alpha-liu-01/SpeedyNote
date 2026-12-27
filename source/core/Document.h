@@ -19,6 +19,7 @@
 #include "DocumentListener.h"
 #include "NewId.h"
 #include "Page.h"
+#include "PageLayout.h"
 #include "NotebookIndex.h"
 #include "TileReach.h"
 #include "NotebookUpgrade.h"
@@ -275,6 +276,11 @@ public:
     // ===== State =====
     bool modified = false;              ///< True if document has unsaved changes
     int lastAccessedPage = 0;           ///< Last viewed page index (for restoring position)
+    std::optional<PageLayout> pageLayout;  ///< On this device, like the page. Empty: none yet
+    PageFit pageFit = PageFit::None;
+
+    /// Books in Japanese or Chinese: the next page is to the left. In the notebook.
+    bool rightToLeft = false;
     
     // ===== Constructors & Rule of Five =====
     
@@ -2056,6 +2062,7 @@ public:
     
 private:
     friend class FutureNotebookTests;
+    friend class PageLayoutTests;
     struct PendingImageWrite {
         QString objectId;
         QString fullPath;

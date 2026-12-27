@@ -245,6 +245,15 @@ DocumentViewport::~DocumentViewport()
 
 // ===== Document Management =====
 
+/// How the zoom begins. None: 100 %, as it was before fitting could stay.
+static PageFit startingFit(const Document& document, const PageLayout& layout)
+{
+    if (document.pageFit != PageFit::None || document.pageLayout) {
+        return document.pageFit;  // as the user left it
+    }
+    return layout.flow == PageLayout::Flow::Down ? PageFit::None : PageFit::Page;
+}
+
 void DocumentViewport::setDocument(Document* doc)
 {
     if (m_document == doc) {
@@ -270,6 +279,7 @@ void DocumentViewport::setDocument(Document* doc)
     if (m_gesture.isActive()) {
         m_gesture.reset();
         m_gestureTimeoutTimer->stop();
+        m_camera.setTurning(false);
     }
     m_input.resetKeyTracking();  // Held keys belong to the old document
     
@@ -332,6 +342,7 @@ void DocumentViewport::setDocument(Document* doc)
     // Reset view state
     m_camera.setZoom(1.0);
     m_camera.setPan(QPointF(0, 0));
+    m_fit = PageFit::None;
     m_currentPageIndex = 0;
     m_needsPositionRestore = false;  // Reset deferred restore flag for new document
     m_edgelessPositionHistory.clear();  // Clear old position history for new document
@@ -364,7 +375,12 @@ void DocumentViewport::setDocument(Document* doc)
                 // Widget not yet visible - restore in showEvent/resizeEvent
                 m_needsPositionRestore = true;
             }
-        } else if (m_document->lastAccessedPage > 0) {
+        } else {
+            m_rightToLeft = m_document->rightToLeft;
+            m_camera.setPageLayout(m_document->pageLayout ? *m_document->pageLayout
+                                       : PageLayout::fromString(Settings::get(Option::pageLayout)));
+        }
+        if (!m_document->isEdgeless() && m_document->lastAccessedPage > 0) {
             m_currentPageIndex = qMin(m_document->lastAccessedPage, 
                                        m_document->pageCount() - 1);
             
@@ -373,6 +389,7 @@ void DocumentViewport::setDocument(Document* doc)
             if (m_currentPageIndex > 0) {
                 QTimer::singleShot(0, this, [this, pageToRestore = m_currentPageIndex]() {
                     if (m_document && pageToRestore < m_document->pageCount()) {
+                        setPageFit(startingFit(*m_document, pageLayout()));
                         scrollToPage(pageToRestore);
 #ifdef SPEEDYNOTE_DEBUG
                         qDebug() << "Restored last accessed page:" << pageToRestore;
@@ -385,7 +402,10 @@ void DocumentViewport::setDocument(Document* doc)
             // Deferred to ensure widget has correct dimensions
             QTimer::singleShot(0, this, [this]() {
                 if (m_document && !m_document->isEdgeless()) {
-                    zoomToWidth();
+                    const PageFit fit = startingFit(*m_document, pageLayout());
+                    setPageFit(fit != PageFit::None ? fit
+                               : flowAxis() == Qt::Vertical ? PageFit::Width : PageFit::Page);
+                    prepareNeighbours();
                 }
             });
         }
@@ -600,49 +620,74 @@ void DocumentViewport::setSkipImageMasking(bool skip)
 
 // ===== Layout =====
 
-void DocumentViewport::setLayoutMode(LayoutMode mode)
+void DocumentViewport::setPageLayout(const PageLayout& layout)
 {
     stopCoasting();
-    if (m_camera.layoutMode() == mode) {
+    if (m_camera.pageLayout() == layout) {
         return;
     }
-    
-    // Before switching: get the page currently at viewport center
-    int currentPage = m_currentPageIndex;
-    qreal oldPageY = 0;
-    if (m_document && !m_document->isEdgeless() && currentPage >= 0) {
-        oldPageY = pagePosition(currentPage).y();
+    const int page = m_currentPageIndex;
+    const QPointF at = documentToViewport(pageRect(page).topLeft());
+    const Qt::Orientation axis = m_camera.flowAxis();
+    m_camera.setPageLayout(layout);
+    checkPagesAcross();
+    // Down and down again: the page stays at its height. Otherwise it is shown anew.
+    if (axis == Qt::Vertical && m_camera.flowAxis() == Qt::Vertical) {
+        putPageBack(page, at);
+    } else if (m_document && !m_document->isEdgeless()) {
+        scrollToPage(page);
     }
-    
-    LayoutMode oldMode = m_camera.layoutMode();
-    m_camera.setLayoutMode(mode);  // invalidates the layout
-    
-    // After switching: adjust vertical offset to keep same page visible
-    if (m_document && !m_document->isEdgeless() && currentPage >= 0) {
-        qreal newPageY = pagePosition(currentPage).y();
-        
-        // Adjust pan offset to compensate for page position change
-        // Keep the same relative position within the viewport
-        qreal yDelta = newPageY - oldPageY;
-        m_camera.setPanY(m_camera.pan().y() + yDelta);
-        
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "Layout switch:" << (oldMode == LayoutMode::SingleColumn ? "1-col" : "2-col")
-                 << "->" << (mode == LayoutMode::SingleColumn ? "1-col" : "2-col")
-                 << "page" << currentPage << "yDelta" << yDelta;
-#endif
-    }
-    
-    // Recenter content horizontally for new layout width
-    recenterHorizontally();
-    
-    // Recalculate layout and repaint
-    clampPanOffset();
-    // The button anchors to the last row, which is a different shape and place
-    // in the other layout mode.
+    // The button anchors to the last pages, which are elsewhere in another layout.
     updateAddPageButton();
     update();
     emitScrollFractions();
+    emit pageLayoutChanged();
+}
+
+void DocumentViewport::choosePageLayout(const PageLayout& layout)
+{
+    const bool wasDown = flowAxis() == Qt::Vertical;
+    setPageLayout(layout);
+    Settings::set(Option::pageLayout, layout.toString());
+    if (m_fit != PageFit::None) {
+        const bool down = flowAxis() == Qt::Vertical;
+        setPageFit(down == wasDown ? m_fit : down ? PageFit::Width : PageFit::Page);
+    }
+}
+
+void DocumentViewport::setRightToLeft(bool on)
+{
+    if (m_document && !isReadOnly() && m_document->rightToLeft != on) {
+        m_document->rightToLeft = on;
+        m_document->markModified();  // tells all views, this one too
+        readingDirectionChanged();
+    }
+}
+
+void DocumentViewport::readingDirectionChanged()
+{
+    if (!m_document || m_rightToLeft == m_document->rightToLeft) {
+        return;
+    }
+    stopCoasting();
+    m_rightToLeft = m_document->rightToLeft;
+    if (!m_document->isEdgeless()) {
+        scrollToPage(m_currentPageIndex);
+        updateAddPageButton();
+        emitScrollFractions();
+        emit pageLayoutChanged();
+    }
+}
+
+void DocumentViewport::putPageBack(int pageIndex, QPointF at)
+{
+    if (!m_document || m_document->isEdgeless() || pageIndex < 0) {
+        return;
+    }
+    m_camera.setGroup(m_camera.groupOf(pageIndex));
+    m_camera.setPan(pageRect(pageIndex).topLeft() - at / m_camera.zoom());
+    recenterAcross();
+    clampPanOffset();
 }
 
 void DocumentViewport::setPageGap(int gap)
@@ -656,35 +701,70 @@ void DocumentViewport::setPageGap(int gap)
     emitScrollFractions();
 }
 
-void DocumentViewport::setAutoLayoutEnabled(bool enabled)
+void DocumentViewport::checkPagesAcross()
 {
-    if (m_camera.autoLayoutEnabled() == enabled) {
+    if (pageLayout().across != PageLayout::Across::WhatFits || !m_document
+        || m_document->isEdgeless()) {
         return;
     }
-    
-    m_camera.setAutoLayoutEnabled(enabled);
-    
-    if (enabled) {
-        // Immediately check if layout should change
-        checkAutoLayout();
+    // If the zoom follows the view, the question is whether a second page fits
+    // beside one that is as large as it could be alone.
+    const qreal zoom = m_fit == PageFit::None ? m_camera.zoom()
+                                              : m_camera.fitZoom(m_fit, m_currentPageIndex, 1);
+    const int page = m_currentPageIndex;
+    const QPointF at = documentToViewport(pageRect(page).topLeft());
+    if (m_camera.setTwoAcross(m_camera.twoFitAcross(zoom))) {
+        putPageBack(page, at);
+        updateAddPageButton();
+        update();
+        emit panChanged(m_camera.pan());
+        emitScrollFractions();
+    }
+}
+
+void DocumentViewport::setPageFit(PageFit fit)
+{
+    if (fit == PageFit::Width) {
+        zoomToWidth();
+    } else if (fit == PageFit::Page) {
+        zoomToFit();
     } else {
-        // When disabling auto mode, revert to single column
-        setLayoutMode(LayoutMode::SingleColumn);
+        m_fit = fit;
     }
 }
 
-void DocumentViewport::checkAutoLayout()
+void DocumentViewport::refit(qreal top)
 {
-    // Two columns when two page widths and the gap fit (auto-layout only).
-    const LayoutMode target = m_camera.autoLayoutTarget();
-    if (target != m_camera.layoutMode()) {
-        setLayoutMode(target);
+    if (m_fit == PageFit::None || !m_document || m_document->isEdgeless()) {
+        return;
     }
+    // Not under the user's hands. The keyboard of a tablet makes the view smaller
+    // while a text box is being typed in.
+    if (m_textBoxes->inlineEditActive() || toolGestureInFlight()) {
+        return;
+    }
+    checkPagesAcross();
+    const qreal zoom = m_camera.fitZoom(m_fit, m_currentPageIndex);
+    if (zoom <= 0 || qFuzzyCompare(zoom, m_camera.zoom())) {
+        return;
+    }
+    // Relative to the page: with one at a time, where it is depends on the zoom
+    const QPointF middle = viewportCenter() - pagePosition(m_currentPageIndex);
+    applyZoom(zoom);
+    const QSizeF view = visibleRect().size();
+    QPointF pan = middle - QPointF(view.width(), view.height()) / 2.0;
+    if (m_fit == PageFit::Width) {
+        pan.setY(top);  // of a page that goes on below, the line at the top stays
+    }
+    m_camera.setPan(pagePosition(m_currentPageIndex) + pan);
+    clampPanOffset();
+    recenterAcross();
+    updateCurrentPageIndex();
 }
 
-void DocumentViewport::recenterHorizontally()
+void DocumentViewport::recenterAcross()
 {
-    if (m_camera.recenterHorizontally()) {
+    if (m_camera.recenterAcross()) {
         emit panChanged(m_camera.pan());
     }
 }
@@ -696,6 +776,9 @@ void DocumentViewport::notifyDocumentStructureChanged(int firstChangedPage)
     // Page count or sizes changed from firstChangedPage on: the camera
     // rebuilds only that part of the layout on the next query.
     m_camera.invalidateLayoutFrom(firstChangedPage);
+    if (m_camera.isSingle()) {
+        clampPanOffset();  // the page it is on may be elsewhere
+    }
     
     // The last page moved, and the count may have crossed zero in either
     // direction, so re-decide rather than just reposition.
@@ -882,6 +965,12 @@ void DocumentViewport::setEraserMode(EraserMode mode)
 
 void DocumentViewport::setZoomLevel(qreal zoom)
 {
+    m_fit = PageFit::None;
+    applyZoom(zoom);
+}
+
+void DocumentViewport::applyZoom(qreal zoom)
+{
     stopCoasting();
     // Clamp to valid range
     zoom = qBound(minZoom(), zoom, MAX_ZOOM);
@@ -996,17 +1085,24 @@ void DocumentViewport::scrollToPage(int pageIndex)
     
     pageIndex = qBound(0, pageIndex, m_document->pageCount() - 1);
     
-    // Get page position and scroll to show it at top of viewport
-    QPointF pos = pagePosition(pageIndex);
-    
-    // Only change Y position (with margin), preserve X centering
-    // This prevents the horizontal pan from resetting when navigating pages,
-    // which would cause the page to shift when sidebars are toggled
-    m_camera.setPanY(pos.y() - 10);
-    
-    // Re-center horizontally if content is narrower than viewport
-    // If content is wider (user zoomed in), preserve their horizontal pan position
-    recenterHorizontally();
+    // Its beginning at that of the view, with a small margin. Across the flow what
+    // is narrower than the view is centred, and what is wider stays where the user
+    // had it: the page must not shift when sidebars are toggled.
+    const QRectF page = pageRect(pageIndex);
+    if (m_camera.isSingle()) {
+        const int group = m_camera.groupOf(pageIndex);
+        const QPointF pan = m_turner.startOn(group, false, m_camera.pan());
+        m_camera.setGroup(group);
+        m_camera.setPan(pan);
+        prepareNeighbours();
+    } else if (m_camera.flowAxis() == Qt::Vertical) {
+        m_camera.setPanY(page.top() - 10);
+    } else {
+        const qreal view = visibleRect().width();
+        m_camera.setPanX(page.width() <= view ? page.center().x() - view / 2.0
+                         : m_camera.isMirrored() ? page.right() + 10 - view : page.left() - 10);
+    }
+    recenterAcross();
     
     // Clamp to valid bounds and emit signal
     clampPanOffset();
@@ -1033,6 +1129,10 @@ void DocumentViewport::scrollToPositionOnPage(int pageIndex, QPointF normalizedP
     
     pageIndex = qBound(0, pageIndex, m_document->pageCount() - 1);
     
+    if (m_camera.flowAxis() == Qt::Horizontal) {
+        scrollToPage(pageIndex);  // sideways; what is below is up and down on the page
+    }
+
     // Get page size and position in document coordinates
     QSizeF pageSz = m_document->pageSizeAt(pageIndex);
     QPointF pagePos = pagePosition(pageIndex);
@@ -1060,7 +1160,7 @@ void DocumentViewport::scrollToPositionOnPage(int pageIndex, QPointF normalizedP
     
     // Re-center horizontally to keep pages properly centered
     // This ensures the document stays centered regardless of X position in outline
-    recenterHorizontally();
+    recenterAcross();
     
     // Update current page index
     m_currentPageIndex = pageIndex;
@@ -1116,6 +1216,9 @@ bool DocumentViewport::isPagePositionVisible(int pageIndex, qreal normY) const
     const qreal viewTop = m_camera.pan().y();
     const qreal viewBottom = viewTop + height() / m_camera.zoom();
     const qreal margin = 20.0 / m_camera.zoom();  // treat matches hugging an edge as off-screen
+    if (m_camera.flowAxis() == Qt::Horizontal && !visiblePages().contains(pageIndex)) {
+        return false;
+    }
     return docY >= viewTop + margin && docY <= viewBottom - margin;
 }
 
@@ -1152,7 +1255,7 @@ void DocumentViewport::navigateToPosition(QString pageUuid, QPointF position)
     setPanOffset(m_camera.pan() + panDelta);
     
     // Re-center horizontally to ensure proper alignment
-    recenterHorizontally();
+    recenterAcross();
     
     update();
     
@@ -1372,45 +1475,48 @@ void DocumentViewport::zoomToFit()
         return;
     }
     
-    // Get current page size
-    const Page* page = m_document->page(m_currentPageIndex);
-    if (!page) {
+    if (m_document->isEdgeless()) {
+        fitEdgeless(true);
+        return;
+    }
+    m_fit = PageFit::Page;
+    checkPagesAcross();
+    const qreal zoom = m_camera.fitZoom(PageFit::Page, m_currentPageIndex);
+    if (zoom <= 0) {
         setZoomLevel(1.0);
         return;
     }
-    
-    QSizeF pageSize = page->size;
-    
-    // Guard against zero-size pages
-    if (pageSize.width() <= 0 || pageSize.height() <= 0) {
+    applyZoom(zoom);
+
+    // Its pages in the middle of the view
+    m_camera.setGroup(m_camera.groupOf(m_currentPageIndex));
+    const QSizeF view = visibleRect().size();
+    m_camera.setPan(m_camera.groupRect(m_camera.groupOf(m_currentPageIndex)).center()
+                    - QPointF(view.width(), view.height()) / 2.0);
+    clampPanOffset();
+    update();
+    emit panChanged(m_camera.pan());
+    emitScrollFractions();
+}
+
+void DocumentViewport::fitEdgeless(bool whole)
+{
+    const Page* page = m_document->page(0);
+    if (!page || page->size.width() <= 0 || page->size.height() <= 0) {
         setZoomLevel(1.0);
         return;
     }
-    
-    // Calculate zoom to fit page in viewport with some margin
-    qreal marginFraction = 0.05;  // 5% margin on each side
-    qreal availWidth = width() * (1.0 - 2 * marginFraction);
-    qreal availHeight = height() * (1.0 - 2 * marginFraction);
-    
-    qreal zoomX = availWidth / pageSize.width();
-    qreal zoomY = availHeight / pageSize.height();
-    
-    // Use the smaller zoom to fit both dimensions
-    qreal newZoom = qMin(zoomX, zoomY);
-    newZoom = qBound(MIN_ZOOM, newZoom, MAX_ZOOM);
-    
-    // Set zoom and center on current page
-    setZoomLevel(newZoom);
-    
-    // Center the page in viewport
-    QPointF pagePos = pagePosition(m_currentPageIndex);
-    QPointF pageCenter = pagePos + QPointF(pageSize.width() / 2, pageSize.height() / 2);
-    
-    // Calculate pan offset to center the page
-    qreal viewWidth = width() / m_camera.zoom();
-    qreal viewHeight = height() / m_camera.zoom();
-    m_camera.setPan(pageCenter - QPointF(viewWidth / 2, viewHeight / 2));
-    
+    const qreal margin = whole ? 0.05 : 0.02;  // on each side
+    qreal zoom = width() * (1.0 - 2 * margin) / page->size.width();
+    if (whole) {
+        zoom = qMin(zoom, height() * (1.0 - 2 * margin) / page->size.height());
+    }
+    setZoomLevel(qBound(MIN_ZOOM, zoom, MAX_ZOOM));
+    const QSizeF view = visibleRect().size();
+    m_camera.setPanX((page->size.width() - view.width()) / 2);
+    if (whole) {
+        m_camera.setPanY((page->size.height() - view.height()) / 2);
+    }
     clampPanOffset();
     update();
     emit panChanged(m_camera.pan());
@@ -1423,40 +1529,28 @@ void DocumentViewport::zoomToWidth()
         setZoomLevel(1.0);
         return;
     }
-    
-    // Get current page size
-    const Page* page = m_document->page(m_currentPageIndex);
-    if (!page) {
+    if (m_document->isEdgeless()) {
+        fitEdgeless(false);
+        return;
+    }
+    m_fit = PageFit::Width;
+    checkPagesAcross();
+    const qreal zoom = m_camera.fitZoom(PageFit::Width, m_currentPageIndex);
+    if (zoom <= 0) {
         setZoomLevel(1.0);
         return;
     }
-    
-    QSizeF pageSize = page->size;
-    
-    // Guard against zero-width pages
-    if (pageSize.width() <= 0) {
-        setZoomLevel(1.0);
-        return;
-    }
-    
-    // Calculate zoom to fit page width with some margin
-    qreal marginFraction = 0.02;  // 2% margin on each side
-    qreal availWidth = width() * (1.0 - 2 * marginFraction);
-    
-    qreal newZoom = availWidth / pageSize.width();
-    newZoom = qBound(MIN_ZOOM, newZoom, MAX_ZOOM);
-    
-    // Set zoom and adjust pan to keep current page visible
-    setZoomLevel(newZoom);
-    
-    // Center horizontally on current page
-    QPointF pagePos = pagePosition(m_currentPageIndex);
-    qreal viewWidth = width() / m_camera.zoom();
-    m_camera.setPanX(pagePos.x() + pageSize.width() / 2 - viewWidth / 2);
-    
+    // The height the view is at stays
+    applyZoom(zoom);
+
+    // Center horizontally on the current page
+    const int group = m_camera.groupOf(m_currentPageIndex);
+    m_camera.setGroup(group);
+    m_camera.setPanX(m_camera.groupRect(group).center().x() - visibleRect().width() / 2);
     clampPanOffset();
     update();
     emit panChanged(m_camera.pan());
+    emitScrollFractions();
 }
 
 void DocumentViewport::zoomIn()
@@ -1469,7 +1563,7 @@ void DocumentViewport::zoomIn()
     setZoomLevel(newZoom);
     
     // Recenter content for paged documents (no-op for edgeless)
-    recenterHorizontally();
+    recenterAcross();
 }
 
 void DocumentViewport::zoomOut()
@@ -1482,7 +1576,7 @@ void DocumentViewport::zoomOut()
     setZoomLevel(newZoom);
     
     // Recenter content for paged documents (no-op for edgeless)
-    recenterHorizontally();
+    recenterAcross();
 }
 
 void DocumentViewport::zoomToActualSize()
@@ -1490,13 +1584,14 @@ void DocumentViewport::zoomToActualSize()
     setZoomLevel(1.0);
     
     // Recenter content for paged documents (no-op for edgeless)
-    recenterHorizontally();
+    recenterAcross();
 }
 
 void DocumentViewport::setHorizontalScrollFraction(qreal fraction)
 {
     stopCoasting();
     if (m_camera.setHorizontalScrollFraction(fraction)) {
+        updateCurrentPageIndex();
         emit panChanged(m_camera.pan());
         update();
         // SP1: scroll-bar route defers preload/evict to the settle timer too.
@@ -1551,11 +1646,6 @@ qreal DocumentViewport::pageTrackFraction(int pageIndex) const
 int DocumentViewport::pageAtPoint(QPointF documentPt) const
 {
     return m_camera.pageAtPoint(documentPt);
-}
-
-int DocumentViewport::pageWithNearestCenterY(qreal documentY) const
-{
-    return m_camera.pageWithNearestCenterY(documentY);
 }
 
 int DocumentViewport::nearestPageToPoint(QPointF documentPt) const
@@ -1683,21 +1773,7 @@ QRectF DocumentViewport::lastRowRect() const
     if (!m_document || m_document->isEdgeless()) {
         return QRectF();
     }
-    const int count = m_document->pageCount();
-    if (count <= 0) {
-        return QRectF();
-    }
-    QRectF row = pageRect(count - 1);
-    // An odd index in two-column mode means the last page is the right half of
-    // a full row, so the row spans its left partner too. An even index means it
-    // sits alone and the row is just that page.
-    if (m_camera.layoutMode() == LayoutMode::TwoColumn && (count - 1) % 2 == 1) {
-        const QRectF partner = pageRect(count - 2);
-        if (!partner.isEmpty()) {
-            row = row.united(partner);
-        }
-    }
-    return row;
+    return m_camera.groupRect(m_camera.groupCount() - 1);
 }
 
 void DocumentViewport::updateAddPageButton()
@@ -1713,8 +1789,15 @@ void DocumentViewport::updateAddPageButton()
     // Deliberately not clamped into the viewport the way placeFloatingBar()
     // clamps the object bars: this button belongs to the document's end and
     // should scroll away with it.
-    const QPointF anchor = documentToViewport(QPointF(row.center().x(), row.bottom()));
     const int size = CanvasHost::kAddPageButtonSize;
+    if (m_camera.flowAxis() == Qt::Horizontal) {
+        const bool left = m_camera.isMirrored();
+        const QPointF side = documentToViewport(QPointF(left ? row.left() : row.right(), row.center().y()));
+        m_host.setAddPageButton(QRect(qRound(side.x()) + (left ? -ADD_PAGE_BUTTON_GAP - size : ADD_PAGE_BUTTON_GAP),
+                                      qRound(side.y()) - size / 2, size, size), m_isDarkMode);
+        return;
+    }
+    const QPointF anchor = documentToViewport(QPointF(row.center().x(), row.bottom()));
     m_host.setAddPageButton(QRect(qRound(anchor.x()) - size / 2,
                                   qRound(anchor.y()) + ADD_PAGE_BUTTON_GAP,
                                   size, size), m_isDarkMode);
@@ -2070,22 +2153,22 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
     }
 
     const QPointF docPt = viewportToDocument(viewportPos);
-    const qreal contentWidth = totalContentSize().width();
+    const QRectF content = m_camera.contentRect();
 
     // Helper to build a horizontal indicator line (viewport coords) at a
     // document-space Y spanning the content width.
     auto horizontalLine = [&](qreal docY) {
-        const QPointF a = documentToViewport(QPointF(0, docY));
-        const QPointF b = documentToViewport(QPointF(contentWidth, docY));
+        const QPointF a = documentToViewport(QPointF(content.left(), docY));
+        const QPointF b = documentToViewport(QPointF(content.right(), docY));
         return QLineF(a, b);
     };
 
-    if (m_camera.layoutMode() == LayoutMode::SingleColumn) {
+    if (m_camera.flowAxis() == Qt::Vertical && m_camera.pagesAcross() == 1) {
         // Binary search (O(log n)) for the last page whose top Y is at or above
         // docPt.y(), mirroring pageAtPoint()'s approach for large PDFs. The
         // insertion point is before that page if the point is in its upper half,
         // otherwise after it.
-        const int cand = m_camera.lastPageWithTopAtOrAbove(docPt.y());
+        const int cand = m_camera.lastPageStartingBefore(docPt);
 
         int index;
         if (cand < 0) {
@@ -2109,76 +2192,23 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
         return index;
     }
 
-    // TwoColumn: rows of two pages (left = even index, right = odd index).
-    const int numRows = (pageCount + 1) / 2;
-
-    // Find the row whose vertical span contains docPt.y(), else the nearest.
-    int row = -1;
-    for (int r = 0; r < numRows; ++r) {
-        const int leftIdx = r * 2;
-        QRectF leftRect = pageRect(leftIdx);
-        const int rightIdx = leftIdx + 1;
-        qreal rowTop = leftRect.top();
-        qreal rowBottom = leftRect.bottom();
-        if (rightIdx < pageCount) {
-            QRectF rightRect = pageRect(rightIdx);
-            rowTop = qMin(rowTop, rightRect.top());
-            rowBottom = qMax(rowBottom, rightRect.bottom());
-        }
-        if (docPt.y() < rowTop) {
-            // Above this row -> insert before the row (horizontal indicator).
-            outLineViewport = horizontalLine(rowTop);
-            return qBound(0, leftIdx, pageCount);
-        }
-        if (docPt.y() <= rowBottom) {
-            row = r;
-            break;
-        }
+    // Pages beside each other: before or after the nearest one, and a line at its
+    // side, or in the middle between the two.
+    const int page = m_camera.nearestPageToPoint(docPt);
+    const QRectF rect = pageRect(page);
+    const bool right = docPt.x() >= rect.center().x();
+    const bool after = right != m_camera.isMirrored();
+    qreal x = right ? rect.right() : rect.left();
+    const int beside = after ? page + 1 : page - 1;
+    if (beside >= 0 && beside < pageCount
+        && (m_camera.flowAxis() == Qt::Horizontal || m_camera.groupOf(beside) == m_camera.groupOf(page))
+        && (!m_camera.isSingle() || m_camera.groupOf(beside) == m_camera.groupOf(page))) {
+        const QRectF other = pageRect(beside);
+        x = right ? (x + other.left()) / 2.0 : (x + other.right()) / 2.0;
     }
-
-    if (row < 0) {
-        // Below the last row -> append at end.
-        const int lastIdx = pageCount - 1;
-        outLineViewport = horizontalLine(pageRect(lastIdx).bottom());
-        return pageCount;
-    }
-
-    const int leftIdx = row * 2;
-    const int rightIdx = leftIdx + 1;
-    const QRectF leftRect = pageRect(leftIdx);
-
-    // Vertical indicator line spanning the row's page height at a given docX.
-    auto verticalLine = [&](qreal docX, const QRectF& rect) {
-        const QPointF a = documentToViewport(QPointF(docX, rect.top()));
-        const QPointF b = documentToViewport(QPointF(docX, rect.bottom()));
-        return QLineF(a, b);
-    };
-
-    if (rightIdx >= pageCount) {
-        // Only a left page in this (last) row: before or after it.
-        if (docPt.x() < leftRect.center().x()) {
-            outLineViewport = verticalLine(leftRect.left(), leftRect);
-            return qBound(0, leftIdx, pageCount);
-        }
-        outLineViewport = verticalLine(leftRect.right(), leftRect);
-        return qBound(0, leftIdx + 1, pageCount);
-    }
-
-    const QRectF rightRect = pageRect(rightIdx);
-    if (docPt.x() < leftRect.center().x()) {
-        // Before the left page.
-        outLineViewport = verticalLine(leftRect.left(), leftRect);
-        return qBound(0, leftIdx, pageCount);
-    }
-    if (docPt.x() < rightRect.center().x()) {
-        // Between the two pages.
-        const qreal midX = (leftRect.right() + rightRect.left()) / 2.0;
-        outLineViewport = verticalLine(midX, leftRect);
-        return qBound(0, rightIdx, pageCount);
-    }
-    // After the right page.
-    outLineViewport = verticalLine(rightRect.right(), rightRect);
-    return qBound(0, rightIdx + 1, pageCount);
+    outLineViewport = QLineF(documentToViewport(QPointF(x, rect.top())),
+                             documentToViewport(QPointF(x, rect.bottom())));
+    return after ? page + 1 : page;
 }
 
 /// The PDF tile budget scales with the largest viewport (Q2.2).
@@ -2228,27 +2258,27 @@ void DocumentViewport::resized(const QSize& oldSize)
     
     // Keep the document point that was at the old centre at the new centre
     // (the camera clamps to the new bounds).
+    const qreal top = topOnPage();
     m_camera.keepCenterAcrossResize(QSizeF(oldSize));
     if (m_surface) {
         enforceMinZoom();  // a larger view would show more tiles
     }
     
-    // Re-center horizontally if content is narrower than viewport
-    // This fixes the issue where sidebar toggle causes page shift:
-    // - Sidebar opens → viewport shrinks → page switch centers for narrow viewport
-    // - Sidebar closes → viewport expands → we need to recenter for wider viewport
-    // Only recenter when content is narrower than viewport (not when user has zoomed in)
-    QSizeF contentSize = totalContentSize();
-    qreal viewportWidth = width() / m_camera.zoom();
-    if (contentSize.width() < viewportWidth) {
-        recenterHorizontally();
+    // One page or two, and the zoom if it follows the view
+    checkPagesAcross();
+    refit(top);
+
+    // Centre what is narrower than the view, so that toggling a sidebar twice
+    // brings the page back to where it was. Not what the user has zoomed into.
+    const bool down = m_camera.flowAxis() == Qt::Vertical;
+    const QSizeF content = totalContentSize();
+    const QSizeF view = visibleRect().size();
+    if (down ? content.width() < view.width() : content.height() < view.height()) {
+        recenterAcross();
     }
     
     // Update current page index (visible area changed)
     updateCurrentPageIndex();
-    
-    // Check if auto-layout should switch modes based on new viewport width
-    checkAutoLayout();
     
     // Emit signals and repaint
     emit panChanged(m_camera.pan());
@@ -2471,6 +2501,7 @@ void DocumentViewport::hidden()
     if (m_gesture.isActive()) {
         m_gesture.reset();
         m_gestureTimeoutTimer->stop();
+        m_camera.setTurning(false);
     }
     
     m_input.viewportHidden();
@@ -2529,6 +2560,7 @@ void DocumentViewport::onApplicationStateChanged(Qt::ApplicationState state)
         if (m_gesture.isActive()) {
             m_gesture.reset();
             m_gestureTimeoutTimer->stop();
+            m_camera.setTurning(false);
         }
         
         // Start touch cooldown - reject touches briefly to let system stabilize
@@ -2585,6 +2617,7 @@ void DocumentViewport::zoomAtPoint(qreal newZoom, QPointF viewportPt)
 {
     stopCoasting();
     // The camera keeps the document point under viewportPt fixed and clamps.
+    m_fit = PageFit::None;
     const qreal oldZoom = m_camera.zoom();
     if (!m_camera.zoomAt(newZoom, viewportPt)) {
         return;
@@ -2592,8 +2625,7 @@ void DocumentViewport::zoomAtPoint(qreal newZoom, QPointF viewportPt)
     
     updateCurrentPageIndex();
     
-    // Check if auto-layout should switch modes
-    checkAutoLayout();
+    checkPagesAcross();
     
     if (!qFuzzyCompare(oldZoom, m_camera.zoom())) {
         emit zoomChanged(m_camera.zoom());
@@ -2695,6 +2727,17 @@ void DocumentViewport::endZoomGesture()
     
     // Apply the final zoom and pan: zoom kept around the centre plus the
     // centre's pan, then clamped.
+    if (!qFuzzyCompare(finished.targetZoom, finished.startZoom)) {
+        m_fit = PageFit::None;
+    }
+    // One page at a time it comes to rest where it belongs, and slides there
+    QPointF letGo;
+    if (m_camera.isSingle()) {
+        m_camera.showGesture(finished);
+        letGo = m_camera.pan() - m_camera.groupRect(m_camera.group()).topLeft();
+        m_camera.setZoom(finished.startZoom);
+        m_camera.setPan(finished.startPan);
+    }
     m_camera.applyGesture(finished, minZoom());
     
     // R2: no cache clear (the old path re-rendered every page here, even when
@@ -2712,8 +2755,15 @@ void DocumentViewport::endZoomGesture()
     // Trigger full re-render at new DPI
     update();
     
-    // Check if auto-layout should switch modes (zoom level changed)
-    checkAutoLayout();
+    checkPagesAcross();  // the zoom has changed
+    if (m_camera.isSingle()) {
+        const QPointF rest = m_camera.pan();
+        const QPointF from = m_camera.groupRect(m_camera.group()).topLeft() + letGo;
+        if (QLineF(from, rest).length() * m_camera.zoom() > 2.0) {
+            m_camera.setPan(from);
+            slideTo(m_camera.group(), rest);
+        }
+    }
     
     // Visible pages may have changed: queue the neighbours' base images.
     requestNeighbourPdfBases();
@@ -2727,8 +2777,16 @@ void DocumentViewport::endZoomGesture()
 
 void DocumentViewport::beginPanGesture()
 {
+    if (startPan()) {
+        // Grab keyboard focus to receive keyReleaseEvent when modifier is released
+        setFocus();
+    }
+}
+
+bool DocumentViewport::startPan()
+{
     if (m_gesture.isActive()) {
-        return;  // Already in gesture
+        return false;  // Already in gesture
     }
     
     // Safety check: don't start gesture if widget is not in a valid state
@@ -2736,21 +2794,23 @@ void DocumentViewport::beginPanGesture()
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[DocumentViewport] beginPanGesture BLOCKED - widget not visible/enabled";
 #endif
-        return;
+        return false;
     }
     
-    m_gesture.view = m_camera.beginGesture(ViewGesture::Pan);
-    
     // Capture current viewport as cached frame for fast shifting
-    m_gesture.cachedFrame = grabOpaqueViewport();
+    QPixmap frame = grabOpaqueViewport();
+    m_gesture.view = m_camera.beginGesture(ViewGesture::Pan);
+    m_gesture.cachedFrame = frame;
     // Store device pixel ratio for correct positioning on high-DPI displays
     m_gesture.frameDevicePixelRatio = m_gesture.cachedFrame.devicePixelRatio();
-    
-    // Grab keyboard focus to receive keyReleaseEvent when modifier is released
-    setFocus();
+    if (m_camera.isSingle()) {
+        m_turner.beginDrag();
+        m_camera.setTurning(true);
+    }
     
     // Start timeout timer (fallback for gesture end detection)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
+    return true;
 }
 
 void DocumentViewport::updatePanGesture(QPointF panDelta)
@@ -2762,7 +2822,12 @@ void DocumentViewport::updatePanGesture(QPointF panDelta)
     
     // Accumulate pan offset (additive). Unclamped here so the visual
     // feedback shows the raw pan; the end of the gesture clamps.
-    ViewportCamera::updatePanGesture(m_gesture.view, panDelta);
+    if (m_camera.isTurning() && !m_gesture.coasting) {
+        m_gesture.view.targetPan = m_turner.drag(panDelta);
+        grabPageBeside();
+    } else {
+        ViewportCamera::updatePanGesture(m_gesture.view, panDelta);
+    }
     
     // Restart timeout timer (each event resets the timeout)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -2783,6 +2848,8 @@ void DocumentViewport::endPanGesture()
     // Clear gesture state BEFORE applying pan (to avoid recursion in paintEvent)
     const ViewGesture finished = m_gesture.view;
     m_gesture.reset();
+    const bool turned = m_camera.isTurning();
+    m_camera.setTurning(false);
     
     // Apply the final pan (clamped)
     m_camera.applyGesture(finished, MIN_ZOOM);
@@ -2802,8 +2869,11 @@ void DocumentViewport::endPanGesture()
     // Evict distant tiles if in edgeless mode
     if (m_document && m_document->isEdgeless()) {
         evictDistantTiles();
-    } else if (m_loader) {
+    } else if (m_loader || turned) {
         preloadStrokeCaches();  // only evicts: the pan itself loaded pages
+    }
+    if (turned) {
+        refit(topOnPage());  // the page may be of another size
     }
 }
 
@@ -2812,15 +2882,159 @@ void DocumentViewport::coastPanGesture(QPointF velocity)
     if (m_gesture.view.type != ViewGesture::Pan) {
         return;  // Not in pan gesture
     }
+    if (m_camera.isTurning() && !m_gesture.coasting) {
+        const QPointF pan = m_gesture.view.targetPan;
+        const int group = m_turner.release(pan, velocity);
+        const QPointF rest = m_camera.restingPan(group, pan);
+        if (group != m_camera.group() || rest != pan) {
+            m_camera.setGroup(group);
+            glide(pan, rest);
+            return;
+        }
+    }
     if (!m_gesture.momentum.start(velocity)) {
         endPanGesture();
         return;
     }
+    startCoasting();
+}
+
+void DocumentViewport::startCoasting()
+{
     m_gesture.coasting = true;
     m_coastStart = InputSystem::nowNs();
     m_coastMs = 0.0;
     m_coastFrameMs = 0.0;
     update();
+}
+
+void DocumentViewport::glide(QPointF from, QPointF to)
+{
+    m_gesture.view.targetPan = from;
+    m_gesture.glide.start(from, to, m_turner.slideMs(from, to));
+    startCoasting();
+}
+
+void DocumentViewport::slideTo(int group, QPointF pan)
+{
+    const QPointF from = m_camera.pan();
+    if (!startPan()) {
+        m_camera.setGroup(group);
+        setPanOffset(pan);
+        return;
+    }
+    grabPageBeside(group, pan);
+    m_camera.setGroup(group);
+    glide(from, pan);
+}
+
+bool DocumentViewport::turnPage(int by)
+{
+    stopCoasting();
+    if (!m_document || m_document->isEdgeless() || m_document->pageCount() == 0) {
+        return false;
+    }
+    const int group = m_camera.groupOf(m_currentPageIndex) + by;
+    if (group < 0 || group >= m_camera.groupCount()) {
+        return false;
+    }
+    if (m_camera.isSingle()) {
+        slideTo(group, m_turner.startOn(group, false, m_camera.pan()));
+    } else {
+        scrollToPage(m_camera.firstPageOf(group));
+        emitScrollFractions();
+    }
+    return true;
+}
+
+QPointF DocumentViewport::alongPages(QPointF delta) const
+{
+    if (m_camera.isSingle()) {
+        return delta;  // sideways it turns, and up and down it stays on the page
+    }
+    if (m_camera.flowAxis() == Qt::Vertical) {
+        delta.setX(0);
+    } else if (totalContentSize().height() <= visibleRect().height()) {
+        delta.setY(0);
+    }
+    return delta;
+}
+
+bool DocumentViewport::wheelTurns(PageTurner::Wheel& event)
+{
+    if (!m_document || m_document->isEdgeless() || m_camera.flowAxis() == Qt::Vertical) {
+        return false;
+    }
+    if (!m_camera.isSingle()) {
+        // A row that is no higher than the view: up and down is back and on
+        if (std::abs(event.delta.y()) > std::abs(event.delta.x())
+            && totalContentSize().height() <= visibleRect().height()) {
+            const qreal on = m_camera.isMirrored() ? -event.delta.y() : event.delta.y();
+            event.delta = QPointF(on, 0);
+        }
+        return false;
+    }
+    if (m_gesture.isActive() && !m_gesture.coasting) {
+        return true;  // a finger has the page
+    }
+    stopCoasting();
+    const PageTurner::Move move = m_turner.wheel(event);
+    if (move.turn == 0) {
+        if (move.pan != m_camera.pan()) {
+            setPanOffset(move.pan);
+        }
+        return true;
+    }
+    const int group = m_camera.group() + move.turn;
+    if (group >= 0 && group < m_camera.groupCount()) {
+        slideTo(group, m_turner.startOn(group, move.turn < 0, m_camera.pan()));
+    }
+    return true;
+}
+
+void DocumentViewport::prepareNeighbours()
+{
+    if (m_camera.isSingle()) {
+        requestNeighbourPdfBases();
+        preloadStrokeCaches();
+    }
+}
+
+void DocumentViewport::grabPageBeside()
+{
+    if (m_gesture.cachedFrame.isNull()) {
+        return;  // drawn live
+    }
+    const int group = m_turner.groupBeside(m_gesture.view.targetPan);
+    if (group >= 0) {
+        grabPageBeside(group, m_camera.restingPan(group, m_gesture.view.targetPan));
+    }
+}
+
+void DocumentViewport::grabPageBeside(int group, QPointF pan)
+{
+    if (m_gesture.cachedFrame.isNull() || group == m_gesture.besideGroup || group == m_camera.group()) {
+        return;
+    }
+    takePageBeside(group, pan);
+}
+
+void DocumentViewport::takePageBeside(int group, QPointF pan)
+{
+    // A normal frame of that page, as if the view were there already
+    const ViewGesture gesture = std::exchange(m_gesture.view, ViewGesture());
+    const int here = m_camera.group();
+    const QPointF from = m_camera.pan();
+    m_camera.setTurning(false);
+    m_camera.setGroup(group);
+    m_camera.setPan(pan);
+    m_gesture.besideFrame = grabOpaqueViewport();
+    m_gesture.besideGroup = group;
+    m_gesture.besidePan = pan;
+    m_camera.setPan(from);
+    m_camera.setGroup(here);
+    m_camera.setTurning(true);
+    m_gesture.view = gesture;
 }
 
 void DocumentViewport::stopCoasting()
@@ -2832,11 +3046,20 @@ void DocumentViewport::stopCoasting()
 
 void DocumentViewport::coast()
 {
-    if (!m_gesture.momentum.active()) {
+    if (!m_gesture.moves()) {
         return;
     }
     const qreal now = (InputSystem::nowNs() - m_coastStart) / 1.0e6;
-    ViewportCamera::updatePanGesture(m_gesture.view, m_gesture.momentum.advance(now - m_coastMs));
+    const qreal ms = now - m_coastMs;
+    if (m_gesture.glide.active()) {
+        m_gesture.view.targetPan = m_gesture.glide.advance(ms);
+    } else {
+        ViewportCamera::updatePanGesture(m_gesture.view, m_gesture.momentum.advance(ms));
+        if (m_camera.isTurning()) {
+            // Up to the edge of the page, and no further by itself
+            m_gesture.view.targetPan = m_camera.restingPan(m_camera.group(), m_gesture.view.targetPan);
+        }
+    }
     m_coastMs = now;
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
 }
@@ -2846,11 +3069,11 @@ void DocumentViewport::coastOn()
     if (!m_gesture.coasting) {
         return;
     }
-    if (!m_gesture.momentum.active()) {
+    if (!m_gesture.moves()) {
         // This frame showed the page at rest. Not from inside a paint: ending the
         // gesture tells the rest of the window.
         QTimer::singleShot(0, this, [this] {
-            if (m_gesture.coasting && !m_gesture.momentum.active()) {
+            if (m_gesture.coasting && !m_gesture.moves()) {
                 endPanGesture();
             }
         });
@@ -2875,9 +3098,9 @@ void DocumentViewport::onGestureTimeout()
 {
     // Timeout reached - end the active gesture
     if (m_gesture.view.type == ViewGesture::Zoom) {
-        endZoomGesture();  // This now calls checkAutoLayout() internally
+        endZoomGesture();
     } else if (m_gesture.view.type == ViewGesture::Pan) {
-        endPanGesture();   // No checkAutoLayout() needed - zoom unchanged
+        endPanGesture();
     }
 }
 
@@ -2989,8 +3212,8 @@ void DocumentViewport::requestNeighbourPdfBases()
     if (visible.isEmpty()) {
         return;
     }
-    // Q1.4: visible +-2 pages (+-4 in two-column, i.e. a row above and below).
-    const int range = (m_camera.layoutMode() == LayoutMode::TwoColumn) ? 4 : 2;
+    // Q1.4: visible +-2 pages (+-4 with two side by side).
+    const int range = 2 * m_camera.pagesAcross();
     const int first = std::max(0, visible.first() - range);
     const int last = std::min(m_document->pageCount() - 1, visible.last() + range);
     const quint8 style = pdfTileStyle();
@@ -3025,6 +3248,17 @@ void DocumentViewport::onPdfTilesReady(const QString& pdfPath, int pdfPage)
             const QSizeF size = m_document->pageSizeAt(pageIndex);
             update(QRectF((pos - m_camera.pan()) * m_camera.zoom(), size * m_camera.zoom())
                        .toAlignedRect().intersected(rect()));
+        }
+    }
+    // For the page that is being turned to: its picture was taken without this
+    if (const int beside = m_gesture.besideGroup; beside >= 0 && !m_gesture.cachedFrame.isNull()) {
+        for (int pageIndex = m_camera.firstPageOf(beside); pageIndex <= m_camera.lastPageOf(beside); ++pageIndex) {
+            const PdfPageRef ref = pdfPageRefFor(m_document->page(pageIndex));
+            if (ref.pdfPage == pdfPage && ref.pdfPath == pdfPath) {
+                takePageBeside(beside, m_gesture.besidePan);
+                update();
+                break;
+            }
         }
     }
     // For a page a pan may show next: a frame puts it on the GPU ahead of that
@@ -3921,6 +4155,9 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
             updateCurrentPageIndex();
         }
         return;
+    }
+    if (change.kind == DocumentChange::Kind::Settings) {
+        readingDirectionChanged();
     }
     if (mine) {
         return;

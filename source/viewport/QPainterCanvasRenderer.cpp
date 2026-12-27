@@ -72,6 +72,9 @@ void QPainterCanvasRenderer::drawCachedFrame(const SnapshotFrame& frame)
         // offsets, DPR 1 and 2).
         fillBackgroundAround(frame.target);
         m_painter.drawPixmap(frame.target.topLeft(), pm);
+        if (frame.beside) {
+            m_painter.drawPixmap(frame.besideAt, *frame.beside);
+        }
         break;
     case SnapshotFrame::Fill::None:
         m_painter.drawPixmap(frame.target, pm, pm.rect());

@@ -323,6 +323,11 @@ void MacMenuBar::populateViewMenu()
     add(m_viewMenu, "view.left_sidebar");
     add(m_viewMenu, "view.right_sidebar");
     add(m_viewMenu, "view.auto_layout");
+    add(m_viewMenu, "view.two_pages");
+    add(m_viewMenu, "view.cover_alone");
+    add(m_viewMenu, "view.layout_sideways");
+    add(m_viewMenu, "view.layout_single");
+    add(m_viewMenu, "view.right_to_left");
     m_viewMenu->addSeparator();
 
     // Group 5: Pane management

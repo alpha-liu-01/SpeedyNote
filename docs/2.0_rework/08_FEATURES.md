@@ -51,9 +51,9 @@ its own undo history. N2 solves both.
 - A page may only be unloaded when *no* view needs it.
 - Undo always acts on the notebook, and scrolls to the change if it isn't visible.
 
-**F3 Page layouts.** `ViewportCamera` has one and two columns. Add a horizontal row (#330,
-also useful for vertical Chinese and Japanese), one page at a time, a grid, and "fit width"
-and "fit page". Finding a page must stay independent of the number of pages, as it is today.
+**F3 Page layouts.** *Done in alpha3, except for the UI:* a column, a row (#330), one page at a time, two
+side by side with the first one alone if wanted, from right to left, and "fit width" and "fit page"
+that stay. The grid is the page overview of beta1. Finding a page doesn't depend on the number of pages.
 
 **F4 Panes.** `SplitViewManager` knows exactly a left and a right pane. Replace it by a
 small tree of panes, so that they can be side by side or on top of each other. Sidebars dock

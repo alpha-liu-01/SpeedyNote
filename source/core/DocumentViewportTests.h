@@ -169,7 +169,7 @@ public:
         viewport.setDocument(doc.get());
         
         // Single column layout
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         
         QPointF pos0 = viewport.pagePosition(0);
         QPointF pos1 = viewport.pagePosition(1);
@@ -192,7 +192,7 @@ public:
         }
         
         // Two column layout
-        viewport.setLayoutMode(LayoutMode::TwoColumn);
+        viewport.setPageLayout(PageLayout::twoColumns());
         
         pos0 = viewport.pagePosition(0);
         pos1 = viewport.pagePosition(1);
@@ -289,7 +289,7 @@ public:
         auto doc = Document::createNew("Test");
         doc->addPage();  // Add a second page
         viewport.setDocument(doc.get());
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         viewport.setZoomLevel(1.0);
         viewport.setPanOffset(QPointF(0, 0));
         
@@ -333,7 +333,7 @@ public:
             doc->addPage();
         }
         viewport.setDocument(doc.get());
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         viewport.setZoomLevel(0.5);  // Zoom out to see more pages
         viewport.setPanOffset(QPointF(0, 0));
         
@@ -746,7 +746,7 @@ public:
         vp.setPdfDarkModeEnabled(false);
         CanvasWidget::of(vp).grab();
         QCoreApplication::processEvents();
-        vp.setLayoutMode(LayoutMode::TwoColumn);  // 4.1: A0 | B0 on one row
+        vp.setPageLayout(PageLayout::twoColumns());  // 4.1: A0 | B0 on one row
         vp.setZoomLevel(0.55);
         vp.setPanOffset(QPointF(0, 0));
         CanvasWidget::of(vp).grab();
@@ -820,7 +820,7 @@ public:
         doc->addPage();
         doc->addPage();
         viewport.setDocument(doc.get());
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         const qreal y1 = viewport.pagePosition(1).y();
         const qreal y2 = viewport.pagePosition(2).y();
         viewport.setPageGap(viewport.pageGap() + 50);
@@ -910,12 +910,12 @@ public:
     }
 
     /**
-     * @brief R1 Task 0.5: pageWithNearestCenterY() (binary search) returns
+     * @brief R1 Task 0.5: pageWithNearestCenter() (binary search) returns
      *        exactly what the full scan it replaced returned, for both layouts,
      *        mixed page sizes, gaps, and points in gaps / above / below.
      */
-    static bool testNearestCenterYMatchesFullScan() {
-        printf("  testNearestCenterYMatchesFullScan... ");
+    static bool testNearestCenterMatchesFullScan() {
+        printf("  testNearestCenterMatchesFullScan... ");
         CanvasWidget viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
         CanvasWidget::of(viewport).resize(800, 600);
@@ -940,17 +940,17 @@ public:
             return best;
         };
         int checked = 0;
-        for (LayoutMode mode : {LayoutMode::SingleColumn, LayoutMode::TwoColumn}) {
-            viewport.setLayoutMode(mode);
+        for (PageLayout mode : {PageLayout::column(), PageLayout::twoColumns()}) {
+            viewport.setPageLayout(mode);
             for (int gap : {0, 24, 150}) {
                 viewport.setPageGap(gap);
                 const qreal height = viewport.pagePosition(doc->pageCount() - 1).y() + 2000;
                 for (qreal y = -300; y < height; y += 7.3) {
                     const int expected = fullScan(y);
-                    const int got = viewport.pageWithNearestCenterY(y);
+                    const int got = viewport.m_camera.pageWithNearestCenter({0, y});
                     if (got != expected) {
                         printf("FAILED: mode %d gap %d y %.1f: got page %d, full scan %d\n",
-                               static_cast<int>(mode), gap, y, got, expected);
+                               mode == PageLayout::column() ? 1 : 2, gap, y, got, expected);
                         return false;
                     }
                     ++checked;
@@ -981,8 +981,8 @@ public:
         }
         
         // Layout switches and zoom changes no longer touch any PDF cache state
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
-        viewport.setLayoutMode(LayoutMode::TwoColumn);
+        viewport.setPageLayout(PageLayout::column());
+        viewport.setPageLayout(PageLayout::twoColumns());
         viewport.setZoomLevel(2.0);
         
         printf("PASSED\n");
@@ -5658,7 +5658,7 @@ public:
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
 
         if (!CanvasWidget::of(viewport).addPageButton() || CanvasWidget::of(viewport).addPageButton()->isHidden())
             return fail("a paged document did not get an add-page button");
@@ -5706,7 +5706,7 @@ public:
 
         // ----- Placement, two column with an odd count -----
         // Page index 2 is even, so it sits alone and the row is just that page.
-        viewport.setLayoutMode(LayoutMode::TwoColumn);
+        viewport.setPageLayout(PageLayout::twoColumns());
         if (CanvasWidget::of(viewport).addPageButton()->geometry()
             != expectedGeometry(viewport.pageRect(2)))
             return fail("a lone last page did not anchor the button to itself");
@@ -5775,7 +5775,7 @@ public:
         // An unbalanced mouse press leaves this state behind, and the router's
         // mouse-gesture guard would otherwise swallow every pen event from here
         // on, until an unrelated focus change happened to clear it.
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         viewport.setPanOffset(QPointF(0, 0));
         viewport.m_input.m_pointerActive = true;
         viewport.m_input.m_activeSource = PointerEvent::Mouse;
@@ -5851,7 +5851,7 @@ public:
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         viewport.setCurrentTool(ToolType::Pen);
 
         // Scroll to the very bottom so the add-page band, and the button in it,
@@ -5988,7 +5988,7 @@ public:
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
 
         // The add-page button stands in for all five overlays: it is the one
         // that needs no selection to appear.
@@ -6374,7 +6374,7 @@ public:
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(zoom);
-            viewport.setLayoutMode(LayoutMode::SingleColumn);
+            viewport.setPageLayout(PageLayout::column());
             QApplication::processEvents();
 
             // Paint the whole widget into an image, optionally clipped the way
@@ -6841,7 +6841,7 @@ public:
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(1.0);
-            viewport.setLayoutMode(LayoutMode::SingleColumn);
+            viewport.setPageLayout(PageLayout::column());
             QApplication::processEvents();
 
             viewport.setCurrentTool(ToolType::Eraser);
@@ -6900,7 +6900,7 @@ public:
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(1.0);
-            viewport.setLayoutMode(LayoutMode::SingleColumn);
+            viewport.setPageLayout(PageLayout::column());
             QApplication::processEvents();
 
             viewport.setCurrentTool(ToolType::Eraser);
@@ -6958,7 +6958,7 @@ public:
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(1.0);
-            viewport.setLayoutMode(LayoutMode::SingleColumn);
+            viewport.setPageLayout(PageLayout::column());
             QApplication::processEvents();
 
             viewport.setCurrentTool(ToolType::Eraser);
@@ -7063,7 +7063,7 @@ public:
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         QApplication::processEvents();
 
         auto renderFull = [&](QImage* target) {
@@ -7189,7 +7189,7 @@ public:
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
-        viewport.setLayoutMode(LayoutMode::SingleColumn);
+        viewport.setPageLayout(PageLayout::column());
         QApplication::processEvents();
 
         auto renderFull = [&](QImage* target) {
@@ -7332,7 +7332,7 @@ public:
         QApplication::processEvents();
         vp.setDocument(doc);
         vp.setZoomLevel(zoom);
-        vp.setLayoutMode(LayoutMode::SingleColumn);
+        vp.setPageLayout(PageLayout::column());
         QApplication::processEvents();
     }
 
@@ -7649,7 +7649,7 @@ public:
         runTest(testScrollFractions, "testScrollFractions");
         runTest(testPdfTilesWithoutPdf, "testPdfTilesWithoutPdf");
         runTest(testPageGapInvalidatesLayout, "testPageGapInvalidatesLayout");
-        runTest(testNearestCenterYMatchesFullScan, "testNearestCenterYMatchesFullScan");
+        runTest(testNearestCenterMatchesFullScan, "testNearestCenterMatchesFullScan");
         runTest(testDeferredGesturesApplyExpectedView, "testDeferredGesturesApplyExpectedView");
         runTest(testPdfTilesInViewport, "testPdfTilesInViewport");
         runTest(testPdfTilesEdgeCases, "testPdfTilesEdgeCases");

@@ -1256,7 +1256,7 @@ void LassoController::applySelectionTransform()
             if (destPage < 0) {
                 // Landed in a page gap: snap to the page whose vertical centre
                 // is nearest (binary search, not a walk over every page).
-                destPage = camera().pageWithNearestCenterY(docCenter.y());
+                destPage = camera().pageWithNearestCenter(docCenter);
                 if (destPage < 0) destPage = srcPage;
             }
 

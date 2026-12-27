@@ -431,7 +431,7 @@ QString DebugOverlay::generatePagedInfo() const
     .arg(m_viewport->zoomLevel() * 100, 0, 'f', 0)
     .arg(m_viewport->panOffset().x(), 0, 'f', 1)
     .arg(m_viewport->panOffset().y(), 0, 'f', 1)
-    .arg(m_viewport->layoutMode() == LayoutMode::SingleColumn ? "Single Column" : "Two Column")
+    .arg(m_viewport->pageLayout().toString())
     .arg(contentSize.width(), 0, 'f', 0)
     .arg(contentSize.height(), 0, 'f', 0)
     .arg(toolName())

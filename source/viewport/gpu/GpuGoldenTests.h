@@ -117,7 +117,7 @@ private:
         scenes.push_back(paperScene("paper", 1.0, QPointF(-20, -20)));
         // Fractional edges: exercises the antialiasing of page borders.
         scenes.push_back(paperScene("paper_zoomed_out", 0.37, QPointF(-133.3, -41.7),
-                                    LayoutMode::TwoColumn));
+                                    PageLayout::twoColumns()));
         scenes.push_back(edgelessPaperScene());
         const size_t firstInk = scenes.size();
         scenes.push_back(inkScene("ink", 1.0));
@@ -951,7 +951,7 @@ private:
             }
         }
         s.view = makeView(s.doc.get());
-        s.view->setLayoutMode(LayoutMode::TwoColumn);
+        s.view->setPageLayout(PageLayout::twoColumns());
         if (size.isValid()) {
             CanvasWidget::of(s.view)->resize(size);
         }
@@ -2799,7 +2799,7 @@ private:
     }
 
     static Scene paperScene(const char* name, qreal zoom, QPointF pan,
-                            LayoutMode layout = LayoutMode::SingleColumn)
+                            PageLayout layout = PageLayout::column())
     {
         Scene s{name, Document::createNew(QStringLiteral("GpuGolden")), nullptr, {}};
         while (s.doc->pageCount() < 6) {
@@ -2812,7 +2812,7 @@ private:
         }
         s.paper = {QColor(Qt::white), QColor(255, 244, 214)};
         s.view = makeView(s.doc.get());
-        s.view->setLayoutMode(layout);
+        s.view->setPageLayout(layout);
         s.view->setZoomLevel(zoom);
         s.view->setPanOffset(pan);
         return s;

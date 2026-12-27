@@ -31,10 +31,29 @@ a **host**, either a widget or a Qt Quick item.
 | **InputRouter** | `source/viewport/InputRouter.{h,cpp}` | Turns mouse, tablet and touch events into `PointerEvent`s; tracks the pointer sequence, the stylus eraser end and the off-page pan |
 | **Fingers** | `FingerTracker`, `TouchGestures`, `PenNearby` (in `source/viewport/`) | `FingerTracker` works out which fingers are really down, with every correction for Android and iPadOS. `TouchGestures` makes pan, flick and pinch of them, and knows no platform |
 | **ViewportCamera** | `source/viewport/ViewportCamera.{h,cpp}` | Zoom, pan and page layout: document ↔ viewport ↔ page conversions, which pages are visible, binary-searched page lookups |
+| **PageTurner** | `source/viewport/PageTurner.{h,cpp}` | One page at a time: what a finger, a wheel or a key does to the page. Plain logic without a clock |
 | **Tool controllers** | `source/viewport/tools/` | Everything a tool does (table below) |
 | **CanvasScene** | `source/viewport/CanvasScene.h`, `CanvasContainer.h`, `CanvasOverlay.h` | What one frame shows, as plain data: the visible pages or tiles, their layers and objects, the live stroke, overlays, or a snapshot to blit |
 | **CanvasRenderer** | `source/viewport/CanvasRenderer.h`, `QPainterCanvasRenderer.{h,cpp}` | Draws a `CanvasScene`. The QPainter renderer is the CPU canvas; `gpu/GpuCanvasRenderer` is the GPU one |
 | **Caches and services** | `OverlayCaches`, `ContentResidency`, `ObjectLocator` (in `source/viewport/`), `PdfTileCache` (in `source/pdf/`) | Incremental live-stroke and lasso-path pixmaps; which pages and tiles keep stroke caches; which loaded page or tile holds an object; PDF tiles |
+
+### Page layouts
+
+`PageLayout` (`source/core/PageLayout.h`) says how the pages are arranged: down, sideways or one at a
+time, one or two side by side, the first one alone or not. The device remembers it for each notebook.
+Whether a notebook is read from right to left is in the notebook (`Document::rightToLeft`).
+
+- **Groups:** pages side by side are a group. The camera keeps where each group starts *along the
+  flow* and finds pages by halving. Code outside the camera must not assume that the next page is
+  below: ask `flowAxis()`, `groupRect()`, `pageRect()`.
+- **From right to left** the same layout is mirrored at x = 0, so pages have a negative x. The content
+  doesn't begin at 0: use `contentRect()`.
+- **One page at a time** the others don't exist for queries, except while a page is turned
+  (`setTurning()`). The gap between pages depends on the zoom, so document coordinates change with
+  it. Keep a point relative to its page if the zoom may change in between.
+- **A turning page** is a pan gesture. The GPU canvas draws both pages; the CPU canvas moves two
+  snapshots.
+- **`PageFit`** is a zoom that follows the size of the view until the user zooms by hand.
 
 ### Tool controllers
 
@@ -119,16 +138,18 @@ Use instead:
 - the visible containers of the frame;
 - `ObjectLocator` to find which page or tile holds an object.
 
-`--bench-scaling` measures this at 10, 1,000 and 5,000 pages. A change that
+`--bench-scaling` measures this at 10, 1,000 and 5,000 pages, in the layout of
+`SPEEDYNOTE_SCALING_LAYOUT` (such as `sideways` or `single two cover right`). A change that
 makes a viewport row grow with the page count is a regression.
 
 ## Testing
 
 | Suite | Covers |
 |---|---|
-| `--test-viewport-golden` | 22 reference frames, compared pixel for pixel (`tests/viewport/golden/`) |
+| `--test-viewport-golden` | 31 reference frames, compared pixel for pixel (`tests/viewport/golden/`) |
 | `--test-tool-controllers` | Sequence ownership, command routing, overlay order, each controller's wiring |
 | `--test-viewport-camera`, `--test-input-router`, `--test-canvas-scene`, `--test-object-locator` | One component each |
+| `--test-page-layouts` | Layouts in the viewport: turning pages by finger, wheel and key, fitting, right to left |
 | `--test-viewport-unit` | The viewport as a whole, driven by synthetic pointer events |
 | `--test-gpu-golden`, `--test-gpu-host` | The GPU canvas: the same frames, and in a real window. `tools/cross/cross.sh gpu-test` runs them in a container |
 | `--test-quick-host` | The Qt Quick host in a real window: pictures, frames, input, menus, text editor |

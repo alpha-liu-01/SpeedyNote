@@ -1085,6 +1085,8 @@ const OpSpec kOps[] = {
     {"source_bands", "N1"},       // and where the pages of which PDF are
     {"scroll_paint_p95", "R1"},
     {"navigate_far", "R1"},
+    {"turn_paint_p95", "R1"},     // paged: five pages on, one after the other
+    {"change_layout", "R1"},      // and then another way to arrange the pages
     {"draw_stroke", "R1"},
     {"zoom_to_floor", "R1"},      // edgeless: as far out as it goes, until all is loaded
     {"floor_paint_p95", "R1"},    // and a pan there
@@ -1123,6 +1125,9 @@ int runScaling(const QString& outDir, const QString& label)
             kinds.append(kind);
         }
     }
+    // Such as "sideways" or "single two cover right" (PageLayout, and right to left)
+    const QString arranged = qEnvironmentVariable("SPEEDYNOTE_SCALING_LAYOUT", QStringLiteral("down"));
+    const PageLayout layout = PageLayout::fromString(arranged);
     constexpr int kReps = 3;
 
     // results[kind][op][n] = median ms
@@ -1151,6 +1156,8 @@ int runScaling(const QString& outDir, const QString& label)
                     return 3;
                 }
                 const bool edgeless = isEdgeless(kind);
+                doc->pageLayout = layout;
+                doc->rightToLeft = arranged.contains(QLatin1String("right"));
 
                 auto vp = CanvasWidget::createOwned();
                 Recorder rec(vp.get());
@@ -1229,6 +1236,30 @@ int runScaling(const QString& outDir, const QString& label)
                 waitReady(*vp);
                 samples["navigate_far"].append(t.nsecsElapsed() / 1e6);
                 noteGpuBytes();
+                if (!edgeless) {
+                    vp->scrollToPage(doc->pageCount() / 2);
+                    waitReady(*vp);
+                    pump(300);
+                    rec.begin(QStringLiteral("turn"), 1.0);
+                    for (int i = 0; i < 5; ++i) {
+                        vp->turnPage(i < 3 ? 1 : -1);
+                        pump(320);  // longer than a page slides
+                    }
+                    rec.inputEnded();
+                    rec.end(waitSettled(*vp, rec));
+                    samples["turn_paint_p95"].append(
+                        phaseJson(rec.phases().last())["paint_p95_ms"].toDouble());
+                    t.restart();
+                    PageLayout other = layout;
+                    other.across = layout.across == PageLayout::Across::One ? PageLayout::Across::Two
+                                                                            : PageLayout::Across::One;
+                    vp->setPageLayout(other);
+                    CanvasWidget::of(vp)->repaint();
+                    samples["change_layout"].append(t.nsecsElapsed() / 1e6);
+                    vp->setPageLayout(layout);
+                    vp->scrollToPage(doc->pageCount() - 1);
+                    waitReady(*vp);
+                }
 
                 // Draw one stroke where the viewport is.
                 vp->setCurrentTool(ToolType::Pen);
@@ -1343,7 +1374,7 @@ int runScaling(const QString& outDir, const QString& label)
     const int nMax = sizes.isEmpty() ? 0 : *std::max_element(sizes.begin(), sizes.end());
     QString md;
     QTextStream s(&md);
-    s << "## " << label << ": page-count scaling (R1 Task 0.2)\n\n"
+    s << "## " << label << ": page-count scaling (R1 Task 0.2), " << arranged << "\n\n"
       << "Median of " << kReps << " runs, ms (memory: KB). Rule (Q0.2): an operation at N=" << nMax
       << " stays within 10% of N=" << nMin << " plus 2 ms or KB; open_document may grow (small"
       << " O(N) read allowed). Owner: R1 viewport, N1 document layer, S1 format.\n";
@@ -1379,6 +1410,7 @@ int runScaling(const QString& outDir, const QString& label)
     }
     QJsonObject root;
     root["label"] = label;
+    root["layout"] = arranged;
     root["sizes"] = QJsonArray::fromVariantList([&] { QVariantList l; for (int n : sizes) l << n; return l; }());
     root["results"] = results;
     root["verdicts"] = verdicts;

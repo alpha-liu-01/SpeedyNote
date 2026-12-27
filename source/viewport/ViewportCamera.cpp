@@ -7,8 +7,8 @@
 
 #include <QLineF>
 
+#include <algorithm>
 #include <cmath>
-
 #include <limits>
 
 // ===== Document and viewport =====
@@ -16,6 +16,8 @@
 void ViewportCamera::setDocument(const Document* doc)
 {
     m_document = doc;
+    m_group = 0;
+    m_turning = false;
     invalidateLayout();
 }
 
@@ -73,7 +75,13 @@ void ViewportCamera::clampPan()
         return;
     }
 
-    QSizeF content = contentSize();
+    if (isSingle()) {
+        updateTurnGap();
+        m_pan = restingPan(group(), m_pan);
+        return;
+    }
+
+    const QRectF content = contentRect();
     qreal viewWidth = viewWidthInDocument();
     qreal viewHeight = viewHeightInDocument();
 
@@ -82,47 +90,44 @@ void ViewportCamera::clampPan()
     qreal overscrollX = viewWidth * 0.5;
     qreal overscrollY = viewHeight * 0.5;
 
-    qreal minX = -overscrollX;
+    qreal minX = content.left() - overscrollX;
     qreal minY = -overscrollY;
 
-    qreal maxX = qMax(0.0, content.width() - viewWidth + overscrollX);
+    qreal maxX = content.left() + qMax(0.0, content.width() - viewWidth + overscrollX);
     qreal maxY = qMax(0.0, content.height() - viewHeight + overscrollY);
 
     m_pan.setX(qBound(minX, m_pan.x(), maxX));
     m_pan.setY(qBound(minY, m_pan.y(), maxY));
 }
 
-bool ViewportCamera::recenterHorizontally()
+bool ViewportCamera::recenterAcross()
 {
-    if (!m_document || m_document->isEdgeless()) {
+    if (!isPaged()) {
         return false;
     }
-
-    // Guard against zero zoom
-    qreal zoomLevel = m_zoom;
-    if (zoomLevel <= 0) zoomLevel = 1.0;
-
-    QSizeF content = contentSize();
-    qreal viewportWidth = viewportSize().width() / zoomLevel;
-
-    if (content.width() < viewportWidth) {
-        // Content is narrower than the viewport: centre it. A negative pan X
-        // shifts content to the right.
-        qreal centeringOffset = (viewportWidth - content.width()) / 2.0;
-        m_pan.setX(-centeringOffset);
-        return true;
+    if (isSingle()) {
+        const QPointF before = m_pan;
+        clampPan();
+        return m_pan != before;
     }
 
-    // Content is wider: keep the user's horizontal position but never show
+    const QRectF content = contentRect();
+    const QRectF view = visibleRect();
+    const bool down = flowAxis() == Qt::Vertical;
+    const qreal start = down ? content.left() : content.top();
+    const qreal size = down ? content.width() : content.height();
+    const qreal viewSize = down ? view.width() : view.height();
+    const qreal pan = down ? m_pan.x() : m_pan.y();
+
+    // Narrower than the view: centred. Wider: the user's position stays, but no
     // empty space on one side while content remains on the other.
-    qreal minX = 0.0;
-    qreal maxX = content.width() - viewportWidth;
-    qreal clampedX = qBound(minX, m_pan.x(), maxX);
-    if (!qFuzzyCompare(m_pan.x(), clampedX)) {
-        m_pan.setX(clampedX);
-        return true;
+    const qreal wanted = size < viewSize ? start - (viewSize - size) / 2.0
+                                         : qBound(start, pan, start + size - viewSize);
+    if (size >= viewSize && qFuzzyCompare(pan, wanted)) {
+        return false;
     }
-    return false;
+    down ? m_pan.setX(wanted) : m_pan.setY(wanted);
+    return true;
 }
 
 void ViewportCamera::keepCenterAcrossResize(QSizeF oldSize)
@@ -141,14 +146,240 @@ void ViewportCamera::keepCenterAcrossResize(QSizeF oldSize)
 
 // ===== Layout =====
 
-bool ViewportCamera::setLayoutMode(LayoutMode mode)
+bool ViewportCamera::setPageLayout(const PageLayout& layout)
 {
-    if (m_layoutMode == mode) {
+    if (m_layout == layout) {
         return false;
     }
-    m_layoutMode = mode;
+    const int page = m_document ? firstPageOf(group()) : 0;
+    m_layout = layout;
+    m_two = layout.across == PageLayout::Across::Two
+            || (layout.across == PageLayout::Across::WhatFits && twoFitAcross(m_zoom));
+    m_turning = false;
+    m_group = groupOf(page);
     invalidateLayout();
     return true;
+}
+
+bool ViewportCamera::twoFitAcross(qreal zoom) const
+{
+    // Typical page width from the first page (metadata, no page load).
+    const QSizeF first = isPaged() ? pageSize(0) : QSizeF();
+    if (!first.isValid()) {
+        return false;
+    }
+    // In viewport pixels
+    return viewportSize().width() >= 2 * (first.width() * zoom) + m_pageGap * zoom;
+}
+
+bool ViewportCamera::setTwoAcross(bool two)
+{
+    if (m_two == two) {
+        return false;
+    }
+    const int page = m_document ? firstPageOf(group()) : 0;
+    m_two = two;
+    m_group = groupOf(page);
+    invalidateLayout();
+    return true;
+}
+
+bool ViewportCamera::isPaged() const
+{
+    return m_document && !m_document->isEdgeless() && m_document->pageCount() > 0;
+}
+
+QSizeF ViewportCamera::pageSize(int pageIndex) const
+{
+    return m_document->pageSizeAt(pageIndex);
+}
+
+Qt::Orientation ViewportCamera::flowAxis() const
+{
+    return m_layout.flow == PageLayout::Flow::Down ? Qt::Vertical : Qt::Horizontal;
+}
+
+bool ViewportCamera::isMirrored() const
+{
+    // One column is the same in both directions
+    return m_document && m_document->rightToLeft && !m_document->isEdgeless()
+           && (m_layout.flow != PageLayout::Flow::Down || pagesAcross() > 1);
+}
+
+bool ViewportCamera::isSingle() const
+{
+    return m_layout.flow == PageLayout::Flow::Single && isPaged();
+}
+
+// ----- Groups -----
+
+int ViewportCamera::groupOf(int pageIndex) const
+{
+    return pagesAcross() == 1 ? pageIndex : (pageIndex + (m_layout.coverAlone ? 1 : 0)) / 2;
+}
+
+int ViewportCamera::groupCount() const
+{
+    return isPaged() ? groupOf(m_document->pageCount() - 1) + 1 : 0;
+}
+
+int ViewportCamera::firstPageOf(int group) const
+{
+    return pagesAcross() == 1 ? group : qMax(0, 2 * group - (m_layout.coverAlone ? 1 : 0));
+}
+
+int ViewportCamera::lastPageOf(int group) const
+{
+    const int last = pagesAcross() == 1 ? group : 2 * group + (m_layout.coverAlone ? 0 : 1);
+    return qMin(last, m_document->pageCount() - 1);
+}
+
+qreal ViewportCamera::coverShift(int group) const
+{
+    // On the right, like the page above which it lies when the book is closed. One
+    // at a time it is in the middle.
+    if (group != 0 || !m_layout.coverAlone || pagesAcross() == 1
+        || m_layout.flow != PageLayout::Flow::Down) {
+        return 0.0;
+    }
+    const QSizeF beside = pageSize(m_document->pageCount() > 1 ? 1 : 0);
+    return beside.isEmpty() ? 0.0 : beside.width() + m_pageGap;
+}
+
+qreal ViewportCamera::groupLength(int group) const
+{
+    const bool down = m_layout.flow == PageLayout::Flow::Down;
+    qreal length = 0.0;
+    for (int i = firstPageOf(group); i <= lastPageOf(group); ++i) {
+        const QSizeF size = pageSize(i);
+        if (size.isEmpty()) {
+            continue;
+        }
+        if (down) {
+            length = qMax(length, size.height());
+        } else {
+            length += (length > 0.0 ? m_pageGap : 0.0) + size.width();
+        }
+    }
+    return length;
+}
+
+qreal ViewportCamera::stepAfter(qreal length) const
+{
+    // A page without a size takes no space
+    return length > 0.0 || pagesAcross() > 1 ? length + m_pageGap : 0.0;
+}
+
+qreal ViewportCamera::groupStart(int group) const
+{
+    return m_start[firstPageOf(group)] + (isSingle() ? group * m_turnGap : 0.0);
+}
+
+qreal ViewportCamera::alongFlow(QPointF documentPt) const
+{
+    return flowAxis() == Qt::Vertical ? documentPt.y() : isMirrored() ? -documentPt.x() : documentPt.x();
+}
+
+int ViewportCamera::lastGroupStartingBefore(qreal along) const
+{
+    int low = 0;
+    int high = groupCount() - 1;
+    int candidate = -1;
+    while (low <= high) {
+        const int mid = (low + high) / 2;
+        if (along < groupStart(mid)) {
+            high = mid - 1;
+        } else {
+            candidate = mid;
+            low = mid + 1;
+        }
+    }
+    return candidate;
+}
+
+QRectF ViewportCamera::groupRect(int group) const
+{
+    if (!isPaged() || group < 0 || group >= groupCount()) {
+        return QRectF();
+    }
+    QRectF all;
+    for (int i = firstPageOf(group); i <= lastPageOf(group); ++i) {
+        all |= pageRect(i);
+    }
+    return all;
+}
+
+// ----- One group at a time -----
+
+int ViewportCamera::group() const
+{
+    return qBound(0, m_group, qMax(0, groupCount() - 1));
+}
+
+void ViewportCamera::limitToGroup(int& first, int& last) const
+{
+    if (isSingle() && !m_turning) {
+        first = qMax(first, firstPageOf(group()));
+        last = qMin(last, lastPageOf(group()));
+    }
+}
+
+void ViewportCamera::updateTurnGap()
+{
+    const qreal before = groupRect(group()).left();
+    // From the middle of the view to its side, less the half page that is there. A
+    // narrower page than this one may show; it doesn't exist until it is turned to.
+    // Two pixels more, for the line around the page.
+    const qreal beside = (viewWidthInDocument() - groupLength(group())) / 2.0 + 2.0 / m_zoom;
+    m_turnGap = qMax(0.0, beside - m_pageGap);
+    m_pan.rx() += groupRect(group()).left() - before;
+}
+
+QRectF ViewportCamera::restingPans(int group) const
+{
+    const QRectF content = groupRect(group);
+    const QSizeF view = visibleRect().size();
+    const auto along = [](qreal start, qreal size, qreal viewSize, qreal overscroll) {
+        return size <= viewSize ? QPair<qreal, qreal>(start - (viewSize - size) / 2.0, 0.0)
+                                : QPair<qreal, qreal>(start - overscroll, size - viewSize + 2 * overscroll);
+    };
+    // A page that is higher than the view can be written on to its end with the hand
+    // on the screen. Sideways it ends at its side, from there on it is turned.
+    const auto x = along(content.left(), content.width(), view.width(), 0.0);
+    const auto y = along(content.top(), content.height(), view.height(), view.height() / 2.0);
+    return QRectF(x.first, y.first, x.second, y.second);
+}
+
+QPointF ViewportCamera::restingPan(int group, QPointF pan) const
+{
+    const QRectF r = restingPans(group);
+    return QPointF(qBound(r.left(), pan.x(), r.right()), qBound(r.top(), pan.y(), r.bottom()));
+}
+
+qreal ViewportCamera::fitZoom(PageFit fit, int pageIndex, int across) const
+{
+    if (!isPaged() || fit == PageFit::None) {
+        return 0.0;
+    }
+    pageIndex = qBound(0, pageIndex, m_document->pageCount() - 1);
+    QSizeF size = pageSize(pageIndex);
+    if ((across ? across : pagesAcross()) > 1) {
+        // Also for a page on its own, or turning to it would change the zoom
+        size.setWidth(2 * size.width() + m_pageGap);
+        if (pagesAcross() > 1) {
+            size = size.expandedTo(groupRect(groupOf(pageIndex)).size());
+        }
+    }
+    if (size.width() <= 0 || size.height() <= 0) {
+        return 0.0;
+    }
+    // Some margin on each side
+    const QSizeF view = viewportSize();
+    const qreal zoom = fit == PageFit::Width
+        ? view.width() * (1.0 - 2 * 0.02) / size.width()
+        : qMin(view.width() * (1.0 - 2 * 0.05) / size.width(),
+               view.height() * (1.0 - 2 * 0.05) / size.height());
+    return qBound(MIN_ZOOM, zoom, MAX_ZOOM);
 }
 
 bool ViewportCamera::setPageGap(int gap)
@@ -159,28 +390,6 @@ bool ViewportCamera::setPageGap(int gap)
     m_pageGap = qMax(0, gap);
     invalidateLayout();
     return true;
-}
-
-LayoutMode ViewportCamera::autoLayoutTarget() const
-{
-    if (!m_autoLayoutEnabled || !m_document || m_document->isEdgeless()
-        || m_document->pageCount() == 0) {
-        return m_layoutMode;
-    }
-
-    // Typical page width from the first page (metadata, no page load).
-    const QSizeF firstSize = m_document->pageSizeAt(0);
-    if (!firstSize.isValid()) {
-        return m_layoutMode;
-    }
-
-    // Width two columns need, in viewport pixels.
-    qreal pageWidth = firstSize.width() * m_zoom;
-    qreal gapWidth = m_pageGap * m_zoom;
-    qreal requiredWidth = 2 * pageWidth + gapWidth;
-
-    return (viewportSize().width() >= requiredWidth) ? LayoutMode::TwoColumn
-                                                     : LayoutMode::SingleColumn;
 }
 
 void ViewportCamera::invalidateLayoutFrom(int firstChangedPage)
@@ -200,13 +409,13 @@ void ViewportCamera::ensureLayout() const
 
     const int pageCount = m_document->pageCount();
     if (m_document->isEdgeless() || pageCount == 0) {
-        m_pageY.clear();
+        m_start.clear();
         m_layoutSoFar.clear();
         m_layoutSize = QSizeF(0, 0);
     } else {
         // Entries below the first changed page are still valid, and so are
         // only as many as the previous build produced.
-        const int validPages = static_cast<int>(m_pageY.size());
+        const int validPages = static_cast<int>(m_start.size());
         const int from = m_layoutDirty ? 0 : qMin(qMin(m_dirtyFrom, validPages), pageCount);
         rebuildLayoutFrom(from);
     }
@@ -219,97 +428,46 @@ void ViewportCamera::rebuildLayoutFrom(int fromPage) const
     // Page sizes come from the document's metadata (pageSizeAt), so laying
     // out never loads page content.
     const int pageCount = m_document->pageCount();
-    m_pageY.resize(pageCount);
+    m_start.resize(pageCount);
     m_layoutSoFar.resize(pageCount);
 
-    qreal totalWidth = 0;
-    qreal totalHeight = 0;
-
-    switch (m_layoutMode) {
-        case LayoutMode::SingleColumn: {
-            // Resume after page from-1: its top, plus its height and the gap
-            // if it has a size (pages without one take no space).
-            qreal y = 0;
-            if (fromPage > 0) {
-                const QSizeF prevSize = m_document->pageSizeAt(fromPage - 1);
-                y = m_pageY[fromPage - 1];
-                if (!prevSize.isEmpty()) {
-                    y += prevSize.height() + m_pageGap;
-                }
-                totalWidth = m_layoutSoFar[fromPage - 1].width();
-                totalHeight = m_layoutSoFar[fromPage - 1].height();
-            }
-            for (int i = fromPage; i < pageCount; ++i) {
-                m_pageY[i] = y;
-                QSizeF pageSize = m_document->pageSizeAt(i);
-                if (!pageSize.isEmpty()) {
-                    totalWidth = qMax(totalWidth, pageSize.width());
-                    totalHeight = y + pageSize.height();
-                    y += pageSize.height() + m_pageGap;
-                }
-                m_layoutSoFar[i] = QSizeF(totalWidth, totalHeight);
-            }
-            break;
-        }
-
-        case LayoutMode::TwoColumn: {
-            // Rows of two: both pages share the row's top, and the row is as
-            // tall as its taller page. Resume at the start of a row.
-            auto rowHeightOf = [this](QSizeF leftSize, QSizeF rightSize) {
-                qreal rowHeight = 0;
-                if (!leftSize.isEmpty()) rowHeight = qMax(rowHeight, leftSize.height());
-                if (!rightSize.isEmpty()) rowHeight = qMax(rowHeight, rightSize.height());
-                return rowHeight;
-            };
-
-            const int fromRow = fromPage - (fromPage % 2);
-            qreal y = 0;
-            if (fromRow > 0) {
-                const qreal rowHeight = rowHeightOf(m_document->pageSizeAt(fromRow - 2),
-                                                    m_document->pageSizeAt(fromRow - 1));
-                y = m_pageY[fromRow - 2];
-                y += rowHeight + m_pageGap;
-                totalWidth = m_layoutSoFar[fromRow - 1].width();
-                totalHeight = m_layoutSoFar[fromRow - 1].height();
-            }
-            for (int i = fromRow; i < pageCount; ++i) {
-                QSizeF pageSize = m_document->pageSizeAt(i);
-
-                if (i % 2 == 0) {
-                    // First page of the row
-                    m_pageY[i] = y;
-                } else {
-                    // Second page: same top as the first, then advance
-                    m_pageY[i] = m_pageY[i - 1];
-
-                    QSizeF leftSize = m_document->pageSizeAt(i - 1);
-                    QSizeF rightSize = pageSize;
-                    qreal rowHeight = rowHeightOf(leftSize, rightSize);
-
-                    // Row width: both pages and the gap between them
-                    qreal rowWidth = 0;
-                    if (!leftSize.isEmpty()) rowWidth += leftSize.width();
-                    if (!rightSize.isEmpty()) rowWidth += m_pageGap + rightSize.width();
-                    totalWidth = qMax(totalWidth, rowWidth);
-
-                    totalHeight = y + rowHeight;
-                    y += rowHeight + m_pageGap;
-                }
-                m_layoutSoFar[i] = QSizeF(totalWidth, totalHeight);
-            }
-            // An odd page count leaves the last page alone in its row.
-            if (pageCount % 2 == 1 && pageCount > 0) {
-                QSizeF lastSize = m_document->pageSizeAt(pageCount - 1);
-                if (!lastSize.isEmpty()) {
-                    totalWidth = qMax(totalWidth, lastSize.width());
-                    totalHeight = m_pageY[pageCount - 1] + lastSize.height();
-                }
-            }
-            break;
-        }
+    // Resume at the start of a group
+    const bool down = m_layout.flow == PageLayout::Flow::Down;
+    if (m_layout.coverAlone && fromPage <= 2) {
+        fromPage = 0;  // where the cover is depends on the page after it
     }
-
-    m_layoutSize = QSizeF(totalWidth, totalHeight);
+    int group = groupOf(fromPage);
+    int page = firstPageOf(group);
+    qreal start = 0;
+    QSizeF total(0, 0);  // across, along
+    if (page > 0) {
+        start = m_start[page - 1] + stepAfter(groupLength(group - 1));
+        total = m_layoutSoFar[page - 1];
+    }
+    // Each size is asked for once: with thousands of pages that is what takes long
+    for (; page < pageCount; ++group) {
+        const int last = lastPageOf(group);
+        qreal beside = 0;  // the sizes of its pages in the direction in which they are side by side
+        qreal most = 0;    // and the largest one in the other
+        for (int i = page; i <= last; ++i) {
+            const QSizeF size = pageSize(i);
+            if (!size.isEmpty()) {
+                beside += (beside > 0 ? m_pageGap : 0) + size.width();
+                most = qMax(most, size.height());
+            }
+        }
+        const qreal length = down ? most : beside;
+        if (length > 0) {
+            const qreal across = down ? coverShift(group) + beside : most;
+            total = QSizeF(qMax(total.width(), across), start + length);
+        }
+        for (; page <= last; ++page) {
+            m_start[page] = start;
+            m_layoutSoFar[page] = total;
+        }
+        start += stepAfter(length);
+    }
+    m_layoutSize = total;
 }
 
 QPointF ViewportCamera::pagePosition(int pageIndex) const
@@ -324,28 +482,18 @@ QPointF ViewportCamera::pagePosition(int pageIndex) const
     }
 
     ensureLayout();
-    qreal y = (pageIndex < m_pageY.size()) ? m_pageY[pageIndex] : 0;
-
-    switch (m_layoutMode) {
-        case LayoutMode::SingleColumn:
-            return QPointF(0, y);
-
-        case LayoutMode::TwoColumn: {
-            // The right column starts after the left page and the gap.
-            int col = pageIndex % 2;
-            qreal x = 0;
-            if (col == 1) {
-                int leftIdx = (pageIndex / 2) * 2;
-                QSizeF leftSize = m_document->pageSizeAt(leftIdx);
-                if (!leftSize.isEmpty()) {
-                    x = leftSize.width() + m_pageGap;
-                }
-            }
-            return QPointF(x, y);
-        }
+    const int group = groupOf(pageIndex);
+    const int first = firstPageOf(group);
+    qreal beside = coverShift(group);
+    if (pageIndex > first && !pageSize(first).isEmpty()) {
+        beside = pageSize(first).width() + m_pageGap;
     }
-
-    return QPointF(0, 0);
+    QPointF at = m_layout.flow == PageLayout::Flow::Down ? QPointF(beside, groupStart(group))
+                                                         : QPointF(groupStart(group) + beside, 0);
+    if (isMirrored()) {
+        at.setX(-(at.x() + pageSize(pageIndex).width()));
+    }
+    return at;
 }
 
 QRectF ViewportCamera::pageRect(int pageIndex) const
@@ -365,32 +513,36 @@ QRectF ViewportCamera::pageRect(int pageIndex) const
 
 qreal ViewportCamera::trailingBand() const
 {
-    if (!m_document || m_document->isEdgeless() || m_document->pageCount() == 0) {
+    if (!isPaged() || isSingle()) {
         return 0.0;
     }
     const qreal zoom = m_zoom > 0 ? m_zoom : 1.0;
     return m_trailingBandPx / zoom;
 }
 
-QSizeF ViewportCamera::contentSize() const
+QRectF ViewportCamera::contentRect() const
 {
     if (!m_document || m_document->pageCount() == 0) {
-        return QSizeF(0, 0);
+        return QRectF();
     }
 
     // Edgeless: the canvas's current size (it grows as tiles are added).
     if (m_document->isEdgeless()) {
         const Page* page = m_document->edgelessPage();
-        return page ? page->size : QSizeF(0, 0);
+        return page ? QRectF(QPointF(), page->size) : QRectF();
     }
 
     ensureLayout();
-    QSizeF size = m_layoutSize;
-    // The band is added here rather than in the layout on purpose: the layout
-    // height is also pageTrackFraction()'s denominator, which has to stay
+    if (isSingle()) {
+        return groupRect(group());
+    }
+    // The band is added here rather than in the layout on purpose: the layout's
+    // length is also pageTrackFraction()'s denominator, which has to stay
     // zoom-independent because only document and layout changes rebuild it.
-    size.setHeight(size.height() + trailingBand());
-    return size;
+    const qreal along = m_layoutSize.height() + trailingBand();
+    const QSizeF size = flowAxis() == Qt::Vertical ? QSizeF(m_layoutSize.width(), along)
+                                                   : QSizeF(along, m_layoutSize.width());
+    return QRectF(QPointF(isMirrored() ? -size.width() : 0.0, 0.0), size);
 }
 
 qreal ViewportCamera::pageTrackFraction(int pageIndex) const
@@ -404,21 +556,19 @@ qreal ViewportCamera::pageTrackFraction(int pageIndex) const
     }
 
     ensureLayout();
-    const qreal contentHeight = m_layoutSize.height();
-    if (contentHeight <= 0.0) {
-        return -1.0;
+    qreal fraction = 0.0;
+    if (isSingle()) {
+        fraction = pageIndex >= count ? 1.0 : qreal(groupOf(qMax(0, pageIndex))) / groupCount();
+    } else {
+        const qreal length = m_layoutSize.height();
+        if (length <= 0.0) {
+            return -1.0;
+        }
+        fraction = pageIndex <= 0 ? 0.0
+                   : pageIndex >= count ? 1.0  // the end of the last page
+                                        : qBound(0.0, m_start[pageIndex] / length, 1.0);
     }
-
-    if (pageIndex <= 0) {
-        return 0.0;
-    }
-    if (pageIndex >= count) {
-        return 1.0;  // bottom of the last page
-    }
-    if (pageIndex >= m_pageY.size()) {
-        return 1.0;  // defensive: layout smaller than expected
-    }
-    return qBound(0.0, m_pageY[pageIndex] / contentHeight, 1.0);
+    return flowAxis() == Qt::Horizontal && isMirrored() ? 1.0 - fraction : fraction;
 }
 
 int ViewportCamera::pageAtPoint(QPointF documentPt) const
@@ -433,126 +583,67 @@ int ViewportCamera::pageAtPoint(QPointF documentPt) const
     }
 
     ensureLayout();
-
-    int pageCount = m_document->pageCount();
-    qreal y = documentPt.y();
-
-    // Single column: binary search on page tops.
-    if (m_layoutMode == LayoutMode::SingleColumn && !m_pageY.isEmpty()) {
-        int low = 0;
-        int high = pageCount - 1;
-        int candidate = -1;
-
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            if (y < m_pageY[mid]) {
-                high = mid - 1;
-            } else {
-                candidate = mid;  // starts at or above y
-                low = mid + 1;
-            }
-        }
-
-        if (candidate >= 0 && pageRect(candidate).contains(documentPt)) {
-            return candidate;
-        }
+    const int group = lastGroupStartingBefore(alongFlow(documentPt));
+    if (group < 0) {
         return -1;
     }
-
-    // Two columns: binary search on row tops, then test the row's two pages
-    // (and the next row's, for edge cases).
-    if (!m_pageY.isEmpty()) {
-        int numRows = (pageCount + 1) / 2;
-
-        int low = 0;
-        int high = numRows - 1;
-        int candidateRow = -1;
-
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            qreal rowY = m_pageY[mid * 2];
-
-            if (y < rowY) {
-                high = mid - 1;
-            } else {
-                candidateRow = mid;
-                low = mid + 1;
-            }
+    int first = firstPageOf(group);
+    int last = lastPageOf(group);
+    limitToGroup(first, last);
+    for (int i = first; i <= last; ++i) {
+        if (pageRect(i).contains(documentPt)) {
+            return i;
         }
-
-        for (int row = qMax(0, candidateRow); row <= qMin(numRows - 1, candidateRow + 1); ++row) {
-            int leftIdx = row * 2;
-            if (pageRect(leftIdx).contains(documentPt)) {
-                return leftIdx;
-            }
-            int rightIdx = leftIdx + 1;
-            if (rightIdx < pageCount && pageRect(rightIdx).contains(documentPt)) {
-                return rightIdx;
-            }
-        }
-        return -1;
     }
-
-    // Unreachable with a valid layout (it has one entry per page).
     return -1;
 }
 
-int ViewportCamera::lastPageWithTopAtOrAbove(qreal documentY) const
+int ViewportCamera::lastPageStartingBefore(QPointF documentPt) const
 {
-    if (!m_document || m_document->isEdgeless() || m_document->pageCount() == 0) {
+    if (!isPaged()) {
         return -1;
     }
     ensureLayout();
-    int low = 0;
-    int high = static_cast<int>(m_pageY.size()) - 1;
-    int candidate = -1;
-    while (low <= high) {
-        const int mid = (low + high) / 2;
-        if (documentY < m_pageY[mid]) {
-            high = mid - 1;
-        } else {
-            candidate = mid;
-            low = mid + 1;
-        }
-    }
-    return candidate;
+    const int group = lastGroupStartingBefore(alongFlow(documentPt));
+    return group < 0 ? -1 : lastPageOf(group);
 }
 
-int ViewportCamera::pageWithNearestCenterY(qreal documentY) const
+int ViewportCamera::pageWithNearestCenter(QPointF documentPt) const
 {
-    if (!m_document || m_document->isEdgeless() || m_document->pageCount() == 0) {
+    if (!isPaged()) {
         return -1;
     }
-    const int pageCount = m_document->pageCount();
-    auto distance = [&](int p) { return qAbs(documentY - pageRect(p).center().y()); };
+    ensureLayout();
+    const auto distance = [&](int page) {
+        const QPointF way = documentPt - pageRect(page).center();
+        return qAbs(flowAxis() == Qt::Vertical ? way.y() : way.x());
+    };
 
-    // Page centres only grow from row to row, so the nearest one is in the
-    // row containing documentY or in a neighbouring row: the last page whose
-    // top is <= documentY, +-1 page (single column) or +-1 row (two columns,
-    // 3 pages).
-    const int candidate = qMax(0, lastPageWithTopAtOrAbove(documentY));
-    const int margin = (m_layoutMode == LayoutMode::SingleColumn) ? 1 : 3;
-    const int windowStart = qMax(0, candidate - margin);
-    const int windowEnd = qMin(pageCount - 1, candidate + margin);
+    // Centres only grow from group to group, so the nearest one is in the group
+    // that contains the point or in the one before or after it.
+    const int candidate = qMax(0, lastGroupStartingBefore(alongFlow(documentPt)));
+    int first = firstPageOf(qMax(0, candidate - 1));
+    int last = lastPageOf(qMin(groupCount() - 1, candidate + 1));
+    limitToGroup(first, last);
 
     // Ascending with strict '<': ties go to the lower page index (in two
-    // columns, the left page of a row).
+    // columns, the first page of a row).
     int best = -1;
     qreal bestDist = std::numeric_limits<qreal>::max();
-    for (int p = windowStart; p <= windowEnd; ++p) {
+    for (int p = first; p <= last; ++p) {
         const qreal d = distance(p);
         if (d < bestDist) {
             bestDist = d;
             best = p;
         }
     }
-    return best;
+    return best >= 0 ? best : firstPageOf(group());
 }
 
 int ViewportCamera::nearestPageToPoint(QPointF documentPt) const
 {
     // Edgeless documents have no page layout to search
-    if (!m_document || m_document->isEdgeless() || m_document->pageCount() == 0) {
+    if (!isPaged()) {
         return -1;
     }
 
@@ -562,8 +653,6 @@ int ViewportCamera::nearestPageToPoint(QPointF documentPt) const
         return exact;
     }
 
-    const int pageCount = m_document->pageCount();
-
     // Squared distance from the point to a page rect (0 when inside)
     auto distanceSquaredTo = [&](int pageIndex) -> qreal {
         QRectF rect = pageRect(pageIndex);
@@ -572,24 +661,22 @@ int ViewportCamera::nearestPageToPoint(QPointF documentPt) const
         return dx * dx + dy * dy;
     };
 
-    // Search a window around the point: this runs per frame during object
-    // drags. Two columns put two pages per row, so the window covers the
-    // rows on either side of the candidate.
-    const int candidate = qMax(0, lastPageWithTopAtOrAbove(documentPt.y()));
-    const int margin = (m_layoutMode == LayoutMode::SingleColumn) ? 1 : 3;
-    const int windowStart = qMax(0, candidate - margin);
-    const int windowEnd = qMin(pageCount - 1, candidate + margin);
+    // The groups around the point: this runs per frame during object drags.
+    const int candidate = qMax(0, lastGroupStartingBefore(alongFlow(documentPt)));
+    int first = firstPageOf(qMax(0, candidate - 1));
+    int last = lastPageOf(qMin(groupCount() - 1, candidate + 1));
+    limitToGroup(first, last);
 
-    int best = windowStart;
+    int best = -1;
     qreal bestDist = std::numeric_limits<qreal>::max();
-    for (int i = windowStart; i <= windowEnd; ++i) {
+    for (int i = first; i <= last; ++i) {
         qreal dist = distanceSquaredTo(i);
         if (dist < bestDist) {
             bestDist = dist;
             best = i;
         }
     }
-    return best;
+    return best >= 0 ? best : firstPageOf(group());
 }
 
 QRectF ViewportCamera::visibleRect() const
@@ -613,86 +700,35 @@ QVector<int> ViewportCamera::visiblePages() const
 
     ensureLayout();
 
-    QRectF viewRect = visibleRect();
-    int pageCount = m_document->pageCount();
+    const QRectF view = visibleRect();
+    int first = 0;
+    int last = m_document->pageCount() - 1;
+    limitToGroup(first, last);
 
-    // Single column: binary search for the first page reaching the view, then
-    // walk down until pages start below it.
-    if (m_layoutMode == LayoutMode::SingleColumn && !m_pageY.isEmpty()) {
-        qreal viewTop = viewRect.top();
-        qreal viewBottom = viewRect.bottom();
-
-        int low = 0;
-        int high = pageCount - 1;
-        int firstCandidate = pageCount;  // beyond the last page
-
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            qreal pageBottom = m_pageY[mid] + m_document->pageSizeAt(mid).height();
-
-            if (pageBottom < viewTop) {
-                low = mid + 1;  // entirely above the view
-            } else {
-                firstCandidate = mid;
-                high = mid - 1;
-            }
+    // Along the flow: the first group that reaches the view, found by halving, and
+    // from there on until groups start behind it.
+    const qreal viewStart = alongFlow(isMirrored() ? view.topRight() : view.topLeft());
+    const qreal viewEnd = alongFlow(isMirrored() ? view.bottomLeft() : view.bottomRight());
+    int low = groupOf(first);
+    int high = groupOf(last);
+    const int end = high + 1;
+    int group = end;  // behind the last one
+    while (low <= high) {
+        const int mid = (low + high) / 2;
+        if (groupStart(mid) + groupLength(mid) < viewStart) {
+            low = mid + 1;
+        } else {
+            group = mid;
+            high = mid - 1;
         }
-
-        for (int i = firstCandidate; i < pageCount; ++i) {
-            if (m_pageY[i] > viewBottom) {
-                break;  // this and all later pages are below the view
-            }
-            if (pageRect(i).intersects(viewRect)) {
+    }
+    for (; group < end && groupStart(group) <= viewEnd; ++group) {
+        for (int i = firstPageOf(group); i <= lastPageOf(group); ++i) {
+            if (pageRect(i).intersects(view)) {
                 result.append(i);
             }
         }
-        return result;
     }
-
-    // Two columns: the same by rows (a row is as tall as its taller page).
-    if (!m_pageY.isEmpty()) {
-        qreal viewTop = viewRect.top();
-        qreal viewBottom = viewRect.bottom();
-
-        int numRows = (pageCount + 1) / 2;
-        int low = 0;
-        int high = numRows - 1;
-        int firstRow = numRows;  // beyond the last row
-
-        while (low <= high) {
-            int mid = (low + high) / 2;
-            int pageIdx = mid * 2;
-            qreal rowY = m_pageY[pageIdx];
-
-            QSizeF leftSize = m_document->pageSizeAt(pageIdx);
-            QSizeF rightSize = (pageIdx + 1 < pageCount) ? m_document->pageSizeAt(pageIdx + 1) : QSizeF();
-            qreal rowBottom = rowY + qMax(leftSize.height(), rightSize.height());
-
-            if (rowBottom < viewTop) {
-                low = mid + 1;
-            } else {
-                firstRow = mid;
-                high = mid - 1;
-            }
-        }
-
-        for (int row = firstRow; row < numRows; ++row) {
-            int leftIdx = row * 2;
-            if (m_pageY[leftIdx] > viewBottom) {
-                break;
-            }
-            if (pageRect(leftIdx).intersects(viewRect)) {
-                result.append(leftIdx);
-            }
-            int rightIdx = leftIdx + 1;
-            if (rightIdx < pageCount && pageRect(rightIdx).intersects(viewRect)) {
-                result.append(rightIdx);
-            }
-        }
-        return result;
-    }
-
-    // Unreachable with a valid layout (it has one entry per page).
     return result;
 }
 
@@ -747,8 +783,8 @@ int ViewportCamera::currentPageForView() const
     // ...else (the centre is in a gap) the nearest visible page...
     QVector<int> visible = visiblePages();
     if (!visible.isEmpty()) {
-        if (m_layoutMode == LayoutMode::TwoColumn && visible.size() >= 2) {
-            // Centre between columns: the visible page whose centre is
+        if (pagesAcross() > 1 && visible.size() >= 2) {
+            // Centre between two pages: the visible page whose centre is
             // closest to the viewport centre.
             qreal minDist = std::numeric_limits<qreal>::max();
             int bestPage = visible.first();
@@ -765,38 +801,7 @@ int ViewportCamera::currentPageForView() const
     }
 
     // ...else (nothing visible, e.g. overscrolled) the page nearest by centre.
-    ensureLayout();
-    if (m_layoutMode != LayoutMode::SingleColumn || m_pageY.isEmpty()) {
-        return 0;  // two-column fallback: the first page (rare edge case)
-    }
-
-    const int pageCount = m_document->pageCount();
-    qreal targetY = viewCenter.y();
-    int low = 0;
-    int high = pageCount - 1;
-    int closestPage = 0;
-    while (low <= high) {
-        int mid = (low + high) / 2;
-        qreal pageCenterY = m_pageY[mid] + m_document->pageSizeAt(mid).height() / 2.0;
-        if (pageCenterY < targetY) {
-            closestPage = mid;  // this page or later
-            low = mid + 1;
-        } else {
-            high = mid - 1;
-        }
-    }
-
-    // Check the neighbours for the actual closest.
-    int best = closestPage;
-    qreal minDist = std::numeric_limits<qreal>::max();
-    for (int i = qMax(0, closestPage - 1); i <= qMin(pageCount - 1, closestPage + 1); ++i) {
-        qreal dist = qAbs(pageRect(i).center().y() - viewCenter.y());
-        if (dist < minDist) {
-            minDist = dist;
-            best = i;
-        }
-    }
-    return best;
+    return pageWithNearestCenter(viewCenter);
 }
 
 // ===== Transforms =====
@@ -959,17 +964,35 @@ ScrollFractions ViewportCamera::scrollFractions() const
         return f;
     }
 
-    QSizeF content = contentSize();
+    const QRectF content = contentRect();
 
-    qreal scrollableWidth = content.width() - viewWidthInDocument();
-    if (scrollableWidth > 0) {
-        f.horizontal = qBound(0.0, m_pan.x() / scrollableWidth, 1.0);
+    const qreal scrollableWidth = content.width() - viewWidthInDocument();
+    if (isSingle()) {
+        // Along the flow: which group it is
+        const int groups = groupCount();
+        const qreal at = groups > 1 ? qreal(group()) / (groups - 1) : 0.0;
+        f.horizontal = isMirrored() ? 1.0 - at : at;
+    } else if (scrollableWidth > 0) {
+        f.horizontal = qBound(0.0, (m_pan.x() - content.left()) / scrollableWidth, 1.0);
     }
 
-    qreal scrollableHeight = content.height() - viewHeightInDocument();
+    const qreal scrollableHeight = content.height() - viewHeightInDocument();
     if (scrollableHeight > 0) {
         f.vertical = qBound(0.0, m_pan.y() / scrollableHeight, 1.0);
     }
+    return f;
+}
+
+ScrollFractions ViewportCamera::scrollHandles() const
+{
+    ScrollFractions f{1.0, 1.0};
+    const QRectF content = contentRect();
+    if (content.isEmpty()) {
+        return f;
+    }
+    f.horizontal = isSingle() ? 1.0 / groupCount()
+                              : qBound(0.0, viewWidthInDocument() / content.width(), 1.0);
+    f.vertical = qBound(0.0, viewHeightInDocument() / content.height(), 1.0);
     return f;
 }
 
@@ -981,12 +1004,24 @@ bool ViewportCamera::setHorizontalScrollFraction(qreal fraction)
 
     fraction = qBound(0.0, fraction, 1.0);
 
-    qreal scrollableWidth = contentSize().width() - viewWidthInDocument();
+    if (isSingle()) {
+        const int to = qRound((isMirrored() ? 1.0 - fraction : fraction) * (groupCount() - 1));
+        if (to == group()) {
+            return false;
+        }
+        m_group = to;
+        m_pan.setX(groupRect(to).left());
+        clampPan();
+        return true;
+    }
+
+    const QRectF content = contentRect();
+    qreal scrollableWidth = content.width() - viewWidthInDocument();
     if (scrollableWidth <= 0) {
         return false;  // content fits: no horizontal scroll
     }
 
-    qreal newX = fraction * scrollableWidth;
+    qreal newX = content.left() + fraction * scrollableWidth;
     if (qFuzzyCompare(m_pan.x(), newX)) {
         return false;
     }

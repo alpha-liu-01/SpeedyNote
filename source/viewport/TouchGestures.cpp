@@ -76,6 +76,7 @@ void TouchGestures::enter(State state, const FingersDown& now)
         m_flick.clear();
         m_flick.add(now.stamp, m_lastPos);
         m_host.beginPanGesture();
+        m_host.letPanTurnPages();
     } else if (state == State::Pinch) {
         m_first = now.fingers[0].id;
         m_second = now.fingers[1].id;
@@ -95,7 +96,7 @@ void TouchGestures::leave(QPointF velocity)
         // units, as the pan is.
         velocity = -velocity / m_host.zoomLevel();
         if (m_mode == TouchGestureMode::YAxisOnly) {
-            velocity.setX(0);
+            velocity = m_host.alongPages(velocity);
         }
         m_host.coastPanGesture(velocity);  // ends it, now or when the page is at rest
     } else if (was == State::Pinch) {
@@ -118,7 +119,7 @@ void TouchGestures::pan(const FingersDown& now)
     // Up with the finger, down with the pan, as with a wheel
     QPointF delta = -(finger.pos - m_lastPos) / m_host.zoomLevel();
     if (m_mode == TouchGestureMode::YAxisOnly) {
-        delta.setX(0);
+        delta = m_host.alongPages(delta);
     }
     m_lastPos = finger.pos;
     m_host.updatePanGesture(delta);

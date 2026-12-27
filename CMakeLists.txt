@@ -1021,6 +1021,7 @@ set(CORE_SOURCES
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp
+    source/viewport/PageTurner.cpp
     source/viewport/InputRouter.cpp
     source/viewport/InputSystem.cpp
     source/viewport/FingerTracker.cpp

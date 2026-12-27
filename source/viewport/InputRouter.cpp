@@ -800,6 +800,22 @@ void InputRouter::wheel(QWheelEvent* event)
     scrollDelta = applyTrackpadAxisLock(event, scrollDelta, pixelDelta);
 
     if (!scrollDelta.isNull()) {
+        PageTurner::Wheel turn;
+        const bool shift = event->modifiers() & Qt::ShiftModifier;
+        turn.delta = shift ? QPointF(scrollDelta.y(), scrollDelta.x()) : scrollDelta;
+        turn.steps = !pixelDelta.isNull() ? 0.0 : qAbs(angleDelta.y()) > qAbs(angleDelta.x())
+            ? angleDelta.y() / 120.0 : angleDelta.x() / 120.0;
+        turn.begins = event->phase() == Qt::ScrollBegin;
+        turn.coasts = event->phase() == Qt::ScrollMomentum;
+        turn.ms = InputSystem::nowMs();
+        if (m_host.wheelTurns(turn)) {
+            event->accept();
+            return;
+        }
+        if (!shift) {
+            scrollDelta = turn.delta;
+        }
+
         // Shift → deferred horizontal pan: swap X and Y
         if (event->modifiers() & Qt::ShiftModifier) {
             m_host.updatePanGesture(QPointF(scrollDelta.y(), scrollDelta.x()));

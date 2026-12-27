@@ -170,7 +170,7 @@ public:
     /**
      * @brief Recompute the SB2 document map (per-source accents + link markers)
      *        for whichever pane is bound to @p vp and push it to that pane's
-     *        vertical bar.
+     *        bar along the pages.
      *
      * Cheap and idempotent; safe to call on any structure/link/theme change.
      * A null @p vp or a vp not currently bound to a pane is a no-op.
@@ -270,6 +270,7 @@ private:
     // trigger (proximity / wheel) and its own fade timer.
     enum class BarAxis { Vertical, Horizontal };
 
+    friend class WindowTests;
     struct PaneBars {
         ViewportScrollBar* vBar = nullptr;   // page axis (vertical), docked left
         ViewportScrollBar* hBar = nullptr;   // cross axis (horizontal), docked top
@@ -283,8 +284,9 @@ private:
         QMetaObject::Connection cViewToH;
         QMetaObject::Connection cVToView;
         QMetaObject::Connection cHToView;
-        QMetaObject::Connection cMarker;   // SB2: vBar markerActivated -> scrollToPage
-        QMetaObject::Connection cSearchMarker;  // SBS3: vBar searchMarkerActivated -> forward
+        QMetaObject::Connection cMarker[2];   // SB2: bar markerActivated -> scrollToPage
+        QMetaObject::Connection cSearchMarker[2];  // SBS3: bar searchMarkerActivated -> forward
+        QMetaObject::Connection cLayout;        // viewport pageLayoutChanged -> which bar has the markers
         QMetaObject::Connection cIndexed;       // viewport documentIndexed -> document map
         QMetaObject::Connection cViewToWheel;   // SP3: viewport currentPageChanged -> wheel
         QMetaObject::Connection cWheelToView;   // SP3: wheel currentPageChanged -> scrollToPage
@@ -312,10 +314,10 @@ private:
     void repositionPageWheel(Pane pane);
     void syncPageWheelVisibility(Pane pane);
     void refreshHandleSizes(Pane pane);
-    // Silently re-align the vertical handle to the bound viewport's current pan
+    // Silently re-align the handles to the bound viewport's current pan
     // offset. Needed after scrollToPage() (which emits no scroll fractions), e.g.
     // when a link marker or the page-wheel jumps to a page.
-    void realignVerticalBarToViewport(Pane pane);
+    void realignBarsToViewport(Pane pane);
     // Per-axis float-in / fade-out: proximity to one edge or a wheel scroll along
     // one axis triggers only that bar. The page-wheel (SP3) tracks the vertical
     // axis only.

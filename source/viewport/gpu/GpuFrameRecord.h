@@ -43,10 +43,13 @@ public:
                      .arg(dir, device.section(QStringLiteral(" / "), 0, 0).toLower());
         QString recordedOn;
         m_known = read(&recordedOn);
-        m_comparing = !m_recording && recordedOn == m_device;
+        // At another place in a larger target edges are rounded in another way
+        const bool inPart = qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_TEST_PART") != 0;
+        m_comparing = !m_recording && !inPart && recordedOn == m_device;
         if (!m_recording && !m_comparing) {
             printf("  frames are not compared with earlier ones: %s\n",
-                   recordedOn.isEmpty() ? "none recorded for this API"
+                   inPart ? "they are parts of a larger one"
+                   : recordedOn.isEmpty() ? "none recorded for this API"
                                         : qPrintable("recorded on " + recordedOn));
         }
     }

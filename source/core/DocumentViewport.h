@@ -26,7 +26,8 @@
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfSearchEngine.h"
-#include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
+#include "../viewport/PageTurner.h"
+#include "../viewport/ViewportCamera.h"  // PageLayout, PageHit
 #include "../viewport/InputRouter.h"     // PointerEvent, input state
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
 #include "../viewport/CanvasHost.h"
@@ -114,6 +115,7 @@ class DocumentViewport : public QObject, private ViewportServices, private UndoS
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
     friend class QuickHostTests;       // alpha3 4.5 (test-only)
+    friend class PageLayoutTests;      // alpha3 5 (test-only)
     friend class GpuInkBench;          // R3.5 --bench-ink
     
 public:
@@ -396,17 +398,28 @@ public:
     
     // ===== Layout =====
     
-    /**
-     * @brief Get the current layout mode.
-     */
-    LayoutMode layoutMode() const { return m_camera.layoutMode(); }
-    
-    /**
-     * @brief Set the layout mode.
-     * @param mode New layout mode.
-     */
-    void setLayoutMode(LayoutMode mode);
-    
+    /// How the pages are arranged.
+    PageLayout pageLayout() const { return m_camera.pageLayout(); }
+    /// Keeps the current page in view.
+    void setPageLayout(const PageLayout& layout);
+    /// The user wants this layout: new notebooks get it, too. If the zoom follows
+    /// the view, it does so in the way that suits the layout.
+    void choosePageLayout(const PageLayout& layout);
+    /// Read from right to left. Saved in the notebook, for all of its views.
+    void setRightToLeft(bool on);
+    /// Across the flow: centres what is narrower than the view.
+    void recenterAcross();
+    /// The pages follow each other downwards or sideways.
+    Qt::Orientation flowAxis() const { return m_camera.flowAxis(); }
+
+    /// The zoom that follows the size of the view.
+    PageFit pageFit() const { return m_fit; }
+    void setPageFit(PageFit fit);
+
+    /// @p by groups of pages on, or back if negative. Slides if only one group is
+    /// shown at a time. @return false if there is none.
+    bool turnPage(int by);
+
     /**
      * @brief Get the gap between pages in pixels.
      */
@@ -417,25 +430,6 @@ public:
      * @param gap Gap in pixels.
      */
     void setPageGap(int gap);
-    
-    /**
-     * @brief Check if auto-layout mode is enabled.
-     * @return true if auto 1/2 column switching is enabled.
-     * 
-     * When enabled, layout automatically switches between SingleColumn and
-     * TwoColumn based on whether viewport width >= 2 * page_width + gap.
-     * Default is disabled (1-column only mode).
-     */
-    bool autoLayoutEnabled() const { return m_camera.autoLayoutEnabled(); }
-    
-    /**
-     * @brief Enable or disable auto-layout mode.
-     * @param enabled true to enable auto 1/2 column switching.
-     * 
-     * When disabled, reverts to SingleColumn layout.
-     * Shortcut: Ctrl+2 toggles this setting.
-     */
-    void setAutoLayoutEnabled(bool enabled);
     
     // ===== Tool Management (Task 2.1) =====
     
@@ -863,17 +857,17 @@ public:
     /**
      * @brief Get the scrollable extent of the document.
      *
-     * The bounding box of all pages plus @ref addPageBandHeight, so scrolling
-     * to the bottom reveals the add-page button instead of leaving it in
+     * The bounding box of all pages (one at a time: of those shown) plus
+     * @ref addPageBandHeight, so scrolling to the end reveals the add-page button instead of leaving it in
      * overscroll. Not the same as the pure page bounding box that
      * @ref pageTrackFraction measures against.
      */
     QSizeF totalContentSize() const;
 
     /**
-     * @brief Height reserved below the last page for the add-page button.
-     * @return Document-space height, or 0 when there is no button to reserve
-     *         for (no document, edgeless, or no pages).
+     * @brief Room reserved after the last page for the add-page button.
+     * @return Document-space length, or 0 when there is no button to reserve
+     *         for (no document, edgeless, no pages, or one page at a time).
      *
      * Zoom-dependent: the band is the button's fixed on-screen footprint
      * converted to document units, so the button always fits inside it.
@@ -881,19 +875,16 @@ public:
     qreal addPageBandHeight() const;
 
     /**
-     * @brief Normalized track position (0.0-1.0) of a page's top edge.
+     * @brief Where a page starts on the scroll bar along the flow (flowAxis()).
      *
-     * SB2: maps a notebook page index to the same 0.0-1.0 space the vertical
-     * scroll-bar handle's top uses, so a marker/accent painted at this fraction
-     * lands exactly where the handle sits when that page reaches the top.
-     * Derived from the cumulative per-page Y offsets and total content height
-     * (content coordinates, so zoom-independent), using page-size metadata only
-     * -- no page content is loaded.
+     * SB2: the space the scroll-bar handle uses, so a marker painted there lands
+     * where the handle is when the page gets to the top. From page sizes only: no
+     * page is loaded, and the zoom doesn't matter.
      *
-     * @param pageIndex 0-based page index. Values <= 0 return 0.0; values >=
-     *        pageCount return 1.0 (bottom of the last page).
-     * @return Track fraction in [0.0, 1.0], or -1.0 when there is no layout
-     *         (edgeless mode or zero content height).
+     * @param pageIndex pageCount and more: the end of the last page.
+     * @return [0.0, 1.0] from the top or left, or -1.0 when there is no layout
+     *         (edgeless mode or no content). From right to left a page ends left of
+     *         where it starts.
      */
     qreal pageTrackFraction(int pageIndex) const;
     
@@ -1461,9 +1452,9 @@ public:
      */
     QVector<int> visiblePages() const;
 
-    /// Page whose vertical centre is nearest @p documentY (ties: lower index).
-    /// O(log N): binary search on the layout cache. -1 when there is no page.
-    int pageWithNearestCenterY(qreal documentY) const;
+    /// Scroll-bar positions and handles, each in [0, 1].
+    ScrollFractions scrollFractions() const { return m_camera.scrollFractions(); }
+    ScrollFractions scrollHandles() const { return m_camera.scrollHandles(); }
     
     /**
      * @brief Get the visible rectangle in document coordinates.
@@ -1704,12 +1695,13 @@ public slots:
     void scrollBy(QPointF delta, bool steppedScroll = false);
     
     /**
-     * @brief Zoom to fit the entire document in the viewport.
+     * @brief Zoom to fit the current page in the viewport. It stays that way when
+     *        the viewport gets another size, until the user zooms.
      */
     void zoomToFit();
     
     /**
-     * @brief Zoom to fit the page width in the viewport.
+     * @brief Zoom to fit the page width in the viewport. Stays, like zoomToFit().
      */
     void zoomToWidth();
     
@@ -1829,6 +1821,15 @@ public slots:
      * time that has passed and asks for the next one.
      */
     void coastPanGesture(QPointF velocity);
+
+    /// The pan that has just begun is a finger's: one page at a time, it may turn
+    /// pages.
+    void letPanTurnPages() { m_turner.letTurn(); }
+    /// What is left of @p delta if fingers may only scroll along the pages.
+    QPointF alongPages(QPointF delta) const;
+    /// A wheel or touchpad where the pages don't follow each other downwards.
+    /// @return true if it is done; else @p event.delta is what to scroll by.
+    bool wheelTurns(PageTurner::Wheel& event);
 
     /// If the page is coasting, let it rest where it is now.
     void stopCoasting();
@@ -2114,6 +2115,9 @@ signals:
      * @param fraction Scroll position as fraction (0.0 to 1.0).
      */
     void verticalScrollChanged(qreal fraction);
+
+    /// pageLayout() or the reading direction.
+    void pageLayoutChanged();
     
     /**
      * @brief Emitted when text selection is finalized.
@@ -2432,18 +2436,29 @@ private:
         QPixmap cachedFrame;                         ///< Viewport snapshot for fast transform
         qreal frameDevicePixelRatio = 1.0;           ///< Device pixel ratio when frame was captured
         PanMomentum momentum;                        ///< Moves the pan after a flick
-        bool coasting = false;                       ///< It does, or has just come to rest
+        PanGlide glide;                              ///< Slides a page into place
+        bool coasting = false;                       ///< One of them moves, or has just come to rest
+        QPixmap besideFrame;                         ///< One page at a time: that of the group beside
+        int besideGroup = -1;
+        QPointF besidePan;                           ///< Where it belongs
         
         bool isActive() const { return view.active(); }
+        bool moves() const { return momentum.active() || glide.active(); }
         
         void reset() {
             view = ViewGesture();
             cachedFrame = QPixmap();
             momentum.stop();
+            glide.stop();
             coasting = false;
+            besideFrame = QPixmap();
+            besideGroup = -1;
         }
     };
     ViewportGestureState m_gesture;
+    PageTurner m_turner{m_camera};
+    PageFit m_fit = PageFit::None;
+    bool m_rightToLeft = false;               ///< As the view shows it: the document's may be new
     QTimer* m_gestureTimeoutTimer = nullptr;  ///< Fallback gesture end detection
     static constexpr int GESTURE_TIMEOUT_MS = 3000;  ///< Timeout for gesture end fallback (3s)
 
@@ -2551,23 +2566,32 @@ private:
      */
     int dropInsertIndexAt(const QPointF& viewportPos, QLineF& outLineViewport) const;
     
-    /**
-     * @brief Check and apply auto-layout if enabled.
-     * 
-     * Called on resize and after zoom settles. Switches between SingleColumn
-     * and TwoColumn based on viewport width vs 2 * page_width + gap.
-     */
-    void checkAutoLayout();
-    
-    /**
-     * @brief Recenter content horizontally in viewport.
-     * 
-     * Called when layout mode changes to ensure content remains centered.
-     * Sets pan X to a negative value so content appears centered when
-     * narrower than the viewport.
-     */
-    void recenterHorizontally();
-    
+    /// PageLayout::Across::WhatFits: one page or two, for the size and zoom of now.
+    void checkPagesAcross();
+    /// Makes the zoom follow the size of the view, or the page that was turned to.
+    /// @p top: topOnPage() from before.
+    void refit(qreal top);
+    /// Where on the current page the view begins.
+    qreal topOnPage() const { return m_camera.pan().y() - pagePosition(m_currentPageIndex).y(); }
+    void applyZoom(qreal zoom);
+    /// Brings the camera to where the current page was (its middle at @p at of the
+    /// view), after the pages have been arranged in another way.
+    void putPageBack(int pageIndex, QPointF at);
+    /// One page at a time: from where the view is to @p pan on @p group.
+    void slideTo(int group, QPointF pan);
+    bool startPan();
+    void startCoasting();
+    /// The pan gesture ends by itself, from one pan to the other.
+    void glide(QPointF from, QPointF to);
+    void readingDirectionChanged();
+    void fitEdgeless(bool whole);
+    /// The CPU canvas moves pictures: takes one of the page beside, if it shows.
+    void grabPageBeside();
+    void grabPageBeside(int group, QPointF pan);
+    void takePageBeside(int group, QPointF pan);
+    /// One page at a time: those a turn may show next.
+    void prepareNeighbours();
+
     // ===== Stroke Cache Helpers (Task 1.3.7) =====
     // ContentResidency does the work (R1 3.6); these supply the facade's
     // hooks (inline-edit pin, dropping object references before an eviction).

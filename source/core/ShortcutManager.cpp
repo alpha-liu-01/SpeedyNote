@@ -211,6 +211,11 @@ void ShortcutManager::registerDefaults()
     registerAction("view.debug_overlay", "F12", tr("Toggle Debug Overlay"), tr("View"));
     registerAction("view.perf_hud", "F10", tr("Toggle Performance HUD"), tr("View"));
     registerAction("view.auto_layout", "Ctrl+Shift+2", tr("Toggle Auto Layout"), tr("View"));
+    registerAction("view.two_pages", QString(), tr("Two Pages Side by Side"), tr("View"), Scope::PagedOnly);
+    registerAction("view.cover_alone", QString(), tr("First Page on Its Own"), tr("View"), Scope::PagedOnly);
+    registerAction("view.layout_sideways", QString(), tr("Scroll Sideways"), tr("View"), Scope::PagedOnly);
+    registerAction("view.layout_single", QString(), tr("One Page at a Time"), tr("View"), Scope::PagedOnly);
+    registerAction("view.right_to_left", QString(), tr("Read from Right to Left"), tr("View"), Scope::PagedOnly);
     registerAction("view.left_sidebar", "Ctrl+Shift+L", tr("Toggle Left Sidebar"), tr("View"));
     registerAction("view.right_sidebar", "Ctrl+Shift+M", tr("Toggle Right Sidebar"), tr("View"));
     registerAction("view.split_right", "Ctrl+\\", tr("Split Tab Right"), tr("View"));

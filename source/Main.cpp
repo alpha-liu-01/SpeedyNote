@@ -85,6 +85,7 @@
 #include "viewport/CanvasSceneTests.h"
 #include "viewport/CanvasWidgetsTests.h"
 #include "viewport/CanvasChoiceTests.h"
+#include "viewport/PageLayoutTests.h"
 #include "viewport/EdgelessBorderTests.h"
 #include "core/NotebookIndexTests.h"
 #include "core/DocumentSessionTests.h"
@@ -474,6 +475,8 @@ static int runTests(const QString& testType)
         success = InputRouterTests::runAllTests();
     } else if (testType == "canvas-scene") {
         success = CanvasSceneTests::runAllTests();
+    } else if (testType == "page-layouts") {
+        success = PageLayoutTests::runAllTests();
     } else if (testType == "canvas-choice") {
         success = CanvasChoiceTests::runAllTests();
     } else if (testType == "canvas-widgets") {
@@ -889,6 +892,8 @@ int main(int argc, char* argv[])
             testToRun = "input-router";
         } else if (arg == "--test-canvas-scene") {
             testToRun = "canvas-scene";
+        } else if (arg == "--test-page-layouts") {
+            testToRun = "page-layouts";
         } else if (arg == "--test-canvas-choice") {
             testToRun = "canvas-choice";
         } else if (arg == "--test-canvas-widgets") {

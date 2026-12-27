@@ -46,11 +46,11 @@ void PagePanelActionBar::setupUI()
     m_pageDownButton->setToolTip(tr("Next Page (Page Down)"));
     addButton(m_pageDownButton);
     
-    // Layout toggle button (1-column / Auto) - right below page down
-    m_layoutToggleButton = new ActionBarButton(this);
-    m_layoutToggleButton->setText("1");  // Default: 1-column mode
-    m_layoutToggleButton->setToolTip(tr("Toggle Column Layout (Ctrl+2)\n1 = Single Column\nA = Auto 1/2 Columns"));
-    addButton(m_layoutToggleButton);
+    // Layout button - right below page down
+    m_layoutButton = new ActionBarButton(this);
+    m_layoutButton->setText("1");
+    m_layoutButton->setToolTip(tr("Page Layout"));
+    addButton(m_layoutButton);
     
     // Separator between navigation and management
     addSeparator();
@@ -107,8 +107,9 @@ void PagePanelActionBar::setupConnections()
     connect(m_pageDownButton, &ActionBarButton::clicked,
             this, &PagePanelActionBar::pageDownClicked);
     
-    connect(m_layoutToggleButton, &ActionBarButton::clicked,
-            this, &PagePanelActionBar::layoutToggleClicked);
+    connect(m_layoutButton, &ActionBarButton::clicked, this, [this] {
+        emit layoutClicked(m_layoutButton->mapToGlobal(m_layoutButton->rect().topRight()));
+    });
     
     // Select mode toggle
     connect(m_selectButton, &ActionBarButton::clicked, this, [this]() {
@@ -178,13 +179,13 @@ void PagePanelActionBar::setPageCount(int count)
     }
 }
 
-void PagePanelActionBar::setAutoLayoutEnabled(bool enabled)
+void PagePanelActionBar::setPageLayout(const PageLayout& layout)
 {
-    if (m_autoLayoutEnabled != enabled) {
-        m_autoLayoutEnabled = enabled;
-        // Update button text: "A" for auto, "1" for single column
-        m_layoutToggleButton->setText(enabled ? "A" : "1");
-    }
+    using Across = PageLayout::Across;
+    const QChar pages = layout.across == Across::One ? u'1' : layout.across == Across::Two ? u'2' : u'A';
+    m_layoutButton->setText(layout.flow == PageLayout::Flow::Sideways ? QString(QChar(0x2194))  // left and right
+                            : layout.flow == PageLayout::Flow::Single ? pages + QString(QChar(0x203a))  // on
+                                                                      : QString(pages));
 }
 
 void PagePanelActionBar::updateButtonStates()
@@ -242,8 +243,8 @@ void PagePanelActionBar::setDarkMode(bool darkMode)
     if (m_deleteButton) {
         m_deleteButton->setDarkMode(darkMode);
     }
-    if (m_layoutToggleButton) {
-        m_layoutToggleButton->setDarkMode(darkMode);
+    if (m_layoutButton) {
+        m_layoutButton->setDarkMode(darkMode);
     }
 }
 

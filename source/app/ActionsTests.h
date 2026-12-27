@@ -43,6 +43,7 @@ public:
             {"switch", takeTurns},
             {"holding what is on or off", holdSwitch},
             {"a highlighter style, and back", highlighterStyle},
+            {"how the pages are arranged", arranging},
             {"while typing", typing},
             {"mouse buttons", mouseButtons},
             {"kept in shortcuts.json", stored},
@@ -115,6 +116,48 @@ private:
     {
         ~Defaults() { shortcuts().resetAllToDefaults(); }
     };
+
+    static void arranging()
+    {
+        const SettingsFile file;
+        const Defaults defaults;
+        Window window;
+        Actions& actions = Actions::instance();
+        const auto layout = [&] { return window.view->pageLayout().toString(); };
+        const auto run = [&](const char* id) { actions.run(QLatin1String(id)); };
+        run("view.layout_sideways");
+        check(layout() == QLatin1String("sideways"), "sideways");
+        run("view.layout_single");
+        check(layout() == QLatin1String("single"), "one at a time instead");
+        run("view.two_pages");
+        run("view.cover_alone");
+        check(layout() == QLatin1String("single two cover"), "two, and the cover alone");
+        check(Settings::get(Option::pageLayout) == layout(), "the next notebook begins like that");
+        run("view.auto_layout");
+        check(layout() == QLatin1String("single auto cover"), "two if they fit");
+        run("view.auto_layout");
+        run("view.cover_alone");
+        run("view.layout_single");
+        check(layout() == QLatin1String("down"), "all again: as before");
+        run("view.right_to_left");
+        check(window.doc->rightToLeft, "from right to left");
+        run("view.right_to_left");
+        check(!window.doc->rightToLeft, "and back");
+
+        // Any key or mouse button can turn pages, or hold a layout
+        run("view.layout_single");
+        shortcuts().setUserShortcut(QStringLiteral("navigation.next_page"), QStringLiteral("F9"));
+        window.type(Qt::Key_F9);
+        check(QTest::qWaitFor([&] { return !window.view->isGestureActive(); }, 3000)
+                  && window.view->currentPageIndex() == 1, "a key turns the page");
+
+        Window edgeless(true);
+        const QString before = Settings::get(Option::pageLayout);
+        for (const char* id : {"view.layout_sideways", "view.two_pages", "view.right_to_left", "navigation.next_page"}) {
+            run(id);
+        }
+        check(!edgeless.doc->rightToLeft && Settings::get(Option::pageLayout) == before, "nothing without pages");
+    }
 
     static void following()
     {

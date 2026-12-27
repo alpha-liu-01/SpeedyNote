@@ -16,7 +16,7 @@
 
 #include "CanvasContainer.h"
 #include "CanvasOverlay.h"
-#include "ViewportCamera.h"  // LayoutMode
+#include "ViewportCamera.h"  // PageHit
 #include "../core/Page.h"
 #include "../core/PageBackground.h"
 #include "../layers/VectorLayer.h"
@@ -100,6 +100,9 @@ struct SnapshotFrame {
     /// Logical target. Fill::Around draws 1:1 at its top-left; otherwise the
     /// whole pixmap is scaled into it.
     QRectF target;
+    /// Fill::Around: a second one, over the first, 1:1 at this place.
+    const QPixmap* beside = nullptr;  ///< Not owned
+    QPointF besideAt;
 
     bool active() const { return pixmap != nullptr; }
 };

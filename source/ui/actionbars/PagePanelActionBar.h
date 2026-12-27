@@ -2,6 +2,7 @@
 #define PAGEPANELACTIONBAR_H
 
 #include "ActionBar.h"
+#include "../../core/PageLayout.h"
 
 class ActionBarButton;
 class PageWheelPicker;
@@ -19,7 +20,7 @@ class UndoDeleteButton;
  * - [Page Up]        - Navigate to previous page
  * - [Wheel Picker]   - iPhone-style page number scroll picker
  * - [Page Down]      - Navigate to next page
- * - [Layout Toggle]  - Toggle 1-column / auto 1-2 column mode (displays "1" or "A")
+ * - [Layout]         - Menu with the page layouts (displays the one in use)
  * - ──────────────── - Separator
  * - [Add Page]       - Add a new page at the end
  * - [Insert Page]    - Insert a new page after current
@@ -52,13 +53,8 @@ public:
      */
     void setPageCount(int count);
     
-    /**
-     * @brief Set the auto layout mode state.
-     * @param enabled True for auto (1/2 column), false for 1-column only.
-     * 
-     * Updates the layout toggle button display ("A" for auto, "1" for single).
-     */
-    void setAutoLayoutEnabled(bool enabled);
+    /// Shown on the layout button.
+    void setPageLayout(const PageLayout& layout);
     
     /**
      * @brief Update button enabled states based on current page/count.
@@ -165,12 +161,8 @@ signals:
      */
     void selectModeToggled(bool enabled);
 
-    /**
-     * @brief Emitted when the layout toggle button is clicked.
-     * 
-     * The caller should toggle between 1-column and auto 1/2 column mode.
-     */
-    void layoutToggleClicked();
+    /// @p globalPos: where a menu for it belongs.
+    void layoutClicked(const QPoint& globalPos);
     
     /**
      * @brief Emitted when the search button is clicked.
@@ -201,7 +193,7 @@ private:
     ActionBarButton* m_pageUpButton = nullptr;
     PageWheelPicker* m_wheelPicker = nullptr;
     ActionBarButton* m_pageDownButton = nullptr;
-    ActionBarButton* m_layoutToggleButton = nullptr;  // 1-column / Auto toggle
+    ActionBarButton* m_layoutButton = nullptr;
     
     // Page management buttons
     ActionBarButton* m_selectButton = nullptr;        // Multi-select mode toggle
@@ -213,7 +205,6 @@ private:
     // State
     int m_currentPage = 0;
     int m_pageCount = 1;
-    bool m_autoLayoutEnabled = false;
     bool m_selectMode = false;
 };
 

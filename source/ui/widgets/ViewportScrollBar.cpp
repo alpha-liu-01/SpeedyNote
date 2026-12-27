@@ -67,31 +67,18 @@ void ViewportScrollBar::setHandleFraction(qreal frac)
 
 void ViewportScrollBar::setAccentRegions(const QVector<AccentRegion>& regions)
 {
-    // Document-map is a page-axis concept; ignore on horizontal bars.
-    if (!isVertical()) {
-        if (!m_accents.isEmpty()) { m_accents.clear(); CanvasWidgets::changed(this); }
-        return;
-    }
     m_accents = regions;
     CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setMarkers(const QVector<BarMarker>& markers)
 {
-    if (!isVertical()) {
-        if (!m_markers.isEmpty()) { m_markers.clear(); CanvasWidgets::changed(this); }
-        return;
-    }
     m_markers = markers;
     CanvasWidgets::changed(this);
 }
 
 void ViewportScrollBar::setSearchMarkers(const QVector<BarMarker>& markers)
 {
-    if (!isVertical()) {
-        if (!m_searchMarkers.isEmpty()) { clearSearchMarkers(); }
-        return;
-    }
     m_searchMarkers = markers;
     // Sort by track position so the pixel-merge pass can coalesce neighbours
     // in a single linear walk.
@@ -317,12 +304,16 @@ OverlayList ViewportScrollBar::canvasItems() const
     items.append(Overlay::roundedRect(track, trackRadius, trackRadius, Qt::NoPen, trackColor()));
 
     // SB2: per-source accent stripes — a thin band on the docked (far) edge,
-    // behind the handle. Vertical/page-axis only.
-    if (isVertical() && !m_accents.isEmpty()) {
+    // behind the handle.
+    // Lies across the bar at `at`, `length` along it
+    const auto across = [this](qreal at, qreal length, qreal from, qreal thickness) {
+        return isVertical() ? QRectF(from, at, thickness, length) : QRectF(at, from, length, thickness);
+    };
+    const qreal breadth = isVertical() ? width() : height();
+    if (!m_accents.isEmpty()) {
         const qreal stripeW = 3.0;
-        const bool rightEdge = (m_edge == DockEdge::Right);
-        const qreal stripeX = rightEdge ? (width() - trackMargin() - stripeW)
-                                         : trackMargin();
+        const bool farEdge = (m_edge == DockEdge::Right || m_edge == DockEdge::Bottom);
+        const qreal stripeAt = farEdge ? (breadth - trackMargin() - stripeW) : trackMargin();
         for (const AccentRegion& r : m_accents) {
             if (!r.color.isValid()) continue;
             const qreal y0 = fractionToPx(r.start);
@@ -330,7 +321,7 @@ OverlayList ViewportScrollBar::canvasItems() const
             if (y1 <= y0) continue;
             QColor c = r.color;
             c.setAlpha(m_darkMode ? 190 : 170);
-            items.append(Overlay::roundedRect(QRectF(stripeX, y0, stripeW, y1 - y0), 1.0, 1.0, Qt::NoPen, c));
+            items.append(Overlay::roundedRect(across(y0, y1 - y0, stripeAt, stripeW), 1.0, 1.0, Qt::NoPen, c));
         }
     }
 
@@ -351,21 +342,20 @@ OverlayList ViewportScrollBar::canvasItems() const
     }
 
     // SB2: marker ticks on top of the handle so they stay visible. Thin,
-    // near-full-width opaque ticks colored per link. Vertical only.
-    if (isVertical() && !m_markers.isEmpty()) {
+    // near-full-width opaque ticks colored per link.
+    if (!m_markers.isEmpty()) {
         const qreal tickInset = 1.5;
-        const qreal tickX = tickInset;
-        const qreal tickW = qMax(0.0, width() - 2.0 * tickInset);
+        const qreal tickW = qMax(0.0, breadth - 2.0 * tickInset);
         const qreal tickH = 3.0;
         for (const BarMarker& m : m_markers) {
             const qreal y = fractionToPx(m.pos) - tickH / 2.0;
-            items.append(Overlay::roundedRect(QRectF(tickX, y, tickW, tickH), 1.0, 1.0, Qt::NoPen, legibleMarkerColor(m.color)));
+            items.append(Overlay::roundedRect(across(y, tickH, tickInset, tickW), 1.0, 1.0, Qt::NoPen, legibleMarkerColor(m.color)));
         }
     }
 
     // SBS3: search-hit ticks (amber), merged by pixel proximity, above the link
     // ticks. The current Next/Prev match is emphasized (brighter + taller).
-    if (isVertical() && !m_searchMarkers.isEmpty()) {
+    if (!m_searchMarkers.isEmpty()) {
         const QColor amber = DarkModeUtils::searchHitColor(m_darkMode);
         QColor normalAmber = amber;
         normalAmber.setAlpha(220);
@@ -374,12 +364,11 @@ OverlayList ViewportScrollBar::canvasItems() const
         QColor currentAmber = m_darkMode ? amber.lighter(125) : amber.darker(125);
         currentAmber.setAlpha(255);
         const qreal tickInset = 1.5;
-        const qreal tickX = tickInset;
-        const qreal tickW = qMax(0.0, width() - 2.0 * tickInset);
+        const qreal tickW = qMax(0.0, breadth - 2.0 * tickInset);
         for (const BarMarker& m : mergedSearchMarkers()) {
             const qreal tickH = m.current ? 5.0 : 3.0;
             const qreal y = fractionToPx(m.pos) - tickH / 2.0;
-            items.append(Overlay::roundedRect(QRectF(tickX, y, tickW, tickH), 1.0, 1.0, Qt::NoPen, m.current ? currentAmber : normalAmber));
+            items.append(Overlay::roundedRect(across(y, tickH, tickInset, tickW), 1.0, 1.0, Qt::NoPen, m.current ? currentAmber : normalAmber));
         }
     }
     return items;
