@@ -6,6 +6,7 @@
 
 #include "Page.h"
 #include "BundleAssets.h"
+#include "NewId.h"
 #include "PageBackground.h"
 #include "UnknownFields.h"
 #include "../objects/OcrTextObject.h"
@@ -18,7 +19,7 @@
 // ===== Constructors =====
 
 Page::Page()
-    : uuid(QUuid::createUuid().toString(QUuid::WithoutBraces))  // Phase C.0.1
+    : uuid(NewId::make())  // Phase C.0.1
     , size(816, 1056)  // Default: US Letter at 96 DPI (consistent with Document::defaultPageSize)
 {
     // Create one default layer
@@ -26,7 +27,7 @@ Page::Page()
 }
 
 Page::Page(const QSizeF& pageSize)
-    : uuid(QUuid::createUuid().toString(QUuid::WithoutBraces))  // Phase C.0.1
+    : uuid(NewId::make())  // Phase C.0.1
     , size(pageSize)
 {
     // Create one default layer
@@ -283,7 +284,7 @@ int Page::duplicateLayer(int index)
     // Deep copy strokes with new UUIDs
     for (const VectorStroke& stroke : source->strokes()) {
         VectorStroke copy = stroke;  // Copy all properties
-        copy.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New UUID
+        copy.id = NewId::make();  // New UUID
         newLayer->addStroke(std::move(copy));
     }
     

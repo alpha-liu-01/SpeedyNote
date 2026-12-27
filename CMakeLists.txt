@@ -18,6 +18,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(ENABLE_DEBUG_OUTPUT "Enable verbose debug output (qDebug prints)" OFF)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer + LeakSanitizer for memory debugging" OFF)
 option(ENABLE_BENCHMARK "Build the scripted canvas benchmark (--bench-pdf); Qt 6 desktop only" OFF)
+option(ENABLE_INPUT_RECORDER "Record touch and pen gestures (--record-input; on Android and iOS the app is only that)" OFF)
 # Windows Ink OCR defaults to ON for 64-bit Qt6 Windows builds and can be turned
 # off with -DSPEEDYNOTE_ENABLE_WINDOWS_INK_OCR=OFF (e.g. on toolchains where
 # cppwinrt does not build). USE_QT5 is declared further down, but a -DUSE_QT5=ON
@@ -1004,6 +1005,7 @@ set(CORE_SOURCES
     source/core/DocumentViewport.cpp
     source/viewport/ViewportCamera.cpp
     source/viewport/InputRouter.cpp
+    source/viewport/InputSystem.cpp
     source/core/DocumentViewportScene.cpp
     source/viewport/QPainterCanvasRenderer.cpp
     source/viewport/CanvasSurface.cpp
@@ -1209,6 +1211,15 @@ if(ENABLE_BENCHMARK)
     list(APPEND PDF_SOURCES source/bench/ViewportBenchmark.cpp source/bench/ScreenWatch.cpp
          source/bench/AutoSaveBench.cpp)
     message(STATUS "Canvas benchmark (--bench-pdf): ENABLED")
+endif()
+
+# Recording gestures on a device, and playing them in tests (Qt 6 only).
+if((ENABLE_INPUT_RECORDER OR ENABLE_DEBUG_OUTPUT) AND NOT USE_QT5)
+    if(ENABLE_INPUT_RECORDER)
+        add_compile_definitions(SPEEDYNOTE_INPUT_RECORDER)
+    endif()
+    list(APPEND PDF_SOURCES source/input/InputRecording.cpp source/input/InputStage.cpp
+         source/input/InputRecorder.cpp source/input/InputRecorder.h)
 endif()
 
 # Sharing module (cross-platform .snbx package export/import)

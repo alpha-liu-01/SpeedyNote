@@ -636,6 +636,10 @@ static void applyAndroidFonts(QApplication& app)
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
 #include "strokes/StrokeOutlineTests.h"
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include "input/InputRecordingTests.h"
+#include "core/RandomEditsTests.h"
+#endif
 #include "pdf/PdfTileTests.h"
 #include "pdf/PdfSearchEngineTests.h"
 #include "core/ViewportGoldenTests.h"
@@ -672,6 +676,9 @@ static void applyAndroidFonts(QApplication& app)
 
 #ifdef SPEEDYNOTE_BENCH
 #include "bench/ViewportBenchmark.h"
+#endif
+#ifdef SPEEDYNOTE_INPUT_RECORDER
+#include "input/InputRecorder.h"
 #endif
 
 // ============================================================================
@@ -766,7 +773,7 @@ static void enableDebugConsole()
 #endif
 }
 
-#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG)
+#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG) || defined(SPEEDYNOTE_INPUT_RECORDER)
 /// Keeps a benchmark or test build away from an installed SpeedyNote's settings
 /// when SPEEDYNOTE_ISOLATED=1 (tools/w737). Linux has XDG_CONFIG_HOME for this;
 /// here QSettings goes to HKEY_CURRENT_USER, which is redirected for this
@@ -1127,6 +1134,12 @@ static int runTests(const QString& testType)
         success = PdfSearchEngineTests::runAllTests();
     } else if (testType == "pdf-tiles") {
         success = PdfTileTests::runAllTests();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    } else if (testType == "input-recordings") {
+        success = InputRecordingTests::runAllTests();
+    } else if (testType == "random-edits") {
+        success = RandomEditsTests::runAllTests();
+#endif
     } else if (testType == "actionbars") {
         success = ActionBarContainerTests::runAllTests();
     } else if (testType == "ocr-raster") {
@@ -1372,7 +1385,7 @@ int main(int argc, char* argv[])
 
 #ifdef Q_OS_WIN
     enableDebugConsole();
-#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG)
+#if defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG) || defined(SPEEDYNOTE_INPUT_RECORDER)
     isolateSettings();
 #endif
 #endif
@@ -1455,6 +1468,17 @@ int main(int argc, char* argv[])
     if (!SystemNotification::hasPermission()) {
         SystemNotification::requestPermission();
     }
+
+#ifdef SPEEDYNOTE_INPUT_RECORDER
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    return InputRecorder::run(QString());  // nobody can pass arguments there
+#else
+    const QStringList arguments = QCoreApplication::arguments();
+    if (const auto at = arguments.indexOf(QStringLiteral("--record-input")); at >= 0) {
+        return InputRecorder::run(arguments.value(at + 1));
+    }
+#endif
+#endif
 
     // ========== Parse Command Line Arguments ==========
     QString inputFile;
@@ -1568,6 +1592,16 @@ int main(int argc, char* argv[])
         } else if (arg == "--pdf-corpus" && i + 1 < argc) {
             // Directory of real-world PDFs for --test-pdf-tiles (never committed).
             qputenv("SPEEDYNOTE_TEST_PDF_DIR", QByteArray(argv[++i]));
+        } else if (arg == "--test-random-edits") {
+            testToRun = QStringLiteral("random-edits");
+        } else if (arg == "--test-input-recordings") {
+            testToRun = QStringLiteral("input-recordings");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        } else if (arg == "--play-input" && i + 1 < argc) {
+            const QString recordings = QString::fromLocal8Bit(argv[++i]);
+            const bool accept = i + 1 < argc && qstrcmp(argv[i + 1], "--accept") == 0;
+            return InputPlayer::run(recordings, accept);
+#endif
         } else if (arg == "--test-actionbars") {
             testToRun = "actionbars";
         } else if (arg == "--test-ocr-raster") {

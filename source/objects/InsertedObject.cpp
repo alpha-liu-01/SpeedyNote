@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "InsertedObject.h"
+#include "../core/NewId.h"
 #include "ImageObject.h"
 #include "LinkObject.h"
 #include "TextBoxObject.h"
@@ -93,7 +94,7 @@ void InsertedObject::loadFromJson(const QJsonObject& obj)
     
     // Generate ID if missing (for backwards compatibility)
     if (id.isEmpty()) {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
 }
 

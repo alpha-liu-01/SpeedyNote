@@ -16,10 +16,10 @@
 // behaviour (DocumentViewport until R1 Phase 4 moves it into controllers).
 // ============================================================================
 
+#include "InputSystem.h"
 #include "PointerEvent.h"
 #include "../core/ToolType.h"
 
-#include <QElapsedTimer>
 #include <QPointF>
 
 class DocumentViewport;
@@ -28,6 +28,21 @@ class QKeyEvent;
 class QMouseEvent;
 class QTabletEvent;
 class QWheelEvent;
+
+/// Hears what comes into the router, before anything is made of it, and what the
+/// tools get (InputRecorder, InputPlayer).
+class InputTrace {
+public:
+    virtual ~InputTrace() = default;
+    /// Mouse, pen, wheel, keys, trackpad pinch.
+    virtual void event(const QEvent& event) = 0;
+    virtual void touch(const TouchFrame& frame) = 0;
+    /// "cooldown", "focus-lost" or "hidden".
+    virtual void notice(const char* what) = 0;
+    virtual void toTool(const PointerEvent& pe) = 0;
+    /// The last one of event(), touch() and notice() has had its effect.
+    virtual void handled() = 0;
+};
 
 class InputRouter {
 public:
@@ -55,6 +70,9 @@ public:
     /// means the caller should hand the event to QWidget::event().
     bool gestureEvent(QEvent* event);
 
+    /// Touch, from Qt by way of gestureEvent() or from a recording.
+    bool touch(const TouchFrame& frame);
+
     /// Window focus lost: no key or button release can arrive any more, so
     /// end what they would have ended.
     void focusLost();
@@ -69,6 +87,20 @@ public:
 
     /// A new document was loaded; held keys belong to the old one.
     void resetKeyTracking() { m_backtickHeld = false; }
+
+    // ===== Trace =====
+
+    /// @p trace hears everything from now on; null: nobody does. Not owned.
+    void setTrace(InputTrace* trace) { m_trace = trace; }
+
+    /// Where the view is, a gesture that hasn't ended yet included.
+    struct Shown {
+        ViewGesture::Type gesture;
+        bool coasting;
+        QPointF pan;
+        qreal zoom;
+    };
+    Shown shown() const;
 
     // ===== Pointer sequence =====
     // One press-to-release sequence from a single source. The host's
@@ -129,6 +161,11 @@ private:
     /// Hide the cursor or give it back; asking twice does no harm.
     void setPenCursorHidden(bool hidden);
 
+    class Traced;
+    /// Every press, move and release that is the canvas's.
+    void toTool(const PointerEvent& pe);
+    InputTrace* m_trace = nullptr;
+
     // ----- Normalisation -----
     PointerEvent fromMouse(QMouseEvent* event, PointerEvent::Type type) const;
     PointerEvent fromTablet(QTabletEvent* event, PointerEvent::Type type) const;
@@ -160,7 +197,7 @@ private:
      * @return scrollDelta with the locked-out axis zeroed, or unchanged if this
      *         event is not a phase-carrying trackpad scroll.
      *
-     * No-op on platforms other than macOS.
+     * Only macOS needs it; elsewhere it changes nothing.
      */
     QPointF applyTrackpadAxisLock(const QWheelEvent* event,
                                   QPointF scrollDelta,
@@ -190,12 +227,12 @@ private:
     QPointF m_middleMouseLastPos;
 
     // ----- Touch -----
-    QElapsedTimer m_touchCooldownTimer;
+    qint64 m_touchCooldownSince = 0;  ///< ms, InputSystem's clock
     
     // Where the pen was last down, for isClickOfPenTap()
     QPointF m_penDown;
     QPointF m_penUp;
-    QElapsedTimer m_sincePenUp;
+    qint64 m_penUpMs = -1;            ///< When it was lifted; -1: never
     bool m_droppingClick = false;
     bool m_touchCooldownActive = false;
     static constexpr qint64 TOUCH_COOLDOWN_MS = 300;
@@ -245,6 +282,7 @@ private:
     /// well clear of a casual crooked swipe: this is ~35 degrees off-axis.
     static constexpr qreal SCROLL_LOCK_DIAGONAL_RATIO = 0.7;
 
+    friend class InputStage;
     friend class DocumentViewportTests;
     friend class InputRouterTests;
     friend class ToolControllerTests;

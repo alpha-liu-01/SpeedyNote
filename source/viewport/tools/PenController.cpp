@@ -10,6 +10,7 @@
 
 #include "PenController.h"
 
+#include "../../core/NewId.h"
 #include "StrokeTiles.h"
 #include "../InputRouter.h"
 #include "../UndoSink.h"
@@ -21,7 +22,6 @@
 #include <QLineF>
 #include <QRegion>
 #include <QTransform>
-#include <QUuid>
 
 #include <cmath>
 
@@ -218,7 +218,7 @@ void PenController::startStroke(const PointerEvent& pe)
         
         // Initialize new stroke
         m_currentStroke = VectorStroke();
-        m_currentStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        m_currentStroke.id = NewId::make();
         m_currentStroke.color = strokeColor;
         m_currentStroke.baseThickness = strokeThickness;
         
@@ -250,7 +250,7 @@ void PenController::startStroke(const PointerEvent& pe)
     
     // Initialize new stroke
     m_currentStroke = VectorStroke();
-    m_currentStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_currentStroke.id = NewId::make();
     m_currentStroke.color = strokeColor;
     m_currentStroke.baseThickness = strokeThickness;
     
@@ -457,7 +457,7 @@ void PenController::createStraightLineStroke(const QPointF& start, const QPointF
     
     // Create stroke with just two points (start and end)
     VectorStroke stroke;
-    stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    stroke.id = NewId::make();
     stroke.color = strokeColor;
     stroke.baseThickness = strokeThickness;
     

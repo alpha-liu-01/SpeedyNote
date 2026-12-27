@@ -310,14 +310,20 @@ void Document::takeSaved(const Saving& saving)
         const QString& key = container.key;
         m_onDisk.insert(key, {container.stamp,
                               container.snapshot ? container.snapshot->fileState().revision : Revision(), {}});
+        if (const auto gone = m_statesOfGone.find(key); gone != m_statesOfGone.end() && container.snapshot) {
+            *gone = container.snapshot->fileState();
+        }
         Page* page = nullptr;
         if (TileCoord coord; isEdgeless() && coordOfKey(key, coord)) {
-            if (m_tileIndex.count(coord) == 0) {
-                continue;  // deleted meanwhile
-            }
-            m_unread.remove(key);
             const auto it = m_tiles.find(coord);
             page = it != m_tiles.end() ? it->second.get() : nullptr;
+            if (m_tileIndex.count(coord) == 0) {
+                if (page && container.snapshot) {  // deleted meanwhile, and drawn on again
+                    page->setFileState(container.snapshot->fileState());
+                }
+                continue;
+            }
+            m_unread.remove(key);
         } else {
             if (m_pageMetadata.count(key) == 0) {
                 continue;

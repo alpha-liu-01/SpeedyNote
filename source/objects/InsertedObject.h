@@ -16,13 +16,14 @@
 // unified interface for rendering, hit testing, and serialization.
 // ============================================================================
 
+#include "../core/NewId.h"
+
 #include <QString>
 #include <QPointF>
 #include <QSizeF>
 #include <QRectF>
 #include <QJsonObject>
 #include <QStringList>
-#include <QUuid>
 #include <QPainter>
 #include <memory>
 
@@ -70,7 +71,7 @@ public:
      * Creates an object with a unique ID.
      */
     InsertedObject() {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
     
     /**

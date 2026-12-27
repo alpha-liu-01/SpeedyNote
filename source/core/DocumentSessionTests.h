@@ -48,6 +48,8 @@ public:
             {"a page stays loaded as long as any view needs it", testPagesNeeded},
             {"a tile stays loaded as long as any view needs it", testTilesNeeded},
             {"undo finds its page after pages moved, came and went", testUndoAfterPageMoves},
+            {"undo finds its layer after layers moved, came and went", testUndoAfterLayerMoves},
+            {"what is gone stays noted when its page or tile comes back", testDeletedStayNoted},
             {"deleted pages come back where they were", testDeletedPagesReturn},
             {"both views follow the list of pages", testPageListInBoth},
             {"every change is reported, with its place and origin", testReports},
@@ -483,6 +485,112 @@ private:
         t.b->redo();
         t.b->redo();
         check(doc.pageIndexByUuid(page) < 0, "all the way forward again");
+        return true;
+    }
+
+    static bool testUndoAfterLayerMoves()
+    {
+        for (const bool edgeless : {false, true}) {
+            const char* where = edgeless ? "canvas" : "pages";
+            const std::unique_ptr<Document> doc =
+                Document::createNew(QStringLiteral("L"), edgeless ? Document::Mode::Edgeless : Document::Mode::Paged);
+            Page* page = edgeless ? doc->getOrCreateTile(0, 0) : doc->page(0);
+            for (const char* name : {"B", "C"}) {
+                edgeless ? void(doc->addEdgelessLayer(QLatin1String(name))) : void(page->addLayer(QLatin1String(name)));
+            }
+            DocumentViewport view;
+            view.setDocument(doc.get());
+            const QString c = page->layer(2)->id;
+            const auto stroke = [&](const QString& id) {
+                VectorStroke s;
+                s.id = id;
+                s.points = {{QPointF(10, 10), 1.0}, {QPointF(50, 50), 1.0}};
+                s.updateBoundingBox();
+                return s;
+            };
+            const auto erased = [&](const VectorStroke& s) {
+                page->layer(2)->removeStroke(s.id);
+                UndoAction action;
+                action.type = UndoAction::RemoveStroke;
+                action.layerIndex = 2;
+                UndoAction::StrokeSegment segment;
+                segment.pageIndex = edgeless ? -1 : 0;
+                segment.stroke = s;
+                action.segments.append(segment);
+                DocumentSession::of(doc.get())->push(action);
+            };
+            const auto remove = [&](int i) { edgeless ? doc->removeEdgelessLayer(i) : page->removeLayer(i); };
+            const auto layerOf = [&](const QString& id) {
+                QStringList found;
+                for (int i = 0; i < page->layerCount(); ++i) {
+                    for (const VectorStroke& s : page->layer(i)->strokes()) if (s.id == id) found << page->layer(i)->id;
+                }
+                return found;
+            };
+            page->layer(1)->addStroke(stroke(QStringLiteral("keeps the tile")));
+            page->layer(2)->addStroke(stroke(QStringLiteral("s")));
+            erased(stroke(QStringLiteral("s")));
+            remove(0);
+            view.undo();
+            check(page->layerCount() == 2 && layerOf(QStringLiteral("s")) == QStringList{c},
+                  QStringLiteral("%1: back on its layer, which is another number now").arg(QLatin1String(where)));
+            view.redo();
+            check(layerOf(QStringLiteral("s")).isEmpty(), QStringLiteral("%1: and gone again").arg(QLatin1String(where)));
+            remove(1);
+            view.undo();
+            check(page->layerCount() == 1 && layerOf(QStringLiteral("s")) == QStringList{page->layer(0)->id},
+                  QStringLiteral("%1: its layer is gone: on the one that is left").arg(QLatin1String(where)));
+        }
+        return true;
+    }
+
+    /// For the merge: another device may still have the strokes.
+    static bool testDeletedStayNoted()
+    {
+        const auto line = [](const QString& id) {
+            VectorStroke s;
+            s.id = id;
+            s.points = {{QPointF(10, 10), 1.0}, {QPointF(50, 50), 1.0}};
+            s.updateBoundingBox();
+            return s;
+        };
+        const auto notes = [](const QString& file) {
+            QFile f(file);
+            return f.open(QIODevice::ReadOnly) && f.readAll().contains("\"deleted\"");
+        };
+        QTemporaryDir dir;
+        {
+            const QString path = dir.filePath(QStringLiteral("canvas.snb"));
+            const auto doc = Document::createNew(QStringLiteral("C"), Document::Mode::Edgeless);
+            doc->getOrCreateTile(0, 0)->activeLayer()->addStroke(line(QStringLiteral("first")));
+            doc->markTileDirty({0, 0});
+            check(doc->saveBundle(path) && !notes(path + QStringLiteral("/tiles/0,0.json")), "nothing gone yet");
+            doc->getTile(0, 0)->activeLayer()->removeStroke(QStringLiteral("first"));
+            doc->removeTileIfEmpty(0, 0);
+            check(doc->saveBundle(path), "the tile is empty");
+            doc->getOrCreateTile(0, 0)->activeLayer()->addStroke(line(QStringLiteral("second")));
+            doc->markTileDirty({0, 0});
+            check(doc->saveBundle(path) && notes(path + QStringLiteral("/tiles/0,0.json")),
+                  "drawn on again: the first stroke is noted");
+        }
+        {
+            const QString path = dir.filePath(QStringLiteral("pages.snb"));
+            const auto doc = Document::createNew(QStringLiteral("P"));
+            doc->addPage();
+            doc->page(1)->activeLayer()->addStroke(line(QStringLiteral("first")));
+            doc->page(1)->activeLayer()->addStroke(line(QStringLiteral("second")));
+            const QString file = path + QStringLiteral("/pages/") + doc->pageUuidAt(1) + QStringLiteral(".json");
+            doc->markPageDirty(1);
+            check(doc->saveBundle(path) && !notes(file), "nothing gone yet");
+            DocumentViewport view;
+            view.setDocument(doc.get());
+            doc->page(1)->activeLayer()->removeStroke(QStringLiteral("first"));
+            doc->markPageDirty(1);
+            view.deletePagesWithUndo({1});
+            check(doc->saveBundle(path), "the page is gone");
+            view.undo();
+            check(doc->saveBundle(path) && notes(file), "back by undo: the first stroke is noted");
+        }
         return true;
     }
 

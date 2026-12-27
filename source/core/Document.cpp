@@ -13,6 +13,7 @@
 #include "../pdf/PdfMaterializer.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/ThreadPdfProviders.h"
+#include "NewId.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QImageReader>
@@ -83,7 +84,7 @@ Document::Document()
     m_imageWritePool->setExpiryTimeout(30000);
 
     // Generate unique ID
-    id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    id = NewId::make();
     
     // Set timestamps
     created = QDateTime::currentDateTime();
@@ -169,7 +170,7 @@ std::unique_ptr<Document> Document::createNew(const QString& docName, Mode docMo
         
         // Phase 5.6: Create default layer in manifest
         LayerDefinition defaultLayer;
-        defaultLayer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        defaultLayer.id = NewId::make();
         defaultLayer.name = "Layer 1";
         doc->m_edgelessLayers.push_back(defaultLayer);
     } else {
@@ -227,7 +228,7 @@ PdfSource& Document::ensurePrimarySource()
     // legacy "primary first" convention for single-PDF documents; correctness no
     // longer depends on position (primarySource() searches by the flag).
     PdfSource src;
-    src.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    src.id = NewId::make();
     src.primary = true;
     m_pdfSources.insert(m_pdfSources.begin(), src);
     return m_pdfSources.front();
@@ -665,7 +666,7 @@ QString Document::registerSource(const QString& path, const QString& hash, qint6
     }
 
     PdfSource src;
-    src.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    src.id = NewId::make();
     src.path = path;
     src.hash = hash;
     src.size = size;
@@ -2131,6 +2132,7 @@ bool Document::removePage(int index)
         if (m_listener) {
             m_listener->containerGoingAway(it->second.get());
         }
+        keepState(uuid, *it->second);
         m_loadedPages.erase(it);
     }
     
@@ -2171,6 +2173,7 @@ bool Document::restorePageFromSnapshot(int index, const QJsonObject& pageJson)
     }
 
     const QString uuid = page->uuid;
+    giveStateBack(uuid, *page);
 
     // Reinsert into page order at the requested position.
     m_pageOrder.insert(index, uuid);
@@ -2219,7 +2222,7 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     if (!oldPageUuid.isEmpty() && pageIt != pageMap.end()) {
         newPageUuid = pageIt.value();
     } else {
-        newPageUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        newPageUuid = NewId::make();
         if (!oldPageUuid.isEmpty()) {
             pageMap.insert(oldPageUuid, newPageUuid);
         }
@@ -2234,7 +2237,7 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     QJsonArray layers = out.value("layers").toArray();
     for (int i = 0; i < layers.size(); ++i) {
         QJsonObject layer = layers[i].toObject();
-        const QString newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString newId = NewId::make();
         layerMap.insert(layer.value("id").toString(), newId);
         layer["id"] = newId;
         layers[i] = layer;
@@ -2251,7 +2254,7 @@ QJsonObject Document::regeneratePageIds(const QJsonObject& pageJson,
     for (int i = 0; i < objects.size(); ++i) {
         QJsonObject obj = objects[i].toObject();
         const QString oldId = obj.value("id").toString();
-        const QString newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString newId = NewId::make();
         obj["id"] = newId;
         if (obj.contains("layer")) {
             obj["layer"] = layerMap.value(obj.value("layer").toString());
@@ -2509,7 +2512,7 @@ PageImportResult Document::importPagesFrom(Document* srcDoc, const QStringList& 
     // remapped regardless of page order (a link on the first page may target
     // the last page). regeneratePageIds reuses these pre-seeded mappings.
     for (const QString& u : validUuids) {
-        result.pageUuidMap.insert(u, QUuid::createUuid().toString(QUuid::WithoutBraces));
+        result.pageUuidMap.insert(u, NewId::make());
     }
 
     // Pass 2: per-page deep copy.
@@ -2654,7 +2657,7 @@ void Document::createPagesForPdf()
     const int count = pdfPageCount();
     m_pageOrder.reserve(count);
     for (int i = 0; i < count; ++i) {
-        const QString uuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString uuid = NewId::make();
         m_pageOrder.append(uuid);
         const QSizeF size = pdfPageSize(i) * (96.0 / 72.0);  // points to 96 dpi
         m_pageMetadata[uuid] = size.isEmpty() ? defaultPageSize : size;
@@ -2792,6 +2795,7 @@ Page* Document::getOrCreateTile(int tx, int ty)
         tile->activeLayerIndex = m_edgelessActiveLayerIndex;
     }
     
+    giveStateBack(tileKey(coord), *tile);
     auto [insertIt, inserted] = m_tiles.emplace(coord, std::move(tile));
     ++m_tileLoadVersion;
 
@@ -2862,6 +2866,7 @@ void Document::removeTileIfEmpty(int tx, int ty)
             return;
         }
         // Remove from memory
+        keepState(tileKey(coord), *tile);
         m_tiles.erase(it);
         ++m_tileLoadVersion;
         m_reachToUpdate.erase(coord);
@@ -3298,7 +3303,7 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     // Clear the auto-generated ID, we'll load it from JSON
     doc->id = obj["id"].toString();
     if (doc->id.isEmpty()) {
-        doc->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        doc->id = NewId::make();
     }
     
     // Identity
@@ -3321,7 +3326,7 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
         PdfSource s;
         s.id = sObj["id"].toString();
         if (s.id.isEmpty()) {
-            s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            s.id = NewId::make();
         }
         s.primary = sObj["primary"].toBool(false);
         s.path = QFileInfo(sObj["name"].toString()).fileName();  // loadBundle() finds out where it is
@@ -4224,6 +4229,22 @@ void Document::noteDeleted(QMap<QString, QJsonObject>& gone, const QString& id)
                      {QStringLiteral("deleted_at"), Revision::timeAfter({})}});
 }
 
+void Document::keepState(const QString& key, const Page& page)
+{
+    const Page::FileState state = page.fileState();
+    if (state.revision.number > 0) {  // else it never had a file
+        m_statesOfGone.insert(key, state);
+    }
+}
+
+void Document::giveStateBack(const QString& key, Page& page)
+{
+    if (const auto it = m_statesOfGone.constFind(key); it != m_statesOfGone.cend()) {
+        page.setFileState(*it);
+        m_statesOfGone.erase(it);
+    }
+}
+
 void Document::readLists(const QJsonObject& json)
 {
     m_revision = Revision::read(json);
@@ -4455,7 +4476,7 @@ std::unique_ptr<Document> Document::loadBundle(const QString& path, QString* err
     // Ensure at least one layer exists for edgeless mode
     if (doc->isEdgeless() && doc->m_edgelessLayers.empty()) {
         LayerDefinition defaultLayer;
-        defaultLayer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        defaultLayer.id = NewId::make();
         defaultLayer.name = "Layer 1";
         doc->m_edgelessLayers.push_back(defaultLayer);
     }
@@ -4638,7 +4659,7 @@ void Document::takeInUnlistedFiles()
 
 bool Document::giveNewId(const QString& path, const QString& name)
 {
-    const QString newId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString newId = NewId::make();
     return changeMainFile(path, [&](QJsonObject& json, bool old) {
         json[old ? QStringLiteral("notebook_id") : QStringLiteral("id")] = newId;
         if (!name.isEmpty()) {
@@ -4746,7 +4767,7 @@ int Document::addEdgelessLayer(const QString& name)
         return -1;
     }
     LayerDefinition layerDef;
-    layerDef.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    layerDef.id = NewId::make();
     layerDef.name = name.isEmpty() ? QString("Layer %1").arg(m_edgelessLayers.size() + 1) : name;
     
     m_edgelessLayers.push_back(layerDef);
@@ -4772,6 +4793,7 @@ void Document::noteLayerDeleted(int index, const QString& into)
     // Tiles that can't be read now may still have strokes and objects on it
     const QString id = m_edgelessLayers[index].id;
     noteDeleted(m_goneLayers, id);
+    m_listChanged = true;  // also for a layer that never was in the file
     QJsonObject& entry = m_goneLayers[id];
     entry[QStringLiteral("below")] = index > 0 ? m_edgelessLayers[index - 1].id : QString();
     if (!into.isEmpty()) {
@@ -4992,7 +5014,7 @@ int Document::duplicateEdgelessLayer(int index)
     
     // Create new layer definition as a copy of the original
     LayerDefinition newDef;
-    newDef.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    newDef.id = NewId::make();
     newDef.name = m_edgelessLayers[index].name + " Copy";
     newDef.visible = m_edgelessLayers[index].visible;
     newDef.opacity = m_edgelessLayers[index].opacity;
@@ -5026,7 +5048,7 @@ int Document::duplicateEdgelessLayer(int index)
             newLayer->unknown = source->unknown;
             for (const VectorStroke& stroke : source->strokes()) {
                 VectorStroke copy = stroke;  // Copy all properties
-                copy.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New UUID
+                copy.id = NewId::make();  // New UUID
                 newLayer->addStroke(std::move(copy));
             }
         }

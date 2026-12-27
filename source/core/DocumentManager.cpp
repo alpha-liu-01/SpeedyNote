@@ -9,6 +9,7 @@
 #include "AutoSave.h"
 #include "BundleSave.h"
 #include "DeviceStore.h"
+#include "NewId.h"
 #include "StorageCare.h"
 #include "NotebookFile.h"
 #include "NotebookHistory.h"
@@ -23,7 +24,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
-#include <QUuid>
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QDebug>
@@ -523,7 +523,7 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
         DeviceStore::moved(oldId, oldPath, bundlePath);
     } else if (!oldPath.isEmpty() && QFileInfo::exists(oldPath)
         && !samePlace) {
-        doc->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        doc->id = NewId::make();
     }
     
     if (!doc->saveBundle(bundlePath)) {

@@ -2944,7 +2944,7 @@ void DocumentViewport::coastPanGesture(QPointF velocity)
         return;
     }
     m_gesture.coasting = true;
-    m_coastClock.start();
+    m_coastStart = InputSystem::nowNs();
     m_coastMs = 0.0;
     m_coastFrameMs = 0.0;
     update();
@@ -2962,7 +2962,7 @@ void DocumentViewport::coast()
     if (!m_gesture.momentum.active()) {
         return;
     }
-    const qreal now = m_coastClock.nsecsElapsed() / 1.0e6;
+    const qreal now = (InputSystem::nowNs() - m_coastStart) / 1.0e6;
     ViewportCamera::updatePanGesture(m_gesture.view, m_gesture.momentum.advance(now - m_coastMs));
     m_coastMs = now;
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -2993,7 +2993,7 @@ void DocumentViewport::coastOn()
     }
     const qreal rate = screen() ? screen()->refreshRate() : 0.0;
     m_coastFrameMs += 1000.0 / (rate >= 20.0 && rate <= 500.0 ? rate : 60.0);
-    const qreal now = m_coastClock.nsecsElapsed() / 1.0e6;
+    const qreal now = (InputSystem::nowNs() - m_coastStart) / 1.0e6;
     m_coastFrameMs = qMax(m_coastFrameMs, now);  // late: not two in a row to catch up
     m_coastTimer->start(qRound(m_coastFrameMs - now));
 }

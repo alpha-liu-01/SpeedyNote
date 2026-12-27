@@ -1,0 +1,1265 @@
+speedynote-input 1
+device macOS 27.3.1 arm64, Qt 6.9.3, cocoa
+gesture pad-flick
+platform macos
+view 1512,760 pan -348,2300 zoom 1
+6240.07 mouse move 1345.27,6.352 finger
+= view rest -348.000 2300.000 1.000000
+6248.72 mouse move 1333.094,14.719 finger
+6256.547 mouse move 1320.469,24.184 finger
+6264.872 mouse move 1308.293,32.551 finger
+6273.161 mouse move 1294.879,42.016 finger
+6281.535 mouse move 1281.465,50.691 finger
+6289.83 mouse move 1268.84,60.156 finger
+6298.167 mouse move 1255.426,68.832 finger
+6306.296 mouse move 1243.25,77.199 finger
+6314.784 mouse move 1229.836,85.875 finger
+6323.134 mouse move 1216.422,94.551 finger
+6331.355 mouse move 1205.43,102.609 finger
+6339.862 mouse move 1193.707,109.934 finger
+6348.065 mouse move 1182.715,117.258 finger
+6356.601 mouse move 1172.848,124.301 finger
+6365.094 mouse move 1162.98,131.344 finger
+6373.496 mouse move 1153.508,137.43 finger
+6381.299 mouse move 1134.563,148.926 finger
+6389.62 mouse move 1126.133,154.758 finger
+6398.226 mouse move 1122.285,157.16 finger
+6406.537 mouse move 1107.574,166.145 finger
+6414.882 mouse move 1103.949,167.953 finger
+6423.264 mouse move 1091.773,176.32 finger
+6431.544 mouse move 1083.344,181.504 finger
+6439.693 mouse move 1080.172,183.766 finger
+6447.959 mouse move 1073.063,187.91 finger
+6456.507 mouse move 1067.418,192.422 finger
+6464.881 mouse move 1061.773,196.371 finger
+6473.186 mouse move 1056.406,199.586 finger
+6481.539 mouse move 1052.336,202.637 finger
+6489.843 mouse move 1050.488,203.742 finger
+6499.652 mouse move 1047.316,206.004 finger
+6506.413 mouse move 1044.145,208.266 finger
+6514.595 mouse move 1042.156,209.852 finger
+6522.831 mouse move 1038.789,212.734 finger
+6531.162 mouse move 1036.664,214.855 finger
+7239.993 mouse move 1035.734,215.086 finger
+7246.989 mouse move 1034.793,215.711 finger
+7255.248 mouse move 1033.313,216.816 finger
+7263.197 mouse move 1030.762,218.516 finger
+7270.829 mouse move 1029.281,219.621 finger
+7278.698 mouse move 1027.914,220.301 finger
+7286.658 mouse move 1025.363,222 finger
+7294.737 mouse move 1023.883,223.105 finger
+7302.595 mouse move 1022.035,224.211 finger
+7319.018 mouse move 1018.863,226.473 finger
+7327.328 mouse move 1017.922,227.098 finger
+7335.775 mouse move 1013.691,229.391 finger
+7343.979 mouse move 1010.52,231.652 finger
+7352.328 mouse move 1008.672,232.758 finger
+7360.66 mouse move 1006.684,234.344 finger
+7369.003 mouse move 1005.316,235.023 finger
+7377.315 mouse move 1003.328,236.609 finger
+7385.658 mouse move 1001.34,238.195 finger
+7394.015 mouse move 999.492,239.301 finger
+7402.323 mouse move 997.645,240.406 finger
+7410.428 mouse move 995.656,241.992 finger
+7418.846 mouse move 993.809,243.098 finger
+7427.173 mouse move 991.961,244.203 finger
+7435.549 mouse move 990.113,245.309 finger
+7443.758 mouse move 988.266,246.414 finger
+7452.083 mouse move 986.785,247.52 finger
+7460.438 mouse move 985.418,248.199 finger
+7468.762 mouse move 983.938,249.305 finger
+7477.185 mouse move 982.996,249.617 finger
+7485.503 mouse move 982.055,250.242 finger
+7498.092 mouse move 980.539,251.152 finger
+7506.369 mouse move 979.965,251.723 finger
+7511.647 mouse move 979.703,251.98 finger
+7527.2 mouse move 979.129,252.266 finger
+7535.546 mouse move 978.867,252.523 finger
+7544.03 mouse move 978.605,252.781 finger
+7552.386 mouse move 978.344,253.039 finger
+7560.726 mouse move 977.82,253.555 finger
+7569.007 mouse move 977.559,253.555 finger
+7577.309 mouse move 977.297,253.813 finger
+7585.621 mouse move 977.035,254.07 finger
+7594.049 mouse move 976.461,254.07 finger
+7602.31 mouse move 976.199,254.328 finger
+7610.615 mouse move 975.625,254.613 finger
+7618.996 mouse move 975.363,254.871 finger
+7627.322 mouse move 974.789,255.156 finger
+7635.814 mouse move 974.527,255.414 finger
+7644.023 mouse move 973.953,255.414 finger
+7652.338 mouse move 973.691,255.672 finger
+7660.661 mouse move 973.117,255.957 finger
+7669.036 mouse move 972.855,255.957 finger
+7677.302 mouse move 972.281,256.242 finger
+7685.651 mouse move 972.02,256.5 finger
+7694.009 mouse move 971.445,256.5 finger
+7702.29 mouse move 971.184,256.758 finger
+7710.652 mouse move 970.609,257.043 finger
+7719.018 mouse move 970.035,257.328 finger
+7727.395 mouse move 969.461,257.328 finger
+7735.709 mouse move 968.887,257.613 finger
+7743.982 mouse move 967.945,257.926 finger
+7756.768 mouse move 966.797,258.496 finger
+7762.429 mouse move 965.855,258.809 finger
+7768.795 mouse move 964.914,259.121 finger
+7777.282 mouse move 964.34,259.406 finger
+7785.487 mouse move 963.398,259.719 finger
+7793.89 mouse move 962.824,260.004 finger
+7802.343 mouse move 962.25,260.289 finger
+7810.668 mouse move 961.676,260.574 finger
+7818.976 mouse move 961.102,260.859 finger
+7827.371 mouse move 960.527,261.145 finger
+7835.687 mouse move 959.953,261.43 finger
+7843.983 mouse move 959.691,261.688 finger
+7852.314 mouse move 959.117,261.973 finger
+7860.695 mouse move 958.543,262.258 finger
+7868.996 mouse move 958.281,262.516 finger
+7877.311 mouse move 957.707,262.801 finger
+7885.634 mouse move 957.133,263.086 finger
+7893.982 mouse move 956.559,263.371 finger
+7902.3 mouse move 955.984,263.656 finger
+7910.644 mouse move 955.41,263.941 finger
+7918.982 mouse move 954.836,264.227 finger
+7927.255 mouse move 954.262,264.512 finger
+8389.501 touch update at=96183114 touchpad 0:stationary:953.756,263.617:1 1:pressed:967.347,213.743:1
+8448.005 touch update at=96183173 touchpad 0:updated:949.283,259.521:1 1:stationary:967.347,213.743:1
+8448.281 wheel 954,265 phase=1
+8448.301 wheel 954,265 phase=1
+8456.199 touch update at=96183179 touchpad 0:updated:949.283,258.808:1 1:updated:966.988,211.429:1
+8464.477 touch update at=96183187 touchpad 0:updated:949.106,257.92:1 1:updated:966.988,210.36:1
+8472.919 touch update at=96183198 touchpad 0:updated:948.388,256.139:1 1:updated:966.988,208.756:1
+8473.069 wheel 954,265 angle=0,-2 pixels=0,-1 phase=2
+= view rest -348.000 2301.000 1.000000
+8481.386 touch update at=96183206 touchpad 0:updated:947.497,254.179:1 1:updated:966.811,205.551:1
+8481.797 wheel 954,265 angle=-2,-10 pixels=-1,-5 phase=2
+= view rest -347.000 2306.000 1.000000
+8481.999 wheel 954,265 phase=2
+8489.711 touch update at=96183211 touchpad 0:updated:947.497,254.179:1 1:updated:966.811,205.551:1
+8489.783 touch update at=96183215 touchpad 0:updated:946.425,251.684:1 1:updated:966.811,201.81:1
+8489.993 wheel 954,265 angle=-4,-16 pixels=-2,-8 phase=2
+= view rest -347.000 2314.000 1.000000
+8490.065 wheel 954,265 phase=2
+8497.885 touch update at=96183219 touchpad 0:updated:944.993,247.766:1 1:updated:966.811,195.752:1
+8497.936 touch update at=96183223 touchpad 0:updated:944.993,247.766:1 1:updated:966.811,195.752:1
+8498.055 wheel 954,265 angle=-4,-32 pixels=-2,-16 phase=2
+= view rest -347.000 2330.000 1.000000
+8498.112 wheel 954,265 phase=2
+8506.304 touch update at=96183231 touchpad 0:updated:943.92,243.848:1 1:updated:966.811,189.874:1
+8506.564 wheel 954,265 angle=-2,-32 pixels=-1,-16 phase=2
+= view rest -347.000 2346.000 1.000000
+8506.67 wheel 954,265 phase=2
+8514.64 touch update at=96183240 touchpad 0:updated:943.024,239.393:1 1:updated:967.524,183.461:1
+8514.906 wheel 954,265 angle=-2,-36 pixels=-1,-18 phase=2
+= view rest -347.000 2364.000 1.000000
+8514.997 wheel 954,265 phase=2
+8522.951 touch update at=96183244 touchpad 0:updated:941.952,232.625:1 1:updated:968.243,178.832:1
+8523.04 touch update at=96183248 touchpad 0:updated:941.952,232.625:1 1:updated:968.243,178.832:1
+8523.216 wheel 954,265 angle=-4,-40 pixels=-2,-20 phase=2
+= view rest -347.000 2384.000 1.000000
+8523.281 wheel 954,265 phase=2
+8531.23 touch update at=96183252 touchpad 0:updated:941.952,228.707:1 1:updated:969.316,172.419:1
+8531.31 touch update at=96183256 touchpad 0:updated:941.952,228.707:1 1:updated:969.316,172.419:1
+8531.497 wheel 954,265 angle=4,-36 pixels=2,-18 phase=2
+= view rest -347.000 2402.000 1.000000
+8531.558 wheel 954,265 phase=2
+8539.559 touch update at=96183261 touchpad 0:updated:941.952,223.006:1 1:updated:970.565,166.006:1
+8539.639 touch update at=96183265 touchpad 0:updated:941.952,223.006:1 1:updated:970.565,166.006:1
+8539.795 wheel 954,265 angle=4,-44 pixels=2,-22 phase=2
+= view rest -347.000 2424.000 1.000000
+8539.857 wheel 954,265 phase=2
+8547.899 touch update at=96183269 touchpad 0:updated:941.952,217.484:1 1:updated:971.997,160.305:1
+8547.981 touch update at=96183273 touchpad 0:updated:941.952,217.484:1 1:updated:971.997,160.305:1
+8548.143 wheel 954,265 angle=4,-42 pixels=2,-21 phase=2
+= view rest -347.000 2445.000 1.000000
+8548.214 wheel 954,265 phase=2
+8556.136 touch update at=96183277 touchpad 0:updated:942.129,211.961:1 1:updated:973.429,154.605:1
+8556.181 touch update at=96183281 touchpad 0:updated:942.129,211.961:1 1:updated:973.429,154.605:1
+8556.283 wheel 954,265 angle=4,-40 pixels=2,-20 phase=2
+= view rest -347.000 2465.000 1.000000
+8556.32 wheel 954,265 phase=2
+8564.552 touch update at=96183286 touchpad 0:updated:943.024,206.797:1 1:released:973.966,154.073:0
+8564.771 wheel 954,265 angle=0,-32 pixels=0,-16 phase=2
+= view rest -347.000 2481.000 1.000000
+8564.832 wheel 954,265 angle=0,-60 pixels=0,-30 phase=2
+= view rest -347.000 2511.000 1.000000
+8572.998 wheel 954,265 angle=0,-74 pixels=0,-37 phase=4
+= view rest -347.000 2548.000 1.000000
+8581.306 wheel 954,265 angle=0,-78 pixels=0,-39 phase=4
+= view rest -347.000 2587.000 1.000000
+8589.509 wheel 954,265 angle=0,-82 pixels=0,-41 phase=4
+= view rest -347.000 2628.000 1.000000
+8597.815 wheel 954,265 angle=0,-78 pixels=0,-39 phase=4
+= view rest -347.000 2667.000 1.000000
+8606.127 wheel 954,265 angle=0,-78 pixels=0,-39 phase=4
+= view rest -347.000 2706.000 1.000000
+8614.484 wheel 954,265 angle=0,-82 pixels=0,-41 phase=4
+= view rest -347.000 2747.000 1.000000
+8622.805 wheel 954,265 angle=0,-80 pixels=0,-40 phase=4
+= view rest -347.000 2787.000 1.000000
+8631.119 wheel 954,265 angle=0,-80 pixels=0,-40 phase=4
+= view rest -347.000 2827.000 1.000000
+8639.492 wheel 954,265 angle=0,-76 pixels=0,-38 phase=4
+= view rest -347.000 2865.000 1.000000
+8648.079 wheel 954,265 angle=0,-72 pixels=0,-36 phase=4
+= view rest -347.000 2901.000 1.000000
+8656.295 wheel 954,265 angle=0,-72 pixels=0,-36 phase=4
+= view rest -347.000 2937.000 1.000000
+8664.503 wheel 954,265 angle=0,-68 pixels=0,-34 phase=4
+= view rest -347.000 2971.000 1.000000
+8672.785 wheel 954,265 angle=0,-68 pixels=0,-34 phase=4
+= view rest -347.000 3005.000 1.000000
+8681.301 wheel 954,265 angle=0,-64 pixels=0,-32 phase=4
+= view rest -347.000 3037.000 1.000000
+8689.589 wheel 954,265 angle=0,-62 pixels=0,-31 phase=4
+= view rest -347.000 3068.000 1.000000
+8697.86 wheel 954,265 angle=0,-60 pixels=0,-30 phase=4
+= view rest -347.000 3098.000 1.000000
+8706.21 wheel 954,265 angle=0,-58 pixels=0,-29 phase=4
+= view rest -347.000 3127.000 1.000000
+8714.539 wheel 954,265 angle=0,-54 pixels=0,-27 phase=4
+= view rest -347.000 3154.000 1.000000
+8722.873 wheel 954,265 angle=0,-54 pixels=0,-27 phase=4
+= view rest -347.000 3181.000 1.000000
+8731.203 wheel 954,265 angle=0,-52 pixels=0,-26 phase=4
+= view rest -347.000 3207.000 1.000000
+8739.539 wheel 954,265 angle=0,-50 pixels=0,-25 phase=4
+= view rest -347.000 3232.000 1.000000
+8747.87 wheel 954,265 angle=0,-48 pixels=0,-24 phase=4
+= view rest -347.000 3256.000 1.000000
+8756.212 wheel 954,265 angle=0,-46 pixels=0,-23 phase=4
+= view rest -347.000 3279.000 1.000000
+8764.665 wheel 954,265 angle=0,-44 pixels=0,-22 phase=4
+= view rest -347.000 3301.000 1.000000
+8773.213 wheel 954,265 angle=0,-44 pixels=0,-22 phase=4
+= view rest -347.000 3323.000 1.000000
+8781.294 wheel 954,265 angle=0,-42 pixels=0,-21 phase=4
+= view rest -347.000 3344.000 1.000000
+8789.676 wheel 954,265 angle=0,-38 pixels=0,-19 phase=4
+= view rest -347.000 3363.000 1.000000
+8797.949 wheel 954,265 angle=0,-38 pixels=0,-19 phase=4
+= view rest -347.000 3382.000 1.000000
+8806.21 wheel 954,265 angle=0,-38 pixels=0,-19 phase=4
+= view rest -347.000 3401.000 1.000000
+8814.532 wheel 954,265 angle=0,-36 pixels=0,-18 phase=4
+= view rest -347.000 3419.000 1.000000
+8822.898 wheel 954,265 angle=0,-34 pixels=0,-17 phase=4
+= view rest -347.000 3436.000 1.000000
+8831.529 wheel 954,265 angle=0,-34 pixels=0,-17 phase=4
+= view rest -347.000 3453.000 1.000000
+8839.668 wheel 954,265 angle=0,-30 pixels=0,-15 phase=4
+= view rest -347.000 3468.000 1.000000
+8848.01 wheel 954,265 angle=0,-30 pixels=0,-15 phase=4
+= view rest -347.000 3483.000 1.000000
+8856.302 wheel 954,265 angle=0,-30 pixels=0,-15 phase=4
+= view rest -347.000 3498.000 1.000000
+8864.609 wheel 954,265 angle=0,-26 pixels=0,-13 phase=4
+= view rest -347.000 3511.000 1.000000
+8872.939 wheel 954,265 angle=0,-26 pixels=0,-13 phase=4
+= view rest -347.000 3524.000 1.000000
+8881.285 wheel 954,265 angle=0,-24 pixels=0,-12 phase=4
+= view rest -347.000 3536.000 1.000000
+8889.588 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 3547.000 1.000000
+8898.538 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 3558.000 1.000000
+8907.706 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 3569.000 1.000000
+8915.282 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 3580.000 1.000000
+8922.945 wheel 954,265 angle=0,-20 pixels=0,-10 phase=4
+= view rest -347.000 3590.000 1.000000
+8931.246 wheel 954,265 angle=0,-20 pixels=0,-10 phase=4
+= view rest -347.000 3600.000 1.000000
+8939.572 wheel 954,265 angle=0,-18 pixels=0,-9 phase=4
+= view rest -347.000 3609.000 1.000000
+8947.913 wheel 954,265 angle=0,-18 pixels=0,-9 phase=4
+= view rest -347.000 3618.000 1.000000
+8956.317 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 3626.000 1.000000
+8964.577 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 3634.000 1.000000
+8972.906 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 3642.000 1.000000
+8981.26 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 3650.000 1.000000
+8989.566 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 3657.000 1.000000
+8997.882 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 3664.000 1.000000
+9006.204 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 3671.000 1.000000
+9014.622 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 3678.000 1.000000
+9023.037 wheel 954,265 angle=0,-12 pixels=0,-6 phase=4
+= view rest -347.000 3684.000 1.000000
+9031.293 wheel 954,265 angle=0,-12 pixels=0,-6 phase=4
+= view rest -347.000 3690.000 1.000000
+9039.613 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 3695.000 1.000000
+9048 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 3700.000 1.000000
+9056.795 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 3705.000 1.000000
+9064.929 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 3710.000 1.000000
+9073.013 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3714.000 1.000000
+9081.325 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3718.000 1.000000
+9089.601 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3722.000 1.000000
+9097.951 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3726.000 1.000000
+9106.262 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3730.000 1.000000
+9114.609 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3734.000 1.000000
+9122.911 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 3738.000 1.000000
+9131.266 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3741.000 1.000000
+9140.219 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3744.000 1.000000
+9148.167 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3747.000 1.000000
+9156.328 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3750.000 1.000000
+9164.818 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3753.000 1.000000
+9173.048 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3756.000 1.000000
+9181.257 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3759.000 1.000000
+9189.56 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3762.000 1.000000
+9197.882 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3765.000 1.000000
+9206.199 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3768.000 1.000000
+9214.618 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 3771.000 1.000000
+9222.947 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3773.000 1.000000
+9231.24 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3775.000 1.000000
+9239.644 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3777.000 1.000000
+9247.868 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3779.000 1.000000
+9256.203 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3781.000 1.000000
+9264.535 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3783.000 1.000000
+9272.897 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3785.000 1.000000
+9281.226 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3787.000 1.000000
+9289.527 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3789.000 1.000000
+9297.9 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3791.000 1.000000
+9306.239 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3793.000 1.000000
+9314.535 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3794.000 1.000000
+9322.875 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3795.000 1.000000
+9341.122 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3797.000 1.000000
+9357.559 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3799.000 1.000000
+9374.707 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3801.000 1.000000
+9393.915 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3803.000 1.000000
+9407.9 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 3805.000 1.000000
+9424.006 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3806.000 1.000000
+9441.125 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3807.000 1.000000
+9458.059 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3808.000 1.000000
+9474.644 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3809.000 1.000000
+9491.388 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3810.000 1.000000
+9524.722 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3811.000 1.000000
+9557.99 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3812.000 1.000000
+9593.9 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 3813.000 1.000000
+9610.741 wheel 954,265 phase=3
+9610.769 wheel 954,265 phase=3
+9626.951 touch update at=96184350 touchpad 0:stationary:953.543,260.758:1 1:pressed:944.603,307.427:1
+9651.969 touch update at=96184374 touchpad 0:updated:954.439,257.908:1 1:stationary:944.603,307.427:1
+9660.27 touch update at=96184382 touchpad 0:updated:954.439,256.84:1 1:stationary:944.603,307.427:1
+9668.603 touch update at=96184390 touchpad 0:updated:954.616,255.594:1 1:stationary:944.603,307.427:1
+9682.402 touch update at=96184398 touchpad 0:updated:954.793,254.348:1 1:stationary:944.603,307.427:1
+9685.595 touch update at=96184411 touchpad 0:updated:954.975,252.566:1 1:updated:942.811,304.4:1
+9685.795 wheel 954,265 phase=1
+9685.804 wheel 954,265 phase=1
+9693.581 touch update at=96184419 touchpad 0:updated:955.329,250.607:1 1:updated:942.811,303.154:1
+9693.676 wheel 954,265 angle=0,-2 pixels=0,-1 phase=2
+= view rest -347.000 3814.000 1.000000
+9701.907 touch update at=96184427 touchpad 0:updated:955.866,247.757:1 1:updated:942.811,301.908:1
+9701.987 wheel 954,265 angle=2,-8 pixels=1,-4 phase=2
+= view rest -347.000 3818.000 1.000000
+9702.02 wheel 954,265 phase=2
+9710.484 touch update at=96184436 touchpad 0:updated:956.584,244.371:1 1:updated:942.634,300.304:1
+9710.667 wheel 954,265 angle=2,-12 pixels=1,-6 phase=2
+= view rest -347.000 3824.000 1.000000
+9710.752 wheel 954,265 phase=2
+9718.77 touch update at=96184440 touchpad 0:updated:957.298,240.811:1 1:updated:942.275,297.986:1
+9718.839 touch update at=96184444 touchpad 0:updated:957.298,240.811:1 1:updated:942.275,297.986:1
+9718.997 wheel 954,265 angle=4,-16 pixels=2,-8 phase=2
+= view rest -347.000 3832.000 1.000000
+9719.07 wheel 954,265 phase=2
+9727.084 touch update at=96184448 touchpad 0:updated:958.016,237.07:1 1:updated:942.098,295.672:1
+9727.155 touch update at=96184452 touchpad 0:updated:958.016,237.07:1 1:updated:942.098,295.672:1
+9727.296 wheel 954,265 angle=4,-16 pixels=2,-8 phase=2
+= view rest -347.000 3840.000 1.000000
+9727.364 wheel 954,265 phase=2
+9735.396 touch update at=96184456 touchpad 0:updated:958.73,233.329:1 1:updated:941.739,292.822:1
+9735.459 touch update at=96184461 touchpad 0:updated:958.73,233.329:1 1:updated:941.739,292.822:1
+9735.6 wheel 954,265 angle=4,-18 pixels=2,-9 phase=2
+= view rest -347.000 3849.000 1.000000
+9735.663 wheel 954,265 phase=2
+9743.759 touch update at=96184465 touchpad 0:updated:959.443,229.589:1 1:updated:941.562,289.794:1
+9743.825 touch update at=96184469 touchpad 0:updated:959.443,229.589:1 1:updated:941.562,289.794:1
+9743.963 wheel 954,265 angle=4,-18 pixels=2,-9 phase=2
+= view rest -347.000 3858.000 1.000000
+9744.027 wheel 954,265 phase=2
+9752.08 touch update at=96184473 touchpad 0:updated:960.162,225.848:1 1:updated:941.379,286.589:1
+9752.148 touch update at=96184477 touchpad 0:updated:960.162,225.848:1 1:updated:941.379,286.589:1
+9752.284 wheel 954,265 angle=4,-20 pixels=2,-10 phase=2
+= view rest -347.000 3868.000 1.000000
+9752.35 wheel 954,265 phase=2
+9760.399 touch update at=96184481 touchpad 0:updated:960.875,222.462:1 1:updated:941.379,283.204:1
+9760.46 touch update at=96184486 touchpad 0:updated:960.875,222.462:1 1:updated:941.379,283.204:1
+9760.584 wheel 954,265 angle=4,-20 pixels=2,-10 phase=2
+= view rest -347.000 3878.000 1.000000
+9760.644 wheel 954,265 phase=2
+9768.739 touch update at=96184490 touchpad 0:updated:961.588,219.079:1 1:updated:941.379,279.64:1
+9768.805 touch update at=96184494 touchpad 0:updated:961.588,219.079:1 1:updated:941.379,279.64:1
+9768.935 wheel 954,265 angle=4,-18 pixels=2,-9 phase=2
+= view rest -347.000 3887.000 1.000000
+9769.003 wheel 954,265 phase=2
+9777.061 touch update at=96184498 touchpad 0:updated:962.307,215.871:1 1:updated:941.379,276.08:1
+9777.124 touch update at=96184502 touchpad 0:updated:962.307,215.871:1 1:updated:941.379,276.08:1
+9777.252 wheel 954,265 angle=4,-20 pixels=2,-10 phase=2
+= view rest -347.000 3897.000 1.000000
+9777.31 wheel 954,265 phase=2
+9785.406 touch update at=96184506 touchpad 0:updated:963.203,212.488:1 1:updated:941.562,270.913:1
+9785.468 touch update at=96184511 touchpad 0:updated:963.203,212.488:1 1:updated:941.562,270.913:1
+9785.598 wheel 954,265 angle=4,-26 pixels=2,-13 phase=2
+= view rest -347.000 3910.000 1.000000
+9785.667 wheel 954,265 phase=2
+9793.74 touch update at=96184515 touchpad 0:updated:964.453,207.679:1 1:updated:941.915,268.24:1
+9793.869 touch update at=96184519 touchpad 0:updated:965.702,203.761:1 1:released:943.171,262.362:0
+9794.012 wheel 954,265 angle=6,-32 pixels=3,-16 phase=2
+= view rest -347.000 3926.000 1.000000
+9794.074 wheel 954,265 phase=2
+9794.079 wheel 954,265 phase=3
+9794.083 wheel 954,265 phase=3
+9802.128 wheel 954,265 angle=0,-32 pixels=0,-16 phase=1
+= view rest -347.000 3942.000 1.000000
+9810.507 wheel 954,265 angle=0,-36 pixels=0,-18 phase=4
+= view rest -347.000 3960.000 1.000000
+9818.684 wheel 954,265 angle=0,-40 pixels=0,-20 phase=4
+= view rest -347.000 3980.000 1.000000
+9827.054 wheel 954,265 angle=0,-40 pixels=0,-20 phase=4
+= view rest -347.000 4000.000 1.000000
+9835.399 wheel 954,265 angle=0,-40 pixels=0,-20 phase=4
+= view rest -347.000 4020.000 1.000000
+9843.732 wheel 954,265 angle=0,-40 pixels=0,-20 phase=4
+= view rest -347.000 4040.000 1.000000
+9852.046 wheel 954,265 angle=0,-48 pixels=0,-24 phase=4
+= view rest -347.000 4064.000 1.000000
+9860.43 wheel 954,265 angle=0,-46 pixels=0,-23 phase=4
+= view rest -347.000 4087.000 1.000000
+9868.759 wheel 954,265 angle=0,-44 pixels=0,-22 phase=4
+= view rest -347.000 4109.000 1.000000
+9877.108 wheel 954,265 angle=0,-44 pixels=0,-22 phase=4
+= view rest -347.000 4131.000 1.000000
+9885.459 wheel 954,265 angle=0,-42 pixels=0,-21 phase=4
+= view rest -347.000 4152.000 1.000000
+9893.776 wheel 954,265 angle=0,-38 pixels=0,-19 phase=4
+= view rest -347.000 4171.000 1.000000
+9902.114 wheel 954,265 angle=0,-38 pixels=0,-19 phase=4
+= view rest -347.000 4190.000 1.000000
+9910.556 wheel 954,265 angle=0,-38 pixels=0,-19 phase=4
+= view rest -347.000 4209.000 1.000000
+9918.844 wheel 954,265 angle=0,-36 pixels=0,-18 phase=4
+= view rest -347.000 4227.000 1.000000
+9927.202 wheel 954,265 angle=0,-34 pixels=0,-17 phase=4
+= view rest -347.000 4244.000 1.000000
+9940.551 wheel 954,265 angle=0,-34 pixels=0,-17 phase=4
+= view rest -347.000 4261.000 1.000000
+9945.389 wheel 954,265 angle=0,-30 pixels=0,-15 phase=4
+= view rest -347.000 4276.000 1.000000
+9951.988 wheel 954,265 angle=0,-30 pixels=0,-15 phase=4
+= view rest -347.000 4291.000 1.000000
+9960.26 wheel 954,265 angle=0,-28 pixels=0,-14 phase=4
+= view rest -347.000 4305.000 1.000000
+9968.799 wheel 954,265 angle=0,-26 pixels=0,-13 phase=4
+= view rest -347.000 4318.000 1.000000
+9977.09 wheel 954,265 angle=0,-26 pixels=0,-13 phase=4
+= view rest -347.000 4331.000 1.000000
+9985.393 wheel 954,265 angle=0,-26 pixels=0,-13 phase=4
+= view rest -347.000 4344.000 1.000000
+9993.865 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 4355.000 1.000000
+10002.18 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 4366.000 1.000000
+10010.403 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 4377.000 1.000000
+10018.702 wheel 954,265 angle=0,-22 pixels=0,-11 phase=4
+= view rest -347.000 4388.000 1.000000
+10027.022 wheel 954,265 angle=0,-20 pixels=0,-10 phase=4
+= view rest -347.000 4398.000 1.000000
+10035.372 wheel 954,265 angle=0,-20 pixels=0,-10 phase=4
+= view rest -347.000 4408.000 1.000000
+10043.708 wheel 954,265 angle=0,-18 pixels=0,-9 phase=4
+= view rest -347.000 4417.000 1.000000
+10052.034 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 4425.000 1.000000
+10060.446 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 4433.000 1.000000
+10068.768 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 4441.000 1.000000
+10077.09 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 4449.000 1.000000
+10085.466 wheel 954,265 angle=0,-16 pixels=0,-8 phase=4
+= view rest -347.000 4457.000 1.000000
+10093.845 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 4464.000 1.000000
+10102.177 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 4471.000 1.000000
+10110.447 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 4478.000 1.000000
+10118.771 wheel 954,265 angle=0,-14 pixels=0,-7 phase=4
+= view rest -347.000 4485.000 1.000000
+10127.217 wheel 954,265 angle=0,-12 pixels=0,-6 phase=4
+= view rest -347.000 4491.000 1.000000
+10135.458 wheel 954,265 angle=0,-12 pixels=0,-6 phase=4
+= view rest -347.000 4497.000 1.000000
+10143.767 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 4502.000 1.000000
+10152.048 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 4507.000 1.000000
+10160.372 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 4512.000 1.000000
+10168.792 wheel 954,265 angle=0,-10 pixels=0,-5 phase=4
+= view rest -347.000 4517.000 1.000000
+10177.102 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4521.000 1.000000
+10185.437 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4525.000 1.000000
+10198.609 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4529.000 1.000000
+10202.088 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4533.000 1.000000
+10210.354 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4537.000 1.000000
+10218.782 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4541.000 1.000000
+10227.073 wheel 954,265 angle=0,-8 pixels=0,-4 phase=4
+= view rest -347.000 4545.000 1.000000
+10235.45 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4548.000 1.000000
+10243.864 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4551.000 1.000000
+10252.181 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4554.000 1.000000
+10260.45 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4557.000 1.000000
+10268.822 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4560.000 1.000000
+10277.188 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4563.000 1.000000
+10285.454 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4566.000 1.000000
+10293.786 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4569.000 1.000000
+10302.099 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4572.000 1.000000
+10310.432 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4575.000 1.000000
+10318.832 wheel 954,265 angle=0,-6 pixels=0,-3 phase=4
+= view rest -347.000 4578.000 1.000000
+10327.224 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4580.000 1.000000
+10335.459 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4582.000 1.000000
+10343.786 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4584.000 1.000000
+10352.234 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4586.000 1.000000
+10360.458 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4588.000 1.000000
+10368.761 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4590.000 1.000000
+10377.125 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4592.000 1.000000
+10385.432 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4594.000 1.000000
+10393.803 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4596.000 1.000000
+10402.109 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4598.000 1.000000
+10410.44 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4600.000 1.000000
+10418.86 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4601.000 1.000000
+10427.055 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4602.000 1.000000
+10443.998 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4604.000 1.000000
+10461.748 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4606.000 1.000000
+10476.661 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4608.000 1.000000
+10493.805 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4610.000 1.000000
+10511.056 wheel 954,265 angle=0,-4 pixels=0,-2 phase=4
+= view rest -347.000 4612.000 1.000000
+10527.58 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4613.000 1.000000
+10544.306 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4614.000 1.000000
+10561.148 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4615.000 1.000000
+10577.725 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4616.000 1.000000
+10593.656 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4617.000 1.000000
+10628.074 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4618.000 1.000000
+10661.509 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4619.000 1.000000
+10693.997 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4620.000 1.000000
+10761.75 wheel 954,265 angle=0,-2 pixels=0,-1 phase=4
+= view rest -347.000 4621.000 1.000000
+10761.921 wheel 954,265 phase=3
+10761.93 wheel 954,265 phase=3
+12876.392 touch begin at=96187604 touchpad 0:pressed:953.708,263.879:1 1:pressed:973.022,212.046:1
+12939.877 wheel 954,265 phase=1
+12939.912 wheel 954,265 phase=1
+12948.037 wheel 954,265 angle=0,6 pixels=0,3 phase=2
+= view rest -347.000 4618.000 1.000000
+12956.571 wheel 954,265 angle=0,10 pixels=0,5 phase=2
+= view rest -347.000 4613.000 1.000000
+12964.751 wheel 954,265 angle=4,18 pixels=2,9 phase=2
+= view rest -347.000 4604.000 1.000000
+12964.838 wheel 954,265 phase=2
+12972.907 wheel 954,265 angle=4,26 pixels=2,13 phase=2
+= view rest -347.000 4591.000 1.000000
+12972.948 wheel 954,265 phase=2
+12981.196 wheel 954,265 angle=0,28 pixels=0,14 phase=2
+= view rest -347.000 4577.000 1.000000
+12989.506 wheel 954,265 angle=0,42 pixels=0,21 phase=2
+= view rest -347.000 4556.000 1.000000
+12998.198 wheel 954,265 angle=0,42 pixels=0,21 phase=2
+= view rest -347.000 4535.000 1.000000
+13006.469 wheel 954,265 angle=-4,42 pixels=-2,21 phase=2
+= view rest -347.000 4514.000 1.000000
+13006.558 wheel 954,265 phase=2
+13014.777 wheel 954,265 angle=0,32 pixels=0,16 phase=2
+= view rest -347.000 4498.000 1.000000
+13023.09 wheel 954,265 angle=-4,40 pixels=-2,20 phase=2
+= view rest -347.000 4478.000 1.000000
+13023.172 wheel 954,265 phase=2
+13031.543 wheel 954,265 angle=0,36 pixels=0,18 phase=2
+= view rest -347.000 4460.000 1.000000
+13031.62 wheel 954,265 angle=0,58 pixels=0,29 phase=2
+= view rest -347.000 4431.000 1.000000
+13039.619 wheel 954,265 angle=0,70 pixels=0,35 phase=4
+= view rest -347.000 4396.000 1.000000
+13047.971 wheel 954,265 angle=0,74 pixels=0,37 phase=4
+= view rest -347.000 4359.000 1.000000
+13056.396 wheel 954,265 angle=0,78 pixels=0,39 phase=4
+= view rest -347.000 4320.000 1.000000
+13064.558 wheel 954,265 angle=0,74 pixels=0,37 phase=4
+= view rest -347.000 4283.000 1.000000
+13072.872 wheel 954,265 angle=0,76 pixels=0,38 phase=4
+= view rest -347.000 4245.000 1.000000
+13081.248 wheel 954,265 angle=0,78 pixels=0,39 phase=4
+= view rest -347.000 4206.000 1.000000
+13089.651 wheel 954,265 angle=0,76 pixels=0,38 phase=4
+= view rest -347.000 4168.000 1.000000
+13097.936 wheel 954,265 angle=0,76 pixels=0,38 phase=4
+= view rest -347.000 4130.000 1.000000
+13106.261 wheel 954,265 angle=0,76 pixels=0,38 phase=4
+= view rest -347.000 4092.000 1.000000
+13114.731 wheel 954,265 angle=0,68 pixels=0,34 phase=4
+= view rest -347.000 4058.000 1.000000
+13122.945 wheel 954,265 angle=0,68 pixels=0,34 phase=4
+= view rest -347.000 4024.000 1.000000
+13134.132 wheel 954,265 angle=0,68 pixels=0,34 phase=4
+= view rest -347.000 3990.000 1.000000
+13141.877 wheel 954,265 angle=0,64 pixels=0,32 phase=4
+= view rest -347.000 3958.000 1.000000
+13147.818 wheel 954,265 angle=0,60 pixels=0,30 phase=4
+= view rest -347.000 3928.000 1.000000
+13156.279 wheel 954,265 angle=0,58 pixels=0,29 phase=4
+= view rest -347.000 3899.000 1.000000
+13164.587 wheel 954,265 angle=0,56 pixels=0,28 phase=4
+= view rest -347.000 3871.000 1.000000
+13172.941 wheel 954,265 angle=0,56 pixels=0,28 phase=4
+= view rest -347.000 3843.000 1.000000
+13181.351 wheel 954,265 angle=0,54 pixels=0,27 phase=4
+= view rest -347.000 3816.000 1.000000
+13189.676 wheel 954,265 angle=0,52 pixels=0,26 phase=4
+= view rest -347.000 3790.000 1.000000
+13198.053 wheel 954,265 angle=0,50 pixels=0,25 phase=4
+= view rest -347.000 3765.000 1.000000
+13206.271 wheel 954,265 angle=0,46 pixels=0,23 phase=4
+= view rest -347.000 3742.000 1.000000
+13214.605 wheel 954,265 angle=0,46 pixels=0,23 phase=4
+= view rest -347.000 3719.000 1.000000
+13223.022 wheel 954,265 angle=0,44 pixels=0,22 phase=4
+= view rest -347.000 3697.000 1.000000
+13231.388 wheel 954,265 angle=0,44 pixels=0,22 phase=4
+= view rest -347.000 3675.000 1.000000
+13239.653 wheel 954,265 angle=0,42 pixels=0,21 phase=4
+= view rest -347.000 3654.000 1.000000
+13248.008 wheel 954,265 angle=0,40 pixels=0,20 phase=4
+= view rest -347.000 3634.000 1.000000
+13256.27 wheel 954,265 angle=0,38 pixels=0,19 phase=4
+= view rest -347.000 3615.000 1.000000
+13264.688 wheel 954,265 angle=0,38 pixels=0,19 phase=4
+= view rest -347.000 3596.000 1.000000
+13273.025 wheel 954,265 angle=0,34 pixels=0,17 phase=4
+= view rest -347.000 3579.000 1.000000
+13281.263 wheel 954,265 angle=0,34 pixels=0,17 phase=4
+= view rest -347.000 3562.000 1.000000
+13289.589 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 3547.000 1.000000
+13297.93 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 3532.000 1.000000
+13306.35 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 3517.000 1.000000
+13314.618 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 3502.000 1.000000
+13322.925 wheel 954,265 angle=0,26 pixels=0,13 phase=4
+= view rest -347.000 3489.000 1.000000
+13331.339 wheel 954,265 angle=0,26 pixels=0,13 phase=4
+= view rest -347.000 3476.000 1.000000
+13339.588 wheel 954,265 angle=0,26 pixels=0,13 phase=4
+= view rest -347.000 3463.000 1.000000
+13347.921 wheel 954,265 angle=0,22 pixels=0,11 phase=4
+= view rest -347.000 3452.000 1.000000
+13356.266 wheel 954,265 angle=0,22 pixels=0,11 phase=4
+= view rest -347.000 3441.000 1.000000
+13364.692 wheel 954,265 angle=0,22 pixels=0,11 phase=4
+= view rest -347.000 3430.000 1.000000
+13372.883 wheel 954,265 angle=0,20 pixels=0,10 phase=4
+= view rest -347.000 3420.000 1.000000
+13381.226 wheel 954,265 angle=0,20 pixels=0,10 phase=4
+= view rest -347.000 3410.000 1.000000
+13390.906 wheel 954,265 angle=0,20 pixels=0,10 phase=4
+= view rest -347.000 3400.000 1.000000
+13401.201 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 3392.000 1.000000
+13406.219 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 3384.000 1.000000
+13414.531 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 3376.000 1.000000
+13422.865 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 3368.000 1.000000
+13431.214 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 3360.000 1.000000
+13439.555 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 3353.000 1.000000
+13447.879 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 3346.000 1.000000
+13456.268 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 3339.000 1.000000
+13464.606 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 3332.000 1.000000
+13472.881 wheel 954,265 angle=0,12 pixels=0,6 phase=4
+= view rest -347.000 3326.000 1.000000
+13481.258 wheel 954,265 angle=0,12 pixels=0,6 phase=4
+= view rest -347.000 3320.000 1.000000
+13489.497 wheel 954,265 angle=0,12 pixels=0,6 phase=4
+= view rest -347.000 3314.000 1.000000
+13497.821 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 3309.000 1.000000
+13506.152 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 3304.000 1.000000
+13514.52 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 3299.000 1.000000
+13522.833 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 3294.000 1.000000
+13531.176 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 3289.000 1.000000
+13539.52 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 3285.000 1.000000
+13547.886 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 3281.000 1.000000
+13556.182 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 3277.000 1.000000
+13564.51 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 3273.000 1.000000
+13572.858 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 3269.000 1.000000
+13581.2 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3266.000 1.000000
+13589.607 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3263.000 1.000000
+13597.938 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3260.000 1.000000
+13606.26 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3257.000 1.000000
+13614.594 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3254.000 1.000000
+13622.934 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3251.000 1.000000
+13631.368 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3248.000 1.000000
+13639.697 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3245.000 1.000000
+13648.851 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3242.000 1.000000
+13656.243 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3239.000 1.000000
+13664.596 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3236.000 1.000000
+13672.883 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 3233.000 1.000000
+13681.222 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 3231.000 1.000000
+13689.595 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 3229.000 1.000000
+13698.199 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 3227.000 1.000000
+13706.565 wheel 954,265 phase=3
+13706.587 wheel 954,265 phase=3
+13722.807 touch update at=96188447 touchpad 0:stationary:952.97,263.738:1 1:pressed:977.83,212.796:1
+13764.479 touch update at=96188487 touchpad 0:updated:952.788,264.984:1 1:stationary:977.83,212.796:1
+13772.778 touch update at=96188495 touchpad 0:updated:952.788,265.875:1 1:stationary:977.83,212.796:1
+13781.29 touch update at=96188506 touchpad 0:updated:952.788,266.766:1 1:updated:977.83,214.932:1
+13781.509 wheel 954,265 phase=1
+13781.527 wheel 954,265 phase=1
+13789.645 touch update at=96188515 touchpad 0:updated:952.97,268.011:1 1:updated:977.83,216.001:1
+13789.914 wheel 954,265 angle=0,2 pixels=0,1 phase=2
+= view rest -347.000 3226.000 1.000000
+13799.329 touch update at=96188523 touchpad 0:updated:953.324,269.793:1 1:updated:977.83,217.424:1
+13799.575 wheel 954,265 angle=2,6 pixels=1,3 phase=2
+= view rest -347.000 3223.000 1.000000
+13799.679 wheel 954,265 phase=2
+13806.268 touch update at=96188527 touchpad 0:updated:953.684,272.111:1 1:updated:977.83,219.206:1
+13806.341 touch update at=96188531 touchpad 0:updated:953.684,272.111:1 1:updated:977.83,219.206:1
+13806.508 wheel 954,265 angle=4,12 pixels=2,6 phase=2
+= view rest -347.000 3217.000 1.000000
+13806.577 wheel 954,265 phase=2
+13814.603 touch update at=96188540 touchpad 0:updated:953.861,274.602:1 1:updated:977.83,221.878:1
+13814.793 wheel 954,265 angle=0,12 pixels=0,6 phase=2
+= view rest -347.000 3211.000 1.000000
+13823.014 touch update at=96188548 touchpad 0:updated:954.22,277.63:1 1:updated:977.47,225.797:1
+13823.283 wheel 954,265 angle=0,18 pixels=0,9 phase=2
+= view rest -347.000 3202.000 1.000000
+13831.421 touch update at=96188552 touchpad 0:updated:954.579,282.084:1 1:updated:976.934,229.538:1
+13831.56 touch update at=96188557 touchpad 0:updated:954.579,282.084:1 1:updated:976.934,229.538:1
+13831.844 wheel 954,265 angle=0,24 pixels=0,12 phase=2
+= view rest -347.000 3190.000 1.000000
+13839.682 touch update at=96188561 touchpad 0:updated:954.756,286.18:1 1:updated:976.221,233.814:1
+13839.792 touch update at=96188565 touchpad 0:updated:954.756,286.18:1 1:updated:976.221,233.814:1
+13840.096 wheel 954,265 angle=-4,26 pixels=-2,13 phase=2
+= view rest -347.000 3177.000 1.000000
+13840.181 wheel 954,265 phase=2
+13847.945 touch update at=96188569 touchpad 0:updated:954.756,290.812:1 1:updated:975.502,238.624:1
+13848.026 touch update at=96188573 touchpad 0:updated:954.756,290.812:1 1:updated:975.502,238.624:1
+13848.184 wheel 954,265 angle=-4,30 pixels=-2,15 phase=2
+= view rest -347.000 3162.000 1.000000
+13848.249 wheel 954,265 phase=2
+13856.238 touch update at=96188577 touchpad 0:updated:954.756,295.802:1 1:updated:974.429,245.747:1
+13856.304 touch update at=96188581 touchpad 0:updated:954.756,295.802:1 1:updated:974.429,245.747:1
+13856.443 wheel 954,265 angle=-4,42 pixels=-2,21 phase=2
+= view rest -347.000 3141.000 1.000000
+13856.51 wheel 954,265 phase=2
+13864.587 touch update at=96188586 touchpad 0:updated:954.756,301.144:1 1:updated:973.539,252.16:1
+13864.662 touch update at=96188590 touchpad 0:updated:954.756,301.144:1 1:updated:973.539,252.16:1
+13864.824 wheel 954,265 angle=-4,44 pixels=-2,22 phase=2
+= view rest -347.000 3119.000 1.000000
+13864.892 wheel 954,265 phase=2
+13872.989 touch update at=96188594 touchpad 0:updated:954.756,308.803:1 1:updated:972.284,258.929:1
+13873.087 touch update at=96188598 touchpad 0:updated:954.756,308.803:1 1:updated:972.284,258.929:1
+13873.302 wheel 954,265 angle=-4,56 pixels=-2,28 phase=2
+= view rest -347.000 3091.000 1.000000
+13873.397 wheel 954,265 phase=2
+13881.256 touch update at=96188602 touchpad 0:updated:954.756,315.216:1 1:updated:971.034,266.588:1
+13881.328 touch update at=96188606 touchpad 0:updated:954.756,315.216:1 1:updated:971.034,266.588:1
+13881.475 wheel 954,265 angle=-4,58 pixels=-2,29 phase=2
+= view rest -347.000 3062.000 1.000000
+13881.55 wheel 954,265 phase=2
+13889.665 touch update at=96188611 touchpad 0:updated:954.756,319.312:1 1:updated:969.962,274.247:1
+13889.762 touch update at=96188615 touchpad 0:updated:954.756,319.312:1 1:updated:969.962,274.247:1
+13889.924 wheel 954,265 angle=-4,48 pixels=-2,24 phase=2
+= view rest -347.000 3038.000 1.000000
+13890.005 wheel 954,265 phase=2
+13897.934 touch update at=96188619 touchpad 0:updated:954.756,330.535:1 1:updated:968.889,282.443:1
+13898.016 touch update at=96188623 touchpad 0:updated:954.756,330.535:1 1:updated:968.889,282.443:1
+13898.196 wheel 954,265 angle=-4,110 pixels=-2,55 phase=2
+= view rest -347.000 2983.000 1.000000
+13898.334 wheel 954,265 phase=2
+13906.388 touch update at=96188627 touchpad 0:updated:954.756,334.989:1 1:updated:968.17,290.812:1
+13906.493 touch update at=96188631 touchpad 0:updated:954.756,334.989:1 1:updated:968.17,290.812:1
+13906.774 wheel 954,265 angle=-4,52 pixels=-2,26 phase=2
+= view rest -347.000 2957.000 1.000000
+13906.859 wheel 954,265 phase=2
+13914.544 touch update at=96188636 touchpad 0:updated:954.756,338.727:1 1:updated:967.457,298.829:1
+13914.659 touch update at=96188640 touchpad 0:released:954.939,339.263:0 1:updated:966.561,307.021:1
+13914.795 wheel 954,265 angle=-2,54 pixels=-1,27 phase=2
+= view rest -347.000 2930.000 1.000000
+13914.838 wheel 954,265 phase=2
+13914.843 wheel 954,265 phase=3
+13914.846 wheel 954,265 phase=3
+13922.816 wheel 954,265 angle=0,94 pixels=0,47 phase=1
+= view rest -347.000 2883.000 1.000000
+13931.5 wheel 954,265 angle=0,110 pixels=0,55 phase=4
+= view rest -347.000 2828.000 1.000000
+13939.681 wheel 954,265 angle=0,114 pixels=0,57 phase=4
+= view rest -347.000 2771.000 1.000000
+13948.105 wheel 954,265 angle=0,112 pixels=0,56 phase=4
+= view rest -347.000 2715.000 1.000000
+13956.354 wheel 954,265 angle=0,114 pixels=0,57 phase=4
+= view rest -347.000 2658.000 1.000000
+13964.665 wheel 954,265 angle=0,110 pixels=0,55 phase=4
+= view rest -347.000 2603.000 1.000000
+13972.995 wheel 954,265 angle=0,110 pixels=0,55 phase=4
+= view rest -347.000 2548.000 1.000000
+13981.286 wheel 954,265 angle=0,102 pixels=0,51 phase=4
+= view rest -347.000 2497.000 1.000000
+13989.544 wheel 954,265 angle=0,104 pixels=0,52 phase=4
+= view rest -347.000 2445.000 1.000000
+13997.86 wheel 954,265 angle=0,100 pixels=0,50 phase=4
+= view rest -347.000 2395.000 1.000000
+14006.197 wheel 954,265 angle=0,98 pixels=0,49 phase=4
+= view rest -347.000 2346.000 1.000000
+14014.555 wheel 954,265 angle=0,94 pixels=0,47 phase=4
+= view rest -347.000 2299.000 1.000000
+14022.868 wheel 954,265 angle=0,92 pixels=0,46 phase=4
+= view rest -347.000 2253.000 1.000000
+14031.191 wheel 954,265 angle=0,90 pixels=0,45 phase=4
+= view rest -347.000 2208.000 1.000000
+14039.551 wheel 954,265 angle=0,90 pixels=0,45 phase=4
+= view rest -347.000 2163.000 1.000000
+14047.872 wheel 954,265 angle=0,86 pixels=0,43 phase=4
+= view rest -347.000 2120.000 1.000000
+14056.204 wheel 954,265 angle=0,82 pixels=0,41 phase=4
+= view rest -347.000 2079.000 1.000000
+14064.529 wheel 954,265 angle=0,80 pixels=0,40 phase=4
+= view rest -347.000 2039.000 1.000000
+14072.939 wheel 954,265 angle=0,80 pixels=0,40 phase=4
+= view rest -347.000 1999.000 1.000000
+14081.256 wheel 954,265 angle=0,78 pixels=0,39 phase=4
+= view rest -347.000 1960.000 1.000000
+14089.596 wheel 954,265 angle=0,72 pixels=0,36 phase=4
+= view rest -347.000 1924.000 1.000000
+14097.953 wheel 954,265 angle=0,72 pixels=0,36 phase=4
+= view rest -347.000 1888.000 1.000000
+14106.276 wheel 954,265 angle=0,68 pixels=0,34 phase=4
+= view rest -347.000 1854.000 1.000000
+14114.594 wheel 954,265 angle=0,68 pixels=0,34 phase=4
+= view rest -347.000 1820.000 1.000000
+14122.935 wheel 954,265 angle=0,64 pixels=0,32 phase=4
+= view rest -347.000 1788.000 1.000000
+14131.258 wheel 954,265 angle=0,62 pixels=0,31 phase=4
+= view rest -347.000 1757.000 1.000000
+14139.603 wheel 954,265 angle=0,60 pixels=0,30 phase=4
+= view rest -347.000 1727.000 1.000000
+14148.031 wheel 954,265 angle=0,60 pixels=0,30 phase=4
+= view rest -347.000 1697.000 1.000000
+14156.356 wheel 954,265 angle=0,56 pixels=0,28 phase=4
+= view rest -347.000 1669.000 1.000000
+14164.811 wheel 954,265 angle=0,56 pixels=0,28 phase=4
+= view rest -347.000 1641.000 1.000000
+14172.935 wheel 954,265 angle=0,54 pixels=0,27 phase=4
+= view rest -347.000 1614.000 1.000000
+14181.214 wheel 954,265 angle=0,52 pixels=0,26 phase=4
+= view rest -347.000 1588.000 1.000000
+14189.545 wheel 954,265 angle=0,50 pixels=0,25 phase=4
+= view rest -347.000 1563.000 1.000000
+14197.935 wheel 954,265 angle=0,46 pixels=0,23 phase=4
+= view rest -347.000 1540.000 1.000000
+14206.266 wheel 954,265 angle=0,46 pixels=0,23 phase=4
+= view rest -347.000 1517.000 1.000000
+14214.616 wheel 954,265 angle=0,44 pixels=0,22 phase=4
+= view rest -347.000 1495.000 1.000000
+14222.959 wheel 954,265 angle=0,42 pixels=0,21 phase=4
+= view rest -347.000 1474.000 1.000000
+14231.278 wheel 954,265 angle=0,42 pixels=0,21 phase=4
+= view rest -347.000 1453.000 1.000000
+14239.618 wheel 954,265 angle=0,38 pixels=0,19 phase=4
+= view rest -347.000 1434.000 1.000000
+14247.932 wheel 954,265 angle=0,38 pixels=0,19 phase=4
+= view rest -347.000 1415.000 1.000000
+14256.348 wheel 954,265 angle=0,34 pixels=0,17 phase=4
+= view rest -347.000 1398.000 1.000000
+14264.683 wheel 954,265 angle=0,34 pixels=0,17 phase=4
+= view rest -347.000 1381.000 1.000000
+14273.03 wheel 954,265 angle=0,34 pixels=0,17 phase=4
+= view rest -347.000 1364.000 1.000000
+14281.351 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 1349.000 1.000000
+14289.556 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 1334.000 1.000000
+14297.874 wheel 954,265 angle=0,30 pixels=0,15 phase=4
+= view rest -347.000 1319.000 1.000000
+14306.2 wheel 954,265 angle=0,28 pixels=0,14 phase=4
+= view rest -347.000 1305.000 1.000000
+14314.587 wheel 954,265 angle=0,26 pixels=0,13 phase=4
+= view rest -347.000 1292.000 1.000000
+14322.942 wheel 954,265 angle=0,26 pixels=0,13 phase=4
+= view rest -347.000 1279.000 1.000000
+14331.313 wheel 954,265 angle=0,24 pixels=0,12 phase=4
+= view rest -347.000 1267.000 1.000000
+14339.704 wheel 954,265 angle=0,22 pixels=0,11 phase=4
+= view rest -347.000 1256.000 1.000000
+14348.029 wheel 954,265 angle=0,22 pixels=0,11 phase=4
+= view rest -347.000 1245.000 1.000000
+14356.369 wheel 954,265 angle=0,22 pixels=0,11 phase=4
+= view rest -347.000 1234.000 1.000000
+14364.564 wheel 954,265 angle=0,20 pixels=0,10 phase=4
+= view rest -347.000 1224.000 1.000000
+14372.886 wheel 954,265 angle=0,20 pixels=0,10 phase=4
+= view rest -347.000 1214.000 1.000000
+14381.199 wheel 954,265 angle=0,18 pixels=0,9 phase=4
+= view rest -347.000 1205.000 1.000000
+14389.546 wheel 954,265 angle=0,18 pixels=0,9 phase=4
+= view rest -347.000 1196.000 1.000000
+14397.935 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 1188.000 1.000000
+14406.248 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 1180.000 1.000000
+14414.605 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 1172.000 1.000000
+14423.057 wheel 954,265 angle=0,16 pixels=0,8 phase=4
+= view rest -347.000 1164.000 1.000000
+14431.252 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 1157.000 1.000000
+14439.609 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 1150.000 1.000000
+14447.918 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 1143.000 1.000000
+14456.208 wheel 954,265 angle=0,14 pixels=0,7 phase=4
+= view rest -347.000 1136.000 1.000000
+14464.592 wheel 954,265 angle=0,12 pixels=0,6 phase=4
+= view rest -347.000 1130.000 1.000000
+14472.988 wheel 954,265 angle=0,12 pixels=0,6 phase=4
+= view rest -347.000 1124.000 1.000000
+14481.39 wheel 954,265 angle=0,12 pixels=0,6 phase=4
+= view rest -347.000 1118.000 1.000000
+14489.672 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 1113.000 1.000000
+14498.018 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 1108.000 1.000000
+14506.328 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 1103.000 1.000000
+14514.728 wheel 954,265 angle=0,10 pixels=0,5 phase=4
+= view rest -347.000 1098.000 1.000000
+14523.061 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 1094.000 1.000000
+14531.345 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 1090.000 1.000000
+14539.589 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 1086.000 1.000000
+14547.94 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 1082.000 1.000000
+14556.302 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 1078.000 1.000000
+14564.547 wheel 954,265 angle=0,8 pixels=0,4 phase=4
+= view rest -347.000 1074.000 1.000000
+14572.862 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1071.000 1.000000
+14581.193 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1068.000 1.000000
+14589.552 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1065.000 1.000000
+14597.95 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1062.000 1.000000
+14606.277 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1059.000 1.000000
+14614.623 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1056.000 1.000000
+14622.936 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1053.000 1.000000
+14631.206 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1050.000 1.000000
+14639.55 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1047.000 1.000000
+14647.868 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1044.000 1.000000
+14656.204 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1041.000 1.000000
+14664.533 wheel 954,265 angle=0,6 pixels=0,3 phase=4
+= view rest -347.000 1038.000 1.000000
+14672.868 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1036.000 1.000000
+14681.289 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1034.000 1.000000
+14689.576 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1032.000 1.000000
+14697.969 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1030.000 1.000000
+14706.228 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1028.000 1.000000
+14714.534 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1026.000 1.000000
+14722.978 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1024.000 1.000000
+14731.273 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1022.000 1.000000
+14739.606 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1020.000 1.000000
+14747.922 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1018.000 1.000000
+14756.372 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1016.000 1.000000
+14764.704 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 1015.000 1.000000
+14781.399 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1013.000 1.000000
+14798.051 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1011.000 1.000000
+14814.716 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1009.000 1.000000
+14831.267 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1007.000 1.000000
+14848.01 wheel 954,265 angle=0,4 pixels=0,2 phase=4
+= view rest -347.000 1005.000 1.000000
+14864.59 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 1004.000 1.000000
+14881.306 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 1003.000 1.000000
+14897.942 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 1002.000 1.000000
+14914.73 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 1001.000 1.000000
+14931.364 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 1000.000 1.000000
+14965.313 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 999.000 1.000000
+14998.314 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 998.000 1.000000
+15031.501 wheel 954,265 angle=0,2 pixels=0,1 phase=4
+= view rest -347.000 997.000 1.000000
+15075.559 wheel 954,265 phase=3
+15075.59 wheel 954,265 phase=3
+15090.513 touch update at=96189819 touchpad 0:stationary:954.057,262.733:1 1:pressed:941.179,313.676:1
+15114.452 touch update at=96189843 touchpad 0:updated:955.306,260.774:1 1:updated:940.461,311.539:1
+15125.248 touch update at=96189852 touchpad 0:updated:955.483,258.992:1 1:updated:940.461,309.58:1
+15125.444 wheel 954,265 angle=0,-2 pixels=0,-1 phase=1
+= view rest -347.000 998.000 1.000000
+15134.172 touch update at=96189861 touchpad 0:updated:956.202,256.675:1 1:updated:940.461,307.262:1
+15134.423 wheel 954,265 angle=2,-8 pixels=1,-4 phase=2
+= view rest -348.000 1002.000 1.000000
+15134.528 wheel 954,265 phase=2
+15138.126 touch update at=96189865 touchpad 0:updated:956.202,256.675:1 1:updated:940.461,307.262:1
+15138.262 wheel 954,265 angle=2,-2 pixels=1,-1 phase=2
+= view rest -349.000 1003.000 1.000000
+15138.323 wheel 954,265 phase=2
+15143.723 touch update at=96189869 touchpad 0:updated:957.092,254.005:1 1:updated:940.643,304.412:1
+15143.89 wheel 954,265 angle=2,-8 pixels=1,-4 phase=2
+= view rest -349.000 1007.000 1.000000
+15143.949 wheel 954,265 phase=2
+15152.086 touch update at=96189873 touchpad 0:updated:957.092,254.005:1 1:updated:940.643,304.412:1
+15152.15 touch update at=96189877 touchpad 0:updated:958.525,249.551:1 1:updated:940.82,301.207:1
+15152.283 wheel 954,265 angle=4,-20 pixels=2,-10 phase=2
+= view rest -349.000 1017.000 1.000000
+15152.348 wheel 954,265 phase=2
+15160.404 touch update at=96189881 touchpad 0:updated:958.525,249.551:1 1:updated:940.82,301.207:1
+15160.462 touch update at=96189886 touchpad 0:updated:960.316,244.029:1 1:updated:941.356,297.466:1
+15160.586 wheel 954,265 angle=6,-28 pixels=3,-14 phase=2
+= view rest -349.000 1031.000 1.000000
+15160.646 wheel 954,265 phase=2
+15168.722 touch update at=96189890 touchpad 0:updated:960.316,244.029:1 1:updated:941.356,297.466:1
+15168.782 touch update at=96189894 touchpad 0:updated:963.534,235.124:1 1:updated:942.252,291.766:1
+15168.906 wheel 954,265 angle=10,-50 pixels=5,-25 phase=2
+= view rest -349.000 1056.000 1.000000
+15168.962 wheel 954,265 phase=2
+15177.08 touch update at=96189898 touchpad 0:updated:963.534,235.124:1 1:updated:942.252,291.766:1
+15177.149 touch update at=96189902 touchpad 0:updated:967.111,226.573:1 1:updated:944.215,282.861:1
+15177.282 wheel 954,265 angle=12,-76 pixels=6,-38 phase=2
+= view rest -349.000 1094.000 1.000000
+15177.349 wheel 954,265 phase=2
+15185.431 touch update at=96189906 touchpad 0:updated:967.111,226.573:1 1:updated:944.215,282.861:1
+15185.498 touch update at=96189911 touchpad 0:updated:973.37,213.569:1 1:updated:946.72,274.488:1
+15185.635 wheel 954,265 angle=24,-110 pixels=12,-55 phase=2
+= view rest -349.000 1149.000 1.000000
+15185.701 wheel 954,265 phase=2
+15193.793 touch update at=96189915 touchpad 0:updated:973.37,213.569:1 1:updated:946.72,274.488:1
+15193.928 touch update at=96189919 touchpad 0:released:973.73,213.037:0 1:updated:950.12,265.583:1
+15194.097 wheel 954,265 angle=24,-108 pixels=12,-54 phase=2
+= view rest -349.000 1203.000 1.000000
+15194.162 wheel 954,265 phase=2
+15194.168 wheel 954,265 phase=3
+15194.172 wheel 954,265 phase=3
+15202.21 wheel 954,265 angle=30,-146 pixels=15,-73 phase=1
+= view rest -349.000 1276.000 1.000000
+15202.287 wheel 954,265 phase=1
+15210.517 wheel 954,265 angle=34,-160 pixels=17,-80 phase=4
+= view rest -349.000 1356.000 1.000000
+15210.594 wheel 954,265 phase=4
+15222.25 wheel 954,265 angle=76,-302 pixels=38,-151 phase=4
+= view rest -349.000 1507.000 1.000000
+15222.35 wheel 954,265 phase=4
+15230.223 wheel 954,265 angle=40,-146 pixels=20,-73 phase=4
+= view rest -349.000 1580.000 1.000000
+15230.283 wheel 954,265 phase=4
+15238.009 wheel 954,265 angle=40,-142 pixels=20,-71 phase=4
+= view rest -349.000 1651.000 1.000000
+15238.039 wheel 954,265 phase=4
+15246.255 wheel 954,265 angle=44,-134 pixels=22,-67 phase=4
+= view rest -349.000 1718.000 1.000000
+15246.286 wheel 954,265 phase=4
+15254.67 wheel 954,265 angle=42,-126 pixels=21,-63 phase=4
+= view rest -349.000 1781.000 1.000000
+15254.7 wheel 954,265 phase=4
+15263.328 wheel 954,265 angle=42,-124 pixels=21,-62 phase=4
+= view rest -349.000 1843.000 1.000000
+15263.413 wheel 954,265 phase=4
+15271.838 wheel 954,265 angle=42,-122 pixels=21,-61 phase=4
+= view rest -349.000 1904.000 1.000000
+15271.928 wheel 954,265 phase=4
+15279.976 wheel 954,265 angle=38,-120 pixels=19,-60 phase=4
+= view rest -349.000 1964.000 1.000000
+15280.046 wheel 954,265 phase=4
+15288.32 wheel 954,265 angle=38,-118 pixels=19,-59 phase=4
+= view rest -349.000 2023.000 1.000000
+15288.386 wheel 954,265 phase=4
+15296.567 wheel 954,265 angle=34,-116 pixels=17,-58 phase=4
+= view rest -349.000 2081.000 1.000000
+15296.629 wheel 954,265 phase=4
+15304.988 wheel 954,265 angle=34,-114 pixels=17,-57 phase=4
+= view rest -349.000 2138.000 1.000000
+15305.055 wheel 954,265 phase=4
+15318.81 touch begin at=96190043 touchpad 0:pressed:953.64,264.067:1 1:pressed:929.135,319.109:1
+15318.947 wheel 954,265 angle=34,-110 pixels=17,-55 phase=4
+= view rest -349.000 2193.000 1.000000
+15319.005 wheel 954,265 phase=4
+15319.011 wheel 954,265 phase=3
+15319.015 wheel 954,265 phase=3
+15377.356 wheel 954,265 phase=1
+15377.403 wheel 954,265 phase=1
+15642.371 wheel 954,265 phase=3
+15642.449 wheel 954,265 phase=3
+15990.226 mouse move 956.336,263.586 finger
+15997.94 mouse move 961.977,259.633 finger
+16006.287 mouse move 970.77,252.867 finger
+16014.851 mouse move 1000.469,234.164 finger
+16023.145 mouse move 1029.07,214.359 finger
+16031.601 mouse move 1067.586,189.508 finger
+16039.995 mouse move 1111.414,161.613 finger
+16047.927 mouse move 1161.285,132.52 finger
+16056.218 mouse move 1212.191,99.992 finger
+16064.896 mouse move 1268.039,64.715 finger
+16073.214 mouse move 1318.945,32.188 finger
+16081.523 mouse move 1367.434,0.32 finger
+16779.076 notice end
+= view rest -349.000 2193.000 1.000000

@@ -8,6 +8,7 @@
 
 #include "../core/DocumentViewport.h"
 #include "../core/TouchGestureHandler.h"
+#include "InputSystem.h"
 #include "tools/PanController.h"
 #include "tools/TextBoxController.h"
 #include "../compat/qt_compat.h"  // Qt5/Qt6 input device shims
@@ -24,33 +25,6 @@
 #include <QtMath>
 
 #include <utility>
-
-#ifdef Q_OS_ANDROID
-#include <QJniObject>       // BUG-A008: JNI for eraser tool type detection
-#include <QJniEnvironment>  // BUG-A008: For cached JNI method calls
-
-// File-scope JNI cache for eraser detection (BUG-A008).
-// Initialized once via initEraserJni(), called during stylus hover
-// so the expensive FindClass/GetStaticMethodID doesn't hit pen-down latency.
-static jclass s_eraserActivityClass = nullptr;
-static jmethodID s_eraserIsEraserMethod = nullptr;
-static bool s_eraserJniInitialized = false;
-
-static void initEraserJni()
-{
-    if (s_eraserJniInitialized) return;
-    s_eraserJniInitialized = true;
-
-    QJniEnvironment env;
-    jclass localClass = env->FindClass("org/speedynote/app/SpeedyNoteActivity");
-    if (localClass) {
-        s_eraserActivityClass = static_cast<jclass>(env->NewGlobalRef(localClass));
-        s_eraserIsEraserMethod = env->GetStaticMethodID(
-            s_eraserActivityClass, "isEraserToolActive", "()Z");
-        env->DeleteLocalRef(localClass);
-    }
-}
-#endif
 
 // ============================================================================
 // Trackpad pinch: turning QNativeGestureEvent::value() into a scale factor
@@ -94,6 +68,60 @@ InputRouter::~InputRouter()
     setPenCursorHidden(false);
 }
 
+// ============================================================================
+// Trace
+// ============================================================================
+
+/// Around everything that comes in, whichever way it is handled.
+class InputRouter::Traced {
+public:
+    Traced(InputRouter& router, const QEvent* event) : m_router(router)
+    {
+        if (router.m_trace) router.m_trace->event(*event);
+    }
+    Traced(InputRouter& router, const TouchFrame& frame) : m_router(router)
+    {
+        if (router.m_trace) router.m_trace->touch(frame);
+    }
+    Traced(InputRouter& router, const char* notice) : m_router(router)
+    {
+        if (router.m_trace) router.m_trace->notice(notice);
+    }
+    ~Traced()
+    {
+        if (m_router.m_trace) m_router.m_trace->handled();
+    }
+    Traced(const Traced&) = delete;
+    Traced& operator=(const Traced&) = delete;
+
+private:
+    InputRouter& m_router;
+};
+
+void InputRouter::toTool(const PointerEvent& pe)
+{
+    if (m_trace) {
+        m_trace->toTool(pe);
+    }
+    m_host.handlePointerEvent(pe);
+}
+
+InputRouter::Shown InputRouter::shown() const
+{
+    const ViewGesture& gesture = m_host.m_gesture.view;
+    Shown shown{gesture.type, m_host.m_gesture.coasting, m_host.m_camera.pan(), m_host.m_camera.zoom()};
+    if (gesture.type == ViewGesture::Pan) {
+        shown.pan = gesture.targetPan;
+    } else if (gesture.type == ViewGesture::Zoom) {
+        // Where it would be if the fingers left now
+        ViewportCamera camera = m_host.m_camera;
+        camera.applyGesture(gesture, DocumentViewport::MIN_ZOOM);
+        shown.pan = camera.pan();
+        shown.zoom = camera.zoom();
+    }
+    return shown;
+}
+
 bool InputRouter::isSynthesizedMouse(const QMouseEvent* event)
 {
     // Touch input should not draw - only stylus and real mouse.
@@ -108,7 +136,7 @@ bool InputRouter::isClickOfPenTap(const QMouseEvent* event) const
 {
     constexpr qint64 kLatest = 700;   // ms; a tap may wait for a second one
     constexpr qreal kNearby = 12.0;   // pixels
-    if (!m_sincePenUp.isValid() || m_sincePenUp.elapsed() > kLatest) {
+    if (m_penUpMs < 0 || InputSystem::nowMs() - m_penUpMs > kLatest) {
         return false;
     }
     const auto isNear = [pos = SN_MOUSE_POS(event)](const QPointF& pen) {
@@ -123,6 +151,7 @@ bool InputRouter::isClickOfPenTap(const QMouseEvent* event) const
 
 void InputRouter::mousePress(QMouseEvent* event)
 {
+    const Traced traced(*this, event);
     const QPointF pos = SN_MOUSE_POS(event);
 
     m_droppingClick = !m_pointerActive && isClickOfPenTap(event);
@@ -186,12 +215,13 @@ void InputRouter::mousePress(QMouseEvent* event)
         return;
     }
 
-    m_host.handlePointerEvent(fromMouse(event, PointerEvent::Press));
+    toTool(fromMouse(event, PointerEvent::Press));
     event->accept();
 }
 
 void InputRouter::mouseMove(QMouseEvent* event)
 {
+    const Traced traced(*this, event);
     const QPointF pos = SN_MOUSE_POS(event);
 
     if (m_droppingClick && event->buttons() != Qt::NoButton) {
@@ -232,7 +262,7 @@ void InputRouter::mouseMove(QMouseEvent* event)
     // Process move if we have an active pointer, otherwise it is hover
     if (m_pointerActive || (event->buttons() & Qt::LeftButton)
         || m_host.toolTracksAlternateDrag(event->buttons())) {
-        m_host.handlePointerEvent(fromMouse(event, PointerEvent::Move));
+        toTool(fromMouse(event, PointerEvent::Move));
     } else {
         m_host.onMouseHover(pos);
     }
@@ -241,6 +271,7 @@ void InputRouter::mouseMove(QMouseEvent* event)
 
 void InputRouter::mouseRelease(QMouseEvent* event)
 {
+    const Traced traced(*this, event);
     if (std::exchange(m_droppingClick, false)) {
         event->accept();
         return;
@@ -287,7 +318,7 @@ void InputRouter::mouseRelease(QMouseEvent* event)
         return;
     }
 
-    m_host.handlePointerEvent(fromMouse(event, PointerEvent::Release));
+    toTool(fromMouse(event, PointerEvent::Release));
 
     if (alternateButton) {
         m_host.afterAlternateButtonRelease();
@@ -301,6 +332,7 @@ void InputRouter::mouseRelease(QMouseEvent* event)
 
 void InputRouter::tablet(QTabletEvent* event)
 {
+    const Traced traced(*this, event);
     // Before any early return, so that no path can leave the cursor hidden. A
     // move without buttons is a hover: the release went somewhere else.
     if (event->type() == QEvent::TabletRelease || event->buttons() == Qt::NoButton) {
@@ -342,7 +374,7 @@ void InputRouter::tablet(QTabletEvent* event)
         case QEvent::TabletRelease:
             type = PointerEvent::Release;
             m_penUp = SN_EVENT_POS(event);
-            m_sincePenUp.start();
+            m_penUpMs = InputSystem::nowMs();
             break;
         default:
             event->ignore();
@@ -360,12 +392,9 @@ void InputRouter::tablet(QTabletEvent* event)
     // The host's dispatch ignores moves without an active pointer, so hover
     // (the eraser cursor) is handled separately.
     if (type == PointerEvent::Move && !m_pointerActive) {
-#ifdef Q_OS_ANDROID
-        // Pre-warm JNI eraser detection during hover (before first press).
-        // FindClass + GetStaticMethodID are expensive (~20-50ms on slow devices);
-        // doing it here moves the cost to hover time, not pen-down latency.
-        initEraserJni();
-#endif
+        // Looking up how to ask Android for the eraser end is slow (20-50 ms):
+        // while hovering, not when the pen comes down.
+        InputSystem::preparePenIsEraser();
         m_host.onTabletHover(SN_EVENT_POS(event), SN_IS_ERASER_TABLET(event));
         event->accept();
         return;
@@ -374,7 +403,7 @@ void InputRouter::tablet(QTabletEvent* event)
     if (type == PointerEvent::Press) {
         setPenCursorHidden(true);
     }
-    m_host.handlePointerEvent(fromTablet(event, type));
+    toTool(fromTablet(event, type));
     event->accept();
 }
 
@@ -452,22 +481,11 @@ PointerEvent InputRouter::fromTablet(QTabletEvent* event, PointerEvent::Type typ
 #endif
     }
 
-#ifdef Q_OS_ANDROID
-    // BUG-A008: Qt on Android doesn't properly translate Android's TOOL_TYPE_ERASER
-    // to QPointingDevice::PointerType::Eraser. Query Android directly via JNI.
-    //
-    // Performance: JNI class/method lookup is pre-warmed during stylus hover
-    // (see initEraserJni()). Only the cheap CallStaticBooleanMethod runs here.
+    // BUG-A008: Qt on Android doesn't translate TOOL_TYPE_ERASER to
+    // QPointingDevice::PointerType::Eraser, so ask Android.
     if (!pe.isEraser) {
-        initEraserJni();  // No-op after first call
-
-        if (s_eraserActivityClass && s_eraserIsEraserMethod) {
-            QJniEnvironment env;
-            pe.isEraser = static_cast<bool>(
-                env->CallStaticBooleanMethod(s_eraserActivityClass, s_eraserIsEraserMethod));
-        }
+        pe.isEraser = InputSystem::penIsEraser();
     }
-#endif
 
     // Barrel buttons - Qt provides via buttons()
     // Common mappings: barrel button 1 = Qt::MiddleButton, barrel button 2 = Qt::RightButton
@@ -623,7 +641,11 @@ QPointF InputRouter::applyTrackpadAxisLock(const QWheelEvent* event,
                                            QPointF scrollDelta,
                                            QPoint pixelDelta)
 {
-#ifdef Q_OS_MACOS
+    // Windows precision touchpads and libinput have such a lock themselves.
+    if (InputSystem::platform() != InputSystem::Platform::MacOS) {
+        return scrollDelta;
+    }
+
     // A conventional wheel reports no phase and no pixel delta.  Its discrete
     // steps need no help staying on one axis, and without phases there is no
     // gesture boundary to latch a decision against.
@@ -726,15 +748,11 @@ QPointF InputRouter::applyTrackpadAxisLock(const QWheelEvent* event,
         scrollDelta.setY(0);
     }
     return scrollDelta;
-#else
-    Q_UNUSED(event);
-    Q_UNUSED(pixelDelta);
-    return scrollDelta;
-#endif
 }
 
 void InputRouter::wheel(QWheelEvent* event)
 {
+    const Traced traced(*this, event);
     if (!m_host.m_document) {
         event->ignore();
         return;
@@ -819,6 +837,7 @@ void InputRouter::wheel(QWheelEvent* event)
 
 bool InputRouter::keyPress(QKeyEvent* event)
 {
+    const Traced traced(*this, event);
     // Track backtick key for deferred vertical pan
     if (event->key() == Qt::Key_QuoteLeft) {
         // Only set flag on initial press, ignore auto-repeat events
@@ -834,6 +853,7 @@ bool InputRouter::keyPress(QKeyEvent* event)
 
 bool InputRouter::keyRelease(QKeyEvent* event)
 {
+    const Traced traced(*this, event);
     const ViewGesture::Type gesture = m_host.m_gesture.view.type;
 
     // Ctrl release ends zoom gesture (if active)
@@ -870,6 +890,7 @@ bool InputRouter::keyRelease(QKeyEvent* event)
 
 void InputRouter::focusLost()
 {
+    const Traced traced(*this, "focus-lost");
     // Reset backtick tracking (user can't release key if we don't have focus)
     m_backtickHeld = false;
     setPenCursorHidden(false);
@@ -890,6 +911,7 @@ void InputRouter::focusLost()
 
 void InputRouter::viewportHidden()
 {
+    const Traced traced(*this, "hidden");
     setPenCursorHidden(false);
     m_offPagePanArmed = false;
     m_offPagePanDragging = false;
@@ -900,8 +922,9 @@ void InputRouter::viewportHidden()
 
 void InputRouter::startTouchCooldown()
 {
+    const Traced traced(*this, "cooldown");
     m_touchCooldownActive = true;
-    m_touchCooldownTimer.start();
+    m_touchCooldownSince = InputSystem::nowMs();
 }
 
 // ============================================================================
@@ -923,9 +946,46 @@ bool InputRouter::gestureEvent(QEvent* event)
     }
 }
 
+namespace {
+
+TouchFrame::State stateOf(const SN_TouchPoint& point)
+{
+    if (point.state() == SN_TP_PRESSED) return TouchFrame::Pressed;
+    if (point.state() == SN_TP_RELEASED) return TouchFrame::Released;
+    return point.state() == SN_TP_STATIONARY ? TouchFrame::Stationary : TouchFrame::Updated;
+}
+
+TouchFrame frameOf(const QTouchEvent& event)
+{
+    TouchFrame frame;
+    frame.kind = event.type() == QEvent::TouchBegin    ? TouchFrame::Begin
+                 : event.type() == QEvent::TouchUpdate ? TouchFrame::Update
+                 : event.type() == QEvent::TouchEnd    ? TouchFrame::End
+                                                       : TouchFrame::Cancel;
+    frame.touchpad = event.device() && event.device()->type() == SN_TOUCHPAD_DEVICE_TYPE;
+    frame.stamp = qint64(event.timestamp());
+    const auto& points = SN_TOUCH_POINTS(&event);
+    frame.points.reserve(points.size());
+    for (const SN_TouchPoint& point : points) {
+        frame.points.append({point.id(), stateOf(point), SN_TP_POS(point), point.pressure()});
+    }
+    return frame;
+}
+
+} // namespace
+
 bool InputRouter::touchEvent(QEvent* event)
 {
-    auto* touch = static_cast<QTouchEvent*>(event);
+    if (!touch(frameOf(*static_cast<QTouchEvent*>(event)))) {
+        return false;
+    }
+    event->accept();
+    return true;
+}
+
+bool InputRouter::touch(const TouchFrame& frame)
+{
+    const Traced traced(*this, frame);
 
     // Skip touchpad events — only handle real touchscreen input.
     // On macOS, trackpad gestures are delivered as both raw QTouchEvents AND
@@ -933,20 +993,20 @@ bool InputRouter::touchEvent(QEvent* event)
     // Intercepting the raw touch events here would conflict with the OS-level
     // gesture processing.  Letting them fall through keeps 2-finger scroll
     // working normally, while pinch-to-zoom is handled via NativeGesture.
-    if (touch->device() && touch->device()->type() == SN_TOUCHPAD_DEVICE_TYPE) {
+    if (frame.touchpad) {
         return false;
     }
 
     // Touch cooldown: reject all touch events briefly after becoming visible
     // This prevents crashes from stale touch state after sleep/wake on Android
     if (m_touchCooldownActive) {
-        if (m_touchCooldownTimer.elapsed() < TOUCH_COOLDOWN_MS) {
+        const qint64 elapsed = InputSystem::nowMs() - m_touchCooldownSince;
+        if (elapsed < TOUCH_COOLDOWN_MS) {
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "[InputRouter] Touch event rejected - cooldown active"
-                     << "elapsed:" << m_touchCooldownTimer.elapsed() << "ms";
+                     << "elapsed:" << elapsed << "ms";
 #endif
-            event->accept();  // Accept but ignore
-            return true;
+            return true;  // Accept but ignore
         }
         m_touchCooldownActive = false;
 #ifdef SPEEDYNOTE_DEBUG
@@ -961,11 +1021,10 @@ bool InputRouter::touchEvent(QEvent* event)
     // for the rest of the sequence: otherwise the gesture handler claims the
     // TouchUpdate and TouchEnd, and a finger that drifts while pressing a
     // floating button pans the canvas out from under it.
-    if (event->type() == QEvent::TouchBegin) {
+    if (frame.kind == TouchFrame::Begin) {
         m_touchSequenceOnChild = false;
-        if (!SN_TOUCH_POINTS(touch).isEmpty()) {
-            const QPointF touchPos = SN_TP_POS(SN_TOUCH_POINTS(touch).first());
-            QWidget* child = m_host.childAt(touchPos.toPoint());
+        if (!frame.points.isEmpty()) {
+            QWidget* child = m_host.childAt(frame.points.first().pos.toPoint());
             if (child && child != &m_host) {
                 // Don't intercept - let the event propagate to child widgets
                 // so their buttons and fields receive touch input
@@ -974,7 +1033,7 @@ bool InputRouter::touchEvent(QEvent* event)
             }
         }
     } else if (m_touchSequenceOnChild) {
-        if (event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel) {
+        if (frame.kind == TouchFrame::End || frame.kind == TouchFrame::Cancel) {
             m_touchSequenceOnChild = false;
         }
         // Left unaccepted on purpose: that is what keeps Qt synthesizing
@@ -983,11 +1042,12 @@ bool InputRouter::touchEvent(QEvent* event)
         return false;
     }
 
-    return m_host.m_touchHandler && m_host.m_touchHandler->handleTouchEvent(touch);
+    return m_host.m_touchHandler && m_host.m_touchHandler->handleTouch(frame);
 }
 
 bool InputRouter::nativeGestureEvent(QEvent* event)
 {
+    const Traced traced(*this, event);
     // Trackpad pinch-to-zoom on macOS and HarmonyOS. Both deliver pinch as
     // QNativeGestureEvent with Qt::ZoomNativeGesture, bypassing the touch
     // handler entirely. This works regardless of the TouchGestureMode setting,

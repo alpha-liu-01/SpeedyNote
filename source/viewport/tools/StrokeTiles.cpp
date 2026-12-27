@@ -4,11 +4,11 @@
 
 #include "StrokeTiles.h"
 
+#include "../../core/NewId.h"
 #include "../../core/Page.h"
 #include "../../layers/VectorLayer.h"
 
 #include <QLineF>
-#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -117,7 +117,7 @@ QVector<TileSegment> splitIntoTileSegments(const Document* doc, const QVector<St
     QString joint;  // of the cut that the current piece starts with
 
     const auto finish = [&](bool cut) {
-        const QString next = cut ? QUuid::createUuid().toString(QUuid::WithoutBraces) : QString();
+        const QString next = cut ? NewId::make() : QString();
         current.joints = StrokeJoints(joint, next);
         segments.append(current);
         joint = next;
@@ -166,7 +166,7 @@ QVector<QPair<Document::TileCoord, VectorStroke>> addToEdgelessTiles(
         if (!layer) continue;
 
         VectorStroke piece = stroke;  // colour, thickness and what else it has
-        piece.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        piece.id = NewId::make();
         piece.joints = segment.joints;
         piece.points = segment.points;
         const QPointF origin = tileOrigin(segment.coord);

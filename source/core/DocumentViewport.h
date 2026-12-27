@@ -70,7 +70,6 @@ class ToolChoice;
 #include <QLineF>
 #include <QVector>
 #include <QColor>
-#include <QElapsedTimer>
 #include <QTimer>
 // Forward declarations
 class QPaintEvent;
@@ -106,6 +105,8 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class ViewportGoldenTests;  // R1 golden frames (test-only)
     friend class InputRouter;          // R1 Phase 2: event routing (see the hooks below)
     friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
+    friend class InputStage;           // Recorder and player of input
+    friend class RandomEdits;          // alpha3 1.4 (test-only)
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
     friend class EdgelessBorderTests;
@@ -2460,7 +2461,7 @@ private:
     static constexpr int GESTURE_TIMEOUT_MS = 3000;  ///< Timeout for gesture end fallback (3s)
 
     // ----- Coasting after a flick -----
-    QElapsedTimer m_coastClock;            ///< Since the page was let go
+    qint64 m_coastStart = 0;               ///< When the page was let go (ns, InputSystem's clock)
     qreal m_coastMs = 0.0;                 ///< Up to when the pan has been moved
     qreal m_coastFrameMs = 0.0;            ///< CPU canvas: when the next frame is due
     QTimer* m_coastTimer = nullptr;        ///< CPU canvas: Qt doesn't pace its frames

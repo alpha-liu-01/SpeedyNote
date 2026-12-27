@@ -127,6 +127,7 @@ struct UndoAction {
         /// Needed once one action can span several containers (an eraser drag
         /// across pages), each with its own active layer.
         int layerIndex = -1;
+        QString layerId;  ///< Which layer that is, see DocumentSession::push()
         /// Draw-order slot in the layer, or -1 to append on top. ErasePartial
         /// records it so undo/redo put fragments back where they were instead
         /// of lifting them above everything drawn later.

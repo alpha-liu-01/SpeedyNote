@@ -11,6 +11,7 @@
 
 #include "ObjectSelectController.h"
 
+#include "../../core/NewId.h"
 #include "SelectionHandles.h"
 #include "../InputRouter.h"
 #include "../ObjectLocator.h"
@@ -42,7 +43,6 @@
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QUrl>
-#include <QUuid>
 #include <QWidget>
 #include <QtMath>
 
@@ -322,18 +322,19 @@ void ObjectSelectController::press(const PointerEvent& pe)
     }
 
     // Double-click: edit a user text box, or offer to convert OCR text
-    static QElapsedTimer lastObjClickTimer;
+    static qint64 lastObjClickMs = -1;
     static QPointF lastObjClickPos;
     static int objClickCount = 0;
 
-    if (hitObject && lastObjClickTimer.isValid()
-        && lastObjClickTimer.elapsed() < 400
+    const qint64 nowMs = InputSystem::nowMs();
+    if (hitObject && lastObjClickMs >= 0
+        && nowMs - lastObjClickMs < 400
         && QLineF(lastObjClickPos, pe.viewportPos).length() < 5.0) {
         objClickCount++;
     } else {
         objClickCount = 1;
     }
-    lastObjClickTimer.restart();
+    lastObjClickMs = nowMs;
     lastObjClickPos = pe.viewportPos;
 
     if (objClickCount == 2 && hitObject) {
@@ -2593,7 +2594,7 @@ void ObjectSelectController::pasteObjects()
         }
         
         // Assign new UUID (critical for uniqueness)
-        obj->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        obj->id = NewId::make();
         
         // Set position to paste location (cursor or fallback)
         obj->position = pastePagePos;
@@ -2754,7 +2755,7 @@ bool ObjectSelectController::convertOcrTextToTextBox(OcrTextObject* ocr,
     // Build the replacement first: a paged conversion whose reflowed height
     // does not fit must leave the OCR block and its sidecar untouched.
     TextBoxObject textBox;
-    textBox.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    textBox.id = NewId::make();
     textBox.position = ocr->position;
     textBox.rotation = ocr->rotation;
     textBox.setLayerAffinity(ocr->getLayerAffinity());

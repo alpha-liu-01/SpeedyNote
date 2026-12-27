@@ -1,0 +1,1534 @@
+speedynote-input 1
+device Ubuntu 26.04.1 LTS x86_64, Qt 6.10.2, wayland
+gesture mouse-wheel
+platform other
+view 1707,897 pan -445.5,2231.5 zoom 1
+3.812 mouse move 1389.816,49.672 finger
+= view rest -445.500 2231.500 1.000000
+10.305 mouse move 1346.5,73.496 finger
+23.959 mouse move 1299.484,101.246 finger
+24.627 mouse move 1249.746,130.926 finger
+31.908 mouse move 1200.297,161.734 finger
+39.224 mouse move 1153.262,192.824 finger
+46.214 mouse move 1108.25,222.313 finger
+53.106 mouse move 1066.449,249.93 finger
+60.473 mouse move 1030.297,274.266 finger
+67.31 mouse move 1001.293,293.395 finger
+74.362 mouse move 979.516,307.734 finger
+81.756 mouse move 962.867,318.836 finger
+88.629 mouse move 950.109,327.477 finger
+95.616 mouse move 940.426,334.555 finger
+102.694 mouse move 932.797,340.449 finger
+109.851 mouse move 927.027,345.199 finger
+116.903 mouse move 922.613,349.613 finger
+124.012 mouse move 919.219,353.688 finger
+131.056 mouse move 916.504,357.418 finger
+138.128 mouse move 914.129,360.813 finger
+145.549 mouse move 912.434,364.207 finger
+154.788 mouse move 911.074,367.602 finger
+159.434 mouse move 910.055,370.996 finger
+166.734 mouse move 909.379,374.73 finger
+173.898 mouse move 909.039,378.465 finger
+180.668 mouse move 909.039,382.195 finger
+187.796 mouse move 909.039,383.895 finger
+195.16 mouse move 909.039,385.25 finger
+464.504 mouse move 906.324,390.004 finger
+471.231 mouse move 901.57,397.469 finger
+478.387 mouse move 894.828,408.473 finger
+485.47 mouse move 886.539,421.895 finger
+492.548 mouse move 878.98,434.625 finger
+499.644 mouse move 872.629,445.082 finger
+506.744 mouse move 866.961,454.293 finger
+513.768 mouse move 862.145,462.891 finger
+521.233 mouse move 857.734,470.359 finger
+527.908 mouse move 853.66,476.809 finger
+535.059 mouse move 850.605,482.238 finger
+542.159 mouse move 847.891,486.992 finger
+549.227 mouse move 845.855,490.727 finger
+556.329 mouse move 844.156,493.781 finger
+563.427 mouse move 842.461,496.496 finger
+570.492 mouse move 841.102,498.531 finger
+577.934 mouse move 840.082,500.23 finger
+585.018 mouse move 839.066,501.926 finger
+592.106 mouse move 838.047,503.625 finger
+598.857 mouse move 837.027,504.98 finger
+605.962 mouse move 836.012,506.68 finger
+613.331 mouse move 834.992,508.375 finger
+620.083 mouse move 833.633,510.07 finger
+627.145 mouse move 832.617,511.77 finger
+634.682 mouse move 831.598,513.465 finger
+641.318 mouse move 830.578,514.824 finger
+648.463 mouse move 829.902,516.184 finger
+655.542 mouse move 829.223,517.199 finger
+663.013 mouse move 828.543,517.879 finger
+669.724 mouse move 828.203,518.559 finger
+676.799 mouse move 827.863,519.238 finger
+683.899 mouse move 827.523,519.574 finger
+690.974 mouse move 827.188,519.914 finger
+698.039 mouse move 826.848,520.254 finger
+705.425 mouse move 826.848,520.574 finger
+712.535 mouse move 826.848,520.855 finger
+719.312 mouse move 826.563,520.855 finger
+846.931 mouse move 826.355,521.063 finger
+960.566 mouse move 826.227,520.934 finger
+4878.421 mouse move 826.559,520.934 finger
+4878.465 mouse move 827.625,520.934 finger
+4879.335 mouse move 829.285,520.934 finger
+4880.291 mouse move 830.941,520.934 finger
+4881.338 mouse move 832.598,520.934 finger
+4882.332 mouse move 834.266,520.934 finger
+4883.259 mouse move 835.926,520.934 finger
+4884.326 mouse move 837.586,520.934 finger
+4885.279 mouse move 839.457,519.063 finger
+4886.263 mouse move 841.324,519.063 finger
+4887.251 mouse move 845.211,519.063 finger
+4888.226 mouse move 847.152,519.063 finger
+4889.223 mouse move 848.813,519.063 finger
+4890.261 mouse move 850.477,519.063 finger
+4892.221 mouse move 853.797,519.063 finger
+4893.24 mouse move 855.664,517.195 finger
+4894.231 mouse move 857.535,517.195 finger
+4895.216 mouse move 859.191,517.195 finger
+4896.184 mouse move 863.078,517.195 finger
+4897.205 mouse move 865.02,517.195 finger
+4898.231 mouse move 866.68,517.195 finger
+4899.22 mouse move 868.336,517.195 finger
+4900.211 mouse move 869.992,517.195 finger
+4901.197 mouse move 873.879,517.195 finger
+4902.355 mouse move 875.82,517.195 finger
+4903.242 mouse move 877.48,517.195 finger
+4904.208 mouse move 879.141,517.195 finger
+4905.22 mouse move 880.801,517.195 finger
+4906.248 mouse move 882.461,517.195 finger
+4907.243 mouse move 886.348,515.25 finger
+4908.226 mouse move 888.293,515.25 finger
+4909.374 mouse move 889.953,515.25 finger
+4910.234 mouse move 895.781,515.25 finger
+4911.3 mouse move 897.781,513.25 finger
+4912.243 mouse move 899.648,513.25 finger
+4913.222 mouse move 901.309,513.25 finger
+4914.323 mouse move 907.141,513.25 finger
+4915.232 mouse move 909.141,511.25 finger
+4916.245 mouse move 913.141,511.25 finger
+4917.245 mouse move 917.141,511.25 finger
+4918.224 mouse move 921.141,509.25 finger
+4919.332 mouse move 923.082,509.25 finger
+4920.232 mouse move 930.855,507.309 finger
+4921.229 mouse move 936.855,507.309 finger
+4922.207 mouse move 940.855,507.309 finger
+4923.203 mouse move 944.855,505.309 finger
+4924.318 mouse move 948.855,505.309 finger
+4925.208 mouse move 954.855,503.309 finger
+4926.22 mouse move 958.855,503.309 finger
+4927.197 mouse move 964.855,503.309 finger
+4928.25 mouse move 974.855,499.309 finger
+4929.372 mouse move 980.855,499.309 finger
+4930.217 mouse move 986.855,499.309 finger
+4931.211 mouse move 992.855,497.309 finger
+4932.194 mouse move 998.855,495.309 finger
+4933.202 mouse move 1004.855,493.309 finger
+4934.212 mouse move 1010.855,493.309 finger
+4935.212 mouse move 1016.855,491.309 finger
+4936.244 mouse move 1024.855,491.309 finger
+4937.218 mouse move 1032.855,489.309 finger
+4938.207 mouse move 1038.855,487.309 finger
+4939.209 mouse move 1052.855,485.309 finger
+4940.213 mouse move 1060.855,483.309 finger
+4941.2 mouse move 1068.855,483.309 finger
+4942.342 mouse move 1076.855,481.309 finger
+4943.197 mouse move 1084.855,479.309 finger
+4944.229 mouse move 1094.855,477.309 finger
+4945.216 mouse move 1102.855,475.309 finger
+4946.205 mouse move 1110.855,475.309 finger
+4947.21 mouse move 1120.855,473.309 finger
+4948.208 mouse move 1128.855,473.309 finger
+4949.22 mouse move 1136.855,471.309 finger
+4950.352 mouse move 1154.855,469.309 finger
+4951.206 mouse move 1162.855,467.309 finger
+4952.231 mouse move 1170.855,465.309 finger
+4953.213 mouse move 1180.855,463.309 finger
+4954.205 mouse move 1188.855,463.309 finger
+4955.218 mouse move 1196.855,461.309 finger
+4956.183 mouse move 1204.855,461.309 finger
+4957.221 mouse move 1212.855,459.309 finger
+4958.349 mouse move 1220.855,459.309 finger
+4959.211 mouse move 1228.855,457.309 finger
+4960.227 mouse move 1244.855,455.309 finger
+4961.184 mouse move 1252.855,455.309 finger
+4962.195 mouse move 1258.855,455.309 finger
+4963.215 mouse move 1266.855,453.309 finger
+4964.193 mouse move 1272.855,453.309 finger
+4964.981 mouse move 1278.855,453.309 finger
+4965.975 mouse move 1284.855,453.309 finger
+4966.972 mouse move 1290.855,451.309 finger
+4969.577 mouse move 1302.855,451.309 finger
+4970.225 mouse move 1308.855,451.309 finger
+4971.198 mouse move 1318.855,451.309 finger
+4972.216 mouse move 1324.855,451.309 finger
+4973.217 mouse move 1328.855,451.309 finger
+4974.206 mouse move 1332.855,451.309 finger
+4975.212 mouse move 1336.855,451.309 finger
+4976.226 mouse move 1342.855,451.309 finger
+4977.366 mouse move 1346.855,451.309 finger
+4978.227 mouse move 1350.855,451.309 finger
+4979.226 mouse move 1354.855,451.309 finger
+4980.204 mouse move 1356.801,451.309 finger
+4981.209 mouse move 1362.629,451.309 finger
+4982.237 mouse move 1366.629,451.309 finger
+4983.207 mouse move 1370.629,451.309 finger
+4984.219 mouse move 1372.574,451.309 finger
+4985.334 mouse move 1374.234,451.309 finger
+4986.133 mouse move 1375.895,451.309 finger
+4987.116 mouse move 1379.781,451.309 finger
+4989.123 mouse move 1383.668,451.309 finger
+4990.132 mouse move 1383.668,452.969 finger
+4991.103 mouse move 1385.328,452.969 finger
+4992.087 mouse move 1389.211,452.969 finger
+4994.156 mouse move 1391.102,454.859 finger
+4996.13 mouse move 1392.324,454.859 finger
+4999.138 mouse move 1393.355,454.859 finger
+5001.275 mouse move 1393.355,455.891 finger
+5003.129 mouse move 1394.465,455.891 finger
+5193.639 mouse move 1393.555,455.891 finger
+5198.646 mouse move 1392.66,455.891 finger
+5201.526 mouse move 1392.66,454.891 finger
+5204.613 mouse move 1391.66,454.891 finger
+5205.18 mouse move 1390.355,454.891 finger
+5209.504 mouse move 1389.039,453.574 finger
+5212.382 mouse move 1388.039,453.574 finger
+5213.161 mouse move 1388.039,452.262 finger
+5214.136 mouse move 1386.371,452.262 finger
+5215.161 mouse move 1384.711,452.262 finger
+5216.178 mouse move 1384.711,450.605 finger
+5217.269 mouse move 1383.055,450.605 finger
+5218.129 mouse move 1381.395,450.605 finger
+5219.189 mouse move 1381.395,448.949 finger
+5220.134 mouse move 1379.734,448.949 finger
+5221.115 mouse move 1378.078,448.949 finger
+5222.357 mouse move 1376.211,447.082 finger
+5223.202 mouse move 1374.34,447.082 finger
+5224.291 mouse move 1372.469,445.211 finger
+5225.213 mouse move 1370.598,445.211 finger
+5226.384 mouse move 1368.727,443.34 finger
+5227.22 mouse move 1364.727,443.34 finger
+5228.302 mouse move 1362.727,441.34 finger
+5229.226 mouse move 1360.859,441.34 finger
+5230.482 mouse move 1358.988,439.469 finger
+5231.193 mouse move 1357.117,439.469 finger
+5232.132 mouse move 1353.23,437.523 finger
+5233.107 mouse move 1351.285,437.523 finger
+5234.095 mouse move 1349.418,435.656 finger
+5235.137 mouse move 1343.418,433.656 finger
+5236.153 mouse move 1341.418,431.656 finger
+5237.108 mouse move 1339.418,429.656 finger
+5238.097 mouse move 1335.418,429.656 finger
+5239.234 mouse move 1333.418,427.656 finger
+5240.141 mouse move 1331.551,427.656 finger
+5241.124 mouse move 1327.668,425.715 finger
+5242.105 mouse move 1323.668,423.715 finger
+5243.117 mouse move 1321.668,421.715 finger
+5244.121 mouse move 1317.668,421.715 finger
+5245.112 mouse move 1315.668,419.715 finger
+5246.23 mouse move 1307.668,417.715 finger
+5247.102 mouse move 1305.668,415.715 finger
+5248.121 mouse move 1301.668,413.715 finger
+5249.104 mouse move 1299.668,411.715 finger
+5250.102 mouse move 1293.668,411.715 finger
+5251.239 mouse move 1291.668,409.715 finger
+5252.095 mouse move 1287.668,407.715 finger
+5253.121 mouse move 1283.668,405.715 finger
+5254.107 mouse move 1281.723,405.715 finger
+5255.1 mouse move 1277.836,403.77 finger
+5256.21 mouse move 1273.836,401.77 finger
+5257.099 mouse move 1265.836,399.77 finger
+5257.992 mouse move 1263.836,397.77 finger
+5258.973 mouse move 1259.836,395.77 finger
+5261.612 mouse move 1251.836,391.77 finger
+5262.222 mouse move 1247.836,391.77 finger
+5263.22 mouse move 1243.836,389.77 finger
+5264.228 mouse move 1239.836,387.77 finger
+5265.21 mouse move 1235.836,385.77 finger
+5266.223 mouse move 1231.836,383.77 finger
+5267.218 mouse move 1223.836,381.77 finger
+5268.233 mouse move 1219.836,377.77 finger
+5269.225 mouse move 1215.836,377.77 finger
+5270.233 mouse move 1211.836,375.77 finger
+5271.225 mouse move 1207.836,373.77 finger
+5272.336 mouse move 1203.836,371.77 finger
+5273.203 mouse move 1199.836,371.77 finger
+5274.218 mouse move 1195.836,369.77 finger
+5275.215 mouse move 1191.836,367.77 finger
+5276.209 mouse move 1187.836,365.77 finger
+5277.377 mouse move 1183.836,365.77 finger
+5278.207 mouse move 1175.836,361.77 finger
+5279.221 mouse move 1171.836,359.77 finger
+5280.216 mouse move 1167.836,359.77 finger
+5281.218 mouse move 1163.836,357.77 finger
+5282.218 mouse move 1159.836,357.77 finger
+5283.195 mouse move 1155.836,355.77 finger
+5284.206 mouse move 1151.836,353.77 finger
+5285.388 mouse move 1147.836,353.77 finger
+5286.413 mouse move 1143.836,351.77 finger
+5287.224 mouse move 1139.836,351.77 finger
+5288.206 mouse move 1131.836,349.77 finger
+5289.2 mouse move 1127.836,349.77 finger
+5290.202 mouse move 1125.836,347.77 finger
+5291.206 mouse move 1121.836,347.77 finger
+5292.215 mouse move 1117.836,347.77 finger
+5293.29 mouse move 1113.836,345.77 finger
+5294.228 mouse move 1111.895,345.77 finger
+5295.218 mouse move 1108.004,345.77 finger
+5296.212 mouse move 1106.063,345.77 finger
+5297.214 mouse move 1102.176,343.828 finger
+5298.196 mouse move 1100.23,343.828 finger
+5299.219 mouse move 1092.453,343.828 finger
+5300.223 mouse move 1090.512,343.828 finger
+5301.224 mouse move 1086.625,341.883 finger
+5302.202 mouse move 1084.68,341.883 finger
+5303.213 mouse move 1083.02,341.883 finger
+5304.203 mouse move 1079.133,341.883 finger
+5305.195 mouse move 1077.191,341.883 finger
+5306.341 mouse move 1075.531,341.883 finger
+5307.205 mouse move 1071.645,341.883 finger
+5308.225 mouse move 1069.699,341.883 finger
+5309.213 mouse move 1065.813,341.883 finger
+5310.212 mouse move 1063.871,341.883 finger
+5311.211 mouse move 1062.211,341.883 finger
+5312.207 mouse move 1058.324,341.883 finger
+5314.383 mouse move 1054.438,341.883 finger
+5316.241 mouse move 1053.051,341.883 finger
+5317.227 mouse move 1051.668,341.883 finger
+5318.207 mouse move 1050.008,341.883 finger
+5319.221 mouse move 1048.348,341.883 finger
+5320.216 mouse move 1046.688,341.883 finger
+5321.211 mouse move 1045.031,341.883 finger
+5323.207 mouse move 1043.645,341.883 finger
+5324.21 mouse move 1042.262,341.883 finger
+5326.207 mouse move 1040.883,341.883 finger
+5328.253 mouse move 1039.773,341.883 finger
+5330.272 mouse move 1038.664,341.883 finger
+5331.22 mouse move 1037.273,341.883 finger
+5333.357 mouse move 1035.887,341.883 finger
+5337.249 mouse move 1034.871,341.883 finger
+5341.335 mouse move 1033.871,341.883 finger
+5342.216 mouse move 1033.871,343.16 finger
+5345.275 mouse move 1032.563,343.16 finger
+5350.306 mouse move 1032.563,344.16 finger
+5351.238 mouse move 1031.305,344.16 finger
+5354.284 mouse move 1031.305,345.465 finger
+5357.445 mouse move 1030.305,345.465 finger
+5360.287 mouse move 1030.305,346.465 finger
+5362.274 mouse move 1029.277,346.465 finger
+5363.26 mouse move 1029.277,347.852 finger
+5365.373 mouse move 1027.891,347.852 finger
+5366.232 mouse move 1027.891,349.23 finger
+5369.29 mouse move 1027.891,350.535 finger
+5370.24 mouse move 1026.582,350.535 finger
+5371.236 mouse move 1026.582,352.195 finger
+5373.395 mouse move 1025.086,353.691 finger
+5374.229 mouse move 1025.086,355.188 finger
+5376.293 mouse move 1023.59,356.684 finger
+5379.259 mouse move 1022.383,357.891 finger
+5381.237 mouse move 1022.383,358.984 finger
+5382.419 mouse move 1020.789,360.574 finger
+5384.269 mouse move 1018.859,364.438 finger
+5386.278 mouse move 1018.859,365.891 finger
+5387.226 mouse move 1017.477,365.891 finger
+5388.201 mouse move 1017.477,367.547 finger
+5390.266 mouse move 1015.977,369.047 finger
+5391.209 mouse move 1015.977,370.547 finger
+5392.307 mouse move 1015.977,372.203 finger
+5393.199 mouse move 1014.316,372.203 finger
+5394.237 mouse move 1012.449,374.074 finger
+5395.226 mouse move 1012.449,375.941 finger
+5396.215 mouse move 1010.793,375.941 finger
+5397.223 mouse move 1010.793,377.598 finger
+5399.233 mouse move 1009.293,379.098 finger
+5400.343 mouse move 1009.293,380.594 finger
+5401.21 mouse move 1007.637,380.594 finger
+5402.219 mouse move 1007.637,382.254 finger
+5403.212 mouse move 1005.977,382.254 finger
+5404.204 mouse move 1005.977,383.914 finger
+5405.216 mouse move 1004.109,385.781 finger
+5406.211 mouse move 1002.242,385.781 finger
+5407.247 mouse move 1002.242,387.438 finger
+5408.324 mouse move 1000.375,389.309 finger
+5410.238 mouse move 998.781,389.309 finger
+5411.201 mouse move 998.781,390.695 finger
+5412.207 mouse move 996.914,392.563 finger
+5413.221 mouse move 995.047,392.563 finger
+5415.223 mouse move 993.551,394.059 finger
+5416.347 mouse move 989.77,395.949 finger
+5419.224 mouse move 987.922,397.797 finger
+5420.213 mouse move 986.555,397.797 finger
+5421.215 mouse move 984.898,397.797 finger
+5422.223 mouse move 984.898,399.453 finger
+5423.186 mouse move 983.238,399.453 finger
+5425.235 mouse move 981.742,400.953 finger
+5426.213 mouse move 977.961,400.953 finger
+5427.203 mouse move 977.961,402.895 finger
+5428.236 mouse move 976.301,402.895 finger
+5429.266 mouse move 974.645,402.895 finger
+5430.23 mouse move 974.645,404.551 finger
+5431.203 mouse move 972.988,404.551 finger
+5432.225 mouse move 971.328,404.551 finger
+5433.202 mouse move 969.668,404.551 finger
+5435.284 mouse move 968.281,404.551 finger
+5436.207 mouse move 966.898,404.551 finger
+5437.219 mouse move 965.242,404.551 finger
+5438.216 mouse move 963.582,404.551 finger
+5439.188 mouse move 961.922,404.551 finger
+5440.221 mouse move 960.262,404.551 finger
+5441.212 mouse move 958.609,404.551 finger
+5443.298 mouse move 957.223,404.551 finger
+5444.23 mouse move 955.844,404.551 finger
+5445.22 mouse move 954.18,404.551 finger
+5447.449 mouse move 952.793,404.551 finger
+5448.214 mouse move 951.41,404.551 finger
+5449.224 mouse move 949.75,404.551 finger
+5451.219 mouse move 948.363,404.551 finger
+5452.218 mouse move 946.977,404.551 finger
+5455.261 mouse move 945.668,404.551 finger
+5458.23 mouse move 944.656,403.539 finger
+5462.289 mouse move 943.641,403.539 finger
+5469.313 mouse move 943.641,402.539 finger
+5524.764 mouse move 943.641,401.625 finger
+5529.655 mouse move 943.641,400.711 finger
+5535.724 mouse move 943.641,399.711 finger
+5539.695 mouse move 944.641,399.711 finger
+5545.753 mouse move 944.641,398.711 finger
+5650.725 mouse move 943.742,398.711 finger
+5655.821 mouse move 943.742,399.609 finger
+5657.632 mouse move 942.727,399.609 finger
+5667.364 mouse move 941.707,399.609 finger
+5676.79 mouse move 940.707,399.609 finger
+5684.726 mouse move 939.707,399.609 finger
+5687.646 mouse move 939.707,400.609 finger
+5693.377 mouse move 938.707,400.609 finger
+5696.38 mouse move 937.707,400.609 finger
+5700.361 mouse move 936.707,400.609 finger
+5701.256 mouse move 936.707,401.891 finger
+5704.487 mouse move 935.398,401.891 finger
+5708.284 mouse move 934.398,401.891 finger
+5709.243 mouse move 934.398,403.164 finger
+5712.571 mouse move 933.094,403.164 finger
+5714.415 mouse move 932.063,403.164 finger
+5716.282 mouse move 930.953,403.164 finger
+5720.295 mouse move 929.918,404.203 finger
+5723.652 mouse move 928.918,404.203 finger
+5725.255 mouse move 927.887,404.203 finger
+5730.382 mouse move 926.867,404.203 finger
+5733.298 mouse move 925.867,404.203 finger
+5737.586 mouse move 925.867,405.203 finger
+5738.258 mouse move 924.594,405.203 finger
+5741.315 mouse move 923.285,405.203 finger
+5752.399 mouse move 922.285,405.203 finger
+5770.673 mouse move 921.313,405.203 finger
+5839.794 mouse move 921.313,404.551 finger
+5841.572 mouse move 921.313,403.625 finger
+5845.599 mouse move 922.348,402.586 finger
+5847.303 mouse move 922.348,401.551 finger
+5850.674 mouse move 922.348,400.52 finger
+5852.258 mouse move 922.348,399.488 finger
+5853.306 mouse move 922.348,398.105 finger
+5855.559 mouse move 922.348,396.723 finger
+5858.317 mouse move 922.348,395.691 finger
+5860.247 mouse move 922.348,394.66 finger
+5863.333 mouse move 922.348,393.629 finger
+5864.265 mouse move 922.348,392.324 finger
+5867.468 mouse move 923.719,390.953 finger
+5868.278 mouse move 923.719,389.586 finger
+5872.515 mouse move 923.719,388.313 finger
+5873.313 mouse move 923.719,387.035 finger
+5876.276 mouse move 923.719,385.727 finger
+5879.567 mouse move 923.719,384.727 finger
+5882.319 mouse move 923.719,383.727 finger
+5884.464 mouse move 923.719,382.695 finger
+5888.33 mouse move 923.719,381.676 finger
+5892.323 mouse move 923.719,380.676 finger
+5895.304 mouse move 923.719,379.676 finger
+5900.594 mouse move 923.719,378.676 finger
+5904.468 mouse move 923.719,377.676 finger
+5911.498 mouse move 924.719,376.676 finger
+6028.349 mouse move 925.617,376.676 finger
+6031.638 mouse move 925.617,377.574 finger
+6033.59 mouse move 926.648,377.574 finger
+6034.281 mouse move 926.648,378.965 finger
+6035.376 mouse move 928.313,378.965 finger
+6037.543 mouse move 928.313,380.352 finger
+6040.36 mouse move 929.344,380.352 finger
+11603.273 mouse move 929.344,379.465 finger
+11604.716 mouse move 929.344,378.563 finger
+11605.669 mouse move 927.957,378.563 finger
+11607.442 mouse move 927.957,377.176 finger
+11609.375 mouse move 926.734,375.953 finger
+11611.606 mouse move 926.734,374.727 finger
+11612.578 mouse move 926.734,373.344 finger
+11614.397 mouse move 925.234,371.848 finger
+11616.42 mouse move 925.234,370.625 finger
+11617.469 mouse move 925.234,369.238 finger
+11619.356 mouse move 925.234,367.855 finger
+11621.393 mouse move 925.234,366.746 finger
+11622.334 mouse move 925.234,365.359 finger
+11624.386 mouse move 923.738,363.863 finger
+11625.464 mouse move 923.738,362.363 finger
+11627.344 mouse move 923.738,359.047 finger
+11629.419 mouse move 923.738,357.66 finger
+11630.371 mouse move 923.738,356.277 finger
+11631.341 mouse move 923.738,354.621 finger
+11632.373 mouse move 923.738,352.961 finger
+11633.337 mouse move 923.738,351.305 finger
+11634.353 mouse move 923.738,349.648 finger
+11635.301 mouse move 923.738,347.988 finger
+11636.328 mouse move 923.738,346.328 finger
+11637.315 mouse move 921.871,344.461 finger
+11638.302 mouse move 921.871,342.594 finger
+11639.438 mouse move 921.871,338.707 finger
+11640.315 mouse move 921.871,336.762 finger
+11641.335 mouse move 921.871,335.102 finger
+11642.297 mouse move 921.871,333.441 finger
+11643.317 mouse move 921.871,331.785 finger
+11644.465 mouse move 921.871,330.125 finger
+11645.304 mouse move 921.871,328.465 finger
+11646.326 mouse move 921.871,326.809 finger
+11647.305 mouse move 921.871,322.926 finger
+11648.289 mouse move 921.871,320.98 finger
+11649.46 mouse move 921.871,319.316 finger
+11650.334 mouse move 921.871,317.66 finger
+11651.327 mouse move 921.871,316.004 finger
+11652.308 mouse move 921.871,314.344 finger
+11653.318 mouse move 920.004,312.477 finger
+11654.317 mouse move 920.004,310.609 finger
+11655.307 mouse move 920.004,308.949 finger
+11656.306 mouse move 920.004,307.289 finger
+11657.332 mouse move 920.004,305.633 finger
+11658.305 mouse move 920.004,301.746 finger
+11659.318 mouse move 920.004,299.805 finger
+11661.319 mouse move 920.004,298.422 finger
+11662.416 mouse move 920.004,297.039 finger
+11663.305 mouse move 920.004,295.383 finger
+11665.308 mouse move 920.004,293.996 finger
+11666.334 mouse move 920.004,292.613 finger
+11668.296 mouse move 920.004,291.23 finger
+11669.326 mouse move 920.004,289.844 finger
+11672.473 mouse move 920.004,288.539 finger
+11674.32 mouse move 920.004,287.504 finger
+11677.328 mouse move 920.004,286.473 finger
+11679.311 mouse move 921.031,286.473 finger
+11683.538 mouse move 921.031,285.457 finger
+11686.334 mouse move 922.031,285.457 finger
+11690.34 mouse move 923.031,285.457 finger
+11695.695 mouse move 924.031,285.457 finger
+11701.421 mouse move 925.031,284.457 finger
+11738.738 mouse move 924.105,284.457 finger
+11742.652 mouse move 923.176,284.457 finger
+11743.449 mouse move 921.898,284.457 finger
+11746.664 mouse move 921.898,285.762 finger
+11747.354 mouse move 920.594,285.762 finger
+11749.338 mouse move 919.207,285.762 finger
+11751.335 mouse move 918.098,285.762 finger
+11752.317 mouse move 918.098,287.145 finger
+11753.326 mouse move 916.438,287.145 finger
+11755.463 mouse move 914.941,288.645 finger
+11757.522 mouse move 913.719,288.645 finger
+11758.311 mouse move 912.125,290.238 finger
+11760.305 mouse move 910.531,290.238 finger
+11761.464 mouse move 910.531,291.621 finger
+11762.315 mouse move 908.871,291.621 finger
+11763.441 mouse move 908.871,293.281 finger
+11764.296 mouse move 907.211,293.281 finger
+11765.592 mouse move 905.348,295.148 finger
+11767.314 mouse move 903.641,296.855 finger
+11768.31 mouse move 903.641,298.352 finger
+11769.299 mouse move 901.977,298.352 finger
+11770.319 mouse move 900.109,300.219 finger
+11771.3 mouse move 900.109,302.086 finger
+11772.373 mouse move 898.449,302.086 finger
+11773.298 mouse move 896.582,303.953 finger
+11774.322 mouse move 894.582,305.953 finger
+11775.326 mouse move 894.582,307.82 finger
+11776.301 mouse move 892.926,307.82 finger
+11777.315 mouse move 891.059,309.691 finger
+11778.317 mouse move 891.059,311.555 finger
+11779.446 mouse move 889.195,313.418 finger
+11780.295 mouse move 889.195,315.289 finger
+11781.305 mouse move 887.535,315.289 finger
+11782.325 mouse move 887.535,316.949 finger
+11783.31 mouse move 885.668,318.813 finger
+11784.448 mouse move 883.801,318.813 finger
+11785.288 mouse move 881.859,322.699 finger
+11786.304 mouse move 881.859,324.645 finger
+11787.32 mouse move 881.859,326.301 finger
+11788.308 mouse move 880.203,326.301 finger
+11789.539 mouse move 880.203,327.961 finger
+11790.343 mouse move 878.547,327.961 finger
+11791.361 mouse move 878.547,329.621 finger
+11792.352 mouse move 876.676,331.488 finger
+11794.505 mouse move 876.676,333.082 finger
+11795.321 mouse move 875.082,334.676 finger
+11796.301 mouse move 875.082,336.547 finger
+11798.296 mouse move 875.082,337.93 finger
+11799.348 mouse move 873.695,337.93 finger
+11801.325 mouse move 873.695,339.316 finger
+11804.481 mouse move 873.695,340.348 finger
+11805.343 mouse move 872.391,340.348 finger
+11806.34 mouse move 872.391,342.008 finger
+11809.361 mouse move 872.391,343.316 finger
+11813.358 mouse move 872.391,344.316 finger
+11819.352 mouse move 872.391,345.316 finger
+11915.469 mouse move 873.293,345.316 finger
+11951.752 mouse move 873.293,345.805 finger
+11955.502 mouse move 873.293,346.734 finger
+11958.478 mouse move 873.293,347.734 finger
+11960.372 mouse move 874.324,347.734 finger
+11961.344 mouse move 874.324,349.121 finger
+11964.44 mouse move 874.324,350.43 finger
+11965.355 mouse move 874.324,351.738 finger
+11967.393 mouse move 874.324,353.125 finger
+11968.352 mouse move 875.711,353.125 finger
+11969.334 mouse move 875.711,354.785 finger
+11971.367 mouse move 875.711,356.168 finger
+11973.36 mouse move 875.711,357.277 finger
+11974.471 mouse move 877.098,357.277 finger
+11975.335 mouse move 877.098,358.938 finger
+11976.324 mouse move 877.098,360.594 finger
+11978.368 mouse move 878.594,362.094 finger
+11979.474 mouse move 878.594,363.59 finger
+11982.358 mouse move 879.965,364.961 finger
+11983.353 mouse move 879.965,366.324 finger
+11986.38 mouse move 879.965,367.629 finger
+11987.365 mouse move 881.477,369.141 finger
+11990.353 mouse move 881.477,370.656 finger
+11992.414 mouse move 881.477,371.684 finger
+11993.321 mouse move 882.863,371.684 finger
+11998.673 mouse move 882.863,372.941 finger
+12002.546 mouse move 883.863,372.941 finger
+12004.154 wheel 884,373 angle=0,-120
+= view rest -445.500 2271.500 1.000000
+12012.796 mouse move 883.863,373.941 finger
+12016.644 mouse move 883.863,374.941 finger
+12018.668 mouse move 883.863,375.961 finger
+12020.442 mouse move 883.863,377.07 finger
+12023.37 mouse move 884.957,378.164 finger
+12026.433 mouse move 884.957,379.18 finger
+12029.447 mouse move 884.957,380.18 finger
+12033.178 wheel 885,380 angle=0,-120
+= view rest -445.500 2311.500 1.000000
+12038.296 mouse move 884.957,381.18 finger
+12038.312 mouse move 885.957,381.18 finger
+12045.466 mouse move 885.957,382.18 finger
+12048.367 mouse move 885.957,383.18 finger
+12049.363 mouse move 885.957,384.484 finger
+12051.438 mouse move 885.957,385.871 finger
+12052.386 mouse move 885.957,387.254 finger
+12053.375 mouse move 885.957,388.914 finger
+12054.346 mouse move 887.824,390.781 finger
+12056.464 mouse move 887.824,392.371 finger
+12057.326 mouse move 887.824,393.758 finger
+12059.462 mouse move 887.824,395.145 finger
+12061.539 mouse move 889.047,396.367 finger
+12062.305 mouse move 889.047,397.867 finger
+12064.316 mouse move 889.047,399.25 finger
+12067.361 mouse move 889.047,400.281 finger
+12069.358 mouse move 890.191,401.422 finger
+12072.359 mouse move 890.191,402.566 finger
+12078.4 mouse move 890.191,403.566 finger
+12096.217 wheel 890,404 angle=0,-120
+= view rest -445.500 2351.500 1.000000
+12117.505 mouse move 890.191,404.492 finger
+12127.803 mouse move 890.191,405.371 finger
+12131.887 mouse move 891.191,405.371 finger
+12133.173 wheel 891,405 angle=0,-120
+= view rest -445.500 2391.500 1.000000
+12148.523 mouse move 891.191,406.355 finger
+12152.46 mouse move 891.191,407.336 finger
+12154.556 mouse move 892.207,407.336 finger
+12155.395 mouse move 892.207,408.719 finger
+12158.375 mouse move 892.207,410.027 finger
+12165.575 mouse move 893.207,410.027 finger
+12167.197 mouse move 893.207,411.258 finger
+12172.196 wheel 893,411 angle=0,-120
+= view rest -445.500 2431.500 1.000000
+12205.228 wheel 893,411 angle=0,-120
+= view rest -445.500 2471.500 1.000000
+12210.476 mouse move 893.207,412.367 finger
+12219.521 mouse move 893.207,413.27 finger
+12225.463 mouse move 893.207,414.27 finger
+12227.444 mouse move 893.207,415.289 finger
+12230.476 mouse move 893.207,416.316 finger
+12231.633 mouse move 893.207,417.625 finger
+12234.442 mouse move 893.207,418.934 finger
+12236.47 mouse move 893.207,419.965 finger
+12239.444 mouse move 893.207,420.996 finger
+12240.432 mouse move 893.207,422.305 finger
+12244.476 mouse move 893.207,423.582 finger
+12247.438 mouse move 894.223,424.598 finger
+12252.467 mouse move 894.223,425.609 finger
+12260.475 mouse move 894.223,426.609 finger
+12269.176 wheel 894,427 angle=0,-120
+= view rest -445.500 2511.500 1.000000
+12289.577 mouse move 894.223,427.551 finger
+12292.459 mouse move 894.223,428.492 finger
+12295.467 mouse move 894.223,429.492 finger
+12297.421 mouse move 894.223,430.52 finger
+12299.749 mouse move 893.113,430.52 finger
+12301.433 mouse move 893.113,431.629 finger
+12304.471 mouse move 893.113,432.66 finger
+12310.777 mouse move 893.113,433.66 finger
+12311.457 mouse move 891.867,433.66 finger
+12316.687 mouse move 891.867,434.918 finger
+12317.424 mouse move 890.613,434.918 finger
+12320.704 mouse move 890.613,436.223 finger
+12325.71 mouse move 889.613,436.223 finger
+12326.685 mouse move 889.613,437.48 finger
+12332.448 mouse move 888.367,437.48 finger
+12333.435 mouse move 888.367,438.723 finger
+12344.768 mouse move 888.367,439.938 finger
+12350.73 mouse move 887.367,439.938 finger
+12356.543 mouse move 887.367,440.938 finger
+12359.797 mouse move 886.367,440.938 finger
+12362.688 mouse move 886.367,441.938 finger
+12369.495 mouse move 886.367,442.938 finger
+12375.429 mouse move 885.367,442.938 finger
+12380.47 mouse move 885.367,443.938 finger
+12395.848 mouse move 885.367,444.934 finger
+12413.564 mouse move 885.367,445.844 finger
+12420.586 mouse move 884.391,445.844 finger
+12447.459 mouse move 883.453,445.844 finger
+12452.486 mouse move 883.453,446.781 finger
+12669.992 mouse move 884.344,446.781 finger
+12671.506 mouse move 884.344,445.871 finger
+12681.89 mouse move 885.363,445.871 finger
+12850.258 wheel 885,446 angle=0,-120
+= view rest -445.500 2551.500 1.000000
+12874.924 mouse move 886.137,445.871 finger
+12892.214 wheel 886,446 angle=0,-120
+= view rest -445.500 2591.500 1.000000
+12928.225 wheel 886,446 angle=0,-120
+= view rest -445.500 2631.500 1.000000
+12953.225 wheel 886,446 angle=0,-120
+= view rest -445.500 2671.500 1.000000
+12983.216 wheel 886,446 angle=0,-120
+= view rest -445.500 2711.500 1.000000
+13009.215 wheel 886,446 angle=0,-120
+= view rest -445.500 2751.500 1.000000
+13085.234 wheel 886,446 angle=0,-120
+= view rest -445.500 2791.500 1.000000
+13097.5 mouse move 886.137,445.523 finger
+13117.487 mouse move 886.137,444.953 finger
+13121.442 mouse move 886.137,443.984 finger
+13124.477 mouse move 887.137,443.984 finger
+13125.391 mouse move 887.137,442.676 finger
+13129.467 mouse move 887.137,441.398 finger
+13136.731 mouse move 887.137,440.398 finger
+13150.817 mouse move 887.137,439.398 finger
+13175.456 mouse move 887.137,438.547 finger
+13186.467 mouse move 887.137,437.625 finger
+13213.474 mouse move 887.137,436.723 finger
+13246.671 mouse move 887.137,436.078 finger
+13271.491 mouse move 887.137,435.43 finger
+13282.516 mouse move 887.137,434.52 finger
+13297.535 mouse move 887.137,433.523 finger
+13313.476 mouse move 887.137,432.578 finger
+13325.798 mouse move 888.125,432.578 finger
+13331.859 mouse move 888.125,431.578 finger
+13342.825 mouse move 888.125,430.578 finger
+13348.519 mouse move 889.125,430.578 finger
+13357.804 mouse move 889.125,429.578 finger
+13361.702 mouse move 890.125,429.578 finger
+13362.331 mouse move 890.125,428.305 finger
+13365.465 mouse move 891.43,428.305 finger
+13370.525 mouse move 891.43,427.305 finger
+13371.334 mouse move 892.684,427.305 finger
+13375.676 mouse move 892.684,426.031 finger
+13376.291 mouse move 893.961,426.031 finger
+13379.552 mouse move 895.266,426.031 finger
+13381.338 mouse move 895.266,425 finger
+13383.497 mouse move 896.375,425 finger
+13386.325 mouse move 896.375,423.973 finger
+13387.278 mouse move 897.676,423.973 finger
+13390.379 mouse move 899.043,422.605 finger
+13392.476 mouse move 900.141,422.605 finger
+13393.259 mouse move 900.141,421.219 finger
+13397.968 mouse move 901.414,421.219 finger
+13399.428 mouse move 901.414,420.203 finger
+13401.393 mouse move 902.523,420.203 finger
+13405.395 mouse move 903.543,420.203 finger
+13407.394 mouse move 903.543,419.184 finger
+13410.37 mouse move 904.57,419.184 finger
+13416.416 mouse move 904.57,418.184 finger
+13491.82 mouse move 904.57,419.09 finger
+13495.442 mouse move 904.57,419.996 finger
+13500.701 mouse move 904.57,420.996 finger
+13503.785 mouse move 904.57,421.996 finger
+13511.816 mouse move 904.57,422.996 finger
+13536.217 wheel 905,423 angle=0,-120
+= view rest -445.500 2831.500 1.000000
+13550.388 mouse move 904.57,423.922 finger
+13558.482 mouse move 904.57,424.848 finger
+13560.384 mouse move 905.59,424.848 finger
+13570.173 wheel 906,425 angle=0,-120
+= view rest -445.500 2871.500 1.000000
+13579.498 mouse move 905.59,425.836 finger
+13584.482 mouse move 906.563,425.836 finger
+13590.163 wheel 907,426 angle=0,-120
+= view rest -445.500 2911.500 1.000000
+13596.478 mouse move 907.563,425.836 finger
+13601.444 mouse move 907.563,426.836 finger
+13602.42 mouse move 908.82,426.836 finger
+13607.495 mouse move 910.078,426.836 finger
+13609.149 wheel 910,427 angle=0,-120
+= view rest -445.500 2951.500 1.000000
+13620.452 mouse move 911.078,426.836 finger
+13622.424 mouse move 912.094,426.836 finger
+13625.182 wheel 912,427 angle=0,-120
+= view rest -445.500 2991.500 1.000000
+13630.435 mouse move 913.113,426.836 finger
+13633.465 mouse move 913.113,427.836 finger
+13655.188 wheel 913,428 angle=0,-120
+= view rest -445.500 3031.500 1.000000
+13667.49 mouse move 913.113,428.77 finger
+13671.458 mouse move 914.043,428.77 finger
+13675.463 mouse move 914.043,429.77 finger
+13678.47 mouse move 914.043,430.77 finger
+13681.478 mouse move 914.043,431.77 finger
+13682.467 mouse move 915.344,431.77 finger
+13685.427 mouse move 915.344,433.07 finger
+13690.741 mouse move 915.344,434.07 finger
+13706.187 wheel 915,434 angle=0,-120
+= view rest -445.500 3071.500 1.000000
+13712.488 mouse move 916.305,434.07 finger
+13725.438 mouse move 917.203,434.07 finger
+13734.475 mouse move 918.203,434.07 finger
+13744.587 mouse move 919.203,434.07 finger
+13764.828 mouse move 920.164,434.07 finger
+13781.876 mouse move 920.164,433.246 finger
+13783.808 mouse move 921.164,433.246 finger
+13801.495 mouse move 921.164,432.254 finger
+13803.482 mouse move 922.156,432.254 finger
+13815.873 mouse move 923.176,432.254 finger
+13823.851 mouse move 924.176,432.254 finger
+13834.549 mouse move 925.176,432.254 finger
+13838.518 mouse move 925.176,431.254 finger
+13850.858 mouse move 926.176,431.254 finger
+14212.306 wheel 926,431 angle=0,-120
+= view rest -445.500 3111.500 1.000000
+14233.277 wheel 926,431 angle=0,-120
+= view rest -445.500 3151.500 1.000000
+14259.224 wheel 926,431 angle=0,-120
+= view rest -445.500 3191.500 1.000000
+14272.56 mouse move 926.883,431.254 finger
+14285.218 wheel 927,431 angle=0,-120
+= view rest -445.500 3231.500 1.000000
+14293.486 mouse move 926.883,431.805 finger
+14297.475 mouse move 927.844,431.805 finger
+14303.179 wheel 928,432 angle=0,-120
+= view rest -445.500 3271.500 1.000000
+14323.229 wheel 928,432 angle=0,-120
+= view rest -445.500 3311.500 1.000000
+14348.532 mouse move 928.762,431.805 finger
+14352.49 mouse move 928.762,432.719 finger
+14368.59 mouse move 929.75,432.719 finger
+14406.23 wheel 930,433 angle=0,-120
+= view rest -445.500 3351.500 1.000000
+14908.709 mouse move 929.75,433.34 finger
+14912.875 mouse move 929.75,434.227 finger
+14915.506 mouse move 929.75,435.227 finger
+14919.24 wheel 930,435 angle=0,-120
+= view rest -445.500 3391.500 1.000000
+14924.327 mouse move 929.75,436.227 finger
+14929.246 wheel 930,436 angle=0,-120
+= view rest -445.500 3431.500 1.000000
+14933.25 wheel 930,436 angle=0,-120
+= view rest -445.500 3471.500 1.000000
+14941.176 wheel 930,436 angle=0,-120
+= view rest -445.500 3511.500 1.000000
+14944.213 wheel 930,436 angle=0,-120
+= view rest -445.500 3551.500 1.000000
+14961.015 mouse move 930.676,436.227 finger
+14963.804 mouse move 931.602,436.227 finger
+14965.431 mouse move 932.633,436.227 finger
+14969.55 mouse move 933.652,436.227 finger
+14999.953 mouse move 933.652,437.168 finger
+15012.586 mouse move 932.711,438.105 finger
+15019.57 mouse move 931.711,438.105 finger
+15027.583 mouse move 930.711,438.105 finger
+15029.468 mouse move 930.711,439.125 finger
+15087.535 mouse move 929.781,439.125 finger
+15168.261 wheel 930,439 angle=0,-120
+= view rest -445.500 3591.500 1.000000
+15178.589 mouse move 929.781,439.566 finger
+15180.897 mouse move 929.781,440.484 finger
+15182.449 mouse move 929.781,441.594 finger
+15185.526 mouse move 929.781,442.625 finger
+15186.177 wheel 930,443 angle=0,-120
+= view rest -445.500 3631.500 1.000000
+15187.441 mouse move 929.781,443.652 finger
+15194.47 mouse move 929.781,444.672 finger
+15197.189 wheel 930,445 angle=0,-120
+= view rest -445.500 3671.500 1.000000
+15204.2 wheel 930,445 angle=0,-120
+= view rest -445.500 3711.500 1.000000
+15211.196 wheel 930,445 angle=0,-120
+= view rest -445.500 3751.500 1.000000
+15216.196 wheel 930,445 angle=0,-120
+= view rest -445.500 3791.500 1.000000
+15228.185 wheel 930,445 angle=0,-120
+= view rest -445.500 3831.500 1.000000
+15248.191 wheel 930,445 angle=0,-120
+= view rest -445.500 3871.500 1.000000
+15268.844 mouse move 930.688,444.672 finger
+15460.967 mouse move 930.688,445.066 finger
+15466.893 mouse move 930.688,445.957 finger
+15470.245 wheel 931,446 angle=0,-120
+= view rest -445.500 3911.500 1.000000
+15478.583 mouse move 930.688,446.957 finger
+15481.25 wheel 931,447 angle=0,-120
+= view rest -445.500 3951.500 1.000000
+15491.201 wheel 931,447 angle=0,-120
+= view rest -445.500 3991.500 1.000000
+15499.245 wheel 931,447 angle=0,-120
+= view rest -445.500 4031.500 1.000000
+15511.148 wheel 931,447 angle=0,-120
+= view rest -445.500 4071.500 1.000000
+15518.228 wheel 931,447 angle=0,-120
+= view rest -445.500 4111.500 1.000000
+15553.245 wheel 931,447 angle=0,-120
+= view rest -445.500 4151.500 1.000000
+15561.537 mouse move 930.688,447.711 finger
+15653.609 mouse move 931.102,447.711 finger
+15669.845 mouse move 931.77,447.711 finger
+15674.998 mouse move 931.77,448.699 finger
+15692.606 mouse move 932.746,448.699 finger
+15696.518 mouse move 932.746,449.676 finger
+15706.504 mouse move 933.746,449.676 finger
+15720.528 mouse move 933.746,450.676 finger
+15770.288 wheel 934,451 angle=0,120
+= view rest -445.500 4111.500 1.000000
+15789.265 wheel 934,451 angle=0,120
+= view rest -445.500 4071.500 1.000000
+15800.284 wheel 934,451 angle=0,120
+= view rest -445.500 4031.500 1.000000
+15812.246 wheel 934,451 angle=0,120
+= view rest -445.500 3991.500 1.000000
+15822.271 wheel 934,451 angle=0,120
+= view rest -445.500 3951.500 1.000000
+15828.494 mouse move 933.043,450.676 finger
+15837.56 mouse move 932.211,450.676 finger
+15837.575 wheel 932,451 angle=0,120
+= view rest -445.500 3911.500 1.000000
+15851.57 mouse move 931.211,450.676 finger
+15875.581 mouse move 931.211,449.813 finger
+15897.935 mouse move 930.477,449.813 finger
+15899.81 mouse move 930.477,448.836 finger
+15908.902 mouse move 929.457,448.836 finger
+16066.311 wheel 929,449 angle=0,120
+= view rest -445.500 3871.500 1.000000
+16083.259 wheel 929,449 angle=0,120
+= view rest -445.500 3831.500 1.000000
+16092.217 wheel 929,449 angle=0,120
+= view rest -445.500 3791.500 1.000000
+16102.236 wheel 929,449 angle=0,120
+= view rest -445.500 3751.500 1.000000
+16111.207 wheel 929,449 angle=0,120
+= view rest -445.500 3711.500 1.000000
+16124.217 wheel 929,449 angle=0,120
+= view rest -445.500 3671.500 1.000000
+16133.519 mouse move 929.457,448.027 finger
+16147.24 wheel 929,448 angle=0,120
+= view rest -445.500 3631.500 1.000000
+16287.586 mouse move 929.813,448.027 finger
+16290.528 mouse move 930.707,448.027 finger
+16296.797 mouse move 931.707,448.027 finger
+16298.512 mouse move 932.723,448.027 finger
+16304.542 mouse move 933.742,448.027 finger
+16308.558 mouse move 934.742,448.027 finger
+16309.484 mouse move 934.742,449.285 finger
+16316.536 mouse move 935.98,449.285 finger
+16400.306 wheel 936,449 angle=0,120
+= view rest -445.500 3591.500 1.000000
+16409.238 wheel 936,449 angle=0,120
+= view rest -445.500 3551.500 1.000000
+16418.261 wheel 936,449 angle=0,120
+= view rest -445.500 3511.500 1.000000
+16429.246 wheel 936,449 angle=0,120
+= view rest -445.500 3471.500 1.000000
+16447.234 wheel 936,449 angle=0,120
+= view rest -445.500 3431.500 1.000000
+16491.532 mouse move 935.98,448.391 finger
+16495.76 mouse move 935.086,448.391 finger
+16509.487 mouse move 935.086,447.391 finger
+16516.751 mouse move 935.086,446.391 finger
+16528.79 mouse move 935.086,445.391 finger
+16739.37 wheel 935,445 angle=0,120
+= view rest -445.500 3391.500 1.000000
+16752.24 wheel 935,445 angle=0,120
+= view rest -445.500 3351.500 1.000000
+16763.294 wheel 935,445 angle=0,120
+= view rest -445.500 3311.500 1.000000
+16776.277 wheel 935,445 angle=0,120
+= view rest -445.500 3271.500 1.000000
+16782.571 mouse move 934.371,445.391 finger
+16788.263 wheel 934,445 angle=0,120
+= view rest -445.500 3231.500 1.000000
+16799.586 mouse move 933.758,445.391 finger
+16814.242 wheel 934,445 angle=0,120
+= view rest -445.500 3191.500 1.000000
+16823.599 mouse move 933.758,444.59 finger
+16824.498 mouse move 932.602,444.59 finger
+17056.701 mouse move 931.523,444.59 finger
+17083.31 wheel 932,445 angle=0,120
+= view rest -445.500 3151.500 1.000000
+17097.303 wheel 932,445 angle=0,120
+= view rest -445.500 3111.500 1.000000
+17111.301 wheel 932,445 angle=0,120
+= view rest -445.500 3071.500 1.000000
+17127.293 wheel 932,445 angle=0,120
+= view rest -445.500 3031.500 1.000000
+17142.306 wheel 932,445 angle=0,120
+= view rest -445.500 2991.500 1.000000
+17178.346 wheel 932,445 angle=0,120
+= view rest -445.500 2951.500 1.000000
+17253.661 mouse move 931.176,444.59 finger
+17260.975 mouse move 930.285,444.59 finger
+17262.522 mouse move 930.285,445.605 finger
+17265.772 mouse move 929.254,445.605 finger
+17269.9 mouse move 929.254,446.605 finger
+17270.497 mouse move 927.98,446.605 finger
+17277.875 mouse move 926.742,446.605 finger
+17280.498 mouse move 926.742,447.605 finger
+17282.482 mouse move 925.711,447.605 finger
+17289.673 mouse move 924.695,448.625 finger
+17299.834 mouse move 923.695,448.625 finger
+17300.832 mouse move 923.695,449.848 finger
+17308.559 mouse move 922.457,449.848 finger
+17313.548 mouse move 921.457,449.848 finger
+17320.525 mouse move 921.457,450.848 finger
+17322.468 mouse move 920.438,450.848 finger
+17328.773 mouse move 919.418,450.848 finger
+17335.751 mouse move 919.418,451.848 finger
+17409.281 wheel 919,452 angle=0,120
+= view rest -445.500 2911.500 1.000000
+17423.291 wheel 919,452 angle=0,120
+= view rest -445.500 2871.500 1.000000
+17437.286 wheel 919,452 angle=0,120
+= view rest -445.500 2831.500 1.000000
+17451.169 mouse move 918.523,451.848 finger
+17468.264 wheel 919,452 angle=0,120
+= view rest -445.500 2791.500 1.000000
+17546.95 mouse move 918.125,451.848 finger
+17552.856 mouse move 917.227,452.746 finger
+17554.772 mouse move 916.207,452.746 finger
+17556.484 mouse move 916.207,453.855 finger
+17557.522 mouse move 914.824,453.855 finger
+17560.695 mouse move 913.453,455.227 finger
+17561.506 mouse move 912.078,455.227 finger
+17564.534 mouse move 910.707,456.598 finger
+17566.513 mouse move 909.613,456.598 finger
+17568.513 mouse move 909.613,457.707 finger
+17569.474 mouse move 908.227,457.707 finger
+17571.49 mouse move 906.727,459.207 finger
+17573.455 mouse move 905.504,459.207 finger
+17575.496 mouse move 904.395,459.207 finger
+17576.461 mouse move 904.395,460.594 finger
+17579.501 mouse move 903.09,460.594 finger
+17580.484 mouse move 903.09,461.898 finger
+17581.444 mouse move 901.426,461.898 finger
+17583.475 mouse move 900.039,461.898 finger
+17584.607 mouse move 900.039,463.285 finger
+17585.444 mouse move 898.375,463.285 finger
+17587.501 mouse move 896.988,463.285 finger
+17588.464 mouse move 896.988,464.668 finger
+17589.428 mouse move 895.324,464.668 finger
+17591.617 mouse move 893.828,466.168 finger
+17593.471 mouse move 892.605,466.168 finger
+17595.478 mouse move 891.496,466.168 finger
+17596.567 mouse move 891.496,467.555 finger
+17597.39 mouse move 889.832,467.555 finger
+17601.027 mouse move 888.449,469.215 finger
+17602.44 mouse move 887.34,469.215 finger
+17603.458 mouse move 887.34,470.598 finger
+17605.447 mouse move 885.957,470.598 finger
+17607.438 mouse move 885.957,471.707 finger
+17608.433 mouse move 884.574,471.707 finger
+17615.482 mouse move 882.227,473.016 finger
+17618.606 mouse move 881.191,474.055 finger
+17621.682 mouse move 880.191,474.055 finger
+17626.883 mouse move 879.191,474.055 finger
+17628.502 mouse move 879.191,475.074 finger
+17633.518 mouse move 878.172,475.074 finger
+17679.885 mouse move 878.172,475.992 finger
+17736.953 mouse move 878.172,475.496 finger
+17743.583 mouse move 879.086,475.496 finger
+17748.652 mouse move 879.086,474.496 finger
+17749.504 mouse move 880.344,474.496 finger
+17753.918 mouse move 881.625,474.496 finger
+17754.657 mouse move 881.625,473.219 finger
+17758.534 mouse move 882.902,473.219 finger
+17761.801 mouse move 882.902,472.219 finger
+17762.498 mouse move 884.207,472.219 finger
+17766.579 mouse move 884.207,470.945 finger
+17767.593 mouse move 885.48,470.945 finger
+17770.649 mouse move 886.789,470.945 finger
+17771.482 mouse move 886.789,469.641 finger
+17774.64 mouse move 888.094,469.641 finger
+17779.766 mouse move 888.094,468.641 finger
+17780.607 mouse move 889.348,468.641 finger
+17786.733 mouse move 890.59,468.641 finger
+17787.488 mouse move 890.59,467.398 finger
+17793.858 mouse move 891.836,467.398 finger
+17795.473 mouse move 891.836,466.379 finger
+17802.483 mouse move 892.852,466.379 finger
+17804.499 mouse move 892.852,465.359 finger
+17813.593 mouse move 893.871,464.34 finger
+17819.512 mouse move 894.871,463.34 finger
+17824.498 mouse move 895.871,463.34 finger
+17825.465 mouse move 895.871,462.09 finger
+17830.698 mouse move 897.125,462.09 finger
+17831.457 mouse move 897.125,460.832 finger
+17834.502 mouse move 898.43,460.832 finger
+17838.47 mouse move 899.43,459.832 finger
+17841.472 mouse move 900.43,459.832 finger
+17843.47 mouse move 900.43,458.805 finger
+17844.479 mouse move 901.809,458.805 finger
+17846.486 mouse move 903.305,457.309 finger
+17849.525 mouse move 904.449,457.309 finger
+17851.487 mouse move 904.449,456.277 finger
+17852.593 mouse move 905.836,456.277 finger
+17854.505 mouse move 907.332,454.777 finger
+17857.637 mouse move 908.477,454.777 finger
+17858.482 mouse move 908.477,453.473 finger
+17860.49 mouse move 909.863,453.473 finger
+17863.476 mouse move 910.895,453.473 finger
+17864.453 mouse move 910.895,452.164 finger
+17865.465 mouse move 912.559,452.164 finger
+17868.505 mouse move 913.867,452.164 finger
+17869.457 mouse move 913.867,450.859 finger
+17871.47 mouse move 915.25,450.859 finger
+17874.514 mouse move 915.25,449.828 finger
+17875.45 mouse move 916.559,449.828 finger
+17877.466 mouse move 917.941,449.828 finger
+17880.495 mouse move 919.035,448.734 finger
+17884.518 mouse move 920.059,447.715 finger
+17886.559 mouse move 921.098,447.715 finger
+17890.476 mouse move 922.113,447.715 finger
+17891.599 mouse move 922.113,446.441 finger
+17893.432 mouse move 923.496,446.441 finger
+17896.474 mouse move 924.59,445.348 finger
+17900.458 mouse move 925.605,445.348 finger
+17902.521 mouse move 926.625,445.348 finger
+17903.438 mouse move 926.625,443.961 finger
+17906.47 mouse move 927.93,443.961 finger
+17909.469 mouse move 928.941,442.945 finger
+17913.455 mouse move 929.957,442.945 finger
+17916.533 mouse move 930.957,442.945 finger
+17917.455 mouse move 930.957,441.645 finger
+17918.569 mouse move 932.617,441.645 finger
+17921.471 mouse move 933.922,441.645 finger
+17925.451 mouse move 934.922,441.645 finger
+17927.436 mouse move 934.922,440.625 finger
+17928.459 mouse move 936.309,440.625 finger
+17930.436 mouse move 937.695,440.625 finger
+17933.456 mouse move 938.723,440.625 finger
+17939.478 mouse move 939.723,439.625 finger
+17940.449 mouse move 940.992,439.625 finger
+17943.467 mouse move 942.301,439.625 finger
+17949.449 mouse move 943.301,439.625 finger
+17951.434 mouse move 944.316,439.625 finger
+17955.477 mouse move 945.336,439.625 finger
+17960.484 mouse move 946.336,439.625 finger
+17966.671 mouse move 946.336,440.625 finger
+17970.486 mouse move 947.336,440.625 finger
+17973.433 mouse move 947.336,441.625 finger
+17978.753 mouse move 947.336,442.625 finger
+17980.445 mouse move 948.355,442.625 finger
+17981.414 mouse move 948.355,444.012 finger
+17984.735 mouse move 948.355,445.316 finger
+17989.592 mouse move 948.355,446.316 finger
+17992.563 mouse move 948.355,447.316 finger
+17995.448 mouse move 948.355,448.316 finger
+17998.472 mouse move 948.355,449.316 finger
+18002.46 mouse move 948.355,450.316 finger
+18004.463 mouse move 948.355,451.336 finger
+18006.612 mouse move 948.355,452.445 finger
+18009.459 mouse move 948.355,453.477 finger
+18012.46 mouse move 948.355,454.477 finger
+18013.429 mouse move 949.66,454.477 finger
+18015.436 mouse move 949.66,455.863 finger
+18017.604 mouse move 949.66,456.973 finger
+18019.423 mouse move 950.77,456.973 finger
+18020.45 mouse move 950.77,458.355 finger
+18023.428 mouse move 950.77,459.66 finger
+18025.462 mouse move 951.801,459.66 finger
+18026.413 mouse move 951.801,461.047 finger
+18028.455 mouse move 953.188,461.047 finger
+18029.448 mouse move 953.188,462.43 finger
+18034.473 mouse move 954.473,463.715 finger
+18036.464 mouse move 954.473,464.734 finger
+18040.612 mouse move 954.473,465.754 finger
+18041.47 mouse move 955.746,465.754 finger
+18044.546 mouse move 955.746,467.059 finger
+18047.536 mouse move 956.746,467.059 finger
+18049.432 mouse move 956.746,468.09 finger
+18056.535 mouse move 957.766,469.109 finger
+18065.845 mouse move 957.766,470.109 finger
+18069.471 mouse move 958.766,470.109 finger
+18082.759 mouse move 959.766,470.109 finger
+18085.721 mouse move 960.766,470.109 finger
+18090.825 mouse move 961.766,470.109 finger
+18093.72 mouse move 962.766,470.109 finger
+18096.458 mouse move 963.781,469.094 finger
+18097.453 mouse move 965.145,469.094 finger
+18100.618 mouse move 966.449,469.094 finger
+18101.421 mouse move 966.449,467.785 finger
+18102.704 mouse move 968.109,467.785 finger
+18104.604 mouse move 969.492,467.785 finger
+18106.682 mouse move 970.602,467.785 finger
+18107.424 mouse move 970.602,466.398 finger
+18108.45 mouse move 972.262,466.398 finger
+18109.428 mouse move 972.262,464.742 finger
+18110.41 mouse move 973.922,464.742 finger
+18111.424 mouse move 975.582,464.742 finger
+18113.452 mouse move 975.582,463.359 finger
+18114.41 mouse move 976.965,463.359 finger
+18115.576 mouse move 978.625,463.359 finger
+18116.453 mouse move 978.625,461.699 finger
+18117.399 mouse move 980.285,461.699 finger
+18118.395 mouse move 982.156,459.828 finger
+18119.413 mouse move 984.156,457.828 finger
+18121.584 mouse move 985.75,457.828 finger
+18122.551 mouse move 985.75,456.445 finger
+18123.392 mouse move 987.41,456.445 finger
+18124.462 mouse move 987.41,454.785 finger
+18125.422 mouse move 989.066,454.785 finger
+18127.579 mouse move 990.563,453.289 finger
+18129.469 mouse move 991.902,451.949 finger
+18130.391 mouse move 993.402,451.949 finger
+18131.399 mouse move 993.402,450.289 finger
+18132.625 mouse move 995.059,450.289 finger
+18133.442 mouse move 995.059,448.633 finger
+18134.428 mouse move 996.719,448.633 finger
+18136.398 mouse move 998.219,447.133 finger
+18138.452 mouse move 999.441,447.133 finger
+18139.434 mouse move 1001.039,445.535 finger
+18141.446 mouse move 1002.637,445.535 finger
+18142.553 mouse move 1002.637,444.152 finger
+18144.395 mouse move 1004.02,444.152 finger
+18146.579 mouse move 1005.242,442.93 finger
+18148.423 mouse move 1006.461,442.93 finger
+18150.569 mouse move 1007.914,440.027 finger
+18153.456 mouse move 1009.285,440.027 finger
+18155.637 mouse move 1010.316,440.027 finger
+18157.417 mouse move 1010.316,438.918 finger
+18158.427 mouse move 1011.703,438.918 finger
+18160.428 mouse move 1013.199,437.418 finger
+18163.643 mouse move 1014.344,437.418 finger
+18165.411 mouse move 1015.375,437.418 finger
+18168.549 mouse move 1016.406,437.418 finger
+18169.417 mouse move 1016.406,436.113 finger
+18172.463 mouse move 1017.711,436.113 finger
+18175.444 mouse move 1018.711,436.113 finger
+18181.463 mouse move 1019.711,436.113 finger
+18182.462 mouse move 1019.711,434.867 finger
+18192.457 mouse move 1020.934,434.867 finger
+18329.002 mouse move 1020.148,434.867 finger
+18329.521 mouse move 1020.148,435.953 finger
+18349.972 mouse move 1020.148,437.125 finger
+18364.585 mouse move 1020.148,438.008 finger
+18381.844 mouse move 1020.148,438.934 finger
+18387.889 mouse move 1019.164,438.934 finger
+18391.871 mouse move 1019.164,439.934 finger
+18400.884 mouse move 1019.164,440.934 finger
+18407.96 mouse move 1019.164,441.934 finger
+18409.506 mouse move 1018.148,441.934 finger
+18415.541 mouse move 1018.148,442.953 finger
+18421.499 mouse move 1018.148,443.953 finger
+18426.78 mouse move 1017.148,443.953 finger
+18432.801 mouse move 1017.148,444.953 finger
+18440.848 mouse move 1017.148,445.953 finger
+18445.895 mouse move 1016.148,445.953 finger
+18453.838 mouse move 1016.148,446.953 finger
+18467.83 mouse move 1016.148,447.953 finger
+18484.857 mouse move 1016.148,448.902 finger
+18499.901 mouse move 1016.148,449.828 finger
+18516.92 mouse move 1016.148,450.758 finger
+18528.816 mouse move 1016.148,451.738 finger
+18537.894 mouse move 1016.148,452.738 finger
+18540.745 mouse move 1015.148,452.738 finger
+18544.898 key press key=16777249 mod=67108864
+18544.917 mouse move 1015.148,453.738 mod=67108864 finger
+18550.789 mouse move 1015.148,454.738 mod=67108864 finger
+18555.794 mouse move 1015.148,455.738 mod=67108864 finger
+18560.832 mouse move 1015.148,456.738 mod=67108864 finger
+18564.729 mouse move 1015.148,457.738 mod=67108864 finger
+18567.805 mouse move 1014.148,457.738 mod=67108864 finger
+18569.471 mouse move 1014.148,458.77 mod=67108864 finger
+18574.876 mouse move 1014.148,459.785 mod=67108864 finger
+18579.806 mouse move 1014.148,460.785 mod=67108864 finger
+18584.514 mouse move 1014.148,461.785 mod=67108864 finger
+18585.775 mouse move 1012.891,461.785 mod=67108864 finger
+18591.58 mouse move 1012.891,463.031 mod=67108864 finger
+18595.853 mouse move 1012.891,464.031 mod=67108864 finger
+18603.91 mouse move 1012.891,465.031 mod=67108864 finger
+18608.8 mouse move 1012.891,466.031 mod=67108864 finger
+18615.842 mouse move 1012.891,467.031 mod=67108864 finger
+18617.465 mouse move 1011.871,467.031 mod=67108864 finger
+18623.462 mouse move 1011.871,468.051 mod=67108864 finger
+18630.764 mouse move 1011.871,469.051 mod=67108864 finger
+18635.851 mouse move 1011.871,470.051 mod=67108864 finger
+18640.761 mouse move 1011.871,471.051 mod=67108864 finger
+18646.76 mouse move 1011.871,472.051 mod=67108864 finger
+18650.747 mouse move 1011.871,473.051 mod=67108864 finger
+18651.717 mouse move 1010.598,473.051 mod=67108864 finger
+18653.451 mouse move 1010.598,474.434 mod=67108864 finger
+18656.807 mouse move 1010.598,475.465 mod=67108864 finger
+18659.501 mouse move 1010.598,476.465 mod=67108864 finger
+18662.458 mouse move 1010.598,477.465 mod=67108864 finger
+18665.608 mouse move 1010.598,478.465 mod=67108864 finger
+18667.711 mouse move 1010.598,479.496 mod=67108864 finger
+18669.582 mouse move 1010.598,480.605 mod=67108864 finger
+18673.449 mouse move 1009.559,481.645 mod=67108864 finger
+18674.445 mouse move 1009.559,482.961 mod=67108864 finger
+18677.451 mouse move 1009.559,484.27 mod=67108864 finger
+18679.46 mouse move 1009.559,485.297 mod=67108864 finger
+18683.625 mouse move 1009.559,486.316 mod=67108864 finger
+18685.442 mouse move 1009.559,487.336 mod=67108864 finger
+18688.459 mouse move 1009.559,488.367 mod=67108864 finger
+18690.473 mouse move 1009.559,489.398 mod=67108864 finger
+18694.552 mouse move 1009.559,490.414 mod=67108864 finger
+18698.479 mouse move 1009.559,491.414 mod=67108864 finger
+18700.492 mouse move 1009.559,492.434 mod=67108864 finger
+18703.509 mouse move 1009.559,493.465 mod=67108864 finger
+18708.476 mouse move 1009.559,494.465 mod=67108864 finger
+18711.483 mouse move 1009.559,495.465 mod=67108864 finger
+18715.48 mouse move 1009.559,496.465 mod=67108864 finger
+18720.468 mouse move 1009.559,497.465 mod=67108864 finger
+18725.466 mouse move 1009.559,498.465 mod=67108864 finger
+18730.487 mouse move 1009.559,499.465 mod=67108864 finger
+18735.475 mouse move 1009.559,500.465 mod=67108864 finger
+18739.476 mouse move 1008.559,500.465 mod=67108864 finger
+18741.484 mouse move 1008.559,501.48 mod=67108864 finger
+18747.479 mouse move 1008.559,502.5 mod=67108864 finger
+18751.483 mouse move 1008.559,503.5 mod=67108864 finger
+18757.483 mouse move 1008.559,504.5 mod=67108864 finger
+18761.595 mouse move 1007.559,504.5 mod=67108864 finger
+18766.551 mouse move 1007.559,505.5 mod=67108864 finger
+18771.505 mouse move 1007.559,506.5 mod=67108864 finger
+18775.492 mouse move 1007.559,507.5 mod=67108864 finger
+18780.64 mouse move 1007.559,508.5 mod=67108864 finger
+18783.527 mouse move 1007.559,509.5 mod=67108864 finger
+18788.496 mouse move 1007.559,510.5 mod=67108864 finger
+18793.566 mouse move 1007.559,511.5 mod=67108864 finger
+18796.471 mouse move 1007.559,512.5 mod=67108864 finger
+18800.481 mouse move 1007.559,513.5 mod=67108864 finger
+18804.49 mouse move 1007.559,514.5 mod=67108864 finger
+18808.493 mouse move 1007.559,515.5 mod=67108864 finger
+18812.491 mouse move 1007.559,516.5 mod=67108864 finger
+18818.611 mouse move 1007.559,517.5 mod=67108864 finger
+18825.495 mouse move 1007.559,518.5 mod=67108864 finger
+18831.749 mouse move 1007.559,519.5 mod=67108864 finger
+18841.521 mouse move 1007.559,520.5 mod=67108864 finger
+18902.323 wheel 1008,521 angle=0,120 mod=67108864
+= view zoom -353.864 2838.864 1.100000
+18932.341 wheel 1008,521 angle=0,120 mod=67108864
+= view zoom -270.558 2881.921 1.210000
+18959.358 wheel 1008,521 angle=0,120 mod=67108864
+= view zoom -194.825 2921.065 1.331000
+19014.319 wheel 1008,521 angle=0,120 mod=67108864
+= view zoom -125.978 2956.650 1.464100
+19074.337 wheel 1008,521 angle=0,120 mod=67108864
+= view zoom -63.389 2989.000 1.610510
+19386.508 wheel 1008,521 angle=0,-120 mod=67108864
+= view zoom -125.978 2956.650 1.464100
+19416.391 wheel 1008,521 angle=0,-120 mod=67108864
+= view zoom -194.825 2921.065 1.331000
+19451.412 wheel 1008,521 angle=0,-120 mod=67108864
+= view zoom -270.558 2881.921 1.210000
+19491.427 wheel 1008,521 angle=0,-120 mod=67108864
+= view zoom -353.864 2838.864 1.100000
+19516.581 mouse move 1007.559,521.258 mod=67108864 finger
+19523.81 mouse move 1007.559,522.145 mod=67108864 finger
+19535.818 mouse move 1006.559,522.145 mod=67108864 finger
+19541.57 mouse move 1006.559,523.145 mod=67108864 finger
+19558.85 mouse move 1006.559,524.125 mod=67108864 finger
+19870.415 wheel 1007,524 angle=0,120 mod=67108864
+= view zoom -269.731 2879.442 1.210000
+19896.304 wheel 1007,524 angle=0,120 mod=67108864
+= view zoom -194.074 2918.811 1.331000
+19926.366 wheel 1007,524 angle=0,120 mod=67108864
+= view zoom -125.295 2954.601 1.464100
+19971.371 wheel 1007,524 angle=0,120 mod=67108864
+= view zoom -62.768 2987.137 1.610510
+20075.443 wheel 1007,524 angle=0,120 mod=67108864
+= view zoom -5.925 3016.716 1.771561
+20226.426 wheel 1007,524 angle=0,-120 mod=67108864
+= view zoom -62.768 2987.137 1.610510
+20267.377 wheel 1007,524 angle=0,-120 mod=67108864
+= view zoom -125.295 2954.601 1.464100
+20291.362 wheel 1007,524 angle=0,-120 mod=67108864
+= view zoom -194.074 2918.811 1.331000
+20297.147 mouse move 1006.559,524.727 mod=67108864 finger
+20307.496 mouse move 1006.559,525.406 mod=67108864 finger
+20310.581 mouse move 1006.559,526.406 mod=67108864 finger
+20316.453 mouse move 1006.559,527.406 mod=67108864 finger
+20325.252 wheel 1007,527 angle=0,-120 mod=67108864
+= view zoom -269.731 2876.963 1.210000
+20337.642 mouse move 1006.559,528.367 mod=67108864 finger
+20344.587 mouse move 1006.559,529.332 mod=67108864 finger
+20360.323 wheel 1007,529 angle=0,-120 mod=67108864
+= view zoom -352.955 2831.591 1.100000
+20372.904 mouse move 1006.559,530.273 mod=67108864 finger
+20388.919 mouse move 1006.559,531.066 mod=67108864 finger
+20396.686 mouse move 1006.559,532.051 mod=67108864 finger
+20471.108 mouse move 1007.461,532.051 mod=67108864 finger
+20472.415 mouse move 1007.461,532.977 mod=67108864 finger
+20473.392 mouse move 1008.844,532.977 mod=67108864 finger
+20475.518 mouse move 1010.227,532.977 mod=67108864 finger
+20476.378 mouse move 1011.824,534.574 mod=67108864 finger
+20479.706 mouse move 1013.418,534.574 mod=67108864 finger
+20480.381 mouse move 1014.527,534.574 mod=67108864 finger
+20481.372 mouse move 1015.91,534.574 mod=67108864 finger
+20482.398 mouse move 1015.91,536.23 mod=67108864 finger
+20483.39 mouse move 1017.57,536.23 mod=67108864 finger
+20485.41 mouse move 1021.02,537.957 mod=67108864 finger
+20487.42 mouse move 1022.582,539.52 mod=67108864 finger
+20488.411 mouse move 1024.082,539.52 mod=67108864 finger
+20489.523 mouse move 1025.738,539.52 mod=67108864 finger
+20490.373 mouse move 1027.609,541.387 mod=67108864 finger
+20492.397 mouse move 1029.316,543.094 mod=67108864 finger
+20494.5 mouse move 1030.652,544.434 mod=67108864 finger
+20495.419 mouse move 1032.152,544.434 mod=67108864 finger
+20496.344 mouse move 1034.016,546.297 mod=67108864 finger
+20497.391 mouse move 1036.016,548.297 mod=67108864 finger
+20499.361 mouse move 1037.727,550.008 mod=67108864 finger
+20500.363 mouse move 1039.219,550.008 mod=67108864 finger
+20501.366 mouse move 1041.086,551.871 mod=67108864 finger
+20502.355 mouse move 1041.086,553.742 mod=67108864 finger
+20503.344 mouse move 1042.957,555.613 mod=67108864 finger
+20505.397 mouse move 1044.664,557.32 mod=67108864 finger
+20506.375 mouse move 1044.664,558.816 mod=67108864 finger
+20507.366 mouse move 1044.664,560.48 mod=67108864 finger
+20508.507 mouse move 1046.324,560.48 mod=67108864 finger
+20510.359 mouse move 1046.324,561.863 mod=67108864 finger
+20511.342 mouse move 1046.324,563.246 mod=67108864 finger
+20513.521 mouse move 1046.324,564.633 mod=67108864 finger
+20515.394 mouse move 1046.324,565.738 mod=67108864 finger
+20517.423 mouse move 1046.324,566.848 mod=67108864 finger
+20518.72 mouse move 1046.324,568.234 mod=67108864 finger
+20520.478 mouse move 1046.324,571.555 mod=67108864 finger
+20521.429 mouse move 1048.199,573.426 mod=67108864 finger
+20522.553 mouse move 1048.199,575.297 mod=67108864 finger
+20523.423 mouse move 1048.199,576.957 mod=67108864 finger
+20524.509 mouse move 1048.199,580.844 mod=67108864 finger
+20525.565 mouse move 1050.199,582.844 mod=67108864 finger
+20526.423 mouse move 1050.199,586.844 mod=67108864 finger
+20527.413 mouse move 1050.199,592.844 mod=67108864 finger
+20528.4 mouse move 1052.199,598.844 mod=67108864 finger
+20529.415 mouse move 1052.199,602.844 mod=67108864 finger
+20530.376 mouse move 1054.199,606.844 mod=67108864 finger
+20531.491 mouse move 1054.199,610.844 mod=67108864 finger
+20532.357 mouse move 1056.199,616.844 mod=67108864 finger
+20533.398 mouse move 1056.199,620.844 mod=67108864 finger
+20534.363 mouse move 1056.199,626.844 mod=67108864 finger
+20535.36 mouse move 1058.199,632.844 mod=67108864 finger
+20536.35 mouse move 1058.199,638.844 mod=67108864 finger
+20537.366 mouse move 1060.199,642.844 mod=67108864 finger
+20538.363 mouse move 1060.199,656.844 mod=67108864 finger
+20539.423 mouse move 1062.199,662.844 mod=67108864 finger
+20540.501 mouse move 1062.199,668.844 mod=67108864 finger
+20541.392 mouse move 1062.199,674.844 mod=67108864 finger
+20542.359 mouse move 1062.199,682.844 mod=67108864 finger
+20543.367 mouse move 1062.199,688.844 mod=67108864 finger
+20544.36 mouse move 1064.199,696.844 mod=67108864 finger
+20545.359 mouse move 1064.199,702.844 mod=67108864 finger
+20546.39 mouse move 1064.199,710.844 mod=67108864 finger
+20547.359 mouse move 1064.199,716.844 mod=67108864 finger
+20548.349 mouse move 1064.199,722.844 mod=67108864 finger
+20549.41 mouse move 1064.199,736.844 mod=67108864 finger
+20550.366 mouse move 1064.199,740.844 mod=67108864 finger
+20551.357 mouse move 1064.199,746.844 mod=67108864 finger
+20552.492 mouse move 1064.199,752.844 mod=67108864 finger
+20553.373 mouse move 1064.199,758.844 mod=67108864 finger
+20554.387 mouse move 1064.199,762.844 mod=67108864 finger
+20555.355 mouse move 1064.199,768.844 mod=67108864 finger
+20556.352 mouse move 1064.199,772.844 mod=67108864 finger
+20557.373 mouse move 1064.199,776.844 mod=67108864 finger
+20558.381 mouse move 1064.199,780.844 mod=67108864 finger
+20559.363 mouse move 1064.199,788.844 mod=67108864 finger
+20560.479 mouse move 1064.199,792.844 mod=67108864 finger
+20561.38 mouse move 1064.199,794.785 mod=67108864 finger
+20562.368 mouse move 1064.199,798.672 mod=67108864 finger
+20563.358 mouse move 1064.199,800.613 mod=67108864 finger
+20564.35 mouse move 1064.199,804.5 mod=67108864 finger
+20565.363 mouse move 1064.199,806.441 mod=67108864 finger
+20566.385 mouse move 1064.199,808.102 mod=67108864 finger
+20567.483 mouse move 1064.199,809.758 mod=67108864 finger
+20568.471 mouse move 1064.199,811.418 mod=67108864 finger
+20569.357 mouse move 1064.199,813.074 mod=67108864 finger
+20570.347 mouse move 1064.199,814.738 mod=67108864 finger
+20571.372 mouse move 1064.199,816.398 mod=67108864 finger
+20572.483 mouse move 1064.199,818.059 mod=67108864 finger
+20574.39 mouse move 1064.199,819.438 mod=67108864 finger
+20576.383 mouse move 1064.199,820.547 mod=67108864 finger
+20579.399 mouse move 1064.199,821.578 mod=67108864 finger
+20673.424 key release key=16777249
+= view rest -352.955 2831.591 1.100000
+26669.921 mouse move 1059.332,810.93 finger
+26676.64 mouse move 1055.875,799.18 finger
+26683.781 mouse move 1054.465,790 finger
+26690.856 mouse move 1055.141,782.535 finger
+26697.641 mouse move 1057.18,776.426 finger
+26704.675 mouse move 1060.234,771.332 finger
+26712.187 mouse move 1064.645,766.242 finger
+26719.391 mouse move 1071.094,760.813 finger
+26725.888 mouse move 1081.391,753.711 finger
+26733.365 mouse move 1095.688,744.313 finger
+26740.112 mouse move 1110.215,736.43 finger
+26747.139 mouse move 1125.469,729.008 finger
+26754.301 mouse move 1139.719,722.492 finger
+26761.369 mouse move 1152.605,716.246 finger
+26768.382 mouse move 1164.25,710.984 finger
+26775.513 mouse move 1175.727,705.063 finger
+26782.638 mouse move 1187.328,698.699 finger
+26789.682 mouse move 1198.609,691.555 finger
+26797.004 mouse move 1210.371,684.348 finger
+26804.185 mouse move 1223.863,675.617 finger
+26811.25 mouse move 1238.332,666.938 finger
+26817.963 mouse move 1253.316,658.609 finger
+26825.038 mouse move 1267.898,649.863 finger
+26832.5 mouse move 1282.816,641.988 finger
+26839.303 mouse move 1298.191,634.512 finger
+26846.19 mouse move 1314.258,626.477 finger
+26853.325 mouse move 1330.617,617.863 finger
+26860.417 mouse move 1348.156,609.535 finger
+26867.493 mouse move 1365.934,601.09 finger
+26874.87 mouse move 1383.793,592.16 finger
+26881.725 mouse move 1402.977,583.027 finger
+26888.779 mouse move 1423.344,572.605 finger
+26895.85 mouse move 1444.695,562.414 finger
+26902.918 mouse move 1468.305,551.867 finger
+26909.977 mouse move 1492.715,540.438 finger
+26917.131 mouse move 1516.844,527.324 finger
+26924.262 mouse move 1540.727,512.465 finger
+26931.257 mouse move 1561.176,498.152 finger
+26938.307 mouse move 1577.469,485.582 finger
+26945.644 mouse move 1589.609,475.117 finger
+26952.587 mouse move 1598.805,465.539 finger
+26959.674 mouse move 1606.391,457.23 finger
+26966.767 mouse move 1611.852,450.402 finger
+26973.746 mouse move 1615.926,444.973 finger
+26980.795 mouse move 1619.32,440.223 finger
+26987.939 mouse move 1622.035,435.809 finger
+26995.056 mouse move 1624.41,431.395 finger
+27002.143 mouse move 1627.125,426.305 finger
+27009.14 mouse move 1630.18,420.195 finger
+27016.259 mouse move 1634.254,413.746 finger
+27023.357 mouse move 1635.949,411.031 finger
+27264.372 mouse move 1633.574,404.582 finger
+27271.363 mouse move 1629.91,386.633 finger
+27278.495 mouse move 1625.969,316.426 finger
+27285.927 mouse move 1630.27,228.203 finger
+27292.891 mouse move 1641.484,143.594 finger
+27299.975 mouse move 1655.637,62.727 finger
+28267.313 notice end
+= view rest -352.955 2831.591 1.100000

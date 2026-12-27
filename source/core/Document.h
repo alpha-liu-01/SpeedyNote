@@ -17,6 +17,7 @@
 
 #include "ContainerFile.h"
 #include "DocumentListener.h"
+#include "NewId.h"
 #include "Page.h"
 #include "NotebookIndex.h"
 #include "TileReach.h"
@@ -31,7 +32,6 @@
 #include <QDateTime>
 #include <QDeadlineTimer>
 #include <QColor>
-#include <QUuid>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -110,7 +110,7 @@ struct LayerDefinition {
         
         // Generate UUID if missing (for backwards compatibility)
         if (def.id.isEmpty()) {
-            def.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            def.id = NewId::make();
         }
         return def;
     }
@@ -2243,7 +2243,7 @@ private:
     /// Per-instance session id used to tag OCR requests so asynchronous
     /// results can be routed back to the exact Document that queued them.
     /// Generated on construction, never persisted.
-    QString m_sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QString m_sessionId = NewId::make();
 
     // ===== Objects that reach into other tiles =====
     void updateReach() const;
@@ -2391,6 +2391,12 @@ private:
     QMap<QString, QJsonObject> m_goneTiles;
     QMap<QString, QJsonObject> m_goneLayers;
     static void noteDeleted(QMap<QString, QJsonObject>& gone, const QString& id);
+    /// Of pages and tiles that went away since the notebook was opened: if they come
+    /// back, by undo or as somebody draws there again, what was in their file still
+    /// tells which ids are gone.
+    QHash<QString, Page::FileState> m_statesOfGone;
+    void keepState(const QString& key, const Page& page);
+    void giveStateBack(const QString& key, Page& page);
     void noteLayerDeleted(int index, const QString& into = QString());
     
     bool m_oldFormat = false;

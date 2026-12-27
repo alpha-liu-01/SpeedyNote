@@ -87,12 +87,40 @@ int layerIndexOf(const UndoAction& action, const StrokeSegment& segment)
     return segment.layerIndex >= 0 ? segment.layerIndex : action.layerIndex;
 }
 
+/// That layer, wherever it is by now. If it is gone, the one in its place.
+VectorLayer* layerOf(Page* container, const UndoAction& action, const StrokeSegment& segment)
+{
+    for (int i = 0; i < container->layerCount(); ++i) {
+        if (container->layer(i)->id == segment.layerId) {
+            return container->layer(i);
+        }
+    }
+    return container->layer(qBound(0, layerIndexOf(action, segment), container->layerCount() - 1));
+}
+
+/// The layer that has the stroke: another one if layers were merged since.
+VectorLayer* layerWith(Page* container, const UndoAction& action, const StrokeSegment& segment)
+{
+    const auto has = [&segment](const VectorLayer* layer) {
+        return layer
+               && std::any_of(layer->strokes().cbegin(), layer->strokes().cend(),
+                              [&segment](const VectorStroke& s) { return s.id == segment.stroke.id; });
+    };
+    VectorLayer* expected = layerOf(container, action, segment);
+    for (int i = 0; i < container->layerCount() && !has(expected); ++i) {
+        if (has(container->layer(i))) {
+            return container->layer(i);
+        }
+    }
+    return expected;
+}
+
 void takeStrokes(Document* doc, const UndoAction& action, const QVector<StrokeSegment>& segments)
 {
     for (const StrokeSegment& segment : segments) {
         Page* container = containerOf(doc, segment, false);
         if (!container) continue;
-        if (VectorLayer* layer = container->layer(layerIndexOf(action, segment))) {
+        if (VectorLayer* layer = layerWith(container, action, segment)) {
             layer->removeStroke(segment.stroke.id);
         }
         markChanged(doc, segment);
@@ -111,11 +139,7 @@ void putStrokes(Document* doc, const UndoAction& action, QVector<StrokeSegment> 
     for (const StrokeSegment& segment : std::as_const(segments)) {
         Page* container = containerOf(doc, segment, true);
         if (!container) continue;
-        const int layerIndex = layerIndexOf(action, segment);
-        while (container->layerCount() <= layerIndex) {
-            container->addLayer(QStringLiteral("Layer %1").arg(container->layerCount() + 1));
-        }
-        if (VectorLayer* layer = container->layer(layerIndex)) {
+        if (VectorLayer* layer = layerOf(container, action, segment)) {
             if (segment.zIndex >= 0) {
                 layer->insertStroke(segment.zIndex, segment.stroke);
             } else {
@@ -130,7 +154,7 @@ void recolorStrokes(Document* doc, const UndoAction& action, bool back)
 {
     for (const StrokeSegment& segment : action.segments) {
         Page* container = containerOf(doc, segment, false);
-        VectorLayer* layer = container ? container->layer(action.layerIndex) : nullptr;
+        VectorLayer* layer = container ? layerWith(container, action, segment) : nullptr;
         if (!layer) continue;
         for (VectorStroke& stroke : layer->strokes()) {
             if (stroke.id == segment.stroke.id) {
@@ -268,6 +292,17 @@ void DocumentSession::push(UndoAction action)
         forEachPage(action, [this](int index, QString& uuid) {
             uuid = index >= 0 ? m_document->pageUuidAt(index) : QString();
         });
+    }
+    for (auto* segments : {&action.segments, &action.removedSegments, &action.addedSegments}) {
+        for (StrokeSegment& segment : *segments) {
+            const int index = layerIndexOf(action, segment);
+            if (m_document->isEdgeless()) {
+                const auto& layers = m_document->edgelessLayers();
+                segment.layerId = index < int(layers.size()) ? layers[size_t(index)].id : QString();
+            } else if (const Page* page = containerOf(m_document, segment, false)) {
+                segment.layerId = index < page->layerCount() ? page->layer(index)->id : QString();
+            }
+        }
     }
     m_undoStack.push(std::move(action));
     trimHistory();

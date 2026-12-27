@@ -10,6 +10,7 @@
 
 #include "LinkController.h"
 
+#include "../../core/NewId.h"
 #include "ObjectGeometry.h"
 #include "ObjectSelectController.h"
 #include "../InputRouter.h"
@@ -31,7 +32,6 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QUrl>
-#include <QUuid>
 #include <QWidget>
 
 LinkController::LinkController(ViewportServices& services, ObjectHost& host,
@@ -731,7 +731,7 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
     }
     
     // Generate note ID
-    QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QString noteId = NewId::make();
     
     // Create note with default title from LinkObject description
     MarkdownNote note;

@@ -13,6 +13,7 @@
 // It calls back to DocumentViewport's deferred gesture APIs for smooth rendering.
 // ============================================================================
 
+#include "../viewport/InputSystem.h"
 #include "../viewport/PanMomentum.h"
 #include "ToolType.h"
 
@@ -21,10 +22,8 @@
 #include <QVector>
 #include <QSet>
 #include <QHash>
-#include <QElapsedTimer>
 
 // Forward declarations
-class QTouchEvent;
 class DocumentViewport;
 
 /**
@@ -49,10 +48,9 @@ public:
     
     /**
      * @brief Handle a touch event.
-     * @param event The touch event to process.
-     * @return True if event was handled, false otherwise.
+     * @return True if it was handled: always, unless touch is disabled.
      */
-    bool handleTouchEvent(QTouchEvent* event);
+    bool handleTouch(const TouchFrame& frame);
     
     /**
      * @brief Reset all gesture state.
@@ -123,7 +121,7 @@ private:
     static constexpr qint64 STALE_TIMEOUT_MS = 500; ///< Remove ID if not seen for this many milliseconds
     
     // ===== 3-Finger Tap Detection =====
-    QElapsedTimer m_threeFingerTimer;        ///< Timer for 3-finger tap detection
+    qint64 m_threeFingerSince = 0;           ///< When the third finger came (ms)
     bool m_threeFingerTimerActive = false;   ///< Whether 3-finger timer is running
     static constexpr qint64 TAP_MAX_DURATION_MS = 300;  ///< Max duration for tap detection
     
@@ -146,7 +144,6 @@ private:
      */
     void on3FingerTap();
     
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     /**
      * @brief Handle 2-finger gesture using native platform positions.
      * 
@@ -155,11 +152,9 @@ private:
      * Android: positions via JNI from SpeedyNoteActivity.
      * iOS: positions via IOSTouchTracker gesture recognizer.
      * 
-     * @param event The touch event (for accepting)
      * @param pos1 Native position of first finger (widget-local coords)
      * @param pos2 Native position of second finger (widget-local coords)
      * @return true (always handles the event)
      */
-    bool handleTwoFingerGestureNative(QTouchEvent* event, QPointF pos1, QPointF pos2);
-#endif
+    bool handleTwoFingerGestureNative(QPointF pos1, QPointF pos2);
 };

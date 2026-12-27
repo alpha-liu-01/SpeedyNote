@@ -10,6 +10,7 @@
 
 #include "LassoController.h"
 
+#include "../../core/NewId.h"
 #include "SelectionHandles.h"
 #include "StrokeTiles.h"
 #include "../InputRouter.h"
@@ -19,7 +20,6 @@
 #include "../../core/Page.h"
 #include "../../layers/VectorLayer.h"
 
-#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -265,7 +265,7 @@ void LassoController::copy()
         VectorStroke transformedStroke = stroke;
         transformStrokePoints(transformedStroke, transform);
         // Give new ID to avoid conflicts when pasting
-        transformedStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        transformedStroke.id = NewId::make();
         s_clipboard.strokes.append(transformedStroke);
     }
     
@@ -353,7 +353,7 @@ void LassoController::paste()
             for (StrokePoint& pt : pastedStroke.points)
                 pt.pos += offset;
             pastedStroke.updateBoundingBox();
-            pastedStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            pastedStroke.id = NewId::make();
             layer->addStroke(pastedStroke);
 
             UndoAction::StrokeSegment seg;
@@ -1247,7 +1247,7 @@ void LassoController::applySelectionTransform()
         for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             VectorStroke transformedStroke = stroke;
             transformStrokePoints(transformedStroke, transform);
-            transformedStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            transformedStroke.id = NewId::make();
             transformedStroke.updateBoundingBox();
 
             // Determine destination page by stroke centre in document coords

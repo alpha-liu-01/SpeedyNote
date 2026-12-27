@@ -8,6 +8,7 @@
 // No widget functionality - rendering is done by the Viewport.
 // ============================================================================
 
+#include "../core/NewId.h"
 #include "../strokes/StrokeOutline.h"
 #include "../strokes/VectorStroke.h"
 
@@ -15,7 +16,6 @@
 #include <QVector>
 #include <QJsonObject>
 #include <QJsonArray>
-#include <QUuid>
 #include <QPainter>
 #include <QPolygonF>
 #include <QPixmap>
@@ -48,7 +48,7 @@ public:
      * Creates a layer with a unique ID.
      */
     VectorLayer() {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
     
     /**
@@ -56,7 +56,7 @@ public:
      * @param layerName The display name for this layer.
      */
     explicit VectorLayer(const QString& layerName) : name(layerName) {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
     
     // ===== Stroke Management =====
@@ -360,7 +360,7 @@ public:
         
         // Generate UUID if missing (for backwards compatibility)
         if (layer.id.isEmpty()) {
-            layer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            layer.id = NewId::make();
         }
         
         QJsonArray strokesArray = obj["strokes"].toArray();

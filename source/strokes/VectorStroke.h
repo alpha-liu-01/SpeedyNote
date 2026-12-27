@@ -7,6 +7,7 @@
 // Extracted from VectorCanvas.h for modularity
 // ============================================================================
 
+#include "../core/NewId.h"
 #include "StrokeJoints.h"
 #include "StrokePoint.h"
 #include "../core/UnknownFields.h"
@@ -21,7 +22,6 @@
 #include <QLineF>
 #include <QPair>
 #include <QPolygonF>
-#include <QUuid>
 
 #include <cmath>
 
@@ -422,7 +422,7 @@ struct VectorStroke {
         fragments.reserve(runs.size());
         for (const QVector<Piece>& run : runs) {
             VectorStroke fragment = *this;
-            fragment.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            fragment.id = NewId::make();
             fragment.points.clear();
             // What is left of the points across a joint still leads to the piece
             // behind it, which was cut in the same place.
@@ -557,7 +557,7 @@ struct VectorStroke {
         
         // Generate UUID if missing (for backwards compatibility)
         if (stroke.id.isEmpty()) {
-            stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            stroke.id = NewId::make();
         }
         
         if (const int list = points.toInt(-1); lists && list >= 0 && list < lists->size()) {

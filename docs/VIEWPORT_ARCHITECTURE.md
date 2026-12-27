@@ -113,6 +113,8 @@ makes a viewport row grow with the page count is a regression.
 | `--test-tool-controllers` | Sequence ownership, command routing, overlay order, each controller's wiring |
 | `--test-viewport-camera`, `--test-input-router`, `--test-canvas-scene`, `--test-object-locator` | One component each |
 | `--test-viewport-unit` | The viewport as a whole, driven by synthetic pointer events |
+| `--test-input-recordings` | Gestures recorded on real devices do what they did before (`tests/input/`) |
+| `--test-random-edits` | Notebooks changed at random by two devices, through the tools; each can be repeated by its number |
 
 Run them with `QT_QPA_PLATFORM=offscreen ./speedynote --test-<name>`, once more
 with `QT_SCALE_FACTOR=2`. Tests reach private state as `friend`s of the

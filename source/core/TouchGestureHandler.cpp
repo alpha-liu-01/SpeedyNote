@@ -1,122 +1,13 @@
 #include "TouchGestureHandler.h"
 #include "DocumentViewport.h"
-#include <QTouchEvent>
-#include "../compat/qt_compat.h"  // SN_TouchPoint, SN_TOUCH_POINTS, SN_TP_* shims
 #include <QLineF>
-#include <QDateTime>
 #include <QDebug>
 #include <cmath>  // For std::abs
 
-#ifdef Q_OS_ANDROID
-#include <QJniObject>
-#include <QJniEnvironment>
-
-// ===== Native Android Touch Query Functions (JNI) =====
-// These functions query the Java side for ground-truth touch state.
-// Qt's touch event layer can become corrupted after sleep/wake on Android,
-// so we use native Android touch tracking as verification.
-
-namespace {
-
-/**
- * Query native Android touch count.
- * @return Number of fingers currently touching, or -1 if JNI call fails.
- */
-int getNativeTouchCount()
-{
-    jint result = QJniObject::callStaticMethod<jint>(
-        "org/speedynote/app/SpeedyNoteActivity",
-        "getNativeTouchCount", "()I");
-    return static_cast<int>(result);
-}
-
-/**
- * Query time since last native touch event.
- * @return Milliseconds since last touch, or -1 if JNI call fails.
- */
-qint64 getTimeSinceLastNativeTouch()
-{
-    jlong result = QJniObject::callStaticMethod<jlong>(
-        "org/speedynote/app/SpeedyNoteActivity",
-        "getTimeSinceLastTouch", "()J");
-    return static_cast<qint64>(result);
-}
-
-/**
- * Query native touch positions for first 2 touch points.
- * @param pos1 Output: position of first touch point
- * @param pos2 Output: position of second touch point
- * @return true if positions retrieved successfully, false on JNI error
- */
-bool getNativeTouchPositions(QPointF& pos1, QPointF& pos2)
-{
-    QJniEnvironment env;
-    jclass activityClass = env->FindClass("org/speedynote/app/SpeedyNoteActivity");
-    if (!activityClass) return false;
-    
-    jmethodID method = env->GetStaticMethodID(activityClass, "getNativeTouchPositions", "()[F");
-    if (!method) {
-        env->DeleteLocalRef(activityClass);
-        return false;
-    }
-    
-    jfloatArray result = (jfloatArray)env->CallStaticObjectMethod(activityClass, method);
-    env->DeleteLocalRef(activityClass);  // No longer needed
-    
-    if (!result) return false;
-    
-    // Verify array has expected size (4 elements: x1, y1, x2, y2)
-    jsize arrayLen = env->GetArrayLength(result);
-    if (arrayLen < 4) {
-        env->DeleteLocalRef(result);
-        return false;
-    }
-    
-    jfloat* positions = env->GetFloatArrayElements(result, nullptr);
-    if (!positions) {
-        env->DeleteLocalRef(result);
-        return false;
-    }
-    
-    pos1 = QPointF(positions[0], positions[1]);
-    pos2 = QPointF(positions[2], positions[3]);
-    
-    env->ReleaseFloatArrayElements(result, positions, JNI_ABORT);  // JNI_ABORT: don't copy back
-    env->DeleteLocalRef(result);  // Clean up local reference
-    return true;
-}
-
-}  // anonymous namespace
-#endif  // Q_OS_ANDROID
-
-#ifdef Q_OS_IOS
-#include "../ios/IOSTouchTracker.h"
-
-namespace {
-
-int getNativeTouchCount()
-{
-    return IOSTouchTracker::getNativeTouchCount();
-}
-
-qint64 getTimeSinceLastNativeTouch()
-{
-    return IOSTouchTracker::getTimeSinceLastTouch();
-}
-
-bool getNativeTouchPositions(QPointF& pos1, QPointF& pos2)
-{
-    return IOSTouchTracker::getNativeTouchPositions(pos1, pos2);
-}
-
-}  // anonymous namespace
-#endif  // Q_OS_IOS
-
 /// When the finger was there, in ms. Only differences count.
-static qint64 eventTime(const QTouchEvent* event)
+static qint64 frameTime(const TouchFrame& frame)
 {
-    const qint64 stamp = qint64(event->timestamp());
-    return stamp > 0 ? stamp : QDateTime::currentMSecsSinceEpoch();
+    return frame.stamp > 0 ? frame.stamp : InputSystem::nowMs();
 }
 
 // ===== Constructor =====
@@ -205,13 +96,13 @@ void TouchGestureHandler::setMode(TouchGestureMode mode)
 
 // ===== Touch Event Handling =====
 
-bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
+bool TouchGestureHandler::handleTouch(const TouchFrame& frame)
 {
     if (m_mode == TouchGestureMode::Disabled) {
         return false;  // Don't consume event
     }
     
-    const auto& points = SN_TOUCH_POINTS(event);
+    const auto& points = frame.points;
     
     // ===== Track touch point IDs across events (Android fix) =====
     // On Android, touch events may not include all active points in every event.
@@ -225,8 +116,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
     // input focus changes (e.g., stylus hovers to toolbar). These cancels can
     // corrupt the ID tracking state. On TouchBegin, we reset tracking to ensure
     // a clean start for the new gesture sequence.
-    if (event->type() == QEvent::TouchBegin) {
-#ifdef Q_OS_IOS
+    if (frame.kind == TouchFrame::Begin) {
         // iOS sends a separate TouchBegin for each new finger. When a second
         // finger arrives while a pan is active, the nuclear reset below would
         // destroy the existing gesture and forget the first finger — making
@@ -236,30 +126,26 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
         // active gesture and native reports 2+ fingers, this TouchBegin is
         // a second finger joining, not a brand-new gesture. Skip the reset
         // and transition directly to a 2-finger gesture using native positions.
-        if (m_panActive || m_pinchActive) {
-            int nativeCount = getNativeTouchCount();
-            qint64 timeSinceNative = getTimeSinceLastNativeTouch();
-            if (nativeCount >= 2 && timeSinceNative >= 0 && timeSinceNative < 100) {
+        if (InputSystem::platform() == InputSystem::Platform::IOS && (m_panActive || m_pinchActive)) {
+            const InputSystem::Fingers native = InputSystem::fingers();
+            if (native.count >= 2 && native.fresh()) {
                 // Add the new point to our tracking (don't clear existing IDs)
-                qint64 now = QDateTime::currentMSecsSinceEpoch();
+                qint64 now = InputSystem::nowMs();
                 for (const auto& pt : points) {
-                    if (pt.state() == SN_TP_PRESSED) {
-                        m_trackedTouchIds.insert(pt.id());
-                        m_lastTouchPositions.insert(pt.id(), SN_TP_POS(pt));
-                        m_touchIdLastSeenTime.insert(pt.id(), now);
+                    if (pt.state == TouchFrame::Pressed) {
+                        m_trackedTouchIds.insert(pt.id);
+                        m_lastTouchPositions.insert(pt.id, pt.pos);
+                        m_touchIdLastSeenTime.insert(pt.id, now);
                     }
                 }
                 m_activeTouchPoints = static_cast<int>(m_trackedTouchIds.size());
 
-                QPointF nativePos1, nativePos2;
-                if (getNativeTouchPositions(nativePos1, nativePos2)) {
-                    QPointF localPos1 = m_viewport->mapFromGlobal(nativePos1);
-                    QPointF localPos2 = m_viewport->mapFromGlobal(nativePos2);
-                    return handleTwoFingerGestureNative(event, localPos1, localPos2);
+                QPointF pos1, pos2;
+                if (InputSystem::fingerPositions(*m_viewport, pos1, pos2)) {
+                    return handleTwoFingerGestureNative(pos1, pos2);
                 }
             }
         }
-#endif
         // NUCLEAR RESET - forget everything from before
         // This prevents stale state from previous (possibly corrupted) sequence
         m_trackedTouchIds.clear();
@@ -285,22 +171,22 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
     
     // BUG-A005 v6/v7: Track when each ID was last seen
     // Used to detect stale IDs that Android "forgot" to send Released for
-    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+    qint64 currentTime = InputSystem::nowMs();
     
     for (const auto& pt : points) {
-        int id = pt.id();
+        int id = pt.id;
         
-        if (pt.state() == SN_TP_PRESSED) {
+        if (pt.state == TouchFrame::Pressed) {
             m_trackedTouchIds.insert(id);
-            m_lastTouchPositions.insert(id, SN_TP_POS(pt));
+            m_lastTouchPositions.insert(id, pt.pos);
             m_touchIdLastSeenTime.insert(id, currentTime);
-        } else if (pt.state() == SN_TP_RELEASED) {
+        } else if (pt.state == TouchFrame::Released) {
             m_trackedTouchIds.remove(id);
             m_lastTouchPositions.remove(id);
             m_touchIdLastSeenTime.remove(id);
         } else {
             // Updated or Stationary - cache latest position and update timestamp
-            m_lastTouchPositions.insert(id, SN_TP_POS(pt));
+            m_lastTouchPositions.insert(id, pt.pos);
             m_touchIdLastSeenTime.insert(id, currentTime);
         }
     }
@@ -348,56 +234,34 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
     
     // Also build activePoints list for accessing current event's point data
     // (still needed for position calculations)
-    QVector<const SN_TouchPoint*> activePoints;
+    QVector<const TouchFrame::Point*> activePoints;
     activePoints.reserve(points.size());
     for (const auto& pt : points) {
-        if (pt.state() != SN_TP_RELEASED) {
+        if (pt.state != TouchFrame::Released) {
             activePoints.append(&pt);
         }
     }
     
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    // ===== Verify Qt touch count with native platform =====
+    // ===== Verify Qt touch count with native platform (Android, iOS) =====
     // After sleep/wake, Qt's touch tracking can become corrupted.
     // If the native platform says we have 2 fingers but Qt only reports 1,
     // use native positions to ensure the pinch gesture works.
-    int nativeCount = getNativeTouchCount();
-    qint64 timeSinceNative = getTimeSinceLastNativeTouch();
-    
-    // Only trust native if data is fresh (< 100ms old)
-    if (nativeCount > 0 && timeSinceNative >= 0 && timeSinceNative < 100) {
-        int qtActivePoints = activePoints.size();
-        
-        // If native says 2+ fingers but Qt only has 0-1, Qt lost a touch point
-        if (nativeCount >= 2 && qtActivePoints < 2) {
-            QPointF nativePos1, nativePos2;
-            if (getNativeTouchPositions(nativePos1, nativePos2)) {
-#ifdef Q_OS_ANDROID
-                // Android: native positions are in PHYSICAL pixels
-                QPointF widgetGlobalPos = m_viewport->mapToGlobal(QPointF(0, 0));
-                qreal dpr = m_viewport->devicePixelRatio();
-                QPointF localPos1 = nativePos1 / dpr - widgetGlobalPos;
-                QPointF localPos2 = nativePos2 / dpr - widgetGlobalPos;
-#else
-                // iOS: native positions are in screen points (logical pixels)
-                QPointF localPos1 = m_viewport->mapFromGlobal(nativePos1);
-                QPointF localPos2 = m_viewport->mapFromGlobal(nativePos2);
-#endif
-    
+    if (activePoints.size() < 2) {
+        const InputSystem::Fingers native = InputSystem::fingers();
+        if (native.count >= 2 && native.fresh()) {
+            QPointF pos1, pos2;
+            if (InputSystem::fingerPositions(*m_viewport, pos1, pos2)) {
 #ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[TouchGestureHandler] MISMATCH: native=" << nativeCount
-                         << "qt=" << qtActivePoints
-                         << "nativePos1:" << nativePos1 << "nativePos2:" << nativePos2
-                         << "localPos1:" << localPos1 << "localPos2:" << localPos2;
+                qDebug() << "[TouchGestureHandler] MISMATCH: native=" << native.count
+                         << "qt=" << activePoints.size() << "at" << pos1 << pos2;
 #endif
-                return handleTwoFingerGestureNative(event, localPos1, localPos2);
+                return handleTwoFingerGestureNative(pos1, pos2);
             }
         }
     }
-#endif
     
     // ===== TouchBegin =====
-    if (event->type() == QEvent::TouchBegin) {
+    if (frame.kind == TouchFrame::Begin) {
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[TouchGestureHandler] TouchBegin"
                  << "activePoints:" << activePoints.size()
@@ -407,18 +271,17 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
         if (activePoints.size() == 1) {
             // TG.2.1: Single finger touch - start pan
             const auto& point = *activePoints.first();
-            m_lastPos = SN_TP_POS(point);
+            m_lastPos = point.pos;
             m_panActive = true;
             m_pinchActive = false;  // Ensure clean state
             
             // Start velocity tracking
             m_flick.clear();
-            m_flick.add(eventTime(event), m_lastPos);
+            m_flick.add(frameTime(frame), m_lastPos);
             
             // Begin deferred pan gesture (captures frame for smooth scrolling)
             m_viewport->beginPanGesture();
-            
-            event->accept();
+
             return true;
         } else if (activePoints.size() == 2) {
             // TG.4: Two fingers touch simultaneously - start pinch directly
@@ -426,8 +289,8 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             const auto& p1 = *activePoints[0];
             const auto& p2 = *activePoints[1];
             
-            QPointF pos1 = SN_TP_POS(p1);
-            QPointF pos2 = SN_TP_POS(p2);
+            QPointF pos1 = p1.pos;
+            QPointF pos2 = p2.pos;
             QPointF centroid = (pos1 + pos2) / 2.0;
             qreal distance = QLineF(pos1, pos2).length();
             
@@ -443,12 +306,11 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             m_smoothedScale = 1.0;          // Reset smoothed scale
             
             m_viewport->beginZoomGesture(centroid);
-            
-            event->accept();
+
             return true;
         } else if (activePoints.size() >= 3) {
             // TG.5: 3+ finger touch - start tap timer and suspend other gestures
-            m_threeFingerTimer.start();
+            m_threeFingerSince = InputSystem::nowMs();
             m_threeFingerTimerActive = true;
             
             // Suspend any active gesture (will resume if fingers reduce)
@@ -458,19 +320,18 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             if (m_pinchActive) {
                 endTouchPinch();
         }
-        
-        event->accept();
+
         return true;
     }
     }
     
     // ===== TouchUpdate =====
-    if (event->type() == QEvent::TouchUpdate) {
+    if (frame.kind == TouchFrame::Update) {
         // ===== Handle 3+ finger gestures =====
         if (m_activeTouchPoints >= 3) {
             // TG.5: Track when we reach 3 fingers (may be added one-by-one)
             if (!m_threeFingerTimerActive) {
-                m_threeFingerTimer.start();
+                m_threeFingerSince = InputSystem::nowMs();
                 m_threeFingerTimerActive = true;
     }
     
@@ -481,8 +342,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             if (m_pinchActive) {
                 endTouchPinch();
             }
-            
-            event->accept();
+
             return true;
         }
         
@@ -493,8 +353,8 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             const auto& p1 = *activePoints[0];
             const auto& p2 = *activePoints[1];
             
-            QPointF pos1 = SN_TP_POS(p1);
-            QPointF pos2 = SN_TP_POS(p2);
+            QPointF pos1 = p1.pos;
+            QPointF pos2 = p2.pos;
             QPointF centroid = (pos1 + pos2) / 2.0;
             qreal distance = QLineF(pos1, pos2).length();
             
@@ -508,8 +368,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             m_zoomActivated = false;        // Zoom starts inactive (dead zone)
             m_smoothedScale = 1.0;          // Reset smoothed scale
             m_viewport->beginZoomGesture(centroid);
-            
-            event->accept();
+
             return true;
         }
         
@@ -523,14 +382,13 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             
             // Start pan with remaining finger
             const auto& point = *activePoints.first();
-            m_lastPos = SN_TP_POS(point);
+            m_lastPos = point.pos;
             m_panActive = true;
             
             m_flick.clear();
-            m_flick.add(eventTime(event), m_lastPos);
+            m_flick.add(frameTime(frame), m_lastPos);
             m_viewport->beginPanGesture();
-            
-            event->accept();
+
             return true;
         }
         
@@ -546,10 +404,10 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
 #endif
         if (m_panActive && m_activeTouchPoints == 1 && !activePoints.isEmpty()) {
             const auto& point = *activePoints.first();
-            QPointF currentPos = SN_TP_POS(point);
+            QPointF currentPos = point.pos;
             QPointF delta = currentPos - m_lastPos;
             
-            m_flick.add(eventTime(event), currentPos);
+            m_flick.add(frameTime(frame), currentPos);
             
             // Convert pixel delta to document coords and NEGATE
             // When finger moves UP (negative delta.y), we want content to move UP
@@ -565,7 +423,6 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             m_viewport->updatePanGesture(panDelta);
             
             m_lastPos = currentPos;
-            event->accept();
             return true;
         }
         
@@ -588,8 +445,8 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             const auto& p1 = *activePoints[0];
             const auto& p2 = *activePoints[1];
             
-            QPointF pos1 = SN_TP_POS(p1);
-            QPointF pos2 = SN_TP_POS(p2);
+            QPointF pos1 = p1.pos;
+            QPointF pos2 = p2.pos;
             QPointF centroid = (pos1 + pos2) / 2.0;
             qreal distance = QLineF(pos1, pos2).length();
             
@@ -606,8 +463,7 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             
             // Begin deferred zoom gesture at centroid
             m_viewport->beginZoomGesture(centroid);
-            
-            event->accept();
+
             return true;
         }
         
@@ -623,11 +479,11 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
             // Get positions from current event (prefer fresh data)
             for (const auto* pt : activePoints) {
                 if (!havePos1) {
-                    pos1 = SN_TP_POS_PTR(pt);
-                    pos1Id = pt->id();
+                    pos1 = pt->pos;
+                    pos1Id = pt->id;
                     havePos1 = true;
                 } else if (!havePos2) {
-                    pos2 = SN_TP_POS_PTR(pt);
+                    pos2 = pt->pos;
                     havePos2 = true;
                     break;
                 }
@@ -711,35 +567,28 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
                          << "cachedPositions:" << m_lastTouchPositions.size();
         }
 #endif
-        
-        event->accept();
+
         return true;
         }
     }
     
     // ===== TouchEnd / TouchCancel =====
-    if (event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel) {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-        // Verify with native platform before ending gesture
+    if (frame.kind == TouchFrame::End || frame.kind == TouchFrame::Cancel) {
+        // Verify with native platform before ending gesture (Android, iOS)
         // Qt may send spurious TouchEnd when native still has fingers down
-        if (event->type() == QEvent::TouchEnd) {
-            int nativeCount = getNativeTouchCount();
-            qint64 timeSinceNative = getTimeSinceLastNativeTouch();
-            
-            // Only trust native if data is fresh
-            if (nativeCount >= 2 && timeSinceNative >= 0 && timeSinceNative < 100) {
+        if (frame.kind == TouchFrame::End) {
+            const InputSystem::Fingers native = InputSystem::fingers();
+            if (native.count >= 2 && native.fresh()) {
 #ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "[TouchGestureHandler] TouchEnd but native has" << nativeCount
+                qDebug() << "[TouchGestureHandler] TouchEnd but native has" << native.count
                          << "touches - ignoring spurious end event";
 #endif
-                event->accept();
                 return true;  // Ignore spurious TouchEnd, keep gesture active
             }
         }
-#endif
-                
+
 #ifdef SPEEDYNOTE_DEBUG
-        if (event->type() == QEvent::TouchCancel) {
+        if (frame.kind == TouchFrame::Cancel) {
             qDebug() << "[TouchGestureHandler] TouchCancel received!"
                      << "panActive:" << m_panActive
                      << "pinchActive:" << m_pinchActive
@@ -750,8 +599,8 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
         // TG.2.3: End pan gesture
         if (m_panActive) {
             // Coast on only after a normal end (not a cancel)
-            endTouchPan(event->type() == QEvent::TouchCancel ? QPointF()
-                                                             : m_flick.at(eventTime(event)));
+            endTouchPan(frame.kind == TouchFrame::Cancel ? QPointF()
+                                                             : m_flick.at(frameTime(frame)));
         }
         
         if (m_pinchActive) {
@@ -760,12 +609,12 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
                     
         // TG.5: Check for 3-finger tap
         // A valid tap requires: 3 fingers were down, duration < 300ms, all fingers released
-        if (event->type() == QEvent::TouchEnd && m_threeFingerTimerActive) {
+        if (frame.kind == TouchFrame::End && m_threeFingerTimerActive) {
             // Check if all touch points are now released
             bool allReleased = (m_activeTouchPoints == 0);
             
             if (allReleased) {
-                qint64 duration = m_threeFingerTimer.elapsed();
+                qint64 duration = InputSystem::nowMs() - m_threeFingerSince;
                 if (duration > 0 && duration < TAP_MAX_DURATION_MS) {
                     on3FingerTap();
                 }
@@ -780,13 +629,11 @@ bool TouchGestureHandler::handleTouchEvent(QTouchEvent* event)
         m_trackedTouchIds.clear();
         m_lastTouchPositions.clear();
         m_touchIdLastSeenTime.clear();
-        
-        event->accept();
+
         return true;
     }
     
     // Fallback - accept but don't claim handling
-    event->accept();
     return true;
 }
 
@@ -829,11 +676,9 @@ void TouchGestureHandler::on3FingerTap()
     #endif
 }
 
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
 // ===== Native Platform Two-Finger Gesture Handler =====
 
-bool TouchGestureHandler::handleTwoFingerGestureNative(QTouchEvent* event,
-                                                        QPointF pos1, QPointF pos2)
+bool TouchGestureHandler::handleTwoFingerGestureNative(QPointF pos1, QPointF pos2)
 {
     QPointF centroid = (pos1 + pos2) / 2.0;
     qreal distance = QLineF(pos1, pos2).length();
@@ -887,8 +732,6 @@ bool TouchGestureHandler::handleTwoFingerGestureNative(QTouchEvent* event,
         m_viewport->updateZoomGesture(m_smoothedScale, centroid);
         m_pinchStartDistance = distance;
     }
-    
-    event->accept();
+
     return true;
 }
-#endif  // Q_OS_ANDROID || Q_OS_IOS

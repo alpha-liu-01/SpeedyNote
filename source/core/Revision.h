@@ -39,6 +39,9 @@ struct Revision {
 
     /// Times are "2026-12-25T14:03:11.123Z", with "/0001" and so on after it if
     /// several share a millisecond. Comparing the text compares the times.
-    static QString timeAfter(const QString& previous, const QDateTime& now = QDateTime::currentDateTimeUtc());
+    static QString timeAfter(const QString& previous, const QDateTime& now = clock());
     static QDateTime toDateTime(const QString& time);
+
+    /// What time it is. Tests set another one.
+    static inline QDateTime (*clock)() = &QDateTime::currentDateTimeUtc;
 };

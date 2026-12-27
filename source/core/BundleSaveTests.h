@@ -1128,7 +1128,7 @@ private:
             check(generation >= last, "never from an earlier one");
             last = generation;
         }
-        check(last > 3, "the other process did save");  // a tablet with Windows gets to 6
+        check(last > 1, "the other process did save");  // a tablet with Windows gets to 3 to 6
         qDebug() << "  " << last << "saves, killed in the middle of" << unfinished << "of 40";
     }
 };

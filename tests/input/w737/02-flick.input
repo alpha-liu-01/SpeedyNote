@@ -1,0 +1,293 @@
+speedynote-input 1
+device Windows 11 Version 26H1 arm64, Qt 6.12.1, windows
+gesture flick
+platform other
+view 1440,803 pan -312,2278.5 zoom 1
+2038.175 touch begin at=435282218 0:pressed:725.333,641.333:0.5
+= view pan -312.000 2278.500 1.000000
+2038.78 touch update at=435282218 0:updated:724.667,640.667:0.5
+= view pan -311.334 2279.166 1.000000
+2051.137 touch update at=435282218 0:updated:722,636.667:0.5
+= view pan -308.667 2283.166 1.000000
+2059.697 touch update at=435282234 0:updated:716.667,628:0.5
+= view pan -303.334 2291.833 1.000000
+2059.982 mouse move 725.333,641.333 source=1 finger
+2060.061 mouse press 725.333,641.333 button=1 buttons=1 source=1 finger
+2060.099 mouse move 716.667,628 buttons=1 source=1 finger
+2067.407 touch update at=435282250 0:updated:710,610.667:0.5
+= view pan -296.667 2309.166 1.000000
+2067.571 mouse move 710,610.667 buttons=1 source=1 finger
+2075.007 touch update at=435282250 0:updated:704,590:0.5
+= view pan -290.667 2329.833 1.000000
+2075.169 mouse move 704,590 buttons=1 source=1 finger
+2085.384 touch update at=435282265 0:updated:698.667,562.667:0.5
+= view pan -285.334 2357.166 1.000000
+2085.572 mouse move 698.667,562.667 buttons=1 source=1 finger
+2095.301 touch update at=435282265 0:updated:694.667,495.333:0.5
+= view pan -281.334 2424.500 1.000000
+2095.487 mouse move 694.667,495.333 buttons=1 source=1 finger
+2106.408 touch update at=435282281 0:updated:696,460:0.5
+= view pan -282.667 2459.833 1.000000
+2106.615 mouse move 696,460 buttons=1 source=1 finger
+2116.895 touch update at=435282296 0:updated:696.667,449.333:0.5
+= view pan -283.334 2470.500 1.000000
+2117.063 mouse move 696.667,449.333 buttons=1 source=1 finger
+2126.222 touch update at=435282296 0:updated:699.333,428.667:0.5
+= view pan -286.000 2491.166 1.000000
+2126.41 mouse move 699.333,428.667 buttons=1 source=1 finger
+2136.932 touch update at=435282312 0:updated:710.667,350.667:0.5
+= view pan -297.334 2569.166 1.000000
+2137.155 mouse move 710.667,350.667 buttons=1 source=1 finger
+2146.618 touch update at=435282328 0:updated:718,306.667:0.5
+= view pan -304.667 2613.166 1.000000
+2146.768 mouse move 718,306.667 buttons=1 source=1 finger
+2159.295 touch end at=435282328 0:released:718,306.667:0
+= view coast -304.667 2613.166 1.000000
+2159.541 mouse release 718,306.667 button=1 source=1 finger
+2649.309 touch begin at=435282828 0:pressed:779.333,675.333:0.5
+= view pan -383.512 3162.692 1.000000
+2650.035 touch update at=435282828 0:updated:778.667,674.667:0.5
+= view pan -382.846 3163.358 1.000000
+2658.557 touch update at=435282828 0:updated:776.667,670.667:0.5
+= view pan -380.846 3167.358 1.000000
+2670.26 touch update at=435282843 0:updated:772,661.333:0.5
+= view pan -376.179 3176.692 1.000000
+2670.523 mouse move 779.333,675.333 source=1 finger
+2670.614 mouse press 779.333,675.333 button=1 buttons=1 source=1 finger
+2670.707 mouse move 772,661.333 buttons=1 source=1 finger
+2677.683 touch update at=435282859 0:updated:764.667,644.667:0.5
+= view pan -368.846 3193.358 1.000000
+2677.815 mouse move 764.667,644.667 buttons=1 source=1 finger
+2687.902 touch update at=435282859 0:updated:758.667,624.667:0.5
+= view pan -362.846 3213.358 1.000000
+2688.073 mouse move 758.667,624.667 buttons=1 source=1 finger
+2697.111 touch update at=435282875 0:updated:752,598.667:0.5
+= view pan -356.179 3239.358 1.000000
+2697.234 mouse move 752,598.667 buttons=1 source=1 finger
+2708.278 touch update at=435282890 0:updated:746,566:0.5
+= view pan -350.179 3272.025 1.000000
+2708.467 mouse move 746,566 buttons=1 source=1 finger
+2718.545 touch update at=435282890 0:updated:739.333,494.667:0.5
+= view pan -343.512 3343.358 1.000000
+2718.712 mouse move 739.333,494.667 buttons=1 source=1 finger
+2728.518 touch update at=435282906 0:updated:738,451.333:0.5
+= view pan -342.179 3386.692 1.000000
+2728.683 mouse move 738,451.333 buttons=1 source=1 finger
+2738.914 touch update at=435282921 0:updated:736,406.667:0.5
+= view pan -340.179 3431.358 1.000000
+2739.118 mouse move 736,406.667 buttons=1 source=1 finger
+2748.461 touch update at=435282921 0:updated:736,368.667:0.5
+= view pan -340.179 3469.358 1.000000
+2748.604 mouse move 736,368.667 buttons=1 source=1 finger
+2760.397 touch update at=435282937 0:updated:738,324:0.5
+= view pan -342.179 3514.025 1.000000
+2760.6 mouse move 738,324 buttons=1 source=1 finger
+2769.736 touch update at=435282953 0:updated:738.667,288:0.5
+= view pan -342.846 3550.025 1.000000
+2769.988 mouse move 738.667,288 buttons=1 source=1 finger
+2781.382 touch end at=435282953 0:released:738.667,288:0
+= view coast -342.846 3550.025 1.000000
+2781.589 mouse release 738.667,288 button=1 source=1 finger
+3575.857 touch begin at=435283750 0:pressed:852,197.333:0.5
+= view pan -345.414 4178.779 1.000000
+3576.601 touch update at=435283750 0:updated:850.667,198.667:0.5
+= view pan -344.081 4177.445 1.000000
+3582.503 touch update at=435283765 0:updated:848,208.667:0.5
+= view pan -341.414 4167.445 1.000000
+3594.48 touch update at=435283765 0:updated:844,222:0.5
+= view pan -337.414 4154.112 1.000000
+3594.672 mouse move 852,197.333 source=1 finger
+3594.751 mouse press 852,197.333 button=1 buttons=1 source=1 finger
+3594.794 mouse move 844,222 buttons=1 source=1 finger
+3604.038 touch update at=435283781 0:updated:839.333,240.667:0.5
+= view pan -332.747 4135.445 1.000000
+3604.25 mouse move 839.333,240.667 buttons=1 source=1 finger
+3613.159 touch update at=435283796 0:updated:835.333,263.333:0.5
+= view pan -328.747 4112.779 1.000000
+3613.302 mouse move 835.333,263.333 buttons=1 source=1 finger
+3623.157 touch update at=435283796 0:updated:831.333,288.667:0.5
+= view pan -324.747 4087.445 1.000000
+3623.335 mouse move 831.333,288.667 buttons=1 source=1 finger
+3633.609 touch update at=435283812 0:updated:828,316:0.5
+= view pan -321.414 4060.112 1.000000
+3633.937 mouse move 828,316 buttons=1 source=1 finger
+3644.335 touch update at=435283828 0:updated:825.333,344:0.5
+= view pan -318.747 4032.112 1.000000
+3644.554 mouse move 825.333,344 buttons=1 source=1 finger
+3654.69 touch update at=435283828 0:updated:823.333,373.333:0.5
+= view pan -316.747 4002.779 1.000000
+3654.908 mouse move 823.333,373.333 buttons=1 source=1 finger
+3664.34 touch update at=435283843 0:updated:822.667,403.333:0.5
+= view pan -316.081 3972.779 1.000000
+3664.503 mouse move 822.667,403.333 buttons=1 source=1 finger
+3675.199 touch update at=435283859 0:updated:822,435.333:0.5
+= view pan -315.414 3940.779 1.000000
+3675.405 mouse move 822,435.333 buttons=1 source=1 finger
+3685.984 touch update at=435283859 0:updated:822.667,466.667:0.5
+= view pan -316.081 3909.445 1.000000
+3686.181 mouse move 822.667,466.667 buttons=1 source=1 finger
+3695.178 touch update at=435283875 0:updated:823.333,500:0.5
+= view pan -316.747 3876.112 1.000000
+3695.366 mouse move 823.333,500 buttons=1 source=1 finger
+3705.775 touch update at=435283875 0:updated:826,535.333:0.5
+= view pan -319.414 3840.779 1.000000
+3705.978 mouse move 826,535.333 buttons=1 source=1 finger
+3715.446 touch update at=435283890 0:updated:834.667,585.333:0.5
+= view pan -328.081 3790.779 1.000000
+3715.593 mouse move 834.667,585.333 buttons=1 source=1 finger
+3726.533 touch update at=435283906 0:updated:842,630.667:0.5
+= view pan -335.414 3745.445 1.000000
+3726.739 mouse move 842,630.667 buttons=1 source=1 finger
+3736.21 touch update at=435283906 0:updated:854.667,682.667:0.5
+= view pan -348.081 3693.445 1.000000
+3736.465 mouse move 854.667,682.667 buttons=1 source=1 finger
+3748.123 touch end at=435283921 0:released:854.667,682.667:0
+= view coast -348.081 3693.445 1.000000
+3748.336 mouse release 854.667,682.667 button=1 source=1 finger
+4209.537 touch begin at=435284359 0:pressed:918.667,158.667:0.5
+= view pan -461.468 2928.081 1.000000
+4210.28 touch update at=435284359 0:updated:914,165.333:0.5
+= view pan -456.801 2921.415 1.000000
+4223.578 touch update at=435284390 0:updated:907.333,176:0.5
+= view pan -450.134 2910.748 1.000000
+4223.782 mouse move 918.667,158.667 source=1 finger
+4223.855 mouse press 918.667,158.667 button=1 buttons=1 source=1 finger
+4223.894 mouse move 907.333,176 buttons=1 source=1 finger
+4227.731 touch update at=435284406 0:updated:898,190:0.5
+= view pan -440.801 2896.748 1.000000
+4227.834 mouse move 898,190 buttons=1 source=1 finger
+4236.963 touch update at=435284406 0:updated:888,208.667:0.5
+= view pan -430.801 2878.081 1.000000
+4237.156 mouse move 888,208.667 buttons=1 source=1 finger
+4246.27 touch update at=435284421 0:updated:878,229.333:0.5
+= view pan -420.801 2857.415 1.000000
+4246.401 mouse move 878,229.333 buttons=1 source=1 finger
+4256.527 touch update at=435284437 0:updated:867.333,252.667:0.5
+= view pan -410.134 2834.081 1.000000
+4256.694 mouse move 867.333,252.667 buttons=1 source=1 finger
+4269.387 touch update at=435284453 0:updated:856,280.667:0.5
+= view pan -398.801 2806.081 1.000000
+4269.706 mouse move 856,280.667 buttons=1 source=1 finger
+4277.099 touch update at=435284453 0:updated:843.333,312.667:0.5
+= view pan -386.134 2774.081 1.000000
+4277.242 mouse move 843.333,312.667 buttons=1 source=1 finger
+4288.099 touch update at=435284468 0:updated:826.667,374.667:0.5
+= view pan -369.468 2712.081 1.000000
+4288.321 mouse move 826.667,374.667 buttons=1 source=1 finger
+4297.751 touch update at=435284468 0:updated:814,424:0.5
+= view pan -356.801 2662.748 1.000000
+4297.917 mouse move 814,424 buttons=1 source=1 finger
+4307.891 touch update at=435284484 0:updated:804.667,473.333:0.5
+= view pan -347.468 2613.415 1.000000
+4308.062 mouse move 804.667,473.333 buttons=1 source=1 finger
+4318.012 touch update at=435284500 0:updated:801.333,524:0.5
+= view pan -344.134 2562.748 1.000000
+4318.172 mouse move 801.333,524 buttons=1 source=1 finger
+4327.743 touch update at=435284500 0:updated:801.333,592:0.5
+= view pan -344.134 2494.748 1.000000
+4327.91 mouse move 801.333,592 buttons=1 source=1 finger
+4338.619 touch update at=435284515 0:updated:813.333,662.667:0.5
+= view pan -356.134 2424.081 1.000000
+4338.818 mouse move 813.333,662.667 buttons=1 source=1 finger
+4350.666 touch end at=435284531 0:released:813.333,662.667:0
+= view coast -356.134 2424.081 1.000000
+4350.877 mouse release 813.333,662.667 button=1 source=1 finger
+5172.479 touch begin at=435285343 0:pressed:830.667,691.333:0.5
+= view pan -353.560 1503.020 1.000000
+5173.144 touch update at=435285343 0:updated:830.667,690.667:0.5
+= view pan -353.560 1503.686 1.000000
+5177.395 touch update at=435285359 0:updated:830,690.667:0.5
+= view pan -352.893 1503.686 1.000000
+5188.558 touch update at=435285359 0:updated:829.333,688.667:0.5
+= view pan -352.226 1505.686 1.000000
+5197.175 touch update at=435285375 0:updated:827.333,682.667:0.5
+= view pan -350.226 1511.686 1.000000
+5209.023 touch update at=435285390 0:updated:824,666.667:0.5
+= view pan -346.893 1527.686 1.000000
+5209.236 mouse move 830.667,691.333 source=1 finger
+5209.314 mouse press 830.667,691.333 button=1 buttons=1 source=1 finger
+5209.358 mouse move 824,666.667 buttons=1 source=1 finger
+5217.706 touch update at=435285390 0:updated:821.333,648:0.5
+= view pan -344.226 1546.353 1.000000
+5217.861 mouse move 821.333,648 buttons=1 source=1 finger
+5227.862 touch update at=435285406 0:updated:817.333,619.333:0.5
+= view pan -340.226 1575.020 1.000000
+5228.029 mouse move 817.333,619.333 buttons=1 source=1 finger
+5238.717 touch update at=435285421 0:updated:810.667,546:0.5
+= view pan -333.560 1648.353 1.000000
+5239.011 mouse move 810.667,546 buttons=1 source=1 finger
+5248.282 touch update at=435285421 0:updated:810.667,484:0.5
+= view pan -333.560 1710.353 1.000000
+5248.426 mouse move 810.667,484 buttons=1 source=1 finger
+5260.457 touch update at=435285437 0:updated:814,399.333:0.5
+= view pan -336.893 1795.020 1.000000
+5260.662 mouse move 814,399.333 buttons=1 source=1 finger
+5271.784 touch update at=435285453 0:released:814,399.333:0 1:pressed:824.667,318.667:0.5
+= view pan -347.560 1875.686 1.000000
+5272.022 mouse release 814,399.333 button=1 source=1 finger
+5279.536 touch end at=435285453 1:released:824.667,318.667:0
+= view coast -347.560 1875.686 1.000000
+5458.912 touch begin at=435285625 0:pressed:722,368.667:0.5
+= view pan -364.462 2568.587 1.000000
+5460.332 touch update at=435285625 0:updated:722,368:0.5
+= view pan -364.462 2569.254 1.000000
+5470.236 touch update at=435285640 0:updated:720,366.667:0.5
+= view pan -362.462 2570.587 1.000000
+5474.948 touch update at=435285656 0:updated:718,365.333:0.5
+= view pan -360.462 2571.921 1.000000
+5487.557 touch update at=435285656 0:updated:714,362.667:0.5
+= view pan -356.462 2574.587 1.000000
+5493.172 touch update at=435285671 0:updated:710,360:0.5
+= view pan -352.462 2577.254 1.000000
+5504.864 touch update at=435285687 0:updated:707.333,357.333:0.5
+= view pan -349.795 2579.921 1.000000
+5505.051 mouse move 722,368.667 source=1 finger
+5505.125 mouse press 722,368.667 button=1 buttons=1 source=1 finger
+5505.162 mouse move 707.333,357.333 buttons=1 source=1 finger
+5514.373 touch update at=435285687 0:updated:704.667,355.333:0.5
+= view pan -347.129 2581.921 1.000000
+5514.473 mouse move 704.667,355.333 buttons=1 source=1 finger
+5524.217 touch update at=435285703 0:updated:701.333,353.333:0.5
+= view pan -343.795 2583.921 1.000000
+5524.386 mouse move 701.333,353.333 buttons=1 source=1 finger
+5534.056 touch update at=435285703 0:updated:699.333,352:0.5
+= view pan -341.795 2585.254 1.000000
+5534.263 mouse move 699.333,352 buttons=1 source=1 finger
+5544.355 touch update at=435285718 0:updated:697.333,350.667:0.5
+= view pan -339.795 2586.587 1.000000
+5544.511 mouse move 697.333,350.667 buttons=1 source=1 finger
+5554.59 touch update at=435285734 0:updated:694.667,349.333:0.5
+= view pan -337.129 2587.921 1.000000
+5554.824 mouse move 694.667,349.333 buttons=1 source=1 finger
+5564.531 touch update at=435285734 0:updated:692.667,348.667:0.5
+= view pan -335.129 2588.587 1.000000
+5564.66 mouse move 692.667,348.667 buttons=1 source=1 finger
+5575.46 touch update at=435285750 0:updated:690.667,348.667:0.5
+= view pan -333.129 2588.587 1.000000
+5575.658 mouse move 690.667,348.667 buttons=1 source=1 finger
+5585.563 touch update at=435285765 0:updated:689.333,348:0.5
+= view pan -331.795 2589.254 1.000000
+5585.755 mouse move 689.333,348 buttons=1 source=1 finger
+5596.94 touch update at=435285765 0:updated:688.667,348:0.5
+= view pan -331.129 2589.254 1.000000
+5597.095 mouse move 688.667,348 buttons=1 source=1 finger
+5616.72 touch update at=435285796 0:updated:688,348:0.5
+= view pan -330.462 2589.254 1.000000
+5616.919 mouse move 688,348 buttons=1 source=1 finger
+5667.125 touch update at=435285843 0:updated:688,348.667:0.5
+= view pan -330.462 2588.587 1.000000
+5667.349 mouse move 688,348.667 buttons=1 source=1 finger
+5697.798 touch update at=435285875 0:updated:688,349.333:0.5
+= view pan -330.462 2587.921 1.000000
+5698.072 mouse move 688,349.333 buttons=1 source=1 finger
+5759.622 touch update at=435285937 0:updated:688,348.667:0.5
+= view pan -330.462 2588.587 1.000000
+5760.633 mouse move 688,348.667 buttons=1 source=1 finger
+5769.417 touch update at=435285953 0:updated:687.333,348.667:0.5
+= view pan -329.795 2588.587 1.000000
+5769.596 mouse move 687.333,348.667 buttons=1 source=1 finger
+5782.358 touch end at=435285953 0:released:687.333,348.667:0
+= view rest -329.795 2588.587 1.000000
+5782.713 mouse release 687.333,348.667 button=1 source=1 finger
+6418.206 notice end
+= view rest -329.795 2588.587 1.000000

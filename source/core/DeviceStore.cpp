@@ -5,6 +5,7 @@
 #include "DeviceStore.h"
 
 #include "../platform/Patiently.h"
+#include "NewId.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -149,7 +150,7 @@ QString deviceId()
         const QString path = root() + QStringLiteral("/device.json");
         s_deviceId = readJson(path).value(QStringLiteral("id")).toString();
         if (s_deviceId.isEmpty()) {
-            s_deviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            s_deviceId = NewId::make();
             QDir().mkpath(root());
             writeJson(path, {{QStringLiteral("id"), s_deviceId}});
         }

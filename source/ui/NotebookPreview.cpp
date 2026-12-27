@@ -7,6 +7,7 @@
 #include "../core/BundleAssets.h"
 #include "../core/DeviceStore.h"
 #include "../core/Document.h"
+#include "../core/NewId.h"
 #include "../core/NotebookFile.h"
 #include "../core/NotebookHistory.h"
 #include "../core/PageBackground.h"
@@ -21,7 +22,6 @@
 #include <QPainter>
 #include <QSet>
 #include <QTemporaryDir>
-#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -294,7 +294,7 @@ std::unique_ptr<Document> Version::open(const QString& folder, const char* list,
     QJsonObject main = m_main;
     main[QLatin1String(list)] = entries;
     // Another one: nothing that is known about the notebook on this device is about it
-    main[QStringLiteral("id")] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    main[QStringLiteral("id")] = NewId::make();
 
     QSet<QString> pdfs;
     for (const auto& entry : entries) {
