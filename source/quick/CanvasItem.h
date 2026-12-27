@@ -29,7 +29,8 @@ class QRhiTexture;
 
 class CanvasItem : public QQuickItem, public CanvasHost {
     Q_OBJECT
-    /// Where the button for a new page goes; empty: there is none.
+    /// Pen or mouse is down on it.
+    Q_PROPERTY(bool writing READ isWriting NOTIFY writingChanged)
 
 public:
     explicit CanvasItem(QQuickItem* parent = nullptr);
@@ -40,6 +41,9 @@ public:
 
     DocumentViewport& viewport() { return *m_viewport; }
 
+    bool isWriting() const { return m_writing; }
+    /// QuickInput says so.
+    void setWriting(bool writing);
 
     // The answers to menuRequested() and textRequested(). -1: none was chosen.
     Q_INVOKABLE void chooseFromMenu(int index);
@@ -82,6 +86,9 @@ public:
 signals:
     /// Finger, pen or mouse went down on it: menus should close.
     void pressed();
+    void writingChanged();
+    /// The pen is over it, but not down. @p at: in the window.
+    void penHovers(const QPointF& at);
     /// @p entries: maps with text (empty: a line) and enabled. @p at: on the canvas.
     void menuRequested(const QVariantList& entries, const QPointF& at, bool dark);
     void textRequested(const QString& title, const QString& label);
@@ -115,6 +122,7 @@ private:
     QSize m_size;
     QPointer<QQuickWindow> m_window;
     bool m_shown = false;
+    bool m_writing = false;
     QColor m_color{64, 64, 64};
     Surface* m_surface = nullptr;       ///< Belongs to the viewport
     std::unique_ptr<Editor> m_editor;

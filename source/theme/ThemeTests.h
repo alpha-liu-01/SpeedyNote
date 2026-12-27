@@ -1,0 +1,330 @@
+#pragma once
+
+// ============================================================================
+// ThemeTests - Styles, accents, light and dark
+// ============================================================================
+// Run with: speedynote --test-theme (debug-output builds)
+//
+// That windows look the same after a change of colours as when made with them is in
+// WindowTests.
+// ============================================================================
+
+#include "Style.h"
+#include "ThemeIcons.h"
+#include "ThemeManager.h"
+#include "../app/SettingsTests.h"
+#include "../platform/PlatformServices.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QPalette>
+#include <QSvgRenderer>
+
+class ThemeTests : private AppTests
+{
+public:
+    static bool runAllTests()
+    {
+        return run({
+            {"the three styles", ownStyles},
+            {"what a style leaves out", basedOn},
+            {"strange styles", strange},
+            {"another accent", accents},
+            {"icons of all styles", icons},
+            {"only shapes in icons", shapes},
+            {"shadows", shadows},
+            {"light, dark, as the system", looks},
+            {"the system's accent", systemAccent},
+        });
+    }
+
+private:
+    using Role = Style::Role;
+    using Look = ThemeManager::Look;
+
+    /// Styles of the user, as long as it lives
+    struct UserStyles {
+        QTemporaryDir folder;
+        UserStyles() { Style::setUserFolder(folder.path()); }
+        ~UserStyles() { Style::setUserFolder(QString()); }
+        void add(const QString& id, const QByteArray& json)
+        {
+            QDir(folder.path()).mkpath(id + QStringLiteral("/icons"));
+            write(id + QStringLiteral("/style.json"), json);
+        }
+        void write(const QString& name, const QByteArray& content)
+        {
+            QFile file(folder.filePath(name));
+            check(file.open(QIODevice::WriteOnly) && file.write(content) == content.size(), "writing a style");
+        }
+    };
+
+    static void ownStyles()
+    {
+        const UserStyles none;
+        check(Style::available() == QStringList({"adwaita", "material", "winui"}), "three of them");
+        for (const QString& id : Style::available()) {
+            const Style style = Style::load(id);
+            check(style.id() == id && !style.name().isEmpty() && style.problem().isEmpty(), "it can be read");
+            check(!style.fonts(false, false).isEmpty(), "it has fonts");
+            for (const bool dark : {false, true}) {
+                const auto on = [&](Role what, Role behind) {
+                    return Style::contrast(style.color(what, dark), style.color(behind, dark));
+                };
+                check((style.color(Role::Page, dark).lightness() < 128) == dark, "dark is dark");
+                check(on(Role::Text, Role::Surface) >= 7 && on(Role::Text, Role::Page) >= 7
+                          && on(Role::Text, Role::Bar) >= 7 && on(Role::Text, Role::Sunken) >= 7, "text can be read");
+                check(on(Role::Dim, Role::Surface) >= 4.5 && on(Role::Dim, Role::Bar) >= 4.3, "dim text, too");
+                check(on(Role::AccentText, Role::Surface) >= 4.5 && on(Role::Danger, Role::Surface) >= 4.5
+                          && on(Role::ChosenInk, Role::Chosen) >= 4.5 && on(Role::TabInk, Role::Chosen) >= 4.5,
+                      "and what is chosen");
+                check(!style.shadow(false, dark).isEmpty() && !style.shadow(true, dark).isEmpty(), "shadows");
+            }
+        }
+        const Style windows = Style::load(QStringLiteral("winui"));
+        check(windows.fonts(true, false).first().contains(QLatin1String("Semibold"))
+                  && windows.fonts(true, true).first().contains(QLatin1String("Display"))
+                  && windows.fonts(true, true).contains(QStringLiteral("Segoe UI")), "a family for each weight");
+        check(Style::load(QString()).id() == Style::usual(), "the platform's own");
+    }
+
+    static void basedOn()
+    {
+        UserStyles user;
+        user.add(QStringLiteral("red"), R"({"format": 1, "name": "Red", "basedOn": "winui",
+            "colors": {"light": {"accent": "#ff0000"}}, "corners": {"tray": 3}})");
+        user.add(QStringLiteral("serif"), R"({"name": "Serif", "basedOn": "red", "font": ["Noto Serif"]})");
+        const Style windows = Style::load(QStringLiteral("winui"));
+        const Style red = Style::load(QStringLiteral("red"));
+        check(Style::available().contains(QStringLiteral("red")), "it is there");
+        check(red.name() == QLatin1String("Red") && red.color(Role::Accent, false) == QColor(255, 0, 0)
+                  && red.corner(Style::Corner::Tray) == 3, "its own values");
+        check(red.color(Role::Accent, true) == windows.color(Role::Accent, true)
+                  && red.corner(Style::Corner::Tile) == windows.corner(Style::Corner::Tile) && red.joinedTabs()
+                  && red.fonts(true, false) == windows.fonts(true, false), "the rest is as below");
+        const Style serif = Style::load(QStringLiteral("serif"));
+        check(serif.color(Role::Accent, false) == QColor(255, 0, 0), "two steps");
+        check(serif.fonts(true, true) == QStringList{QStringLiteral("Noto Serif")},
+              "no semibold of a font that isn't used");
+        user.write(QStringLiteral("red/icons/pen.svg"), "<svg/>");
+        check(Style::load(QStringLiteral("serif")).iconFile(QStringLiteral("pen"), true)
+                  == user.folder.filePath(QStringLiteral("red/icons/pen.svg")), "icons come from below, too");
+        check(serif.iconFile(QStringLiteral("undo"), false) == windows.iconFile(QStringLiteral("undo"), false),
+              "down to the app's");
+    }
+
+    static void strange()
+    {
+        UserStyles user;
+        user.add(QStringLiteral("a"), R"({"basedOn": "b", "fontSize": 500, "iconSize": -3, "strong": "very",
+            "corners": {"tray": 1e99, "tab": -5, "tile": [1]}, "font": "Arial",
+            "colors": {"dark": {"text": "red", "page": "#12345", "bar": 7}, "light": 3},
+            "shadows": {"light": {"low": [[1,2,3,4],[5,900,7,800],[1],[2],[3]], "high": 9}},
+            "looks": {"tabs": 5, "knob": "square", "outlines": "yes"}})");
+        user.add(QStringLiteral("b"), R"({"basedOn": "a"})");
+        user.add(QStringLiteral("broken"), "{\n \"name\": \"x\",\n oh }");
+        user.add(QStringLiteral("empty"), "{}");
+        user.add(QStringLiteral("winui"), R"({"name": "Not the real one"})");
+        user.add(QStringLiteral("Big Name"), "{}");
+        const Style base = Style::load(QStringLiteral("adwaita"));
+        const Style a = Style::load(QStringLiteral("a"));
+        check(a.fontSize() == 18 && a.iconSize() == 16 && a.strongWeight() == base.strongWeight(), "numbers in limits");
+        check(a.corner(Style::Corner::Tray) == 40 && a.corner(Style::Corner::Tab) == 0
+                  && a.corner(Style::Corner::Tile) == base.corner(Style::Corner::Tile), "corners in limits");
+        check(a.color(Role::Text, true) == base.color(Role::Text, true)
+                  && a.color(Role::Page, true) == base.color(Role::Page, true), "only real colours");
+        check(a.shadow(false, false).size() == 3 && a.shadow(false, false)[1] == Style::Shadow{5, 40, 7, 100}
+                  && a.shadow(true, false) == base.shadow(true, false), "shadows in limits");
+        check(a.fonts(false, false) == base.fonts(false, false) && a.knob() == Style::Knob::Full && !a.joinedTabs(),
+              "looks that there are");
+        const Style broken = Style::load(QStringLiteral("broken"));
+        check(broken.id() == Style::usual() && broken.problem().contains(QLatin1String("line 3")), "says where it is broken");
+        check(Style::load(QStringLiteral("../adwaita")).id() == Style::usual()
+                  && !Style::load(QStringLiteral("gone")).problem().isEmpty(), "there always is one");
+        check(Style::load(QStringLiteral("winui")).name() == QLatin1String("WinUI 3"), "the app's own stay");
+        check(!Style::available().contains(QStringLiteral("Big Name")), "names of folders");
+        check(base.iconFile(QStringLiteral("../style"), false).isEmpty(), "icons are only looked for among icons");
+    }
+
+    static void accents()
+    {
+        const UserStyles none;
+        for (const QString& id : Style::available()) {
+            const Style plain = Style::load(id);
+            check(plain.withAccent(QColor()).color(Role::Accent, false) == plain.color(Role::Accent, false), "none");
+            for (const bool dark : {false, true}) {
+                const QColor own = plain.color(Role::Accent, dark);
+                const QColor same = plain.withAccent(own).color(Role::Accent, dark);
+                check(qAbs(same.red() - own.red()) < 4 && qAbs(same.green() - own.green()) < 4
+                          && qAbs(same.blue() - own.blue()) < 4, "its own changes nothing");
+            }
+            for (int hue = 0; hue < 360; hue += 15) {
+                for (const QColor& accent : {QColor::fromHsv(hue, 255, 255), QColor::fromHsv(hue, 120, 90),
+                                             QColor::fromHsv(hue, 30, 250), QColor(Qt::black), QColor(Qt::white)}) {
+                    const Style style = plain.withAccent(accent);
+                    for (const bool dark : {false, true}) {
+                        const auto still = [&](Role what, Role behind) {
+                            const double before = Style::contrast(plain.color(what, dark), plain.color(behind, dark));
+                            const double now = Style::contrast(style.color(what, dark), style.color(behind, dark));
+                            return now >= qMin(before * 0.93, 6.8);
+                        };
+                        if (!still(Role::AccentInk, Role::Accent) || !still(Role::AccentText, Role::Surface)
+                            || !still(Role::ChosenInk, Role::Chosen) || !still(Role::TabInk, Role::Chosen)
+                            || !still(Role::Text, Role::Surface) || !still(Role::Dim, Role::Surface)) {
+                            check(false, qPrintable(QStringLiteral("%1 with %2 can be read").arg(id, accent.name())));
+                        }
+                        check(style.color(Role::Danger, dark) == plain.color(Role::Danger, dark), "danger stays");
+                    }
+                }
+            }
+        }
+        const Style green = Style::load(QStringLiteral("material")).withAccent(QColor(0x20, 0xa0, 0x40));
+        const QColor chosen = green.color(Role::Chosen, false), accent = green.color(Role::Accent, false);
+        check(chosen.green() > chosen.red() && chosen.green() > chosen.blue() && accent.green() > accent.blue(),
+              "all that has the accent in it goes along");
+        const Style gray = Style::load(QStringLiteral("winui")).withAccent(QColor(0x20, 0xa0, 0x40));
+        check(gray.color(Role::Surface, false) == QColor(0xfc, 0xfc, 0xfc), "greys stay grey");
+    }
+
+    static void icons()
+    {
+        const UserStyles none;
+        QStringList names;
+        for (QDirIterator it(QStringLiteral(":/themes/adwaita/icons")); it.hasNext();) {
+            names += QFileInfo(it.next()).completeBaseName();
+        }
+        check(names.size() > 40, "there are icons");
+        for (const QString& id : Style::available()) {
+            const Style style = Style::load(id);
+            for (const QString& name : std::as_const(names)) {
+                for (const bool filled : {false, true}) {
+                    const QImage icon = ThemeIcons::draw(style.iconFile(name, filled), Qt::red, 48);
+                    int red = 0, other = 0;
+                    for (int y = 0; y < icon.height(); ++y) {
+                        for (int x = 0; x < icon.width(); ++x) {
+                            const QColor c = icon.pixelColor(x, y);
+                            if (c.alpha() > 60) (c.red() > 245 && c.green() + c.blue() < 12 ? red : other)++;
+                        }
+                    }
+                    if (red < 40 || other > 0) {
+                        check(false, qPrintable(QStringLiteral("%1/%2 is drawn in one colour").arg(id, name)));
+                    }
+                }
+            }
+        }
+        // Nothing of the app's own icons is lost on the way
+        for (QDirIterator it(QStringLiteral(":/themes"), {QStringLiteral("*.svg")}, QDir::Files,
+                             QDirIterator::Subdirectories); it.hasNext();) {
+            QFile file(it.next());
+            check(file.open(QIODevice::ReadOnly), "an icon");
+            const QByteArray svg = file.readAll();
+            QImage as(64, 64, QImage::Format_ARGB32_Premultiplied), is = as;
+            as.fill(Qt::transparent);
+            is.fill(Qt::transparent);
+            QPainter a(&as), b(&is);
+            QSvgRenderer(svg).render(&a);
+            QSvgRenderer(ThemeIcons::shapes(svg, QColor(0x23, 0x26, 0x29))).render(&b);
+            a.end();
+            b.end();
+            if (as != is) check(false, qPrintable(file.fileName()));
+        }
+    }
+
+    static void shapes()
+    {
+        const QByteArray svg = R"svg(<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"
+            xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10" onload="x()">
+            <style>path { fill: url(file:///etc/passwd) }</style>
+            <image xlink:href="/etc/passwd" width="10" height="10"/><script>x</script>
+            <g fill="url(#a)" stroke="currentColor"><path d="M0 0h10v10z" style="fill:red" fill="#232629"/></g>
+            <use xlink:href="other.svg#a"/><text>hello</text></svg>)svg";
+        const QByteArray clean = ThemeIcons::shapes(svg, QColor(1, 2, 3));
+        for (const char* gone : {"passwd", "image", "style", "script", "use", "url", "href", "hello", "onload"}) {
+            check(!clean.contains(gone), gone);
+        }
+        check(clean.contains("M0 0h10v10z") && clean.count("#010203") == 2, "the shapes are there");
+        check(ThemeIcons::shapes("<!DOCTYPE svg [<!ENTITY a \"b\">]><svg/>", Qt::red).isEmpty(), "no entities");
+        check(ThemeIcons::shapes("<html/>", Qt::red).isEmpty() && ThemeIcons::shapes("<svg><g>", Qt::red).isEmpty()
+                  && ThemeIcons::shapes({}, Qt::red).isEmpty(), "no broken files");
+        check(ThemeIcons::shapes("<svg>" + QByteArray("<g>").repeated(50) + QByteArray("</g>").repeated(50) + "</svg>",
+                                 Qt::red).isEmpty(), "not too deep");
+        check(ThemeIcons::shapes("<svg>" + QByteArray("<g/>").repeated(5000) + "</svg>", Qt::red).isEmpty(),
+              "not too many");
+        check(ThemeIcons::draw(QStringLiteral("/nowhere.svg"), Qt::red, 20).isNull(), "no file");
+    }
+
+    static void shadows()
+    {
+        const QVector<Style::Shadow> layers{{2, 14, 3, 40}};
+        const QImage one = ThemeIcons::shadow(layers, 15, 1.0), two = ThemeIcons::shadow(layers, 15, 2.0);
+        const int side = 2 * (ThemeIcons::kShadowRoom + 15) + 4;
+        check(one.width() == side && two.width() == 2 * side, "its size");
+        check(one.pixelColor(0, side / 2).alpha() == 0 && one.pixelColor(side / 2, 0).alpha() == 0, "nothing at the edge");
+        const int middle = one.pixelColor(side / 2, side / 2).alpha();
+        check(qAbs(middle - 102) <= 2, "full in the middle");
+        const int below = one.pixelColor(side / 2, side - ThemeIcons::kShadowRoom + 2).alpha();
+        const int above = one.pixelColor(side / 2, ThemeIcons::kShadowRoom - 3).alpha();
+        check(below > above && above > 0, "it falls down");
+        check(ThemeIcons::shadow({}, 8, 1.5).pixelColor(30, 30).alpha() == 0, "none");
+    }
+
+    static void looks()
+    {
+        const SettingsFile file;
+        ThemeManager& theme = ThemeManager::instance();
+        int changes = 0;
+        const auto counting = QObject::connect(&theme, &ThemeManager::changed, [&changes] { ++changes; });
+        const bool system = theme.isDark();
+        for (const Look look : {Look::Dark, Look::Light, Look::Dark, Look::System}) {
+            const bool before = theme.isDark();
+            changes = 0;
+            ThemeManager::setLook(look);
+            const bool wanted = look == Look::System ? system : look == Look::Dark;
+            check(theme.look() == look && theme.isDark() == wanted, "it is as wanted");
+            check(PlatformServices::isPaletteDark() == wanted, "the widgets, too");
+            check(before == wanted ? changes == 0 : changes == 1, "said once");
+        }
+        changes = 0;
+        Settings::set(Option::style, QStringLiteral("winui"));
+        check(theme.style().id() == QLatin1String("winui") && changes == 1, "another style");
+        Settings::set(Option::controlSize, QStringLiteral("dense"));
+        check(theme.isDense(), "small things");
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        check(!theme.isDense() && changes >= 2, "large things");
+        for (const auto& setting : {Option::style, Option::controlSize, Option::look}) {
+            Settings::remove(setting);
+        }
+        check(theme.style().id() == Style::usual(), "back to the platform's");
+        QObject::disconnect(counting);
+    }
+
+    struct Colourful : PlatformServices {
+        QColor chosen;
+        QColor accent() const override { return chosen; }
+    };
+
+    static void systemAccent()
+    {
+        const SettingsFile file;
+        ThemeManager& theme = ThemeManager::instance();
+        const QColor plain = theme.style().color(Role::Accent, false);
+        Colourful system;
+        PlatformServices::replace(&system);
+        theme.readStyleAgain();
+        check(theme.style().color(Role::Accent, false) == plain, "none: the style's");
+        system.chosen = QColor(200, 30, 30);
+        theme.readStyleAgain();
+        const QColor red = theme.style().color(Role::Accent, false);
+        check(red.red() > red.blue() + 60, "the system's");
+        Settings::set(Option::customAccentColor, QStringLiteral("#10a010"));
+        Settings::set(Option::useCustomAccentColor, true);
+        const QColor green = theme.style().color(Role::Accent, false);
+        check(green.green() > green.red() + 60, "the user's comes first");
+        check(theme.widgetAccent() == QColor(0x10, 0xa0, 0x10), "also in the old UI");
+        PlatformServices::replace(nullptr);
+        Settings::remove(Option::useCustomAccentColor);
+        Settings::remove(Option::customAccentColor);
+        check(theme.style().color(Role::Accent, false) == plain, "as before");
+    }
+};

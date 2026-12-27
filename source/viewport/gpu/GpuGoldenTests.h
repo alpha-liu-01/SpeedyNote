@@ -501,6 +501,7 @@ private:
         s.view = makeView(s.doc.get());
         s.view->setPdfDarkModeEnabled(dark);
         s.view->setDarkMode(dark);
+        if (dark) s.view->setAroundColor(QColor(0x4d, 0x4d, 0x4d));  // the frames were recorded with this
         s.view->setZoomLevel(zoom);
         s.view->setPanOffset(panPx / zoom);
         if (!ViewportGoldenTests::waitPdfComplete(*s.view)) {
@@ -558,6 +559,7 @@ private:
                  const bool dark = !v.m_isDarkMode;
                  v.setPdfDarkModeEnabled(dark);
                  v.setDarkMode(dark);
+                 if (dark) v.setAroundColor(QColor(0x4d, 0x4d, 0x4d));
              }},
         };
         bool ok = true;

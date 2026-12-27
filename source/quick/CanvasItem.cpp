@@ -416,10 +416,10 @@ void CanvasItem::askForImage(std::function<void(const QString&)> done)
 // ============================================================================
 
 CanvasItem::CanvasItem(QQuickItem* parent)
-    : QQuickItem(parent)
 {
     setFlag(ItemAcceptsDrops);  // pages from another notebook
     m_viewport = std::make_unique<DocumentViewport>(*this, this);
+    setParentItem(parent);  // now, or it would miss that it gets a window
 }
 
 CanvasItem::~CanvasItem() = default;
@@ -427,6 +427,14 @@ CanvasItem::~CanvasItem() = default;
 void CanvasItem::registerTypes()
 {
     qmlRegisterType<CanvasItem>("SpeedyNote", 1, 0, "CanvasItem");
+}
+
+void CanvasItem::setWriting(bool writing)
+{
+    if (m_writing != writing) {
+        m_writing = writing;
+        emit writingChanged();
+    }
 }
 
 qreal CanvasItem::canvasDpr() const
@@ -445,7 +453,7 @@ bool CanvasItem::canvasWindowActive() const
 {
     const QWindow* active = QGuiApplication::focusWindow();
     return active && m_window && (active == m_window || active == m_window->parent())
-        && m_menu.entries.isEmpty() && !m_textWanted && !m_choosingImage;
+        && isVisible() && m_menu.entries.isEmpty() && !m_textWanted && !m_choosingImage;
 }
 
 bool CanvasItem::uiAt(const QPointF& pos) const

@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "ToolState.h"
+#include "../theme/ThemeManager.h"
 
 #include "Settings.h"
 
@@ -78,7 +79,7 @@ QList<QColor> defaultColors(Kit kit)
     if (kit != Kit::Pen) {
         return {};
     }
-    const bool dark = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+    const bool dark = ThemeManager::instance().isDark();
     return dark ? QList<QColor>{QColor(0xFF, 0x77, 0x55), QColor(0x66, 0xCC, 0xFF), QColor(0xFF, 0xFF, 0xFF)}
                 : QList<QColor>{QColor(0xFF, 0x00, 0x00), QColor(0x00, 0x00, 0xFF), QColor(0x00, 0x00, 0x00)};
 }

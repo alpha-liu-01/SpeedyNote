@@ -41,6 +41,10 @@ public:
     void setApp(AppState* app);
     AppState* app() const { return m_app; }
 
+    /// Qt gives the keys of shortcuts to widgets only. In this window they work, too.
+    /// Null while it has something open that wants all keys.
+    void setKeyWindow(QObject* window) { m_keyWindow = window; }
+
     /// Does it now, as a button does. False if nobody can.
     Q_INVOKABLE bool run(const QString& id);
 
@@ -86,11 +90,13 @@ private:
     void takeTurns(const QString& id);
     bool startHold(const QString& id, int key, Qt::MouseButton button);
     bool isWindowInUse() const;
-    QString heldBy(const QKeyEvent& event) const;
-    bool filterKey(QEvent* event);
+    QString among(const QStringList& ids, const QKeyEvent& event) const;
+    bool pressedInKeyWindow(const QKeyEvent& event);
+    bool filterKey(QObject* watched, QEvent* event);
     bool filterMouse(QEvent* event);
 
     QPointer<AppState> m_app;
+    QPointer<QObject> m_keyWindow;
     QHash<QString, Action> m_actions;
     QHash<QString, std::function<void()>> m_wayBack;  ///< Of actions that take turns
 

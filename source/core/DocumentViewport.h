@@ -117,6 +117,7 @@ class DocumentViewport : public QObject, private ViewportServices, private UndoS
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
     friend class QuickHostTests;       // alpha3 4.5 (test-only)
+    friend class AppWindowTests;       // alpha3 7.5 (test-only)
     friend class PageLayoutTests;      // alpha3 5 (test-only)
     friend class PenToolsTests;         // alpha3 6 (test-only)
     friend class GpuInkBench;          // R3.5 --bench-ink
@@ -347,6 +348,8 @@ public:
      * @return True if dark mode is active.
      */
     bool isDarkMode() const { return m_isDarkMode; }
+    /// What is around the pages. An invalid colour: the usual one for light or dark.
+    void setAroundColor(const QColor& color);
 
     /// How the button for a new page looks (addPageButtonRect()).
     enum class ButtonLook { Rests, Hovered, Pressed };
@@ -1016,6 +1019,8 @@ public:
      * Action Bar: Used to sync state on tab switch.
      */
     bool hasLassoSelection() const;
+    /// Around the selected strokes, on the canvas. Empty: there are none.
+    QRectF lassoSelectionBounds() const;
     
     /**
      * @brief Check if text is currently selected (PDF text).
@@ -2260,6 +2265,7 @@ private:
     bool m_isDarkMode = true;  ///< Cached dark mode state (default: dark)
     bool m_pdfDarkModeEnabled = true;  ///< Invert PDF lightness when dark mode is active
     bool m_skipImageMasking = false;   ///< Bypass image-region detection (invert everything)
+    QColor m_aroundColor;
     QColor m_backgroundColor = QColor(64, 64, 64);  ///< Cached background color
     
     // ===== View State =====
@@ -2508,6 +2514,7 @@ private:
     /**
      * @brief Clamp pan offset to valid bounds.
      */
+    void applyAroundColor();
     void clampPanOffset();
     
     /**

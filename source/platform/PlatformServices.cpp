@@ -1,14 +1,16 @@
 // ============================================================================
-// PlatformServices - What is the same on every desktop, and Linux
+// PlatformServices - What is the same on every desktop, Linux and macOS
 // ============================================================================
 
 #include "PlatformServices.h"
 
+#include "AppPalette.h"
 #include "SystemNotification.h"
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
 #include "../ui/dialogs/BatchImportDialog.h"
 #endif
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -35,7 +37,7 @@ void PlatformServices::replace(PlatformServices* other)
     s_replacement = other;
 }
 
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_DARWIN) && !defined(Q_OS_WIN) && !defined(Q_OS_HARMONY)
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(Q_OS_WIN) && !defined(Q_OS_HARMONY)
 std::unique_ptr<PlatformServices> makePlatformServices()
 {
     return std::make_unique<PlatformServices>();
@@ -46,10 +48,36 @@ std::unique_ptr<PlatformServices> makePlatformServices()
 
 void PlatformServices::start(QApplication&) {}
 
-bool PlatformServices::isDark() const
+bool PlatformServices::isPaletteDark()
 {
     return QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
 }
+
+void PlatformServices::usePalette(const QPalette& palette)
+{
+    m_ownPalette = true;
+    QApplication::setPalette(palette);
+}
+
+void PlatformServices::clearLook()
+{
+    if (m_ownPalette) {
+        m_ownPalette = false;
+        QApplication::setPalette(QPalette());
+    }
+}
+
+void PlatformServices::applyLook(bool dark)
+{
+    clearLook();
+    if (isPaletteDark() != dark) {
+        usePalette(dark ? AppPalette::dark() : AppPalette::light(QColor(0, 120, 215), Qt::white));
+    }
+}
+
+QColor PlatformServices::accent() const { return {}; }
+
+void PlatformServices::setWindowColor(const QColor&, bool, bool) {}
 
 void PlatformServices::windowShown(QWidget*) {}
 

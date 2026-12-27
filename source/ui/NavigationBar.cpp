@@ -144,7 +144,7 @@ QString NavigationBar::elideFilename(const QString &filename, int maxWidth)
 // on iPadOS and Android (QWidgetRepaintManager::paintAndFlush, Qt 6.9 to 6.12).
 void NavigationBar::paintEvent(QPaintEvent *)
 {
-    QPainter(this).fillRect(rect(), palette().color(QPalette::Window));
+    QPainter(this).fillRect(rect(), m_accentColor);
 }
 
 void NavigationBar::updateTheme(bool darkMode, const QColor &accentColor)
@@ -155,10 +155,10 @@ void NavigationBar::updateTheme(bool darkMode, const QColor &accentColor)
     // Clear any existing stylesheet that might interfere with palette
     setStyleSheet(QString());
     
-    // paintEvent fills with this
     QPalette pal = palette();
     pal.setColor(QPalette::Window, accentColor);
     setPalette(pal);
+    update();
     
     // Apply button stylesheets (hover effects, sizing, etc.)
     ButtonStyles::applyToWidget(this, darkMode);

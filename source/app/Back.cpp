@@ -13,6 +13,10 @@
 
 namespace Back {
 
+static std::function<bool()> s_handler;
+
+void setHandler(std::function<bool()> handler) { s_handler = std::move(handler); }
+
 bool go()
 {
     QWidget* open = QApplication::activePopupWidget();
@@ -25,6 +29,10 @@ bool go()
         QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QApplication::sendEvent(focus ? focus : open, &escape);
         return true;
+    }
+
+    if (s_handler) {
+        return s_handler() || PlatformServices::instance().toBackground();
     }
 
     // Only one of the two is shown.

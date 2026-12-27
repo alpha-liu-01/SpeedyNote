@@ -88,6 +88,9 @@ select a word and make it bold (#354), and Markdown can't express colours and si
   stays as import and export.
 - Text input on Android is the weakest point of Qt Widgets. Try it there **first**, as part of
   the toolkit gate (U0b).
+- **The text stays on the page while you edit it.** Today the editor lies on top of the canvas:
+  while scrolling or zooming the page moves and the text being edited stays where it was until
+  the movement ends. The new editor moves, turns and scales with the page in every frame.
 
 **F9 Converters.** Separate programs in their own repository, so that they can be written in
 any language and break without breaking the app.

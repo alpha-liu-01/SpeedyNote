@@ -93,6 +93,8 @@ private:
 
     // === Theme tab ===
     QWidget *themeTab;
+    QComboBox *lookCombo;
+    QCheckBox *newUiCheckbox = nullptr;  ///< Only in builds that have it
     QCheckBox *useCustomAccentCheckbox;
     QPushButton *accentColorButton;
     QColor selectedAccentColor;

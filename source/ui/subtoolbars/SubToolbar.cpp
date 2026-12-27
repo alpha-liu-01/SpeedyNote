@@ -1,4 +1,5 @@
 #include "SubToolbar.h"
+#include "../../theme/ThemeManager.h"
 
 #include "../widgets/ColorPresetButton.h"
 #include "../widgets/ThicknessPresetButton.h"
@@ -144,14 +145,7 @@ void SubToolbar::addStretch()
 
 bool SubToolbar::isDarkMode() const
 {
-    const QPalette& pal = QApplication::palette();
-    const QColor windowColor = pal.color(QPalette::Window);
-
-    const qreal luminance = 0.299 * windowColor.redF()
-                          + 0.587 * windowColor.greenF()
-                          + 0.114 * windowColor.blueF();
-
-    return luminance < 0.5;
+    return ThemeManager::instance().isDark();
 }
 
 void SubToolbar::setDarkMode(bool darkMode)

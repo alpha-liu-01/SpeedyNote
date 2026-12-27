@@ -1,5 +1,6 @@
 #include "ExportResultsDialog.h"
 #include "../ThemeColors.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -33,7 +34,7 @@ ExportResultsDialog::ExportResultsDialog(const BatchOps::BatchResult& result,
     setModal(true);
     
     // Detect dark mode
-    m_darkMode = palette().color(QPalette::Window).lightness() < 128;
+    m_darkMode = ThemeManager::instance().isDark();
     
     // Dialog size
     setMinimumSize(DIALOG_MIN_WIDTH, DIALOG_MIN_HEIGHT);

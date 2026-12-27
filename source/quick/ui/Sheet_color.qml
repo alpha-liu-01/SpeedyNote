@@ -1,0 +1,45 @@
+import QtQuick
+import SpeedyNote 1.0
+
+// Changes one of the tool's colours, at once
+Column {
+    id: sheet
+    property var values: ({})
+    readonly property int index: values.index === undefined ? -1 : values.index
+    readonly property color now: index >= 0 && index < Tools.colors.length ? Tools.colors[index] : "#000000"
+    property real hue: 0
+    property real strong: 0
+    property real light: 0
+    onNowChanged: if (!Qt.colorEqual(now, mixed())) { hue = Math.max(0, now.hsvHue); strong = now.hsvSaturation; light = now.hsvValue }
+    function mixed() { return Qt.hsva(hue, strong, light, 1) }
+    function mix() { Tools.setColor(index, mixed()) }
+    spacing: 10
+    Label { text: qsTr("Colour"); size: Theme.large; weight: Theme.strong }
+    Swatches {
+        columns: 8; size: Math.floor((sheet.width + 4) / 8) - 4
+        colors: ["#000000", "#232629", "#4d5358", "#7f8c8d", "#bdc3c7", "#ffffff", "#795548", "#a1642c",
+                 "#b71c1c", "#da4453", "#f67400", "#fdbc4b", "#ffee58", "#27ae60", "#7ddb8f", "#009688",
+                 "#0d47a1", "#1d6fd0", "#1d99f3", "#80deea", "#4527a0", "#8e44ad", "#c2185b", "#f48fb1"]
+        chosen: { const c = colors; return c.findIndex(x => Qt.colorEqual(x, sheet.now)) }
+        onPicked: (i, c) => Tools.setColor(sheet.index, c)
+    }
+    Slider {
+        width: parent.width; value: sheet.hue; onMoved: v => { sheet.hue = Math.min(v, 0.999); if (sheet.strong < 0.05) sheet.strong = 0.8; if (sheet.light < 0.05) sheet.light = 0.8; sheet.mix() }
+        colors: Gradient { orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "#ff0000" } GradientStop { position: 0.167; color: "#ffff00" } GradientStop { position: 0.333; color: "#00ff00" } GradientStop { position: 0.5; color: "#00ffff" }
+            GradientStop { position: 0.667; color: "#0000ff" } GradientStop { position: 0.833; color: "#ff00ff" } GradientStop { position: 1; color: "#ff0000" } }
+    }
+    Slider {
+        width: parent.width; value: sheet.strong; onMoved: v => { sheet.strong = v; sheet.mix() }
+        colors: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: Qt.hsva(sheet.hue, 0, sheet.light, 1) } GradientStop { position: 1; color: Qt.hsva(sheet.hue, 1, sheet.light, 1) } }
+    }
+    Slider {
+        width: parent.width; value: sheet.light; onMoved: v => { sheet.light = v; sheet.mix() }
+        colors: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#000000" } GradientStop { position: 1; color: Qt.hsva(sheet.hue, sheet.strong, 1, 1) } }
+    }
+    Row {
+        anchors.right: parent.right; spacing: Theme.gap
+        Button { visible: Tools.colors.length > 1; main: false; ink: Theme.danger; label: qsTr("Remove"); onClicked: { const i = sheet.index; App.closeSheet(); Tools.removeColor(i) } }
+        Button { label: qsTr("Done"); onClicked: App.closeSheet() }
+    }
+}

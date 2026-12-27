@@ -1,4 +1,5 @@
 #include "MarkdownNotesSidebar.h"
+#include "../theme/ThemeManager.h"
 
 #include "sidebars/NotesTreePanel.h"
 
@@ -14,7 +15,7 @@
 MarkdownNotesSidebar::MarkdownNotesSidebar(QWidget* parent)
     : QWidget(parent)
 {
-    isDarkMode = palette().color(QPalette::Window).lightness() < 128;
+    isDarkMode = ThemeManager::instance().isDark();
     setupUi();
     applyStyle();
 }

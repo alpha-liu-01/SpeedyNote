@@ -1,5 +1,4 @@
 #include "IOSPlatformHelper.h"
-#include "../platform/AppPalette.h"
 
 #ifdef Q_OS_IOS
 
@@ -16,18 +15,6 @@
 #import <objc/runtime.h>
 
 namespace IOSPlatformHelper {
-
-bool isDarkMode()
-{
-    UITraitCollection *tc = [UITraitCollection currentTraitCollection];
-    return tc.userInterfaceStyle == UIUserInterfaceStyleDark;
-}
-
-void applyPalette(QApplication& app)
-{
-    app.setStyle("Fusion");
-    app.setPalette(isDarkMode() ? AppPalette::dark() : AppPalette::light(QColor(0, 120, 215), Qt::white));
-}
 
 void applyFonts(QApplication& app)
 {

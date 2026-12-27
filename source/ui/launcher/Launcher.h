@@ -14,6 +14,7 @@
 class LauncherNavButton;
 class TimelineModel;
 class TimelineDelegate;
+class NotebookCardDelegate;
 class TimelineListView;
 class StarredView;
 class SearchView;
@@ -192,6 +193,7 @@ private:
     QWidget* m_timelineView = nullptr;
     TimelineListView* m_timelineList = nullptr;
     TimelineModel* m_timelineModel = nullptr;
+    NotebookCardDelegate* m_cardDelegate = nullptr;
     TimelineDelegate* m_timelineDelegate = nullptr;  // For section headers only
     
     // Timeline select mode header (L-007)

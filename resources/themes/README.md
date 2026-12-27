@@ -1,0 +1,45 @@
+# Making a style
+
+A style is a folder with one text file, `style.json`, and maybe some icons. It holds only values, no code, so a broken or
+strange one can't harm anything. The three that come with the app (Adwaita, WinUI 3, Material 3) are made the same way.
+
+1. Copy one of the folders here, or make a new one, with a name of its own: small letters, digits, `-` and `_`.
+2. Put it into the folder `styles` where SpeedyNote keeps its data:
+
+   | System | Folder |
+   |---|---|
+   | Linux | `~/.local/share/SpeedyNote/App/styles/` |
+   | Windows | `%APPDATA%\SpeedyNote\App\styles\` |
+
+3. Start SpeedyNote again and choose it under Look. So far only the new interface uses styles, and it is unfinished.
+
+**Everything may be left out.** What is missing comes from the style named in `basedOn`, and after that from Adwaita. A style that only changes
+the accent colour is four lines long.
+
+| Value | What it does |
+|---|---|
+| `format` | Always 1 |
+| `name` | What the user sees |
+| `basedOn` | Folder name of another style (`adwaita`, `winui`, `material` or one of your own) |
+| `font` | List of fonts. The first one that the device has is used. |
+| `fonts` | Only if the font has families of their own for these: `strong` (headings), `large` and `largeStrong` (from size 20), each a list like `font` |
+| `fontSize`, `strong`, `iconSize` | 12 to 18; weight of headings, 400 to 800; 16 to 28 |
+| `corners` | How round, 0 to 40: `surface` (menus, cards), `tray`, `sheet`, `button`, `field`, `item` (entries in menus), `chip`, `tile` (notebook covers), `track`, `tab` |
+| `looks` | `tabs`: `pill` or `joined`. `choice`: `buttons` or `track`. `knob` (of a switch): `full`, `small` or `growing`. Yes or no: `markedStrong` (names, buttons and what is chosen are as heavy as headings), `choiceBar` (bar next to what is chosen), `outlines`, `fieldOutline`, `trackOutline` |
+| `colors` | `light` and `dark`, each `#rrggbb` |
+| `shadows` | `light` and `dark`, each `low` and `high`: up to three layers of [down, blur, grow, percent black] |
+
+| Colour | Where |
+|---|---|
+| `around`, `page` | Behind the pages; background of launcher and settings |
+| `surface`, `bar`, `side`, `sunken` | What floats over the page; row with the tabs; sidebar; fields and tracks |
+| `text`, `dim`, `outline` | Text; less important text and icons; thin lines |
+| `accent`, `accentInk`, `accentText` | Filled buttons; what stands on them; accent colour as text |
+| `chosen`, `chosenInk`, `tabInk` | Behind what is chosen; icon on it; its text |
+| `ring`, `danger` | Around the chosen pen colour; delete |
+
+**Icons** go into `icons/` as SVG, named as in [`material/icons`](material/icons). `name-on.svg` is the filled form for what is chosen, and may be missing, as may
+any icon. `currentColor` and `#232629` are replaced by the colour of the style.
+
+**What a style can't change:** the size of things to tap (48), where things are, and what they do. Styles of the app can't be replaced by one with the same
+folder name.

@@ -1,4 +1,5 @@
 #include "ActionBar.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QFrame>
 #include <QPalette>
@@ -71,15 +72,7 @@ void ActionBar::setupStyle()
 
 bool ActionBar::isDarkMode() const
 {
-    const QPalette& pal = QApplication::palette();
-    const QColor windowColor = pal.color(QPalette::Window);
-    
-    // Calculate relative luminance (simplified)
-    const qreal luminance = 0.299 * windowColor.redF()
-                          + 0.587 * windowColor.greenF()
-                          + 0.114 * windowColor.blueF();
-    
-    return luminance < 0.5;
+    return ThemeManager::instance().isDark();
 }
 
 void ActionBar::setDarkMode(bool darkMode)

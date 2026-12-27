@@ -123,6 +123,8 @@ public:
     const LassoSelection& selection() const { return m_lassoSelection; }
     /// A path is being drawn or a handle dragged.
     bool gestureInFlight() const { return m_isDrawingLasso || m_isTransformingSelection; }
+    /// Bounds of the transformed selection, in viewport coordinates.
+    QRectF getSelectionVisualBounds() const;
     /// Drop the selection and any path, without writing a pending transform.
     void clearSelection();
     /// Apply @p newColor to every selected stroke (alpha kept), one undo entry.
@@ -157,8 +159,6 @@ private:
     HandleHit hitTestSelectionHandles(const QPointF& viewportPos) const;
     /// The 8 scale handles and the rotation handle, untransformed.
     QVector<QPointF> getHandlePositions() const;
-    /// Bounds of the transformed selection, in viewport coordinates.
-    QRectF getSelectionVisualBounds() const;
     void startSelectionTransform(HandleHit handle, const QPointF& viewportPos);
     void updateSelectionTransform(const QPointF& viewportPos);
     void updateScaleFromHandle(HandleHit handle, const QPointF& viewportPos);

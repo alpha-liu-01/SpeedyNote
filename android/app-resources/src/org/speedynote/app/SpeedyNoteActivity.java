@@ -1,9 +1,12 @@
 package org.speedynote.app;
 
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -20,13 +23,13 @@ import org.qtproject.qt.android.bindings.QtActivity;
  * 1. Handle Activity results from the PDF file picker (BUG-A003)
  * 2. Handle Activity results from the .snbx package importer (Phase 2)
  * 3. Enable high-rate stylus input via requestUnbufferedDispatch() (BUG-A004)
- * 4. Provide system dark mode detection for theme synchronization (BUG-A007)
+ * 4. Give the window its colour before Qt draws in it
  * 
  * This is necessary because:
  * - PDF picker: We need to process the file picker result while SAF permission is valid
  * - Package importer: Same SAF handling for .snbx files
  * - Stylus input: Android batches touch events at 60Hz by default; we want 240Hz
- * - Dark mode: Qt doesn't automatically detect Android's system theme setting
+ * - Colour: SpeedyNote may be light or dark whatever the system is, and has styles of its own
  */
 public class SpeedyNoteActivity extends QtActivity {
     private static final String TAG = "SpeedyNoteActivity";
@@ -63,6 +66,7 @@ public class SpeedyNoteActivity extends QtActivity {
         setTheme(R.style.SpeedyNote);  // no longer the start screen
         super.onCreate(savedInstanceState);
         sInstance = this;
+        applyKeptColor();
     }
     
     @Override
@@ -73,23 +77,49 @@ public class SpeedyNoteActivity extends QtActivity {
         super.onDestroy();
     }
     
+    // ===== Colours (PlatformServices::setWindowColor and accent) =====
+    
+    private static final String LOOK = "look";
+    
+    private static boolean isNight(Context context) {
+        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+    }
+    
     /**
-     * Check if the system is in dark mode.
-     * Called from C++ via JNI to sync Qt's palette with Android's system theme.
-     * 
-     * @return true if dark mode is enabled, false otherwise
+     * The colour of the window as it was the last time. Not if the system has changed between
+     * light and dark since: then the colour in the resources is the better guess.
      */
-    public static boolean isDarkMode() {
-        if (sInstance == null) {
-            Log.w(TAG, "isDarkMode: Activity not available, defaulting to light mode");
-            return false;
+    private void applyKeptColor() {
+        final SharedPreferences kept = getSharedPreferences(LOOK, MODE_PRIVATE);
+        if (kept.contains("color") && (!kept.getBoolean("follows", true) || kept.getBoolean("night", false) == isNight(this))) {
+            getWindow().setBackgroundDrawable(new ColorDrawable(kept.getInt("color", 0)));
         }
-        
-        Configuration config = sInstance.getResources().getConfiguration();
-        int nightMode = config.uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        boolean isDark = (nightMode == Configuration.UI_MODE_NIGHT_YES);
-        Log.d(TAG, "isDarkMode: " + isDark + " (uiMode=" + config.uiMode + ")");
-        return isDark;
+    }
+    
+    /** What is seen of the window where Qt hasn't drawn yet, now and at the next start. */
+    public static void setWindowColor(int color, boolean dark, boolean follows) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            activity.getWindow().setBackgroundDrawable(new ColorDrawable(color));
+            activity.getSharedPreferences(LOOK, MODE_PRIVATE).edit()
+                .putInt("color", color).putBoolean("night", dark).putBoolean("follows", follows).apply();
+            if (Build.VERSION.SDK_INT >= 31) {
+                // Android keeps this, too, and draws its start screen with it. AUTO: as the system.
+                activity.getSystemService(UiModeManager.class).setApplicationNightMode(
+                    follows ? UiModeManager.MODE_NIGHT_AUTO : dark ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO);
+            }
+        });
+    }
+    
+    /** The colour that Android 12 makes from the wallpaper, or 0. */
+    public static int getAccentColor() {
+        final SpeedyNoteActivity activity = sInstance;
+        return activity == null || Build.VERSION.SDK_INT < 31 ? 0
+            : activity.getColor(android.R.color.system_accent1_600);
     }
     
     /** Puts the app in the background, as Home does. Called from C++ (AndroidServices). */

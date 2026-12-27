@@ -4,7 +4,7 @@
 // BenchStage - the canvas that --bench-pan measures, and what it is in
 // ============================================================================
 // A widget, or with SPEEDYNOTE_CANVAS_QUICK=1 an item in Qt Quick, with BenchUi.qml
-// around it (alpha3 4.4).
+// around it (alpha3 4.4), or with SPEEDYNOTE_CANVAS_QUICK=app the real new UI (7.5).
 // ============================================================================
 
 #include <functional>
@@ -34,8 +34,13 @@ public:
     virtual void show() = 0;
     virtual void hide() = 0;
 
-    /// BenchUi.qml; null for a widget.
-    virtual QObject* ui() { return nullptr; }
+    // UI that can be moved; a widget has none.
+    virtual bool hasUi() const { return false; }
+    virtual void showLauncher(bool) {}
+    virtual void flickLauncher(double /*speed*/) {}
+    /// 0: away, 1: all of it is seen
+    virtual void pullSheet(double) {}
+    virtual void openTray(bool) {}
     /// Called for each frame of the window, with the canvas in it or not.
     virtual void onFrame(std::function<void()>) {}
 };

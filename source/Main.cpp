@@ -12,6 +12,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
+#include <optional>
 #include <QLibraryInfo>
 #include <algorithm>
 
@@ -24,7 +25,11 @@
 #include "MainWindow.h"
 #include "pdf/PdfTileCache.h"
 #include "ui/launcher/Launcher.h"
+#ifdef SPEEDYNOTE_QUICK
+#include "quick/ui/AppWindow.h"
+#endif
 #include "platform/PlatformServices.h"
+#include "theme/ThemeManager.h"
 #include "platform/SystemNotification.h"
 #include "core/DocumentViewport.h"
 #include "viewport/CanvasChoice.h"
@@ -80,6 +85,7 @@
 #endif
 #ifdef SPEEDYNOTE_QUICK
 #include "quick/QuickHostTests.h"
+#include "quick/ui/AppWindowTests.h"
 #endif
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
@@ -95,6 +101,7 @@
 #include "core/NotebookHistoryTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "app/SettingsTests.h"
+#include "theme/ThemeTests.h"
 #include "app/ActionsTests.h"
 #include "app/WindowTests.h"
 #include "viewport/ObjectLocatorTests.h"
@@ -476,6 +483,12 @@ static int runTests(const QString& testType)
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
+    } else if (testType == "app-window") {
+#ifdef SPEEDYNOTE_QUICK
+        success = AppWindowTests::runAllTests();
+#else
+        printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
+#endif
     } else if (testType == "quick-host") {
 #ifdef SPEEDYNOTE_QUICK
         success = QuickHostTests::runAllTests();
@@ -506,6 +519,8 @@ static int runTests(const QString& testType)
         success = NotebookIndexTests::runAllTests();
     } else if (testType == "settings") {
         success = SettingsTests::runAllTests();
+    } else if (testType == "theme") {
+        success = ThemeTests::runAllTests();
     } else if (testType == "window") {
         success = WindowTests::runAllTests();
     } else if (testType == "actions") {
@@ -746,6 +761,41 @@ private:
 #endif // Q_OS_IOS
 
 // ============================================================================
+// The new UI (alpha3), behind a switch
+// ============================================================================
+#ifdef SPEEDYNOTE_QUICK
+/// @return what the app ends with, or nothing if the new UI can't be shown here.
+static std::optional<int> runNewUi(QApplication& app, const QString& file)
+{
+    DocumentManager::recoverLeftovers();
+    DocumentManager::findUnnamed();
+    AppWindow::registerTypes();
+    int exitCode = 0;
+    {
+        AppWindow window;
+        if (!window.start()) {
+            return std::nullopt;
+        }
+        Back::setHandler([&window] { return window.back(); });
+        MainWindow::listenToOthers(&window, [&window](const QString& path) {
+            window.raise();
+            if (!path.isEmpty()) {
+                window.openNotebook(path);
+            }
+        });
+        if (!file.isEmpty()) {
+            window.openNotebook(file);
+        }
+        StorageCare::start();
+        exitCode = app.exec();
+        Back::setHandler(nullptr);
+    }
+    delete PdfTileCache::existingInstance();
+    return exitCode;
+}
+#endif
+
+// ============================================================================
 // Main Entry Point
 // ============================================================================
 
@@ -793,6 +843,7 @@ int main(int argc, char* argv[])
     app.setApplicationName("App");
 
     PlatformServices::instance().start(app);
+    ThemeManager::instance().start();
     QObject::connect(&PlatformServices::instance(), &PlatformServices::backPressed, &app, [] { Back::go(); });
 
     QTranslator translator;
@@ -828,6 +879,9 @@ int main(int argc, char* argv[])
     // ========== Parse Command Line Arguments ==========
     QString inputFile;
     bool createNewPackage = false;
+#ifdef SPEEDYNOTE_QUICK
+    bool newUi = Settings::get(Option::newUi);
+#endif
 #ifdef SPEEDYNOTE_BENCH
     QString benchPdf;
     QString benchOut;
@@ -899,6 +953,8 @@ int main(int argc, char* argv[])
             testToRun = "gpu-golden";
         } else if (arg == "--test-gpu-host") {
             testToRun = "gpu-host";
+        } else if (arg == "--test-app-window") {
+            testToRun = "app-window";
         } else if (arg == "--test-quick-host") {
             testToRun = "quick-host";
         } else if (arg == "--test-viewport-camera") {
@@ -925,6 +981,8 @@ int main(int argc, char* argv[])
             testToRun = "notebook-index";
         } else if (arg == "--test-edgeless-borders") {
             testToRun = "edgeless-borders";
+        } else if (arg == "--test-theme") {
+            testToRun = "theme";
         } else if (arg == "--test-settings") {
             testToRun = "settings";
         } else if (arg == "--test-window") {
@@ -985,6 +1043,11 @@ int main(int argc, char* argv[])
             benchPan = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--bench-ink") {
             benchInk = true;
+        }
+#endif
+#ifdef SPEEDYNOTE_QUICK
+        else if (arg == "--new-ui" || arg == "--old-ui") {
+            newUi = arg == "--new-ui";
         }
 #endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
@@ -1079,6 +1142,14 @@ int main(int argc, char* argv[])
     // ========== iOS Inbox Watcher ==========
 #if defined(Q_OS_IOS)
     IOSInboxWatcher inboxWatcher;
+#endif
+
+#ifdef SPEEDYNOTE_QUICK
+    if (newUi) {
+        if (const auto exitCode = runNewUi(app, inputFile)) {
+            return *exitCode;
+        }
+    }
 #endif
 
     // ========== Session Restore ==========

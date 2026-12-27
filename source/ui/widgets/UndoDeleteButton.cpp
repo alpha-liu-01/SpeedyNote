@@ -1,4 +1,5 @@
 #include "UndoDeleteButton.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QPainter>
 #include <QMouseEvent>
@@ -174,20 +175,7 @@ void UndoDeleteButton::onTimerExpired()
 
 bool UndoDeleteButton::isDarkMode() const
 {
-    // Use cached value if set, otherwise detect from palette
-    if (m_darkMode) {
-        return true;
-    }
-    
-    const QPalette& pal = QApplication::palette();
-    const QColor windowColor = pal.color(QPalette::Window);
-    
-    // Calculate relative luminance
-    const qreal luminance = 0.299 * windowColor.redF() 
-                          + 0.587 * windowColor.greenF() 
-                          + 0.114 * windowColor.blueF();
-    
-    return luminance < 0.5;
+    return ThemeManager::instance().isDark();
 }
 
 QColor UndoDeleteButton::backgroundColor() const

@@ -261,7 +261,7 @@ void applyHeadingSizes(QTextDocument& document, const QFont& baseFont,
             QFont font = format.font();
             if (!hasExplicitFontFamily(format)
                 && !baseFont.family().isEmpty()) {
-                font.setFamily(baseFont.family());
+                font.setFamilies(baseFont.families());  // all: Chinese has a font of its own
             }
             font.setPixelSize(pixelSize);
             font.setBold(true);

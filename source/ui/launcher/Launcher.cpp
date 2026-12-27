@@ -26,6 +26,7 @@
 #include "../../platform/DocumentsDirectory.h"
 #include "../../platform/PlatformServices.h"
 #include "../../harmony/HarmonyWindowSwitch.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -77,6 +78,7 @@ Launcher::Launcher(QWidget* parent)
     
     setupUi();
     applyStyle();
+    connect(&ThemeManager::instance(), &ThemeManager::changed, this, &Launcher::applyStyle);
 }
 
 Launcher::~Launcher()
@@ -303,15 +305,12 @@ void Launcher::setupTimeline()
     m_timelineModel = new TimelineModel(this);
     
     // Create delegates
-    auto* cardDelegate = new NotebookCardDelegate(this);
+    m_cardDelegate = new NotebookCardDelegate(this);
     m_timelineDelegate = new TimelineDelegate(this);  // Used for section headers only
     
     // CR-P.1: Connect thumbnailUpdated to invalidate card delegate's cache
     connect(NotebookLibrary::instance(), &NotebookLibrary::thumbnailUpdated,
-            cardDelegate, &NotebookCardDelegate::invalidateThumbnail);
-    
-    cardDelegate->setDarkMode(isDarkMode());
-    m_timelineDelegate->setDarkMode(isDarkMode());
+            m_cardDelegate, &NotebookCardDelegate::invalidateThumbnail);
     
     // Create list view (configured in constructor for IconMode grid layout)
     m_timelineList = new TimelineListView(m_timelineView);
@@ -320,7 +319,7 @@ void Launcher::setupTimeline()
     
     // Create composite delegate that handles both item types
     auto* compositeDelegate = new CompositeTimelineDelegate(
-        cardDelegate, m_timelineDelegate, m_timelineList, this);
+        m_cardDelegate, m_timelineDelegate, m_timelineList, this);
     m_timelineList->setItemDelegate(compositeDelegate);
     
     // Connect click
@@ -354,8 +353,6 @@ void Launcher::setupTimeline()
 
 void Launcher::setupStarred()
 {
-    m_starredView->setDarkMode(isDarkMode());
-    
     // Connect signals
     connect(m_starredView, &StarredView::notebookClicked, this, [this](const QString& bundlePath) {
         emit notebookSelected(bundlePath);
@@ -392,8 +389,6 @@ void Launcher::setupStarred()
 
 void Launcher::setupSearch()
 {
-    m_searchView->setDarkMode(isDarkMode());
-    
     // Connect signals
     connect(m_searchView, &SearchView::notebookClicked, this, [this](const QString& bundlePath) {
         emit notebookSelected(bundlePath);
@@ -416,8 +411,6 @@ void Launcher::setupFAB()
     // Create FAB on central widget so it overlays content
     m_fab = new FloatingActionButton(m_centralWidget);
     
-    m_fab->setDarkMode(isDarkMode());
-    
     // Position in bottom-right
     m_fab->positionInParent();
     m_fab->raise();  // Ensure it's above other widgets
@@ -439,10 +432,7 @@ void Launcher::setupFAB()
 
 bool Launcher::isDarkMode() const
 {
-    const QPalette& pal = QApplication::palette();
-    const QColor windowColor = pal.color(QPalette::Window);
-    // Luminance formula: 0.299*R + 0.587*G + 0.114*B
-    return (0.299 * windowColor.redF() + 0.587 * windowColor.greenF() + 0.114 * windowColor.blueF()) < 0.5;
+    return ThemeManager::instance().isDark();
 }
 
 void Launcher::applyStyle()
@@ -459,6 +449,24 @@ void Launcher::applyStyle()
         QString styleSheet = QString::fromUtf8(styleFile.readAll());
         setStyleSheet(styleSheet);
         styleFile.close();
+    }
+
+    m_cardDelegate->setDarkMode(isDark);
+    m_timelineDelegate->setDarkMode(isDark);
+    m_timelineList->viewport()->update();
+    m_starredView->setDarkMode(isDark);
+    m_searchView->setDarkMode(isDark);
+    m_fab->setDarkMode(isDark);
+    for (LauncherNavButton* button : {m_returnBtn, m_timelineBtn, m_starredBtn, m_searchBtn}) {
+        if (button) {
+            button->setDarkMode(isDark);
+        }
+    }
+    if (m_timelineSelectModeHeader->isVisibleTo(m_timelineView)) {
+        showTimelineSelectModeHeader(m_timelineList->selectionCount());
+    }
+    if (m_exportProgressWidget) {
+        m_exportProgressWidget->setDarkMode(isDark);
     }
 }
 

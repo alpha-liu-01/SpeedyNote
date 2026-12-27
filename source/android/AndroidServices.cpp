@@ -70,15 +70,27 @@ public:
         }
 
         app.setStyle(QStringLiteral("Fusion"));
-        app.setPalette(isDark() ? AppPalette::dark() : AppPalette::light(QColor(0xcf, 0xff, 0xf5), Qt::black));
         app.setFont(font());
         app.installEventFilter(new MobileDialogFilter(&app));
         app.installEventFilter(&m_back);
     }
 
-    bool isDark() const override
+    void applyLook(bool dark) override
     {
-        return QJniObject::callStaticMethod<jboolean>(kActivity, "isDarkMode", "()Z");
+        usePalette(dark ? AppPalette::dark() : AppPalette::light(QColor(0xcf, 0xff, 0xf5), Qt::black));
+    }
+
+    QColor accent() const override
+    {
+        // Android 12: made from the wallpaper
+        const jint argb = QJniObject::callStaticMethod<jint>(kActivity, "getAccentColor", "()I");
+        return argb ? QColor(QRgb(argb)) : QColor();
+    }
+
+    void setWindowColor(const QColor& color, bool dark, bool follows) override
+    {
+        QJniObject::callStaticMethod<void>(kActivity, "setWindowColor", "(IZZ)V", jint(color.rgba()),
+                                           jboolean(dark), jboolean(follows));
     }
 
     bool toBackground() override

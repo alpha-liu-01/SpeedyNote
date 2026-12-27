@@ -7,6 +7,7 @@
 #include "ui/SplitViewManager.h"
 #include "ui/dialogs/KeyCaptureDialog.h"
 #include "viewport/CanvasChoice.h"
+#include "theme/ThemeManager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -267,7 +268,7 @@ void ControlPanelDialog::done(int result)
 
 void ControlPanelDialog::loadSettings()
 {
-    const Settings::Paper paper = Settings::paper(palette().color(QPalette::Window).lightness() < 128);
+    const Settings::Paper paper = Settings::paper(ThemeManager::instance().isDark());
     const QSizeF savedSize = paper.size;
     
     // Find the matching preset (or default to US Letter if no match)
@@ -300,6 +301,10 @@ void ControlPanelDialog::loadSettings()
     m_paper = chosenPaper();
     
     // Load theme settings
+    lookCombo->setCurrentIndex(qMax(0, lookCombo->findData(Settings::get(Option::look))));
+    if (newUiCheckbox) {
+        newUiCheckbox->setChecked(Settings::get(Option::newUi));
+    }
     useCustomAccentCheckbox->setChecked(Settings::get(Option::useCustomAccentColor));
     selectedAccentColor = QColor(Settings::get(Option::customAccentColor));
     if (!selectedAccentColor.isValid()) {
@@ -348,6 +353,10 @@ void ControlPanelDialog::applyChanges()
         }
     }
 
+    Settings::set(Option::look, lookCombo->currentData().toString());
+    if (newUiCheckbox) {
+        Settings::set(Option::newUi, newUiCheckbox->isChecked());
+    }
     Settings::set(Option::useCustomAccentColor, useCustomAccentCheckbox->isChecked());
     Settings::set(Option::customAccentColor, selectedAccentColor.name());
     Settings::set(Option::pdfDarkMode, pdfDarkModeCheckbox->isChecked());
@@ -1033,6 +1042,22 @@ void ControlPanelDialog::chooseGridColor() {
 void ControlPanelDialog::createThemeTab() {
     themeTab = new QWidget(this);
     QVBoxLayout *layout = new QVBoxLayout(themeTab);
+    
+    lookCombo = new QComboBox(themeTab);
+    lookCombo->addItem(tr("As the system"), QStringLiteral("system"));
+    lookCombo->addItem(tr("Light"), QStringLiteral("light"));
+    lookCombo->addItem(tr("Dark"), QStringLiteral("dark"));
+    QHBoxLayout *lookLayout = new QHBoxLayout();
+    lookLayout->addWidget(new QLabel(tr("Light or dark:"), themeTab));
+    lookLayout->addWidget(lookCombo);
+    lookLayout->addStretch();
+    layout->addLayout(lookLayout);
+    
+#ifdef SPEEDYNOTE_QUICK
+    // Not translated: only in test builds, until the new UI is finished (beta1)
+    newUiCheckbox = new QCheckBox(QStringLiteral("New interface, unfinished (after a restart)"), themeTab);
+    layout->addWidget(newUiCheckbox);
+#endif
     
     // Custom accent color
     useCustomAccentCheckbox = new QCheckBox(tr("Use Custom Accent Color"), themeTab);

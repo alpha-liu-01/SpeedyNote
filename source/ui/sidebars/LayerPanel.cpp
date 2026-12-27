@@ -11,6 +11,7 @@
 #include "../../core/Page.h"
 #include "../../core/Document.h"
 #include "../../layers/VectorLayer.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -32,7 +33,7 @@ LayerPanel::LayerPanel(QWidget* parent)
     : QWidget(parent)
 {
     // Detect initial dark mode
-    m_darkMode = QApplication::palette().color(QPalette::Window).lightness() < 128;
+    m_darkMode = ThemeManager::instance().isDark();
     
     setupUI();
     updateButtonStates();

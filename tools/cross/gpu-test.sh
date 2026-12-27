@@ -2,7 +2,7 @@
 # Builds SpeedyNote for x86_64 and runs the GPU suites on Mesa's software
 # drivers. Runs inside the speedynote-gpu-test image; see cross.sh gpu-test.
 #
-# The golden frames and the Qt Quick host run at the same time for every API and
+# The golden frames, the Qt Quick host and the new UI run at the same time for every API and
 # scale, each with its own settings, X server and log; then the widget host, and
 # then the other suites, with each renderer. Logs, and the frames
 # of failing scenes, go to /out/gpu-test/results.
@@ -52,6 +52,8 @@ for scale in 1 1.25 1.5 2; do
         run $display gpu-golden $api $scale part &
         display=$((display + 1))
         run $display quick-host $api $scale &
+        display=$((display + 1))
+        run $display app-window $api $scale &
     done
 done
 wait

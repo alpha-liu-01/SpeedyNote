@@ -2,6 +2,7 @@
 #include "../ThemeColors.h"
 #include "../MenuPopup.h"
 #include "../../core/NotebookLibrary.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -32,7 +33,7 @@ FolderPickerDialog::FolderPickerDialog(QWidget* parent)
     }
     
     // Detect dark mode from parent or system (before populating so colors are correct)
-    m_darkMode = palette().color(QPalette::Window).lightness() < 128;
+    m_darkMode = ThemeManager::instance().isDark();
     
     setupUi();
     populateFolders();
@@ -494,7 +495,7 @@ QString FolderPickerDialog::getFolder(QWidget* parent, const QString& title)
     
     // Detect dark mode from parent
     if (parent) {
-        bool dark = parent->palette().color(QPalette::Window).lightness() < 128;
+        bool dark = ThemeManager::instance().isDark();
         dialog.setDarkMode(dark);
     }
     

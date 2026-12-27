@@ -1,4 +1,5 @@
 #include "PdfSearchBar.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -271,15 +272,6 @@ void PdfSearchBar::updateIcons()
 
 bool PdfSearchBar::isDarkMode() const
 {
-    // Detect dark mode by checking the window background luminance
-    const QPalette& pal = QApplication::palette();
-    const QColor windowColor = pal.color(QPalette::Window);
-    
-    // Calculate relative luminance
-    const qreal luminance = 0.299 * windowColor.redF() 
-                          + 0.587 * windowColor.greenF() 
-                          + 0.114 * windowColor.blueF();
-    
-    return luminance < 0.5;
+    return ThemeManager::instance().isDark();
 }
 

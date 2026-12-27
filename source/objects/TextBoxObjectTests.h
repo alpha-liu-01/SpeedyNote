@@ -7,6 +7,7 @@
 
 #include <QDebug>
 #include <QFontInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
 #include <QTextBlock>
@@ -210,6 +211,20 @@ inline bool testLayoutMeasurementAndCache()
         ok &= require(headingPixels[level] == expected,
                       "heading did not use its versioned ratio");
     }
+
+    // The app's font names several families, for Chinese for example.
+    const QFont appFont = QGuiApplication::font();
+    QFont several = appFont;
+    several.setFamilies({QStringLiteral("Noto Sans"), QStringLiteral("Second Family")});
+    QGuiApplication::setFont(several);
+    TextBoxObject title;
+    configureCurrentBox(title, QStringLiteral("# H1"));
+    const TextBoxLayoutResult* titleLayout = title.ensureLayout();
+    ok &= require(titleLayout && titleLayout->document
+                      && titleLayout->document->begin().begin().fragment().charFormat()
+                             .font().families() == several.families(),
+                  "a heading lost all but the first font family");
+    QGuiApplication::setFont(appFont);
 
     // Headings must follow the box family too. QTextCharFormat::font() reports
     // the application font for fragments that never set one, so a naive

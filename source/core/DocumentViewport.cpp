@@ -569,6 +569,23 @@ int DocumentViewport::topBannerReserve() const
 
 // ===== Theme / Dark Mode =====
 
+void DocumentViewport::setAroundColor(const QColor& color)
+{
+    if (m_aroundColor != color) {
+        m_aroundColor = color;
+        applyAroundColor();
+        update();
+    }
+}
+
+void DocumentViewport::applyAroundColor()
+{
+    m_backgroundColor = m_aroundColor.isValid() ? m_aroundColor
+                        : m_isDarkMode          ? QColor(64, 64, 64)
+                                                : QColor(0xD0, 0xD0, 0xD0);
+    m_host.setCanvasColor(m_backgroundColor);
+}
+
 void DocumentViewport::setDarkMode(bool dark)
 {
     if (m_isDarkMode == dark) {
@@ -577,12 +594,7 @@ void DocumentViewport::setDarkMode(bool dark)
     
     m_isDarkMode = dark;
     
-    // Cache background color to avoid recalculating on every paint
-    // Dark mode: dark gray, Light mode: light gray
-    // Unified gray colors: dark #4d4d4d (secondary), light #D0D0D0 (secondary)
-    m_backgroundColor = dark ? QColor(0x4d, 0x4d, 0x4d) : QColor(0xD0, 0xD0, 0xD0);
-    
-    m_host.setCanvasColor(m_backgroundColor);
+    applyAroundColor();
     
     // PDF dark mode depends on overall dark mode. The tile style changes, so
     // new tiles are requested; old-style tiles stand in until they arrive.
@@ -4174,6 +4186,11 @@ bool DocumentViewport::convertOcrTextToTextBox(OcrTextObject* ocr, bool startEdi
 bool DocumentViewport::hasLassoSelection() const
 {
     return m_lassoTool->hasSelection();
+}
+
+QRectF DocumentViewport::lassoSelectionBounds() const
+{
+    return m_lassoTool->hasSelection() ? m_lassoTool->getSelectionVisualBounds() : QRectF();
 }
 
 bool DocumentViewport::hasStrokesInClipboard() const

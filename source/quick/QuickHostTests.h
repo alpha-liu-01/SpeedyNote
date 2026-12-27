@@ -74,6 +74,8 @@ public:
     }
 
 private:
+    friend class AppWindowTests;
+
     static inline int s_failures = 0;
 
     static void check(bool ok, const char* what)
@@ -236,9 +238,12 @@ private:
         return r.ok();
     }
 
-    // ----- Input as from the window system -----
+    // ----- Input as from the window system. Where: something with a content(). -----
 
-    static void mouse(const Stage& stage, QEvent::Type type, QPointF at, Qt::MouseButton button,
+    static QWindow* frameOf(QWindow* content) { return content->parent() ? content->parent() : content; }
+
+    template <typename Where>
+    static void mouse(const Where& stage, QEvent::Type type, QPointF at, Qt::MouseButton button,
                       Qt::MouseButtons buttons)
     {
         qt_handleMouseEvent(stage.content(), at, stage.content()->mapToGlobal(at), buttons, button, type,
@@ -249,7 +254,8 @@ private:
         static const QElapsedTimer clock = [] { QElapsedTimer t; t.start(); return t; }();
         return int(clock.elapsed()) + 1000;
     }
-    static void click(const Stage& stage, QPointF at, Qt::MouseButton button = Qt::LeftButton)
+    template <typename Where>
+    static void click(const Where& stage, QPointF at, Qt::MouseButton button = Qt::LeftButton)
     {
         mouse(stage, QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
         mouse(stage, QEvent::MouseButtonPress, at, button, button);
@@ -257,7 +263,8 @@ private:
         mouse(stage, QEvent::MouseButtonRelease, at, button, Qt::NoButton);
         pump(60);
     }
-    static void pen(const Stage& stage, QEvent::Type type, QPointF at, bool rounded = false)
+    template <typename Where>
+    static void pen(const Where& stage, QEvent::Type type, QPointF at, bool rounded = false)
     {
         static const QPointingDevice device(QStringLiteral("test pen"), 77, QInputDevice::DeviceType::Stylus,
                                             QPointingDevice::PointerType::Pen,
@@ -275,7 +282,8 @@ private:
         QEventPoint::State state;
         QPointF at;
     };
-    static void fingers(const Stage& stage, QEvent::Type type, const QVector<Finger>& down)
+    template <typename Where>
+    static void fingers(const Where& stage, QEvent::Type type, const QVector<Finger>& down)
     {
         static const QPointingDevice* const device = [] {
             auto* screen = new QPointingDevice(QStringLiteral("test screen"), 78,
@@ -778,14 +786,16 @@ private:
         }
     };
 
-    static void key(const Stage& stage, int key, const QString& text = {}, Qt::KeyboardModifiers modifiers = {})
+    template <typename Where>
+    static void key(const Where& stage, int key, const QString& text = {}, Qt::KeyboardModifiers modifiers = {})
     {
         QKeyEvent down(QEvent::KeyPress, key, modifiers, text), up(QEvent::KeyRelease, key, modifiers, text);
-        QCoreApplication::sendEvent(stage.window->frame(), &down);
-        QCoreApplication::sendEvent(stage.window->frame(), &up);
+        QCoreApplication::sendEvent(frameOf(stage.content()), &down);
+        QCoreApplication::sendEvent(frameOf(stage.content()), &up);
         pump(20);
     }
-    static void type(const Stage& stage, const QString& text)
+    template <typename Where>
+    static void type(const Where& stage, const QString& text)
     {
         for (const QChar c : text) {
             key(stage, c.toUpper().unicode(), c);

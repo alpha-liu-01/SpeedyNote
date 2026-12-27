@@ -7,6 +7,7 @@
 #include "IOSTouchTracker.h"
 #include "PdfPickerIOS.h"
 #include "SnbxPickerIOS.h"
+#include "../platform/AppPalette.h"
 #include "../platform/MobileDialogFilter.h"
 #include "../platform/PlatformServices.h"
 #include "../viewport/CanvasHost.h"
@@ -51,14 +52,17 @@ class IOSServices final : public PlatformServices
 public:
     void start(QApplication& app) override
     {
-        IOSPlatformHelper::applyPalette(app);
+        app.setStyle(QStringLiteral("Fusion"));
         IOSPlatformHelper::applyFonts(app);
         IOSPlatformHelper::installKeyboardFilter(app);
         IOSTouchTracker::install();
         app.installEventFilter(new MobileDialogFilter(&app));
     }
 
-    bool isDark() const override { return IOSPlatformHelper::isDarkMode(); }
+    void applyLook(bool dark) override
+    {
+        usePalette(dark ? AppPalette::dark() : AppPalette::light(QColor(0, 120, 215), Qt::white));
+    }
 
     void windowShown(QWidget* window) override
     {

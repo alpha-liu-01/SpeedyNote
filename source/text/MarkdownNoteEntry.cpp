@@ -1,5 +1,6 @@
 #include "MarkdownNoteEntry.h"
 #include "../../markdown/qmarkdowntextedit.h"
+#include "../theme/ThemeManager.h"
 #include <QTextDocument>
 #include <QApplication>
 #include <QPalette>
@@ -16,7 +17,7 @@ MarkdownNoteEntry::MarkdownNoteEntry(const MarkdownNoteData &data, QWidget *pare
     // this, Qt may leave the widget transparent and the view delegate's
     // selection fill (#4d4d4d) bleeds through where the widget is placed.
     setAttribute(Qt::WA_StyledBackground, true);
-    isDarkMode = palette().color(QPalette::Window).lightness() < 128;
+    isDarkMode = ThemeManager::instance().isDark();
     setupUI();
     applyStyle();
     updatePreview();
@@ -36,7 +37,7 @@ MarkdownNoteEntry::MarkdownNoteEntry(const NoteDisplayData &data, QWidget *paren
     noteData.highlightId = QString();  // Not used in new system
     noteData.pageNumber = -1;          // Derived from LinkObject at runtime
     
-    isDarkMode = palette().color(QPalette::Window).lightness() < 128;
+    isDarkMode = ThemeManager::instance().isDark();
     setupUI();
     
     // Phase M.3: Configure link button for LinkObject navigation

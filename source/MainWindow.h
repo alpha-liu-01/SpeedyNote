@@ -133,8 +133,6 @@ public:
     // the document's tri-state override when set (>= 0), else the global
     // QSettings value. refreshPdfDisplaySettingsForDocument() re-applies the
     // resolved values to every viewport currently showing the document.
-    bool resolvePdfDarkMode(Document* doc) const;
-    bool resolvePdfInvertIncludeImages(Document* doc) const;
     void refreshPdfDisplaySettingsForDocument(Document* doc);
 
 
@@ -142,7 +140,8 @@ public:
     // Single instance functionality
     static bool isInstanceRunning();
     static bool sendToExistingInstance(const QString &filePath);
-    void setupSingleInstanceServer();
+    /// @p open gets the files that are opened while SpeedyNote is running.
+    static QLocalServer* listenToOthers(QObject* window, std::function<void(const QString&)> open);
     
     /**
      * @brief Find an existing MainWindow among all top-level widgets.
@@ -308,8 +307,6 @@ protected:
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 
 private slots:
-
-    void onNewConnection(); // Handle new instance connections
     
     // Keyboard Shortcut Hub: Handle shortcut changes from ShortcutManager
     void onShortcutChanged(const QString& actionId, const QString& newShortcut);
@@ -426,29 +423,13 @@ private:
 
     // Note: returnToLauncher() removed - obsolete, replaced by toggleLauncher()
     
-    /**
-     * @brief Sync a document's viewport position to the document model.
-     * @param doc The document to sync.
-     * @param vp The viewport showing the document.
-     * @return true if the document's stored position/history actually changed,
-     *         false if it was already in sync (no-op).
-     *
-     * For paged documents: updates lastAccessedPage from viewport's current page.
-     * For edgeless documents: defers to DocumentViewport::syncPositionToDocument,
-     * which compares against the doc's stored values to report an honest result.
-     *
-     * This is not a change to the notebook. keepPosition() stores it.
-     */
-    bool syncDocumentPosition(Document* doc, DocumentViewport* vp);
     /// Panels and the viewport let go of the document, which is about to be closed.
     void releaseDocument(DocumentViewport* vp, Document* doc);
 public:
     /// Goes back to an earlier version, in the same tabs. @p page empty: all of it.
     bool restoreVersion(Document* doc, qint64 point, const QString& page);
 private:
-    
-    /// Keeps on this device where the user is in the notebook (Document::saveView).
-    void keepPosition(Document* doc, DocumentViewport* vp);
+    /// Keeps on this device where the user is in the notebooks (Notebooks::keepPosition).
     void keepAllPositions();
 
     /// After a save that failed: says so, unless the user called it off.
@@ -459,7 +440,6 @@ public:
     /// Where to put a notebook, and its name. Empty if the user cancels.
     static QString askWhereToSave(QWidget* parent, const QString& title, const QString& defaultName);
 private:
-    static QString saveProblemText(Document::SaveProblem problem);
     /**
      * Saves the document if need be. Asks only if that doesn't work, or if notebooks
      * aren't saved by themselves.
@@ -492,27 +472,6 @@ private:
      * Used by saveDocument(), tab close handlers, and window close event.
      */
     bool saveNewDocumentWithDialog(Document* doc);
-    
-    /**
-     * @brief Phase P.4.6: Render a thumbnail for page 0 of a document.
-     * @param doc The document to render from.
-     * @return The rendered thumbnail, or null pixmap on failure.
-     * 
-     * Used to save thumbnails to NotebookLibrary when closing documents.
-     * Renders synchronously at a reasonable size for launcher display.
-     */
-    QPixmap renderPage0Thumbnail(Document* doc);
-    
-    /**
-     * @brief Render a thumbnail for an edgeless (infinite canvas) document.
-     * @param doc The edgeless document to render.
-     * @return The rendered thumbnail, or null pixmap on failure.
-     * 
-     * Renders tiles near the document's last_position (the area the user
-     * was last viewing). Falls back to the first indexed tile if no tiles
-     * exist near last_position, or a default background if the canvas is empty.
-     */
-    QPixmap renderEdgelessThumbnail(Document* doc);
     
     /**
      * @brief Phase P.4.4: Toggle the launcher visibility.

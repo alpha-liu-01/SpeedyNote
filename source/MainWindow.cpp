@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "app/Notebooks.h"
 #include "app/Actions.h"
 #include "app/AppState.h"
 #include "app/Settings.h"
@@ -45,7 +46,7 @@
 #include "pdf/MuPdfExporter.h"                 // Phase 8: PDF export engine
 #include <QClipboard>  // For clipboard signal connection
 #include <algorithm>   // Phase M.4: For std::sort in searchMarkdownNotes
-#include <cmath>       // For std::floor in renderEdgelessThumbnail
+#include <cmath>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QScreen>
@@ -108,6 +109,7 @@
 #endif
 
 #include "platform/PlatformServices.h"
+#include "theme/ThemeManager.h"
 #include "harmony/HarmonyWindowSwitch.h"
 
 // ============================================================================
@@ -214,7 +216,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     // Phase 3.1: Always using new DocumentViewport architecture
 
-    connect(&PlatformServices::instance(), &PlatformServices::lookChanged, this, &MainWindow::updateTheme);
+    connect(&ThemeManager::instance(), &ThemeManager::changed, this, &MainWindow::updateTheme);
 
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
     // Setup signal handlers for proper cleanup on Linux (not Android)
@@ -346,7 +348,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_documentManager->autoSave(), &AutoSave::problemChanged, this, [this, markTabs](Document* doc) {
         markTabs(doc);
         if (!m_splitViewManager) return;
-        const QString text = saveProblemText(m_documentManager->autoSave()->problem(doc));
+        const QString text = Notebooks::problemText(m_documentManager->autoSave()->problem(doc));
         m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
             for (int i = 0; i < tm->tabCount(); ++i) {
                 if (tm->documentAt(i) == doc && tm->viewportAt(i)) {
@@ -399,8 +401,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (vp) {
             vp->setDarkMode(isDarkMode());
             // Resolve per-document overrides (falls back to global QSettings).
-            vp->setPdfDarkModeEnabled(resolvePdfDarkMode(vp->document()));
-            vp->setSkipImageMasking(resolvePdfInvertIncludeImages(vp->document()));
+            vp->setPdfDarkModeEnabled(Notebooks::invertsPdf(vp->document()));
+            vp->setSkipImageMasking(Notebooks::invertsImages(vp->document()));
         }
         
         // Phase 5.1 Task 4: Update LayerPanel when tab changes
@@ -529,7 +531,7 @@ MainWindow::MainWindow(QWidget *parent)
                     QPixmap thumbnail;
                     if (doc->isEdgeless()) {
                         // Render edgeless thumbnail from last-viewed position
-                        thumbnail = renderEdgelessThumbnail(doc);
+                        thumbnail = Notebooks::preview(*doc, devicePixelRatioF());
                     } else if (doc->pageCount() > 0) {
                         // Try to get cached thumbnail from PagePanel first
                         if (m_pagePanel && m_pagePanel->document() == doc) {
@@ -543,7 +545,7 @@ MainWindow::MainWindow(QWidget *parent)
                             if (m_pagePanel) {
                                 m_pagePanel->cancelPendingRenders();
                             }
-                            thumbnail = renderPage0Thumbnail(doc);
+                            thumbnail = Notebooks::preview(*doc, devicePixelRatioF());
                         }
                     }
                     
@@ -593,7 +595,7 @@ MainWindow::MainWindow(QWidget *parent)
             return;
         }
         
-        keepPosition(doc, vp);
+        Notebooks::keepPosition(*doc, *vp);
 
         if (!saveBeforeClosing(doc)) {
             return;
@@ -1110,7 +1112,11 @@ void MainWindow::setupUi() {
     // Auto-creating a tab here would result in an unwanted extra tab.
 
     // Setup single instance server
-    setupSingleInstanceServer();
+    localServer = listenToOthers(this, [this](const QString& file) {
+        raise();
+        activateWindow();
+        openFileInNewTab(file);
+    });
 
     // REMOVED E.1: Layout functions removed - new components handle their own layout
     
@@ -1754,7 +1760,7 @@ void MainWindow::showExportDialog()
     if (AutoSave::isOn() && !doc->isReadOnly()) {
         viewport->commitInlineTextEdit();
         if ((doc->bundlePath().isEmpty() || doc->modified) && !m_documentManager->saveInPlace(doc)) {
-            reportFailedSave(saveProblemText(doc->saveProblem()));
+            reportFailedSave(Notebooks::problemText(doc->saveProblem()));
             return;
         }
     } else if (doc->bundlePath().isEmpty() || doc->modified) {
@@ -2097,25 +2103,6 @@ void MainWindow::reportFailedSave(const QString& text)
     }
 }
 
-QString MainWindow::saveProblemText(Document::SaveProblem problem)
-{
-    switch (problem) {
-    case Document::SaveProblem::None:
-        return {};
-    case Document::SaveProblem::NoSpace:
-        return tr("Not saved: the disk is full.");
-    case Document::SaveProblem::FolderGone:
-        return tr("Not saved: the notebook's folder isn't there any more.");
-    case Document::SaveProblem::NoPermission:
-        return tr("Not saved: SpeedyNote may not write to the notebook's folder.");
-    case Document::SaveProblem::NoOldCopy:
-        return tr("Not saved: the copy for SpeedyNote 1.x could not be made.");
-    case Document::SaveProblem::Other:
-        break;
-    }
-    return tr("Not saved: the files could not be written.");
-}
-
 bool MainWindow::saveBeforeClosing(Document* doc, QVector<Document*>* discarded,
                                    const std::function<void()>& show)
 {
@@ -2151,14 +2138,14 @@ bool MainWindow::saveBeforeClosing(Document* doc, QVector<Document*>* discarded,
                     return false;
                 }
             } else if (!m_documentManager->saveDocument(doc)) {
-                reportFailedSave(saveProblemText(doc->saveProblem()));
+                reportFailedSave(Notebooks::problemText(doc->saveProblem()));
                 return false;
             }
         }
     } else if (unsaved && !m_documentManager->saveInPlace(doc)) {
         if (show) show();
         QMessageBox box(QMessageBox::Warning, tr("Not Saved"),
-                        saveProblemText(doc->saveProblem()), QMessageBox::Cancel, this);
+                        Notebooks::problemText(doc->saveProblem()), QMessageBox::Cancel, this);
         box.setInformativeText(tr("If you close \"%1\" now, the changes since the last save are lost.")
                                    .arg(doc->displayName()));
         QPushButton* elsewhere = box.addButton(tr("Save As..."), QMessageBox::AcceptRole);
@@ -2298,7 +2285,7 @@ bool MainWindow::saveNewDocumentWithDialog(Document* doc)
     {
         QPixmap thumbnail;
         if (isEdgeless) {
-            thumbnail = renderEdgelessThumbnail(doc);
+            thumbnail = Notebooks::preview(*doc, devicePixelRatioF());
         } else if (doc->pageCount() > 0) {
             thumbnail = m_pagePanel ? m_pagePanel->thumbnailForPage(0) : QPixmap();
             if (thumbnail.isNull()) {
@@ -2308,7 +2295,7 @@ bool MainWindow::saveNewDocumentWithDialog(Document* doc)
                 if (m_pagePanel) {
                     m_pagePanel->cancelPendingRenders();
                 }
-                thumbnail = renderPage0Thumbnail(doc);
+                thumbnail = Notebooks::preview(*doc, devicePixelRatioF());
             }
         }
         if (!thumbnail.isNull()) {
@@ -2368,7 +2355,7 @@ void MainWindow::saveDocument()
     QString existingPath = m_documentManager->documentPath(doc);
             
     // Sync position before saving (for restoring position on reload)
-    syncDocumentPosition(doc, viewport);
+    Notebooks::notePosition(*doc, *viewport);
             
     if (doc->isReadOnly()) {
         if (saveNewDocumentWithDialog(doc)) {
@@ -2393,7 +2380,7 @@ void MainWindow::saveDocument()
         {
             QPixmap thumbnail;
             if (isEdgeless) {
-                thumbnail = renderEdgelessThumbnail(doc);
+                thumbnail = Notebooks::preview(*doc, devicePixelRatioF());
             } else if (doc->pageCount() > 0) {
                 thumbnail = m_pagePanel ? m_pagePanel->thumbnailForPage(0) : QPixmap();
                 if (thumbnail.isNull()) {
@@ -2403,7 +2390,7 @@ void MainWindow::saveDocument()
                     if (m_pagePanel) {
                         m_pagePanel->cancelPendingRenders();
                     }
-                    thumbnail = renderPage0Thumbnail(doc);
+                    thumbnail = Notebooks::preview(*doc, devicePixelRatioF());
                 }
             }
             if (!thumbnail.isNull()) {
@@ -2459,7 +2446,7 @@ void MainWindow::saveDocumentAs()
 
     // Sync viewport position into the document model before save so the .snb
     // captures the user's current page / canvas position (matches saveDocument).
-    syncDocumentPosition(doc, vp);
+    Notebooks::notePosition(*doc, *vp);
 
     if (!saveNewDocumentWithDialog(doc)) {
         return;  // User cancelled or save failed; saveNewDocumentWithDialog already reported errors.
@@ -3149,36 +3136,7 @@ void MainWindow::addNewTab() {
         return;
     }
     
-    // Apply default page size and background settings from user preferences
-    {
-        const Settings::Paper paper = Settings::paper(isDarkMode());
-        const QSizeF defaultPageSize = paper.size;
-        Page::BackgroundType defaultStyle = static_cast<Page::BackgroundType>(
-            paper.type);
-        
-        // Update document defaults for future pages
-        doc->defaultPageSize = defaultPageSize;
-        doc->defaultBackgroundType = defaultStyle;
-        doc->defaultBackgroundColor = paper.color;
-        doc->defaultGridColor = paper.gridColor;
-        doc->defaultGridSpacing = paper.gridSpacing;
-        doc->defaultLineSpacing = paper.lineSpacing;
-        
-        // Also apply to the first page (already created by Document::createNew).
-        // Use setPageSize() so both the Page object AND the layout metadata
-        // (used by pageSizeAt() / viewport layout) are updated together.
-        if (doc->pageCount() > 0) {
-            doc->setPageSize(0, defaultPageSize);
-            Page* firstPage = doc->page(0);
-            if (firstPage) {
-                firstPage->backgroundType = defaultStyle;
-                firstPage->backgroundColor = paper.color;
-                firstPage->gridColor = paper.gridColor;
-                firstPage->gridSpacing = paper.gridSpacing;
-                firstPage->lineSpacing = paper.lineSpacing;
-            }
-        }
-    }
+    Notebooks::usePaper(*doc, isDarkMode());
     
     // Create a new tab with DocumentViewport
     QString tabTitle = doc->displayName();
@@ -3203,20 +3161,7 @@ void MainWindow::addNewEdgelessTab()
         return;
     }
     
-    // Apply default background settings from user preferences (dark-mode-aware defaults)
-    // Default: Grid with 32px spacing (32 divides evenly into 1024px tiles)
-    {
-        const Settings::Paper paper = Settings::paper(isDarkMode());
-        Page::BackgroundType defaultStyle = static_cast<Page::BackgroundType>(
-            paper.type);
-        
-        // Update document defaults for tiles
-        doc->defaultBackgroundType = defaultStyle;
-        doc->defaultBackgroundColor = paper.color;
-        doc->defaultGridColor = paper.gridColor;
-        doc->defaultGridSpacing = paper.gridSpacing;
-        doc->defaultLineSpacing = paper.lineSpacing;
-    }
+    Notebooks::usePaper(*doc, isDarkMode());
     
     // Create a new tab with DocumentViewport
     QString tabTitle = doc->displayName();
@@ -3412,23 +3357,11 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event) {
 
 // to support dark mode icon switching.
 bool MainWindow::isDarkMode() {
-    return PlatformServices::instance().isDark();
+    return ThemeManager::instance().isDark();
 }
 
 QColor MainWindow::getDefaultPenColor() {
     return isDarkMode() ? Qt::white : Qt::black;
-}
-
-bool MainWindow::resolvePdfDarkMode(Document* doc) const {
-    if (doc && doc->pdfInvertDarkOverride >= 0)
-        return doc->pdfInvertDarkOverride == 1;
-    return Settings::get(Option::pdfDarkMode);
-}
-
-bool MainWindow::resolvePdfInvertIncludeImages(Document* doc) const {
-    if (doc && doc->pdfInvertIncludeImagesOverride >= 0)
-        return doc->pdfInvertIncludeImagesOverride == 1;
-    return Settings::get(Option::skipImageMasking);
 }
 
 /// @p only: for one notebook, or if null for all
@@ -3437,8 +3370,8 @@ void MainWindow::refreshPdfDisplaySettingsForDocument(Document* only) {
         for (int i = 0; i < tm->tabCount(); ++i) {
             DocumentViewport* vp = tm->viewportAt(i);
             if (vp && vp->document() && (!only || vp->document() == only)) {
-                vp->setPdfDarkModeEnabled(resolvePdfDarkMode(vp->document()));
-                vp->setSkipImageMasking(resolvePdfInvertIncludeImages(vp->document()));
+                vp->setPdfDarkModeEnabled(Notebooks::invertsPdf(vp->document()));
+                vp->setSkipImageMasking(Notebooks::invertsImages(vp->document()));
                 vp->update();
             }
         }
@@ -3449,32 +3382,13 @@ void MainWindow::refreshPdfDisplaySettingsForDocument(Document* only) {
     // happen to regenerate).
     Document* shown = m_app->notebook();
     if (m_pagePanel && shown && (!only || shown == only)) {
-        m_pagePanel->setPdfDarkMode(isDarkMode() && resolvePdfDarkMode(shown));
+        m_pagePanel->setPdfDarkMode(isDarkMode() && Notebooks::invertsPdf(shown));
         m_pagePanel->invalidateAllThumbnails();
     }
 }
 
 QColor MainWindow::getAccentColor() const {
-    if (Settings::get(Option::useCustomAccentColor)) {
-        const QColor color(Settings::get(Option::customAccentColor));
-        return color.isValid() ? color : QColor(Option::customAccentColor.fallback);
-    }
-    
-    QPalette palette = QGuiApplication::palette();
-    QColor systemHighlight = palette.highlight().color();
-    
-#if defined(Q_OS_ANDROID) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
-    // Qt's generic fallback Highlight is #0078d7 (Windows 10's blue), used when
-    // the platform provides no real accent color (lightweight Linux DEs, Android).
-    // Replace with SpeedyNote's own light/dark defaults.
-    static const QColor qtFallbackBlue(0, 120, 215);
-    if (systemHighlight == qtFallbackBlue) {
-        QColor bg = palette.color(QPalette::Window);
-        return (bg.lightness() < 128) ? QColor("#316882") : QColor("#cffff5");
-    }
-#endif
-    
-    return systemHighlight;
+    return ThemeManager::instance().widgetAccent();
 }
 
 void MainWindow::applyBackgroundSettings(Page::BackgroundType type, const QColor& bgColor,
@@ -3534,8 +3448,8 @@ void MainWindow::updateTheme() {
             for (int i = 0; i < tm->tabCount(); ++i) {
                 if (DocumentViewport* vp = tm->viewportAt(i)) {
                     vp->setDarkMode(darkMode);
-                    vp->setPdfDarkModeEnabled(resolvePdfDarkMode(vp->document()));
-                    vp->setSkipImageMasking(resolvePdfInvertIncludeImages(vp->document()));
+                    vp->setPdfDarkModeEnabled(Notebooks::invertsPdf(vp->document()));
+                    vp->setSkipImageMasking(Notebooks::invertsImages(vp->document()));
                 }
             }
         });
@@ -3547,7 +3461,7 @@ void MainWindow::updateTheme() {
     // PDF inversion override).
     if (m_pagePanel) {
         DocumentViewport* vp = currentViewport();
-        bool pdfDarkMode = darkMode && resolvePdfDarkMode(vp ? vp->document() : nullptr);
+        bool pdfDarkMode = darkMode && Notebooks::invertsPdf(vp ? vp->document() : nullptr);
         m_pagePanel->setPdfDarkMode(pdfDarkMode);
     }
     
@@ -3580,6 +3494,9 @@ void MainWindow::updateTheme() {
     // Update ActionBarContainer theme
     if (m_actionBarContainer) {
         m_actionBarContainer->setDarkMode(darkMode);
+    }
+    if (m_pdfSearchBar) {
+        m_pdfSearchBar->setDarkMode(darkMode);
     }
 
     // Phase M.8: propagate theme into the right-hand markdown notes sidebar
@@ -3635,8 +3552,6 @@ void MainWindow::loadUserSettings() {
     const auto follow = [this](const auto& setting, auto apply) {
         Settings::instance().onChange(setting, this, apply);
     };
-    follow(Option::useCustomAccentColor, [this] { updateTheme(); });
-    follow(Option::customAccentColor, [this] { updateTheme(); });
     follow(Option::pdfDarkMode, [this] { refreshPdfDisplaySettingsForDocument(nullptr); });
     follow(Option::skipImageMasking, [this] { refreshPdfDisplaySettingsForDocument(nullptr); });
     // The search bar makes room for a scroll bar at the top.
@@ -4488,34 +4403,6 @@ void MainWindow::preserveWindowState(QWidget* sourceWindow, bool isExistingWindo
 // Document Position Sync Helpers
 // ============================================================================
 
-bool MainWindow::syncDocumentPosition(Document* doc, DocumentViewport* vp)
-{
-    // Syncs viewport position to document WITHOUT marking modified.
-    // Returns true if position was updated.
-    // Caller decides whether to mark modified based on context.
-    
-    if (!doc || !vp) {
-        return false;
-    }
-    
-    if (doc->isEdgeless()) {
-        // Edgeless: sync canvas position/zoom and report honestly whether
-        // anything actually changed. Returning false for an untouched doc
-        // lets autosavePositionOnlyChange skip a full bundle rewrite.
-        return vp->syncPositionToDocument();
-    } else {
-        doc->pageLayout = vp->pageLayout();
-        doc->pageFit = vp->pageFit();
-        // Paged: update lastAccessedPage if changed
-        int currentPage = vp->currentPageIndex();
-        if (doc->lastAccessedPage != currentPage) {
-            doc->lastAccessedPage = currentPage;
-            return true;  // Position actually changed
-        }
-        return false;  // Position unchanged
-    }
-}
-
 void MainWindow::keepAllPositions()
 {
     if (!m_splitViewManager)
@@ -4523,7 +4410,9 @@ void MainWindow::keepAllPositions()
     
     m_splitViewManager->forEachTabManager([&](TabManager* tm, SplitViewManager::Pane) {
         for (int i = 0; i < tm->tabCount(); ++i) {
-            keepPosition(tm->documentAt(i), tm->viewportAt(i));
+            if (Document* doc = tm->documentAt(i)) {
+                Notebooks::keepPosition(*doc, *tm->viewportAt(i));
+            }
         }
     });
 }
@@ -4601,7 +4490,7 @@ bool MainWindow::restoreVersion(Document* doc, qint64 point, const QString& page
     // What is there now becomes a version too, so all of it has to be in the files
     if (path.isEmpty()
         || (m_documentManager->hasUnsavedChanges(doc) && !m_documentManager->saveInPlace(doc))) {
-        reportFailedSave(saveProblemText(doc->saveProblem()));
+        reportFailedSave(Notebooks::problemText(doc->saveProblem()));
         return false;
     }
     if (m_pdfSearchBar && m_pdfSearchBar->isVisible()) {
@@ -4618,7 +4507,7 @@ bool MainWindow::restoreVersion(Document* doc, qint64 point, const QString& page
     });
     DocumentViewport* current = currentViewport();
     if (current && current->document() == doc) {
-        keepPosition(doc, current);
+        Notebooks::keepPosition(*doc, *current);
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     for (const auto& [tm, vp] : views) {
@@ -4660,36 +4549,8 @@ bool MainWindow::restoreVersion(Document* doc, qint64 point, const QString& page
     return again && restored;
 }
 
-void MainWindow::keepPosition(Document* doc, DocumentViewport* vp)
-{
-    // Where the user is belongs to this device, not to the notebook (DeviceStore).
-    // So it is no change to save or to ask about.
-    if (doc && vp) {
-        syncDocumentPosition(doc, vp);
-        doc->saveView();
-    }
-}
-
 // ============================================================================
 
-static constexpr int kThumbnailWidth = 180;     // for the launcher
-static constexpr qreal kThumbnailMaxDpr = 2.0;  // for a reasonable file size
-
-QPixmap MainWindow::renderPage0Thumbnail(Document* doc)
-{
-    return !doc || doc->isEdgeless() || doc->pageCount() == 0
-        ? QPixmap()
-        : NotebookPreview::page(*doc, 0, kThumbnailWidth, qMin(devicePixelRatioF(), kThumbnailMaxDpr));
-}
-
-QPixmap MainWindow::renderEdgelessThumbnail(Document* doc)
-{
-    // One tile around where the user was: that keeps it legible
-    return !doc || !doc->isEdgeless()
-        ? QPixmap()
-        : NotebookPreview::canvas(*doc, doc->edgelessLastPosition(), Document::EDGELESS_TILE_SIZE,
-                                  kThumbnailWidth, qMin(devicePixelRatioF(), kThumbnailMaxDpr));
-}
 
 void MainWindow::toggleLauncher() {
     // Phase P.4.4: Toggle launcher visibility
@@ -5392,7 +5253,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
             for (int i = 0; i < tm->tabCount(); ++i) {
                 Document* doc = tm->documentAt(i);
                 if (!doc) continue;
-                keepPosition(doc, tm->viewportAt(i));
+                Notebooks::keepPosition(*doc, *tm->viewportAt(i));
                 if (!discarded.contains(doc)
                     && !saveBeforeClosing(doc, &discarded, [bar, i] { if (bar) bar->setCurrentIndex(i); })) {
                     return false;
@@ -5579,87 +5440,42 @@ bool MainWindow::sendToExistingInstance(const QString &filePath)
     return true;
 }
 
-void MainWindow::setupSingleInstanceServer()
+QLocalServer* MainWindow::listenToOthers(QObject* window, std::function<void(const QString&)> open)
 {
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || defined(Q_OS_HARMONY)
     // No counterpart to isInstanceRunning() on these platforms, so there is
     // nothing for the peer socket to serve.
-    return;
+    Q_UNUSED(window);
+    Q_UNUSED(open);
+    return nullptr;
 #else
-    localServer = new QLocalServer(this);
-    
-    // Remove any existing server (in case of improper shutdown)
+    auto* server = new QLocalServer(window);
+    // Left behind if SpeedyNote has crashed
     QLocalServer::removeServer("SpeedyNote_SingleInstance");
-    
-    // Start listening for new connections
-    if (!localServer->listen("SpeedyNote_SingleInstance")) {
-        qWarning() << "Failed to start single instance server:" << localServer->errorString();
-        return;
+    if (!server->listen("SpeedyNote_SingleInstance")) {
+        qWarning() << "Failed to start single instance server:" << server->errorString();
+        return server;
     }
-    
-    // Connect to handle new connections
-    connect(localServer, &QLocalServer::newConnection, this, &MainWindow::onNewConnection);
-#endif
-}
-
-void MainWindow::onNewConnection()
-{
-    QLocalSocket *clientSocket = localServer->nextPendingConnection();
-    if (!clientSocket) return;
-    
-    // Set up the socket to auto-delete when disconnected
-    clientSocket->setParent(this); // Ensure proper cleanup
-    
-    // Use QPointer for safe access in lambdas
-    QPointer<QLocalSocket> socketPtr(clientSocket);
-    
-    // Handle data reception with improved error handling
-    connect(clientSocket, &QLocalSocket::readyRead, this, [this, socketPtr]() {
-        if (!socketPtr || socketPtr->state() != QLocalSocket::ConnectedState) {
-            return; // Socket was deleted or disconnected
+    connect(server, &QLocalServer::newConnection, window, [window, server, open] {
+        QLocalSocket* other = server->nextPendingConnection();
+        if (!other) {
+            return;
         }
-        
-        QByteArray data = socketPtr->readAll();
-        QString command = QString::fromUtf8(data);
-        
-        if (!command.isEmpty()) {
-            // Use QTimer::singleShot to defer processing to avoid signal/slot conflicts
-            QTimer::singleShot(0, this, [this, command]() {
-                // Bring window to front and focus (already on main thread)
-                raise();
-                activateWindow();
-                
-                // REMOVED MW5.6: .spn format deprecated - only handle regular file opening
-                    openFileInNewTab(command);
-            });
-        }
-        
-        // Close the connection after processing with a small delay
-        QTimer::singleShot(10, this, [socketPtr]() {
-            if (socketPtr && socketPtr->state() == QLocalSocket::ConnectedState) {
-                socketPtr->disconnectFromServer();
+        other->setParent(window);
+        connect(other, &QLocalSocket::readyRead, window, [window, open, other] {
+            const QString file = QString::fromUtf8(other->readAll());
+            if (!file.isEmpty()) {
+                // Later: opening may ask something, and the other one waits
+                QTimer::singleShot(0, window, [open, file] { open(file); });
             }
+            QTimer::singleShot(10, other, [other] { other->disconnectFromServer(); });
         });
+        connect(other, &QLocalSocket::errorOccurred, other, [other] { other->disconnectFromServer(); });
+        connect(other, &QLocalSocket::disconnected, other, &QObject::deleteLater);
+        QTimer::singleShot(3000, other, [other] { other->disconnectFromServer(); });
     });
-    
-    // Handle connection errors
-    connect(clientSocket, QOverload<QLocalSocket::LocalSocketError>::of(&QLocalSocket::errorOccurred),
-            this, [socketPtr](QLocalSocket::LocalSocketError error) {
-        Q_UNUSED(error);
-        if (socketPtr) {
-            socketPtr->disconnectFromServer();
-        }
-    });
-    
-    // Clean up when disconnected
-    connect(clientSocket, &QLocalSocket::disconnected, clientSocket, &QLocalSocket::deleteLater);
-    
-    // Set a reasonable timeout (3 seconds) with safe pointer
-    QTimer::singleShot(3000, this, [socketPtr]() {
-        if (socketPtr && socketPtr->state() != QLocalSocket::UnconnectedState) {
-            socketPtr->disconnectFromServer();
-        }
-    });
+    return server;
+#endif
 }
 
 // Static cleanup method for signal handlers and emergency cleanup

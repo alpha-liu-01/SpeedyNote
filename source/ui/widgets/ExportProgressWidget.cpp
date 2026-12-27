@@ -1,5 +1,6 @@
 #include "ExportProgressWidget.h"
 #include "../ThemeColors.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -29,7 +30,7 @@ ExportProgressWidget::ExportProgressWidget(QWidget* parent)
     
     // Detect dark mode from parent
     if (parent) {
-        m_darkMode = parent->palette().color(QPalette::Window).lightness() < 128;
+        m_darkMode = ThemeManager::instance().isDark();
     }
     
     // Fixed width, dynamic height

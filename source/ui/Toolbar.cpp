@@ -659,7 +659,8 @@ void Toolbar::paintEvent(QPaintEvent *event)
     painter.setRenderHint(QPainter::Antialiasing, false);
 
     // Not autoFillBackground: see NavigationBar::paintEvent
-    painter.fillRect(rect(), palette().color(QPalette::Window));
+    // The app's palette: the style sheet keeps an earlier one for this widget
+    painter.fillRect(rect(), QGuiApplication::palette().color(QPalette::Window));
 
     painter.setPen(QPen(m_borderColor, 1));
     painter.drawLine(0, height() - 1, width(), height() - 1);

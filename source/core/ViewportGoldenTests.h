@@ -109,6 +109,9 @@ public:
     }
 
 private:
+    // The frames were recorded with this
+    static inline const QColor kDarkAround{0x4d, 0x4d, 0x4d};
+
     struct Scene {
         const char* name;
         std::function<QImage()> render;
@@ -314,6 +317,7 @@ private:
         Fixture f = pagedFixture(layout == PageLayout::twoColumns() ? 6 : 2);
         f.view->setPageLayout(layout);
         f.view->setDarkMode(dark);
+        if (dark) f.view->setAroundColor(kDarkAround);
         frame(*f.view, zoom, QPointF(-20, -20));
         return shot(*f.view);
     }
@@ -347,6 +351,7 @@ private:
     {
         Fixture f = arrangedFixture(layout, rightToLeft, 0.45, 5);
         f.view->setDarkMode(dark);
+        if (dark) f.view->setAroundColor(kDarkAround);
         const QPointF button = f.view->viewportToDocument(f.view->addPageButtonRect().center());
         frame(*f.view, 0.45, button - QPointF(f.view->width() * 0.7, f.view->height() * 0.8) / 0.45);
         return shot(*f.view);
@@ -477,6 +482,7 @@ private:
         DocumentViewport& view = viewWidget.viewport();
         CanvasWidget::of(view).resize(800, 600);
         view.setDarkMode(dark);
+        if (dark) view.setAroundColor(kDarkAround);
         view.setPdfDarkModeEnabled(dark);
         view.setDocument(doc.get());
         CanvasWidget::of(view).grab();

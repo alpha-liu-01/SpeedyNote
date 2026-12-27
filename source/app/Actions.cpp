@@ -225,6 +225,10 @@ bool Actions::run(const QString& id)
 
 bool Actions::isTyping()
 {
+    if (const QObject* item = QGuiApplication::focusObject();
+        item && (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit"))) {
+        return true;
+    }
     QWidget* focused = QApplication::focusWidget();
     if (qobject_cast<QLineEdit*>(focused) || qobject_cast<QTextEdit*>(focused)
         || qobject_cast<QPlainTextEdit*>(focused)) {
@@ -344,12 +348,16 @@ bool Actions::isWindowInUse() const
     return m_app && m_app->view() && m_app->view()->host().canvasWindowActive();
 }
 
-QString Actions::heldBy(const QKeyEvent& event) const
+/// Which of @p ids the key belongs to
+QString Actions::among(const QStringList& ids, const QKeyEvent& event) const
 {
     ShortcutManager* shortcuts = ShortcutManager::instance();
     const QKeySequence pressed(QKeyCombination(event.modifiers() & ~Qt::KeypadModifier, Qt::Key(event.key())));
     const QString name = ShortcutManager::normalized(pressed.toString(QKeySequence::PortableText));
-    for (const QString& id : shortcuts->heldActions()) {
+    if (name.isEmpty()) {
+        return {};
+    }
+    for (const QString& id : ids) {
         if (shortcuts->shortcutForAction(id) == name && shortcuts->action(id)->isEnabled()) {
             return id;
         }
@@ -357,7 +365,27 @@ QString Actions::heldBy(const QKeyEvent& event) const
     return {};
 }
 
-bool Actions::filterKey(QEvent* event)
+bool Actions::pressedInKeyWindow(const QKeyEvent& event)
+{
+    // As Qt does it: what is typed into may want the key for itself
+    if (QObject* focused = QGuiApplication::focusObject()) {
+        QKeyEvent wanted(QEvent::ShortcutOverride, event.key(), event.modifiers(), event.text());
+        wanted.ignore();
+        QCoreApplication::sendEvent(focused, &wanted);
+        if (wanted.isAccepted()) {
+            return false;
+        }
+    }
+    const QString id = among(ShortcutManager::instance()->allActionIds(), event);
+    // Without a notebook in sight only what the window does itself
+    if (id.isEmpty() || !exists(id) || (!isWindowInUse() && !(m_app && m_app->provides(id)))) {
+        return false;
+    }
+    pressed(id);
+    return true;
+}
+
+bool Actions::filterKey(QObject* watched, QEvent* event)
 {
     const auto& key = static_cast<const QKeyEvent&>(*event);
     if (m_letGo && m_heldKey && key.key() == m_heldKey) {
@@ -367,12 +395,17 @@ bool Actions::filterKey(QEvent* event)
         }
         return true;
     }
-    if (event->type() != QEvent::KeyPress || key.isAutoRepeat() || m_letGo || !isWindowInUse()) {
+    if (event->type() != QEvent::KeyPress || m_letGo) {
         return false;
     }
-    const QString id = heldBy(key);
-    const bool isText = !(key.modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
-    return !id.isEmpty() && !(isText && isTyping()) && startHold(id, key.key(), Qt::NoButton);
+    if (!key.isAutoRepeat() && isWindowInUse()) {
+        const QString id = among(ShortcutManager::instance()->heldActions(), key);
+        const bool isText = !(key.modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+        if (!id.isEmpty() && !(isText && isTyping()) && startHold(id, key.key(), Qt::NoButton)) {
+            return true;
+        }
+    }
+    return watched == m_keyWindow && m_keyWindow && pressedInKeyWindow(key);
 }
 
 bool Actions::filterMouse(QEvent* event)
@@ -416,7 +449,7 @@ bool Actions::eventFilter(QObject* watched, QEvent* event)
     switch (event->type()) {
     case QEvent::KeyPress:
     case QEvent::KeyRelease:
-        return filterKey(event);
+        return filterKey(watched, event);
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonDblClick:
     case QEvent::MouseButtonRelease:

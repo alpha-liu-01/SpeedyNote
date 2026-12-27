@@ -95,6 +95,8 @@ void LeftSidebarContainer::updateTheme(bool darkMode)
         m_pagePanel->setDarkMode(darkMode);
     }
     
-    // LayerPanel handles its own theming
+    if (m_layerPanel) {
+        m_layerPanel->setDarkMode(darkMode);
+    }
 }
 

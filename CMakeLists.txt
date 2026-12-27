@@ -918,6 +918,17 @@ endif()
 if(USE_QT5)
     qt5_add_resources(QRCC_FILES ${RESOURCES})
 else()
+    # The styles of the new UI, with their icons
+    file(GLOB_RECURSE SN_THEME_FILES CONFIGURE_DEPENDS
+        RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/resources/themes"
+        resources/themes/*/style.json resources/themes/*/icons/*.svg)
+    set(SN_THEMES_QRC "${CMAKE_CURRENT_BINARY_DIR}/themes.qrc")
+    set(_themes "<RCC><qresource prefix=\"/themes\">\n")
+    foreach(_file IN LISTS SN_THEME_FILES)
+        string(APPEND _themes "<file alias=\"${_file}\">${CMAKE_CURRENT_SOURCE_DIR}/resources/themes/${_file}</file>\n")
+    endforeach()
+    file(CONFIGURE OUTPUT "${SN_THEMES_QRC}" CONTENT "${_themes}</qresource></RCC>\n" @ONLY)
+    list(APPEND RESOURCES "${SN_THEMES_QRC}")
     qt6_add_resources(QRCC_FILES ${RESOURCES})
 endif()
 
@@ -1062,8 +1073,12 @@ set(APP_SOURCES
     source/app/AppState.cpp
     source/app/Actions.cpp
     source/app/Back.cpp
+    source/app/Notebooks.cpp
     source/app/Ocr.cpp
     source/app/Search.cpp
+    source/theme/Style.cpp
+    source/theme/ThemeManager.cpp
+    source/theme/ThemeIcons.cpp
 )
 
 # Inserted objects (images, links, etc.)
@@ -1325,7 +1340,7 @@ if(IOS)
     )
 endif()
 
-# macOS desktop-specific sources (system menu bar, About dialog, dark mode).
+# macOS desktop-specific sources (system menu bar, About dialog).
 # Excluded from iOS, Android, Windows, Linux. APPLE is true for both macOS
 # and iOS, so the explicit "AND NOT IOS" guard is required.
 set(MACOS_PLATFORM_SOURCES "")
@@ -1333,13 +1348,6 @@ if(APPLE AND NOT IOS)
     set(MACOS_PLATFORM_SOURCES
         source/macos/MacMenuBar.cpp
         source/macos/AboutDialog.cpp
-        source/macos/MacPlatformHelper.mm
-        source/macos/MacServices.cpp
-    )
-    # Enable Objective-C++ compilation for .mm files
-    set_source_files_properties(
-        source/macos/MacPlatformHelper.mm
-        PROPERTIES LANGUAGE OBJCXX
     )
 endif()
 
@@ -1728,10 +1736,6 @@ elseif(APPLE)
     else()
         message(FATAL_ERROR "MuPDF is required for PDF support on macOS. Install with: brew install mupdf")
     endif()
-    # AppKit for MacPlatformHelper's appearance query (NSApp / NSAppearance).
-    # It usually arrives transitively via the Qt Cocoa plugin, but dark mode
-    # detection should not depend on that.
-    list(APPEND PLATFORM_LIBS "-framework AppKit")
     if(SPEEDYNOTE_ENABLE_VISION_OCR)
         target_compile_definitions(speedynote PRIVATE SPEEDYNOTE_HAS_VISION_OCR)
         list(APPEND PLATFORM_LIBS
@@ -1871,9 +1875,21 @@ if(SN_QUICK)
         source/quick/CanvasItem.h
         source/quick/QuickFrames.cpp
         source/quick/QuickInput.cpp
-        source/quick/QuickWindow.cpp)
+        source/quick/QuickWindow.cpp
+        source/quick/ui/AppWindow.cpp
+        source/quick/ui/AppWindow.h
+        source/quick/ui/LibraryModel.cpp
+        source/quick/ui/LibraryModel.h
+        source/quick/ui/QuickTheme.cpp
+        source/quick/ui/QuickTheme.h
+        source/quick/ui/QuickTools.cpp
+        source/quick/ui/QuickTools.h
+        source/quick/ui/ShadowItem.cpp
+        source/quick/ui/ShadowItem.h)
+    file(GLOB SN_QUICK_QML CONFIGURE_DEPENDS
+        RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" source/quick/ui/*.qml)
     qt_add_resources(speedynote "quick_qml" PREFIX "/quick" BASE "source/quick"
-        FILES source/quick/CanvasView.qml)
+        FILES source/quick/CanvasView.qml ${SN_QUICK_QML})
     if(ENABLE_BENCHMARK)
         qt_add_resources(speedynote "bench_qml" PREFIX "/bench" BASE "source/bench"
             FILES source/bench/BenchUi.qml)

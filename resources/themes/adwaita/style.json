@@ -1,0 +1,18 @@
+{
+    "format": 1,
+    "name": "Adwaita",
+    "font": ["Adwaita Sans", "Cantarell"],
+    "fontSize": 15, "strong": 700, "iconSize": 20,
+    "corners": { "surface": 15, "tray": 15, "sheet": 15, "button": 9, "field": 9, "item": 9, "chip": 18, "tile": 12, "track": 11, "tab": 9 },
+    "looks": { "knob": "full", "tabs": "pill", "choice": "track", "choiceBar": false, "outlines": true, "fieldOutline": false, "trackOutline": false },
+    "colors": {
+        "light": { "around": "#dcdce0", "surface": "#ffffff", "bar": "#ffffff", "side": "#f3f3f5", "page": "#fafafb", "sunken": "#ebebed", "text": "#333338", "dim": "#6e6e74", "outline": "#d9d9dd",
+                   "accent": "#3584e4", "accentText": "#0461be", "accentInk": "#ffffff", "chosen": "#dededf", "chosenInk": "#333338", "danger": "#c30000" },
+        "dark": { "around": "#1d1d20", "surface": "#36363a", "bar": "#2e2e32", "side": "#2a2a2e", "page": "#222226", "sunken": "#46464a", "text": "#ffffff", "dim": "#a8a8ae", "outline": "#4a4a4f",
+                  "accent": "#3584e4", "accentText": "#81d0ff", "accentInk": "#ffffff", "chosen": "#56565b", "chosenInk": "#ffffff", "danger": "#ff938c" }
+    },
+    "shadows": {
+        "light": { "low": [[0, 5, 1, 9], [2, 14, 3, 8]], "high": [[0, 5, 1, 9], [4, 24, 4, 14]] },
+        "dark": { "low": [[0, 3, 1, 30], [2, 14, 3, 30]], "high": [[0, 3, 1, 30], [4, 24, 4, 40]] }
+    }
+}

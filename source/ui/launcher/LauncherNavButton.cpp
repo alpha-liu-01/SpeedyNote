@@ -1,4 +1,5 @@
 #include "LauncherNavButton.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QPainter>
 #include <QMouseEvent>
@@ -74,17 +75,7 @@ void LauncherNavButton::setDarkMode(bool dark)
 
 bool LauncherNavButton::isDarkMode() const
 {
-    // Use cached value if explicitly set, otherwise detect from palette
-    if (m_darkMode) {
-        return true;
-    }
-    
-    const QPalette& pal = QApplication::palette();
-    const QColor windowColor = pal.color(QPalette::Window);
-    const qreal luminance = 0.299 * windowColor.redF() 
-                          + 0.587 * windowColor.greenF() 
-                          + 0.114 * windowColor.blueF();
-    return luminance < 0.5;
+    return ThemeManager::instance().isDark();
 }
 
 QSize LauncherNavButton::sizeHint() const

@@ -18,8 +18,13 @@
 #include "../quick/CanvasItem.h"
 #include "../quick/QuickFrames.h"
 #include "../quick/QuickWindow.h"
+#include "../quick/ui/AppWindow.h"
+#include "../app/AppState.h"
+#include "../core/Document.h"
+#include "../core/NotebookLibrary.h"
 
 #include <QPainter>
+#include <QTemporaryDir>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
@@ -123,7 +128,11 @@ public:
         waitFor(m_window.content());
     }
     void hide() override { m_window.hide(); }
-    QObject* ui() override { return m_ui.get(); }
+    bool hasUi() const override { return true; }
+    void showLauncher(bool on) override { m_ui->setProperty("launcherShown", on); }
+    void flickLauncher(double speed) override { QMetaObject::invokeMethod(m_ui.get(), "flick", Q_ARG(QVariant, speed)); }
+    void pullSheet(double part) override { m_ui->setProperty("sheetPos", part); }
+    void openTray(bool open) override { m_ui->setProperty("trayOpen", open); }
     void onFrame(std::function<void()> call) override
     {
         QuickFrames::of(m_window.content())->onFrame = std::move(call);
@@ -136,13 +145,88 @@ private:
     CanvasItem* m_canvas = nullptr;
 };
 
+/// The new UI, with a notebook of its own in place of which the canvas shows another one.
+class AppStage final : public BenchStage {
+public:
+    AppStage()
+    {
+        AppWindow::registerTypes();
+        if (m_app.start()) {
+            m_app.newNotebook(false);
+        }
+    }
+
+    bool isGood() const { return m_app.root() && m_app.tab() >= 0; }
+
+    DocumentViewport& viewport() override { return *m_app.state().view(); }
+    QWindow* window() override { return m_app.window().content(); }
+    QWindow* frameWindow() override { return window(); }
+    void show() override
+    {
+        m_app.window().frame()->resize(window()->screen()->size());
+        m_app.window().showFullScreen();
+        waitFor(window());
+    }
+    void hide() override { m_app.window().hide(); }
+    void onFrame(std::function<void()> call) override
+    {
+        QuickFrames::of(m_app.window().content())->onFrame = std::move(call);
+    }
+
+    bool hasUi() const override { return true; }
+    void showLauncher(bool on) override
+    {
+        if (on) {
+            fillLibrary();
+            m_app.showLauncher();
+        } else {
+            m_app.showNotebook();
+        }
+    }
+    void flickLauncher(double speed) override
+    {
+        QMetaObject::invokeMethod(part("books"), "flick", Q_ARG(double, 0.0), Q_ARG(double, speed));
+    }
+    void pullSheet(double visible) override
+    {
+        if (visible > 0.0 && m_app.sheet().isEmpty()) {
+            m_app.openSheet(QStringLiteral("look"));
+        } else if (visible <= 0.0) {
+            m_app.closeSheet();
+        }
+        part("sheets")->setProperty("pulled", visible > 0.0 ? (1.0 - visible) * part("sheet")->height() : 0.0);
+    }
+    void openTray(bool open) override { part("tray")->setProperty("more", open); }
+
+private:
+    QQuickItem* part(const char* name) const { return m_app.root()->findChild<QQuickItem*>(QLatin1String(name)); }
+
+    void fillLibrary()
+    {
+        Thumbs covers;
+        NotebookLibrary* library = NotebookLibrary::instance();
+        for (int i = library->recentNotebooks().size(); i < 200; ++i) {
+            const QString path = m_folder.filePath(QStringLiteral("Lecture notes %1.snb").arg(i + 1));
+            if (Document::createNew(QStringLiteral("Lecture notes %1").arg(i + 1))->saveBundle(path)) {
+                library->addToRecent(path);
+                QSize size;
+                library->saveThumbnail(path, QPixmap::fromImage(covers.requestImage(QString::number(i), &size, {})));
+            }
+        }
+    }
+
+    QTemporaryDir m_folder;
+    AppWindow m_app;
+};
+
 #endif
 
 } // namespace
 
 bool BenchStage::wantsQuick()
 {
-    return qEnvironmentVariableIntValue("SPEEDYNOTE_CANVAS_QUICK") != 0;
+    const QString wanted = qEnvironmentVariable("SPEEDYNOTE_CANVAS_QUICK");
+    return !wanted.isEmpty() && wanted != QLatin1String("0");
 }
 
 std::unique_ptr<BenchStage> BenchStage::create(const QString& title)
@@ -151,6 +235,10 @@ std::unique_ptr<BenchStage> BenchStage::create(const QString& title)
         return std::make_unique<WidgetStage>(title);
     }
 #ifdef SPEEDYNOTE_QUICK
+    if (qEnvironmentVariable("SPEEDYNOTE_CANVAS_QUICK") == QLatin1String("app")) {
+        auto app = std::make_unique<AppStage>();
+        return app->isGood() ? std::move(app) : nullptr;
+    }
     auto stage = std::make_unique<QuickStage>(title);
     return stage->isGood() ? std::move(stage) : nullptr;
 #else

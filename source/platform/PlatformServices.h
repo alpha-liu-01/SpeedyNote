@@ -3,8 +3,8 @@
 // ============================================================================
 // PlatformServices - What SpeedyNote asks the system for
 // ============================================================================
-// One interface, one implementation per platform (source/android, ios, macos,
-// harmony, and WindowsServices.cpp here). What a platform doesn't answer has a
+// One interface, one implementation per platform (source/android, ios, harmony, and
+// WindowsServices.cpp here). What a platform doesn't answer has a
 // default that is right for a desktop or does nothing, so callers need no #ifdef.
 //
 // GUI thread only, except where noted.
@@ -12,6 +12,7 @@
 
 #include "../viewport/InputSystem.h"
 
+#include <QColor>
 #include <QMargins>
 #include <QObject>
 #include <QStringList>
@@ -21,6 +22,7 @@
 
 class QApplication;
 class QCursor;
+class QPalette;
 class CanvasHost;
 class QWidget;
 class QWindow;
@@ -40,9 +42,21 @@ public:
 
     // ===== Start and look =====
 
-    /// Colours, fonts, and what the platform needs from every window
+    /// Fonts, and what the platform needs from every window
     virtual void start(QApplication& app);
-    virtual bool isDark() const;
+
+    // Whether it is dark is ThemeManager's to know: ask there.
+    /// Gives the widgets their colours. The system's own if those are as dark as wanted.
+    virtual void applyLook(bool dark);
+    /// Back to the colours that the system has for widgets, if it has any.
+    void clearLook();
+    static bool isPaletteDark();
+    /// The colour that the user has chosen for all apps, if the system has such a thing.
+    virtual QColor accent() const;
+    /// What is seen of a window before anything is drawn in it, also at the next start.
+    /// @p follows: it changes when the system goes from light to dark.
+    virtual void setWindowColor(const QColor& color, bool dark, bool follows);
+
     /// A window with something to write on or type into has come up.
     virtual void windowShown(QWidget* window);
     /// Parts of the window that the system covers: status bar, camera, rounded corners
@@ -94,8 +108,14 @@ public:
     /// What a double tap on the pen should do; the user chose it in the system's settings.
     enum class PenTap { SwitchEraser, PreviousTool, ShowColors };
 
+protected:
+    void usePalette(const QPalette& palette);
+
+private:
+    bool m_ownPalette = false;
+
 signals:
-    /// Dark or light has changed while SpeedyNote runs.
+    /// Colours of the system have changed. What Qt reports itself needs no signal.
     void lookChanged();
     void penTapped(PlatformServices::PenTap what);
     /// Android's Back button or gesture

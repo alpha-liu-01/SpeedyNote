@@ -2130,36 +2130,36 @@ void measureLag(BenchStage& stage, const QString& name, double zoom, QJsonArray&
 }
 
 /// Three kinds of UI in Qt Quick, see BenchUi.qml.
-void measureUi(DocumentViewport& vp, QObject& ui, PanContext& ctx, const QString& notebook,
+void measureUi(DocumentViewport& vp, BenchStage& stage, PanContext& ctx, const QString& notebook,
                const QStringList& wanted, const std::function<void(const PanPhase&)>& record)
 {
     constexpr double kSeconds = 5.0;
     if (wanted.contains(QLatin1String("launcher"))) {
-        ui.setProperty("launcherShown", true);
+        stage.showLauncher(true);
         pump(1500);
         ctx.idle = true;  // what an input shows isn't known here
         int flicks = 0;
         record(runGesture(vp, ctx, notebook, QStringLiteral("launcher"), 1.0, kSeconds, [&](double t) {
             if (t >= flicks) {
-                QMetaObject::invokeMethod(&ui, "flick", Q_ARG(QVariant, flicks < 3 ? -4500.0 : 4500.0));
+                stage.flickLauncher(flicks < 3 ? -4500.0 : 4500.0);
                 ++flicks;
             }
         }, [] {}, [] {}));
         ctx.idle = false;
-        ui.setProperty("launcherShown", false);
+        stage.showLauncher(false);
         pump(500);
     }
     if (wanted.contains(QLatin1String("sheet"))) {
         double panned = 0.0;
-        ui.setProperty("sheetPos", 0.7);
+        stage.pullSheet(0.7);
         pump(800);
         record(runGesture(vp, ctx, notebook, QStringLiteral("sheet"), 1.0, kSeconds, [&](double t) {
-            ui.setProperty("sheetPos", 0.5 - 0.45 * std::cos(t * 3.0));
+            stage.pullSheet(0.5 - 0.45 * std::cos(t * 3.0));
             const double y = 500.0 * std::sin(t * 1.5);
             vp.updatePanGesture(QPointF(0.0, y - panned));
             panned = y;
         }, [&] { vp.beginPanGesture(); }, [&] { vp.endPanGesture(); }));
-        ui.setProperty("sheetPos", 0.0);
+        stage.pullSheet(0.0);
         pump(400);
     }
     if (wanted.contains(QLatin1String("tray"))) {
@@ -2181,12 +2181,12 @@ void measureUi(DocumentViewport& vp, QObject& ui, PanContext& ctx, const QString
                 pen(down ? PointerEvent::Move : PointerEvent::Press, at);
                 down = true;
                 if (moving && t >= toggles * 0.4) {
-                    ui.setProperty("trayOpen", toggles % 2 == 0);
+                    stage.openTray(toggles % 2 == 0);
                     ++toggles;
                 }
             }, [] {}, [&] { pen(PointerEvent::Release, last); }));
         }
-        ui.setProperty("trayOpen", false);
+        stage.openTray(false);
         vp.setCurrentTool(tool);
         pump(500);
     }
@@ -2356,9 +2356,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             }
         }
         vp.setZoomLevel(1.0);
-        if (QObject* const ui = stage->ui()) {
+        if (stage->hasUi()) {
             uiFrames = true;
-            measureUi(vp, *ui, ctx, name, wanted, record);
+            measureUi(vp, *stage, ctx, name, wanted, record);
             uiFrames = false;
         }
         for (const double zoom : zooms) {

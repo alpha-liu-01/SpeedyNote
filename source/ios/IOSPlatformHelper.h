@@ -6,8 +6,7 @@
  *
  * Provides C++ wrappers for iOS-specific functionality that requires
  * Objective-C++ (UIKit, Foundation) APIs:
- * - Dark mode detection
- * - System palette/font application
+ * - System font
  *
  * Used through IOSServices.
  */
@@ -18,21 +17,6 @@ class QApplication;
 class QObject;
 
 namespace IOSPlatformHelper {
-
-/**
- * @brief Check if the device is currently in dark mode.
- * @return true if the iOS system appearance is dark, false otherwise.
- */
-bool isDarkMode();
-
-/**
- * @brief Apply an iOS-appropriate palette to the application.
- *
- * Detects dark/light mode and sets a matching QPalette on the app.
- *
- * @param app The QApplication instance.
- */
-void applyPalette(QApplication& app);
 
 /**
  * @brief Apply iOS-appropriate default fonts.

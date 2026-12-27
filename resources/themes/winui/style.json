@@ -1,0 +1,19 @@
+{
+    "format": 1,
+    "name": "WinUI 3",
+    "font": ["Segoe UI Variable Text", "Segoe UI"],
+    "fonts": { "strong": ["Segoe UI Variable Text Semibold", "Segoe UI Semibold"], "large": ["Segoe UI Variable Display"], "largeStrong": ["Segoe UI Variable Display Semibold", "Segoe UI Semibold"] },
+    "fontSize": 14, "strong": 600, "iconSize": 22,
+    "corners": { "surface": 8, "tray": 8, "sheet": 8, "button": 4, "field": 4, "item": 4, "chip": 4, "tile": 6, "track": 6, "tab": 8 },
+    "looks": { "markedStrong": false, "knob": "small", "tabs": "joined", "choice": "track", "choiceBar": true, "outlines": true, "fieldOutline": true, "trackOutline": true },
+    "colors": {
+        "light": { "around": "#e6e6e6", "surface": "#fcfcfc", "bar": "#f3f3f3", "side": "#f9f9f9", "page": "#f3f3f3", "sunken": "#f0f0f0", "text": "#1b1b1b", "dim": "#5f5f5f", "outline": "#dcdcdc",
+                   "accent": "#005fb8", "accentText": "#003e92", "accentInk": "#ffffff", "chosen": "#ebebeb", "chosenInk": "#005fb8", "danger": "#c42b1c" },
+        "dark": { "around": "#1a1a1a", "surface": "#2c2c2c", "bar": "#202020", "side": "#272727", "page": "#202020", "sunken": "#373737", "text": "#ffffff", "dim": "#c5c5c5", "outline": "#454545",
+                  "accent": "#60cdff", "accentText": "#99ebff", "accentInk": "#003e57", "chosen": "#3d3d3d", "chosenInk": "#60cdff", "danger": "#ff99a4" }
+    },
+    "shadows": {
+        "light": { "low": [[0, 2, 0, 12], [8, 16, 0, 14]], "high": [[0, 2, 0, 14], [14, 28, 0, 20]] },
+        "dark": { "low": [[0, 2, 0, 24], [8, 16, 0, 30]], "high": [[0, 2, 0, 24], [16, 32, 0, 40]] }
+    }
+}

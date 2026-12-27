@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "Back.h"
+#include "Notebooks.h"
 #include "Ocr.h"
 #include "Search.h"
 #include "SettingsTests.h"
@@ -19,6 +20,7 @@
 #include "../ui/TabManager.h"
 #include "../ui/actionbars/PagePanelActionBar.h"
 #include "../platform/PlatformServices.h"
+#include "../theme/ThemeManager.h"
 #include "../ui/dialogs/KeyCaptureDialog.h"
 #include "../ui/launcher/Launcher.h"
 #include "../ui/widgets/PdfSearchBar.h"
@@ -44,6 +46,7 @@ public:
             {"reading by itself", readingAlone},
             {"settings that nobody touched", settingsUntouched},
             {"settings change what they are for", settingsApplied},
+            {"light and dark while running", colours},
             {"how the pages are arranged", layouts},
             {"asking for a key", capture},
             {"shortcuts in the settings", shortcutList},
@@ -369,6 +372,71 @@ private:
         Settings::set(Option::eraserUndoGrouping, 0);
     }
 
+    /// A window made in one look and changed to the other has to be like one made in it.
+    static void colours()
+    {
+        const SettingsFile file;
+        Settings::set(Option::paperColor, QStringLiteral("#f0e8d8"));  // else new paper is dark when all is
+        Settings::set(Option::paperGridColor, QStringLiteral("#a0a0a0"));
+        const auto settle = [] { QTest::qWait(300); };
+        const auto same = [](const QImage& is, const QImage& wanted, const char* what) {
+            int different = is.size() == wanted.size() ? 0 : -1;
+            QRect where;
+            for (int y = 0; different >= 0 && y < is.height(); ++y) {
+                for (int x = 0; x < is.width(); ++x) {
+                    const QColor a = is.pixelColor(x, y), b = wanted.pixelColor(x, y);
+                    if (qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue()) > 24) {
+                        ++different;
+                        where |= QRect(x, y, 1, 1);
+                    }
+                }
+            }
+            if (different != 0) {
+                qDebug() << what << different << "pixels in" << where;
+                if (const QString to = qEnvironmentVariable("SN_TEST_PICTURES"); !to.isEmpty()) {
+                    is.save(QStringLiteral("%1/%2 is.png").arg(to, QLatin1String(what)));
+                    wanted.save(QStringLiteral("%1/%2 wanted.png").arg(to, QLatin1String(what)));
+                }
+            }
+            check(different >= 0 && different < 40, what);  // the corners of a frame
+        };
+        using Look = ThemeManager::Look;
+        const auto notebook = [&](App& app) {
+            app.window.showLeftSidebar(true);
+            app.view()->setCurrentTool(ToolType::Pen);
+            settle();
+            app.window.setFocus();
+            settle();
+            return app.window.grab().toImage();
+        };
+        const auto launcher = [&](Launcher& window) {
+            window.resize(1000, 700);
+            window.show();
+            settle();
+            return window.grab().toImage();
+        };
+        for (const bool dark : {true, false}) {
+            const Look to = dark ? Look::Dark : Look::Light;
+            ThemeManager::setLook(dark ? Look::Light : Look::Dark);
+            App changed;
+            Launcher start;
+            const QImage before = notebook(changed), startBefore = launcher(start);
+            ThemeManager::setLook(to);
+            const QImage after = notebook(changed), startAfter = launcher(start);
+            check(before != after && startBefore != startAfter, "something changes");
+            check(changed.view()->isDarkMode() == dark, "the canvas, too");
+            {
+                Launcher made;
+                same(startAfter, launcher(made), dark ? "launcher to dark" : "launcher to light");
+            }
+            {
+                App made;
+                same(after, notebook(made), dark ? "notebook to dark" : "notebook to light");
+            }
+        }
+        ThemeManager::setLook(Look::System);
+    }
+
     static void layouts()
     {
         const SettingsFile file;
@@ -397,7 +465,7 @@ private:
         // What the notebook looked like is kept when its tab is closed
         view->choosePageLayout({PageLayout::Flow::Single, PageLayout::Across::Two, true});
         view->setPageFit(PageFit::Page);
-        app.window.syncDocumentPosition(app.doc(), view);
+        Notebooks::notePosition(*app.doc(), *view);
         check(app.doc()->pageLayout && app.doc()->pageLayout->toString() == QLatin1String("single two cover")
                   && app.doc()->pageFit == PageFit::Page, "kept");
 

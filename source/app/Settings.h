@@ -225,6 +225,13 @@ inline const Declared<bool> palmRejection(QStringLiteral("palmRejection/enabled"
 inline const Declared<int> palmRejectionDelayMs(QStringLiteral("palmRejection/delayMs"), 500);
 
 // ----- Look and language -----
+inline const Declared<QString> look(QStringLiteral("theme/look"), QStringLiteral("system"));  // system, light, dark
+inline const Declared<QString> style(QStringLiteral("theme/style"));  // empty: the platform's
+inline const Declared<QString> controlSize(QStringLiteral("theme/controlSize"),
+                                           QStringLiteral("auto"));  // auto, touch, dense
+inline const Declared<bool> newUi(QStringLiteral("ui/new"), false);  // alpha3: hidden, unfinished
+inline const Declared<QString> trayEdge(QStringLiteral("ui/trayEdge"), QStringLiteral("top"));  // top, bottom, left, right
+inline const Declared<bool> trayFolds(QStringLiteral("ui/trayFolds"), true);  // gets small while writing
 inline const Declared<bool> useCustomAccentColor(QStringLiteral("useCustomAccentColor"), false);
 inline const Declared<QString> customAccentColor(QStringLiteral("customAccentColor"), QStringLiteral("#316882"));
 inline const Declared<bool> useSystemLanguage(QStringLiteral("useSystemLanguage"), true);

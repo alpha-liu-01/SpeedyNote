@@ -77,6 +77,10 @@ private:
 
 void QuickFrames::prepareApp()
 {
+    // Text with grey edges, not coloured ones: screens turn, and a frame needs fewer steps
+    if (!qEnvironmentVariableIsSet("QSG_DISTANCEFIELD_ANTIALIASING")) {
+        qputenv("QSG_DISTANCEFIELD_ANTIALIASING", "gray");
+    }
     // On a thread of its own Qt Quick paints a frame later, and out of our hands.
     qputenv("QSG_RENDER_LOOP", "basic");
     // Small pictures would share one large texture. Some drivers (Mali-T860) take 5 ms

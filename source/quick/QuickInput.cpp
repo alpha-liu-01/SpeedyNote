@@ -246,6 +246,7 @@ bool QuickInput::mouse(QMouseEvent* event)
         const QPointer<CanvasItem> canvas = m_mouse;
         if (event->buttons() == Qt::NoButton) {
             m_mouse = nullptr;
+            canvas->setWriting(false);
         }
         send(*canvas, *event);
         if (canvas && right && !menuOnPress) {
@@ -262,6 +263,9 @@ bool QuickInput::mouse(QMouseEvent* event)
         const QPointer<CanvasItem> canvas = m_mouse;
         hover(canvas);
         press(*canvas);
+        if (canvas && event->button() == Qt::LeftButton) {
+            canvas->setWriting(true);
+        }
         if (canvas) {
             send(*canvas, *event);
         }
@@ -283,14 +287,23 @@ bool QuickInput::pen(QTabletEvent* event)
         canvas = canvasAt(scenePos);
         arrives = canvas != m_under;
         hover(canvas);
+        if (canvas) {
+            emit canvas->penHovers(scenePos);
+        }
     } else if (event->type() == QEvent::TabletPress && !m_pen) {
         canvas = m_pen = canvasAt(scenePos);
         if (canvas) {
             hover(canvas);
             press(*canvas);
+            if (canvas) {
+                canvas->setWriting(true);
+            }
         }
     } else if (event->type() == QEvent::TabletRelease && event->buttons() == Qt::NoButton) {
         m_pen = nullptr;
+        if (canvas) {
+            canvas->setWriting(false);
+        }
     }
     if (!canvas) {
         return toUi();
