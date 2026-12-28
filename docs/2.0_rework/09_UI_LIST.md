@@ -47,7 +47,7 @@ them can be a new object type, added at any time after
 
 | Part | Today | Problem | Direction | Decision |
 |---|---|---|---|---|
-| Navigation bar | Launcher, sidebar, file name, save, new, export/share, notes, fullscreen, menu | A full row for rarely used things | Merge with the tabs. "Save" goes once autosave is there. | |
+| Navigation bar | Launcher, sidebar, file name, save, new, export/share, notes, fullscreen, menu | A full row for rarely used things | Merge with the tabs. "Save" goes once autosave is there. |"Save" goes, Ctrl+S stays. **"Rename", "Move to..." and, on computers, "Save a copy..." instead of "Save As..."** (Dec 2026, [F11](08_FEATURES.md#2-new-features)) |
 | Tab bar | Tabs per pane, "Split", "Merge" | Takes a third row | One row with the above; panes by dragging a tab (F4) | |
 | Toolbar | Drawing tools, a second page behind "More tools", undo/redo, touch mode, straight line | Fixed strip, two pages | Floating tool tray, order chosen by the user | |
 | Subtoolbars | Colour and size presets per tool; click again to edit | "Click again to edit" is hidden | Colours and sizes in the tray, long press to edit. We might not be able to keep the Qt color panel on certain platforms, like Android. | |
@@ -71,7 +71,7 @@ them can be a new object type, added at any time after
 
 | Part | Today | Problem | Direction | Decision |
 |---|---|---|---|---|
-| Launcher | A window of its own; Timeline, Starred with folders, Search | Second window; folders only under "Starred" (#381) | A page in the one window, folders as the main structure |**Folders at the side** (Dec 2026): recent, all, starred and the folder tree at the side, notebooks beside them; on a phone a bar at the bottom |
+| Launcher | A window of its own; Timeline, Starred with folders, Search | Second window; folders only under "Starred" (#381) | A page in the one window, folders as the main structure |**Folders at the side** (Dec 2026): recent, all, starred and the folder tree at the side, notebooks beside them; on a phone a bar at the bottom. The folder tree is the one on disk ([F11](08_FEATURES.md#2-new-features)) |
 | Settings | 8 tabs: Page, Tools, Shortcuts, Theme, Language, Stylus, Storage, About | Overlapping, desktop layout | About five pages: Pen and touch, Canvas, Appearance, Notebooks and sync, About. With search. |**A page of its own** (Dec 2026), six parts: pen and touch, appearance, new notebooks, notebooks, keyboard, about. With search. Changes apply at once. On a phone the list first, then the part |
 | Notebook settings | Dialog | — | A sheet | |
 | History (new in alpha2) | Dialog: versions of a page or the notebook, with preview | — | A sheet | |

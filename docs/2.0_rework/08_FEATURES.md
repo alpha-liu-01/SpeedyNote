@@ -23,6 +23,7 @@
 | F8 | New text tool | S1, U4 | beta1 | L |
 | F9 | Converters from other apps | S1 | Xournal++ any time after alpha2, others 2.1+ | S–M each |
 | F10 | Extensions | F5a, F9, N2 | 2.1+ | see §4 |
+| F11 | One notes folder, real folders, "Move to" and "Save a copy" | F1, U7 | beta1 | M |
 | E1 | Complete PDF export | — | alpha2 | M |
 | E2 | Stroke outlines | — | alpha2 | M |
 | E3 | Dark mode rules | U2 | beta1 | S–M |
@@ -41,7 +42,8 @@ background. On a desktop, a crash loses everything since the last save.
 - Save a few seconds after the last stroke, and always when the window loses focus.
 - It needs S1, because today each save rewrites the whole manifest, and N2, because saving
   must not block the pen. Writing happens on a worker thread from a snapshot.
-- Notebooks that were never saved have a folder in the app's data and are in the launcher.
+- Notebooks that were never saved have a folder in the app's data and are in the launcher. *Until F11:* then
+  they are in the notes folder from the start.
 - Version history (S1) makes it safe: autosave must not turn a mistake into the only copy.
 
 **F2 One notebook in two views.** Opening a notebook that is already open jumps to its tab.
@@ -102,6 +104,30 @@ any language and break without breaking the app.
 - **OneNote is harder.** Microsoft's web API can return a page's ink as InkML, but that
   needs a Microsoft account and an app registration. Try it with real notebooks before
   promising anything.
+
+**F11 Where notebooks are.** *Decided Dec 2026.* With autosave nobody has to save any more, so nobody is asked
+for a place either. Today a new notebook stays hidden in the app's data until it gets a name, and sync
+never sees it.
+- **One notes folder.** `Documents/SpeedyNote` on computers, the app's own storage on mobile. A new notebook is there from
+  the first change on, under a name such as "Untitled 2". An empty one leaves nothing behind, as today.
+- **On computers, more folders can be added**, for example one that Syncthing shares, or one on an external drive.
+  On mobile, other folders come with A9 and I3 (beta2, [07](07_PLATFORMS.md)).
+- **The folders in the launcher are the folders on disk.** Today they are only labels for starred notebooks, and
+  another device doesn't get them. The star stays, as a mark.
+- **Sync is a setting of a folder**, not a second kind of folder ([06 §4](06_SYNC.md#for-the-app-beta2)). Nobody has to
+  know whether a notebook is in the "save" or in the "sync" folder.
+- **Two commands instead of "Save As...":**
+
+| Command | What it does | Where |
+|---|---|---|
+| **Rename**, **Move to...** | The same notebook with another name or in another folder. Its history moves along. | Everywhere |
+| **Save a copy...** | A separate notebook with an identity of its own, in any place. You keep writing in the original (today: in the copy). | Computers. On mobile, export and share do this. |
+
+- Ctrl+S stays as "save now"; Ctrl+Shift+S becomes "Save a copy...".
+- **Notebooks in other places** can be opened, and are saved where they are. They aren't synced; the app offers to
+  move them.
+- **Nothing is moved without asking.** Notebooks from before 2.0 stay where they are, and the app offers to move them.
+- *Still open:* what becomes of today's folders for starred notebooks, whose notebooks can be anywhere on the disk.
 
 ## 3. Improvements to existing features
 

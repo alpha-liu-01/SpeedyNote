@@ -252,7 +252,14 @@ this computer), never to another server than the one in the address, and it isn'
 
 **UI**
 - Settings: add an account (WebDAV URL, user, app password stored in the platform
-  keychain), choose notebooks or folders.
+  keychain).
+- **Sync is a setting of a notes folder** ([F11](08_FEATURES.md#2-new-features), decided Dec 2026): "Keep in sync
+  with...". Everything in it is synced, with its subfolders. On computers there can be several notes folders, each with
+  its own setting. Notebooks outside of them aren't synced.
+- **A warning if another program already syncs the folder.** OneDrive and iCloud often do that with *Documents*, where
+  the notes folder is by default. Two programs would then sync the same files.
+- *Still open:* what happens when a notebook is deleted in the launcher. Renaming and moving already reach the other devices,
+  but a deleted notebook is only named there and stays (see above).
 - Launcher: a per-notebook sync badge (synced, pending, conflict, error) and a
   "Sync now" action.
 - A conflict centre listing conflicted pages, with "keep both", "keep mine" and

@@ -74,7 +74,8 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
                                                                                     templates
  Render       R0–R6
  Notebook                     S0, S1, N1, N2    S2                                  S3a
- Features                     F1, F9 spec       F3, F7             F2, F4, F6, F8   F5a            F5b, F9 more, F10
+ Features                     F1, F9 spec       F3, F7             F2, F4, F6, F8,  F5a            F5b, F9 more, F10
+                                                                   F11
  Existing                     E1, E2            E4                 E3, E5, E6, E7
  UI                           U0, U0b ───────►  U1, U2             U7, U3, U4, U5
  Platform                                       PlatformServices,  U6 (A1, A3, A5,  A9, I3, W4     A11, App Store?
@@ -160,12 +161,15 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 - **U6**: platform polish, led by Android.
 - **F2** (one notebook in two views), **F4** (free arrangement of panes), **F6** (shapes)
   and **F8** (the new text tool).
+- **F11**: one notes folder, where new notebooks are from the start, with real folders in the launcher.
+  Sync in beta2 builds on it.
 - **E3, E5, E6, E7**: dark mode rules, finding your way on edgeless canvases, dropping
   images, drawing with a finger.
 
 ### beta2: Sync and templates
 
 - **S3a** and the GUI of **S3b**: WebDAV with automatic sync, labelled *Experimental*.
+  It is a setting of a notes folder (F11).
 - **F5a**: page templates as files.
 - Android and iPad folder access (**A9**, **I3**), shell integration (**W4**).
 - Then the translations, docs, screenshots and README. **RC**, then **2.0**.
