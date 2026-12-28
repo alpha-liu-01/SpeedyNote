@@ -525,6 +525,12 @@ inline bool testHighlightAnnotationExport()
                 opacityMatched = false;
             }
             
+            // Readers that use the appearance don't look at the opacity above
+            pdf_obj* states = pdf_dict_getp(ctx, pdf_annot_obj(ctx, annot), "AP/N/Resources/ExtGState");
+            if (std::fabs(pdf_dict_get_real(ctx, pdf_dict_get_val(ctx, states, 0), PDF_NAME(ca)) - (128.0f / 255.0f)) > 0.01f) {
+                qDebug() << "FAIL: the appearance has no transparency of its own";
+                success = false;
+            }
             if (!pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP))) {
                 allHaveAppearance = false;
             }
@@ -603,7 +609,8 @@ inline bool testHighlightAnnotationExport()
             const unsigned char* p =
                 pix->samples + static_cast<qsizetype>(py) * pix->stride
                              + static_cast<qsizetype>(px) * pix->n;
-            return p[0] > 200 && p[1] > 200 && p[2] < 200;
+            // Neither solid nor with the transparency applied twice
+            return p[0] > 200 && p[1] > 200 && p[2] > 110 && p[2] < 145;
         };
         
         fz_try(ctx) {

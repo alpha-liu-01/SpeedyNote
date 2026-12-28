@@ -35,6 +35,11 @@ QString notePath(const QString& bundle)
     return stagingPath(bundle) + QStringLiteral("/complete.json");
 }
 
+bool removeFile(const QString& path)
+{
+    return patiently([&] { return QFile::remove(path) || !QFile::exists(path); });
+}
+
 /// Moves @p source to @p target, replacing it.
 bool replaceFile(const QString& source, const QString& target)
 {
@@ -79,7 +84,7 @@ QStringList toList(const QJsonValue& value)
 QJsonObject readNote(const QString& bundle)
 {
     QFile note(notePath(bundle));
-    if (!note.exists() || !note.open(QIODevice::ReadOnly)) {
+    if (!note.exists() || !patiently([&] { return note.open(QIODevice::ReadOnly); })) {
         return {};
     }
     return QJsonDocument::fromJson(note.readAll()).object();
@@ -232,8 +237,11 @@ bool BundleSave::commit()
     // A complete save has to be in place before the next one starts. Whatever
     // an incomplete one left is of no use.
     const QString staging = stagingPath(m_bundle);
-    if (!finish(m_bundle)
-        || (QFileInfo::exists(staging) && !QDir(staging).removeRecursively())) {
+    if (!finish(m_bundle)) {
+        return false;
+    }
+    if (!patiently([&] { return !QFileInfo::exists(staging) || QDir(staging).removeRecursively(); })) {
+        qWarning() << "BundleSave: cannot clear" << staging;
         return false;
     }
     const auto fail = [&staging] {
@@ -287,12 +295,16 @@ bool BundleSave::finish(const QString& bundlePath)
     if (bundlePath.isEmpty() || !QFile::exists(notePath(bundlePath))) {
         return true;
     }
-    const QJsonObject note = readNote(bundlePath);
+    QFile noteFile(notePath(bundlePath));
+    if (!patiently([&] { return noteFile.open(QIODevice::ReadOnly); })) {
+        qWarning() << "BundleSave: cannot read" << noteFile.fileName();
+        return false;
+    }
+    const QJsonObject note = QJsonDocument::fromJson(noteFile.readAll()).object();
+    noteFile.close();
     if (note.isEmpty()) {
-        // Not written to its end (only where files cannot be renamed), or not
-        // readable right now. In the first case the save never counted.
-        QFile file(notePath(bundlePath));
-        return file.open(QIODevice::ReadOnly);
+        // Not written to its end (only where files cannot be renamed): the save never counted
+        return true;
     }
 
     const QString staging = stagingPath(bundlePath);
@@ -312,13 +324,17 @@ bool BundleSave::finish(const QString& bundlePath)
     const QStringList removed = toList(note.value(QStringLiteral("removed")));
     for (const QString& file : removed) {
         const QString target = bundlePath + QLatin1Char('/') + file;
-        if (QFile::exists(target) && (!BundleSteps::allow(target) || !QFile::remove(target))) {
+        if (QFile::exists(target) && (!BundleSteps::allow(target) || !removeFile(target))) {
             qWarning() << "BundleSave: cannot remove" << target;
             done = false;
         }
     }
     // The note goes first: without it, the rest is only leftovers
-    if (!done || !BundleSteps::allow(notePath(bundlePath)) || !QFile::remove(notePath(bundlePath))) {
+    if (!done || !BundleSteps::allow(notePath(bundlePath))) {
+        return false;
+    }
+    if (!removeFile(notePath(bundlePath))) {
+        qWarning() << "BundleSave: cannot remove" << notePath(bundlePath);
         return false;
     }
     QDir(staging).removeRecursively();

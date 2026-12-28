@@ -24,8 +24,10 @@ import java.util.ArrayList;
 public class ShareHelper {
     private static final String TAG = "ShareHelper";
     
-    // FileProvider authority - must match AndroidManifest.xml
-    private static final String FILE_PROVIDER_AUTHORITY = "org.speedynote.app.fileprovider";
+    /** As in AndroidManifest.xml, also for a build with another application id. */
+    private static String fileProviderAuthority(Activity activity) {
+        return activity.getPackageName() + ".fileprovider";
+    }
     
     /**
      * Share a file with a custom chooser title.
@@ -55,7 +57,7 @@ public class ShareHelper {
         }
         
         try {
-            Uri uri = FileProvider.getUriForFile(activity, FILE_PROVIDER_AUTHORITY, file);
+            Uri uri = FileProvider.getUriForFile(activity, fileProviderAuthority(activity), file);
             
             Log.d(TAG, "shareFileWithTitle: Sharing " + filePath + " as " + uri.toString());
             
@@ -126,7 +128,7 @@ public class ShareHelper {
                     continue;
                 }
                 
-                Uri uri = FileProvider.getUriForFile(activity, FILE_PROVIDER_AUTHORITY, file);
+                Uri uri = FileProvider.getUriForFile(activity, fileProviderAuthority(activity), file);
                 uris.add(uri);
                 Log.d(TAG, "shareMultipleFiles: Added " + filePath + " as " + uri.toString());
             }

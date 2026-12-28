@@ -432,12 +432,13 @@ inline void testTextAndLinks()
         return;
     }
     const Exported::OnePage& got = out.pages[0];
+    const QString text = got.text.simplified();  // where lines break depends on the fonts
     for (const QString& word : {QStringLiteral("A Heading"), QStringLiteral("bold"), QStringLiteral("website"),
                                 QString::fromUtf8("Zażółć gęślą"), QString::fromUtf8("中文文本框"),
                                 QString::fromUtf8("日本語 – 人 one two"), QStringLiteral("office file"),
                                 QString::fromUtf8("Привет"), QStringLiteral("turned"),
                                 QStringLiteral("and more")}) {
-        check(got.text.contains(word), QStringLiteral("the text \"%1\" is found").arg(word));
+        check(text.contains(word), QStringLiteral("the text \"%1\" is found").arg(word));
     }
     const auto places = [&](const QString& address) {
         QVector<QRectF> rects;

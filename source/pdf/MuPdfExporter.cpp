@@ -1939,7 +1939,8 @@ static QVector<QRectF> usableHighlightRects(const LinkObject* link)
  * @param pdfRects The same rects in PDF space, index for index
  * @param bbox Annotation rectangle in PDF space; also the form's BBox
  * @param style Highlight style (never None here)
- * @param color Fill colour, drawn OPAQUE -- alpha lives on the annot's /CA
+ * @param color Fill colour with its alpha. With an appearance of our own, readers
+ *        don't look at the annotation's /CA (ISO 32000-2, table 172).
  * @param toPdf What led from the former to the latter
  * @return Indirect Form XObject, or nullptr on failure
  *
@@ -1962,7 +1963,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
     fz_var(form);
     fz_var(content);
     
-    QByteArray ops = colorOperands(color) + "rg\n";
+    QByteArray ops = "/A gs\n" + colorOperands(color) + "rg\n";
     {
         for (int i = 0; i < pdfRects.size(); ++i) {
             const QRectF& pr = pdfRects[i];
@@ -2014,7 +2015,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
     fz_try(ctx) {
         content = fz_new_buffer_from_copied_data(
             ctx, reinterpret_cast<const unsigned char*>(ops.constData()), size_t(ops.size()));
-        form = pdf_new_dict(ctx, outputDoc, 4);
+        form = pdf_new_dict(ctx, outputDoc, 5);
         pdf_dict_put(ctx, form, PDF_NAME(Type), PDF_NAME(XObject));
         pdf_dict_put(ctx, form, PDF_NAME(Subtype), PDF_NAME(Form));
         pdf_dict_put_int(ctx, form, PDF_NAME(FormType), 1);
@@ -2022,6 +2023,9 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
                           fz_make_rect(bbox.x(), bbox.y(),
                                        bbox.x() + bbox.width(),
                                        bbox.y() + bbox.height()));
+        pdf_obj* resources = pdf_dict_put_dict(ctx, form, PDF_NAME(Resources), 1);
+        pdf_obj* states = pdf_dict_put_dict(ctx, resources, PDF_NAME(ExtGState), 1);
+        pdf_dict_put_real(ctx, pdf_dict_puts_dict(ctx, states, "A", 1), PDF_NAME(ca), color.alphaF());
         
         // Must be indirect before pdf_update_stream(), as in importPageAsXObject().
         form = pdf_add_object_drop(ctx, outputDoc, form);
@@ -2210,9 +2214,8 @@ pdf_obj* MuPdfExporter::buildAnnots(const Marks& marks, const QTransform& toPdf)
             }
             pdf_dict_put_drop(m_ctx, annot, PDF_NAME(QuadPoints), quads);
             
-            // Colour is stored opaque and the transparency goes on /CA, so it
-            // cannot be applied twice by also baking it into the appearance,
-            // and a reader can still adjust it.
+            // The transparency is in /CA as well as in the appearance: a reader
+            // uses one or the other, and /CA is what it lets people adjust.
             pdf_obj* colorArray = pdf_new_array(m_ctx, m_outputDoc, 3);
             pdf_array_push_real(m_ctx, colorArray, color.redF());
             pdf_array_push_real(m_ctx, colorArray, color.greenF());

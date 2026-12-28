@@ -139,7 +139,8 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 
 ### alpha3: Foundations of the new UI
 
-**A milestone, not a release** (decided Dec 2026).
+**Done (Dec 2026). A milestone, not a release.** Its notes go with beta1, like those of alpha2. `speedynote
+sync` is still in a week of real use between two devices.
 
 - **U1**: AppState, ToolState and Settings models, so MainWindow stops being the mediator.
 - **U2**: ThemeManager, tokens and SVG icons, only in the new UI: the old one is replaced soon

@@ -21,9 +21,9 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 | [08_FEATURES.md](08_FEATURES.md) | Workstreams F and E: new features (autosave, two views, templates, tools, converters, extensions) and gaps in existing ones |
 | [09_UI_LIST.md](09_UI_LIST.md) | Every part of today's UI, and what replaces it |
 
-**State (Dec 2026):** the GPU canvas is released as 2.0.0-alpha1. alpha2, "safe notebooks", is
-done, but not published on its own. Next is alpha3, the foundations of the new UI. It is a
-milestone too; beta1 is the next public release.
+**State (Dec 2026):** the GPU canvas is released as 2.0.0-alpha1. alpha2, "safe notebooks", and
+alpha3, the foundations of the new UI, are done, but not published on their own. `speedynote sync` is
+still in a week of real use. Next is beta1, the new UI, which is also the next public release.
 
 ## The short version
 
