@@ -527,7 +527,7 @@ MainWindow::MainWindow(QWidget *parent)
                 // Phase P.4.6: Save page-0 thumbnail to NotebookLibrary before closing
                 // Only for paged documents that have been saved (have a bundle path)
                 QString bundlePath = m_documentManager->documentPath(doc);
-                if (!bundlePath.isEmpty()) {
+                if (!bundlePath.isEmpty() && !m_documentManager->isDiscarded(doc)) {
                     QPixmap thumbnail;
                     if (doc->isEdgeless()) {
                         // Render edgeless thumbnail from last-viewed position

@@ -2,6 +2,7 @@
 // SpeedyNote - Main Entry Point
 // ============================================================================
 
+#include <functional>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QThread>
@@ -570,11 +571,19 @@ static int runTests(const QString& testType)
         success = OcrPaddleTests::runAllTests();
 #endif
     } else if (testType == "buttons") {
-        return QTest::qExec(new ToolbarButtonTests());
+        ToolbarButtonTests tests;
+        return QTest::qExec(&tests);
     }
 
+    // What is to be deleted later isn't a leak, though there is no later here
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     return success ? 0 : 1;
 }
+#endif
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+/// Files the system wants to be opened go here while the new UI runs.
+static std::function<void(const QString& path)> s_openInNewUi;
 #endif
 
 // ============================================================================
@@ -606,6 +615,11 @@ protected:
         #ifdef SPEEDYNOTE_DEBUG
         fprintf(stderr, "[FileOpen] received: %s\n", qPrintable(path));
         #endif
+
+        if (s_openInNewUi) {
+            s_openInNewUi(path);
+            return true;
+        }
 
         QFileInfo fi(path);
         QString ext = fi.suffix().toLower();
@@ -733,11 +747,18 @@ private:
             QString ext = fi.suffix().toLower();
             QString path = fi.absoluteFilePath();
 
-            if (ext == "snbx") {
+            if (s_openInNewUi && ext == "snbx") {
+                s_openInNewUi(path);
+                QFile::remove(path);
+            } else if (s_openInNewUi && fi.isDir() && ext == "snb") {
+                s_openInNewUi(path);
+            } else if (ext == "snbx") {
                 snbxFiles.append(path);
             } else if (ext == "pdf") {
                 QString permanentPath = copyPdfToPermanentStorage(path);
-                if (!permanentPath.isEmpty()) {
+                if (!permanentPath.isEmpty() && s_openInNewUi) {
+                    s_openInNewUi(permanentPath);
+                } else if (!permanentPath.isEmpty()) {
                     MainWindow *w = getOrCreateMainWindow();
                     if (w)
                         w->openFileInNewTab(permanentPath);
@@ -798,8 +819,17 @@ static std::optional<int> runNewUi(QApplication& app, const QString& file)
         if (!file.isEmpty()) {
             window.openNotebook(file);
         }
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        s_openInNewUi = [&window](const QString& path) {
+            window.raise();
+            window.openNotebook(path);
+        };
+#endif
         StorageCare::start();
         exitCode = app.exec();
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        s_openInNewUi = nullptr;
+#endif
         Back::setHandler(nullptr);
     }
     delete PdfTileCache::existingInstance();

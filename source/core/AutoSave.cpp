@@ -137,6 +137,11 @@ void AutoSave::start(Document* doc)
         plan(*entry, m_clock.elapsed() + times.busy);
         return;
     }
+    if (!m_manager->holdsLock(doc) && entry->firstChange >= 0
+        && m_clock.elapsed() - entry->firstChange < times.most) {
+        plan(*entry, m_clock.elapsed() + times.busy);  // sync is at it
+        return;
+    }
     entry->oldFormat = doc->isOldFormat();
     const QFuture<void> done = doc->startSaving(m_manager->placeFor(doc));
     entry->firstChange = -1;

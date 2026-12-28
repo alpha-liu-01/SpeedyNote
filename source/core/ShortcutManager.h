@@ -306,6 +306,7 @@ private:
         QString defaultShortcut;   ///< The built-in default
         QString macosDefault;      ///< MAC.1: optional macOS-only default (takes precedence over defaultShortcut on macOS)
         QString userShortcut;      ///< User override (empty = use default)
+        bool givesWay = false;     ///< The user has given its default to another action
         How defaultHow = How::Press;
         std::optional<How> userHow;
         QString defaultMouse;
@@ -320,6 +321,9 @@ private:
     static bool isChanged(const ShortcutEntry& entry);
     /// Clears what the user has changed. False if there was nothing.
     static bool clear(ShortcutEntry& entry);
+    /// A default never takes a key away from what the user has put there, also if it is
+    /// new in this version. With both, Qt would do neither. Returns what has changed.
+    QStringList letDefaultsGiveWay();
     /// Held actions leave their key to Actions, as a QAction only knows pressing.
     void applyKey(const QString& actionId);
 

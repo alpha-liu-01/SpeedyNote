@@ -263,36 +263,39 @@ bool LocalMerge::open()
     return true;
 }
 
-QMap<QString, QStringList> LocalMerge::fromHistoryToMerge()
+bool LocalMerge::fromHistoryToMerge(QMap<QString, QStringList>& versions)
 {
     // Another device changed a page while it was open here, and the app wrote over it
-    QMap<QString, QStringList> versions;
     const NotebookHistory history(m_id, m_path);
     const QList<NotebookHistory::Point> points = pointsToMerge(history, mergedUntil(m_id, m_path));
     for (const NotebookHistory::Point& point : points) {
         m_historyUntil = std::max(m_historyUntil, point.time);
         const QStringList files = history.changedSince(point.time);
         for (const QString& file : files) {
-            if ((!file.endsWith(QLatin1String(".json")) && !file.endsWith(QLatin1String(".md")))
-                || !m_chain.now().files.contains(file)) {
+            // A page that was deleted since may have to come back: its deletion says of which
+            // version it knew
+            const bool isHere = m_chain.now().files.contains(file);
+            const bool isPage = file.startsWith(QLatin1String("pages/")) && !file.endsWith(QLatin1String(".ocr.json"));
+            if ((!file.endsWith(QLatin1String(".json")) && !file.endsWith(QLatin1String(".md"))) || (!isHere && !isPage)) {
                 continue;
             }
             const std::optional<QByteArray> then = history.at(point.time, file);
             const std::optional<QByteArray> now = readFile(m_chain.now().files.value(file));
             const ChangeStamp stamp = then ? revisionOf(file, *then).stamp() : ChangeStamp();
-            if (!now || stamp.isNull() || revisionOf(file, *now).knows(stamp)) {
+            if (stamp.isNull() || (isHere && (!now || revisionOf(file, *now).knows(stamp)))) {
                 continue;
             }
             if (!m_versions) {
                 m_versions = std::make_unique<QTemporaryDir>();
             }
             const QString path = m_versions->filePath(QString::number(m_fromHistory++));
-            if (writeFile(path, *then)) {
-                versions[file].append(path);
+            if (!writeFile(path, *then)) {
+                return fail(State::Failed, text(Merge::Result::Error::NoSpace));
             }
+            versions[file].append(path);
         }
     }
-    return versions;
+    return true;
 }
 
 bool LocalMerge::addConflicts()
@@ -336,7 +339,8 @@ bool LocalMerge::addConflicts()
         }
         return true;
     };
-    return addAll(conflicts.versions, true) && addAll(fromHistoryToMerge(), false);
+    QMap<QString, QStringList> fromHistory;
+    return addAll(conflicts.versions, true) && fromHistoryToMerge(fromHistory) && addAll(fromHistory, false);
 }
 
 bool LocalMerge::add(const Merge::Copy& theirs)

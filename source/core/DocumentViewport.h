@@ -418,6 +418,7 @@ public:
     void setRightToLeft(bool on);
     /// Across the flow: centres what is narrower than the view.
     void recenterAcross();
+    void recenterIfNarrow();
     /// The pages follow each other downwards or sideways.
     Qt::Orientation flowAxis() const { return m_camera.flowAxis(); }
 
@@ -2472,6 +2473,7 @@ private:
         QPixmap besideFrame;                         ///< One page at a time: that of the group beside
         int besideGroup = -1;
         QPointF besidePan;                           ///< Where it belongs
+        bool besideIsOld = false;                    ///< More of its PDF has come since
         
         bool isActive() const { return view.active(); }
         bool moves() const { return momentum.active() || glide.active(); }
@@ -2484,11 +2486,13 @@ private:
             coasting = false;
             besideFrame = QPixmap();
             besideGroup = -1;
+            besideIsOld = false;
         }
     };
     ViewportGestureState m_gesture;
     PageTurner m_turner{m_camera};
     PageFit m_fit = PageFit::None;
+    QSize m_lastSize;                         ///< When it was resized last
     bool m_rightToLeft = false;               ///< As the view shows it: the document's may be new
     QTimer* m_gestureTimeoutTimer = nullptr;  ///< Fallback gesture end detection
     static constexpr int GESTURE_TIMEOUT_MS = 3000;  ///< Timeout for gesture end fallback (3s)

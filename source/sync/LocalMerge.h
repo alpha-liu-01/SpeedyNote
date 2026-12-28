@@ -138,7 +138,7 @@ public:
 
 private:
     bool fail(State state, const QString& message);
-    QMap<QString, QStringList> fromHistoryToMerge();
+    bool fromHistoryToMerge(QMap<QString, QStringList>& versions);
 
     QString m_path;
     bool m_dryRun;

@@ -126,6 +126,7 @@ private:
     State readState(const QString& path) const;
     void writeState(const State& state);
     void forgetState(const QString& path);
+    void removeOldWork(const QSet<QString>& paths) const;
     QString stateFile(const QString& path) const;
     QString workFolder(const QString& path) const;
     void readFetched(const QString& path);

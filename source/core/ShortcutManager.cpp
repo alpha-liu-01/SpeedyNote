@@ -354,6 +354,9 @@ QString ShortcutManager::shortcutForAction(const QString& actionId) const
     if (!entry.userShortcut.isEmpty()) {
         return entry.userShortcut;
     }
+    if (entry.givesWay) {
+        return QString();
+    }
 #ifdef Q_OS_MACOS
     if (!entry.macosDefault.isEmpty()) {
         return entry.macosDefault;
@@ -578,8 +581,37 @@ void ShortcutManager::clearUserShortcut(const QString& actionId)
     // Use shortcutForAction so the signal carries the actual new effective
     // binding (which on macOS may be macosDefault, not defaultShortcut).
     if (clear(entry)) {
+        const QStringList others = letDefaultsGiveWay();
         emit shortcutChanged(actionId, shortcutForAction(actionId));
+        for (const QString& other : others) {
+            if (other != actionId) {
+                emit shortcutChanged(other, shortcutForAction(other));
+            }
+        }
     }
+}
+
+QStringList ShortcutManager::letDefaultsGiveWay()
+{
+    QMultiHash<QString, QString> chosen;
+    for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
+        if (!it->userShortcut.isEmpty()) {
+            chosen.insert(it->userShortcut, it.key());
+        }
+    }
+    QStringList changed;
+    for (auto it = m_shortcuts.begin(); it != m_shortcuts.end(); ++it) {
+        const QString own = normalizeShortcut(defaultShortcutForAction(it.key()));
+        const QStringList others = own.isEmpty() ? QStringList() : QStringList(chosen.values(own));
+        const bool givesWay = std::any_of(others.cbegin(), others.cend(), [&](const QString& other) {
+            return other != it.key() && scopesCanConflict(m_shortcuts.value(other).scope, it->scope);
+        });
+        if (givesWay != it->givesWay) {
+            it->givesWay = givesWay;
+            changed.append(it.key());
+        }
+    }
+    return changed;
 }
 
 void ShortcutManager::resetAllToDefaults()
@@ -598,6 +630,12 @@ void ShortcutManager::resetAllToDefaults()
     // for conflict detection) sees the post-reset state for every action.
     for (const QString& actionId : changedActions) {
         clear(m_shortcuts[actionId]);
+    }
+    const QStringList others = letDefaultsGiveWay();
+    for (const QString& actionId : others) {
+        if (!changedActions.contains(actionId)) {
+            changedActions.append(actionId);
+        }
     }
     for (const QString& actionId : changedActions) {
         // Emit the resolved shortcut so listeners get the correct platform
@@ -711,6 +749,7 @@ void ShortcutManager::loadUserShortcuts()
             entry->userMouse = it.value().toString();
         }
     }
+    letDefaultsGiveWay();
 
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[ShortcutManager] Loaded" << loadedCount << "shortcut overrides";

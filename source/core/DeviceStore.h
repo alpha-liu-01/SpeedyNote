@@ -34,8 +34,9 @@ namespace DeviceStore {
 QString deviceId();
 
 /// The notebook's folder. Empty if there is none and @p create is false, or if
-/// it can't be made.
-QString folder(const QString& notebookId, const QString& bundlePath, bool create);
+/// it can't be made. If the notebook has been moved, it takes over the one of the place
+/// where it was, unless @p mayHaveMoved is false.
+QString folder(const QString& notebookId, const QString& bundlePath, bool create, bool mayHaveMoved = true);
 
 QJsonObject view(const QString& notebookId, const QString& bundlePath);
 QDateTime viewTime(const QString& notebookId, const QString& bundlePath);

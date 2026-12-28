@@ -42,6 +42,8 @@ public:
             {"a notebook that is only half there", testHalf},
             {"pictures, notes and PDFs", testFiles},
             {"only looking", testDryRun},
+            {"another notebook with the same name", testReplaced},
+            {"an older copy in another folder", testOlderFolder},
             {"open, old, new and foreign notebooks", testLeftAlone},
             {"anything at any time", testRandom},
             {"a real server", testReal},
@@ -733,6 +735,86 @@ private:
               "PDFs that a notebook uses go along, others don't");
         net.sync(1);
         check(read(net.folder(1) + "/Papers/paper.pdf") == "%PDF" && !QFile::exists(net.folder(1) + "/Papers/private.pdf"), "to the other device");
+        // Also if only this notebook is synced, whose folder it isn't in
+        const auto one = [](ServerSync::Options& o) { o.only = kName; };
+        write(net.folder(0) + "/Papers/paper.pdf", "%PDF of this device");
+        const Outcome other = net.sync(0, one);
+        check(net.server.files.value("Papers/paper.pdf").data == "%PDF" && other.notes.size() == 1, "another one there isn't replaced: " + other.notes.join(' '));
+        QFile::remove(net.folder(1) + "/Papers/paper.pdf");
+        net.sync(1, one);
+        check(read(net.folder(1) + "/Papers/paper.pdf") == "%PDF", "and one that is missing is fetched");
+    }
+
+    static void testReplaced()
+    {
+        const auto replace = [](Net& net) {
+            net.copies.on(0, [&] {
+                QDir(net.copies.path(0)).removeRecursively();
+                const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("New"));
+                draw(*doc, "new", 100);
+                check(doc->saveBundle(net.copies.path(0)), "another one");
+            });
+        };
+        Net net;
+        net.sync(0);
+        net.sync(1);
+        const auto before = net.server.under(kName);
+        replace(net);
+        for (int i = 0; i < 2; ++i) {
+            const Outcome outcome = net.sync(0);
+            check(outcome.one().state == State::Failed && !outcome.one().message.isEmpty(), "says so: " + outcome.one().message);
+            check(net.server.under(kName) == before && net.strokesOn(0) == QStringList("new"), "both stay as they are");
+        }
+        // Only capitals: on Windows and macOS, that is the same folder
+        Net capitals;
+        capitals.sync(0);
+        capitals.sync(1);
+        const QString other = QString::fromLatin1(kName).toUpper().replace(QStringLiteral(".SNB"), QStringLiteral(".snb"));
+        capitals.watch = false;
+        check(QDir().rename(capitals.copies.path(0), capitals.folder(0) + '/' + other) && capitals.sync(0).ok, "renamed");
+        const Outcome renamed = capitals.sync(1);
+        check(renamed.ok && renamed.all.value(other).state == State::Done
+                  && QDir(capitals.folder(1)).entryList({"*.snb"}, QDir::Dirs) == QStringList(other),
+              "on the other device, too: " + renamed.message + renamed.all.value(other).message
+                  + QDir(capitals.folder(1)).entryList(QDir::Dirs).join(' '));
+        // The first one only got another name
+        Net named;
+        named.sync(0);
+        named.sync(1);
+        const QString old = named.folder(0) + QStringLiteral("/Old.snb");
+        BundleSave::copyFolder(named.copies.path(0), old);
+        replace(named);
+        named.watch = false;
+        const Outcome outcome = named.sync(0);
+        check(outcome.ok && outcome.all.value("Old.snb").state == State::Done && outcome.one().state == State::Done,
+              "it is renamed there, and the new one is sent: " + outcome.message + outcome.one().message + outcome.all.value("Old.snb").message);
+        check(named.server.files.contains("Old.snb/notebook.json") && named.server.under(kName) == all(named.copies.path(0)), "both are there");
+    }
+
+    static void testOlderFolder()
+    {
+        Net net;
+        net.sync(0);
+        QTemporaryDir other;
+        BundleSave::copyFolder(net.copies.path(0), other.filePath(kName));
+        net.change(0, [](Document& doc) { draw(doc, "a", 200); });
+        net.sync(0);
+        const auto there = net.server.under(kName);
+        QDir(net.folder(0)).removeRecursively();  // a drive that isn't there any more
+        net.copies.on(1, [&] {
+            const std::unique_ptr<Document> doc = Document::loadBundle(other.filePath(kName));
+            draw(*doc, "b", 300);
+            check(doc->saveBundle(other.filePath(kName)), "saved");
+        });
+        const Outcome outcome = net.sync(0, [&](ServerSync::Options& o) { o.folder = other.path(); });
+        check(outcome.ok && strokes(NotebookContents::read(other.filePath(kName))) == QStringList({"a", "b", "s"}),
+              "nothing is lost: " + strokes(NotebookContents::read(other.filePath(kName))).join(", "));
+        check(net.server.under(kName) == all(other.filePath(kName)) && net.server.under(kName) != there, "on the server neither");
+        // An empty folder gets everything, and has deleted nothing
+        QTemporaryDir empty;
+        QDir(other.path()).removeRecursively();
+        net.sync(0, [&](ServerSync::Options& o) { o.folder = empty.path(); });
+        check(QFile::exists(empty.filePath(kName) + "/notebook.json"), "a new folder gets everything");
     }
 
     static void testDryRun()

@@ -506,6 +506,10 @@ private:
         click(Qt::ForwardButton);
         click(Qt::BackButton);
         check(window.app.page() == 1, "the side buttons turn pages, one each");
+        QTest::mouseDClick(window.windowHandle(), Qt::ForwardButton, {}, QPoint(300, 300));
+        check(window.app.page() == 3, "also if they are as fast as a double click");
+        QTest::mouseDClick(window.windowHandle(), Qt::BackButton, {}, QPoint(300, 300));
+        check(window.app.page() == 1, "and back");
         shortcuts().setMouse(QStringLiteral("navigation.next_page"), QString());
         click(Qt::ForwardButton);
         check(window.app.page() == 1, "unless nobody wants that");
@@ -551,6 +555,11 @@ private:
         };
         write(R"({"version": 1, "overrides": {"tool.pen": "P", "tool.pan": "Space"}})");
         check(keys.shortcutForAction(QStringLiteral("tool.pen")) == QLatin1String("P"), "a file of 1.x");
+        check(keys.shortcutForAction(QStringLiteral("tool.laser")).isEmpty(), "the new default gives way to it");
+        keys.clearUserShortcut(QStringLiteral("tool.pen"));
+        check(keys.shortcutForAction(QStringLiteral("tool.laser")) == QLatin1String("P")
+                  && keys.action(QStringLiteral("tool.laser"))->shortcut() == QKeySequence(Qt::Key_P), "until it is free");
+        keys.setUserShortcut(QStringLiteral("tool.pen"), QStringLiteral("P"));
         check(keys.how(QStringLiteral("tool.pan")) == How::Hold
                   && keys.shortcutForAction(QStringLiteral("tool.pan")) == QLatin1String("Space"), "its held key");
 

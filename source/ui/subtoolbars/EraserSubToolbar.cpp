@@ -31,6 +31,14 @@ EraserSubToolbar::EraserSubToolbar(QWidget* parent)
     refresh();
 }
 
+void EraserSubToolbar::setDarkMode(bool darkMode)
+{
+    SubToolbar::setDarkMode(darkMode);
+    for (IconPresetButton* button : m_modeButtons) {
+        button->setDarkMode(darkMode);
+    }
+}
+
 void EraserSubToolbar::refresh()
 {
     const EraserMode mode = ToolState::instance().eraserMode();

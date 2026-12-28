@@ -239,6 +239,21 @@ private:
         check(strokes(NotebookContents::read(two.path(0))) == QStringList({"a", "b", "s"}), "the other one's is merged");
         result = sync(two);
         check(result.state == State::Nothing, "once");
+
+        // The page is deleted here before the app has noticed
+        Two gone([](Document& doc) { draw(doc, "s", 100); draw(doc, "t", 100, 1); });
+        gone.change(1, [](Document& doc) { draw(doc, "b", 300, 1); });
+        const QString second = pageFile(gone, 1);
+        gone.change(0, [&](Document& doc) {
+            draw(doc, "u", 200, 1);
+            write(gone.file(0, second), read(gone.file(1, second)));
+            check(doc.removePage(1), "deleted");
+        });
+        check(!strokes(NotebookContents::read(gone.path(0))).contains("b"), "gone here");
+        sync(gone);
+        check(strokes(NotebookContents::read(gone.path(0))) == QStringList({"b", "s", "t"}), "what the other one wrote comes back: "
+                  + strokes(NotebookContents::read(gone.path(0))).join(", "));
+        check(sync(gone).state == State::Nothing, "once");
     }
 
     static void testUnfinished()
@@ -298,6 +313,21 @@ private:
                 manager.closeDocument(doc);
                 IndexWork::finish();
                 check(files().isEmpty(), "until it is closed");
+            }
+            {
+                // Opened while sync was at it for long
+                DocumentManager manager;
+                auto other = std::make_unique<QLockFile>(file);
+                check(other->tryLock(0), "sync has it");
+                Document* const doc = manager.loadDocument(two.path(0));
+                check(doc && !manager.holdsLock(doc), "it opens all the same");
+                other.reset();
+                draw(*doc, "late", 400);
+                doc->markModified();
+                check(files().size() == 1 && !QLockFile(file).tryLock(0), "and is locked as soon as sync is done");
+                manager.discardChanges(doc);
+                manager.closeDocument(doc);
+                IndexWork::finish();
             }
             // By a program that crashed: no process has this number
             write(file, "2147483646\nspeedynote\n" + QSysInfo::machineHostName().toUtf8() + "\n" + QSysInfo::machineUniqueId() + "\n"

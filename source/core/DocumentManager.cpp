@@ -33,6 +33,7 @@
 
 namespace {
 constexpr int kWaitForSyncMs = 10 * 1000;
+constexpr int kWaitToSaveMs = 2000;
 }
 
 // ============================================================================
@@ -63,6 +64,7 @@ Document* DocumentManager::add(std::unique_ptr<Document> document, const QString
     Document* const doc = document.get();
     const std::shared_ptr<DocumentSession> session = DocumentSession::open(std::move(document));
     connect(session.get(), &DocumentSession::changed, this, [this, doc] {
+        holdsLock(doc);
         m_autoSave->changed(doc);
         emit documentModified(doc);
     });
@@ -78,6 +80,16 @@ void DocumentManager::setPath(Document* doc, const QString& path)
     m_documentPaths[doc] = path;
     // Nobody else writes to it as long as it is open here
     path.isEmpty() ? void(m_locks.remove(doc)) : void(m_locks[doc] = NotebookLock::take(path));
+}
+
+bool DocumentManager::holdsLock(Document* doc, int waitMs)
+{
+    const auto lock = m_locks.find(doc);
+    if (lock != m_locks.end() && !*lock) {
+        *lock = NotebookLock::take(documentPath(doc), waitMs);
+        return *lock != nullptr;
+    }
+    return true;
 }
 
 Document* DocumentManager::createDocument(const QString& name)
@@ -525,6 +537,9 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
         }
     }
     const bool upgrading = samePlace && doc->isOldFormat();
+    if (samePlace) {
+        holdsLock(doc, kWaitToSaveMs);  // without it, saving is still better than not
+    }
     const bool wasTemporary = isOnlyTemporary(doc);
     doc->setTemporary(false);
     if (getsName && !samePlace) {

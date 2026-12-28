@@ -366,7 +366,8 @@ void ControlPanelDialog::applyChanges()
     Settings::set(Option::panOutsidePages, panOutsidePagesCheck->isChecked());
     Settings::set(Option::softStart, softStartCheck->isChecked());
     Settings::set(Option::eraserUndoGrouping, eraserUndoGroupingCombo->currentIndex());
-    if (canvasRendererCombo) {
+    // Only if it was chosen now: after a crash of the GPU, choosing means trying it again
+    if (canvasRendererCombo && canvasRendererCombo->currentData().toString() != Settings::get(Option::canvasRenderer)) {
         Settings::set(Option::canvasRenderer, canvasRendererCombo->currentData().toString());
         Settings::set(Option::canvasFrameRate, canvasRateCombo->currentData().toString());
     }

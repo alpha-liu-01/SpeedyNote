@@ -270,8 +270,9 @@ void Actions::takeTurns(const QString& id)
 {
     const Action& action = *find(id);
     if (!action.isOn(*m_app)) {
-        m_wayBack.insert(id, action.remember(*m_app));
+        const Way back = action.remember(*m_app);
         action.run(*m_app);
+        m_wayBack.insert(id, back);  // now: refresh() forgets those that aren't on
     } else if (const Way back = m_wayBack.take(id)) {
         back();
     } else {
@@ -425,6 +426,9 @@ bool Actions::filterMouse(QEvent* event)
         }
         return ours;
     }
+    if (event->type() == QEvent::MouseButtonDblClick) {
+        return m_eatRelease == button;  // comes after the second press, which did it
+    }
     if (!isWindowInUse()) {
         return false;
     }
@@ -471,6 +475,10 @@ bool Actions::eventFilter(QObject* watched, QEvent* event)
 
 void Actions::refresh()
 {
+    m_wayBack.removeIf([this](const auto& entry) {
+        const Action* action = m_app ? find(entry.key()) : nullptr;
+        return !action || !action->isOn(*m_app);  // left in another way
+    });
     ShortcutManager* shortcuts = ShortcutManager::instance();
     using Scope = ShortcutManager::Scope;
     shortcuts->setActiveDocumentScope(!m_app || !m_app->hasNotebook() ? Scope::Global

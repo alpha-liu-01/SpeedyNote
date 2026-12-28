@@ -12,6 +12,7 @@ class EraserSubToolbar : public SubToolbar {
 
 public:
     explicit EraserSubToolbar(QWidget* parent = nullptr);
+    void setDarkMode(bool darkMode) override;
 
 protected:
     void refresh() override;

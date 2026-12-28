@@ -158,7 +158,7 @@ QString deviceId()
     return s_deviceId;
 }
 
-QString folder(const QString& notebookId, const QString& bundlePath, bool create)
+QString folder(const QString& notebookId, const QString& bundlePath, bool create, bool mayHaveMoved)
 {
     if (notebookId.isEmpty() || bundlePath.isEmpty()) {
         return {};
@@ -171,7 +171,7 @@ QString folder(const QString& notebookId, const QString& bundlePath, bool create
         return path;
     }
     // Moved by hand, or by an iOS update, which gives the app a new folder
-    const QStringList others = QDir(all).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    const QStringList others = mayHaveMoved ? QDir(all).entryList(QDir::Dirs | QDir::NoDotAndDotDot) : QStringList();
     for (const QString& name : others) {
         const QString other = all + QLatin1Char('/') + name;
         // Also if its drive isn't there: it may be the same one with another letter

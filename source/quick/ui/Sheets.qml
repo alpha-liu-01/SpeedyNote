@@ -11,9 +11,7 @@ Item {
     // Above the keyboard; Android says how high that is in pixels of the screen
     readonly property real keyboard: !Qt.inputMethod.visible ? 0
         : Math.max(0, Qt.inputMethod.keyboardRectangle.height / (Qt.platform.os === "android" ? Screen.devicePixelRatio : 1) - App.insetBottom)
-    property bool used: false           // before that, it would be seen going to its place
-    visible: used && (open || body.y < height)
-    onOpenChanged: used = true
+    visible: open || body.shown > 0
     Connections { target: App; function onSheetChanged() { if (App.sheet.name !== undefined) { host.values = App.sheet; inside.source = ""; inside.source = "Sheet_" + App.sheet.name + ".qml" } } }
 
     Rectangle {
@@ -35,8 +33,12 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(parent.width, 480)
         height: tall + 40               // its lower corners aren't seen
-        y: host.open ? host.height - tall + host.pulled - host.keyboard : host.height + 50
-        Behavior on y { enabled: !pull.active; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+        // Both move it, but the window's own height doesn't
+        property real shown: host.open ? 1 : 0
+        property real up: tall - host.pulled + host.keyboard
+        y: host.height + 50 - (up + 50) * shown
+        Behavior on shown { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+        Behavior on up { enabled: !pull.active && body.shown > 0; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
         TapHandler {}
         Item {
             width: parent.width; height: 28

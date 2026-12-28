@@ -146,14 +146,34 @@ bool BundleSave::copyFolder(const QString& from, const QString& to,
 
 bool BundleSave::moveFolder(const QString& from, const QString& to)
 {
-    if (QFileInfo::exists(to) || !finish(from)) {
+    // Another way to write the same name, where capitals make no difference
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity capitals = Qt::CaseInsensitive;  // Qt doesn't look up how it is written on the disk
+#else
+    constexpr Qt::CaseSensitivity capitals = Qt::CaseSensitive;
+#endif
+    const bool isSame = QFileInfo::exists(to)
+        && QFileInfo(from).canonicalFilePath().compare(QFileInfo(to).canonicalFilePath(), capitals) == 0;
+    if ((QFileInfo::exists(to) && !isSame) || !finish(from)) {
         return false;
+    }
+    const QFileInfo target(to);
+    const QString part = target.path() + QStringLiteral("/.") + target.fileName() + QStringLiteral(".part");
+    if (isSame) {
+        // On Windows, Qt says that it exists already
+        if (!QDir().rename(from, part)) {
+            return false;
+        }
+        const bool moved = patiently([&] { return QDir().rename(part, to); });
+        return moved || (QDir().rename(part, from) && false);
     }
     if (QDir().rename(from, to)) {
         return true;
     }
-    if (!copyFolder(from, to)) {
-        QDir(to).removeRecursively();
+    // To another disk. Under a hidden name first, as half a notebook must not have its name.
+    QDir(part).removeRecursively();
+    if (!copyFolder(from, part) || !QDir().rename(part, to)) {
+        QDir(part).removeRecursively();
         return false;
     }
     if (!QDir(from).removeRecursively()) {

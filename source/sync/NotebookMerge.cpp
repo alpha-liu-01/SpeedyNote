@@ -164,6 +164,9 @@ public:
             for (const QString& id : std::as_const(m_pages)) {
                 process(QStringLiteral("pages/") + id);
             }
+            for (const QString& id : unlisted()) {
+                process(QStringLiteral("pages/") + id);
+            }
         }
         if (m_canvas) {
             needLayersOfSame();
@@ -608,6 +611,22 @@ private:
             }
         }
         return unionOf(ids, {});
+    }
+
+    /// Pages that both have, but none has in its list: that comes later.
+    QStringList unlisted() const
+    {
+        QStringList ids;
+        const QLatin1String folder("pages/");
+        const QMap<QString, QString>& mine = m_copies[0]->files;
+        for (auto it = mine.lowerBound(folder); it != mine.cend() && it.key().startsWith(folder); ++it) {
+            const QString id = it.key().mid(folder.size()).chopped(kJson.size());
+            if (it.key().endsWith(kJson) && !it.key().endsWith(kOcr) && !m_entries[0].has(id) && !m_entries[1].has(id)
+                && !m_gone[0].has(id) && !m_gone[1].has(id) && m_copies[1]->files.contains(it.key())) {
+                ids.append(id);
+            }
+        }
+        return ids;
     }
 
     void process(const QString& stem)
@@ -1226,7 +1245,8 @@ private:
             }
             const QString file = field(pdf, "bundled_file").toString();
             if (!file.isEmpty()) {
-                m_pdfFiles.insert(file, m_copies[copyOf(fileFrom)]->files.value(file));
+                const QString path = m_copies[copyOf(fileFrom)]->files.value(file);
+                m_pdfFiles.insert(file, !path.isEmpty() ? path : m_copies[copyOf(1 - fileFrom)]->files.value(file));
             }
             m_pdfs.append(pdf);
         }
@@ -1244,7 +1264,11 @@ private:
                 continue;
             }
             m_rebound.insert(id, pdf);
-            Container& c = m_containers[QStringLiteral("pages/") + id];
+            const auto found = m_containers.find(QStringLiteral("pages/") + id);
+            if (found == m_containers.end()) {
+                continue;  // damaged in both
+            }
+            Container& c = *found;
             const QJsonObject json = contentOf(c);
             if (!json.isEmpty() && json.value(QLatin1String("pdfSourceId")).toString() != pdf) {
                 changing(c).json[QStringLiteral("pdfSourceId")] = pdf;

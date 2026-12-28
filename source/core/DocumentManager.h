@@ -123,6 +123,11 @@ public:
     bool saveInPlace(Document* doc);
     /// It is about to be closed, and goes back to how it was when it was saved last.
     void discardChanges(Document* doc);
+    /// Whether nobody else writes to it now. If `speedynote sync` had it when it was
+    /// opened, this is where it is taken as soon as that is done.
+    bool holdsLock(Document* doc, int waitMs = 0);
+    /// What is in memory isn't what is saved.
+    bool isDiscarded(Document* doc) const { return m_discarded.contains(doc); }
 
     /**
      * @brief Load a document from a file.

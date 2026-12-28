@@ -149,6 +149,11 @@ A page file that is in no list and that whoever deleted the page knew is removed
 
 Before a notebook is changed by a merge, its files go to the history of this device.
 
+**What it can't tell:** versions are told apart by device. If two copies of a notebook on the *same* device are both
+changed, neither says that it doesn't know the other, and the later version of a page counts. An old backup that is put
+in the place of a notebook and then synced is the latest version, too. What was there before is then only in the history
+of the devices that had it.
+
 **Corrected here:** an earlier version of this page said that an object has the time of its last change.
 It hasn't; the lists of its file have that. It also said a conflict makes a second page. Objects are
 precise enough.
@@ -222,7 +227,10 @@ folder on a WebDAV server the same. Both are a library in `source/sync/`, for th
 - **A page or picture missing on one side isn't deleted for that reason.** A page goes if the main file notes it as deleted.
   A picture goes if nothing in the notebook names it.
 - **Whole notebooks** that are missing on one side are only named, never deleted on the other. `--bring-back` gets them again.
-  Renamed ones are recognised by their id.
+  Renamed ones are recognised by their id. A different notebook with the name of one on the server never replaces it: `sync`
+  says so, and nothing happens until one of them gets another name.
+- **What is known about the server belongs to one folder on the device.** Another folder begins with knowing nothing, so
+  everything is fetched and compared, also if it is a copy of the first one.
 - **PDFs next to a notebook** go along if the notebook uses them and they are in the synced folder. If they differ, both stay.
 
 **Servers differ.** The first time, a test file shows whether the server looks at `If-Match`. If it doesn't (rclone, for example),

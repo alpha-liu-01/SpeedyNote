@@ -419,6 +419,8 @@ void AppWindow::add(Document* notebook, bool isNew)
     });
     connect(canvas, &CanvasItem::penHovers, this, &AppWindow::penHovers);
     connect(canvas, &CanvasItem::writingChanged, this, &AppWindow::writingChanged);
+    // The selection may have been moved. The canvas gets to know of the release after this.
+    connect(canvas, &CanvasItem::writingChanged, this, &AppWindow::updateSelection, Qt::QueuedConnection);
     connect(canvas, &CanvasItem::menuRequested, this, [this, canvas](const QVariantList& entries, const QPointF& at) {
         emit menuRequested(entries, canvas->mapToScene(at));
     });
@@ -460,6 +462,9 @@ void AppWindow::show(int index)
 {
     if (DocumentViewport* before = view(); before && index != m_current) {
         before->commitInlineTextEdit();
+    }
+    if (index != m_current) {
+        setPanel(QString());  // a menu of the canvas belongs to the one before
     }
     m_current = index;
     for (size_t i = 0; i < m_open.size(); ++i) {
@@ -585,6 +590,9 @@ void AppWindow::saveFirst(Document* notebook, std::function<void()> then)
         then();
         return;
     }
+    if (m_asksToClose) {
+        return;  // one question at a time: closing again changes nothing
+    }
     const auto lose = [this, notebook, then] {
         m_documents->discardChanges(notebook);
         then();
@@ -595,10 +603,12 @@ void AppWindow::saveFirst(Document* notebook, std::function<void()> then)
                 if (m_documents->wasSaveCancelled()) {
                     return;
                 }
+                m_asksToClose = true;
                 ask(tr("\"%1\" is not saved").arg(notebook->displayName()),
                     Notebooks::problemText(notebook->saveProblem()) + QStringLiteral("\n\n")
                         + tr("If you close it now, the changes since the last save are lost."),
-                    {tr("Keep it open"), tr("Close without saving")}, [lose](int button) {
+                    {tr("Keep it open"), tr("Close without saving")}, [this, lose](int button) {
+                        m_asksToClose = false;
                         if (button == 1) {
                             lose();
                         }
@@ -615,8 +625,10 @@ void AppWindow::saveFirst(Document* notebook, std::function<void()> then)
         then();
     };
     if (!AutoSave::isOn() && (unsaved || m_documents->isOnlyTemporary(notebook))) {
+        m_asksToClose = true;
         ask(tr("Save \"%1\"?").arg(notebook->displayName()), tr("It has changes that are not saved."),
-            {tr("Save"), tr("Don't save")}, [save, lose](int button) {
+            {tr("Save"), tr("Don't save")}, [this, save, lose](int button) {
+                m_asksToClose = false;
                 if (button == 0) {
                     save();
                 } else if (button == 1) {
@@ -636,11 +648,12 @@ void AppWindow::finish(Document* notebook)
         return;
     }
     const Open open = m_open[size_t(index)];
-    if (const QString path = m_documents->documentPath(notebook); !path.isEmpty() && open.drawnSince) {
+    if (const QString path = m_documents->documentPath(notebook); !path.isEmpty() && open.drawnSince && !m_documents->isDiscarded(notebook)) {
         if (const QPixmap picture = Notebooks::preview(*notebook, open.canvas->canvasDpr()); !picture.isNull()) {
             NotebookLibrary::instance()->saveThumbnail(path, picture);
         }
     }
+    setPanel(QString());
     const int next = index < m_current ? m_current - 1 : qMin(m_current, int(m_open.size()) - 2);
     const bool stay = !m_atNotebook;
     m_app->setView(nullptr);
@@ -840,7 +853,11 @@ void AppWindow::provideActions()
     provide("file.new_paged", [this] { newNotebook(false); });
     provide("file.new_edgeless", [this] { newNotebook(true); });
     provide("file.open_pdf", [this] { openPdf(); });
-    provide("file.close_tab", [this] { closeTab(m_current); });
+    provide("file.close_tab", [this] {
+        if (m_atNotebook) {
+            closeTab(m_current);
+        }
+    });
     provide("file.save", [this] {
         if (isUnnamed()) {
             giveName();
@@ -859,7 +876,7 @@ void AppWindow::provideActions()
     provide("navigation.next_tab", [turn] { turn(1); });
     provide("navigation.prev_tab", [turn] { turn(-1); });
     provide("document.add_page", [this] {
-        if (isPaged() && !isReadOnly()) {
+        if (m_atNotebook && isPaged() && !isReadOnly()) {
             view()->session()->appendPage();
             emit changed();
         }
@@ -876,7 +893,7 @@ void AppWindow::useOldUi()
     ask(tr("The old interface comes back"), tr("It is there the next time SpeedyNote starts."),
         {tr("Close SpeedyNote"), tr("Later")}, [this](int button) {
             if (button == 0) {
-                m_window->content()->close();
+                m_window->frame()->close();  // on Wayland the content is only a part of it
             }
         });
 }

@@ -275,6 +275,7 @@ void ServerSync::forgetState(const QString& path)
     m_known.remove(path);
     if (!m_options.dryRun) {
         QFile::remove(stateFile(path));
+        QDir(workFolder(path)).removeRecursively();
     }
 }
 
@@ -339,7 +340,9 @@ bool ServerSync::prepare()
     }
     QString address = m_options.login.folder.toString(QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo
                                                       | QUrl::StripTrailingSlash | QUrl::NormalizePathSegments);
-    m_store = DeviceStore::folder(QStringLiteral("sync with ") + address, m_folder, true);
+    // Another folder begins with nothing known, also if the one before is gone: what was
+    // synced there says nothing about the files here
+    m_store = DeviceStore::folder(QStringLiteral("sync with ") + address, m_folder, true, false);
     if (m_store.isEmpty()) {
         return stop(WebDav::Error::Disk, tr("Can't write to %1").arg(DeviceStore::root()));
     }
@@ -500,6 +503,9 @@ bool ServerSync::run(const Report& report)
     for (auto it = m_known.cbegin(); it != m_known.cend(); ++it) all.insert(it.key());
     QStringList paths(all.cbegin(), all.cend());
     paths.sort(Qt::CaseInsensitive);
+    if (!m_options.dryRun && m_options.only.isEmpty()) {
+        removeOldWork(all);
+    }
     for (const QString& path : std::as_const(paths)) {
         if (m_leaveOut.contains(path) || (!m_options.only.isEmpty() && path != m_options.only)) {
             continue;
@@ -521,6 +527,22 @@ bool ServerSync::run(const Report& report)
     return syncPdfs();
 }
 
+/// What was fetched for a notebook that is gone on both sides.
+void ServerSync::removeOldWork(const QSet<QString>& paths) const
+{
+    QSet<QString> wanted;
+    for (const QString& path : paths) {
+        wanted.insert(QFileInfo(workFolder(path)).fileName());
+    }
+    const QDir work(m_store + QStringLiteral("/work"));
+    const QStringList folders = work.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString& folder : folders) {
+        if (!wanted.contains(folder)) {
+            QDir(work.filePath(folder)).removeRecursively();
+        }
+    }
+}
+
 // ============================================================================
 // Renamed notebooks
 // ============================================================================
@@ -528,8 +550,7 @@ bool ServerSync::run(const Report& report)
 bool ServerSync::followRenamed(const Report& report)
 {
     const QSet<QString> hereNow(m_here.cbegin(), m_here.cend());
-    const auto isLost = [&](const QString& path) { return !hereNow.contains(path) || !m_there.contains(path); };
-    if (!m_options.only.isEmpty() || std::none_of(m_known.keyBegin(), m_known.keyEnd(), isLost)) {
+    if (!m_options.only.isEmpty()) {
         return true;
     }
     // New names, by id. If there are several, none of them is the renamed one for sure.
@@ -538,6 +559,19 @@ bool ServerSync::followRenamed(const Report& report)
         if (!m_known.contains(path) && !m_there.contains(path)) {
             newHere[NotebookFile::read(here(path)).id()].append(path);
         }
+    }
+    // Renamed, and another one has got the old name
+    QSet<QString> replaced;
+    for (auto it = m_known.cbegin(); it != m_known.cend(); ++it) {
+        if (hereNow.contains(it.key()) && newHere.contains(*it) && NotebookFile::read(here(it.key())).id() != *it) {
+            replaced.insert(it.key());
+        }
+    }
+    const auto isLost = [&](const QString& path) {
+        return !hereNow.contains(path) || !m_there.contains(path) || replaced.contains(path);
+    };
+    if (std::none_of(m_known.keyBegin(), m_known.keyEnd(), isLost)) {
+        return true;
     }
     QMap<QString, QStringList> newThere;
     if (std::any_of(m_known.keyBegin(), m_known.keyEnd(), [&](const QString& path) { return !m_there.contains(path); })) {
@@ -569,7 +603,7 @@ bool ServerSync::followRenamed(const Report& report)
             const QStringList names = it->isEmpty() ? QStringList() : others.value(*it);
             return stillThere ? path : names.size() == 1 ? names.first() : QString();
         };
-        const QString mine = nowAt(hereNow.contains(path), newHere);
+        const QString mine = nowAt(hereNow.contains(path) && !replaced.contains(path), newHere);
         const QString theirs = nowAt(m_there.contains(path), newThere);
         if (mine.isEmpty() || theirs.isEmpty() || mine == theirs) {
             if (!mine.isEmpty() && mine == theirs && mine != path) {
@@ -936,6 +970,12 @@ ServerSync::Next ServerSync::attempt(const QString& path, SyncResult& result, bo
         result.message = !contents.ok() ? contents.error
             : LocalMerge::text(contents.old ? Merge::Result::Error::OldFormat : Merge::Result::Error::TooNew);
         return Next::Done;
+    }
+    if (!state.id.isEmpty() && state.id != contents.id()) {
+        // Another notebook with the name of one that is gone: nothing is known about it, so
+        // it can't take the place of that one on the server
+        state = State();
+        state.path = path;
     }
 
     // ----- What is on this device -----
@@ -1375,6 +1415,27 @@ bool ServerSync::syncPdfs()
     }
     QStringList order(pdfs.cbegin(), pdfs.cend());
     order.sort();
+    if (!m_options.only.isEmpty()) {
+        // Only the folder of the notebook was looked into
+        QList<WebDav::Job> jobs;
+        for (const QString& pdf : std::as_const(order)) {
+            if (!m_otherFiles.contains(pdf) && folderOf(pdf) != folderOf(m_options.only)) {
+                WebDav::Job job;
+                job.kind = WebDav::Job::LookAtOne;
+                job.path = pdf;
+                jobs.append(job);
+            }
+        }
+        m_dav.run(jobs);
+        for (const WebDav::Job& job : std::as_const(jobs)) {
+            if (job.ok() && !job.entries.isEmpty()) {
+                m_otherFiles.insert(job.path, job.entries.first());
+            } else if (!job.ok() && job.error != WebDav::Error::NotFound) {
+                m_notes.append(job.text);
+                order.removeAll(job.path);
+            }
+        }
+    }
     for (const QString& pdf : std::as_const(order)) {
         const bool isHere = QFileInfo::exists(here(pdf));
         const auto there = m_otherFiles.constFind(pdf);

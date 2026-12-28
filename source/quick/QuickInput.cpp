@@ -8,6 +8,8 @@
 #include "QuickFrames.h"
 #include "../core/DocumentViewport.h"
 
+#include <utility>
+
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -222,6 +224,11 @@ void QuickInput::sendMenu(CanvasItem& canvas, const QMouseEvent& event)
 
 bool QuickInput::mouse(QMouseEvent* event)
 {
+    // A dialog that opened with the press got the release
+    if (m_mouse && (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonPress)
+        && (event->buttons() & ~event->button()) == Qt::NoButton) {
+        std::exchange(m_mouse, nullptr)->setWriting(false);
+    }
     const bool right = event->button() == Qt::RightButton;
     const bool menuOnPress =
         QGuiApplication::styleHints()->contextMenuTrigger() == Qt::ContextMenuTrigger::Press;
@@ -279,6 +286,10 @@ bool QuickInput::mouse(QMouseEvent* event)
 
 bool QuickInput::pen(QTabletEvent* event)
 {
+    if (m_pen && (event->type() == QEvent::TabletMove || event->type() == QEvent::TabletPress)
+        && (event->buttons() & ~event->button()) == Qt::NoButton) {
+        std::exchange(m_pen, nullptr)->setWriting(false);
+    }
     const QPointF scenePos = exactPlace(*m_window, *event);
     const bool hovers = event->type() == QEvent::TabletMove && event->buttons() == Qt::NoButton;
     QPointer<CanvasItem> canvas = m_pen;

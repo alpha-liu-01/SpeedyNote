@@ -217,6 +217,7 @@ private:
     bool m_atNotebook = false;
     bool m_closing = false;
     std::vector<Sheet> m_sheets;  ///< The first one is shown
+    bool m_asksToClose = false;   ///< One of them asks about a notebook that is to be closed
     QString m_panel;
     QMargins m_insets;
     QRectF m_selection;

@@ -8,6 +8,8 @@
 //
 // SN_TEST_PICTURES=<folder>: pictures of the launcher, the notebook and a sheet in
 // every style, light and dark, wide and narrow.
+// SN_TEST_ROUNDS=<number>: instead, opens, uses and closes notebooks that often, and
+// says how much memory that takes. It shouldn't grow (Linux).
 // ============================================================================
 
 #include "AppWindow.h"
@@ -50,12 +52,16 @@ public:
             Settings::set(Option::look, QStringLiteral("light"));
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
-            writing();
-            keys();
-            looks();
-            fonts();
-            questions();
-            pictures();
+            if (const int rounds = qEnvironmentVariableIntValue("SN_TEST_ROUNDS"); rounds > 0) {
+                longUse(rounds);
+            } else {
+                writing();
+                keys();
+                looks();
+                fonts();
+                questions();
+                pictures();
+            }
             // Someone's own notebooks may be beside them
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 if (!before.contains(book.bundlePath)) {
@@ -231,8 +237,16 @@ private:
         stage.app.newNotebook(true);
         Q::pump(400);
         check(stage.app.tabs().size() == 2 && !stage.app.isPaged(), "a canvas beside it");
+        stage.app.setPanel(QStringLiteral("canvas"));
         stage.click("tab0");
         check(stage.app.tab() == 0 && stage.app.isPaged(), "tabs switch between them");
+        check(stage.app.panel().isEmpty(), "a menu of the other one closes");
+        const QPointF place(500, 500);
+        Q::mouse(stage, QEvent::MouseButtonPress, place, Qt::LeftButton, Qt::LeftButton);
+        check(stage.app.isWriting(), "the mouse writes");
+        Q::mouse(stage, QEvent::MouseMove, place + QPointF(10, 0), Qt::NoButton, Qt::NoButton);
+        check(!stage.app.isWriting(), "until it moves without its button, as after a dialog");
+        stage.notebook()->clearModified();
         stage.click("home");
         Q::pump(500);
         check(stage.app.page() == QLatin1String("launcher") && !stage.view()->host().canvasVisible(),
@@ -284,6 +298,8 @@ private:
         check(stage.app.page() == QLatin1String("launcher"), "to the launcher");
         press("tool.pen");
         check(tool(stage) == QLatin1String("eraser"), "where the keys of tools do nothing");
+        press("document.add_page");
+        check(stage.app.pageCount() == pages + 1, "nor does one that adds a page to what isn't seen");
         QQuickItem* search = Q::Stage::find(stage.app.root(), QLatin1String("search"));
         stage.click(search);
         Q::type(stage, QStringLiteral("zz"));
@@ -320,6 +336,67 @@ private:
         Settings::set(Option::style, QStringLiteral("adwaita"));
         Q::pump(300);
         check(Q::same(light, stage.grab()), "and back again");
+    }
+
+    static qint64 memoryKb()
+    {
+        QFile file(QStringLiteral("/proc/self/statm"));
+        return file.open(QIODevice::ReadOnly) ? file.readAll().split(' ').value(1).toLongLong() * 4 : 0;
+    }
+
+    static void longUse(int rounds)
+    {
+        printf(" long use\n");
+        QTemporaryDir folder;
+        Stage stage;
+        QStringList paths;
+        for (const bool edgeless : {false, true}) {
+            stage.app.newNotebook(edgeless);
+            Q::pump(300);
+            for (int i = 0; i < 8 && !edgeless; ++i) {
+                stage.app.run(QStringLiteral("document.add_page"));
+            }
+            stage.app.findChild<QuickTools*>()->pick(QStringLiteral("pen"));
+            for (int i = 0; i < 10; ++i) {
+                stage.write({300, 200.0 + 40 * i}, {900, 230.0 + 40 * i});
+            }
+            paths.append(folder.filePath(edgeless ? QStringLiteral("Canvas.snb") : QStringLiteral("Pages.snb")));
+            check(stage.app.documents().saveDocumentAs(stage.notebook(), paths.last()), "saved");
+        }
+        stage.app.closeAll([] {});
+        Q::pump(200);
+        for (int round = 0; round < rounds; ++round) {
+            for (const QString& path : std::as_const(paths)) {
+                stage.app.openNotebook(path);
+                Q::pump(60);
+                DocumentViewport& view = *stage.view();
+                view.setZoomLevel(0.4);
+                Q::pump(30);
+                view.setZoomLevel(1.5);
+                Q::pump(30);
+                view.zoomToActualSize();
+                for (int i = 0; i < 4 && !stage.notebook()->isEdgeless(); ++i) {
+                    view.scrollToPage(i * 2);
+                    Q::pump(20);
+                }
+                stage.write({400, 400}, {600, 430});
+                stage.app.run(QStringLiteral("edit.undo"));
+            }
+            stage.app.setPanel(QStringLiteral("more"));
+            Q::pump(40);
+            stage.app.setPanel(QString());
+            stage.click("tab0");
+            stage.app.showLauncher();
+            Q::pump(60);
+            stage.app.closeAll([] {});
+            Q::pump(40);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // as app.exec() does
+            if (round % 20 == 19) {
+                printf("   %4d: %lld MB\n", round + 1, static_cast<long long>(memoryKb() / 1024));
+                fflush(stdout);
+            }
+        }
+        check(stage.app.tabs().isEmpty(), "all closed");
     }
 
     /// The font that draws this character
@@ -390,9 +467,12 @@ private:
         Q::pump(300);
         check(stage.app.tabs().size() == 1, "no answer: it stays open");
         stage.app.closeTab(0);
+        stage.app.closeTab(0);
+        stage.app.closeAll([] {});
         Q::pump(400);
         stage.click("sheet", "button0");
         Q::pump(500);
+        check(stage.app.sheet().isEmpty(), "asked once, however often it is closed");
         check(stage.app.tabs().isEmpty() && stage.app.page() == QLatin1String("launcher"), "saved and closed, back in the launcher");
         Settings::remove(Option::autoSave);
         stage.app.openNotebook(path);

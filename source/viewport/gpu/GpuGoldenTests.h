@@ -661,6 +661,7 @@ private:
                       && renderer.pdfBytes() < most,
                   "what the cache trims goes from the GPU");
             CanvasWidget::of(s.view)->resize(800, 600);
+            (void)CanvasWidget::of(s.view)->grab();
             s.view->setZoomLevel(1.5);
             s.view->setPanOffset(QPointF(200, 300) / 1.5);
 
@@ -805,6 +806,7 @@ private:
         s.view = makeView(s.doc.get());
         if (size.isValid()) {
             CanvasWidget::of(s.view)->resize(size);
+            (void)CanvasWidget::of(s.view)->grab();  // tells it the size
         }
         s.view->setZoomLevel(zoom);
         // Multiples of 40 logical pixels are whole at every scale tested
@@ -956,6 +958,7 @@ private:
         s.view->setPageLayout(PageLayout::twoColumns());
         if (size.isValid()) {
             CanvasWidget::of(s.view)->resize(size);
+            (void)CanvasWidget::of(s.view)->grab();  // tells it the size
         }
         s.view->setZoomLevel(zoom);
         s.view->setPanOffset(pan);

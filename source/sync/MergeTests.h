@@ -769,6 +769,50 @@ protected:  // SyncTests and ServerSyncTests use the same words
             if (id == QLatin1String("pb")) check(pdfOf.value(page["pdf"].toString()) == QLatin1String("of b"), "b's page in b's file");
         }
 
+        // The same with a page whose file neither can read
+        Two damaged([](Document& doc) { draw(doc, "s", 100); });
+        for (const int i : {0, 1}) {
+            damaged.change(i, [](Document& doc) { doc.author = "x"; doc.markModified(); });
+            damaged.changeFile(i, "notebook.json", [&](QJsonObject& json) {
+                json["pdfs"] = listOf({pdf(false, i == 0 ? QJsonObject{{"2", 0}} : QJsonObject{{"3", 0}})});
+                QJsonArray list = json["pages"].toArray();
+                list.append(QJsonObject{{"id", "pc"}, {"width", 100}, {"height", 100}, {"pdf_page", i + 2}, {"pdf", "P"}, {"has_file", true}});
+                json["pages"] = list;
+            });
+            write(damaged.file(i, "pdfs/src-P.pdf"), i == 0 ? "of a" : "of b");
+            write(damaged.file(i, "pages/pc.json"), i == 0 ? "{\"a" : "{\"b");
+        }
+        damaged.copies.on(0, [&] {
+            const Merge::Result result = Merge::merge(Merge::Copy::of(damaged.path(0)), Merge::Copy::of(damaged.path(1)));
+            check(result.ok() && result.report.damaged.size() == 2 && result.applyTo(damaged.path(0)), "the rest is merged");
+        });
+        check(NotebookContents::read(damaged.path(0)).items.contains("s"), "and is there");
+
+        // The file of a PDF is lost with one of them
+        for (const int lost : {0, 1}) {
+            Two half([](Document& doc) { draw(doc, "s", 100); });
+            for (const int i : {0, 1}) {
+                half.changeFile(i, "notebook.json", [&](QJsonObject& json) { json["pdfs"] = listOf({pdf(false, QJsonObject{{"1", 0}})}); });
+                write(half.file(i, "pdfs/src-P.pdf"), "pdf");
+                half.change(i, [&](Document& doc) { draw(doc, QString::number(i), 200); doc.author = QString::number(i); doc.markModified(); });
+            }
+            QFile::remove(half.file(lost, "pdfs/src-P.pdf"));
+            half.merge();
+            check(read(half.file(lost, "pdfs/src-P.pdf")) == "pdf", "it comes from the other one");
+        }
+
+        // Of a page that neither has in its list yet, the other one has a later version
+        Two early([](Document& doc) { draw(doc, "s", 100); });
+        const QByteArray list = read(early.file(1, "notebook.json"));
+        early.change(1, [](Document& doc) { doc.addPage(); draw(doc, "v1", 100, doc.pageCount() - 1); });
+        const QString page = QStringLiteral("pages/%1.json").arg(NotebookContents::read(early.path(1)).places.last());
+        write(early.file(0, page), read(early.file(1, page)));
+        early.change(1, [](Document& doc) { draw(doc, "v2", 200, doc.pageCount() - 1); });
+        const QByteArray later = read(early.file(1, page));
+        write(early.file(1, "notebook.json"), list);
+        early.merge();
+        check(read(early.file(0, page)) == later, "it is taken");
+
         // The file of a page is only with one of them
         Two late([](Document& doc) { draw(doc, "s", 100); });
         QFile::remove(late.file(1, QStringLiteral("pages/%1.json").arg(pages.first())));

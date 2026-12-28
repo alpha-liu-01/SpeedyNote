@@ -52,6 +52,8 @@ public:
             {"turning by key, in every layout", testTurnPage},
             {"the neighbours are loaded before they are turned to", testNeighboursLoaded},
             {"fitting stays until the user zooms", testFitStays},
+            {"fitting: hidden meanwhile, and pages of other sizes", testFitLater},
+            {"gestures that end in another way", testGesturesCut},
             {"two pages if they fit", testWhatFits},
             {"another layout: the same page", testSamePage},
             {"remembered for each notebook and device", testRemembered},
@@ -780,6 +782,72 @@ private:
         return true;
     }
 
+    static bool testFitLater()
+    {
+        for (Flow flow : {Flow::Down, Flow::Single}) {
+            Fixture f({flow, Across::One, false}, false);
+            f.view->scrollToPage(3);
+            f.view->setPageFit(PageFit::Width);
+            QWidget* const canvas = CanvasWidget::of(f.view);
+            canvas->hide();
+            canvas->resize(500, 600);  // as when another tab is in front
+            canvas->show();
+            QTest::qWait(10);
+            check(near(f.view->zoomLevel(), f.camera().fitZoom(PageFit::Width, 3)) && f.page() == 3 && f.centred(),
+                  "it fits when it is seen again (" + f.view->pageLayout().toString() + ')');
+        }
+        auto doc = notebook(6);
+        doc->setPageSize(4, {1600, 700});
+        Fixture f(std::move(doc), single(), false);
+        f.view->setPageFit(PageFit::Page);
+        const qreal first = f.view->zoomLevel();
+        f.view->scrollToPage(4);
+        check(near(f.view->zoomLevel(), f.camera().fitZoom(PageFit::Page, 4)) && f.view->zoomLevel() < first && f.centred(),
+              "a larger page fits as soon as it is there");
+        f.view->setHorizontalScrollFraction(0.0);
+        check(f.page() == 0 && near(f.view->zoomLevel(), first), "with the scroll bar, too");
+        return true;
+    }
+
+    static bool testGesturesCut()
+    {
+        Fixture f(single());
+        f.view->turnPage(1);
+        check(f.view->isCoasting(), "it slides");
+        CanvasWidget::of(f.view)->hide();
+        CanvasWidget::of(f.view)->show();
+        QTest::qWait(10);
+        check(f.page() == 1 && f.centred() && f.view->visiblePages() == QVector<int>{1}, "hidden on the way: it is there");
+        f.view->m_input.m_touchCooldownActive = false;
+
+        // Of a pinch, one finger lifts after the other
+        f.view->beginZoomGesture({400, 300});
+        f.view->updateZoomGesture(1.0, {300, 300});
+        f.view->endZoomGesture();
+        check(f.view->isCoasting(), "it slides back");
+        f.view->beginPanGesture();
+        f.view->letPanTurnPages();
+        f.view->coastPanGesture({});
+        check(f.view->isCoasting(), "and goes on when the second one lifts");
+        f.atRest();
+        check(f.page() == 1 && f.centred(), "until it is in its place");
+
+        // Held for long, the page goes back. The finger still has it.
+        Finger finger(f);
+        finger.drag({600, 300}, {-200, 0});
+        f.view->onGestureTimeout();
+        check(!f.view->isGestureActive() && f.page() == 1, "back");
+        for (int i = 1; i <= 10; ++i) {
+            finger.move({400 - 35 * i, 300});
+            QTest::qWait(4);
+        }
+        QTest::qWait(150);
+        finger.up();
+        f.atRest();
+        check(f.page() == 2 && f.centred(), QStringLiteral("and turns it: page %1").arg(f.page()));
+        return true;
+    }
+
     static bool testWhatFits()
     {
         Fixture f({Flow::Down, Across::WhatFits, false});
@@ -889,6 +957,12 @@ private:
         check(f.page() == 2 && f.view->visiblePages().contains(2), "the same page");
         check(f.view->pageRect(3).right() < f.view->pageRect(2).left(), "the next one to the left");
         second.reset();
+
+        Fixture column;
+        column.view->setPanOffset(column.view->panOffset() + QPointF(0, 300));
+        const QPointF before = column.view->panOffset();
+        column.view->setRightToLeft(true);
+        check(column.view->panOffset() == before, "in one column, nothing moves");
         return true;
     }
 
@@ -935,6 +1009,19 @@ private:
 
     static bool testDropIndex()
     {
+        for (int pages : {5, 6}) {
+            for (bool rightToLeft : {false, true}) {
+                Fixture f(notebook(pages), PageLayout::twoColumns(), rightToLeft);
+                f.view->setZoomLevel(0.3);
+                f.view->scrollToPage(pages - 1);
+                const QRectF last = f.view->lastRowRect();
+                for (qreal x : {last.left() + 50, last.right() - 50}) {
+                    QLineF line;
+                    check(f.view->dropInsertIndexAt(f.view->documentToViewport({x, last.bottom() + 40}), line) == pages,
+                          "below all of them is the end");
+                }
+            }
+        }
         for (Flow flow : {Flow::Down, Flow::Sideways, Flow::Single}) {
             for (Across across : {Across::One, Across::Two}) {
                 for (bool rightToLeft : {false, true}) {
@@ -972,6 +1059,34 @@ private:
             const qreal side = f.view->documentToViewport(rightToLeft ? last.topLeft() : last.topRight()).x();
             check(rightToLeft ? side >= band - 1 : side <= 800 - band + 1,
                   QStringLiteral("beside the last page: %1").arg(side));
+        }
+        {
+            // A palm on it, while the pen writes
+            Fixture f(row());
+            CanvasWidget::of(f.view)->resize(400, 400);  // some window systems make the window small
+            f.view->setZoomLevel(0.5);
+            f.view->setHorizontalScrollFraction(1.0);
+            int asked = 0;
+            QObject::connect(f.view.get(), &DocumentViewport::addPageRequested, f.view.get(), [&] { ++asked; });
+            QWidget* const canvas = CanvasWidget::of(f.view);
+            const auto pen = [&](QEvent::Type type) {
+                const bool down = type != QEvent::TabletRelease;
+                QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), {100, 300}, canvas->mapToGlobal(QPoint(100, 300)),
+                                down ? 0.7 : 0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier, Qt::LeftButton,
+                                down ? Qt::LeftButton : Qt::NoButton);
+                QApplication::sendEvent(canvas, &ev);
+            };
+            const QPoint button = f.view->addPageButtonRect().center().toPoint();
+            Finger finger(f);
+            finger.down(button);
+            finger.up();
+            check(asked == 1, "a finger presses it");
+            Finger palm(f);
+            palm.down(button);
+            pen(QEvent::TabletPress);
+            palm.up();
+            pen(QEvent::TabletRelease);
+            check(asked == 1, "a palm doesn't");
         }
         // One at a time: at the last page only, and never out of sight
         for (bool rightToLeft : {false, true}) {

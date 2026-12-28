@@ -396,6 +396,9 @@ void InputRouter::tablet(QTabletEvent* event)
 
     if (event->type() == QEvent::TabletPress) {
         takeFingerFromTool();  // it was a palm
+        if (m_buttonBy == ButtonBy::Finger) {
+            leaveButton();
+        }
     }
 
     // A mouse press whose release never arrived leaves an armed off-page pan
@@ -1209,7 +1212,7 @@ bool InputRouter::touch(const TouchFrame& frame)
     if (m_buttonBy == ButtonBy::Finger) {
         const FingersDown now = m_fingers.update(frame, m_host.host());
         if (now.count == 0) {
-            releaseButton(!now.cancelled);
+            releaseButton(!now.cancelled && !penNear && !penWrites());
             return true;
         }
         const bool stays = now.count == 1 && !penNear && !penWrites()

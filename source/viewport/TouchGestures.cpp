@@ -115,6 +115,16 @@ void TouchGestures::pan(const FingersDown& now)
         m_flick.add(now.stamp, m_lastPos);
         return;
     }
+    if (m_host.isCoasting()) {
+        // One finger of a pinch is left, and the page slides into place first
+        m_lastPos = finger.pos;
+        return;
+    }
+    if (!m_host.isPanGestureActive()) {
+        // After that, or after resting for so long that the page went back
+        m_host.beginPanGesture();
+        m_host.letPanTurnPages();
+    }
     m_flick.add(now.stamp, finger.pos);
     // Up with the finger, down with the pan, as with a wheel
     QPointF delta = -(finger.pos - m_lastPos) / m_host.zoomLevel();

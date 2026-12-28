@@ -239,7 +239,7 @@ void InputRecorder::finish(bool keep)
 bool InputRecorder::eventFilter(QObject* watched, QEvent* event)
 {
     if (m_tape) {
-        if (event->type() == QEvent::Resize && watched == &m_stage->view()) {
+        if (event->type() == QEvent::Resize && watched == CanvasWidget::of(&m_stage->view())) {
             // After the view has dealt with it
             QTimer::singleShot(0, watched, [this] {
                 if (m_tape) m_tape->resized(m_stage->view().size());

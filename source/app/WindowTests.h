@@ -4,6 +4,8 @@
 // WindowTests - The window with its models: search, handwriting, settings
 // ============================================================================
 // Run with: speedynote --test-window (debug-output builds)
+// SN_TEST_ROUNDS=<number>: instead, opens, uses and closes notebooks that often, and
+// says how much memory that takes. It shouldn't grow (Linux).
 // ============================================================================
 
 #include "Back.h"
@@ -39,6 +41,9 @@ public:
     {
         QTemporaryDir folder;
         ShortcutManager::instance()->setConfigFilePath(folder.filePath(QStringLiteral("shortcuts.json")));
+        if (const int rounds = qEnvironmentVariableIntValue("SN_TEST_ROUNDS"); rounds > 0) {
+            return run({{"long use", [rounds] { longUse(rounds); }}});
+        }
         const bool ok = run({
             {"finding text", search},
             {"search and other notebooks", searchElsewhere},
@@ -91,6 +96,56 @@ private:
 
         MainWindow window;
     };
+
+    static void longUse(int rounds)
+    {
+        const SettingsFile file;
+        QTemporaryDir folder;
+        QStringList paths;
+        for (const Document::Mode mode : {Document::Mode::Paged, Document::Mode::Edgeless}) {
+            const auto doc = Document::createNew(QStringLiteral("Long"), mode);
+            while (mode == Document::Mode::Paged && doc->pageCount() < 10) {
+                doc->addPage();
+            }
+            for (int i = 0; i < 40; ++i) {
+                Page* const page = mode == Document::Mode::Paged ? doc->page(i % 10) : doc->getOrCreateTile(i % 4, i / 10);
+                page->activeLayer()->addStroke(ink(QStringLiteral("s%1").arg(i)));
+            }
+            paths.append(folder.filePath(QStringLiteral("%1.snb").arg(int(mode))));
+            check(doc->saveBundle(paths.last()), "saved");
+        }
+        App app(1);
+        for (int round = 0; round < rounds; ++round) {
+            for (const QString& path : std::as_const(paths)) {
+                app.window.openFileInNewTab(path);
+                QTest::qWait(60);
+                app.view()->setZoomLevel(0.4);
+                QTest::qWait(20);
+                app.view()->setZoomLevel(1.5);
+                QTest::qWait(20);
+                for (int page = 0; page < app.doc()->pageCount(); page += 3) {
+                    app.view()->scrollToPage(page);
+                    QTest::qWait(10);
+                }
+                Actions::instance().run(QStringLiteral("tool.eraser"));
+                Actions::instance().run(QStringLiteral("tool.pen"));
+            }
+            {
+                ControlPanelDialog settings(app.window.ocr(), app.view());
+                settings.show();
+                QTest::qWait(20);
+            }
+            while (app.tabs()->tabCount() > 1) {
+                check(app.window.closeDocumentById(app.tabs()->documentAt(1)->id, true), "closed");
+                QTest::qWait(10);
+            }
+            if (round % 20 == 19) {
+                QFile memory(QStringLiteral("/proc/self/statm"));
+                const qint64 pages = memory.open(QIODevice::ReadOnly) ? memory.readAll().split(' ').value(1).toLongLong() : 0;
+                qInfo().noquote() << QStringLiteral("   %1: %2 MB").arg(round + 1, 4).arg(pages / 256);
+            }
+        }
+    }
 
     static void addText(Document* doc, int page, const QString& text)
     {

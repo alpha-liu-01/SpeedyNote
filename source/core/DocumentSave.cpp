@@ -547,6 +547,7 @@ bool Document::takeInUnreadTile(TileCoord coord, const QString& oldBundlePath)
             tile->unlistedLayers = std::move(earlier->unlistedLayers);
             tile->revision = earlier->revision;
             tile->deleted = earlier->deleted;
+            tile->changed = earlier->changed;
             if (oldBundlePath == m_bundlePath) {
                 m_onDisk.insert(key, {stamp, earlier->revision, {}});
             }

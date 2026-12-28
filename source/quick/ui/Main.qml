@@ -14,14 +14,15 @@ Item {
     NotebookPage {
         id: notebook
         anchors.fill: parent
-        visible: launcher.x < 0         // under the launcher, the canvas needn't paint
+        visible: launcher.away > 0       // under the launcher, the canvas needn't paint
     }
     LauncherPage {
         id: launcher
         width: parent.width; height: parent.height
-        x: App.page === "launcher" ? 0 : -width
-        visible: x > -width
-        Behavior on x { enabled: root.width > 0 && App.tabs.length > 0; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+        property real away: App.page === "launcher" ? 0 : 1    // not x, which changes with the window too
+        x: -width * away
+        visible: away < 1
+        Behavior on away { enabled: root.width > 0 && App.tabs.length > 0; NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
     }
 
     // What the canvas asks for, such as cut and copy

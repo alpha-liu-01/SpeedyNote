@@ -249,7 +249,8 @@ void CanvasWidgets::event(QWidget* widget, QEvent::Type type)
 /// be made at the same address.
 void CanvasWidgets::childRemoved(QWidget* parent, QObject* child)
 {
-    auto* widget = static_cast<QWidget*>(child);  // for its address only
+    // For its address only: it isn't a widget any more
+    auto* widget = reinterpret_cast<QWidget*>(child);
     m_unpainted.remove(widget);
     if (m_kept.remove(widget)) {
         m_wake();

@@ -67,6 +67,7 @@ public:
             {"what cannot be read is marked on the canvas", notices},
             {"images of a page that has not arrived are kept", imagesOfMissingPage},
             {"a copy gets an id of its own", copies},
+            {"moved to another disk", movedToAnotherDisk},
             {"notebooks of 1.6.3 lose nothing", olderNotebooks},
             {"crash while upgrading a notebook of 1.6.3", crashWhileUpgrading},
             {"killed for real", [] { killed(QStringLiteral("save")); }},
@@ -886,6 +887,26 @@ private:
         doc = Document::loadBundle(path);
         doc->cleanupOrphanedAssets();
         check(images.entryList(QDir::Files).size() == 1, "its image is kept");
+    }
+
+    static void movedToAnotherDisk()
+    {
+        const QTemporaryDir here(QStringLiteral("/var/tmp/sn-XXXXXX"));
+        const QTemporaryDir there(QStringLiteral("/dev/shm/sn-XXXXXX"));
+        if (!here.isValid() || !there.isValid()) {
+            return;  // only Linux is sure to have two
+        }
+        const QString from = here.filePath(QStringLiteral("n.snb"));
+        const QString to = there.filePath(QStringLiteral("n.snb"));
+        makePaged(from);
+        const QString id = Document::peekBundleId(from);
+        QDir().mkpath(there.filePath(QStringLiteral(".n.snb.part/left")));  // by one that was interrupted
+        check(BundleSave::moveFolder(from, to), "moved");
+        check(!QFileInfo::exists(from) && Document::peekBundleId(to) == id && Document::loadBundle(to), "it is there");
+        check(!QFileInfo::exists(to + QStringLiteral("/left"))
+                  && QDir(there.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).size() == 1, "and nothing else");
+        makePaged(from);
+        check(!BundleSave::moveFolder(from, to) && Document::peekBundleId(to) == id, "never over another one");
     }
 
     static void copies()

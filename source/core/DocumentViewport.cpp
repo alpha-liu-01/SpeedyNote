@@ -686,7 +686,9 @@ void DocumentViewport::readingDirectionChanged()
     stopCoasting();
     m_rightToLeft = m_document->rightToLeft;
     if (!m_document->isEdgeless()) {
-        scrollToPage(m_currentPageIndex);
+        if (m_camera.flowAxis() == Qt::Horizontal || m_camera.pagesAcross() > 1) {
+            scrollToPage(m_currentPageIndex);  // it is somewhere else now
+        }
         emitScrollFractions();
         emit pageLayoutChanged();
     }
@@ -1123,6 +1125,9 @@ void DocumentViewport::scrollToPage(int pageIndex)
     emit panChanged(m_camera.pan());
     
     m_currentPageIndex = pageIndex;
+    if (m_camera.isSingle()) {
+        refit(topOnPage());  // it may be of another size
+    }
     emit currentPageChanged(m_currentPageIndex);
     
     update();
@@ -1606,6 +1611,9 @@ void DocumentViewport::setHorizontalScrollFraction(qreal fraction)
     stopCoasting();
     if (m_camera.setHorizontalScrollFraction(fraction)) {
         updateCurrentPageIndex();
+        if (m_camera.isSingle()) {
+            refit(topOnPage());  // another page, maybe of another size
+        }
         emit panChanged(m_camera.pan());
         update();
         // SP1: scroll-bar route defers preload/evict to the settle timer too.
@@ -2268,10 +2276,11 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
     }
 
     // Pages beside each other: before or after the nearest one, and a line at its
-    // side, or in the middle between the two.
-    const int page = m_camera.nearestPageToPoint(docPt);
+    // side, or in the middle between the two. Below all of them is the end.
+    const bool below = m_camera.flowAxis() == Qt::Vertical && docPt.y() > lastRowRect().bottom();
+    const int page = below ? pageCount - 1 : m_camera.nearestPageToPoint(docPt);
     const QRectF rect = pageRect(page);
-    const bool right = docPt.x() >= rect.center().x();
+    const bool right = below ? !m_camera.isMirrored() : docPt.x() >= rect.center().x();
     const bool after = right != m_camera.isMirrored();
     qreal x = right ? rect.right() : rect.left();
     const int beside = after ? page + 1 : page - 1;
@@ -2294,9 +2303,24 @@ void DocumentViewport::tellTileCacheSize()
         pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
 }
 
+/// Centre what is narrower than the view, so that toggling a sidebar twice brings the
+/// page back to where it was. Not what the user has zoomed into.
+void DocumentViewport::recenterIfNarrow()
+{
+    const bool down = m_camera.flowAxis() == Qt::Vertical;
+    const QSizeF content = totalContentSize();
+    const QSizeF view = visibleRect().size();
+    if (down ? content.width() < view.width() : content.height() < view.height()) {
+        recenterAcross();
+    }
+}
+
 void DocumentViewport::resized(const QSize& oldSize)
 {
     tellTileCacheSize();
+    // A widget that was hidden meanwhile gets to know of it only now
+    const QSize last = std::exchange(m_lastSize, QSize(width(), height()));
+    const bool wasHidden = oldSize.isEmpty() && !last.isEmpty() && last != m_lastSize;
     
     // End any gesture if active (cached frame size no longer matches)
     if (m_gesture.isActive()) {
@@ -2322,6 +2346,13 @@ void DocumentViewport::resized(const QSize& oldSize)
         }
         
         clampPanOffset();
+        if (wasHidden && m_document && !m_document->isEdgeless()) {
+            // It stays where it is, as it may have been sent there since
+            checkPagesAcross();
+            refit(topOnPage());
+            recenterIfNarrow();
+            updateCurrentPageIndex();
+        }
         m_textBoxes->updateInlineTextEditorGeometry();
         m_textBoxes->updateTextBoxFormatBarGeometry();
         m_links->updateLinkObjectBarGeometry();
@@ -2342,14 +2373,7 @@ void DocumentViewport::resized(const QSize& oldSize)
     checkPagesAcross();
     refit(top);
 
-    // Centre what is narrower than the view, so that toggling a sidebar twice
-    // brings the page back to where it was. Not what the user has zoomed into.
-    const bool down = m_camera.flowAxis() == Qt::Vertical;
-    const QSizeF content = totalContentSize();
-    const QSizeF view = visibleRect().size();
-    if (down ? content.width() < view.width() : content.height() < view.height()) {
-        recenterAcross();
-    }
+    recenterIfNarrow();
     
     // Update current page index (visible area changed)
     updateCurrentPageIndex();
@@ -2598,6 +2622,7 @@ void DocumentViewport::hidden()
     if (m_textBoxes->inlineEditActive())
         m_textBoxes->commitInlineTextEdit();
     m_highlighter->commitHighlightAdjust();
+    stopCoasting();  // a page that slides into place is there now
     
     // BUG-A005 v4 FIX: Clear gesture state when viewport is hidden
     // When user goes to launcher and comes back, any stale gesture state
@@ -2663,6 +2688,7 @@ void DocumentViewport::onApplicationStateChanged(Qt::ApplicationState state)
         // App returning to foreground - reset ALL touch state
         // This is critical for Android where Qt's touch tracking gets corrupted
         // after screen lock/unlock or app switching
+        stopCoasting();
         if (m_gesture.isActive()) {
             m_gesture.reset();
             m_gestureTimeoutTimer->stop();
@@ -2988,6 +3014,9 @@ void DocumentViewport::coastPanGesture(QPointF velocity)
     if (m_gesture.view.type != ViewGesture::Pan) {
         return;  // Not in pan gesture
     }
+    if (m_gesture.glide.active()) {
+        return;  // on its way already, as after a pinch of which the second finger lifts now
+    }
     if (m_camera.isTurning() && !m_gesture.coasting) {
         const QPointF pan = m_gesture.view.targetPan;
         const int group = m_turner.release(pan, velocity);
@@ -3169,6 +3198,7 @@ void DocumentViewport::takePageBeside(int group, QPointF pan)
     m_gesture.besideFrame = grabOpaqueViewport();
     m_gesture.besideGroup = group;
     m_gesture.besidePan = pan;
+    m_gesture.besideIsOld = false;
     m_camera.setPan(from);
     m_camera.setGroup(here);
     m_camera.setTurning(true);
@@ -3392,11 +3422,19 @@ void DocumentViewport::onPdfTilesReady(const QString& pdfPath, int pdfPage)
     if (const int beside = m_gesture.besideGroup; beside >= 0 && !m_gesture.cachedFrame.isNull()) {
         for (int pageIndex = m_camera.firstPageOf(beside); pageIndex <= m_camera.lastPageOf(beside); ++pageIndex) {
             const PdfPageRef ref = pdfPageRefFor(m_document->page(pageIndex));
-            if (ref.pdfPage == pdfPage && ref.pdfPath == pdfPath) {
-                takePageBeside(beside, m_gesture.besidePan);
-                update();
-                break;
+            if (ref.pdfPage != pdfPage || ref.pdfPath != pdfPath) {
+                continue;
             }
+            // Once for all tiles that come now: each time it is a whole frame
+            if (!std::exchange(m_gesture.besideIsOld, true)) {
+                QTimer::singleShot(40, this, [this] {
+                    if (m_gesture.besideIsOld && m_gesture.besideGroup >= 0 && !m_gesture.cachedFrame.isNull()) {
+                        takePageBeside(m_gesture.besideGroup, m_gesture.besidePan);
+                        update();
+                    }
+                });
+            }
+            break;
         }
     }
     // For a page a pan may show next: a frame puts it on the GPU ahead of that
