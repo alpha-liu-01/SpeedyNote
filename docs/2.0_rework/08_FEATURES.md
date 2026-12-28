@@ -15,15 +15,16 @@
 | F1 | Autosave and recovery | S1, N2 | alpha2 | M |
 | F2 | One notebook in two views (#198) | N2, U7 | beta1 | M |
 | F3 | Page layouts: horizontal, single page, fit width or page | — | alpha3 | M |
-| F4 | Free arrangement of panes in the window | U7 | beta1 | M–L |
+| F4 | Free arrangement of panes in the window | U7 | beta1: two; more in 2.1 | M–L |
 | F5a | Page templates as files | S1 | beta2 | M |
 | F5b | Template fields with OCR, template editor | F5a, O2 | 2.1 | L |
 | F6 | Shape tool | U1, S1 | beta1 | M |
 | F7 | Laser pointer | U1 | alpha3 | S |
-| F8 | New text tool | S1, U4 | beta1 | L |
+| F8 | New text tool, with formulas | S1, U4 | beta1 | L |
 | F9 | Converters from other apps | S1 | Xournal++ any time after alpha2, others 2.1+ | S–M each |
 | F10 | Extensions | F5a, F9, N2 | 2.1+ | see §4 |
 | F11 | One notes folder, real folders, "Move to" and "Save a copy" | F1, U7 | beta1 | M |
+| F12 | Things beside the page | F8 | 2.1 | L |
 | E1 | Complete PDF export | — | alpha2 | M |
 | E2 | Stroke outlines | — | alpha2 | M |
 | E3 | Dark mode rules | U2 | beta1 | S–M |
@@ -60,6 +61,7 @@ that stay. The grid is the page overview of beta1. Finding a page doesn't depend
 **F4 Panes.** `SplitViewManager` knows exactly a left and a right pane. Replace it by a
 small tree of panes, so that they can be side by side or on top of each other. Sidebars dock
 on either side. On Compact widths there is one pane, and two on top of each other at most.
+*beta1:* two panes; more in 2.1.
 
 **F5 Templates.** The paper is already data: `PageBackground` is a list of lines, shapes,
 text and images that both canvases, the thumbnails and the PDF export draw. So a template
@@ -77,7 +79,7 @@ file is mostly that list, written down.
 
 **F6 Shapes.** Line, arrow, rectangle, ellipse, polygon; also drawn by hand and held to
 straighten. A shape is its own object type and stays editable, instead of turning into a
-stroke.
+stroke. Today's straight line becomes one of them. Erasing a part of a shape turns it into strokes.
 
 **F7 Laser pointer.** A trail that fades and is never saved, with pen, mouse or finger. As
 long as the user goes on everything stays; 1.5 seconds after the last line it fades.
@@ -86,8 +88,12 @@ long as the user goes on everything stays; 1.5 seconds after the last line it fa
 select a word and make it bold (#354), and Markdown can't express colours and sizes.
 - One rich-text editor, on `QTextDocument`, which text boxes already use for their layout.
   You edit right on the page.
-- The same editor for linked notes, so there is one text system instead of two. Markdown
-  stays as import and export.
+- The same editor for linked notes, so there is one text system instead of two. **Notes stay Markdown files**, and
+  the editor offers only what Markdown can there: other programs can read them.
+- **Formulas** in LaTeX, typed in the text between `$` signs and shown as a formula once the cursor has left. A bar with
+  fractions, roots, sums and Greek letters for those without a keyboard. Drawn as shapes, also in the exported PDF.
+- **Tap and type.** The text tool is always in sight, also on phones, and no rectangle has to be drawn first. On a phone,
+  new notebooks are canvases without edges, so that text has its normal size; a page comes closer while typing.
 - Text input on Android is the weakest point of Qt Widgets. Try it there **first**, as part of
   the toolkit gate (U0b).
 - **The text stays on the page while you edit it.** Today the editor lies on top of the canvas:
@@ -127,7 +133,16 @@ never sees it.
 - **Notebooks in other places** can be opened, and are saved where they are. They aren't synced; the app offers to
   move them.
 - **Nothing is moved without asking.** Notebooks from before 2.0 stay where they are, and the app offers to move them.
-- *Still open:* what becomes of today's folders for starred notebooks, whose notebooks can be anywhere on the disk.
+- **Folders for starred notebooks** become real folders when their notebooks are moved. Those that aren't moved keep
+  theirs as a heading, but no new ones can be made.
+- **Colour marks instead of the star:** seven colours that can have names ("exam"), several for one notebook, stored in the
+  notebook. The star becomes the yellow one.
+- **Deleting** moves a notebook to the system's recycle bin; on Android and iPad to "Deleted" in the launcher, for 30 days.
+- **A PDF that is opened** from *Downloads* gets a copy next to the notebook, so that it isn't lost and can be synced.
+
+**F12 Beside the page.** Annotations use this space from beta1 on: a pinned card stays next to the page, at the height of its
+highlight. Later, pictures, text, ink and pieces of other pages can lie there too, like on a desk around the paper. *Open:* what
+happens to them with two pages side by side, on a phone and in the exported PDF.
 
 ## 3. Improvements to existing features
 
@@ -145,8 +160,10 @@ pressure jumps, and at both ends. Both canvases and the PDF export take the shap
 Windows makes of a pen tap, with full pressure; it is ignored now. *Still to do:* a check of
 #349 with a pen on Windows.
 
-**E3 Dark mode rules.** Which colours are inverted, on which paper, for PDF pages, images and
-ink. Write the rules down first, as a table; the code follows from the theme tokens (U2).
+**E3 Dark mode rules.** *Decided Dec 2026:* dark is only a way of showing a page; the file, exports and prints stay as they are.
+Light paper is shown dark, and ink, text and PDF pages on it get the opposite lightness with the same colour. Dark paper and photos
+stay. **What you pick is what you see:** the palette shows colours as they look on the page, and the file stores the partner for
+light paper. Turning the lightness around twice gives the same colour again, so nothing is lost.
 
 **E4 Pen settings.** A dot instead of an arrow as the cursor (#361), and a soft start for strokes that begin too thick (a switch, off by default).
 **No pressure curve** (#396, decided Dec 2026): tablet drivers have one, and StylusCtrl on Android.
@@ -158,7 +175,8 @@ without being thrown back (#333, #382).
 independently.
 
 **E7 Finger drawing.** A mode where touch draws, with simulated pressure, for tablets without
-an active pen.
+an active pen. One finger draws, two move the page. For that, two fingers that move must not zoom by accident, as they do
+now: how far the hand moves is compared with how far the fingers spread. This helps everybody, so it comes first.
 
 ## 4. Extensions (F10)
 
@@ -189,4 +207,4 @@ Not everything in 1.x has to be carried into the new UI. Already decided or plan
 | `TouchGestureHandler`'s Android and iOS workarounds | One touch path (P1) |
 
 The action bars, annotations with three slots and the notes sidebar get something new as well.
-How is open. Everything else is in the [list of today's UI](09_UI_LIST.md) (D14).
+Everything else is in the [list of today's UI](09_UI_LIST.md) (D14).

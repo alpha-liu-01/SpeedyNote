@@ -23,7 +23,7 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 
 **State (Dec 2026):** the GPU canvas is released as 2.0.0-alpha1. alpha2, "safe notebooks", and
 alpha3, the foundations of the new UI, are done, but not published on their own. `speedynote sync` is
-still in a week of real use. Next is beta1, the new UI, which is also the next public release.
+still in a week of real use. Next is beta1, the new UI, which is planned and is also the next public release.
 
 ## The short version
 

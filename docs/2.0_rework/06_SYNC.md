@@ -266,8 +266,9 @@ this computer), never to another server than the one in the address, and it isn'
   its own setting. Notebooks outside of them aren't synced.
 - **A warning if another program already syncs the folder.** OneDrive and iCloud often do that with *Documents*, where
   the notes folder is by default. Two programs would then sync the same files.
-- *Still open:* what happens when a notebook is deleted in the launcher. Renaming and moving already reach the other devices,
-  but a deleted notebook is only named there and stays (see above).
+- *Still open:* a notebook deleted in the launcher goes to the recycle bin or "Deleted" (F11), but how the other devices learn of it
+  isn't decided. Changes they haven't sent yet must not get lost. Renaming and moving already reach them; a deleted notebook is only
+  named there and stays (see above).
 - Launcher: a per-notebook sync badge (synced, pending, conflict, error) and a
   "Sync now" action.
 - A conflict centre listing conflicted pages, with "keep both", "keep mine" and

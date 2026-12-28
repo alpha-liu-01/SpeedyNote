@@ -186,7 +186,7 @@ scheduled job is something no App Store app can do. The audience is small (45 do
 | alpha1 (done) | Part of **A2**: Back closes the open menu or dialog. **W5**: the GPU canvas runs on Windows on ARM. |
 | alpha2 | The **A1** check on a recent Android device |
 | alpha3 | `PlatformServices` with the existing helpers behind it, **P1** (one touch path), **A2** as far as it goes without U7, **A4**, **A6** with U2 |
-| beta1 | **A1** (full), the rest of **A2**, **A3**, **A5**, **A8**, **A10**, **W1**, **W2**, **W3**, **I1**, **I2** |
+| beta1 | **A1** (full), the rest of **A2**, **A3**, **A5**, **A8**, **A10**, **W1**, **W2**, **W3**. With the Apple style: **I1**, **I2** |
 | beta2 | **A9**, **I3** (both are needed for folder sync; A9 is also issue #394), **W4** |
 | 2.x | **A7** (pen prediction), **A11** with O5, **I4**, **M1–M3**, Linux and HarmonyOS items, predictive back |
 

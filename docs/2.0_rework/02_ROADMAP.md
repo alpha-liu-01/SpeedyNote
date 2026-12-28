@@ -40,7 +40,7 @@ compare items with each other, not as promises.
 | | 1.x (now) | 2.0 (proposed) |
 |---|---|---|
 | Qt for official builds | 6.9.3 (Android, iOS, macOS); Linux ≥ 6.4 | **Qt 6.12 LTS** everywhere (released 30 Sep 2026, 5-year LTS; **HarmonyOS is an official LTS platform**) |
-| Minimum Qt for distro builds | 6.4 | 6.8 (Qlementine's floor, if adopted). The GPU canvas is compiled only on Qt 6.9 or newer; older Qt gets the CPU renderer. |
+| Minimum Qt for distro builds | 6.4 | **6.9 with Qt's private headers, from beta1 on** (decided Dec 2026): the new UI needs them. Older systems have the Flatpak. |
 | Qt5 / Windows 7 / 32-bit | Supported | **Dropped from 2.0.** Served by a `release/1.x` maintenance branch (bug fixes and format-compatible backports only). |
 | New Qt modules | none | Qt ShaderTools, at build time only and only for the GPU canvas. Qt Quick for the new UI (D4). |
 
@@ -155,16 +155,20 @@ sync` is still in a week of real use between two devices.
 
 ### beta1: The new UI
 
+**The order:** first everything the old UI can do, then what is new. **The old UI is deleted before beta1 comes out.** The
+Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI has been built there.
+
 - **U7**: one window. The launcher, settings and dialogs become pages and sheets inside it.
   This comes before U4, because it decides where everything else is placed.
 - **U3, U4, U5**: standard controls, canvas chrome, adaptive layouts including upright
   phones and 8-inch tablets.
 - **U6**: platform polish, led by Android.
-- **F2** (one notebook in two views), **F4** (free arrangement of panes), **F6** (shapes)
-  and **F8** (the new text tool).
-- **F11**: one notes folder, where new notebooks are from the start, with real folders in the launcher.
+- **F2** (one notebook in two views), **F4** (two panes, side by side or on top of each other), **F6** (shapes)
+  and **F8** (the new text tool, with formulas).
+- **Annotations** as cards next to their place, or pinned beside the page. There is no notes sidebar any more.
+- **F11**: one notes folder, where new notebooks are from the start, with real folders and colour marks in the launcher.
   Sync in beta2 builds on it.
-- **E3, E5, E6, E7**: dark mode rules, finding your way on edgeless canvases, dropping
+- **E3, E5, E6, E7**: dark mode that only changes how a page is shown, finding your way on edgeless canvases, dropping
   images, drawing with a finger.
 
 ### beta2: Sync and templates
@@ -179,6 +183,7 @@ sync` is still in a week of real use between two devices.
 
 - **F5b**: template fields with OCR, and the template editor.
 - **F9**: more converters. **F10**: scripts.
+- **F12**: things beside the page. More than two panes (F4). Handwritten formulas to LaTeX (OCR).
 - **O4, O5, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 
 ### Parallel track: OCR
@@ -226,7 +231,8 @@ from the 1.6.3 release.
 ## 6. Cut lines, if time runs short
 
 In order of what to cut first:
-1. **F4 beyond two panes**, and **F6** (shapes) move to 2.1.
+1. **F6** (shapes, except the straight line), then **E7** (drawing with a finger), then **F2** (one notebook in two views),
+   then the darkening of paper in **E3**.
 2. **F5a** (templates as files) moves to 2.1. The room for it in format v4 stays.
 3. **S3b's GUI moves to 2.1.** 2.0 still ships format v4, version history, folder-sync
    merging and `speedynote sync`.
@@ -244,7 +250,7 @@ format migration tests, or the version history that has to ship with any sync.
 |---|---|---|
 | **The scope grows faster than it is finished.** 2.0 now has a canvas, a format, a UI remake, sync and new features. | High | Every release stands on its own and is useful. Cut lines and the 2.1 list (§6). |
 | Format v4 damages notebooks or strands users on one version | Critical | The first change keeps a v3 copy. Old versions cannot open v4 at all. Migration and kill-during-save tests before alpha2. |
-| The UI remake drops something people rely on | Medium | The [list](09_UI_LIST.md) covers every part of today's UI. The maintainer signs it off, and it is published with alpha3. |
+| The UI remake drops something people rely on | Medium | The [list](09_UI_LIST.md) covers every part of today's UI. The maintainer signs it off and uses only the new UI before the old one is deleted. A few others try it before beta1. |
 | `qrhi.h` is semi-public (no compatibility guarantee between Qt minor versions) | Medium | Isolate it behind `GpuCanvasRenderer`. Pin the Qt version per release. |
 | Android Qt GL bugs (6.10 and 6.11 aborted at startup; solved in R3.3) | Medium | Try the Vulkan back-end if new ones appear. Keep the CPU fallback and Android on its own Qt pin if needed. |
 | New chrome over the canvas brings back repaint bugs (black bars on Android and iPadOS) | Medium | Known cause and rule: next to a GPU canvas, at least one widget in the window stays non-opaque. Test on real devices early in U7. |
@@ -261,7 +267,7 @@ format migration tests, or the version history that has to ship with any sync.
 | D3 | Canvas Painter vs raw QRhi for ink | **Decided (Dec 2026): raw QRhi**, for the whole canvas ([03 §4](03_RENDERING.md#4-gpu-technology-choice)) |
 | D4 | Widgets or Qt Quick for the new UI | **Decided (Dec 2026): Qt Quick**, measured on seven devices ([04 §4](04_UI_AND_PLATFORM.md#the-result)). Widgets are not GPU accelerated: a single one that repaints 30 times a second takes the canvas on the Acer from 50–60 to 17 fps. |
 | D5 | Standard-widget style | **No longer needed**, because D4 is Qt Quick. The new UI draws its own controls from the design tokens. **No Fluent libraries.** |
-| D6 | Design language | **Decided (Dec 2026), from running mockups: three styles, each where it belongs.** Material 3 on Android, WinUI 3 on Windows, Adwaita on Linux. Mac and iPad get an Apple-like style, and don't ship the new UI before it is ready. A style is a folder with values and icons, no code, so users can make their own ([04 §3](04_UI_AND_PLATFORM.md#styles)). Layout and behaviour are the same in all of them. This replaces the earlier plan of one Breeze-inspired look. |
+| D6 | Design language | **Decided (Dec 2026), from running mockups: three styles, each where it belongs.** Material 3 on Android, WinUI 3 on Windows, Adwaita on Linux. Mac and iPad get an Apple-like style, made for beta1, and wait for it if it isn't ready in time. A style is a folder with values and icons, no code, so users can make their own ([04 §3](04_UI_AND_PLATFORM.md#styles)). Layout and behaviour are the same in all of them. This replaces the earlier plan of one Breeze-inspired look. |
 | D7 | Sync scope for 2.0 | Format v4, version history, folder-sync merging, and WebDAV marked *Experimental*. No provider-specific OAuth APIs. |
 | D8 | OCR model licensing | Ship only weights with redistributable licenses. No research-only datasets (e.g. IAM-OnDB) in shipped models. |
 | D9 | Primary reference platform for performance gates and mockups | **An Android tablet**, then a Windows 2-in-1 |
@@ -269,7 +275,7 @@ format migration tests, or the version history that has to ship with any sync.
 | D11 | A separate Android UI (QML, Kotlin/Compose or Flutter)? | **No: one UI for all platforms**, whichever toolkit D4 picks. Never Kotlin or Flutter. See [07 §10](07_PLATFORMS.md#10-should-the-android-ui-diverge-qml-kotlin-or-flutter). |
 | D12 | What comes after alpha1 | **Decided: the notebook (alpha2), then the UI, then sync** (§3) |
 | D13 | One window for everything | **Yes, on every platform** ([04 §6](04_UI_AND_PLATFORM.md#6-one-window)). System file pickers and share sheets stay native. |
-| D14 | What replaces today's UI | **In progress.** Mostly replacements, few removals. Decided: the action bars, annotations and the notes sidebar get something new. The rest is in the [list](09_UI_LIST.md). |
+| D14 | What replaces today's UI | **Decided (Dec 2026).** Mostly replacements, few removals: see the [list](09_UI_LIST.md). |
 | D15 | Extensions | **Files and programs first, scripts later, native plugins never** ([08 §4](08_FEATURES.md#4-extensions-f10)) |
 | D16 | App Store | **Not for 2.0.** It depends on licences, not on code ([07 §5](07_PLATFORMS.md#5-tier-3-ipados--4-correct-basics)). Ask Artifex and the contributors first. |
-| D17 | Text | **One rich-text editor in the canvas**, instead of the Markdown editor ([08 §2](08_FEATURES.md#2-new-features)) |
+| D17 | Text | **One rich-text editor in the canvas**, instead of the Markdown editor, with formulas in LaTeX. Notes on annotations stay Markdown files ([08 §2](08_FEATURES.md#2-new-features)) |

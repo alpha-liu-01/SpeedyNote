@@ -5,8 +5,8 @@
 > Mockups follow from it.
 >
 > **Status:** the *Today* column comes from the code (alpha1). In *Direction*, **bold** is
-> decided by the maintainer and everything else is a proposal. An empty *Decision* is open:
-> *keep*, *change*, *replace* or *drop*.
+> decided by the maintainer and everything else was a proposal. **Decided for beta1 (Dec 2026):** where
+> *Decision* is empty, *Direction* counts, with the changes in [§6](#6-decided-for-beta1-dec-2026).
 
 Most of this is about replacing, not removing: what people can do stays, how they do it changes.
 
@@ -91,3 +91,15 @@ So 2 UI layouts in 1.
 3. Text inputs need a more straightfoward UX, especially on mobile devices. 
 
 4. ... it takes... time to crank more ideas out of my brain. 
+
+## 6. Decided for beta1 (Dec 2026)
+
+- **Annotations:** a sign or highlight with a list of notes, links and places, as many as you like. A tap on one with a single thing opens
+  it directly; otherwise a card shows them. The card can be pinned beside the page.
+- **No sidebar and no list for notes.** Search, marks on the scroll bar and signs on the thumbnails lead to them.
+- **Straight line and shapes** are one tool. **Text** is always in sight, also on phones.
+- **Pens:** one list of finished pens for both layouts. The user chooses the order of the tray.
+- **Pages:** several can be chosen in the overview to move, copy, delete or export them, and all of it can be undone.
+- **Start:** what was open last time is there again, without a question.
+- **Launcher:** colour marks with names instead of the star; deleted notebooks can be brought back ([F11](08_FEATURES.md#2-new-features)).
+- **The old UI is deleted** before beta1 comes out.
