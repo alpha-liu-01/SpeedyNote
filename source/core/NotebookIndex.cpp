@@ -10,6 +10,7 @@
 #include "DeviceStore.h"
 #include "NotebookFile.h"
 #include "NotebookHistory.h"
+#include "NotebookLock.h"
 #include "Page.h"
 
 #include "../objects/LinkObject.h"
@@ -437,10 +438,14 @@ void IndexWork::start(const QString& bundlePath, std::function<void(const std::a
     stop(bundlePath);
     waitFor([](const Work& other) { return other.thread->isFinished(); }, false);
 
+    const NotebookLock::Held held = NotebookLock::take(bundlePath);
+    if (!held) {
+        return;  // it is being merged
+    }
     Work entry;
     entry.place = placeOf(bundlePath);
     entry.cancelled = std::make_shared<std::atomic_bool>(false);
-    entry.thread.reset(QThread::create([work = std::move(work), cancelled = entry.cancelled] {
+    entry.thread.reset(QThread::create([work = std::move(work), cancelled = entry.cancelled, held] {
         BackgroundThread::giveWay();
         work(*cancelled);
     }));

@@ -53,6 +53,8 @@ constexpr std::pair<Kind, const char*> kKinds[] = {
     {Kind::Opened, "opened"},
     {Kind::BeforeRestore, "before restore"},
     {Kind::Elsewhere, "elsewhere"},
+    {Kind::BeforeMerge, "before merge"},
+    {Kind::OtherCopy, "other copy"},
 };
 
 struct Points {
@@ -393,6 +395,34 @@ void NotebookHistory::replaced()
         points.saved = now;
     }
     points.write(m_folder);
+}
+
+void NotebookHistory::replacedByMerge(const QList<QMap<QString, QString>>& others)
+{
+    if (m_folder.isEmpty()) {
+        return;
+    }
+    QList<qint64> until;
+    {
+        const QMutexLocker lock(&s_mutex);
+        Points points = Points::read(m_folder);
+        for (qsizetype i = 0; i < others.size(); ++i) {
+            points.list.append({points.next(), Kind::OtherCopy, 0});
+            until.append(points.next());
+        }
+        points.list.append({points.next(), Kind::Saved, 0});
+        points.saved = 0;
+        if (!points.write(m_folder)) {
+            return;
+        }
+    }
+    for (qsizetype i = 0; i < others.size(); ++i) {
+        for (auto it = others[i].cbegin(); it != others[i].cend(); ++it) {
+            if (!isDerived(it.key()) && !store(it.value(), copiesOf(it.key()), until[i])) {
+                qWarning() << "NotebookHistory: cannot copy" << it.value();
+            }
+        }
+    }
 }
 
 bool NotebookHistory::keep(const QString& file)
@@ -769,7 +799,7 @@ void NotebookHistory::thinOut(const QString& folder, qint64 now)
         if (age >= kDays * kDay) {
             return false;
         }
-        if (all[i].kind == Kind::Elsewhere || all[i].kind == Kind::BeforeRestore) {
+        if (all[i].kind != Kind::Saved && all[i].kind != Kind::Opened) {
             return true;  // few, and nobody knows when they are looked for
         }
         // The last one of each hour or day

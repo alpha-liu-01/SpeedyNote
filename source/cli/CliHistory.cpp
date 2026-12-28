@@ -2,6 +2,7 @@
 
 #include "../core/NotebookFile.h"
 #include "../core/NotebookHistory.h"
+#include "../core/NotebookLock.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -34,21 +35,21 @@ QString toText(NotebookHistory::Kind kind)
     case NotebookHistory::Kind::Opened: return QStringLiteral("opened");
     case NotebookHistory::Kind::BeforeRestore: return QStringLiteral("before restore");
     case NotebookHistory::Kind::Elsewhere: return QStringLiteral("changed elsewhere");
+    case NotebookHistory::Kind::BeforeMerge: return QStringLiteral("before merge");
+    case NotebookHistory::Kind::OtherCopy: return QStringLiteral("other copy");
     case NotebookHistory::Kind::Saved: break;
     }
     return QStringLiteral("saved");
 }
 
-/// Without MainWindow::isInstanceRunning(), which registers this process as the one
-/// that is running.
+} // namespace
+
 bool isAppRunning()
 {
     QLocalSocket socket;
     socket.connectToServer(QStringLiteral("SpeedyNote_SingleInstance"));
     return socket.waitForConnected(500);
 }
-
-} // namespace
 
 int handleHistory(const QCommandLineParser& parser)
 {
@@ -96,7 +97,8 @@ int handleHistory(const QCommandLineParser& parser)
             return fail(QCoreApplication::translate("CLI", "A newer SpeedyNote is needed to change this notebook."),
                         ExitCode::IoError);
         }
-        if (isAppRunning()) {
+        const NotebookLock::Held lock = NotebookLock::take(path, 5000);
+        if (isAppRunning() || !lock) {
             return fail(QCoreApplication::translate("CLI", "SpeedyNote is running. Close it first."), ExitCode::IoError);
         }
         if (!(page.isEmpty() ? history.restore(point->time) : history.restorePage(point->time, page))) {

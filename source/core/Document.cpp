@@ -3696,6 +3696,9 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
                 into = m_goneLayers.value(into).value(QStringLiteral("into")).toString();
                 target = edgelessLayerIndex(into);
             }
+            if (target < 0 && drawnWithoutKnowing(saved->id, Revision::read(obj))) {
+                target = layerBelowGone(saved->id);
+            }
             if (target >= 0) {
                 for (VectorStroke& stroke : saved->strokes()) {
                     tile->vectorLayers[target]->addStroke(std::move(stroke));
@@ -3754,6 +3757,24 @@ int Document::edgelessLayerIndex(const QString& id) const
                                  [&](const LayerDefinition& layer) { return layer.id == id; });
     return id.isEmpty() || it == m_edgelessLayers.cend()
         ? -1 : static_cast<int>(it - m_edgelessLayers.cbegin());
+}
+
+bool Document::drawnWithoutKnowing(const QString& goneLayer, const Revision& tile) const
+{
+    // Whoever deletes a layer takes what was on it out of every tile they have. If some is
+    // there nevertheless, another device wrote the tile, and a sync program brought it here.
+    const QJsonObject deletion = m_goneLayers.value(goneLayer);
+    return !tile.stamp().isNull()
+        && (tile.by != deletion.value(QStringLiteral("deleted_by")).toString()
+            || tile.at > deletion.value(QStringLiteral("deleted_at")).toString());
+}
+
+int Document::layerBelowGone(QString id) const
+{
+    for (qsizetype i = 0; i <= m_goneLayers.size() && m_goneLayers.contains(id); ++i) {
+        id = m_goneLayers.value(id).value(QStringLiteral("below")).toString();
+    }
+    return qMax(0, edgelessLayerIndex(id));
 }
 
 void Document::tieToEdgelessLayer(const Page& tile, InsertedObject& object, const QJsonObject& json) const
@@ -4637,6 +4658,12 @@ bool Document::deletedSince(const QMap<QString, QJsonObject>& gone, const QStrin
     }
     const QString deletedAt = it->value(QStringLiteral("deleted_at")).toString();
     const Revision revision = Revision::read(json);
+    // Changed on another device by somebody who didn't know that it is deleted here
+    if (const QJsonValue known = it->value(QLatin1String(Revision::kKnown)); known.isArray() && !revision.stamp().isNull()) {
+        Revision before;
+        before.known = Revision::rowsFrom(known.toArray());
+        return before.knows(revision.stamp());
+    }
     return revision.at.isEmpty() ? file.lastModified() <= Revision::toDateTime(deletedAt)
                                  : revision.at <= deletedAt;
 }

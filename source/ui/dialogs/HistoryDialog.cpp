@@ -51,6 +51,8 @@ QString HistoryDialog::kindText(NotebookHistory::Kind kind)
     case NotebookHistory::Kind::Opened: return tr("When you opened it");
     case NotebookHistory::Kind::BeforeRestore: return tr("Before an earlier version was restored");
     case NotebookHistory::Kind::Elsewhere: return tr("Changed by another device or program");
+    case NotebookHistory::Kind::BeforeMerge: return tr("Before it was merged with another copy");
+    case NotebookHistory::Kind::OtherCopy: return tr("The other copy, before it was merged");
     case NotebookHistory::Kind::Saved: break;
     }
     return {};

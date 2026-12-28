@@ -28,6 +28,7 @@
 class AutoSave;
 class Document;
 class DocumentSession;
+class NotebookLock;
 
 /**
  * @brief Centralized manager for Document lifecycle.
@@ -326,6 +327,8 @@ private:
 
     // Document metadata (keyed by Document pointer)
     QMap<Document*, QString> m_documentPaths;     // Document → file path
+    QMap<Document*, std::shared_ptr<NotebookLock>> m_locks;
+    void setPath(Document* doc, const QString& path);
     QSet<Document*> m_discarded;                  // See discardChanges()
     QSet<Document*> m_onlyTemporary;              // See isOnlyTemporary()
     QSet<Document*> m_inLibrary;                  // Saved since they were opened, and the launcher knows

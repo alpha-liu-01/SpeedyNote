@@ -13,6 +13,7 @@
 #include "StorageCare.h"
 #include "NotebookFile.h"
 #include "NotebookHistory.h"
+#include "NotebookLock.h"
 #include "Document.h"
 #include "DocumentSession.h"
 #include "NotebookLibrary.h"
@@ -30,7 +31,9 @@
 
 #include <algorithm>
 
-// Settings key for recent documents persistence
+namespace {
+constexpr int kWaitForSyncMs = 10 * 1000;
+}
 
 // ============================================================================
 // Constructor / Destructor
@@ -66,8 +69,15 @@ Document* DocumentManager::add(std::unique_ptr<Document> document, const QString
     session->setSaver([this, doc] { return m_autoSave->saveSoon(doc); });
     m_documents.append(doc);
     m_sessions.insert(doc, session);
-    m_documentPaths[doc] = path;
+    setPath(doc, path);
     return doc;
+}
+
+void DocumentManager::setPath(Document* doc, const QString& path)
+{
+    m_documentPaths[doc] = path;
+    // Nobody else writes to it as long as it is open here
+    path.isEmpty() ? void(m_locks.remove(doc)) : void(m_locks[doc] = NotebookLock::take(path));
 }
 
 Document* DocumentManager::createDocument(const QString& name)
@@ -198,6 +208,9 @@ Document* DocumentManager::loadDocument(const QString& path, QString* error)
     
     // Handle .snb bundle directories - edgeless documents with O(1) tile loading
     if (suffix == "snb" || fileInfo.isDir()) {
+        // `speedynote sync` may be merging it right now, which doesn't take long. If it
+        // does, the notebook opens anyway: what is changed below it is noticed.
+        const NotebookLock::Held lock = NotebookLock::take(path, kWaitForSyncMs);
         // Its first save may have been interrupted when only the list was missing
         BundleSave::finish(path);
         // After a crash, unsaved changes are kept, not what they replaced
@@ -266,7 +279,7 @@ bool DocumentManager::saveDocumentAs(Document* doc, const QString& path)
     }
     
     if (doSave(doc, path)) {
-        m_documentPaths[doc] = path;
+        setPath(doc, path);
         return true;
     }
     
@@ -328,6 +341,7 @@ void DocumentManager::remove(Document* doc)
     m_discarded.remove(doc);
     m_onlyTemporary.remove(doc);
     m_sessions.take(doc)->close();
+    m_locks.remove(doc);
     if (leavesNothing) {
         removeUnnamed(id, path);
     }
@@ -389,7 +403,7 @@ void DocumentManager::setDocumentPath(Document* doc, const QString& path)
     
     QString oldPath = m_documentPaths.value(doc);
     if (oldPath != path) {
-        m_documentPaths[doc] = path;
+        setPath(doc, path);
         
         // Also update the document's internal bundle path if it's a .snb bundle
         if (path.endsWith(".snb", Qt::CaseInsensitive) || QFileInfo(path).isDir()) {
@@ -538,7 +552,7 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
     
     // Update state
     m_onlyTemporary.remove(doc);
-    m_documentPaths[doc] = bundlePath;
+    setPath(doc, bundlePath);
     m_autoSave->saved(doc);
     addToRecent(bundlePath);
     
@@ -635,7 +649,7 @@ QString DocumentManager::placeFor(Document* doc)
     for (int i = 2; QFileInfo::exists(path) || taken.contains(path); ++i) {
         path = unnamedFolder() + QStringLiteral("/%1 %2.snb").arg(name).arg(i);
     }
-    m_documentPaths[doc] = path;
+    setPath(doc, path);
     return path;
 }
 

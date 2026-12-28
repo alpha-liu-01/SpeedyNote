@@ -546,8 +546,9 @@ private:
 class NotebookCopies {
 public:
     /// Everything follows from @p number.
-    NotebookCopies(const QString& folder, quint64 number, bool edgeless, int devices = 2, int before = 25)
-        : m_folder(folder), m_number(number)
+    /// @p apart: each in a folder of its own, all with the same name.
+    NotebookCopies(const QString& folder, quint64 number, bool edgeless, int devices = 2, int before = 25, bool apart = false)
+        : m_folder(folder), m_number(number), m_apart(apart)
     {
         s_nowMs = kStart;
         {
@@ -570,7 +571,8 @@ public:
     /// The notebook of device @p i; -1: as it was before they parted.
     QString path(int i) const
     {
-        return QStringLiteral("%1/%2.snb").arg(m_folder, i < 0 ? QStringLiteral("before") : QStringLiteral("device%1").arg(i));
+        return QStringLiteral("%1/%2%3.snb").arg(m_folder, i < 0 ? QStringLiteral("before") : QStringLiteral("device%1").arg(i),
+                                                 QLatin1String(m_apart ? "/Notebook" : ""));
     }
 
     /// @p steps changes on device @p i, saved now and then. @return false if it can't be opened or saved.
@@ -671,6 +673,7 @@ private:
 
     QString m_folder;
     quint64 m_number;
+    bool m_apart;
     int m_rounds = 0;
     QSet<QString> m_before;
     QMap<int, QSet<QString>> m_emptied;

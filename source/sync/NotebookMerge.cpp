@@ -4,6 +4,7 @@
 
 #include "NotebookMerge.h"
 
+#include "ConflictFiles.h"
 #include "ContainerMerge.h"
 #include "MergeRules.h"
 
@@ -241,7 +242,60 @@ private:
             m_layers[side] = Entries(main(side).value(QLatin1String("layers")));
             m_goneLayers[side] = Entries(deleted.value(QLatin1String("layers")));
         }
+        if (!m_canvas) {
+            listChangedSinceDeleted();
+        }
         return true;
+    }
+
+    /// Pages in no list, because one of them was deleted before anybody there knew of its last
+    /// change. That change may come later than the lists, as a single file. The page is back then.
+    void listChangedSinceDeleted()
+    {
+        for (const QString& id : unionOf(m_gone[0].order, m_gone[1].order)) {
+            if (m_entries[0].has(id) || m_entries[1].has(id)) {
+                continue;
+            }
+            const QString file = QStringLiteral("pages/") + id + kJson;
+            for (const int side : {0, 1}) {
+                bool ok = false;
+                const std::optional<QByteArray> data = read(copyOf(side), file);
+                const QJsonObject json = data ? ContainerFile::withoutStrokes(*data, ok) : QJsonObject();
+                const ChangeStamp last = Revision::read(json).stamp();
+                if (!ok || last.isNull() || json.value(QLatin1String("uuid")).toString() != id || isKnownAsDeleted(id, last)) {
+                    continue;
+                }
+                QJsonObject entry{{kId, id}, {QStringLiteral("width"), json.value(QLatin1String("width"))},
+                                  {QStringLiteral("height"), json.value(QLatin1String("height"))}};
+                if (const int page = json.value(QLatin1String("pdfPageNumber")).toInt(-1);
+                    page >= 0 && json.value(QLatin1String("backgroundType")).toInt() == 1) {
+                    entry[QStringLiteral("pdf_page")] = page;
+                    entry[QStringLiteral("has_file")] = true;
+                    if (const QString pdf = json.value(QLatin1String("pdfSourceId")).toString(); !pdf.isEmpty()) {
+                        entry[QStringLiteral("pdf")] = pdf;
+                    }
+                }
+                const Entries& gone = m_gone[side].has(id) ? m_gone[side] : m_gone[1 - side];
+                const QString after = gone.all.value(id).value(QLatin1String("after")).toString();
+                QStringList& order = m_entries[side].order;
+                const qsizetype at = order.indexOf(after);
+                order.insert(after.isEmpty() ? 0 : at < 0 ? order.size() : at + 1, id);
+                m_entries[side].all.insert(id, entry);
+                m_changedSince.insert(id);
+            }
+        }
+    }
+
+    /// Whether somebody deleted this version of a page, or a later one.
+    bool isKnownAsDeleted(const QString& id, const ChangeStamp& version) const
+    {
+        return std::any_of(std::begin(m_gone), std::end(m_gone), [&](const Entries& gone) {
+            const QJsonValue known = gone.all.value(id).value(QLatin1String(Revision::kKnown));
+            Revision deleted;
+            deleted.known = Revision::rowsFrom(known.toArray());
+            // Without `known` nobody can tell
+            return gone.has(id) && (!known.isArray() || deleted.knows(version));
+        });
     }
 
     std::optional<QJsonObject> earlier(const QString& file, const QJsonObject& a, const QJsonObject& b) const
@@ -273,6 +327,10 @@ private:
     {
         const int other = 1 - side;
         const QString stem = QStringLiteral("pages/") + id;
+        if (m_changedSince.contains(id)) {
+            ++m_result.report.keptPages;
+            return true;
+        }
         const auto unchangedSince = [&](const QString& time) {
             return revisionOf(side, stem).at <= time;
         };
@@ -1565,6 +1623,22 @@ private:
         }
     }
 
+    /// A page that came here before the list that has it, and was deleted before that list
+    /// came. Else it would stay here for good, and be given to the others again and again.
+    bool isDeletedUnlisted(const QString& id, const QString& file) const
+    {
+        if (!file.startsWith(QLatin1String("pages/")) || m_entries[0].has(id) || m_entries[1].has(id)) {
+            return false;
+        }
+        if (!m_gone[0].has(id) && !m_gone[1].has(id)) {
+            return false;
+        }
+        const std::optional<QByteArray> data = read(0, QStringLiteral("pages/") + id + kJson);
+        bool ok = false;
+        const ChangeStamp last = data ? Revision::read(ContainerFile::withoutStrokes(*data, ok)).stamp() : ChangeStamp();
+        return !data || (ok && !last.isNull() && isKnownAsDeleted(id, last));
+    }
+
     void otherFiles()
     {
         const auto isContainer = [](const QString& file) {
@@ -1585,6 +1659,8 @@ private:
                 if (mine.isEmpty() && file.startsWith(QLatin1String("pages/")) && !m_entries[0].has(id) && !m_entries[1].has(id)
                     && !m_gone[0].has(id) && !m_gone[1].has(id)) {
                     takeFile(file, theirs);
+                } else if (!mine.isEmpty() && isDeletedUnlisted(id, file)) {
+                    takeFile(file, QString());
                 }
                 continue;
             }
@@ -1662,6 +1738,7 @@ private:
     Entries m_gone[2];
     Entries m_layers[2];
     Entries m_goneLayers[2];
+    QSet<QString> m_changedSince;  ///< Pages that were deleted by somebody who didn't know their last change
 
     QStringList m_pages;     ///< In their order
     QStringList m_allPages;  ///< With those that are gone
@@ -1703,17 +1780,24 @@ Copy Copy::of(const QString& bundlePath)
     while (it.hasNext()) {
         const QString path = it.next();
         const QString file = folder.relativeFilePath(path);
-        static const QStringList leftovers{
-            QStringLiteral("sync-conflict-"), QStringLiteral("conflicted copy"), QStringLiteral("_conflict-"),
-            QStringLiteral(".syncthing."), QStringLiteral("~syncthing~")};
-        const bool skip = file.startsWith(QLatin1String(BundleSave::kFolder) + QLatin1Char('/'))
-            || file.startsWith(QLatin1String(".unsaved/")) || file == QLatin1String(".snb_marker")
-            || std::any_of(leftovers.cbegin(), leftovers.cend(), [&](const QString& name) { return file.contains(name); });
-        if (!skip) {
+        if (!ConflictFiles::isLeftover(file) && ConflictFiles::originalOf(file).isEmpty()) {
             copy.files.insert(file, path);
         }
     }
     return copy;
+}
+
+void Report::add(const Report& other)
+{
+    merged += other.merged;
+    taken += other.taken;
+    conflictCopies += other.conflictCopies;
+    joinedNotes += other.joinedNotes;
+    keptPages += other.keptPages;
+    orderChosen = orderChosen || other.orderChosen;
+    maybeBack += other.maybeBack;
+    damaged += other.damaged;
+    damaged.removeDuplicates();
 }
 
 Result merge(const Copy& mine, const Copy& theirs, const Earlier& earlier)
@@ -1740,11 +1824,11 @@ bool Result::applyTo(const QString& bundlePath) const
         save.remove(file);
     }
     NotebookHistory history(NotebookFile::read(bundlePath).id(), bundlePath);
-    save.setBeforeReplacing([&history](const QStringList& files) {
-        history.replacing(files, {0, NotebookHistory::Kind::Saved});
+    save.setBeforeReplacing([&](const QStringList& files) {
+        history.replacing(files, {0, others.isEmpty() ? NotebookHistory::Kind::Saved : NotebookHistory::Kind::BeforeMerge});
     });
     const bool done = save.commit();
-    history.replaced();
+    others.isEmpty() ? history.replaced() : history.replacedByMerge(others);
     return done;
 }
 

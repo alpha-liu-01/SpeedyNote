@@ -468,7 +468,9 @@ private:
         const QString path = dir.filePath(QStringLiteral("c.snb"));
         const QString tile = path + QStringLiteral("/tiles/5,5.json");
         const QString away = dir.filePath(QStringLiteral("away.json"));
-        for (const bool merged : {false, true}) {
+        for (const int how : {0, 1, 2}) {
+            const bool merged = how == 1;
+            const bool byAnother = how == 2;  // a sync program brought the tile, there was no conflict
             QDir(path).removeRecursively();
             DocPtr doc = makeCanvas(path);
             doc = Document::loadBundle(path);
@@ -476,6 +478,9 @@ private:
             check(merged ? doc->mergeEdgelessLayers(0, {2}) : doc->removeEdgelessLayer(2), "C is gone");
             check(doc->saveBundle(path), "saved");
             check(QFile::rename(away, tile), "the tile is back");
+            if (byAnother) {
+                change(tile, [](QJsonObject& object) { object[QLatin1String(Revision::kBy)] = QStringLiteral("another"); });
+            }
             doc = Document::loadBundle(path);
             Page* page = doc->getTile(5, 5);
             if (!check(page && page->layerCount() == 2, "two layers")) {
@@ -484,6 +489,7 @@ private:
             check(layerOf(page, QStringLiteral("c")) == QLatin1String("B"), "its object goes to the one below");
             check(layerOf(page, QStringLiteral("top")) == QLatin1String("(above all)"), "top");
             check(page->layer(0)->strokes().size() == (merged ? 2 : 1), "merged strokes are there, deleted ones not");
+            check(page->layer(1)->strokes().size() == (byAnother ? 2 : 1), "what another device drew there: on the one below");
             check(page->unlistedLayers.empty(), "nothing is left over");
         }
 
@@ -1109,10 +1115,15 @@ private:
             temporary->getOrCreateTile(0, 0);
             temporary->saveBundle(temporary->bundlePath());
             temporary->saveView();
-            check(files(DeviceStore::root()).size() == before.size(), "nothing about a temporary one");
+            // As long as it is open, there is a lock as well
+            const auto kept = [] {
+                QStringList names = files(DeviceStore::root()).keys();
+                return names.removeIf([](const QString& name) { return name.endsWith(QLatin1String(".lock")); }), names.size();
+            };
+            check(kept() == before.size(), "nothing about a temporary one");
             const QString saved = dir.filePath(QStringLiteral("saved.snb"));
             check(manager.saveDocumentAs(temporary, saved)
-                      && files(DeviceStore::root()).size() == before.size() + 2, "until it has a place");
+                      && kept() == before.size() + 2, "until it has a place");
             NotebookLibrary::instance()->removeFromRecent(saved);
             manager.closeDocument(temporary);
             AutoSave::setOn(true);

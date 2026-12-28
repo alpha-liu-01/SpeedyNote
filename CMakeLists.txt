@@ -1020,10 +1020,15 @@ set(CORE_SOURCES
     source/core/NotebookUpgrade.cpp
     source/core/Revision.cpp
     source/core/ChangeList.cpp
+    source/core/NotebookLock.cpp
+    source/sync/ConflictFiles.cpp
     source/sync/MergeRules.cpp
     source/sync/StrokeMerge.cpp
     source/sync/ContainerMerge.cpp
     source/sync/NotebookMerge.cpp
+    source/sync/LocalMerge.cpp
+    source/sync/WebDav.cpp
+    source/sync/ServerSync.cpp
     source/core/ContainerFile.cpp
     source/core/PageSnapshot.cpp
     source/core/NotebookHistory.cpp
@@ -1296,6 +1301,7 @@ if(NOT ANDROID AND NOT IOS AND NOT OHOS)
         source/cli/CliProgress.cpp
         source/cli/CliHandler.cpp
         source/cli/CliHistory.cpp
+        source/cli/CliSync.cpp
         source/cli/CliSignal.cpp
         source/ui/dialogs/BatchImportDialog.cpp  # Desktop-only batch import dialog
     )

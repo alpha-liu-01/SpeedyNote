@@ -76,6 +76,8 @@
 #include "input/InputRecordingTests.h"
 #include "core/RandomEditsTests.h"
 #include "sync/MergeTests.h"
+#include "sync/SyncTests.h"
+#include "sync/ServerSyncTests.h"
 #include "sync/MergeRandomTests.h"
 #endif
 #include "pdf/PdfTileTests.h"
@@ -546,6 +548,10 @@ static int runTests(const QString& testType)
         success = RandomEditsTests::runAllTests();
     } else if (testType == "merge") {
         success = MergeTests::runAllTests();
+    } else if (testType == "sync") {
+        success = SyncTests::runAllTests();
+    } else if (testType == "server-sync") {
+        success = ServerSyncTests::runAllTests();
     } else if (testType == "merge-random") {
         success = MergeRandomTests::runAllTests();
 #endif
@@ -820,6 +826,16 @@ int main(int argc, char* argv[])
     // for CLI mode, causing all terminal output to be silently lost.
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(Q_OS_HARMONY)
     if (Cli::isCliMode(argc, argv)) {
+#ifdef SPEEDYNOTE_CAN_ISOLATE
+        isolateSettings();
+#endif
+        if (Cli::parseCommand(argc, argv) == Cli::Command::Sync) {
+            // Draws nothing, and runs from scripts where there may be no screen
+            QCoreApplication app(argc, argv);
+            app.setOrganizationName("SpeedyNote");
+            app.setApplicationName("App");
+            return Cli::run(app, argc, argv);
+        }
         QGuiApplication app(argc, argv);
         app.setOrganizationName("SpeedyNote");
         app.setApplicationName("App");
@@ -1012,6 +1028,10 @@ int main(int argc, char* argv[])
             testToRun = QStringLiteral("random-edits");
         } else if (arg == "--test-merge") {
             testToRun = QStringLiteral("merge");
+        } else if (arg == "--test-sync") {
+            testToRun = QStringLiteral("sync");
+        } else if (arg == "--test-server-sync") {
+            testToRun = QStringLiteral("server-sync");
         } else if (arg == "--test-merge-random") {
             testToRun = QStringLiteral("merge-random");
         } else if (arg == "--test-input-recordings") {

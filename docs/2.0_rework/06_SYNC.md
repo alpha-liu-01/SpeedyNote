@@ -142,6 +142,11 @@ other way round.
 | **Strokes across tiles** | Pieces that don't fit any more are no longer joined | One half got another colour: two strokes from then on. |
 | **A damaged file** | The other one's, and the app says so | |
 
+**A deletion says which version it knew.** If the last change of a page isn't among them, the page is kept, also if that
+change arrives later and alone, as a single file: the merge puts the page back into the list. If a sync program brings a tile
+with strokes on a layer that was deleted meanwhile, the app shows them on the layer below, as it does with objects.
+A page file that is in no list and that whoever deleted the page knew is removed.
+
 Before a notebook is changed by a merge, its files go to the history of this device.
 
 **Corrected here:** an earlier version of this page said that an object has the time of its last change.
@@ -169,8 +174,8 @@ they are the same everywhere:
   may be there that all had deleted. A case can be repeated by its number.
 - Two real devices with Syncthing in between, both writing on the same pages for a minute.
 
-**Left for S3:** a page that is open in the app while its file is replaced. The app keeps both versions in
-the history and says so (since alpha2), but doesn't merge them yet.
+A page that is open in the app while its file is replaced isn't merged right away: the app keeps both versions
+in the history and says so (since alpha2). `speedynote sync` merges them later.
 
 ## 4. Phase S3: transports and UI
 
@@ -182,14 +187,62 @@ the history and says so (since alpha2), but doesn't merge them yet.
 | Google Drive, OneDrive, Dropbox APIs | Mainstream users. | Later, if ever. Needs per-provider OAuth apps, consent screens and verification. Folder sync through their desktop clients covers desktop; mobile is the gap. |
 | iCloud (iPadOS) | Native expectation on iPad. | Use the app's iCloud Drive ubiquity container plus `NSFileCoordinator`. This is platform-specific and fits the folder-sync model. |
 
-**Engine design**
-- Write it as a library (`source/sync/`) used by **both the GUI and the CLI**. Add
-  `speedynote sync [--dry-run] [--json]` to keep the CLI-first heritage; headless
-  servers and power users' scripts keep working.
-- **Order of the conflict files:** sorted by name on every device, so that several versions of a page are
-  merged in the same order everywhere, and no new conflicts come from that.
-- State machine: scan, then diff against the shadow base and remote ETags, then
-  pull, merge, push, commit the base. It must be resumable after a crash at any step.
+### What is built (alpha3)
+
+`speedynote sync <folder>` merges what a sync program left; with `--server` it also keeps the folder and a
+folder on a WebDAV server the same. Both are a library in `source/sync/`, for the app to use later.
+
+| File | What it does |
+|---|---|
+| `ConflictFiles` | Knows the names that Syncthing, Dropbox, Nextcloud, ownCloud, OneDrive, iCloud and Google give to a second version. Some translate theirs, so what counts is that something follows the id of a page, the place of a tile or `notebook`. |
+| `LocalMerge` | Merges all versions of a notebook that are on the device, in memory, and then changes the notebook once: conflict files, versions in the history that the app wrote over, and one from a server. |
+| `WebDav` | The requests, several at a time, and when to try again |
+| `ServerSync` | One notebook after the other: look, fetch, merge, send, take note |
+| `NotebookLock` | The app holds it while a notebook is open, `sync` while it merges |
+
+**Rules for conflict files**
+
+- Sorted by name on every device, so that several versions of a page are merged in the same order everywhere.
+- Deleted when what was in them is saved. Those that can't be read, or are of another notebook, stay and are named.
+- Both versions go into the history: "before merge" and "other copy".
+
+**Rules for a server**
+
+- **A file is only replaced if it is still the one that was fetched** (`If-Match`). If not, another device was
+  faster: look and merge again.
+- **Conflict files first**, merged and saved by themselves. Then the server.
+- **If the main file changed there, every page and tile changed here is fetched as well.** Only so the merge can tell what the
+  other device had seen when it deleted something.
+- **Order of a save:** pictures, PDFs and notes, then pages and tiles, then `notebook.json`, then what is deleted. Whoever
+  looks in between sees a complete notebook. When fetching, `notebook.json` comes first: what it lists is there by then.
+- **A new notebook** begins with a file `.sending` with its id. It goes when `notebook.json` is there. Until then other
+  devices leave the notebook alone, and one with another notebook of the same name stays out.
+- **Taking note comes last.** What the device knows about the server is written down after it is true. If it is
+  interrupted, the next time looks again, and merging the same thing twice does nothing.
+- **A page or picture missing on one side isn't deleted for that reason.** A page goes if the main file notes it as deleted.
+  A picture goes if nothing in the notebook names it.
+- **Whole notebooks** that are missing on one side are only named, never deleted on the other. `--bring-back` gets them again.
+  Renamed ones are recognised by their id.
+- **PDFs next to a notebook** go along if the notebook uses them and they are in the synced folder. If they differ, both stay.
+
+**Servers differ.** The first time, a test file shows whether the server looks at `If-Match`. If it doesn't (rclone, for example),
+`sync` looks at each file right before it sends one, and says so: there, two devices shouldn't sync in the same second. If a
+server gives no tag for what was sent (Apache), pages are fetched once more the next time. On Nextcloud and ownCloud a folder's tag
+changes with anything in it, so finding out that nothing is new takes one request for each folder with notebooks, however many are in it.
+
+**The password** comes from a file that only the user can read, or from `SPEEDYNOTE_SYNC_PASSWORD`. It is only sent encrypted (or to
+this computer), never to another server than the one in the address, and it isn't in any message.
+
+### How it is tested
+
+- `--test-sync`: conflict files, history, locks.
+- `--test-server-sync`: up to three devices and a server in memory. It breaks off at every single request, before or after doing what it
+  was asked; another device syncs at each step; answers are cut, late or missing; and random changes with random failures. After each
+  request that changes something, the notebook on the server has to be complete.
+- The same with real servers: `SPEEDYNOTE_TEST_SERVER`, `_USER`, `_PASSWORD` (Nextcloud, Apache, rclone).
+
+### For the app (beta2)
+
 - **Automatic by default:** sync when a notebook is opened and closed, and a while after
   each autosave ([F1](08_FEATURES.md#2-new-features)). Changes from another device reach an
   open notebook through `DocumentSession` (N2), without reopening it.
@@ -212,5 +265,5 @@ the history and says so (since alpha2), but doesn't merge them yet.
 | S0 | Manifest-last commit order, new `notebook_id` on import-as-copy | S | Kill-during-save test: the bundle always opens |
 | S1 | Format v4 (§2), including local version history | M–L | v3 to v4 migration tests. Fuzzed partial-write tests. 1.6.3 and alpha1 cannot open or change a v4 bundle. |
 | S2 ✅ | Merge engine (§3), built for alpha3, with a property-based test suite: random concurrent edit sequences, all three merge orders converge | L | Convergence tests pass, and no data is lost |
-| S3a | Folder-sync conflict handling | M | Syncthing and Dropbox conflict files merged automatically |
-| S3b | WebDAV transport and CLI `sync` (alpha3), then GUI (beta2) | L | Two-device soak test on Nextcloud for a week of real use |
+| S3a ✅ | Folder-sync conflict handling (`speedynote sync`, alpha3). In the app by itself: beta2. | M | Syncthing and Dropbox conflict files merged automatically |
+| S3b | WebDAV transport and CLI `sync` (built for alpha3), then GUI (beta2) | L | Two-device soak test on Nextcloud for a week of real use |

@@ -210,6 +210,7 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/
 | `export-snbx` | Export notebooks to .snbx packages |
 | `import`      | Import .snbx packages as notebooks |
 | `history`     | List or restore earlier versions of a notebook |
+| `sync`        | Merge what sync programs left, and sync with a WebDAV server |
 
 ### Export to PDF
 
@@ -327,6 +328,37 @@ speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
 | `--page <page>`    | Only this page: its number, or its id if it was deleted    |
 | `--restore <time>` | Go back to the version of this time, as in the list        |
 | `--json`           | Output results as JSON                                     |
+
+### Sync
+
+If you write in the same notebook on two devices, sync programs like Syncthing, Nextcloud, Dropbox or OneDrive keep both versions of a page as "conflict files". This merges them, so that the page has what you wrote on both:
+
+```bash
+speedynote sync ~/Notes
+```
+
+SpeedyNote can also sync by itself, with any WebDAV server (Nextcloud, ownCloud, Synology and many others):
+
+```bash
+speedynote sync ~/Notes --server https://cloud.example.org/remote.php/dav/files/ann/Notes/ \
+    --user ann --password-file ~/.config/speedynote-password
+```
+
+Run it on each device as often as you like, for example every few minutes. A notebook that is open in SpeedyNote is left for the next time.
+
+| Option                   | Description                                                      |
+| ------------------------ | ---------------------------------------------------------------- |
+| `--server <url>`         | A folder on a WebDAV server                                      |
+| `--user <name>`          | Your name on the server                                          |
+| `--password-file <file>` | A file with the password, that only you can read (`chmod 600`). Or set `SPEEDYNOTE_SYNC_PASSWORD`. |
+| `--bring-back`           | Get back notebooks that were deleted on one side                 |
+| `--add-to-library`       | Show notebooks that are new on this device in the launcher       |
+| `--allow-http`           | Also send the password without encryption                        |
+| `--dry-run`              | Only say what would be done                                      |
+| `--verbose`              | Name all notebooks, also those without changes                   |
+| `--json`                 | Output results as JSON                                           |
+
+Both versions of whatever is merged go into the history of the notebook. Notebooks that were deleted on one side are never deleted on the other: `sync` only tells you.
 
 ### Common Options
 

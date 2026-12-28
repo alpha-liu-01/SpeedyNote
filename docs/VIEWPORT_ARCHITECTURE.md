@@ -171,6 +171,8 @@ makes a viewport row grow with the page count is a regression.
 | `--test-random-edits` | Notebooks changed at random by two devices, through the tools; each can be repeated by its number |
 | `--test-merge` | Merging two copies of a notebook: each rule by itself |
 | `--test-merge-random` | Copies changed at random by up to three devices, merged in every order: nothing lost, and the same result |
+| `--test-sync` | Conflict files of sync programs, the lock of a notebook |
+| `--test-server-sync` | Several devices and a server that breaks off, is slow or doesn't check versions. With `SPEEDYNOTE_TEST_SERVER`, a real one. |
 
 Run them with `QT_QPA_PLATFORM=offscreen ./speedynote --test-<name>`, once more
 with `QT_SCALE_FACTOR=2`. Tests reach private state as `friend`s of the

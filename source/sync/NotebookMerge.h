@@ -20,6 +20,7 @@
 // ============================================================================
 
 #include <QByteArray>
+#include <QList>
 #include <QMap>
 #include <QSet>
 #include <QString>
@@ -51,8 +52,9 @@ struct Report {
     /// They had been apart for longer than deletions are noted. So much is there again,
     /// or is new.
     int maybeBack = 0;
-    QStringList damaged;     ///< Files that can't be read. The other one's was taken.
+    QStringList damaged;     ///< Paths of files that can't be read. The other one's was taken.
 
+    void add(const Report& other);
     /// Whether the user is to be told.
     bool isNotable() const
     {
@@ -67,6 +69,7 @@ struct Result {
         OtherNotebook,  ///< The ids are different
         OldFormat,      ///< Of 1.x. It has to be opened and changed here first.
         TooNew,         ///< Only a newer version may change it
+        NoSpace,        ///< For what was merged
     };
     Error error = Error::None;
     Report report;
@@ -75,6 +78,10 @@ struct Result {
     QMap<QString, QByteArray> write;
     QMap<QString, QString> copy;  ///< File -> path to take it from
     QStringList remove;
+
+    /// For the history: what other copies had of the files that were made out of both.
+    /// One entry for each copy.
+    QList<QMap<QString, QString>> others;
 
     bool ok() const { return error == Error::None; }
     bool changesNothing() const { return write.isEmpty() && copy.isEmpty() && remove.isEmpty(); }

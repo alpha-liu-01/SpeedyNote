@@ -66,7 +66,7 @@ public:
         return failed == 0;
     }
 
-private:
+protected:  // SyncTests and ServerSyncTests use the same words
     static inline int s_failures = 0;
     static bool check(bool condition, const QString& what)
     {

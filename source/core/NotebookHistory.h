@@ -26,6 +26,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -40,6 +41,8 @@ public:
         Opened,         ///< As it was when the user opened it
         BeforeRestore,  ///< The user went back to an earlier version after this
         Elsewhere,      ///< Has what another device, or program, had changed
+        BeforeMerge,    ///< What was here before it was merged with a changed copy
+        OtherCopy,      ///< The same notebook, with what that copy had
     };
     struct Point {
         qint64 time = 0;  ///< ms since 1970, a different one for each
@@ -59,6 +62,9 @@ public:
     void replacing(const QStringList& files, const Before& before);
     /// That is done.
     void replaced();
+    /// Instead of replaced(), after merging: what each of the other copies had of the
+    /// files (file -> where that is) becomes a version of its own, before the merged one.
+    void replacedByMerge(const QList<QMap<QString, QString>>& others);
     /// Nothing uses this file any more, so it is about to be deleted. False if it could
     /// not be copied although it is needed.
     bool keep(const QString& file);

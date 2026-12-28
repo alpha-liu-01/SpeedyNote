@@ -34,7 +34,8 @@ bool isCliMode(int argc, char* argv[])
     if (std::strcmp(arg1, "export-pdf") == 0 ||
         std::strcmp(arg1, "export-snbx") == 0 ||
         std::strcmp(arg1, "import") == 0 ||
-        std::strcmp(arg1, "history") == 0) {
+        std::strcmp(arg1, "history") == 0 ||
+        std::strcmp(arg1, "sync") == 0) {
         return true;
     }
     
@@ -71,6 +72,9 @@ Command parseCommand(int argc, char* argv[])
     if (std::strcmp(arg1, "history") == 0) {
         return Command::History;
     }
+    if (std::strcmp(arg1, "sync") == 0) {
+        return Command::Sync;
+    }
     
     // Check for global flags
     if (std::strcmp(arg1, "--help") == 0 || std::strcmp(arg1, "-h") == 0) {
@@ -90,6 +94,7 @@ QString commandName(Command cmd)
         case Command::ExportSnbx: return QStringLiteral("export-snbx");
         case Command::Import:     return QStringLiteral("import");
         case Command::History:    return QStringLiteral("history");
+        case Command::Sync:       return QStringLiteral("sync");
         case Command::Help:       return QStringLiteral("help");
         case Command::Version:    return QStringLiteral("version");
         default:                  return QString();
@@ -263,6 +268,51 @@ void setupParser(QCommandLineParser& parser, Command cmd)
                 QStringLiteral("json"),
                 QCoreApplication::translate("CLI", "Output results as JSON")));
             break;
+        case Command::Sync:
+            parser.addPositionalArgument(
+                QStringLiteral("folder"),
+                QCoreApplication::translate("CLI", "Folders with notebooks, or single notebooks"),
+                QStringLiteral("<folder...>"));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("server"),
+                QCoreApplication::translate("CLI", "The address of a folder on a WebDAV server"),
+                QStringLiteral("url")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("user"),
+                QCoreApplication::translate("CLI", "Your name on the server"),
+                QStringLiteral("name")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("password-file"),
+                QCoreApplication::translate("CLI", "A file with the password, that only you can read"),
+                QStringLiteral("file")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("bring-back"),
+                QCoreApplication::translate("CLI", "Get back notebooks that were deleted on one side")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("add-to-library"),
+                QCoreApplication::translate("CLI", "Show notebooks that are new on this device in the launcher")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("allow-http"),
+                QCoreApplication::translate("CLI", "Also send the password without encryption")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("dry-run"),
+                QCoreApplication::translate("CLI", "Only say what would be done")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("verbose"),
+                QCoreApplication::translate("CLI", "Name all notebooks")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("json"),
+                QCoreApplication::translate("CLI", "Output results as JSON")));
+            break;
             
         case Command::Import:
             parser.addPositionalArgument(
@@ -331,6 +381,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  export-snbx     Export notebooks to .snbx packages (portable backup)\n"
             "  import          Import .snbx packages as notebooks\n"
             "  history         List or restore earlier versions of a notebook\n"
+            "  sync            Merge conflict files, and sync with a WebDAV server\n"
             "  (no command)    Launch GUI application\n"
             "\n"
             "GLOBAL OPTIONS:\n"
@@ -526,6 +577,46 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "\n"
             "NOTE: Close SpeedyNote before you restore something. What the notebook has now\n"
             "      stays in the history.\n");
+    } else if (cmd == Command::Sync) {
+        out << QCoreApplication::translate("CLI",
+            "Usage: speedynote sync [OPTIONS] <folder...>\n"
+            "\n"
+            "Bring together notebooks that were changed on several devices.\n"
+            "\n"
+            "Without a server, this merges the conflict files that Syncthing, Nextcloud, Dropbox,\n"
+            "OneDrive and others leave in notebooks, and removes them. With one, it also keeps the\n"
+            "folder and a folder on the server the same.\n"
+            "\n"
+            "ARGUMENTS:\n"
+            "  <folder...>             Folders with notebooks, or single notebooks\n"
+            "\n"
+            "OPTIONS:\n"
+            "  --server <url>          A folder on a WebDAV server\n"
+            "  --user <name>           Your name on the server\n"
+            "  --password-file <file>  A file with the password, that only you can read\n"
+            "  --bring-back            Get back notebooks that were deleted on one side\n"
+            "  --add-to-library        Show notebooks that are new on this device in the launcher\n"
+            "  --allow-http            Also send the password without encryption\n"
+            "  --dry-run               Only say what would be done\n"
+            "  --verbose               Name all notebooks, also those without changes\n"
+            "  --json                  Output results as JSON\n"
+            "  -h, --help              Show this help\n"
+            "\n"
+            "PASSWORD:\n"
+            "  From --password-file, or else from the variable SPEEDYNOTE_SYNC_PASSWORD. Many\n"
+            "  servers let you make an app password just for this: use one if you can.\n"
+            "\n"
+            "EXAMPLES:\n"
+            "  # Merge what Syncthing left\n"
+            "  speedynote sync ~/Notes\n"
+            "\n"
+            "  # Sync with a Nextcloud\n"
+            "  speedynote sync ~/Notes --server https://cloud.example.org/remote.php/dav/files/ann/Notes/ \\\n"
+            "      --user ann --password-file ~/.config/speedynote-password\n"
+            "\n"
+            "NOTE: A notebook that is open in SpeedyNote is left for the next time. Both versions of\n"
+            "      whatever is merged go into the history of the notebook. Notebooks that were deleted\n"
+            "      on one side are never deleted on the other.\n");
     } else {
         // Fallback to parser's help text
         out << parser.helpText();
@@ -608,6 +699,8 @@ int run(QCoreApplication& app, int argc, char* argv[])
             return handleImport(parser);
         case Command::History:
             return handleHistory(parser);
+        case Command::Sync:
+            return handleSync(parser);
         default:
             // Should not reach here - Help/Version/None handled above
             return ExitCode::InvalidArgs;

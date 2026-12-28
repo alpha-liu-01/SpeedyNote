@@ -2428,6 +2428,9 @@ private:
     QStringList m_oldLayerOrder;
     int edgelessLayerIndex(const QString& id) const;
     void tieToEdgelessLayer(const Page& tile, InsertedObject& object, const QJsonObject& json) const;
+    /// Whether another device drew on a layer that was deleted here. Such strokes stay.
+    bool drawnWithoutKnowing(const QString& goneLayer, const Revision& tile) const;
+    int layerBelowGone(QString id) const;
     
     // ===== What stays on this device (see DeviceStore) =====
     QJsonObject viewToJson() const;

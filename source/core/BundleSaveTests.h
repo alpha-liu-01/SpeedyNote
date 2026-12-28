@@ -769,6 +769,8 @@ private:
         QJsonObject page = QJsonDocument::fromJson(leftover.readAll()).object();
         leftover.close();
         page[QLatin1String(Revision::kBy)] = QStringLiteral("another device");
+        const QString at = page[QLatin1String(Revision::kAt)].toString();
+        page[QLatin1String(Revision::kKnown)] = QJsonArray{QJsonArray{QStringLiteral("another device"), at, at}};
         check(leftover.open(QIODevice::WriteOnly) && leftover.write(QJsonDocument(page).toJson()) > 0
                   && leftover.flush() && leftover.setFileTime(QDateTime::currentDateTime().addDays(-1),
                                                               QFileDevice::FileModificationTime), "from there");
