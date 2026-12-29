@@ -82,6 +82,7 @@ private:
         qint64 stamp;
         qreal distance;
         QPointF middle;
+        qreal way = 0.0;  ///< How far the middle has gone up to here: back and forth is not near
     };
     /// As they landed; once the hand moves, the last kMovingMs
     QVector<TwoFingers> m_pinchPath;

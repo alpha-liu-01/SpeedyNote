@@ -413,6 +413,13 @@ private:
         const auto slowly = [](int i) { return QPair(QPointF(200 + i, 300), 110.0 + 0.1 * i); };
         check(zoomOf(twoFingers(400, slowly)) == 1.0, "slowly");
 
+        // Turning back, the hand is where it was a moment ago, and the fingers spread just then
+        const auto back = [](int i) {
+            const int off = std::abs(i - 50);
+            return QPair(QPointF(200 + 4 * off, 300), 115.0 + 40 * qBound(0.0, (i - 38) / 24.0, 1.0));
+        };
+        check(zoomOf(twoFingers(100, back)) == 1.0, "and turning back");
+
         const auto apart = [](int i) { return QPair(QPointF(400, 300), 110.0 + 3 * i); };
         const qreal zoomed = zoomOf(twoFingers(60, apart));
         check(zoomed > 2.0, QStringLiteral("fingers that spread zoom: %1").arg(zoomed));
@@ -579,7 +586,8 @@ private:
             }
             const InputPlayer::Comparison c = InputPlayer::compare(r, InputPlayer::play(r));
             check(c.same(), name + QLatin1String(": ") + c.summary());
-            if (it.fileName() == QLatin1String("04-two-fingers.input")) {
+            if (QStringList{QStringLiteral("04-two-fingers.input"), QStringLiteral("11-two-slow.input"),
+                            QStringLiteral("12-two-above.input")}.contains(it.fileName())) {
                 check(zoomOf(r) == r.startZoom, name + QLatin1String(": was only to move the page"));
             }
         }

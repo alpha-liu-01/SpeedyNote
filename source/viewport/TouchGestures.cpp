@@ -161,7 +161,7 @@ void TouchGestures::pinch(const FingersDown& now)
 
 bool TouchGestures::beginsToZoom(qreal distance, QPointF middle, qint64 stamp)
 {
-    const TwoFingers here{stamp, distance, middle};
+    TwoFingers here{stamp, distance, middle};
     if (!m_handMoves) {
         const TwoFingers& start = m_pinchPath.constFirst();
         const qreal part = stamp - start.stamp < kLandingMs ? kZoomStartsMoving : kZoomStarts;
@@ -177,11 +177,12 @@ bool TouchGestures::beginsToZoom(qreal distance, QPointF middle, qint64 stamp)
         return false;
     }
     // Moving first and then zooming, without lifting the fingers
+    here.way = m_pinchPath.constLast().way + QLineF(m_pinchPath.constLast().middle, middle).length();
     m_pinchPath.removeIf([stamp](const TwoFingers& then) { return stamp - then.stamp > kMovingMs; });
     const bool zooms = std::any_of(m_pinchPath.cbegin(), m_pinchPath.cend(), [&](const TwoFingers& then) {
         const qreal change = std::abs(distance - then.distance);
         return change > std::max(kZoomLeastMoving, kZoomStartsMoving * then.distance)
-               && change > QLineF(then.middle, middle).length();
+               && change > here.way - then.way;
     });
     m_pinchPath.append(here);
     return zooms;
