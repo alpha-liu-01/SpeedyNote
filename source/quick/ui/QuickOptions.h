@@ -34,8 +34,6 @@ class QuickOptions final : public QObject
     Q_PROPERTY(QString drawing READ drawing NOTIFY drawingChanged)
     /// The app may show its folders in a file manager.
     Q_PROPERTY(bool showsFolders READ showsFolders CONSTANT)
-    /// Where new ones go, as the user reads it
-    Q_PROPERTY(QString notebooksFolder READ notebooksFolder CONSTANT)
     /// The canvas crashed on the GPU, and doesn't use it any more.
     Q_PROPERTY(bool gpuGivenUp READ gpuGivenUp NOTIFY drawingChanged)
 
@@ -78,8 +76,6 @@ public:
     QString drawing() const;
     static bool showsFolders();
     Q_INVOKABLE static void showSettingsFolder();
-    static QString notebooksFolder();
-    Q_INVOKABLE static void showNotebooksFolder();
     static bool gpuGivenUp();
     Q_INVOKABLE void tryGpuAgain();
     Q_INVOKABLE static void showWeb();

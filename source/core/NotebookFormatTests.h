@@ -1268,7 +1268,7 @@ private:
     static void library()
     {
         QTemporaryDir dir;
-        const QString path = dir.filePath(QStringLiteral("n.snb"));
+        const QString path = dir.filePath(QStringLiteral("pages 2.snb"));
         const DocPtr doc = makePages(path);
         const QDateTime first = NotebookFile::lastChanged(path);
         QThread::msleep(30);
@@ -1283,7 +1283,7 @@ private:
         for (const NotebookInfo& info : notebooks) {
             if (info.bundlePath == path) {
                 ++found;
-                check(info.documentId == doc->id && info.name == QLatin1String("pages") && !info.isPdfBased
+                check(info.documentId == doc->id && info.name == QLatin1String("pages 2") && !info.isPdfBased
                           && info.lastModified == NotebookFile::lastChanged(path), "a new one");
             } else if (info.bundlePath == old) {
                 ++found;

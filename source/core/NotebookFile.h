@@ -13,6 +13,7 @@
 
 #include <QDateTime>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -70,6 +71,12 @@ QString mainPdfName(const QJsonObject& json);
 /// Says where the PDF is that the notebook was made for, in the file as it is
 /// (@p old: a document.json, which has the absolute path as well).
 void setMainPdf(QJsonObject& raw, bool old, const QString& relativePath, const QString& absolutePath);
+
+/// The colours a user gave the notebook, 1 to 7, in this order. The third is the star of 1.x.
+inline constexpr int kMarks = 7;
+inline constexpr int kStar = 3;
+QList<int> marksOf(const QJsonObject& json);
+void setMarks(QJsonObject& json, const QList<int>& marks);
 
 /// What is different in the main file, of what was there before and still is: the names
 /// of its fields, "<layer id>/name" and so on, the ids of PDFs that are other files, and "layers" and

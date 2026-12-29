@@ -243,6 +243,17 @@ void moved(const QString& notebookId, const QString& from, const QString& to)
     }
 }
 
+bool isGone(const QString& notebookId, const QString& bundlePath)
+{
+    const QString place = cleanPlace(bundlePath);
+    QJsonObject known = readJson(placeFile(folderOfId(notebookId) + QLatin1Char('/') + shortHash(place)));
+    if (known.isEmpty()) {
+        // Never opened here
+        return QFileInfo::exists(QFileInfo(place).path()) && !QFileInfo::exists(place);
+    }
+    return presenceOf(known) == Presence::Gone;
+}
+
 void remove(const QString& notebookId, const QString& bundlePath)
 {
     if (notebookId.isEmpty() || bundlePath.isEmpty()) {

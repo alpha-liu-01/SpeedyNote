@@ -272,7 +272,7 @@ void setupParser(QCommandLineParser& parser, Command cmd)
             parser.addPositionalArgument(
                 QStringLiteral("folder"),
                 QCoreApplication::translate("CLI", "Folders with notebooks, or single notebooks"),
-                QStringLiteral("<folder...>"));
+                QStringLiteral("[folder...]"));
 
             parser.addOption(QCommandLineOption(
                 QStringLiteral("server"),
@@ -292,6 +292,10 @@ void setupParser(QCommandLineParser& parser, Command cmd)
             parser.addOption(QCommandLineOption(
                 QStringLiteral("bring-back"),
                 QCoreApplication::translate("CLI", "Get back notebooks that were deleted on one side")));
+
+            parser.addOption(QCommandLineOption(
+                QStringLiteral("join"),
+                QCoreApplication::translate("CLI", "Bring together a notebook that is there more than once")));
 
             parser.addOption(QCommandLineOption(
                 QStringLiteral("add-to-library"),
@@ -417,12 +421,14 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
     } else if (cmd == Command::ExportPdf) {
         // PDF export help
         out << QCoreApplication::translate("CLI",
-            "Usage: speedynote export-pdf [OPTIONS] <input>... -o <output>\n"
+            "Usage: speedynote export-pdf [OPTIONS] [input]... -o <output>\n"
             "\n"
             "Export notebooks to PDF format.\n"
             "\n"
             "ARGUMENTS:\n"
-            "  <input>...              Notebook paths (.snb folders) or directories\n"
+            "  [input]...              Notebook paths (.snb folders) or directories. A notebook in\n"
+            "                          the notes folder can be named as it is there: Physics/Optics.\n"
+            "                          Without any: all notebooks in the notes folder\n"
             "\n"
             "OUTPUT OPTIONS:\n"
             "  -o, --output <path>     Output file (single) or directory (batch) [required]\n"
@@ -471,12 +477,14 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
     } else if (cmd == Command::ExportSnbx) {
         // SNBX export help
         out << QCoreApplication::translate("CLI",
-            "Usage: speedynote export-snbx [OPTIONS] <input>... -o <output>\n"
+            "Usage: speedynote export-snbx [OPTIONS] [input]... -o <output>\n"
             "\n"
             "Export notebooks to .snbx packages (portable backup format).\n"
             "\n"
             "ARGUMENTS:\n"
-            "  <input>...              Notebook paths (.snb folders) or directories\n"
+            "  [input]...              Notebook paths (.snb folders) or directories. A notebook in\n"
+            "                          the notes folder can be named as it is there: Physics/Optics.\n"
+            "                          Without any: all notebooks in the notes folder\n"
             "\n"
             "OUTPUT OPTIONS:\n"
             "  -o, --output <path>     Output file (single) or directory (batch) [required]\n"
@@ -513,7 +521,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
     } else if (cmd == Command::Import) {
         // Import help
         out << QCoreApplication::translate("CLI",
-            "Usage: speedynote import [OPTIONS] <input>... -d <dest>\n"
+            "Usage: speedynote import [OPTIONS] <input>... [-d <dest>]\n"
             "\n"
             "Import .snbx packages as notebooks.\n"
             "\n"
@@ -521,12 +529,12 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  <input>...              .snbx package files or directories containing them\n"
             "\n"
             "OUTPUT OPTIONS:\n"
-            "  -d, --dest <path>       Destination directory for notebooks [required]\n"
+            "  -d, --dest <path>       Destination directory (default: the notes folder)\n"
             "  --overwrite             Overwrite existing notebooks\n"
             "\n"
             "LIBRARY OPTIONS:\n"
             "  --add-to-library        Add imported notebooks to the launcher timeline\n"
-            "                          (Without this, notebooks won't appear in launcher)\n"
+            "                          (Not needed for what goes into the notes folder)\n"
             "\n"
             "DISCOVERY OPTIONS:\n"
             "  --recursive             Search directories recursively for .snbx files\n"
@@ -540,7 +548,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "\n"
             "EXAMPLES:\n"
             "  # Import packages\n"
-            "  speedynote import ~/Downloads/*.snbx -d ~/Notes/\n"
+            "  speedynote import ~/Downloads/*.snbx\n"
             "\n"
             "  # Import and add to library (shows in launcher)\n"
             "  speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library\n"
@@ -552,7 +560,8 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  speedynote import ~/Backup/*.snbx -d ~/Notes/ --dry-run\n"
             "\n"
             "NOTE: On Android, imported notebooks are automatically added to the library.\n"
-            "      On desktop, use --add-to-library to make them appear in the launcher.\n");
+            "      On desktop, use --add-to-library to make them appear in the launcher if they\n"
+            "      don't go into the notes folder.\n");
     } else if (cmd == Command::History) {
         out << QCoreApplication::translate("CLI",
             "Usage: speedynote history [OPTIONS] <notebook>\n"
@@ -560,7 +569,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "List the earlier versions of a notebook that this device has, or go back to one.\n"
             "\n"
             "ARGUMENTS:\n"
-            "  <notebook>              The notebook (.snb folder)\n"
+            "  <notebook>              The notebook (.snb folder), or its name in the notes folder\n"
             "\n"
             "OPTIONS:\n"
             "  --page <page>           Only this page: its number, or its id if it was deleted\n"
@@ -579,7 +588,7 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "      stays in the history.\n");
     } else if (cmd == Command::Sync) {
         out << QCoreApplication::translate("CLI",
-            "Usage: speedynote sync [OPTIONS] <folder...>\n"
+            "Usage: speedynote sync [OPTIONS] [folder...]\n"
             "\n"
             "Bring together notebooks that were changed on several devices.\n"
             "\n"
@@ -588,13 +597,16 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "folder and a folder on the server the same.\n"
             "\n"
             "ARGUMENTS:\n"
-            "  <folder...>             Folders with notebooks, or single notebooks\n"
+            "  [folder...]             Folders with notebooks, or single notebooks. Without any:\n"
+            "                          the notes folder\n"
             "\n"
             "OPTIONS:\n"
             "  --server <url>          A folder on a WebDAV server\n"
             "  --user <name>           Your name on the server\n"
             "  --password-file <file>  A file with the password, that only you can read\n"
             "  --bring-back            Get back notebooks that were deleted on one side\n"
+            "  --join                  Bring together a notebook that is there more than once,\n"
+            "                          for example because both devices moved it\n"
             "  --add-to-library        Show notebooks that are new on this device in the launcher\n"
             "  --allow-http            Also send the password without encryption\n"
             "  --dry-run               Only say what would be done\n"
@@ -607,7 +619,10 @@ void showHelp(const QCommandLineParser& parser, Command cmd)
             "  servers let you make an app password just for this: use one if you can.\n"
             "\n"
             "EXAMPLES:\n"
-            "  # Merge what Syncthing left\n"
+            "  # Merge what Syncthing left in the notes folder\n"
+            "  speedynote sync\n"
+            "\n"
+            "  # In another one\n"
             "  speedynote sync ~/Notes\n"
             "\n"
             "  # Sync with a Nextcloud\n"

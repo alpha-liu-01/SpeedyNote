@@ -72,8 +72,12 @@ public:
     /// Where @p file is to be read from, also while a save is unfinished.
     static QString currentPath(const QString& bundlePath, const QString& file);
 
+    /// Gets the bytes that were written since the last call, every megabyte. False stops.
+    using Wrote = std::function<bool(qint64 bytes)>;
+
     /// Copies @p source over @p target, in one step where the file system can.
-    static bool copyFile(const QString& source, const QString& target);
+    /// False if it was stopped; then the target is as before.
+    static bool copyFile(const QString& source, const QString& target, const Wrote& wrote = {});
 
     /**
      * @brief Copies the notebook in @p from to the folder @p to.
@@ -82,9 +86,11 @@ public:
      * leftovers. @p from must not have an unfinished save.
      * @param choose Gets each file and returns where to take it from. An empty
      *               text leaves the file out. Without it, all files are copied.
+     * @param wrote Can stop it, also in the middle of a large file. What is there
+     *              then is up to the caller.
      */
     static bool copyFolder(const QString& from, const QString& to,
-                           const std::function<QString(const QString& file)>& choose = {});
+                           const std::function<QString(const QString& file)>& choose = {}, const Wrote& wrote = {});
 
     /// Moves a notebook that isn't open, also to another disk. @p to mustn't exist.
     /// If it fails, the notebook is where it was.

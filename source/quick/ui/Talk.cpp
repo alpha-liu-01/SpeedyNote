@@ -18,16 +18,12 @@ Talk::Talk(QObject* parent)
     : QObject(parent)
 {
     m_forget.setSingleShot(true);
-    connect(&m_forget, &QTimer::timeout, this, [this] {
-        m_told.clear();
-        m_undo = nullptr;
-        emit toldChanged();
-    });
+    connect(&m_forget, &QTimer::timeout, this, &Talk::forget);
 }
 
 // ===== Sheets =====
 
-int Talk::push(const QVariantMap& values, Answered answered)
+int Talk::push(const QVariantMap& values, Answered answered, Check check)
 {
     // Tapped twice
     if (const QString name = QStringLiteral("name");
@@ -35,7 +31,7 @@ int Talk::push(const QVariantMap& values, Answered answered)
         close();
     }
     const int number = ++m_number;
-    m_sheets.push_back({number, values, std::move(answered)});
+    m_sheets.push_back({number, values, std::move(answered), std::move(check)});
     emit sheetOpened(number, values);
     emit sheetChanged();
     return number;
@@ -43,6 +39,7 @@ int Talk::push(const QVariantMap& values, Answered answered)
 
 void Talk::open(const QString& name, const QVariantMap& values)
 {
+    Q_ASSERT(!values.contains(QStringLiteral("name")));  // that is the sheet's
     QVariantMap all = values;
     all.insert(QStringLiteral("name"), name);
     push(all, nullptr);
@@ -84,33 +81,67 @@ void Talk::tell(const QString& title, const QString& text)
     ask(title, text, {QCoreApplication::translate("QPlatformTheme", "OK")}, nullptr);
 }
 
-void Talk::askForText(const QString& title, const QString& text, const QString& value, Answered answered)
+void Talk::askForText(const QString& title, const QString& text, const QString& value, Answered answered, Check check,
+                      bool needed)
 {
     push({{QStringLiteral("name"), QStringLiteral("text")},
           {QStringLiteral("title"), title},
           {QStringLiteral("text"), text},
-          {QStringLiteral("value"), value}},
-         std::move(answered));
+          {QStringLiteral("value"), value},
+          {QStringLiteral("needed"), needed || !value.isEmpty()}},
+         std::move(answered), std::move(check));
+}
+
+QString Talk::wrongWith(const QString& text) const
+{
+    return !m_sheets.empty() && m_sheets.back().check ? m_sheets.back().check(text) : QString();
 }
 
 // ===== Messages =====
 
-void Talk::say(const QString& text, std::function<void()> undo)
+void Talk::say(const QString& text, std::function<void()> undo, std::function<void()> tooLate)
 {
+    const auto before = std::exchange(m_tooLate, std::move(tooLate));
     m_told = text;
+    m_action.clear();
     m_undo = std::move(undo);
     m_forget.start(m_undo ? kUndoMs : kToldMs);
     emit toldChanged();
+    if (before) {
+        before();
+    }
 }
+
+void Talk::offer(const QString& text, const QString& action, std::function<void()> run)
+{
+    say(text, std::move(run));
+    m_action = action;
+    emit toldChanged();
+}
+
+QString Talk::action() const { return m_action.isEmpty() ? tr("Undo") : m_action; }
 
 void Talk::undo()
 {
     const auto back = std::exchange(m_undo, nullptr);
-    m_forget.stop();
-    m_told.clear();
-    emit toldChanged();
+    m_tooLate = nullptr;
+    forget();
     if (back) {
         back();
+    }
+}
+
+void Talk::forget()
+{
+    const auto tooLate = std::exchange(m_tooLate, nullptr);
+    m_forget.stop();
+    m_undo = nullptr;
+    if (!m_told.isEmpty()) {
+        m_told.clear();
+        emit toldChanged();
+    }
+    if (tooLate) {
+        tooLate();
     }
 }
 

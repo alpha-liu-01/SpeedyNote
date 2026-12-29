@@ -153,6 +153,7 @@ Before a notebook is changed by a merge, its files go to the history of this dev
 changed, neither says that it doesn't know the other, and the later version of a page counts. An old backup that is put
 in the place of a notebook and then synced is the latest version, too. What was there before is then only in the history
 of the devices that had it.
+Two copies in different places are safe since beta1: `FolderMerge` knows that they are two.
 
 **Corrected here:** an earlier version of this page said that an object has the time of its last change.
 It hasn't; the lists of its file have that. It also said a conflict makes a second page. Objects are
@@ -201,6 +202,7 @@ folder on a WebDAV server the same. Both are a library in `source/sync/`, for th
 |---|---|
 | `ConflictFiles` | Knows the names that Syncthing, Dropbox, Nextcloud, ownCloud, OneDrive, iCloud and Google give to a second version. Some translate theirs, so what counts is that something follows the id of a page, the place of a tile or `notebook`. |
 | `LocalMerge` | Merges all versions of a notebook that are on the device, in memory, and then changes the notebook once: conflict files, versions in the history that the app wrote over, and one from a server. |
+| `FolderMerge` (beta1) | What sync programs leave of whole notebooks, see below. Then `LocalMerge` for each. |
 | `WebDav` | The requests, several at a time, and when to try again |
 | `ServerSync` | One notebook after the other: look, fetch, merge, send, take note |
 | `NotebookLock` | The app holds it while a notebook is open, `sync` while it merges |
@@ -210,6 +212,27 @@ folder on a WebDAV server the same. Both are a library in `source/sync/`, for th
 - Sorted by name on every device, so that several versions of a page are merged in the same order everywhere.
 - Deleted when what was in them is saved. Those that can't be read, or are of another notebook, stay and are named.
 - Both versions go into the history: "before merge" and "other copy".
+
+**Rules for whole notebooks** (beta1, `FolderMerge`)
+
+A sync program knows files, not notebooks. Since folders are used for order (F11), notebooks are renamed and moved all the time, and
+two devices don't always hear of it in time.
+
+| What happened | What is left | What `sync` does |
+|---|---|---|
+| Both devices made an "Untitled" while offline | One folder with the files of two notebooks, one main file under a conflict name | Two notebooks again. Pages belong to whoever lists them, tiles to whoever has their layers. If nobody says so, they stay. |
+| One renamed or moved a notebook, the other wrote in it | The written pages at the old place, without the rest | They go into the whole one |
+| The same, without a main file, or with one under a conflict name | Pages of nobody | They go to the notebook that lists them. If there is none any more, it is a notebook again. |
+| Both moved it to different places | The same notebook twice, both whole | Nothing, but it says so: this could be a copy that somebody made. `--join` brings them together. |
+| One deleted it, the other wrote in it | What was written, without the other pages | Stays. The rest is with the device that deleted it, for 30 days or in its recycle bin. |
+
+- **Only after ten minutes without a change** in the folder: while files are still arriving, it looks the same.
+- **Afterwards the whole notebook counts as changed**, by its files' times. The other device's deletions may not have arrived yet, and a sync
+  program lets a change win against a deletion.
+- **One device may have written in both halves.** Versions are told apart by device, so the later one would seem to know of the
+  other. For such a merge, what the two don't have in common counts as made by somebody else.
+- Tested with two devices that write, move, rename and delete in the same few notebooks at the same time (`SN_SHARED` in `NotesFolderTests`), then with
+  `sync` on both at once: every stroke has to be there afterwards, and both folders have to be the same.
 
 **Rules for a server**
 

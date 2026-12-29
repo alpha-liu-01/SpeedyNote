@@ -49,6 +49,9 @@ bool saveIndex(const QString& notebookId, const QString& bundlePath, const QByte
 /// The notebook is at another place now.
 void moved(const QString& notebookId, const QString& from, const QString& to);
 
+/// It isn't at its place, and that isn't because a drive isn't connected.
+bool isGone(const QString& notebookId, const QString& bundlePath);
+
 /// Deletes what is kept about the notebook.
 void remove(const QString& notebookId, const QString& bundlePath);
 

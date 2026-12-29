@@ -11,7 +11,9 @@ Menu {
     entries: {
         const all = []
         if (Form.choosable) all.push(Form.layout === "tray" ? { icon: "pen", text: qsTr("Pens at the edge"), key: "layout" } : { icon: "overview", text: qsTr("Tabs and tray"), key: "layout" })
-        if (App.unnamed) all.push({ icon: "rename", text: qsTr("Give it a name"), key: "name" })
+        if (!App.readOnly) all.push({ icon: "rename", text: qsTr("Rename"), key: "name" })
+        if (App.path !== "") all.push({ icon: "move", text: qsTr("Move to folder"), key: "move" })
+        if (App.path !== "" && Shelf.hasFiles) all.push({ icon: "copy", text: qsTr("Save a copy"), key: "copy" })
         if (App.paged && !App.readOnly) all.push({ icon: "add", text: qsTr("Add a page"), key: "page" })
         if (App.canPaste) all.push({ icon: "paper", text: qsTr("Paste"), key: "paste" })
         all.push({ icon: "overview", text: qsTr("Whole width"), key: "width" })
@@ -25,7 +27,9 @@ Menu {
     onChosen: (index, key) => {
         App.panel = ""
         if (key === "layout") App.run("view.pens_at_edge")
-        else if (key === "name") App.giveName()
+        else if (key === "name") App.run("file.rename")
+        else if (key === "move") App.run("file.move")
+        else if (key === "copy") App.run("file.save_as")
         else if (key === "page") App.run("document.add_page")
         else if (key === "paste") App.run("edit.paste")
         else if (key === "width") App.run("zoom.fit_width")

@@ -18,9 +18,15 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QSet>
 
 #include <algorithm>
+#include <optional>
+#include <tuple>
 
 namespace {
 
@@ -88,30 +94,195 @@ void Chain::start(const Copy& mine, const Earlier& earlier)
     m_earlier = earlier;
 }
 
-Result::Error Chain::add(const Copy& theirs)
+namespace {
+
+// Another device in name, for as long as two copies are merged that one device has written
+const QString kApart = QStringLiteral("apart:");
+
+/// Calls @p change for each object with a time and a device: what was deleted, changed.
+template <typename Change>
+QJsonValue withStamps(const QJsonValue& value, const Change& change)
 {
+    if (value.isArray()) {
+        QJsonArray array = value.toArray();
+        for (qsizetype i = 0; i < array.size(); ++i) {
+            array[i] = withStamps(array.at(i), change);
+        }
+        return array;
+    }
+    if (!value.isObject()) {
+        return value;
+    }
+    QJsonObject object = value.toObject();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        if (it.value().isArray() || it.value().isObject()) {
+            it.value() = withStamps(it.value(), change);
+        }
+    }
+    if (object.contains(QLatin1String("by")) && object.contains(QLatin1String("at"))) {
+        ChangeStamp stamp{object.value(QLatin1String("by")).toString(), object.value(QLatin1String("at")).toString()};
+        change(stamp);
+        object[QLatin1String("by")] = stamp.by;
+    }
+    return object;
+}
+
+void sortRows(QList<Revision::Row>& rows)
+{
+    std::sort(rows.begin(), rows.end(), [](const Revision::Row& a, const Revision::Row& b) {
+        return std::tie(a.from, a.by, a.to) < std::tie(b.from, b.by, b.to);
+    });
+}
+
+/// "Theirs" as if another device had made what both copies don't have in common.
+/// Nothing if no device has written in both.
+std::optional<Revision> asOfAnother(const Revision& mine, const Revision& theirs, QHash<QString, QString>& since)
+{
+    Revision other = theirs;
+    other.known.clear();
+    for (const Revision::Row& row : theirs.known) {
+        const bool both = std::any_of(mine.known.cbegin(), mine.known.cend(), [&row](const Revision::Row& r) {
+            return r.by == row.by && r.to != row.to && r.from <= row.to && row.from <= r.to;
+        });
+        if (!both || row.from == row.to) {
+            other.known.append(row);
+            continue;
+        }
+        // Only its beginning is sure to be the same
+        other.known.append({row.by, row.from, row.from});
+        other.known.append({kApart + row.by, row.to, row.to});
+        since.insert(row.by, row.from);
+    }
+    if (since.isEmpty()) {
+        return {};
+    }
+    sortRows(other.known);
+    if (since.contains(other.by) && other.at > since.value(other.by) && !(theirs.stamp() == mine.stamp())) {
+        other.by = kApart + other.by;
+    }
+    return other;
+}
+
+QByteArray toApart(const QString& file, const QByteArray& mine, const QByteArray& theirs)
+{
+    QHash<QString, QString> since;
+    if (file.endsWith(QLatin1String(".md"))) {
+        MarkdownNote note = MarkdownNote::fromData(QString(), theirs);
+        const auto other = asOfAnother(MarkdownNote::fromData(QString(), mine).revision, note.revision, since);
+        if (!other) {
+            return theirs;
+        }
+        note.revision = *other;
+        return note.toData();
+    }
+    QJsonObject json = QJsonDocument::fromJson(theirs).object();
+    const QJsonObject own = QJsonDocument::fromJson(mine).object();
+    const auto other = asOfAnother(Revision::read(own), Revision::read(json), since);
+    if (!other) {
+        return theirs;
+    }
+    QSet<QString> common;
+    withStamps(own, [&common](ChangeStamp& stamp) { common.insert(stamp.by + stamp.at); });
+    json = withStamps(json, [&](ChangeStamp& stamp) {
+        if (since.contains(stamp.by) && stamp.at > since.value(stamp.by) && !common.contains(stamp.by + stamp.at)) {
+            stamp.by = kApart + stamp.by;
+        }
+    }).toObject();
+    other->write(json);
+    return QJsonDocument(json).toJson(QJsonDocument::Compact);
+}
+
+Revision fromApart(Revision revision)
+{
+    const auto real = [](QString& by) {
+        if (by.startsWith(kApart)) {
+            by = by.mid(kApart.size());
+        }
+    };
+    real(revision.by);
+    for (Revision::Row& row : revision.known) {
+        real(row.by);
+    }
+    revision.known = Revision::united(revision.known);
+    sortRows(revision.known);
+    return revision;
+}
+
+QByteArray fromApart(const QString& file, const QByteArray& data)
+{
+    if (!data.contains(kApart.toUtf8())) {
+        return data;
+    }
+    if (file.endsWith(QLatin1String(".md"))) {
+        MarkdownNote note = MarkdownNote::fromData(QString(), data);
+        note.revision = fromApart(note.revision);
+        return note.toData();
+    }
+    QJsonObject json = withStamps(QJsonDocument::fromJson(data).object(), [](ChangeStamp& stamp) {
+        if (stamp.by.startsWith(kApart)) {
+            stamp.by = stamp.by.mid(kApart.size());
+        }
+    }).toObject();
+    fromApart(Revision::read(json)).write(json);
+    return file == kMain ? NotebookFile::toData(json) : QJsonDocument(json).toJson(QJsonDocument::Compact);
+}
+
+} // namespace
+
+/// In a file that is there as long as the chain is. Empty if there is no space.
+QString Chain::keep(const QByteArray& data)
+{
+    if (!m_made) {
+        m_made = std::make_unique<QTemporaryDir>();
+    }
+    const QString path = m_made->filePath(QString::number(m_count++));
+    return m_made->isValid() && writeFile(path, data) ? path : QString();
+}
+
+Result::Error Chain::add(const Copy& given, bool apart)
+{
+    Copy theirs = given;
+    QHash<QString, QString> original;  // of files that were written for this only
+    for (auto it = theirs.files.begin(); apart && it != theirs.files.end(); ++it) {
+        const QString& file = it.key();
+        const QString ours = m_now.files.value(file);
+        if (ours.isEmpty() || ours == it.value() || file.endsWith(QLatin1String(".ocr.json"))
+            || !(file.endsWith(QLatin1String(".json")) || file.endsWith(QLatin1String(".md")))) {
+            continue;
+        }
+        const QByteArray data = readFile(it.value()).value_or(QByteArray());
+        const QByteArray other = toApart(file, readFile(ours).value_or(QByteArray()), data);
+        if (other != data) {
+            const QString path = keep(other);
+            if (path.isEmpty()) {
+                return Result::Error::NoSpace;
+            }
+            original.insert(path, it.value());
+            it.value() = path;
+        }
+    }
+    const auto real = [&original](const QString& path) { return original.value(path, path); };
+
     const Result result = merge(m_now, theirs, m_earlier);
     if (!result.ok()) {
         return result.error;
     }
-    if (!result.write.isEmpty() && !m_made) {
-        m_made = std::make_unique<QTemporaryDir>();
-    }
     QMap<QString, QString> others;
     Copy next = m_now;
     for (auto it = result.write.cbegin(); it != result.write.cend(); ++it) {
-        const QString path = m_made->filePath(QString::number(m_count++));
-        if (!m_made->isValid() || !writeFile(path, it.value())) {
+        const QByteArray data = apart ? fromApart(it.key(), it.value()) : it.value();
+        const QString path = keep(data);
+        if (path.isEmpty()) {
             return Result::Error::NoSpace;
         }
-        const QString other = theirs.files.value(it.key());
-        if (!other.isEmpty() && other != m_now.files.value(it.key()) && readFile(other) != it.value()) {
+        const QString other = real(theirs.files.value(it.key()));
+        if (!other.isEmpty() && other != m_now.files.value(it.key()) && readFile(other) != data) {
             others.insert(it.key(), other);
         }
         next.files[it.key()] = path;
     }
     for (auto it = result.copy.cbegin(); it != result.copy.cend(); ++it) {
-        next.files[it.key()] = it.value();
+        next.files[it.key()] = real(it.value());
     }
     for (const QString& file : result.remove) {
         next.files.remove(file);
@@ -122,6 +293,9 @@ Result::Error Chain::add(const Copy& theirs)
     }
 
     m_justDamaged = result.report.damaged;
+    for (QString& path : m_justDamaged) {
+        path = real(path);
+    }
     m_report.add(result.report);
     return Result::Error::None;
 }
@@ -343,9 +517,9 @@ bool LocalMerge::addConflicts()
     return addAll(conflicts.versions, true) && fromHistoryToMerge(fromHistory) && addAll(fromHistory, false);
 }
 
-bool LocalMerge::add(const Merge::Copy& theirs)
+bool LocalMerge::add(const Merge::Copy& theirs, bool apart)
 {
-    const Merge::Result::Error error = m_chain.add(theirs);
+    const Merge::Result::Error error = m_chain.add(theirs, apart);
     switch (error) {
     case Merge::Result::Error::None: return true;
     case Merge::Result::Error::OldFormat:

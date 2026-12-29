@@ -9,6 +9,7 @@
 
 #include "../core/NotebookHistory.h"
 
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPixmap>
@@ -28,6 +29,11 @@ QPixmap page(Document& document, int index, int width, qreal dpr);
 /// A square part of a canvas, @p extent document units wide. If there is nothing, that
 /// around the first tile.
 QPixmap canvas(Document& document, QPointF center, qreal extent, int width, qreal dpr);
+
+/// The first page, or a canvas around where the user was, of a notebook that nobody has
+/// opened. For a background thread: it only reads the notebook, and of its pages just the
+/// one. Null if it can't be read.
+QImage ofUnopened(const QString& bundlePath, int width, qreal dpr);
 
 /// A notebook as it was at a point of its history.
 class Version {

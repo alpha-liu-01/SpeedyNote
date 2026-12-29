@@ -31,7 +31,8 @@ namespace BatchOps {
 QString generateOutputPath(const QString& inputPath,
                            const QString& outputDir,
                            const QString& extension,
-                           bool autoRename = true)
+                           bool autoRename,
+                           const QSet<QString>& written)
 {
     // Extract bundle name from input path
     QFileInfo inputInfo(inputPath);
@@ -57,8 +58,11 @@ QString generateOutputPath(const QString& inputPath,
     // Generate base path
     QString basePath = outDir + bundleName + ext;
     
-    // If not auto-renaming or file doesn't exist, return the base path
-    if (!autoRename || !QFile::exists(basePath)) {
+    // One from another folder with the same name isn't replaced in any case
+    const auto isTaken = [&](const QString& path) {
+        return written.contains(path.toLower()) || (autoRename && QFile::exists(path));
+    };
+    if (!isTaken(basePath)) {
         return basePath;
     }
     
@@ -68,7 +72,7 @@ QString generateOutputPath(const QString& inputPath,
     do {
         uniquePath = outDir + bundleName + QString(" (%1)").arg(counter) + ext;
         counter++;
-    } while (QFile::exists(uniquePath));
+    } while (isTaken(uniquePath));
     
     return uniquePath;
 }
@@ -174,6 +178,7 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
     };
     
     // Process each bundle
+    QSet<QString> written;
     for (int i = 0; i < total && !stopped; ++i) {
         const QString& bundlePath = bundlePaths.at(i);
         FileResult fr;
@@ -200,7 +205,8 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         if (singleFileMode) {
             outputPath = options.outputPath;
         } else {
-            outputPath = generateOutputPath(bundlePath, outputDir, ".snbx", !options.overwrite);
+            outputPath = generateOutputPath(bundlePath, outputDir, ".snbx", !options.overwrite, written);
+            written.insert(outputPath.toLower());
         }
         fr.outputPath = outputPath;
         
@@ -359,6 +365,7 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
     };
     
     // Process each bundle
+    QSet<QString> written;
     for (int i = 0; i < total && !stopped; ++i) {
         const QString& bundlePath = bundlePaths.at(i);
         FileResult fr;
@@ -385,7 +392,8 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         if (singleFileMode) {
             outputPath = options.outputPath;
         } else {
-            outputPath = generateOutputPath(bundlePath, outputDir, ".pdf", !options.overwrite);
+            outputPath = generateOutputPath(bundlePath, outputDir, ".pdf", !options.overwrite, written);
+            written.insert(outputPath.toLower());
         }
         fr.outputPath = outputPath;
         

@@ -12,6 +12,8 @@
 // The extracted notebook can be loaded by DocumentManager.
 // ============================================================================
 
+#include "../core/NotebookLibrary.h"
+
 #include <QString>
 #include <QObject>
 
@@ -46,7 +48,7 @@ public:
      * 
      * Extracts the ZIP file to the destination directory:
      * - Finds the .snb folder inside the ZIP
-     * - Handles name conflicts via auto-rename (e.g., "Notebook (1).snb")
+     * - Handles name conflicts via auto-rename (e.g., "Notebook 2.snb")
      * - Extracts embedded PDF if present
      * 
      * After extraction, the notebook can be loaded via DocumentManager.
@@ -57,11 +59,14 @@ public:
      * @return ImportResult with success status and extracted paths
      */
     static ImportResult importPackage(const QString& snbxPath, const QString& destDir);
+    /// @p known: the notebooks that are here already. One with the same identity that is still
+    /// there gives the new one another. For threads, which must not ask NotebookLibrary.
+    static ImportResult importPackage(const QString& snbxPath, const QString& destDir, const QList<NotebookInfo>& known);
     
     /**
      * @brief Generate a unique name if a notebook with the same name exists.
      * 
-     * If "Notebook.snb" exists, returns "Notebook (1).snb", etc.
+     * If "Notebook.snb" exists, returns "Notebook 2.snb", etc. (PlaceNames).
      * 
      * @param baseName Base notebook folder name (e.g., "MyNotebook.snb")
      * @param destDir Directory to check for conflicts

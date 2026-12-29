@@ -32,7 +32,8 @@ FocusScope {
         color: "black"
         opacity: frame.open ? 0.32 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.calm } }
-        TapHandler { enabled: frame.onTop; onTapped: Talk.close() }
+        // A tap on the sheet itself comes here, too, if nothing there wants it
+        TapHandler { enabled: frame.onTop; onTapped: point => { if (!body.contains(body.mapFromItem(null, point.scenePosition))) Talk.close() } }
         WheelHandler {}
     }
     Surface {

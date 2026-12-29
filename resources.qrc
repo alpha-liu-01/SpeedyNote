@@ -165,6 +165,7 @@
     <file>resources/translations/app_zh.qm</file>
     <file>resources/translations/app_es.qm</file>
     <file>resources/translations/app_fr.qm</file>
+    <file>resources/translations/app_en.qm</file>
     <file>resources/translations/app_de.qm</file>
     <file>resources/translations/app_pt.qm</file>
     <file>resources/styles/buttons.qss</file>

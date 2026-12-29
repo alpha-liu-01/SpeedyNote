@@ -10,6 +10,9 @@
 #include "../ui/NotebookPreview.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
 
 namespace {
 
@@ -85,6 +88,14 @@ QPixmap Notebooks::preview(Document& notebook, qreal dpr)
                                        kPreviewWidth, dpr);
     }
     return notebook.pageCount() > 0 ? NotebookPreview::page(notebook, 0, kPreviewWidth, dpr) : QPixmap();
+}
+
+bool Notebooks::makePreview(const QString& bundlePath, const QString& file)
+{
+    const QImage picture = NotebookPreview::ofUnopened(bundlePath, kPreviewWidth, kPreviewMostDpr);
+    QSaveFile out(file);
+    return !picture.isNull() && QDir().mkpath(QFileInfo(file).path()) && out.open(QIODevice::WriteOnly)
+        && picture.save(&out, "PNG") && out.commit();
 }
 
 QString Notebooks::problemText(Document::SaveProblem problem)

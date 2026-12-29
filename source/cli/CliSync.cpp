@@ -1,8 +1,11 @@
 #include "CliHandler.h"
+#include "CliPlaces.h"
 #include "CliSignal.h"
 
 #include "../batch/BundleDiscovery.h"
 #include "../core/NotebookLibrary.h"
+#include "../library/NotesFolders.h"
+#include "../sync/FolderMerge.h"
 #include "../sync/LocalMerge.h"
 #include "../sync/ServerSync.h"
 
@@ -140,6 +143,9 @@ QString toText(const SyncResult& result, bool dryRun)
     count(result.fetched, tr("files fetched: %1"));
     count(result.sent, dryRun ? tr("files to send: %1") : tr("files sent: %1"));
     count(result.deletedThere, dryRun ? tr("files to delete on the server: %1") : tr("files deleted on the server: %1"));
+    if (!result.message.isEmpty()) {
+        did.prepend(result.message);
+    }
     return did.isEmpty() ? tr("done") : did.join(QStringLiteral(", "));
 }
 
@@ -183,14 +189,27 @@ int handleSync(const QCommandLineParser& parser)
     QStringList inputs;
     const QStringList arguments = parser.positionalArguments();
     for (const QString& argument : arguments) {
-        const QString path = QDir::cleanPath(QDir::current().absoluteFilePath(argument));
+        const QString path = placeOf(argument);
         if (!QFileInfo(path).isDir()) {
             return fail(tr("There is no folder %1").arg(argument), ExitCode::InvalidArgs);
         }
         inputs.append(path);
     }
     if (inputs.isEmpty()) {
-        return fail(tr("A folder with notebooks is needed. Use 'speedynote sync --help' for usage."), ExitCode::InvalidArgs);
+        // The notes folder of the launcher. The first one, with a server: that is one folder.
+        inputs = parser.value(QStringLiteral("server")).isEmpty() ? notesFolders() : QStringList{NotesFolders::main()};
+        if (!inputs.isEmpty() && !QFileInfo(inputs.first()).isDir()) {
+            if (dryRun || !QDir().mkpath(inputs.first())) {
+                return fail(tr("There is no folder %1").arg(inputs.first()), ExitCode::InvalidArgs);
+            }
+        }
+        if (inputs.isEmpty()) {
+            return fail(tr("There is no folder %1").arg(NotesFolders::main()), ExitCode::InvalidArgs);
+        }
+        if (!json) {
+            out << tr("Folder: %1").arg(inputs.join(QStringLiteral(", "))) << "\n";
+            out.flush();
+        }
     }
 
     int good = 0;
@@ -272,30 +291,31 @@ int handleSync(const QCommandLineParser& parser)
                 return fail(tr("--%1 only makes sense with --server.").arg(QLatin1String(option)), ExitCode::InvalidArgs);
             }
         }
-        QStringList notebooks;
-        for (const QString& input : std::as_const(inputs)) {
-            if (BatchOps::isValidBundle(input)) {
-                notebooks.append(input);
-                continue;
-            }
-            const QStringList found = BatchOps::discoverBundles(input, {true, false});
-            for (const QString& notebook : found) {
-                // What sync programs keep for themselves, like .stversions
-                if (!(QLatin1Char('/') + QDir(input).relativeFilePath(notebook)).contains(QLatin1String("/."))) {
-                    notebooks.append(notebook);
-                }
-            }
-        }
-        notebooks.removeDuplicates();
-        for (const QString& notebook : std::as_const(notebooks)) {
+        const QList<QStringList> twice = FolderMerge::run(inputs, {dryRun, parser.isSet(QStringLiteral("join"))}, [&](const SyncResult& result) {
             if (wasCancelled()) {
-                return finish(tr("Cancelled."), {}, ExitCode::Cancelled);
+                return false;
             }
-            report(LocalMerge::run(notebook, dryRun));
+            report(result);
+            return true;
+        });
+        if (wasCancelled()) {
+            return finish(tr("Cancelled."), {}, ExitCode::Cancelled);
         }
-        return finish(QString(), {}, codeOf());
+        QStringList notes;
+        for (const QStringList& paths : twice) {
+            QStringList names;
+            for (const QString& path : paths) {
+                names << base.relativeFilePath(path);
+            }
+            notes << tr("The same notebook is there more than once: %1. Bring them together with --join, or leave it if it is a copy you made.")
+                         .arg(names.join(QStringLiteral(", ")));
+        }
+        return finish(QString(), notes, codeOf());
     }
 
+    if (parser.isSet(QStringLiteral("join"))) {
+        return fail(tr("--join only works without --server."), ExitCode::InvalidArgs);
+    }
     if (inputs.size() != 1) {
         return fail(tr("With a server, there can only be one folder."), ExitCode::InvalidArgs);
     }

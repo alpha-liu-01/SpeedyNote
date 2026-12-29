@@ -28,6 +28,8 @@ bool invertsImages(const Document* notebook);
 
 /// For the launcher: the first page, or the part of a canvas where the user was.
 QPixmap preview(Document& notebook, qreal dpr);
+/// The same of one that nobody has opened, into a PNG file. For a background thread.
+bool makePreview(const QString& bundlePath, const QString& file);
 
 /// For the user. Empty if there is no problem.
 QString problemText(Document::SaveProblem problem);

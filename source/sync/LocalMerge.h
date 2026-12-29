@@ -33,7 +33,11 @@ class Chain {
 public:
     void start(const Copy& mine, const Earlier& earlier);
     /// Error::None if it could be merged. If not, it is as before.
-    Result::Error add(const Copy& theirs);
+    /// @p apart: they were in different places on the same device, so one device may have
+    /// written in both. Versions are told apart by device (Revision::known): without
+    /// this, the later one would seem to know of the other, and what it hasn't got would
+    /// seem to be deleted.
+    Result::Error add(const Copy& theirs, bool apart = false);
 
     /// The notebook as it is by now.
     const Copy& now() const { return m_now; }
@@ -44,6 +48,8 @@ public:
     const QStringList& justDamaged() const { return m_justDamaged; }
 
 private:
+    QString keep(const QByteArray& data);
+
     Copy m_first;
     Copy m_now;
     Earlier m_earlier;
@@ -120,7 +126,7 @@ public:
     /// What is on this device. Called once, after open().
     bool addConflicts();
     /// From elsewhere.
-    bool add(const Merge::Copy& theirs);
+    bool add(const Merge::Copy& theirs, bool apart = false);
     bool save();
 
     State state() const { return m_state; }

@@ -282,6 +282,9 @@ public:
     /// Books in Japanese or Chinese: the next page is to the left. In the notebook.
     bool rightToLeft = false;
     
+    /// Colours, see NotebookFile::marksOf(). In the old format only the launcher's list keeps them.
+    QList<int> marks;
+    
     // ===== Constructors & Rule of Five =====
     
     /**
@@ -525,6 +528,13 @@ public:
      * @param path Path to the .snb directory.
      */
     void setBundlePath(const QString& path);
+    // It is moved while it is open. Before that: closes the files of its PDFs until somebody
+    // wants to see them again. After setBundlePath(): these PDFs went along (from, to).
+    void closePdfs();
+    void pdfsMoved(const QHash<QString, QString>& places);
+    /// The app has made the copy of this PDF that is next to the notebook: it goes along when
+    /// that is deleted (DocumentManager::copiedPdfs). Kept on this device.
+    void noteCopiedPdf(const QString& path);
     
     /**
      * @brief Get the bundle path.
@@ -880,6 +890,13 @@ public:
 
     /// Changes the name of a notebook that is not open. Its folder keeps its own.
     static bool rename(const QString& path, const QString& name);
+    
+    /// Where the PDFs are that it uses, by their id: writes the way there from its folder. The
+    /// notebook isn't open, and keeps its format. True also if there was nothing to change.
+    static bool setPdfPlaces(const QString& path, const QHash<QString, QString>& pdfs);
+    /// The colours the user gave it, see marks. False for a notebook in the old format, which
+    /// has no place for them.
+    static bool setMarks(const QString& path, const QList<int>& marks);
     
     /**
      * @brief Peek at a bundle's document ID without fully loading it.

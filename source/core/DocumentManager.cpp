@@ -17,6 +17,8 @@
 #include "Document.h"
 #include "DocumentSession.h"
 #include "NotebookLibrary.h"
+#include "../library/NotesFolders.h"
+#include "../library/PlaceNames.h"
 #include "../sharing/NotebookImporter.h"
 
 #include <utility>
@@ -25,11 +27,13 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QStandardPaths>
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QDebug>
+#include <QtConcurrent>
 
 #include <algorithm>
 
@@ -46,6 +50,7 @@ DocumentManager::DocumentManager(QObject* parent)
     : QObject(parent)
 {
     m_autoSave = new AutoSave(this);
+    m_copying.setMaxThreadCount(1);
     loadRecentFromSettings();
 }
 
@@ -54,6 +59,7 @@ DocumentManager::~DocumentManager()
     while (!m_documents.isEmpty()) {
         remove(m_documents.last());
     }
+    finishCopying();
     IndexWork::finish();
 }
 
@@ -105,6 +111,7 @@ Document* DocumentManager::createDocument(const QString& name)
     }
     
     Document* doc = add(std::move(docPtr));  // it has no path yet
+    m_fresh.insert(doc);
     
     emit documentCreated(doc);
     return doc;
@@ -124,6 +131,7 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
     }
     
     Document* doc = add(std::move(docPtr));  // it has no path yet
+    m_fresh.insert(doc);
     
     // Without a folder, tiles can't leave memory. Autosave gives it one soon enough.
     if (!AutoSave::isOn()) {
@@ -166,6 +174,7 @@ Document* DocumentManager::loadDocument(const QString& path, QString* error)
         }
         
         Document* doc = add(std::move(docPtr));  // it has no path yet
+        m_fresh.insert(doc);
         
         addToRecent(path);
         emit documentLoaded(doc);
@@ -244,6 +253,13 @@ Document* DocumentManager::loadDocument(const QString& path, QString* error)
             
             Document* doc = add(std::move(docPtr), path);
             
+            // It may have been renamed in a file manager, and have marks that only the list
+            // knows. Both go into the notebook when it is saved for another reason.
+            doc->name = PlaceNames::shown(doc->name, path);
+            if (const NotebookInfo* known = NotebookLibrary::instance()->find(path); known && known->marksHere) {
+                doc->marks = known->marks;
+            }
+            
             // Copies for 1.x are not among the user's notebooks
             if (doc->readOnly() != Document::ReadOnly::OldCopy) {
                 addToRecent(path);
@@ -277,6 +293,11 @@ bool DocumentManager::saveDocument(Document* doc)
 
 bool DocumentManager::saveInPlace(Document* doc)
 {
+    if (doc && m_newPlace && isOnlyTemporary(doc)) {
+        // It had a folder only for its tiles
+        const QString folder = newFolder();
+        return doSave(doc, folder.isEmpty() ? placeFor(doc) : PlaceNames::freePath(folder, doc->name));
+    }
     return doc && doSave(doc, placeFor(doc));
 }
 
@@ -332,7 +353,7 @@ void DocumentManager::remove(Document* doc)
     const QString path = documentPath(doc);
     const QString id = doc->id;
     // One that never was saved, or in which nothing is, needs no place
-    const bool leavesNothing = isInUnnamedFolder(path)
+    const bool leavesNothing = (isInUnnamedFolder(path) || (m_fresh.contains(doc) && !path.isEmpty()))
         && ((m_discarded.contains(doc) && isOnlyTemporary(doc)) || doc->isBlank() || !NotebookFile::exists(path));
     
     // Model-based cleanup is safe only when it matches persisted JSON. If the
@@ -354,10 +375,11 @@ void DocumentManager::remove(Document* doc)
     m_inLibrary.remove(doc);
     m_discarded.remove(doc);
     m_onlyTemporary.remove(doc);
+    m_fresh.remove(doc);
     m_sessions.take(doc)->close();
     m_locks.remove(doc);
     if (leavesNothing) {
-        removeUnnamed(id, path);
+        removeFolder(id, path);
     }
 }
 
@@ -580,6 +602,9 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
     }
     NotebookLibrary::instance()->addToRecent(bundlePath);
     m_inLibrary.insert(doc);
+    if (m_newPlace && isFresh(doc)) {
+        copyPdfOf(doc);
+    }
     
     emit documentSaved(doc);
     if (upgrading) {
@@ -635,7 +660,11 @@ bool DocumentManager::isUnnamed(Document* doc) const
 
 QString DocumentManager::freeName(const QString& name) const
 {
-    const auto isUsed = [this](const QString& candidate) {
+    const QString folder = m_newPlace ? newFolder() : QString();
+    const auto isUsed = [&](const QString& candidate) {
+        if (!folder.isEmpty() && !PlaceNames::existing(folder, PlaceNames::toFile(candidate) + QStringLiteral(".snb")).isEmpty()) {
+            return true;
+        }
         return QFileInfo::exists(unnamedFolder() + QLatin1Char('/') + candidate + QStringLiteral(".snb"))
             || std::any_of(m_documents.cbegin(), m_documents.cend(),
                            [&](const Document* doc) { return doc->name == candidate; });
@@ -650,6 +679,14 @@ QString DocumentManager::freeName(const QString& name) const
 QString DocumentManager::placeFor(Document* doc)
 {
     if (const QString path = documentPath(doc); !path.isEmpty()) {
+        return path;
+    }
+    if (const QString folder = m_newPlace && !isOnlyTemporary(doc) ? newFolder() : QString(); !folder.isEmpty()) {
+        const QString name = !PlaceNames::toFile(doc->name).isEmpty() ? doc->name
+            : doc->isEdgeless() ? tr("Untitled Canvas") : tr("Untitled");
+        const QString path = PlaceNames::freePath(folder, name, QStringLiteral(".snb"), m_documentPaths.values());
+        doc->name = PlaceNames::shown(name, path);
+        setPath(doc, path);
         return path;
     }
     QString name = doc->name;
@@ -695,11 +732,175 @@ QString DocumentManager::unnamedNotebookOf(const QString& pdfPath)
     return found;
 }
 
-void DocumentManager::removeUnnamed(const QString& notebookId, const QString& bundlePath)
+// ============================================================================
+// New notebooks in a folder of the user's
+// ============================================================================
+
+QString DocumentManager::newFolder() const
 {
-    if (!isInUnnamedFolder(bundlePath)) {
+    const QString folder = m_newPlace ? m_newPlace() : QString();
+    // A folder that has gone (a USB stick) isn't made again under the same name
+    return !folder.isEmpty() && (folder == NotesFolders::usual() ? QDir().mkpath(folder) : QFileInfo(folder).isDir())
+            && QFileInfo(folder).isWritable()
+        ? folder : QString();
+}
+
+void DocumentManager::setName(Document* doc, const QString& name)
+{
+    m_fresh.remove(doc);
+    if (doc->name != name) {
+        doc->name = name;
+        if (!doc->isOldFormat() || hasUnsavedChanges(doc)) {
+            doc->markModified();
+        }
+    }
+}
+
+QString DocumentManager::notebookOf(const QString& pdfPath)
+{
+    const QString pdf = QDir::cleanPath(QFileInfo(pdfPath).absoluteFilePath());
+    const QString hash = Document::computePdfHash(pdf);
+    const NotebookInfo* found = nullptr;
+    const QList<NotebookInfo>& notebooks = NotebookLibrary::instance()->all();
+    for (const NotebookInfo& notebook : notebooks) {
+        if (notebook.isPdfBased && !notebook.away
+            && (notebook.pdfs.contains(pdf) || (!hash.isEmpty() && notebook.pdfHash == hash))
+            && (!found || notebook.when() > found->when()) && NotebookFile::exists(notebook.bundlePath)) {
+            found = &notebook;
+        }
+    }
+    return found ? found->bundlePath : QString();
+}
+
+bool DocumentManager::aboutToMove(Document* doc)
+{
+    doc->finishSaving();
+    if (hasUnsavedChanges(doc) && !doc->isReadOnly() && !saveInPlace(doc)) {
+        return false;
+    }
+    doc->closePdfs();
+    return true;
+}
+
+void DocumentManager::moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs)
+{
+    m_recentPaths.removeAll(documentPath(doc));
+    addToRecent(to);
+    setPath(doc, to);
+    doc->setBundlePath(to);
+    doc->pdfsMoved(pdfs);
+    emit documentSaved(doc);  // it is somewhere else, for everybody who cares
+}
+
+/// A PDF in Downloads is gone as soon as somebody tidies up there, and sync only takes what is
+/// in the folder. So a new notebook gets its own copy (#381).
+void DocumentManager::copyPdfOf(Document* doc)
+{
+    const QString pdf = QDir::cleanPath(doc->pdfPath());
+    const QString bundle = documentPath(doc);
+    if (doc->pdfPath().isEmpty() || !QFileInfo(pdf).isFile() || !NotesFolders::rootOf(pdf).isEmpty()
+        || NotesFolders::rootOf(bundle).isEmpty() || m_beingCopied.contains(bundle)) {
         return;
     }
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    return;  // the picker has made one already
+#else
+    const auto isIn = [&pdf](const QString& folder) { return !folder.isEmpty() && NotesFolders::isInside(pdf, folder); };
+    const bool passing = isIn(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))
+        || isIn(QDir::tempPath()) || isIn(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+        || isIn(QStringLiteral("/tmp")) || isIn(QStringLiteral("/run/user"));  // what a sandbox is lent
+    if (!passing && !Settings::get(Option::copyPdfs)) {
+        return;
+    }
+    m_beingCopied.append(bundle);
+    m_copying.start([this, id = doc->id, bundle, pdf] {
+        const QFileInfo file(pdf);
+        const QString folder = QFileInfo(bundle).path();
+        const QString suffix = QLatin1Char('.') + file.suffix();
+        const QString part = folder + QStringLiteral("/.") + PlaceNames::toFile(file.completeBaseName()) + suffix + QStringLiteral(".part");
+        QString copy;
+        if (BundleSave::copyFile(pdf, part)) {
+            copy = PlaceNames::freePath(folder, file.completeBaseName(), suffix);
+            if (!QFile::rename(part, copy)) {
+                QFile::remove(part);
+                copy.clear();
+            }
+        }
+        QMetaObject::invokeMethod(this, [=, this] { pdfCopied(id, bundle, pdf, copy); }, Qt::QueuedConnection);
+    });
+#endif
+}
+
+void DocumentManager::pdfCopied(const QString& notebookId, const QString& bundlePath, const QString& from, const QString& to)
+{
+    m_beingCopied.removeAll(bundlePath);
+    if (to.isEmpty()) {
+        qWarning() << "DocumentManager: no copy of" << from << "next to" << bundlePath;
+        return;
+    }
+    const auto open = std::find_if(m_documents.cbegin(), m_documents.cend(), [&](const Document* doc) { return doc->id == notebookId; });
+    if (open != m_documents.cend()) {
+        (*open)->closePdfs();
+        (*open)->pdfsMoved({{from, to}});
+        (*open)->noteCopiedPdf(to);
+        return;
+    }
+    // It was closed meanwhile, or even moved
+    const NotebookLibrary& library = *NotebookLibrary::instance();
+    const auto known = std::find_if(library.all().cbegin(), library.all().cend(), [&](const NotebookInfo& book) { return book.documentId == notebookId; });
+    const QString place = known != library.all().cend() ? known->bundlePath : bundlePath;
+    if (!NotebookFile::exists(place)) {
+        QFile::remove(to);  // nothing was written on it
+        return;
+    }
+    QJsonObject view = DeviceStore::view(notebookId, place);
+    QJsonObject paths = view.value(QStringLiteral("pdf_paths")).toObject();
+    QHash<QString, QString> places;
+    QJsonArray copied = view.value(QStringLiteral("copied_pdfs")).toArray();
+    for (auto it = paths.begin(); it != paths.end(); ++it) {
+        if (QDir::cleanPath(it.value().toString()) == from) {
+            it.value() = to;
+            places.insert(it.key(), to);
+            copied.append(it.key());
+        }
+    }
+    view[QStringLiteral("pdf_paths")] = paths;
+    view[QStringLiteral("copied_pdfs")] = copied;
+    DeviceStore::saveView(notebookId, place, view);
+    Document::setPdfPlaces(place, places);
+}
+
+QStringList DocumentManager::copiedPdfs(const QString& notebookId, const QString& bundlePath)
+{
+    const QJsonObject view = DeviceStore::view(notebookId, bundlePath);
+    const QJsonObject paths = view.value(QStringLiteral("pdf_paths")).toObject();
+    QStringList pdfs;
+    for (const auto& id : view.value(QStringLiteral("copied_pdfs")).toArray()) {
+        const QString pdf = QDir::cleanPath(paths.value(id.toString()).toString());
+        if (QFileInfo(pdf).isFile() && QFileInfo(pdf).path() == QFileInfo(bundlePath).path()) {
+            pdfs += pdf;
+        }
+    }
+    return pdfs;
+}
+
+void DocumentManager::finishCopying()
+{
+    if (!m_beingCopied.isEmpty()) {
+        m_copying.waitForDone();
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+    }
+}
+
+void DocumentManager::removeUnnamed(const QString& notebookId, const QString& bundlePath)
+{
+    if (isInUnnamedFolder(bundlePath)) {
+        removeFolder(notebookId, bundlePath);
+    }
+}
+
+void DocumentManager::removeFolder(const QString& notebookId, const QString& bundlePath)
+{
     IndexWork::stop(bundlePath);
     if (!notebookId.isEmpty()) {
         NotebookLibrary* library = NotebookLibrary::instance();
@@ -763,6 +964,9 @@ void DocumentManager::noteAutoSaved(Document* doc, bool upgraded)
     if (!m_inLibrary.contains(doc)) {
         m_inLibrary.insert(doc);
         NotebookLibrary::instance()->addToRecent(documentPath(doc));
+        if (m_newPlace && isFresh(doc)) {
+            copyPdfOf(doc);
+        }
     }
     emit documentAutoSaved(doc);
     if (upgraded) {
@@ -794,6 +998,10 @@ int DocumentManager::saveAll()
             if (m_askingAboutUpgrade) {
                 continue;  // the copy is being made right now
             }
+        }
+        if (m_newPlace && isOnlyTemporary(doc)) {
+            savedCount += saveInPlace(doc) ? 1 : 0;
+            continue;
         }
         doc->setTemporary(false);
         if (!doc->saveBundle(placeFor(doc))) {

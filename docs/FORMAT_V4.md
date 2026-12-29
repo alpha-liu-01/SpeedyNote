@@ -82,6 +82,7 @@ change the same file. That is also why nothing in here may depend on when the la
 | `pdfs` | PDFs used as background, see below |
 | `default_background` | For new pages: `type` (`none`, `pdf`, `custom`, `grid`, `lines`), `color`, `grid_color`, `grid_spacing`, `line_spacing`, `page_width`, `page_height` |
 | `deleted` | What was deleted, see [Changes](#changes) |
+| `marks` | Colours the user gave it, `[1, 3]`: 1 red, 2 orange, 3 yellow (the star of older versions), 4 green, 5 blue, 6 purple, 7 grey. Missing: none. What they stand for is up to each device. |
 | `right_to_left` | `true` if the next page is to the left of the one before, as in Japanese books. Missing otherwise. How the pages are arranged (in a column, in a row, one at a time) belongs to the device and isn't in the notebook. |
 | `ocr_…`, `pdf_invert_…` | Settings of this notebook. Missing means: as set in the app. |
 | `assets` | See rule 4 |

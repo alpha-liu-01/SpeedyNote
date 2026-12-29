@@ -22,6 +22,12 @@
 #else
 #include <cstdio>
 #endif
+#if defined(Q_OS_DARWIN)
+#include <sys/clonefile.h>
+#elif defined(Q_OS_LINUX)
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#endif
 
 namespace {
 
@@ -90,9 +96,31 @@ QJsonObject readNote(const QString& bundle)
     return QJsonDocument::fromJson(note.readAll()).object();
 }
 
+/// Without copying a byte, where the file system can (btrfs, XFS, APFS). @p target mustn't exist.
+bool clone(const QString& source, const QString& target)
+{
+#if defined(Q_OS_DARWIN)
+    return ::clonefile(QFile::encodeName(source).constData(), QFile::encodeName(target).constData(), 0) == 0;
+#elif defined(Q_OS_LINUX) && defined(FICLONE)
+    QFile in(source), out(target);
+    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        return false;
+    }
+    if (::ioctl(out.handle(), FICLONE, in.handle()) == 0) {
+        return true;
+    }
+    out.remove();
+    return false;
+#else
+    Q_UNUSED(source)
+    Q_UNUSED(target)
+    return false;
+#endif
+}
+
 } // namespace
 
-bool BundleSave::copyFile(const QString& source, const QString& target)
+bool BundleSave::copyFile(const QString& source, const QString& target, const Wrote& wrote)
 {
     QFile in(source);
     BundleFile out(target);
@@ -103,7 +131,7 @@ bool BundleSave::copyFile(const QString& source, const QString& target)
     constexpr qint64 kChunk = 1024 * 1024;
     while (!in.atEnd()) {
         const QByteArray chunk = in.read(kChunk);
-        if (chunk.isEmpty() || !writeInPieces(out, chunk)) {
+        if (chunk.isEmpty() || !writeInPieces(out, chunk) || (wrote && !wrote(chunk.size()))) {
             out.cancelWriting();
             return false;
         }
@@ -112,11 +140,12 @@ bool BundleSave::copyFile(const QString& source, const QString& target)
 }
 
 bool BundleSave::copyFolder(const QString& from, const QString& to,
-                            const std::function<QString(const QString& file)>& choose)
+                            const std::function<QString(const QString& file)>& choose, const Wrote& wrote)
 {
     if (!QDir().mkpath(to)) {
         return false;
     }
+    constexpr qint64 kLarge = 4 * 1024 * 1024;
     const QDir folder(from);
     QDirIterator it(from, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
     while (it.hasNext()) {
@@ -129,7 +158,26 @@ bool BundleSave::copyFolder(const QString& from, const QString& to,
             continue;
         }
         const QString target = to + QLatin1Char('/') + file;
-        if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(source, target)) {
+        bool done = QDir().mkpath(QFileInfo(target).absolutePath());
+        bool stopped = false;
+        // The system copies a file as a whole: nobody could stop it, nor see how far it is
+        if (const qint64 size = QFileInfo(source).size(); done && wrote && size > kLarge && !QFileInfo::exists(target)) {
+            if (clone(source, target)) {
+                stopped = !wrote(size);
+            } else {
+                done = copyFile(source, target, [&](qint64 bytes) {
+                    stopped = !wrote(bytes);
+                    return !stopped;
+                });
+            }
+        } else {
+            done = done && QFile::copy(source, target);
+            stopped = done && wrote && !wrote(size);
+        }
+        if (stopped) {
+            return false;
+        }
+        if (!done) {
             qWarning() << "Cannot copy" << source << "to" << target;
             return false;
         }

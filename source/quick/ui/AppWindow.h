@@ -20,6 +20,7 @@
 // ============================================================================
 
 #include "../../core/NotebookUpgrade.h"
+#include "../../library/NotebookMover.h"
 
 #include <QObject>
 #include <QPointer>
@@ -39,6 +40,7 @@ class Document;
 class DocumentManager;
 class DocumentViewport;
 class LibraryModel;
+class Shelf;
 class QQmlEngine;
 class QQuickItem;
 class QuickTheme;
@@ -81,7 +83,9 @@ class AppWindow final : public QObject
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY changed)
     Q_PROPERTY(bool readOnly READ isReadOnly NOTIFY changed)
-    Q_PROPERTY(bool unnamed READ isUnnamed NOTIFY changed)
+    /// Its folder. Empty: it has none yet, as nothing has been written in it.
+    Q_PROPERTY(QString path READ path NOTIFY changed)
+    Q_PROPERTY(QString name READ name NOTIFY tabsChanged)
     /// Something the user should know about it. Empty: nothing.
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
     /// Around the selected strokes, in the window. Empty: none are.
@@ -142,6 +146,7 @@ public:
     Q_INVOKABLE void newNotebook(bool edgeless);
     Q_INVOKABLE void openPdf();
     Q_INVOKABLE void closeTab(int index);
+    /// Of the one in use
     Q_INVOKABLE void giveName();
     QStringList tabs() const;
     int tab() const { return m_current; }
@@ -159,7 +164,8 @@ public:
     bool canRedo() const;
     bool canPaste() const;
     bool isReadOnly() const;
-    bool isUnnamed() const;
+    QString path() const;
+    QString name() const;
     QString notice() const;
     QRectF selection() const { return m_selection; }
     bool isWriting() const;
@@ -176,6 +182,30 @@ public:
     Q_INVOKABLE void chooseFromMenu(int index);
 
     Q_INVOKABLE void useOldUi();
+
+    // ===== For Shelf: notebooks that are open (AppWindowShelf.cpp) =====
+
+    /// In a tab, and not only as its name
+    bool isLoaded(const QString& path) const;
+    /// Saves those of them that are open. @p then only if all could be.
+    void saveTabs(const QStringList& paths, std::function<void()> then);
+    /// Those of them that are open are saved and closed. @p then only if the user agrees to all.
+    void closeTabs(const QStringList& paths, std::function<void()> then);
+    /// Saved and closed, but their tabs stay. They are opened again when somebody looks.
+    void parkTabs(const QStringList& paths, std::function<void()> then);
+    /// On the same disk only, at once.
+    NotebookMover::Result moveOpen(NotebookMover::Move move);
+    /// Nothing holds its files any more, until hasMoved(). False: it can't be saved.
+    bool aboutToMove(const QString& path);
+    /// @p to: the same as before if it wasn't moved
+    void hasMoved(const QString& path, const QString& to, const QHash<QString, QString>& pdfs = {});
+    /// Tabs that are only names: they lead to the new place.
+    void tabsMoved(const QHash<QString, QString>& places);
+    /// False if it isn't open
+    bool setMarks(const QString& path, const QList<int>& marks);
+    bool isQuitting() const { return m_quitting; }
+    /// Lets the user choose a name and a folder, or only a name where the app has the folder.
+    void askForPlace(const QString& title, const QString& name, std::function<void(const QString& path)> then);
 
 signals:
     void pageChanged();
@@ -199,6 +229,7 @@ protected:
 private:
     friend class AppWindowTests;
     friend class AppShellTests;
+    friend class LauncherTests;
 
     struct Open {
         QString path;                  ///< Until it is loaded, and what it is called
@@ -219,6 +250,13 @@ private:
     void show(int index);
     void applyLook(CanvasItem& canvas);
     void drop(int index);
+    /// Its canvas and its notebook, without the tab
+    void release(Open& open);
+    int indexOfPath(const QString& path) const;
+    /// Somebody else has moved it.
+    void follow(const QString& from, const QString& to);
+    /// @p again: a PDF that was written on before, but in another notebook now
+    void openNotebook(const QString& path, bool again);
     void finish(Document* notebook);
     void keepSession();
     void setCover(const QString& name);
@@ -232,8 +270,6 @@ private:
     void saveFailed(Document* notebook, Closed then);
     void stay();
     void closeNext(size_t index, std::shared_ptr<QSet<Document*>> lost, std::function<void()> then);
-    /// Lets the user choose a name and a folder, or only a name where the app has the folder.
-    void askForPlace(const QString& title, const QString& name, std::function<void(const QString& path)> then);
     void saveAs(Document* notebook, const QString& path, std::function<void()> then = nullptr);
     void keepOldCopy(Document* notebook);
     /// If saving it only waits for the copy for 1.x: does @p then afterwards.
@@ -257,12 +293,15 @@ private:
     QuickTheme* m_theme;
     QuickTools* m_tools;
     LibraryModel* m_library;
+    Shelf* m_shelf;
     QuickOptions* m_options;
     QPointer<QQuickItem> m_root;
     QPointer<QQuickItem> m_canvases;  ///< Has the canvases in it; from QML
     std::vector<Open> m_open;
     int m_current = -1;
+    QString m_newPlace;           ///< The folder for new notebooks, as it was when the last one was made
     bool m_atNotebook = false;
+    bool m_watching = false;      ///< Folders are looked at every few seconds
     bool m_closing = false;
     bool m_quitting = false;      ///< What is closed now was open
     bool m_asksToClose = false;   ///< One question about a notebook that is to be closed at a time

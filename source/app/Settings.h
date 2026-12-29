@@ -247,6 +247,13 @@ inline const Declared<bool> ocrCjkGridMode(QStringLiteral("ocrCjkGridMode"), fal
 
 // ----- Notebooks -----
 inline const Declared<bool> autoSave(QStringLiteral("autosave/on"), true);
+inline const Setting<QStringList> notesFolders{QStringLiteral("notes/folders")};  // see NotesFolders; empty: the usual one
+inline const Declared<bool> copyPdfs(QStringLiteral("notes/copyPdfs"), true);  // next to a new notebook
+inline const Setting<QStringList> markNames{QStringLiteral("notes/markNames")};  // seven; empty: the colour's
+inline const Setting<QString> librarySort{QStringLiteral("library/sort"), QStringLiteral("date")};  // date, name
+inline const Setting<bool> libraryAsList{QStringLiteral("library/asList"), false};
+inline const Setting<QStringList> libraryOpenFolders{QStringLiteral("library/openFolders")};
+inline const Setting<bool> offeredToMove{QStringLiteral("notes/offeredToMove"), false};
 
 // ----- What the app remembers by itself -----
 inline const Setting<QStringList> lastOpenTabs{QStringLiteral("session/lastOpenTabs")};

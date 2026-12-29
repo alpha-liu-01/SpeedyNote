@@ -8,6 +8,7 @@
 
 #include "AppWindow.h"
 
+#include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../QuickWindow.h"
@@ -219,6 +220,8 @@ void AppWindow::quit()
         m_closing = true;
         m_window->hide();
         Settings::remove(Option::openingTabs);
+        m_documents->finishCopying();
+        m_shelf->finish();
         NotebookLibrary::instance()->save();
         QCoreApplication::quit();
     });
@@ -296,12 +299,21 @@ void AppWindow::saveAs(Document* notebook, const QString& path, std::function<vo
 
 void AppWindow::giveName()
 {
-    if (!current()) {
+    if (!current() || current()->notebook->isReadOnly()) {
         return;
     }
-    Document* notebook = current()->notebook;
-    askForPlace(tr("Name of the notebook"), notebook->displayName(),
-                [this, notebook](const QString& path) { saveAs(notebook, path); });
+    if (const QString where = path(); !where.isEmpty()) {
+        m_shelf->rename(where);
+        return;
+    }
+    // It gets a folder as soon as something is in it
+    m_talk->askForText(tr("Name of the notebook"), QString(), current()->notebook->displayName(),
+                       [this, notebook = current()->notebook](int button, const QString& text) {
+                           if (button >= 0 && indexOf(notebook) >= 0) {
+                               m_documents->setName(notebook, text.trimmed());
+                               emit tabsChanged();
+                           }
+                       });
 }
 
 // ============================================================================

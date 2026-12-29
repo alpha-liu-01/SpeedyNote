@@ -14,6 +14,7 @@
 class AppShellTests {
     using Q = QuickHostTests;
     using Stage = AppWindowTests::Stage;
+    friend class LauncherTests;
 
 public:
     static bool runAllTests()
@@ -533,6 +534,12 @@ private:
             check(stage.app.tabs().size() == 3, "and opened again");
             stage.app.openNotebook(paths[1]);
             check(stage.app.tabs().size() == 3 && stage.app.tab() == 0, "none is opened twice");
+            QQuickItem* second = find(stage, "tab1");
+            Q::touch(stage, second->mapToScene(QPointF(40, second->height() / 2)));
+            Q::pump(300);
+            check(stage.app.tabs().size() == 3 && stage.app.tab() == 1, "a finger changes the tab, and closes none");
+            stage.app.setTab(0);
+            Q::pump(300);
             stage.app.showLauncher();
             stage.app.keepSession();
         });

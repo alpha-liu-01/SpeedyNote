@@ -1,139 +1,70 @@
+// ============================================================================
+// PdfPickerAndroid - Implementation
+// ============================================================================
+
 #include "PdfPickerAndroid.h"
 
 #ifdef Q_OS_ANDROID
 
-#include <QDir>
-#include <QEventLoop>
-#include <QTimer>
-#include <QStandardPaths>
-#include <QDebug>
-#include <QJniObject>
-#include <QJniEnvironment>
 #include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QJniEnvironment>
+#include <QJniObject>
+#include <QStandardPaths>
+
 #include <jni.h>
 
-// ============================================================================
-// Android PDF File Picker (shared utility)
-// ============================================================================
-// Uses PdfFileHelper.java to pick PDFs with proper SAF permission handling.
-// The Java code copies the file to local storage while permission is valid,
-// then calls back to C++ with the local file path.
-//
-// Originally in MainWindow.cpp (BUG-A003), moved here for reuse by:
-// - MainWindow::openPdfDocument()
-// - PdfSourcesDialog source recovery and page import
-// ============================================================================
+#include <utility>
 
 namespace {
-    // Static variables for async file picker result
-    // Only one picker can be active at a time
-    static QString s_pickedPdfPath;
-    static bool s_pdfPickerCancelled = false;
-    static QEventLoop* s_pdfPickerLoop = nullptr;
-    static bool s_pickerActive = false;  // Reentrancy guard
+
+/// Who asked last. Qt's thread only. Somebody who asked before has turned away from the picker.
+PdfPickerAndroid::Picked s_done;
+
+/// From Android's thread. Nothing was chosen if @p path is empty.
+void answer(const QString& path)
+{
+    QMetaObject::invokeMethod(qApp, [path] {
+        const PdfPickerAndroid::Picked done = std::exchange(s_done, nullptr);
+        if (done && !path.isEmpty()) {
+            done(path);
+        }
+    }, Qt::QueuedConnection);
 }
 
-// JNI callback: Called from Java when a PDF file is successfully picked and copied
+} // namespace
+
+// From PdfFileHelper.java, which has copied the file while it was allowed to read it
 extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_PdfFileHelper_onPdfFilePicked(JNIEnv *env, jclass /*clazz*/, jstring localPath)
+Java_org_speedynote_app_PdfFileHelper_onPdfFilePicked(JNIEnv*, jclass, jstring path)
 {
-    const char* pathChars = env->GetStringUTFChars(localPath, nullptr);
-    s_pickedPdfPath = QString::fromUtf8(pathChars);
-    env->ReleaseStringUTFChars(localPath, pathChars);
-    
-    s_pdfPickerCancelled = false;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "PdfPickerAndroid: PDF picked -" << s_pickedPdfPath;
-#endif
-    
-    if (s_pdfPickerLoop) {
-        s_pdfPickerLoop->quit();
-    }
+    answer(QJniObject(path).toString());
 }
 
-// JNI callback: Called from Java when PDF picking is cancelled or fails
 extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_PdfFileHelper_onPdfPickCancelled(JNIEnv * /*env*/, jclass /*clazz*/)
+Java_org_speedynote_app_PdfFileHelper_onPdfPickCancelled(JNIEnv*, jclass)
 {
-    s_pickedPdfPath.clear();
-    s_pdfPickerCancelled = true;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "PdfPickerAndroid: PDF pick cancelled";
-#endif
-    
-    if (s_pdfPickerLoop) {
-        s_pdfPickerLoop->quit();
-    }
+    answer(QString());
 }
 
-namespace PdfPickerAndroid {
-
-QString pickPdfFile()
+void PdfPickerAndroid::pickPdfFile(const Picked& done)
 {
-    // Default destination: app-private /pdfs/ directory
-    QString destDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/pdfs";
-    return pickPdfFile(destDir);
-}
-
-QString pickPdfFile(const QString& destDir)
-{
-    // Reentrancy guard - only one picker can be active at a time
-    if (s_pickerActive) {
-        qWarning() << "PdfPickerAndroid::pickPdfFile: Picker already active, ignoring request";
-        return QString();
-    }
-    s_pickerActive = true;
-    
-    // Reset state
-    s_pickedPdfPath.clear();
-    s_pdfPickerCancelled = false;
-    
-    // Ensure destination directory exists
-    QDir().mkpath(destDir);
-    
-    // Get the Activity
-    QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/pdfs");
+    QDir().mkpath(folder);
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
     if (!activity.isValid()) {
-        qWarning() << "PdfPickerAndroid::pickPdfFile: Failed to get Android context";
-        s_pickerActive = false;
-        return QString();
+        qWarning() << "PdfPickerAndroid: no activity";
+        return;
     }
-    
-    // Call Java helper to open the file picker
-    QJniObject destDirJni = QJniObject::fromString(destDir);
-    QJniObject::callStaticMethod<void>(
-        "org/speedynote/app/PdfFileHelper",
-        "pickPdfFile",
-        "(Landroid/app/Activity;Ljava/lang/String;)V",
-        activity.object(),
-        destDirJni.object<jstring>());
-    
-    QJniEnvironment env;
-    if (env.checkAndClearExceptions()) {
-        qWarning() << "PdfPickerAndroid::pickPdfFile: Exception calling pickPdfFile";
-        s_pickerActive = false;
-        return QString();
+    s_done = done;
+    QJniObject::callStaticMethod<void>("org/speedynote/app/PdfFileHelper", "pickPdfFile",
+                                       "(Landroid/app/Activity;Ljava/lang/String;)V", activity.object(),
+                                       QJniObject::fromString(folder).object<jstring>());
+    if (QJniEnvironment().checkAndClearExceptions()) {
+        qWarning() << "PdfPickerAndroid: the picker can't be opened";
+        s_done = nullptr;
     }
-    
-    // Wait for the callback using a local event loop
-    QEventLoop loop;
-    s_pdfPickerLoop = &loop;
-    
-    // Timeout after 2 minutes (user should have picked a file by then)
-    QTimer::singleShot(120000, &loop, &QEventLoop::quit);
-    
-    loop.exec();
-    s_pdfPickerLoop = nullptr;
-    s_pickerActive = false;
-    
-    if (s_pdfPickerCancelled || s_pickedPdfPath.isEmpty()) {
-        return QString();
-    }
-    
-    return s_pickedPdfPath;
 }
-
-} // namespace PdfPickerAndroid
 
 #endif // Q_OS_ANDROID
-

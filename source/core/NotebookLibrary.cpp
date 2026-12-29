@@ -1,5 +1,6 @@
 #include "NotebookLibrary.h"
 #include "NotebookFile.h"
+#include "../library/PlaceNames.h"
 
 #include <QStandardPaths>
 #include <QDir>
@@ -8,7 +9,18 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QFileInfo>
+#include <QSaveFile>
+#include <QThreadPool>
+#include <QtConcurrent>
 #include <algorithm>
+
+/// Writes the list, one time after the other
+static QThreadPool& writer()
+{
+    static QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    return pool;
+}
 
 // Static singleton instance
 NotebookLibrary* NotebookLibrary::s_instance = nullptr;
@@ -29,7 +41,12 @@ NotebookLibrary::NotebookLibrary(QObject* parent)
     
     // Set up debounced save timer
     m_saveTimer.setSingleShot(true);
-    connect(&m_saveTimer, &QTimer::timeout, this, &NotebookLibrary::save);
+    connect(&m_saveTimer, &QTimer::timeout, this, [this] {
+        // With thousands of notebooks this takes a while
+        writer().start([path = m_libraryFilePath, books = m_notebooks, starred = m_starredFolderOrder, recent = m_recentFolders] {
+            write(path, toData(books, starred, recent));
+        });
+    });
     
     // Load existing library data
     load();
@@ -46,6 +63,168 @@ NotebookLibrary* NotebookLibrary::instance()
         s_instance = new NotebookLibrary();
     }
     return s_instance;
+}
+
+// === For the new UI ===
+
+/// The star of the old UI, and of 1.x, is the third mark. Nobody has told the notebook.
+static void putStarIntoMarks(NotebookInfo& book)
+{
+    if (book.isStarred != book.marks.contains(NotebookFile::kStar)) {
+        if (book.isStarred) {
+            book.marks.append(NotebookFile::kStar);
+            std::sort(book.marks.begin(), book.marks.end());
+        } else {
+            book.marks.removeAll(NotebookFile::kStar);
+        }
+        book.marksHere = true;
+    }
+}
+
+QString NotebookLibrary::stampOf(const QString& bundlePath)
+{
+    for (const char* name : {NotebookFile::kName, NotebookFile::kOldName}) {
+        const QFileInfo file(bundlePath + QLatin1Char('/') + QLatin1String(name));
+        if (file.exists()) {
+            return QString::number(file.lastModified().toMSecsSinceEpoch(), 36) + QLatin1Char('.')
+                + QString::number(file.size(), 36);
+        }
+    }
+    return {};
+}
+
+bool NotebookLibrary::describe(NotebookInfo& nb)
+{
+    const QString stamp = stampOf(nb.bundlePath);
+    const NotebookFile::Contents contents = NotebookFile::read(nb.bundlePath);
+    if (!contents.ok()) {
+        qWarning() << "NotebookLibrary: Cannot read" << nb.bundlePath << contents.error;
+        return false;
+    }
+    nb.name = PlaceNames::shown(contents.name(), nb.bundlePath);
+    nb.documentId = contents.id();
+    nb.lastModified = NotebookFile::lastChanged(nb.bundlePath);
+    nb.isEdgeless = contents.isEdgeless();
+    nb.pages = nb.isEdgeless ? 0 : int(contents.json.value(QLatin1String("pages")).toArray().size());
+    nb.pdfFileName = NotebookFile::mainPdfName(contents.json);
+    nb.isPdfBased = !nb.pdfFileName.isEmpty();
+    nb.pdfs = NotebookFile::pdfPaths(nb.bundlePath, contents);
+    nb.pdfHash.clear();
+    const QJsonArray pdfs = contents.json.value(QLatin1String("pdfs")).toArray();
+    for (const auto& pdf : pdfs) {
+        if (pdf.toObject().value(QLatin1String("primary")).toBool()) {
+            nb.pdfHash = pdf.toObject().value(QLatin1String("hash")).toString();
+        }
+    }
+    nb.stamp = stamp;
+    if (const QList<int> marks = NotebookFile::marksOf(contents.json);
+        !nb.marksHere || contents.json.contains(QLatin1String("marks"))) {
+        // A star from before isn't in the notebook until that is saved
+        nb.marks = marks;
+        nb.marksHere = false;
+    }
+    nb.isStarred = nb.marks.contains(NotebookFile::kStar);
+    if (!nb.isStarred) {
+        nb.starredFolder.clear();
+    }
+    return true;
+}
+
+void NotebookLibrary::take(const QList<NotebookInfo>& books, const QStringList& gone, const QSet<QString>& away,
+                           const QHash<QString, QString>& moved)
+{
+    if (books.isEmpty() && gone.isEmpty() && away.isEmpty() && moved.isEmpty()) {
+        return;
+    }
+    QHash<QString, qsizetype> places;
+    places.reserve(m_notebooks.size());
+    for (qsizetype i = 0; i < m_notebooks.size(); ++i) {
+        places.insert(m_notebooks[i].bundlePath, i);
+    }
+    bool changed = !gone.isEmpty() || !moved.isEmpty();
+    for (const QString& path : away) {
+        if (const auto it = places.constFind(path); it != places.cend() && !m_notebooks[*it].away) {
+            m_notebooks[*it].away = true;
+            changed = true;
+        }
+    }
+    QHash<QString, NotebookInfo> before;  // of those that somebody else has moved, by their new path
+    for (auto it = moved.cbegin(); it != moved.cend(); ++it) {
+        if (const auto place = places.constFind(it.key()); place != places.cend()) {
+            before.insert(it.value(), m_notebooks[*place]);
+        }
+    }
+    for (NotebookInfo book : books) {
+        const auto place = places.constFind(book.bundlePath);
+        if (const auto was = before.constFind(book.bundlePath); was != before.cend() && place == places.cend()) {
+            book.lastAccessed = was->lastAccessed;
+            book.starredFolder = was->starredFolder;
+            if (was->marksHere) {
+                book.marks = was->marks;
+                book.marksHere = true;
+                book.isStarred = was->isStarred;
+            }
+        }
+        if (place == places.cend()) {
+            places.insert(book.bundlePath, m_notebooks.size());
+            m_notebooks.append(book);
+        } else {
+            // Meanwhile it may have been opened, or got a mark
+            NotebookInfo& now = m_notebooks[*place];
+            if (book.lastAccessed < now.lastAccessed) {
+                book.lastAccessed = now.lastAccessed;
+            }
+            if (now.marksHere) {
+                book.marks = now.marks;
+                book.marksHere = true;
+                book.isStarred = now.isStarred;
+            }
+            now = book;
+        }
+        changed = true;
+    }
+    QSet<QString> without(gone.cbegin(), gone.cend());
+    for (auto it = moved.cbegin(); it != moved.cend(); ++it) {
+        without.insert(it.key());
+    }
+    m_notebooks.removeIf([&](const NotebookInfo& book) { return without.contains(book.bundlePath); });
+    if (changed) {
+        markDirty();
+    }
+}
+
+void NotebookLibrary::changeSeveral(const QHash<QString, QString>& moved, const QStringList& removed, const QList<NotebookInfo>& added)
+{
+    const QSet<QString> without(removed.cbegin(), removed.cend());
+    m_notebooks.removeIf([&](const NotebookInfo& book) { return without.contains(book.bundlePath); });
+    for (NotebookInfo& book : m_notebooks) {
+        if (const auto it = moved.constFind(book.bundlePath); it != moved.cend()) {
+            book.name = PlaceNames::shown(book.name, it.value());
+            book.bundlePath = it.value();
+            book.stamp.clear();  // the next look reads the rest again
+        }
+    }
+    for (const NotebookInfo& book : added) {
+        if (!findNotebook(book.bundlePath)) {
+            m_notebooks.append(book);
+        }
+    }
+    markDirty();
+}
+
+void NotebookLibrary::setMarks(const QStringList& bundlePaths, const std::function<void(NotebookInfo&)>& change)
+{
+    for (const QString& path : bundlePaths) {
+        if (NotebookInfo* book = findNotebook(path)) {
+            change(*book);
+            std::sort(book->marks.begin(), book->marks.end());
+            book->isStarred = book->marks.contains(NotebookFile::kStar);
+            if (!book->isStarred) {
+                book->starredFolder.clear();
+            }
+        }
+    }
+    markDirty();
 }
 
 // === Recent Management ===
@@ -68,28 +247,22 @@ void NotebookLibrary::addToRecent(const QString& bundlePath)
         // Update lastAccessed and refresh metadata
         existing->lastAccessed = QDateTime::currentDateTime();
         
+        if (existing->stamp != stampOf(bundlePath)) {
+            describe(*existing);
+        }
         existing->lastModified = NotebookFile::lastChanged(bundlePath);
+        existing->away = false;
         
         markDirty();
         return;
     }
     
-    const NotebookFile::Contents contents = NotebookFile::read(bundlePath);
-    if (!contents.ok()) {
-        qWarning() << "NotebookLibrary: Cannot read" << bundlePath << contents.error;
-        return;
-    }
-    
-    // Create new NotebookInfo
     NotebookInfo nb;
     nb.bundlePath = bundlePath;
-    nb.name = contents.name();
-    nb.documentId = contents.id();
+    if (!describe(nb)) {
+        return;
+    }
     nb.lastAccessed = QDateTime::currentDateTime();
-    nb.lastModified = NotebookFile::lastChanged(bundlePath);
-    nb.isEdgeless = contents.isEdgeless();
-    nb.pdfFileName = NotebookFile::mainPdfName(contents.json);
-    nb.isPdfBased = !nb.pdfFileName.isEmpty();
     
     // Add to list
     m_notebooks.append(nb);
@@ -119,17 +292,9 @@ bool NotebookLibrary::updateBundlePath(const QString& oldPath, const QString& ne
 
     notebook->bundlePath = newPath;
 
-    // Refresh only rename-dependent metadata. Library state that is not stored
-    // in the notebook (star/folder/access history) and stable document
-    // identity remain attached to the existing NotebookInfo.
-    const NotebookFile::Contents contents = NotebookFile::read(newPath);
-    if (contents.ok()) {
-        notebook->name = contents.name();
-    } else {
-        qWarning() << "NotebookLibrary: Cannot read" << newPath << contents.error;
-    }
-
-    notebook->lastModified = NotebookFile::lastChanged(newPath);
+    // Library state that is not stored in the notebook (star/folder/access history) and
+    // stable document identity remain attached to the existing NotebookInfo.
+    describe(*notebook);
     markDirty();
     return true;
 }
@@ -193,6 +358,7 @@ void NotebookLibrary::setStarred(const QString& bundlePath, bool starred)
     }
     
     nb->isStarred = starred;
+    putStarIntoMarks(*nb);
     
     // Clear folder assignment when unstarring
     if (!starred) {
@@ -212,6 +378,7 @@ void NotebookLibrary::setStarredFolder(const QString& bundlePath, const QString&
     // Auto-star if assigning to a folder
     if (!folder.isEmpty() && !nb->isStarred) {
         nb->isStarred = true;
+        putStarIntoMarks(*nb);
     }
     
     // Validate folder exists (unless unfiled)
@@ -278,6 +445,7 @@ void NotebookLibrary::starNotebooks(const QStringList& bundlePaths)
         NotebookInfo* nb = findNotebook(path);
         if (nb && !nb->isStarred) {
             nb->isStarred = true;
+            putStarIntoMarks(*nb);
             anyChanged = true;
         }
     }
@@ -299,6 +467,7 @@ void NotebookLibrary::unstarNotebooks(const QStringList& bundlePaths)
         NotebookInfo* nb = findNotebook(path);
         if (nb && nb->isStarred) {
             nb->isStarred = false;
+            putStarIntoMarks(*nb);
             nb->starredFolder.clear();  // Clear folder assignment when unstarring
             anyChanged = true;
         }
@@ -332,6 +501,7 @@ void NotebookLibrary::moveNotebooksToFolder(const QStringList& bundlePaths, cons
         // Auto-star if assigning to a folder
         if (!folder.isEmpty() && !nb->isStarred) {
             nb->isStarred = true;
+            putStarIntoMarks(*nb);
             anyChanged = true;
         }
         
@@ -506,20 +676,21 @@ QStringList NotebookLibrary::searchStarredFolders(const QString& query) const
 
 QString NotebookLibrary::thumbnailPathFor(const QString& bundlePath) const
 {
-    // Find the notebook to get its documentId
     const NotebookInfo* nb = findNotebook(bundlePath);
-    if (!nb || nb->documentId.isEmpty()) {
-        return QString();
+    return nb ? thumbnailOf(nb->documentId) : QString();
+}
+
+QString NotebookLibrary::thumbnailOf(const QString& documentId) const
+{
+    const QString cachePath = thumbnailFile(documentId);
+    return !documentId.isEmpty() && QFileInfo::exists(cachePath) ? cachePath : QString();
+}
+
+void NotebookLibrary::removeThumbnail(const QString& documentId)
+{
+    if (const QString cached = thumbnailOf(documentId); !cached.isEmpty()) {
+        QFile::remove(cached);
     }
-    
-    QString cachePath = m_thumbnailCachePath + "/" + nb->documentId + ".png";
-    
-    // Only return path if file exists
-    if (QFileInfo::exists(cachePath)) {
-        return cachePath;
-    }
-    
-    return QString();
 }
 
 void NotebookLibrary::saveThumbnail(const QString& bundlePath, const QPixmap& thumbnail)
@@ -613,54 +784,61 @@ void NotebookLibrary::cleanupThumbnailCache()
 
 void NotebookLibrary::save()
 {
-    // Stop any pending save timer
     m_saveTimer.stop();
-    
-    // Build JSON structure
+    writer().waitForDone();
+    write(m_libraryFilePath, toData(m_notebooks, m_starredFolderOrder, m_recentFolders));
+}
+
+// 1.6.3 reads this file, too. What it doesn't know it leaves out when it writes: then marks
+// other than the star are gone if they are only kept here, and the rest is read again.
+QByteArray NotebookLibrary::toData(const QList<NotebookInfo>& notebooks, const QStringList& starredFolders,
+                                   const QStringList& recentFolders)
+{
     QJsonObject root;
     root["version"] = LIBRARY_VERSION;
-    
-    // Serialize notebooks
     QJsonArray notebooksArray;
-    for (const auto& nb : m_notebooks) {
+    for (const auto& nb : notebooks) {
         QJsonObject nbObj;
         nbObj["path"] = nb.bundlePath;
         nbObj["name"] = nb.name;
         nbObj["documentId"] = nb.documentId;
-        nbObj["lastModified"] = nb.lastModified.toString(Qt::ISODate);
+        nbObj["lastModified"] = nb.lastModified.toString(Qt::ISODateWithMs);
         nbObj["lastAccessed"] = nb.lastAccessed.toString(Qt::ISODate);
         nbObj["isStarred"] = nb.isStarred;
         nbObj["starredFolder"] = nb.starredFolder;
         nbObj["isPdfBased"] = nb.isPdfBased;
         nbObj["isEdgeless"] = nb.isEdgeless;
         nbObj["pdfFileName"] = nb.pdfFileName;
+        NotebookFile::setMarks(nbObj, nb.marks);
+        if (nb.marksHere) {
+            nbObj["marksHere"] = true;
+        }
+        if (nb.pages > 0) {
+            nbObj["pages"] = nb.pages;
+        }
+        if (!nb.pdfs.isEmpty()) {
+            nbObj["pdfs"] = QJsonArray::fromStringList(nb.pdfs);
+        }
+        if (!nb.pdfHash.isEmpty()) {
+            nbObj["pdfHash"] = nb.pdfHash;
+        }
+        nbObj["stamp"] = nb.stamp;
         notebooksArray.append(nbObj);
     }
     root["notebooks"] = notebooksArray;
-    
-    // Serialize starred folder order
-    QJsonArray foldersArray;
-    for (const auto& folder : m_starredFolderOrder) {
-        foldersArray.append(folder);
+    root["starredFolders"] = QJsonArray::fromStringList(starredFolders);
+    root["recentFolders"] = QJsonArray::fromStringList(recentFolders);
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+bool NotebookLibrary::write(const QString& path, const QByteArray& data)
+{
+    QSaveFile file(path);
+    const bool written = file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+    if (!written) {
+        qWarning() << "NotebookLibrary: Failed to save to" << path;
     }
-    root["starredFolders"] = foldersArray;
-    
-    // Serialize recent folders (L-008)
-    QJsonArray recentFoldersArray;
-    for (const auto& folder : m_recentFolders) {
-        recentFoldersArray.append(folder);
-    }
-    root["recentFolders"] = recentFoldersArray;
-    
-    // Write to file
-    QFile file(m_libraryFilePath);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QJsonDocument doc(root);
-        file.write(doc.toJson(QJsonDocument::Indented));
-        file.close();
-    } else {
-        qWarning() << "NotebookLibrary: Failed to save to" << m_libraryFilePath;
-    }
+    return written;
 }
 
 void NotebookLibrary::load()
@@ -724,12 +902,12 @@ void NotebookLibrary::load()
         
         // Validate path exists (is a directory with .snb_marker or the main file)
         QFileInfo pathInfo(path);
-        if (!pathInfo.exists() || !pathInfo.isDir()) {
+        if (!looksLater && (!pathInfo.exists() || !pathInfo.isDir())) {
             staleCount++;
             continue; // Skip stale entries
         }
         
-        if (!QFileInfo::exists(path + "/.snb_marker") && !NotebookFile::exists(path)) {
+        if (!looksLater && !QFileInfo::exists(path + "/.snb_marker") && !NotebookFile::exists(path)) {
             staleCount++;
             continue; // Not a valid .snb bundle
         }
@@ -745,6 +923,13 @@ void NotebookLibrary::load()
         nb.isPdfBased = nbObj["isPdfBased"].toBool();
         nb.isEdgeless = nbObj["isEdgeless"].toBool();
         nb.pdfFileName = nbObj["pdfFileName"].toString();
+        nb.marks = NotebookFile::marksOf(nbObj);
+        nb.marksHere = nbObj["marksHere"].toBool();
+        nb.pages = nbObj["pages"].toInt();
+        nb.pdfs = nbObj["pdfs"].toVariant().toStringList();
+        nb.pdfHash = nbObj["pdfHash"].toString();
+        nb.stamp = nbObj["stamp"].toString();
+        putStarIntoMarks(nb);  // 1.x may have changed it
         
         m_notebooks.append(nb);
     }

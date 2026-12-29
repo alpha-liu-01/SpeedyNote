@@ -123,18 +123,12 @@ public:
 
     void pickPdf(QWidget*, const QString&, const QString&, const Picked& done) override
     {
-        const QString file = PdfPickerAndroid::pickPdfFile();
-        if (!file.isEmpty()) {
-            done(file, QString());
-        }
+        PdfPickerAndroid::pickPdfFile([done](const QString& file) { done(file, QString()); });
     }
 
     void pickNotebooks(QWidget*, const PickedNotebooks& done) override
     {
-        const QStringList files = SnbxPickerAndroid::pickSnbxFiles();
-        if (!files.isEmpty()) {
-            done(files, QString());
-        }
+        SnbxPickerAndroid::pickSnbxFiles([done](const QStringList& files) { done(files, QString()); });
     }
 
     // ===== Touch and pen =====

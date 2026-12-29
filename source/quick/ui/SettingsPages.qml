@@ -49,15 +49,18 @@ QtObject {
                 { kind: "slider", key: "paper/spacing", name: qsTr("Distance between them"), from: 16, to: 64, step: 4, unit: "px", words: "line grid spacing density" },
                 { kind: "colors", key: "paper/color", raw: "background/color", name: qsTr("Paper"), choices: ["", "#ffffff", "#fdf8ea", "#eef4ea", "#2b2d31"], words: "background color" },
                 { kind: "colors", key: "paper/lines", raw: "background/gridColor", name: qsTr("Lines"), choices: ["", "#c8c8c8", "#c8d3e0", "#d9d2c3", "#e3b7b7"], words: "grid color" } ] } ] },
-        { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Saving, start, storage"), groups: [
+        { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Folders, saving, start, storage"), groups: [
+            { name: qsTr("Notes folder"), rows: (Shelf.hasFiles ? [
+                { kind: "go", key: "roots", name: qsTr("Where notebooks are"), note: Shelf.roots.map(r => r.shown).join("\n"), words: "folder path location documents" },
+                { kind: "switch", key: "notes/copyPdfs", name: qsTr("Copy PDFs next to the notebook"), note: qsTr("As soon as you write on one. Those in Downloads are always copied."), words: "pdf" } ] : [])
+                .concat(Library.others > 0 ? [ { kind: "do", key: "oldPlaces", name: qsTr("Notebooks in other places"), note: qsTr("%n notebook(s)", "", Library.others), label: qsTr("Move them"), words: "1.x update" } ] : []) },
             { name: qsTr("Saving"), rows: [
                 { kind: "switch", key: "autosave/on", name: qsTr("Save automatically"), note: qsTr("Otherwise only when you do it, and closing a notebook asks.") } ] },
             { name: qsTr("Start"), rows: [
                 { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" } ] },
             { name: qsTr("Storage"), rows: [
                 { kind: "storage", words: "space history cache size" },
-                { kind: "do", key: "clear", name: qsTr("Earlier versions"), note: qsTr("Kept on this device for a month."), label: qsTr("Clear"), words: "history" },
-                { kind: Options.showsFolders ? "go" : "say", key: "folder", name: qsTr("Where notebooks are"), note: Options.notebooksFolder, words: "folder path location" } ] } ] },
+                { kind: "do", key: "clear", name: qsTr("Earlier versions"), note: qsTr("Kept on this device for a month."), label: qsTr("Clear"), words: "history" } ] } ].filter(g => g.rows.length > 0) },
         { id: "keys", icon: "keyboard", name: qsTr("Keyboard"), about: qsTr("Shortcuts: press, hold or switch"), groups:
             Options.shortcutGroups().map(g => ({ name: g.name, rows: g.rows.map(id => ({ kind: "key", key: id, name: Options.shortcut(id).name, words: "shortcut key" })) }))
             .concat([{ name: "", rows: [ { kind: "do", key: "resetKeys", name: qsTr("All shortcuts"), label: qsTr("Reset"), words: "default" } ] }]) },

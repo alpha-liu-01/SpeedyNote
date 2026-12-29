@@ -1029,6 +1029,7 @@ set(CORE_SOURCES
     source/sync/ContainerMerge.cpp
     source/sync/NotebookMerge.cpp
     source/sync/LocalMerge.cpp
+    source/sync/FolderMerge.cpp
     source/sync/WebDav.cpp
     source/sync/ServerSync.cpp
     source/core/ContainerFile.cpp
@@ -1073,6 +1074,10 @@ set(CORE_SOURCES
     source/viewport/tools/HighlighterController.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
+    source/library/DeletedNotebooks.cpp
+    source/library/NotebookMover.cpp
+    source/library/NotesFolders.cpp
+    source/library/PlaceNames.cpp
     source/core/MarkdownNote.cpp
     source/core/ShortcutManager.cpp
     source/core/DarkModeUtils.cpp
@@ -1304,6 +1309,8 @@ if(NOT ANDROID AND NOT IOS AND NOT OHOS)
         source/cli/CliProgress.cpp
         source/cli/CliHandler.cpp
         source/cli/CliHistory.cpp
+        source/cli/CliPlaces.cpp
+        source/cli/CliPlaces.h
         source/cli/CliSync.cpp
         source/cli/CliSignal.cpp
         source/ui/dialogs/BatchImportDialog.cpp  # Desktop-only batch import dialog
@@ -1893,6 +1900,7 @@ if(SN_QUICK)
         source/quick/ui/AppWindow.cpp
         source/quick/ui/AppWindow.h
         source/quick/ui/AppWindowSaving.cpp
+        source/quick/ui/AppWindowShelf.cpp
         source/quick/ui/FormFactor.cpp
         source/quick/ui/FormFactor.h
         source/quick/ui/LibraryModel.cpp
@@ -1905,6 +1913,11 @@ if(SN_QUICK)
         source/quick/ui/QuickTools.h
         source/quick/ui/ShadowItem.cpp
         source/quick/ui/ShadowItem.h
+        source/quick/ui/CoverMaker.cpp
+        source/quick/ui/CoverMaker.h
+        source/quick/ui/Shelf.cpp
+        source/quick/ui/Shelf.h
+        source/quick/ui/SteadyList.h
         source/quick/ui/Talk.cpp
         source/quick/ui/Talk.h)
     file(GLOB SN_QUICK_QML CONFIGURE_DEPENDS

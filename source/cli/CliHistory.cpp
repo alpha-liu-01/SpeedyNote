@@ -1,4 +1,5 @@
 #include "CliHandler.h"
+#include "CliPlaces.h"
 
 #include "../core/NotebookFile.h"
 #include "../core/NotebookHistory.h"
@@ -63,7 +64,7 @@ int handleHistory(const QCommandLineParser& parser)
         return fail(QCoreApplication::translate("CLI", "One notebook is needed. Use 'speedynote history --help' for usage."),
                     ExitCode::InvalidArgs);
     }
-    const QString path = QDir::cleanPath(QDir::current().absoluteFilePath(parser.positionalArguments().constFirst()));
+    const QString path = placeOf(parser.positionalArguments().constFirst());
     const NotebookFile::Contents contents = NotebookFile::read(path);
     if (!contents.ok()) {
         return fail(contents.error, ExitCode::IoError);

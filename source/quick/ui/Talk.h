@@ -28,11 +28,15 @@ class Talk final : public QObject
     /// The message. Empty: none.
     Q_PROPERTY(QString told READ told NOTIFY toldChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY toldChanged)
+    /// What its button says: "Undo", if nothing else.
+    Q_PROPERTY(QString action READ action NOTIFY toldChanged)
     /// Long work: `text`, `part` from 0 to 1 or -1 if nobody knows, `canStop`. Empty: none.
     Q_PROPERTY(QVariantMap work READ work NOTIFY workChanged)
 
 public:
     using Answered = std::function<void(int button, const QString& text)>;
+    /// What is wrong with a text, for the user. Empty: nothing.
+    using Check = std::function<QString(const QString& text)>;
 
     explicit Talk(QObject* parent = nullptr);
 
@@ -52,15 +56,26 @@ public:
              std::function<void(int button)> answered, int danger = -1);
     /// Something that must not be missed, unlike say()
     void tell(const QString& title, const QString& text);
-    void askForText(const QString& title, const QString& text, const QString& value, Answered answered);
+    /// @p check is asked with each letter. As long as it finds something wrong, the sheet can't be answered.
+    /// @p needed: OK only with something in it. Always so if there is a @p value.
+    void askForText(const QString& title, const QString& text, const QString& value, Answered answered, Check check = nullptr,
+                    bool needed = false);
+    /// Of the sheet on top
+    Q_INVOKABLE QString wrongWith(const QString& text) const;
 
     // ===== Messages =====
 
     QString told() const { return m_told; }
     bool canUndo() const { return bool(m_undo); }
     Q_INVOKABLE void say(const QString& text) { say(text, nullptr); }
-    void say(const QString& text, std::function<void()> undo);
+    /// @p tooLate: once it can't be taken back any more, also because something else is said.
+    void say(const QString& text, std::function<void()> undo, std::function<void()> tooLate = nullptr);
+    /// With another button than "Undo"
+    void offer(const QString& text, const QString& action, std::function<void()> run);
     Q_INVOKABLE void undo();
+    /// Takes the message away. What could be undone can't be any more.
+    void forget();
+    QString action() const;
     /// Somebody is about to tap it.
     Q_INVOKABLE void hold(bool on);
 
@@ -88,13 +103,16 @@ private:
         int number = 0;
         QVariantMap values;
         Answered answered;
+        Check check;
     };
-    int push(const QVariantMap& values, Answered answered);
+    int push(const QVariantMap& values, Answered answered, Check check = nullptr);
 
     std::vector<Sheet> m_sheets;  ///< The last one is on top
     int m_number = 0;
     QString m_told;
+    QString m_action;
     std::function<void()> m_undo;
+    std::function<void()> m_tooLate;
     QTimer m_forget;
     QVariantMap m_work;
     std::function<void()> m_stop;

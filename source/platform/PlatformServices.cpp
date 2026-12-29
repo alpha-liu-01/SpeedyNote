@@ -10,12 +10,34 @@
 #include "../ui/dialogs/BatchImportDialog.h"
 #endif
 
+// Android and HarmonyOS are Linux as well
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
+#define SPEEDYNOTE_XDG_PORTAL
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusReply>
+#include <QDBusUnixFileDescriptor>
+
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QPalette>
+#include <QProcess>
+#include <QStorageInfo>
+#include <QUrl>
 #include <QWidget>
 #include <QWindow>
 
@@ -118,11 +140,75 @@ void PlatformServices::share(const QStringList&, const QString&, const QString&)
 
 void PlatformServices::pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done)
 {
-    const QString file = QFileDialog::getOpenFileName(
+    auto* const dialog = new QFileDialog(
         parent, title, folder, QCoreApplication::translate("MainWindow", "PDF Files (*.pdf);;All Files (*)"));
-    if (!file.isEmpty()) {
-        done(file, QFileInfo(file).absolutePath());
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setFileMode(QFileDialog::ExistingFile);
+    connect(dialog, &QFileDialog::fileSelected, dialog, [done](const QString& file) {
+        if (!file.isEmpty()) {
+            done(file, QFileInfo(file).absolutePath());
+        }
+    });
+    dialog->open();
+}
+
+// ===== Deleting =====
+
+bool PlatformServices::recycle(const QString& path)
+{
+#ifdef SPEEDYNOTE_XDG_PORTAL
+    if (QFile::exists(QStringLiteral("/.flatpak-info"))) {
+        // Qt would put it into a bin inside the sandbox, which nobody ever sees
+        const int file = ::open(QFile::encodeName(path).constData(), O_PATH | O_CLOEXEC);
+        if (file < 0) {
+            return false;
+        }
+        QDBusMessage call = QDBusMessage::createMethodCall(
+            QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop"),
+            QStringLiteral("org.freedesktop.portal.Trash"), QStringLiteral("TrashFile"));
+        call << QVariant::fromValue(QDBusUnixFileDescriptor(file));
+        ::close(file);  // it has made a copy
+        const QDBusReply<uint> done = QDBusConnection::sessionBus().call(call);
+        return done.isValid() && done.value() == 1 && !QFileInfo::exists(path);
     }
+#endif
+#ifdef Q_OS_WIN
+    // Elsewhere Windows deletes for good, without saying so
+    const QString disk = QDir::toNativeSeparators(QStorageInfo(path).rootPath());
+    if (GetDriveTypeW(reinterpret_cast<const wchar_t*>(disk.utf16())) != DRIVE_FIXED) {
+        return false;
+    }
+#endif
+    return QFile::moveToTrash(path);
+}
+
+void PlatformServices::showInFileManager(const QString& path)
+{
+#if defined(Q_OS_WIN)
+    QProcess explorer;
+    explorer.setProgram(QStringLiteral("explorer.exe"));
+    explorer.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(path)));
+    explorer.startDetached();
+#elif defined(Q_OS_MACOS)
+    QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), path});
+#else
+#ifdef SPEEDYNOTE_XDG_PORTAL
+    // Most file managers can do it, and select the file
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("/org/freedesktop/FileManager1"),
+        QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
+    call << QStringList{QUrl::fromLocalFile(path).toString()} << QString();
+    auto* const answer = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [path](QDBusPendingCallWatcher* watcher) {
+        if (watcher->isError()) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).path()));
+        }
+        watcher->deleteLater();
+    });
+#else
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).path()));
+#endif
+#endif
 }
 
 void PlatformServices::pickNotebooks(QWidget* parent, const PickedNotebooks& done)

@@ -179,11 +179,12 @@ double QuickFrames::refreshMs() const
     return 1000.0 / (hz < 1.0 ? 60.0 : hz);
 }
 
-/// Items have changed since the last frame, or are moving.
+/// Items have changed since the last frame, or are moving. A list whose model has changed
+/// is laid out in the next frame, and until then nothing else tells of it.
 bool QuickFrames::uiChanged() const
 {
-    return QQuickWindowPrivate::get(m_window)->dirtyItemList != nullptr
-        || m_animations->isRunning();
+    const QQuickWindowPrivate* window = QQuickWindowPrivate::get(m_window);
+    return window->dirtyItemList != nullptr || !window->itemsToPolish.isEmpty() || m_animations->isRunning();
 }
 
 void QuickFrames::request()

@@ -16,11 +16,13 @@
 // is closed, it is deleted; views only refer to it.
 // ============================================================================
 
+#include <QHash>
 #include <QObject>
 #include <QVector>
 #include <QMap>
 #include <QSet>
 #include <QStringList>
+#include <QThreadPool>
 
 #include <functional>
 #include <memory>
@@ -98,6 +100,37 @@ public:
     static QString unnamedNotebookOf(const QString& pdfPath);
     /// Where the notebook is saved. A new one gets a folder now.
     QString placeFor(Document* doc);
+
+    // =========================================================================
+    // New notebooks in a folder of the user's (the new UI)
+    // =========================================================================
+
+    /**
+     * @brief New notebooks go to the folder that @p folder names, with their first change.
+     *
+     * Then none are unnamed: "Untitled 2" is a name like any other. If that folder can't be
+     * written to, unnamedFolder() takes them. One with nothing in it leaves no folder.
+     */
+    void setNewPlace(std::function<QString()> folder) { m_newPlace = std::move(folder); }
+    /// Made since the app was started, and the user hasn't given it a name.
+    bool isFresh(const Document* doc) const { return m_fresh.contains(doc); }
+    /// The user has given it a name. If it has no folder yet, that gets it, too.
+    void setName(Document* doc, const QString& name);
+    /// The notebook that was made for this PDF, or for a copy of it. The one opened last;
+    /// empty if there is none.
+    static QString notebookOf(const QString& pdfPath);
+    /**
+     * @brief The folder of an open notebook was moved, with these PDFs (from, to).
+     *
+     * Call aboutToMove() before that: it is saved then, or that returns false, and none of
+     * its files is open.
+     */
+    bool aboutToMove(Document* doc);
+    void moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs);
+    /// Next to the notebook, and put there by the app, not by the user. Any thread.
+    static QStringList copiedPdfs(const QString& notebookId, const QString& bundlePath);
+    /// The PDFs of new notebooks are copied next to them in the background. Waits for it.
+    void finishCopying();
 
     // =========================================================================
     // Saving without being asked
@@ -348,6 +381,14 @@ private:
     void loadRecentFromSettings();
     void saveRecentToSettings();
 
+    std::function<QString()> m_newPlace;
+    QSet<const Document*> m_fresh;
+    QStringList m_beingCopied;                    // The notebooks whose PDFs are
+    QThreadPool m_copying;
+    QString newFolder() const;                    // Empty: there is none, or it can't be written to
+    void copyPdfOf(Document* doc);
+    void pdfCopied(const QString& notebookId, const QString& bundlePath, const QString& from, const QString& to);
+
     std::function<bool(Document*)> m_upgradeHandler;
     bool m_saveCancelled = false;
     bool m_askingAboutUpgrade = false;
@@ -367,4 +408,5 @@ private:
     QString freeName(const QString& name) const;
     /// Deletes the folder of an unnamed notebook, and what is known about it.
     static void removeUnnamed(const QString& notebookId, const QString& bundlePath);
+    static void removeFolder(const QString& notebookId, const QString& bundlePath);
 };

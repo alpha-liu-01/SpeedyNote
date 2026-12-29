@@ -84,6 +84,21 @@ public:
     /// Lets the user choose a PDF and calls @p done, now or later; not at all if they cancel.
     /// @p folder is where to look first, if the platform has folders.
     virtual void pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done);
+    /// The system has a bin that the user knows. Elsewhere the app keeps what was deleted (DeletedNotebooks).
+    static constexpr bool hasRecycleBin()
+    {
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS) || defined(Q_OS_HARMONY)
+        return false;
+#else
+        return true;
+#endif
+    }
+    /// There may be none for this place: on a network drive, for example. Then it stays, and
+    /// this is false. Any thread.
+    virtual bool recycle(const QString& path);
+    /// Opens the file manager where it is.
+    virtual void showInFileManager(const QString& path);
+
     /// Exported notebooks (.snbx), and where to put them (empty: the usual folder)
     virtual void pickNotebooks(QWidget* parent, const PickedNotebooks& done);
 

@@ -78,6 +78,7 @@ public:
 private:
     friend class AppWindowTests;
     friend class AppShellTests;
+    friend class LauncherTests;
 
     static inline int s_failures = 0;
 
@@ -266,6 +267,15 @@ private:
         mouse(stage, QEvent::MouseButtonRelease, at, button, Qt::NoButton);
         pump(60);
     }
+    /// With a finger: Qt handles that differently, for one it doesn't look at the buttons
+    template <typename Where>
+    static void touch(const Where& stage, QPointF at, int ms = 40)
+    {
+        fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, at}});
+        pump(ms);
+        fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, at}});
+        pump(60);
+    }
     template <typename Where>
     static void pen(const Where& stage, QEvent::Type type, QPointF at, bool rounded = false)
     {
@@ -405,6 +415,10 @@ private:
             pump();
             check(frames == 1, "requests for one are merged");
             if (frames != 1) printf("       %d\n", frames);
+            frames = 0;
+            a->polish();  // as a list does when its model changes
+            pump();
+            check(frames == 1, "one that only has to be laid out gets one as well");
             frames = 0;
             QQuickItem* patch = stage.item("patch");
             patch->setVisible(true);

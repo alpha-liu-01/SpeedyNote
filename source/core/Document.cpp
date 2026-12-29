@@ -18,9 +18,11 @@
 #include <QCryptographicHash>
 #include <QImageReader>
 #include <QRegularExpression>
+#include <QThread>
 #include "../platform/BundleFile.h"
 #include "BundleAssets.h"
 #include "BundleSave.h"
+#include "ChangeList.h"
 #include "DeviceStore.h"
 #include "MarkdownNote.h"
 #include "NotebookFile.h"
@@ -268,7 +270,9 @@ void Document::cachePdfProviderPath(const QString& registryId, const QString& pa
     // in parallel with whatever the GUI thread does next (for a new notebook,
     // creating one page per PDF page). Only an existing cache is used, so
     // headless users of Document (CLI, batch export) never start render threads.
-    if (PdfTileCache* tiles = PdfTileCache::existingInstance()) {
+    // Neither does a small picture that is made in the background.
+    PdfTileCache* tiles = QThread::currentThread() == qApp->thread() ? PdfTileCache::existingInstance() : nullptr;
+    if (tiles) {
         tiles->warmUp(info.absoluteFilePath());
     }
 }
@@ -749,6 +753,50 @@ bool Document::locateSource(const QString& sourceId, const QString& newPath,
     m_pdfProviders[source->id] = std::move(provider);
     markModified();
     return true;
+}
+
+void Document::closePdfs()
+{
+    for (PdfSource& source : m_pdfSources) {
+        // It may have been found only by the way there from the notebook
+        const QString found = QDir::cleanPath(pdfPathForSource(source.id));
+        if (!source.path.isEmpty() && QFileInfo(found).isFile() && !m_pdfProvidersUsingBundled.contains(source.id)) {
+            source.path = found;
+        }
+        clearCachedPdfProvider(source.id);
+    }
+}
+
+void Document::pdfsMoved(const QHash<QString, QString>& places)
+{
+    bool wrong = false;
+    for (PdfSource& source : m_pdfSources) {
+        source.path = places.value(source.path, source.path);
+        clearCachedPdfProvider(source.id);
+        // Set here: a save leaves a way alone that leads to some PDF, also to the old one
+        const QString way = QDir(m_bundlePath).relativeFilePath(source.path);
+        if (!source.relativePath.isEmpty() && way != source.relativePath && QFileInfo::exists(source.path)) {
+            source.relativePath = way;
+            wrong = true;
+        }
+    }
+    if (primarySource()) {
+        providerForSource(QString());  // as after opening it
+    }
+    if (wrong && !m_oldFormat && !isReadOnly()) {
+        markModified();
+    }
+}
+
+void Document::noteCopiedPdf(const QString& path)
+{
+    QJsonArray copied = m_viewUnknown.value(QStringLiteral("copied_pdfs")).toArray();
+    for (const PdfSource& source : m_pdfSources) {
+        if (source.path == path && !copied.contains(source.id)) {
+            copied.append(source.id);
+        }
+    }
+    m_viewUnknown[QStringLiteral("copied_pdfs")] = copied;
 }
 
 QStringList Document::unreferencedSourceIds() const
@@ -3311,6 +3359,7 @@ QJsonObject Document::toJson() const
         obj["pdf_invert_include_images"] = (pdfInvertIncludeImagesOverride == 1);
     if (rightToLeft)
         obj["right_to_left"] = true;
+    NotebookFile::setMarks(obj, marks);
     
     return obj;
 }
@@ -3398,13 +3447,14 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     doc->pdfInvertIncludeImagesOverride = obj.contains("pdf_invert_include_images")
         ? (obj["pdf_invert_include_images"].toBool() ? 1 : 0) : -1;
     doc->rightToLeft = obj["right_to_left"].toBool(false);
+    doc->marks = NotebookFile::marksOf(obj);
     
     // "needs_to_open" and "needs_to_edit" are not in here on purpose: what a newer
     // version demands stays in the notebook
     static constexpr const char* kFields[] = {
         "format", "draft", "id", "name", "author", "created", "mode", "pdfs", "default_background",
         "ocr_language", "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
-        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "right_to_left", "layers",
+        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "right_to_left", "marks", "layers",
         "tile_size",
         "old_layer_order", "reach_margin",
         // Added by mainFile()
@@ -4795,6 +4845,55 @@ bool Document::rename(const QString& path, const QString& name)
     return changeMainFile(path, [&](QJsonObject& json, bool) { json[QStringLiteral("name")] = name; });
 }
 
+bool Document::setPdfPlaces(const QString& path, const QHash<QString, QString>& pdfs)
+{
+    const NotebookFile::Contents contents = NotebookFile::read(path);
+    const QJsonArray known = contents.json.value(QStringLiteral("pdfs")).toArray();
+    const QDir folder(QFileInfo(path).absoluteFilePath());
+    // By their place in the list: in the old format they may have no id
+    QHash<qsizetype, QString> places;
+    for (qsizetype i = 0; i < known.size(); ++i) {
+        const QJsonObject pdf = known.at(i).toObject();
+        const QString place = pdfs.value(pdf.value(QStringLiteral("id")).toString());
+        const QString before = pdf.value(QStringLiteral("relative_path")).toString();
+        if (!place.isEmpty() && QDir::isRelativePath(folder.relativeFilePath(place)) && folder.relativeFilePath(place) != before) {
+            places.insert(i, place);
+        }
+    }
+    return places.isEmpty() || changeMainFile(path, [&](QJsonObject& json, bool old) {
+        const QString list = old ? QStringLiteral("pdf_sources") : QStringLiteral("pdfs");
+        QJsonArray entries = json.value(list).toArray();
+        for (auto it = places.cbegin(); it != places.cend(); ++it) {
+            const QString relative = folder.relativeFilePath(it.value());
+            if (it.key() < entries.size()) {
+                QJsonObject pdf = entries.at(it.key()).toObject();
+                pdf[QStringLiteral("relative_path")] = relative;
+                if (old && pdf.contains(QStringLiteral("path"))) {
+                    pdf[QStringLiteral("path")] = it.value();
+                }
+                entries[it.key()] = pdf;
+                json[list] = entries;
+            }
+            if (old && known.at(it.key()).toObject().value(QStringLiteral("primary")).toBool()) {
+                json[QStringLiteral("pdf_relative_path")] = relative;
+                if (json.contains(QStringLiteral("pdf_path"))) {
+                    json[QStringLiteral("pdf_path")] = it.value();
+                }
+            }
+        }
+    });
+}
+
+bool Document::setMarks(const QString& path, const QList<int>& marks)
+{
+    const NotebookFile::Contents contents = NotebookFile::read(path);
+    if (!contents.ok() || contents.old) {
+        return false;
+    }
+    return NotebookFile::marksOf(contents.json) == marks
+        || changeMainFile(path, [&](QJsonObject& json, bool) { NotebookFile::setMarks(json, marks); });
+}
+
 bool Document::changeMainFile(const QString& path,
                               const std::function<void(QJsonObject& json, bool old)>& change)
 {
@@ -4810,11 +4909,18 @@ bool Document::changeMainFile(const QString& path,
     }
     QJsonObject json = QJsonDocument::fromJson(in.readAll()).object();
     in.close();
+    const QJsonObject before = json;
     change(json, contents.old);
     if (!contents.old) {
         Revision revision = Revision::read(json);
         revision.next();
         revision.write(json);
+        // For merging
+        const QJsonArray changed = ChangeList::next(json.value(QStringLiteral("changed")).toArray(), NotebookFile::changes(before, json),
+                                                    revision.stamp(), [](const QString&) { return false; });
+        if (!changed.isEmpty()) {
+            json[QStringLiteral("changed")] = changed;
+        }
     }
     QSet<QString> listed;
     const QJsonArray pages = contents.json.value(QStringLiteral("pages")).toArray();

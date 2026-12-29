@@ -29,7 +29,7 @@ Rectangle {
         else if (o.key === "clear") Talk.open("sure", { title: qsTr("Delete the earlier versions of all notebooks?"), text: qsTr("The notebooks themselves stay as they are. This can't be undone."), label: qsTr("Delete"), danger: true, what: "clear" })
         else if (o.key === "resetKeys") Talk.open("sure", { title: qsTr("Reset all shortcuts?"), text: qsTr("Every shortcut gets the keys it came with."), label: qsTr("Reset"), what: "resetKeys" })
         else if (o.key === "gpu") Options.tryGpuAgain()
-        else if (o.key === "folder") Options.showNotebooksFolder()
+        else if (o.key === "roots" || o.key === "oldPlaces") Talk.open(o.key)
         else if (o.key === "config") Options.showSettingsFolder()
         else if (o.key === "web") Options.showWeb()
         else if (o.key === "licences") Talk.open("licences")
@@ -101,7 +101,7 @@ Rectangle {
         }
         Label { visible: view.searches && options.count === 0; anchors.centerIn: parent; text: qsTr("Nothing found"); color: Theme.dim }
     }
-    Item { anchors.fill: parent; visible: App.panel === "option"; property bool solid: true; TapHandler { onTapped: App.panel = "" } }
+    Item { anchors.fill: parent; visible: App.panel === "option"; property bool solid: true; TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: App.panel = "" } }
     Menu {
         objectName: "optionMenu"
         readonly property var now: option.key ? Options.value(option.key) : undefined

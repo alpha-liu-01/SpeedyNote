@@ -19,6 +19,7 @@
 
 #include "../pdf/MuPdfExporter.h"
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QList>
@@ -233,11 +234,15 @@ BatchResult importSnbxBatch(const QStringList& snbxPaths,
  * @param inputPath Input bundle path (directory)
  * @param outputDir Output directory
  * @param extension Output file extension (including dot, e.g., ".pdf")
+ * @param autoRename Another name if there is such a file already
+ * @param written In lower case, those of this run: never the same again, also without autoRename
  * @return Full output file path
  */
 QString generateOutputPath(const QString& inputPath,
                            const QString& outputDir,
-                           const QString& extension);
+                           const QString& extension,
+                           bool autoRename = true,
+                           const QSet<QString>& written = {});
 
 /**
  * @brief Determine if output path represents a single file or directory.

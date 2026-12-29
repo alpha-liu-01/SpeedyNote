@@ -46,7 +46,7 @@ Item {
                     weight: tab.on && !Theme.joinedTabs ? Theme.marked : Font.Normal
                 }
                 TapHandler { onTapped: App.tab = tab.index }
-                TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: App.closeTab(tab.index) }
+                TapHandler { acceptedButtons: Qt.MiddleButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onTapped: App.closeTab(tab.index) }
                 IconButton { objectName: "close"; icon: "close"; says: qsTr("Close"); visible: tab.on; size: 44; tint: Theme.dim; anchors { right: parent.right; verticalCenter: parent.verticalCenter } onClicked: App.closeTab(tab.index) }
             }
         }

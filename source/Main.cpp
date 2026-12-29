@@ -27,6 +27,7 @@
 #include "pdf/PdfTileCache.h"
 #include "ui/launcher/Launcher.h"
 #ifdef SPEEDYNOTE_QUICK
+#include "library/NotebookMover.h"
 #include "quick/ui/AppWindow.h"
 #endif
 #include "platform/PlatformServices.h"
@@ -76,6 +77,7 @@
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include "input/InputRecordingTests.h"
 #include "core/RandomEditsTests.h"
+#include "library/NotesFolderTests.h"
 #include "sync/MergeTests.h"
 #include "sync/SyncTests.h"
 #include "sync/ServerSyncTests.h"
@@ -92,6 +94,7 @@
 #include "quick/QuickHostTests.h"
 #include "quick/ui/AppShellTests.h"
 #include "quick/ui/AppWindowTests.h"
+#include "quick/ui/LauncherTests.h"
 #endif
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
@@ -276,6 +279,12 @@ static void loadTranslations(QApplication& app, QTranslator& translator)
         QStringLiteral(":/resources/translations")
     };
 
+    // Below the other language: it knows "1 page" from "2 pages", for texts that
+    // are not translated yet as well.
+    static QTranslator english;
+    if (english.load(QStringLiteral(":/resources/translations/app_en.qm"))) {
+        app.installTranslator(&english);
+    }
     bool appLoaded = false;
     for (const QString& path : translationPaths) {
         if (path.isEmpty()) continue;
@@ -489,9 +498,11 @@ static int runTests(const QString& testType)
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
-    } else if (testType == "app-window" || testType == "app-shell") {
+    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher") {
 #ifdef SPEEDYNOTE_QUICK
-        success = testType == "app-shell" ? AppShellTests::runAllTests() : AppWindowTests::runAllTests();
+        success = testType == "app-shell"      ? AppShellTests::runAllTests()
+                  : testType == "app-launcher" ? LauncherTests::runAllTests()
+                                               : AppWindowTests::runAllTests();
 #else
         printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
 #endif
@@ -550,6 +561,8 @@ static int runTests(const QString& testType)
         success = RandomEditsTests::runAllTests();
     } else if (testType == "merge") {
         success = MergeTests::runAllTests();
+    } else if (testType == "notes-folder") {
+        success = NotesFolderTests::runAllTests();
     } else if (testType == "sync") {
         success = SyncTests::runAllTests();
     } else if (testType == "server-sync") {
@@ -806,9 +819,10 @@ private:
 /// @return what the app ends with, or nothing if the new UI can't be shown here.
 static std::optional<int> runNewUi(QApplication& app, const QString& file)
 {
+    AppWindow::registerTypes();
+    NotebookMover::recover();  // before anything looks at notebooks
     DocumentManager::recoverLeftovers();
     DocumentManager::findUnnamed();
-    AppWindow::registerTypes();
     int exitCode = 0;
     {
         AppWindow window;
@@ -1015,6 +1029,8 @@ int main(int argc, char* argv[])
             testToRun = "gpu-host";
         } else if (arg == "--test-app-shell") {
             testToRun = "app-shell";
+        } else if (arg == "--test-app-launcher") {
+            testToRun = "app-launcher";
         } else if (arg == "--test-app-window") {
             testToRun = "app-window";
         } else if (arg == "--test-quick-host") {
@@ -1066,6 +1082,8 @@ int main(int argc, char* argv[])
             qputenv("SPEEDYNOTE_TEST_PDF_DIR", QByteArray(argv[++i]));
         } else if (arg == "--test-random-edits") {
             testToRun = QStringLiteral("random-edits");
+        } else if (arg == "--test-notes-folder") {
+            testToRun = QStringLiteral("notes-folder");
         } else if (arg == "--test-merge") {
             testToRun = QStringLiteral("merge");
         } else if (arg == "--test-sync") {

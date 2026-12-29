@@ -347,6 +347,32 @@ QJsonObject fromV3(const QJsonObject& v3, QJsonObject& view)
     return json;
 }
 
+QList<int> marksOf(const QJsonObject& json)
+{
+    QList<int> marks;
+    const QJsonArray list = json.value(QLatin1String("marks")).toArray();
+    for (const auto& value : list) {
+        if (const int mark = value.toInt(); mark >= 1 && mark <= kMarks && !marks.contains(mark)) {
+            marks.append(mark);
+        }
+    }
+    std::sort(marks.begin(), marks.end());
+    return marks;
+}
+
+void setMarks(QJsonObject& json, const QList<int>& marks)
+{
+    QJsonArray list;
+    for (const int mark : marks) {
+        list.append(mark);
+    }
+    if (list.isEmpty()) {
+        json.remove(QLatin1String("marks"));
+    } else {
+        json[QLatin1String("marks")] = list;
+    }
+}
+
 QStringList changes(const QJsonObject& before, const QJsonObject& now)
 {
     QStringList changed;

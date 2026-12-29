@@ -38,6 +38,7 @@
 
 class AppWindowTests {
     friend class AppShellTests;
+    friend class LauncherTests;
     using Q = QuickHostTests;
 
 public:
@@ -119,7 +120,10 @@ private:
             if (!item || !item->isVisible()) {
                 return false;
             }
-            Q::click(*this, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)));
+            // SN_TEST_FINGER: all buttons are pressed with a finger, which Qt handles differently
+            static const bool finger = qEnvironmentVariableIsSet("SN_TEST_FINGER");
+            const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+            finger ? Q::touch(*this, at) : Q::click(*this, at);
             Q::pump(200);
             return true;
         }

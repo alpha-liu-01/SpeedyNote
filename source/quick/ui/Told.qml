@@ -6,12 +6,13 @@ Column {
     id: told
     property string last: Talk.told
     property bool undoes: false
+    property string action
     readonly property bool said: Talk.told !== ""
     readonly property bool works: Talk.work.text !== undefined && Talk.sheet.name !== "work"
     spacing: 8
     width: Math.min(parent.width - 16 - Form.insetLeft - Form.insetRight, 520)
     anchors.horizontalCenter: parent.horizontalCenter
-    Connections { target: Talk; function onToldChanged() { if (Talk.told !== "") { told.last = Talk.told; told.undoes = Talk.canUndo } } }
+    Connections { target: Talk; function onToldChanged() { if (Talk.told !== "") { told.last = Talk.told; told.undoes = Talk.canUndo; told.action = Talk.action } } }
 
     Surface {                           // long work: shown only if it does take long
         id: work
@@ -42,6 +43,7 @@ Column {
         opacity: told.said ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.calm } }
         HoverHandler { onHoveredChanged: Talk.hold(hovered) }
+        TapHandler { enabled: told.said; gesturePolicy: TapHandler.ReleaseWithinBounds }  // nothing for what lies below
         Accessible.role: Accessible.AlertMessage
         Accessible.name: told.said ? told.last : ""
         Label { id: words; x: 18; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 36 - (told.undoes ? back.width + 8 : 0); wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; text: told.last; color: Theme.page }
@@ -50,9 +52,9 @@ Column {
             objectName: "undoTold"
             visible: told.undoes
             width: undo.width + 28; height: Math.max(44, parent.height); anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
-            Label { id: undo; anchors.centerIn: parent; text: qsTr("Undo"); weight: Theme.strong; color: Theme.dark ? Qt.darker(Theme.accent, 1.6) : Qt.lighter(Theme.accent, 1.7) }
+            Label { id: undo; anchors.centerIn: parent; text: told.action; weight: Theme.strong; color: Theme.dark ? Qt.darker(Theme.accent, 1.6) : Qt.lighter(Theme.accent, 1.7) }
             Reach { says: undo.text; available: told.said; onPressed: Talk.undo() }
-            TapHandler { enabled: told.said; onTapped: Talk.undo() }
+            TapHandler { enabled: told.said; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: Talk.undo() }
         }
     }
 }

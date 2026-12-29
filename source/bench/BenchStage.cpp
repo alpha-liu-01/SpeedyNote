@@ -10,7 +10,9 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QScreen>
 #include <QWindow>
 
@@ -19,11 +21,14 @@
 #include "../quick/QuickFrames.h"
 #include "../quick/QuickWindow.h"
 #include "../quick/ui/AppWindow.h"
+#include "../quick/ui/LibraryModel.h"
 #include "../quick/ui/Talk.h"
 #include "../app/AppState.h"
 #include "../app/Settings.h"
 #include "../core/Document.h"
+#include "../core/NotebookFile.h"
 #include "../core/NotebookLibrary.h"
+#include "../library/NotesFolders.h"
 
 #include <QPainter>
 #include <QTemporaryDir>
@@ -188,7 +193,13 @@ public:
     }
     void flickLauncher(double speed) override
     {
-        QMetaObject::invokeMethod(part("books"), "flick", Q_ARG(double, 0.0), Q_ARG(double, speed));
+        QQuickItem* books = part("books");
+        const bool done = QMetaObject::invokeMethod(books, "flick", Q_ARG(double, 0.0), Q_ARG(double, speed));
+        if (const QString shot = qEnvironmentVariable("SPEEDYNOTE_BENCH_SHOT"); !shot.isEmpty()) {
+            qInfo() << "BenchStage: flick" << done << books << books->property("contentY") << books->property("contentHeight");
+            qobject_cast<QQuickWindow*>(window())->grabWindow().save(shot);
+            qunsetenv("SPEEDYNOTE_BENCH_SHOT");
+        }
     }
     void pullSheet(double visible) override
     {
@@ -220,18 +231,52 @@ public:
 private:
     QQuickItem* part(const char* name) const { return m_app.root()->findChild<QQuickItem*>(QLatin1String(name)); }
 
+    /// A notes folder with 2,000 notebooks in 40 folders, all with a picture
     void fillLibrary()
     {
-        Thumbs covers;
+        constexpr int kBooks = 2000;
+        LibraryModel* model = m_app.findChild<LibraryModel*>();
+        if (model->count() >= kBooks) {
+            return;
+        }
         NotebookLibrary* library = NotebookLibrary::instance();
-        for (int i = library->recentNotebooks().size(); i < 200; ++i) {
-            const QString path = m_folder.filePath(QStringLiteral("Lecture notes %1.snb").arg(i + 1));
-            if (Document::createNew(QStringLiteral("Lecture notes %1").arg(i + 1))->saveBundle(path)) {
-                library->addToRecent(path);
+        const QString root = m_folder.filePath(QStringLiteral("notes"));
+        const QString sample = m_folder.filePath(QStringLiteral("sample.snb"));
+        const std::unique_ptr<Document> first = Document::createNew(QStringLiteral("Lecture notes"));
+        first->saveBundle(sample);
+        const auto bytes = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray main = bytes(NotebookFile::currentPath(sample));
+        Thumbs covers;
+        for (int i = 0; i < kBooks; ++i) {
+            const QString id = QStringLiteral("bench-%1").arg(i);
+            const QString path = root + QStringLiteral("/Course %1/Lecture notes %2.snb").arg(i % 40 + 1).arg(i + 1);
+            QDir().mkpath(path + QStringLiteral("/pages"));
+            QFile file(path + QLatin1Char('/') + QLatin1String(NotebookFile::kName));
+            if (file.open(QIODevice::WriteOnly)) {
+                file.write(QByteArray(main).replace(first->id.toUtf8(), id.toUtf8()));
+            }
+            const QString picture = library->thumbnailFile(id);
+            QFile::remove(picture);
+            if (i < 100) {
                 QSize size;
-                library->saveThumbnail(path, QPixmap::fromImage(covers.requestImage(QString::number(i), &size, {})));
+                covers.requestImage(QString::number(i), &size, {}).save(picture);
+            } else {
+                QFile::copy(library->thumbnailFile(QStringLiteral("bench-%1").arg(i % 100)), picture);
             }
         }
+        QElapsedTimer time;
+        time.start();
+        NotesFolders::setRoots({root});
+        model->setPlace(QStringLiteral("all"));
+        m_app.showLauncher();
+        NotesFolders::instance().look();
+        while (model->count() < kBooks && time.elapsed() < 60000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        printf("BenchStage: %d notebooks seen for the first time after %lld ms\n", model->count(), time.elapsed());
     }
 
     QTemporaryDir m_folder;

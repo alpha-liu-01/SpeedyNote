@@ -319,7 +319,7 @@ public:
     /// sandbox is copied in before a notebook remembers where it is.
     void pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done) override
     {
-        PlatformServices::pickPdf(parent, title, folder, [&done](const QString& file, const QString& from) {
+        PlatformServices::pickPdf(parent, title, folder, [done](const QString& file, const QString& from) {
             const QString reachable = HarmonyPdfImport::ensureReachable(file);
             if (!reachable.isEmpty()) {
                 done(reachable, from);

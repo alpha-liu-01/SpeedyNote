@@ -42,6 +42,8 @@ class QuickTheme final : public QObject
     Q_PROPERTY(QColor ring READ ring NOTIFY changed)
     Q_PROPERTY(QColor danger READ danger NOTIFY changed)
 
+    /// Of marks on notebooks, from the first one on. The same in every style: they mean something to the user.
+    Q_PROPERTY(QStringList marks READ marks CONSTANT)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     Q_PROPERTY(int trayRadius READ trayRadius NOTIFY changed)
     Q_PROPERTY(int sheetRadius READ sheetRadius NOTIFY changed)
@@ -107,6 +109,12 @@ public:
     QColor tabInk() const { return color(Role::TabInk); }
     QColor ring() const { return color(Role::Ring); }
     QColor danger() const { return color(Role::Danger); }
+
+    static QStringList marks()
+    {
+        return {QStringLiteral("#e5484d"), QStringLiteral("#f2791f"), QStringLiteral("#f5b800"), QStringLiteral("#3fa65a"),
+                QStringLiteral("#2f86e0"), QStringLiteral("#8f55d6"), QStringLiteral("#8a9099")};
+    }
 
     int radius() const { return now().corner(Corner::Surface); }
     int trayRadius() const { return now().corner(Corner::Tray); }

@@ -11,7 +11,6 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
 #include "../../core/StorageCare.h"
-#include "../../platform/DocumentsDirectory.h"
 #include "../../theme/ThemeManager.h"
 #include "../../viewport/CanvasChoice.h"
 
@@ -344,15 +343,6 @@ bool QuickOptions::showsFolders()
 void QuickOptions::showSettingsFolder()
 {
     const QString folder = QFileInfo(ShortcutManager::instance()->configFilePath()).absolutePath();
-    QDir().mkpath(folder);
-    QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
-}
-
-QString QuickOptions::notebooksFolder() { return QDir::toNativeSeparators(PlatformPaths::notebooksDirectory()); }
-
-void QuickOptions::showNotebooksFolder()
-{
-    const QString folder = PlatformPaths::notebooksDirectory();
     QDir().mkpath(folder);
     QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
 }

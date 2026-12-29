@@ -5,6 +5,7 @@ import SpeedyNote 1.0
 Surface {
     id: menu
     property var entries: []            // { icon, text, key, on, off, close }
+    property var marked: []             // paths of notebooks: their marks are on top
     property bool open: false
     property real most: parent.height - 16
     property Item former: null          // had the focus before, if keys are used
@@ -23,7 +24,7 @@ Surface {
     Keys.onUpPressed: step(false)
     Keys.onDownPressed: step(true)
     deep: true
-    width: Math.min(parent.width - 16, Math.max(200, list.widest + 24))
+    width: Math.min(parent.width - 16, Math.max(marked.length > 0 ? 7 * 32 + 24 : 200, list.widest + 24))
     height: Math.min(most, list.height + 12)
     visible: opacity > 0
     solid: open
@@ -40,6 +41,14 @@ Surface {
             property real widest: 0
             function measure() { let w = 0; for (let i = 0; i < rows.count; ++i) if (rows.itemAt(i)) w = Math.max(w, rows.itemAt(i).wants); widest = w }
             width: parent.width
+            Loader {
+                active: menu.marked.length > 0; visible: active
+                width: parent.width; height: active ? 52 : 0
+                sourceComponent: Item {
+                    MarkRow { objectName: "marks"; anchors.horizontalCenter: parent.horizontalCenter; paths: menu.marked }
+                    Rectangle { y: 47; width: parent.width; height: 1; color: Theme.outline }
+                }
+            }
             Repeater {
                 model: menu.entries
                 id: rows

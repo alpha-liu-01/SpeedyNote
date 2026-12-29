@@ -212,10 +212,12 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/
 | `history`     | List or restore earlier versions of a notebook |
 | `sync`        | Merge what sync programs left, and sync with a WebDAV server |
 
+Without a folder, the commands work with your notes folder, as it is set in the launcher (`Documents/SpeedyNote` if you never changed it). A notebook in it can be named as it is there, for example `Physics/Optics`.
+
 ### Export to PDF
 
 ```bash
-speedynote export-pdf [OPTIONS] <input>... -o <output>
+speedynote export-pdf [OPTIONS] [input]... -o <output>
 ```
 
 | Option               | Description                               |
@@ -238,7 +240,10 @@ speedynote export-pdf [OPTIONS] <input>... -o <output>
 # Single notebook to PDF
 speedynote export-pdf ~/Notes/Lecture.snb -o ~/Desktop/lecture.pdf
 
-# All notebooks at 300 DPI
+# All notebooks in the notes folder
+speedynote export-pdf -o ~/PDFs/
+
+# All notebooks in another folder at 300 DPI
 speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dpi 300
 
 # Export only annotations (no background)
@@ -257,7 +262,7 @@ every viewer can open, it becomes an overview and sheets of paper (A1, B1, …) 
 ### Export to SNBX
 
 ```bash
-speedynote export-snbx [OPTIONS] <input>... -o <output>
+speedynote export-snbx [OPTIONS] [input]... -o <output>
 ```
 
 | Option         | Description                               |
@@ -271,7 +276,10 @@ speedynote export-snbx [OPTIONS] <input>... -o <output>
 **Examples:**
 
 ```bash
-# Backup with embedded PDFs
+# Backup of the whole notes folder
+speedynote export-snbx -o ~/Backup/
+
+# Backup of another folder, with embedded PDFs
 speedynote export-snbx ~/Notes/ -o ~/Backup/
 
 # Backup without PDFs (smaller)
@@ -284,12 +292,12 @@ speedynote export-snbx ~/Notes/Project.snb -o ~/Desktop/project.snbx
 ### Import SNBX Packages
 
 ```bash
-speedynote import [OPTIONS] <input>... -d <dest>
+speedynote import [OPTIONS] <input>... [-d <dest>]
 ```
 
 | Option             | Description                                     |
 | ------------------ | ----------------------------------------------- |
-| `-d, --dest`       | Destination directory for notebooks             |
+| `-d, --dest`       | Destination directory (default: the notes folder) |
 | `--add-to-library` | Add imported notebooks to the launcher timeline |
 | `--overwrite`      | Overwrite existing notebooks                    |
 | `--recursive`      | Search directories recursively                  |
@@ -298,8 +306,8 @@ speedynote import [OPTIONS] <input>... -d <dest>
 **Examples:**
 
 ```bash
-# Import packages
-speedynote import ~/Downloads/*.snbx -d ~/Notes/
+# Import packages into the notes folder
+speedynote import ~/Downloads/*.snbx
 
 # Import and add to library (shows in launcher)
 speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library
@@ -308,7 +316,7 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library
 speedynote import ~/Backup/ -d ~/Notes/ --recursive --add-to-library
 ```
 
-> **Note:** On Android, imported notebooks are automatically added to the library. On desktop, use `--add-to-library` to make them appear in the launcher timeline.
+> **Note:** On Android, imported notebooks are automatically added to the library. On desktop, use `--add-to-library` to make them appear in the launcher timeline if they don't go into the notes folder.
 
 ### History
 
@@ -316,7 +324,7 @@ SpeedyNote keeps earlier versions of your notebooks on the device you write on. 
 
 ```bash
 # List the versions of a notebook, or of its third page
-speedynote history ~/Notes/Physics.snb
+speedynote history Physics
 speedynote history ~/Notes/Physics.snb --page 3
 
 # Go back to one of them (close SpeedyNote first)
@@ -334,7 +342,8 @@ speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
 If you write in the same notebook on two devices, sync programs like Syncthing, Nextcloud, Dropbox or OneDrive keep both versions of a page as "conflict files". This merges them, so that the page has what you wrote on both:
 
 ```bash
-speedynote sync ~/Notes
+speedynote sync            # the notes folder
+speedynote sync ~/Notes    # another one
 ```
 
 SpeedyNote can also sync by itself, with any WebDAV server (Nextcloud, ownCloud, Synology and many others):
@@ -343,6 +352,8 @@ SpeedyNote can also sync by itself, with any WebDAV server (Nextcloud, ownCloud,
 speedynote sync ~/Notes --server https://cloud.example.org/remote.php/dav/files/ann/Notes/ \
     --user ann --password-file ~/.config/speedynote-password
 ```
+
+A sync program can also split a notebook in two, for example if you rename it on one device while you write in it on the other. `sync` puts it back together, ten minutes after the last change. If a notebook is there twice and nothing is missing in either, it only says so, as that may be a copy you made: `--join` makes one of them.
 
 Run it on each device as often as you like, for example every few minutes. A notebook that is open in SpeedyNote is left for the next time.
 
@@ -353,6 +364,7 @@ Run it on each device as often as you like, for example every few minutes. A not
 | `--password-file <file>` | A file with the password, that only you can read (`chmod 600`). Or set `SPEEDYNOTE_SYNC_PASSWORD`. |
 | `--bring-back`           | Get back notebooks that were deleted on one side                 |
 | `--add-to-library`       | Show notebooks that are new on this device in the launcher       |
+| `--join`                 | Bring together a notebook that is there more than once           |
 | `--allow-http`           | Also send the password without encryption                        |
 | `--dry-run`              | Only say what would be done                                      |
 | `--verbose`              | Name all notebooks, also those without changes                   |

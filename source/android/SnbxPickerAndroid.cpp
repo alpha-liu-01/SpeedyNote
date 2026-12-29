@@ -1,133 +1,87 @@
 // ============================================================================
-// SnbxPickerAndroid - Choosing exported notebooks through ImportHelper.java
+// SnbxPickerAndroid - Implementation
 // ============================================================================
 
 #include "SnbxPickerAndroid.h"
 
+#ifdef Q_OS_ANDROID
+
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
-#include <QEventLoop>
 #include <QFile>
+#include <QJniEnvironment>
 #include <QJniObject>
 #include <QStandardPaths>
+
 #include <jni.h>
 
+#include <utility>
+
 namespace {
-    // Static variables for async package picker result
-    static QStringList s_pickedPackagePaths;  // Supports multi-file selection
-    static bool s_packagePickerCancelled = false;
-    static QEventLoop* s_packagePickerLoop = nullptr;
+
+/// Who asked last. Qt's thread only.
+SnbxPickerAndroid::Picked s_done;
+
+/// From Android's thread. Nothing was chosen if there are no @p paths.
+void answer(const QStringList& paths)
+{
+    QMetaObject::invokeMethod(qApp, [paths] {
+        const SnbxPickerAndroid::Picked done = std::exchange(s_done, nullptr);
+        if (done && !paths.isEmpty()) {
+            done(paths);
+        }
+    }, Qt::QueuedConnection);
 }
 
-// JNI callback: Called from Java when a single package file is picked and copied
+} // namespace
+
+// From ImportHelper.java, which has copied the files while it was allowed to read them
 extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackageFilePicked(JNIEnv *env, jclass /*clazz*/, jstring localPath)
+Java_org_speedynote_app_ImportHelper_onPackageFilePicked(JNIEnv*, jclass, jstring path)
 {
-    const char* pathChars = env->GetStringUTFChars(localPath, nullptr);
-    s_pickedPackagePaths.clear();
-    s_pickedPackagePaths.append(QString::fromUtf8(pathChars));
-    env->ReleaseStringUTFChars(localPath, pathChars);
-    
-    s_packagePickerCancelled = false;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "JNI callback: Package picked -" << s_pickedPackagePaths;
-#endif
-    
-    if (s_packagePickerLoop) {
-        s_packagePickerLoop->quit();
-    }
+    answer({QJniObject(path).toString()});
 }
 
-// JNI callback: Called from Java when multiple package files are picked and copied
 extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackageFilesPicked(JNIEnv *env, jclass /*clazz*/, jobjectArray localPaths)
+Java_org_speedynote_app_ImportHelper_onPackageFilesPicked(JNIEnv* env, jclass, jobjectArray paths)
 {
-    s_pickedPackagePaths.clear();
-    
-    int count = env->GetArrayLength(localPaths);
-    for (int i = 0; i < count; i++) {
-        jstring jPath = (jstring)env->GetObjectArrayElement(localPaths, i);
-        const char* pathChars = env->GetStringUTFChars(jPath, nullptr);
-        s_pickedPackagePaths.append(QString::fromUtf8(pathChars));
-        env->ReleaseStringUTFChars(jPath, pathChars);
-        env->DeleteLocalRef(jPath);
+    QStringList files;
+    for (jsize i = 0; i < env->GetArrayLength(paths); ++i) {
+        const jobject path = env->GetObjectArrayElement(paths, i);
+        files.append(QJniObject(path).toString());
+        env->DeleteLocalRef(path);
     }
-    
-    s_packagePickerCancelled = false;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "JNI callback: Multiple packages picked -" << s_pickedPackagePaths.size() << "files";
-#endif
-    
-    if (s_packagePickerLoop) {
-        s_packagePickerLoop->quit();
-    }
+    answer(files);
 }
 
-// JNI callback: Called from Java when package picking is cancelled or fails
 extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackagePickCancelled(JNIEnv * /*env*/, jclass /*clazz*/)
+Java_org_speedynote_app_ImportHelper_onPackagePickCancelled(JNIEnv*, jclass)
 {
-    s_pickedPackagePaths.clear();
-    s_packagePickerCancelled = true;
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "JNI callback: Package pick cancelled";
-#endif
-    
-    if (s_packagePickerLoop) {
-        s_packagePickerLoop->quit();
-    }
+    answer({});
 }
 
-// Helper function to pick .snbx package file(s) on Android via SAF
-// Supports multi-file selection (Phase 3: Batch Import)
-QStringList SnbxPickerAndroid::pickSnbxFiles()
+void SnbxPickerAndroid::pickSnbxFiles(const Picked& done)
 {
-    // Reset state
-    s_pickedPackagePaths.clear();
-    s_packagePickerCancelled = false;
-    
-    // Get the destination directory for imported packages
-    QString destDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/imports";
-    QDir().mkpath(destDir);
-    
-    // Clean up any leftover files from previous failed/interrupted imports
-    // This prevents disk space leaks from accumulated import failures
-    QDir importsDir(destDir);
-    for (const QString& entry : importsDir.entryList(QDir::Files | QDir::NoDotAndDotDot)) {
-        QString filePath = importsDir.absoluteFilePath(entry);
-        QFile::remove(filePath);
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "SnbxPickerAndroid: Cleaned up old import:" << filePath;
-#endif
+    const QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/imports"));
+    QDir().mkpath(folder.path());
+    const QStringList left = folder.entryList(QDir::Files);  // of an import that was interrupted
+    for (const QString& file : left) {
+        QFile::remove(folder.absoluteFilePath(file));
     }
-    
-    // Get the Activity
-    QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
     if (!activity.isValid()) {
-        qWarning() << "SnbxPickerAndroid: Failed to get Android context";
-        return QStringList();
+        qWarning() << "SnbxPickerAndroid: no activity";
+        return;
     }
-    
-    // Call ImportHelper.pickPackageFile(activity, destDir)
-    // Java side now enables EXTRA_ALLOW_MULTIPLE for multi-file selection
-    QJniObject::callStaticMethod<void>(
-        "org/speedynote/app/ImportHelper",
-        "pickPackageFile",
-        "(Landroid/app/Activity;Ljava/lang/String;)V",
-        activity.object<jobject>(),
-        QJniObject::fromString(destDir).object<jstring>()
-    );
-    
-    // Wait for the result (file picker is async)
-    QEventLoop loop;
-    s_packagePickerLoop = &loop;
-    loop.exec();
-    s_packagePickerLoop = nullptr;
-    
-    if (s_packagePickerCancelled || s_pickedPackagePaths.isEmpty()) {
-        return QStringList();
+    s_done = done;
+    QJniObject::callStaticMethod<void>("org/speedynote/app/ImportHelper", "pickPackageFile",
+                                       "(Landroid/app/Activity;Ljava/lang/String;)V", activity.object(),
+                                       QJniObject::fromString(folder.path()).object<jstring>());
+    if (QJniEnvironment().checkAndClearExceptions()) {
+        qWarning() << "SnbxPickerAndroid: the picker can't be opened";
+        s_done = nullptr;
     }
-    
-    return s_pickedPackagePaths;
 }
+
+#endif // Q_OS_ANDROID

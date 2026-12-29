@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 
 QPixmap NotebookPreview::page(Document& document, int index, int width, qreal dpr)
@@ -127,9 +128,9 @@ QPixmap NotebookPreview::canvas(Document& document, QPointF center, qreal viewEx
     };
     QVector<Document::TileCoord> allTiles = tilesSeenIn(viewRect);
     
-    // Fallback: if no tiles with content near the center, try the first loaded tile
+    // Fallback: if no tiles with content near the center, try the first tile
     if (allTiles.isEmpty()) {
-        QVector<Document::TileCoord> allCoords = doc->allTileCoords();
+        QVector<Document::TileCoord> allCoords = doc->allKnownTileCoords();
         if (!allCoords.isEmpty()) {
             // Use first tile and re-center viewport on it
             auto firstCoord = allCoords.first();
@@ -259,6 +260,136 @@ QPixmap NotebookPreview::canvas(Document& document, QPointF center, qreal viewEx
 }
 
 // ============================================================================
+// Just a part of a notebook
+// ============================================================================
+
+namespace {
+
+/// Whether a tile has something to draw in a square part of a canvas. With one more in
+/// each direction, for what is less than a tile over the border.
+bool reaches(const QJsonObject& tile, QPointF center, qreal extent)
+{
+    const auto tileAt = [](qreal position) { return static_cast<int>(std::floor(position / Document::EDGELESS_TILE_SIZE)); };
+    const QString id = tile.value(QLatin1String("id")).toString();
+    const int x = id.section(QLatin1Char(','), 0, 0).toInt();
+    const int y = id.section(QLatin1Char(','), 1).toInt();
+    const TileReach::Span reach = TileReach::Span::fromJson(tile.value(QLatin1String("reach")).toArray());
+    return x + reach.right + 1 >= tileAt(center.x() - extent / 2) && x - reach.left - 1 <= tileAt(center.x() + extent / 2)
+        && y + reach.bottom + 1 >= tileAt(center.y() - extent / 2) && y - reach.top - 1 <= tileAt(center.y() + extent / 2);
+}
+
+QJsonArray tilesReaching(const QJsonArray& tiles, QPointF center, qreal extent)
+{
+    QJsonArray found;
+    for (const auto& tile : tiles) {
+        if (reaches(tile.toObject(), center, extent)) {
+            found.append(tile);
+        }
+    }
+    return found;
+}
+
+/// A notebook in @p folder with only @p entries of the @p list of pages or tiles, with
+/// the files that @p read has.
+std::unique_ptr<Document> openPart(const QString& folder, QJsonObject main, const char* list, const QJsonArray& entries,
+                                   const QString& bundle, const QJsonObject& pdfPaths,
+                                   const std::function<std::optional<QByteArray>(const QString&)>& read)
+{
+    const auto bringIn = [&](const QString& file) -> std::optional<QByteArray> {
+        // The names are from a file that may have been made to do harm
+        if (QDir::cleanPath(file) != file || file.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(file)) {
+            return std::nullopt;
+        }
+        const std::optional<QByteArray> data = read(file);
+        QFile out(folder + QLatin1Char('/') + file);
+        if (data && QDir().mkpath(QFileInfo(out).path()) && out.open(QIODevice::WriteOnly)) {
+            out.write(*data);
+        }
+        return data;
+    };
+    main[QLatin1String(list)] = entries;
+    // Another one: nothing that is known about the notebook on this device is about it
+    main[QStringLiteral("id")] = NewId::make();
+
+    QSet<QString> pdfs;
+    for (const auto& entry : entries) {
+        const QString file = QLatin1String(list) + QLatin1Char('/')
+            + entry.toObject().value(QLatin1String("id")).toString() + QStringLiteral(".json");
+        if (const std::optional<QByteArray> data = bringIn(file)) {
+            const QStringList assets = BundleAssets::of(QJsonDocument::fromJson(*data).object());
+            for (const QString& asset : assets) {
+                bringIn(asset);
+            }
+        }
+        pdfs.insert(entry.toObject().value(QLatin1String("pdf")).toString());
+    }
+    // The PDFs stay where they are
+    QJsonArray sources = main.value(QLatin1String("pdfs")).toArray();
+    for (auto&& value : sources) {
+        QJsonObject source = value.toObject();
+        const QString id = source.value(QLatin1String("id")).toString();
+        QString path = pdfPaths.value(id).toString();
+        if (path.isEmpty() || !QFileInfo::exists(path)) {
+            path = QDir(bundle).absoluteFilePath(source.value(QLatin1String("relative_path")).toString());
+        }
+        source[QStringLiteral("relative_path")] = QDir(folder).relativeFilePath(path);
+        value = source;
+        if (const QString file = source.value(QLatin1String("bundled_file")).toString();
+            !file.isEmpty() && pdfs.contains(id)) {
+            bringIn(file);
+        }
+    }
+    main[QStringLiteral("pdfs")] = sources;
+    QFile out(folder + QLatin1Char('/') + QLatin1String(NotebookFile::kName));
+    if (!out.open(QIODevice::WriteOnly) || out.write(NotebookFile::toData(main)) < 0) {
+        return nullptr;
+    }
+    out.close();
+    return Document::loadBundle(folder);
+}
+
+} // namespace
+
+QImage NotebookPreview::ofUnopened(const QString& bundlePath, int width, qreal dpr)
+{
+    const NotebookFile::Contents contents = NotebookFile::read(bundlePath);
+    const QTemporaryDir folder;
+    if (!contents.ok() || !folder.isValid()) {
+        return {};
+    }
+    QJsonObject view = DeviceStore::view(contents.id(), bundlePath);
+    if (view.isEmpty()) {
+        view = contents.view;
+    }
+    const auto open = [&](const char* list, const QJsonArray& entries) {
+        return openPart(folder.path(), contents.json, list, entries, bundlePath,
+                        view.value(QLatin1String("pdf_paths")).toObject(),
+                        [&bundlePath](const QString& file) -> std::optional<QByteArray> {
+            QFile in(bundlePath + QLatin1Char('/') + file);
+            return in.open(QIODevice::ReadOnly) ? std::optional(in.readAll()) : std::nullopt;
+        });
+    };
+    if (!contents.isEdgeless()) {
+        const QJsonArray pages = contents.json.value(QLatin1String("pages")).toArray();
+        const std::unique_ptr<Document> doc = pages.isEmpty() ? nullptr : open("pages", {pages.first()});
+        return doc && doc->pageCount() == 1 ? page(*doc, 0, width, dpr).toImage() : QImage();
+    }
+    const qreal extent = Document::EDGELESS_TILE_SIZE;
+    const QJsonArray all = contents.json.value(QLatin1String("tiles")).toArray();
+    const QJsonArray position = view.value(QLatin1String("position")).toArray();
+    QPointF center(position.at(0).toDouble(), position.at(1).toDouble());
+    QJsonArray tiles = tilesReaching(all, center, extent);
+    if (tiles.isEmpty() && !all.isEmpty()) {
+        const QString first = all.first().toObject().value(QLatin1String("id")).toString();
+        center = QPointF(first.section(QLatin1Char(','), 0, 0).toInt() + 0.5,
+                         first.section(QLatin1Char(','), 1).toInt() + 0.5) * extent;
+        tiles = tilesReaching(all, center, extent);
+    }
+    const std::unique_ptr<Document> doc = open("tiles", tiles);
+    return doc ? canvas(*doc, center, extent, width, dpr).toImage() : QImage();
+}
+
+// ============================================================================
 // Earlier versions
 // ============================================================================
 
@@ -279,59 +410,8 @@ Version::Version(const NotebookHistory& history, const QString& notebookId, cons
 
 std::unique_ptr<Document> Version::open(const QString& folder, const char* list, const QJsonArray& entries) const
 {
-    const auto bringIn = [&](const QString& file) -> std::optional<QByteArray> {
-        // The names are from a file that may have been made to do harm
-        if (QDir::cleanPath(file) != file || file.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(file)) {
-            return std::nullopt;
-        }
-        const std::optional<QByteArray> data = m_history.at(m_point, file);
-        QFile out(folder + QLatin1Char('/') + file);
-        if (data && QDir().mkpath(QFileInfo(out).path()) && out.open(QIODevice::WriteOnly)) {
-            out.write(*data);
-        }
-        return data;
-    };
-    QJsonObject main = m_main;
-    main[QLatin1String(list)] = entries;
-    // Another one: nothing that is known about the notebook on this device is about it
-    main[QStringLiteral("id")] = NewId::make();
-
-    QSet<QString> pdfs;
-    for (const auto& entry : entries) {
-        const QString file = QLatin1String(list) + QLatin1Char('/')
-            + entry.toObject().value(QLatin1String("id")).toString() + QStringLiteral(".json");
-        if (const std::optional<QByteArray> data = bringIn(file)) {
-            const QStringList assets = BundleAssets::of(QJsonDocument::fromJson(*data).object());
-            for (const QString& asset : assets) {
-                bringIn(asset);
-            }
-        }
-        pdfs.insert(entry.toObject().value(QLatin1String("pdf")).toString());
-    }
-    // The PDFs stay where they are
-    QJsonArray sources = main.value(QLatin1String("pdfs")).toArray();
-    const QJsonObject paths = m_view.value(QLatin1String("pdf_paths")).toObject();
-    for (auto&& value : sources) {
-        QJsonObject source = value.toObject();
-        const QString id = source.value(QLatin1String("id")).toString();
-        QString path = paths.value(id).toString();
-        if (path.isEmpty() || !QFileInfo::exists(path)) {
-            path = QDir(m_bundle).absoluteFilePath(source.value(QLatin1String("relative_path")).toString());
-        }
-        source[QStringLiteral("relative_path")] = QDir(folder).relativeFilePath(path);
-        value = source;
-        if (const QString file = source.value(QLatin1String("bundled_file")).toString();
-            !file.isEmpty() && pdfs.contains(id)) {
-            bringIn(file);
-        }
-    }
-    main[QStringLiteral("pdfs")] = sources;
-    QFile out(folder + QLatin1Char('/') + QLatin1String(NotebookFile::kName));
-    if (!out.open(QIODevice::WriteOnly) || out.write(NotebookFile::toData(main)) < 0) {
-        return nullptr;
-    }
-    out.close();
-    return Document::loadBundle(folder);
+    return openPart(folder, m_main, list, entries, m_bundle, m_view.value(QLatin1String("pdf_paths")).toObject(),
+                    [this](const QString& file) { return m_history.at(m_point, file); });
 }
 
 QPixmap Version::page(const QString& id, int width, qreal dpr) const
@@ -349,22 +429,7 @@ QPixmap Version::page(const QString& id, int width, qreal dpr) const
 QPixmap Version::canvas(QPointF center, qreal extent, int width, qreal dpr) const
 {
     const QTemporaryDir folder;
-    const int size = Document::EDGELESS_TILE_SIZE;
-    const auto tileAt = [size](qreal position) { return static_cast<int>(std::floor(position / size)); };
-    QJsonArray tiles;
-    const QJsonArray all = m_main.value(QLatin1String("tiles")).toArray();
-    for (const auto& value : all) {
-        const QJsonObject tile = value.toObject();
-        const QString id = tile.value(QLatin1String("id")).toString();
-        const int x = id.section(QLatin1Char(','), 0, 0).toInt();
-        const int y = id.section(QLatin1Char(','), 1).toInt();
-        const TileReach::Span reach = TileReach::Span::fromJson(tile.value(QLatin1String("reach")).toArray());
-        // One more in each direction, for what is less than a tile over the border
-        if (x + reach.right + 1 >= tileAt(center.x() - extent / 2) && x - reach.left - 1 <= tileAt(center.x() + extent / 2)
-            && y + reach.bottom + 1 >= tileAt(center.y() - extent / 2) && y - reach.top - 1 <= tileAt(center.y() + extent / 2)) {
-            tiles.append(tile);
-        }
-    }
+    const QJsonArray tiles = tilesReaching(m_main.value(QLatin1String("tiles")).toArray(), center, extent);
     const std::unique_ptr<Document> doc = open(folder.path(), "tiles", tiles);
     return doc ? NotebookPreview::canvas(*doc, center, extent, width, dpr) : QPixmap();
 }

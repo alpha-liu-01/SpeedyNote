@@ -3,6 +3,7 @@
 #include "../core/Document.h"
 #include "../core/NotebookFile.h"
 #include "../core/NotebookLibrary.h"
+#include "../library/PlaceNames.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -27,9 +28,13 @@ static bool staysInside(const QString& entryName)
     return !parts.contains(QStringLiteral(".."));
 }
 
-NotebookImporter::ImportResult NotebookImporter::importPackage(
-    const QString& snbxPath, 
-    const QString& destDir)
+NotebookImporter::ImportResult NotebookImporter::importPackage(const QString& snbxPath, const QString& destDir)
+{
+    return importPackage(snbxPath, destDir, NotebookLibrary::instance()->all());
+}
+
+NotebookImporter::ImportResult NotebookImporter::importPackage(const QString& snbxPath, const QString& destDir,
+                                                               const QList<NotebookInfo>& known)
 {
     ImportResult result;
     
@@ -292,7 +297,6 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
     // The notebook this is a copy of may still be here. Then it needs an id of its
     // own. Otherwise it keeps the id: it may have moved here from another device.
     const QString id = Document::peekBundleId(extractedSnbPath);
-    const QList<NotebookInfo> known = NotebookLibrary::instance()->recentNotebooks();
     const bool isCopy = std::any_of(known.cbegin(), known.cend(), [&](const NotebookInfo& nb) {
         return !id.isEmpty() && nb.documentId == id && QFileInfo::exists(nb.bundlePath)
             && QFileInfo(nb.bundlePath) != QFileInfo(extractedSnbPath);
@@ -317,34 +321,7 @@ NotebookImporter::ImportResult NotebookImporter::importPackage(
 
 QString NotebookImporter::resolveNameConflict(const QString& baseName, const QString& destDir)
 {
-    QDir dir(destDir);
-    
-    // If no conflict, return the original name
-    if (!dir.exists(baseName)) {
-        return baseName;
-    }
-    
-    // Remove .snb extension for numbering
-    QString nameWithoutExt = baseName;
-    if (nameWithoutExt.endsWith(".snb", Qt::CaseInsensitive)) {
-        nameWithoutExt = nameWithoutExt.left(nameWithoutExt.length() - 4);
-    }
-    
-    // Find a unique name: "Notebook (1).snb", "Notebook (2).snb", etc.
-    int counter = 1;
-    QString newName;
-    
-    do {
-        newName = QString("%1 (%2).snb").arg(nameWithoutExt).arg(counter);
-        counter++;
-        
-        // Safety limit to avoid infinite loop
-        if (counter > 1000) {
-            qWarning() << "NotebookImporter: Too many duplicates for" << baseName;
-            break;
-        }
-    } while (dir.exists(newName));
-    
-    return newName;
+    const bool isBundle = baseName.endsWith(QLatin1String(".snb"), Qt::CaseInsensitive);
+    return QFileInfo(PlaceNames::freePath(destDir, isBundle ? baseName.chopped(4) : baseName)).fileName();
 }
 

@@ -1,8 +1,10 @@
 #include "CliHandler.h"
+#include "CliPlaces.h"
 #include "CliProgress.h"
 #include "CliSignal.h"
 #include "../batch/BundleDiscovery.h"
 #include "../core/NotebookLibrary.h"
+#include "../library/NotesFolders.h"
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -64,11 +66,6 @@ int handleExportPdf(const QCommandLineParser& parser)
     
     // Get input paths
     QStringList inputPaths = parser.positionalArguments();
-    if (inputPaths.isEmpty()) {
-        progress.reportError(QCoreApplication::translate("CLI", 
-            "No input files specified. Use 'speedynote export-pdf --help' for usage."));
-        return ExitCode::InvalidArgs;
-    }
     
     // Get output path
     QString outputPath = parser.value(QStringLiteral("output"));
@@ -86,8 +83,12 @@ int handleExportPdf(const QCommandLineParser& parser)
     discoveryOpts.recursive = parser.isSet(QStringLiteral("recursive"));
     discoveryOpts.detectAll = parser.isSet(QStringLiteral("detect-all"));
     
-    // Expand input paths to bundle list
-    QStringList bundles = BatchOps::expandInputPaths(inputPaths, discoveryOpts);
+    // Expand input paths to bundle list. Without any, all notebooks of the notes folder.
+    for (QString& path : inputPaths) {
+        path = placeOf(path);
+    }
+    QStringList bundles = inputPaths.isEmpty() ? allNotebooks()
+                                               : BatchOps::expandInputPaths(inputPaths, discoveryOpts);
     if (bundles.isEmpty()) {
         progress.reportError(QCoreApplication::translate("CLI",
             "No valid notebooks found in the specified paths."));
@@ -192,11 +193,6 @@ int handleExportSnbx(const QCommandLineParser& parser)
     
     // Get input paths
     QStringList inputPaths = parser.positionalArguments();
-    if (inputPaths.isEmpty()) {
-        progress.reportError(QCoreApplication::translate("CLI",
-            "No input files specified. Use 'speedynote export-snbx --help' for usage."));
-        return ExitCode::InvalidArgs;
-    }
     
     // Get output path
     QString outputPath = parser.value(QStringLiteral("output"));
@@ -214,8 +210,12 @@ int handleExportSnbx(const QCommandLineParser& parser)
     discoveryOpts.recursive = parser.isSet(QStringLiteral("recursive"));
     discoveryOpts.detectAll = parser.isSet(QStringLiteral("detect-all"));
     
-    // Expand input paths to bundle list
-    QStringList bundles = BatchOps::expandInputPaths(inputPaths, discoveryOpts);
+    // Expand input paths to bundle list. Without any, all notebooks of the notes folder.
+    for (QString& path : inputPaths) {
+        path = placeOf(path);
+    }
+    QStringList bundles = inputPaths.isEmpty() ? allNotebooks()
+                                               : BatchOps::expandInputPaths(inputPaths, discoveryOpts);
     if (bundles.isEmpty()) {
         progress.reportError(QCoreApplication::translate("CLI",
             "No valid notebooks found in the specified paths."));
@@ -294,9 +294,7 @@ int handleImport(const QCommandLineParser& parser)
     // Get destination directory
     QString destDir = parser.value(QStringLiteral("dest"));
     if (destDir.isEmpty()) {
-        progress.reportError(QCoreApplication::translate("CLI",
-            "Destination directory required. Use -d or --dest to specify."));
-        return ExitCode::InvalidArgs;
+        destDir = NotesFolders::main();
     }
     
     // Expand destination path to absolute

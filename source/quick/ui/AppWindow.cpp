@@ -10,6 +10,7 @@
 #include "QuickTheme.h"
 #include "QuickTools.h"
 #include "ShadowItem.h"
+#include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../QuickWindow.h"
@@ -23,9 +24,8 @@
 #include "../../core/DocumentSession.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/NotebookLibrary.h"
-#include "../../platform/DocumentsDirectory.h"
+#include "../../library/NotesFolders.h"
 #include "../../platform/PlatformServices.h"
-#include "../../sharing/NotebookImporter.h"
 #include "../../viewport/CanvasChoice.h"
 
 #include <QCloseEvent>
@@ -44,6 +44,7 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <QtConcurrent>
 
 #include <utility>
@@ -77,12 +78,14 @@ void registerPart(const char* name)
 
 void AppWindow::registerTypes()
 {
+    NotebookLibrary::looksLater = true;  // the first one to ask makes it
     CanvasItem::registerTypes();
     qmlRegisterType<ShadowItem>("SpeedyNote", 1, 0, "Shadow");
     registerPart<AppWindow>("App");
     registerPart<QuickTheme>("Theme");
     registerPart<QuickTools>("Tools");
     registerPart<LibraryModel>("Library");
+    registerPart<Shelf>("Shelf");
     registerPart<FormFactor>("Form");
     registerPart<Talk>("Talk");
     registerPart<QuickOptions>("Options");
@@ -99,12 +102,14 @@ AppWindow::AppWindow(QObject* parent)
     , m_theme(new QuickTheme(this))
     , m_tools(new QuickTools(m_app, this))
     , m_library(new LibraryModel(this))
+    , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
 {
     m_engine->setProperty("App", QVariant::fromValue<QObject*>(this));
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
     m_engine->setProperty("Tools", QVariant::fromValue<QObject*>(m_tools));
     m_engine->setProperty("Library", QVariant::fromValue<QObject*>(m_library));
+    m_engine->setProperty("Shelf", QVariant::fromValue<QObject*>(m_shelf));
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
     m_engine->setProperty("Talk", QVariant::fromValue<QObject*>(m_talk));
     m_engine->setProperty("Options", QVariant::fromValue<QObject*>(m_options));
@@ -146,6 +151,10 @@ AppWindow::AppWindow(QObject* parent)
     });
     m_sidebar = Settings::get(Option::sidebarOpen);
 
+    m_newPlace = NotesFolders::main();
+    m_documents->setNewPlace([this] { return m_newPlace; });
+    connect(&NotesFolders::instance(), &NotesFolders::movedByOthers, this, &AppWindow::follow);
+
     Settings::instance().onChange(Option::trayEdge, this, [this] { emit trayChanged(); });
     Settings::instance().onChange(Option::trayFolds, this, [this] { emit trayChanged(); });
 
@@ -177,18 +186,30 @@ AppWindow::AppWindow(QObject* parent)
         keepSession();
         emit changed();
     });
-    connect(m_documents->autoSave(), &AutoSave::problemChanged, this, &AppWindow::changed);
+    connect(m_documents->autoSave(), &AutoSave::problemChanged, this, [this] {
+        for (const Open& open : m_open) {
+            if (open.notebook && m_documents->autoSave()->problem(open.notebook) == Document::SaveProblem::FolderGone) {
+                NotesFolders::instance().look();  // somebody may have moved it
+            }
+        }
+        emit changed();
+    });
 
     m_pictures.setSingleShot(true);
     m_pictures.setInterval(kSlideMs + 200);  // not while the page slides
     connect(&m_pictures, &QTimer::timeout, this, &AppWindow::makePictures);
 
+    // Qt waits 800 ms before it takes something for held. Phones have taught everybody half a second.
+    QGuiApplication::styleHints()->setMousePressAndHoldInterval(500);
+
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        updateShown();
         if (state == Qt::ApplicationActive) {
             return;
         }
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-        saveNow();  // the app may be ended without another word
+        m_talk->forget();  // what is deleted goes now
+        saveNow();         // the app may be ended without another word
 #else
         m_documents->saveAllSoon();
 #endif
@@ -200,6 +221,7 @@ AppWindow::AppWindow(QObject* parent)
 
 AppWindow::~AppWindow()
 {
+    m_shelf->finish();
     m_window->content()->removeEventFilter(this);  // closing sends it events once more
     Actions::instance().setKeyWindow(nullptr);
     Actions::instance().setApp(nullptr);
@@ -253,6 +275,7 @@ bool AppWindow::start()
         setCover(QStringLiteral("welcome"));
     }
     m_form->follow(content);
+    m_shelf->readDeleted();
     m_window->show();
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
@@ -340,7 +363,14 @@ void AppWindow::showNotebook()
 /// The launcher looks up notebooks only while it is seen.
 void AppWindow::updateShown()
 {
-    m_library->setShown(!m_atNotebook);
+    const bool shown = !m_atNotebook;
+    const bool watched = shown && m_window->frame()->isVisible() && QGuiApplication::applicationState() == Qt::ApplicationActive;
+    m_library->setShown(shown);
+    if (watched && !m_watching) {
+        NotesFolders::instance().look();
+    }
+    m_watching = watched;
+    NotesFolders::instance().setWatching(watched);
 }
 
 /// While something else is in front, keys do nothing to the notebook.
@@ -449,7 +479,11 @@ bool AppWindow::back()
         showLauncher();
         return true;
     }
-    return false;
+    if (m_library->isPicking()) {
+        m_library->stopPicking();
+        return true;
+    }
+    return m_library->up(m_form->isNarrow());
 }
 
 // ============================================================================
@@ -638,7 +672,9 @@ void AppWindow::setTab(int index)
     }
 }
 
-void AppWindow::openNotebook(const QString& path)
+void AppWindow::openNotebook(const QString& path) { openNotebook(path, false); }
+
+void AppWindow::openNotebook(const QString& path, bool again)
 {
     const QFileInfo file(path);
     if (!file.exists()) {
@@ -652,10 +688,17 @@ void AppWindow::openNotebook(const QString& path)
     }
     if (file.suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) == 0) {
         // What was written on it the last time is where the user expects it
-        if (const QString notes = DocumentManager::unnamedNotebookOf(path); !notes.isEmpty()) {
+        if (const QString notes = DocumentManager::notebookOf(path); !notes.isEmpty() && !again) {
+            const bool open = indexOfPath(notes) >= 0;
             openNotebook(notes);
+            if (!open) {
+                m_talk->offer(tr("You have written on this PDF before, in \"%1\"").arg(name()), tr("Start a new one"), [this, path] {
+                    openNotebook(path, true);
+                });
+            }
             return;
         }
+        m_newPlace = m_library->newPlace();
     } else {
         const QString id = Document::peekBundleId(path);
         for (size_t i = 0; i < m_open.size(); ++i) {
@@ -683,30 +726,7 @@ void AppWindow::openFile(const QString& given, bool temporary)
         openNotebook(path);
         return;
     }
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/notebooks");
-#else
-    const QString folder = PlatformPaths::notebooksDirectory();
-#endif
-    m_talk->beginWork(tr("Unpacking \"%1\"").arg(file.completeBaseName()));
-    auto* unpacked = new QFutureWatcher<NotebookImporter::ImportResult>(this);
-    connect(unpacked, &QFutureWatcherBase::finished, this, [this, unpacked, path, temporary, name = file.fileName()] {
-        const NotebookImporter::ImportResult result = unpacked->result();
-        if (temporary) {
-            QFile::remove(path);
-        }
-        unpacked->deleteLater();
-        m_talk->endWork();
-        if (result.success) {
-            openNotebook(result.extractedSnbPath);
-        } else {
-            m_talk->tell(tr("\"%1\" can't be opened").arg(name), result.errorMessage);
-        }
-    });
-    unpacked->setFuture(QtConcurrent::run([file = file.absoluteFilePath(), folder] {
-        QDir().mkpath(folder);
-        return NotebookImporter::importPackage(file, folder);
-    }));
+    m_shelf->import({file.absoluteFilePath()}, temporary);
 }
 
 // ----- What was open the last time -----
@@ -757,7 +777,7 @@ void AppWindow::restoreTabs()
         }
         QString path = paths[i];
         if (path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)) {
-            if (const QString notes = DocumentManager::unnamedNotebookOf(path); !notes.isEmpty()) {
+            if (const QString notes = DocumentManager::notebookOf(path); !notes.isEmpty()) {
                 path = notes;  // written on it since
             }
         }
@@ -783,6 +803,7 @@ void AppWindow::restoreTabs()
 
 void AppWindow::newNotebook(bool edgeless)
 {
+    m_newPlace = m_library->newPlace();
     Document* notebook = edgeless ? m_documents->createEdgelessDocument() : m_documents->createDocument();
     if (notebook) {
         Notebooks::usePaper(*notebook, m_theme->dark());
@@ -807,23 +828,29 @@ void AppWindow::openPdf()
 /// Its canvas goes away, and what isn't saved is lost.
 void AppWindow::drop(int index)
 {
-    const Open open = m_open[size_t(index)];
+    Open open = m_open[size_t(index)];
     m_open.erase(m_open.begin() + index);
     m_current = -1;
-    if (!open.notebook) {
-        return;
+    if (open.notebook) {
+        release(open);
     }
+}
+
+void AppWindow::release(Open& open)
+{
     if (const QString path = m_documents->documentPath(open.notebook);
         !path.isEmpty() && open.drawnSince && !m_documents->isDiscarded(open.notebook)) {
         if (const QPixmap picture = Notebooks::preview(*open.notebook, open.canvas->canvasDpr()); !picture.isNull()) {
             NotebookLibrary::instance()->saveThumbnail(path, picture);
         }
     }
-    m_app->setView(nullptr);
+    if (&open.canvas->viewport() == m_app->view() || m_current < 0) {
+        m_app->setView(nullptr);
+    }
     open.canvas->viewport().cancelPdfTileRequests();
     open.canvas->viewport().setDocument(nullptr);
-    delete open.canvas;
-    m_documents->closeDocument(open.notebook);
+    delete std::exchange(open.canvas, nullptr);
+    m_documents->closeDocument(std::exchange(open.notebook, nullptr));
 }
 
 /// It is saved.
@@ -905,10 +932,8 @@ bool AppWindow::canPaste() const { return m_app->canPasteStrokes() || m_app->can
 bool AppWindow::isReadOnly() const { return m_app->isReadOnly(); }
 bool AppWindow::isWriting() const { return current() && current()->canvas->isWriting(); }
 
-bool AppWindow::isUnnamed() const
-{
-    return current() && !current()->notebook->isReadOnly() && m_documents->isUnnamed(current()->notebook);
-}
+QString AppWindow::path() const { return current() ? m_documents->documentPath(current()->notebook) : QString(); }
+QString AppWindow::name() const { return tabs().value(m_current); }
 
 QString AppWindow::notice() const
 {
@@ -1041,14 +1066,58 @@ void AppWindow::provideActions()
         }
     });
     provide("file.save", [this] {
-        if (isUnnamed()) {
-            giveName();
-        } else if (current()) {
+        if (current()) {
             view()->commitInlineTextEdit();
-            m_documents->saveInPlace(current()->notebook);
+            if (Document* notebook = current()->notebook; !path().isEmpty() || !notebook->isBlank()) {
+                m_documents->saveInPlace(notebook);
+            }
         }
     });
-    provide("file.save_as", [this] { giveName(); });
+    provide("file.save_as", [this] {
+        if (!Shelf::hasFiles() || path().isEmpty()) {
+            giveName();
+        } else {
+            m_shelf->saveCopy(path());
+        }
+    });
+    provide("file.open_notebook", [this] { m_shelf->openFiles(); });
+    // With the notebook that is open, or those chosen in the launcher
+    const auto with = [this](const std::function<void(const QStringList&)>& run) {
+        return [this, run] {
+            const QStringList paths = m_atNotebook ? (path().isEmpty() ? QStringList() : QStringList(path()))
+                                    : m_library->place() == QLatin1String("deleted") ? QStringList() : m_library->picked();
+            if (!paths.isEmpty() && !m_talk->isOpen()) {
+                run(paths);
+            }
+        };
+    };
+    const auto sheet = [this](const char* name) {
+        return [this, name](const QStringList& paths) { m_talk->open(QLatin1String(name), {{QStringLiteral("paths"), paths}}); };
+    };
+    provide("file.export", with(sheet("give")));
+    const struct { const char* id; QString name; std::function<void()> run; } files[] = {
+        {"file.new_folder", tr("New Folder"), [this] {
+             if (!m_talk->isOpen()) {
+                 showLauncher();
+                 m_shelf->newFolder({});
+             }
+         }},
+        {"file.rename", tr("Rename"), [this, chosen = with([this](const QStringList& paths) { m_shelf->rename(paths.first()); })] {
+             if (!m_atNotebook) {
+                 chosen();
+             } else if (current() && !isReadOnly()) {
+                 giveName();  // also one that isn't on the disk yet
+             }
+         }},
+        {"file.move", tr("Move to Folder"), with(sheet("moveTo"))},
+        {"file.marks", tr("Marks"), with(sheet("marks"))},
+        {"file.duplicate", tr("Duplicate"), with([this](const QStringList& paths) { m_shelf->duplicate(paths); })},
+        {"file.delete", tr("Delete Notebook"), with([this](const QStringList& paths) { m_shelf->remove(paths); })},
+    };
+    for (const auto& file : files) {
+        shortcuts->registerAction(QLatin1String(file.id), QString(), file.name, tr("File"));
+        provide(file.id, file.run);
+    }
     provide("navigation.launcher", [this] { m_atNotebook ? showLauncher() : showNotebook(); });
     const auto turn = [this](int by) {
         if (const int count = int(m_open.size()); count > 1) {

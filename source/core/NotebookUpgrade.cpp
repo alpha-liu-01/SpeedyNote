@@ -164,16 +164,18 @@ Result makeOldCopy(const QString& bundlePath, Progress* progress, const QSet<QSt
         }
         // Pages that left memory have been written already, see kUnsavedFolder
         const QString saved = unsaved + file;
-        const QString source = QFile::exists(saved) ? saved : bundlePath + QLatin1Char('/') + file;
+        return QFile::exists(saved) ? saved : bundlePath + QLatin1Char('/') + file;
+    };
+    const auto wrote = [progress](qint64 bytes) {
         if (progress) {
-            progress->doneBytes += QFileInfo(source).size();
+            progress->doneBytes += bytes;
         }
-        return source;
+        return !progress || !progress->cancel;
     };
     QFile incomplete(result.copy + QLatin1Char('/') + QLatin1String(kIncomplete));
     const bool started = QDir().mkpath(result.copy) && incomplete.open(QIODevice::WriteOnly);
     incomplete.close();
-    bool copied = started && BundleSave::copyFolder(bundlePath, result.copy, choose);
+    bool copied = started && BundleSave::copyFolder(bundlePath, result.copy, choose, wrote);
     const bool cancelled = progress && progress->cancel;
     if (copied && !cancelled) {
         QFile file(result.copy + QLatin1Char('/') + QLatin1String(NotebookFile::kOldName));
