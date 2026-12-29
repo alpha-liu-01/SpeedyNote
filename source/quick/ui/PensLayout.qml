@@ -1,0 +1,95 @@
+import QtQuick
+import SpeedyNote 1.0
+
+// The page has the whole window: pens at the edge, small buttons in the corners. Also for phones held sideways.
+Item {
+    id: root
+    readonly property bool atLeft: Form.side === "left"
+    readonly property bool low: Form.low
+    readonly property int upper: Form.insetTop + 8
+    readonly property int below: upper + Theme.target + 10
+
+    Item {
+        id: rail
+        objectName: "rail"
+        visible: !App.readOnly
+        readonly property int step: 44
+        readonly property int inset: root.atLeft ? Form.insetLeft : Form.insetRight
+        readonly property real room: root.height - root.below - 12 - Form.insetBottom
+        /// Beside the rail, or in a sheet where a window is too low for that
+        function ask(what, at) {
+            if (root.low) { Talk.open(what); return }
+            beside.at = at
+            App.panel = App.panel === what ? "" : what
+        }
+        width: 62 + inset; height: Math.min(room, box.wanted + rest.height + 20)
+        x: root.atLeft ? 0 : root.width - width
+        y: root.low ? root.below : Math.max(root.below, (root.height - height) / 2)
+        Surface { anchors { fill: parent; leftMargin: root.atLeft ? -30 : 0; rightMargin: root.atLeft ? 0 : -30 } radius: Theme.trayRadius }
+        PenBox {
+            id: box
+            x: root.atLeft ? rail.inset : parent.width - width - rail.inset
+            y: 8; width: 92; height: rail.height - rest.height - 20
+            edge: Form.side; step: rail.step
+            onAsked: (what, at) => rail.ask(what, y + at)
+        }
+        Column {
+            id: rest
+            readonly property int size: root.low ? 44 : Theme.target
+            y: box.y + box.height + 6; x: (root.atLeft ? rail.inset : 0) + (62 - width) / 2
+            IconButton { size: rest.size; objectName: "text"; icon: "text"; says: qsTr("Text"); on: Tools.tool === "text"; onClicked: if (on) rail.ask("tool", rest.y); else { App.panel = ""; Tools.pick("text") } }
+            IconButton { size: rest.size; objectName: "lasso"; icon: "lasso"; says: qsTr("Lasso"); on: Tools.tool === "lasso"; onClicked: { App.panel = ""; Tools.pick("lasso") } }
+            IconButton {
+                readonly property bool other: ["image", "highlighter", "laser", "hand"].indexOf(Tools.tool) >= 0
+                size: rest.size; objectName: "add"; icon: other ? Tools.tool : "add"; says: qsTr("More tools"); on: other || App.panel === "insert"; onClicked: rail.ask("insert", rest.y)
+            }
+            IconButton { visible: !root.low; objectName: "undo"; icon: "undo"; says: qsTr("Undo"); available: App.canUndo; onClicked: App.run("edit.undo") }
+            IconButton { visible: !root.low; objectName: "redo"; icon: "redo"; says: qsTr("Redo"); available: App.canRedo; onClicked: App.run("edit.redo") }
+        }
+    }
+    Surface {                           // options, beside what they are for
+        id: beside
+        objectName: "beside"
+        property real at: 0
+        property string what: ""
+        readonly property bool open: ["pen", "eraser", "tool", "insert"].indexOf(App.panel) >= 0
+        readonly property real most: root.height - root.below - 12 - Form.insetBottom
+        Connections { target: App; function onPanelChanged() { if (beside.open) beside.what = App.panel } }
+        deep: true; solid: open
+        visible: opacity > 0; opacity: open ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+        width: 300; height: Math.min(most, inside.height + 32)
+        x: root.atLeft ? rail.width + 44 : rail.x - width - 44
+        y: Math.max(root.below, Math.min(root.height - height - 12 - Form.insetBottom, rail.y + at - 40))
+        TapHandler {}
+        Flickable {
+            anchors { fill: parent; margins: 16 }
+            contentHeight: inside.height; interactive: contentHeight > height + 1; clip: interactive; boundsBehavior: Flickable.StopAtBounds
+            Loader { id: inside; width: parent.width; enabled: beside.open; active: beside.visible && beside.what !== ""; source: active ? "Sheet_" + beside.what + ".qml" : "" }
+        }
+    }
+
+    NameSign { x: 12 + Form.insetLeft; y: root.upper; most: root.width - 24 - Form.insetLeft - Form.insetRight - corner.width - 12; z: 1 }
+    TabsMenu { x: 12 + Form.insetLeft; y: root.below; most: root.height - y - 8; z: 2 }
+    Surface {
+        id: corner
+        x: root.width - width - 12 - Form.insetRight; y: root.upper
+        width: buttons.width + 8; height: Theme.target + 2; radius: Theme.trayRadius
+        Row {
+            id: buttons
+            x: 4; y: 1
+            IconButton { visible: root.low; objectName: "undo"; icon: "undo"; says: qsTr("Undo"); available: App.canUndo; onClicked: App.run("edit.undo") }
+            IconButton { visible: root.low; objectName: "redo"; icon: "redo"; says: qsTr("Redo"); available: App.canRedo; onClicked: App.run("edit.redo") }
+            Line { visible: root.low; anchors.verticalCenter: parent.verticalCenter }
+            IconButton { visible: App.paged; objectName: "overview"; icon: "overview"; says: qsTr("Pages"); onClicked: Talk.open("pages") }
+            IconButton { objectName: "moreButton"; icon: "more"; says: qsTr("More"); on: App.panel === "more"; onClicked: App.panel = App.panel === "more" ? "" : "more" }
+        }
+    }
+    MoreMenu { x: root.width - width - 12 - Form.insetRight; y: root.below; most: root.height - y - 8; z: 2 }
+    PageSign {
+        x: root.atLeft ? 14 + Form.insetLeft : root.width - width - 14 - Form.insetRight
+        visible: App.paged && !root.low && rail.y + rail.height < y - 8
+        anchors { bottom: parent.bottom; bottomMargin: 14 + Form.insetBottom }
+        onClicked: Talk.open("pages")
+    }
+}

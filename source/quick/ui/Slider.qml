@@ -6,10 +6,19 @@ Item {
     property real from: 0
     property real to: 1
     property real value: 0
+    property real step: 0               // 0: anything between
+    property string says
     property Gradient colors: null      // of the track; without: what is chosen is filled
     signal moved(real v)
     readonly property real part: Math.max(0, Math.min(1, (value - from) / (to - from)))
-    height: Math.max(36, Theme.target - 8)
+    height: Math.max(36, Theme.target - 4)
+    function move(to) {
+        const inside = Math.max(from, Math.min(slider.to, step > 0 ? Math.round(to / step) * step : to))
+        if (inside !== value) moved(inside)
+    }
+    Reach { role: Accessible.Slider; says: slider.says; corner: Theme.itemRadius }
+    Keys.onLeftPressed: move(value - (step > 0 ? step : (to - from) / 40))
+    Keys.onRightPressed: move(value + (step > 0 ? step : (to - from) / 40))
     Rectangle {
         x: 10; width: parent.width - 20; height: slider.colors ? 12 : 4; radius: height / 2
         anchors.verticalCenter: parent.verticalCenter
@@ -27,7 +36,7 @@ Item {
     MouseArea {
         anchors.fill: parent
         preventStealing: true
-        function go(x) { slider.moved(slider.from + Math.max(0, Math.min(1, (x - 10) / (width - 20))) * (slider.to - slider.from)) }
+        function go(x) { slider.move(slider.from + Math.max(0, Math.min(1, (x - 10) / (width - 20))) * (slider.to - slider.from)) }
         onPressed: e => go(e.x)
         onPositionChanged: e => go(e.x)
     }

@@ -796,6 +796,17 @@ private:
             check(near(f.view->zoomLevel(), f.camera().fitZoom(PageFit::Width, 3)) && f.page() == 3 && f.centred(),
                   "it fits when it is seen again (" + f.view->pageLayout().toString() + ')');
         }
+        for (const qreal width : {620.0, 1600.0}) {  // a little and a lot wider than the others
+            auto mixed = notebook(6);
+            mixed->setPageSize(4, {width, 700});
+            Fixture f(std::move(mixed), {}, false);
+            f.view->setPageFit(PageFit::Width);
+            for (const QSize& size : {QSize(1000, 500), QSize(500, 700), QSize(800, 600)}) {
+                CanvasWidget::of(f.view)->resize(size);
+                QTest::qWait(10);
+                check(f.page() == 0 && f.centred(), QStringLiteral("in the middle, though another page is %1 wide").arg(width));
+            }
+        }
         auto doc = notebook(6);
         doc->setPageSize(4, {1600, 700});
         Fixture f(std::move(doc), single(), false);

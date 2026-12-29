@@ -180,6 +180,14 @@ void Actions::setApp(AppState* app)
     refresh();
 }
 
+void Actions::setPaused(bool paused)
+{
+    if (paused) {
+        endHold();
+    }
+    m_paused = paused;
+}
+
 // ===== Doing it =====
 
 const Actions::Action* Actions::find(const QString& id) const
@@ -358,8 +366,10 @@ QString Actions::among(const QStringList& ids, const QKeyEvent& event) const
     if (name.isEmpty()) {
         return {};
     }
+    const QKeySequence wanted(name, QKeySequence::PortableText);
     for (const QString& id : ids) {
-        if (shortcuts->shortcutForAction(id) == name && shortcuts->action(id)->isEnabled()) {
+        // Not as texts: "Escape" and "Esc" are the same key
+        if (shortcuts->keySequenceForAction(id) == wanted && shortcuts->action(id)->isEnabled()) {
             return id;
         }
     }
@@ -450,6 +460,9 @@ bool Actions::filterMouse(QEvent* event)
 
 bool Actions::eventFilter(QObject* watched, QEvent* event)
 {
+    if (m_paused) {
+        return false;
+    }
     switch (event->type()) {
     case QEvent::KeyPress:
     case QEvent::KeyRelease:
@@ -569,6 +582,8 @@ void Actions::addAll()
     add("edit.copy", [](View& view) { view.handleCopyAction(); });
     add("edit.cut", [](View& view) { view.handleCutAction(); });
     add("edit.delete", [](View& view) { view.handleDeleteAction(); });
+    add("edit.select_all", [](View& view) { view.handleSelectAllAction(); });
+    add("edit.deselect", [](View& view) { view.handleDeselectAction(); });
     m_actions[QStringLiteral("edit.paste")].run = [](AppState& app) {
         if (app.view()) {
             app.view()->handlePasteAction();

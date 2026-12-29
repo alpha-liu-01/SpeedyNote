@@ -4,9 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
-import android.database.Cursor;
 import android.net.Uri;
-import android.provider.OpenableColumns;
 import android.util.Log;
 
 import java.io.File;
@@ -125,7 +123,7 @@ public class ImportHelper {
             Log.d(TAG, "Processing URI: " + uri.toString());
             
             // Validate that the file looks like a .snbx package
-            String filename = getFileName(sActivity, uri);
+            String filename = PdfFileHelper.nameOf(sActivity, uri);
             if (filename == null || !filename.toLowerCase().endsWith(".snbx")) {
                 Log.w(TAG, "Selected file is not a .snbx package: " + filename + ", skipping");
                 continue;  // Skip non-.snbx files
@@ -171,13 +169,13 @@ public class ImportHelper {
      * Copies a content:// URI to local storage.
      * This MUST be called while the SAF permission is still valid.
      */
-    private static String copyUriToLocal(Context context, Uri uri, String destDir) {
+    static String copyUriToLocal(Context context, Uri uri, String destDir) {
         if (context == null || uri == null || destDir == null) {
             return null;
         }
         
         // Get the original filename
-        String filename = getFileName(context, uri);
+        String filename = PdfFileHelper.nameOf(context, uri);
         if (filename == null || filename.isEmpty()) {
             filename = "imported_" + System.currentTimeMillis() + ".snbx";
         }
@@ -258,37 +256,4 @@ public class ImportHelper {
             }
         }
     }
-    
-    /**
-     * Gets the display name of a content:// URI.
-     */
-    private static String getFileName(Context context, Uri uri) {
-        String result = null;
-        
-        if ("content".equals(uri.getScheme())) {
-            Cursor cursor = null;
-            try {
-                cursor = context.getContentResolver().query(uri, null, null, null, null);
-                if (cursor != null && cursor.moveToFirst()) {
-                    int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (index >= 0) {
-                        result = cursor.getString(index);
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error getting filename: " + e.getMessage());
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
-            }
-        }
-        
-        if (result == null) {
-            result = uri.getLastPathSegment();
-        }
-        
-        return result;
-    }
 }
-

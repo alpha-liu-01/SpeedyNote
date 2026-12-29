@@ -8,13 +8,15 @@
 #include "../../theme/ThemeIcons.h"
 
 #include <QElapsedTimer>
-#include <QThread>
+#include <QFile>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QPainter>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
+#include <QSvgRenderer>
+#include <QThread>
 
 namespace {
 
@@ -94,6 +96,31 @@ private:
     QElapsedTimer m_last;  // only the thread that reads pictures asks
 };
 
+/// The pens at the edge, which are the same in every style: image://pen/<number>/<shape>/<rrggbb>[/dark]
+class Pens final : public QQuickImageProvider {
+public:
+    Pens() : QQuickImageProvider(QQuickImageProvider::Image) {}
+
+    QImage requestImage(const QString& id, QSize* size, const QSize& wanted) override
+    {
+        const QStringList part = id.split(QLatin1Char('/'));
+        const bool dark = part.size() > 3;
+        QFile file(QStringLiteral(":/quick/ui/pens/%1.svg").arg(part.value(1)));
+        QByteArray svg = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        svg.replace("#body", dark ? "#4d5358" : "#dfe2e5");
+        svg.replace("#shine", dark ? "#5c636a" : "#f4f5f6");
+        svg.replace("#neck", dark ? "#8a9299" : "#b4babf");
+        QImage pen(wanted.isEmpty() ? QSize(96, 32) : wanted.boundedTo(QSize(960, 960)), QImage::Format_ARGB32_Premultiplied);
+        pen.fill(Qt::transparent);
+        QSvgRenderer renderer(ThemeIcons::shapes(svg, QColor(QLatin1Char('#') + part.value(2))));
+        renderer.setAspectRatioMode(Qt::KeepAspectRatio);
+        QPainter painter(&pen);
+        renderer.render(&painter);
+        *size = pen.size();
+        return pen;
+    }
+};
+
 } // namespace
 
 QuickTheme::QuickTheme(QObject* parent)
@@ -111,6 +138,7 @@ void QuickTheme::addPictures(QQmlEngine& engine)
 {
     engine.addImageProvider(QStringLiteral("icon"), new Icons);
     engine.addImageProvider(QStringLiteral("cover"), new Covers);
+    engine.addImageProvider(QStringLiteral("pen"), new Pens);
 }
 
 QString QuickTheme::look() const
@@ -179,7 +207,21 @@ QVariantList QuickTheme::styles() const
     QVariantList all;
     for (const QString& id : Style::available()) {
         const Style style = Style::load(id);
-        all += QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("name"), style.name()}};
+        const auto color = [&](Style::Role role) { return style.color(role, dark()); };
+        all += QVariantMap{{QStringLiteral("id"), id},
+                           {QStringLiteral("name"), style.name()},
+                           {QStringLiteral("around"), color(Style::Role::Around)},
+                           {QStringLiteral("bar"), color(Style::Role::Bar)},
+                           {QStringLiteral("surface"), color(Style::Role::Surface)},
+                           {QStringLiteral("outline"), color(Style::Role::Outline)},
+                           {QStringLiteral("chosen"), color(Style::Role::Chosen)},
+                           {QStringLiteral("dim"), color(Style::Role::Dim)},
+                           {QStringLiteral("accent"), color(Style::Role::Accent)},
+                           {QStringLiteral("tray"), style.corner(Style::Corner::Tray)},
+                           {QStringLiteral("button"), style.corner(Style::Corner::Button)},
+                           {QStringLiteral("tab"), style.corner(Style::Corner::Tab)},
+                           {QStringLiteral("joinedTabs"), style.joinedTabs()},
+                           {QStringLiteral("outlined"), style.outlines()}};
     }
     return all;
 }

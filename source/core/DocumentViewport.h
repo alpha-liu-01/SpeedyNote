@@ -118,6 +118,7 @@ class DocumentViewport : public QObject, private ViewportServices, private UndoS
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
     friend class QuickHostTests;       // alpha3 4.5 (test-only)
     friend class AppWindowTests;       // alpha3 7.5 (test-only)
+    friend class AppShellTests;
     friend class PageLayoutTests;      // alpha3 5 (test-only)
     friend class PenToolsTests;         // alpha3 6 (test-only)
     friend class GpuInkBench;          // R3.5 --bench-ink
@@ -1122,6 +1123,12 @@ public:
      */
     void handlePasteAction();
     
+    /// Selects everything on the page, or what can be seen of a canvas: pictures and text
+    /// with their tool, otherwise strokes, with the lasso.
+    void handleSelectAllAction();
+    /// Drops what is selected, and leaves it as it is now. Escape puts back what was moved.
+    void handleDeselectAction();
+
     /**
      * @brief Handle Delete action based on current context.
      * 
@@ -2622,7 +2629,8 @@ private:
     void checkPagesAcross();
     /// Makes the zoom follow the size of the view, or the page that was turned to.
     /// @p top: topOnPage() from before.
-    void refit(qreal top);
+    /// @return false if it doesn't follow, or not now
+    bool refit(qreal top);
     /// Where on the current page the view begins.
     qreal topOnPage() const { return m_camera.pan().y() - pagePosition(m_currentPageIndex).y(); }
     void applyZoom(qreal zoom);

@@ -90,6 +90,7 @@
 #endif
 #ifdef SPEEDYNOTE_QUICK
 #include "quick/QuickHostTests.h"
+#include "quick/ui/AppShellTests.h"
 #include "quick/ui/AppWindowTests.h"
 #endif
 #include "viewport/ViewportCameraTests.h"
@@ -488,9 +489,9 @@ static int runTests(const QString& testType)
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
-    } else if (testType == "app-window") {
+    } else if (testType == "app-window" || testType == "app-shell") {
 #ifdef SPEEDYNOTE_QUICK
-        success = AppWindowTests::runAllTests();
+        success = testType == "app-shell" ? AppShellTests::runAllTests() : AppWindowTests::runAllTests();
 #else
         printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
 #endif
@@ -583,7 +584,7 @@ static int runTests(const QString& testType)
 
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 /// Files the system wants to be opened go here while the new UI runs.
-static std::function<void(const QString& path)> s_openInNewUi;
+static std::function<void(const QString& path, bool temporary)> s_openInNewUi;
 #endif
 
 // ============================================================================
@@ -617,7 +618,7 @@ protected:
         #endif
 
         if (s_openInNewUi) {
-            s_openInNewUi(path);
+            s_openInNewUi(path, false);
             return true;
         }
 
@@ -742,22 +743,26 @@ private:
             QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
 
         QStringList snbxFiles;
+        m_given.removeIf([](const QString& path) { return !QFileInfo::exists(path); });
 
         for (const QFileInfo &fi : entries) {
             QString ext = fi.suffix().toLower();
             QString path = fi.absoluteFilePath();
 
             if (s_openInNewUi && ext == "snbx") {
-                s_openInNewUi(path);
-                QFile::remove(path);
+                if (m_given.contains(path)) {
+                    continue;  // still being unpacked
+                }
+                m_given.insert(path);
+                s_openInNewUi(path, true);
             } else if (s_openInNewUi && fi.isDir() && ext == "snb") {
-                s_openInNewUi(path);
+                s_openInNewUi(path, false);
             } else if (ext == "snbx") {
                 snbxFiles.append(path);
             } else if (ext == "pdf") {
                 QString permanentPath = copyPdfToPermanentStorage(path);
                 if (!permanentPath.isEmpty() && s_openInNewUi) {
-                    s_openInNewUi(permanentPath);
+                    s_openInNewUi(permanentPath, false);
                 } else if (!permanentPath.isEmpty()) {
                     MainWindow *w = getOrCreateMainWindow();
                     if (w)
@@ -787,6 +792,7 @@ private:
 
     QFileSystemWatcher m_watcher;
     QString m_inboxPath;
+    QSet<QString> m_given;  ///< To the new UI, which deletes them when it is done
     QPointer<Launcher> m_launcher;
     QPointer<MainWindow> m_mainWindow;
     bool m_processing = false;
@@ -813,16 +819,18 @@ static std::optional<int> runNewUi(QApplication& app, const QString& file)
         MainWindow::listenToOthers(&window, [&window](const QString& path) {
             window.raise();
             if (!path.isEmpty()) {
-                window.openNotebook(path);
+                window.openFile(path);
             }
         });
+        window.restoreTabs();
         if (!file.isEmpty()) {
-            window.openNotebook(file);
+            window.openFile(QFileInfo(file).absoluteFilePath());
         }
+        PlatformServices::instance().takeFiles();
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        s_openInNewUi = [&window](const QString& path) {
+        s_openInNewUi = [&window](const QString& path, bool temporary) {
             window.raise();
-            window.openNotebook(path);
+            window.openFile(path, temporary);
         };
 #endif
         StorageCare::start();
@@ -1005,6 +1013,8 @@ int main(int argc, char* argv[])
             testToRun = "gpu-golden";
         } else if (arg == "--test-gpu-host") {
             testToRun = "gpu-host";
+        } else if (arg == "--test-app-shell") {
+            testToRun = "app-shell";
         } else if (arg == "--test-app-window") {
             testToRun = "app-window";
         } else if (arg == "--test-quick-host") {
@@ -1176,15 +1186,9 @@ int main(int argc, char* argv[])
 
     // ========== Single Instance Check ==========
     if (MainWindow::isInstanceRunning()) {
-        if (!inputFile.isEmpty()) {
-            QString command = createNewPackage
-                ? QString("--create-new|%1").arg(inputFile)
-                : inputFile;
-
-            if (MainWindow::sendToExistingInstance(command)) {
-                return 0;
-            }
-        }
+        // The other one may have been started in another folder
+        const QString path = inputFile.isEmpty() ? QString() : QFileInfo(inputFile).absoluteFilePath();
+        MainWindow::sendToExistingInstance(createNewPackage ? QString("--create-new|%1").arg(path) : path);
         return 0;
     }
 

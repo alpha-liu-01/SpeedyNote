@@ -37,7 +37,7 @@ run() {  # <X display> <suite> <api> <scale> [renderer, or own: the canvas on it
     LP_NUM_THREADS=4 QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR=$4 SPEEDYNOTE_RENDERER=$renderer SPEEDYNOTE_CANVAS_WINDOW=$own \
     SPEEDYNOTE_GPU_TEST_PART=$part QSG_RHI_BACKEND=$quick \
     SPEEDYNOTE_GPU_TEST_API=$3 SPEEDYNOTE_GPU_TEST_VALIDATE=1 SPEEDYNOTE_GPU_GOLDEN_OUT=$out \
-        timeout 180 xvfb-run -n "$1" -e "$out/xvfb.txt" -s "-screen 0 2000x1600x24" \
+        timeout 400 xvfb-run -n "$1" -e "$out/xvfb.txt" -s "-screen 0 2000x1600x24" \
         "$BUILD/speedynote" "--test-$2" > "$out/log.txt" 2>&1
     echo $? > "$out/rc"
 }
@@ -54,6 +54,8 @@ for scale in 1 1.25 1.5 2; do
         run $display quick-host $api $scale &
         display=$((display + 1))
         run $display app-window $api $scale &
+        display=$((display + 1))
+        run $display app-shell $api $scale &
     done
 done
 wait

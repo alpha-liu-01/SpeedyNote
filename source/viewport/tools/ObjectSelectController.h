@@ -63,6 +63,8 @@ public:
     void cut() override;
     void paste() override;
     void deleteSelection() override;
+    /// Those that belong to the active layer.
+    bool selectAll() override;
     bool claimsOffPagePress(const PointerEvent& pe) const override;
     void offPageTap(Qt::KeyboardModifiers modifiers) override;
     /// The selection's boxes, handles and hover, whatever tool is current.

@@ -159,6 +159,8 @@ public:
      * copy itself, and fails without one.
      */
     void setUpgradeHandler(std::function<bool(Document*)> handler) { m_upgradeHandler = std::move(handler); }
+    /// Nothing is saved by itself while the handler, which may have returned already, is at it.
+    void holdSaving(bool on) { m_askingAboutUpgrade = m_heldByHandler = on; }
     /// Whether the last save was called off by the user, who needs no error message.
     bool wasSaveCancelled() const { return m_saveCancelled; }
 
@@ -349,6 +351,7 @@ private:
     std::function<bool(Document*)> m_upgradeHandler;
     bool m_saveCancelled = false;
     bool m_askingAboutUpgrade = false;
+    bool m_heldByHandler = false;
     bool prepareUpgrade(Document* doc);
 
     // Internal: actually perform the save

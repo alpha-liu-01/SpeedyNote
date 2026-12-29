@@ -106,7 +106,7 @@ public class PdfFileHelper {
      * Implements deduplication: if a file with the same name and size already exists,
      * returns the existing file path instead of copying again.
      */
-    private static String copyUriToLocal(Context context, Uri uri, String destDir) {
+    static String copyUriToLocal(Context context, Uri uri, String destDir) {
         if (context == null || uri == null || destDir == null) {
             return null;
         }
@@ -203,7 +203,7 @@ public class PdfFileHelper {
      * Returns -1 if size cannot be determined.
      */
     private static long getFileSize(Context context, Uri uri) {
-        if (uri == null || !uri.getScheme().equals("content")) {
+        if (uri == null || !"content".equals(uri.getScheme())) {
             return -1;
         }
         
@@ -224,37 +224,37 @@ public class PdfFileHelper {
     }
     
     /**
-     * Gets the display name of a content:// URI.
+     * Gets the display name of a content:// URI, ending with .pdf.
      */
     private static String getFileName(Context context, Uri uri) {
+        final String result = nameOf(context, uri);
+        return result == null || result.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf") ? result : result + ".pdf";
+    }
+    
+    /**
+     * What the other app calls the file, or null. It may say anything, so only the part after
+     * the last slash counts: the copy must not end up in another folder.
+     */
+    static String nameOf(Context context, Uri uri) {
         String result = null;
-        
-        if (uri.getScheme().equals("content")) {
-            Cursor cursor = context.getContentResolver().query(uri, null, null, null, null);
-            try {
+        if ("content".equals(uri.getScheme())) {
+            try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
                 if (cursor != null && cursor.moveToFirst()) {
                     int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                     if (index >= 0) {
                         result = cursor.getString(index);
                     }
                 }
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Error getting filename: " + e.getMessage());
             }
         }
-        
         if (result == null) {
             result = uri.getLastPathSegment();
         }
-        
-        // Ensure it ends with .pdf
-        if (result != null && !result.toLowerCase().endsWith(".pdf")) {
-            result = result + ".pdf";
+        if (result != null) {
+            result = new File(result).getName();
         }
-        
-        return result;
+        return result == null || result.isEmpty() || result.equals(".") || result.equals("..") ? null : result;
     }
 }
-

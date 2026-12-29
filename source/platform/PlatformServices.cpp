@@ -108,6 +108,7 @@ bool PlatformServices::toBackground()
 
 // ===== Files =====
 
+void PlatformServices::takeFiles() {}
 bool PlatformServices::canShare() const
 {
     return false;

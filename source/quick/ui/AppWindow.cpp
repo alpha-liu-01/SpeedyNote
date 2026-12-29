@@ -4,13 +4,15 @@
 
 #include "AppWindow.h"
 
+#include "FormFactor.h"
 #include "LibraryModel.h"
+#include "QuickOptions.h"
 #include "QuickTheme.h"
 #include "QuickTools.h"
 #include "ShadowItem.h"
+#include "Talk.h"
 #include "../CanvasItem.h"
 #include "../QuickWindow.h"
-#include "../../MainWindow.h"
 #include "../../app/Actions.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
@@ -21,15 +23,20 @@
 #include "../../core/DocumentSession.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/NotebookLibrary.h"
+#include "../../platform/DocumentsDirectory.h"
 #include "../../platform/PlatformServices.h"
-#include "../../ui/dialogs/NotebookUpgradeDialog.h"
+#include "../../sharing/NotebookImporter.h"
+#include "../../viewport/CanvasChoice.h"
 
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QGuiApplication>
+#include <QHash>
 #include <QIcon>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -37,6 +44,9 @@
 #include <QQuickWindow>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QtConcurrent>
+
+#include <utility>
 
 namespace {
 
@@ -44,6 +54,9 @@ namespace {
 constexpr int kSlideMs = 280;
 /// What the tray covers of the first page when a new notebook opens
 constexpr int kUnderTray = 84;
+constexpr int kUnderButtons = 66;  // without a tray
+/// Notebooks of the last time are open, and nothing has crashed
+constexpr int kOpenedMs = 3000;
 
 /// The objects that QML knows by name belong to a window, and so to its engine.
 template <typename T>
@@ -70,6 +83,9 @@ void AppWindow::registerTypes()
     registerPart<QuickTheme>("Theme");
     registerPart<QuickTools>("Tools");
     registerPart<LibraryModel>("Library");
+    registerPart<FormFactor>("Form");
+    registerPart<Talk>("Talk");
+    registerPart<QuickOptions>("Options");
 }
 
 AppWindow::AppWindow(QObject* parent)
@@ -78,44 +94,73 @@ AppWindow::AppWindow(QObject* parent)
     , m_engine(std::make_unique<QQmlEngine>())
     , m_app(new AppState(this))
     , m_documents(new DocumentManager(this))
+    , m_form(new FormFactor(this))
+    , m_talk(new Talk(this))
     , m_theme(new QuickTheme(this))
     , m_tools(new QuickTools(m_app, this))
     , m_library(new LibraryModel(this))
+    , m_options(new QuickOptions(m_app, this))
 {
     m_engine->setProperty("App", QVariant::fromValue<QObject*>(this));
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
     m_engine->setProperty("Tools", QVariant::fromValue<QObject*>(m_tools));
     m_engine->setProperty("Library", QVariant::fromValue<QObject*>(m_library));
+    m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
+    m_engine->setProperty("Talk", QVariant::fromValue<QObject*>(m_talk));
+    m_engine->setProperty("Options", QVariant::fromValue<QObject*>(m_options));
     QuickTheme::addPictures(*m_engine);
 
     connect(m_app, &AppState::changed, this, &AppWindow::changed);
     m_app->follow(&DocumentViewport::lassoSelectionChanged, this, [this] { updateSelection(); });
-    m_app->follow(&DocumentViewport::panChanged, this, [this] { updateSelection(); });
-    m_app->follow(&DocumentViewport::zoomChanged, this, [this] { updateSelection(); });
-    connect(m_theme, &QuickTheme::changed, this, [this] {
+    const auto onEach = [this](const std::function<void(CanvasItem&)>& what) {
         for (const Open& open : m_open) {
-            applyLook(*open.canvas);
+            if (open.canvas) {
+                what(*open.canvas);
+            }
         }
+    };
+    const auto look = [this, onEach] { onEach([this](CanvasItem& canvas) { applyLook(canvas); }); };
+    connect(m_theme, &QuickTheme::changed, this, [this, look] {
+        look();
         m_window->content()->setColor(m_theme->page());
     });
     for (const auto& setting : {Option::pdfDarkMode, Option::skipImageMasking}) {
-        Settings::instance().onChange(setting, this, [this] {
-            for (const Open& open : m_open) {
-                applyLook(*open.canvas);
-            }
-        });
+        Settings::instance().onChange(setting, this, look);
     }
+    Settings::instance().onChange(Option::touchGestureMode, this, [onEach] {
+        onEach([](CanvasItem& canvas) {
+            canvas.viewport().setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
+        });
+    });
+    connect(m_talk, &Talk::sheetChanged, this, [this] {
+        updateKeys();
+        if (!m_talk->isOpen()) {
+            focusCanvas();
+        }
+    });
+    connect(m_form, &FormFactor::changed, this, [this] {
+        if (m_form->layout() != QLatin1String("tray")) {
+            m_tools->takeUpPen();
+        }
+        setPanel(QString());  // it belongs to a button that may be somewhere else now
+    });
+    m_sidebar = Settings::get(Option::sidebarOpen);
 
     Settings::instance().onChange(Option::trayEdge, this, [this] { emit trayChanged(); });
     Settings::instance().onChange(Option::trayFolds, this, [this] { emit trayChanged(); });
 
-    m_documents->setUpgradeHandler([](Document* notebook) {
-        return NotebookUpgradeDialog::makeOldCopy(nullptr, notebook);
+    // Saving in the background makes the copy for 1.x on its way. This is for saving at once.
+    m_documents->setUpgradeHandler([this](Document* notebook) {
+        if (m_hurry) {
+            return notebook->makeOldCopy();
+        }
+        keepOldCopy(notebook);
+        return !notebook->needsOldCopy();
     });
     connect(m_documents, &DocumentManager::notebookUpgraded, this, [this](Document* notebook) {
         // Later: it may be about to be closed, or the app to go to the background
-        QTimer::singleShot(0, this, [name = notebook->displayName(), copy = notebook->oldCopy()] {
-            NotebookUpgradeDialog::tellOnce(nullptr, name, copy);
+        QTimer::singleShot(0, this, [this, name = notebook->displayName(), copy = notebook->oldCopy()] {
+            tellAboutUpgrade(name, copy);
         });
     });
     connect(m_documents, &DocumentManager::documentModified, this, [this](Document* notebook) {
@@ -124,10 +169,14 @@ AppWindow::AppWindow(QObject* parent)
         }
     });
     connect(m_documents, &DocumentManager::documentSaved, this, [this] {
+        keepSession();  // it may have a folder only now
         emit tabsChanged();
         emit changed();
     });
-    connect(m_documents, &DocumentManager::documentAutoSaved, this, &AppWindow::changed);
+    connect(m_documents, &DocumentManager::documentAutoSaved, this, [this] {
+        keepSession();
+        emit changed();
+    });
     connect(m_documents->autoSave(), &AutoSave::problemChanged, this, &AppWindow::changed);
 
     m_pictures.setSingleShot(true);
@@ -144,6 +193,8 @@ AppWindow::AppWindow(QObject* parent)
         m_documents->saveAllSoon();
 #endif
     });
+    // The system ends, and with it the app. Nobody can be asked any more.
+    connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this] { saveNow(); }, Qt::DirectConnection);
     provideActions();
 }
 
@@ -154,11 +205,16 @@ AppWindow::~AppWindow()
     Actions::instance().setApp(nullptr);
     m_app->setView(nullptr);
     for (const Open& open : m_open) {
-        open.canvas->viewport().cancelPdfTileRequests();
-        open.canvas->viewport().setDocument(nullptr);
-        delete open.canvas;
+        if (open.canvas) {
+            open.canvas->viewport().cancelPdfTileRequests();
+            open.canvas->viewport().setDocument(nullptr);
+            delete open.canvas;
+        }
     }
     m_open.clear();
+    if (m_oldCopy) {
+        m_oldCopy->progress.cancel = true;
+    }
     delete m_root;
 }
 
@@ -173,7 +229,9 @@ bool AppWindow::start()
     m_canvases = m_root->findChild<QQuickItem*>(QStringLiteral("canvases"));
     const auto fit = [this] {
         for (const Open& open : m_open) {
-            open.canvas->setSize(m_canvases->size());
+            if (open.canvas) {
+                open.canvas->setSize(m_canvases->size());
+            }
         }
     };
     connect(m_canvases, &QQuickItem::widthChanged, this, fit);
@@ -191,25 +249,43 @@ bool AppWindow::start()
         frame->resize(screen->availableGeometry().size() * 0.89);
     }
     content->installEventFilter(this);
-    const auto look = [this] {
-        const QMargins insets = PlatformServices::instance().safeArea(m_window->content());
-        if (m_insets != insets) {
-            m_insets = insets;
-            emit insetsChanged();
-        }
-    };
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    connect(content, &QWindow::safeAreaMarginsChanged, this, look);
-#endif
+    if (!Settings::get(Option::welcomed)) {
+        setCover(QStringLiteral("welcome"));
+    }
+    m_form->follow(content);
     m_window->show();
-    look();
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
+    updateKeys();
     updateShown();
+    if (CanvasChoice::takeCrashNotice()) {
+        m_talk->tell(tr("Drawing without the GPU"),
+                     tr("SpeedyNote ended unexpectedly last time, just as it began to draw with the graphics processor (GPU). "
+                        "It now uses the main processor (CPU) instead, which works everywhere but can be slower.\n\n"
+                        "The GPU can be tried again in Settings, About."));
+    }
+    PlatformServices* system = &PlatformServices::instance();
+    connect(system, &PlatformServices::fileComing, this, [this] { m_talk->beginWork(tr("Getting the file")); });
+    connect(system, &PlatformServices::fileGiven, this, [this](const QString& path) {
+        m_talk->endWork();
+        if (path.isEmpty()) {
+            m_talk->tell(tr("The file can't be opened"), tr("The other app didn't give it to SpeedyNote."));
+        } else {
+            openFile(path, true);
+        }
+    });
     return true;
 }
 
-void AppWindow::raise() { m_window->frame()->requestActivate(); }
+void AppWindow::raise()
+{
+    QWindow* frame = m_window->frame();
+    if (frame->windowStates() & Qt::WindowMinimized) {
+        frame->setWindowStates(frame->windowStates() & ~Qt::WindowMinimized);
+    }
+    frame->raise();
+    frame->requestActivate();
+}
 
 QQuickItem* AppWindow::root() const { return m_root; }
 
@@ -217,19 +293,14 @@ bool AppWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_window->content() && event->type() == QEvent::Close && !m_closing) {
         event->ignore();
-        closeAll([this] {
-            m_closing = true;
-            m_window->hide();
-            NotebookLibrary::instance()->save();
-            QCoreApplication::quit();
-        });
+        quit();
         return true;
     }
     return false;
 }
 
 // ============================================================================
-// Pages and sheets
+// Pages
 // ============================================================================
 
 void AppWindow::showLauncher()
@@ -243,6 +314,7 @@ void AppWindow::showLauncher()
     keepPositions();
     m_atNotebook = false;
     setPanel(QString());
+    keepSession();
     m_documents->saveAllSoon();
     m_pictures.start();
     updateShown();
@@ -254,7 +326,12 @@ void AppWindow::showNotebook()
     if (m_atNotebook || m_current < 0) {
         return;
     }
+    if (!current()) {
+        show(m_current);  // comes back here once it is loaded
+        return;
+    }
     m_atNotebook = true;
+    keepSession();
     updateShown();
     emit pageChanged();
     focusCanvas();
@@ -266,64 +343,46 @@ void AppWindow::updateShown()
     m_library->setShown(!m_atNotebook);
 }
 
-void AppWindow::pushSheet(Sheet sheet)
-{
-    if (const auto& other = m_sheets; !other.empty() && !other.front().answered) {
-        m_sheets.erase(m_sheets.begin());  // nobody waits for it
-    }
-    m_sheets.push_back(std::move(sheet));
-    Actions::instance().setKeyWindow(nullptr);
-    emit sheetChanged();
-}
+/// While something else is in front, keys do nothing to the notebook.
+void AppWindow::updateKeys() { Actions::instance().setPaused(m_talk->isOpen() || !m_cover.isEmpty()); }
 
-void AppWindow::popSheet()
+void AppWindow::setCover(const QString& name)
 {
-    m_sheets.erase(m_sheets.begin());
-    emit sheetChanged();
-    if (m_sheets.empty()) {
-        Actions::instance().setKeyWindow(m_window->content());
-        focusCanvas();
+    if (m_cover != name) {
+        m_cover = name;
+        setPanel(QString());
+        updateKeys();
+        emit coverChanged();
+        if (m_cover.isEmpty()) {
+            focusCanvas();
+        }
     }
 }
 
-void AppWindow::openSheet(const QString& name, const QVariantMap& values)
+void AppWindow::openSettings(const QString& part)
 {
-    QVariantMap all = values;
-    all.insert(QStringLiteral("name"), name);
-    pushSheet({all, nullptr});
-}
-
-void AppWindow::closeSheet() { answer(-1); }
-
-void AppWindow::answer(int button, const QString& text)
-{
-    if (m_sheets.empty()) {
-        return;
+    if (DocumentViewport* now = view()) {
+        now->commitInlineTextEdit();
     }
-    const auto answered = m_sheets.front().answered;
-    popSheet();
-    if (answered) {
-        answered(button, text);
+    setPart(part);
+    setCover(QStringLiteral("settings"));
+}
+
+void AppWindow::closeCover()
+{
+    if (m_cover == QLatin1String("welcome")) {
+        Settings::set(Option::welcomed, true);
     }
+    setCover(QString());
 }
 
-void AppWindow::ask(const QString& title, const QString& text, const QStringList& buttons,
-                    std::function<void(int)> answered)
+void AppWindow::setPart(const QString& part)
 {
-    pushSheet({{{QStringLiteral("name"), QStringLiteral("question")},
-                {QStringLiteral("title"), title},
-                {QStringLiteral("text"), text},
-                {QStringLiteral("buttons"), buttons}},
-               [answered](int button, const QString&) {
-                   if (answered) {
-                       answered(button);
-                   }
-               }});
-}
-
-void AppWindow::tell(const QString& title, const QString& text)
-{
-    ask(title, text, {QCoreApplication::translate("QPlatformTheme", "OK")}, [](int) {});
+    if (m_part != part) {
+        m_part = part;
+        setPanel(QString());
+        emit coverChanged();
+    }
 }
 
 void AppWindow::setPanel(const QString& panel)
@@ -339,20 +398,55 @@ void AppWindow::setTrayEdge(const QString& edge) { Settings::set(Option::trayEdg
 bool AppWindow::trayFolds() const { return Settings::get(Option::trayFolds); }
 void AppWindow::setTrayFolds(bool on) { Settings::set(Option::trayFolds, on); }
 
+bool AppWindow::canFillScreen()
+{
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    return false;  // it always does
+#else
+    return true;
+#endif
+}
+
+bool AppWindow::fillsScreen() const { return m_window->frame()->windowStates() & Qt::WindowFullScreen; }
+
+void AppWindow::setSidebarOpen(bool open)
+{
+    if (m_sidebar != open) {
+        m_sidebar = open;
+        if (m_form->isRoomy()) {
+            Settings::set(Option::sidebarOpen, open);  // where it only covers the page it isn't kept
+        }
+        emit sidebarChanged();
+    }
+}
+
 bool AppWindow::back()
 {
+    if (m_talk->isOpen()) {
+        m_talk->close();
+        return true;
+    }
     if (!m_panel.isEmpty()) {
         setPanel(QString());
         return true;
     }
-    if (!m_sheets.empty()) {
-        closeSheet();
+    if (!m_cover.isEmpty()) {
+        if (m_form->isNarrow() && !m_part.isEmpty()) {
+            setPart(QString());
+        } else {
+            closeCover();
+        }
         return true;
     }
     if (m_atNotebook) {
-        if (!view() || !view()->handleEscapeKey()) {
-            showLauncher();
+        if (view() && view()->handleEscapeKey()) {
+            return true;
         }
+        if (m_sidebar && !m_form->isRoomy()) {
+            setSidebarOpen(false);
+            return true;
+        }
+        showLauncher();
         return true;
     }
     return false;
@@ -364,12 +458,12 @@ bool AppWindow::back()
 
 AppWindow::Open* AppWindow::current()
 {
-    return m_current >= 0 ? &m_open[size_t(m_current)] : nullptr;
+    return const_cast<Open*>(std::as_const(*this).current());
 }
 
 const AppWindow::Open* AppWindow::current() const
 {
-    return m_current >= 0 ? &m_open[size_t(m_current)] : nullptr;
+    return m_current >= 0 && m_open[size_t(m_current)].canvas ? &m_open[size_t(m_current)] : nullptr;
 }
 
 DocumentViewport* AppWindow::view() const { return current() ? &current()->canvas->viewport() : nullptr; }
@@ -388,7 +482,7 @@ QStringList AppWindow::tabs() const
 {
     QStringList names;
     for (const Open& open : m_open) {
-        names += open.notebook->displayName();
+        names += open.notebook ? open.notebook->displayName() : open.name;
     }
     return names;
 }
@@ -405,15 +499,27 @@ void AppWindow::applyLook(CanvasItem& canvas)
 
 void AppWindow::add(Document* notebook, bool isNew)
 {
+    m_open.emplace_back();
+    equip(m_open.back(), notebook, isNew);
+    show(int(m_open.size()) - 1);
+}
+
+/// Gives a tab its notebook, and that a canvas.
+void AppWindow::equip(Open& open, Document* notebook, bool isNew)
+{
     auto* canvas = new CanvasItem(m_canvases);
+    canvas->setVisible(false);
     canvas->setSize(m_canvases->size());
     DocumentViewport& view = canvas->viewport();
     view.followTools();
     view.setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
     view.setDocument(notebook);
     applyLook(*canvas);
+    open.notebook = notebook;
+    open.canvas = canvas;
 
     connect(canvas, &CanvasItem::pressed, this, [this] {
+        m_form->touched();
         setPanel(QString());
         emit canvasPressed();
     });
@@ -424,15 +530,13 @@ void AppWindow::add(Document* notebook, bool isNew)
     connect(canvas, &CanvasItem::menuRequested, this, [this, canvas](const QVariantList& entries, const QPointF& at) {
         emit menuRequested(entries, canvas->mapToScene(at));
     });
+    connect(canvas, &CanvasItem::shownMoved, this, &AppWindow::updateSelection);
     connect(canvas, &CanvasItem::textRequested, this, [this, canvas](const QString& title, const QString& label) {
-        pushSheet({{{QStringLiteral("name"), QStringLiteral("text")},
-                    {QStringLiteral("title"), title},
-                    {QStringLiteral("text"), label}},
-                   [canvas = QPointer<CanvasItem>(canvas)](int button, const QString& text) {
-                       if (canvas) {
-                           canvas->answerText(button < 0 ? QString() : text);
-                       }
-                   }});
+        m_talk->askForText(title, label, QString(), [canvas = QPointer<CanvasItem>(canvas)](int button, const QString& text) {
+            if (canvas) {
+                canvas->answerText(button < 0 ? QString() : text);
+            }
+        });
     });
     connect(&view, &DocumentViewport::addPageRequested, this, [this, notebook] {
         if (const int i = indexOf(notebook); i >= 0) {
@@ -441,19 +545,17 @@ void AppWindow::add(Document* notebook, bool isNew)
         }
     });
 
-    m_open.push_back({notebook, canvas, true});
-    show(int(m_open.size()) - 1);
-
     // Where it begins depends on the size of the view, which it has now
     const bool atOrigin = notebook->isEdgeless() && (isNew || notebook->edgelessLastPosition().isNull());
     const bool atTop = !notebook->isEdgeless() && notebook->lastAccessedPage <= 0
         && view.pageLayout().flow != PageLayout::Flow::Single;
-    QTimer::singleShot(0, canvas, [canvas, atOrigin, atTop] {
+    const int covered = m_form->layout() == QLatin1String("tray") ? kUnderTray : kUnderButtons;
+    QTimer::singleShot(0, canvas, [canvas, atOrigin, atTop, covered] {
         DocumentViewport& view = canvas->viewport();
         if (atOrigin) {
             view.setPanOffset(QPointF(-100, -100));
         } else if (atTop) {
-            view.setPanOffset(QPointF(view.panOffset().x(), -kUnderTray / view.zoomLevel()));
+            view.setPanOffset(QPointF(view.panOffset().x(), -covered / view.zoomLevel()));
         }
     });
 }
@@ -466,12 +568,21 @@ void AppWindow::show(int index)
     if (index != m_current) {
         setPanel(QString());  // a menu of the canvas belongs to the one before
     }
+    if (index >= 0 && !m_open[size_t(index)].canvas && !load(index)) {
+        return;  // it is gone, and another one is shown
+    }
     m_current = index;
     for (size_t i = 0; i < m_open.size(); ++i) {
-        m_open[i].canvas->setVisible(int(i) == index);
+        if (m_open[i].canvas) {
+            m_open[i].canvas->setVisible(int(i) == index);
+        }
     }
     m_app->setView(view());
+    if (view() && m_form->layout() != QLatin1String("tray")) {
+        m_tools->takeUpPen();
+    }
     updateSelection();
+    keepSession();
     emit tabsChanged();
     emit writingChanged();
     if (index < 0) {
@@ -487,6 +598,39 @@ void AppWindow::show(int index)
     }
 }
 
+/// A tab of the last time, which nobody has looked at so far. False if it can't be opened;
+/// then it is no tab any more.
+bool AppWindow::load(int index)
+{
+    const QString path = m_open[size_t(index)].path;
+    QString problem;
+    Document* notebook = m_documents->loadDocument(path, &problem);
+    if (!notebook) {
+        const int before = m_current;
+        m_open.erase(m_open.begin() + index);
+        m_current = before > index ? before - 1 : before;
+        m_talk->tell(tr("This can't be opened"),
+                     QDir::toNativeSeparators(path) + (problem.isEmpty() ? QString() : QStringLiteral("\n\n") + problem));
+        if (before == index) {
+            show(-1);  // the launcher, rather than one after the other until something opens
+            m_current = m_open.empty() ? -1 : 0;
+        }
+        keepSession();
+        emit tabsChanged();
+        return false;
+    }
+    if (notebook->name.isEmpty()) {
+        notebook->name = QFileInfo(path).completeBaseName();
+    }
+    equip(m_open[size_t(index)], notebook, false);
+    if (const int recovered = notebook->recoveredPageCount(); recovered > 0) {
+        m_talk->tell(tr("Pages recovered"),
+                     tr("SpeedyNote was closed unexpectedly before this notebook was saved. "
+                        "%n page(s) were recovered and added at the end.", nullptr, recovered));
+    }
+    return true;
+}
+
 void AppWindow::setTab(int index)
 {
     if (index >= 0 && index < int(m_open.size())) {
@@ -498,12 +642,12 @@ void AppWindow::openNotebook(const QString& path)
 {
     const QFileInfo file(path);
     if (!file.exists()) {
-        ask(tr("Not found"), tr("There is no notebook here any more:\n%1").arg(QDir::toNativeSeparators(path)),
-            {tr("Remove from the list"), tr("Keep")}, [path](int button) {
-                if (button == 0) {
-                    NotebookLibrary::instance()->removeFromRecent(path);
-                }
-            });
+        m_talk->ask(tr("Not found"), tr("There is no notebook here any more:\n%1").arg(QDir::toNativeSeparators(path)),
+                    {tr("Remove from the list"), tr("Keep")}, [path](int button) {
+                        if (button == 0) {
+                            NotebookLibrary::instance()->removeFromRecent(path);
+                        }
+                    });
         return;
     }
     if (file.suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) == 0) {
@@ -512,32 +656,129 @@ void AppWindow::openNotebook(const QString& path)
             openNotebook(notes);
             return;
         }
-    } else if (const QString id = Document::peekBundleId(path); !id.isEmpty()) {
+    } else {
+        const QString id = Document::peekBundleId(path);
         for (size_t i = 0; i < m_open.size(); ++i) {
+            const Open& open = m_open[i];
             // Copies made with a file manager have the same id
-            if (m_open[i].notebook->id == id
-                && QFileInfo(m_documents->documentPath(m_open[i].notebook)) == file) {
+            if (open.notebook ? !id.isEmpty() && open.notebook->id == id
+                                    && QFileInfo(m_documents->documentPath(open.notebook)) == file
+                              : QFileInfo(open.path) == file) {
                 show(int(i));
                 return;
             }
         }
     }
+    m_open.push_back({file.absoluteFilePath(), file.completeBaseName(), nullptr, nullptr, true});
+    show(int(m_open.size()) - 1);
+}
 
-    QString problem;
-    Document* notebook = m_documents->loadDocument(path, &problem);
-    if (!notebook) {
-        tell(tr("This can't be opened"), QDir::toNativeSeparators(path) + (problem.isEmpty() ? QString() : QStringLiteral("\n\n") + problem));
+void AppWindow::openFile(const QString& given, bool temporary)
+{
+    // From the command line of 1.x: a notebook that isn't there yet
+    const QLatin1String toCreate("--create-new|");
+    const QString path = given.startsWith(toCreate) ? given.mid(toCreate.size()) : given;
+    const QFileInfo file(path);
+    if (file.suffix().compare(QLatin1String("snbx"), Qt::CaseInsensitive) != 0 || !file.exists()) {
+        openNotebook(path);
         return;
     }
-    if (notebook->name.isEmpty()) {
-        notebook->name = file.completeBaseName();
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/notebooks");
+#else
+    const QString folder = PlatformPaths::notebooksDirectory();
+#endif
+    m_talk->beginWork(tr("Unpacking \"%1\"").arg(file.completeBaseName()));
+    auto* unpacked = new QFutureWatcher<NotebookImporter::ImportResult>(this);
+    connect(unpacked, &QFutureWatcherBase::finished, this, [this, unpacked, path, temporary, name = file.fileName()] {
+        const NotebookImporter::ImportResult result = unpacked->result();
+        if (temporary) {
+            QFile::remove(path);
+        }
+        unpacked->deleteLater();
+        m_talk->endWork();
+        if (result.success) {
+            openNotebook(result.extractedSnbPath);
+        } else {
+            m_talk->tell(tr("\"%1\" can't be opened").arg(name), result.errorMessage);
+        }
+    });
+    unpacked->setFuture(QtConcurrent::run([file = file.absoluteFilePath(), folder] {
+        QDir().mkpath(folder);
+        return NotebookImporter::importPackage(file, folder);
+    }));
+}
+
+// ----- What was open the last time -----
+
+void AppWindow::keepSession()
+{
+    if (m_quitting) {
+        return;
     }
-    add(notebook, false);
-    if (const int recovered = notebook->recoveredPageCount(); recovered > 0) {
-        tell(tr("Pages recovered"),
-             tr("SpeedyNote was closed unexpectedly before this notebook was saved. "
-                "%n page(s) were recovered and added at the end.", nullptr, recovered));
+    QStringList paths;
+    int active = 0;
+    for (size_t i = 0; i < m_open.size(); ++i) {
+        const Open& open = m_open[i];
+        QString path = open.notebook ? m_documents->documentPath(open.notebook) : open.path;
+        if (path.isEmpty() && open.notebook) {
+            path = open.notebook->pdfPath();  // only read so far
+        }
+        if (int(i) == m_current) {
+            active = int(paths.size());
+        }
+        if (!path.isEmpty()) {
+            paths += QFileInfo(path).absoluteFilePath();
+        }
     }
+    const Settings::Together together;
+    Settings::set(Option::lastOpenTabs, paths);
+    Settings::set(Option::lastActiveTab, qMin(active, qMax(0, int(paths.size()) - 1)));
+    Settings::set(Option::lastWasOpen, m_atNotebook);
+}
+
+void AppWindow::restoreTabs()
+{
+    if (!Settings::get(Option::restoreTabs) || !m_open.empty()) {
+        return;
+    }
+    const QStringList paths = Settings::get(Option::lastOpenTabs);
+    const int active = Settings::get(Option::lastActiveTab);
+    const bool atNotebook = Settings::get(Option::lastWasOpen);
+    const bool crashed = Settings::get(Option::openingTabs);
+    QHash<QString, QString> names;
+    for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
+        names.insert(book.bundlePath, book.displayName());
+    }
+    int current = 0;
+    for (int i = 0; i < paths.size(); ++i) {
+        if (i == active) {
+            current = int(m_open.size());
+        }
+        QString path = paths[i];
+        if (path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)) {
+            if (const QString notes = DocumentManager::unnamedNotebookOf(path); !notes.isEmpty()) {
+                path = notes;  // written on it since
+            }
+        }
+        if (QFileInfo::exists(path)) {
+            m_open.push_back({path, names.value(path, QFileInfo(path).completeBaseName()), nullptr, nullptr, true});
+        }
+    }
+    if (m_open.empty()) {
+        return;
+    }
+    m_current = qMin(current, int(m_open.size()) - 1);
+    emit tabsChanged();
+    // If opening it is what crashed, the user decides whether to try it again
+    if (!atNotebook || crashed) {
+        Settings::remove(Option::openingTabs);
+        return;
+    }
+    Settings::set(Option::openingTabs, true);
+    Settings::sync();
+    show(m_current);
+    QTimer::singleShot(kOpenedMs, this, [] { Settings::remove(Option::openingTabs); });
 }
 
 void AppWindow::newNotebook(bool edgeless)
@@ -563,113 +804,47 @@ void AppWindow::openPdf()
         });
 }
 
-// ----- Saving and closing -----
-
-void AppWindow::keepPositions()
+/// Its canvas goes away, and what isn't saved is lost.
+void AppWindow::drop(int index)
 {
-    for (const Open& open : m_open) {
-        Notebooks::keepPosition(*open.notebook, open.canvas->viewport());
-    }
-}
-
-void AppWindow::saveNow()
-{
-    for (const Open& open : m_open) {
-        open.canvas->viewport().commitInlineTextEdit();
-    }
-    keepPositions();
-    m_documents->saveAll();
-}
-
-/// Saves it if need be, and asks only if that doesn't work or the user wants to be asked.
-void AppWindow::saveFirst(Document* notebook, std::function<void()> then)
-{
-    notebook->finishSaving();
-    const bool unsaved = m_documents->hasUnsavedChanges(notebook);
-    if (notebook->isReadOnly() || (m_documents->isUnnamed(notebook) && notebook->isBlank())) {
-        then();
+    const Open open = m_open[size_t(index)];
+    m_open.erase(m_open.begin() + index);
+    m_current = -1;
+    if (!open.notebook) {
         return;
     }
-    if (m_asksToClose) {
-        return;  // one question at a time: closing again changes nothing
-    }
-    const auto lose = [this, notebook, then] {
-        m_documents->discardChanges(notebook);
-        then();
-    };
-    const auto save = [this, notebook, then, lose] {
-        if (m_documents->hasUnsavedChanges(notebook) || m_documents->isOnlyTemporary(notebook)) {
-            if (!m_documents->saveInPlace(notebook)) {
-                if (m_documents->wasSaveCancelled()) {
-                    return;
-                }
-                m_asksToClose = true;
-                ask(tr("\"%1\" is not saved").arg(notebook->displayName()),
-                    Notebooks::problemText(notebook->saveProblem()) + QStringLiteral("\n\n")
-                        + tr("If you close it now, the changes since the last save are lost."),
-                    {tr("Keep it open"), tr("Close without saving")}, [this, lose](int button) {
-                        m_asksToClose = false;
-                        if (button == 1) {
-                            lose();
-                        }
-                    });
-                return;
-            }
+    if (const QString path = m_documents->documentPath(open.notebook);
+        !path.isEmpty() && open.drawnSince && !m_documents->isDiscarded(open.notebook)) {
+        if (const QPixmap picture = Notebooks::preview(*open.notebook, open.canvas->canvasDpr()); !picture.isNull()) {
+            NotebookLibrary::instance()->saveThumbnail(path, picture);
         }
-        // Pages of other PDFs become part of the notebook, so that it can be passed on
-        if (!m_documents->documentPath(notebook).isEmpty() && !m_documents->finalizeSources(notebook)) {
-            tell(tr("\"%1\" stays open").arg(notebook->displayName()),
-                 tr("Pages from other PDFs could not be put into the notebook. Repair its sources in the old interface."));
-            return;
-        }
-        then();
-    };
-    if (!AutoSave::isOn() && (unsaved || m_documents->isOnlyTemporary(notebook))) {
-        m_asksToClose = true;
-        ask(tr("Save \"%1\"?").arg(notebook->displayName()), tr("It has changes that are not saved."),
-            {tr("Save"), tr("Don't save")}, [this, save, lose](int button) {
-                m_asksToClose = false;
-                if (button == 0) {
-                    save();
-                } else if (button == 1) {
-                    lose();
-                }
-            });
-        return;
     }
-    save();
+    m_app->setView(nullptr);
+    open.canvas->viewport().cancelPdfTileRequests();
+    open.canvas->viewport().setDocument(nullptr);
+    delete open.canvas;
+    m_documents->closeDocument(open.notebook);
 }
 
-/// It is saved; its canvas goes away.
+/// It is saved.
 void AppWindow::finish(Document* notebook)
 {
     const int index = indexOf(notebook);
     if (index < 0) {
         return;
     }
-    const Open open = m_open[size_t(index)];
-    if (const QString path = m_documents->documentPath(notebook); !path.isEmpty() && open.drawnSince && !m_documents->isDiscarded(notebook)) {
-        if (const QPixmap picture = Notebooks::preview(*notebook, open.canvas->canvasDpr()); !picture.isNull()) {
-            NotebookLibrary::instance()->saveThumbnail(path, picture);
-        }
-    }
     setPanel(QString());
     const int next = index < m_current ? m_current - 1 : qMin(m_current, int(m_open.size()) - 2);
-    const bool stay = !m_atNotebook;
-    m_app->setView(nullptr);
-    open.canvas->viewport().cancelPdfTileRequests();
-    open.canvas->viewport().setDocument(nullptr);
-    m_open.erase(m_open.begin() + index);
-    m_current = -1;
-    delete open.canvas;
-    m_documents->closeDocument(notebook);
-    if (stay && next >= 0) {
-        m_atNotebook = true;  // or show() would go there
+    drop(index);
+    if (m_atNotebook || next < 0) {
         show(next);
-        m_atNotebook = false;
-    } else {
-        show(next);
+        return;
     }
+    // From the launcher: the next one can wait until somebody wants to see it
+    m_current = next;
+    m_app->setView(view());
+    keepSession();
+    emit tabsChanged();
 }
 
 void AppWindow::closeTab(int index)
@@ -678,77 +853,33 @@ void AppWindow::closeTab(int index)
         return;
     }
     const Open& open = m_open[size_t(index)];
-    open.canvas->viewport().commitInlineTextEdit();
-    Notebooks::keepPosition(*open.notebook, open.canvas->viewport());
-    saveFirst(open.notebook, [this, notebook = open.notebook] { finish(notebook); });
-}
-
-void AppWindow::closeAll(std::function<void()> then)
-{
-    if (m_open.empty()) {
-        then();
+    if (!open.notebook) {
+        const bool inUse = index == m_current;
+        m_open.erase(m_open.begin() + index);
+        m_current = index < m_current ? m_current - 1 : qMin(m_current, int(m_open.size()) - 1);
+        if (inUse && m_atNotebook) {
+            show(m_current);
+        } else {
+            keepSession();
+            emit tabsChanged();
+        }
         return;
     }
-    const Open& open = m_open.back();
     open.canvas->viewport().commitInlineTextEdit();
     Notebooks::keepPosition(*open.notebook, open.canvas->viewport());
-    saveFirst(open.notebook, [this, notebook = open.notebook, then] {
+    saveFirst(open.notebook, [this, notebook = open.notebook](bool lost) {
+        if (lost) {
+            m_documents->discardChanges(notebook);
+        }
         finish(notebook);
-        closeAll(then);
     });
-}
-
-void AppWindow::giveName()
-{
-    if (!current()) {
-        return;
-    }
-    Document* notebook = current()->notebook;
-    const auto store = [this, notebook](const QString& path) {
-        if (path.isEmpty() || indexOf(notebook) < 0) {
-            return;
-        }
-        view()->commitInlineTextEdit();
-        Notebooks::notePosition(*notebook, m_open[size_t(indexOf(notebook))].canvas->viewport());
-        notebook->name = QFileInfo(path).completeBaseName();
-        if (m_documents->saveDocumentAs(notebook, path)) {
-            NotebookLibrary::instance()->addToRecent(path);
-        } else if (!m_documents->wasSaveCancelled()) {
-            tell(tr("Not saved"), Notebooks::problemText(notebook->saveProblem()));
-        }
-        emit tabsChanged();
-        emit changed();
-    };
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
-    pushSheet({{{QStringLiteral("name"), QStringLiteral("text")},
-                {QStringLiteral("title"), tr("Name of the notebook")},
-                {QStringLiteral("value"), notebook->displayName()}},
-               [this, store](int button, const QString& text) {
-                   QString name = text.trimmed();
-                   name.replace(QLatin1Char('/'), QLatin1Char('_'));
-                   if (button < 0 || name.isEmpty()) {
-                       return;
-                   }
-                   const QString folder =
-                       QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/notebooks");
-                   QDir().mkpath(folder);
-                   const QString path = folder + QLatin1Char('/') + name + QStringLiteral(".snb");
-                   if (QFileInfo::exists(path)) {
-                       tell(tr("There is one with this name"), tr("Please choose another name than \"%1\".").arg(name));
-                   } else {
-                       store(path);
-                   }
-               }});
-#else
-    store(MainWindow::askWhereToSave(nullptr, tr("Name of the notebook"), notebook->displayName()));
-#endif
 }
 
 /// For the launcher, of what has changed since.
 void AppWindow::makePictures()
 {
     for (Open& open : m_open) {
-        const QString path = m_documents->documentPath(open.notebook);
+        const QString path = open.notebook ? m_documents->documentPath(open.notebook) : QString();
         if (open.drawnSince && !path.isEmpty()) {
             if (const QPixmap picture = Notebooks::preview(*open.notebook, open.canvas->canvasDpr()); !picture.isNull()) {
                 NotebookLibrary::instance()->saveThumbnail(path, picture);
@@ -833,8 +964,25 @@ void AppWindow::clearSelection()
 
 void AppWindow::focusCanvas()
 {
-    if (m_atNotebook && m_sheets.empty() && current()) {
+    if (m_atNotebook && !m_talk->isOpen() && m_cover.isEmpty() && current()) {
         current()->canvas->focusCanvas();
+    }
+}
+
+void AppWindow::goToPage(int number)
+{
+    if (isPaged()) {
+        view()->scrollToPage(qBound(1, number, pageCount()) - 1);
+    }
+}
+
+void AppWindow::removePen(int index)
+{
+    const QList<FavoriteTool> before = ToolState::instance().favorites();
+    if (index >= 0 && index < before.size() && before.size() > 1) {
+        ToolState::instance().removeFavorite(index);
+        m_tools->takeUpPen();
+        m_talk->say(tr("Pen removed"), [before] { ToolState::instance().setFavorites(before); });
     }
 }
 
@@ -850,6 +998,40 @@ void AppWindow::provideActions()
     const auto provide = [this](const char* id, std::function<void()> run) {
         m_app->provide(QLatin1String(id), std::move(run));
     };
+    // Those that only this window has. The user's keys for them are kept until they are here.
+    ShortcutManager* shortcuts = ShortcutManager::instance();
+    shortcuts->registerAction(QStringLiteral("view.pens_at_edge"), QString(), tr("Pens at the Edge, or Tabs and Tray"), tr("View"));
+    shortcuts->registerAction(QStringLiteral("tool.straight"), QString(), tr("Straight Lines"), tr("Tools"));
+    for (int i = 0; i < 6; ++i) {
+        const QString id = QStringLiteral("tool.finished_pen_%1").arg(i + 1);
+        shortcuts->registerAction(id, QString::number(i + 1), tr("Finished Pen %1").arg(i + 1), tr("Tools"));
+        m_app->provide(id, [this, i] {
+            if (m_atNotebook) {
+                m_tools->pickPen(i);
+            }
+        });
+    }
+    provide("tool.straight", [this] { m_tools->setStraight(!m_tools->isStraight()); });
+    provide("view.pens_at_edge", [] {
+        const bool pens = Settings::get(Option::layout) == QLatin1String("pens");
+        Settings::set(Option::layout, pens ? QStringLiteral("tray") : QStringLiteral("pens"));
+    });
+    provide("view.left_sidebar", [this] {
+        if (m_atNotebook) {
+            setSidebarOpen(!m_sidebar);
+        }
+    });
+    provide("app.settings", [this] { openSettings(); });
+    provide("app.keyboard_shortcuts", [this] { openSettings(QStringLiteral("keys")); });
+    provide("navigation.escape", [this] {
+        const QQuickItem* focus = m_window->content()->activeFocusItem();
+        if (m_atNotebook && m_panel.isEmpty() && current() && focus
+            && focus != current()->canvas && !current()->canvas->isAncestorOf(focus)) {
+            focusCanvas();  // from a button that was reached with keys
+        } else if (!back()) {
+            showNotebook();
+        }
+    });
     provide("file.new_paged", [this] { newNotebook(false); });
     provide("file.new_edgeless", [this] { newNotebook(true); });
     provide("file.open_pdf", [this] { openPdf(); });
@@ -884,16 +1066,18 @@ void AppWindow::provideActions()
     m_app->provide(QStringLiteral("view.fullscreen"), [this] {
         QWindow* frame = m_window->frame();
         frame->setWindowStates(frame->windowStates() ^ Qt::WindowFullScreen);
-    }, [this] { return bool(m_window->frame()->windowStates() & Qt::WindowFullScreen); });
+    }, [this] { return fillsScreen(); });
+    // Those that only this window has got their names here, after the user's keys were read
+    shortcuts->loadUserShortcuts();
 }
 
 void AppWindow::useOldUi()
 {
     Settings::set(Option::newUi, false);
-    ask(tr("The old interface comes back"), tr("It is there the next time SpeedyNote starts."),
-        {tr("Close SpeedyNote"), tr("Later")}, [this](int button) {
-            if (button == 0) {
-                m_window->frame()->close();  // on Wayland the content is only a part of it
-            }
-        });
+    m_talk->ask(tr("The old interface comes back"), tr("It is there the next time SpeedyNote starts."),
+                {tr("Close SpeedyNote"), tr("Later")}, [this](int button) {
+                    if (button == 0) {
+                        quit();
+                    }
+                });
 }

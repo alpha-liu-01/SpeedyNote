@@ -114,6 +114,8 @@ public:
     How how(const QString& actionId) const;
     /// Does NOT auto-save, like setUserShortcut()
     void setHow(const QString& actionId, How how);
+    /// No key at all, though it comes with one. Any setUserShortcut() ends that.
+    void setNoShortcut(const QString& actionId);
     /// Those that are done for as long as their key is down
     QStringList heldActions() const;
 
@@ -306,6 +308,7 @@ private:
         QString defaultShortcut;   ///< The built-in default
         QString macosDefault;      ///< MAC.1: optional macOS-only default (takes precedence over defaultShortcut on macOS)
         QString userShortcut;      ///< User override (empty = use default)
+        bool userNone = false;     ///< The user wants no key for it
         bool givesWay = false;     ///< The user has given its default to another action
         How defaultHow = How::Press;
         std::optional<How> userHow;

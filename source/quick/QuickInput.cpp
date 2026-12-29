@@ -42,7 +42,8 @@ bool takesInput(const QQuickItem* item)
 /// The topmost of @p item and what is in it: null in @p found is the UI.
 bool lookAt(QQuickItem* item, const QPointF& scenePos, CanvasItem*& found)
 {
-    if (!item->isVisible() || item->opacity() <= 0.0) {
+    // What is disabled slides away, or something lies over it
+    if (!item->isVisible() || !item->isEnabled() || item->opacity() <= 0.0) {
         return false;
     }
     const bool inside = item->contains(item->mapFromScene(scenePos));

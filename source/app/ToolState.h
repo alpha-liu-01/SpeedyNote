@@ -61,6 +61,10 @@ public:
     struct Picked {
         std::array<int, kKits> color{};
         std::array<int, kKits> width{};
+        /// Instead of a preset: those of a finished pen that was picked
+        std::array<std::optional<QColor>, kKits> ownColor{};
+        std::array<std::optional<Width>, kKits> ownWidth{};
+        int favorite = -1;  ///< Which one, as long as nothing else was picked for its tool
     };
 
     static ToolState& instance();
@@ -87,6 +91,11 @@ public:
 
     const QList<FavoriteTool>& favorites() const { return m_favorites; }
     void setFavorites(const QList<FavoriteTool>& favorites);
+    /// Fills the list with a pen of each colour and a marker, if there never was one.
+    void makeFavorites();
+    void setFavorite(int index, const FavoriteTool& favorite);
+    void addFavorite(const FavoriteTool& favorite);
+    void removeFavorite(int index);
 
     // ===== The same in all views =====
 
@@ -104,6 +113,7 @@ signals:
     /// A preset is gone; those behind it have moved up.
     void colorRemoved(Kit kit, int index);
     void widthRemoved(Kit kit, int index);
+    void favoriteRemoved(int index);
 
 private:
     friend class ToolChoice;
@@ -136,10 +146,16 @@ class ToolChoice : public QObject
 public:
     explicit ToolChoice(QObject* parent = nullptr);
 
+    /// -1 while a finished pen has another one than the presets
     int colorIndex(Kit kit) const;
     int widthIndex(Kit kit) const;
     void pickColor(Kit kit, int index);
     void pickWidth(Kit kit, int index);
+    /// A finished pen: its colour and width, whatever the presets are. The tool is not
+    /// changed by this.
+    void pickFavorite(int index);
+    /// -1 if none is picked
+    int favorite() const { return m_picked.favorite; }
     void nextColor(Kit kit);
     void nextWidth(Kit kit);
 
@@ -155,5 +171,8 @@ signals:
     void changed();
 
 private:
+    void followFavorite();
+    void leaveFavorite(Kit kit);
+
     ToolState::Picked m_picked;
 };

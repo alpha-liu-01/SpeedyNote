@@ -19,7 +19,9 @@
 #include "../quick/QuickFrames.h"
 #include "../quick/QuickWindow.h"
 #include "../quick/ui/AppWindow.h"
+#include "../quick/ui/Talk.h"
 #include "../app/AppState.h"
+#include "../app/Settings.h"
 #include "../core/Document.h"
 #include "../core/NotebookLibrary.h"
 
@@ -151,6 +153,7 @@ public:
     AppStage()
     {
         AppWindow::registerTypes();
+        Settings::set(Option::welcomed, true);
         if (m_app.start()) {
             m_app.newNotebook(false);
         }
@@ -189,12 +192,28 @@ public:
     }
     void pullSheet(double visible) override
     {
-        if (visible > 0.0 && m_app.sheet().isEmpty()) {
-            m_app.openSheet(QStringLiteral("look"));
+        Talk& talk = m_app.talk();
+        if (visible > 0.0 && !talk.isOpen()) {
+            talk.open(QStringLiteral("tray"));
         } else if (visible <= 0.0) {
-            m_app.closeSheet();
+            talk.close();
+            return;
         }
-        part("sheets")->setProperty("pulled", visible > 0.0 ? (1.0 - visible) * part("sheet")->height() : 0.0);
+        QQuickItem* sheet = part("sheet");
+        sheet->parentItem()->setProperty("pulled", (1.0 - visible) * sheet->height());
+    }
+    void openSidebar(bool open) override { m_app.setSidebarOpen(open); }
+    void showSettings(bool on) override
+    {
+        if (on) {
+            m_app.openSettings(QStringLiteral("keys"));  // the longest list
+        } else {
+            m_app.back();
+        }
+    }
+    void flickSettings(double speed) override
+    {
+        QMetaObject::invokeMethod(part("options"), "flick", Q_ARG(double, 0.0), Q_ARG(double, speed));
     }
     void openTray(bool open) override { part("tray")->setProperty("more", open); }
 

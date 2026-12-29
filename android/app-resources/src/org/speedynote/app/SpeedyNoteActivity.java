@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
 import android.view.MotionEvent;
@@ -67,6 +68,62 @@ public class SpeedyNoteActivity extends QtActivity {
         super.onCreate(savedInstanceState);
         sInstance = this;
         applyKeptColor();
+        if (savedInstanceState == null) {
+            keepGivenFile(getIntent());
+        }
+    }
+    
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        keepGivenFile(intent);
+    }
+    
+    // ===== Files that other apps want to be opened here (PlatformServices::takeFiles) =====
+    
+    private static final java.util.ArrayDeque<Uri> sGiven = new java.util.ArrayDeque<>();
+    
+    private static void keepGivenFile(Intent intent) {
+        // Android repeats the intent when the app is opened again from the list of recent ones
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null
+            && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            synchronized (sGiven) {
+                sGiven.add(intent.getData());
+            }
+        }
+    }
+    
+    public static boolean isGivenFile() {
+        synchronized (sGiven) {
+            return !sGiven.isEmpty();
+        }
+    }
+    
+    /**
+     * Copies the next one, as SpeedyNote may read it only for now: a PDF to where picked ones
+     * are, a notebook to a temporary place. Takes as long as that takes, so not on the UI thread.
+     * @return where it is, or an empty text if that failed
+     */
+    public static String takeGivenFile(String pdfFolder, String temporaryFolder) {
+        final SpeedyNoteActivity activity = sInstance;
+        final Uri uri;
+        synchronized (sGiven) {
+            uri = sGiven.poll();
+        }
+        if (activity == null || uri == null) {
+            return "";
+        }
+        try {
+            final String name = PdfFileHelper.nameOf(activity, uri);
+            final String type = activity.getContentResolver().getType(uri);
+            final boolean pdf = "application/pdf".equals(type) || (name != null && name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf"));
+            final String path = pdf ? PdfFileHelper.copyUriToLocal(activity, uri, pdfFolder)
+                                    : ImportHelper.copyUriToLocal(activity, uri, temporaryFolder);
+            return path == null ? "" : path;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "The file can't be read: " + e.getMessage());
+            return "";
+        }
     }
     
     @Override
@@ -233,6 +290,9 @@ public class SpeedyNoteActivity extends QtActivity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         noteEraser(event);
+        if (turns(event)) {
+            return true;
+        }
         
         // ===== Track native touch count for gesture reliability =====
         // Qt's touch tracking can become corrupted after sleep/wake.
@@ -272,6 +332,39 @@ public class SpeedyNoteActivity extends QtActivity {
             }
         }
         return super.dispatchTouchEvent(event);
+    }
+    
+    private int mTouchedRotation;
+    private boolean mTurned;
+    private float mLastX, mLastY;
+    
+    /**
+     * The screen turns while the pen or a finger is on it. Android then bends the places it
+     * reports, as the picture turns below them, and a line would run across the page. Qt gets
+     * an end where the last good place was, and nothing more of this touch.
+     * @return true if the event is not for Qt
+     */
+    private boolean turns(MotionEvent event) {
+        final int action = event.getActionMasked();
+        final int rotation = getWindowManager().getDefaultDisplay().getRotation();
+        if (action == MotionEvent.ACTION_DOWN) {
+            mTurned = false;
+            mTouchedRotation = rotation;
+        } else if (mTurned) {
+            return true;
+        } else if (rotation != mTouchedRotation) {
+            mTurned = true;
+            sNativeTouchCount = 0;
+            final MotionEvent end = MotionEvent.obtainNoHistory(event);
+            end.setAction(event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP);
+            end.offsetLocation(mLastX - event.getX(), mLastY - event.getY());
+            super.dispatchTouchEvent(end);
+            end.recycle();
+            return true;
+        }
+        mLastX = event.getX();
+        mLastY = event.getY();
+        return false;
     }
     
     /** The pen hovers: its eraser end shows a cursor before it touches. */

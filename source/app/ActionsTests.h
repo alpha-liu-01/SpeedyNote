@@ -276,9 +276,8 @@ private:
             }
         }
         idle.sort();
-        // Never did anything, but the user may have given them keys
-        check(idle == QStringList({QStringLiteral("edit.deselect"), QStringLiteral("edit.select_all"),
-                                   QStringLiteral("navigation.escape")}), qPrintable(idle.join(QLatin1Char(' '))));
+        // The old UI has a way of its own for this one
+        check(idle == QStringList(QStringLiteral("navigation.escape")), qPrintable(idle.join(QLatin1Char(' '))));
         check(!Actions::instance().run(QStringLiteral("no.such")), "an unknown one");
     }
 

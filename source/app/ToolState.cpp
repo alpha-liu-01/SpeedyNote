@@ -67,6 +67,7 @@ const Setting<bool> kHighlightOnRelease{QStringLiteral("highlighter/highlightOnR
 const Setting<int> kHighlighterMode{QStringLiteral("highlighter/selectionSource"), 0};
 const Setting<double> kOldMinWidth{QStringLiteral("tools/minStrokeWidth"), 0.3};  // once for all pens
 const Setting<QString> kFavorites{QStringLiteral("tools/favorites")};
+const Setting<int> kPickedFavorite{QStringLiteral("tools/pickedFavorite"), -1};
 
 QList<QColor> defaultColors(Kit kit)
 {
@@ -218,6 +219,9 @@ void ToolState::load()
                                 stored.value(QLatin1String("minWidth")).toDouble()});
         }
     }
+    m_last.ownColor.fill({});
+    m_last.ownWidth.fill({});
+    m_last.favorite = qMin(Settings::get(kPickedFavorite), int(m_favorites.size()) - 1);
     emit changed();
 }
 
@@ -388,6 +392,47 @@ void ToolState::setFavorites(const QList<FavoriteTool>& favorites)
     emit changed();
 }
 
+void ToolState::makeFavorites()
+{
+    if (!m_favorites.isEmpty() || Settings::has(kFavorites)) {
+        return;
+    }
+    QList<FavoriteTool> all;
+    const Width pen = widths(Kit::Pen).first();
+    for (const QColor& color : colors(Kit::Pen)) {
+        if (all.size() < kClassic) {
+            all.append({Kit::Pen, color, pen.width, pen.min});
+        }
+    }
+    const QList<QColor>& bright = colors(Kit::Marker);
+    all.append({Kit::Marker, bright[qMin(1, int(bright.size()) - 1)], widths(Kit::Marker).first().width, 0});
+    setFavorites(all);
+}
+
+void ToolState::setFavorite(int index, const FavoriteTool& favorite)
+{
+    if (index >= 0 && index < m_favorites.size()) {
+        QList<FavoriteTool> all = m_favorites;
+        all[index] = favorite;
+        setFavorites(all);
+    }
+}
+
+void ToolState::addFavorite(const FavoriteTool& favorite)
+{
+    setFavorites(m_favorites + QList<FavoriteTool>{favorite});
+}
+
+void ToolState::removeFavorite(int index)
+{
+    if (index >= 0 && index < m_favorites.size() && m_favorites.size() > 1) {
+        QList<FavoriteTool> all = m_favorites;
+        all.removeAt(index);
+        emit favoriteRemoved(index);  // before anybody looks at the new list
+        setFavorites(all);
+    }
+}
+
 // ===== The same in all views =====
 
 void ToolState::setEraserMode(EraserMode mode)
@@ -434,6 +479,7 @@ ToolChoice::ToolChoice(QObject* parent)
     : QObject(parent)
     , m_picked(ToolState::instance().m_last)
 {
+    followFavorite();
     ToolState& tools = ToolState::instance();
     const auto closeGap = [](int& picked, int removed) {
         if (picked > removed) {
@@ -448,25 +494,80 @@ ToolChoice::ToolChoice(QObject* parent)
     });
     connect(&tools, &ToolState::widthRemoved, this,
             [this, closeGap](Kit kit, int index) { closeGap(m_picked.width[int(kit)], index); });
-    connect(&tools, &ToolState::changed, this, &ToolChoice::changed);
+    connect(&tools, &ToolState::favoriteRemoved, this, [this](int index) {
+        if (m_picked.favorite == index) {
+            m_picked.favorite = -1;  // what is in the hand stays there
+        } else if (m_picked.favorite > index) {
+            --m_picked.favorite;
+        }
+    });
+    connect(&tools, &ToolState::changed, this, [this] {
+        followFavorite();
+        emit changed();
+    });
+}
+
+/// A finished pen that was changed is so in the hand, too.
+void ToolChoice::followFavorite()
+{
+    const QList<FavoriteTool>& all = ToolState::instance().favorites();
+    if (m_picked.favorite >= all.size()) {
+        m_picked.favorite = -1;
+    }
+    if (m_picked.favorite >= 0) {
+        const FavoriteTool& now = all[m_picked.favorite];
+        m_picked.ownColor[int(now.kit)] = now.color;
+        m_picked.ownWidth[int(now.kit)] = ToolState::Width{now.width, now.minWidth};
+    }
+}
+
+/// Another colour or width was picked for this tool.
+void ToolChoice::leaveFavorite(Kit kit)
+{
+    const QList<FavoriteTool>& all = ToolState::instance().favorites();
+    if (m_picked.favorite >= 0 && all.value(m_picked.favorite).kit == kit) {
+        m_picked.favorite = -1;
+        Settings::remove(kPickedFavorite);
+    }
+}
+
+void ToolChoice::pickFavorite(int index)
+{
+    if (index < 0 || index >= ToolState::instance().favorites().size()) {
+        return;
+    }
+    m_picked.favorite = index;
+    followFavorite();
+    makeLast();
+    Settings::set(kPickedFavorite, index);
+    emit changed();
 }
 
 int ToolChoice::colorIndex(Kit kit) const
 {
+    if (const auto& own = m_picked.ownColor[int(kit)]) {
+        return int(ToolState::instance().colors(kit).indexOf(*own));
+    }
     return qBound(0, m_picked.color[int(kit)], qMax(0, int(ToolState::instance().colors(kit).size()) - 1));
 }
 
 int ToolChoice::widthIndex(Kit kit) const
 {
+    if (const auto& own = m_picked.ownWidth[int(kit)]) {
+        return int(ToolState::instance().widths(kit).indexOf(*own));
+    }
     return qBound(0, m_picked.width[int(kit)], qMax(0, int(ToolState::instance().widths(kit).size()) - 1));
 }
 
 void ToolChoice::pickColor(Kit kit, int index)
 {
-    if (index < 0 || index >= ToolState::instance().colors(kit).size() || m_picked.color[int(kit)] == index) {
+    if (index < 0 || index >= ToolState::instance().colors(kit).size()
+        || (m_picked.color[int(kit)] == index && !m_picked.ownColor[int(kit)])) {
         return;
     }
     m_picked.color[int(kit)] = index;
+    m_picked.ownColor[int(kit)].reset();
+    leaveFavorite(kit);
     makeLast();
     Settings::set(Setting<int>{place(kit).pickedColor}, index);
     emit changed();
@@ -474,10 +575,13 @@ void ToolChoice::pickColor(Kit kit, int index)
 
 void ToolChoice::pickWidth(Kit kit, int index)
 {
-    if (index < 0 || index >= ToolState::instance().widths(kit).size() || m_picked.width[int(kit)] == index) {
+    if (index < 0 || index >= ToolState::instance().widths(kit).size()
+        || (m_picked.width[int(kit)] == index && !m_picked.ownWidth[int(kit)])) {
         return;
     }
     m_picked.width[int(kit)] = index;
+    m_picked.ownWidth[int(kit)].reset();
+    leaveFavorite(kit);
     makeLast();
     Settings::set(Setting<int>{place(kit).pickedWidth}, index);
     emit changed();
@@ -503,7 +607,7 @@ QColor ToolChoice::color(Kit kit) const
     if (colors.isEmpty()) {
         return {};
     }
-    QColor color = colors[colorIndex(kit)];
+    QColor color = m_picked.ownColor[int(kit)].value_or(colors[qBound(0, m_picked.color[int(kit)], int(colors.size()) - 1)]);
     if (kit == Kit::Marker || kit == Kit::Highlighter) {
         color.setAlpha(ToolState::kMarkerAlpha);
     }
@@ -513,7 +617,10 @@ QColor ToolChoice::color(Kit kit) const
 ToolState::Width ToolChoice::width(Kit kit) const
 {
     const QList<ToolState::Width>& widths = ToolState::instance().widths(kit);
-    return widths.isEmpty() ? ToolState::Width() : widths[widthIndex(kit)];
+    if (widths.isEmpty()) {
+        return {};
+    }
+    return m_picked.ownWidth[int(kit)].value_or(widths[qBound(0, m_picked.width[int(kit)], int(widths.size()) - 1)]);
 }
 
 void ToolChoice::makeLast() const

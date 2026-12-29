@@ -41,6 +41,10 @@ public:
     /// 0: away, 1: all of it is seen
     virtual void pullSheet(double) {}
     virtual void openTray(bool) {}
+    /// The canvas gets another size in every frame.
+    virtual void openSidebar(bool) {}
+    virtual void showSettings(bool) {}
+    virtual void flickSettings(double /*speed*/) {}
     /// Called for each frame of the window, with the canvas in it or not.
     virtual void onFrame(std::function<void()>) {}
 };

@@ -2149,6 +2149,34 @@ void measureUi(DocumentViewport& vp, BenchStage& stage, PanContext& ctx, const Q
         stage.showLauncher(false);
         pump(500);
     }
+    if (wanted.contains(QLatin1String("settings"))) {
+        stage.showSettings(true);
+        pump(1500);
+        ctx.idle = true;
+        int flicks = 0;
+        record(runGesture(vp, ctx, notebook, QStringLiteral("settings"), 1.0, kSeconds, [&](double t) {
+            if (t >= flicks) {
+                stage.flickSettings(flicks % 2 ? 3000.0 : -3000.0);
+                ++flicks;
+            }
+        }, [] {}, [] {}));
+        ctx.idle = false;
+        stage.showSettings(false);
+        pump(500);
+    }
+    if (wanted.contains(QLatin1String("sidebar"))) {
+        ctx.idle = true;
+        int toggles = 0;
+        record(runGesture(vp, ctx, notebook, QStringLiteral("sidebar"), 1.0, kSeconds, [&](double t) {
+            if (t >= toggles * 0.2) {  // before it is there: it moves all the time
+                stage.openSidebar(toggles % 2 == 0);
+                ++toggles;
+            }
+        }, [] {}, [] {}));
+        ctx.idle = false;
+        stage.openSidebar(false);
+        pump(500);
+    }
     if (wanted.contains(QLatin1String("sheet"))) {
         double panned = 0.0;
         stage.pullSheet(0.7);

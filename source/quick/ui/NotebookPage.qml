@@ -1,62 +1,45 @@
 import QtQuick
 import SpeedyNote 1.0
 
-// The canvas, with tabs above it and the tray on it
+// The canvas, and on it one of three layouts. What belongs to a place on the paper is here, the rest is in the layout.
 Item {
     id: page
-    readonly property int bar: 50 + App.insetTop
+    property bool used: true            // nothing else is in front
+    property bool wanted: true          // or it will be soon
+    readonly property bool tabbed: Form.layout === "tray"
+    readonly property int bar: 50 + Form.insetTop
+    readonly property int sideWidth: 320 + (Form.side === "left" ? Form.insetLeft : Form.insetRight)
+    property real shown: tabbed && App.sidebar && App.paged ? 1 : 0         // how far the sidebar is out
+    readonly property real beside: Form.roomy ? shown * sideWidth : 0       // else it lies over the page
+    readonly property real leftLimit: Form.side === "left" ? beside : 0
+    readonly property real rightLimit: Form.side === "left" ? 0 : beside
+    Behavior on shown { NumberAnimation { duration: Theme.calm; easing.type: Easing.OutCubic } }
+    Connections { target: App; function onCanvasPressed() { if (!Form.roomy) App.sidebar = false } }
 
     Rectangle { anchors.fill: parent; color: Theme.around; visible: App.tabs.length === 0 }
     Item {
         objectName: "canvases"          // AppWindow puts them here
-        anchors { fill: parent; topMargin: page.bar }
+        anchors { fill: parent; topMargin: page.tabbed ? page.bar : 0; leftMargin: page.leftLimit; rightMargin: page.rightLimit }
     }
-
-    Tray { id: tray; topLimit: page.bar }
-    SelectionMenu { topLimit: page.bar + 12 }
-
-    Surface {                           // which page
-        visible: App.paged
-        x: tray.edge === "left" ? parent.width - width - 14 - App.insetRight : 14 + App.insetLeft
-        y: parent.height - height - 14 - App.insetBottom
-        width: number.width + 28; height: 38; radius: Theme.trayRadius
-        Label { id: number; anchors.centerIn: parent; text: App.pageNumber + " / " + App.pageCount; size: Theme.small; weight: Theme.marked }
+    Loader {
+        id: layout
+        active: page.wanted
+        anchors.fill: parent
+        enabled: page.used
+        sourceComponent: page.tabbed ? tray : Form.layout === "pens" ? pens : phone
+        Component { id: tray; TrayLayout { book: page } }
+        Component { id: pens; PensLayout {} }
+        Component { id: phone; PhoneLayout {} }
     }
+    SelectionMenu { enabled: page.used; leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
     Surface {                           // what the user should know
         id: notice
         property string hidden: ""
+        enabled: page.used
         visible: App.notice !== "" && App.notice !== hidden
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 66 + App.insetBottom }
-        width: Math.min(parent.width - 28, words.implicitWidth + 70); height: words.height + 24
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: (Form.layout === "phone" ? 130 : 66) + Form.insetBottom }
+        width: Math.min(parent.width - 28, 640, words.implicitWidth + 70); height: words.height + 24
         Label { id: words; x: 16; y: 12; width: parent.width - 66; wrapMode: Text.Wrap; text: App.notice }
-        IconButton { icon: "close"; says: qsTr("Close"); size: 40; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } onClicked: notice.hidden = App.notice }
-    }
-
-    TabRow { width: parent.width; height: page.bar }
-    Menu {
-        objectName: "more"
-        x: parent.width - width - 10 - App.insetRight; y: page.bar + 8
-        open: App.panel === "more"
-        entries: {
-            const all = []
-            if (App.unnamed) all.push({ icon: "rename", text: qsTr("Give it a name"), key: "name" })
-            if (App.paged && !App.readOnly) all.push({ icon: "add", text: qsTr("Add a page"), key: "page" })
-            if (App.canPaste) all.push({ icon: "paper", text: qsTr("Paste"), key: "paste" })
-            all.push({ icon: "laser", text: qsTr("Laser pointer"), key: "laser", on: Tools.tool === "laser" })
-            all.push({ icon: "overview", text: qsTr("Whole width"), key: "width" })
-            all.push({ icon: "look", text: qsTr("Look"), key: "look" })
-            all.push({ icon: "back", text: qsTr("Old interface"), key: "old" })
-            return all
-        }
-        onChosen: (index, key) => {
-            App.panel = ""
-            if (key === "name") App.giveName()
-            else if (key === "page") App.run("document.add_page")
-            else if (key === "paste") App.run("edit.paste")
-            else if (key === "laser") Tools.pick("laser")
-            else if (key === "width") App.run("zoom.fit_width")
-            else if (key === "look") App.openSheet("look")
-            else if (key === "old") App.useOldUi()
-        }
+        IconButton { icon: "close"; says: qsTr("Close"); size: 44; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } onClicked: notice.hidden = App.notice }
     }
 }

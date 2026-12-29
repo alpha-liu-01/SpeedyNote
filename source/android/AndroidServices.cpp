@@ -14,6 +14,7 @@
 #include <QCursor>
 #include <QDebug>
 #include <QFont>
+#include <QFutureWatcher>
 #include <QImage>
 #include <QJniEnvironment>
 #include <QJniObject>
@@ -22,6 +23,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QWidget>
+#include <QtConcurrent>
 
 namespace {
 
@@ -100,6 +102,17 @@ public:
     }
 
     // ===== Files =====
+
+    /// The activity keeps what it was asked to open until somebody takes it.
+    void takeFiles() override
+    {
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive) {
+                takeOne();
+            }
+        });
+        takeOne();
+    }
 
     bool canShare() const override { return true; }
 
@@ -194,6 +207,34 @@ public:
 
 private:
     BackFilter m_back{*this};
+    bool m_taking = false;
+
+    void takeOne()
+    {
+        if (m_taking || !QJniObject::callStaticMethod<jboolean>(kActivity, "isGivenFile", "()Z")) {
+            return;
+        }
+        m_taking = true;
+        emit fileComing();
+        const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        auto* copied = new QFutureWatcher<QString>(this);
+        connect(copied, &QFutureWatcherBase::finished, this, [this, copied] {
+            const QString path = copied->result();
+            copied->deleteLater();
+            m_taking = false;
+            emit fileGiven(path);
+            takeOne();
+        });
+        // It may come from a server
+        copied->setFuture(QtConcurrent::run([data, cache] {
+            return QJniObject::callStaticObjectMethod(
+                       kActivity, "takeGivenFile", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                       QJniObject::fromString(data + QStringLiteral("/pdfs")).object<jstring>(),
+                       QJniObject::fromString(cache + QStringLiteral("/given")).object<jstring>())
+                .toString();
+        }));
+    }
 
     /// Qt doesn't choose Android's fonts by language, which mixes Chinese,
     /// Japanese and Korean forms of the same characters. The first font that has

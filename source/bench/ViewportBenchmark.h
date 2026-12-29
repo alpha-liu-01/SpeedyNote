@@ -65,7 +65,7 @@ int runScaling(const QString& outDir, const QString& label);
 /// screen itself: how long a jump of a moving page takes to get there.
 /// SPEEDYNOTE_CANVAS_QUICK=1 shows the canvas in Qt Quick instead of a widget. There
 /// "launcher", "sheet" and "tray" move some UI as well (BenchUi.qml, or with "app"
-/// instead of 1 the new UI itself).
+/// instead of 1 the new UI itself, which has "sidebar" and "settings" as well).
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland
 /// wp_presentation feedback (whether and when the compositor displayed each

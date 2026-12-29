@@ -21,8 +21,7 @@ Grid {
             readonly property bool on: index === dots.chosen
             objectName: "width" + index
             width: dots.size; height: dots.size
-            Accessible.role: Accessible.RadioButton
-            Accessible.name: String(modelData)
+            Reach { role: Accessible.RadioButton; says: qsTr("Width %1").arg(Number(dot.modelData).toLocaleString(Qt.locale(), "f", 1)); on: dot.on; onPressed: dots.picked(dot.index); onHeld: dots.held(dot.index) }
             Back { anchors { fill: parent; margins: 1 } radius: Math.min(Theme.buttonRadius, height / 2); on: dot.on; pressed: tap.pressed; hovered: hover.hovered }
             Rectangle {
                 anchors.centerIn: parent

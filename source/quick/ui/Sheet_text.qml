@@ -5,7 +5,8 @@ import SpeedyNote 1.0
 Column {
     id: sheet
     property var values: ({})
-    onValuesChanged: { input.text = values.value || ""; input.selectAll(); input.forceActiveFocus() }
+    onValuesChanged: { input.text = values.value || ""; input.selectAll() }
+    function begin() { input.forceActiveFocus() }
     spacing: 12
     Label { width: parent.width; wrapMode: Text.Wrap; text: sheet.values.title || ""; size: Theme.large; weight: Theme.strong }
     Label { width: parent.width; wrapMode: Text.Wrap; visible: text !== ""; text: sheet.values.text || ""; color: Theme.dim }
@@ -19,13 +20,15 @@ Column {
             verticalAlignment: TextInput.AlignVCenter
             color: Theme.text; selectionColor: Theme.accent; selectedTextColor: Theme.accentInk
             font: { Theme.number; return Theme.font(Theme.normal, Font.Normal) }
-            clip: true; selectByMouse: true
-            onAccepted: App.answer(0, text)
+            clip: true; selectByMouse: true; activeFocusOnTab: true
+            Accessible.role: Accessible.EditableText
+            Accessible.name: sheet.values.title || ""
+            onAccepted: Talk.answer(0, text)
         }
     }
     Row {
         anchors.right: parent.right; spacing: Theme.gap; topPadding: 4
-        Button { objectName: "cancel"; main: false; label: qsTranslate("QPlatformTheme", "Cancel"); onClicked: App.closeSheet() }
-        Button { objectName: "ok"; label: qsTranslate("QPlatformTheme", "OK"); onClicked: App.answer(0, input.text) }
+        Button { objectName: "cancel"; main: false; label: qsTranslate("QPlatformTheme", "Cancel"); onClicked: Talk.close() }
+        Button { objectName: "ok"; label: qsTranslate("QPlatformTheme", "OK"); onClicked: Talk.answer(0, input.text) }
     }
 }

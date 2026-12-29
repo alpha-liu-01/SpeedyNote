@@ -747,20 +747,20 @@ void DocumentViewport::setPageFit(PageFit fit)
     }
 }
 
-void DocumentViewport::refit(qreal top)
+bool DocumentViewport::refit(qreal top)
 {
     if (m_fit == PageFit::None || !m_document || m_document->isEdgeless()) {
-        return;
+        return false;
     }
     // Not under the user's hands. The keyboard of a tablet makes the view smaller
     // while a text box is being typed in.
     if (m_textBoxes->inlineEditActive() || toolGestureInFlight()) {
-        return;
+        return false;
     }
     checkPagesAcross();
     const qreal zoom = m_camera.fitZoom(m_fit, m_currentPageIndex);
     if (zoom <= 0 || qFuzzyCompare(zoom, m_camera.zoom())) {
-        return;
+        return true;
     }
     // Relative to the page: with one at a time, where it is depends on the zoom
     const QPointF middle = viewportCenter() - pagePosition(m_currentPageIndex);
@@ -773,7 +773,12 @@ void DocumentViewport::refit(qreal top)
     m_camera.setPan(pagePosition(m_currentPageIndex) + pan);
     clampPanOffset();
     recenterAcross();
+    if (!m_camera.isSingle() && m_camera.flowAxis() == Qt::Vertical) {
+        // It is this page that fits. A wider one elsewhere would have moved it to the side.
+        m_camera.setPanX(m_camera.groupRect(m_camera.groupOf(m_currentPageIndex)).center().x() - view.width() / 2.0);
+    }
     updateCurrentPageIndex();
+    return true;
 }
 
 void DocumentViewport::recenterAcross()
@@ -2351,8 +2356,9 @@ void DocumentViewport::resized(const QSize& oldSize)
         if (wasHidden && m_document && !m_document->isEdgeless()) {
             // It stays where it is, as it may have been sent there since
             checkPagesAcross();
-            refit(topOnPage());
-            recenterIfNarrow();
+            if (!refit(topOnPage())) {
+                recenterIfNarrow();
+            }
             updateCurrentPageIndex();
         }
         m_textBoxes->updateInlineTextEditorGeometry();
@@ -2373,9 +2379,9 @@ void DocumentViewport::resized(const QSize& oldSize)
     
     // One page or two, and the zoom if it follows the view
     checkPagesAcross();
-    refit(top);
-
-    recenterIfNarrow();
+    if (!refit(top)) {
+        recenterIfNarrow();
+    }
     
     // Update current page index (visible area changed)
     updateCurrentPageIndex();
@@ -4199,6 +4205,27 @@ void DocumentViewport::handleCutAction()
 void DocumentViewport::handlePasteAction()
 {
     controllerFor(m_currentTool)->paste();
+}
+
+void DocumentViewport::handleSelectAllAction()
+{
+    if (isReadOnly() || m_input.pointerActive()) {
+        return;
+    }
+    if (m_currentTool == ToolType::ObjectSelect) {
+        m_objectTool->selectAll();
+        return;
+    }
+    const ToolType before = m_currentTool;
+    setCurrentTool(ToolType::Lasso);
+    if (!m_lassoTool->selectAll()) {
+        setCurrentTool(before);  // nothing to select
+    }
+}
+
+void DocumentViewport::handleDeselectAction()
+{
+    controllerFor(m_currentTool)->offPageTap(Qt::NoModifier);
 }
 
 void DocumentViewport::handleDeleteAction()

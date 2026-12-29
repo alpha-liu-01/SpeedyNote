@@ -16,9 +16,6 @@ Item {
     height: size
     opacity: available ? 1 : 0.35
     Behavior on opacity { NumberAnimation { duration: Theme.quick } }
-    Accessible.role: Accessible.Button
-    Accessible.name: says
-    Accessible.onPressAction: if (available) clicked()
 
     Back {
         anchors { fill: parent; margins: 3 }
@@ -32,6 +29,7 @@ Item {
         Icon { name: button.icon; filled: button.on; color: button.tint; visible: button.icon !== ""; anchors.verticalCenter: parent.verticalCenter }
         Label { visible: button.label !== ""; text: button.label; color: button.tint; anchors.verticalCenter: parent.verticalCenter }
     }
+    Reach { says: button.says; on: button.on; available: button.available; onPressed: button.clicked(); onHeld: button.held() }
     HoverHandler { id: hover }
     TapHandler {
         id: tap

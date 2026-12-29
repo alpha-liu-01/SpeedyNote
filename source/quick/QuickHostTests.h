@@ -77,6 +77,7 @@ public:
 
 private:
     friend class AppWindowTests;
+    friend class AppShellTests;
 
     static inline int s_failures = 0;
 

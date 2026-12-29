@@ -71,6 +71,8 @@ public:
 
     // ===== Files =====
 
+    /// From now on fileGiven() is heard: also of what the app was started with.
+    virtual void takeFiles();
     /// The system has a sheet for giving files to other apps.
     virtual bool canShare() const;
     virtual void share(const QStringList& files, const QString& mimeType, const QString& title);
@@ -115,6 +117,10 @@ private:
     bool m_ownPalette = false;
 
 signals:
+    // A file that another app wants to be opened here, where the system has no other way to say
+    // so (Android): it is being copied, and it is there. An empty path: that has failed.
+    void fileComing();
+    void fileGiven(const QString& path);
     /// Colours of the system have changed. What Qt reports itself needs no signal.
     void lookChanged();
     void penTapped(PlatformServices::PenTap what);

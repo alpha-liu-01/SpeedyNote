@@ -45,6 +45,10 @@ public:
     /// Null while it has something open that wants all keys.
     void setKeyWindow(QObject* window) { m_keyWindow = window; }
 
+    /// Something else is in front of the notebook, such as a sheet: keys and mouse buttons
+    /// do nothing until this is over. Buttons still do.
+    void setPaused(bool paused);
+
     /// Does it now, as a button does. False if nobody can.
     Q_INVOKABLE bool run(const QString& id);
 
@@ -97,6 +101,7 @@ private:
 
     QPointer<AppState> m_app;
     QPointer<QObject> m_keyWindow;
+    bool m_paused = false;
     QHash<QString, Action> m_actions;
     QHash<QString, std::function<void()>> m_wayBack;  ///< Of actions that take turns
 

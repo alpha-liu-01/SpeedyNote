@@ -1080,6 +1080,7 @@ set(CORE_SOURCES
 
 # What the app keeps and offers, without any widgets
 set(APP_SOURCES
+    source/app/Languages.cpp
     source/app/Settings.cpp
     source/app/ToolState.cpp
     source/app/AppState.cpp
@@ -1891,18 +1892,55 @@ if(SN_QUICK)
         source/quick/QuickWindow.cpp
         source/quick/ui/AppWindow.cpp
         source/quick/ui/AppWindow.h
+        source/quick/ui/AppWindowSaving.cpp
+        source/quick/ui/FormFactor.cpp
+        source/quick/ui/FormFactor.h
         source/quick/ui/LibraryModel.cpp
         source/quick/ui/LibraryModel.h
+        source/quick/ui/QuickOptions.cpp
+        source/quick/ui/QuickOptions.h
         source/quick/ui/QuickTheme.cpp
         source/quick/ui/QuickTheme.h
         source/quick/ui/QuickTools.cpp
         source/quick/ui/QuickTools.h
         source/quick/ui/ShadowItem.cpp
-        source/quick/ui/ShadowItem.h)
+        source/quick/ui/ShadowItem.h
+        source/quick/ui/Talk.cpp
+        source/quick/ui/Talk.h)
     file(GLOB SN_QUICK_QML CONFIGURE_DEPENDS
-        RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" source/quick/ui/*.qml)
+        RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" source/quick/ui/*.qml source/quick/ui/pens/*.svg)
     qt_add_resources(speedynote "quick_qml" PREFIX "/quick" BASE "source/quick"
         FILES source/quick/CanvasView.qml ${SN_QUICK_QML})
+    # Compiled here, or it would be at every start. That takes slow tablets a quarter of a
+    # second. Qt uses it if this Qt and the one it runs with are the same, else the text above.
+    # (Qt's own function for this is only for modules, with all types declared in QML.)
+    if(TARGET Qt6::qmlcachegen)
+        set(SN_QMLCACHE "${CMAKE_CURRENT_BINARY_DIR}/qmlcache")
+        file(MAKE_DIRECTORY "${SN_QMLCACHE}")
+        set(SN_QMLCACHE_PATHS "")
+        set(SN_QMLCACHE_CPP "${SN_QMLCACHE}/qmlcache_loader.cpp")
+        foreach(file IN LISTS SN_QUICK_QML ITEMS source/quick/CanvasView.qml)
+            if(NOT file MATCHES "\\.qml$")
+                continue()
+            endif()
+            string(REPLACE "source/quick/" "/quick/" path "${file}")
+            get_filename_component(name "${file}" NAME_WE)
+            set(cpp "${SN_QMLCACHE}/${name}_qml.cpp")
+            add_custom_command(OUTPUT "${cpp}"
+                COMMAND Qt6::qmlcachegen --only-bytecode --resource-path "${path}"
+                    -o "${cpp}" "${CMAKE_CURRENT_SOURCE_DIR}/${file}"
+                DEPENDS "${file}" Qt6::qmlcachegen VERBATIM)
+            list(APPEND SN_QMLCACHE_CPP "${cpp}")
+            string(APPEND SN_QMLCACHE_PATHS "${path}\n")
+        endforeach()
+        file(GENERATE OUTPUT "${SN_QMLCACHE}/paths.rsp" CONTENT "${SN_QMLCACHE_PATHS}")
+        add_custom_command(OUTPUT "${SN_QMLCACHE}/qmlcache_loader.cpp"
+            COMMAND Qt6::qmlcachegen --resource-name qmlcache_speedynote
+                -o "${SN_QMLCACHE}/qmlcache_loader.cpp" "@${SN_QMLCACHE}/paths.rsp"
+            DEPENDS "${SN_QMLCACHE}/paths.rsp" Qt6::qmlcachegen VERBATIM)
+        set_source_files_properties(${SN_QMLCACHE_CPP} PROPERTIES GENERATED ON SKIP_AUTOGEN ON)
+        target_sources(speedynote PRIVATE ${SN_QMLCACHE_CPP})
+    endif()
     if(ENABLE_BENCHMARK)
         qt_add_resources(speedynote "bench_qml" PREFIX "/bench" BASE "source/bench"
             FILES source/bench/BenchUi.qml)

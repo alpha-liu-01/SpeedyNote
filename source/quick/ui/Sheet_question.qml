@@ -12,7 +12,7 @@ Column {
         width: parent.width; spacing: Theme.gap; layoutDirection: Qt.RightToLeft; topPadding: 4
         Repeater {
             model: sheet.values.buttons || []
-            Button { required property string modelData; required property int index; objectName: "button" + index; label: modelData; main: index === 0; onClicked: App.answer(index) }
+            Button { required property string modelData; required property int index; objectName: "button" + index; label: modelData; main: index === 0; ink: index === sheet.values.danger ? Theme.danger : main ? Theme.accentInk : Theme.accentText; onClicked: Talk.answer(index) }
         }
     }
 }

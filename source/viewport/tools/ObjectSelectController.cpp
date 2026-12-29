@@ -717,6 +717,36 @@ bool ObjectSelectController::escapeSelection()
     return false;
 }
 
+bool ObjectSelectController::selectAll()
+{
+    if (!document() || gestureInFlight()) {
+        return false;
+    }
+    deselectAllObjects();
+    const auto add = [this](Page* container, int layer, const QRectF& seen) {
+        if (!container) {
+            return;
+        }
+        for (const auto& object : container->objects) {
+            if (object && object->visible && object->layerAffinity == layer - 1
+                && (seen.isNull() || seen.intersects(object->boundingRect()))) {
+                selectObject(object.get(), true);
+            }
+        }
+    };
+    if (document()->isEdgeless()) {
+        const QRectF seen = camera().visibleRect();
+        for (const Document::TileCoord& at : document()->tilesInRect(seen)) {
+            add(document()->getTile(at.first, at.second), m_services.edgelessActiveLayer(),
+                seen.translated(-StrokeTiles::tileOrigin(at)));
+        }
+    } else if (Page* page = document()->page(m_services.currentPage())) {
+        add(page, page->activeLayerIndex, QRectF());
+    }
+    m_services.requestRepaint();
+    return hasSelectedObjects();
+}
+
 void ObjectSelectController::copy()
 {
     // An annotation's copyable content is its text, not the object. The

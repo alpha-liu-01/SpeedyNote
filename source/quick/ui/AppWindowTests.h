@@ -8,15 +8,18 @@
 //
 // SN_TEST_PICTURES=<folder>: only pictures of every page, menu and sheet: in every
 // style, light and dark, at the sizes of phones, tablets and a desktop, and with long
-// and with Chinese texts. Says which texts don't fit. SN_TEST_SIZE=<name>: one size.
+// and with Chinese texts. Says which texts don't fit. SN_TEST_SIZE=<name>: one size,
+// SN_TEST_WORDS=<plain, long or chinese>.
 // SN_TEST_ROUNDS=<number>: instead, opens, uses and closes notebooks that often, and
 // says how much memory that takes. It shouldn't grow (Linux).
 // ============================================================================
 
 #include "AppWindow.h"
+#include "FormFactor.h"
 #include "LibraryModel.h"
 #include "QuickTheme.h"
 #include "QuickTools.h"
+#include "Talk.h"
 #include "../QuickHostTests.h"
 #include "../../app/Actions.h"
 #include "../../app/AppState.h"
@@ -34,6 +37,7 @@
 #include <QTextLayout>
 
 class AppWindowTests {
+    friend class AppShellTests;
     using Q = QuickHostTests;
 
 public:
@@ -51,6 +55,8 @@ public:
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 before += book.bundlePath;
             }
+            Settings::set(Option::welcomed, true);
+            Settings::set(Option::restoreTabs, false);  // only where it is tested
             Settings::set(Option::look, QStringLiteral("light"));
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
@@ -117,8 +123,17 @@ private:
             Q::pump(200);
             return true;
         }
-        bool click(const char* name) { return click(Q::Stage::find(app.root(), QLatin1String(name))); }
-        bool click(const char* where, const char* name) { return click(in(where, name)); }
+        // What was made anew a moment ago has no place yet
+        bool click(const char* name)
+        {
+            Q::pump(20);
+            return click(Q::Stage::find(app.root(), QLatin1String(name)));
+        }
+        bool click(const char* where, const char* name)
+        {
+            Q::pump(20);
+            return click(in(where, name));
+        }
 
         void write(QPointF from, QPointF to, int waitMs = 0)
         {
@@ -173,12 +188,12 @@ private:
         check(tools->color() == other, "another colour");
         stage.click("swatches", qPrintable(QStringLiteral("color%1").arg(other)));
         Q::pump(350);
-        check(stage.app.sheet().value(QStringLiteral("name")) == QLatin1String("color"), "the one in use can be changed");
+        check(stage.app.talk().sheet().value(QStringLiteral("name")) == QLatin1String("color"), "the one in use can be changed");
         const QColor before = tools->colors().value(other).value<QColor>();
         stage.click("sheet", "color10");
         check(tools->colors().value(other).value<QColor>() != before, "at once");
         stage.app.back();
-        check(stage.app.sheet().isEmpty(), "Back closes the sheet");
+        check(stage.app.talk().sheet().isEmpty(), "Back closes the sheet");
 
         stage.click("tray", "pen");
         const qreal wide = tray->width();
@@ -286,7 +301,7 @@ private:
         press("document.add_page");
         check(stage.app.pageCount() == pages + 1, "what the window does");
 
-        stage.app.openSheet(QStringLiteral("text"), {{QStringLiteral("title"), QStringLiteral("Name")}});
+        stage.app.talk().open(QStringLiteral("text"), {{QStringLiteral("title"), QStringLiteral("Name")}});
         Q::pump(400);
         press("tool.pen");
         press("edit.undo");
@@ -294,7 +309,7 @@ private:
         Q::type(stage, QStringLiteral("abc"));
         check(stage.in("sheet", "answer")->property("text").toString().endsWith(QLatin1String("abc")), "it can be typed into");
         Q::key(stage, Qt::Key_Escape);
-        check(stage.app.sheet().isEmpty(), "Escape closes it");
+        check(stage.app.talk().sheet().isEmpty(), "Escape closes it");
 
         press("navigation.launcher");
         Q::pump(400);
@@ -464,9 +479,9 @@ private:
         Settings::set(Option::autoSave, false);
         stage.app.closeTab(0);
         Q::pump(400);
-        check(stage.app.sheet().value(QStringLiteral("name")) == QLatin1String("question") && stage.app.tabs().size() == 1,
+        check(stage.app.talk().sheet().value(QStringLiteral("name")) == QLatin1String("question") && stage.app.tabs().size() == 1,
               "without auto save it asks first");
-        stage.app.closeSheet();
+        stage.app.talk().close();
         Q::pump(300);
         check(stage.app.tabs().size() == 1, "no answer: it stays open");
         stage.app.closeTab(0);
@@ -475,7 +490,7 @@ private:
         Q::pump(400);
         stage.click("sheet", "button0");
         Q::pump(500);
-        check(stage.app.sheet().isEmpty(), "asked once, however often it is closed");
+        check(stage.app.talk().sheet().isEmpty(), "asked once, however often it is closed");
         check(stage.app.tabs().isEmpty() && stage.app.page() == QLatin1String("launcher"), "saved and closed, back in the launcher");
         Settings::remove(Option::autoSave);
         stage.app.openNotebook(path);
@@ -485,8 +500,8 @@ private:
         check(stage.app.tabs().size() == 1, "it isn't opened twice");
         stage.app.openNotebook(folder.filePath(QStringLiteral("none.snb")));
         Q::pump(300);
-        check(stage.app.sheet().value(QStringLiteral("name")) == QLatin1String("question"), "one that is gone: it says so");
-        stage.app.closeSheet();
+        check(stage.app.talk().sheet().value(QStringLiteral("name")) == QLatin1String("question"), "one that is gone: it says so");
+        stage.app.talk().close();
         bool closed = false;
         stage.app.closeAll([&] { closed = true; });
         Q::pump(100);
@@ -559,7 +574,11 @@ private:
             }
             QGuiApplication::styleHints()->setCursorFlashTime(0);  // else two pictures of the same differ
             Settings::set(Option::controlSize, kind.touch ? QStringLiteral("touch") : QStringLiteral("dense"));
+            const QString wordsOnly = qEnvironmentVariable("SN_TEST_WORDS");
             for (const char* words : {"plain", "long", "chinese"}) {
+                if (!wordsOnly.isEmpty() && wordsOnly != QLatin1String(words)) {
+                    continue;
+                }
                 const bool plain = !qstrcmp(words, "plain");
                 Stretched other;
                 other.chinese = !qstrcmp(words, "chinese");
@@ -582,10 +601,13 @@ private:
                                 QStringLiteral("Minutes of the meeting about the very long names that some people like"),
                                 QStringLiteral("مرحبا"), QStringLiteral("Physics")};
         QSet<QString> told;
-        const auto all = [&](const char* what) {
+        // Pages in every look, sheets in the two that differ most
+        const auto all = [&](const char* what, bool everyLook = true) {
             for (const char* style : {"material", "winui", "adwaita"}) {
                 for (const char* look : {"light", "dark"}) {
-                    if (!allLooks && (qstrcmp(style, "material") || qstrcmp(look, "light"))) {
+                    const bool usual = !qstrcmp(style, "material") && !qstrcmp(look, "light");
+                    const bool other = !qstrcmp(style, "adwaita") && !qstrcmp(look, "dark");
+                    if (!usual && !(allLooks && (everyLook || other))) {
                         continue;
                     }
                     Settings::set(Option::style, QLatin1String(style));
@@ -594,7 +616,7 @@ private:
                     stage.grab().save(QStringLiteral("%1/%2~%3~%4~%5~%6.png").arg(out, kind, QLatin1String(what), words,
                                                                                 QLatin1String(style), QLatin1String(look)));
                     QSet<QString> found;
-                    lookOver(stage.app.root(), QRectF(QPointF(), QSizeF(size)), touch, found);
+                    lookOver(stage.app.root(), QRectF(QPointF(), stage.app.root()->size()), touch, found);
                     for (const QString& one : std::as_const(found)) {
                         const bool isName = std::any_of(names.begin(), names.end(), [&](const QString& name) { return one.endsWith(name); });
                         if (!isName && !told.contains(one)) {  // names may be shortened
@@ -606,10 +628,10 @@ private:
             }
         };
         const auto sheet = [&](const char* what, const QString& name, const QVariantMap& values = {}) {
-            stage.app.openSheet(name, values);
+            stage.app.talk().open(name, values);
             Q::pump(400);
-            all(what);
-            stage.app.closeSheet();
+            all(what, false);
+            stage.app.talk().close();
             Q::pump(320);
         };
         // Notebooks with names of all kinds
@@ -640,14 +662,79 @@ private:
         check(!stage.app.selection().isEmpty(), "something is selected for the pictures");
         all("notebook-selection");
         stage.app.clearSelection();
+        const auto panel = [&](const char* what, const char* name) {
+            stage.app.setPanel(QLatin1String(name));
+            Q::pump(300);
+            all(what, false);
+            stage.app.setPanel({});
+            Q::pump(200);
+        };
+        const auto options = [&](const char* tool) {
+            tools->pick(QLatin1String(tool));
+            if (QQuickItem* tray = Q::Stage::find(stage.app.root(), QLatin1String("tray"))) {
+                tray->setProperty("more", true);
+                Q::pump(300);
+                all(qPrintable(QStringLiteral("tray-") + QLatin1String(tool)), false);
+                tray->setProperty("more", false);
+            }
+        };
+        const bool small = stage.app.form().isNarrow() || stage.app.form().isLow();
+        for (const char* tool : {"pen", "highlighter", "eraser", "image"}) {
+            options(tool);
+        }
+        if (!small) {
+            stage.app.setTrayEdge(QStringLiteral("left"));
+            Q::pump(300);
+            for (const char* tool : {"pen", "eraser", "highlighter"}) {
+                tools->pick(QLatin1String(tool));
+                Q::Stage::find(stage.app.root(), QLatin1String("tray"))->setProperty("more", true);
+                Q::pump(300);
+                all(qPrintable(QStringLiteral("tray-left-") + QLatin1String(tool)), false);
+            }
+            stage.app.setTrayEdge(QStringLiteral("top"));
+            stage.app.setSidebarOpen(true);
+            Q::pump(400);
+            all("sidebar");
+            stage.app.setSidebarOpen(false);
+            panel("more-tray", "more");
+            Settings::set(Option::layout, QStringLiteral("pens"));
+            Q::pump(400);
+            tools->pickPen(1);
+            Q::pump(300);
+            all("pens");
+            for (const char* name : {"pen", "eraser", "tool", "insert", "tabs", "more"}) {
+                tools->pick(QLatin1String(!qstrcmp(name, "eraser") ? "eraser" : !qstrcmp(name, "insert") ? "highlighter" : !qstrcmp(name, "tool") ? "text" : "pen"));
+                panel(qPrintable(QStringLiteral("pens-") + QLatin1String(name)), name);
+            }
+            Settings::set(Option::hand, QStringLiteral("left"));
+            Q::pump(300);
+            panel("pens-left-handed", "pen");
+            Settings::remove(Option::hand);
+        } else {
+            panel("small-tabs", "tabs");
+            panel("small-more", "more");
+        }
+        tools->pickPen(0);
+        sheet("sheet-pen", QStringLiteral("pen"));
+        tools->pick(QStringLiteral("eraser"));
+        sheet("sheet-eraser", QStringLiteral("eraser"));
+        tools->pick(QStringLiteral("highlighter"));
+        sheet("sheet-insert", QStringLiteral("insert"));
+        tools->pick(QStringLiteral("text"));
+        sheet("sheet-tool", QStringLiteral("tool"));
         tools->pick(QStringLiteral("pen"));
-        stage.click("tray", "pen");  // the tool in use opens its colours
-        check(Q::Stage::find(stage.app.root(), QLatin1String("tray"))->property("opened").toBool(), "the pen's colours for the pictures");
-        Q::pump(300);
-        all("notebook-pen");
-        sheet("sheet-look", QStringLiteral("look"));
+        sheet("sheet-pages", QStringLiteral("pages"));
         sheet("sheet-color", QStringLiteral("color"), {{QStringLiteral("index"), 0}});
         sheet("sheet-width", QStringLiteral("width"), {{QStringLiteral("index"), 0}});
+        sheet("sheet-tray", QStringLiteral("tray"));
+        sheet("sheet-key", QStringLiteral("key"), {{QStringLiteral("id"), QStringLiteral("tool.pan")}});
+        sheet("sheet-licences", QStringLiteral("licences"));
+        stage.app.talk().say(QStringLiteral("Pen removed"), [] {});
+        Q::pump(300);
+        all("told");
+        stage.app.talk().undo();
+        Settings::remove(Option::layout);
+        Q::pump(300);
         sheet("sheet-text", QStringLiteral("text"), {{QStringLiteral("title"), QStringLiteral("Name of the notebook")}});
         sheet("sheet-question", QStringLiteral("question"),
               {{QStringLiteral("title"), QStringLiteral("Save changes to \u201cMinutes of the meeting about the very long names\u201d?")},
@@ -664,5 +751,29 @@ private:
         check(stage.click("books", "more"), "a notebook's menu for the pictures");
         Q::pump(250);
         all("launcher-book");
+        stage.app.setPanel({});
+        for (const char* part : {"", "pen", "look", "paper", "books", "keys", "about"}) {
+            stage.app.openSettings(QLatin1String(part));
+            Q::pump(450);
+            QQuickItem* list = Q::Stage::find(stage.app.root(), QLatin1String("options"));
+            all(qPrintable(QStringLiteral("settings-") + QLatin1String(part)), !qstrcmp(part, "look"));
+            const qreal end = list ? list->property("contentHeight").toReal() - list->height() + list->property("originY").toReal() : 0;
+            if (end > 40 && qstrcmp(part, "keys")) {
+                list->setProperty("contentY", end);
+                Q::pump(100);
+                all(qPrintable(QStringLiteral("settings-") + QLatin1String(part) + QStringLiteral("-end")), false);
+            }
+        }
+        if (QQuickItem* settings = Q::Stage::find(stage.app.root(), QLatin1String("settings"))) {
+            settings->setProperty("text", QStringLiteral("p"));
+            Q::pump(300);
+            all("settings-found", false);
+        }
+        stage.app.closeCover();
+        Q::pump(400);
+        stage.app.setCover(QStringLiteral("welcome"));
+        Q::pump(300);
+        all("welcome");
+        stage.app.closeCover();
     }
 };

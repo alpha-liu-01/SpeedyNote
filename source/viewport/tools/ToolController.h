@@ -58,6 +58,9 @@ public:
     virtual void cut() {}
     virtual void paste() {}
     virtual void deleteSelection() {}
+    /// Selects everything on the page the view is on; on a canvas, what can be seen.
+    /// False if there is nothing, or this tool selects nothing.
+    virtual bool selectAll() { return false; }
     /// True if this tool has something to grab at an off-page press, so the
     /// press must not start an off-page pan.
     virtual bool claimsOffPagePress(const PointerEvent& pe) const { Q_UNUSED(pe); return false; }

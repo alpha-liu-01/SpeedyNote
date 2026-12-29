@@ -354,7 +354,7 @@ QString ShortcutManager::shortcutForAction(const QString& actionId) const
     if (!entry.userShortcut.isEmpty()) {
         return entry.userShortcut;
     }
-    if (entry.givesWay) {
+    if (entry.givesWay || entry.userNone) {
         return QString();
     }
 #ifdef Q_OS_MACOS
@@ -510,13 +510,14 @@ QString ShortcutManager::mouseName(Qt::KeyboardModifiers modifiers, Qt::MouseBut
 
 bool ShortcutManager::isChanged(const ShortcutEntry& entry)
 {
-    return !entry.userShortcut.isEmpty() || entry.userHow || entry.userMouse;
+    return !entry.userShortcut.isEmpty() || entry.userNone || entry.userHow || entry.userMouse;
 }
 
 bool ShortcutManager::clear(ShortcutEntry& entry)
 {
     const bool changed = isChanged(entry);
     entry.userShortcut.clear();
+    entry.userNone = false;
     entry.userHow.reset();
     entry.userMouse.reset();
     return changed;
@@ -548,6 +549,7 @@ void ShortcutManager::setUserShortcut(const QString& actionId, const QString& sh
 
     ShortcutEntry& entry = it.value();
     QString oldShortcut = shortcutForAction(actionId);
+    entry.userNone = false;
 
     // If the new shortcut matches the platform-effective default, clear the
     // override instead. This avoids storing redundant overrides and keeps
@@ -559,6 +561,7 @@ void ShortcutManager::setUserShortcut(const QString& actionId, const QString& sh
         entry.userShortcut = normalizedShortcut;
     }
     
+    const QStringList others = letDefaultsGiveWay();
     QString newShortcut = shortcutForAction(actionId);
     if (oldShortcut != newShortcut) {
 #ifdef SPEEDYNOTE_DEBUG
@@ -566,6 +569,11 @@ void ShortcutManager::setUserShortcut(const QString& actionId, const QString& sh
                  << oldShortcut << "->" << newShortcut;
 #endif
         emit shortcutChanged(actionId, newShortcut);
+    }
+    for (const QString& other : others) {
+        if (other != actionId) {
+            emit shortcutChanged(other, shortcutForAction(other));
+        }
     }
 }
 
@@ -587,6 +595,23 @@ void ShortcutManager::clearUserShortcut(const QString& actionId)
             if (other != actionId) {
                 emit shortcutChanged(other, shortcutForAction(other));
             }
+        }
+    }
+}
+
+void ShortcutManager::setNoShortcut(const QString& actionId)
+{
+    const auto it = m_shortcuts.find(actionId);
+    if (it == m_shortcuts.end() || shortcutForAction(actionId).isEmpty()) {
+        return;
+    }
+    it->userShortcut.clear();
+    it->userNone = !defaultShortcutForAction(actionId).isEmpty();
+    const QStringList others = letDefaultsGiveWay();
+    emit shortcutChanged(actionId, shortcutForAction(actionId));
+    for (const QString& other : others) {
+        if (other != actionId) {
+            emit shortcutChanged(other, shortcutForAction(other));
         }
     }
 }
@@ -749,6 +774,11 @@ void ShortcutManager::loadUserShortcuts()
             entry->userMouse = it.value().toString();
         }
     }
+    for (const QJsonValue& id : root.value("none").toArray()) {
+        if (const auto entry = m_shortcuts.find(id.toString()); entry != m_shortcuts.end()) {
+            entry->userNone = entry->userShortcut.isEmpty();
+        }
+    }
     letDefaultsGiveWay();
 
 #ifdef SPEEDYNOTE_DEBUG
@@ -761,6 +791,7 @@ void ShortcutManager::saveUserShortcuts()
     QJsonObject overrides;
     QJsonObject hows;
     QJsonObject mouse;
+    QJsonArray none;
     
     // Collect all overrides
     for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
@@ -774,6 +805,9 @@ void ShortcutManager::saveUserShortcuts()
         if (entry.userMouse) {
             mouse.insert(it.key(), *entry.userMouse);
         }
+        if (entry.userNone) {
+            none.append(it.key());
+        }
     }
     
     // Build JSON document
@@ -785,6 +819,9 @@ void ShortcutManager::saveUserShortcuts()
     }
     if (!mouse.isEmpty()) {
         root.insert("mouse", mouse);
+    }
+    if (!none.isEmpty()) {
+        root.insert("none", none);
     }
     
     QJsonDocument doc(root);

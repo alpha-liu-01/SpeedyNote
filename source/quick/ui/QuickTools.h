@@ -5,12 +5,16 @@
 // ============================================================================
 // The presets are ToolState's, the same as in the old UI. Tools have the names of their
 // icons here: pen, marker, highlighter, eraser, lasso, hand, laser, text, image.
+//
+// Finished pens (ToolState::favorites) stand at the edge in one layout and come first
+// under the pen in the other. It is one list.
 // ============================================================================
 
 #include "../../app/ToolState.h"
 
 #include <QMetaObject>
 #include <QObject>
+#include <QStringList>
 #include <QVariantList>
 
 #include <optional>
@@ -29,6 +33,19 @@ class QuickTools final : public QObject
     Q_PROPERTY(int eraserMode READ eraserMode WRITE setEraserMode NOTIFY changed)
     /// Text and pictures: something new, or what is there is chosen
     Q_PROPERTY(bool creates READ creates WRITE setCreates NOTIFY changed)
+    /// Pen and marker draw straight lines
+    Q_PROPERTY(bool straight READ isStraight WRITE setStraight NOTIFY changed)
+    /// What the highlighter leaves on text: 1 colour, 2 line, 3 dots, 0 nothing, it only selects
+    Q_PROPERTY(int highlight READ highlight WRITE setHighlight NOTIFY changed)
+
+    /// The finished pens: maps with tool ("pen" or "marker"), color and width
+    Q_PROPERTY(QVariantList pens READ pens NOTIFY pensChanged)
+    /// Which one is in the hand, or -1
+    Q_PROPERTY(int pen READ pen NOTIFY changed)
+
+    /// What is in the tray, in the user's order, and what could be
+    Q_PROPERTY(QStringList tray READ tray WRITE setTray NOTIFY trayChanged)
+    Q_PROPERTY(QStringList notInTray READ notInTray NOTIFY trayChanged)
 
 public:
     explicit QuickTools(AppState* app, QObject* parent = nullptr);
@@ -58,9 +75,35 @@ public:
     void setEraserMode(int mode);
     bool creates() const;
     void setCreates(bool on);
+    bool isStraight() const;
+    void setStraight(bool on);
+    int highlight() const;
+    void setHighlight(int style);
+
+    static constexpr int kMostPens = 12;
+    QVariantList pens() const;
+    int pen() const;
+    Q_INVOKABLE void pickPen(int index);
+    /// @p what: "tool", "color" or "width". Another tool gets a width that suits it.
+    Q_INVOKABLE void changePen(int index, const QString& what, const QVariant& value);
+    /// Like the one in the hand
+    Q_INVOKABLE void addPen();
+    /// Widths to offer for one of these tools
+    Q_INVOKABLE QVariantList widthsFor(const QString& tool) const;
+    /// Where only finished pens can be seen: one of them instead of a pen or marker that is none.
+    void takeUpPen();
+
+    QStringList tray() const;
+    void setTray(const QStringList& tools);
+    QStringList notInTray() const;
+    /// These can't be taken out of the tray.
+    Q_INVOKABLE static bool staysInTray(const QString& tool);
+    Q_INVOKABLE void resetTray();
 
 signals:
     void changed();
+    void pensChanged();
+    void trayChanged();
 
 private:
     std::optional<Kit> kit() const;
@@ -69,4 +112,5 @@ private:
 
     AppState* m_app;
     QMetaObject::Connection m_followed;
+    QVariantList m_pens;
 };

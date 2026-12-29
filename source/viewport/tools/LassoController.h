@@ -113,6 +113,8 @@ public:
     /// the active layer (edgeless).
     void paste() override;
     void deleteSelection() override;
+    /// All strokes of the active layer.
+    bool selectAll() override;
     bool claimsOffPagePress(const PointerEvent& pe) const override;
     void offPageTap(Qt::KeyboardModifiers modifiers) override;
 

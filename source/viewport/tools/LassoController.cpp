@@ -589,6 +589,32 @@ void LassoController::clearSelection()
 // Selection
 // ============================================================================
 
+bool LassoController::selectAll()
+{
+    if (!document() || gestureInFlight()) {
+        return false;
+    }
+    offPageTap(Qt::NoModifier);  // what was moved stays where it is now
+    QRectF all;
+    if (document()->isEdgeless()) {
+        all = camera().visibleRect();
+    } else {
+        Page* page = document()->page(m_services.currentPage());
+        const VectorLayer* layer = page ? page->activeLayer() : nullptr;
+        if (!layer) {
+            return false;
+        }
+        for (const VectorStroke& stroke : layer->strokes()) {
+            all = all.united(stroke.boundingBox);
+        }
+        m_lassoSelection.sourcePageIndex = m_services.currentPage();
+        all.adjust(-1, -1, 1, 1);
+    }
+    m_lassoPath = QPolygonF(all);
+    finalizeLassoSelection();
+    return hasSelection();
+}
+
 void LassoController::finalizeLassoSelection()
 {
     if (!document() || m_lassoPath.size() < 3) {

@@ -19,6 +19,8 @@
 #include "NotebookLibrary.h"
 #include "../sharing/NotebookImporter.h"
 
+#include <utility>
+
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -591,9 +593,10 @@ bool DocumentManager::prepareUpgrade(Document* doc)
     if (!doc->needsOldCopy() || !m_upgradeHandler) {
         return true;  // or saveBundle() makes the copy
     }
-    m_askingAboutUpgrade = true;
+    const bool before = std::exchange(m_askingAboutUpgrade, true);
+    m_heldByHandler = false;
     const bool goOn = m_upgradeHandler(doc);
-    m_askingAboutUpgrade = false;
+    m_askingAboutUpgrade = m_heldByHandler || before;
     return goOn;
 }
 

@@ -232,6 +232,10 @@ inline const Declared<QString> controlSize(QStringLiteral("theme/controlSize"),
 inline const Declared<bool> newUi(QStringLiteral("ui/new"), false);  // alpha3: hidden, unfinished
 inline const Declared<QString> trayEdge(QStringLiteral("ui/trayEdge"), QStringLiteral("top"));  // top, bottom, left, right
 inline const Declared<bool> trayFolds(QStringLiteral("ui/trayFolds"), true);  // gets small while writing
+inline const Declared<QString> hand(QStringLiteral("ui/hand"), QStringLiteral("right"));  // that writes: left, right
+inline const Declared<QString> layout(QStringLiteral("ui/layout"), QStringLiteral("tray"));  // tray, pens
+inline const Declared<QString> trayTools(QStringLiteral("ui/trayTools"));  // see QuickTools::tray(); empty: the usual ones
+inline const Declared<bool> restoreTabs(QStringLiteral("ui/restoreTabs"), true);  // else it starts with the launcher
 inline const Declared<bool> useCustomAccentColor(QStringLiteral("useCustomAccentColor"), false);
 inline const Declared<QString> customAccentColor(QStringLiteral("customAccentColor"), QStringLiteral("#316882"));
 inline const Declared<bool> useSystemLanguage(QStringLiteral("useSystemLanguage"), true);
@@ -247,6 +251,10 @@ inline const Declared<bool> autoSave(QStringLiteral("autosave/on"), true);
 // ----- What the app remembers by itself -----
 inline const Setting<QStringList> lastOpenTabs{QStringLiteral("session/lastOpenTabs")};
 inline const Setting<int> lastActiveTab{QStringLiteral("session/activeTabIndex"), 0};
+inline const Setting<bool> lastWasOpen{QStringLiteral("session/notebookShown"), true};  // or the launcher
+inline const Setting<bool> openingTabs{QStringLiteral("session/opening"), false};  // still set: it crashed doing that
+inline const Setting<bool> sidebarOpen{QStringLiteral("ui/sidebarOpen"), false};
+inline const Setting<bool> welcomed{QStringLiteral("ui/welcomed"), false};
 inline const Setting<QStringList> recentDocuments{QStringLiteral("RecentDocuments")};
 inline const Setting<int> leftSidebarWidth{QStringLiteral("ui/leftSidebarWidth"), 250};
 inline const Setting<int> rightSidebarWidth{QStringLiteral("ui/rightSidebarWidth"), 300};

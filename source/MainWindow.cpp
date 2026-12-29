@@ -1115,7 +1115,9 @@ void MainWindow::setupUi() {
     localServer = listenToOthers(this, [this](const QString& file) {
         raise();
         activateWindow();
-        openFileInNewTab(file);
+        if (!file.isEmpty()) {
+            openFileInNewTab(file);
+        }
     });
 
     // REMOVED E.1: Layout functions removed - new components handle their own layout
@@ -5432,7 +5434,7 @@ bool MainWindow::sendToExistingInstance(const QString &filePath)
     }
     
     // Send the file path to the existing instance
-    QByteArray data = filePath.toUtf8();
+    const QByteArray data = filePath.toUtf8() + '\n' + qgetenv("XDG_ACTIVATION_TOKEN");
     socket.write(data);
     socket.waitForBytesWritten(3000);
     socket.disconnectFromServer();
@@ -5463,11 +5465,14 @@ QLocalServer* MainWindow::listenToOthers(QObject* window, std::function<void(con
         }
         other->setParent(window);
         connect(other, &QLocalSocket::readyRead, window, [window, open, other] {
-            const QString file = QString::fromUtf8(other->readAll());
-            if (!file.isEmpty()) {
-                // Later: opening may ask something, and the other one waits
-                QTimer::singleShot(0, window, [open, file] { open(file); });
+            // A file or nothing, and what lets this window come to the front (Wayland)
+            const QString all = QString::fromUtf8(other->readAll());
+            const QString file = all.section(QLatin1Char('\n'), 0, 0);
+            if (const QByteArray token = all.section(QLatin1Char('\n'), 1, 1).toUtf8(); !token.isEmpty()) {
+                qputenv("XDG_ACTIVATION_TOKEN", token);
             }
+            // Later: opening may ask something, and the other one waits
+            QTimer::singleShot(0, window, [open, file] { open(file); });
             QTimer::singleShot(10, other, [other] { other->disconnectFromServer(); });
         });
         connect(other, &QLocalSocket::errorOccurred, other, [other] { other->disconnectFromServer(); });
