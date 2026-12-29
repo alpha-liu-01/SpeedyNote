@@ -20,6 +20,7 @@
 #include "../OverlayCaches.h"
 #include "../UndoSink.h"
 #include "../ViewportCamera.h"
+#include "../../app/Settings.h"
 #include "../../core/Document.h"
 #include "../../core/ObjectConstraints.h"
 #include "../../core/Page.h"
@@ -363,9 +364,12 @@ void ObjectSelectController::press(const PointerEvent& pe)
 
     bool shiftHeld = (pe.modifiers & Qt::ShiftModifier);
     
+    m_pressedSelectedText = false;
     if (hitObject) {
         // Check if clicking on already-selected object (start drag)
         bool alreadySelected = m_selectedObjects.contains(hitObject);
+        m_pressedSelectedText = m_selectsFirst && alreadySelected && !shiftHeld && m_selectedObjects.size() == 1
+            && hitObject->type() == QLatin1String("textbox");
         
         if (shiftHeld) {
             // Shift+click: toggle selection (uses API for signal emission)
@@ -700,6 +704,12 @@ void ObjectSelectController::release(const PointerEvent& pe)
         m_objectDragBackgroundSnapshot = QPixmap();
         m_dragObjectRenderedCache = QPixmap();
         m_services.requestRepaint();
+
+        if (std::exchange(m_pressedSelectedText, false) && !moved && m_selectedObjects.size() == 1) {
+            finishGesture();
+            m_host.startInlineTextEdit(static_cast<TextBoxObject*>(m_selectedObjects.first()), false);
+            return;
+        }
     }
     
     finishGesture();
@@ -1832,6 +1842,9 @@ QRectF ObjectSelectController::proposedTextBoxCreationRect(
             width = qMin(width, pageSize.width());
     }
     width = qMax<qreal>(1.0, width);
+    if (clickCreation && m_selectsFirst) {
+        return roomForText(startPoint, pageIndex);
+    }
 
     TextBoxObject probe;
     probe.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
@@ -1851,6 +1864,49 @@ QRectF ObjectSelectController::proposedTextBoxCreationRect(
             topLeft, probe.size, document()->pageSizeAt(pageIndex));
     }
     return QRectF(topLeft, probe.size);
+}
+
+QRectF ObjectSelectController::roomForText(const QPointF& start, int pageIndex) const
+{
+    constexpr qreal kMargin = 24.0, kLeast = 160.0;
+    constexpr qreal kColumn = 520.0;     // on a canvas, where nothing else ends a line
+    const qreal size = Settings::get(Option::textSize);
+    qreal left = start.x() - TextBoxObject::CONTENT_PADDING;
+    const qreal top = start.y() - 0.75 * size - TextBoxObject::CONTENT_PADDING;
+    if (!document()->isEdgeless() && pageIndex >= 0) {
+        const QSizeF page = document()->pageSizeAt(pageIndex);
+        const qreal end = page.width() - qMin(kMargin, page.width() / 10);
+        left = qMax<qreal>(0.0, qMin(left, end - kLeast));
+        qreal width = end - left;
+        if (const qreal view = camera().viewportSize().width(); view < kPhone)
+            width = qMin(width, qMax(kLeast, (view - 24.0) / qMax(camera().zoom(), kReadable / qMax<qreal>(4.0, size))));
+        const QSizeF box(width, 1.5 * size + 2 * TextBoxObject::CONTENT_PADDING);
+        return QRectF(ObjectConstraints::clampPosition(QPointF(left, top), box, page), box);
+    }
+    const QRectF view = camera().visibleRect();
+    const qreal edge = 12.0 / camera().zoom();
+    qreal width = kColumn;
+    if (camera().viewportSize().width() < kPhone) {
+        left = view.left() + edge;       // like a sheet of notes
+        width = view.width() - 2 * edge;
+    } else {
+        width = qMin(kColumn, view.right() - edge - left);
+        if (width < kLeast) {
+            width = kLeast;
+            left = view.right() - edge - width;
+        }
+    }
+    return QRectF(left, top, qMax(TextBoxObject::MINIMUM_WIDTH, width), 1.0);
+}
+
+void ObjectSelectController::createTextAt(const QPointF& viewportPos)
+{
+    const PageHit hit = camera().viewportToPage(viewportPos);
+    if (document()->isEdgeless()) {
+        m_host.createTextBoxAtRect(0, roomForText(camera().viewportToDocument(viewportPos), -1), viewportPos);
+    } else if (hit.pageIndex >= 0) {
+        m_host.createTextBoxAtRect(hit.pageIndex, roomForText(hit.pagePoint, hit.pageIndex), viewportPos);
+    }
 }
 
 QRectF ObjectSelectController::proposedTextBoxCreationRectInViewport() const
@@ -2576,7 +2632,7 @@ void ObjectSelectController::copySelectedObjects()
         auto* textBox = dynamic_cast<TextBoxObject*>(obj);
         if (textBox && !textBox->text.isEmpty()) {
             if (!plainText.isEmpty()) plainText += QLatin1Char('\n');
-            plainText += textBox->text;
+            plainText += textBox->plainText();
         }
     }
     if (!plainText.isEmpty()) {
@@ -3901,12 +3957,17 @@ void ObjectSelectController::addObjectSelectionOverlays(OverlayList& out)
 
     for (InsertedObject* obj : m_selectedObjects) {
         if (!obj) continue;
-        if (m_host.inlineEditActive()
-            && obj->id == m_host.inlineEditObjectId())
+        const bool edited = m_host.inlineEditActive()
+            && obj->id == m_host.inlineEditObjectId();
+        if (edited && !m_selectsFirst)
             continue;
 
         const QPolygonF vpPoly = objectToViewportPolygon(obj);
         if (vpPoly.isEmpty()) continue;
+        if (edited) {
+            out << Overlay::polygon(vpPoly, QPen(QColor(29, 111, 208, 150), 1), Qt::NoBrush);
+            continue;
+        }
 
         out << Overlay::polygon(vpPoly, whitePen, Qt::NoBrush);
         out << Overlay::polygon(vpPoly, blackPen, Qt::NoBrush);

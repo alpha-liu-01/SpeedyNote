@@ -19,11 +19,14 @@
 #include "NotebookOptions.h"
 #include "PagesModel.h"
 #include "PdfsModel.h"
+#include "QuickTools.h"
+#include "QuickWords.h"
 #include "QuickOptions.h"
 #include "ScrollModel.h"
 #include "Shelf.h"
 #include "../QuickFrames.h"
 #include "../QuickInput.h"
+#include "../WordEditor.h"
 #include "../../app/Ocr.h"
 #include "../../core/DocumentSession.h"
 #include "../../library/NotesFolders.h"
@@ -31,8 +34,10 @@
 #include "../../objects/OcrTextObject.h"
 #include "../../objects/TextBoxObject.h"
 
+#include <QInputMethod>
 #include <QClipboard>
 #include <QElapsedTimer>
+#include <QMimeData>
 #include <QScopedValueRollback>
 #include <QTimer>
 
@@ -40,6 +45,7 @@
 #include <functional>
 
 class NotebookPageTests {
+    using Self = NotebookPageTests;
     using Q = QuickHostTests;
     using Stage = AppWindowTests::Stage;
     using Shell = AppShellTests;
@@ -57,6 +63,7 @@ public:
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
+            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
         };
         if (const int pages = qEnvironmentVariableIntValue("SN_TEST_PAGES"); pages > 0) {
             large(pages);
@@ -202,6 +209,966 @@ private:
     {
         Q::touch(stage, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)), ms);
         Q::pump(150);
+    }
+
+    // ===== Text =====
+
+    static QList<const TextBoxObject*> boxes(Stage& stage, int page = 0)
+    {
+        QList<const TextBoxObject*> all;
+        const auto from = [&](const Page* on) {
+            for (const auto& object : on->objects) {
+                if (object->type() == QLatin1String("textbox")) {
+                    all += static_cast<const TextBoxObject*>(object.get());
+                }
+            }
+        };
+        if (!stage.notebook()->isEdgeless()) {
+            from(stage.notebook()->page(page));
+        } else {
+            for (const auto& at : stage.notebook()->allLoadedTileCoords()) {
+                from(stage.notebook()->getTile(at.first, at.second));
+            }
+        }
+        return all;
+    }
+    static QString words(Stage& stage, int which = 0) { return boxes(stage).value(which) ? boxes(stage).value(which)->plainText() : QStringLiteral("(none)"); }
+    static WordEditor& editorOf(Stage& stage) { return static_cast<WordEditor&>(*stage.view()->host().wordEditor()); }
+    static QuickWords& wordsOf(Stage& stage) { return part<QuickWords>(stage); }
+    static void type(Stage& stage, const QString& text)
+    {
+        for (const QChar c : text) {
+            const bool enter = c == QLatin1Char('\n');
+            Q::key(stage, enter ? int(Qt::Key_Return) : int(c.toUpper().unicode()), enter ? QStringLiteral("\r") : QString(c));
+        }
+    }
+    static void combine(Stage& stage, int key, Qt::KeyboardModifiers with = Qt::ControlModifier) { Q::key(stage, key, {}, with); }
+    static QPointF middleOf(Stage& stage, const TextBoxObject* box, int page = 0)
+    {
+        const DocumentViewport& view = *stage.view();
+        const QPointF in = stage.notebook()->isEdgeless() ? QPointF() : view.pagePosition(page);
+        return view.documentToViewport(in + box->position + QPointF(box->size.width(), box->size.height()) / 2) + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+    }
+
+    static void typing()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 2));
+        Document& doc = *stage.notebook();
+        QuickTools& tools = part<QuickTools>(stage);
+        tools.pick(QStringLiteral("text"));
+        const QPointF pan = stage.view()->panOffset();
+        Q::click(stage, {700, 300});
+        Q::pump(150);
+        check(wordsOf(stage).isOn() && editorOf(stage).hasFocus(), "a click with the text tool, and one can write");
+        if (const QInputMethod* keyboard = QGuiApplication::inputMethod(); keyboard->isVisible()) {
+            Q::pump(qEnvironmentVariableIntValue("SN_TEST_WAIT"));  // for a picture of the screen
+            const QRectF at = keyboard->keyboardRectangle();
+            printf("       (a keyboard on the screen: %.0f, %.0f, %.0f x %.0f, the window %d x %d)\n", at.x(), at.y(), at.width(), at.height(),
+                   stage.content()->width(), stage.content()->height());
+        }
+        check(stage.in("textBar", "textBold") && Q::Stage::find(stage.app.root(), QLatin1String("textBar"))->isVisible(), "with a bar");
+        type(stage, QStringLiteral("hello world"));
+        check(editorOf(stage).content().toPlain() == QLatin1String("hello world"), "letters");
+        combine(stage, Qt::Key_Z);
+        check(editorOf(stage).content().toPlain().startsWith(QLatin1String("hello")) && wordsOf(stage).isOn(), "undo goes back within the text");
+        combine(stage, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        check(editorOf(stage).content().toPlain() == QLatin1String("hello world"), "and redo");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(wordsOf(stage).isOn() && editorOf(stage).content().toPlain() != QLatin1String("hello world"), "the button, too");
+        stage.app.run(QStringLiteral("edit.redo"));
+
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(300);
+        check(wordsOf(stage).isOn(), "saving doesn't end it");
+        type(stage, QStringLiteral("!"));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(QGuiApplication::inputMethod()->isVisible() ? 800 : 100);
+        check(stage.view()->panOffset() == pan, "the page has not moved");
+        printf("       (%.1f, %.1f before, %.1f, %.1f now)\n", pan.x(), pan.y(), stage.view()->panOffset().x(), stage.view()->panOffset().y());
+        check(!wordsOf(stage).isOn() && words(stage) == QLatin1String("hello world!"), "Escape is done, and keeps it");
+        check(tools.tool() == QLatin1String("text"), "the text tool is still in hand");
+        check(!Q::Stage::find(stage.app.root(), QLatin1String("textBar"))->isVisible(), "the bar is gone");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(boxes(stage).isEmpty(), "in the notebook it is one step");
+        stage.app.run(QStringLiteral("edit.redo"));
+        check(words(stage) == QLatin1String("hello world!"), "there and back");
+
+        Q::click(stage, {700, 600});
+        Q::pump(100);
+        check(wordsOf(stage).isOn(), "another one");
+        Q::click(stage, {700, 700});
+        Q::pump(100);
+        check(!wordsOf(stage).isOn() && boxes(stage).size() == 1, "nothing written: a click beside it leaves nothing");
+
+        // The app ends while one is about to write
+        Q::click(stage, {700, 600});
+        Q::pump(100);
+        check(wordsOf(stage).isOn() && boxes(stage).size() == 2, "about to write");
+        const auto saved = [&](const QString& to) {
+            // What an automatic save writes, opened by the next start
+            doc.markPageDirty(0);
+            check(doc.saveBundle(s_folder + to), "saved meanwhile");
+            return Document::loadBundle(s_folder + to);
+        };
+        if (const std::unique_ptr<Document> next = saved(QStringLiteral("/Ended.snb"))) {
+            check(next->page(0) && next->page(0)->objects.size() == 1, "an empty text isn't there at the next start");
+        }
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+
+        // Again, with another tool
+        tools.pick(QStringLiteral("lasso"));
+        Q::pump(50);
+        tools.pick(QStringLiteral("pen"));
+        const QPointF at = middleOf(stage, boxes(stage).first());
+        const qsizetype strokes = Q::strokes(doc);
+        Q::touch(stage, at);
+        check(stage.view()->hasSelectedObjects() && !wordsOf(stage).isOn(), "a tap with a finger chooses it, whatever is in hand");
+        Q::touch(stage, at);
+        Q::pump(100);
+        check(wordsOf(stage).isOn() && Q::strokes(doc) == strokes, "another one, and one can write");
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral(" more"));
+        Q::pump(50);
+        check(stage.app.back() && !wordsOf(stage).isOn() && words(stage) == QLatin1String("hello world! more"), "Back is done as well");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(words(stage) == QLatin1String("hello world!"), "undone is what was written this time");
+
+        // An input method: what it composes isn't text yet, but isn't lost either
+        stage.view()->putDownSelection();
+        tools.pick(QStringLiteral("text"));
+        Q::click(stage, {700, 600});
+        Q::pump(100);
+        QInputMethodEvent composing(QStringLiteral("ni hao"), {});
+        QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &composing);
+        Q::pump(50);
+        QInputMethodEvent chosen;
+        chosen.setCommitString(QString::fromUtf8("\u4f60\u597d"));
+        QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &chosen);
+        check(editorOf(stage).content().toPlain() == QString::fromUtf8("\u4f60\u597d"), "composed");
+        QInputMethodEvent open(QStringLiteral("ma"), {});
+        QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &open);
+        Q::pump(50);
+        Q::click(stage, {700, 750});
+        Q::pump(100);
+        check(boxes(stage).size() == 2 && !wordsOf(stage).isOn() && words(stage, 1).startsWith(QString::fromUtf8("\u4f60\u597d")), "left while composing: what was chosen stays");
+        printf("       %s\n", qPrintable(words(stage, 1)));
+
+        // Kept while one is still writing
+        Q::click(stage, middleOf(stage, boxes(stage).first()));
+        Q::pump(100);
+        if (!wordsOf(stage).isOn()) {
+            Q::click(stage, middleOf(stage, boxes(stage).first()));
+            Q::pump(100);
+        }
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral("?"));
+        doc.clearModified();
+        check(wait([&] { return words(stage) == QLatin1String("hello world!?"); }, 3500) && wordsOf(stage).isOn(), "after a moment it is on the page, and will be saved");
+        type(stage, QStringLiteral("!"));
+        stage.app.goToPage(2);
+        Q::pump(400);
+        type(stage, QStringLiteral("x"));
+        Q::pump(500);
+        check(wordsOf(stage).isOn() && editorOf(stage).content().toPlain() == QLatin1String("hello world!?!x"), "gone away from, it still has the keyboard");
+        const QRectF caret = editorOf(stage).caret();
+        check(stage.app.pageNumber() == 1, "the first page again");
+        check(caret.top() > 50 && caret.bottom() < 800, "and writing brings it back into view");
+        Q::key(stage, Qt::Key_Escape);
+        combine(stage, Qt::Key_Z);
+        check(words(stage) == QLatin1String("hello world!"), "all of that is one step");
+        const std::unique_ptr<Document> loaded = [&] {
+            stage.app.run(QStringLiteral("file.save"));
+            Q::pump(500);
+            return Document::loadBundle(s_folder + QStringLiteral("/Words.snb"));
+        }();
+        check(loaded && loaded->page(0) && loaded->page(0)->objects.size() == 2, "saved");
+    }
+
+    static void textLooks()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 1));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::click(stage, {600, 200});
+        Q::pump(150);
+        const auto at = [&](int i) { const auto all = editorOf(stage).content().paragraphs(); return i < all.size() ? all[i] : TextParagraph(); };
+        const auto count = [&] { return editorOf(stage).content().paragraphs().size(); };
+        const auto look = [&](const char* name) { return wordsOf(stage).lookOf(QStringLiteral("typing")).value(QLatin1String(name)); };
+        type(stage, QStringLiteral("a "));
+        stage.click("textBar", "textBold");
+        check(editorOf(stage).hasFocus() && look("bold").toBool(), "bold for what comes, and the keyboard stays");
+        type(stage, QStringLiteral("b"));
+        combine(stage, Qt::Key_B);
+        type(stage, QStringLiteral(" c"));
+        check(at(0).pieces.size() == 3 && at(0).pieces[1].bold && !at(0).pieces[2].bold, "one word is bold");
+        type(stage, QStringLiteral("\n# Title\ntext"));
+        check(at(1).heading == 1 && at(1).pieces.first().text == QLatin1String("Title") && at(2).heading == 0, "# and a space is a heading, for one line");
+        type(stage, QStringLiteral("\n- one\ntwo"));
+        check(at(3).list == TextParagraph::List::Points && at(4).list == TextParagraph::List::Points, "- and a space is a list, that goes on");
+        Q::key(stage, Qt::Key_Tab);
+        check(at(4).indent == 1, "Tab makes it deeper");
+        type(stage, QStringLiteral("\n\n\nafter"));
+        check(at(count() - 1).list == TextParagraph::List::No && at(count() - 1).indent == 0, "Enter twice leaves it, step by step");
+        const auto before = count();
+        type(stage, QStringLiteral("\n1. x\ny"));
+        check(at(before).list == TextParagraph::List::Numbers && at(before + 1).list == TextParagraph::List::Numbers, "numbers");
+        stage.click("textBar", "textList");
+        Q::pump(200);
+        check(stage.app.panel() == QLatin1String("textList") && stage.click("textListMenu", "entry2"), "a menu of lists");
+        check(at(before + 1).list == TextParagraph::List::Boxes && editorOf(stage).hasFocus() && stage.app.panel().isEmpty(), "with boxes to tick");
+        Q::key(stage, Qt::Key_Home);
+        Q::key(stage, Qt::Key_Backspace);
+        check(at(before + 1).list == TextParagraph::List::No && count() == before + 2, "Backspace at the start takes the box away first");
+        combine(stage, Qt::Key_End);
+        stage.click("textBar", "textStyle");
+        Q::pump(200);
+        check(stage.click("textStyleMenu", "entry2") && at(before + 1).heading == 2, "a heading from the menu");
+        stage.click("textBar", "textAlign");
+        Q::pump(200);
+        check(stage.click("textAlignMenu", "entry1") && at(before + 1).align == TextAlignment::Center, "in the middle");
+        combine(stage, Qt::Key_Left, Qt::ControlModifier | Qt::ShiftModifier);
+        check(look("marked").toBool(), "a word is marked");
+        stage.click("textBar", "textColor");
+        Q::pump(200);
+        check(stage.click("textColorMenu", "color #da4453") && at(before + 1).pieces.first().color == QColor(QStringLiteral("#da4453")), "red");
+        stage.click("textBar", "textColor");
+        Q::pump(200);
+        check(stage.click("textColorMenu", "background #fff59d") && at(before + 1).pieces.first().background == QColor(QStringLiteral("#fff59d")), "on yellow");
+        stage.click("textBar", "textColor");
+        Q::pump(200);
+        check(stage.click("textColorMenu", "color other") && sheet(stage) == QLatin1String("color"), "any other colour");
+        Q::pump(300);
+        stage.click("sheet", "color20");
+        stage.app.back();
+        Q::pump(400);
+        check(at(before + 1).pieces.first().color == QColor(QStringLiteral("#4527a0")) && wordsOf(stage).isOn() && editorOf(stage).hasFocus(), "and then one goes on writing");
+        stage.click("textBar", "textStyle");
+        Q::pump(200);
+        stage.click("textStyleMenu", "entry6");
+        Q::pump(400);
+        check(sheet(stage) == QLatin1String("letters") && look("marked").toBool(), "fonts and sizes");
+        wordsOf(stage).change(QStringLiteral("typing"), QStringLiteral("size"), 32);
+        check(at(before + 1).pieces.first().size == 32, "larger");
+        stage.click("sheet", "font");
+        Q::pump(500);
+        check(sheet(stage) == QLatin1String("font") && stage.in("sheets", "fonts"), "the fonts");
+        stage.app.back();
+        Q::pump(300);
+        stage.app.back();
+        Q::pump(400);
+
+        // Copied and pasted, as it is and as words
+        combine(stage, Qt::Key_A);
+        combine(stage, Qt::Key_C);
+        const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+        check(data && data->hasHtml() && data->text().contains(QLatin1String("Title")) && data->hasFormat(QLatin1String(WordEditor::kMime)), "copied for others, too");
+        const StyledText whole = editorOf(stage).content();
+        combine(stage, Qt::Key_V);
+        check(editorOf(stage).content() == whole, "pasted over itself it is the same");
+        combine(stage, Qt::Key_A);
+        combine(stage, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        check(at(1).heading == 0 && at(1).pieces.first().text.contains(QLatin1String("Title")), "or only the words");
+        combine(stage, Qt::Key_Z);
+        check(editorOf(stage).content() == whole, "undo");
+        auto* html = new QMimeData;
+        html->setHtml(QStringLiteral("<h2>Far</h2><p>from <b>there</b></p><script>x()</script>"));
+        QGuiApplication::clipboard()->setMimeData(html);
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral("\n"));
+        combine(stage, Qt::Key_V);
+        const auto pasted = editorOf(stage).content().toPlain();
+        check(pasted.contains(QLatin1String("Far")) && pasted.contains(QLatin1String("from there")) && !pasted.contains(QLatin1String("x()")), "from a browser");
+        const StyledText last = editorOf(stage).content();
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+        check(boxes(stage).size() == 1 && boxes(stage).first()->asStyled() == last, "it is on the page like that");
+
+        // The whole box, not opened
+        Q::pump(200);
+        stage.view()->putDownSelection();
+        Q::pump(50);
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        Q::touch(stage, middleOf(stage, boxes(stage).first()));
+        Q::pump(200);
+        check(stage.click("selection", "others") && stage.click("selectionMore", "entry0") && sheet(stage) == QLatin1String("letters"), "how a box looks, from its menu");
+        Q::pump(400);
+        stage.click("sheet", "border");
+        check(boxes(stage).first()->showBorder, "with a frame");
+        stage.click("sheet", "background #bbdefb");
+        check(boxes(stage).first()->backgroundColor.rgb() == QColor(QStringLiteral("#bbdefb")).rgb() && boxes(stage).first()->backgroundColor.alpha() > 0, "on blue");
+        wordsOf(stage).change(QStringLiteral("box"), QStringLiteral("size"), 24);
+        check(boxes(stage).first()->textBase().size == 24 && !boxes(stage).first()->asStyled().isNull(), "all of it larger");
+        stage.app.back();
+        Q::pump(400);
+        stage.app.run(QStringLiteral("edit.undo"));
+        stage.app.run(QStringLiteral("edit.undo"));
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(!boxes(stage).first()->showBorder && boxes(stage).first()->asStyled() == last, "each a step");
+    }
+
+    static void textFormulas()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 1));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::click(stage, {600, 200});
+        Q::pump(150);
+        WordEditor& editor = editorOf(stage);
+        const auto text = [&] { return editor.content().toPlain(); };
+        const auto now = [&] { return editor.document()->toPlainText(); };       // letter by letter
+        const auto kinds = [&] {
+            QString all;
+            const StyledText content = editor.content();
+            for (const TextParagraph& p : content.paragraphs()) {
+                for (const TextPiece& piece : p.pieces) {
+                    all += piece.formula == TextPiece::Formula::No ? QLatin1Char('-') : piece.formula == TextPiece::Formula::Line ? QLatin1Char('l') : QLatin1Char('o');
+                }
+                all += QLatin1Char('/');
+            }
+            return all;
+        };
+        const auto shows = [&](const char* what, bool ok) {
+            check(ok, what);
+            if (!ok) printf("       now \"%s\", means \"%s\", %s, at %d\n", qPrintable(now()), qPrintable(text()), qPrintable(kinds()), editor.input()->property("cursorPosition").toInt());
+        };
+        const QString sign(QChar::ObjectReplacementCharacter);
+
+        // Typed as in Markdown
+        type(stage, QStringLiteral("so $x^2$"));
+        shows("$x^2$ is a formula at its last sign", now() == QStringLiteral("so ") + sign && kinds() == QLatin1String("-l/"));
+        type(stage, QStringLiteral(" is"));
+        shows("words go on behind it", now() == QStringLiteral("so ") + sign + QStringLiteral(" is") && kinds() == QLatin1String("-l-/"));
+        for (int i = 0; i < 3; ++i) {
+            combine(stage, Qt::Key_Z);
+        }
+        shows("undone it is what was typed", now().startsWith(QLatin1String("so $x^2")) && kinds() == QLatin1String("-/"));
+        for (int i = 0; i < 3; ++i) {
+            combine(stage, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        }
+        shows("and again", kinds() == QLatin1String("-l-/") && text() == QLatin1String("so $x^2$ is"));
+        type(stage, QStringLiteral("\n5$ and 6$ or $5$"));
+        shows("money is none", kinds() == QLatin1String("-l-/-/"));
+        type(stage, QStringLiteral("\n$$\\frac{a}{b}$$"));
+        shows("with two it is a large one", kinds() == QLatin1String("-l-/-/o/"));
+
+        // In and out with the keys
+        Q::key(stage, Qt::Key_Left);
+        shows("Left goes into it", now().endsWith(QLatin1String("$$\\frac{a}{b}$$")) && editor.inFormula());
+        check(kinds() == QLatin1String("-l-/-/o/"), "which changes nothing");
+        QQuickItem* tools = stage.in("textBar", "formulaTools");
+        check(tools && tools->isVisible() && !stage.in("textBar", "textStyle")->isVisible(), "the bar has other buttons");
+        Q::pump(50);
+        QQuickItem* preview = Q::Stage::find(stage.app.root(), QLatin1String("formulaPreview"));
+        check(preview && preview->isVisible() && preview->height() > 40, "one sees what it will be");
+        Q::key(stage, Qt::Key_Left);
+        type(stage, QStringLiteral("+c"));
+        shows("written on", text().endsWith(QLatin1String("$$\\frac{a}{b+c}$$")));
+        Q::key(stage, Qt::Key_Right);
+        check(editor.inFormula(), "at its end one is still in it");
+        Q::key(stage, Qt::Key_Right);
+        shows("Right leaves it", now().endsWith(sign) && !editor.inFormula());
+        Q::key(stage, Qt::Key_Backspace);
+        shows("Backspace goes into it, too", editor.inFormula() && text().endsWith(QLatin1String("$$\\frac{a}{b+c}$$")));
+        for (int i = 0; i < 4; ++i) {
+            Q::key(stage, Qt::Key_Backspace);
+        }
+        shows("until it can't be read", text().endsWith(QLatin1String("$$\\frac{a}{$$")));
+        check(!preview->isVisible(), "then there is nothing to be seen");
+        Q::key(stage, Qt::Key_Return);
+        shows("Enter leaves it; it stays as it was typed", now().endsWith(QLatin1String("$$\\frac{a}{$$")) && !editor.inFormula() && kinds().endsWith(QLatin1String("o/")));
+        type(stage, QStringLiteral(" x"));
+        shows("what follows is no part of it", kinds().endsWith(QLatin1String("o-/")));
+        for (int i = 0; i < 2; ++i) {
+            combine(stage, Qt::Key_Z);
+        }
+        combine(stage, Qt::Key_End);
+
+        // With the buttons
+        type(stage, QStringLiteral("\nhence "));
+        check(stage.click("textBar", "textFormula") && editor.inFormula() && editor.hasFocus(), "a button begins one");
+        shows("empty it is nothing", kinds().endsWith(QLatin1String("/-/")) && now().endsWith(QLatin1String("hence $$")));
+        check(stage.click("textBar", "signFraction"), "a fraction");
+        type(stage, QStringLiteral("1"));
+        check(stage.click("textBar", "signNext"), "next");
+        type(stage, QStringLiteral("n"));
+        shows("filled in one after the other", text().endsWith(QLatin1String("hence $\\frac{1}{n}$")));
+        Q::key(stage, Qt::Key_Right);
+        stage.click("textBar", "signPower");
+        type(stage, QStringLiteral("2"));
+        Q::key(stage, Qt::Key_Tab);
+        shows("Tab leaves it when all is filled", text().endsWith(QLatin1String("hence $\\frac{1}{n}^{2}$")) && !editor.inFormula());
+        type(stage, QStringLiteral(" "));
+        combine(stage, Qt::Key_M);
+        stage.click("textBar", "signGreek");
+        Q::pump(250);
+        check(stage.app.panel() == QLatin1String("signsGreek") && stage.click("signsGreek", "sign \\omega ") && stage.app.panel().isEmpty() && editor.hasFocus(), "a Greek letter");
+        stage.click("textBar", "signMore");
+        Q::pump(250);
+        check(stage.click("signsMore", "sign \\le "), "a sign");
+        type(stage, QStringLiteral("3$"));
+        shows("the dollar ends it", text().endsWith(QLatin1String("$\\omega \\le 3$")) && !editor.inFormula());
+
+        // Words that are there become one, and a chosen part goes into a sign
+        type(stage, QStringLiteral(" a+b"));
+        for (int i = 0; i < 3; ++i) {
+            Q::key(stage, Qt::Key_Left, {}, Qt::ShiftModifier);
+        }
+        combine(stage, Qt::Key_M);
+        shows("chosen words become one", text().endsWith(QLatin1String(" $a+b$")) && editor.inFormula());
+        for (int i = 0; i < 3; ++i) {
+            Q::key(stage, Qt::Key_Left, {}, Qt::ShiftModifier);
+        }
+        stage.click("textBar", "signRoot");
+        shows("around what is chosen", text().endsWith(QLatin1String(" $\\sqrt{a+b}$")));
+        combine(stage, Qt::Key_Z);
+        shows("a step back in it", text().endsWith(QLatin1String(" $a+b$")) && editor.inFormula());
+        combine(stage, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+        shows("and forth", text().endsWith(QLatin1String(" $\\sqrt{a+b}$")) && editor.inFormula());
+        wordsOf(stage).change(QStringLiteral("typing"), QStringLiteral("color"), QStringLiteral("#da4453"));
+        check(editor.content().paragraphs().last().pieces.last().color == QColor(QStringLiteral("#da4453")), "it has one colour");
+        auto* data = new QMimeData;
+        data->setText(QStringLiteral("$+\\pi$"));
+        QGuiApplication::clipboard()->setMimeData(data);
+        combine(stage, Qt::Key_End);
+        shows("End leaves it", !editor.inFormula());
+        Q::key(stage, Qt::Key_Left);
+        combine(stage, Qt::Key_V);
+        shows("pasted into it", text().endsWith(QLatin1String("$\\sqrt{a+b}+\\pi$")));
+
+        // The mouse
+        const StyledText last = editor.content();
+        combine(stage, Qt::Key_Home);
+        check(!editor.inFormula(), "elsewhere it is drawn");
+        const auto middleOf = [&](int position) {
+            QRectF a, b;
+            QMetaObject::invokeMethod(editor.input(), "positionToRectangle", Q_RETURN_ARG(QRectF, a), Q_ARG(int, position));
+            QMetaObject::invokeMethod(editor.input(), "positionToRectangle", Q_RETURN_ARG(QRectF, b), Q_ARG(int, position + 1));
+            return editor.input()->mapToScene(QPointF((a.left() + b.left()) / 2, a.center().y()));
+        };
+        const auto nth = [&](int n) { int at = -1; while (n-- >= 0) at = int(now().indexOf(sign, at + 1)); return at; };
+        Q::click(stage, middleOf(nth(0)));
+        shows("a click opens it", editor.inFormula() && editor.latex() == QLatin1String("x^2"));
+        Q::click(stage, middleOf(nth(1)));
+        shows("a click on another one", editor.inFormula() && editor.latex() != QLatin1String("x^2"));
+        Q::touch(stage, middleOf(nth(0)));
+        Q::pump(100);
+        shows("a finger, too", editor.inFormula() && editor.latex() == QLatin1String("x^2"));
+        check(editor.content() == last, "all that has changed nothing");
+        combine(stage, Qt::Key_M);
+        combine(stage, Qt::Key_M);
+        type(stage, QStringLiteral("  "));
+        Q::key(stage, Qt::Key_Return);
+        shows("an empty one leaves nothing", !editor.inFormula() && editor.content() == last);
+
+        // Lines that become higher move what is below
+        const qreal height = editor.height();
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral(" $\\begin{matrix}a\\\\b\\\\c\\end{matrix}$"));
+        shows("a high one makes its line higher", editor.height() > height + 8);
+        const StyledText end = editor.content();
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+        check(boxes(stage).size() == 1 && boxes(stage).first()->asStyled() == end, "it is on the page like that");
+        check(qAbs(boxes(stage).first()->size.height() - editor.height()) < 30, "as high as it was");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(boxes(stage).isEmpty(), "in the notebook it is one step");
+        stage.app.run(QStringLiteral("edit.redo"));
+
+        // Left in the middle of one
+        Q::click(stage, Self::middleOf(stage, boxes(stage).first()));
+        Q::pump(100);
+        if (!wordsOf(stage).isOn()) {
+            Q::click(stage, Self::middleOf(stage, boxes(stage).first()));
+            Q::pump(100);
+        }
+        combine(stage, Qt::Key_End);
+        combine(stage, Qt::Key_M);
+        type(stage, QStringLiteral("e=mc^2"));
+        Q::click(stage, {700, 780});
+        Q::pump(150);
+        check(!wordsOf(stage).isOn() && words(stage).contains(QLatin1String("$e=mc^2$")), "left while one is written: it is one");
+    }
+
+    /// Everything mixed, and undo and redo over anything one can do to it.
+    static void textSteps()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 1));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::click(stage, {600, 200});
+        Q::pump(150);
+        WordEditor& editor = editorOf(stage);
+        QRandomGenerator r(qEnvironmentVariableIntValue("SN_TEST_SEED") + 11);
+        const QStringList parts{"word ", "a", "$x_1$", " ", "\n", "- ", "# ", "**b**", "$", "\\frac", "{", "}", "1", "www.a.de ", "\n\n"};
+        const QStringList acts{"text.bold", "text.points", "text.heading_2", "text.formula", "text.boxes", "text.deeper", "text.less_deep", "text.plain", "text.center"};
+        const QStringList signs{"\\frac{|}{}", "^{|}", "\\sqrt{|}", "\\alpha "};
+        QStringList done;
+        int wrong = 0;
+        for (int round = 0; round < 6; ++round) {
+            const StyledText first = editor.content();
+            for (int i = 0; i < 60; ++i) {
+                const int what = r.bounded(100);
+                QString did;
+                done.append(QStringLiteral("[%1]").arg(editor.document()->toPlainText()));
+                if (what < 45) {
+                    did = parts[r.bounded(int(parts.size()))];
+                    for (const QChar c : did) {
+                        Q::key(stage, c == QLatin1Char('\n') ? int(Qt::Key_Return) : int(c.toUpper().unicode()), c == QLatin1Char('\n') ? QStringLiteral("\r") : QString(c));
+                    }
+                } else if (what < 70) {
+                    const int keys[] = {Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Home, Qt::Key_End, Qt::Key_Backspace, Qt::Key_Delete, Qt::Key_Tab};
+                    const int key = keys[r.bounded(8)];
+                    did = QString::number(key, 16);
+                    Q::key(stage, key, {}, key < Qt::Key_Home || r.bounded(3) || key == Qt::Key_Backspace || key == Qt::Key_Delete ? Qt::NoModifier : Qt::ShiftModifier);
+                } else if (what < 85) {
+                    did = acts[r.bounded(int(acts.size()))];
+                    editor.act(did);
+                } else if (what < 95) {
+                    did = signs[r.bounded(int(signs.size()))];
+                    editor.insertLatex(did);
+                } else {
+                    did = QStringLiteral("undo");
+                    editor.undo();
+                }
+                done.append(did);
+                done = done.mid(qMax<qsizetype>(0, done.size() - 12));
+                if (!wordsOf(stage).isOn()) {
+                    check(false, qPrintable(QStringLiteral("still open after ") + done.join(QLatin1Char(' '))));
+                    return;
+                }
+                // What is shown is what is stored: drawn anew it is the same
+                const StyledText now = editor.content();
+                QTextDocument again;
+                now.fill(again, editor.base());
+                if (StyledText::of(again) != now) {
+                    if (!wrong++) printf("       after %s: %s\n", qPrintable(did), qPrintable(now.toPlain()));
+                }
+            }
+            type(stage, QStringLiteral("a"));  // from here nothing goes forth
+            const StyledText last = editor.content();
+            int back = 0, forth = 0;
+            while (editor.canUndo() && back < 400) {
+                editor.undo();
+                ++back;
+            }
+            const bool atStart = round > 0 || editor.content().isEmpty();
+            while (editor.canRedo() && forth < 400) {
+                editor.redo();
+                ++forth;
+            }
+            if (!atStart || editor.content() != last || back != forth) {
+                printf("       round %d: %d back, %d forth\n       \"%s\"\n       \"%s\"\n", round, back, forth, qPrintable(last.toPlain()), qPrintable(editor.content().toPlain()));
+                ++wrong;
+            }
+            if (!wordsOf(stage).isOn()) {
+                check(false, "still open");
+                return;
+            }
+        }
+        check(wrong == 0, "back to the start and forth again, whatever was done");
+    }
+
+    /// Whatever one writes in, and wherever the page goes meanwhile
+    static void textLanguages()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 6));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::click(stage, {600, 200});
+        Q::pump(150);
+        WordEditor& editor = editorOf(stage);
+        const auto compose = [&](const QString& first, const QString& chosen) {
+            QInputMethodEvent composing(first, {});
+            QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &composing);
+            Q::pump(30);
+            QInputMethodEvent commit;
+            commit.setCommitString(chosen);
+            QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &commit);
+            Q::pump(30);
+        };
+        const QString lines[] = {QString::fromUtf8("速度等于距离除以时间"), QString::fromUtf8("日本語のテキスト、カタカナ"), QString::fromUtf8("مرحبا بالعالم 123"),
+                                 QString::fromUtf8("👍🏽 👨‍👩‍👧 é ñ ß"), QString::fromUtf8("ภาษาไทย हिन्दी 한국어")};
+        QString all;
+        for (const QString& line : lines) {
+            if (!all.isEmpty()) {
+                type(stage, QStringLiteral("\n"));
+                all += QLatin1Char('\n');
+            }
+            compose(line.left(2), line);
+            all += line;
+            if (line == lines[2]) {
+                check(editor.document()->lastBlock().textDirection() == Qt::RightToLeft && editor.caret().right() < editor.box().right() - 40, "Arabic goes from right to left");
+                const qreal before = editor.caret().x();
+                type(stage, QString::fromUtf8("ه"));
+                check(editor.caret().x() < before, "and so does the cursor");
+                Q::key(stage, Qt::Key_Backspace);
+            }
+        }
+        check(editor.content().toPlain() == all, "five lines in many languages");
+        Q::key(stage, Qt::Key_Backspace);
+        check(editor.content().toPlain() == all.chopped(1), "one letter back");
+        combine(stage, Qt::Key_Z);
+        combine(stage, Qt::Key_Up, Qt::NoModifier);
+        Q::key(stage, Qt::Key_End);
+        for (int i = 0; i < 6; ++i) {
+            Q::key(stage, Qt::Key_Backspace);
+        }
+        Q::key(stage, Qt::Key_Home);
+        Q::key(stage, Qt::Key_Delete);
+        check(!editor.content().toPlain().contains(QString::fromUtf8("👍")) && !editor.content().toPlain().contains(QChar(0xD83C)), "a person of several signs goes as one");
+        combine(stage, Qt::Key_Z);
+        const QImage seen = stage.grab();
+        if (const QString out = qEnvironmentVariable("SN_TEST_SHOT"); !out.isEmpty()) {
+            seen.save(out + QStringLiteral("/languages.png"));
+        }
+
+        // Written on while the page glides
+        combine(stage, Qt::Key_End);
+        const StyledText before = editor.content();
+        DocumentViewport& view = *stage.view();
+        const QPointF pan = view.panOffset();
+        const QPointF corner = view.pagePosition(0) + boxes(stage).first()->position;
+        const QPointF canvas = Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        bool stays = true;
+        for (int i = 0; i < 40; ++i) {
+            view.setPanOffset(pan + QPointF(0, 6 * std::sin(i * 0.4)));
+            if (i % 2) {
+                Q::key(stage, Qt::Key_A, QStringLiteral("a"));
+            }
+            Q::pump(8);
+            const QPointF at = editor.box().topLeft() - canvas - QPointF(TextBoxObject::CONTENT_PADDING, TextBoxObject::CONTENT_PADDING) * view.zoomLevel();
+            stays = stays && (at - view.documentToViewport(corner)).manhattanLength() < 8.0;
+        }
+        check(editor.content().toPlain().count(QLatin1Char('a')) == before.toPlain().count(QLatin1Char('a')) + 20, "no letter is lost while the page moves");
+        check(stays, "and the text stays on its page");
+        Q::key(stage, Qt::Key_Escape);
+    }
+
+    // A system that makes the window lower for its keyboard, like Plasma, and says where it is or not
+    static void textLower()
+    {
+        Stage stage({900, 1100});
+        open(stage, make(QStringLiteral("Words"), 2));
+        FormFactor& form = stage.app.form();
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        const auto resize = [&](int height) {
+            stage.app.window().frame()->resize(900, height);
+            wait([&] { return stage.content()->height() == height; }, 1000);
+            Q::pump(50);
+        };
+        const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
+        const auto barBottom = [&] { return bar->mapToScene(QPointF(0, bar->height())).y(); };
+        for (const bool fits : {false, true}) {
+            stage.app.run(fits ? QStringLiteral("zoom.fit") : QStringLiteral("zoom.fit_width"));
+            Q::pump(300);
+            const QPointF pan = stage.view()->panOffset();
+            const qreal zoom = stage.view()->zoomLevel();
+            const auto same = [&] { return stage.view()->panOffset() == pan && stage.view()->zoomLevel() == zoom; };
+            Q::click(stage, {500, 300});
+            Q::pump(100);
+            type(stage, QStringLiteral("a"));
+            form.keyboardSays(true, {});
+            resize(700);
+            check(same(), "the window gets lower for a keyboard: the page stays as it is");
+            check(form.keyboard() == 400 && qAbs(barBottom() - 700) <= 1, "the bar is right above the keyboard, also if nobody says how high that is");
+            form.keyboardSays(true, QRectF(0, 699, 900, 1));
+            check(form.keyboard() == 400, "a rounded pixel is nothing");
+            resize(650);
+            check(same() && form.keyboard() == 450 && qAbs(barBottom() - 650) <= 1, "it may get higher");
+            stage.click("textBar", "textDone");
+            form.keyboardSays(false, {});
+            resize(1100);
+            Q::pump(400);
+            check(same() && form.keyboard() == 0 && !wordsOf(stage).isOn(), "and goes");
+
+            // The window first, and a keyboard that goes first as well
+            Q::click(stage, {500, 500});
+            Q::pump(100);
+            resize(700);
+            form.keyboardSays(true, {});
+            Q::pump(400);
+            check(same() && form.keyboard() == 400, "the other way round");
+            resize(1100);
+            form.keyboardSays(false, {});
+            Q::pump(400);
+            check(same() && form.keyboard() == 0, "there and back");
+            Q::key(stage, Qt::Key_Escape);
+        }
+        form.keyboardSays(true, {});
+        resize(700);
+        form.keyboardSays(false, {});
+        Q::pump(500);
+        check(form.keyboard() == 0 && stage.app.root()->height() == 700, "a window that stays low is just lower");
+        Q::pump(1100);
+        resize(500);
+        check(form.keyboard() == 0 && stage.app.root()->height() == 500, "without a keyboard, too");
+    }
+
+    static void textFingers()
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({800, 1200});
+        open(stage, make(QStringLiteral("Words"), 2));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        const auto drag = [&](QPointF from, QPointF by) {
+            Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, from}});
+            for (int i = 1; i <= 8; ++i) {
+                Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, from + by * i / 8}});
+            }
+            Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, from + by}});
+            Q::pump(100);
+        };
+        drag({400, 700}, {0, -150});
+        Q::pump(600);
+        check(!wordsOf(stage).isOn() && boxes(stage).isEmpty(), "a finger that moves the page writes nothing");
+        stage.app.goToPage(1);
+        Q::pump(300);
+        const QPointF start = stage.view()->panOffset();
+        Q::touch(stage, {300, 900});
+        stage.app.form().setKeyboard(500);
+        Q::pump(500);
+        type(stage, QStringLiteral("a"));
+        check(stage.view()->panOffset().y() > start.y() + 50, "the page goes up for the keyboard");
+        stage.click("textBar", "textDone");
+        stage.app.form().setKeyboard(0);
+        Q::pump(500);
+        check(stage.view()->panOffset() == start, "and back when one is done");
+        stage.app.run(QStringLiteral("edit.undo"));
+        Q::touch(stage, {300, 900});
+        Q::pump(200);
+        check(wordsOf(stage).isOn(), "a tap does");
+        stage.app.form().setKeyboard(500);
+        Q::pump(500);
+        const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
+        const auto barTop = [&] { return bar->mapToScene(QPointF()).y(); };
+        check(bar->isVisible() && qAbs(barTop() + bar->height() - 700) <= 1 && bar->width() >= 800, "the bar is right above the keyboard");
+        check(editorOf(stage).caret().bottom() < barTop() && editorOf(stage).caret().top() > 50, "and the line above the bar");
+        for (int i = 0; i < 12; ++i) {
+            type(stage, QStringLiteral("line\n"));
+        }
+        Q::pump(400);
+        check(editorOf(stage).caret().bottom() < barTop(), "also the last of many");
+        const QPointF pan = stage.view()->panOffset();
+        drag({300, 300}, {0, 120});
+        Q::pump(700);
+        check(stage.view()->panOffset().y() < pan.y() && wordsOf(stage).isOn() && editorOf(stage).hasFocus(), "a finger moves the page, and one is still writing");
+        const QPointF moved = stage.view()->panOffset();
+        Q::pump(300);
+        check(stage.view()->panOffset() == moved, "it stays where it was moved to");
+        type(stage, QStringLiteral("x"));
+        Q::pump(400);
+        check(editorOf(stage).caret().bottom() < barTop(), "until one goes on");
+
+        // Where the finger taps
+        const QRectF end = editorOf(stage).caret();
+        Q::touch(stage, end.center() - QPointF(0, 3 * end.height()));
+        Q::pump(100);
+        check(editorOf(stage).caret().top() < end.top() - 1.5 * end.height(), "a tap puts the cursor there");
+        Q::touch(stage, editorOf(stage).caret().center() + QPointF(10, 0), 700);
+        Q::pump(100);
+        check(editorOf(stage).selectedText() == QLatin1String("line"), "held, it marks the word");
+        stage.click("textBar", "textMore");
+        Q::pump(200);
+        const QQuickItem* menu = Q::Stage::find(stage.app.root(), QLatin1String("textMoreMenu"));
+        check(menu && menu->mapToScene(QPointF(0, menu->height())).y() <= barTop() && menu->mapToScene(QPointF()).y() >= 0, "menus open above the bar");
+        stage.click("textMoreMenu", "entry1");
+        check(editorOf(stage).selectedText().isEmpty() && QGuiApplication::clipboard()->text() == QLatin1String("line"), "cut");
+        stage.click("textBar", "textDone");
+        stage.app.form().setKeyboard(0);
+        Q::pump(300);
+        check(!wordsOf(stage).isOn() && boxes(stage).size() == 1, "done");
+
+        // Boxes to tick, without opening the text
+        Q::touch(stage, {300, 200});
+        Q::pump(100);
+        type(stage, QStringLiteral("[] milk\nbread"));
+        check(editorOf(stage).paragraph().list == TextParagraph::List::Boxes, "[] and a space is a box to tick");
+        stage.click("textBar", "textDone");
+        Q::pump(200);
+        stage.view()->putDownSelection();
+        const TextBoxObject* box = boxes(stage).size() == 2 ? boxes(stage).last() : nullptr;
+        check(box, "a second text");
+        if (box) {
+            const QPointF corner = stage.view()->documentToViewport(stage.view()->pagePosition(0) + box->position)
+                + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+            const qreal zoom = stage.view()->zoomLevel();
+            Q::touch(stage, corner + QPointF(18, 18) * zoom);
+            Q::pump(100);
+            check(box->asStyled().paragraphs().first().done && !wordsOf(stage).isOn(), "ticked with a tap");
+            stage.app.run(QStringLiteral("edit.undo"));
+            check(!box->asStyled().paragraphs().first().done, "undo");
+        }
+    }
+
+    static void textPhone()
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({360, 760});
+        open(stage, make(QStringLiteral("Words"), 2));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        const qreal zoom = stage.view()->zoomLevel();
+        const QPointF pan = stage.view()->panOffset();
+        Q::touch(stage, {180, 400});
+        stage.app.form().setKeyboard(300);
+        Q::pump(700);
+        const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
+        const auto barTop = [&] { return bar->mapToScene(QPointF()).y(); };
+        const qreal closer = stage.view()->zoomLevel();
+        check(wordsOf(stage).isOn() && closer > 1.3 * zoom && closer * 16 >= 14, "the page comes closer");
+        const auto seen = [&] {
+            const QRectF caret = editorOf(stage).caret();
+            const bool ok = caret.left() >= 0 && caret.right() <= 360 && caret.top() > 40 && caret.bottom() < barTop();
+            if (!ok) {
+                printf("       %g %g %g %g bar %g\n", caret.left(), caret.top(), caret.right(), caret.bottom(), barTop());
+            }
+            return ok;
+        };
+        check(seen(), "so that one sees where one writes");
+        type(stage, QStringLiteral("many words that go on and on until they reach the edge of the page and beyond"));
+        Q::pump(400);
+        check(seen(), "also in long lines");
+        for (const char* name : {"textStyle", "textBold", "textColor", "textList", "textUndo", "textMore", "textDone"}) {
+            const QQuickItem* button = stage.in("textBar", name);
+            const QRectF at = button ? QRectF(button->mapToScene(QPointF()), QSizeF(button->width(), button->height())) : QRectF();
+            check(button && button->isVisible() && at.left() >= 0 && at.right() <= 360 && at.width() >= 44, name);
+        }
+        stage.click("textBar", "textDone");
+        stage.app.form().setKeyboard(0);
+        Q::pump(700);
+        check(qFuzzyCompare(stage.view()->zoomLevel(), zoom) && (stage.view()->panOffset() - pan).manhattanLength() < 40, "and goes back");
+
+        // A canvas is a notepad
+        open(stage, make(QStringLiteral("Pad"), 0, true));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::touch(stage, {200, 300});
+        Q::pump(500);
+        type(stage, QStringLiteral("notes"));
+        const QRectF box = wordsOf(stage).box();
+        check(wordsOf(stage).isOn() && box.left() >= 0 && box.left() < 30 && box.right() > 320 && box.right() <= 360, "a text as wide as the screen");
+        stage.click("textBar", "textDone");
+        Q::pump(300);
+        check(boxes(stage).size() == 1, "is on it");
+        const qreal x = stage.view()->panOffset().x(), y = stage.view()->panOffset().y();
+        Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, {180, 500}}});
+        for (int i = 1; i <= 8; ++i) {
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, QPointF(180 - 4 * i, 500 - 20 * i)}});
+        }
+        Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, {148, 340}}});
+        Q::pump(700);
+        check(stage.view()->panOffset().y() > y + 50 && qAbs(stage.view()->panOffset().x() - x) < 0.5, "a finger moves it up and down, not sideways");
+    }
+
+    static void textLinks()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Words"), 5));
+        QuickTools& tools = part<QuickTools>(stage);
+        tools.pick(QStringLiteral("text"));
+        Q::click(stage, {600, 300});
+        Q::pump(150);
+        type(stage, QStringLiteral("see there"));
+        combine(stage, Qt::Key_Left, Qt::ControlModifier | Qt::ShiftModifier);
+        stage.click("textBar", "textLink");
+        Q::pump(300);
+        Q::type(stage, QStringLiteral("9"));
+        stage.click("sheet", "ok");
+        Q::pump(300);
+        check(editorOf(stage).look().link.isEmpty(), "there is no page 9");
+        stage.click("textBar", "textLink");
+        Q::pump(300);
+        Q::type(stage, QStringLiteral("4"));
+        stage.click("sheet", "ok");
+        Q::pump(300);
+        check(editorOf(stage).look().link == QLatin1String("speedynote:page/") + stage.notebook()->pageUuidAt(3), "a link to page 4");
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral(" www.example.org "));
+        const auto pieces = editorOf(stage).content().paragraphs().first().pieces;
+        check(std::any_of(pieces.begin(), pieces.end(), [](const TextPiece& p) { return p.link.endsWith(QLatin1String("www.example.org")); }), "an address becomes one by itself");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+        stage.view()->putDownSelection();
+        tools.pick(QStringLiteral("pen"));
+        const auto cornerNow = [&] {
+            const TextBoxObject* box = boxes(stage).first();
+            return stage.view()->documentToViewport(stage.view()->pagePosition(0) + box->position)
+                + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        };
+        Q::touch(stage, cornerNow() + QPointF(55, 18) * stage.view()->zoomLevel());
+        Q::pump(500);
+        check(stage.app.pageNumber() == 4, "a tap goes there");
+
+        // Copied from what is selected
+        stage.app.goToPage(1);
+        Q::pump(400);
+        Q::touch(stage, cornerNow() + QPointF(boxes(stage).first()->size.width() - 10, 18) * stage.view()->zoomLevel());
+        Q::pump(200);
+        check(stage.view()->hasSelectedObjects(), "beside the words it is chosen");
+        wordsOf(stage).copyPlace();
+        check(QGuiApplication::clipboard()->text().startsWith(QLatin1String("speedynote:page/") + stage.notebook()->pageUuidAt(0) + QLatin1Char('?')), "a link to it");
+    }
+
+    /// The end of the page, and everything else that shows text
+    static void textElsewhere()
+    {
+        Stage stage;
+        const QString path = make(QStringLiteral("Words"), 2);
+        open(stage, path);
+        const QSizeF page = stage.notebook()->pageSizeAt(0);
+        stage.view()->setPanOffset({0, page.height() - 500});
+        Q::pump(200);
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        PagesModel& pages = pagesOf(stage);
+        Q::pump(500);
+        const int drawn = pages.pictures().drawn();
+        const QPointF at = stage.view()->documentToViewport({200, page.height() - 60}) + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        Q::click(stage, at);
+        Q::pump(150);
+        type(stage, QStringLiteral("# Zebra\n"));
+        for (int i = 0; i < 6; ++i) {
+            type(stage, QStringLiteral("line\n"));
+        }
+        type(stage, QStringLiteral("- end"));
+        check(wordsOf(stage).isOn() && editorOf(stage).content().toPlain().count(QLatin1Char('\n')) == 7, "at the end of the page there is room for more: the text goes up");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(200);
+        const TextBoxObject* box = boxes(stage).value(0);
+        check(box && box->position.y() + box->size.height() <= page.height() + 0.5 && box->asStyled().paragraphs().first().heading == 1, "and stays on it");
+        check(wait([&] { return pages.pictures().drawn() > drawn; }, 4000), "the small picture is new");
+
+        FindModel& find = part<FindModel>(stage);
+        find.setOpen(true);
+        find.setText(QStringLiteral("zebra"));
+        check(wait([&] { return !find.isBusy() && find.count() == 1; }), "found");
+        find.setText(QStringLiteral("# zebra"));
+        Q::pump(600);
+        check(wait([&] { return !find.isBusy() && find.count() == 0; }), "as it is read, not as Markdown");
+        find.setOpen(false);
+
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(500);
+        const QString file = s_folder + QStringLiteral("/Words.pdf");
+        part<Shelf>(stage).write({path}, {{QStringLiteral("kind"), QStringLiteral("pdf")}}, file);
+        check(wait([&] { return QFileInfo::exists(file) && stage.app.talk().work().isEmpty(); }), "exported");
+        const auto pdf = Document::createForPdf(QStringLiteral("Words"), file);
+        check(pdf && pdf->pdfPageCount() == 2, "as a PDF");
+        const QImage there = pdf ? pdf->renderPdfPageToImage(0, 96.0) : QImage();
+        const auto dark = [&](const QImage& in, const QRectF& where) {
+            const qreal scale = in.width() / page.width();
+            int count = 0;
+            for (int y = int(where.top() * scale); y < int(where.bottom() * scale) && y < in.height(); ++y) {
+                for (int x = int(where.left() * scale); x < int(where.right() * scale) && x < in.width(); ++x) {
+                    count += qGray(in.pixel(x, y)) < 100;
+                }
+            }
+            return count;
+        };
+        if (box && !there.isNull()) {
+            const int all = dark(there, QRectF(box->position, box->size));
+            printf("       %d dark dots in the PDF\n", all);
+            check(all > 300, "with the text in it");
+        }
     }
 
     // ===== Pages =====
@@ -1141,6 +2108,73 @@ private:
             stage.app.talk().close();
             Q::pump(350);
         };
+
+        // Text that is written: the bar, its menus and sheets
+        open(stage, make(QStringLiteral("Text"), 1));
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        const QPointF on = stage.view()->documentToViewport(stage.view()->pagePosition(0) + QPointF(90, touch ? 130 : 520)) + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        Q::pump(700);  // a hand that rests while it appears is no tap
+        all("text-before");
+        touch ? Q::touch(stage, on) : Q::click(stage, on);
+        Q::pump(400);
+        if (!wordsOf(stage).isOn()) {
+            Q::touch(stage, on);  // the first one closed the sidebar that lay over the page
+            Q::pump(200);
+        }
+        check(wordsOf(stage).isOn(), "one can write");
+        if (touch) {
+            stage.app.form().setKeyboard(int(size.height() * 0.38));
+        }
+        Q::pump(500);
+        type(stage, QStringLiteral("# Shopping\nWhat we need for "));
+        combine(stage, Qt::Key_B);
+        type(stage, QStringLiteral("Sunday"));
+        combine(stage, Qt::Key_B);
+        type(stage, QStringLiteral(", and a line that is long enough to go on below the first one.\n[x] milk\n[] bread\n\n- a\n- b"));
+        Q::pump(300);
+        all("text-bar");
+        for (const char* menu : {"textStyle", "textColor", "textList", "textMore"}) {
+            stage.click("textBar", menu);
+            Q::pump(300);
+            all(menu);
+            stage.app.setPanel({});
+            Q::pump(200);
+        }
+        type(stage, QStringLiteral("\nso $\\frac{1}{n}$ and $x_n \\le \\sqrt{2}$, "));
+        combine(stage, Qt::Key_M);
+        type(stage, QStringLiteral("\\sum_{k=1}^n k = \\frac{n(n+1)}{2}"));
+        Q::pump(300);
+        all("text-formula");
+        for (const char* menu : {"signGreek", "signMore"}) {
+            stage.click("textBar", menu);
+            Q::pump(300);
+            all(menu);
+            stage.app.setPanel({});
+            Q::pump(200);
+        }
+        Q::key(stage, Qt::Key_Return);
+        type(stage, QStringLiteral("\n$$\\int_0^1 \\begin{pmatrix}a&b\\\\c&d\\end{pmatrix} x^2 dx$$"));
+        Q::pump(300);
+        all("text-formulas");
+        stage.app.form().setKeyboard(0);
+        sheet("text-letters", QStringLiteral("letters"), {{QStringLiteral("of"), QStringLiteral("typing")}});
+        sheet("text-font", QStringLiteral("font"), {{QStringLiteral("of"), QStringLiteral("typing")}});
+        stage.app.back();
+        Q::pump(200);
+        if (!boxes(stage).isEmpty()) {
+            stage.view()->putDownSelection();
+            const QPointF at = middleOf(stage, boxes(stage).first());
+            touch ? Q::touch(stage, at) : Q::click(stage, at);
+            Q::pump(300);
+            all("text-chosen");
+            sheet("text-box", QStringLiteral("letters"), {{QStringLiteral("of"), QStringLiteral("box")}});
+            stage.view()->putDownSelection();
+        }
+        sheet("text-tool", QStringLiteral("tool"));
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        if (qEnvironmentVariable("SN_TEST_PART") == QLatin1String("text")) {
+            return;
+        }
 
         open(stage, book);
         Q::pump(600);

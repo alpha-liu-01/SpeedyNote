@@ -63,7 +63,7 @@ void AppWindow::saveNow()
 {
     for (const Open& open : m_open) {
         if (open.canvas) {
-            open.canvas->viewport().commitInlineTextEdit();
+            open.canvas->viewport().keepInlineTextEdit();  // who comes back goes on typing
         }
     }
     keepPositions();

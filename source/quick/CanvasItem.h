@@ -25,6 +25,7 @@
 #include <memory>
 
 class DocumentViewport;
+class WordEditor;
 class QRhiTexture;
 
 class CanvasItem : public QQuickItem, public CanvasHost {
@@ -60,8 +61,15 @@ public:
 
     /// For tests: the file that is chosen the next time, instead of asking.
     static inline QString nextImage;
-    /// The item for editing text, null until it was needed. For tests.
-    QQuickItem* textEditorItem() const;
+
+    // ----- Writing text -----
+    WordEditor& words();
+    bool isTyping() const;
+    /// What takes the input while text is written. It lies on the canvas, but fingers on it
+    /// move the page.
+    bool isInput(const QQuickItem* item) const;
+    /// QuickInput: a finger touched it and did nothing else.
+    void fingerTap(const QPointF& pos);
 
     // ----- CanvasHost -----
     QSize canvasSize() const override { return m_size; }
@@ -83,14 +91,15 @@ public:
 
     void setCanvasCursor(const QCursor& cursor) override { setCursor(cursor); }
     bool canvasHasFocus() const override { return hasActiveFocus(); }
-    void focusCanvas() override { forceActiveFocus(Qt::OtherFocusReason); }
+    void focusCanvas() override;
 
     void showMenu(const CanvasMenu& menu, const QPoint& globalPos, bool dark) override;
     void askForText(const QString& title, const QString& label,
                     std::function<void(const QString&)> done) override;
     void askForImage(std::function<void(const QString&)> done) override;
-    CanvasTextEditor* textEditor() override;
-    // Come with the new UI (beta1)
+    CanvasWordEditor* wordEditor() override;
+    CanvasTextEditor* textEditor() override { return nullptr; }
+    // The new UI has its own
     CanvasFormatBar* formatBar() override { return nullptr; }
     CanvasLinkBar* linkBar() override { return nullptr; }
 
@@ -105,6 +114,8 @@ signals:
     /// @p entries: maps with text (empty: a line) and enabled. @p at: on the canvas.
     void menuRequested(const QVariantList& entries, const QPointF& at, bool dark);
     void textRequested(const QString& title, const QString& label);
+    /// Writing text begins or ends.
+    void wordsOpened();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData& value) override;
@@ -122,7 +133,6 @@ protected:
 
 private:
     class Surface;
-    class Editor;
 
     void enterWindow(QQuickWindow* window);
     void updateShown();
@@ -142,7 +152,7 @@ private:
     QRectF m_shownPage;                 ///< The current page: its place can change, too
     QColor m_color{64, 64, 64};
     Surface* m_surface = nullptr;       ///< Belongs to the viewport
-    std::unique_ptr<Editor> m_editor;
+    WordEditor* m_words = nullptr;      ///< Made when first needed
 
     // Without a surface
     QImage m_picture;

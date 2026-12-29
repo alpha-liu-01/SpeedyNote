@@ -1604,10 +1604,40 @@ void addPanObjects(Page* page, int number)
     }
 }
 
+/// 200 text boxes: old ones with Markdown, or @p styled ones, each with a formula
+void addPanBoxes(Page* page, int number, bool styled)
+{
+    static const char* const formulas[] = {"x_n^2", "\\frac{1}{n}", "\\sqrt{a+b}", "\\sum_{k=1}^n k", "\\int_0^1 f", "\\alpha\\le\\beta"};
+    for (int i = 0; i < 200; ++i) {
+        auto box = std::make_unique<TextBoxObject>();
+        box->fontSize = 9;
+        box->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+        if (styled) {
+            TextPiece words, bold, formula;
+            words.text = QStringLiteral("No. %1 ").arg(number * 200 + i);
+            bold.text = QStringLiteral("words ");
+            bold.bold = true;
+            bold.color = QColor::fromHsv((i * 37) % 360, 200, 150);
+            formula.text = QLatin1String(formulas[(i + number) % 6]);
+            formula.formula = TextPiece::Formula::Line;
+            TextParagraph first, second;
+            first.pieces = {words, bold};
+            second.pieces = {formula};
+            box->setStyled(StyledText({first, second}));
+        } else {
+            box->text = QStringLiteral("No. %1 **words**\n- a line").arg(number * 200 + i);
+        }
+        box->reflowToWidth(74);
+        box->position = QPointF(20 + 78 * (i % 10), 20 + 51 * (i / 10));
+        page->addObject(std::move(box));
+    }
+}
+
 /// "ink": 24 lined pages of dense handwriting. "layers": the same, with every
 /// other stroke in a layer of half opacity. "template": the same as "ink" on
 /// isometric dot paper. "objects": a large image, a long text box, highlights and
-/// a little ink on each page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
+/// a little ink on each page. "blank", "boxes", "formulas": nothing, or 200 text
+/// boxes on each page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
@@ -1626,6 +1656,13 @@ QString buildPanNotebook(const QString& root, const QString& kind)
                 ? Page::BackgroundType::Custom : Page::BackgroundType::Lines;
             if (kind == QLatin1String("objects")) {
                 addPanObjects(page, i);
+                doc->markPageDirty(i);
+                continue;
+            }
+            if (kind == QLatin1String("blank") || kind == QLatin1String("boxes") || kind == QLatin1String("formulas")) {
+                if (kind != QLatin1String("blank")) {
+                    addPanBoxes(page, i, kind == QLatin1String("formulas"));
+                }
                 doc->markPageDirty(i);
                 continue;
             }
@@ -2252,7 +2289,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         PageBackground::testTemplate = spec == QLatin1String("template") ? dotPaper : nullptr;
         const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
             || spec == QLatin1String("template") || spec == QLatin1String("objects")
-            || spec == QLatin1String("edgeless") || spec == QLatin1String("overview");
+            || spec == QLatin1String("edgeless") || spec == QLatin1String("overview")
+            || spec == QLatin1String("blank") || spec == QLatin1String("boxes") || spec == QLatin1String("formulas");
         // As far out as the canvas goes; a bundle built before has the name, too
         const bool overview = name.contains(QLatin1String("overview"));
         if (synthetic) {

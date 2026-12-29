@@ -515,7 +515,7 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchTextInputs(
             match.tileX = tileX;
             match.tileY = tileY;
             if (matches.isEmpty()) {
-                const QString all = layout->document->toPlainText();
+                const QString all = StyledText::words(*layout->document);
                 const int at = int(all.indexOf(text, 0, caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive));
                 match.around = textAround(all, qMax(0, at), int(text.length()));
             }

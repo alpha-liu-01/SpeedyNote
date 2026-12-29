@@ -6,6 +6,7 @@
 
 #include "FindModel.h"
 #include "FormFactor.h"
+#include "FormulaPicture.h"
 #include "HeadingsModel.h"
 #include "HistoryModel.h"
 #include "LayersModel.h"
@@ -17,6 +18,7 @@
 #include "QuickOptions.h"
 #include "QuickTheme.h"
 #include "QuickTools.h"
+#include "QuickWords.h"
 #include "ShadowItem.h"
 #include "ScrollModel.h"
 #include "Shelf.h"
@@ -122,9 +124,11 @@ void AppWindow::registerTypes()
     NotebookLibrary::looksLater = true;  // the first one to ask makes it
     CanvasItem::registerTypes();
     qmlRegisterType<ShadowItem>("SpeedyNote", 1, 0, "Shadow");
+    qmlRegisterType<FormulaPicture>("SpeedyNote", 1, 0, "FormulaPicture");
     registerPart<AppWindow>("App");
     registerPart<QuickTheme>("Theme");
     registerPart<QuickTools>("Tools");
+    registerPart<QuickWords>("Words");
     registerPart<LibraryModel>("Library");
     registerPart<Shelf>("Shelf");
     registerPart<FormFactor>("Form");
@@ -150,6 +154,7 @@ AppWindow::AppWindow(QObject* parent)
     , m_talk(new Talk(this))
     , m_theme(new QuickTheme(this))
     , m_tools(new QuickTools(m_app, this))
+    , m_words(new QuickWords(m_app, m_form, m_talk, this))
     , m_library(new LibraryModel(this))
     , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
@@ -166,6 +171,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("App", QVariant::fromValue<QObject*>(this));
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
     m_engine->setProperty("Tools", QVariant::fromValue<QObject*>(m_tools));
+    m_engine->setProperty("Words", QVariant::fromValue<QObject*>(m_words));
     m_engine->setProperty("Library", QVariant::fromValue<QObject*>(m_library));
     m_engine->setProperty("Shelf", QVariant::fromValue<QObject*>(m_shelf));
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
@@ -237,6 +243,8 @@ AppWindow::AppWindow(QObject* parent)
         }
         setPanel(QString());  // it belongs to a button that may be somewhere else now
     });
+    connect(m_words, &QuickWords::lookChanged, this, &AppWindow::changed);  // steps to undo are its own
+    connect(m_words, &QuickWords::onChanged, this, &AppWindow::updateSelection);
     m_sidebar = Settings::get(Option::sidebarOpen);
 
     m_newPlace = NotesFolders::main();
@@ -362,7 +370,8 @@ bool AppWindow::start()
     ThemeManager::instance().setNewUi(true);
     QQuickWindow* content = m_window->content();
     content->setColor(m_theme->page());
-    m_window->setItem(m_root);
+    m_window->setItem(m_root, [this](const QSizeF& size) { return m_form->below(size); });
+    m_form->onBelow = [this] { m_window->fit(); };
     QWindow* frame = m_window->frame();
     frame->setTitle(QStringLiteral("SpeedyNote"));
     frame->setIcon(QIcon(QStringLiteral(":/resources/icons/mainicon.svg")));
@@ -570,6 +579,10 @@ bool AppWindow::back()
         return true;
     }
     if (m_atNotebook) {
+        if (m_words->isOn()) {
+            m_words->done();
+            return true;
+        }
         if (view() && view()->handleEscapeKey()) {
             return true;
         }
@@ -673,6 +686,7 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     view.setSelectsAnything(true);
     view.setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
     view.setDocument(notebook);
+    m_words->add(canvas);
     applyLook(*canvas);
     open.notebook = notebook;
     open.canvas = canvas;
@@ -1077,7 +1091,7 @@ void AppWindow::updateSelection()
         if (in->hasLassoSelection()) {
             now = in->lassoSelectionBounds();
             what.insert(QStringLiteral("kind"), QStringLiteral("strokes"));
-        } else if (in->hasSelectedObjects()) {
+        } else if (in->hasSelectedObjects() && !m_words->isOn()) {
             now = in->selectedObjectsBounds();
             what.insert(QStringLiteral("kind"), QStringLiteral("objects"));
             if (const auto& objects = in->selectedObjects(); objects.size() == 1) {
@@ -1173,6 +1187,7 @@ void AppWindow::provideActions()
     ShortcutManager* shortcuts = ShortcutManager::instance();
     shortcuts->registerAction(QStringLiteral("view.pens_at_edge"), QString(), tr("Pens at the Edge, or Tabs and Tray"), tr("View"));
     shortcuts->registerAction(QStringLiteral("tool.straight"), QString(), tr("Straight Lines"), tr("Tools"));
+    QuickWords::registerActions();
     for (int i = 0; i < 6; ++i) {
         const QString id = QStringLiteral("tool.finished_pen_%1").arg(i + 1);
         shortcuts->registerAction(id, QString::number(i + 1), tr("Finished Pen %1").arg(i + 1), tr("Tools"));
@@ -1214,7 +1229,7 @@ void AppWindow::provideActions()
     });
     provide("file.save", [this] {
         if (current()) {
-            view()->commitInlineTextEdit();
+            view()->keepInlineTextEdit();
             if (Document* notebook = current()->notebook; !path().isEmpty() || !notebook->isBlank()) {
                 m_documents->saveInPlace(notebook);
             }

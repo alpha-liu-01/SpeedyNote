@@ -5,6 +5,7 @@ import SpeedyNote 1.0
 Column {
     id: options
     spacing: 12
+    Loader { active: Tools.tool === "text"; visible: active; width: parent.width; sourceComponent: Letters { objectName: "letters"; of: "new" } }
     Segments {
         objectName: "highlight"
         visible: Tools.tool === "highlighter"

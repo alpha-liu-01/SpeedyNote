@@ -1222,7 +1222,7 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
     for (const auto& val : objectsArray) {
         const QJsonObject json = val.toObject();
         auto object = InsertedObject::fromJson(json);
-        if (object) {
+        if (object && !TextBoxObject::isNothing(*object)) {
             // Older versions have only the number, which the object reads itself
             if (json.contains(QStringLiteral("layer"))) {
                 page->tieToLayer(*object, json.value(QStringLiteral("layer")).toString());

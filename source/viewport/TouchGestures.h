@@ -61,6 +61,7 @@ private:
     bool beginsToZoom(qreal distance, QPointF middle, qint64 stamp);
 
     DocumentViewport& m_host;
+    bool m_upright = false;       ///< This pan goes only up and down
     TouchGestureMode m_mode = TouchGestureMode::Disabled;
     State m_state = State::None;
 

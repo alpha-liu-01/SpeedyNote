@@ -78,12 +78,8 @@ QuickWindow::QuickWindow(QObject* parent)
     if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
         m_frame = new Frame(m_content);
     }
-    connect(m_content->contentItem(), &QQuickItem::widthChanged, this, [this] {
-        if (m_item) m_item->setSize(m_content->contentItem()->size());
-    });
-    connect(m_content->contentItem(), &QQuickItem::heightChanged, this, [this] {
-        if (m_item) m_item->setSize(m_content->contentItem()->size());
-    });
+    connect(m_content->contentItem(), &QQuickItem::widthChanged, this, &QuickWindow::fit);
+    connect(m_content->contentItem(), &QQuickItem::heightChanged, this, &QuickWindow::fit);
 }
 
 QuickWindow::~QuickWindow()
@@ -101,11 +97,20 @@ QWindow* QuickWindow::frame() const
     return m_frame ? static_cast<QWindow*>(m_frame) : m_content;
 }
 
-void QuickWindow::setItem(QQuickItem* item)
+void QuickWindow::setItem(QQuickItem* item, std::function<qreal(const QSizeF&)> below)
 {
     m_item = item;
+    m_below = std::move(below);
     item->setParentItem(m_content->contentItem());
-    item->setSize(m_content->contentItem()->size());
+    fit();
+}
+
+void QuickWindow::fit()
+{
+    if (m_item) {
+        const QSizeF size = m_content->contentItem()->size();
+        m_item->setSize(size + QSizeF(0, m_below ? m_below(size) : 0));
+    }
 }
 
 void QuickWindow::show()

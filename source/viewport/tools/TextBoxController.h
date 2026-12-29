@@ -20,6 +20,7 @@
 #include <QPoint>
 #include <QPointF>
 #include <QRectF>
+#include <QTimer>
 #include <QVariant>
 
 class ObjectSelectController;
@@ -38,6 +39,10 @@ public:
         TextBoxState lastAcceptedState;
         bool active = false;
         bool newBox = false;
+        // With a word editor (beta1): the text is in there until keepWords()
+        bool words = false;
+        bool plain = false;     ///< It shows the Markdown itself
+        bool touched = false;
 
         void clear() {
             document = nullptr;
@@ -48,6 +53,7 @@ public:
             lastAcceptedState = TextBoxState();
             active = false;
             newBox = false;
+            words = plain = touched = false;
         }
     };
 
@@ -139,6 +145,19 @@ public:
 
     void updateInlineTextEditorGeometry();
 
+    /// While text is written in it, steps to undo are those within the text.
+    CanvasWordEditor* openWordEditor() const { return m_inlineEditSession.active && m_inlineEditSession.words ? m_words : nullptr; }
+
+    /// What was typed so far goes to the page, and typing goes on. For saving.
+    void keepInlineTextEdit();
+
+    /// Ticks the box in a list that is at @p docPoint, or follows the link there.
+    /// @return false if there is neither.
+    bool useTextAt(TextBoxObject* textBox, const QPointF& docPoint, bool links);
+
+    /// One change of the whole selected box, as one step to undo.
+    void changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value);
+
     void closeTextBoxFormatPopups(bool acceptPreview);
 
     void finishTextBoxFormatInteraction(bool accept);
@@ -187,6 +206,14 @@ private:
 
     TextBoxObject* resolveInlineTextBox() const;
 
+    // ----- With a word editor -----
+    void openWords(TextBoxObject* textBox);
+    void handleWordsChanged();
+    void takeWords(TextBoxObject* textBox);
+    CanvasWordEditor::Place wordsPlace(const TextBoxObject* textBox) const;
+    QPointF containerOrigin() const;
+    void openLink(const QString& link);
+
     QRectF inlineTextEditorRect(TextBoxObject* textBox) const;
 
     void handleInlineTextSourceChanged(const QString& source);
@@ -207,6 +234,8 @@ private:
     bool m_isDarkMode = false;
 
     CanvasTextEditor* m_inlineTextBoxEditor = nullptr;  ///< The host's
+    CanvasWordEditor* m_words = nullptr;                ///< The host's, instead of that one
+    QTimer m_keepSoon;
 
     InlineTextEditSession m_inlineEditSession;
 

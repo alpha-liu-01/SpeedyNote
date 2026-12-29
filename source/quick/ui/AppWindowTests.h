@@ -100,6 +100,12 @@ private:
             ok = app.start();
             app.window().frame()->resize(size);
             Q::pump(500);
+            const QQuickWindow* in = content();
+            const bool focus = QGuiApplication::focusWindow() == app.window().frame();
+            if (in->size() != size || !focus) {
+                printf("       (the window has %dx%d instead of %dx%d, and %s)\n", in->width(), in->height(), size.width(),
+                       size.height(), focus ? "the focus" : "not the focus");
+            }
         }
         ~Stage()
         {

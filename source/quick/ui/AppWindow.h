@@ -56,6 +56,7 @@ class QQmlEngine;
 class QQuickItem;
 class QuickTheme;
 class QuickTools;
+class QuickWords;
 class QuickWindow;
 class FormFactor;
 class QuickOptions;
@@ -366,6 +367,7 @@ private:
     Talk* m_talk;
     QuickTheme* m_theme;
     QuickTools* m_tools;
+    QuickWords* m_words;
     LibraryModel* m_library;
     Shelf* m_shelf;
     QuickOptions* m_options;

@@ -464,6 +464,29 @@ protected:  // SyncTests and ServerSyncTests use the same words
         two.merge();
         check(texts(two.page()) == QStringList({"of b"}), "the copy stays deleted");
 
+        // Only what it looks like, on both sides
+        const auto look = [](Document& doc, const QColor& color, const QString& words = QStringLiteral("same words")) {
+            box(doc, "t")->setStyled(StyledText::fromPlain(words).changed([&](TextPiece& piece) { piece.color = color; }));
+        };
+        Two styled([&](Document& doc) { type(doc, "t", ""); look(doc, Qt::black); });
+        styled.change(0, [&](Document& doc) { look(doc, Qt::red); });
+        styled.merge();
+        check(object(styled.page(), "t")["styled"].toObject()["paragraphs"].toArray().at(0)["pieces"].toArray().at(0)["color"].toString() == QLatin1String("#ffff0000"), "a colour from the other device");
+        styled.change(0, [&](Document& doc) { look(doc, Qt::blue); });
+        styled.change(1, [&](Document& doc) { look(doc, Qt::green); });
+        styled.merge();
+        check(texts(styled.page()).size() == 1 && styled.report.conflictCopies == 0, "two colours: the later one, no words are lost");
+        styled.change(0, [&](Document& doc) { look(doc, Qt::blue, "one"); });
+        styled.change(1, [&](Document& doc) { look(doc, Qt::green, "other"); });
+        styled.merge();
+        bool whole = styled.report.conflictCopies == 1;
+        for (const QJsonValue& value : styled.page()["objects"].toArray()) {
+            TextBoxObject read;
+            read.loadFromJson(value.toObject());
+            whole = whole && !read.styled.isNull() && read.styled.paragraphs().first().pieces.first().color == (read.text == "one" ? QColor(Qt::blue) : QColor(Qt::green));
+        }
+        check(texts(styled.page()) == QStringList({"one", "other"}) && whole, "other words: both stay, each with its colours");
+
         // The same change is no conflict
         Two same([](Document& doc) { type(doc, "t", "before"); });
         for (const int i : {0, 1}) same.change(i, [](Document& doc) { box(doc, "t")->text = "after"; });

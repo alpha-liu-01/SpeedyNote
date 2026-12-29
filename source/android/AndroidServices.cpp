@@ -95,6 +95,11 @@ public:
                                            jboolean(dark), jboolean(follows));
     }
 
+    void makesRoomForKeyboard() override
+    {
+        QJniObject::callStaticMethod<void>(kActivity, "makesRoomForKeyboard", "()V");
+    }
+
     bool toBackground() override
     {
         QJniObject::callStaticMethod<void>(kActivity, "toBackground", "()V");

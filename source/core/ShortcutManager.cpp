@@ -316,6 +316,9 @@ void ShortcutManager::registerAction(const QString& actionId,
 
 bool ShortcutManager::scopesCanConflict(Scope a, Scope b)
 {
+    if (a == Scope::Typing || b == Scope::Typing) {
+        return a == b;
+    }
     // Global conflicts with everything
     if (a == Scope::Global || b == Scope::Global) {
         return true;
@@ -327,6 +330,9 @@ bool ShortcutManager::scopesCanConflict(Scope a, Scope b)
 
 bool ShortcutManager::isEnabledForActiveScope(Scope entryScope, Scope activeScope)
 {
+    if (entryScope == Scope::Typing) {
+        return false;
+    }
     return entryScope == Scope::Global
         || activeScope == Scope::Global
         || entryScope == activeScope;

@@ -11,6 +11,9 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QSizeF>
+
+#include <functional>
 
 class QQuickItem;
 class QQuickWindow;
@@ -26,8 +29,10 @@ public:
     /// Has the title, the size and the state, and is what the user closes.
     QWindow* frame() const;
 
-    /// @p item always has the size of the window.
-    void setItem(QQuickItem* item);
+    /// @p item always has the size of the window, and goes on below it as far as @p below says.
+    void setItem(QQuickItem* item, std::function<qreal(const QSizeF&)> below = {});
+    /// What @p below says is something else now.
+    void fit();
 
     void show();
     void showFullScreen();
@@ -38,5 +43,6 @@ private:
 
     QPointer<QQuickWindow> m_content;
     QPointer<QQuickItem> m_item;
+    std::function<qreal(const QSizeF&)> m_below;
     Frame* m_frame = nullptr;
 };

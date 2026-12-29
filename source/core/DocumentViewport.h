@@ -1066,6 +1066,16 @@ public:
 
     /// So much of the canvas is under a tray or the like. What one goes to is shown below it.
     void setCoveredAtTop(qreal pixels) { m_coveredAtTop = pixels; }
+
+    /// A finger touched the canvas for a moment, and the tool in the hand isn't one for
+    /// fingers: a text is selected, edited or begun, or typing ends. New UI only.
+    void fingerTap(const QPointF& pos);
+    /// To the middle of what is selected, for a link in a text of this notebook
+    QString linkToSelection() const;
+    /// What was typed so far goes to the page, and typing goes on.
+    void keepInlineTextEdit();
+    /// One change of the whole text box that is selected, as one step to undo.
+    void changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value);
     
     /**
      * @brief Clear all search match highlights.
@@ -1893,6 +1903,9 @@ public slots:
     /// The pan that has just begun is a finger's: one page at a time, it may turn
     /// pages.
     void letPanTurnPages() { m_turner.letTurn(); }
+    /// A canvas on a phone is used like a notepad: what is around here lies between the left
+    /// and the right edge of the view, so a finger needs to go only up and down (Q9.6).
+    bool fitsAcross() const;
     /// What is left of @p delta if fingers may only scroll along the pages.
     QPointF alongPages(QPointF delta) const;
     /// A wheel or touchpad where the pages don't follow each other downwards.
@@ -2734,7 +2747,8 @@ private:
      * @brief A press reached the canvas: commit the inline edit, or close the
      * text box and link object popups.
      */
-    void dismissEditorsForCanvasPress();
+    /// @return true if the press is done with that.
+    bool dismissEditorsForCanvasPress();
 
     /// True if the current tool uses @p button besides the left button
     /// (ObjectSelect: right for the alternate action mode).

@@ -915,9 +915,7 @@ set(RESOURCES resources.qrc markdown/media.qrc)
 if(_QT_TRANSLATIONS_QRC)
     list(APPEND RESOURCES "${_QT_TRANSLATIONS_QRC}")
 endif()
-if(USE_QT5)
-    qt5_add_resources(QRCC_FILES ${RESOURCES})
-else()
+if(NOT USE_QT5)
     # The styles of the new UI, with their icons
     file(GLOB_RECURSE SN_THEME_FILES CONFIGURE_DEPENDS
         RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/resources/themes"
@@ -929,6 +927,20 @@ else()
     endforeach()
     file(CONFIGURE OUTPUT "${SN_THEMES_QRC}" CONTENT "${_themes}</qresource></RCC>\n" @ONLY)
     list(APPEND RESOURCES "${SN_THEMES_QRC}")
+endif()
+# The fonts for formulas
+file(GLOB_RECURSE SN_FORMULA_FONTS CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/microtex" thirdparty/microtex/fonts/*.ttf)
+set(SN_FORMULAS_QRC "${CMAKE_CURRENT_BINARY_DIR}/formulas.qrc")
+set(_fonts "<RCC><qresource prefix=\"/formulas\">\n")
+foreach(_file IN LISTS SN_FORMULA_FONTS)
+    string(APPEND _fonts "<file alias=\"${_file}\">${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/microtex/${_file}</file>\n")
+endforeach()
+file(CONFIGURE OUTPUT "${SN_FORMULAS_QRC}" CONTENT "${_fonts}</qresource></RCC>\n" @ONLY)
+list(APPEND RESOURCES "${SN_FORMULAS_QRC}")
+if(USE_QT5)
+    qt5_add_resources(QRCC_FILES ${RESOURCES})
+else()
     qt6_add_resources(QRCC_FILES ${RESOURCES})
 endif()
 
@@ -1282,6 +1294,18 @@ if((ENABLE_INPUT_RECORDER OR ENABLE_DEBUG_OUTPUT) AND NOT USE_QT5)
          source/input/InputRecorder.cpp source/input/InputRecorder.h)
 endif()
 
+# Formulas: MicroTeX (MIT license, see thirdparty/microtex/README.md) and what makes shapes of it.
+# Apart from the rest, as its headers are called common.h or render.h.
+file(GLOB_RECURSE SN_MICROTEX_SOURCES CONFIGURE_DEPENDS thirdparty/microtex/src/*.cpp)
+add_library(speedynote_formulas OBJECT ${SN_MICROTEX_SOURCES} source/text/Formula.cpp source/text/Formula.h)
+set_target_properties(speedynote_formulas PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF POSITION_INDEPENDENT_CODE ON)
+target_include_directories(speedynote_formulas PRIVATE thirdparty/microtex/src)
+target_link_libraries(speedynote_formulas PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
+if(NOT MSVC)
+    target_compile_options(speedynote_formulas PRIVATE -fno-fast-math)  # it reckons with infinity
+    set_source_files_properties(${SN_MICROTEX_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 # Sharing module (cross-platform .snbx package export/import)
 # Uses miniz library for ZIP creation/extraction (MIT license, thirdparty/miniz/)
 set(SHARING_SOURCES
@@ -1428,6 +1452,8 @@ set(APP_SOURCES
     source/ui/dialogs/ExportResultsDialog.cpp
     source/ui/dialogs/DocumentSettingsDialog.cpp
     source/text/MarkdownNoteEntry.cpp
+    source/text/StyledText.cpp
+    $<TARGET_OBJECTS:speedynote_formulas>
     source/ui/MarkdownNotesSidebar.cpp
         ${CORE_SOURCES}
     ${APP_SOURCES}
@@ -1897,6 +1923,7 @@ if(SN_QUICK)
         source/quick/CanvasItem.h
         source/quick/QuickFrames.cpp
         source/quick/QuickInput.cpp
+        source/quick/WordEditor.cpp
         source/quick/QuickWindow.cpp
         source/quick/ui/AppWindow.cpp
         source/quick/ui/AppWindow.h
@@ -1927,6 +1954,10 @@ if(SN_QUICK)
         source/quick/ui/QuickTheme.h
         source/quick/ui/QuickTools.cpp
         source/quick/ui/QuickTools.h
+        source/quick/ui/FormulaPicture.cpp
+        source/quick/ui/FormulaPicture.h
+        source/quick/ui/QuickWords.cpp
+        source/quick/ui/QuickWords.h
         source/quick/ui/ShadowItem.cpp
         source/quick/ui/ShadowItem.h
         source/quick/ui/CoverMaker.cpp

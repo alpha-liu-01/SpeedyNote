@@ -10,11 +10,16 @@
 // No QML file asks for a platform or compares sizes itself; they use what is here.
 // ============================================================================
 
+#include <QElapsedTimer>
 #include <QMargins>
 #include <QObject>
 #include <QPointer>
+#include <QRectF>
 #include <QSizeF>
 #include <QString>
+#include <QTimer>
+
+#include <functional>
 
 class QQuickWindow;
 
@@ -70,6 +75,13 @@ public:
     int keyboard() const { return m_keyboard; }
     /// The system says it; tests, too.
     void setKeyboard(int height);
+    /// There is a keyboard on the screen, and where, in the window. Tests say it, too.
+    void keyboardSays(bool shown, const QRectF& where);
+    /// How far the content goes on below a window of this size. Some systems make the window lower for their
+    /// keyboard. The content keeps its size then, as if it were covered: the page stays where it is, and one
+    /// that fits the window doesn't become smaller just because somebody writes. onBelow: ask again.
+    int below(const QSizeF& window);
+    std::function<void()> onBelow = [] {};
     bool usesKeys() const { return m_keys; }
     /// Something was touched that this doesn't get to know of: the canvas.
     void touched() { setKeys(false); }
@@ -86,6 +98,7 @@ private:
     void setKeys(bool on);
     void look();
     void lookAtKeyboard();
+    void lookAtCovered();
 
     QPointer<QQuickWindow> m_window;
     QSizeF m_size;
@@ -94,5 +107,14 @@ private:
     bool m_narrow = false;
     bool m_low = false;
     int m_keyboard = 0;
+    bool m_shown = false;       // a keyboard
+    QRectF m_where;
+    QSizeF m_whole;             // the window without a keyboard
+    QSizeF m_before;            // and before it became lower the last time, at m_lowered
+    int m_below = 0;
+    QElapsedTimer m_lowered;
+    QElapsedTimer m_came;
+    QElapsedTimer m_asked;      // when something to write in got the focus
+    QTimer m_settle;
     bool m_keys = false;
 };

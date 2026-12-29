@@ -123,6 +123,7 @@ void PlatformServices::setFullScreen(QWidget* window, bool on)
     window->show();
 }
 
+void PlatformServices::makesRoomForKeyboard() {}
 bool PlatformServices::toBackground()
 {
     return false;

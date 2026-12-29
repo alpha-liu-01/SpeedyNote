@@ -7,6 +7,7 @@
 #include "DocumentViewport.h"
 #include "../app/Settings.h"
 #include "../app/ToolState.h"
+#include "../viewport/PenNearby.h"
 #include "../viewport/CanvasChoice.h"
 #include "../viewport/QPainterCanvasRenderer.h"
 #ifdef SPEEDYNOTE_GPU_CANVAS
@@ -2400,8 +2401,12 @@ void DocumentViewport::resized(const QSize& oldSize)
 // Normalisation and routing live in InputRouter (R1 Phase 2), see hostEvent().
 // The hooks below are the tool-specific parts the router asks for.
 
-void DocumentViewport::dismissEditorsForCanvasPress()
+bool DocumentViewport::dismissEditorsForCanvasPress()
 {
+    // In the new UI a click beside the text only ends typing: with the tool for text in the
+    // hand it would begin another one there. Who writes with the pen goes on at once.
+    const bool onlyThat = m_selectsAnything && m_textBoxes->inlineEditActive()
+        && m_currentTool == ToolType::ObjectSelect;
     if (m_textBoxes->inlineEditActive())
         m_textBoxes->commitInlineTextEdit();
     else {
@@ -2409,6 +2414,73 @@ void DocumentViewport::dismissEditorsForCanvasPress()
         m_textBoxes->finishTextBoxFormatInteraction(true);
     }
     m_links->closeLinkObjectBarPopups(true);
+    return onlyThat;
+}
+
+void DocumentViewport::fingerTap(const QPointF& pos)
+{
+    if (!m_document || PenNearby::instance().isNear()) {
+        return;  // a palm
+    }
+    if (m_textBoxes->inlineEditActive()) {
+        if (!m_textBoxes->inlineEditTargetContains(pos)) {
+            m_textBoxes->commitInlineTextEdit();
+        }
+        return;
+    }
+    if (toolTakesFinger() || addPageButtonAt(pos)) {
+        return;
+    }
+    const QPointF docPoint = viewportToDocument(pos);
+    InsertedObject* there = objectAtPoint(docPoint);
+    if (there && there->type() == QLatin1String("textbox")) {
+        auto* text = static_cast<TextBoxObject*>(there);
+        if (m_textBoxes->useTextAt(text, docPoint, true) || isReadOnly()) {
+            return;
+        }
+        if (selectedObjects() == QList<InsertedObject*>{there}) {
+            m_textBoxes->startInlineTextEdit(text, false);
+        } else {
+            putDownSelection();
+            m_objectTool->selectObject(there);
+            update();
+        }
+        return;
+    }
+    if (isReadOnly()) {
+        return;
+    }
+    if (hasSelectedObjects() || hasLassoSelection()) {
+        putDownSelection();
+        update();
+    } else if (m_currentTool == ToolType::ObjectSelect && objectInsertMode() == ObjectInsertMode::Text
+               && objectActionMode() == ObjectActionMode::Create) {
+        m_objectTool->createTextAt(pos);
+    }
+}
+
+QString DocumentViewport::linkToSelection() const
+{
+    if (!m_document || !m_objectTool->hasSelectedObjects()) {
+        return {};
+    }
+    const QPointF at = viewportToDocument(selectedObjectsBounds().center());
+    const auto place = [](const QPointF& p) { return QStringLiteral("?x=%1&y=%2").arg(qRound(p.x())).arg(qRound(p.y())); };
+    if (m_document->isEdgeless()) {
+        return QStringLiteral("speedynote:canvas") + place(at);
+    }
+    const int page = pageAtPoint(at);
+    return page < 0 ? QString()
+                    : QStringLiteral("speedynote:page/") + m_document->pageUuidAt(page) + place(at - pagePosition(page));
+}
+
+void DocumentViewport::keepInlineTextEdit() { m_textBoxes->keepInlineTextEdit(); }
+
+void DocumentViewport::changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value)
+{
+    if (!isReadOnly() && m_textBoxes->selectedTextBoxForFormatting()) {
+        m_textBoxes->changeSelectedTextBox(change, value);
+    }
 }
 
 bool DocumentViewport::toolTakesAlternateButton(Qt::MouseButton button) const
@@ -3086,6 +3158,48 @@ bool DocumentViewport::turnPage(int by)
     } else {
         scrollToPage(m_camera.firstPageOf(group));
         emitScrollFractions();
+    }
+    return true;
+}
+
+bool DocumentViewport::fitsAcross() const
+{
+    constexpr int kPhone = 600;
+    if (!m_selectsAnything || !m_document || !m_document->isEdgeless() || width() >= kPhone) {
+        return false;
+    }
+    const QRectF view = visibleRect();
+    const qreal slack = 2.0 / zoomLevel();
+    const Document::TileCoord first = m_document->tileCoordForPoint(view.topLeft());
+    const Document::TileCoord last = m_document->tileCoordForPoint(view.bottomRight());
+    constexpr int kMostTiles = 64;  // far out it is a map, not a notepad
+    if ((last.first - first.first + 3) * (last.second - first.second + 3) > kMostTiles) {
+        return false;
+    }
+    for (int x = first.first - 1; x <= last.first + 1; ++x) {
+        for (int y = first.second - 1; y <= last.second + 1; ++y) {
+            if (!m_document->isTileLoaded({x, y})) {
+                if (m_document->tileExistsOnDisk({x, y})) {
+                    return false;  // it isn't known yet
+                }
+                continue;
+            }
+            const Page* tile = m_document->getTile(x, y);
+            const qreal left = qreal(x) * Document::EDGELESS_TILE_SIZE;
+            const auto fits = [&](const QRectF& what) {
+                return what.isEmpty() || (left + what.left() >= view.left() - slack && left + what.right() <= view.right() + slack);
+            };
+            for (const auto& layer : tile->vectorLayers) {
+                if (layer->visible && !fits(layer->boundingBox())) {
+                    return false;
+                }
+            }
+            for (const auto& object : tile->objects) {
+                if (!fits(object->boundingRect())) {
+                    return false;
+                }
+            }
+        }
     }
     return true;
 }
@@ -3837,6 +3951,9 @@ QObject* DocumentViewport::context() { return this; }
 
 bool DocumentViewport::toolTakesFinger() const
 {
+    if (m_selectsAnything && m_textBoxes->inlineEditActive()) {
+        return false;  // while typing, fingers move the page
+    }
     return controllerFor(m_currentTool)->takesFinger();
 }
 
@@ -4668,11 +4785,23 @@ bool DocumentViewport::needsTile(Document::TileCoord coord) const
 
 // ===== Undo and redo =====
 
-bool DocumentViewport::canUndo() const { return m_session && m_session->canUndo(); }
-bool DocumentViewport::canRedo() const { return m_session && m_session->canRedo(); }
+bool DocumentViewport::canUndo() const
+{
+    const CanvasWordEditor* words = m_textBoxes->openWordEditor();
+    return words ? words->canUndo() : m_session && m_session->canUndo();
+}
+bool DocumentViewport::canRedo() const
+{
+    const CanvasWordEditor* words = m_textBoxes->openWordEditor();
+    return words ? words->canRedo() : m_session && m_session->canRedo();
+}
 
 void DocumentViewport::undo()
 {
+    if (CanvasWordEditor* words = m_textBoxes->openWordEditor()) {
+        words->undo();
+        return;
+    }
     if (m_session) {
         m_session->setActiveView(this);
         showStep(m_session->undo(this), true);
@@ -4681,6 +4810,10 @@ void DocumentViewport::undo()
 
 void DocumentViewport::redo()
 {
+    if (CanvasWordEditor* words = m_textBoxes->openWordEditor()) {
+        words->redo();
+        return;
+    }
     if (m_session) {
         m_session->setActiveView(this);
         showStep(m_session->redo(this), false);

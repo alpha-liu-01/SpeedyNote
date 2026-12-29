@@ -6,27 +6,22 @@
 
 #include "QuickFrames.h"
 #include "QuickInput.h"
-#include "../../markdown/markdownhighlighter.h"
+#include "WordEditor.h"
 #include "../core/DocumentViewport.h"
 #include "../viewport/CanvasChoice.h"
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/gpu/GpuCanvasRenderer.h"
 
-#include <QClipboard>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QGuiApplication>
 #include <QPaintEngine>
-#include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QScreen>
-#include <QTextCursor>
-#include <QTextDocument>
 #include <QTimer>
 #include <QtQml/qqml.h>
 
-#include <QtQuick/private/qquicktextedit_p.h>
 #include <rhi/qrhi.h>
 
 namespace {
@@ -156,199 +151,34 @@ private:
 // Text on the page
 // ============================================================================
 
-/// The same as InlineTextBoxEditor for widgets.
-class CanvasItem::Editor final : public CanvasTextEditor {
-public:
-    explicit Editor(CanvasItem* canvas)
-        : m_canvas(canvas)
-        , m_edit(new Edit(this, canvas))
-    {
-        m_edit->setVisible(false);
-        m_edit->setTextFormat(QQuickTextEdit::PlainText);
-        m_edit->setWrapMode(QQuickTextEdit::WrapAtWordBoundaryOrAnywhere);
-        m_edit->setSelectByMouse(true);
-        m_edit->setPersistentSelection(true);  // while its menu is open
-        m_edit->setFocusOnPress(true);
-        QTextDocument* document = m_edit->textDocument()->textDocument();
-        document->setDocumentMargin(0.0);
-        m_highlighter = new MarkdownHighlighter(document);
-        connect(document, &QTextDocument::contentsChange, m_edit,
-                [this, document](int, int removed, int added) {
-            if ((removed || added) && !m_setting) {
-                keepCursor(false);
-                onTextChanged(document->toPlainText());
-            }
-        });
-    }
-    ~Editor() override { delete m_edit; }
+CanvasWordEditor* CanvasItem::wordEditor() { return &words(); }
 
-    QQuickItem* item() const { return m_edit; }
-
-    void configure(const TextBoxState& state, qreal zoom, bool darkMode) override
-    {
-        const qreal size = state.fontSize * qMax<qreal>(zoom, 0.01);
-        QFont font = QGuiApplication::font();
-        if (!state.fontFamily.isEmpty()) {
-            font.setFamily(state.fontFamily);
-        }
-        font.setPixelSize(qMax(1, qRound(size)));
-        m_edit->setFont(font);
-        m_edit->setHAlign(state.alignment == TextAlignment::Center  ? QQuickTextEdit::AlignHCenter
-                          : state.alignment == TextAlignment::Right ? QQuickTextEdit::AlignRight
-                                                                    : QQuickTextEdit::AlignLeft);
-        m_edit->setColor(state.fontColor);
-        m_edit->setSelectedTextColor(state.fontColor);
-        m_edit->setSelectionColor(darkMode ? QColor(70, 110, 170) : QColor(160, 200, 245));
-        m_highlighter->setBaseFontPixelSize(size);
-        m_highlighter->setDarkBackdrop(state.backgroundColor.alpha() > 0
-                                           ? state.backgroundColor.lightness() < 128 : darkMode);
-        m_dark = darkMode;
-    }
-
-    void setText(const QString& text, const Cursor* cursor) override
-    {
-        m_setting = true;
-        m_edit->setText(text);
-        if (cursor) {
-            m_edit->select(cursor->anchor, cursor->position);
-        }
-        m_setting = false;
-        m_kept = false;
-    }
-
-    Cursor takeCursorBeforeLastChange() override
-    {
-        const Cursor cursor = m_kept ? m_before : now();
-        m_kept = false;
-        return cursor;
-    }
-
-    void place(const QRect& rect) override
-    {
-        m_place = rect;
-        m_edit->setPosition(rect.topLeft());
-        m_edit->setSize(rect.size());
-    }
-    QRect place() const override { return m_place; }
-
-    void setShown(bool shown) override
-    {
-        if (!shown && m_edit->hasActiveFocus()) {
-            m_canvas->focusCanvas();  // or the keys would go nowhere
-        }
-        m_edit->setVisible(shown);
-        m_wanted = shown;
-    }
-    bool isShown() const override { return m_wanted; }
-    void takeFocus() override { m_edit->forceActiveFocus(Qt::OtherFocusReason); }
-    bool hasFocus() const override { return m_edit->hasActiveFocus(); }
-
-    void showTextMenu(const QPoint& globalPos) override
-    {
-        const bool selected = m_edit->selectionStart() != m_edit->selectionEnd();
-        CanvasMenu menu;
-        const auto add = [&](const char* name, bool enabled, void (QQuickTextEdit::*act)()) {
-            menu.add(QCoreApplication::translate("QWidgetTextControl", name), [this, act] {
-                keepCursor(true);
-                (m_edit->*act)();
-                takeFocus();
-            }, enabled);
-        };
-        add("&Undo", m_edit->canUndo(), &QQuickTextEdit::undo);
-        add("&Redo", m_edit->canRedo(), &QQuickTextEdit::redo);
-        menu.addSeparator();
-        add("Cu&t", selected, &QQuickTextEdit::cut);
-        add("&Copy", selected, &QQuickTextEdit::copy);
-        add("&Paste", m_edit->canPaste(), &QQuickTextEdit::paste);
-        menu.addSeparator();
-        add("Select All", m_edit->length() > 0, &QQuickTextEdit::selectAll);
-        for (CanvasMenu::Entry& entry : menu.entries) {
-            entry.text.remove(QLatin1Char('&'));
-        }
-        m_canvas->showMenu(menu, globalPos, m_dark);
-    }
-    /// That click never gets here: who had the press gets the menu (QuickInput).
-    void suppressNextMenu() override {}
-
-private:
-    class Edit final : public QQuickTextEdit {
-    public:
-        Edit(Editor* editor, QQuickItem* parent) : QQuickTextEdit(parent), m_editor(editor)
-        {
-            setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
-        }
-
-    protected:
-        void keyPressEvent(QKeyEvent* event) override
-        {
-            if (event->key() == Qt::Key_Escape) {
-                m_editor->onCancel();
-                return;
-            }
-            if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
-                && (event->modifiers() & Qt::ControlModifier)) {
-                m_editor->onCommit();
-                return;
-            }
-            m_editor->keepCursor(true);
-            QQuickTextEdit::keyPressEvent(event);
-        }
-        void inputMethodEvent(QInputMethodEvent* event) override
-        {
-            m_editor->keepCursor(true);
-            QQuickTextEdit::inputMethodEvent(event);
-        }
-        void mousePressEvent(QMouseEvent* event) override
-        {
-            if (event->button() == Qt::RightButton) {
-                m_editor->takeFocus();
-                m_editor->showTextMenu(event->globalPosition().toPoint());
-                return;
-            }
-            QQuickTextEdit::mousePressEvent(event);
-        }
-
-    private:
-        Editor* m_editor;
-    };
-
-    Cursor now() const
-    {
-        const int position = m_edit->cursorPosition();
-        const int start = m_edit->selectionStart(), end = m_edit->selectionEnd();
-        return {start == end ? position : position == end ? start : end, position};
-    }
-
-    void keepCursor(bool again)
-    {
-        if (again || !m_kept) {
-            m_before = now();
-            m_kept = true;
-        }
-    }
-
-    CanvasItem* m_canvas;
-    Edit* m_edit;
-    MarkdownHighlighter* m_highlighter;
-    QRect m_place;
-    Cursor m_before;
-    bool m_kept = false;     ///< m_before is from before a change not yet reported
-    bool m_setting = false;
-    bool m_wanted = false;
-    bool m_dark = false;
-};
-
-CanvasTextEditor* CanvasItem::textEditor()
+WordEditor& CanvasItem::words()
 {
-    if (!m_editor) {
-        m_editor = std::make_unique<Editor>(this);
+    if (!m_words) {
+        m_words = new WordEditor(this);
+        connect(m_words, &WordEditor::openChanged, this, &CanvasItem::wordsOpened);
     }
-    return m_editor.get();
+    return *m_words;
 }
 
-QQuickItem* CanvasItem::textEditorItem() const
+bool CanvasItem::isTyping() const { return m_words && m_words->isOpen(); }
+
+bool CanvasItem::isInput(const QQuickItem* item) const { return m_words && item == m_words->input(); }
+
+/// To the text, if one is being written: moving the page or closing a sheet doesn't end that.
+void CanvasItem::focusCanvas()
 {
-    return m_editor ? m_editor->item() : nullptr;
+    if (isTyping()) {
+        m_words->takeFocus();
+    } else {
+        forceActiveFocus(Qt::OtherFocusReason);
+    }
+}
+
+void CanvasItem::fingerTap(const QPointF& pos)
+{
+    m_viewport->fingerTap(pos);
 }
 
 // ============================================================================
@@ -462,7 +292,11 @@ bool CanvasItem::canvasWindowActive() const
 
 bool CanvasItem::uiAt(const QPointF& pos) const
 {
-    return m_window && QuickInput::of(m_window)->canvasAt(mapToScene(pos)) != this;
+    if (!m_window) {
+        return false;
+    }
+    const QQuickItem* there = QuickInput::of(m_window)->itemAt(mapToScene(pos));
+    return there != this && !isInput(there);
 }
 
 QFont CanvasItem::canvasFont() const { return QGuiApplication::font(); }
@@ -547,6 +381,9 @@ void CanvasItem::followView()
     m_shownZoom = view.zoom;
     m_shownPan = view.pan;
     m_shownPage = page;
+    if (m_words) {
+        m_words->follow();
+    }
     emit shownMoved();
 }
 

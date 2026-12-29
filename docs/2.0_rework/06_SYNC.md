@@ -129,7 +129,7 @@ other way round.
 | **An object was moved or resized on both sides** | The later place, the later size | Moved on one and made larger on the other: both count. |
 | **An object was moved to different pages** | It is there once, on the page where it was put last | |
 | **Moved on one side, its text changed on the other** | Both count | |
-| **Its content was changed on both sides** (text; description, targets or marked text of a link) | The later one stays, the other one lies next to it as a copy, a little lower to the right | Two versions of a text box: you see both and delete one. |
+| **Its content was changed on both sides** (text; description, targets or marked text of a link) | The later one stays, the other one lies next to it as a copy, a little lower to the right | Two versions of a text box: you see both and delete one. If only the look of the text was changed on both sides (colours, bold), there is no copy: the later one counts. |
 | **Only the look of an object** (font, colour) differs | The later one | |
 | **Order of pages** | If one side moved pages, its order counts. If both did, the later one's, and the app says so. New pages go after the page they followed. No page is lost or there twice. | You sort the pages on the PC and add one after page 5 on the tablet: the PC's order, with the new page after the old page 5, wherever that is now. |
 | **Settings of a page or the notebook** (background, bookmark, name …) | Each by itself, the later one | A bookmark from the tablet and squared paper from the PC: the page has both. |

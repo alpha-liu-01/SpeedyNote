@@ -20,6 +20,7 @@
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
+#include <QTimer>
 
 class CanvasItem;
 class QMouseEvent;
@@ -36,6 +37,8 @@ public:
 
     /// What gets input at this place of the window: a canvas, or null for the UI.
     CanvasItem* canvasAt(const QPointF& scenePos, bool pen = false) const;
+    /// The item that gets it.
+    QQuickItem* itemAt(const QPointF& scenePos, bool pen = false) const;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -53,6 +56,17 @@ private:
     static void send(CanvasItem& canvas, const QMouseEvent& event);
     static void sendMenu(CanvasItem& canvas, const QMouseEvent& event);
 
+    CanvasItem* canvasWithInputAt(const QPointF& scenePos) const;
+    void lookAtTap(const QTouchEvent& event);
+
+    struct Tap {
+        QPointer<CanvasItem> canvas;
+        int id = -1;
+        QPointF at;
+        bool onText = false;        ///< that is being written
+        bool good = false;          ///< It still may be one.
+    };
+
     struct Finger {
         QPointer<CanvasItem> canvas;
         bool onUi = false;
@@ -63,6 +77,8 @@ private:
     QPointer<CanvasItem> m_pen;     ///< Has the pen that is down
     QPointer<CanvasItem> m_under;   ///< Is under the pointer
     QHash<int, Finger> m_fingers;   ///< Those that are down
+    Tap m_tap;
+    QTimer m_hold;
     bool m_uiTouched = false;       ///< Qt Quick knows of a finger
     bool m_passing = false;
 };

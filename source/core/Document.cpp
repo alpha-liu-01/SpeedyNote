@@ -7,6 +7,7 @@
 #include "Document.h"
 #include "../app/Settings.h"
 #include "ContainerFile.h"
+#include "../objects/TextBoxObject.h"
 #include "../objects/ImageObject.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/LinkObject.h"
@@ -3844,7 +3845,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
             for (const auto& val : objectsArray) {
                 const QJsonObject json = val.toObject();
                 auto object = InsertedObject::fromJson(json);
-                if (object) {
+                if (object && !TextBoxObject::isNothing(*object)) {
                     tieToEdgelessLayer(*tile, *object, json);
                     tile->objects.push_back(std::move(object));
                 }

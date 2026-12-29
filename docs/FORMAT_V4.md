@@ -221,7 +221,8 @@ What the types add:
   `originalAspectRatio`. `embeddedImageData` and `embeddedImageFormat` hold the picture if its file
   could not be written.
 - **`textbox`:** `text` (Markdown), `fontFamily`, `fontSize`, `fontColor`, `backgroundColor`,
-  `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout).
+  `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout), and
+  `styled`, see [Text with a look](#text-with-a-look).
 - **`ocr_text`:** like `textbox`, with `sourceStrokeIds`, `words`, `engineId`, `confidence`, `ocrDirty`,
   `ocrLocked`. Only locked ones are in a page's file; the others are made from its `.ocr.json`.
 - **`link`:** `description`, `descriptionUserEdited`, `iconColor`, and
@@ -231,6 +232,47 @@ What the types add:
     `targetObjectId` and `targetSlotIndex`.
   - `region`, for highlighted text: `style` (`0` none, `1` marker, `2` underline, `3` dots), `color`,
     `rects` (`x`, `y`, `w`, `h`), and `sourceRange`, which says what text it was made from.
+
+### Text with a look
+
+`text` is Markdown, which has no colours, sizes or centred lines. A box that was written with
+SpeedyNote 2.0 also has `styled`: the same text again, with everything about its look.
+
+```json
+"text": "# Pythagoras\n\nIn a **right** triangle: $a^2+b^2=c^2$",
+"styled": {
+  "text_hash": "5d1c0b0e7a3f9a42",
+  "paragraphs": [
+    {"heading": 1, "pieces": [{"text": "Pythagoras"}]},
+    {},
+    {"pieces": [{"text": "In a "}, {"text": "right", "bold": true, "color": "#ffda4453"},
+                {"text": " triangle: "}, {"text": "a^2+b^2=c^2", "formula": "line"}]},
+    {"list": "boxes", "done": true, "pieces": [{"text": "learn it"}]}
+  ]
+}
+```
+
+- **An app that doesn't know `styled` changes `text` and leaves `styled` as it is.** `text_hash` tells:
+  it is the start (16 hex digits) of the SHA-256 of `text` in UTF-8. If it doesn't match, `styled` is out
+  of date, and `text` counts. An app that writes `styled` writes the same content as Markdown to `text`.
+- `fontFamily`, `fontSize`, `fontColor` and `alignment` of the box hold for all text that says nothing else.
+- A **paragraph** has `pieces` (missing: an empty line) and
+  - `heading`: `1` to `6`. Such text is bold, and 1.6, 1.5, 1.4, 1.3, 1.2 or 1.1 times as large.
+  - `list`: `points`, `numbers` or `boxes`; for boxes `done`, if it is ticked. Numbers count on from
+    the paragraph before of the same depth; `start` is the first number if it isn't 1.
+  - `indent`: how deep, from `0`
+  - `align`: `left`, `center` or `right`
+- A **piece** always has `text`. A line break within a paragraph is U+2028. Its look: `bold`, `italic`,
+  `underline`, `strike`, `font`, `size`, `color`, `background`, and
+  - `link`: a URL. `speedynote:page/<page id>?x=…&y=…` is a place on a page of this notebook,
+    `speedynote:canvas?x=…&y=…` one on an edgeless canvas.
+  - `formula`: `text` is LaTeX, without dollar signs. `line`: in the line, `own`: on a line of its own.
+- Unknown fields of paragraphs and pieces are kept as long as the paragraph or piece exists. The same goes
+  for unknown values: `"list": "roman"` is shown as a paragraph without a list and written back.
+- A box without text, border and background can't be seen or found by anybody. SpeedyNote leaves it out when it
+  loads a page.
+- **What Markdown can and `styled` can't** (tables, code, quotes, pictures) stays in a box without
+  `styled`. Other old boxes get it when their text is changed for the first time, never by looking at them.
 
 ## Changes
 

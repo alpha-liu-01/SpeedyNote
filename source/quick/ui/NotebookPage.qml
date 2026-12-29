@@ -65,12 +65,13 @@ Item {
         }
     }
     SelectionMenu { anchors.fill: parent; enabled: page.used; leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
+    TextBar { anchors.fill: parent; enabled: page.used; leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
     Surface {                           // what the user should know
         id: notice
         objectName: "notice"
         enabled: page.used
         visible: App.notice !== ""
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: (Form.layout === "phone" ? 158 : 66) + Form.insetBottom }
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Math.max(Form.layout === "phone" ? 158 : 66, Form.keyboard + 66) + Form.insetBottom }
         readonly property bool under: act.visible && width < 480      // the button below the words
         readonly property real beside: act.visible && !under ? act.width : 0
         width: Math.min(parent.width - 28, 680, words.implicitWidth + (act.visible ? act.width : 0) + 74); height: words.height + 24 + (under ? act.height : 0)

@@ -1,18 +1,23 @@
 import QtQuick
 import SpeedyNote 1.0
 
-// Changes a colour, at once: one of the tool's (index), of a finished pen (pen) or a setting (key)
+// Changes a colour, at once: one of the tool's (index), of a finished pen (pen), a setting (key), or of text
+// (words: which, what: "color" or "background", see QuickWords)
 Column {
     id: sheet
     property var values: ({})
     readonly property int index: values.index === undefined ? -1 : values.index
     readonly property int pen: values.pen === undefined ? -1 : values.pen
     readonly property string key: values.key || ""
-    property color stored: "#000000"    // of the setting
-    readonly property color now: key !== "" ? stored : pen >= 0 ? (Tools.pens[pen] || { color: "#000000" }).color : index >= 0 && index < Tools.colors.length ? Tools.colors[index] : "#000000"
+    readonly property string words: values.words || ""
+    property color stored: "#000000"    // of the setting or the text
+    readonly property color now: key !== "" || words !== "" ? stored : pen >= 0 ? (Tools.pens[pen] || { color: "#000000" }).color : index >= 0 && index < Tools.colors.length ? Tools.colors[index] : "#000000"
     onKeyChanged: if (key !== "") stored = Options.value(key)
     Connections { target: Options; enabled: sheet.key !== ""; function onChanged(key) { if (key === sheet.key) sheet.stored = Options.value(key) } }
-    function change(c) { if (key !== "") Options.set(key, String(c)); else if (pen >= 0) Tools.changePen(pen, "color", c); else Tools.setColor(index, c) }
+    function readWords() { stored = Words.lookOf(words)[values.what] || "#ffffff" }
+    onWordsChanged: if (words !== "") readWords()
+    Connections { target: Words; enabled: sheet.words !== ""; function onLookChanged() { sheet.readWords() } }
+    function change(c) { if (words !== "") Words.change(words, values.what, String(c)); else if (key !== "") Options.set(key, String(c)); else if (pen >= 0) Tools.changePen(pen, "color", c); else Tools.setColor(index, c) }
     property real hue: 0
     property real strong: 0
     property real light: 0

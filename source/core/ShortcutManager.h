@@ -56,7 +56,8 @@ public:
     enum class Scope {
         Global,       ///< Applies to both paged and edgeless documents
         PagedOnly,    ///< Only applies to paged documents
-        EdgelessOnly  ///< Only applies to edgeless documents
+        EdgelessOnly, ///< Only applies to edgeless documents
+        Typing        ///< While text is written: the editor looks for them itself (WordEditor)
     };
     
     /// What a key or mouse button does with its action

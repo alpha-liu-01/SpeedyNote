@@ -14,6 +14,7 @@ Item {
     readonly property var others: {     // what isn't in the row
         const all = []
         if (!changes) return all
+        if (type === "textbox") all.push({ icon: "text-style", text: qsTr("Font and colours"), key: "letters" })
         if (type === "image") all.push({ icon: "image", text: qsTr("Keep the shape"), key: "object.keep_shape", on: App.selected.keepsShape === true })
         if (type === "ocr_text") {
             all.push({ icon: "lock", text: qsTr("Lock"), key: "ocr.lock", on: App.selected.locked === true })
@@ -25,6 +26,7 @@ Item {
             all.push({ text: qsTr("Forward"), key: "object.bring_forward" })
             all.push({ text: qsTr("Backward"), key: "object.send_backward" })
             all.push({ text: qsTr("To the back"), key: "object.send_back" })
+            all.push({ icon: "link", text: qsTr("Copy a link to this"), key: "place" })
         }
         if (Layers.count > 1) {
             if (all.length > 0) all.push({ text: "" })
@@ -82,6 +84,6 @@ Item {
         entries: root.others
         x: Math.max(8, Math.min(root.width - width - 8, menu.x + menu.width - width))
         y: under + height < root.height - 8 ? under : Math.max(8, menu.y - height - 8)
-        onChosen: (index, key) => { open = false; if (key.startsWith("layer ")) Layers.takeSelection(Number(key.slice(6))); else App.run(key) }
+        onChosen: (index, key) => { open = false; if (key === "letters") Talk.open("letters", { of: "box" }); else if (key === "place") Words.copyPlace(); else if (key.startsWith("layer ")) Layers.takeSelection(Number(key.slice(6))); else App.run(key) }
     }
 }

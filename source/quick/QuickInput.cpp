@@ -6,6 +6,7 @@
 
 #include "CanvasItem.h"
 #include "QuickFrames.h"
+#include "WordEditor.h"
 #include "../core/DocumentViewport.h"
 
 #include <utility>
@@ -39,8 +40,8 @@ bool takesInput(const QQuickItem* item)
         || item->property("solid").toBool();
 }
 
-/// The topmost of @p item and what is in it: null in @p found is the UI.
-bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, CanvasItem*& found)
+/// The topmost of @p item and what is in it that takes input, or is a canvas.
+bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, QQuickItem*& found)
 {
     // What is disabled slides away, or something lies over it
     if (!item->isVisible() || !item->isEnabled() || item->opacity() <= 0.0) {
@@ -61,12 +62,8 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, CanvasItem*& fo
         }
     }
     if (inside) {
-        if (auto* canvas = qobject_cast<CanvasItem*>(item)) {
-            found = canvas;
-            return true;
-        }
-        if (takesInput(item)) {
-            found = nullptr;
+        if (qobject_cast<CanvasItem*>(item) || takesInput(item)) {
+            found = item;
             return true;
         }
     }
@@ -107,13 +104,64 @@ QuickInput::QuickInput(QQuickWindow* window)
     , m_window(window)
 {
     m_window->installEventFilter(this);
+    m_hold.setSingleShot(true);
+    connect(&m_hold, &QTimer::timeout, this, [this] {
+        if (m_tap.good && m_tap.canvas && m_tap.canvas->isTyping()) {
+            m_tap.good = false;
+            m_tap.canvas->words().hold(m_tap.at);
+        }
+    });
+}
+
+/// One finger that touches the canvas for a moment, and stays where it is
+void QuickInput::lookAtTap(const QTouchEvent& event)
+{
+    if (!m_tap.good) {
+        m_hold.stop();
+        return;
+    }
+    for (const QEventPoint& point : event.points()) {
+        if (point.id() != m_tap.id || event.type() == QEvent::TouchCancel
+            || QLineF(point.position(), m_tap.at).length() > QGuiApplication::styleHints()->startDragDistance() + 4) {
+            m_tap.good = false;
+        }
+    }
+    if (m_tap.good && event.type() == QEvent::TouchEnd) {
+        m_tap.good = false;
+        const QPointer<CanvasItem> canvas = m_tap.canvas;
+        if (canvas && m_tap.onText && canvas->isTyping()) {
+            canvas->words().tap(m_tap.at);
+        } else if (canvas) {
+            canvas->fingerTap(in(*canvas, m_tap.at));
+        }
+    }
+    if (!m_tap.good) {
+        m_hold.stop();
+    }
+}
+
+QQuickItem* QuickInput::itemAt(const QPointF& scenePos, bool pen) const
+{
+    QQuickItem* found = nullptr;
+    lookAt(m_window->contentItem(), scenePos, pen, found);
+    return found;
 }
 
 CanvasItem* QuickInput::canvasAt(const QPointF& scenePos, bool pen) const
 {
-    CanvasItem* found = nullptr;
-    lookAt(m_window->contentItem(), scenePos, pen, found);
-    return found;
+    return qobject_cast<CanvasItem*>(itemAt(scenePos, pen));
+}
+
+/// The one that text is being written on right there
+CanvasItem* QuickInput::canvasWithInputAt(const QPointF& scenePos) const
+{
+    QQuickItem* const item = itemAt(scenePos);
+    for (QQuickItem* in = item && item->property("typesOnPage").toBool() ? item->parentItem() : nullptr; in; in = in->parentItem()) {
+        if (auto* canvas = qobject_cast<CanvasItem*>(in)) {
+            return canvas;
+        }
+    }
+    return nullptr;
 }
 
 /// Qt Quick may do with it what it wants, and shows it at once.
@@ -165,6 +213,7 @@ bool QuickInput::eventFilter(QObject* watched, QEvent* event)
         case QEvent::Wheel: {
             const auto& wheel = *static_cast<QWheelEvent*>(event);
             CanvasItem* canvas = canvasAt(wheel.position());
+            canvas = canvas ? canvas : canvasWithInputAt(wheel.position());
             if (!canvas) {
                 return toUi();
             }
@@ -179,6 +228,7 @@ bool QuickInput::eventFilter(QObject* watched, QEvent* event)
         case QEvent::NativeGesture: {
             const auto& pinch = *static_cast<QNativeGestureEvent*>(event);
             CanvasItem* canvas = canvasAt(pinch.position());
+            canvas = canvas ? canvas : canvasWithInputAt(pinch.position());
             if (!canvas) {
                 return toUi();
             }
@@ -263,6 +313,8 @@ bool QuickInput::mouse(QMouseEvent* event)
         if (canvas && right && !menuOnPress) {
             sendMenu(*canvas, *event);
         }
+    } else if (event->type() == QEvent::MouseButtonDblClick && m_mouse) {
+        return true;  // follows its press, which the canvas has had, and what counts clicks there counts itself
     } else {
         // Another button of a mouse that is already down goes where the first one went
         if (!m_mouse && (event->buttons() & ~event->button()) == Qt::NoButton) {
@@ -385,7 +437,17 @@ bool QuickInput::touch(QTouchEvent* event)
     for (const QEventPoint& point : points) {
         if (point.state() == QEventPoint::Pressed || !m_fingers.contains(point.id())) {
             CanvasItem* canvas = canvasAt(point.position());
+            CanvasItem* const typing = canvas ? nullptr : canvasWithInputAt(point.position());
+            canvas = canvas ? canvas : typing;
             m_fingers.insert(point.id(), {canvas, !canvas});
+            if (m_fingers.size() == 1 && canvas && point.state() == QEventPoint::Pressed) {
+                m_tap = {canvas, point.id(), point.position(), typing != nullptr, true};
+                if (typing) {
+                    m_hold.start(QGuiApplication::styleHints()->mousePressAndHoldInterval());
+                }
+            } else {
+                m_tap.good = false;
+            }
         }
         const Finger finger = m_fingers.value(point.id());
         if (finger.onUi) {
@@ -433,6 +495,9 @@ bool QuickInput::touch(QTouchEvent* event)
         }
         canvas->viewport().touch(frame);
     }
+
+    // Last: writing may begin or end with it
+    lookAtTap(*event);
 
     if (cancelled) {
         letGo(*event);

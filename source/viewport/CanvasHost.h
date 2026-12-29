@@ -88,6 +88,42 @@ public:
     std::function<void()> onCancel;
 };
 
+/// Edits text with its look, where it stands (beta1 4.3). It draws that text itself, in every
+/// frame at the place that is shown, so the canvas leaves it out for as long as this is open.
+class CanvasWordEditor {
+public:
+    struct Place {
+        QPointF corner;     ///< Of the box, upper left, turned, in document coordinates
+        QSizeF size;        ///< Of the box
+        qreal padding = 0;  ///< Between its edge and the text
+        qreal turn = 0;     ///< Degrees
+    };
+
+    virtual ~CanvasWordEditor() = default;
+
+    /// @p plain: only words, as what they are is Markdown that can't be shown while editing.
+    virtual void open(const StyledText& text, const TextBase& base, const Place& place, bool plain) = 0;
+    virtual void close() = 0;
+    virtual void place(const Place& place) = 0;
+    /// What is still being composed with an input method becomes text.
+    virtual void settle() = 0;
+    virtual StyledText content() const = 0;
+    /// Of the text.
+    virtual qreal height() const = 0;
+    /// The change that onChanged tells of can't stay.
+    virtual void takeBack() = 0;
+    virtual void takeFocus() = 0;
+    virtual bool hasFocus() const = 0;
+    // Steps within the text, while it is open
+    virtual bool canUndo() const = 0;
+    virtual bool canRedo() const = 0;
+    virtual void undo() = 0;
+    virtual void redo() = 0;
+
+    std::function<void()> onChanged;
+    std::function<void()> onDone;
+};
+
 /// Controls that float next to what is selected.
 class CanvasBar {
 public:
@@ -203,6 +239,8 @@ public:
     virtual void askForImage(std::function<void(const QString& path)> done) = 0;
 
     // Made when first asked for. A host that has no such thing returns null.
+    /// If there is a word editor, text boxes are edited with that.
+    virtual CanvasWordEditor* wordEditor() { return nullptr; }
     virtual CanvasTextEditor* textEditor() = 0;
     virtual CanvasFormatBar* formatBar() = 0;
     virtual CanvasLinkBar* linkBar() = 0;

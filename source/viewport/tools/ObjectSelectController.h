@@ -240,6 +240,9 @@ public:
     /// Selecting comes before adding: a press on a text box selects it instead of
     /// putting another one on it. For the new UI, which has no "add" and "select" modes.
     void setSelectsFirst(bool on) { m_selectsFirst = on; }
+    /// For a finger, which doesn't draw a rectangle: a text that begins where it touched,
+    /// and is as wide as there is room.
+    void createTextAt(const QPointF& viewportPos);
     /// The picture that another app has copied. False: there is none
     bool pasteSystemImage();
     /// Of all that are selected, in the viewport
@@ -526,6 +529,11 @@ private:
                                        int pageIndex) const;
 
     QRectF proposedTextBoxCreationRectInViewport() const;
+    /// Text on a screen smaller than kPhone is written with the page so close that its letters
+    /// are at least that high (QuickWords), and a new one is no wider than what is seen then.
+    static constexpr qreal kPhone = 600.0, kReadable = 15.0;
+    /// Of a text that begins at @p start, for a tap.
+    QRectF roomForText(const QPointF& start, int pageIndex) const;
 
     void pushObjectDeleteUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0});
@@ -565,6 +573,8 @@ private:
      */
     QList<InsertedObject*> m_selectedObjects;
     bool m_selectsFirst = false;
+    /// The press was on a text that was selected before: without a movement, it is edited.
+    bool m_pressedSelectedText = false;
     void cannotRead(const QString& file);
 
     /**

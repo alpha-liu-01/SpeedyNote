@@ -220,6 +220,9 @@ inline const Declared<double> wheelScrollSpeed(QStringLiteral("tools/wheelScroll
 inline const Declared<bool> panOutsidePages(QStringLiteral("tools/panOutsidePages"), true);
 inline const Declared<int> eraserUndoGrouping(QStringLiteral("tools/eraserUndoGrouping"), 0);  // 1: per stroke
 inline const Declared<int> touchGestureMode(QStringLiteral("touchGestureMode"), 2);  // TouchGestureMode::Full
+inline const Declared<QString> textFont(QStringLiteral("text/font"));  // of new text boxes; empty: the system's
+inline const Declared<double> textSize(QStringLiteral("text/size"), 16.0);
+inline const Declared<QString> textColor(QStringLiteral("text/color"));  // empty: dark or light, whatever can be read
 inline const Declared<bool> softStart(QStringLiteral("pen/softStart"), false);
 inline const Declared<bool> palmRejection(QStringLiteral("palmRejection/enabled"), false);
 inline const Declared<int> palmRejectionDelayMs(QStringLiteral("palmRejection/delayMs"), 500);

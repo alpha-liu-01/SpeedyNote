@@ -72,6 +72,7 @@
 #include "objects/LinkObjectTests.h"
 #include "objects/ObjectPictureTests.h"
 #include "objects/TextBoxObjectTests.h"
+#include "text/StyledTextTests.h"
 #include "pdf/MuPdfExporterTests.h"
 #include "strokes/StrokeOutlineTests.h"
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -486,6 +487,8 @@ static int runTests(const QString& testType)
         success = ObjectPictureTests::runAllTests();
     } else if (testType == "textboxobject") {
         success = TextBoxObjectTests::runAllTests();
+    } else if (testType == "styled-text") {
+        success = StyledTextTests::runAllTests();
     } else if (testType == "stroke-outline") {
         success = StrokeOutlineTests::runAllTests();
     } else if (testType == "pdfexporter") {
@@ -1019,6 +1022,8 @@ int main(int argc, char* argv[])
             testToRun = "objectpicture";
         } else if (arg == "--test-textboxobject") {
             testToRun = "textboxobject";
+        } else if (arg == "--test-styled-text") {
+            testToRun = "styled-text";
         } else if (arg == "--test-stroke-outline") {
             testToRun = "stroke-outline";
         } else if (arg == "--test-pdfexporter") {

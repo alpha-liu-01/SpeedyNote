@@ -14,6 +14,7 @@ import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -177,6 +178,29 @@ public class SpeedyNoteActivity extends QtActivity {
         final SpeedyNoteActivity activity = sInstance;
         return activity == null || Build.VERSION.SDK_INT < 31 ? 0
             : activity.getColor(android.R.color.system_accent1_600);
+    }
+    
+    // ===== The keyboard on the screen =====
+    
+    /** With the UI in Qt Quick. The one with widgets needs the "adjustPan" of the manifest. */
+    private static boolean sMakesRoom = false;
+    
+    public static void makesRoomForKeyboard() {
+        final SpeedyNoteActivity activity = sInstance;
+        sMakesRoom = true;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.onWindowAttributesChanged(activity.getWindow().getAttributes()));
+        }
+    }
+    
+    /** Qt sets the mode of the manifest again whenever it opens the keyboard. */
+    @Override
+    public void onWindowAttributesChanged(WindowManager.LayoutParams params) {
+        if (sMakesRoom) {
+            params.softInputMode = (params.softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+        }
+        super.onWindowAttributesChanged(params);
     }
     
     /** Puts the app in the background, as Home does. Called from C++ (AndroidServices). */

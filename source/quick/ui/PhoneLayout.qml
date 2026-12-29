@@ -22,7 +22,7 @@ Item {
         }
     }
     Surface {                           // undo, where the thumb of the other hand is
-        visible: !App.readOnly
+        visible: !App.readOnly && !Words.on
         x: root.atLeft ? 8 + Form.insetLeft : parent.width - width - 8 - Form.insetRight
         y: parent.height - root.ledge - 40 - height; width: back.width + 8; height: Theme.target + 2; radius: Theme.trayRadius
         Row {
@@ -34,7 +34,7 @@ Item {
     }
     Item {
         objectName: "rail"
-        visible: !App.readOnly
+        visible: !App.readOnly && !Words.on
         y: parent.height - root.ledge; width: parent.width; height: root.ledge
         Surface { x: -1; width: parent.width + 2; height: parent.height + 40; radius: Theme.trayRadius }
         PenBox {

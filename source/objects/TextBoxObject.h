@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InsertedObject.h"
+#include "../text/StyledText.h"
 #include <QColor>
 #include <QFont>
 #include <QVector>
@@ -8,10 +9,9 @@
 
 class QTextDocument;
 
-enum class TextAlignment { Left, Center, Right };
-
 struct TextBoxState {
     QString text;
+    StyledText styled;
     QString fontFamily;
     qreal fontSize = 0.0;
     QColor fontColor;
@@ -26,6 +26,7 @@ struct TextBoxState {
 
 struct TextBoxLayoutInput {
     QString text;
+    StyledText styled;
     QString fontFamily;
     qreal fontSize = 0.0;
     QColor fontColor;
@@ -46,6 +47,7 @@ struct TextBoxLayoutResult {
 
     std::unique_ptr<QTextDocument> document;
     QRectF contentRect;
+    QColor textColor;            ///< Of text that has none of its own
     QFont plainFont;
     Qt::Alignment plainAlignment = Qt::AlignLeft;
     qreal renderScale = 1.0;
@@ -58,6 +60,8 @@ struct TextBoxLayoutResult {
                                   bool caseSensitive,
                                   bool wholeWord) const;
     QString anchorAtObjectPoint(const QPointF& objectPoint) const;
+    /// The document, in its own coordinates.
+    void draw(QPainter& painter, const QRectF& clip) const;
 };
 
 class TextBoxObject : public InsertedObject {
@@ -69,7 +73,10 @@ public:
     static constexpr qreal CONTENT_PADDING = 6.0;
     static constexpr qreal LEGACY_SCREEN_PADDING = 2.0;
 
-    QString text;
+    QString text;             ///< Markdown
+    /// The same content with all of its look. Null: the box only has `text`. Who changes one
+    /// of them changes both: setText(), setStyled().
+    StyledText styled;
     QString fontFamily;
     /// Base size in document units. Version-1 boxes always carry a real value;
     /// only legacy (version 0) boxes use 0 to mean "fit to the rectangle".
@@ -91,6 +98,16 @@ public:
      * same kind of backdrop and share this so both stay in step.
      */
     static QColor defaultBackgroundColor(bool darkMode);
+
+    void setText(const QString& markdown);
+    void setStyled(const StyledText& content);
+    TextBase textBase() const;
+    /// Its content as styled text. Null if there is something in it that would be lost.
+    StyledText asStyled() const;
+    /// For other apps: no signs of Markdown, if it is known what they mean.
+    QString plainText() const;
+    /// A text box that shows nothing at all: one was about to write there, and the app was ended.
+    static bool isNothing(const InsertedObject& object);
 
     void render(QPainter& painter, qreal zoom) const override;
     void renderWithTextSuppressed(QPainter& painter, qreal zoom) const;
@@ -124,11 +141,16 @@ public:
     TextBoxState captureState() const;
     void applyState(const TextBoxState& state);
 
+    /// The paragraph whose box to tick is there, or -1.
+    int boxToTickAt(const QPointF& localPoint) const;
     QString anchorAtLocalPoint(const QPointF& localPoint,
                                qreal legacyZoom = 1.0) const;
 
     void invalidateLayoutCache() const;
     void invalidateDocCache() const { invalidateLayoutCache(); }
+
+private:
+    QPointF unrotated(const QPointF& localPoint) const;
 
 protected:
     bool knowsField(const QString& name) const override;

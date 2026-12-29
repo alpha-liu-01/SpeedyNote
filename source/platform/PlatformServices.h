@@ -68,6 +68,9 @@ public:
     virtual void setFullScreen(QWidget* window, bool on);
     /// The app goes away without ending. @return false if there is no such thing
     virtual bool toBackground();
+    /// The UI makes room for the keyboard on the screen itself: the system doesn't push the
+    /// window up.
+    virtual void makesRoomForKeyboard();
 
     // ===== Files =====
 
