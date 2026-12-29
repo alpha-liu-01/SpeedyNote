@@ -59,6 +59,26 @@ const QVector<Task>& screenTasks()
     return tasks;
 }
 
+/// Moving and zooming with two fingers are hard to tell apart in these.
+const QVector<Task>& twoFingerTasks()
+{
+    static const QVector<Task> tasks{
+        {"two-slow", "Move slowly",
+         "Two fingers beside each other: move the page very slowly up, down and sideways, without zooming. "
+         "Then lift. Do that twice."},
+        {"two-above", "One finger above the other",
+         "Put one finger above the other, as with thumb and forefinger. Move the page up, down and "
+         "sideways without zooming, then lift. Do that twice."},
+        {"two-move-zoom", "First move, then zoom",
+         "Move the page with two fingers. Without lifting them, stop and then zoom in. Lift. "
+         "The same again, but zoom out."},
+        {"two-both", "Move and zoom at once",
+         "Zoom in and move the page at the same time, as if you wanted to bring a corner of it to "
+         "the middle. Lift. Then zoom out in the same way. Do that twice."},
+    };
+    return tasks;
+}
+
 const QVector<Task>& padTasks()
 {
     static const QVector<Task> tasks{
@@ -102,7 +122,8 @@ InputRecorder::InputRecorder(const QString& folder)
     m_first = new QPushButton(this);
     m_second = new QPushButton(this);
     m_next = new QPushButton(this);
-    for (QPushButton* button : {m_first, m_second, m_next}) {
+    m_twoFingers = new QPushButton(QStringLiteral("Two fingers"), this);
+    for (QPushButton* button : {m_twoFingers, m_first, m_second, m_next}) {
         button->setMinimumSize(110, 48);
         button->setFocusPolicy(Qt::NoFocus);  // the view keeps it
     }
@@ -124,6 +145,10 @@ InputRecorder::InputRecorder(const QString& folder)
             begin(m_index + 1);
         }
     });
+    connect(m_twoFingers, &QPushButton::clicked, this, [this] {
+        m_tasks = twoFingerTasks();
+        begin(0);
+    });
     connect(m_next, &QPushButton::clicked, this, [this] {
         finish(true);
         begin(m_index + 1);
@@ -137,6 +162,7 @@ InputRecorder::InputRecorder(const QString& folder)
     bar->setContentsMargins(12, 8, 12, 8);
     bar->setSpacing(8);
     bar->addLayout(words, 1);
+    bar->addWidget(m_twoFingers);
     bar->addWidget(m_first);
     bar->addWidget(m_second);
     bar->addWidget(m_next);
@@ -167,6 +193,7 @@ void InputRecorder::choose()
     m_first->setText(QStringLiteral("Touchscreen and pen"));
     m_second->setText(QStringLiteral("Touchpad and mouse"));
     m_next->hide();
+    m_twoFingers->show();
 }
 
 void InputRecorder::begin(int index)
@@ -185,6 +212,7 @@ void InputRecorder::begin(int index)
     m_second->setText(QStringLiteral("Skip"));
     m_next->setText(index + 1 < m_tasks.size() ? QStringLiteral("Next") : QStringLiteral("Finish"));
     m_next->show();
+    m_twoFingers->hide();
 
     // A view of its own for each: whatever the last gesture left behind is gone,
     // and the player starts the same way.

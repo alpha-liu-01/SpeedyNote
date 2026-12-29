@@ -173,6 +173,7 @@ private:
     /// Reads "word" wherever there is ink.
     struct Reader final : OcrEngine {
         QVector<VectorStroke> strokes;
+        bool broken = false;
         QString engineId() const override { return QStringLiteral("test"); }
         bool isAvailable() const override { return true; }
         QStringList availableLanguages() const override { return {}; }
@@ -184,7 +185,8 @@ private:
         void clearStrokes() override { strokes.clear(); }
         QVector<Result> analyze() override
         {
-            if (strokes.isEmpty()) return {};
+            if (broken) setFailure(QStringLiteral("broken"));
+            if (strokes.isEmpty() || broken) return {};
             Result result;
             result.text = QStringLiteral("word");
             result.boundingRect = strokes.first().boundingBox;
@@ -280,9 +282,13 @@ private:
 
     // ===== Handwriting =====
 
-    static void useReader(Ocr& ocr)
+    static void useReader(Ocr& ocr, bool broken = false)
     {
-        QMetaObject::invokeMethod(ocr.m_worker, [&] { ocr.m_worker->setEngine(std::make_unique<Reader>()); },
+        QMetaObject::invokeMethod(ocr.m_worker, [&] {
+                                      auto reader = std::make_unique<Reader>();
+                                      reader->broken = broken;
+                                      ocr.m_worker->setEngine(std::move(reader));
+                                  },
                                   Qt::BlockingQueuedConnection);
     }
 
@@ -304,6 +310,19 @@ private:
         check(QTest::qWaitFor([&] { return recognized(page) != nullptr; }), "read");
         check(told.size() >= 2 && !doc->modified, "and said so, without changing the notebook");
         check(!recognized(page)->visible, "not shown yet");
+        check(told.last().contains(QLatin1String("Show Recognized Text")), "but said where it is");
+
+        // An engine that fails says so, and what was read before stays
+        useReader(ocr, true);
+        for (const bool all : {false, true}) {
+            told.clear();
+            all ? ocr.readAll() : ocr.readPage();
+            check(QTest::qWaitFor([&] { return told.size() >= (all ? 3 : 2); })
+                      && told.last().contains(QLatin1String("broken")),
+                  "a failure is told");
+            check(recognized(page) && page->ocrTextBlocks.size() == 1, "and takes nothing away");
+        }
+        useReader(ocr);
         ocr.setTextShown(true);
         check(recognized(page)->visible && doc->ocrTextVisible() && doc->modified, "shown");
         const QColor light = recognized(page)->backgroundColor;

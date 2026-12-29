@@ -17,6 +17,7 @@
 #include "../core/ToolType.h"
 
 #include <QPointF>
+#include <QVector>
 
 class DocumentViewport;
 
@@ -57,6 +58,7 @@ private:
     void leave(QPointF velocity = QPointF());
     void pan(const FingersDown& now);
     void pinch(const FingersDown& now);
+    bool beginsToZoom(qreal distance, QPointF middle, qint64 stamp);
 
     DocumentViewport& m_host;
     TouchGestureMode m_mode = TouchGestureMode::Disabled;
@@ -69,15 +71,29 @@ private:
 
     // ----- Pinch -----
     int m_second = 0;
-    qreal m_startDistance = 0.0;
     qreal m_lastDistance = 0.0;
-    bool m_zooms = false;   ///< The fingers have moved apart or together enough
+    bool m_zooms = false;   ///< The user means to zoom: from then on until a finger lifts
     qreal m_scale = 1.0;    ///< Smoothed, from one event to the next
 
-    /// Two fingers that move the page never stay at the same distance. Only from
-    /// this part of the first distance on is it a zoom.
-    static constexpr qreal kZoomStarts = 0.1;
-    /// Smaller changes from event to event are jitter.
+    // Two fingers that move the page never stay at the same distance. It is a zoom if
+    // their distance changes by enough, and by more than the hand has moved. The numbers
+    // are from the recordings in tests/input.
+    struct TwoFingers {
+        qint64 stamp;
+        qreal distance;
+        QPointF middle;
+    };
+    /// As they landed; once the hand moves, the last kMovingMs
+    QVector<TwoFingers> m_pinchPath;
+    bool m_handMoves = false;
+    static constexpr qreal kZoomStarts = 0.1;        ///< Part of the distance, while the hand rests
+    static constexpr qreal kZoomStartsMoving = 0.15; ///< The same just after landing, and while it moves,
+    static constexpr qreal kZoomLeastMoving = 24.0;  ///< then at least this much, in pixels
+    static constexpr qreal kHandMoves = 30.0;        ///< Pixels from where they landed
+    static constexpr qint64 kMovingMs = 250;
+    /// The first positions of a finger can be off, above all at the edge of the screen.
+    static constexpr qint64 kLandingMs = 30;
+    /// Smaller changes are jitter, until they add up.
     static constexpr qreal kZoomJitter = 0.007;
     /// How much of a change shows at once: more is quicker but restless.
     static constexpr qreal kZoomSmoothing = 0.4;

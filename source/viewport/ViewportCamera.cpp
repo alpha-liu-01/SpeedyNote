@@ -925,11 +925,16 @@ void ViewportCamera::showGesture(const ViewGesture& gesture)
     if (!gesture.active() || gesture.startZoom <= 0 || gesture.targetZoom <= 0) {
         return;
     }
+    m_zoom = gesture.targetZoom;
+    m_pan = gesturePan(gesture);
+}
+
+QPointF ViewportCamera::gesturePan(const ViewGesture& gesture)
+{
     // The snapshot's origin is the start pan; find the pan that puts that
     // document point where the snapshot's corner is.
     const QPointF origin = gestureFrameRect(gesture, QSizeF()).topLeft();
-    m_zoom = gesture.targetZoom;
-    m_pan = gesture.startPan - origin / gesture.targetZoom;
+    return gesture.startPan - origin / gesture.targetZoom;
 }
 
 void ViewportCamera::applyGesture(const ViewGesture& gesture, qreal minZoom)

@@ -135,8 +135,12 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
         readNextPages();
     });
     connect(m_worker, &OcrWorker::error, this, [this](const QString& id, const QString& message) {
-        // Only what went wrong in the notebook the user is looking at
         const int separator = id.indexOf(QLatin1Char('|'));
+        if (m_run.waiting && !m_run.waitingForOther) {
+            ++m_run.failed;
+            m_run.failure = message;
+        }
+        // Only what went wrong in the notebook the user is looking at
         if (separator <= 0 || (notebook() && notebook()->sessionId() == id.left(separator))) {
             emit told(QCoreApplication::translate("MainWindow", "OCR error: %1").arg(message), 8000);
         }
@@ -510,8 +514,14 @@ void Ocr::readNextPages()
         });
         return;
     }
-    emit told(QCoreApplication::translate("MainWindow", "OCR complete: %1 pages scanned, %2 with text")
-                  .arg(m_run.read).arg(m_run.withText), 8000);
+    QString message = QCoreApplication::translate("MainWindow", "OCR complete: %1 pages scanned, %2 with text")
+                          .arg(m_run.read).arg(m_run.withText);
+    if (m_run.failed > 0) {
+        message = QCoreApplication::translate("MainWindow", "%1 pages could not be read: %2")
+                      .arg(m_run.failed).arg(m_run.failure)
+                  + QLatin1Char(' ') + message;
+    }
+    emit told(message, 15000);
 }
 
 // ===== What was read =====
@@ -555,7 +565,7 @@ void Ocr::pageRead(const QString& id, const QVector<OcrTextBlock>& blocks)
     for (const OcrTextBlock& block : blocks) {
         if (!isOcrBlockDismissed(block, page->suppressedStrokeIds, page->dismissedOcrBlockKeys)) {
             accepted.append(block);
-            words += block.text.isEmpty() ? 0 : 1;
+            words += int(block.text.split(QChar::Space, Qt::SkipEmptyParts).size());
         }
     }
     page->ocrTextBlocks = accepted;
@@ -576,7 +586,14 @@ void Ocr::pageRead(const QString& id, const QVector<OcrTextBlock>& blocks)
         }
     }
 
-    emit told(QCoreApplication::translate("MainWindow", "Done: %1 words").arg(words), 5000);
+    // Search finds it either way; on the page nothing changes while the text is hidden
+    QString message = words > 0 ? QCoreApplication::translate("MainWindow", "Done: %1 words").arg(words)
+                                : QCoreApplication::translate("MainWindow", "No text was recognized");
+    if (words > 0 && !doc->ocrTextVisible()) {
+        message += QStringLiteral(". ")
+                   + QCoreApplication::translate("MainWindow", "Search finds them, \"Show Recognized Text\" shows them.");
+    }
+    emit told(message, 10000);
     if (isTextShown()) {
         m_app->view()->update();
     }

@@ -189,7 +189,8 @@ Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI 
 ### Parallel track: OCR
 O1, O2 and O3 can land at any time. O4 (model choice) and O5 (the built-in engine on
 Android without Google services and on HarmonyOS) are planned after 2.0. Issue #380 (OCR
-does nothing in the Flatpak) is a bug and should not wait for them.
+does nothing in the Flatpak): the Flatpak reads and finds the text, but nobody is told. Failures are
+now reported and the confidence is right; the new UI (beta1) says what was found and shows it.
 
 ## 4. The 1.x branch and early fixes
 

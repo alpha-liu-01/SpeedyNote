@@ -6,8 +6,9 @@
 //
 //   speedynote --test-app-window        (as --test-quick-host)
 //
-// SN_TEST_PICTURES=<folder>: pictures of the launcher, the notebook and a sheet in
-// every style, light and dark, wide and narrow.
+// SN_TEST_PICTURES=<folder>: only pictures of every page, menu and sheet: in every
+// style, light and dark, at the sizes of phones, tablets and a desktop, and with long
+// and with Chinese texts. Says which texts don't fit. SN_TEST_SIZE=<name>: one size.
 // SN_TEST_ROUNDS=<number>: instead, opens, uses and closes notebooks that often, and
 // says how much memory that takes. It shouldn't grow (Linux).
 // ============================================================================
@@ -29,6 +30,7 @@
 #include <QGlyphRun>
 #include <QRawFont>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <QTextLayout>
 
 class AppWindowTests {
@@ -54,13 +56,14 @@ public:
             Settings::set(Option::controlSize, QStringLiteral("dense"));
             if (const int rounds = qEnvironmentVariableIntValue("SN_TEST_ROUNDS"); rounds > 0) {
                 longUse(rounds);
+            } else if (qEnvironmentVariableIsSet("SN_TEST_PICTURES")) {
+                pictures();
             } else {
                 writing();
                 keys();
                 looks();
                 fonts();
                 questions();
-                pictures();
             }
             // Someone's own notebooks may be beside them
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
@@ -490,40 +493,176 @@ private:
         check(closed && stage.app.tabs().isEmpty(), "all closed");
     }
 
+    /// What the texts of the UI may be like in another language.
+    struct Stretched final : QTranslator {
+        bool chinese = false;
+        bool isEmpty() const override { return false; }
+        QString translate(const char* context, const char* source, const char*, int) const override
+        {
+            // Those that the canvas finds in Qt are not ours
+            if (!source || !*source || qstrncmp(context, "Q", 1) == 0) {
+                return {};
+            }
+            const QString text = QString::fromUtf8(source);
+            const QString more = chinese ? QStringLiteral("笔记本设置颜色") : QStringLiteral("ungen und so weiter");
+            return chinese ? more.left(qBound(2, int(text.size()) / 2, 7)) + (text.contains(QLatin1String("%1")) ? QStringLiteral("%1") : QString())
+                           : text + more.left(qMax(3, int(text.size()) * 2 / 5));
+        }
+    };
+
+    /// Texts that are cut off or stick out, and things too small for a finger.
+    static void lookOver(QQuickItem* item, const QRectF& room, bool touch, QSet<QString>& found, bool scrolls = false)
+    {
+        if (!item->isVisible() || item->opacity() < 0.05) {
+            return;
+        }
+        const QRectF place = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+        if (item->clip() && !room.intersects(place)) {
+            return;
+        }
+        const QRectF inside = item->clip() ? room.intersected(place) : room;
+        const QString text = item->property("text").toString();
+        if (item->inherits("QQuickText") && !text.isEmpty() && !scrolls && place.center().y() > room.bottom()) {
+            found.insert(QStringLiteral("out of reach: %1").arg(text));
+        }
+        if (item->inherits("QQuickText") && !text.isEmpty() && inside.intersects(place)) {
+            const qreal wanted = item->property("contentWidth").toReal();
+            if (item->property("truncated").toBool()) {
+                found.insert(QStringLiteral("cut off: %1").arg(text));
+            } else if (wanted > item->width() + 1.5 || place.right() > inside.right() + 1.5 || place.left() < inside.left() - 1.5) {
+                found.insert(QStringLiteral("sticks out: %1").arg(text));
+            }
+        }
+        if (touch && item->inherits("QQuickItem") && item->property("says").isValid() && item->property("size").isValid()
+            && qMax(item->width(), item->property("size").toReal()) < 44) {
+            found.insert(QStringLiteral("small (%1): %2").arg(item->width()).arg(item->property("says").toString()));
+        }
+        for (QQuickItem* child : item->childItems()) {
+            lookOver(child, inside, touch, found, scrolls || item->clip());
+        }
+    }
+
+    /// Every page, menu and sheet. SN_TEST_SIZE: one of the sizes only, so that several can run at once.
     static void pictures()
     {
         const QString out = qEnvironmentVariable("SN_TEST_PICTURES");
         if (out.isEmpty() || !QDir().mkpath(out)) {
             return;
         }
-        for (const QSize size : {QSize(1200, 800), QSize(400, 780)}) {
-            Stage stage(size);
-            const auto picture = [&](const char* what) {
-                stage.grab().save(QStringLiteral("%1/%2-%3-%4-%5.png").arg(out, size.width() > 600 ? QStringLiteral("wide") : QStringLiteral("narrow"),
-                    QLatin1String(what), Settings::get(Option::style), Settings::get(Option::look)));
-            };
-            const auto all = [&](const char* what) {
-                for (const char* style : {"adwaita", "material", "winui"}) {
-                    for (const char* look : {"light", "dark"}) {
-                        Settings::set(Option::style, QLatin1String(style));
-                        Settings::set(Option::look, QLatin1String(look));
-                        Q::pump(200);
-                        picture(what);
+        const struct { const char* name; QSize size; bool touch; } sizes[] = {
+            {"phone", {360, 800}, true}, {"phone-sideways", {800, 360}, true}, {"8inch", {600, 960}, true},
+            {"10inch", {1143, 686}, true}, {"desktop", {1600, 1000}, false}};
+        const QString only = qEnvironmentVariable("SN_TEST_SIZE");
+        for (const auto& kind : sizes) {
+            if (!only.isEmpty() && only != QLatin1String(kind.name)) {
+                continue;
+            }
+            QGuiApplication::styleHints()->setCursorFlashTime(0);  // else two pictures of the same differ
+            Settings::set(Option::controlSize, kind.touch ? QStringLiteral("touch") : QStringLiteral("dense"));
+            for (const char* words : {"plain", "long", "chinese"}) {
+                const bool plain = !qstrcmp(words, "plain");
+                Stretched other;
+                other.chinese = !qstrcmp(words, "chinese");
+                if (!plain) {
+                    QCoreApplication::installTranslator(&other);
+                }
+                scenes(out, QLatin1String(kind.name), kind.size, kind.touch, QLatin1String(words), plain);
+                QCoreApplication::removeTranslator(&other);
+            }
+        }
+        Settings::set(Option::controlSize, QStringLiteral("dense"));
+    }
+
+    static void scenes(const QString& out, const QString& kind, QSize size, bool touch, const QString& words, bool allLooks)
+    {
+        QTemporaryDir folder;
+        Settings::set(Option::look, QStringLiteral("light"));
+        Stage stage(size);
+        const QStringList names{QStringLiteral("Analysis II"), QStringLiteral("线性代数 第三章 特征值与特征向量"),
+                                QStringLiteral("Minutes of the meeting about the very long names that some people like"),
+                                QStringLiteral("مرحبا"), QStringLiteral("Physics")};
+        QSet<QString> told;
+        const auto all = [&](const char* what) {
+            for (const char* style : {"material", "winui", "adwaita"}) {
+                for (const char* look : {"light", "dark"}) {
+                    if (!allLooks && (qstrcmp(style, "material") || qstrcmp(look, "light"))) {
+                        continue;
+                    }
+                    Settings::set(Option::style, QLatin1String(style));
+                    Settings::set(Option::look, QLatin1String(look));
+                    Q::pump(120);
+                    stage.grab().save(QStringLiteral("%1/%2~%3~%4~%5~%6.png").arg(out, kind, QLatin1String(what), words,
+                                                                                QLatin1String(style), QLatin1String(look)));
+                    QSet<QString> found;
+                    lookOver(stage.app.root(), QRectF(QPointF(), QSizeF(size)), touch, found);
+                    for (const QString& one : std::as_const(found)) {
+                        const bool isName = std::any_of(names.begin(), names.end(), [&](const QString& name) { return one.endsWith(name); });
+                        if (!isName && !told.contains(one)) {  // names may be shortened
+                            told.insert(one);
+                            printf("  look: %s, %s, %s, %s: %s\n", qPrintable(kind), what, qPrintable(words), style, qPrintable(one));
+                        }
                     }
                 }
-            };
-            all("launcher");
-            stage.app.newNotebook(false);
-            Q::pump(500);
-            stage.app.findChild<QuickTools*>()->pick(QStringLiteral("pen"));
-            stage.write({size.width() * 0.4, 400.0}, {size.width() * 0.8, 450.0});
-            stage.click("tray", "pen");
+            }
+        };
+        const auto sheet = [&](const char* what, const QString& name, const QVariantMap& values = {}) {
+            stage.app.openSheet(name, values);
             Q::pump(400);
-            all("notebook");
-            stage.app.openSheet(QStringLiteral("look"));
-            Q::pump(400);
-            all("sheet");
+            all(what);
             stage.app.closeSheet();
+            Q::pump(320);
+        };
+        // Notebooks with names of all kinds
+        for (const QString& name : names) {
+            stage.app.newNotebook(name == QLatin1String("Physics"));
+            Q::pump(200);
+            stage.notebook()->name = name;
+            check(stage.app.documents().saveDocumentAs(stage.notebook(), folder.filePath(name.left(12) + QStringLiteral(".snb"))), "a notebook for the pictures");
         }
+        emit stage.app.tabsChanged();
+        auto* tools = stage.app.findChild<QuickTools*>();
+        stage.app.setTab(0);
+        tools->pick(QStringLiteral("pen"));
+        const QPointF from(size.width() * 0.4, size.height() * 0.5), to(size.width() * 0.8, size.height() * 0.56);
+        stage.write(from, to);
+        Q::pump(300);
+        all("notebook");
+        tools->pick(QStringLiteral("lasso"));
+        const QPointF corners[] = {from - QPointF(25, 30), {to.x() + 25, from.y() - 30}, to + QPointF(25, 30), {from.x() - 25, to.y() + 30}, from - QPointF(25, 30)};
+        Q::pen(stage, QEvent::TabletPress, corners[0]);
+        for (int side = 0; side < 4; ++side) {
+            for (int i = 1; i <= 6; ++i) {
+                Q::pen(stage, QEvent::TabletMove, corners[side] + (corners[side + 1] - corners[side]) * i / 6.0);
+            }
+        }
+        Q::pen(stage, QEvent::TabletRelease, corners[4]);
+        Q::pump(300);
+        check(!stage.app.selection().isEmpty(), "something is selected for the pictures");
+        all("notebook-selection");
+        stage.app.clearSelection();
+        tools->pick(QStringLiteral("pen"));
+        stage.click("tray", "pen");  // the tool in use opens its colours
+        check(Q::Stage::find(stage.app.root(), QLatin1String("tray"))->property("opened").toBool(), "the pen's colours for the pictures");
+        Q::pump(300);
+        all("notebook-pen");
+        sheet("sheet-look", QStringLiteral("look"));
+        sheet("sheet-color", QStringLiteral("color"), {{QStringLiteral("index"), 0}});
+        sheet("sheet-width", QStringLiteral("width"), {{QStringLiteral("index"), 0}});
+        sheet("sheet-text", QStringLiteral("text"), {{QStringLiteral("title"), QStringLiteral("Name of the notebook")}});
+        sheet("sheet-question", QStringLiteral("question"),
+              {{QStringLiteral("title"), QStringLiteral("Save changes to \u201cMinutes of the meeting about the very long names\u201d?")},
+               {QStringLiteral("text"), QStringLiteral("The notebook has changes that are not saved. If you close it without saving, they are lost.")},
+               {QStringLiteral("buttons"), QStringList{QStringLiteral("Save"), QStringLiteral("Close without saving"), QStringLiteral("Cancel")}}});
+        stage.app.showLauncher();
+        Q::pump(500);
+        all("launcher");
+        stage.app.setPanel(QStringLiteral("new"));
+        Q::pump(250);
+        all("launcher-new");
+        stage.app.setPanel({});
+        Q::pump(250);
+        check(stage.click("books", "more"), "a notebook's menu for the pictures");
+        Q::pump(250);
+        all("launcher-book");
     }
 };

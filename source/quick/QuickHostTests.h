@@ -20,6 +20,7 @@
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
+#include "../objects/LinkObject.h"
 #include "../viewport/CanvasWidget.h"
 #include "../viewport/gpu/GpuGoldenCompare.h"
 
@@ -64,6 +65,7 @@ public:
         testMouse();
         testPen();
         testFingers();
+        testSigns();
         testMenus();
         testTextEditor();
         testAnimations();
@@ -724,6 +726,104 @@ private:
         fingers(stage, QEvent::TouchBegin, {{1, P::Pressed, {250, 530}}});
         fingers(stage, QEvent::TouchEnd, {{1, P::Released, {250, 530}}});
         check(taps() == 4, "and leaves nothing behind");
+    }
+
+    /// What QML puts on a page, like the card of a note, goes with it in every frame.
+    static void testSigns()
+    {
+        printf(" signs on the page\n");
+        using P = QEventPoint;
+        const QRectF at(200, 260, 150, 40);
+        for (const char* renderer : {"gpu", "cpu"}) {
+            qputenv("SPEEDYNOTE_RENDERER", renderer);
+            const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("Signs"));
+            while (doc->pageCount() < 6) {
+                doc->addPage();
+            }
+            auto mark = std::make_unique<LinkObject>();
+            mark->setRegionFromPageRects({at});
+            mark->region.color = QColor(255, 0, 0);
+            mark->region.style = HighlightRegion::Style::Cover;
+            doc->page(1)->addObject(std::move(mark));
+            Stage stage(R"(
+                CanvasView {
+                    id: canvas; objectName: "a"
+                    Rectangle {
+                        objectName: "sign"; color: "#00a000"
+                        readonly property point at: { canvas.shownPan; return canvas.onPage(1, 200, 260) }
+                        x: at.x - 2; y: at.y - 2; width: 150 * canvas.shownZoom + 4; height: 40 * canvas.shownZoom + 4
+                    }
+                })");
+            CanvasItem* a = stage.canvas("a");
+            DocumentViewport& view = a->viewport();
+            const QRectF page = [&] { show(a, doc.get()); return view.pageRect(1); }();
+            view.setPanOffset(page.topLeft() + QPointF(-60, 0));
+            view.setTouchGestureMode(TouchGestureMode::Full);
+            pump(1100);
+
+            QQuickItem* sign = stage.item("sign");
+            int frames = 0, moved = 0;
+            qreal off = 0.0;
+            QPointF last = sign->position();
+            const auto connection = QObject::connect(stage.content(), &QQuickWindow::afterRendering, [&] {
+                const QPointF shown = view.shownView().map(view.pageRect(1).topLeft() + at.topLeft());
+                off = qMax(off, QLineF(sign->position() + QPointF(2, 2), shown).length());
+                ++frames;
+                moved += sign->position() != last;
+                last = sign->position();
+            });
+            const auto report = [&](const char* what) {
+                check(moved >= 5 && off < 0.01, what);
+                if (moved < 5 || off >= 0.01) {
+                    printf("       %s: moved in %d of %d frames, off by up to %.2f\n", renderer, moved, frames, off);
+                }
+                frames = moved = 0;
+                off = 0.0;
+            };
+            /// Nothing of the mark is seen beside the sign that covers it
+            const auto covered = [&] {
+                const QImage all = stage.grab(a).convertToFormat(QImage::Format_RGB32);
+                int red = 0, green = 0;
+                for (int y = 0; y < all.height(); ++y) {
+                    for (int x = 0; x < all.width(); ++x) {
+                        const QRgb c = all.pixel(x, y);
+                        red += qRed(c) > 200 && qGreen(c) < 100;
+                        green += qGreen(c) > 120 && qRed(c) < 60;
+                    }
+                }
+                return red == 0 && green > 1000;
+            };
+            const QPointF pan = view.panOffset();
+            fingers(stage, QEvent::TouchBegin, {{1, P::Pressed, {400, 200}}});
+            for (int i = 1; i <= 15; ++i) {
+                fingers(stage, QEvent::TouchUpdate, {{1, P::Updated, {400, 200.0 + 8 * i}}});
+            }
+            report("a sign moves along with the finger");
+            check(view.panOffset() == pan && covered(), "and lies where the page is painted");
+            for (int i = 1; i <= 6; ++i) {
+                fingers(stage, QEvent::TouchUpdate, {{1, P::Updated, {400, 320.0 - 25 * i}}});
+            }
+            frames = moved = 0;
+            fingers(stage, QEvent::TouchEnd, {{1, P::Released, {400, 170}}});
+            pump(250);
+            report("also when the page goes on by itself");
+            pump(1500);
+            frames = moved = 0;
+            off = 0.0;
+
+            view.setPanOffset(pan);
+            pump();
+            fingers(stage, QEvent::TouchBegin, {{1, P::Pressed, {300, 300}}, {2, P::Pressed, {400, 300}}});
+            for (int i = 1; i <= 15; ++i) {
+                fingers(stage, QEvent::TouchUpdate, {{1, P::Updated, {300.0 - 5 * i, 300}}, {2, P::Updated, {400.0 + 5 * i, 300}}});
+            }
+            report("and while two fingers zoom");
+            check(sign->width() > 150 * 0.8 * 1.3 && covered(), "it grows with the page");
+            fingers(stage, QEvent::TouchEnd, {{1, P::Released, {225, 300}}, {2, P::Released, {475, 300}}});
+            pump(300);
+            QObject::disconnect(connection);
+            check(covered(), "and is still there afterwards");
+        }
     }
 
     static void testMenus()

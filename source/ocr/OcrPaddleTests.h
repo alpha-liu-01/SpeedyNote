@@ -129,6 +129,15 @@ inline bool runAllTests()
              << "| char boxes:" << rec.charBoxesImage.size();
 
     bool ok = !rec.text.isEmpty();
+    qDebug() << "Confidence:" << rec.confidence;
+    if (rec.confidence < 0.8f || rec.confidence > 1.0f) {
+        ok = false;
+        qDebug() << "FAIL: printed text must be read with confidence.";
+    }
+    if (const QString failure = engine.takeFailure(); !failure.isEmpty()) {
+        ok = false;
+        qDebug() << "FAIL:" << failure;
+    }
     if (!ok)
         qDebug() << "FAIL: PaddleOCR returned empty text for printed input.";
 

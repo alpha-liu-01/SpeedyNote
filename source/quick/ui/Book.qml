@@ -40,6 +40,7 @@ Item {
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: book.ask() }
     Item {                              // plainer than an IconButton: there are many
         id: more
+        objectName: "more"
         x: parent.width - 48; y: tile.y + tile.height + 6; width: 44; height: 44
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("More")

@@ -36,6 +36,7 @@ public:
             {"Android: a finger that lands during an event", testSameFingers},
             {"iOS: the second finger begins anew", testIos},
             {"one finger lifts as another lands: the page stays", testChange},
+            {"two fingers: moving the page is no zoom", testTwoFingers},
             {"Android: its positions include the status bar", testStatusBar},
             {"iOS: three fingers of which Qt knows one", testThree},
             {"a palm while the pen writes", testPalm},
@@ -387,6 +388,53 @@ private:
         check(zoomOf(two) == r.startZoom && panOf(two) == r.startPan, "two of three: it stays as well");
     }
 
+    /// Two fingers, an event every 10 ms: at each one the middle and the distance between them.
+    static InputRecording twoFingers(int events, const std::function<QPair<QPointF, qreal>(int)>& at)
+    {
+        InputRecording r = empty(Platform::Other);
+        for (int i = 0; i < events; ++i) {
+            const auto [middle, distance] = at(i);
+            const auto state = i == 0 ? TouchFrame::Pressed : TouchFrame::Updated;
+            const QPointF half(distance / 2, 0);
+            r.steps << touch(i * 10, i == 0 ? TouchFrame::Begin : TouchFrame::Update,
+                             {{1, state, middle - half}, {2, state, middle + half}});
+        }
+        return InputPlayer::play(r);
+    }
+    static void testTwoFingers()
+    {
+        // The hand wanders about, and the fingers come and go by a third meanwhile
+        const auto wander = [](int i) {
+            return QPair(QPointF(400 + 250 * std::sin(i / 20.0), 300 + 120 * std::sin(i / 13.0)),
+                         110.0 + 25 * std::sin(i / 35.0));
+        };
+        check(zoomOf(twoFingers(400, wander)) == 1.0, "moving, for long and in all directions");
+        // Slowly, so that nothing is quick enough to be clear
+        const auto slowly = [](int i) { return QPair(QPointF(200 + i, 300), 110.0 + 0.1 * i); };
+        check(zoomOf(twoFingers(400, slowly)) == 1.0, "slowly");
+
+        const auto apart = [](int i) { return QPair(QPointF(400, 300), 110.0 + 3 * i); };
+        const qreal zoomed = zoomOf(twoFingers(60, apart));
+        check(zoomed > 2.0, QStringLiteral("fingers that spread zoom: %1").arg(zoomed));
+        const auto oneRests = [](int i) { return QPair(QPointF(400 + 1.5 * i, 300), 110.0 + 3 * i); };
+        check(zoomOf(twoFingers(60, oneRests)) > 2.0, "also if one of them rests");
+        const auto together = [](int i) { return QPair(QPointF(400, 300), 350.0 - 3 * i); };
+        check(zoomOf(twoFingers(80, together)) < 0.5, "and together");
+        const auto bitByBit = [](int i) { return QPair(QPointF(400, 300), 110.0 + 0.2 * i); };
+        check(zoomOf(twoFingers(300, bitByBit)) > 1.2, "however slowly");
+
+        const auto thenZoom = [&](int i) {
+            const auto [middle, distance] = wander(std::min(i, 100));
+            return QPair(middle, distance + 3 * std::max(0, i - 100));
+        };
+        check(zoomOf(twoFingers(100, thenZoom)) == 1.0, "first moving");
+        check(zoomOf(twoFingers(160, thenZoom)) > 1.8, "then zooming, without lifting them");
+
+        // A finger that lands at the edge is somewhere else at first
+        const auto landing = [](int i) { return QPair(QPointF(400 + 5 * i, 300), i == 0 ? 102.0 : 115.0); };
+        check(zoomOf(twoFingers(60, landing)) == 1.0, "the first position doesn't count");
+    }
+
     static void testStatusBar()
     {
         InputRecording r = empty(Platform::Android);
@@ -531,6 +579,9 @@ private:
             }
             const InputPlayer::Comparison c = InputPlayer::compare(r, InputPlayer::play(r));
             check(c.same(), name + QLatin1String(": ") + c.summary());
+            if (it.fileName() == QLatin1String("04-two-fingers.input")) {
+                check(zoomOf(r) == r.startZoom, name + QLatin1String(": was only to move the page"));
+            }
         }
         qDebug().noquote() << QStringLiteral("    %1 recordings").arg(count);
 #endif

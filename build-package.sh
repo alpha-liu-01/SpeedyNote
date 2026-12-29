@@ -252,45 +252,45 @@ get_dependencies() {
             ;;
         rpm)
             # mupdf-libs provides libmupdf.so for dynamic linking
-            echo "qt6-qtbase, mupdf-libs"
+            echo "qt6-qtbase, qt6-qtdeclarative, mupdf-libs"
             ;;
         arch)
             # mupdf provides libmupdf.so
-            echo "qt6-base, mupdf"
+            echo "qt6-base, qt6-declarative, mupdf"
             ;;
         apk)
             # Space-separated (Alpine APKBUILD format, no commas)
-            echo "qt6-qtbase qt6-qttools mupdf-libs"
+            echo "qt6-qtbase qt6-qttools qt6-qtdeclarative mupdf-libs"
             ;;
     esac
 }
 
 # Function to get build dependencies for each distribution
 # As of v1.2.1, SpeedyNote uses MuPDF exclusively (Poppler removed)
-# Qt ShaderTools and Qt's private headers are for the GPU canvas (Qt 6.9 or newer)
+# Qt ShaderTools, Qt Declarative and Qt's private headers are for the GPU canvas and the new UI (Qt 6.9 or newer)
 get_build_dependencies() {
     local format=$1
     case $format in
         deb)
             # MuPDF for PDF rendering and export (static linking, needs dev packages for build)
             # jbig2dec, gumbo, mujs are MuPDF's optional dependencies that it was compiled with
-            echo "cmake, make, pkg-config, qt6-base-dev, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, qt6-tools-dev, qt6-svg-dev, qt6-shadertools-dev, qt6-base-private-dev, libmupdf-dev, libharfbuzz-dev, libfreetype-dev, libjpeg-dev, libopenjp2-7-dev, libjbig2dec0-dev, libgumbo-dev, libmujs-dev"
+            echo "cmake, make, pkg-config, qt6-base-dev, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, qt6-tools-dev, qt6-svg-dev, qt6-shadertools-dev, qt6-base-private-dev, qt6-declarative-dev, qt6-declarative-private-dev, libmupdf-dev, libharfbuzz-dev, libfreetype-dev, libjpeg-dev, libopenjp2-7-dev, libjbig2dec0-dev, libgumbo-dev, libmujs-dev"
             ;;
         rpm)
             # MuPDF for PDF rendering and export (static linking, needs devel packages for build)
             # jbig2dec, gumbo-parser, mujs are MuPDF's optional dependencies
             # patchelf: clean the binary RUNPATH to $ORIGIN/../lib for the bundled ONNX Runtime
-            echo "cmake, make, pkgconf, qt6-qtbase-devel, qt6-qttools-devel, qt6-qtsvg-devel, qt6-qtshadertools-devel, qt6-qtbase-private-devel, mupdf-devel, harfbuzz-devel, freetype-devel, libjpeg-turbo-devel, openjpeg2-devel, jbig2dec-devel, gumbo-parser-devel, mujs-devel, patchelf"
+            echo "cmake, make, pkgconf, qt6-qtbase-devel, qt6-qttools-devel, qt6-qtsvg-devel, qt6-qtshadertools-devel, qt6-qtbase-private-devel, qt6-qtdeclarative-devel, mupdf-devel, harfbuzz-devel, freetype-devel, libjpeg-turbo-devel, openjpeg2-devel, jbig2dec-devel, gumbo-parser-devel, mujs-devel, patchelf"
             ;;
         arch)
             # MuPDF for PDF rendering and export (static linking)
             # jbig2dec, gumbo-parser, mujs are MuPDF's optional dependencies
-            echo "cmake, make, pkgconf, qt6-base, qt6-tools, qt6-svg, qt6-shadertools, mupdf, harfbuzz, freetype2, libjpeg-turbo, openjpeg2, jbig2dec, gumbo-parser, mujs"
+            echo "cmake, make, pkgconf, qt6-base, qt6-tools, qt6-svg, qt6-shadertools, qt6-declarative, mupdf, harfbuzz, freetype2, libjpeg-turbo, openjpeg2, jbig2dec, gumbo-parser, mujs"
             ;;
         apk)
             # MuPDF for PDF rendering and export (static linking, needs dev packages for build)
             # jbig2dec, gumbo, mujs are MuPDF's optional dependencies
-            echo "cmake, make, pkgconf, qt6-qtbase-dev, qt6-qttools-dev, qt6-qtsvg-dev, qt6-qtshadertools-dev, qt6-qtbase-private-dev, mupdf-dev, harfbuzz-dev, freetype-dev, libjpeg-turbo-dev, openjpeg-dev, jbig2dec-dev, gumbo-parser-dev, mujs-dev"
+            echo "cmake, make, pkgconf, qt6-qtbase-dev, qt6-qttools-dev, qt6-qtsvg-dev, qt6-qtshadertools-dev, qt6-qtbase-private-dev, qt6-qtdeclarative-dev, mupdf-dev, harfbuzz-dev, freetype-dev, libjpeg-turbo-dev, openjpeg-dev, jbig2dec-dev, gumbo-parser-dev, mujs-dev"
             ;;
     esac
 }

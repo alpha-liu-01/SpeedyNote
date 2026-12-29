@@ -52,6 +52,7 @@ private:
     QLabel* m_title;
     QLabel* m_text;
     QLabel* m_count;
+    QPushButton* m_twoFingers;  ///< Only while choosing
     QPushButton* m_first;   ///< Touchscreen, later: Again
     QPushButton* m_second;  ///< Touchpad, later: Skip
     QPushButton* m_next;

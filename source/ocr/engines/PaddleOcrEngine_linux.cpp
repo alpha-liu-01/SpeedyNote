@@ -19,6 +19,7 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -172,6 +173,25 @@ QByteArray blockingHttpGet(const QString& url, int timeoutMs, bool* ok)
     if (ok)
         *ok = success;
     return payload;
+}
+
+// How sure the model is of its best class. PP-OCRv5 ends in a softmax, so the
+// value already is the probability; another softmax would make 0.99 to 0.005. For
+// a model without one it is done here.
+double probabilityOf(const float* values, int count, float best)
+{
+    double sum = 0.0;
+    bool negative = false;
+    for (int c = 0; c < count; ++c) {
+        sum += values[c];
+        negative = negative || values[c] < 0.0f;
+    }
+    if (!negative && std::abs(sum - 1.0) < 0.01)
+        return best;
+    double denom = 0.0;  // shifted by the best one, against overflow
+    for (int c = 0; c < count; ++c)
+        denom += std::exp(static_cast<double>(values[c] - best));
+    return 1.0 / denom;
 }
 
 // Build the PaddleOCR CTC label table from a model's "character" metadata.
@@ -383,7 +403,7 @@ void PaddleOcrEngine::setLanguage(const QString& recognizerName)
 
 PaddleOcrEngine::Model* PaddleOcrEngine::modelForLanguage(const QString& languageTag)
 {
-    QString file = modelFileForLanguage(languageTag);
+    const QString file = modelFileForLanguage(languageTag);
 
     // Cache hit: avoid all filesystem / network I/O on the hot path.
     auto it = m_models.find(file);
@@ -391,26 +411,21 @@ PaddleOcrEngine::Model* PaddleOcrEngine::modelForLanguage(const QString& languag
         return it->second.get();
 
     QString path = findModelFile(file);
-    if (path.isEmpty() && !m_downloadFailed.contains(file)) {
+    if (path.isEmpty() && m_downloadFailed.value(file, QDeadlineTimer()).hasExpired()) {
         // Not present locally -> try an on-demand download into the writable dir.
-        // A failure is remembered for the rest of the session so a multi-line
-        // page (or repeated scans) doesn't re-hit the network for every line;
-        // the cache is cleared in setLanguage() when the language actually
-        // changes, which gives the user a way to retry.
+        // A failure is remembered for a minute, so that a whole notebook doesn't
+        // wait for the network once per page.
         if (ensureModelDownloaded(file))
             path = findModelFile(file);
         else
-            m_downloadFailed.insert(file);
+            m_downloadFailed.insert(file, QDeadlineTimer(60000));
     }
     if (path.isEmpty()) {
-        // Fall back to the mandatory default (latin) model.
-        file = QStringLiteral("latin_rec.onnx");
-        auto lit = m_models.find(file);
-        if (lit != m_models.end())
-            return lit->second.get();
-        path = findModelFile(file);
-        if (path.isEmpty())
-            return nullptr;
+        // No falling back to Latin: that would only make nonsense of another script
+        setFailure(file == QLatin1String("latin_rec.onnx")
+                       ? QObject::tr("The files for text recognition are missing.")
+                       : QObject::tr("The files for this language could not be downloaded."));
+        return nullptr;
     }
 
     try {
@@ -436,15 +451,16 @@ PaddleOcrEngine::Model* PaddleOcrEngine::modelForLanguage(const QString& languag
             model->recHeight = static_cast<int>(inShape[2]);
 
         model->charTable = buildCharTable(model->session);
-        if (model->charTable.isEmpty())
-            return nullptr; // can't decode without a dictionary
+        if (model->charTable.isEmpty()) {
+            setFailure(QObject::tr("%1 can't be used: it has no list of characters.").arg(file));
+            return nullptr;
+        }
 
         Model* raw = model.get();
         m_models[file] = std::move(model);
         return raw;
-    } catch (const Ort::Exception&) {
-        return nullptr;
-    } catch (...) {
+    } catch (const std::exception& e) {
+        setFailure(QObject::tr("%1 can't be loaded: %2").arg(file, QString::fromUtf8(e.what())));
         return nullptr;
     }
 }
@@ -504,22 +520,20 @@ PaddleOcrEngine::recognizeImage(const QImage& strip, const QString& languageTag)
         const char* outNames[] = {model->outputName.c_str()};
         outputs = model->session.Run(Ort::RunOptions{nullptr},
                                      inNames, &inputTensor, 1, outNames, 1);
-    } catch (const Ort::Exception&) {
-        return out;
-    } catch (...) {
+    } catch (const std::exception& e) {
+        setFailure(QString::fromUtf8(e.what()));
         return out;
     }
 
-    if (outputs.empty())
+    const std::vector<int64_t> oShape = outputs.empty()
+        ? std::vector<int64_t>()
+        : outputs[0].GetTensorTypeAndShapeInfo().GetShape();
+    if (oShape.size() != 3 || oShape[1] <= 0 || oShape[2] <= 0) {  // expect [1, T, C]
+        setFailure(QObject::tr("The recognition gave an unexpected answer."));
         return out;
-    const std::vector<int64_t> oShape =
-        outputs[0].GetTensorTypeAndShapeInfo().GetShape();
-    if (oShape.size() != 3)
-        return out; // expect [1, T, C]
+    }
     const int T = static_cast<int>(oShape[1]);
     const int C = static_cast<int>(oShape[2]);
-    if (T <= 0 || C <= 0)
-        return out;
     const float* logits = outputs[0].GetTensorData<float>();
 
     // --- 3. Greedy CTC decode + per-char column. ----------------------------
@@ -550,15 +564,8 @@ PaddleOcrEngine::recognizeImage(const QImage& strip, const QString& languageTag)
             if (!ch.isEmpty()) {
                 emits.push_back({ch, t});
 
-                // Softmax of the winner, shifted by the max (which is bestVal)
-                // for stability: p_best = 1 / sum(exp(p[c] - bestVal)).
-                double denom = 0.0;
-                for (int c = 0; c < C; ++c)
-                    denom += std::exp(static_cast<double>(p[c] - bestVal));
-                if (denom > 0.0) {
-                    probSum += 1.0 / denom;
-                    probCount += 1;
-                }
+                probSum += probabilityOf(p, C, bestVal);
+                probCount += 1;
             }
         }
         prevRaw = best;

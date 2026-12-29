@@ -398,6 +398,21 @@ public:
      * @return Pan offset in document coordinates.
      */
     QPointF panOffset() const { return m_camera.pan(); }
+
+    /// What is on the screen. While a gesture runs, that is not the camera's view:
+    /// zoomLevel() and panOffset(), and their signals, only follow when it ends.
+    struct ShownView {
+        qreal zoom = 1.0;
+        QPointF pan;
+        bool operator==(const ShownView& o) const { return zoom == o.zoom && pan == o.pan; }
+        /// Where @p point of the document is, in viewport coordinates.
+        QPointF map(const QPointF& point) const { return (point - pan) * zoom; }
+    };
+    ShownView shownView() const;
+    /// For what lies on the canvas and has to move along: a page that moves by itself
+    /// takes this frame's step now, not when it is painted. shownView() is then what
+    /// the frame will show.
+    void beginFrame();
     
     /**
      * @brief Get the index of the "current" page (most visible or centered).
@@ -2503,6 +2518,7 @@ private:
     qreal m_coastFrameMs = 0.0;            ///< CPU canvas: when the next frame is due
     QTimer* m_coastTimer = nullptr;        ///< CPU canvas: Qt doesn't pace its frames
     /// Move the pan to where the page is now. Before a frame is drawn, not within.
+    bool m_coasted = false;                ///< Already did for this frame, see beginFrame()
     void coast();
     /// After a frame: ask for the next one, or end the gesture.
     void coastOn();

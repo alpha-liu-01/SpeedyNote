@@ -2074,7 +2074,9 @@ void DocumentViewport::createCanvasSurface()
             std::abort();
         }
 #endif
-        coast();
+        if (!std::exchange(m_coasted, false)) {
+            coast();
+        }
         renderFrame(m_surface->renderer(), target, rect());
         coastOn();
     };
@@ -3230,6 +3232,23 @@ void DocumentViewport::coast()
     }
     m_coastMs = now;
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
+}
+
+DocumentViewport::ShownView DocumentViewport::shownView() const
+{
+    const ViewGesture& gesture = m_gesture.view;
+    if (!m_gesture.isActive() || gesture.startZoom <= 0 || gesture.targetZoom <= 0) {
+        return {m_camera.zoom(), m_camera.pan()};
+    }
+    return {gesture.targetZoom, ViewportCamera::gesturePan(gesture)};
+}
+
+void DocumentViewport::beginFrame()
+{
+    if (m_surface) {  // without, m_coastTimer moves it between the frames
+        coast();
+        m_coasted = true;
+    }
 }
 
 void DocumentViewport::coastOn()

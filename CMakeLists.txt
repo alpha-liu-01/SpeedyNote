@@ -986,13 +986,15 @@ else()
     message(STATUS "GPU canvas: OFF (SPEEDYNOTE_GPU_CANVAS=${SPEEDYNOTE_GPU_CANVAS})")
 endif()
 
-# The canvas in Qt Quick (alpha3), source/quick/. The app has no UI for it before
-# beta1, so until then AUTO builds it for tests and benchmarks only.
-set(SPEEDYNOTE_QUICK AUTO CACHE STRING "Build the canvas for Qt Quick (AUTO, ON, OFF)")
+# The new UI (beta1) and its canvas, in Qt Quick: source/quick/. AUTO builds it when Qt
+# has what it needs. Not on macOS, iPadOS and HarmonyOS until it can be used there; tests
+# and benchmarks have it.
+set(SPEEDYNOTE_QUICK AUTO CACHE STRING "Build the new UI (AUTO, ON, OFF)")
 set_property(CACHE SPEEDYNOTE_QUICK PROPERTY STRINGS AUTO ON OFF)
 set(SN_QUICK FALSE)
 if(SPEEDYNOTE_QUICK AND SN_GPU_CANVAS
-   AND (NOT SPEEDYNOTE_QUICK STREQUAL "AUTO" OR ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK))
+   AND (NOT SPEEDYNOTE_QUICK STREQUAL "AUTO" OR ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK
+        OR NOT (APPLE OR OHOS)))
     find_package(Qt6 QUIET COMPONENTS Quick QuickPrivate Qml)
     if(TARGET Qt6::QuickPrivate AND TARGET Qt6::Qml)
         set(SN_QUICK TRUE)
@@ -1001,7 +1003,7 @@ endif()
 if(NOT SN_QUICK AND SPEEDYNOTE_QUICK AND NOT SPEEDYNOTE_QUICK STREQUAL "AUTO")
     message(FATAL_ERROR "SPEEDYNOTE_QUICK=ON needs the GPU canvas and Qt Quick with its private headers")
 endif()
-message(STATUS "Canvas for Qt Quick: ${SN_QUICK}")
+message(STATUS "New UI (Qt Quick): ${SN_QUICK}")
 
 # ============================================================================
 # Source Files

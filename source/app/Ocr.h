@@ -123,6 +123,8 @@ private:
         QVector<Document::TileCoord> tiles;  ///< Still to be read
         int read = 0;
         int withText = 0;
+        int failed = 0;
+        QString failure;                     ///< The last one
         bool waiting = false;                ///< For the engine
         bool waitingForOther = false;        ///< With pages of the run before this one
     } m_run;

@@ -31,6 +31,10 @@ class CanvasItem : public QQuickItem, public CanvasHost {
     Q_OBJECT
     /// Pen or mouse is down on it.
     Q_PROPERTY(bool writing READ isWriting NOTIFY writingChanged)
+    /// What this frame shows, also while a finger moves the page. An item that belongs
+    /// to a place on it: `{ canvas.shownPan; return canvas.onPage(page, x, y) }`.
+    Q_PROPERTY(qreal shownZoom READ shownZoom NOTIFY shownMoved)
+    Q_PROPERTY(QPointF shownPan READ shownPan NOTIFY shownMoved)
 
 public:
     explicit CanvasItem(QQuickItem* parent = nullptr);
@@ -44,6 +48,11 @@ public:
     bool isWriting() const { return m_writing; }
     /// QuickInput says so.
     void setWriting(bool writing);
+
+    qreal shownZoom() const { return m_shownZoom; }
+    QPointF shownPan() const { return m_shownPan; }
+    /// Where a point of a page is now, on this item.
+    Q_INVOKABLE QPointF onPage(int page, qreal x, qreal y) const;
 
     // The answers to menuRequested() and textRequested(). -1: none was chosen.
     Q_INVOKABLE void chooseFromMenu(int index);
@@ -87,6 +96,8 @@ signals:
     /// Finger, pen or mouse went down on it: menus should close.
     void pressed();
     void writingChanged();
+    /// Once per frame at most, and before the items are placed for it.
+    void shownMoved();
     /// The pen is over it, but not down. @p at: in the window.
     void penHovers(const QPointF& at);
     /// @p entries: maps with text (empty: a line) and enabled. @p at: on the canvas.
@@ -113,6 +124,7 @@ private:
 
     void enterWindow(QQuickWindow* window);
     void updateShown();
+    void followView();
     void tell(QEvent::Type type);
     void paintSoon();
     bool paintPicture();
@@ -123,6 +135,9 @@ private:
     QPointer<QQuickWindow> m_window;
     bool m_shown = false;
     bool m_writing = false;
+    qreal m_shownZoom = 1.0;
+    QPointF m_shownPan;
+    QRectF m_shownPage;                 ///< The current page: its place can change, too
     QColor m_color{64, 64, 64};
     Surface* m_surface = nullptr;       ///< Belongs to the viewport
     std::unique_ptr<Editor> m_editor;

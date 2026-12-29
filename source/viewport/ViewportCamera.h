@@ -293,6 +293,8 @@ public:
     /// same view as the snapshot in gestureFrameRect(), for renderers that
     /// redraw every gesture frame.
     void showGesture(const ViewGesture& gesture);
+    /// The pan of that view; its zoom is the gesture's targetZoom.
+    static QPointF gesturePan(const ViewGesture& gesture);
     /**
      * @brief Applies a finished gesture and clamps the pan.
      *

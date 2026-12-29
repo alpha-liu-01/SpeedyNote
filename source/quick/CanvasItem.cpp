@@ -505,6 +505,8 @@ void CanvasItem::enterWindow(QQuickWindow* window)
             window->setColor(m_color);
         }
         connect(window, &QWindow::visibleChanged, this, &CanvasItem::updateShown);
+        // After the fingers' movements were handled, before the items are drawn
+        connect(window, &QQuickWindow::afterAnimating, this, &CanvasItem::followView);
         connect(window, &QWindow::screenChanged, this, [this] { tell(QEvent::ScreenChangeInternal); });
     }
     updateShown();
@@ -525,6 +527,29 @@ void CanvasItem::updateShown()
         QHideEvent event;
         m_viewport->hostEvent(&event);
     }
+}
+
+void CanvasItem::followView()
+{
+    if (!m_shown || !m_viewport) {
+        return;
+    }
+    m_viewport->beginFrame();
+    const DocumentViewport::ShownView view = m_viewport->shownView();
+    const QRectF page = m_viewport->pageRect(m_viewport->currentPageIndex());
+    if (view == DocumentViewport::ShownView{m_shownZoom, m_shownPan} && page == m_shownPage) {
+        return;
+    }
+    m_shownZoom = view.zoom;
+    m_shownPan = view.pan;
+    m_shownPage = page;
+    emit shownMoved();
+}
+
+QPointF CanvasItem::onPage(int page, qreal x, qreal y) const
+{
+    const DocumentViewport::ShownView view{m_shownZoom, m_shownPan};
+    return m_viewport ? view.map(m_viewport->pageRect(page).topLeft() + QPointF(x, y)) : QPointF();
 }
 
 void CanvasItem::itemChange(ItemChange change, const ItemChangeData& value)

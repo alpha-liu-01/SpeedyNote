@@ -50,6 +50,11 @@ Item {
                 onActiveChanged: if (!active) { if (host.pulled > 80) App.closeSheet(); host.pulled = 0 }
             }
         }
-        Loader { id: inside; x: 20; y: 28; width: parent.width - 40; enabled: host.open; onLoaded: item.values = host.values }
+        Flickable {                     // for windows lower than what is in it, such as a phone held sideways
+            x: 20; y: 28; width: parent.width - 40; height: body.tall - 28 - App.insetBottom
+            contentHeight: inside.height + 16; interactive: contentHeight > height + 1; clip: interactive
+            boundsBehavior: Flickable.StopAtBounds
+            Loader { id: inside; width: parent.width; enabled: host.open; onLoaded: item.values = host.values }
+        }
     }
 }

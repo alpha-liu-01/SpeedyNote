@@ -175,8 +175,8 @@ without being thrown back (#333, #382).
 independently.
 
 **E7 Finger drawing.** A mode where touch draws, with simulated pressure, for tablets without
-an active pen. One finger draws, two move the page. For that, two fingers that move must not zoom by accident, as they do
-now: how far the hand moves is compared with how far the fingers spread. This helps everybody, so it comes first.
+an active pen. One finger draws, two move the page. For that, two fingers that move must not zoom by accident: how far
+the hand moves is compared with how far the fingers spread (done, Dec 2026, tested with recordings from four devices).
 
 ## 4. Extensions (F10)
 
