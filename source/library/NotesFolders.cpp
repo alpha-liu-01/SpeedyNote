@@ -316,8 +316,25 @@ void NotesFolders::look(bool namesOnly)
     }
 }
 
+void NotesFolders::hold()
+{
+    ++m_held;
+    ++m_run;
+}
+
+void NotesFolders::letGo()
+{
+    if (--m_held == 0 && m_wanted > 0) {
+        look(m_wanted == 1);
+    }
+}
+
 void NotesFolders::start()
 {
+    if (m_held > 0) {
+        m_running = false;  // m_wanted stays for letGo()
+        return;
+    }
     const bool namesOnly = std::exchange(m_wanted, 0) == 1;
     const int run = m_run;
     m_stop = false;

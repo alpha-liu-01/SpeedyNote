@@ -133,6 +133,9 @@ private:
     /// @p work in the thread, @p then here
     template <typename Work, typename After>
     void inBackground(QThreadPool& pool, Work work, After then);
+    /// The same for what moves, adds or deletes notebooks
+    template <typename Work, typename After>
+    void changeFiles(Work work, After then);
     void moveSeveral(const QList<Wanted>& wanted, const QString& text, Then then);
     void moveSaved(const QList<Wanted>& wanted, const QString& text, Then then);
     void moveClosed(const QList<Wanted>& wanted, const QString& text, std::shared_ptr<Done> done, Then then);

@@ -113,6 +113,10 @@ void ObjectSelectController::press(const PointerEvent& pe)
     if (!document()) return;
 
     beginObjectPointerGesture(pe);
+    const bool finger = pe.source == PointerEvent::Touch;
+    if (finger) {
+        m_objectGestureActionMode = ObjectActionMode::Select;  // it only comes for what is selected
+    }
 
     // The right button is a quick inverse of the persistent mode, so a
     // right-press that lands on an object means "act on this one" rather than
@@ -191,7 +195,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
     
     // Phase O3.1.3: Check for resize handle click FIRST (single selection only)
     if (m_selectedObjects.size() == 1) {
-        HandleHit handle = objectHandleAtPoint(pe.viewportPos);
+        HandleHit handle = objectHandleAtPoint(pe.viewportPos, finger);
         if (handle != HandleHit::None && handle != HandleHit::Inside) {
             InsertedObject* obj = m_selectedObjects.first();
             
@@ -263,7 +267,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
     QPointF docPoint = camera().viewportToDocument(pe.viewportPos);
     
     // Hit test for object
-    InsertedObject* hitObject = m_host.objectAtPoint(docPoint);
+    InsertedObject* hitObject = finger ? selectedUnderFinger(pe.viewportPos) : m_host.objectAtPoint(docPoint);
 
     // Ctrl+Click link following (Phase 2E)
     if ((pe.modifiers & Qt::ControlModifier) && hitObject) {
@@ -329,7 +333,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
     static int objClickCount = 0;
 
     const qint64 nowMs = InputSystem::nowMs();
-    if (hitObject && lastObjClickMs >= 0
+    if (hitObject && !finger && lastObjClickMs >= 0
         && nowMs - lastObjClickMs < 400
         && QLineF(lastObjClickPos, pe.viewportPos).length() < 5.0) {
         objClickCount++;
@@ -368,7 +372,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
     if (hitObject) {
         // Check if clicking on already-selected object (start drag)
         bool alreadySelected = m_selectedObjects.contains(hitObject);
-        m_pressedSelectedText = m_selectsFirst && alreadySelected && !shiftHeld && m_selectedObjects.size() == 1
+        m_pressedSelectedText = m_selectsFirst && !finger && alreadySelected && !shiftHeld && m_selectedObjects.size() == 1
             && hitObject->type() == QLatin1String("textbox");
         
         if (shiftHeld) {
@@ -3770,7 +3774,36 @@ QRectF ObjectSelectController::objectBoundsInViewport(InsertedObject* obj) const
     return QRectF(vpTopLeft, vpSize);
 }
 
-ObjectSelectController::HandleHit ObjectSelectController::objectHandleAtPoint(const QPointF& viewportPos) const
+InsertedObject* ObjectSelectController::selectedUnderFinger(QPointF viewportPos) const
+{
+    for (InsertedObject* obj : m_selectedObjects) {
+        if (!obj || LinkObject::isAnnotation(obj)) {
+            continue;  // stays where it is
+        }
+        const QRectF box = objectBoundsInViewport(obj);
+        const QPointF pos = QTransform().translate(box.center().x(), box.center().y()).rotate(-obj->rotation)
+                                .translate(-box.center().x(), -box.center().y()).map(viewportPos);
+        constexpr qreal slack = SelectionHandles::kFingerSlack;
+        if (!box.isEmpty() && box.adjusted(-slack, -slack, slack, slack).contains(pos)) {
+            return obj;
+        }
+    }
+    return nullptr;
+}
+
+bool ObjectSelectController::fingerGrabs(QPointF viewportPos) const
+{
+    return objectHandleAtPoint(viewportPos, true) != HandleHit::None || selectedUnderFinger(viewportPos);
+}
+
+void ObjectSelectController::abandon()
+{
+    if (gestureInFlight()) {
+        cancelObjectPointerGesture();
+    }
+}
+
+ObjectSelectController::HandleHit ObjectSelectController::objectHandleAtPoint(const QPointF& viewportPos, bool finger) const
 {
     // Only works with single selection
     if (m_selectedObjects.size() != 1) {
@@ -3799,53 +3832,33 @@ ObjectSelectController::HandleHit ObjectSelectController::objectHandleAtPoint(co
         return HandleHit::None;
     }
 
-    // Helper to rotate a point around center
-    auto rotatePoint = [](const QPointF& pt, const QPointF& center, qreal angleDegrees) -> QPointF {
-        if (qAbs(angleDegrees) < 0.01) return pt;
-        qreal rad = qDegreesToRadians(angleDegrees);
-        qreal cosA = qCos(rad);
-        qreal sinA = qSin(rad);
-        QPointF translated = pt - center;
-        return QPointF(
-            translated.x() * cosA - translated.y() * sinA + center.x(),
-            translated.x() * sinA + translated.y() * cosA + center.y()
-        );
+    // The handles as they are before turning, and the point turned back
+    const QPointF center = objRect.center();
+    const QPointF pos = QTransform().translate(center.x(), center.y()).rotate(-obj->rotation)
+                            .translate(-center.x(), -center.y()).map(viewportPos);
+    const QPointF handles[8] = {
+        objRect.topLeft(),                              // 0: TopLeft
+        QPointF(center.x(), objRect.top()),             // 1: Top
+        objRect.topRight(),                             // 2: TopRight
+        QPointF(objRect.left(), center.y()),            // 3: Left
+        QPointF(objRect.right(), center.y()),           // 4: Right
+        objRect.bottomLeft(),                           // 5: BottomLeft
+        QPointF(center.x(), objRect.bottom()),          // 6: Bottom
+        objRect.bottomRight()                           // 7: BottomRight
     };
-    
-    QPointF vpCenter = objRect.center();
-    
-    // Calculate the 8 handle positions with rotation
-    QPointF handles[8] = {
-        rotatePoint(objRect.topLeft(), vpCenter, obj->rotation),                           // 0: TopLeft
-        rotatePoint(QPointF(objRect.center().x(), objRect.top()), vpCenter, obj->rotation),// 1: Top
-        rotatePoint(objRect.topRight(), vpCenter, obj->rotation),                          // 2: TopRight
-        rotatePoint(QPointF(objRect.left(), objRect.center().y()), vpCenter, obj->rotation),  // 3: Left
-        rotatePoint(QPointF(objRect.right(), objRect.center().y()), vpCenter, obj->rotation), // 4: Right
-        rotatePoint(objRect.bottomLeft(), vpCenter, obj->rotation),                        // 5: BottomLeft
-        rotatePoint(QPointF(objRect.center().x(), objRect.bottom()), vpCenter, obj->rotation),// 6: Bottom
-        rotatePoint(objRect.bottomRight(), vpCenter, obj->rotation)                        // 7: BottomRight
-    };
-    
-    // Rotation handle position (offset from top center in rotated direction)
-    QPointF topCenter = handles[1];
-    qreal rad = qDegreesToRadians(obj->rotation);
-    QPointF rotateOffset(SelectionHandles::kRotateOffset * qSin(rad), -SelectionHandles::kRotateOffset * qCos(rad));
-    QPointF rotatePos = topCenter + rotateOffset;
-    
-    // Use SelectionHandles::kHitSize for hit testing (touch-friendly)
-    qreal hitRadius = SelectionHandles::kHitSize / 2.0;
-    
+    const auto grabs = [&](const QPointF& handle) { return SelectionHandles::grabs(pos, handle, objRect, finger); };
+
     // Check rotation handle first (has priority)
-    if (QLineF(viewportPos, rotatePos).length() <= hitRadius) {
+    if (grabs(handles[1] - QPointF(0, SelectionHandles::kRotateOffset))) {
         return HandleHit::Rotate;
     }
 
     // User text boxes derive height from content, so only expose width
     // handles. OCR text remains geometry-driven and keeps all handles.
     if (obj->type() == QLatin1String("textbox")) {
-        if (QLineF(viewportPos, handles[3]).length() <= hitRadius)
+        if (grabs(handles[3]))
             return HandleHit::Left;
-        if (QLineF(viewportPos, handles[4]).length() <= hitRadius)
+        if (grabs(handles[4]))
             return HandleHit::Right;
         return HandleHit::None;
     }
@@ -3858,7 +3871,7 @@ ObjectSelectController::HandleHit ObjectSelectController::objectHandleAtPoint(co
     };
     
     for (int i = 0; i < 8; ++i) {
-        if (QLineF(viewportPos, handles[i]).length() <= hitRadius) {
+        if (grabs(handles[i])) {
             return handleTypes[i];
         }
     }
@@ -4016,13 +4029,14 @@ void ObjectSelectController::addObjectSelectionOverlays(OverlayList& out)
     // Scale handles: squares rotated with the object. User text boxes only
     // expose the left/right width handles.
     const QPen handlePen(Qt::black, 1);
-    const qreal halfSize = SelectionHandles::kVisualSize / 2.0;
+    const qreal visualSize = m_selectsFirst ? SelectionHandles::kFingerVisualSize : SelectionHandles::kVisualSize;
+    const qreal halfSize = visualSize / 2.0;
     const bool userTextBox = obj->type() == QLatin1String("textbox");
     for (int i = 0; i < 8; ++i) {
         if (userTextBox && i != 3 && i != 4)
             continue;
         OverlayItem handle = Overlay::rect(
-            QRectF(-halfSize, -halfSize, SelectionHandles::kVisualSize, SelectionHandles::kVisualSize),
+            QRectF(-halfSize, -halfSize, visualSize, visualSize),
             handlePen, Qt::white);
         handle.transform.translate(handles[i].x(), handles[i].y());
         handle.transform.rotate(obj->rotation);

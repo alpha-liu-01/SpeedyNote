@@ -111,6 +111,9 @@ public:
     // One press-to-release sequence from a single source. The host's
     // dispatch reads and updates it while the tool code still lives there.
 
+    /// The one finger that is down there takes hold of what is selected (it was held).
+    bool grabWithFinger(QPointF pos);
+    bool isFingerGrabbing() const { return m_fingerGrabs; }
     bool pointerActive() const { return m_pointerActive; }
     PointerEvent::Source activeSource() const { return m_activeSource; }
     QPointF lastPointerPos() const { return m_lastPointerPos; }
@@ -250,6 +253,11 @@ private:
     // ----- A finger that uses the tool (ToolController::takesFinger) -----
     bool m_fingerDraws = false;
     QPointF m_fingerPos;
+    /// It landed on something selected, and takes it along once it moves: a tap means
+    /// something else, and two fingers move the page.
+    bool m_fingerMayGrab = false;
+    bool m_fingerGrabs = false;
+    static constexpr qreal GRAB_SLOP_PX = 10.0;
     /// @return true if the finger is the tool's.
     bool fingerToTool(const FingersDown& now, bool lands, bool palm);
     PointerEvent fromFinger(PointerEvent::Type type) const;

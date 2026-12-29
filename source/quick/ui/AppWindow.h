@@ -111,6 +111,8 @@ class AppWindow final : public QObject
     /// `type`, `keepsShape` (a picture), `locked` (recognized text)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged)
     Q_PROPERTY(bool writing READ isWriting NOTIFY writingChanged)
+    /// ... or rather a finger moves something selected
+    Q_PROPERTY(bool moving READ isMoving NOTIFY writingChanged)
     /// F12, and F10
     Q_PROPERTY(bool debugs READ isDebugging NOTIFY debugChanged)
     Q_PROPERTY(bool measures READ isMeasuring NOTIFY debugChanged)
@@ -202,6 +204,7 @@ public:
     QRectF selection() const { return m_selection; }
     QVariantMap selected() const { return m_selected; }
     bool isWriting() const;
+    bool isMoving() const;
     /// By name, as shortcuts do (Actions).
     Q_INVOKABLE void run(const QString& action);
     Q_INVOKABLE void recolorSelection(const QColor& color);

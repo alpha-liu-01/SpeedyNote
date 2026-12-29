@@ -79,6 +79,7 @@ private:
     QHash<int, Finger> m_fingers;   ///< Those that are down
     Tap m_tap;
     QTimer m_hold;
+    QPointer<CanvasItem> m_grabs;   ///< On which a finger moves something
     bool m_uiTouched = false;       ///< Qt Quick knows of a finger
     bool m_passing = false;
 };

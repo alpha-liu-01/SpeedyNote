@@ -63,7 +63,7 @@ public:
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
-            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
+            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
         };
         if (const int pages = qEnvironmentVariableIntValue("SN_TEST_PAGES"); pages > 0) {
             large(pages);
@@ -562,6 +562,16 @@ private:
         Q::pump(50);
         QQuickItem* preview = Q::Stage::find(stage.app.root(), QLatin1String("formulaPreview"));
         check(preview && preview->isVisible() && preview->height() > 40, "one sees what it will be");
+        for (const char* panel : {"signGreek", "signMore"}) {
+            stage.click("textBar", panel);
+            Q::pump(300);
+            const QQuickItem* signs = Q::Stage::find(stage.app.root(), QLatin1String(panel == QLatin1String("signMore") ? "signsMore" : "signsGreek"));
+            const auto placeOf = [](const QQuickItem* item) { return item->mapRectToScene(QRectF(0, 0, item->width(), item->height())); };
+            check(signs->isVisible() && preview->isVisible() && !placeOf(signs).intersects(placeOf(preview))
+                      && !placeOf(preview).intersects(placeOf(stage.in("textBar", "formulaTools")->parentItem())), "also while one looks for a sign");
+            stage.click("textBar", panel);
+            Q::pump(200);
+        }
         Q::key(stage, Qt::Key_Left);
         type(stage, QStringLiteral("+c"));
         shows("written on", text().endsWith(QLatin1String("$$\\frac{a}{b+c}$$")));
@@ -904,6 +914,242 @@ private:
         Q::pump(1100);
         resize(500);
         check(form.keyboard() == 0 && stage.app.root()->height() == 500, "without a keyboard, too");
+    }
+
+    // A finger takes along what is selected, and only that
+    static void grabbing()
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({800, 1200});
+        open(stage, make(QStringLiteral("Words"), 2));
+        QuickTools& tools = part<QuickTools>(stage);
+        DocumentViewport& view = *stage.view();
+        const auto down = [&](QPointF at) { Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, at}}); };
+        const auto move = [&](QPointF from, QPointF by) {
+            for (int i = 1; i <= 8; ++i) {
+                Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, from + by * i / 8}});
+            }
+        };
+        const auto up = [&](QPointF at) {
+            Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, at}});
+            Q::pump(100);
+        };
+        const auto drag = [&](QPointF from, QPointF by) { down(from); move(from, by); up(from + by); };
+        const int held = 700;
+        const auto close = [](QPointF a, QPointF b) {
+            const bool is = (a - b).manhattanLength() < 2.0;
+            if (!is) printf("       %.1f, %.1f instead of %.1f, %.1f\n", a.x(), a.y(), b.x(), b.y());
+            return is;
+        };
+
+        tools.pick(QStringLiteral("text"));
+        Q::touch(stage, {420, 500});
+        Q::pump(100);
+        type(stage, QStringLiteral("some words"));
+        stage.click("textBar", "textDone");
+        Q::pump(600);
+        if (check(boxes(stage).size() == 1, "a text"); boxes(stage).isEmpty()) {
+            return;
+        }
+        tools.pick(QStringLiteral("pen"));
+        view.putDownSelection();
+        const auto box = [&] { return boxes(stage).first(); };
+        const auto middle = [&] { return middleOf(stage, box()); };
+        const auto rightEdge = [&] { return middle() + QPointF(box()->size.width() / 2 * view.zoomLevel(), 0); };
+        const qsizetype strokes = Q::strokes(*stage.notebook());
+
+        // Not selected: it moves the page
+        QPointF at = box()->position;
+        QPointF pan = view.panOffset();
+        drag(middle(), {0, -120});
+        Q::pump(600);
+        check(box()->position == at && view.panOffset().y() > pan.y() + 50, "a text that isn't selected goes with the page");
+        stage.app.goToPage(1);
+        Q::pump(300);
+
+        Q::touch(stage, middle());
+        Q::pump(100);
+        check(view.selectedObjects().size() == 1 && !wordsOf(stage).isOn(), "a tap selects it");
+        const QQuickItem* menu = Q::Stage::find(stage.app.root(), QLatin1String("selection"));
+        check(menu->isVisible() && stage.in("selection", "edit")->isVisible(), "with a menu that says how to write in it");
+        pan = view.panOffset();
+        const QPointF from = middle();
+        down(from);
+        move(from, {-60, 110});
+        Q::pump(600);
+        check(view.isFingerGrabbing() && !menu->isVisible(), "a finger on it takes hold of it, and the menu goes out of the way");
+        check(stage.in("tray", "undo") && stage.in("tray", "undo")->isVisible(), "the tray stays, as nobody writes");
+        up(from + QPointF(-60, 110));
+        check(close((box()->position - at) * view.zoomLevel(), {-60, 110}), "it goes with the finger, exactly");
+        check(view.panOffset() == pan && Q::strokes(*stage.notebook()) == strokes && !wordsOf(stage).isOn(), "the page stays, and nothing is written");
+        check(menu->isVisible() && view.selectedObjects().size() == 1, "it is still selected");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(box()->position == at, "one step to undo");
+        drag({420, 900}, {0, -120});
+        Q::pump(600);
+        check(view.panOffset().y() > pan.y() + 50 && box()->position == at && view.selectedObjects().size() == 1, "beside it a finger moves the page, and it stays selected");
+        stage.app.goToPage(1);
+        Q::pump(300);
+
+        // A second finger
+        const QPointF first = middle();
+        const qreal zoom = view.zoomLevel();
+        down(first);
+        move(first, {0, 80});
+        check(box()->position != at, "on its way");
+        const QPointF one = first + QPointF(0, 80), two = one + QPointF(150, 0);
+        Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, one}, {2, QEventPoint::Pressed, two}});
+        check(box()->position == at && !view.isFingerGrabbing(), "a second finger: it goes back");
+        for (int i = 1; i <= 10; ++i) {
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, one - QPointF(8 * i, 0)}, {2, QEventPoint::Updated, two + QPointF(8 * i, 0)}});
+        }
+        Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, one - QPointF(80, 0)}, {2, QEventPoint::Released, two + QPointF(80, 0)}});
+        Q::pump(300);
+        check(view.zoomLevel() > zoom * 1.3 && box()->position == at, "and both zoom");
+        stage.app.run(QStringLiteral("zoom.fit_width"));
+        stage.app.goToPage(1);
+        Q::pump(400);
+
+        // The system takes the finger away, as for a palm
+        down(middle());
+        move(middle(), {0, 80});
+        Q::fingers(stage, QEvent::TouchCancel, {});
+        Q::pump(100);
+        check(box()->position == at && !view.isFingerGrabbing() && menu->isVisible(), "a finger that the system takes back has moved nothing");
+        // The pen lands: it was the hand
+        down(middle());
+        move(middle(), {0, 80});
+        Q::pen(stage, QEvent::TabletPress, {420, 900});
+        check(box()->position == at && !view.isFingerGrabbing(), "nor has one before the pen");
+        Q::pen(stage, QEvent::TabletRelease, {420, 900});
+        up(middle());
+        Q::pump(1500);
+        if (Q::strokes(*stage.notebook()) > strokes) {
+            stage.app.run(QStringLiteral("edit.undo"));
+        }
+        view.putDownSelection();
+        Q::touch(stage, middle());
+        Q::pump(100);
+        if (view.selectedObjects().isEmpty()) {
+            check(false, "selected again");
+            return;
+        }
+
+        // Its width, a little beside the handle
+        qreal width = box()->size.width();
+        drag(middle(), {-120, 0});  // away from the scroll bar
+        at = box()->position;
+        drag(rightEdge() + QPointF(17, 6), {-100, 0});
+        check(box()->size.width() < width - 80 / view.zoomLevel() && close(box()->position, at), "the handle needn't be hit exactly");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(box()->size.width() == width, "undone");
+
+        // A small one can still be moved
+        drag(rightEdge(), {-(box()->size.width() - 60 / view.zoomLevel()) * view.zoomLevel(), 0});
+        width = box()->size.width();
+        check(width * view.zoomLevel() < 90, "small");
+        at = box()->position;
+        drag(middle(), {40, 0});
+        check(box()->size.width() == width && close((box()->position - at) * view.zoomLevel(), {40, 0}), "a small one can be moved, too");
+        at = box()->position;
+        drag(middle() + QPointF(0, box()->size.height() / 2 * view.zoomLevel() + 5), {0, 50});
+        check(close((box()->position - at) * view.zoomLevel(), {0, 50}), "also from right below it");
+
+        // Tap and button
+        Q::touch(stage, middle());
+        Q::pump(100);
+        check(wordsOf(stage).isOn(), "a tap on the selected one writes");
+        at = box()->position;
+        drag(middle(), {0, -60});
+        Q::pump(500);
+        check(box()->position == at && wordsOf(stage).isOn(), "while one writes, a finger moves the page");
+        stage.click("textBar", "textDone");
+        Q::pump(400);
+        stage.app.goToPage(1);
+        Q::pump(300);
+        view.putDownSelection();
+        Q::touch(stage, middle());
+        check(stage.click("selection", "edit") && wordsOf(stage).isOn(), "so does the button");
+        stage.click("textBar", "textDone");
+        Q::pump(400);
+        view.putDownSelection();
+        stage.app.goToPage(1);
+        Q::pump(300);
+
+        // Held
+        at = box()->position;
+        QPointF hold = middle();
+        down(hold);
+        Q::pump(held);
+        check(view.selectedObjects().size() == 1, "held, it is selected at once");
+        move(hold, {0, 90});
+        up(hold + QPointF(0, 90));
+        check(close((box()->position - at) * view.zoomLevel(), {0, 90}) && !wordsOf(stage).isOn(), "and comes along without letting go");
+        view.putDownSelection();
+        hold = middle();
+        down(hold);
+        Q::pump(held);
+        up(hold);
+        check(view.selectedObjects().size() == 1 && !wordsOf(stage).isOn(), "held and let go, it is only selected");
+        view.putDownSelection();
+        pan = view.panOffset();
+        down({420, 900});
+        Q::pump(held);
+        move({420, 900}, {0, -100});
+        up({420, 800});
+        Q::pump(600);
+        check(view.panOffset().y() > pan.y() + 50 && !view.hasSelectedObjects(), "held where nothing is, the page still moves");
+        stage.app.goToPage(1);
+        Q::pump(300);
+
+        // A picture, turned
+        CanvasItem::nextImage = makePicture();
+        tools.pick(QStringLiteral("image"));
+        Q::pump(400);
+        InsertedObject* picture = view.selectedObjects().value(0);
+        if (check(picture && picture->type() == QLatin1String("image"), "a picture"); !picture) {
+            return;
+        }
+        view.putDownSelection();
+        const auto centre = [&] { return view.documentToViewport(view.pagePosition(0) + picture->position + QPointF(picture->size.width(), picture->size.height()) / 2)
+                                      + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF()); };
+        at = picture->position;
+        down(centre());
+        const QPointF start = centre();
+        Q::pump(held);
+        move(start, {-50, 40});
+        up(start + QPointF(-50, 40));
+        check(close((picture->position - at) * view.zoomLevel(), {-50, 40}), "a picture is taken the same way");
+        const qreal tall = picture->size.height() * view.zoomLevel();
+        drag(centre() - QPointF(0, tall / 2 + 25), {200, 25 + tall / 2});
+        check(qAbs(picture->rotation - 90) < 12, "turned at its handle");
+        const QSizeF size = picture->size;
+        const qreal corner = picture->size.width() * view.zoomLevel() / 2;
+        const QPointF turnedCorner = centre() + QPointF(-tall / 2, corner);     // was at the lower right
+        const QPointF outwards(-14, 14);
+        drag(turnedCorner + outwards, {-40, 40});
+        check(picture->size.width() > size.width() + 5, "turned, it still has its corners");
+        stage.app.run(QStringLiteral("edit.undo"));
+        view.putDownSelection();
+
+        // Strokes
+        tools.pick(QStringLiteral("lasso"));
+        stage.app.run(QStringLiteral("edit.select_all"));
+        Q::pump(200);
+        if (view.hasLassoSelection()) {
+            const QRectF was = stage.app.selection();
+            drag(was.center(), {30, 100});
+            check(close(stage.app.selection().center() - was.center(), {30, 100}), "strokes, too");
+            const QRectF now = stage.app.selection();
+            down(now.center());
+            move(now.center(), {0, 60});
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, now.center() + QPointF(0, 60)}, {2, QEventPoint::Pressed, now.center() + QPointF(120, 60)}});
+            Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, now.center() + QPointF(0, 60)}, {2, QEventPoint::Released, now.center() + QPointF(120, 60)}});
+            Q::pump(200);
+            check(close(stage.app.selection().center(), now.center()) && view.hasLassoSelection(), "a second finger takes back only the last way");
+        } else {
+            check(false, "strokes selected");
+        }
     }
 
     static void textFingers()

@@ -174,10 +174,14 @@ void NotebookLibrary::take(const QList<NotebookInfo>& books, const QStringList& 
             if (book.lastAccessed < now.lastAccessed) {
                 book.lastAccessed = now.lastAccessed;
             }
+            book.starredFolder = now.starredFolder;
             if (now.marksHere) {
                 book.marks = now.marks;
                 book.marksHere = true;
                 book.isStarred = now.isStarred;
+            }
+            if (!book.isStarred) {
+                book.starredFolder.clear();
             }
             now = book;
         }

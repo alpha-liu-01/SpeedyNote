@@ -1070,6 +1070,13 @@ public:
     /// A finger touched the canvas for a moment, and the tool in the hand isn't one for
     /// fingers: a text is selected, edited or begun, or typing ends. New UI only.
     void fingerTap(const QPointF& pos);
+    /// It was held there: what is under it is selected, and follows it from now on.
+    /// @return false if there is nothing to take.
+    bool fingerHold(const QPointF& pos);
+    /// A finger is moving or changing something, and not the page.
+    bool isFingerGrabbing() const { return m_input.isFingerGrabbing(); }
+    /// The selected text can be written in.
+    void editSelectedText();
     /// To the middle of what is selected, for a link in a text of this notebook
     QString linkToSelection() const;
     /// What was typed so far goes to the page, and typing goes on.
@@ -2809,6 +2816,8 @@ private:
      */
     bool toolClaimsOffPagePress(const PointerEvent& pe) const;
     bool toolTakesFinger() const;
+    /// The controller for which a finger there moves what is selected, or none.
+    ToolController* fingerGrabber(const QPointF& pos) const;
     /// The sequence ends without a release (ToolController::abandon).
     void abandonToolSequence();
     /// The tool's cursor looks different now. Not where another one is shown.

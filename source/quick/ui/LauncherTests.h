@@ -44,7 +44,7 @@ public:
         }
         const struct { const char* name; void (*run)(); } tests[] = {
             {"places", places}, {"names", names}, {"moving", moving}, {"dragging", dragging}, {"several", several},
-            {"deleting", deleting}, {"folders", folders}, {"marks", marks}, {"new", fresh}, {"first", firstFolder}, {"pdf", pdfs}, {"covers", covers}, {"old", old},
+            {"deleting", deleting}, {"folders", folders}, {"marks", marks}, {"new", fresh}, {"first", firstFolder}, {"pdf", pdfs}, {"covers", covers}, {"old", old}, {"meanwhile", meanwhile},
             {"inout", inOut}, {"others", others}, {"phone", phone}, {"many", many},
         };
         const QStringList only = qEnvironmentVariable("SN_TEST_PART").split(QLatin1Char('+'), Qt::SkipEmptyParts);
@@ -861,6 +861,33 @@ private:
         Shell::clickIn(stage, Q::Stage::find(Shell::top(stage), QLatin1String("place0")), "move");
         ok(stage, "go");
         check(wait([&] { return there("Physics/Optics.snb") && there("University/Waves.snb"); }) && idle(stage), "a folder of one's own keeps its name");
+    }
+
+    /// Somebody looks through the folders just while the app moves a notebook
+    static void meanwhile()
+    {
+        const QString from = at("Here.snb"), to = at("There.snb"), between = QFileInfo(s_root).path() + QStringLiteral("/between.snb");
+        make("Here.snb");
+        Stage stage;
+        look(stage);
+        NotebookLibrary::instance()->setStarred(from, true);  // only the list knows, as with 1.x
+        NotesFolders::instance().finish();
+        Q::pump(50);
+        check(QDir().rename(from, between), "on its way");
+        NotesFolders::instance().look();
+        QCoreApplication::processEvents();  // begins it
+        QThread::msleep(300);               // it has found that the notebook is gone, and can't tell yet
+        NotesFolders::instance().hold();
+        Q::pump(100);
+        check(NotebookLibrary::instance()->find(from), "not taken for deleted");
+        NotesFolders::instance().look();
+        Q::pump(300);
+        check(NotebookLibrary::instance()->find(from), "nor when something wants to look then");
+        QDir().rename(between, to);
+        NotebookLibrary::instance()->changeSeveral({{from, to}}, {});
+        NotesFolders::instance().letGo();
+        const auto fresh = [&] { const NotebookInfo* book = NotebookLibrary::instance()->find(to); return book && !book->stamp.isEmpty(); };
+        check(wait(fresh) && NotebookLibrary::instance()->find(to)->isStarred && !NotebookLibrary::instance()->find(from), "looked at afterwards, with its star");
     }
 
     // ===== In and out =====

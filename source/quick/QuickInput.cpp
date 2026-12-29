@@ -33,6 +33,9 @@
 
 namespace {
 
+/// Held so long, in ms, a finger means it. Qt's own time (800) is long for that, and Android's 400 to 500.
+constexpr int kHoldMs = 500;
+
 bool takesInput(const QQuickItem* item)
 {
     return item->acceptedMouseButtons() != Qt::NoButton || item->acceptTouchEvents()
@@ -106,9 +109,14 @@ QuickInput::QuickInput(QQuickWindow* window)
     m_window->installEventFilter(this);
     m_hold.setSingleShot(true);
     connect(&m_hold, &QTimer::timeout, this, [this] {
-        if (m_tap.good && m_tap.canvas && m_tap.canvas->isTyping()) {
+        if (!m_tap.good || !m_tap.canvas) {
+            return;
+        }
+        if (m_tap.onText && m_tap.canvas->isTyping()) {
             m_tap.good = false;
             m_tap.canvas->words().hold(m_tap.at);
+        } else if (m_tap.canvas->fingerHold(in(*m_tap.canvas, m_tap.at))) {
+            m_tap.good = false;
         }
     });
 }
@@ -442,9 +450,7 @@ bool QuickInput::touch(QTouchEvent* event)
             m_fingers.insert(point.id(), {canvas, !canvas});
             if (m_fingers.size() == 1 && canvas && point.state() == QEventPoint::Pressed) {
                 m_tap = {canvas, point.id(), point.position(), typing != nullptr, true};
-                if (typing) {
-                    m_hold.start(QGuiApplication::styleHints()->mousePressAndHoldInterval());
-                }
+                m_hold.start(qMin(kHoldMs, QGuiApplication::styleHints()->mousePressAndHoldInterval()));
             } else {
                 m_tap.good = false;
             }
@@ -494,6 +500,14 @@ bool QuickInput::touch(QTouchEvent* event)
             press(*canvas);
         }
         canvas->viewport().touch(frame);
+        // Bars and menus go out of the way, as for the pen
+        const bool grabs = canvas->viewport().isFingerGrabbing();
+        if (grabs != (m_grabs == canvas)) {
+            m_grabs = grabs ? canvas : nullptr;
+            if (!m_pen && !m_mouse) {
+                canvas->setWriting(grabs, true);
+            }
+        }
     }
 
     // Last: writing may begin or end with it

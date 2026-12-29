@@ -21,6 +21,7 @@
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LaserController.h"
 #include "../viewport/tools/LassoController.h"
+#include "../viewport/tools/SelectionHandles.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
 #include "../viewport/tools/LinkController.h"
@@ -2433,6 +2434,13 @@ void DocumentViewport::fingerTap(const QPointF& pos)
     }
     const QPointF docPoint = viewportToDocument(pos);
     InsertedObject* there = objectAtPoint(docPoint);
+    for (int i = 0; !there && i < 4; ++i) {
+        // A line of text is lower than a finger is thick
+        constexpr qreal slack = SelectionHandles::kFingerSlack;
+        const QPointF beside[] = {{0, -slack}, {0, slack}, {-slack, 0}, {slack, 0}};
+        there = objectAtPoint(viewportToDocument(pos + beside[i]));
+        there = there && there->type() == QLatin1String("textbox") ? there : nullptr;
+    }
     if (there && there->type() == QLatin1String("textbox")) {
         auto* text = static_cast<TextBoxObject*>(there);
         if (m_textBoxes->useTextAt(text, docPoint, true) || isReadOnly()) {
@@ -2456,6 +2464,32 @@ void DocumentViewport::fingerTap(const QPointF& pos)
     } else if (m_currentTool == ToolType::ObjectSelect && objectInsertMode() == ObjectInsertMode::Text
                && objectActionMode() == ObjectActionMode::Create) {
         m_objectTool->createTextAt(pos);
+    }
+}
+
+bool DocumentViewport::fingerHold(const QPointF& pos)
+{
+    if (!m_selectsAnything || !m_document || isReadOnly() || m_textBoxes->inlineEditActive() || toolTakesFinger()
+        || PenNearby::instance().isNear()) {
+        return false;
+    }
+    if (!fingerGrabber(pos)) {
+        InsertedObject* there = objectAtPoint(viewportToDocument(pos));
+        if (!there || LinkObject::isAnnotation(there)) {
+            return false;
+        }
+        putDownSelection();
+        m_objectTool->selectObject(there);
+        update();
+    }
+    return m_input.grabWithFinger(pos);
+}
+
+void DocumentViewport::editSelectedText()
+{
+    TextBoxObject* text = isReadOnly() ? nullptr : m_textBoxes->selectedTextBoxForFormatting();
+    if (text && !m_textBoxes->inlineEditActive()) {
+        m_textBoxes->startInlineTextEdit(text, false);
     }
 }
 
@@ -3720,7 +3754,9 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     
     // R1 Phase 4: the sequence belongs to the controller of the tool it
     // starts with (the eraser end selects the eraser), until its release.
-    m_pointerOwner = controllerFor(m_input.effectiveTool());
+    // A finger that takes hold of something selected does so with any tool.
+    ToolController* const grabs = pe.source == PointerEvent::Touch && !toolTakesFinger() ? fingerGrabber(pe.viewportPos) : nullptr;
+    m_pointerOwner = grabs ? grabs : controllerFor(m_input.effectiveTool());
     m_pointerOwner->press(pe);
 }
 
@@ -3955,6 +3991,17 @@ bool DocumentViewport::toolTakesFinger() const
         return false;  // while typing, fingers move the page
     }
     return controllerFor(m_currentTool)->takesFinger();
+}
+
+ToolController* DocumentViewport::fingerGrabber(const QPointF& pos) const
+{
+    if (!m_selectsAnything || !m_document || isReadOnly() || m_textBoxes->inlineEditActive()) {
+        return nullptr;
+    }
+    if (m_objectTool->fingerGrabs(pos)) {
+        return m_objectTool.get();
+    }
+    return m_currentTool == ToolType::Lasso && m_lassoTool->fingerGrabs(pos) ? m_lassoTool.get() : nullptr;
 }
 
 void DocumentViewport::abandonToolSequence()
@@ -4396,6 +4443,7 @@ void DocumentViewport::setSelectsAnything(bool on)
 {
     m_selectsAnything = on;
     m_objectTool->setSelectsFirst(on);
+    m_lassoTool->setForFingers(on);
 }
 
 QRectF DocumentViewport::selectedObjectsBounds() const { return m_objectTool->selectionBounds(); }

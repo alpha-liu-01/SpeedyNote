@@ -181,6 +181,8 @@ void CanvasItem::fingerTap(const QPointF& pos)
     m_viewport->fingerTap(pos);
 }
 
+bool CanvasItem::fingerHold(const QPointF& pos) { return !isTyping() && m_viewport->fingerHold(pos); }
+
 // ============================================================================
 // Menus and questions
 // ============================================================================
@@ -263,10 +265,11 @@ void CanvasItem::registerTypes()
     qmlRegisterType<CanvasItem>("SpeedyNote", 1, 0, "CanvasItem");
 }
 
-void CanvasItem::setWriting(bool writing)
+void CanvasItem::setWriting(bool writing, bool withFinger)
 {
     if (m_writing != writing) {
         m_writing = writing;
+        m_moving = withFinger;
         emit writingChanged();
     }
 }

@@ -73,6 +73,9 @@ public:
     /// The right button acts on the object under it (alternate action mode).
     bool takesAlternateButton(Qt::MouseButton button) const override;
     bool tracksAlternateDrag(Qt::MouseButtons buttons) const override;
+    bool fingerGrabs(QPointF viewportPos) const override;
+    /// What was dragged goes back to where it was.
+    void abandon() override;
     bool ownsMouseGesture() const override { return m_objectGestureButton != Qt::NoButton; }
     /// Whether a drag would be refused depends on the object under the
     /// pointer, so the cursor is refreshed on every move.
@@ -397,7 +400,9 @@ public:
      * Only works when exactly one object is selected.
      * Reuses HandleHit enum from lasso transform.
      */
-    HandleHit objectHandleAtPoint(const QPointF& viewportPos) const;
+    HandleHit objectHandleAtPoint(const QPointF& viewportPos, bool finger = false) const;
+    /// What is selected, can be moved, and is at or right beside this place
+    InsertedObject* selectedUnderFinger(QPointF viewportPos) const;
 
     /**
      * @brief Clamp a page-local position so the object stays inside the page.

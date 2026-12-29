@@ -96,7 +96,7 @@ Item {
     Surface {
         id: preview
         objectName: "formulaPreview"
-        readonly property bool shown: Words.on && root.look.formula === true && picture.good && picture.implicitWidth > picture.size * 0.6 && root.panel === ""
+        readonly property bool shown: Words.on && root.look.formula === true && picture.good && picture.implicitWidth > picture.size * 0.6
         visible: shown
         solid: false; deep: true
         width: Math.min(root.width - root.leftLimit - root.rightLimit - 16, picture.implicitWidth + 28); height: picture.height + 20
@@ -115,8 +115,10 @@ Item {
         property string name
         objectName: name
         open: root.panel === name && root.look.formula === true
-        most: Math.max(120, Math.min(root.menuRoom, 380)); widest: root.width - root.leftLimit - root.rightLimit - 16
-        x: root.menuX(width); y: root.menuY(height)
+        // The preview stays between it and the bar
+        readonly property real beside: preview.shown ? preview.height + 8 : 0
+        most: Math.max(120, Math.min(root.menuRoom - beside, 380)); widest: root.width - root.leftLimit - root.rightLimit - 16
+        x: root.menuX(width); y: root.menuY(height) + (root.upwards ? -beside : beside)
         onChosen: latex => { App.panel = ""; Words.write(latex) }
     }
     function plainSigns(names) { return names.split(" ").map(n => ["\\" + n, "\\" + n + " ", n]) }

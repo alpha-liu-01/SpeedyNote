@@ -48,7 +48,9 @@ public:
 
     bool isWriting() const { return m_writing; }
     /// QuickInput says so.
-    void setWriting(bool writing);
+    void setWriting(bool writing, bool withFinger = false);
+    /// It is a finger that moves something selected.
+    bool isMoving() const { return m_writing && m_moving; }
 
     qreal shownZoom() const { return m_shownZoom; }
     QPointF shownPan() const { return m_shownPan; }
@@ -70,6 +72,8 @@ public:
     bool isInput(const QQuickItem* item) const;
     /// QuickInput: a finger touched it and did nothing else.
     void fingerTap(const QPointF& pos);
+    /// It was held. @return true if it has taken hold of something.
+    bool fingerHold(const QPointF& pos);
 
     // ----- CanvasHost -----
     QSize canvasSize() const override { return m_size; }
@@ -147,6 +151,7 @@ private:
     QPointer<QQuickWindow> m_window;
     bool m_shown = false;
     bool m_writing = false;
+    bool m_moving = false;
     qreal m_shownZoom = 1.0;
     QPointF m_shownPan;
     QRectF m_shownPage;                 ///< The current page: its place can change, too

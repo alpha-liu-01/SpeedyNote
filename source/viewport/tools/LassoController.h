@@ -118,6 +118,12 @@ public:
     bool claimsOffPagePress(const PointerEvent& pe) const override;
     void offPageTap(Qt::KeyboardModifiers modifiers) override;
 
+    bool fingerGrabs(QPointF viewportPos) const override;
+    /// Ends the drag as if it had never begun. The selection stays, with what was done to it before.
+    void abandon() override;
+    /// Larger handles
+    void setForFingers(bool on) { m_forFingers = on; }
+
     void contributeOverlays(OverlayList& out, OverlaySlot slot) override;
 
     // ----- Selection -----
@@ -168,7 +174,7 @@ private:
 
     // ----- Handles and transform -----
     /// Which handle (or the inside, for a move) is at @p viewportPos.
-    HandleHit hitTestSelectionHandles(const QPointF& viewportPos) const;
+    HandleHit hitTestSelectionHandles(const QPointF& viewportPos, bool finger = false) const;
     /// The 8 scale handles and the rotation handle, untransformed.
     QVector<QPointF> getHandlePositions() const;
     void startSelectionTransform(HandleHit handle, const QPointF& viewportPos);
@@ -226,6 +232,7 @@ private:
 
     // ----- Handle drag -----
     bool m_isTransformingSelection = false;
+    bool m_forFingers = false;
     HandleHit m_transformHandle = HandleHit::None;
     QPointF m_transformStartPos;              ///< Viewport position where drag started
     QPointF m_transformStartDocPos;           ///< Document position where drag started

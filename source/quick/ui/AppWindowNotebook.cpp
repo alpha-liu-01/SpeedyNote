@@ -425,6 +425,8 @@ void AppWindow::provideNotebookActions()
         view()->toggleImageAspectRatioLock();
         updateSelection();
     });
+    name("object.edit_text", tr("Edit the Selected Text"), tr("Objects"));
+    provide("object.edit_text", [this] { view()->editSelectedText(); });
     name("ocr.lock", tr("Lock This Text"), tr("OCR"));
     provide("ocr.lock", [this] {
         m_ocr->toggleLock();

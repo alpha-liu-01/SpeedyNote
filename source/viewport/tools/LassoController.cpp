@@ -37,7 +37,7 @@ void LassoController::press(const PointerEvent& pe)
     
     // Task 2.10.5: Check for handle/transform hit on existing selection
     if (m_lassoSelection.isValid()) {
-        HandleHit hit = hitTestSelectionHandles(pe.viewportPos);
+        HandleHit hit = hitTestSelectionHandles(pe.viewportPos, pe.source == PointerEvent::Touch);
         
         if (hit != HandleHit::None) {
             // Start transform operation
@@ -862,7 +862,25 @@ QVector<QPointF> LassoController::getHandlePositions() const
     return positions;
 }
 
-LassoController::HandleHit LassoController::hitTestSelectionHandles(const QPointF& viewportPos) const
+bool LassoController::fingerGrabs(QPointF viewportPos) const
+{
+    return hitTestSelectionHandles(viewportPos, true) != HandleHit::None;
+}
+
+void LassoController::abandon()
+{
+    if (m_isTransformingSelection) {
+        m_lassoSelection.rotation = m_transformStartRotation;
+        m_lassoSelection.scaleX = m_transformStartScaleX;
+        m_lassoSelection.scaleY = m_transformStartScaleY;
+        m_lassoSelection.offset = m_transformStartOffset;
+        finalizeSelectionTransform();
+    } else if (m_isDrawingLasso) {
+        clearSelection();
+    }
+}
+
+LassoController::HandleHit LassoController::hitTestSelectionHandles(const QPointF& viewportPos, bool finger) const
 {
     if (!m_lassoSelection.isValid()) {
         return HandleHit::None;
@@ -887,8 +905,16 @@ LassoController::HandleHit LassoController::hitTestSelectionHandles(const QPoint
         }
     };
     
-    // Touch-friendly hit area (larger than visual)
+    // Hit area, larger than what is drawn. Within a small selection a finger reaches less far,
+    // or nothing would be left to move it by.
     qreal hitRadius = SelectionHandles::kHitSize / 2.0;
+    if (finger) {
+        const QPolygonF seen({toViewport(handlePositions[0]), toViewport(handlePositions[2]),
+                              toViewport(handlePositions[7]), toViewport(handlePositions[5])});
+        const qreal reach = SelectionHandles::kFingerSize / 2.0;
+        const qreal least = qMin(QLineF(seen[0], seen[1]).length(), QLineF(seen[1], seen[2]).length());
+        hitRadius = seen.containsPoint(viewportPos, Qt::OddEvenFill) ? qMin(reach, qMax(hitRadius, least / 4.0)) : reach;
+    }
     
     // Map handle indices to HandleHit enum
     // Order matches getHandlePositions(): TL(0), T(1), TR(2), L(3), R(4), BL(5), B(6), BR(7), Rotate(8)
@@ -1616,11 +1642,12 @@ void LassoController::addLassoSelectionOverlays(OverlayList& out)
         };
 
         const QPen handlePen(Qt::black, 1);
-        const qreal halfSize = SelectionHandles::kVisualSize / 2.0;
+        const qreal visualSize = m_forFingers ? SelectionHandles::kFingerVisualSize : SelectionHandles::kVisualSize;
+        const qreal halfSize = visualSize / 2.0;
         for (int i = 0; i < 8; ++i) {
             const QPointF vpPos = toViewport(handlePositions[i]);
             out << Overlay::rect(QRectF(vpPos.x() - halfSize, vpPos.y() - halfSize,
-                                        SelectionHandles::kVisualSize, SelectionHandles::kVisualSize),
+                                        visualSize, visualSize),
                                  handlePen, Qt::white);
         }
 

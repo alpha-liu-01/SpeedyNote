@@ -51,6 +51,7 @@ Item {
         Row {
             id: actions
             x: 6; y: 3; visible: !menu.recolor
+            IconButton { objectName: "edit"; visible: root.changes && root.type === "textbox"; icon: "rename"; label: root.width < 600 ? "" : qsTr("Edit"); says: qsTr("Edit"); onClicked: App.run("object.edit_text") }
             IconButton { objectName: "copy"; icon: "copy"; label: root.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
             IconButton { objectName: "cut"; visible: root.changes; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
             IconButton { objectName: "delete"; visible: root.changes; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: App.run("edit.delete") }

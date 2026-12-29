@@ -1079,6 +1079,7 @@ bool AppWindow::canPaste() const
 }
 bool AppWindow::isReadOnly() const { return m_app->isReadOnly(); }
 bool AppWindow::isWriting() const { return current() && current()->canvas->isWriting(); }
+bool AppWindow::isMoving() const { return current() && current()->canvas->isMoving(); }
 
 QString AppWindow::path() const { return current() ? m_documents->documentPath(current()->notebook) : QString(); }
 QString AppWindow::name() const { return tabs().value(m_current); }

@@ -65,6 +65,11 @@ public:
     bool isKnown() const { return m_known; }
     /// Soon, in the background. @p namesOnly: without looking whether notebooks have changed.
     void look(bool namesOnly = false);
+    /// While the app itself moves, adds or deletes notebooks: what is half done looks as if somebody
+    /// had deleted it, and with the entry in the list its star would go. What is being looked for is
+    /// dropped, and looking goes on after as many letGo().
+    void hold();
+    void letGo();
     /// Looks again every few seconds.
     void setWatching(bool on);
     /// A folder that the app has just made, renamed or deleted, until the next look.
@@ -104,6 +109,7 @@ private:
     QTimer m_again;
     std::atomic_bool m_stop{false};
     bool m_running = false;
-    int m_run = 0;            ///< What was looked for before setFolders() is outdated.
+    int m_run = 0;            ///< What was looked for before setFolders() or hold() is outdated.
+    int m_held = 0;
     int m_wanted = 0;         ///< 1: names, 2: all
 };

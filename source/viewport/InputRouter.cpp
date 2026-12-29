@@ -1251,9 +1251,30 @@ bool InputRouter::touch(const TouchFrame& frame)
 bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
 {
     const bool one = now.count == 1 && !now.fingers.isEmpty() && !palm;
-    if (m_fingerDraws) {
+    if (lands) {
+        m_fingerMayGrab = false;  // the lifting before was never reported
+    }
+    if (m_fingerMayGrab) {
+        if (one && QLineF(m_fingerPos, now.fingers[0].pos).length() <= GRAB_SLOP_PX) {
+            return true;
+        }
+        m_fingerMayGrab = false;
         if (now.count == 0) {
-            m_fingerDraws = false;
+            return true;
+        }
+        if (!one || m_pointerActive || !m_host.fingerGrabber(m_fingerPos)) {
+            return false;
+        }
+        // From where it landed, so that it stays under the finger
+        m_fingerDraws = m_fingerGrabs = true;
+        m_host.dismissEditorsForCanvasPress();
+        toTool(fromFinger(PointerEvent::Press));
+    }
+    if (m_fingerDraws) {
+        if (now.count == 0 && now.cancelled && m_fingerGrabs) {
+            takeFingerFromTool();  // the system says that it was none: nothing has moved
+        } else if (now.count == 0) {
+            m_fingerDraws = m_fingerGrabs = false;
             toTool(fromFinger(PointerEvent::Release));
         } else if (one) {
             m_fingerPos = now.fingers[0].pos;
@@ -1264,8 +1285,16 @@ bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
         }
         return true;
     }
-    if (!lands || !one || m_pointerActive || !m_host.toolTakesFinger()) {
+    if (!lands || !one || m_pointerActive) {
         return false;
+    }
+    if (!m_host.toolTakesFinger()) {
+        m_fingerPos = now.fingers[0].pos;
+        m_fingerMayGrab = m_host.fingerGrabber(m_fingerPos) != nullptr;
+        if (m_fingerMayGrab) {
+            m_host.stopCoasting();
+        }
+        return m_fingerMayGrab;
     }
     m_fingerDraws = true;
     m_fingerPos = now.fingers[0].pos;
@@ -1274,10 +1303,24 @@ bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
     return true;
 }
 
+bool InputRouter::grabWithFinger(QPointF pos)
+{
+    if (m_fingerDraws || m_pointerActive || m_buttonBy != ButtonBy::None || !m_host.fingerGrabber(pos)) {
+        return false;
+    }
+    FingersDown none;
+    none.cancelled = true;
+    m_touchGestures.fingers(none, false);  // it moved the page, or could have
+    m_fingerPos = pos;
+    m_fingerMayGrab = true;
+    return true;
+}
+
 void InputRouter::takeFingerFromTool()
 {
+    m_fingerMayGrab = false;
     if (m_fingerDraws) {
-        m_fingerDraws = false;
+        m_fingerDraws = m_fingerGrabs = false;
         m_host.abandonToolSequence();
     }
 }

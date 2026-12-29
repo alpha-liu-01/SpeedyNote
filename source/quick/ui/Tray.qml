@@ -45,7 +45,7 @@ Surface {
     Timer { id: fold; interval: 350; onTriggered: if (App.trayFolds && App.writing) { tray.folded = true; tray.more = false } }
     Connections {
         target: App
-        function onWritingChanged() { if (App.writing) fold.start(); else fold.stop() }
+        function onWritingChanged() { if (App.writing && !App.moving) fold.start(); else fold.stop() }
         function onTrayChanged() { tray.folded = false }
         function onPageChanged() { tray.folded = false }
     }
