@@ -46,7 +46,7 @@ FocusScope {
         readonly property int beyond: frame.below ? 40 : 0      // its lower corners aren't seen
         deep: true
         solid: frame.open
-        radius: Theme.sheetRadius
+        radius: height < 2.6 * Theme.sheetRadius ? height / 2 : Theme.sheetRadius     // one line: round, not almost
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(parent.width - (frame.below ? 0 : 32), inside.item && inside.item.wide ? inside.item.wide : 480)
         height: tall + beyond

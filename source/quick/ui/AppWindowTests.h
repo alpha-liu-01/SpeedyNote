@@ -533,7 +533,7 @@ private:
         }
     };
 
-    /// Texts that are cut off or stick out, and things too small for a finger.
+    /// Texts and signs that are cut off or stick out, things too small for a finger, and ends that are almost round.
     static void lookOver(QQuickItem* item, const QRectF& room, bool touch, QSet<QString>& found, bool scrolls = false)
     {
         if (!item->isVisible() || item->opacity() < 0.05) {
@@ -559,6 +559,16 @@ private:
         if (touch && item->inherits("QQuickItem") && item->property("says").isValid() && item->property("size").isValid()
             && qMax(item->width(), item->property("size").toReal()) < 44) {
             found.insert(QStringLiteral("small (%1): %2").arg(item->width()).arg(item->property("says").toString()));
+        }
+        if (item->inherits("QQuickRectangle") && item->width() >= item->height() && inside.intersects(place)) {
+            const qreal radius = item->property("radius").toReal(), round = item->height() / 2;
+            const QString what = QStringLiteral("%1 x %2, corners %3").arg(item->width()).arg(item->height()).arg(radius);
+            if (item->height() > 20 && radius < round - 1 && radius > 0.7 * round) {
+                found.insert(QStringLiteral("almost round: %1").arg(what));
+            }
+            if (radius > 0 && item->width() <= 48 && (place.right() > inside.right() + 0.5 || place.left() < inside.left() - 0.5)) {
+                found.insert(QStringLiteral("cut at the side: %1").arg(what));
+            }
         }
         for (QQuickItem* child : item->childItems()) {
             lookOver(child, inside, touch, found, scrolls || item->clip());

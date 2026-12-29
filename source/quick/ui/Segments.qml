@@ -13,7 +13,7 @@ Rectangle {
     signal picked(var v)
     implicitWidth: wanted
     implicitHeight: 6 + line * (stacked ? choices.length : 1)
-    radius: Math.min(Theme.trackRadius, stacked ? 14 : 100)
+    radius: Math.min(Theme.trackRadius, stacked ? 14 : height / 2)
     color: Theme.joinedButtons ? "transparent" : Theme.sunken
     border { width: Theme.trackOutlined ? 1 : 0; color: Theme.outline }
     Grid {

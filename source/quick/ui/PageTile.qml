@@ -43,9 +43,10 @@ Item {
     component Between: Item {
         id: gap
         property int after
+        property real middle: 22        // of the sign: at the edges of the list it stands further in, or it would be cut off
         width: 44; height: 44; y: 6 + (Math.round((cell.width - 16) * cell.tall) - height) / 2
         Rectangle {
-            anchors.centerIn: parent; width: 24; height: 24; radius: 12; color: Theme.surface; border { width: 1; color: Theme.outline }
+            x: gap.middle - 12; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; color: Theme.surface; border { width: 1; color: Theme.outline }
             Icon { anchors.centerIn: parent; name: "add"; size: 16; color: Theme.accentText }
         }
         Accessible.role: Accessible.Button
@@ -119,10 +120,10 @@ Item {
             // Where another page can come, around the one in use or under the mouse. The footer and the shortcuts do it, too.
             Loader {
                 active: cell.between
-                x: cell.width - 22 - (cell.lastInRow ? 10 : 0)
-                sourceComponent: Between { objectName: "between"; after: cell.number }
+                x: cell.width - (cell.lastInRow ? 44 : 22)
+                sourceComponent: Between { objectName: "between"; after: cell.number; middle: cell.lastInRow ? 31 : 22 }
             }
-            Loader { active: cell.between && cell.index === 0; x: -14; sourceComponent: Between { objectName: "before"; after: 0 } }
+            Loader { active: cell.between && cell.index === 0; sourceComponent: Between { objectName: "before"; after: 0; middle: 13 } }
         }
     }
 }

@@ -552,7 +552,8 @@ void AppWindow::setSidebarOpen(bool open)
 
 bool AppWindow::back()
 {
-    if (m_talk->isOpen()) {
+    // (a menu of the overview lies on it, and that is a sheet)
+    if (m_talk->isOpen() && m_panel != QLatin1String("between")) {
         m_talk->close();
         return true;
     }

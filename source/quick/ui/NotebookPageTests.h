@@ -290,6 +290,30 @@ private:
         stage.app.goToPage(3);
         Q::pump(400);
         check(stage.click("addPage") && stage.notebook()->pageCount() == 4 && stage.app.pageNumber() == 4, "one at the end");
+
+        // Without adding one: a tap anywhere else, or Back
+        stage.app.goToPage(2);
+        Q::pump(400);
+        const auto ask = [&](const char* where, const char* sign) {
+            const bool clicked = stage.click(where, sign);
+            Q::pump(300);
+            return clicked && stage.app.panel() == QLatin1String("between");
+        };
+        const auto left = [&] { return stage.app.panel().isEmpty() && stage.notebook()->pageCount() == 4 && stage.app.pageNumber() == 2; };
+        check(ask("sidebar", "between") && stage.click(tile(stage, 3)) && left(), "a tap on a page only closes the menu");
+        check(ask("sidebar", "between") && stage.click("sidebar", "choose") && left() && !pagesOf(stage).isPicking(), "on a button, too");
+        check(ask("sidebar", "between"), "it opens again");
+        Q::click(stage, {900, 600});
+        Q::pump(300);
+        check(left(), "a tap on the canvas closes it");
+        check(ask("sidebar", "between") && stage.app.back() && left() && stage.app.page() == QLatin1String("notebook"), "Back closes it, and nothing else");
+        stage.app.run(QStringLiteral("view.overview"));
+        Q::pump(700);
+        check(sheet(stage) == QLatin1String("pages") && ask("sheet", "between") && stage.app.back() && left() && sheet(stage) == QLatin1String("pages"), "in the overview as well, which stays");
+        check(ask("sheet", "between") && stage.click("sheet", "closeOverview") && left(), "a tap beside it there");
+        stage.app.back();
+        Q::pump(400);
+        check(sheet(stage).isEmpty() && stage.app.panel().isEmpty(), "then the overview closes");
     }
 
     static void dragging()

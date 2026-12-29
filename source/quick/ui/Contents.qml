@@ -162,17 +162,30 @@ Item {
             IconButton { objectName: "delete"; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; available: parent.change; onClicked: Pages.remove() }
         }
     }
-    Menu {                              // a page between two others
+    // A page between two others. Beside its menu: closes it, whatever is there.
+    Item {
+        anchors.fill: parent; visible: add.open
+        property bool solid: true
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: App.panel = "" }
+        WheelHandler {}
+    }
+    Menu {
         id: add
+        objectName: "between menu"
+        property bool asked: false      // here, not in the other one of sidebar and overview
         property int after: 0
+        open: asked && App.panel === "between"
+        onOpenChanged: if (!open) asked = false
         function ask(where, at) {
             after = where
             const place = at.mapToItem(contents, 0, 0)
             x = Math.max(8, Math.min(contents.width - width - 8, place.x + 22 - width / 2)); y = Math.max(8, Math.min(contents.height - height - 8, place.y + 44))
-            open = true
+            asked = true
+            App.panel = "between"
         }
         entries: [{ icon: "paper", text: qsTr("Empty page"), key: "page" }, { icon: "pdf", text: qsTr("Pages from a PDF"), key: "pdf" }]
-        onChosen: (index, key) => { open = false; if (key === "page") Pages.add(after); else Pages.addFromPdf(after) }
+        onChosen: (index, key) => { App.panel = ""; if (key === "page") Pages.add(after); else Pages.addFromPdf(after) }
     }
-    TapHandler { enabled: add.open; onTapped: point => { if (!add.contains(add.mapFromItem(null, point.scenePosition))) add.open = false } }
+    onVisibleChanged: if (!visible && add.open) App.panel = ""
+    Component.onDestruction: if (add.asked) App.panel = ""
 }

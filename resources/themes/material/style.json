@@ -3,7 +3,7 @@
     "name": "Material 3",
     "font": ["Roboto Flex", "Roboto"],
     "fontSize": 15, "strong": 500, "iconSize": 24,
-    "corners": { "surface": 16, "tray": 30, "sheet": 28, "button": 24, "field": 22, "item": 12, "chip": 18, "tile": 18, "track": 20, "tab": 18 },
+    "corners": { "surface": 16, "tray": 30, "sheet": 28, "button": 24, "field": 22, "item": 12, "chip": 18, "tile": 18, "track": 40, "tab": 18 },
     "looks": { "knob": "growing", "tabs": "pill", "choice": "buttons", "choiceBar": false, "outlines": false, "fieldOutline": false, "trackOutline": true },
     "colors": {
         "light": { "around": "#dfe1e9", "surface": "#f3f3fa", "bar": "#ededf4", "side": "#f3f3fa", "page": "#f9f9ff", "sunken": "#e2e2e9", "text": "#191c20", "dim": "#44474e", "outline": "#c4c6d0",
