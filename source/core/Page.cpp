@@ -88,7 +88,10 @@ bool Page::removeLayer(int index)
     
     vectorLayers.erase(vectorLayers.begin() + index);
     
-    // Adjust active layer index
+    // The active one stays, or the one that took its place
+    if (index < activeLayerIndex) {
+        --activeLayerIndex;
+    }
     if (activeLayerIndex >= static_cast<int>(vectorLayers.size())) {
         activeLayerIndex = static_cast<int>(vectorLayers.size()) - 1;
     }
@@ -207,6 +210,16 @@ void Page::adjustObjectAffinitiesAfterLayerMove(int from, int to)
     rebuildAffinityMap();
 }
 
+void Page::moveObjectsToLayer(int from, int to)
+{
+    for (auto& object : objects) {
+        if (object->layerAffinity == from - 1) {
+            object->layerAffinity = to - 1;
+        }
+    }
+    rebuildAffinityMap();
+}
+
 bool Page::mergeLayers(int targetIndex, const QVector<int>& sourceIndices)
 {
     int count = static_cast<int>(vectorLayers.size());
@@ -239,6 +252,10 @@ bool Page::mergeLayers(int targetIndex, const QVector<int>& sourceIndices)
             }
             source->clear();
         }
+        moveObjectsToLayer(srcIdx, targetIndex);
+    }
+    if (sourceIndices.contains(activeLayerIndex)) {
+        activeLayerIndex = targetIndex;
     }
     
     // Remove source layers in reverse order to preserve indices
@@ -250,6 +267,9 @@ bool Page::mergeLayers(int targetIndex, const QVector<int>& sourceIndices)
         handleLayerDeleted(srcIdx);
         
         vectorLayers.erase(vectorLayers.begin() + srcIdx);
+        if (srcIdx < activeLayerIndex) {
+            --activeLayerIndex;
+        }
     }
     
     // Adjust active layer index if needed
@@ -293,6 +313,12 @@ int Page::duplicateLayer(int index)
     // Insert above original (at index + 1)
     int newIndex = index + 1;
     vectorLayers.insert(vectorLayers.begin() + newIndex, std::move(newLayer));
+    for (auto& object : objects) {
+        if (object->layerAffinity >= newIndex - 1) {
+            ++object->layerAffinity;  // stays with its layer, or above all of them
+        }
+    }
+    rebuildAffinityMap();
     
     // Adjust active layer index if it's at or above the insertion point
     if (activeLayerIndex >= newIndex) {

@@ -895,7 +895,9 @@ private:
         for (const bool canvas : {false, true}) {
             // Both made an "Untitled": the files of the second lie among those of the first
             const QString one = folder + QStringLiteral("/Untitled.snb"), two = at(QStringLiteral("two/Untitled.snb"));
-            const QString first = make(one, QStringLiteral("Untitled"), {}, canvas), second = make(two, QStringLiteral("Untitled"), {}, canvas);
+            const QString first = make(one, QStringLiteral("Untitled"), {}, canvas);
+            QThread::msleep(5);  // two devices never write with the same stamp, but here it is one
+            const QString second = make(two, QStringLiteral("Untitled"), {}, canvas);
             const QStringList files = canvas ? QStringList{QStringLiteral("/tiles/0,0")} : QStringList{pageFile(two)};
             QFile::copy(two + QStringLiteral("/notebook.json"), one + QStringLiteral("/notebook") + conflict);
             for (const QString& file : files) {

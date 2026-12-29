@@ -21,6 +21,7 @@
 #include <QThread>
 #include <QFuture>
 #include <QFutureWatcher>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -45,8 +46,12 @@ struct PdfSearchMatch {
         OcrText,        ///< From OcrTextBlock on a paged document (bounding rect in page coords, 96 DPI)
         OcrTextTile,    ///< From OcrTextBlock in an edgeless tile (bounding rect in tile-local coords)
         TextBoxObj,     ///< From TextBoxObject or locked OcrTextObject (bounding rect in page coords)
-        TextBoxObjTile  ///< From TextBoxObject/locked OCR in edgeless tile (tile-local coords)
+        TextBoxObjTile, ///< From TextBoxObject/locked OCR in edgeless tile (tile-local coords)
+        Note,           ///< In a note, or what an annotation is called: where that is on the page
+        NoteTile        ///< The same in an edgeless tile
     };
+    /// Whether boundingRect is on a tile
+    bool onTile() const { return source == OcrTextTile || source == TextBoxObjTile || source == NoteTile; }
 
     Source source = PdfText;
     int pageIndex = -1;      ///< Page index (paged) or virtual sequential ID (edgeless)
@@ -55,6 +60,8 @@ struct PdfSearchMatch {
 
     int tileX = 0;           ///< Edgeless tile X (meaningful for OcrTextTile/TextBoxObjTile)
     int tileY = 0;           ///< Edgeless tile Y (meaningful for OcrTextTile/TextBoxObjTile)
+
+    QString around;          ///< Some of the text it is in, only of the first of each source on a page
 
     bool isValid() const { return pageIndex >= 0 && matchIndex >= 0; }
 };
@@ -208,9 +215,10 @@ public:
      * emitting pageScanned() for each page with >=1 match and scanComplete()
      * at the end. Independent of findNext/findPrev navigation. No-op for
      * edgeless documents (page-axis markers are paged-only). Restarting cancels
-     * any in-flight scan.
+     * any in-flight scan. It begins at @p from, where the user is, and goes on
+     * at the beginning after the last page.
      */
-    void scanAllPages(const QString& text, bool caseSensitive, bool wholeWord);
+    void scanAllPages(const QString& text, bool caseSensitive, bool wholeWord, int from = 0);
 
     /**
      * @brief Cancel any ongoing whole-document scan (SBS2).
@@ -293,10 +301,18 @@ private:
         TextBoxLayoutInput input;
     };
 
+    /// An annotation, with what it is called and the notes it has.
+    struct NoteInput {
+        QRectF place;
+        QString name;
+        QStringList files;
+    };
+
     /// Everything searched besides PDF text, for one page or tile.
     struct SearchInputs {
         QVector<OcrTextBlock> ocrBlocks;
         QVector<TextInput> texts;
+        QVector<NoteInput> notes;
     };
 
     struct SnapshotItem {
@@ -318,6 +334,7 @@ private:
 
     struct SearchSnapshot {
         bool edgeless = false;
+        QString bundle;
         qreal legacyLayoutZoom = 1.0;
         QVector<SnapshotItem> items;
     };
@@ -330,9 +347,8 @@ private:
     static SearchInputs inputsFor(const SnapshotItem& item, qreal legacyZoom);
     /// GUI side: capture what a loaded page/tile contributes to search.
     static SearchInputs captureInputs(const Page* page, qreal legacyZoom);
-    /// Append @p obj if it is searchable text (a text box or a locked OCR object).
-    static void appendTextInput(const InsertedObject* obj, qreal legacyZoom,
-                                QVector<TextInput>& out);
+    /// Add @p obj if there is text to it (a text box, a locked OCR object, an annotation).
+    static void appendInput(const InsertedObject* obj, qreal legacyZoom, SearchInputs& out);
 
     /// Worker side: this engine's own provider for @p path (opened on first
     /// use; dropped by clearCache()/setDocument()).
@@ -383,7 +399,13 @@ private:
     /**
      * @brief SBS2: background thread function for the whole-document scan.
      */
-    void doScanAll(std::shared_ptr<const SearchSnapshot> snap);
+    void doScanAll(std::shared_ptr<const SearchSnapshot> snap, int from, int scan);
+    void tellScan(int scan, std::function<void()> tell);
+
+    /// Worker side: annotations and their notes. Several matches in one note count as one.
+    static QVector<PdfSearchMatch> searchNotes(const SearchSnapshot& snap, int index, const QVector<NoteInput>& notes,
+                                               const QString& text, bool caseSensitive, bool wholeWord,
+                                               int matchIndexOffset);
 
     /**
      * @brief Search OCR text blocks for matches.
@@ -416,6 +438,7 @@ private:
     std::atomic<qreal> m_legacyLayoutZoom{1.0};
     std::atomic<bool> m_searchCancelled{false};   ///< Cancellation for main search only
     std::atomic<bool> m_precacheCancelled{false}; ///< Cancellation for pre-cache only
+    int m_scan = 0;                               ///< Which one is running; for the main thread
     std::atomic<bool> m_scanCancelled{false};     ///< SBS2: cancellation for whole-document scan
     
     // Current search parameters

@@ -33,6 +33,7 @@
 
 #include <functional>
 #include <memory>
+#include <random>
 
 class DocumentSessionTests {
 public:
@@ -49,14 +50,21 @@ public:
             {"a page stays loaded as long as any view needs it", testPagesNeeded},
             {"a tile stays loaded as long as any view needs it", testTilesNeeded},
             {"undo finds its page after pages moved, came and went", testUndoAfterPageMoves},
+            {"pages that were moved go back, wherever the others are by now", testPagesMoved},
+            {"new pages can be undone, with what was written on them", testPagesInserted},
+            {"moving, adding, copying and deleting at random, back and forth", testPagesAtRandom},
+            {"thousands of pages deleted, and back while others moved", testManyPagesReturn},
+            {"copies of pages have their own notes and stay where the links lead", testPagesDuplicated},
             {"undo finds its layer after layers moved, came and went", testUndoAfterLayerMoves},
             {"what is gone stays noted when its page or tile comes back", testDeletedStayNoted},
             {"deleted pages come back where they were", testDeletedPagesReturn},
             {"both views follow the list of pages", testPageListInBoth},
+            {"the page one looks at stays in place while others come and go", testPlaceStays},
             {"every change is reported, with its place and origin", testReports},
             {"text recognition is told pages, not numbers", testOcrDirty},
             {"the paper of all pages: saved, and unloaded again", testPaperPages},
             {"the paper of a canvas: tiles that aren't loaded too", testPaperTiles},
+            {"the paper in parts, while pages come and go", testPaperInParts},
             {"the manager tells of changes, whoever makes them", testManager},
             {"the app: layers of a page are saved, the tab is marked", testAppLayers},
             {"the app: reading a whole notebook, a few pages at a time", testAppReadsAll},
@@ -467,9 +475,10 @@ private:
         draw(*t.a, {100, 100}, {300, 100}, 3);
         check(strokesThere() == 1, "drawn on page 4");
 
-        t.session().insertPage(0);
+        // Not by the session, so that they are no steps: this is what a sync does
+        doc.insertPage(0);
         check(t.a->canUndo(), "a new page before it leaves the history alone");
-        t.session().movePage(4, 1);
+        doc.movePage(4, 1);
         check(doc.pageIndexByUuid(page) == 1, "and it is moved");
         t.a->undo();
         check(strokesThere() == 0 && strokesAnywhere() == 0, "undone on the page it was drawn on");
@@ -486,6 +495,191 @@ private:
         t.b->redo();
         t.b->redo();
         check(doc.pageIndexByUuid(page) < 0, "all the way forward again");
+        return true;
+    }
+
+    static bool testPagesMoved()
+    {
+        Two t(8);
+        Document& doc = *t.doc;
+        const QStringList before = doc.pageOrder();
+        const auto order = [&] {
+            QString is;
+            for (const QString& uuid : doc.pageOrder()) is += QString::number(before.indexOf(uuid));
+            return is;
+        };
+        check(t.session().movePages({5, 1, 2}, 7) == 4 && order() == QLatin1String("03461257"), "three together: " + order());
+        const auto back = t.session().undo();
+        check(order() == QLatin1String("01234567") && back && back->pageList && back->focusPage == 1, "in one step");
+        const auto forth = t.session().redo();
+        check(order() == QLatin1String("03461257") && forth && forth->focusPage == 4, "and again");
+        t.session().undo();
+        check(t.session().movePages({0, 1}, 8) == 6 && order() == QLatin1String("23456701"), "to the end");
+        check(t.session().movePages({6, 7}, 0) == 0 && order() == QLatin1String("01234567"), "to the start");
+        check(t.session().movePage(2, 4) && order() == QLatin1String("01342567"), "one page, by where it is then");
+        t.session().undo();
+        const int steps = int(t.session().m_undoStack.size());
+        check(t.session().movePages({2, 3}, 3) == 2 && t.session().movePages({2, 3}, 2) == 2
+              && t.session().movePages({2, 3}, 4) == 2 && int(t.session().m_undoStack.size()) == steps,
+              "nothing to do is no step");
+        check(t.session().movePages({}, 3) < 0 && t.session().movePages({99}, 3) < 0, "nothing to move");
+
+        // Others come and go without being steps, as with a sync
+        t.session().clearHistory();
+        t.session().movePages({3, 4}, 0);
+        check(order() == QLatin1String("34012567"), "two at the start");
+        doc.movePage(doc.pageIndexByUuid(before[2]), 0);
+        doc.removePage(doc.pageIndexByUuid(before[7]));
+        doc.removePage(doc.pageIndexByUuid(before[4]));
+        t.session().undo();
+        check(order() == QLatin1String("230156"), "after the page they were after: " + order());
+        t.session().redo();
+        check(order() == QLatin1String("320156"), "and at the start again: " + order());
+        t.session().undo();
+        doc.removePage(doc.pageIndexByUuid(before[0]));
+        t.session().clearHistory();
+        t.session().movePages({doc.pageIndexByUuid(before[5])}, 0);
+        doc.removePage(doc.pageIndexByUuid(before[1]));
+        t.session().undo();
+        check(doc.pageCount() == 4 && order().size() == 4, "the page before it is gone: none is lost");
+        return true;
+    }
+
+    static bool testPagesInserted()
+    {
+        Two t(3);
+        Document& doc = *t.doc;
+        t.session().appendPage();
+        check(doc.pageCount() == 4 && t.a->canUndo(), "added");
+        const QString page = doc.pageUuidAt(3);
+        doc.page(3)->activeLayer()->addStroke(line({100, 100}, {300, 100}));  // no step
+        doc.markPageDirty(3);
+        t.a->undo();
+        check(doc.pageCount() == 3 && doc.pageIndexByUuid(page) < 0, "gone");
+        t.a->redo();
+        check(doc.pageIndexByUuid(page) == 3 && doc.page(3)->activeLayer()->strokeCount() == 1, "back, with what was on it");
+        t.session().insertPage(1);
+        t.session().insertPage(2);
+        t.a->undo();
+        t.a->undo();
+        check(doc.pageCount() == 4 && doc.pageIndexByUuid(page) == 3, "two in between");
+        doc.movePage(3, 0);
+        t.a->redo();
+        t.a->redo();
+        check(doc.pageCount() == 6 && doc.pageIndexByUuid(page) == 0, "again");
+        return true;
+    }
+
+    static bool testPagesAtRandom()
+    {
+        std::mt19937 random(20261229);
+        const auto below = [&](int n) { return int(random() % quint32(n)); };
+        for (int round = 0; round < 40; ++round) {
+            const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("R"), Document::Mode::Paged);
+            const std::shared_ptr<DocumentSession> session = DocumentSession::of(doc.get());
+            for (int i = 1 + below(12); i > 0; --i) doc->addPage();
+            QList<QStringList> states{doc->pageOrder()};
+            const auto some = [&] {
+                QList<int> pages;
+                for (int i = 1 + below(4); i > 0; --i) pages.append(below(doc->pageCount()));
+                return pages;
+            };
+            for (int step = 0; step < 40; ++step) {
+                switch (below(5)) {
+                case 0: session->insertPage(below(doc->pageCount() + 1)); break;
+                case 1: session->duplicatePages(some()); break;
+                case 2: session->deletePages(some()); break;
+                default: session->movePages(some(), below(doc->pageCount() + 1)); break;
+                }
+                if (doc->pageOrder() != states.last()) states.append(doc->pageOrder());
+            }
+            int at = int(states.size()) - 1;
+            for (int step = 0; step < 200; ++step) {
+                const bool back = below(2) || at == int(states.size()) - 1;
+                if (back ? at == 0 : at == int(states.size()) - 1) continue;
+                back ? session->undo() : session->redo();
+                at += back ? -1 : 1;
+                if (!check(doc->pageOrder() == states[at], QStringLiteral("round %1, state %2").arg(round).arg(at))) return false;
+            }
+            while (session->canUndo()) session->undo();
+            if (!check(doc->pageOrder() == states.first(), "all the way back")) return false;
+            while (session->canRedo()) session->redo();
+            if (!check(doc->pageOrder() == states.last(), "all the way forward")) return false;
+        }
+        return true;
+    }
+
+    static bool testManyPagesReturn()
+    {
+        const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("Many"), Document::Mode::Paged);
+        const std::shared_ptr<DocumentSession> session = DocumentSession::of(doc.get());
+        while (doc->pageCount() < 3000) doc->addPage();
+        const QStringList before = doc->pageOrder();
+        QList<int> some;
+        for (int i = 0; i < 3000; ++i) {
+            if (i % 5 < 3) some.append(i);
+        }
+        check(session->deletePages(some) >= 0 && doc->pageCount() == 1200, "deleted");
+        const QStringList left = doc->pageOrder();
+        session->undo();
+        check(doc->pageOrder() == before, "all where they were");
+        session->redo();
+        check(doc->pageOrder() == left, "and gone again");
+        // No step: a sync does that
+        doc->movePage(600, 0);
+        session->undo();
+        QStringList moved = before;
+        const int first = int(moved.indexOf(left[600]));
+        check(doc->pageCount() == 3000 && doc->pageOrder().indexOf(before[first + 1 < 3000 ? first + 1 : first]) >= 0
+              && QSet<QString>(doc->pageOrder().cbegin(), doc->pageOrder().cend()).size() == 3000, "none is lost or there twice");
+        int after = 0;
+        const QStringList now = doc->pageOrder();
+        for (int i = 1; i < 3000; ++i) after += now.indexOf(before[i]) == now.indexOf(before[i - 1]) + 1;
+        check(after >= 2996, QStringLiteral("%1 are behind the page they were behind").arg(after));
+        return true;
+    }
+
+    static bool testPagesDuplicated()
+    {
+        QTemporaryDir dir;
+        const std::unique_ptr<Document> doc = saved(dir, 4);
+        const std::shared_ptr<DocumentSession> session = DocumentSession::of(doc.get());
+        MarkdownNote note;
+        note.id = QStringLiteral("0b7c8f7e-7f53-4c55-9d5c-2f2a3f1c0001");
+        note.title = QStringLiteral("Mine");
+        note.content = QStringLiteral("Text");
+        check(doc->saveNote(note), "a note");
+        auto link = std::make_unique<LinkObject>();
+        link->linkSlots[0].type = LinkSlot::Type::Markdown;
+        link->linkSlots[0].markdownNoteId = note.id;
+        link->linkSlots[1].type = LinkSlot::Type::Position;
+        link->linkSlots[1].targetPageUuid = doc->pageUuidAt(3);
+        link->linkSlots[2].type = LinkSlot::Type::Position;
+        link->linkSlots[2].targetPageUuid = doc->pageUuidAt(1);
+        doc->page(1)->addObject(std::move(link));
+        doc->markPageDirty(1);
+        doc->setBookmark(1);
+
+        check(session->duplicatePages({0, 1}) == 2 && doc->pageCount() == 6, "two copies behind the two");
+        const auto linkOn = [&](int page) {
+            const Page* p = doc->page(page);
+            return p->objects.empty() ? nullptr : dynamic_cast<const LinkObject*>(p->objects.front().get());
+        };
+        const LinkObject* copy = linkOn(3);
+        const LinkObject* original = linkOn(1);
+        if (!check(copy && original && copy->id != original->id, "the link too")) return false;
+        const QString id = copy->linkSlots[0].markdownNoteId;
+        check(original->linkSlots[0].markdownNoteId == note.id && id != note.id && !id.isEmpty(), "a note of its own");
+        check(MarkdownNote::loadFromFile(doc->notesPath() + QLatin1Char('/') + id + QStringLiteral(".md")).content == note.content,
+              "with the same text");
+        check(copy->linkSlots[1].targetPageUuid == doc->pageUuidAt(5), "leads to the same page");
+        check(copy->linkSlots[2].targetPageUuid == doc->pageUuidAt(3), "or to the copy of it");
+        check(doc->hasBookmark(1) && !doc->hasBookmark(3), "the bookmark stays with the original");
+        check(doc->page(3)->activeLayer()->strokeCount() == 1, "and what was written");
+        session->undo();
+        check(doc->pageCount() == 4, "undone in one step");
+        session->redo();
+        check(doc->pageCount() == 6 && linkOn(3) && linkOn(3)->linkSlots[0].markdownNoteId == id, "and back");
         return true;
     }
 
@@ -613,8 +807,8 @@ private:
         t.a->undo();
         check(order() == before, "undo brings back the order");
         t.a->redo();
-        // Now a page comes in before them
-        t.session().insertPage(1);
+        // Now a page comes in before them, not as a step
+        doc.insertPage(1);
         const QString added = doc.pageUuidAt(1);
         t.a->undo();
         QStringList expected = before;
@@ -644,6 +838,51 @@ private:
               "undo in the first view reaches it too");
         t.doc->setPageSize(0, QSizeF(500, 2000));
         check(t.b->totalContentSize().height() > height, "and a page that grows");
+        return true;
+    }
+
+    static bool testPlaceStays()
+    {
+        using Flow = PageLayout::Flow;
+        using Across = PageLayout::Across;
+        for (const PageLayout layout : {PageLayout::column(), PageLayout::twoColumns(), PageLayout{Flow::Sideways},
+                                        PageLayout{Flow::Single}, PageLayout{Flow::Down, Across::Two, true}}) {
+            for (const bool rightToLeft : {false, true}) {
+                Two t(12);
+                Document& doc = *t.doc;
+                doc.setPageSize(2, QSizeF(700, 900));
+                t.a->setPageLayout(layout);
+                t.a->setRightToLeft(rightToLeft);
+                t.a->scrollToPage(6);
+                const QString page = doc.pageUuidAt(6);
+                const QString name = QStringLiteral("%1 %2: ").arg(layout.toString()).arg(rightToLeft);
+                const auto place = [&] { return t.a->pageToViewport(doc.pageIndexByUuid(page), {0, 0}); };
+                const QPointF before = place();
+                const auto stays = [&](const char* after) {
+                    const QPointF now = place();
+                    check(doc.pageUuidAt(t.a->currentPageIndex()) == page || layout.across == Across::Two,
+                          name + QStringLiteral("the same page: ") + QLatin1String(after));
+                    // Two beside each other: it may be on the other side now
+                    const bool down = layout.flow == Flow::Down;
+                    check(qAbs(now.y() - before.y()) < 1 && (down || qAbs(now.x() - before.x()) < 1),
+                          name + QStringLiteral("in the same place: %1 (%2,%3 -> %4,%5)").arg(QLatin1String(after))
+                              .arg(before.x()).arg(before.y()).arg(now.x()).arg(now.y()));
+                };
+                t.session().insertPage(0);
+                stays("a page before it");
+                t.session().deletePages({1, 2, 3});
+                stays("three pages gone");
+                t.session().movePages({0, 1}, doc.pageCount());
+                stays("two moved behind it");
+                t.session().movePages({doc.pageIndexByUuid(page)}, 0);
+                t.session().undo();
+                stays("moved itself, and back");
+                t.session().appendPage();
+                stays("a page behind it");
+                while (t.session().canUndo()) t.session().undo();
+                stays("all undone");
+            }
+        }
         return true;
     }
 
@@ -706,7 +945,7 @@ private:
         Two t(4);
         t.a->scrollToPage(2);
         draw(*t.a, {100, 100}, {300, 100}, 2);
-        t.session().movePage(2, 0);
+        t.doc->movePage(2, 0);
         check(t.session().takeOcrDirtyPages() == std::set<int>{0}, "where the page is now");
         check(t.session().takeOcrDirtyPages().empty(), "once");
         t.b->undo();
@@ -770,6 +1009,31 @@ private:
             right += doc->getTile(coord.first, coord.second)->backgroundType == Page::BackgroundType::Lines;
         }
         check(right == 70, QStringLiteral("%1 tiles have it").arg(right));
+        return true;
+    }
+
+    static bool testPaperInParts()
+    {
+        QTemporaryDir dir;
+        const auto doc = saved(dir, 130);
+        const std::shared_ptr<DocumentSession> session = DocumentSession::of(doc.get());
+        DocumentSession::PaperChange change;
+        change.paper = {Page::BackgroundType::Grid, Qt::white, Qt::blue, 40, 50};
+        int parts = 0;
+        while (session->changePaper(change)) {
+            switch (++parts) {
+            case 1: doc->removePage(129); break;
+            case 2: for (int i = 0; i < 100; ++i) doc->removePage(doc->pageCount() - 1); break;
+            default: break;
+            }
+            if (!check(parts < 20, "it ends")) return false;
+        }
+        check(parts >= 1 && doc->pageCount() == 29, "in several parts");
+        for (int i = 0; i < doc->pageCount(); ++i) {
+            check(doc->page(i)->backgroundType == Page::BackgroundType::Grid, "all that are left have it");
+        }
+        doc->addPage();
+        check(doc->page(doc->pageCount() - 1)->backgroundType == Page::BackgroundType::Grid, "and new ones");
         return true;
     }
 

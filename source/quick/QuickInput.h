@@ -35,7 +35,7 @@ public:
     static QuickInput* of(QQuickWindow* window);
 
     /// What gets input at this place of the window: a canvas, or null for the UI.
-    CanvasItem* canvasAt(const QPointF& scenePos) const;
+    CanvasItem* canvasAt(const QPointF& scenePos, bool pen = false) const;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

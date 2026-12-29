@@ -15,6 +15,7 @@
 #include "../ocr/OcrWorker.h"
 
 #include <QObject>
+#include <QSet>
 #include <QThread>
 #include <QTimer>
 
@@ -37,6 +38,8 @@ class Ocr : public QObject
 public:
     Ocr(AppState* app, DocumentManager* notebooks, QObject* parent = nullptr);
     ~Ocr() override;
+    /// Makes the engine. What was asked for before is done then.
+    void start();
     /// Waits for the engine to end. Nothing is read after that.
     void quit();
 
@@ -60,6 +63,10 @@ public:
 
     Q_INVOKABLE void readPage();  ///< All that can be seen
     Q_INVOKABLE void readAll();
+    /// The pages the engine has already are still read.
+    void stopReading();
+    /// Of readAll(). 0 to 1, or -1: nothing is read
+    qreal progress() const;
 
     // ===== The notebook in use =====
 
@@ -79,10 +86,26 @@ public:
     void setLanguage(Document* notebook, const QString& language);
     /// Someone else has changed how @p notebook wants it.
     void settingsChanged(Document* notebook);
+    /// Those of the app are different.
+    void appSettingsChanged() { showNotebook(); }
     void setDark(bool dark);
+
+    /// What came of it, for the user
+    struct Report {
+        enum What { Page, All, Failed } what = Page;
+        int words = 0;       ///< Of a page
+        int read = 0;        ///< Pages, of all
+        int withText = 0;
+        int failed = 0;
+        bool hidden = false; ///< There is text, but it isn't shown.
+        QString failure;     ///< What the engine says
+    };
 
 signals:
     void changed();
+    /// Only of what the user has asked for, not of what is read by itself. Failures always.
+    void reported(const Ocr::Report& report);
+    void progressChanged();
     /// @p forMs: how long it is worth showing. 0: until there is something else
     void told(const QString& message, int forMs);
 
@@ -99,6 +122,7 @@ private:
     void showOnLoadedPages();
     void readChanged();
     void readNextPages();
+    void askedIsDone(const QString& id);
     void pageRead(const QString& id, const QVector<OcrTextBlock>& blocks);
     void setBlocks(Document* notebook, Page* page, const QVector<OcrTextBlock>& blocks);
 
@@ -107,6 +131,8 @@ private:
     QThread m_thread;
     OcrWorker* m_worker;  ///< Lives in m_thread and ends with it
     QTimer m_readSoon;    ///< When the pen has rested for a while
+    QSet<QString> m_asked;  ///< Pages that readPage() has given to the engine
+    Report m_page;          ///< Of those
 
     bool m_available = false;
     bool m_scores = false;
@@ -121,6 +147,7 @@ private:
         QVector<QString> pages;              ///< UUIDs
         int next = 0;                        ///< Of those
         QVector<Document::TileCoord> tiles;  ///< Still to be read
+        int all = 0;                         ///< How many there were to read
         int read = 0;
         int withText = 0;
         int failed = 0;

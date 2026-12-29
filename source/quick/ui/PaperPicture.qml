@@ -5,17 +5,19 @@ import SpeedyNote 1.0
 Item {
     id: picture
     property int turn: 0
-    Connections { target: Options; function onChanged(key) { if (key.startsWith("paper/") || key === "background/type") ++picture.turn } }
+    property string from: "paper/"      // or "book/" for the notebook in use
+    Connections { target: Options; function onChanged(key) { if (key.startsWith(picture.from) || key === picture.type) ++picture.turn } }
+    readonly property string type: from === "book/" ? "book/type" : "background/type"
     function now(key) { turn; return Options.value(key) }
-    readonly property var size: String(now("paper/size")).split("x").map(Number)
-    readonly property int kind: now("background/type")
-    readonly property color line: now("paper/lines")
+    readonly property var size: String(now(from + "size")).split("x").map(Number)
+    readonly property int kind: now(type)
+    readonly property color line: now(from + "lines")
     readonly property real part: 200 / 1632                   // so that all sizes fit, and can be compared
-    readonly property real gap: Number(now("paper/spacing")) * part
+    readonly property real gap: Number(now(from + "spacing")) * part
     implicitHeight: 216; height: 216
     Rectangle {
         id: page
-        anchors.centerIn: parent; width: picture.size[0] * picture.part; height: picture.size[1] * picture.part; color: picture.now("paper/color"); clip: true
+        anchors.centerIn: parent; width: picture.size[0] * picture.part; height: picture.size[1] * picture.part; color: picture.now(picture.from + "color"); clip: true
         Repeater { model: picture.kind === 3 || picture.kind === 4 ? Math.floor(page.height / picture.gap) : 0; Rectangle { required property int index; y: (index + 1) * picture.gap; width: page.width; height: 1; color: picture.line } }
         Repeater { model: picture.kind === 3 ? Math.floor(page.width / picture.gap) : 0; Rectangle { required property int index; x: (index + 1) * picture.gap; width: 1; height: page.height; color: picture.line } }
         Rectangle { anchors.fill: parent; color: "transparent"; border { width: 1; color: Theme.outline } }

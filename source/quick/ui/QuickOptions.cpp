@@ -4,6 +4,9 @@
 
 #include "QuickOptions.h"
 
+#include "NotebookOptions.h"
+#include "ScrollModel.h"
+
 #include "../../app/Actions.h"
 #include "../../app/AppState.h"
 #include "../../app/Languages.h"
@@ -35,6 +38,8 @@ const QString kPaperSpacing = QStringLiteral("paper/spacing");
 const QString kPaperColor = QStringLiteral("paper/color");
 const QString kPaperLines = QStringLiteral("paper/lines");
 const QString kLanguage = QStringLiteral("app/language");
+const QString kScrollBars = QStringLiteral("app/scrollBars");
+const QString kHandwriting = QStringLiteral("app/handwriting");  // never empty
 
 /// Which of the names above an entry of Settings belongs to
 QString partOf(const QString& key)
@@ -44,8 +49,20 @@ QString partOf(const QString& key)
         {Option::paperGridSpacing.key, kPaperSpacing}, {Option::paperLineSpacing.key, kPaperSpacing},
         {Option::paperColor.key, kPaperColor},         {Option::paperGridColor.key, kPaperLines},
         {Option::useSystemLanguage.key, kLanguage},    {Option::language.key, kLanguage},
+        {Option::ocrLanguage.key, kHandwriting},
+        {Option::scrollBarPinned.key, kScrollBars},
     };
     return parts.value(key);
+}
+
+/// Of the notebook in use? Then @p inside is its own name for it.
+bool isOfNotebook(const QString& key, QString& inside)
+{
+    const bool is = key.startsWith(QLatin1String(NotebookOptions::kPrefix));
+    if (is) {
+        inside = key.mid(qstrlen(NotebookOptions::kPrefix));
+    }
+    return is;
 }
 
 /// Without a colour the paper is light or dark like the app.
@@ -82,8 +99,17 @@ QuickOptions::QuickOptions(AppState* app, QObject* parent)
 // Settings
 // ============================================================================
 
+void QuickOptions::setNotebook(NotebookOptions* notebook)
+{
+    m_notebook = notebook;
+    connect(notebook, &NotebookOptions::changed, this, &QuickOptions::changed);
+}
+
 QVariant QuickOptions::value(const QString& key) const
 {
+    if (QString inside; isOfNotebook(key, inside)) {
+        return m_notebook->value(inside);
+    }
     const Settings::Paper paper = Settings::paper(ThemeManager::instance().isDark());
     if (key == kPaperSize) {
         return QStringLiteral("%1x%2").arg(qRound(paper.size.width())).arg(qRound(paper.size.height()));
@@ -100,11 +126,22 @@ QVariant QuickOptions::value(const QString& key) const
     if (key == kLanguage) {
         return Settings::get(Option::useSystemLanguage) ? QStringLiteral("system") : Settings::get(Option::language);
     }
+    if (key == kScrollBars) {
+        return ScrollModel::stays();
+    }
+    if (key == kHandwriting) {
+        const QString language = Settings::get(Option::ocrLanguage);
+        return language.isEmpty() ? QStringLiteral("auto") : language;
+    }
     return Settings::value(key);
 }
 
 void QuickOptions::set(const QString& key, const QVariant& value)
 {
+    if (QString inside; isOfNotebook(key, inside)) {
+        m_notebook->set(inside, value);
+        return;
+    }
     const Settings::Together together;
     if (key == kPaperSize) {
         const QStringList sides = value.toString().split(QLatin1Char('x'));
@@ -126,6 +163,10 @@ void QuickOptions::set(const QString& key, const QVariant& value)
         if (!system) {
             Settings::set(Option::language, value.toString());
         }
+    } else if (key == kScrollBars) {
+        Settings::set(Option::scrollBarPinned, value.toBool());
+    } else if (key == kHandwriting) {
+        Settings::set(Option::ocrLanguage, value.toString());
     } else if (!Settings::setValue(key, value)) {
         qWarning() << "No setting" << key;
     }
@@ -140,6 +181,10 @@ QVariantList QuickOptions::languages() const
     }
     return list;
 }
+
+QVariantList QuickOptions::handwritingLanguages(bool ofNotebook) const { return m_notebook->languages(ofNotebook); }
+QString QuickOptions::handwritingHint() const { return m_notebook->languageHint(); }
+QVariantList QuickOptions::paperSizes() const { return m_notebook->sizes(); }
 
 // ============================================================================
 // Shortcuts

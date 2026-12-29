@@ -308,6 +308,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_documentManager = new DocumentManager(this);
     m_ocr = new Ocr(m_app, m_documentManager, this);
     m_ocr->setDark(isDarkMode());
+    m_ocr->start();
     m_documentManager->setUpgradeHandler([this](Document* doc) {
         return NotebookUpgradeDialog::makeOldCopy(this, doc);
     });

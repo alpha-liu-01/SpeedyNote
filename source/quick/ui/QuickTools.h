@@ -14,12 +14,14 @@
 
 #include <QMetaObject>
 #include <QObject>
+#include <QPointer>
 #include <QStringList>
 #include <QVariantList>
 
 #include <optional>
 
 class AppState;
+class DocumentViewport;
 
 class QuickTools final : public QObject
 {
@@ -31,8 +33,6 @@ class QuickTools final : public QObject
     Q_PROPERTY(QVariantList widths READ widths NOTIFY changed)
     Q_PROPERTY(int width READ width NOTIFY changed)
     Q_PROPERTY(int eraserMode READ eraserMode WRITE setEraserMode NOTIFY changed)
-    /// Text and pictures: something new, or what is there is chosen
-    Q_PROPERTY(bool creates READ creates WRITE setCreates NOTIFY changed)
     /// Pen and marker draw straight lines
     Q_PROPERTY(bool straight READ isStraight WRITE setStraight NOTIFY changed)
     /// What the highlighter leaves on text: 1 colour, 2 line, 3 dots, 0 nothing, it only selects
@@ -73,8 +73,11 @@ public:
 
     int eraserMode() const;
     void setEraserMode(int mode);
-    bool creates() const;
-    void setCreates(bool on);
+
+    /// What was copied last, whatever tool is in hand
+    void paste();
+    /// The system's clipboard has a picture.
+    bool canPastePicture() const { return m_hasPicture; }
     bool isStraight() const;
     void setStraight(bool on);
     int highlight() const;
@@ -109,8 +112,18 @@ private:
     std::optional<Kit> kit() const;
     ToolChoice* choice() const;
     void follow();
+    /// Something is selected that another tool is for. It is taken for as long as that lasts.
+    void followSelection();
+    void lookAtClipboard();
+    void take(ToolType tool);
 
     AppState* m_app;
+    std::optional<ToolType> m_back;   ///< The one before take()
+    QPointer<DocumentViewport> m_backIn;
+    bool m_taking = false;
+    enum class Copied { Strokes, Objects, Picture };
+    Copied m_copied = Copied::Strokes;
+    bool m_hasPicture = false;
     QMetaObject::Connection m_followed;
     QVariantList m_pens;
 };

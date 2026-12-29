@@ -28,6 +28,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -50,7 +51,15 @@ QString nameOf(const QString& path)
 }
 
 /// Without a loop of its own, unlike QFileDialog::getExistingDirectory().
-void chooseFolder(QObject* context, const QString& title, const QString& from, std::function<void(const QString&)> then)
+/// Only folders are left in it.
+bool isBare(const QString& folder)
+{
+    return !QDirIterator(folder, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories).hasNext();
+}
+
+} // namespace
+
+void Shelf::chooseFolder(QObject* context, const QString& title, const QString& from, std::function<void(const QString&)> then)
 {
     auto* dialog = new QFileDialog(nullptr, title, from);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -63,14 +72,6 @@ void chooseFolder(QObject* context, const QString& title, const QString& from, s
     });
     dialog->open();
 }
-
-/// Only folders are left in it.
-bool isBare(const QString& folder)
-{
-    return !QDirIterator(folder, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories).hasNext();
-}
-
-} // namespace
 
 Shelf::Shelf(AppWindow* window, LibraryModel* library, Talk* talk, QObject* parent)
     : QObject(parent)
@@ -1121,9 +1122,39 @@ QString Shelf::oldCopyOf(const QString& path) const
 void Shelf::give(const QStringList& paths, const QVariantMap& how)
 {
     m_library->stopPicking();
-    if (!paths.isEmpty()) {
-        m_window->saveTabs(paths, [this, paths, how] { giveSaved(paths, how); });
+    if (paths.isEmpty()) {
+        return;
     }
+    if (m_stopExport) {
+        m_talk->say(tr("Something is being exported already."));
+        return;
+    }
+    QVariantMap all{{QStringLiteral("kind"), Settings::get(Option::exportKind)}};
+    all.insert(how);
+    m_window->saveTabs(paths, [this, paths, all] { giveSaved(paths, all); });
+}
+
+QVariantMap Shelf::about(const QStringList& paths) const
+{
+    bool canvas = false, pages = false;
+    int count = 0;
+    for (const QString& path : paths) {
+        const NotebookInfo* book = NotebookLibrary::instance()->find(path);
+        (book && book->isEdgeless ? canvas : pages) = true;
+        count = book && paths.size() == 1 ? book->pages : 0;
+    }
+    if (paths.size() == 1 && m_window->path() == paths.first()) {
+        canvas = !m_window->isPaged();
+        pages = !canvas;
+        count = m_window->pageCount();
+    }
+    return {{QStringLiteral("canvas"), canvas}, {QStringLiteral("pages"), pages}, {QStringLiteral("count"), count}};
+}
+
+bool Shelf::isRange(const QString& text, int count)
+{
+    static const QRegularExpression kForm(QStringLiteral("^\\s*\\d+\\s*(-\\s*\\d+\\s*)?(,\\s*\\d+\\s*(-\\s*\\d+\\s*)?)*$"));
+    return text.trimmed().isEmpty() || (kForm.match(text).hasMatch() && (count <= 0 || !MuPdfExporter::parsePageRange(text, count).isEmpty()));
 }
 
 void Shelf::giveSaved(const QStringList& paths, const QVariantMap& how)
@@ -1163,27 +1194,40 @@ void Shelf::write(const QStringList& paths, const QVariantMap& how, const QStrin
     const bool pdf = how.value(QStringLiteral("kind")) == QLatin1String("pdf");
     m_stopExport = std::make_shared<std::atomic_bool>(false);
     m_talk->beginWork(tr("Exporting %1").arg(named(paths)), [stop = m_stopExport] { *stop = true; });
-    const auto progress = [this, all = paths.size()](int current, int, const QString&, const QString&) {
-        QMetaObject::invokeMethod(this, [this, part = qreal(current - 1) / qreal(all)] {
-            if (part > 0) {
-                m_talk->setWork(part);
-            }
-        }, Qt::QueuedConnection);
-    };
-    inBackground(m_exports, [paths, how, output, pdf, progress, stop = m_stopExport, skip = Settings::get(Option::skipImageMasking)] {
-        if (pdf) {
-            BatchOps::ExportPdfOptions options;
-            options.outputPath = output;
-            options.overwrite = paths.size() == 1;  // the dialog has asked
-            options.dpi = how.value(QStringLiteral("dpi"), 150).toInt();
-            options.skipImageMasking = skip;
-            return BatchOps::exportPdfBatch(paths, options, progress, stop.get());
+    // Not more often than one can see
+    const auto onPart = [this, last = std::make_shared<double>(-1.0)](double part) {
+        if (part - *last >= 0.01) {
+            *last = part;
+            QMetaObject::invokeMethod(this, [this, part] {
+                if (m_stopExport) {
+                    m_talk->setWork(part);
+                }
+            }, Qt::QueuedConnection);
         }
-        BatchOps::ExportSnbxOptions options;
-        options.outputPath = output;
-        options.overwrite = paths.size() == 1;
-        options.includePdf = how.value(QStringLiteral("withPdf"), true).toBool();
-        return BatchOps::exportSnbxBatch(paths, options, progress, stop.get());
+    };
+    BatchOps::ExportPdfOptions asPdf;
+    asPdf.outputPath = output;
+    asPdf.overwrite = paths.size() == 1;  // the dialog has asked
+    asPdf.pageRange = how.value(QStringLiteral("range")).toString();
+    asPdf.dpi = qBound(72, Settings::get(Option::exportDpi), 1200);
+    asPdf.canvasLayout = PdfExportOptions::CanvasLayout(qBound(0, Settings::get(Option::exportCanvasLayout), 2));
+    asPdf.sheetSize = Settings::get(Option::exportSheetSize);
+    asPdf.preserveMetadata = Settings::get(Option::exportMetadata);
+    asPdf.preserveOutline = Settings::get(Option::exportOutline);
+    asPdf.annotationsOnly = Settings::get(Option::exportAnnotationsOnly);
+    asPdf.darkModeBackground = Settings::get(Option::exportDarkBackground);
+    asPdf.darkenStrokes = Settings::get(Option::exportDarkenStrokes);
+    asPdf.skipImageMasking = Settings::get(Option::skipImageMasking);
+    asPdf.onPart = onPart;
+    BatchOps::ExportSnbxOptions asPackage;
+    asPackage.outputPath = output;
+    asPackage.overwrite = paths.size() == 1;
+    asPackage.includePdf = how.value(QStringLiteral("withPdf"), Settings::get(Option::exportIncludePdf)).toBool();
+    asPackage.leaveNotebooks = true;
+    asPackage.onPart = onPart;
+    inBackground(m_exports, [paths, pdf, asPdf, asPackage, stop = m_stopExport] {
+        return pdf ? BatchOps::exportPdfBatch(paths, asPdf, nullptr, stop.get())
+                   : BatchOps::exportSnbxBatch(paths, asPackage, nullptr, stop.get());
     }, [this, pdf, output, stop = m_stopExport](const BatchOps::BatchResult& result) {
         m_stopExport.reset();
         m_talk->endWork();

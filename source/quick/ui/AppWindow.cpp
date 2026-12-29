@@ -4,12 +4,21 @@
 
 #include "AppWindow.h"
 
+#include "FindModel.h"
 #include "FormFactor.h"
+#include "HeadingsModel.h"
+#include "HistoryModel.h"
+#include "LayersModel.h"
 #include "LibraryModel.h"
+#include "PagePictures.h"
+#include "NotebookOptions.h"
+#include "PagesModel.h"
+#include "PdfsModel.h"
 #include "QuickOptions.h"
 #include "QuickTheme.h"
 #include "QuickTools.h"
 #include "ShadowItem.h"
+#include "ScrollModel.h"
 #include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
@@ -17,6 +26,8 @@
 #include "../../app/Actions.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
+#include "../../app/Ocr.h"
+#include "../../app/Search.h"
 #include "../../app/Settings.h"
 #include "../../core/AutoSave.h"
 #include "../../core/Document.h"
@@ -25,9 +36,13 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/NotebookLibrary.h"
 #include "../../library/NotesFolders.h"
+#include "../../objects/ImageObject.h"
+#include "../../objects/OcrTextObject.h"
 #include "../../platform/PlatformServices.h"
 #include "../../viewport/CanvasChoice.h"
+#include "../../ui/DebugOverlay.h"
 
+#include <QBasicTimer>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDebug>
@@ -40,6 +55,8 @@
 #include <QIcon>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
+#include <QQuickAsyncImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScreen>
@@ -53,9 +70,6 @@ namespace {
 
 /// One page of the UI slides over the other
 constexpr int kSlideMs = 280;
-/// What the tray covers of the first page when a new notebook opens
-constexpr int kUnderTray = 84;
-constexpr int kUnderButtons = 66;  // without a tray
 /// Notebooks of the last time are open, and nothing has crashed
 constexpr int kOpenedMs = 3000;
 
@@ -69,6 +83,33 @@ void registerPart(const char* name)
         return static_cast<T*>(part);
     });
 }
+
+/// What `asynchronous` in QML makes, a few milliseconds at a time with frames in between.
+/// Without one, Qt makes all of it at once.
+class Piecemeal final : public QObject, public QQmlIncubationController {
+public:
+    using QObject::QObject;
+
+protected:
+    void incubatingObjectCountChanged(int count) override
+    {
+        if (count > 0 && !m_timer.isActive()) {
+            m_timer.start(kPauseMs, Qt::PreciseTimer, this);
+        }
+    }
+    void timerEvent(QTimerEvent*) override
+    {
+        incubateFor(kWorkMs);
+        if (incubatingObjectCount() == 0) {
+            m_timer.stop();
+        }
+    }
+
+private:
+    static constexpr int kPauseMs = 8;
+    static constexpr int kWorkMs = 5;
+    QBasicTimer m_timer;
+};
 
 } // namespace
 
@@ -89,6 +130,14 @@ void AppWindow::registerTypes()
     registerPart<FormFactor>("Form");
     registerPart<Talk>("Talk");
     registerPart<QuickOptions>("Options");
+    registerPart<PagesModel>("Pages");
+    registerPart<HeadingsModel>("Headings");
+    registerPart<FindModel>("Find");
+    registerPart<LayersModel>("Layers");
+    registerPart<Ocr>("Ocr");
+    registerPart<PdfsModel>("Pdfs");
+    registerPart<HistoryModel>("History");
+    registerPart<ScrollModel>("Scroll");
 }
 
 AppWindow::AppWindow(QObject* parent)
@@ -104,6 +153,15 @@ AppWindow::AppWindow(QObject* parent)
     , m_library(new LibraryModel(this))
     , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
+    , m_pages(new PagesModel(this, m_app, m_talk, this))
+    , m_headings(new HeadingsModel(m_app, m_pages, this))
+    , m_find(new FindModel(m_app, m_pages, this))
+    , m_layers(new LayersModel(m_app, m_talk, this))
+    , m_ocr(new Ocr(m_app, m_documents, this))
+    , m_notebookOptions(new NotebookOptions(m_app, m_ocr, this))
+    , m_pdfs(new PdfsModel(this, m_app, m_talk, this))
+    , m_history(new HistoryModel(this, m_app, m_talk, this))
+    , m_scroll(new ScrollModel(m_app, m_pages, m_find, this))
 {
     m_engine->setProperty("App", QVariant::fromValue<QObject*>(this));
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
@@ -113,10 +171,24 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
     m_engine->setProperty("Talk", QVariant::fromValue<QObject*>(m_talk));
     m_engine->setProperty("Options", QVariant::fromValue<QObject*>(m_options));
+    m_engine->setProperty("Pages", QVariant::fromValue<QObject*>(m_pages));
+    m_engine->setProperty("Headings", QVariant::fromValue<QObject*>(m_headings));
+    m_engine->setProperty("Find", QVariant::fromValue<QObject*>(m_find));
+    m_engine->setProperty("Layers", QVariant::fromValue<QObject*>(m_layers));
+    m_engine->setProperty("Ocr", QVariant::fromValue<QObject*>(m_ocr));
+    m_engine->setProperty("Pdfs", QVariant::fromValue<QObject*>(m_pdfs));
+    m_engine->setProperty("History", QVariant::fromValue<QObject*>(m_history));
+    m_engine->setProperty("Scroll", QVariant::fromValue<QObject*>(m_scroll));
+    m_options->setNotebook(m_notebookOptions);
+    m_engine->setIncubationController(new Piecemeal(this));
     QuickTheme::addPictures(*m_engine);
+    m_engine->addImageProvider(QStringLiteral("page"), m_pages->pictures().provider());
+    m_engine->addImageProvider(QStringLiteral("version"), m_history->provider());
 
     connect(m_app, &AppState::changed, this, &AppWindow::changed);
     m_app->follow(&DocumentViewport::lassoSelectionChanged, this, [this] { updateSelection(); });
+    m_app->follow(&DocumentViewport::objectSelectionChanged, this, [this] { updateSelection(); });
+    m_app->follow(&DocumentViewport::textSelectionChanged, this, [this] { updateSelection(); });
     const auto onEach = [this](const std::function<void(CanvasItem&)>& what) {
         for (const Open& open : m_open) {
             if (open.canvas) {
@@ -127,11 +199,27 @@ AppWindow::AppWindow(QObject* parent)
     const auto look = [this, onEach] { onEach([this](CanvasItem& canvas) { applyLook(canvas); }); };
     connect(m_theme, &QuickTheme::changed, this, [this, look] {
         look();
+        m_ocr->setDark(m_theme->dark());
         m_window->content()->setColor(m_theme->page());
     });
     for (const auto& setting : {Option::pdfDarkMode, Option::skipImageMasking}) {
         Settings::instance().onChange(setting, this, look);
     }
+    connect(m_notebookOptions, &NotebookOptions::lookChanged, this, look);
+    connect(m_notebookOptions, &NotebookOptions::paperChanged, this, [this] {
+        if (view()) {
+            view()->update();
+            m_pages->redraw();
+        }
+    });
+    for (const QString& key : {Option::ocrLanguage.key, Option::ocrCjkGridMode.key}) {
+        connect(&Settings::instance(), &Settings::changed, m_ocr, [this, key](const QString& changed) {
+            if (changed == key) {
+                m_ocr->appSettingsChanged();
+            }
+        });
+    }
+    connect(m_pdfs, &PdfsModel::changed, this, &AppWindow::changed);
     Settings::instance().onChange(Option::touchGestureMode, this, [onEach] {
         onEach([](CanvasItem& canvas) {
             canvas.viewport().setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
@@ -216,11 +304,22 @@ AppWindow::AppWindow(QObject* parent)
     });
     // The system ends, and with it the app. Nobody can be asked any more.
     connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this] { saveNow(); }, Qt::DirectConnection);
+    m_ocr->setDark(m_theme->dark());
+    followOcr();
+    m_app->follow(&DocumentViewport::userWarning, this, [this](const QString& text) { m_talk->say(text); });
+    connect(m_app, &AppState::viewChanged, this, [this] {
+        m_pdfs->look();
+        if (current()) {
+            lookAtPictures();
+            setMeasuring(m_measures);
+        }
+    });
     provideActions();
 }
 
 AppWindow::~AppWindow()
 {
+    m_ocr->quit();
     m_shelf->finish();
     m_window->content()->removeEventFilter(this);  // closing sends it events once more
     Actions::instance().setKeyWindow(nullptr);
@@ -228,6 +327,7 @@ AppWindow::~AppWindow()
     m_app->setView(nullptr);
     for (const Open& open : m_open) {
         if (open.canvas) {
+            m_pages->leave(open.notebook);
             open.canvas->viewport().cancelPdfTileRequests();
             open.canvas->viewport().setDocument(nullptr);
             delete open.canvas;
@@ -472,6 +572,15 @@ bool AppWindow::back()
         if (view() && view()->handleEscapeKey()) {
             return true;
         }
+        if (m_find->isOpen()) {
+            m_find->setOpen(false);
+            focusCanvas();
+            return true;
+        }
+        if (m_pages->isPicking()) {
+            m_pages->stopPicking();
+            return true;
+        }
         if (m_sidebar && !m_form->isRoomy()) {
             setSidebarOpen(false);
             return true;
@@ -529,6 +638,19 @@ void AppWindow::applyLook(CanvasItem& canvas)
     view.setPdfDarkModeEnabled(Notebooks::invertsPdf(view.document()));
     view.setSkipImageMasking(Notebooks::invertsImages(view.document()));
     view.update();
+    if (current() && current()->canvas == &canvas) {
+        lookAtPictures();
+    }
+}
+
+/// Small pictures of pages look like the pages.
+void AppWindow::lookAtPictures()
+{
+    const Document* notebook = current()->notebook;
+    const PagePicture::Look look{Notebooks::invertsPdf(notebook) && m_theme->dark(), Notebooks::invertsImages(notebook)};
+    if (m_pages->pictures().setLook(look)) {
+        m_pages->redraw();
+    }
 }
 
 void AppWindow::add(Document* notebook, bool isNew)
@@ -546,6 +668,8 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     canvas->setSize(m_canvases->size());
     DocumentViewport& view = canvas->viewport();
     view.followTools();
+    view.setCoveredAtTop(m_covered);
+    view.setSelectsAnything(true);
     view.setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
     view.setDocument(notebook);
     applyLook(*canvas);
@@ -583,13 +707,12 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     const bool atOrigin = notebook->isEdgeless() && (isNew || notebook->edgelessLastPosition().isNull());
     const bool atTop = !notebook->isEdgeless() && notebook->lastAccessedPage <= 0
         && view.pageLayout().flow != PageLayout::Flow::Single;
-    const int covered = m_form->layout() == QLatin1String("tray") ? kUnderTray : kUnderButtons;
-    QTimer::singleShot(0, canvas, [canvas, atOrigin, atTop, covered] {
+    QTimer::singleShot(0, canvas, [this, canvas, atOrigin, atTop] {
         DocumentViewport& view = canvas->viewport();
         if (atOrigin) {
             view.setPanOffset(QPointF(-100, -100));
         } else if (atTop) {
-            view.setPanOffset(QPointF(view.panOffset().x(), -covered / view.zoomLevel()));
+            view.setPanOffset(QPointF(view.panOffset().x(), -m_covered / view.zoomLevel()));
         }
     });
 }
@@ -661,6 +784,12 @@ bool AppWindow::load(int index)
         m_talk->tell(tr("Pages recovered"),
                      tr("SpeedyNote was closed unexpectedly before this notebook was saved. "
                         "%n page(s) were recovered and added at the end.", nullptr, recovered));
+    }
+    if (const QString setAside = notebook->setAsideFile(); !setAside.isEmpty()) {
+        m_talk->tell(tr("Also changed by SpeedyNote 1.x"),
+                     tr("An older SpeedyNote has saved into this notebook after it was changed to the new format. "
+                        "What it changed on pages is here. Its list of pages was kept in the folder of the notebook as\n%1\n\n"
+                        "Please use SpeedyNote 2 for this notebook on all your devices.").arg(setAside));
     }
     return true;
 }
@@ -847,6 +976,7 @@ void AppWindow::release(Open& open)
     if (&open.canvas->viewport() == m_app->view() || m_current < 0) {
         m_app->setView(nullptr);
     }
+    m_pages->leave(open.notebook);
     open.canvas->viewport().cancelPdfTileRequests();
     open.canvas->viewport().setDocument(nullptr);
     delete std::exchange(open.canvas, nullptr);
@@ -928,45 +1058,44 @@ int AppWindow::pageNumber() const { return m_app->page() + 1; }
 int AppWindow::pageCount() const { return m_app->pageCount(); }
 bool AppWindow::canUndo() const { return m_app->canUndo(); }
 bool AppWindow::canRedo() const { return m_app->canRedo(); }
-bool AppWindow::canPaste() const { return m_app->canPasteStrokes() || m_app->canPasteObjects(); }
+bool AppWindow::canPaste() const
+{
+    return !isReadOnly() && (m_app->canPasteStrokes() || m_app->canPasteObjects() || m_tools->canPastePicture());
+}
 bool AppWindow::isReadOnly() const { return m_app->isReadOnly(); }
 bool AppWindow::isWriting() const { return current() && current()->canvas->isWriting(); }
 
 QString AppWindow::path() const { return current() ? m_documents->documentPath(current()->notebook) : QString(); }
 QString AppWindow::name() const { return tabs().value(m_current); }
 
-QString AppWindow::notice() const
-{
-    if (!current()) {
-        return {};
-    }
-    const Document& notebook = *current()->notebook;
-    if (const QString problem = Notebooks::problemText(m_documents->autoSave()->problem(current()->notebook)); !problem.isEmpty()) {
-        return problem;
-    }
-    switch (notebook.readOnly()) {
-    case Document::ReadOnly::NewerVersion:
-        return tr("Only for reading: this notebook needs a newer SpeedyNote.");
-    case Document::ReadOnly::OldCopy:
-        return tr("Only for reading: this copy is kept for SpeedyNote 1.x.");
-    case Document::ReadOnly::NoPermission:
-        return tr("Only for reading: SpeedyNote may not write to this folder.");
-    case Document::ReadOnly::No:
-        break;
-    }
-    return notebook.changedElsewhere() > 0 ? tr("This notebook was changed on another device, too. Both changes are here.")
-                                           : QString();
-}
-
 void AppWindow::updateSelection()
 {
     QRectF now;
-    if (view()) {
-        const QRectF at = view()->lassoSelectionBounds();
-        now = at.isEmpty() ? QRectF() : at.translated(current()->canvas->mapToScene(QPointF()));
+    QVariantMap what;
+    if (const DocumentViewport* in = view()) {
+        if (in->hasLassoSelection()) {
+            now = in->lassoSelectionBounds();
+            what.insert(QStringLiteral("kind"), QStringLiteral("strokes"));
+        } else if (in->hasSelectedObjects()) {
+            now = in->selectedObjectsBounds();
+            what.insert(QStringLiteral("kind"), QStringLiteral("objects"));
+            if (const auto& objects = in->selectedObjects(); objects.size() == 1) {
+                what.insert(QStringLiteral("type"), objects.first()->type());
+                if (const auto* image = dynamic_cast<const ImageObject*>(objects.first())) {
+                    what.insert(QStringLiteral("keepsShape"), image->maintainAspectRatio);
+                } else if (const auto* text = dynamic_cast<const OcrTextObject*>(objects.first())) {
+                    what.insert(QStringLiteral("locked"), text->ocrLocked);
+                }
+            }
+        } else if (in->hasTextSelection()) {
+            now = in->textSelectionBounds();
+            what.insert(QStringLiteral("kind"), QStringLiteral("text"));
+        }
+        now = now.isEmpty() ? QRectF() : now.translated(current()->canvas->mapToScene(QPointF()));
     }
-    if (m_selection != now) {
+    if (m_selection != now || m_selected != what) {
         m_selection = now;
+        m_selected = what;
         emit selectionChanged();
     }
 }
@@ -983,7 +1112,10 @@ void AppWindow::recolorSelection(const QColor& color)
 void AppWindow::clearSelection()
 {
     if (view()) {
-        view()->handleEscapeKey();
+        view()->putDownSelection();
+        if (view()->hasTextSelection()) {
+            view()->handleEscapeKey();
+        }
     }
 }
 
@@ -991,6 +1123,19 @@ void AppWindow::focusCanvas()
 {
     if (m_atNotebook && !m_talk->isOpen() && m_cover.isEmpty() && current()) {
         current()->canvas->focusCanvas();
+    }
+}
+
+void AppWindow::setCovered(qreal pixels)
+{
+    if (m_covered != pixels) {
+        m_covered = pixels;
+        for (const Open& open : m_open) {
+            if (open.canvas) {
+                open.canvas->viewport().setCoveredAtTop(pixels);
+            }
+        }
+        emit coveredChanged();
     }
 }
 
@@ -1041,11 +1186,12 @@ void AppWindow::provideActions()
         const bool pens = Settings::get(Option::layout) == QLatin1String("pens");
         Settings::set(Option::layout, pens ? QStringLiteral("tray") : QStringLiteral("pens"));
     });
-    provide("view.left_sidebar", [this] {
+    m_app->provide(QStringLiteral("view.left_sidebar"), [this] {
         if (m_atNotebook) {
             setSidebarOpen(!m_sidebar);
         }
-    });
+    }, [this] { return m_sidebar; });
+    provideNotebookActions();
     provide("app.settings", [this] { openSettings(); });
     provide("app.keyboard_shortcuts", [this] { openSettings(QStringLiteral("keys")); });
     provide("navigation.escape", [this] {

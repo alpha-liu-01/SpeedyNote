@@ -457,19 +457,29 @@ void LibraryModel::sortStrings(QStringList& names) const
 }
 
 /// Every word is in the name, or in that of the PDF. Names that begin with it come first.
+namespace {
+bool isLater(const NotebookInfo& a, const NotebookInfo& b) { return a.when() > b.when(); }
+} // namespace
+
 QList<NotebookInfo> LibraryModel::found() const
 {
     const QStringList words = m_text.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    QList<NotebookInfo> first, others;
-    for (const NotebookInfo& book : booksOf(QStringLiteral("all"))) {
+    // Only what fits is sorted
+    QList<NotebookInfo> first;
+    for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
         const QString name = book.displayName();
         if (std::all_of(words.cbegin(), words.cend(), [&](const QString& word) {
                 return name.contains(word, Qt::CaseInsensitive) || book.pdfFileName.contains(word, Qt::CaseInsensitive);
-            })) {
-            (name.startsWith(words.first(), Qt::CaseInsensitive) ? first : others) += book;
+            }) && !isHidden(book)) {
+            first += book;
         }
     }
-    return first + others;
+    sort(first);
+    // Those that begin with it come before the others
+    std::stable_partition(first.begin(), first.end(), [&](const NotebookInfo& book) {
+        return book.displayName().startsWith(words.first(), Qt::CaseInsensitive);
+    });
+    return first;
 }
 
 QList<NotebookInfo> LibraryModel::booksOf(const QString& place) const
@@ -497,17 +507,23 @@ QList<NotebookInfo> LibraryModel::booksOf(const QString& place) const
             books += book;
         }
     }
-    const auto later = [](const NotebookInfo& a, const NotebookInfo& b) { return a.when() > b.when(); };
     if (place == QLatin1String("recent")) {
         const qsizetype most = qMin(qsizetype(kRecent), books.size());
-        std::partial_sort(books.begin(), books.begin() + most, books.end(), later);
+        std::partial_sort(books.begin(), books.begin() + most, books.end(), isLater);
         books.resize(most);
-    } else if (sort() == QLatin1String("name")) {
-        sortByName(books);
     } else {
-        std::stable_sort(books.begin(), books.end(), later);
+        sort(books);
     }
     return books;
+}
+
+void LibraryModel::sort(QList<NotebookInfo>& books) const
+{
+    if (sort() == QLatin1String("name")) {
+        sortByName(books);
+    } else {
+        std::stable_sort(books.begin(), books.end(), isLater);
+    }
 }
 
 void LibraryModel::read(bool elsewhere)

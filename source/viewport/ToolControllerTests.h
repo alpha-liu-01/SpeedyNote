@@ -58,6 +58,11 @@ public:
             {"lasso: copy, paste in another view, cut", testLassoClipboard},
             {"lasso: recolour, and undo/redo keep the selection in step", testLassoRecolor},
             {"lasso: off-page claim and tap, escape mid-path", testLassoOffPageAndEscape},
+            {"lasso: strokes to another layer and back", testLassoToLayer},
+            {"lasso: what was pasted is selected", testLassoPasteAndSelect},
+            {"lasso: takes objects where there are no strokes", testLassoTakesObjects},
+            {"objects: pasted in the middle, arranged as they were", testObjectsPastedInMiddle},
+            {"text boxes: selected before another one is added", testTextBoxSelectedFirst},
             {"objects: drag drawn as the snapshot frame, undoable", testObjectDrag},
             {"objects: the shared selection draws under other tools", testObjectSelectionShared},
             {"objects: tool switch drops the selection, except into Adjust", testObjectDeactivate},
@@ -634,6 +639,88 @@ private:
         return true;
     }
 
+    static bool testLassoToLayer()
+    {
+        for (const bool edgeless : {false, true}) {
+            Fixture f;
+            if (edgeless) {
+                f.view->setDocument(nullptr);
+                f.doc = Document::createNew(QStringLiteral("Canvas"), Document::Mode::Edgeless);
+                f.doc->getOrCreateTile(0, 0);
+                f.view->setDocument(f.doc.get());
+                f.view->setZoomLevel(1.0);
+                f.view->setPanOffset(QPointF(-20, -20));
+                f.doc->addEdgelessLayer(QStringLiteral("Upper"));
+            } else {
+                f.doc->page(0)->addLayer(QStringLiteral("Upper"));
+                f.doc->page(0)->activeLayerIndex = 0;
+            }
+            f.view->setEdgelessActiveLayerIndex(0);
+            const auto on = [&](int layer) {
+                const Page* page = edgeless ? f.doc->getTile(0, 0) : f.doc->page(0);
+                return page && layer < page->layerCount() ? page->layer(layer)->strokeCount() : 0;
+            };
+            (edgeless ? f.doc->getTile(0, 0) : f.doc->page(0))->layer(0)->addStroke(line({100, 100}, {300, 120}));
+            f.view->setCurrentTool(ToolType::Lasso);
+            f.view->m_lassoTool->selectAll();
+            check(f.view->hasLassoSelection(), "selected");
+            f.view->moveSelectionToLayer(1);
+            check(on(0) == 0 && on(1) == 1 && !f.view->hasLassoSelection(),
+                  QStringLiteral("it is on the upper one: %1, %2").arg(on(0)).arg(on(1)));
+            f.view->undo();
+            check(on(0) == 1 && on(1) == 0, "undone in one step");
+            f.view->redo();
+            check(on(0) == 0 && on(1) == 1, "and again");
+        }
+        return true;
+    }
+
+    static bool testLassoPasteAndSelect()
+    {
+        LassoController::s_clipboard.clear();
+        Fixture f;
+        f.layer()->addStroke(line({100, 100}, {300, 120}));
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        f.view->copyLassoSelection();
+        f.view->pasteStrokes();
+        const auto& selected = f.view->m_lassoTool->selection();
+        check(f.layer()->strokeCount() == 2 && selected.selectedStrokes.size() == 1
+              && selected.selectedStrokes.first().id == f.layer()->strokes().last().id, "the pasted one is selected");
+        f.view->handleDeleteAction();
+        check(f.layer()->strokeCount() == 1 && f.layer()->strokes().first().boundingBox.contains(QPointF(200, 110)),
+              "so it can be deleted, and the first one stays");
+        LassoController::s_clipboard.clear();
+        return true;
+    }
+
+    static bool testLassoTakesObjects()
+    {
+        Fixture f;
+        InsertedObject* first = addImage(f, {100, 100});
+        InsertedObject* second = addImage(f, {220, 100});
+        f.doc->page(0)->addLayer(QStringLiteral("Upper"));
+        f.doc->page(0)->activeLayerIndex = 0;
+        InsertedObject* upper = addImage(f, {340, 100});
+        upper->layerAffinity = 0;
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 400, 120));
+        check(f.view->selectedObjects().isEmpty(), "not in the old UI");
+        f.view->setSelectsAnything(true);
+        lassoAround(f, QRectF(80, 80, 400, 120));
+        check(f.view->selectedObjects().size() == 2 && f.view->selectedObjects().contains(first)
+              && f.view->selectedObjects().contains(second), "both on this layer");
+        f.view->putDownSelection();
+        check(f.view->selectedObjects().isEmpty(), "put down");
+        f.stroke({140, 130}, {140, 130}, 0);
+        check(f.view->selectedObjects() == QList<InsertedObject*>{first}, "a tap takes one");
+        f.layer()->addStroke(line({110, 180}, {200, 185}));
+        f.view->putDownSelection();
+        lassoAround(f, QRectF(80, 80, 400, 120));
+        check(f.view->hasLassoSelection() && f.view->selectedObjects().isEmpty(), "strokes come first");
+        return true;
+    }
+
     // ----- Objects -----
 
     static InsertedObject* addImage(Fixture& f, QPointF pos, int page = 0)
@@ -744,6 +831,52 @@ private:
         check(f.view->handleEscapeKey() && !f.view->hasObjectsInClipboard(),
               "escape with nothing selected clears the object clipboard");
         ObjectSelectController::s_objectClipboard.clear();
+        return true;
+    }
+
+    static bool testObjectsPastedInMiddle()
+    {
+        ObjectSelectController::s_objectClipboard.clear();
+        Fixture f;
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(addImage(f, {40, 40}));
+        f.view->selectObject(addImage(f, {160, 100}), true);
+        f.view->handleCopyAction();
+        const auto pasted = [&] {
+            QRectF all;
+            for (const InsertedObject* object : f.view->selectedObjects()) all |= object->boundingRect();
+            return all;
+        };
+        f.view->pasteObjects();
+        const QPointF middle = f.view->viewportToDocument({400, 300}) - f.view->pagePosition(0);
+        const QList<InsertedObject*> two = f.view->selectedObjects();
+        if (!check(two.size() == 2 && f.doc->page(0)->objectCount() == 4, "both, and they are selected")) return false;
+        check((pasted().center() - middle).manhattanLength() < 2, "in the middle of the view");
+        const QPointF apart = two[1]->position - two[0]->position;
+        check(qAbs(qAbs(apart.x()) - 120) < 0.5 && qAbs(qAbs(apart.y()) - 60) < 0.5, "as far from each other as they were");
+        f.view->pasteObjects();
+        check((pasted().center() - middle - QPointF(20, 20)).manhattanLength() < 2, "the next ones not right on top of them");
+        ObjectSelectController::s_objectClipboard.clear();
+        return true;
+    }
+
+    static bool testTextBoxSelectedFirst()
+    {
+        Fixture f;
+        auto text = std::make_unique<TextBoxObject>();
+        text->text = QStringLiteral("Mine");
+        text->position = QPointF(100, 100);
+        text->size = QSizeF(200, 80);
+        InsertedObject* box = text.get();
+        f.doc->page(0)->addObject(std::move(text));
+        f.view->setSelectsAnything(true);
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->setObjectInsertMode(DocumentViewport::ObjectInsertMode::Text);
+        f.view->setObjectActionMode(DocumentViewport::ObjectActionMode::Create);
+        f.stroke({150, 130}, {150, 130}, 0);
+        check(f.doc->page(0)->objectCount() == 1 && f.view->selectedObjects().contains(box), "the one that is there");
+        f.stroke({150, 300}, {350, 380});
+        check(f.doc->page(0)->objectCount() == 2, "another one beside it");
         return true;
     }
 

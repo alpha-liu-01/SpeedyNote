@@ -8,11 +8,13 @@
 
 #include "AppWindow.h"
 
+#include "FindModel.h"
 #include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../QuickWindow.h"
 #include "../../app/Notebooks.h"
+#include "../../app/Search.h"
 #include "../../app/Settings.h"
 #include "../../core/AutoSave.h"
 #include "../../core/DeviceStore.h"
@@ -118,11 +120,12 @@ void AppWindow::trySaving(Document* notebook, Closed then)
         return;
     }
     // Pages of other PDFs become part of the notebook, so that it can be passed on
+    m_find->search().stop();  // it reads the PDFs that are finished now
     if (!m_documents->documentPath(notebook).isEmpty() && !m_documents->finalizeSources(notebook)) {
         if (!waitsForCopy(notebook, again)) {
             stay();
             m_talk->tell(tr("\"%1\" stays open").arg(notebook->displayName()),
-                         tr("Pages from other PDFs could not be put into the notebook. Repair its sources in the old interface."));
+                         tr("Pages from other PDFs could not be put into the notebook. Look at them in the settings of the notebook."));
         }
         return;
     }

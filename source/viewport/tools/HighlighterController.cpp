@@ -329,6 +329,22 @@ bool HighlighterController::escapeSelection()
     return false;
 }
 
+QRectF HighlighterController::selectionBounds() const
+{
+    if (!hasTextSelection() || !document()) {
+        return {};
+    }
+    const bool ofOcr = m_textSelection.source == TextSelection::Source::Ocr;
+    QRectF bounds;
+    for (const QRectF& rect : m_textSelection.highlightRects) {
+        bounds = bounds.united(ofOcr ? rect : QRectF(rect.topLeft() * PDF_TO_PAGE_SCALE, rect.size() * PDF_TO_PAGE_SCALE));
+    }
+    if (!document()->isEdgeless()) {
+        bounds.translate(camera().pagePosition(m_textSelection.pageIndex));
+    }
+    return QRectF(camera().documentToViewport(bounds.topLeft()), camera().documentToViewport(bounds.bottomRight()));
+}
+
 void HighlighterController::copy()
 {
     // Tap-to-select clears the text selection, so these two are

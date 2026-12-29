@@ -23,6 +23,7 @@
 #include <QVariantMap>
 
 class AppState;
+class NotebookOptions;
 
 class QuickOptions final : public QObject
 {
@@ -40,11 +41,20 @@ class QuickOptions final : public QObject
 public:
     explicit QuickOptions(AppState* app, QObject* parent = nullptr);
 
+    /// Has the keys that begin with "book/".
+    void setNotebook(NotebookOptions* notebook);
+
     Q_INVOKABLE QVariant value(const QString& key) const;
     Q_INVOKABLE void set(const QString& key, const QVariant& value);
 
     /// [code, name] each, the system's first
     Q_INVOKABLE QVariantList languages() const;
+    /// The same for handwriting. @p ofNotebook: also "as in the app"
+    Q_INVOKABLE QVariantList handwritingLanguages(bool ofNotebook) const;
+    /// What there is to say about them, or nothing
+    Q_INVOKABLE QString handwritingHint() const;
+    /// [size, name] each, of the pages of the notebook in use
+    Q_INVOKABLE QVariantList paperSizes() const;
 
     // ===== Shortcuts =====
 
@@ -91,6 +101,7 @@ private:
     void measure(bool clearFirst);
 
     AppState* m_app;
+    NotebookOptions* m_notebook = nullptr;
     QVariantMap m_storage;
     bool m_measuring = false;
 };

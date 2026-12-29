@@ -15,8 +15,9 @@
 // Tabs of the last time are only names until somebody looks at them, so the start takes as
 // long with thirty as with one.
 //
-// Unfinished, and only behind a switch (Option::newUi, or --new-ui): there is no search,
-// layers or export yet. The old UI has them.
+// The notebook has objects of its own there: `Pages`, `Headings`, `Find`, `Layers`, `Ocr`.
+//
+// Unfinished, and only behind a switch (Option::newUi, or --new-ui).
 // ============================================================================
 
 #include "../../core/NotebookUpgrade.h"
@@ -39,7 +40,17 @@ class CanvasItem;
 class Document;
 class DocumentManager;
 class DocumentViewport;
+class FindModel;
+class DebugOverlay;
+class HeadingsModel;
+class HistoryModel;
+class NotebookOptions;
+class PdfsModel;
+class ScrollModel;
+class LayersModel;
 class LibraryModel;
+class Ocr;
+class PagesModel;
 class Shelf;
 class QQmlEngine;
 class QQuickItem;
@@ -67,6 +78,9 @@ class AppWindow final : public QObject
     Q_PROPERTY(bool fillsScreen READ fillsScreen NOTIFY panelChanged)
     /// Pages of the notebook, beside it
     Q_PROPERTY(bool sidebar READ isSidebarOpen WRITE setSidebarOpen NOTIFY sidebarChanged)
+    /// The panel with the layers, beside the page. On phones it is a sheet instead.
+    Q_PROPERTY(qreal covered READ covered WRITE setCovered NOTIFY coveredChanged)
+    Q_PROPERTY(bool layersOpen READ areLayersOpen WRITE setLayersOpen NOTIFY sidebarChanged)
     /// The edge that the tray sticks to, and whether it gets small while writing
     Q_PROPERTY(QString trayEdge READ trayEdge WRITE setTrayEdge NOTIFY trayChanged)
     Q_PROPERTY(bool trayFolds READ trayFolds WRITE setTrayFolds NOTIFY trayChanged)
@@ -86,11 +100,19 @@ class AppWindow final : public QObject
     /// Its folder. Empty: it has none yet, as nothing has been written in it.
     Q_PROPERTY(QString path READ path NOTIFY changed)
     Q_PROPERTY(QString name READ name NOTIFY tabsChanged)
-    /// Something the user should know about it. Empty: nothing.
+    /// Something the user should know about it. Empty: nothing, or they have closed it.
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
-    /// Around the selected strokes, in the window. Empty: none are.
+    /// What can be done about that, for a button. Empty: nothing.
+    Q_PROPERTY(QString noticeAction READ noticeAction NOTIFY changed)
+    /// Around what is selected, in the window. Empty: nothing is.
     Q_PROPERTY(QRectF selection READ selection NOTIFY selectionChanged)
+    /// What that is: `kind` ("strokes", "objects" or "text"), and for a single object
+    /// `type`, `keepsShape` (a picture), `locked` (recognized text)
+    Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectionChanged)
     Q_PROPERTY(bool writing READ isWriting NOTIFY writingChanged)
+    /// F12, and F10
+    Q_PROPERTY(bool debugs READ isDebugging NOTIFY debugChanged)
+    Q_PROPERTY(bool measures READ isMeasuring NOTIFY debugChanged)
 
 public:
     explicit AppWindow(QObject* parent = nullptr);
@@ -130,6 +152,11 @@ public:
     bool fillsScreen() const;
     bool isSidebarOpen() const { return m_sidebar; }
     void setSidebarOpen(bool open);
+    /// So many pixels of the canvas are under the tray or the search, from its upper edge
+    qreal covered() const { return m_covered; }
+    void setCovered(qreal pixels);
+    bool areLayersOpen() const { return m_layersOpen; }
+    void setLayersOpen(bool open);
     QString trayEdge() const;
     void setTrayEdge(const QString& edge);
     bool trayFolds() const;
@@ -166,8 +193,13 @@ public:
     bool isReadOnly() const;
     QString path() const;
     QString name() const;
-    QString notice() const;
+    QString notice() const { return currentNotice().text; }
+    QString noticeAction() const { return currentNotice().action; }
+    Q_INVOKABLE void actOnNotice();
+    /// It comes back when there is something else to say.
+    Q_INVOKABLE void closeNotice();
     QRectF selection() const { return m_selection; }
+    QVariantMap selected() const { return m_selected; }
     bool isWriting() const;
     /// By name, as shortcuts do (Actions).
     Q_INVOKABLE void run(const QString& action);
@@ -182,6 +214,27 @@ public:
     Q_INVOKABLE void chooseFromMenu(int index);
 
     Q_INVOKABLE void useOldUi();
+
+    /// All pages get the paper that new ones have.
+    Q_INVOKABLE void usePaperForAll();
+    bool isDebugging() const { return m_debugs; }
+    bool isMeasuring() const { return m_measures; }
+    Q_INVOKABLE QString debugText();
+
+    // ===== For Pages, Find and others (AppWindowNotebook.cpp) =====
+
+    /// `id`, `name`, `open` (or only one of those used last), `pages` (0: nobody knows)
+    QVariantList copyTargets() const;
+    /// Loaded in a tab, but not shown. Null if it can't take pages; the user knows why then.
+    DocumentViewport* openForCopy(const QString& id);
+    void showNotebookOf(const Document* notebook);
+    void givePages(const QString& range);
+    /// Of the notebook in use. It is closed for that and opened again at the same place.
+    /// @p page: only this one. Empty: all of it
+    void restoreVersion(qint64 point, const QString& page);
+    /// Nothing reads them any more, until pdfsChanged().
+    void aboutToChangePdfs();
+    void pdfsChanged(Document* notebook);
 
     // ===== For Shelf: notebooks that are open (AppWindowShelf.cpp) =====
 
@@ -212,11 +265,15 @@ signals:
     void coverChanged();
     void panelChanged();
     void sidebarChanged();
+    void coveredChanged();
     void trayChanged();
     void tabsChanged();
     void changed();
     void selectionChanged();
     void writingChanged();
+    void debugChanged();
+    /// The user wants to type what to look for.
+    void findRequested();
     /// Something is touched on the canvas: what is open closes.
     void canvasPressed();
     void penHovers(const QPointF& at);
@@ -230,6 +287,7 @@ private:
     friend class AppWindowTests;
     friend class AppShellTests;
     friend class LauncherTests;
+    friend class NotebookPageTests;
 
     struct Open {
         QString path;                  ///< Until it is loaded, and what it is called
@@ -249,6 +307,7 @@ private:
     void equip(Open& open, Document* notebook, bool isNew);
     void show(int index);
     void applyLook(CanvasItem& canvas);
+    void lookAtPictures();
     void drop(int index);
     /// Its canvas and its notebook, without the tab
     void release(Open& open);
@@ -284,6 +343,21 @@ private:
     void updateShown();
     void provideActions();
 
+    // ----- The notebook in use (AppWindowNotebook.cpp) -----
+    struct Notice {
+        QString text;
+        QString action;
+        std::function<void()> run;
+    };
+    Notice currentNotice() const;
+    void setMeasuring(bool on);
+    void provideNotebookActions();
+    void followOcr();
+    void askForPage();
+    void showOverview();
+    void showLayers();
+    void find();
+
     std::unique_ptr<QuickWindow> m_window;
     std::unique_ptr<QQmlEngine> m_engine;
     AppState* m_app;
@@ -295,6 +369,16 @@ private:
     LibraryModel* m_library;
     Shelf* m_shelf;
     QuickOptions* m_options;
+    PagesModel* m_pages;
+    HeadingsModel* m_headings;
+    FindModel* m_find;
+    LayersModel* m_layers;
+    Ocr* m_ocr;
+    NotebookOptions* m_notebookOptions;
+    PdfsModel* m_pdfs;
+    HistoryModel* m_history;
+    ScrollModel* m_scroll;
+    bool m_readsAll = false;      ///< Handwriting of the whole notebook
     QPointer<QQuickItem> m_root;
     QPointer<QQuickItem> m_canvases;  ///< Has the canvases in it; from QML
     std::vector<Open> m_open;
@@ -310,7 +394,14 @@ private:
     QString m_part;
     QString m_panel;
     bool m_sidebar = false;
+    bool m_layersOpen = false;
+    qreal m_covered = 0.0;
+    QSet<QString> m_closedNotices;  ///< With the notebook they are about
+    bool m_debugs = false;
+    bool m_measures = false;
+    std::unique_ptr<DebugOverlay> m_debugText;
     QRectF m_selection;
+    QVariantMap m_selected;
     QTimer m_pictures;
 
     /// The copy for SpeedyNote 1.x that is being made

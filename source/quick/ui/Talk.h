@@ -86,6 +86,7 @@ public:
     void setWork(qreal part, const QString& text = {});
     void endWork();
     /// In a sheet, because nothing else may be done meanwhile. It closes with the work.
+    /// @p stop: null if it can't be stopped. Then the sheet stays until endWork().
     void openWork(std::function<void()> stop);
     Q_INVOKABLE void stopWork();
     QVariantMap work() const { return m_work; }

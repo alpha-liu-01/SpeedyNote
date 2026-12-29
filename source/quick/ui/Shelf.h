@@ -49,6 +49,8 @@ public:
 
     static bool hasBin();
     static bool hasFiles();
+    /// Only where the user has files. @p then not if they cancel
+    static void chooseFolder(QObject* context, const QString& title, const QString& from, std::function<void(const QString& folder)> then);
 
     // ===== Notebooks =====
 
@@ -93,8 +95,12 @@ public:
     /// Notebooks, packages and PDFs
     Q_INVOKABLE void openFiles();
     void import(const QStringList& packages, bool temporary);
-    /// @p how: `kind` "pdf" or "snbx", `dpi`, `withPdf`
+    /// Exports or shares them as the settings say. @p how: what is different this time, `kind`, `range`
     Q_INVOKABLE void give(const QStringList& paths, const QVariantMap& how);
+    /// `canvas`: one of them is a canvas. `pages`: one of them has pages. `count`: how many, if it is only one
+    Q_INVOKABLE QVariantMap about(const QStringList& paths) const;
+    /// Such as "3-7, 12". Also if it is empty. @p count: 0 if nobody knows
+    Q_INVOKABLE static bool isRange(const QString& text, int count);
     /// The copy for SpeedyNote 1.x that the app keeps. Empty: there is none, or the user can get at it.
     Q_INVOKABLE QString oldCopyOf(const QString& path) const;
 
@@ -109,6 +115,7 @@ signals:
 
 private:
     friend class LauncherTests;
+    friend class NotebookPageTests;
     struct Wanted {
         QString from;
         QString folder;

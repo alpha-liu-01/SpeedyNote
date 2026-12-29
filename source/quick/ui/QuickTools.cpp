@@ -7,6 +7,15 @@
 #include "../../app/AppState.h"
 #include "../../app/Settings.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QImageReader>
+#include <QMimeData>
+#include <QTimer>
+#include <QUrl>
+
+#include <algorithm>
+
 namespace {
 
 using View = DocumentViewport;
@@ -50,8 +59,113 @@ QuickTools::QuickTools(AppState* app, QObject* parent)
     ToolState::instance().makeFavorites();
     m_pens = pens();
     connect(&ToolState::instance(), &ToolState::changed, this, look);
+    app->follow(&View::objectSelectionChanged, this, [this] { followSelection(); });
+    app->follow(&View::lassoSelectionChanged, this, [this] { followSelection(); });
+    app->follow(&View::toolChanged, this, [this] {
+        if (!m_taking) {
+            m_back.reset();  // the user has another one in mind
+        }
+    });
+    app->follow(&View::strokeClipboardChanged, this, [this](bool any) { m_copied = any ? Copied::Strokes : m_copied; });
+    app->follow(&View::objectClipboardChanged, this, [this](bool any) { m_copied = any ? Copied::Objects : m_copied; });
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &QuickTools::lookAtClipboard);
+    lookAtClipboard();
     Settings::instance().onChange(Option::trayTools, this, [this] { emit trayChanged(); });
     follow();
+}
+
+// ===== What is selected, and the clipboard =====
+
+void QuickTools::take(ToolType tool)
+{
+    View* view = m_app->view();
+    if (view->currentTool() == tool) {
+        return;
+    }
+    if (!m_back || m_backIn != view) {
+        m_back = view->currentTool();
+        m_backIn = view;
+    }
+    m_taking = true;
+    m_app->pickTool(tool);
+    m_taking = false;
+}
+
+void QuickTools::followSelection()
+{
+    View* view = m_app->view();
+    if (!view || m_taking) {
+        return;
+    }
+    if (view->hasSelectedObjects()) {
+        if (view->currentTool() != ToolType::ObjectSelect && view->currentTool() != ToolType::Highlighter) {
+            take(ToolType::ObjectSelect);
+            m_taking = true;
+            view->setObjectActionMode(View::ObjectActionMode::Select);
+            m_taking = false;
+            emit changed();
+        }
+        return;
+    }
+    if (m_back && m_backIn == view && !view->hasLassoSelection()) {
+        // Later: the tap beside it is still going on
+        QTimer::singleShot(0, this, [this, view = QPointer<View>(view)] {
+            if (m_back && view && view == m_app->view() && m_backIn == view && !view->hasSelectedObjects() && !view->hasLassoSelection()) {
+                const ToolType back = *m_back;
+                m_back.reset();
+                m_app->pickTool(back);
+                emit changed();
+            }
+        });
+    }
+}
+
+/// Reading what is in there can take a while, so only what kind it is.
+void QuickTools::lookAtClipboard()
+{
+    const QMimeData* data = QGuiApplication::clipboard()->mimeData();
+    bool picture = data && data->hasImage();
+    if (data && !picture && data->hasUrls()) {
+        const QList<QUrl> urls = data->urls();
+        picture = std::any_of(urls.cbegin(), urls.cend(), [](const QUrl& url) {
+            return url.isLocalFile() && !QImageReader::imageFormat(url.toLocalFile()).isEmpty();
+        });
+    }
+    if (picture) {
+        m_copied = Copied::Picture;
+    }
+    if (m_hasPicture != picture) {
+        m_hasPicture = picture;
+        emit changed();
+    }
+}
+
+void QuickTools::paste()
+{
+    View* view = m_app->view();
+    if (!view || m_app->isReadOnly()) {
+        return;
+    }
+    Copied what = m_copied;
+    if ((what == Copied::Strokes && !m_app->canPasteStrokes()) || (what == Copied::Objects && !m_app->canPasteObjects())
+        || (what == Copied::Picture && !m_hasPicture)) {
+        what = m_app->canPasteStrokes() ? Copied::Strokes : m_app->canPasteObjects() ? Copied::Objects : Copied::Picture;
+    }
+    switch (what) {
+    case Copied::Strokes:
+        if (m_app->canPasteStrokes()) {
+            view->putDownSelection();
+            take(ToolType::Lasso);
+            view->pasteStrokes();
+        }
+        break;
+    case Copied::Objects:
+        view->pasteObjects();
+        break;
+    case Copied::Picture:
+        view->pasteSystemImage();
+        break;
+    }
 }
 
 /// Each view has a choice of its own.
@@ -73,7 +187,7 @@ std::optional<Kit> QuickTools::kit() const
 
 QString QuickTools::tool() const
 {
-    const ToolType now = m_app->tool();
+    const ToolType now = m_back && m_backIn == m_app->view() ? *m_back : m_app->tool();
     if (now == ToolType::ObjectSelect) {
         return m_app->view()->objectInsertMode() == View::ObjectInsertMode::Text ? QStringLiteral("text")
                                                                                  : QStringLiteral("image");
@@ -92,10 +206,14 @@ void QuickTools::pick(const QString& tool)
     if (!view) {
         return;
     }
-    if (tool == QLatin1String("text") || tool == QLatin1String("image")) {
+    if (tool == QLatin1String("image")) {
+        view->insertPicture();  // one, and the tool in hand stays
+        return;
+    }
+    m_back.reset();
+    if (tool == QLatin1String("text")) {
         m_app->pickTool(ToolType::ObjectSelect);
-        view->setObjectInsertMode(tool == QLatin1String("text") ? View::ObjectInsertMode::Text
-                                                                : View::ObjectInsertMode::Image);
+        view->setObjectInsertMode(View::ObjectInsertMode::Text);
         view->setObjectActionMode(View::ObjectActionMode::Create);
         return;
     }
@@ -238,18 +356,6 @@ int QuickTools::eraserMode() const { return int(ToolState::instance().eraserMode
 void QuickTools::setEraserMode(int mode)
 {
     ToolState::instance().setEraserMode(EraserMode(qBound(0, mode, int(EraserMode::LassoPartial))));
-}
-
-bool QuickTools::creates() const
-{
-    return m_app->view() && m_app->view()->objectActionMode() == View::ObjectActionMode::Create;
-}
-
-void QuickTools::setCreates(bool on)
-{
-    if (m_app->view()) {
-        m_app->view()->setObjectActionMode(on ? View::ObjectActionMode::Create : View::ObjectActionMode::Select);
-    }
 }
 
 bool QuickTools::isStraight() const { return m_app->view() && m_app->view()->straightLineMode(); }

@@ -122,6 +122,11 @@ struct ExportSnbxOptions {
     bool includePdf = true;         ///< Embed source PDF in package
     bool overwrite = false;         ///< Overwrite existing output files
     bool dryRun = false;            ///< Preview only, don't create files
+    /// They may be open in the app: nothing is written into them. (What a package needs
+    /// besides is put into a copy, which takes longer.)
+    bool leaveNotebooks = false;
+    /// How much of all is done, from 0 to 1. From the thread that exports.
+    std::function<void(double part)> onPart;
 };
 
 /**
@@ -141,6 +146,8 @@ struct ExportPdfOptions {
     bool skipImageMasking = false;   ///< Bypass image-region detection (invert everything)
     bool overwrite = false;         ///< Overwrite existing output files
     bool dryRun = false;            ///< Preview only, don't create files
+    /// As in ExportSnbxOptions
+    std::function<void(double part)> onPart;
 };
 
 /**

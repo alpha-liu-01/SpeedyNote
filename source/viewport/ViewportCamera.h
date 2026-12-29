@@ -41,6 +41,7 @@
 #include <QVector>
 
 #include <functional>
+#include <optional>
 
 class Document;
 struct CanvasContainer;
@@ -205,6 +206,12 @@ public:
      * it after the document has changed. Appending a page rebuilds one row.
      */
     void invalidateLayoutFrom(int firstChangedPage);
+
+    /// Where @p pageIndex began along the flow before the document changed, if that is
+    /// still known: to be asked before invalidateLayoutFrom().
+    std::optional<qreal> startBefore(int pageIndex) const;
+    /// And now
+    qreal startNow(int pageIndex) const;
 
     QPointF pagePosition(int pageIndex) const;
     QRectF pageRect(int pageIndex) const;

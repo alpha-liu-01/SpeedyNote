@@ -79,6 +79,7 @@ private:
     friend class AppWindowTests;
     friend class AppShellTests;
     friend class LauncherTests;
+    friend class NotebookPageTests;
 
     static inline int s_failures = 0;
 

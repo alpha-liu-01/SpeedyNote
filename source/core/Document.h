@@ -1429,6 +1429,9 @@ public:
      * access must route the index through this helper.
      */
     int resolveSourcePageIndex(const QString& sourceId, int originalPage) const;
+    /// The same for whoever has just called pdfPathForSource(), and asks for many pages:
+    /// the file isn't looked at again for each.
+    int sourcePageIndexInFile(const QString& sourceId, int originalPage) const;
 
     /**
      * @brief Whether any non-primary source has referenced pages not yet bundled.
@@ -1878,6 +1881,10 @@ public:
      * Marks the document as modified.
      */
     bool movePage(int from, int to);
+
+    /// All pages in a new order. @p uuids has to name each of them once.
+    bool setPageOrder(const QStringList& uuids);
+    const QStringList& pageOrder() const { return m_pageOrder; }
     
     /**
      * @brief Get the single page in edgeless mode.
@@ -2165,6 +2172,9 @@ private:
     static QStringList unknownFiles(const QString& path);
     /// Copy the files @p pageJson uses (see BundleAssets) from @p srcDoc.
     void copyAssets(const Document& srcDoc, const QJsonObject& pageJson);
+    /// Notes this document has already get a file of their own, or else a page and its
+    /// copy would show the same note.
+    void copyNotes(const Document& srcDoc, QJsonObject& pageJson);
     /// Resolve @p srcDoc's source (@p originSourceId, empty = origin primary) into
     /// a source id in THIS document's registry: dedup by identity hash+size (path
     /// fallback when hash is empty), else register a new external source pointing
@@ -2184,7 +2194,8 @@ private:
     /// an unresolvable one is marked stale rather than dropped: the region rects
     /// are the rendering truth and the highlight must keep displaying.
     void remapImportedLinkTargets(QJsonObject& pageJson,
-                                  const QHash<QString, QString>& pageUuidMap) const;
+                                  const QHash<QString, QString>& pageUuidMap,
+                                  bool sameDocument = false) const;
     
     // ===== Paged Mode Lazy Loading (Phase O1.7) =====
     /// Ordered list of page UUIDs. Defines page order in the document.

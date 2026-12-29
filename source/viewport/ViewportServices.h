@@ -32,6 +32,7 @@ enum class ViewportEvent {
     StrokesChanged,    ///< strokesChanged()
     PageModified,      ///< pageModified(pageIndex)
     LassoSelectionChanged,   ///< lassoSelectionChanged(the lasso has a selection)
+    LassoFoundNoStrokes,     ///< There may be objects where its path was (LassoController::lastPath())
     StrokeClipboardChanged,  ///< strokeClipboardChanged(the stroke clipboard has content)
     ObjectSelectionChanged,       ///< objectSelectionChanged()
     ObjectInsertModeChanged,      ///< objectInsertModeChanged(the current mode)

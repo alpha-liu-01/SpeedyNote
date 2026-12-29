@@ -12,13 +12,6 @@ Column {
         choices: [[1, qsTr("Colour")], [2, qsTr("Line")], [3, qsTr("Dots")], [0, qsTr("Only select")]]
         value: Tools.highlight; onPicked: v => Tools.highlight = v
     }
-    Segments {
-        objectName: "creates"
-        visible: Tools.tool === "text" || Tools.tool === "image"
-        width: parent.width; says: qsTr("A tap")
-        choices: [[true, qsTr("New")], [false, qsTr("Choose")]]
-        value: Tools.creates; onPicked: v => Tools.creates = v
-    }
     Swatches {
         objectName: "swatches"
         visible: Tools.colors.length > 0

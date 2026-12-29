@@ -22,7 +22,8 @@ protected:
     /// More than this at once are another list.
     static constexpr qsizetype kMuch = 60;
 
-    /// @p isSame: whether two entries are about the same thing, though it may have changed
+    /// @p isSame: whether two entries are about the same thing, though it may have changed.
+    /// @p another: something else is shown than before, so nothing has to stay where it is.
     template <typename T, typename Same>
     void become(QList<T>& list, const QList<T>& next, Same isSame, bool another = false)
     {
@@ -36,6 +37,22 @@ protected:
         }
         const qsizetype out = list.size() - head - tail, in = next.size() - head - tail;
         const int first = int(head);
+        if (another && !list.isEmpty() && !next.isEmpty()) {
+            // The rows stay, and say something else: that takes a quarter of the time of making them anew
+            const qsizetype before = list.size(), now = next.size();
+            if (now < before) {
+                beginRemoveRows({}, int(now), int(before) - 1);
+                list = next;
+                endRemoveRows();
+            } else if (now > before) {
+                beginInsertRows({}, int(before), int(now) - 1);
+                list = next;
+                endInsertRows();
+            }
+            list = next;
+            emit dataChanged(index(0), index(int(now) - 1));
+            return;
+        }
         if (another || (out > 0 && in > 0 && qMax(out, in) > kMuch && !isTurn(list, next, head, out, in, isSame))) {
             beginResetModel();
             list = next;

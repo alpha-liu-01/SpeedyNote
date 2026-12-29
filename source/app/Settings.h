@@ -274,16 +274,17 @@ inline const Setting<bool> gpuCrashNotice{QStringLiteral("canvas/gpuCrashNotice"
 
 inline const Setting<QString> importFolder{QStringLiteral("BatchImport/destinationDirectory")};
 inline const Setting<QString> importBrowseFolder{QStringLiteral("BatchImport/lastBrowseDirectory")};
-inline const Setting<int> exportDpi{QStringLiteral("BatchPdfExport/dpi"), 150};
-inline const Setting<bool> exportAnnotationsOnly{QStringLiteral("BatchPdfExport/annotationsOnly"), false};
-inline const Setting<bool> exportDarkBackground{QStringLiteral("BatchPdfExport/darkModeBackground"), false};
-inline const Setting<bool> exportDarkenStrokes{QStringLiteral("BatchPdfExport/darkenStrokes"), false};
-inline const Setting<bool> exportMetadata{QStringLiteral("BatchPdfExport/includeMetadata"), true};
-inline const Setting<bool> exportOutline{QStringLiteral("BatchPdfExport/includeOutline"), true};
-inline const Setting<int> exportCanvasLayout{QStringLiteral("BatchPdfExport/canvasLayout"), 0};
-inline const Setting<int> exportSheetSize{QStringLiteral("BatchPdfExport/sheetSize"), -1};
+inline const Declared<QString> exportKind(QStringLiteral("export/kind"), QStringLiteral("pdf"));  // or snbx
+inline const Declared<int> exportDpi(QStringLiteral("BatchPdfExport/dpi"), 150);
+inline const Declared<bool> exportAnnotationsOnly(QStringLiteral("BatchPdfExport/annotationsOnly"), false);
+inline const Declared<bool> exportDarkBackground(QStringLiteral("BatchPdfExport/darkModeBackground"), false);
+inline const Declared<bool> exportDarkenStrokes(QStringLiteral("BatchPdfExport/darkenStrokes"), false);
+inline const Declared<bool> exportMetadata(QStringLiteral("BatchPdfExport/includeMetadata"), true);
+inline const Declared<bool> exportOutline(QStringLiteral("BatchPdfExport/includeOutline"), true);
+inline const Declared<int> exportCanvasLayout(QStringLiteral("BatchPdfExport/canvasLayout"), 0);
+inline const Declared<int> exportSheetSize(QStringLiteral("BatchPdfExport/sheetSize"), -1);
+inline const Declared<bool> exportIncludePdf(QStringLiteral("BatchSnbxExport/includePdf"), true);
 inline const Setting<QString> exportPdfFolder{QStringLiteral("BatchPdfExport/outputDirectory")};
-inline const Setting<bool> exportIncludePdf{QStringLiteral("BatchSnbxExport/includePdf"), true};
 inline const Setting<QString> exportPackageFolder{QStringLiteral("BatchSnbxExport/outputDirectory")};
 
 } // namespace Option

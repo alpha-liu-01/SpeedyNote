@@ -15,6 +15,7 @@ class AppShellTests {
     using Q = QuickHostTests;
     using Stage = AppWindowTests::Stage;
     friend class LauncherTests;
+    friend class NotebookPageTests;
 
 public:
     static bool runAllTests()
@@ -165,7 +166,9 @@ private:
         Settings::remove(Option::sidebarOpen);
         Q::pump(300);
         stage.click("pageSign");
-        check(stage.app.isSidebarOpen(), "the sign with the page opens it");
+        check(stage.app.talk().sheet().value(QStringLiteral("name")) == QLatin1String("pages"), "the sign with the page opens the overview");
+        stage.app.back();
+        Q::pump(300);
         stage.app.setSidebarOpen(false);
         Settings::remove(Option::sidebarOpen);
         stage.notebook()->clearModified();

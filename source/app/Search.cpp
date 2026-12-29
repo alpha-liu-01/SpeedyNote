@@ -17,7 +17,10 @@ Search::Search(AppState* app, QObject* parent)
     connect(&m_scanSoon, &QTimer::timeout, this, &Search::scan);
     m_marksSoon.setSingleShot(true);
     m_marksSoon.setInterval(200);
-    connect(&m_marksSoon, &QTimer::timeout, this, &Search::marksChanged);
+    connect(&m_marksSoon, &QTimer::timeout, this, [this] {
+        emit counted();
+        emit marksChanged();
+    });
 
     connect(&m_engine, &PdfSearchEngine::matchFound, this, &Search::found);
     connect(&m_engine, &PdfSearchEngine::notFound, this, [this] {
@@ -31,19 +34,28 @@ Search::Search(AppState* app, QObject* parent)
             [this](int page, const QVector<PdfSearchMatch>& matches) {
         m_count += matches.size() - m_matches.value(page).size();  // in case a page comes twice
         m_matches.insert(page, matches);
-        emit counted();
-        m_marksSoon.start();
+        if (!m_marksSoon.isActive()) {
+            m_marksSoon.start();  // thousands of pages come within a second
+        }
     });
     connect(&m_engine, &PdfSearchEngine::scanComplete, this, [this](int total) {
         m_count = total;
+        m_done = true;
         emit counted();
         m_marksSoon.stop();
         emit marksChanged();
     });
 
+    connect(this, &Search::marksChanged, this, [this] {
+        if (m_view) {
+            m_view->update();
+        }
+    });
     // What was found may have moved
     m_app->follow(&DocumentViewport::textBoxLayoutCommitted, this, [this] { forget(); });
 }
+
+Search::~Search() { letGo(); }
 
 DocumentViewport* Search::view() const
 {
@@ -66,10 +78,23 @@ bool Search::useView()
     if (!view || !view->document()) {
         return false;
     }
-    m_view = view;
+    if (m_view != view) {
+        letGo();
+        m_view = view;
+        view->setMatchesOfPage([this](int page) { return m_matches.value(page); });
+    }
     m_engine.setDocument(view->document());
     m_engine.setLegacyLayoutZoom(view->zoomLevel());
     return true;
+}
+
+/// The view shows nothing of it any more.
+void Search::letGo()
+{
+    if (m_view) {
+        m_view->setMatchesOfPage({});
+        m_view->clearSearchMatches();
+    }
 }
 
 // ===== All matches =====
@@ -94,7 +119,8 @@ void Search::scan()
     }
     clearMatches();
     emit marksChanged();
-    m_engine.scanAllPages(m_query.text, m_query.caseSensitive, m_query.wholeWord);
+    m_engine.scanAllPages(m_query.text, m_query.caseSensitive, m_query.wholeWord,
+                          m_view->document()->isEdgeless() ? 0 : m_view->currentPageIndex());
 }
 
 void Search::clearMatches()
@@ -103,6 +129,7 @@ void Search::clearMatches()
     m_marksSoon.stop();
     m_matches.clear();
     m_count = 0;
+    m_done = false;
 }
 
 // ===== One of them =====
@@ -149,7 +176,7 @@ void Search::found(const PdfSearchMatch& match, const QVector<PdfSearchMatch>& o
     if (!m_view || !m_view->document()) {
         return;
     }
-    if (match.source == PdfSearchMatch::OcrTextTile) {
+    if (match.onTile()) {
         const QPointF tile(qreal(match.tileX) * Document::EDGELESS_TILE_SIZE,
                            qreal(match.tileY) * Document::EDGELESS_TILE_SIZE);
         m_view->navigateToEdgelessPosition(match.tileX, match.tileY, tile + match.boundingRect.center());
@@ -163,6 +190,14 @@ void Search::found(const PdfSearchMatch& match, const QVector<PdfSearchMatch>& o
         }
     }
     setNow(match.pageIndex, match.matchIndex, onPage);
+}
+
+void Search::show(const PdfSearchMatch& match)
+{
+    if (m_view) {
+        m_now.searchText = m_query.text;  // next() goes on from here
+        found(match, m_matches.value(match.pageIndex));
+    }
 }
 
 void Search::goTo(int page, qreal y, int match)
@@ -201,9 +236,7 @@ void Search::close()
     clearMatches();
     m_query = {};
     m_now.clear();
-    if (m_view) {
-        m_view->clearSearchMatches();
-    }
+    letGo();
     emit counted();
     emit marksChanged();
     m_view = nullptr;

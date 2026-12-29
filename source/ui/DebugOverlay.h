@@ -74,6 +74,13 @@ public:
      */
     void setViewport(DocumentViewport* viewport);
 
+    /// What it shows, as it is now. For the new UI, where nobody sees the widget.
+    QString textNow()
+    {
+        updateInfo();
+        return m_cachedText;
+    }
+
     /**
      * @brief Get the currently monitored viewport.
      */

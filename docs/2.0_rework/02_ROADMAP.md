@@ -183,6 +183,7 @@ Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI 
 
 - **F5b**: template fields with OCR, and the template editor.
 - **F9**: more converters. **F10**: scripts.
+- Opacity and lock of layers: both are in the file and are drawn, but had no switch in the old UI either.
 - **F12**: things beside the page. More than two panes (F4). Handwritten formulas to LaTeX (OCR).
 - **O4, O5, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 

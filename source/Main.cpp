@@ -95,6 +95,7 @@
 #include "quick/ui/AppShellTests.h"
 #include "quick/ui/AppWindowTests.h"
 #include "quick/ui/LauncherTests.h"
+#include "quick/ui/NotebookPageTests.h"
 #endif
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
@@ -498,10 +499,11 @@ static int runTests(const QString& testType)
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
-    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher") {
+    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher" || testType == "app-notebook") {
 #ifdef SPEEDYNOTE_QUICK
         success = testType == "app-shell"      ? AppShellTests::runAllTests()
                   : testType == "app-launcher" ? LauncherTests::runAllTests()
+                  : testType == "app-notebook" ? NotebookPageTests::runAllTests()
                                                : AppWindowTests::runAllTests();
 #else
         printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
@@ -1031,6 +1033,8 @@ int main(int argc, char* argv[])
             testToRun = "app-shell";
         } else if (arg == "--test-app-launcher") {
             testToRun = "app-launcher";
+        } else if (arg == "--test-app-notebook") {
+            testToRun = "app-notebook";
         } else if (arg == "--test-app-window") {
             testToRun = "app-window";
         } else if (arg == "--test-quick-host") {

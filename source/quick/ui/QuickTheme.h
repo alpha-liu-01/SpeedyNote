@@ -41,6 +41,8 @@ class QuickTheme final : public QObject
     Q_PROPERTY(QColor tabInk READ tabInk NOTIFY changed)
     Q_PROPERTY(QColor ring READ ring NOTIFY changed)
     Q_PROPERTY(QColor danger READ danger NOTIFY changed)
+    Q_PROPERTY(QColor match READ match NOTIFY changed)        ///< On a scroll bar: what was found
+    Q_PROPERTY(QColor noteMark READ noteMark NOTIFY changed)  ///< and a note
 
     /// Of marks on notebooks, from the first one on. The same in every style: they mean something to the user.
     Q_PROPERTY(QStringList marks READ marks CONSTANT)
@@ -109,6 +111,8 @@ public:
     QColor tabInk() const { return color(Role::TabInk); }
     QColor ring() const { return color(Role::Ring); }
     QColor danger() const { return color(Role::Danger); }
+    QColor match() const { return dark() ? QColor(255, 176, 64) : QColor(226, 135, 10); }
+    QColor noteMark() const { return dark() ? QColor(102, 187, 106) : QColor(56, 142, 60); }
 
     static QStringList marks()
     {

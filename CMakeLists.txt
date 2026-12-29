@@ -1163,6 +1163,7 @@ set(UI_SOURCES
     source/ui/TabManager.cpp
     source/ui/DebugOverlay.cpp
     source/ui/NotebookPreview.cpp
+    source/ui/PagePicture.cpp
     source/ui/ToolbarButtons.cpp
     source/ui/NavigationBar.cpp
     source/ui/Toolbar.cpp
@@ -1899,12 +1900,27 @@ if(SN_QUICK)
         source/quick/QuickWindow.cpp
         source/quick/ui/AppWindow.cpp
         source/quick/ui/AppWindow.h
+        source/quick/ui/AppWindowNotebook.cpp
         source/quick/ui/AppWindowSaving.cpp
         source/quick/ui/AppWindowShelf.cpp
+        source/quick/ui/FindModel.cpp
+        source/quick/ui/FindModel.h
         source/quick/ui/FormFactor.cpp
         source/quick/ui/FormFactor.h
+        source/quick/ui/HeadingsModel.cpp
+        source/quick/ui/HistoryModel.cpp
+        source/quick/ui/NotebookOptions.cpp
+        source/quick/ui/PdfsModel.cpp
+        source/quick/ui/ScrollModel.cpp
+        source/quick/ui/HeadingsModel.h
+        source/quick/ui/LayersModel.cpp
+        source/quick/ui/LayersModel.h
         source/quick/ui/LibraryModel.cpp
         source/quick/ui/LibraryModel.h
+        source/quick/ui/PagePictures.cpp
+        source/quick/ui/PagePictures.h
+        source/quick/ui/PagesModel.cpp
+        source/quick/ui/PagesModel.h
         source/quick/ui/QuickOptions.cpp
         source/quick/ui/QuickOptions.h
         source/quick/ui/QuickTheme.cpp

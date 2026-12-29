@@ -139,6 +139,12 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
         if (m_run.waiting && !m_run.waitingForOther) {
             ++m_run.failed;
             m_run.failure = message;
+        } else if (m_asked.contains(id)) {
+            ++m_page.failed;
+            m_page.failure = message;
+            askedIsDone(id);
+        } else {
+            emit reported({Report::Failed, 0, 0, 0, 1, false, message});
         }
         // Only what went wrong in the notebook the user is looking at
         if (separator <= 0 || (notebook() && notebook()->sessionId() == id.left(separator))) {
@@ -158,8 +164,13 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
     connect(this, &Ocr::changed, m_app, &AppState::changed);  // the shortcuts and menus are switches as well
 
     Settings::instance().onChange(Option::ocrCjkGridMode, this, [this] { settingsChanged(notebook()); });
+}
 
-    m_thread.start();
+void Ocr::start()
+{
+    if (!m_thread.isRunning()) {
+        m_thread.start();
+    }
 }
 
 Ocr::~Ocr()
@@ -366,6 +377,10 @@ void Ocr::readPage()
     emit told(QCoreApplication::translate("MainWindow", "Scanning..."), 0);
 
     const auto read = [this, doc](const Page* page, const QString& name) {
+        if (m_asked.isEmpty()) {
+            m_page = {};
+        }
+        m_asked.insert(idOf(doc, name));
         inWorker([worker = m_worker, id = idOf(doc, name), strokes = strokesOf(page),
                   without = page->suppressedStrokeIds, snap = snapOf(doc, page)] {
             worker->processPage(id, strokes, without, snap);
@@ -455,9 +470,24 @@ void Ocr::readAll()
             m_run.pages.append(doc->pageUuidAt(i));
         }
     }
+    m_run.all = int(m_run.pages.size() + m_run.tiles.size());
     if (!waiting) {
         readNextPages();
     }
+    emit progressChanged();
+}
+
+void Ocr::stopReading()
+{
+    m_run.pages.clear();
+    m_run.tiles.clear();
+    m_run.next = 0;
+}
+
+qreal Ocr::progress() const
+{
+    const qsizetype left = m_run.pages.size() - m_run.next + m_run.tiles.size();
+    return m_run.waiting && m_run.all > 0 ? 1.0 - qreal(left) / m_run.all : -1;
 }
 
 void Ocr::readNextPages()
@@ -512,8 +542,12 @@ void Ocr::readNextPages()
         inWorker([worker = m_worker, ids, strokes, without, snaps] {
             worker->processBatch(ids, strokes, without, snaps);
         });
+        emit progressChanged();
         return;
     }
+    emit progressChanged();
+    emit reported({Report::All, 0, m_run.read, m_run.withText, m_run.failed,
+                   m_run.withText > 0 && doc && !doc->ocrTextVisible(), m_run.failure});
     QString message = QCoreApplication::translate("MainWindow", "OCR complete: %1 pages scanned, %2 with text")
                           .arg(m_run.read).arg(m_run.withText);
     if (m_run.failed > 0) {
@@ -533,6 +567,7 @@ void Ocr::pageRead(const QString& id, const QVector<OcrTextBlock>& blocks)
     const int separator = id.indexOf(QLatin1Char('|'));
     Document* doc = separator > 0 ? notebookBySession(id.left(separator)) : nullptr;
     if (!doc) {
+        askedIsDone(id);
         return;
     }
     const QString name = id.mid(separator + 1);
@@ -555,6 +590,7 @@ void Ocr::pageRead(const QString& id, const QVector<OcrTextBlock>& blocks)
         page = doc->page(index);
     }
     if (!page) {
+        askedIsDone(id);
         return;
     }
 
@@ -594,8 +630,21 @@ void Ocr::pageRead(const QString& id, const QVector<OcrTextBlock>& blocks)
                    + QCoreApplication::translate("MainWindow", "Search finds them, \"Show Recognized Text\" shows them.");
     }
     emit told(message, 10000);
+    if (m_asked.contains(id)) {
+        m_page.words += words;
+        m_page.hidden = words > 0 ? !doc->ocrTextVisible() : m_page.hidden;
+    }
+    askedIsDone(id);
     if (isTextShown()) {
         m_app->view()->update();
+    }
+}
+
+/// All pages in view are told of at once.
+void Ocr::askedIsDone(const QString& id)
+{
+    if (m_asked.remove(id) && m_asked.isEmpty()) {
+        emit reported(m_page);
     }
 }
 

@@ -19,7 +19,7 @@ Item {
         ListView {
             id: tabs
             readonly property real wide: Math.max(110, Math.min(190, width / Math.max(1, count)))
-            anchors { left: home.right; leftMargin: 6; right: make.left; rightMargin: 4; top: parent.top; bottom: parent.bottom }
+            anchors { left: home.right; leftMargin: 6; right: seek.left; rightMargin: 4; top: parent.top; bottom: parent.bottom }
             orientation: ListView.Horizontal
             boundsBehavior: Flickable.StopAtBounds
             clip: true
@@ -50,6 +50,7 @@ Item {
                 IconButton { objectName: "close"; icon: "close"; says: qsTr("Close"); visible: tab.on; size: 44; tint: Theme.dim; anchors { right: parent.right; verticalCenter: parent.verticalCenter } onClicked: App.closeTab(tab.index) }
             }
         }
+        IconButton { id: seek; objectName: "find"; icon: "search"; says: qsTr("Search"); on: Find.open; anchors { right: make.left; verticalCenter: parent.verticalCenter } onClicked: if (Find.open) Find.open = false; else App.run("app.find") }
         IconButton { id: make; objectName: "new"; icon: "add"; says: qsTr("New notebook"); anchors { right: more.left; verticalCenter: parent.verticalCenter } onClicked: App.newNotebook(false) }
         IconButton { id: more; objectName: "moreButton"; icon: "more"; says: qsTr("More"); on: App.panel === "more"; anchors { right: parent.right; rightMargin: last.visible ? last.width : 0; verticalCenter: parent.verticalCenter } onClicked: App.panel = App.panel === "more" ? "" : "more" }
     }

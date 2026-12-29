@@ -352,6 +352,7 @@ void DocumentViewport::setDocument(Document* doc)
     m_camera.setPan(QPointF(0, 0));
     m_fit = PageFit::None;
     m_currentPageIndex = 0;
+    m_pagesKnown = m_document ? m_document->pageOrder() : QStringList();
     m_needsPositionRestore = false;  // Reset deferred restore flag for new document
     m_edgelessPositionHistory.clear();  // Clear old position history for new document
     
@@ -1117,7 +1118,7 @@ void DocumentViewport::scrollToPage(int pageIndex)
         m_camera.setPan(pan);
         prepareNeighbours();
     } else if (m_camera.flowAxis() == Qt::Vertical) {
-        m_camera.setPanY(page.top() - 10);
+        m_camera.setPanY(page.top() - qMax(10.0, m_coveredAtTop / m_camera.zoom()));
     } else {
         const qreal view = visibleRect().width();
         m_camera.setPanX(page.width() <= view ? page.center().x() - view / 2.0
@@ -1163,7 +1164,7 @@ void DocumentViewport::scrollToPositionOnPage(int pageIndex, QPointF normalizedP
     
     // Calculate target Y position within the page
     // Only adjust Y if specified; X is handled by centering
-    qreal targetY = pagePos.y();
+    qreal targetY = pagePos.y() - m_coveredAtTop / m_camera.zoom();
     
     if (normalizedPosition.y() >= 0) {
         // Normalized Y is already in our coordinate system (0 = top, 1 = bottom)
@@ -1204,8 +1205,7 @@ qreal DocumentViewport::searchMatchPageYFraction(const PdfSearchMatch& match) co
         return -1.0;
     }
     // Tile/edgeless sources have no page-axis position.
-    if (match.source == PdfSearchMatch::OcrTextTile ||
-        match.source == PdfSearchMatch::TextBoxObjTile) {
+    if (match.onTile()) {
         return -1.0;
     }
 
@@ -1243,7 +1243,7 @@ bool DocumentViewport::isPagePositionVisible(int pageIndex, qreal normY) const
     if (m_camera.flowAxis() == Qt::Horizontal && !visiblePages().contains(pageIndex)) {
         return false;
     }
-    return docY >= viewTop + margin && docY <= viewBottom - margin;
+    return docY >= viewTop + m_coveredAtTop / m_camera.zoom() + margin && docY <= viewBottom - margin;
 }
 
 void DocumentViewport::navigateToPosition(QString pageUuid, QPointF position)
@@ -3727,6 +3727,11 @@ void DocumentViewport::notify(ViewportEvent event, int pageIndex)
     case ViewportEvent::LassoSelectionChanged:
         emit lassoSelectionChanged(m_lassoTool->hasSelection());
         break;
+    case ViewportEvent::LassoFoundNoStrokes:
+        if (m_selectsAnything) {
+            selectObjectsIn(m_lassoTool->lastPath());
+        }
+        break;
     case ViewportEvent::StrokeClipboardChanged:
         emit strokeClipboardChanged(LassoController::clipboardHasContent());
         break;
@@ -4263,6 +4268,101 @@ bool DocumentViewport::convertOcrTextToTextBox(OcrTextObject* ocr, bool startEdi
     return m_objectTool->convertOcrTextToTextBox(ocr, startEditing);
 }
 
+void DocumentViewport::putDownSelection()
+{
+    commitInlineTextEdit();
+    m_lassoTool->putDown();
+    m_objectTool->deselectAllObjects();
+}
+
+void DocumentViewport::setSelectsAnything(bool on)
+{
+    m_selectsAnything = on;
+    m_objectTool->setSelectsFirst(on);
+}
+
+QRectF DocumentViewport::selectedObjectsBounds() const { return m_objectTool->selectionBounds(); }
+QRectF DocumentViewport::textSelectionBounds() const { return m_highlighter->selectionBounds(); }
+
+void DocumentViewport::insertPicture()
+{
+    if (m_document && !isReadOnly()) {
+        m_objectTool->insertImageFromDialog();
+    }
+}
+
+void DocumentViewport::pasteStrokes()
+{
+    if (m_document && !isReadOnly()) {
+        setCurrentTool(ToolType::Lasso);
+        m_lassoTool->pasteAndSelect();
+    }
+}
+
+void DocumentViewport::pasteObjects()
+{
+    if (m_document && !isReadOnly()) {
+        putDownSelection();
+        m_objectTool->pasteObjects(true);
+    }
+}
+
+bool DocumentViewport::pasteSystemImage()
+{
+    if (!m_document || isReadOnly()) {
+        return false;
+    }
+    putDownSelection();
+    return m_objectTool->pasteSystemImage();
+}
+
+/// @p path: of the lasso, in document coordinates. Objects whose middle is inside, or the
+/// one that was tapped.
+void DocumentViewport::selectObjectsIn(const QPolygonF& path)
+{
+    const QRectF around = path.boundingRect();
+    if (qMax(around.width(), around.height()) * m_camera.zoom() < 12) {
+        if (InsertedObject* object = objectAtPoint(around.center())) {
+            m_objectTool->selectObject(object);
+            update();
+        }
+        return;
+    }
+    const auto take = [this, &path](Page* container, const QPointF& origin, int layer) {
+        for (size_t i = 0; container && i < container->objects.size(); ++i) {
+            InsertedObject* object = container->objects[i].get();
+            if (object->visible && object->layerAffinity == layer - 1
+                && path.containsPoint(origin + object->boundingRect().center(), Qt::OddEvenFill)) {
+                m_objectTool->selectObject(object, true);
+            }
+        }
+    };
+    if (m_document->isEdgeless()) {
+        const qreal margin = TileReach::kMargin;
+        QVector<Document::TileCoord> tiles = m_document->tilesInRect(around.adjusted(-margin, -margin, margin, margin));
+        for (const Document::TileCoord& tile : m_document->tilesReachingInto(around)) {
+            if (!tiles.contains(tile)) {
+                tiles.append(tile);
+            }
+        }
+        for (const Document::TileCoord& tile : std::as_const(tiles)) {
+            take(m_document->getTile(tile.first, tile.second), StrokeTiles::tileOrigin(tile), m_edgelessActiveLayerIndex);
+        }
+    } else if (const int page = pageAtPoint(path.first()); page >= 0) {
+        Page* on = m_document->page(page);
+        take(on, pagePosition(page), on ? on->activeLayerIndex : 0);
+    }
+    update();
+}
+
+void DocumentViewport::moveSelectionToLayer(int layer)
+{
+    if (m_document && !m_document->isReadOnly()) {
+        m_lassoTool->moveSelectionToLayer(layer);
+        m_objectTool->moveSelectedToLayer(layer);
+    }
+}
+
 // =========================================================================
 // Public Clipboard Operations (Action Bar support)
 // =========================================================================
@@ -4357,6 +4457,12 @@ void DocumentViewport::setSearchMatches(const QVector<PdfSearchMatch>& matches,
     update();
 }
 
+void DocumentViewport::setMatchesOfPage(std::function<QVector<PdfSearchMatch>(int)> matches)
+{
+    m_matchesOfPage = std::move(matches);
+    update();
+}
+
 void DocumentViewport::clearSearchMatches()
 {
     m_searchMatches.clear();
@@ -4425,8 +4531,15 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
             && lasso.selection().sourcePageIndex >= change.firstPage) {
             lasso.clearSelection();
         }
+        const QStringList before = std::exchange(m_pagesKnown, m_document->pageOrder());
+        const auto start = change.firstPage <= m_currentPageIndex
+            ? m_camera.startBefore(m_currentPageIndex) : std::nullopt;
+        const int now = start ? m_document->pageIndexByUuid(before.value(m_currentPageIndex)) : -1;
+        const QPointF pan = m_camera.pan();
         notifyDocumentStructureChanged(change.firstPage);
-        if (!mine && m_currentPageIndex >= m_document->pageCount()) {
+        if (now >= 0) {
+            stayOnPage(now, pan, *start);
+        } else if (m_currentPageIndex >= m_document->pageCount()) {
             updateCurrentPageIndex();
         }
         return;
@@ -4450,6 +4563,32 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
             lasso.clearSelection();
         }
     }
+    update();
+}
+
+/// Pages before the one the user looks at came or went, or it was moved itself: what
+/// can be seen stays where it is.
+void DocumentViewport::stayOnPage(int index, QPointF pan, qreal startBefore)
+{
+    const qreal by = m_camera.startNow(index) - startBefore;
+    if (index == m_currentPageIndex && qAbs(by) < 0.01) {
+        return;
+    }
+    stopCoasting();
+    if (m_camera.isSingle()) {
+        m_camera.setGroup(m_camera.groupOf(index));
+    }
+    m_camera.setPan(m_camera.flowAxis() == Qt::Vertical ? pan + QPointF(0, by)
+                    : m_camera.isMirrored()             ? pan - QPointF(by, 0)
+                                                        : pan + QPointF(by, 0));
+    clampPanOffset();
+    m_currentPageIndex = index;
+    if (m_camera.isSingle()) {
+        prepareNeighbours();
+    }
+    emit currentPageChanged(index);
+    emit panChanged(m_camera.pan());
+    emitScrollFractions();
     update();
 }
 
@@ -4649,7 +4788,8 @@ void DocumentViewport::pushOcrLockUndo(const QVector<QString>& objectIds, bool n
             action.objectTileCoord = located.tile;
         }
     } else {
-        action.objectPageIndex = m_currentPageIndex;
+        const int page = m_objectLocator.locate(objectIds.first(), m_currentPageIndex).pageIndex;
+        action.objectPageIndex = page >= 0 ? page : m_currentPageIndex;
     }
     push(action);
     noteModified();
@@ -4663,15 +4803,11 @@ Page* DocumentViewport::findPageContainingObject(InsertedObject* obj, Document::
 {
     if (!m_document || !obj) return nullptr;
     
-    if (m_document->isEdgeless()) {
-        const ObjectLocator::Location located = m_objectLocator.locate(obj->id);
-        if (located && outTileCoord) *outTileCoord = located.tile;
-        return located.container;
-    } else {
-        // Paged mode: object should be on current page
-        if (outTileCoord) *outTileCoord = {0, 0};
-        return m_document->page(m_currentPageIndex);
-    }
+    // Not always the current page: several pages can be in view
+    const ObjectLocator::Location located =
+        m_objectLocator.locate(obj->id, m_document->isEdgeless() ? -1 : m_currentPageIndex);
+    if (outTileCoord) *outTileCoord = located ? located.tile : Document::TileCoord{0, 0};
+    return located.container;
 }
 
 // ===== Performance Instrumentation =====

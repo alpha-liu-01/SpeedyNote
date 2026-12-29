@@ -39,6 +39,7 @@
 class AppWindowTests {
     friend class AppShellTests;
     friend class LauncherTests;
+    friend class NotebookPageTests;
     using Q = QuickHostTests;
 
 public:
@@ -253,8 +254,11 @@ private:
             }
             return QString();
         };
-        stage.click("more", qPrintable(entry("page")));
-        check(stage.app.pageCount() == pages + 1 && stage.app.panel().isEmpty(), "a page more, from the menu");
+        stage.click("more", qPrintable(entry("view.layers")));
+        check(stage.app.areLayersOpen() && stage.app.panel().isEmpty(), "layers, from the menu");
+        stage.app.setLayersOpen(false);
+        stage.app.run(QStringLiteral("document.add_page"));
+        check(stage.app.pageCount() == pages + 1, "a page more");
 
         stage.app.newNotebook(true);
         Q::pump(400);

@@ -1,9 +1,13 @@
 #include "PdfSearchEngine.h"
 #include "PdfProvider.h"
+#include "../core/BundleAssets.h"
+#include "../core/ContainerFile.h"
 #include "../core/Document.h"
+#include "../core/MarkdownNote.h"
 #include "../core/Page.h"
 #include "../ocr/OcrTextBlock.h"
 #include "../objects/TextBoxObject.h"
+#include "../objects/LinkObject.h"
 #include "../objects/OcrTextObject.h"
 
 #include <QDebug>
@@ -20,6 +24,21 @@
 #include <QTextCursor>
 #include <QAbstractTextDocumentLayout>
 #include <QtConcurrent/QtConcurrent>
+
+namespace {
+/// A line for the list of results: from a few words before the match on
+QString textAround(const QString& text, int at, int length)
+{
+    constexpr int kBefore = 24;
+    constexpr int kAfter = 90;
+    int from = qMax(0, at - kBefore);
+    if (from > 0) {
+        const qsizetype space = text.indexOf(QLatin1Char(' '), from);
+        from = space >= 0 && space < at ? int(space) + 1 : from;
+    }
+    return (from > 0 ? QStringLiteral("\u2026") : QString()) + text.mid(from, at - from + length + kAfter).simplified();
+}
+} // namespace
 
 // ============================================================================
 // Constructor / Destructor
@@ -264,6 +283,9 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, 
                     match.pageIndex = pageIndex;
                     match.matchIndex = matchIndex++;
                     match.boundingRect = matchRect;
+                    if (matches.isEmpty()) {
+                        match.around = textAround(pageText, foundPos, int(text.length()));
+                    }
                     matches.append(match);
                 }
                 
@@ -285,6 +307,7 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchItem(const SearchSnapshot& snap, 
     }
     matches.append(searchTextInputs(pageIndex, inputs.texts, text, caseSensitive, wholeWord,
                                     objSource, item.tileX, item.tileY, matches.size()));
+    matches.append(searchNotes(snap, index, inputs.notes, text, caseSensitive, wholeWord, matches.size()));
     return matches;
 }
 
@@ -442,6 +465,9 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchOcrBlocks(
             match.boundingRect = matchRect;
             match.tileX = tileX;
             match.tileY = tileY;
+            if (matches.isEmpty()) {
+                match.around = textAround(fullText, foundPos, int(text.length()));
+            }
             matches.append(match);
         }
 
@@ -488,10 +514,63 @@ QVector<PdfSearchMatch> PdfSearchEngine::searchTextInputs(
             match.boundingRect = localRect.translated(objPos);
             match.tileX = tileX;
             match.tileY = tileY;
+            if (matches.isEmpty()) {
+                const QString all = layout->document->toPlainText();
+                const int at = int(all.indexOf(text, 0, caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive));
+                match.around = textAround(all, qMax(0, at), int(text.length()));
+            }
             matches.append(match);
         }
     }
 
+    return matches;
+}
+
+// ============================================================================
+// Annotations and their notes
+// ============================================================================
+
+QVector<PdfSearchMatch> PdfSearchEngine::searchNotes(const SearchSnapshot& snap, int index,
+                                                     const QVector<NoteInput>& notes, const QString& text,
+                                                     bool caseSensitive, bool wholeWord, int matchIndexOffset)
+{
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const auto find = [&](const QString& in) {
+        const auto isPart = [&in](qsizetype at) {
+            return at >= 0 && at < in.size() && (in[at].isLetterOrNumber() || in[at] == QLatin1Char('_'));
+        };
+        qsizetype at = in.indexOf(text, 0, cs);
+        while (at >= 0 && wholeWord && (isPart(at - 1) || isPart(at + text.size()))) {
+            at = in.indexOf(text, at + 1, cs);
+        }
+        return int(at);
+    };
+    QVector<PdfSearchMatch> matches;
+    for (const NoteInput& note : notes) {
+        const auto look = [&](const QString& in) {
+            const int at = find(in);
+            if (at < 0) {
+                return;
+            }
+            PdfSearchMatch match;
+            match.source = snap.edgeless ? PdfSearchMatch::NoteTile : PdfSearchMatch::Note;
+            match.pageIndex = index;
+            match.matchIndex = matchIndexOffset + int(matches.size());
+            match.boundingRect = note.place;
+            match.tileX = snap.items[index].tileX;
+            match.tileY = snap.items[index].tileY;
+            if (matches.isEmpty()) {
+                match.around = textAround(in, at, int(text.size()));
+            }
+            matches.append(match);
+        };
+        look(note.name);
+        for (const QString& file : note.files) {
+            const MarkdownNote content = MarkdownNote::loadFromFile(snap.bundle + QLatin1Char('/') + file);
+            // A note is often called like its annotation
+            look(content.title == note.name ? content.content : content.title + QLatin1Char('\n') + content.content);
+        }
+    }
     return matches;
 }
 
@@ -778,9 +857,10 @@ void PdfSearchEngine::findPrev(const QString& text, bool caseSensitive, bool who
 // Whole-document streaming scan (SBS2)
 // ============================================================================
 
-void PdfSearchEngine::scanAllPages(const QString& text, bool caseSensitive, bool wholeWord)
+void PdfSearchEngine::scanAllPages(const QString& text, bool caseSensitive, bool wholeWord, int from)
 {
     // Cancel any in-flight scan first.
+    ++m_scan;
     m_scanCancelled.store(true);
     m_scanWatcher.waitForFinished();
     m_scanCancelled.store(false);
@@ -811,16 +891,18 @@ void PdfSearchEngine::scanAllPages(const QString& text, bool caseSensitive, bool
     // The scroll-bar ticks stay absent either way (Q13.30): SplitViewManager
     // drops search markers for edgeless, and edgeless panes hide the bars.
     const std::shared_ptr<const SearchSnapshot> snap = snapshot();
-    QFuture<void> future = QtConcurrent::run([this, snap]() {
-        doScanAll(snap);
+    QFuture<void> future = QtConcurrent::run([this, snap, from, scan = m_scan]() {
+        doScanAll(snap, from, scan);
     });
     m_scanWatcher.setFuture(future);
 }
 
-void PdfSearchEngine::doScanAll(std::shared_ptr<const SearchSnapshot> snap)
+void PdfSearchEngine::doScanAll(std::shared_ptr<const SearchSnapshot> snap, int from, int scan)
 {
     int total = 0;
-    for (int page = 0; page < snap->items.size(); ++page) {
+    const int pages = int(snap->items.size());
+    for (int i = 0; i < pages; ++i) {
+        const int page = (qBound(0, from, pages - 1) + i) % pages;
         if (m_scanCancelled.load()) {
             return;  // superseded/cancelled: do not emit scanComplete
         }
@@ -828,12 +910,23 @@ void PdfSearchEngine::doScanAll(std::shared_ptr<const SearchSnapshot> snap)
         total += matches.size();
         if (!matches.isEmpty()) {
             // For an edgeless document the index is the virtual tile ID.
-            emit pageScanned(page, matches);  // queued to the main thread
+            tellScan(scan, [this, page, matches] { emit pageScanned(page, matches); });
         }
     }
     if (!m_scanCancelled.load()) {
-        emit scanComplete(total);
+        tellScan(scan, [this, total] { emit scanComplete(total); });
     }
+}
+
+/// In the main thread, unless another scan has begun by then or this one was cancelled:
+/// its matches are not for that.
+void PdfSearchEngine::tellScan(int scan, std::function<void()> tell)
+{
+    QMetaObject::invokeMethod(this, [this, scan, tell = std::move(tell)] {
+        if (scan == m_scan) {
+            tell();
+        }
+    }, Qt::QueuedConnection);
 }
 
 
@@ -851,13 +944,12 @@ PdfSearchEngine::SearchInputs PdfSearchEngine::captureInputs(const Page* page, q
         inputs.ocrBlocks = page->ocrBlocksForSearch();
     }
     for (const auto& objPtr : page->objects) {
-        appendTextInput(objPtr.get(), legacyZoom, inputs.texts);
+        appendInput(objPtr.get(), legacyZoom, inputs);
     }
     return inputs;
 }
 
-void PdfSearchEngine::appendTextInput(const InsertedObject* obj, qreal legacyZoom,
-                                      QVector<TextInput>& out)
+void PdfSearchEngine::appendInput(const InsertedObject* obj, qreal legacyZoom, SearchInputs& out)
 {
     if (!obj) {
         return;
@@ -870,8 +962,22 @@ void PdfSearchEngine::appendTextInput(const InsertedObject* obj, qreal legacyZoo
         if (ocrObj->ocrLocked)
             textBox = ocrObj;
     }
+    if (const auto* link = dynamic_cast<const LinkObject*>(obj)) {
+        NoteInput note;
+        note.place = QRectF(link->position, link->size);
+        note.name = link->description;
+        for (const LinkSlot& slot : link->linkSlots) {
+            if (const QString file = BundleAssets::note(slot.markdownNoteId);
+                slot.type == LinkSlot::Type::Markdown && !file.isEmpty()) {
+                note.files.append(file);
+            }
+        }
+        if (!note.name.isEmpty() || !note.files.isEmpty()) {
+            out.notes.append(note);
+        }
+    }
     if (textBox && !textBox->text.isEmpty()) {
-        out.append({textBox->position, textBox->layoutInput(legacyZoom)});
+        out.texts.append({textBox->position, textBox->layoutInput(legacyZoom)});
     }
 }
 
@@ -900,16 +1006,17 @@ PdfSearchEngine::SearchInputs PdfSearchEngine::inputsFor(const SnapshotItem& ite
     if (!file.open(QIODevice::ReadOnly)) {
         return inputs;  // e.g. a pristine PDF page that was never saved
     }
-    const QJsonDocument json = QJsonDocument::fromJson(file.readAll());
-    const QJsonArray objects = json.object().value(QStringLiteral("objects")).toArray();
+    bool good = true;
+    const QJsonArray objects = ContainerFile::withoutStrokes(file.readAll(), good)
+                                   .value(QStringLiteral("objects")).toArray();
     for (const QJsonValue& value : objects) {
         const QJsonObject o = value.toObject();
         const QString type = o.value(QStringLiteral("type")).toString();
-        if (type != QLatin1String("textbox") && type != QLatin1String("ocr_text")) {
-            continue;  // images and links are never searched (and may hold pixmaps)
+        if (type != QLatin1String("textbox") && type != QLatin1String("ocr_text") && type != QLatin1String("link")) {
+            continue;  // images are never searched (and may hold pixmaps)
         }
         if (const std::unique_ptr<InsertedObject> object = InsertedObject::fromJson(o)) {
-            appendTextInput(object.get(), legacyZoom, inputs.texts);
+            appendInput(object.get(), legacyZoom, inputs);
         }
     }
     return inputs;
@@ -942,29 +1049,12 @@ std::shared_ptr<const PdfSearchEngine::SearchSnapshot> PdfSearchEngine::snapshot
         return m_snapshot;
     }
     const QString bundle = m_document->bundlePath();
+    snap->bundle = bundle;
 
     if (m_document->isEdgeless()) {
         snap->edgeless = true;
-        // Tiles in memory, plus saved tiles that carry OCR text.
-        QSet<Document::TileCoord> coords;
-        for (const auto& c : m_document->allLoadedTileCoords()) {
-            coords.insert(c);
-        }
-        if (!bundle.isEmpty()) {
-            const QStringList ocrFiles =
-                QDir(bundle + QStringLiteral("/tiles")).entryList({QStringLiteral("*.ocr.json")}, QDir::Files);
-            for (const QString& fileName : ocrFiles) {
-                const QStringList parts =
-                    fileName.left(fileName.indexOf(QLatin1String(".ocr.json"))).split(QLatin1Char(','));
-                bool okX = false;
-                bool okY = false;
-                const int tx = parts.value(0).toInt(&okX);
-                const int ty = parts.value(1).toInt(&okY);
-                if (parts.size() == 2 && okX && okY) {
-                    coords.insert({tx, ty});
-                }
-            }
-        }
+        const QVector<Document::TileCoord> known = m_document->allKnownTileCoords();
+        const QSet<Document::TileCoord> coords(known.cbegin(), known.cend());
         QVector<Document::TileCoord> order(coords.cbegin(), coords.cend());
         // Top-to-bottom, left-to-right
         std::sort(order.begin(), order.end(),
@@ -1000,14 +1090,13 @@ std::shared_ptr<const PdfSearchEngine::SearchSnapshot> PdfSearchEngine::snapshot
             // Never load pages here: a large notebook would load every page
             // (and its images) on the GUI thread.
             if (m_document->pdfBindingWithoutLoading(i, srcId, pdfPageIdx)) {
-                // Resolve before reading the path: it may drop a provider
-                // whose PDF changed on disk.
-                item.providerPage = m_document->resolveSourcePageIndex(srcId, pdfPageIdx);
                 auto it = pathOfSource.find(srcId);
                 if (it == pathOfSource.end()) {
+                    // First the path: that may drop a provider whose PDF changed on disk
                     it = pathOfSource.insert(srcId, m_document->pdfPathForSource(srcId));
                 }
                 item.pdfPath = it.value();
+                item.providerPage = m_document->sourcePageIndexInFile(srcId, pdfPageIdx);
             }
             const QString uuid = m_document->pageUuidAt(i);
             if (!bundle.isEmpty() && !uuid.isEmpty()) {
@@ -1027,6 +1116,7 @@ std::shared_ptr<const PdfSearchEngine::SearchSnapshot> PdfSearchEngine::snapshot
 
 void PdfSearchEngine::cancelScan()
 {
+    ++m_scan;
     m_scanCancelled.store(true);
 }
 
@@ -1042,6 +1132,7 @@ void PdfSearchEngine::cancel()
 
 void PdfSearchEngine::cancelAndWait()
 {
+    ++m_scan;
     m_searchCancelled.store(true);
     m_precacheCancelled.store(true);
     m_scanCancelled.store(true);

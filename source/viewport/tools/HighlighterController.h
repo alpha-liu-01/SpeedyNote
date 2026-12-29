@@ -193,6 +193,8 @@ public:
     bool contextMenu(const QPoint& viewportPos, const QPoint& globalPos) override;
 
     // ----- State the viewport reads -----
+    /// On the canvas. Empty: nothing is selected
+    QRectF selectionBounds() const;
     bool hasTextSelection() const { return m_textSelection.isValid(); }
     /// A selection with text in it (a bare tap leaves a valid empty one).
     bool hasCopyableTextSelection() const

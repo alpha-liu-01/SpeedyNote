@@ -12,7 +12,6 @@ Item {
         readonly property int beside: tray.edge === Form.side ? tray.width + 28 : 14      // not under the tray
         x: root.sideLeft ? Math.max(root.book.leftLimit, Form.insetLeft) + beside : parent.width - Math.max(root.book.rightLimit, Form.insetRight) - width - beside
         anchors { bottom: parent.bottom; bottomMargin: 14 + Form.insetBottom }
-        onClicked: App.sidebar = !App.sidebar
     }
     Item {
         id: side

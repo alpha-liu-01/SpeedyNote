@@ -129,12 +129,22 @@ public:
     QRectF getSelectionVisualBounds() const;
     /// Drop the selection and any path, without writing a pending transform.
     void clearSelection();
+    /// The selection ends, and what was done to it is written.
+    void putDown();
     /// Apply @p newColor to every selected stroke (alpha kept), one undo entry.
     void recolorSelection(const QColor& newColor);
+    /// The strokes go to that layer, above what is on it, with what was done to them
+    /// since. One undo entry. They aren't selected any more then.
+    void moveSelectionToLayer(int layer);
     /// Undo or redo changed the colour of strokes in the layer: apply @p patch
     /// to the selection's copies too (it returns true if it changed a stroke),
     /// so the overlay paints what the layer now holds.
     void patchSelectedStrokes(const std::function<bool(VectorStroke&)>& patch);
+
+    /// In document coordinates, right after it has selected nothing. A tap is a path, too.
+    QPolygonF lastPath() const { return m_lastPath; }
+    /// The clipboard's strokes, in the middle of the view. They are selected then.
+    void pasteAndSelect();
 
     static bool clipboardHasContent() { return s_clipboard.hasContent; }
 
@@ -166,8 +176,8 @@ private:
     void updateScaleFromHandle(HandleHit handle, const QPointF& viewportPos);
     void finalizeSelectionTransform();
     /// Write the transform into the layers (strokes may change page) and drop
-    /// the selection.
-    void applySelectionTransform();
+    /// the selection. @p toLayer: onto that one. -1: the one they are on.
+    void applySelectionTransform(int toLayer = -1);
     void cancelSelectionTransform();
     static void transformStrokePoints(VectorStroke& stroke, const QTransform& transform);
 
@@ -186,6 +196,9 @@ private:
 
     // ----- Path -----
     LassoSelection m_lassoSelection;
+    void pasteStrokes(bool select);
+    void selectionIsMade();
+    QPolygonF m_lastPath;
     QPolygonF m_lassoPath;               ///< Page coords (paged) or document coords (edgeless)
     bool m_isDrawingLasso = false;
     /// P1: the path, drawn incrementally at viewport resolution

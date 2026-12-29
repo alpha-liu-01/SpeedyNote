@@ -139,8 +139,28 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
     const QString mainFileName = NotebookFile::currentName(bundlePath);
     const QString pdfPath = options.includePdf ? mainPdf(doc) : QString();
     
+    qint64 all = pdfPath.isEmpty() ? 0 : QFileInfo(pdfPath).size(), done = 0;
+    if (options.progress) {
+        for (QDirIterator file(bundlePath, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories); file.hasNext();) {
+            file.next();
+            all += file.fileInfo().size();
+        }
+    }
+    const auto goesOn = [&] {
+        if (!options.progress || options.progress(qreal(done) / qreal(qMax(all, qint64(1))))) {
+            return true;
+        }
+        result.errorMessage = QObject::tr("Cancelled");
+        cleanupOnError();
+        return false;
+    };
+
     while (it.hasNext()) {
         QString filePath = it.next();
+        if (!goesOn()) {
+            return result;
+        }
+        done += it.fileInfo().size();
         QString relativePath = bundleDir.relativeFilePath(filePath);
         if (relativePath.startsWith(QLatin1String(BundleSave::kFolder) + QLatin1Char('/'))
             || relativePath.startsWith(QLatin1String(Document::kUnsavedFolder) + QLatin1Char('/'))) {
@@ -194,6 +214,9 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
     
     // ===== Step 2: Add embedded PDF if requested =====
     
+    if (!goesOn()) {
+        return result;
+    }
     if (!pdfPath.isEmpty()) {
         if (QFile::exists(pdfPath)) {
             QFile pdfFile(pdfPath);

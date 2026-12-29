@@ -52,6 +52,9 @@ void Talk::answer(int button, const QString& text)
     if (m_sheets.empty()) {
         return;
     }
+    if (m_sheets.back().number == m_workSheet && m_sheets.back().values.value(QStringLiteral("stays")).toBool()) {
+        return;
+    }
     const Sheet sheet = std::move(m_sheets.back());
     m_sheets.pop_back();
     emit sheetClosed(sheet.number);
@@ -175,7 +178,7 @@ void Talk::setWork(qreal part, const QString& text)
 
 void Talk::openWork(std::function<void()> stop)
 {
-    m_workSheet = push({{QStringLiteral("name"), QStringLiteral("work")}}, [this, stop](int, const QString&) {
+    m_workSheet = push({{QStringLiteral("name"), QStringLiteral("work")}, {QStringLiteral("stays"), !stop}}, [this, stop](int, const QString&) {
         if (std::exchange(m_workSheet, 0) != 0) {
             stop();
         }

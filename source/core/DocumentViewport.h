@@ -1059,6 +1059,13 @@ public:
      * all matches on the page in yellow, with the current match in orange.
      */
     void setSearchMatches(const QVector<PdfSearchMatch>& matches, int currentIndex, int pageIndex);
+
+    /// Where the matches on all other pages come from: those that can be seen are marked,
+    /// too. Null: nowhere. Whoever sets it calls update() when there are others.
+    void setMatchesOfPage(std::function<QVector<PdfSearchMatch>(int page)> matches);
+
+    /// So much of the canvas is under a tray or the like. What one goes to is shown below it.
+    void setCoveredAtTop(qreal pixels) { m_coveredAtTop = pixels; }
     
     /**
      * @brief Clear all search match highlights.
@@ -1250,6 +1257,25 @@ public:
      * Minimum affinity is -1 (background, below all strokes).
      */
     void decreaseSelectedAffinity();
+
+    /// The selected strokes or objects go to that layer (0 is the lowest).
+    void moveSelectionToLayer(int layer);
+    /// Whatever is selected isn't any more. Nothing is lost.
+    void putDownSelection();
+
+    /// The lasso also takes objects where there are no strokes, a tap too, and the text
+    /// tool selects a box before it adds one. For the new UI.
+    void setSelectsAnything(bool on);
+    /// Around all selected objects, on the canvas. Empty: none are.
+    QRectF selectedObjectsBounds() const;
+    /// Around the selected text of a page, as far as it is known
+    QRectF textSelectionBounds() const;
+    /// Asks for a file. The picture comes into the middle of the view, and is selected.
+    void insertPicture();
+    /// What was copied, whatever tool is in hand. It is selected afterwards.
+    void pasteStrokes();
+    void pasteObjects();
+    bool pasteSystemImage();
     
     /**
      * @brief Toggle aspect ratio lock on the selected ImageObject.
@@ -2295,6 +2321,7 @@ private:
     /// R1: zoom, pan, page layout and coordinate transforms.
     ViewportCamera m_camera;
     int m_currentPageIndex = 0;
+    QStringList m_pagesKnown;  ///< The document's list when it was last told to change. Shared with it.
     bool m_needsPositionRestore = false;  ///< BUG FIX: Edgeless position needs restore in showEvent
 
     // ===== Focus-cache pan/zoom debounce =====
@@ -2353,6 +2380,7 @@ private:
     // ===== PDF Search Highlighting =====
     QVector<PdfSearchMatch> m_searchMatches;       ///< All matches on current page
     int m_currentSearchMatchIndex = -1;            ///< Which match is "current" (orange)
+    std::function<QVector<PdfSearchMatch>(int)> m_matchesOfPage;
     int m_searchMatchPageIndex = -1;               ///< Page where matches are displayed
     QColor m_searchHighlightCurrent = QColor(255, 165, 0, 128);  ///< Orange, 50% alpha
     QColor m_searchHighlightOther = QColor(255, 255, 0, 128);    ///< Yellow, 50% alpha
@@ -2441,6 +2469,7 @@ private:
     // SessionView
     void documentChanged(const DocumentChange& change) override;
     void historyChanged() override;
+    void stayOnPage(int index, QPointF pan, qreal startBefore);
     void recognizedTextChanged(int pageIndex) override;
     void indexRead() override;
     void finishEditing() override;
@@ -2847,6 +2876,9 @@ private:
     void markOcrDirtyTile(Document::TileCoord tile) override;
     void removeObject(Page* container, const QString& objectId) override;
     /// The document was changed in this view.
+    void selectObjectsIn(const QPolygonF& path);
+    bool m_selectsAnything = false;
+    qreal m_coveredAtTop = 0.0;
     void noteModified();
     void requestRepaint() override;
     void requestRepaint(const QRect& viewportRect) override;

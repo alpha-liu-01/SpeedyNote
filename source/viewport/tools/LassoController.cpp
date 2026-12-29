@@ -186,6 +186,10 @@ void LassoController::release(const PointerEvent& pe)
     
     m_services.input().setPointerActive(false);
     m_services.requestRepaint();
+    if (!m_lastPath.isEmpty()) {
+        m_services.notify(ViewportEvent::LassoFoundNoStrokes);
+        m_lastPath.clear();
+    }
 }
 
 void LassoController::resetLassoPathCache()
@@ -208,14 +212,17 @@ void LassoController::resetLassoPathCache()
 
 void LassoController::deactivate(ToolType from, ToolType to)
 {
-    // Task 2.10.9: Clear lasso selection when switching away from Lasso tool
     if (from == ToolType::Lasso && to != ToolType::Lasso) {
-        // Apply any pending transform before switching
-        if (m_lassoSelection.isValid() && m_lassoSelection.hasTransform()) {
-            applySelectionTransform();
-        } else {
-            clearSelection();
-        }
+        putDown();
+    }
+}
+
+void LassoController::putDown()
+{
+    if (m_lassoSelection.isValid() && m_lassoSelection.hasTransform()) {
+        applySelectionTransform();
+    } else {
+        clearSelection();
     }
 }
 
@@ -288,8 +295,17 @@ void LassoController::cut()
     deleteSelection();
 }
 
-void LassoController::paste()
+void LassoController::paste() { pasteStrokes(false); }
+
+void LassoController::pasteAndSelect()
 {
+    putDown();
+    pasteStrokes(true);
+}
+
+void LassoController::pasteStrokes(bool select)
+{
+    LassoSelection pasted;
     if (!s_clipboard.hasContent || s_clipboard.strokes.isEmpty() || !document()) {
         return;
     }
@@ -328,8 +344,11 @@ void LassoController::paste()
                 s.tileCoord = seg.first;
                 s.stroke = seg.second;
                 undoAction.segments.append(s);
+                pasted.pieces.append({seg.first, seg.second});
             }
+            pasted.selectedStrokes.append(pastedStroke);
         }
+        pasted.sourceLayerIndex = m_services.edgelessActiveLayer();
         if (!undoAction.segments.isEmpty())
             m_services.undoSink().push(undoAction);
     } else {
@@ -355,6 +374,7 @@ void LassoController::paste()
             pastedStroke.updateBoundingBox();
             pastedStroke.id = NewId::make();
             layer->addStroke(pastedStroke);
+            pasted.selectedStrokes.append(pastedStroke);
 
             UndoAction::StrokeSegment seg;
             seg.pageIndex = pageIndex;
@@ -363,8 +383,14 @@ void LassoController::paste()
         }
         document()->markPageDirty(pageIndex);
         m_services.undoSink().push(undoAction);
+        pasted.sourcePageIndex = pageIndex;
+        pasted.sourceLayerIndex = page->activeLayerIndex;
     }
-    
+
+    if (select && pasted.isValid()) {
+        m_lassoSelection = pasted;
+        selectionIsMade();
+    }
     m_services.requestRepaint();
     m_services.notify(ViewportEvent::DocumentModified);
 }
@@ -612,13 +638,22 @@ bool LassoController::selectAll()
     }
     m_lassoPath = QPolygonF(all);
     finalizeLassoSelection();
+    m_lastPath.clear();
     return hasSelection();
 }
 
 void LassoController::finalizeLassoSelection()
 {
+    // Where nothing was found, for whoever looks for something else there
+    const auto foundNothing = [this] {
+        m_lastPath = document()->isEdgeless() ? m_lassoPath
+            : m_lassoPath.translated(camera().pagePosition(m_lassoSelection.sourcePageIndex));
+    };
     if (!document() || m_lassoPath.size() < 3) {
         // Need at least 3 points to form a valid selection polygon
+        if (document() && !m_lassoPath.isEmpty()) {
+            foundNothing();  // a tap
+        }
         m_lassoPath.clear();
         // P1: Reset cache state
         m_lassoPathCache.restartPath();
@@ -731,21 +766,12 @@ void LassoController::finalizeLassoSelection()
         }
     }
     
-    // Calculate bounding box and transform origin if we have a selection
     if (m_lassoSelection.isValid()) {
-        m_lassoSelection.boundingBox = calculateSelectionBoundingBox();
-        m_lassoSelection.transformOrigin = m_lassoSelection.boundingBox.center();
-        
-        // P3: Invalidate selection cache so it rebuilds with new strokes
-        invalidateSelectionCache();
-        
-        // P5: Clear background snapshot (new selection = new excluded strokes)
-        m_selectionBackgroundSnapshot = QPixmap();
-        
-        // Action Bar: Notify that lasso selection now exists
-        m_services.notify(ViewportEvent::LassoSelectionChanged);
+        selectionIsMade();
+    } else {
+        foundNothing();
     }
-    
+
     // Clear the lasso path now that selection is complete
     m_lassoPath.clear();
     
@@ -753,6 +779,15 @@ void LassoController::finalizeLassoSelection()
     m_lassoPathCache.restartPath();
     
     m_services.requestRepaint();
+}
+
+void LassoController::selectionIsMade()
+{
+    m_lassoSelection.boundingBox = calculateSelectionBoundingBox();
+    m_lassoSelection.transformOrigin = m_lassoSelection.boundingBox.center();
+    invalidateSelectionCache();
+    m_selectionBackgroundSnapshot = QPixmap();  // others are left out of it now
+    m_services.notify(ViewportEvent::LassoSelectionChanged);
 }
 
 QRectF LassoController::calculateSelectionBoundingBox() const
@@ -1211,17 +1246,21 @@ void LassoController::transformStrokePoints(VectorStroke& stroke, const QTransfo
     stroke.updateBoundingBox();
 }
 
-void LassoController::applySelectionTransform()
+void LassoController::applySelectionTransform(int toLayer)
 {
     if (!m_lassoSelection.isValid() || !document()) {
         return;
     }
     
+    const int fromLayer = m_lassoSelection.sourceLayerIndex;
+    if (toLayer < 0) {
+        toLayer = fromLayer;
+    }
     QTransform transform = buildSelectionTransform();
     
     UndoAction undoAction;
     undoAction.type = UndoAction::TransformSelection;
-    undoAction.layerIndex = m_lassoSelection.sourceLayerIndex;
+    undoAction.layerIndex = fromLayer;
 
     if (document()->isEdgeless()) {
         // ========== EDGELESS MODE ==========
@@ -1232,11 +1271,12 @@ void LassoController::applySelectionTransform()
         for (const VectorStroke& stroke : m_lassoSelection.selectedStrokes) {
             VectorStroke transformedStroke = stroke;
             transformStrokePoints(transformedStroke, transform);
-            auto addedSegments = StrokeTiles::addToEdgelessTiles(document(), transformedStroke, m_lassoSelection.sourceLayerIndex);
+            auto addedSegments = StrokeTiles::addToEdgelessTiles(document(), transformedStroke, toLayer);
             for (const auto& s : addedSegments) {
                 UndoAction::StrokeSegment seg;
                 seg.tileCoord = s.first;
                 seg.stroke = s.second;
+                seg.layerIndex = toLayer;
                 undoAction.addedSegments.append(seg);
             }
         }
@@ -1297,9 +1337,9 @@ void LassoController::applySelectionTransform()
 
             Page* dstPageObj = document()->page(destPage);
             if (!dstPageObj) continue;
-            while (dstPageObj->layerCount() <= m_lassoSelection.sourceLayerIndex)
+            while (dstPageObj->layerCount() <= toLayer)
                 dstPageObj->addLayer(QString("Layer %1").arg(dstPageObj->layerCount() + 1));
-            VectorLayer* dstLayer = dstPageObj->layer(m_lassoSelection.sourceLayerIndex);
+            VectorLayer* dstLayer = dstPageObj->layer(toLayer);
             if (!dstLayer) continue;
             dstLayer->addStroke(transformedStroke);
             dstLayer->invalidateStrokeCache();
@@ -1308,6 +1348,7 @@ void LassoController::applySelectionTransform()
             UndoAction::StrokeSegment seg;
             seg.pageIndex = destPage;
             seg.stroke = transformedStroke;
+            seg.layerIndex = toLayer;
             undoAction.addedSegments.append(seg);
         }
 
@@ -1328,6 +1369,19 @@ void LassoController::applySelectionTransform()
         for (const auto& s : undoAction.removedSegments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
         for (const auto& s : undoAction.addedSegments) if (s.pageIndex >= 0) pages.insert(s.pageIndex);
         for (int p : pages) m_services.notify(ViewportEvent::PageModified, p);
+    }
+}
+
+void LassoController::moveSelectionToLayer(int layer)
+{
+    if (!m_lassoSelection.isValid() || !document() || layer == m_lassoSelection.sourceLayerIndex) {
+        return;
+    }
+    const Page* page = document()->isEdgeless() ? nullptr : document()->page(m_lassoSelection.sourcePageIndex);
+    const int count = document()->isEdgeless() ? document()->edgelessLayerCount() : page ? page->layerCount() : 0;
+    if (layer >= 0 && layer < count) {
+        applySelectionTransform(layer);
+        m_services.requestRepaint();
     }
 }
 

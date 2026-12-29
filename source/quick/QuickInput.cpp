@@ -40,11 +40,14 @@ bool takesInput(const QQuickItem* item)
 }
 
 /// The topmost of @p item and what is in it: null in @p found is the UI.
-bool lookAt(QQuickItem* item, const QPointF& scenePos, CanvasItem*& found)
+bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, CanvasItem*& found)
 {
     // What is disabled slides away, or something lies over it
     if (!item->isVisible() || !item->isEnabled() || item->opacity() <= 0.0) {
         return false;
+    }
+    if (pen && item->property("letsPenThrough").toBool()) {
+        return false;  // scroll bars lie on the page
     }
     const bool inside = item->contains(item->mapFromScene(scenePos));
     if (!inside && item->clip()) {
@@ -53,7 +56,7 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, CanvasItem*& found)
     const QList<QQuickItem*> children = QQuickItemPrivate::get(item)->paintOrderChildItems();
     int i = int(children.size()) - 1;
     for (; i >= 0 && children.at(i)->z() >= 0; --i) {
-        if (lookAt(children.at(i), scenePos, found)) {
+        if (lookAt(children.at(i), scenePos, pen, found)) {
             return true;
         }
     }
@@ -68,7 +71,7 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, CanvasItem*& found)
         }
     }
     for (; i >= 0; --i) {
-        if (lookAt(children.at(i), scenePos, found)) {
+        if (lookAt(children.at(i), scenePos, pen, found)) {
             return true;
         }
     }
@@ -106,10 +109,10 @@ QuickInput::QuickInput(QQuickWindow* window)
     m_window->installEventFilter(this);
 }
 
-CanvasItem* QuickInput::canvasAt(const QPointF& scenePos) const
+CanvasItem* QuickInput::canvasAt(const QPointF& scenePos, bool pen) const
 {
     CanvasItem* found = nullptr;
-    lookAt(m_window->contentItem(), scenePos, found);
+    lookAt(m_window->contentItem(), scenePos, pen, found);
     return found;
 }
 
@@ -296,14 +299,14 @@ bool QuickInput::pen(QTabletEvent* event)
     QPointer<CanvasItem> canvas = m_pen;
     bool arrives = false;
     if (hovers) {
-        canvas = canvasAt(scenePos);
+        canvas = canvasAt(scenePos, true);
         arrives = canvas != m_under;
         hover(canvas);
         if (canvas) {
             emit canvas->penHovers(scenePos);
         }
     } else if (event->type() == QEvent::TabletPress && !m_pen) {
-        canvas = m_pen = canvasAt(scenePos);
+        canvas = m_pen = canvasAt(scenePos, true);
         if (canvas) {
             hover(canvas);
             press(*canvas);

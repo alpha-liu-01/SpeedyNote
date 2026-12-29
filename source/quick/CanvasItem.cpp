@@ -391,6 +391,10 @@ void CanvasItem::answerText(const QString& text)
 
 void CanvasItem::askForImage(std::function<void(const QString&)> done)
 {
+    if (!nextImage.isEmpty()) {
+        done(std::exchange(nextImage, {}));
+        return;
+    }
     auto* dialog = new QFileDialog(
         nullptr, text(QT_TRANSLATE_NOOP("DocumentViewport", "Insert Image")), QString(),
         text(QT_TRANSLATE_NOOP("DocumentViewport", "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp);;All Files (*)")));

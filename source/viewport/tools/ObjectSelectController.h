@@ -237,6 +237,14 @@ public:
      */
     void insertImageFromDialog();
 
+    /// Selecting comes before adding: a press on a text box selects it instead of
+    /// putting another one on it. For the new UI, which has no "add" and "select" modes.
+    void setSelectsFirst(bool on) { m_selectsFirst = on; }
+    /// The picture that another app has copied. False: there is none
+    bool pasteSystemImage();
+    /// Of all that are selected, in the viewport
+    QRectF selectionBounds() const;
+
     /**
      * @brief Paste handler for ObjectSelect tool.
      * 
@@ -273,8 +281,10 @@ public:
      * Phase O2.6.3: Deserializes objects from s_objectClipboard,
      * assigns new UUIDs, offsets positions, adds to current page/tile,
      * and selects the pasted objects.
+     * @param inMiddle In the middle of the view and on the layer in use, arranged as
+     *                 they were. Otherwise all of them are put where the mouse is.
      */
-    void pasteObjects();
+    void pasteObjects(bool inMiddle = false);
 
     /**
      * @brief Bring selected objects to front (highest zOrder in their affinity group).
@@ -319,6 +329,9 @@ public:
      * Minimum affinity is -1 (background, below all strokes).
      */
     void decreaseSelectedAffinity();
+
+    /// Puts the selected objects on that layer, at the top of it. One step each.
+    void moveSelectedToLayer(int layer);
 
     /**
      * @brief Toggle aspect ratio lock on the selected ImageObject.
@@ -424,12 +437,6 @@ public:
      * Used when inserting/pasting objects to ensure they appear on top of existing objects.
      */
     int getNextZOrderForAffinity(Page* page, int affinity) const;
-
-    /**
-     * @brief Get the maximum valid affinity value.
-     * @return layerCount - 1 for the current document mode.
-     */
-    int getMaxAffinity() const;
 
     void showObjectGeometryFeedback(const QString& message,
                                     const QRectF& anchorViewportRect);
@@ -557,6 +564,8 @@ private:
      * Selection is cleared when switching pages/tiles or when objects are deleted.
      */
     QList<InsertedObject*> m_selectedObjects;
+    bool m_selectsFirst = false;
+    void cannotRead(const QString& file);
 
     /**
      * @brief Object currently under the cursor (for hover highlight).
@@ -812,6 +821,7 @@ private:
      * Static so cross-viewport and cross-tab paste works.
      */
     static QList<QJsonObject> s_objectClipboard;
+    static QList<QPointF> s_objectClipboardCenters;  ///< Of each, in its document
 
     struct ClipboardImageAsset {
         QPixmap pixmap;

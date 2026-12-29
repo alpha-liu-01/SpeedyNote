@@ -58,6 +58,8 @@ public:
     Q_INVOKABLE void chooseFromMenu(int index);
     Q_INVOKABLE void answerText(const QString& text);
 
+    /// For tests: the file that is chosen the next time, instead of asking.
+    static inline QString nextImage;
     /// The item for editing text, null until it was needed. For tests.
     QQuickItem* textEditorItem() const;
 

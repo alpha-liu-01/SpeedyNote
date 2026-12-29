@@ -8,6 +8,8 @@ Rectangle {
     property string hint: ""
     property string shown: ""
     signal typed(string text)
+    signal entered(bool back)           // Shift: the other way
+    function edit() { input.forceActiveFocus(Qt.ShortcutFocusReason); input.selectAll() }
     onShownChanged: if (input.text !== shown) input.text = shown
     height: 44; radius: Theme.fieldRadius; color: Theme.sunken
     border { width: input.activeFocus ? 2 : Theme.fieldOutlined ? 1 : 0; color: input.activeFocus ? Theme.accent : Theme.outline }
@@ -24,6 +26,9 @@ Rectangle {
         Accessible.role: Accessible.EditableText
         Accessible.name: field.hint
         onTextEdited: field.typed(text)
+        EnterKey.type: Qt.EnterKeySearch
+        Keys.onReturnPressed: event => field.entered((event.modifiers & Qt.ShiftModifier) !== 0)
+        Keys.onEnterPressed: event => field.entered((event.modifiers & Qt.ShiftModifier) !== 0)
         Keys.onShortcutOverride: event => { if (event.key === Qt.Key_Escape && text !== "") event.accepted = true }
         Keys.onEscapePressed: event => { if (text === "") event.accepted = false; else { text = ""; field.typed("") } }
     }

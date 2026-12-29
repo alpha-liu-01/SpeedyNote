@@ -8,11 +8,14 @@
 
 #include "AppWindow.h"
 
+#include "FindModel.h"
+#include "PagesModel.h"
 #include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../../app/AppState.h"
 #include "../../app/Notebooks.h"
+#include "../../app/Search.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentManager.h"
 #include "../../core/DocumentViewport.h"
@@ -123,6 +126,8 @@ bool AppWindow::aboutToMove(const QString& path)
     }
     const Open& open = m_open[size_t(index)];
     open.canvas->viewport().cancelPdfTileRequests();
+    m_find->search().stop();
+    m_pages->leave(open.notebook);
     return m_documents->aboutToMove(open.notebook);
 }
 
@@ -139,6 +144,7 @@ void AppWindow::hasMoved(const QString& path, const QString& to, const QHash<QSt
         m_documents->moved(open.notebook, to, pdfs);
     }
     open.canvas->viewport().update();
+    m_pages->useNotebook();
     keepSession();
     emit tabsChanged();
     emit changed();

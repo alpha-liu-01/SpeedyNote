@@ -135,7 +135,7 @@ Item {
             Label { visible: !Form.choosable; width: parent.width; wrapMode: Text.Wrap; text: qsTr("In a window as small as this one the pens are always at the edge."); color: Theme.dim; size: Theme.small }
         }
     }
-    Component { id: paper; PaperPicture { width: me.wide } }
+    Component { id: paper; PaperPicture { width: me.wide; from: me.option.from || "paper/" } }
     Component { id: storage; StorageBar { width: me.wide } }
     Component {
         id: about

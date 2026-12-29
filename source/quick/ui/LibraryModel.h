@@ -154,6 +154,7 @@ private:
     void coverChanged(const QString& path);
     void read(bool elsewhere = false);
     void readPlaces();
+    void sort(QList<NotebookInfo>& books) const;
     QList<NotebookInfo> booksOf(const QString& place) const;
     QList<NotebookInfo> found() const;
     void sortByName(QList<NotebookInfo>& books) const;

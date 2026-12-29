@@ -206,7 +206,7 @@ void DocumentSession::noteRecognizedText(int pageIndex)
 
 bool DocumentSession::appendPage()
 {
-    return m_document && m_document->addPage();
+    return m_document && insertPage(m_document->pageCount());
 }
 
 bool DocumentSession::insertPage(int index)
@@ -215,16 +215,95 @@ bool DocumentSession::insertPage(int index)
         return false;
     }
     finishEditing(m_activeView);
-    return m_document->insertPage(index);
+    if (!m_document->insertPage(index)) {
+        return false;
+    }
+    pushInserted(index, 1);
+    return true;
+}
+
+void DocumentSession::pushInserted(int first, int count)
+{
+    UndoAction action;
+    action.type = UndoAction::PageInsert;
+    for (int index = first; index < first + count; ++index) {
+        // What is on it is taken when it is undone
+        UndoAction::DeletedPageSnapshot snapshot;
+        snapshot.index = index;
+        snapshot.pageJson.insert(QLatin1String("uuid"), m_document->pageUuidAt(index));
+        snapshot.previousUuid = index > 0 ? m_document->pageUuidAt(index - 1) : QString();
+        action.deletedPages.append(snapshot);
+    }
+    action.focusPageIndex = qBound(0, first, m_document->pageCount() - 1);
+    push(std::move(action));
 }
 
 bool DocumentSession::movePage(int from, int to)
 {
-    if (!m_document) {
+    if (!m_document || from < 0 || to < 0 || from >= m_document->pageCount()
+        || to >= m_document->pageCount()) {
         return false;
     }
+    return from == to || movePages({from}, to > from ? to + 1 : to) >= 0;
+}
+
+int DocumentSession::movePages(const QList<int>& indices, int before)
+{
+    if (!m_document || m_document->isReadOnly() || m_document->isEdgeless()) {
+        return -1;
+    }
+    const QStringList order = m_document->pageOrder();
+    const int count = int(order.size());
+    std::set<int> moving;
+    for (const int index : indices) {
+        if (index >= 0 && index < count) {
+            moving.insert(index);
+        }
+    }
+    before = qBound(0, before, count);
+    if (moving.empty()) {
+        return -1;
+    }
+
+    QStringList next;
+    next.reserve(count);
+    int first = -1;
+    const auto putThem = [&] {
+        first = int(next.size());
+        for (const int index : moving) {
+            next.append(order[index]);
+        }
+    };
+    for (int i = 0; i < count; ++i) {
+        if (i == before) {
+            putThem();
+        }
+        if (!moving.count(i)) {
+            next.append(order[i]);
+        }
+    }
+    if (before == count) {
+        putThem();
+    }
+    if (next == order) {
+        return first;
+    }
     finishEditing(m_activeView);
-    return m_document->movePage(from, to);
+
+    UndoAction action;
+    action.type = UndoAction::PageMove;
+    int at = first;
+    for (const int index : moving) {
+        action.movedFrom.append({order[index], index > 0 ? order[index - 1] : QString()});
+        action.movedTo.append({next[at], at > 0 ? next[at - 1] : QString()});
+        ++at;
+    }
+    action.focusPageIndex = first;
+    if (!m_document->setPageOrder(next)) {
+        return -1;
+    }
+    push(std::move(action));
+    return first;
 }
 
 int DocumentSession::deletePages(const QList<int>& indices)
@@ -291,43 +370,65 @@ int DocumentSession::importPages(Document* source, const QStringList& pageUuids,
         return -1;
     }
 
-    UndoAction action;
-    action.type = UndoAction::PageInsert;
     const int first = result.destStartIndex >= 0 ? result.destStartIndex : destIndex;
     QSet<QString> pdfs;
-    for (int k = 0; k < result.insertedPageJson.size(); ++k) {
-        UndoAction::DeletedPageSnapshot snapshot;
-        snapshot.index = first + k;
-        snapshot.pageJson = result.insertedPageJson[k];
-        snapshot.previousUuid = snapshot.index > 0 ? m_document->pageUuidAt(snapshot.index - 1)
-                                                   : QString();
-        action.deletedPages.append(snapshot);
-        pdfs.insert(snapshot.pageJson.value(QStringLiteral("pdfSourceId")).toString());
+    for (const QJsonObject& page : std::as_const(result.insertedPageJson)) {
+        pdfs.insert(page.value(QStringLiteral("pdfSourceId")).toString());
     }
     pdfs.remove(QString());
     for (const QString& id : std::as_const(pdfs)) {
         m_document->retainPdfSourceForUndo(id);
     }
-    action.focusPageIndex = qBound(0, first, m_document->pageCount() - 1);
-    push(action);
-    return action.focusPageIndex;
+    pushInserted(first, int(result.insertedPageJson.size()));
+    return qBound(0, first, m_document->pageCount() - 1);
+}
+
+int DocumentSession::duplicatePages(const QList<int>& indices)
+{
+    if (!m_document) {
+        return -1;
+    }
+    std::set<int> sorted(indices.cbegin(), indices.cend());
+    QStringList uuids;
+    for (const int index : sorted) {
+        if (index >= 0 && index < m_document->pageCount()) {
+            uuids.append(m_document->pageUuidAt(index));
+        }
+    }
+    return uuids.isEmpty() ? -1 : importPages(m_document, uuids, *sorted.crbegin() + 1);
 }
 
 void DocumentSession::setPaperOfAllPages(const Paper& paper,
                                          const std::function<void(int, int)>& progress)
 {
-    if (!m_document || m_document->isReadOnly()) {
-        return;
+    PaperChange change{paper};
+    while (changePaper(change)) {
+        if (progress) progress(change.next, change.total);
     }
-    finishEditing(m_activeView);
-    const ChangeFrom from(*this, Origin::Program);
+}
 
-    m_document->defaultBackgroundType = paper.type;
-    m_document->defaultBackgroundColor = paper.color;
-    m_document->defaultGridColor = paper.gridColor;
-    m_document->defaultGridSpacing = paper.gridSpacing;
-    m_document->defaultLineSpacing = paper.lineSpacing;
-    m_document->markModified();
+bool DocumentSession::changePaper(PaperChange& change)
+{
+    if (!m_document || m_document->isReadOnly()) {
+        return false;
+    }
+    const Paper& paper = change.paper;
+    const bool begins = change.total < 0;
+    if (begins) {
+        finishEditing(m_activeView);
+    }
+    const ChangeFrom from(*this, Origin::Program);
+    if (begins) {
+        m_document->defaultBackgroundType = paper.type;
+        m_document->defaultBackgroundColor = paper.color;
+        m_document->defaultGridColor = paper.gridColor;
+        m_document->defaultGridSpacing = paper.gridSpacing;
+        m_document->defaultLineSpacing = paper.lineSpacing;
+        m_document->markModified();
+        if (m_document->isEdgeless()) {
+            change.tiles = m_document->allKnownTileCoords();
+        }
+    }
 
     // A page of a PDF shows only that, so it keeps what it has
     const auto apply = [&paper](Page* page) {
@@ -345,42 +446,30 @@ void DocumentSession::setPaperOfAllPages(const Paper& paper,
     // Unloading writes everything that has changed, so only now and then
     constexpr int kTogether = 50;
     const QScopedValueRollback<bool> atOnce(m_writeAtOnce, true);
+    const bool unloads = m_document->isLazyLoadEnabled();
     if (m_document->isEdgeless()) {
-        QVector<Document::TileCoord> loaded;
-        const auto unload = [&] {
-            for (const Document::TileCoord& coord : std::as_const(loaded)) {
-                m_document->evictTile(coord);
-            }
-            loaded.clear();
-        };
         const QVector<Document::TileCoord> before = m_document->allLoadedTileCoords();
         const std::set<Document::TileCoord> keep(before.cbegin(), before.cend());
-        const QVector<Document::TileCoord> all = m_document->allKnownTileCoords();
-        int done = 0;
-        for (const Document::TileCoord& coord : all) {
-            ++done;
+        QVector<Document::TileCoord> loaded;
+        change.total = int(change.tiles.size());
+        while (change.next < change.total && loaded.size() < kTogether) {
+            const Document::TileCoord coord = change.tiles[change.next++];
             if (apply(m_document->getTile(coord.first, coord.second))) {
                 m_document->markTileDirty(coord);
             }
-            if (m_document->isLazyLoadEnabled() && keep.count(coord) == 0) {
+            if (unloads && keep.count(coord) == 0) {
                 loaded.append(coord);
-                if (loaded.size() >= kTogether) {
-                    unload();
-                    if (progress) progress(done, all.size());
-                }
             }
         }
-        unload();
-        return;
+        for (const Document::TileCoord& coord : std::as_const(loaded)) {
+            m_document->evictTile(coord);
+        }
+        return change.next < change.total;
     }
     QVector<int> loaded;
-    const auto unload = [&] {
-        for (const int index : std::as_const(loaded)) {
-            m_document->evictPage(index);
-        }
-        loaded.clear();
-    };
-    for (int i = 0; i < m_document->pageCount(); ++i) {
+    change.total = m_document->pageCount();
+    while (change.next < change.total && loaded.size() < kTogether) {
+        const int i = change.next++;
         const bool wasLoaded = m_document->isPageLoaded(i);
         if (!wasLoaded && !m_document->pageNeedsFile(i)) {
             continue;  // a PDF page with nothing on it
@@ -388,15 +477,14 @@ void DocumentSession::setPaperOfAllPages(const Paper& paper,
         if (apply(m_document->page(i))) {
             m_document->markPageDirty(i);
         }
-        if (!wasLoaded && m_document->isLazyLoadEnabled()) {
+        if (!wasLoaded && unloads) {
             loaded.append(i);
-            if (loaded.size() >= kTogether) {
-                unload();
-                if (progress) progress(i + 1, m_document->pageCount());
-            }
         }
     }
-    unload();
+    for (const int index : std::as_const(loaded)) {
+        m_document->evictPage(index);
+    }
+    return change.next < change.total;
 }
 
 // ===== Waiting for text recognition =====

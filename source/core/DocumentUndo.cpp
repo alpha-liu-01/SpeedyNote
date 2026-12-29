@@ -307,6 +307,7 @@ void DocumentSession::push(UndoAction action)
     m_undoStack.push(std::move(action));
     trimHistory();
     m_redoStack.clear();
+    ++m_historyState;
     tellViews([](SessionView* view) { view->historyChanged(); });
 }
 
@@ -363,7 +364,12 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
         });
     }
 
-    if (action.type == UndoAction::PageDelete || action.type == UndoAction::PageInsert) {
+    if (action.type == UndoAction::PageMove) {
+        step.pageList = true;
+        const auto& where = back ? action.movedFrom : action.movedTo;
+        movePages(where);
+        step.focusPage = m_document->pageIndexByUuid(where.isEmpty() ? QString() : where.first().uuid);
+    } else if (action.type == UndoAction::PageDelete || action.type == UndoAction::PageInsert) {
         step.pageList = true;
         const PageListChanges asOne(*this);
         if ((action.type == UndoAction::PageDelete) == back) {
@@ -398,6 +404,7 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
     }
 
     (back ? m_redoStack : m_undoStack).push(action);
+    ++m_historyState;
     tellViews([](SessionView* v) { v->historyChanged(); });
     return step;
 }
@@ -464,20 +471,78 @@ void DocumentSession::apply(const UndoAction& action, bool back)
         break;
     case UndoAction::PageDelete:
     case UndoAction::PageInsert:
+    case UndoAction::PageMove:
         break;  // see step()
     }
 }
 
 // ===== Whole pages =====
 
-void DocumentSession::removePages(const UndoAction& action)
+void DocumentSession::removePages(UndoAction& action)
 {
-    for (const UndoAction::DeletedPageSnapshot& snapshot : action.deletedPages) {
-        const int index = m_document->pageIndexByUuid(uuidOf(snapshot));
-        if (index >= 0) {
-            m_document->removePage(index);
+    // From the last one on: the places of the others stay, and are looked up only once
+    std::vector<std::pair<int, UndoAction::DeletedPageSnapshot*>> pages;
+    for (UndoAction::DeletedPageSnapshot& snapshot : action.deletedPages) {
+        if (const int index = m_document->pageIndexByUuid(uuidOf(snapshot)); index >= 0) {
+            pages.emplace_back(index, &snapshot);
         }
     }
+    std::sort(pages.begin(), pages.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [index, taken] : pages) {
+        UndoAction::DeletedPageSnapshot& snapshot = *taken;
+        // As it is now: not everything that changes a page is a step of its own
+        if (const Page* page = m_document->page(index)) {
+            snapshot.pageJson = page->toJson();
+            if (page->backgroundType == Page::BackgroundType::PDF) {
+                m_document->retainPdfSourceForUndo(page->pdfSourceId);
+            }
+        }
+        m_document->removePage(index);
+    }
+}
+
+void DocumentSession::movePages(const QVector<UndoAction::MovedPage>& where)
+{
+    // Pages may have come and gone since, so each goes after the page it belongs after
+    QSet<QString> moving;
+    QHash<QString, QString> follower;
+    for (const UndoAction::MovedPage& page : where) {
+        if (m_document->pageIndexByUuid(page.uuid) >= 0) {
+            moving.insert(page.uuid);
+        }
+    }
+    QStringList lost;  // the page before them is gone
+    for (const UndoAction::MovedPage& page : where) {
+        if (!moving.contains(page.uuid)) {
+            continue;
+        }
+        if (page.after.isEmpty() || m_document->pageIndexByUuid(page.after) >= 0) {
+            follower.insert(page.after, page.uuid);
+        } else {
+            lost.append(page.uuid);
+        }
+    }
+    const QStringList order = m_document->pageOrder();
+    QStringList next;
+    next.reserve(order.size());
+    const auto putFollowers = [&](QString after) {
+        for (auto it = follower.constFind(after); it != follower.cend(); it = follower.constFind(after)) {
+            after = *it;
+            next.append(after);
+        }
+    };
+    putFollowers({});
+    for (const QString& uuid : order) {
+        if (!moving.contains(uuid)) {
+            next.append(uuid);
+            putFollowers(uuid);
+        }
+    }
+    for (const QString& uuid : std::as_const(lost)) {
+        next.append(uuid);
+        putFollowers(uuid);
+    }
+    m_document->setPageOrder(next);
 }
 
 void DocumentSession::restorePages(UndoAction& action)
@@ -486,11 +551,14 @@ void DocumentSession::restorePages(UndoAction& action)
               [](const auto& a, const auto& b) { return a.index < b.index; });
     bool first = true;
     for (UndoAction::DeletedPageSnapshot& snapshot : action.deletedPages) {
-        // After the page it was after, wherever that is now
-        const int previous = m_document->pageIndexByUuid(snapshot.previousUuid);
-        snapshot.index = snapshot.previousUuid.isEmpty() ? 0
-            : previous >= 0 ? previous + 1
-                            : qMin(snapshot.index, m_document->pageCount());
+        // After the page it was after, wherever that is now: mostly at the same place, and
+        // to look for it takes as long as there are pages
+        if (snapshot.previousUuid.isEmpty()) {
+            snapshot.index = 0;
+        } else if (m_document->pageUuidAt(snapshot.index - 1) != snapshot.previousUuid) {
+            const int previous = m_document->pageIndexByUuid(snapshot.previousUuid);
+            snapshot.index = previous >= 0 ? previous + 1 : qMin(snapshot.index, m_document->pageCount());
+        }
         m_document->restorePageFromSnapshot(snapshot.index, snapshot.pageJson);
         if (std::exchange(first, false)) {
             action.focusPageIndex = snapshot.index;

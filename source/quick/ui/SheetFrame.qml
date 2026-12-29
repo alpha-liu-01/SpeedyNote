@@ -73,13 +73,13 @@ FocusScope {
         Flickable {                     // for windows lower than what is in it, such as a phone held sideways
             id: view
             readonly property bool fills: inside.item !== null && inside.item.fills === true      // it scrolls by itself
-            x: 20; y: body.handle; width: parent.width - 40
+            y: body.handle; width: parent.width       // as wide as the sheet, or it would cut off what reaches into its edge
             height: body.tall - y - (frame.below && Form.keyboard === 0 ? Form.insetBottom : 0)
             contentHeight: fills ? height : inside.height + 16; interactive: contentHeight > height + 1; clip: interactive || fills
             boundsBehavior: Flickable.StopAtBounds
             Loader {
                 id: inside
-                width: parent.width; height: view.fills ? view.height : undefined
+                x: 20; width: view.width - 40; height: view.fills ? view.height : undefined
                 onLoaded: item.values = frame.values
             }
             // What is typed into is never covered

@@ -524,14 +524,15 @@ void DocumentViewport::planPdfBackground(CanvasScene& scene, SceneContainer& sc)
 
 void DocumentViewport::addSearchMatchOverlays(OverlayList& out, int pageIndex) const
 {
-    if (m_searchMatches.isEmpty() || m_searchMatchPageIndex != pageIndex) {
-        return;
-    }
+    // The page with the current one, or any other with matches
+    const bool isCurrent = !m_searchMatches.isEmpty() && m_searchMatchPageIndex == pageIndex;
+    const QVector<PdfSearchMatch> matches = isCurrent ? m_searchMatches
+        : m_matchesOfPage ? m_matchesOfPage(pageIndex) : QVector<PdfSearchMatch>();
 
-    for (int i = 0; i < m_searchMatches.size(); ++i) {
-        const PdfSearchMatch& match = m_searchMatches[i];
+    for (int i = 0; i < matches.size(); ++i) {
+        const PdfSearchMatch& match = matches[i];
         // Orange for the current match, yellow for the others
-        const QColor fillColor = (i == m_currentSearchMatchIndex)
+        const QColor fillColor = (isCurrent && i == m_currentSearchMatchIndex)
             ? m_searchHighlightCurrent
             : m_searchHighlightOther;
 
@@ -556,8 +557,7 @@ void DocumentViewport::addSearchMatchOverlaysEdgeless(OverlayList& out) const
     const int tileSize = Document::EDGELESS_TILE_SIZE;
     for (int i = 0; i < m_searchMatches.size(); ++i) {
         const PdfSearchMatch& match = m_searchMatches[i];
-        if (match.source != PdfSearchMatch::OcrTextTile
-            && match.source != PdfSearchMatch::TextBoxObjTile) continue;
+        if (!match.onTile()) continue;
 
         const QColor fillColor = (i == m_currentSearchMatchIndex)
             ? m_searchHighlightCurrent

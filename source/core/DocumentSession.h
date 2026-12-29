@@ -150,6 +150,9 @@ public:
     bool canUndo() const { return !m_undoStack.isEmpty(); }
     bool canRedo() const { return !m_redoStack.isEmpty(); }
     void clearHistory();
+    /// Another number with each step, back or forth. For "Undo" beside a message, which
+    /// is about that one step.
+    quint64 historyState() const { return m_historyState; }
 
     // ===== Changes =====
 
@@ -164,13 +167,22 @@ public:
     /// Puts a text box in place of recognized text.
     void applyOcrConversion(const UndoAction& action);
 
+    // Each is one step in the history.
     bool appendPage();
     bool insertPage(int index);
+    /// @p to: where it is afterwards.
     bool movePage(int from, int to);
-    /// One step in the history. At least one page has to be left.
+    /// Next to each other, in the order they had, before the page that is at
+    /// @p before now (the number of pages: to the end).
+    /// @return Where the first one is, -1 if nothing could be moved.
+    int movePages(const QList<int>& indices, int before);
+    /// At least one page has to be left.
     /// @return Where to look, -1 if nothing was deleted.
     int deletePages(const QList<int>& indices);
-    /// Copies pages of another document. One step in the history.
+    /// Behind the last of them.
+    /// @return Where the first copy is, -1 if there is none.
+    int duplicatePages(const QList<int>& indices);
+    /// Copies pages of another document.
     /// @return Where the first one is, -1 if there is none.
     int importPages(Document* source, const QStringList& pageUuids, int destIndex);
 
@@ -187,6 +199,15 @@ public:
     /// @p progress is told now and then how many are done.
     void setPaperOfAllPages(const Paper& paper,
                             const std::function<void(int done, int total)>& progress = {});
+    /// The same in parts, for whoever has something else to do in between.
+    struct PaperChange {
+        Paper paper;
+        int next = 0;                        ///< How many are done
+        int total = -1;
+        QVector<Document::TileCoord> tiles;  ///< Of a canvas
+    };
+    /// @return False once all are done.
+    bool changePaper(PaperChange& change);
 
     // ===== Waiting for text recognition =====
 
@@ -239,7 +260,9 @@ private:
     std::optional<Step> step(bool back, SessionView* view);
     void trimHistory();
     void apply(const UndoAction& action, bool back);
-    void removePages(const UndoAction& action);
+    void pushInserted(int first, int count);
+    void removePages(UndoAction& action);
+    void movePages(const QVector<UndoAction::MovedPage>& where);
     void restorePages(UndoAction& action);
     void applyOcrLock(const UndoAction& action, bool locked);
     void revertOcrConversion(const UndoAction& action);
@@ -260,6 +283,7 @@ private:
 
     QStack<UndoAction> m_undoStack;
     QStack<UndoAction> m_redoStack;
+    quint64 m_historyState = 0;
 
     std::set<Document::TileCoord> m_ocrDirtyTiles;
     QSet<QString> m_ocrDirtyPages;  ///< UUIDs

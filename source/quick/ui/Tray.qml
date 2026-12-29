@@ -21,10 +21,9 @@ Surface {
     readonly property string edge: roomX >= count * size + 56 || App.trayEdge === "right" ? App.trayEdge : "left"
     readonly property bool upright: edge === "left" || edge === "right"
     readonly property bool draws: Tools.tool === "pen" || Tools.tool === "marker"
-    readonly property bool chooses: Tools.tool === "text" || Tools.tool === "image"
     readonly property bool erases: Tools.tool === "eraser"
     readonly property bool highlights: Tools.tool === "highlighter"
-    readonly property bool hasOptions: chooses || erases || highlights || Tools.colors.length > 0
+    readonly property bool hasOptions: erases || highlights || Tools.colors.length > 0
     readonly property bool opened: more && hasOptions && !folded
     enabled: !App.readOnly
     visible: !App.readOnly
@@ -201,14 +200,6 @@ Surface {
                     choices: [[0, qsTr("Whole strokes")], [1, qsTr("Touched part")], [2, qsTr("Loop")], [3, qsTr("Inside a loop")]]
                     width: tray.upright ? 170 : Math.min(implicitWidth, tray.roomX - 24 - Tools.widths.length * (options.dot + Theme.tight))
                     value: Tools.eraserMode; onPicked: v => Tools.eraserMode = v
-                }
-                Segments {
-                    objectName: "creates"
-                    visible: tray.chooses
-                    says: qsTr("A tap")
-                    choices: [[true, qsTr("New")], [false, qsTr("Choose")]]
-                    width: tray.upright ? 130 : implicitWidth
-                    value: Tools.creates; onPicked: v => Tools.creates = v
                 }
                 Widths {
                     objectName: "widths"

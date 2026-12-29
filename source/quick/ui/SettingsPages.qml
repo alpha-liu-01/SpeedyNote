@@ -10,7 +10,12 @@ QtObject {
     id: all
     readonly property var kept: ({})
     /// Of a row that has a list. Languages are read from files, so only when somebody looks.
-    function choices(row) { if (row.key !== "app/language") return row.choices || []; if (!kept.languages) kept.languages = Options.languages(); return kept.languages }
+    function choices(row) {
+        if (row.key === "app/handwriting") return Options.handwritingLanguages(false)
+        if (row.key !== "app/language") return row.choices || []
+        if (!kept.languages) kept.languages = Options.languages()
+        return kept.languages
+    }
     readonly property var pages: [
         { id: "pen", icon: "pen", name: qsTr("Pen and touch"), about: qsTr("Hand, eraser, fingers, mouse"), groups: [
             { name: qsTr("Pen"), rows: [
@@ -34,7 +39,8 @@ QtObject {
                 { kind: "few", key: "theme/controlSize", name: qsTr("Size of buttons"), choices: [["auto", qsTr("Automatic")], ["touch", qsTr("For fingers")], ["dense", qsTr("For a mouse")]], words: "touch dense compact" } ] },
             { name: qsTr("While writing"), rows: [
                 { kind: "layouts", key: "ui/layout", words: "layout tray tabs pens toolbar edge" },
-                { kind: "go", key: "tray", name: qsTr("Tools in the tray"), words: "toolbar order hide" } ] },
+                { kind: "go", key: "tray", name: qsTr("Tools in the tray"), words: "toolbar order hide" },
+                { kind: "switch", key: "app/scrollBars", name: qsTr("Scroll bars are always there"), note: qsTr("Otherwise only while the page moves."), words: "scrollbar pin" } ] },
             { name: qsTr("PDFs"), rows: [
                 { kind: "switch", key: "display/pdfDarkMode", name: qsTr("Darken PDF pages in dark mode"), words: "invert" },
                 { kind: "switch", key: "display/skipImageMasking", name: qsTr("Pictures in them too"), needs: "display/pdfDarkMode", words: "invert images pdf" } ] },
@@ -49,13 +55,16 @@ QtObject {
                 { kind: "slider", key: "paper/spacing", name: qsTr("Distance between them"), from: 16, to: 64, step: 4, unit: "px", words: "line grid spacing density" },
                 { kind: "colors", key: "paper/color", raw: "background/color", name: qsTr("Paper"), choices: ["", "#ffffff", "#fdf8ea", "#eef4ea", "#2b2d31"], words: "background color" },
                 { kind: "colors", key: "paper/lines", raw: "background/gridColor", name: qsTr("Lines"), choices: ["", "#c8c8c8", "#c8d3e0", "#d9d2c3", "#e3b7b7"], words: "grid color" } ] } ] },
-        { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Folders, saving, start, storage"), groups: [
+        { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Folders, saving, handwriting, storage"), groups: [
             { name: qsTr("Notes folder"), rows: (Shelf.hasFiles ? [
                 { kind: "go", key: "roots", name: qsTr("Where notebooks are"), note: Shelf.roots.map(r => r.shown).join("\n"), words: "folder path location documents" },
                 { kind: "switch", key: "notes/copyPdfs", name: qsTr("Copy PDFs next to the notebook"), note: qsTr("As soon as you write on one. Those in Downloads are always copied."), words: "pdf" } ] : [])
                 .concat(Library.others > 0 ? [ { kind: "do", key: "oldPlaces", name: qsTr("Notebooks in other places"), note: qsTr("%n notebook(s)", "", Library.others), label: qsTr("Move them"), words: "1.x update" } ] : []) },
             { name: qsTr("Saving"), rows: [
                 { kind: "switch", key: "autosave/on", name: qsTr("Save automatically"), note: qsTr("Otherwise only when you do it, and closing a notebook asks.") } ] },
+            { name: qsTr("Handwriting"), rows: [
+                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" },
+                { kind: "switch", key: "ocrCjkGridMode", name: qsTr("One character in each square"), note: qsTr("For Chinese, Japanese and Korean on paper with a grid, if the text snaps to it."), words: "ocr cjk grid cells" } ] },
             { name: qsTr("Start"), rows: [
                 { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" } ] },
             { name: qsTr("Storage"), rows: [

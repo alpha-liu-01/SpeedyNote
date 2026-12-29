@@ -1,47 +1,87 @@
 import QtQuick
 import SpeedyNote 1.0
 
-// Next to what the lasso has selected
-Surface {
-    id: menu
-    objectName: "selection"
+// Next to what is selected: strokes, pictures and texts, or words of a PDF
+Item {
+    id: root
     property real topLimit: 12
     property real leftLimit: 0          // a sidebar
     property real rightLimit: 0
-    property bool recolor: false
     readonly property rect at: App.selection
-    readonly property bool below: at.y + at.height + 34 + height < parent.height - 60
-    visible: at.width > 0 && !App.writing
-    onVisibleChanged: recolor = false
-    deep: true
-    radius: Theme.trayRadius
-    width: (recolor ? colors.width : actions.width) + 12; height: Theme.target + 6
-    x: Math.max(12 + leftLimit, Math.min(parent.width - rightLimit - width - 12, at.x + at.width / 2 - width / 2))
-    y: Math.max(topLimit, below ? at.y + at.height + 30 : at.y - height - 44)
-    Row {
-        id: actions
-        x: 6; y: 3; visible: !menu.recolor
-        IconButton { objectName: "copy"; icon: "copy"; label: menu.parent.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
-        IconButton { objectName: "cut"; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
-        IconButton { objectName: "delete"; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: App.run("edit.delete") }
-        Line { anchors.verticalCenter: parent.verticalCenter }
-        Item {
-            width: Theme.target; height: width
-            Rectangle {
-                anchors.centerIn: parent; width: 24; height: 24; radius: 12; border.color: Theme.outline
-                gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#da4453" } GradientStop { position: 0.5; color: "#fdbc4b" } GradientStop { position: 1; color: "#1d99f3" } }
-            }
-            Reach { objectName: "recolor"; says: qsTr("Colour"); onPressed: menu.recolor = true }
-            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.recolor = true }
+    readonly property string kind: App.selected.kind || ""
+    readonly property string type: App.selected.type || ""      // of a single object
+    readonly property bool changes: !App.readOnly && kind !== "text"
+    readonly property var others: {     // what isn't in the row
+        const all = []
+        if (!changes) return all
+        if (type === "image") all.push({ icon: "image", text: qsTr("Keep the shape"), key: "object.keep_shape", on: App.selected.keepsShape === true })
+        if (type === "ocr_text") {
+            all.push({ icon: "lock", text: qsTr("Lock"), key: "ocr.lock", on: App.selected.locked === true })
+            all.push({ icon: "text", text: qsTr("Make a text box"), key: "ocr.make_text_box" })
         }
-        IconButton { icon: "close"; says: qsTr("Close"); onClicked: App.clearSelection() }
+        if (kind === "objects") {
+            if (all.length > 0) all.push({ text: "" })
+            all.push({ icon: "front", text: qsTr("To the front"), key: "object.bring_front" })
+            all.push({ text: qsTr("Forward"), key: "object.bring_forward" })
+            all.push({ text: qsTr("Backward"), key: "object.send_backward" })
+            all.push({ text: qsTr("To the back"), key: "object.send_back" })
+        }
+        if (Layers.count > 1) {
+            if (all.length > 0) all.push({ text: "" })
+            const names = Layers.names
+            for (let i = 0; i < names.length; ++i) if (i !== Layers.now) all.push({ icon: "layers", text: qsTr("To \"%1\"").arg(names[i]), key: "layer " + i })
+        }
+        return all
     }
-    Row {
-        id: colors
-        x: 6; y: 3; visible: menu.recolor
-        IconButton { icon: "back"; says: qsTr("Back"); onClicked: menu.recolor = false }
-        Swatches { anchors.verticalCenter: parent.verticalCenter; columns: 8; size: Math.min(44, Math.floor((menu.parent.width - 90) / 8)); spacing: 0
-            colors: ["#232629", "#da4453", "#f67400", "#fdbc4b", "#27ae60", "#1d99f3", "#8e44ad", "#7f8c8d"]
-            onPicked: (i, c) => { App.recolorSelection(c); menu.recolor = false } }
+
+    Surface {
+        id: menu
+        objectName: "selection"
+        property bool recolor: false
+        readonly property bool below: root.at.y + root.at.height + 34 + height < root.height - 60
+        visible: root.at.width > 0 && !App.writing
+        onVisibleChanged: { recolor = false; more.open = false }
+        deep: true
+        radius: Theme.trayRadius
+        width: (recolor ? colors.width : actions.width) + 12; height: Theme.target + 6
+        x: Math.max(12 + root.leftLimit, Math.min(root.width - root.rightLimit - width - 12, root.at.x + root.at.width / 2 - width / 2))
+        y: Math.max(root.topLimit, below ? root.at.y + root.at.height + 30 : root.at.y - height - 44)
+        Row {
+            id: actions
+            x: 6; y: 3; visible: !menu.recolor
+            IconButton { objectName: "copy"; icon: "copy"; label: root.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
+            IconButton { objectName: "cut"; visible: root.changes; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
+            IconButton { objectName: "delete"; visible: root.changes; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: App.run("edit.delete") }
+            Line { visible: root.changes; anchors.verticalCenter: parent.verticalCenter }
+            Item {
+                visible: root.kind === "strokes" && root.changes
+                width: Theme.target; height: width
+                Rectangle {
+                    anchors.centerIn: parent; width: 24; height: 24; radius: 12; border.color: Theme.outline
+                    gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#da4453" } GradientStop { position: 0.5; color: "#fdbc4b" } GradientStop { position: 1; color: "#1d99f3" } }
+                }
+                Reach { objectName: "recolor"; says: qsTr("Colour"); onPressed: menu.recolor = true }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.recolor = true }
+            }
+            IconButton { objectName: "others"; visible: root.others.length > 0; icon: "more"; says: qsTr("More"); on: more.open; onClicked: more.open = !more.open }
+            IconButton { icon: "close"; says: qsTr("Close"); onClicked: App.clearSelection() }
+        }
+        Row {
+            id: colors
+            x: 6; y: 3; visible: menu.recolor
+            IconButton { icon: "back"; says: qsTr("Back"); onClicked: menu.recolor = false }
+            Swatches { anchors.verticalCenter: parent.verticalCenter; columns: 8; size: Math.min(44, Math.floor((root.width - 90) / 8)); spacing: 0
+                colors: ["#232629", "#da4453", "#f67400", "#fdbc4b", "#27ae60", "#1d99f3", "#8e44ad", "#7f8c8d"]
+                onPicked: (i, c) => { App.recolorSelection(c); menu.recolor = false } }
+        }
+    }
+    Menu {
+        id: more
+        objectName: "selectionMore"
+        readonly property real under: menu.y + menu.height + 8
+        entries: root.others
+        x: Math.max(8, Math.min(root.width - width - 8, menu.x + menu.width - width))
+        y: under + height < root.height - 8 ? under : Math.max(8, menu.y - height - 8)
+        onChosen: (index, key) => { open = false; if (key.startsWith("layer ")) Layers.takeSelection(Number(key.slice(6))); else App.run(key) }
     }
 }

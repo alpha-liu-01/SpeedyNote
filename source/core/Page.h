@@ -219,6 +219,8 @@ public:
      * @return True if merge succeeded.
      */
     bool mergeLayers(int targetIndex, const QVector<int>& sourceIndices);
+    /// All objects of one layer, before it is merged into another one
+    void moveObjectsToLayer(int from, int to);
     
     /**
      * @brief Phase 5.5: Duplicate a layer with all its strokes.

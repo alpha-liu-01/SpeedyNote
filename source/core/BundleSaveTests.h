@@ -926,7 +926,20 @@ private:
         options.destPath = package;
         QDir().mkpath(path + QStringLiteral("/.saving"));
         QFile::copy(path + QStringLiteral("/notebook.json"), path + QStringLiteral("/.saving/x.json"));
+        qreal last = 0.0;
+        bool grows = true;
+        int told = 0;
+        options.progress = [&](qreal part) {
+            grows = grows && part >= last && part <= 1.0;
+            last = part;
+            return ++told < 3;
+        };
+        check(!NotebookExporter::exportPackage(doc.get(), options).success && told == 3 && !QFileInfo::exists(package),
+              "stopped: there is no file");
+        last = 0.0;
+        told = -1000;
         check(NotebookExporter::exportPackage(doc.get(), options).success, "packed");
+        check(grows && last > 0.0 && told > -997, "it tells how far it is");
         const QString other = dir.filePath(QStringLiteral("other"));
         const auto moved = NotebookImporter::importPackage(package, other);
         check(moved.success && Document::peekBundleId(moved.extractedSnbPath) == doc->id,

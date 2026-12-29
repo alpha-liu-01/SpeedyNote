@@ -863,11 +863,18 @@ QStringList Document::pruneUnreferencedSources()
 
 int Document::resolveSourcePageIndex(const QString& sourceId, int originalPage) const
 {
+    if (pdfSourceById(sourceId)) {
+        pdfPathForSource(sourceId);
+    }
+    return sourcePageIndexInFile(sourceId, originalPage);
+}
+
+int Document::sourcePageIndexInFile(const QString& sourceId, int originalPage) const
+{
     const PdfSource* s = pdfSourceById(sourceId);
     if (!s) {
         return originalPage;
     }
-    pdfPathForSource(sourceId);
     if (!m_pdfProvidersUsingBundled.contains(s->id)) {
         return originalPage;
     }
@@ -2376,6 +2383,40 @@ void Document::copyAssets(const Document& srcDoc, const QJsonObject& pageJson)
     }
 }
 
+void Document::copyNotes(const Document& srcDoc, QJsonObject& pageJson)
+{
+    QJsonArray objects = pageJson.value(QLatin1String("objects")).toArray();
+    for (QJsonValueRef object : objects) {
+        QJsonObject link = object.toObject();
+        QJsonArray places = link.value(QLatin1String("slots")).toArray();
+        bool changed = false;
+        for (QJsonValueRef place : places) {
+            QJsonObject slot = place.toObject();
+            const QString file = BundleAssets::note(slot.value(QLatin1String("noteId")).toString());
+            const bool hasIt = !file.isEmpty()
+                && (m_waitingAssets.contains(file)
+                    || (!m_bundlePath.isEmpty() && QFile::exists(m_bundlePath + QLatin1Char('/') + file)));
+            if (!hasIt) {
+                continue;
+            }
+            const auto waiting = srcDoc.m_waitingAssets.constFind(file);
+            const auto data = waiting == srcDoc.m_waitingAssets.cend()
+                ? std::nullopt : std::optional<QByteArray>(*waiting);
+            const QString id = NewId::make();
+            if (takeAsset(BundleAssets::note(id), srcDoc.m_bundlePath + QLatin1Char('/') + file, data)) {
+                slot[QLatin1String("noteId")] = id;
+                place = slot;
+                changed = true;
+            }
+        }
+        if (changed) {
+            link[QLatin1String("slots")] = places;
+            object = link;
+        }
+    }
+    pageJson[QLatin1String("objects")] = objects;
+}
+
 QString Document::ensureImportedPdfSourceId(Document* srcDoc, const QString& originSourceId)
 {
     if (!srcDoc) {
@@ -2458,7 +2499,8 @@ void Document::remapImportedPdfSource(QJsonObject& pageJson, Document* srcDoc)
 }
 
 void Document::remapImportedLinkTargets(QJsonObject& pageJson,
-                                        const QHash<QString, QString>& pageUuidMap) const
+                                        const QHash<QString, QString>& pageUuidMap,
+                                        bool sameDocument) const
 {
     QJsonArray objects = pageJson.value("objects").toArray();
     bool objectsChanged = false;
@@ -2478,6 +2520,11 @@ void Document::remapImportedLinkTargets(QJsonObject& pageJson,
                 continue;  // url / markdown / empty are left untouched.
             }
 
+            const QString targetUuid = slot.value("pageUuid").toString();
+            auto it = pageUuidMap.find(targetUuid);
+            if (sameDocument && it == pageUuidMap.end()) {
+                continue;  // the place is still there
+            }
             if (slot.value("edgeless").toBool()) {
                 // Edgeless tile coordinates cannot be validly remapped into
                 // another document: make the slot inert.
@@ -2486,8 +2533,6 @@ void Document::remapImportedLinkTargets(QJsonObject& pageJson,
                 continue;
             }
 
-            const QString targetUuid = slot.value("pageUuid").toString();
-            auto it = pageUuidMap.find(targetUuid);
             if (it != pageUuidMap.end()) {
                 // Target page is inside the copied set: repoint to its new uuid.
                 slot["pageUuid"] = it.value();
@@ -2594,12 +2639,21 @@ PageImportResult Document::importPagesFrom(Document* srcDoc, const QStringList& 
         // The files it uses, BEFORE insertion, so that restorePageFromSnapshot's
         // loadImages() finds them. Their names stay, so nothing has to point to
         // new ones.
-        copyAssets(*srcDoc, json);
+        const bool copyWithin = srcDoc == this;
+        copyNotes(*srcDoc, json);
+        if (copyWithin) {
+            json.remove(QLatin1String("isBookmarked"));
+            json.remove(QLatin1String("bookmarkLabel"));
+        } else {
+            copyAssets(*srcDoc, json);
+        }
 
         // Plan B-pdf: resolve the page's PDF source into THIS document's registry
         // (dedup by identity, else register an external reference) and rewrite
         // its pdfSourceId so the copied page renders in the destination.
-        remapImportedPdfSource(json, srcDoc);
+        if (!copyWithin) {
+            remapImportedPdfSource(json, srcDoc);
+        }
 
         // Regenerate ids so the copy is fully independent of the source (reuses
         // the page uuid pre-assigned in pass 1).
@@ -2608,7 +2662,7 @@ PageImportResult Document::importPagesFrom(Document* srcDoc, const QStringList& 
         // Plan B-links: remap position-link targets (in-set -> new page uuid;
         // out-of-set / edgeless -> inert). Runs after regen because the full
         // pageUuidMap is now known.
-        remapImportedLinkTargets(finalJson, result.pageUuidMap);
+        remapImportedLinkTargets(finalJson, result.pageUuidMap, copyWithin);
 
         if (restorePageFromSnapshot(destIndex + inserted, finalJson)) {
             if (result.destStartIndex < 0) {
@@ -2651,6 +2705,31 @@ bool Document::movePage(int from, int to)
     invalidateUuidCache();
 
     notePageListChanged(qMin(from, to));
+    return true;
+}
+
+bool Document::setPageOrder(const QVector<QString>& uuids)
+{
+    if (isReadOnly() || uuids.size() != m_pageOrder.size()) {
+        return false;
+    }
+    int first = 0;
+    while (first < uuids.size() && uuids[first] == m_pageOrder[first]) {
+        ++first;
+    }
+    if (first == uuids.size()) {
+        return true;
+    }
+    QSet<QString> pages(m_pageOrder.cbegin(), m_pageOrder.cend());
+    for (const QString& uuid : uuids) {
+        if (!pages.remove(uuid)) {
+            return false;
+        }
+    }
+    m_pageOrder = uuids;
+    m_pagesMoved = true;
+    invalidateUuidCache();
+    notePageListChanged(first);
     return true;
 }
 
@@ -5153,11 +5232,16 @@ bool Document::mergeEdgelessLayers(int targetIndex, const QVector<int>& sourceIn
                 }
                 source->clear();
             }
+            tile->moveObjectsToLayer(srcIdx, targetIndex);
         }
         
         m_dirtyTiles.insert(coord);
     }
     
+    if (sourceIndices.contains(m_edgelessActiveLayerIndex)) {
+        m_edgelessActiveLayerIndex = targetIndex;
+    }
+
     // Remove source layers from manifest and tiles (in reverse order to preserve indices)
     QVector<int> sortedSources = sourceIndices;
     std::sort(sortedSources.begin(), sortedSources.end(), std::greater<int>());

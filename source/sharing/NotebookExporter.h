@@ -14,6 +14,8 @@
 // ============================================================================
 
 #include <QString>
+
+#include <functional>
 #include <QObject>
 
 class Document;
@@ -43,6 +45,8 @@ public:
     struct ExportOptions {
         bool includePdf = false;        ///< Whether to embed the PDF in the package
         QString destPath;               ///< Full path including .snbx extension
+        /// Told now and then how much is done, from 0 to 1. False: stop, and leave no file.
+        std::function<bool(qreal part)> progress;
     };
     
     /**

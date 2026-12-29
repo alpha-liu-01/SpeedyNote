@@ -470,6 +470,21 @@ void ViewportCamera::rebuildLayoutFrom(int fromPage) const
     m_layoutSize = total;
 }
 
+std::optional<qreal> ViewportCamera::startBefore(int pageIndex) const
+{
+    if (m_layoutDirty || !m_document || m_document->isEdgeless() || pageIndex < 0
+        || pageIndex >= int(m_start.size())) {
+        return std::nullopt;
+    }
+    return groupStart(groupOf(pageIndex));
+}
+
+qreal ViewportCamera::startNow(int pageIndex) const
+{
+    ensureLayout();
+    return groupStart(groupOf(pageIndex));
+}
+
 QPointF ViewportCamera::pagePosition(int pageIndex) const
 {
     if (!m_document || pageIndex < 0 || pageIndex >= m_document->pageCount()) {

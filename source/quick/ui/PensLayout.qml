@@ -90,6 +90,5 @@ Item {
         x: root.atLeft ? 14 + Form.insetLeft : root.width - width - 14 - Form.insetRight
         visible: App.paged && !root.low && rail.y + rail.height < y - 8
         anchors { bottom: parent.bottom; bottomMargin: 14 + Form.insetBottom }
-        onClicked: Talk.open("pages")
     }
 }

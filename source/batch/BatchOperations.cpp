@@ -242,7 +242,7 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         // Plan B2: materialize imported PDF sources into bundled mini-PDFs before the
         // recursive zip so the exported .snbx is self-contained. Exporting is no
         // reason to upgrade a notebook of 1.x: there, the exporter uses a copy.
-        if (doc->needsMaterialization() && !doc->isOldFormat() && !doc->isReadOnly()
+        if (!options.leaveNotebooks && doc->needsMaterialization() && !doc->isOldFormat() && !doc->isReadOnly()
             && !doc->saveBundle(bundlePath, /*finalize=*/true)) {
             fr.status = FileStatus::Error;
             fr.message = QObject::tr("PDF sources could not be finalized");
@@ -255,6 +255,12 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         NotebookExporter::ExportOptions exportOpts;
         exportOpts.destPath = outputPath;
         exportOpts.includePdf = options.includePdf;
+        exportOpts.progress = [&](qreal part) {
+            if (options.onPart) {
+                options.onPart((i + part) / total);
+            }
+            return !(cancelled && cancelled->load());
+        };
         
         // Call NotebookExporter
         NotebookExporter::ExportResult exportResult = 
@@ -266,6 +272,10 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
             fr.outputSize = exportResult.fileSize;
             result.successCount++;
             result.totalOutputSize += exportResult.fileSize;
+        } else if (cancelled && cancelled->load()) {
+            fr.status = FileStatus::Skipped;
+            fr.message = QObject::tr("Cancelled");
+            result.skippedCount++;
         } else {
             fr.status = FileStatus::Error;
             fr.message = exportResult.errorMessage;
@@ -452,9 +462,12 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         pdfOpts.skipImageMasking = options.skipImageMasking;
         
         // One notebook can take long as well
-        QObject::connect(&exporter, &MuPdfExporter::progressUpdated, &exporter, [&]() {
+        QObject::connect(&exporter, &MuPdfExporter::progressUpdated, &exporter, [&](int page, int pages) {
             if (cancelled && cancelled->load()) {
                 exporter.cancel();
+            }
+            if (options.onPart) {
+                options.onPart((i + double(page - 1) / qMax(1, pages)) / total);
             }
         }, Qt::DirectConnection);
         

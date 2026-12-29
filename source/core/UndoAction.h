@@ -58,7 +58,8 @@ struct UndoAction {
         PageDelete,             ///< One or more whole pages removed; undo restores them
 
         // ===== Page-structure types (Plan B) =====
-        PageInsert              ///< One or more whole pages inserted (import); undo removes them
+        PageInsert,             ///< One or more whole pages inserted; undo removes them
+        PageMove                ///< Pages got another place in the order
     };
 
     /**
@@ -78,6 +79,7 @@ struct UndoAction {
         case OcrConvertToTextBox:
         case PageDelete:
         case PageInsert:
+        case PageMove:
             return true;
         default:
             return false;
@@ -112,6 +114,15 @@ struct UndoAction {
     // the inserted pages (both use the same {index, pageJson} shape).
     QVector<DeletedPageSnapshot> deletedPages;
     int focusPageIndex = 0;     ///< Page to focus after undo/redo of a PageDelete
+
+    /// PageMove: which page it came after, before and now. Empty: it was the first.
+    /// In the order they have on that side, so that one can follow the other.
+    struct MovedPage {
+        QString uuid;
+        QString after;
+    };
+    QVector<MovedPage> movedFrom;
+    QVector<MovedPage> movedTo;
 
     /**
      * @brief A stroke segment residing in a single container (page or tile).

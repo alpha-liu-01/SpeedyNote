@@ -25,6 +25,7 @@ class Search : public QObject
 
 public:
     explicit Search(AppState* app, QObject* parent = nullptr);
+    ~Search() override;
 
     /// Counts and marks all matches, soon. A single letter is too little for that.
     Q_INVOKABLE void look(const QString& text, bool caseSensitive, bool wholeWord);
@@ -33,6 +34,8 @@ public:
     /// Shows the match a mark on the scroll bar stands for. @p y: on the page, 0 to 1,
     /// or less than 0 if unknown.
     void goTo(int page, qreal y, int match);
+    /// The same for one of matches(), which may be on a canvas
+    void show(const PdfSearchMatch& match);
     /// The user is done.
     Q_INVOKABLE void close();
 
@@ -47,6 +50,8 @@ public:
     DocumentViewport* view() const;
     /// In the whole notebook. -1: there is nothing to say about it.
     int count() const;
+    /// All pages have been looked through
+    bool isDone() const { return m_done; }
     /// By page
     const QHash<int, QVector<PdfSearchMatch>>& matches() const { return m_matches; }
     /// The match next() has gone to. -1: none
@@ -66,6 +71,7 @@ private:
     };
 
     bool useView();
+    void letGo();
     void scan();
     /// Where next() and previous() start from
     bool prepare(const Query& query, int& page, int& match);
@@ -80,6 +86,7 @@ private:
     PdfSearchState m_now;
     QHash<int, QVector<PdfSearchMatch>> m_matches;
     int m_count = 0;
+    bool m_done = false;
     QTimer m_scanSoon;   ///< While the user is typing
     QTimer m_marksSoon;  ///< While pages are coming in
 };

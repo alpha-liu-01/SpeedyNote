@@ -52,6 +52,7 @@
 #include <set>
 
 QList<QJsonObject> ObjectSelectController::s_objectClipboard;
+QList<QPointF> ObjectSelectController::s_objectClipboardCenters;
 QMap<QString, ObjectSelectController::ClipboardImageAsset>
     ObjectSelectController::s_objectClipboardAssets;
 QMap<QString, ObjectSelectController::ClipboardFile>
@@ -122,6 +123,13 @@ void ObjectSelectController::press(const PointerEvent& pe)
         ? m_host.objectAtPoint(camera().viewportToDocument(pe.viewportPos))
         : nullptr;
     m_contextMenuObjectId = alternateTarget ? alternateTarget->id : QString();
+    if (m_selectsFirst && m_objectGestureActionMode == ObjectActionMode::Create) {
+        const InsertedObject* there = m_host.objectAtPoint(camera().viewportToDocument(pe.viewportPos));
+        const bool atHandle = m_selectedObjects.size() == 1 && objectHandleAtPoint(pe.viewportPos) != HandleHit::None;
+        if (atHandle || (there && there->type() == QLatin1String("textbox"))) {
+            m_objectGestureActionMode = ObjectActionMode::Select;
+        }
+    }
 
     // The right mouse button temporarily uses the opposite action mode without
     // changing the persistent action-bar state.
@@ -1968,6 +1976,33 @@ void ObjectSelectController::pasteForObjectSelect()
     }
     
     // ===== Image mode: System clipboard takes priority =====
+    if (pasteSystemImage()) {
+        return;
+    }
+    
+    // Internal object clipboard
+    // Even in Image mode, paste internal objects if no system clipboard image
+    if (!s_objectClipboard.isEmpty()) {
+#ifdef SPEEDYNOTE_DEBUG
+        qDebug() << "pasteForObjectSelect (Image mode): Internal clipboard has" 
+                 << s_objectClipboard.size() << "objects";
+#endif
+        pasteObjects();
+        return;
+    }
+    
+#ifdef SPEEDYNOTE_DEBUG
+    qDebug() << "pasteForObjectSelect: Nothing to paste";
+#endif
+}
+
+bool ObjectSelectController::pasteSystemImage()
+{
+    const QClipboard* clipboard = QGuiApplication::clipboard();
+    const QMimeData* mimeData = clipboard ? clipboard->mimeData() : nullptr;
+    if (!mimeData) {
+        return false;
+    }
     // Prefer local files because Explorer often advertises both a URL and a
     // decoded image; the URL preserves the original bytes and format.
     if (mimeData->hasUrls()) {
@@ -1989,7 +2024,7 @@ void ObjectSelectController::pasteForObjectSelect()
                     qDebug() << "pasteForObjectSelect (Image mode): Loading image from file:" << filePath;
 #endif
                     insertImageFromFile(filePath);
-                    return;  // Only insert first image
+                    return true;  // Only insert first image
                 }
             }
         }
@@ -2004,23 +2039,18 @@ void ObjectSelectController::pasteForObjectSelect()
         qDebug() << "pasteForObjectSelect (Image mode): Clipboard has raw image";
 #endif
         insertImageFromClipboard();
-        return;
+        return true;
     }
-    
-    // Internal object clipboard
-    // Even in Image mode, paste internal objects if no system clipboard image
-    if (!s_objectClipboard.isEmpty()) {
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): Internal clipboard has" 
-                 << s_objectClipboard.size() << "objects";
-#endif
-        pasteObjects();
-        return;
+    return false;
+}
+
+QRectF ObjectSelectController::selectionBounds() const
+{
+    QRectF bounds;
+    for (InsertedObject* object : m_selectedObjects) {
+        bounds = bounds.united(objectBoundsInViewport(object));
     }
-    
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "pasteForObjectSelect: Nothing to paste";
-#endif
+    return bounds;
 }
 
 bool ObjectSelectController::prepareFreshImageForInsertion(ImageObject& imageObject)
@@ -2072,6 +2102,11 @@ void ObjectSelectController::insertImageFromClipboard()
     insertPreparedImage(image);
 }
 
+void ObjectSelectController::cannotRead(const QString& file)
+{
+    m_host.warnUser(QCoreApplication::translate("DocumentViewport", "This picture can't be read: %1").arg(QFileInfo(file).fileName()));
+}
+
 void ObjectSelectController::insertImageFromFile(const QString& filePath)
 {
     if (!document()) {
@@ -2091,6 +2126,7 @@ void ObjectSelectController::insertImageFromFile(const QString& filePath)
         if (image.isNull()) {
             qWarning() << "insertImageFromFile: Failed to decode" << filePath
                        << reader.errorString();
+            cannotRead(filePath);
             return;
         }
 #ifdef SPEEDYNOTE_DEBUG
@@ -2104,11 +2140,13 @@ void ObjectSelectController::insertImageFromFile(const QString& filePath)
     QFile source(filePath);
     if (!source.open(QIODevice::ReadOnly)) {
         qWarning() << "insertImageFromFile: Failed to open" << filePath;
+        cannotRead(filePath);
         return;
     }
     const QByteArray encodedData = source.readAll();
     if (encodedData.size() != sourceSize) {
         qWarning() << "insertImageFromFile: Incomplete read from" << filePath;
+        cannotRead(filePath);
         return;
     }
     source.close();
@@ -2123,6 +2161,7 @@ void ObjectSelectController::insertImageFromFile(const QString& filePath)
     if (image.isNull()) {
         qWarning() << "insertImageFromFile: Failed to decode" << filePath
                    << reader.errorString();
+        cannotRead(filePath);
         return;
     }
 #ifdef SPEEDYNOTE_DEBUG
@@ -2456,6 +2495,7 @@ void ObjectSelectController::copySelectedObjects()
     // Built locally so a selection holding nothing copyable can leave the
     // existing clipboard alone rather than silently emptying it.
     QList<QJsonObject> copied;
+    QList<QPointF> centers;
     QMap<QString, ClipboardImageAsset> copiedAssets;
     QMap<QString, ClipboardFile> copiedFiles;
     constexpr qint64 MAX_CLIPBOARD_SOURCE_BYTES = 64LL * 1024 * 1024;
@@ -2471,6 +2511,7 @@ void ObjectSelectController::copySelectedObjects()
         if (obj->type() == QStringLiteral("link")) continue;
         
         copied.append(obj->toJson());
+        centers.append(camera().viewportToDocument(objectBoundsInViewport(obj).center()));
         
         // Cache image assets for cross-document paste
         if (auto* img = dynamic_cast<ImageObject*>(obj)) {
@@ -2520,6 +2561,7 @@ void ObjectSelectController::copySelectedObjects()
     }
     
     s_objectClipboard = std::move(copied);
+    s_objectClipboardCenters = std::move(centers);
     s_objectClipboardAssets = std::move(copiedAssets);
     s_objectClipboardFiles = std::move(copiedFiles);
     
@@ -2545,7 +2587,7 @@ void ObjectSelectController::copySelectedObjects()
     m_services.notify(ViewportEvent::ObjectClipboardChanged);
 }
 
-void ObjectSelectController::pasteObjects()
+void ObjectSelectController::pasteObjects(bool inMiddle)
 {
     // Phase O2.6.3: Paste objects from internal clipboard
     if (!document() || s_objectClipboard.isEmpty()) {
@@ -2589,7 +2631,31 @@ void ObjectSelectController::pasteObjects()
         pastePagePos = QPointF(PASTE_OFFSET, PASTE_OFFSET);
     }
     
-    for (const QJsonObject& jsonObj : s_objectClipboard) {
+    // In the middle of the view, arranged as they were
+    QPointF middle, from;
+    if (inMiddle) {
+        const QPointF inDocument = camera().viewportToDocument(QRectF(m_services.viewportRect()).center());
+        middle = document()->isEdgeless() ? inDocument : inDocument - camera().pagePosition(m_services.currentPage());
+        QPolygonF centers;
+        for (const QPointF& center : std::as_const(s_objectClipboardCenters)) {
+            centers.append(center);
+        }
+        from = centers.boundingRect().center();
+        // Not right on top of what was pasted, or copied, there before
+        const Page* page = document()->isEdgeless() ? nullptr : document()->page(m_services.currentPage());
+        const auto taken = [&] {
+            return page && std::any_of(page->objects.cbegin(), page->objects.cend(), [&](const auto& other) {
+                const QPointF away = other->boundingRect().center() - (middle + s_objectClipboardCenters.first() - from);
+                return other->visible && away.manhattanLength() < PASTE_OFFSET / 2;
+            });
+        };
+        for (int i = 0; i < 20 && taken(); ++i) {
+            middle += QPointF(PASTE_OFFSET, PASTE_OFFSET);
+        }
+    }
+
+    for (qsizetype index = 0; index < s_objectClipboard.size(); ++index) {
+        const QJsonObject jsonObj = s_objectClipboard.at(index);
         // Deserialize object
         std::unique_ptr<InsertedObject> obj = InsertedObject::fromJson(jsonObj);
         if (!obj) {
@@ -2617,6 +2683,13 @@ void ObjectSelectController::pasteObjects()
         
         // Set position to paste location (cursor or fallback)
         obj->position = pastePagePos;
+        if (inMiddle) {
+            obj->position = middle + s_objectClipboardCenters.at(index) - from
+                - QPointF(obj->size.width(), obj->size.height()) / 2.0;
+            // On the layer in use: others can't be selected
+            const Page* page = document()->isEdgeless() ? nullptr : document()->page(m_services.currentPage());
+            obj->setLayerAffinity((page ? page->activeLayerIndex : m_services.edgelessActiveLayer()) - 1);
+        }
         
         // Phase O2.C: Load any external assets (type-agnostic)
         bool assetLoaded = false;
@@ -2899,19 +2972,8 @@ void ObjectSelectController::bringSelectedToFront()
                  << "current zOrder =" << obj->zOrder;
         #endif
         // Find the page/tile containing this object
-        Page* page = nullptr;
         Document::TileCoord tileCoord = {0, 0};
-        
-        if (document()->isEdgeless()) {
-            // Search loaded tiles for this object
-            if (const ObjectLocator::Location located = m_services.objectLocator().locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = document()->page(m_services.currentPage());
-        }
-        
+        Page* page = m_host.findPageContainingObject(obj, &tileCoord);
         if (!page) {
             #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "bringSelectedToFront: page not found for obj" << obj->id;
@@ -2952,7 +3014,7 @@ void ObjectSelectController::bringSelectedToFront()
             if (document()->isEdgeless()) {
                 document()->markTileDirty(tileCoord);
             } else {
-                document()->markPageDirty(m_services.currentPage());
+                document()->markPageDirty(m_host.pageIndexForObject(obj));
             }
         } else {
             #ifdef SPEEDYNOTE_DEBUG
@@ -2973,17 +3035,8 @@ void ObjectSelectController::sendSelectedToBack()
         if (!obj) continue;
         
         // Find the page/tile containing this object
-        Page* page = nullptr;
         Document::TileCoord tileCoord = {0, 0};
-        
-        if (document()->isEdgeless()) {
-            if (const ObjectLocator::Location located = m_services.objectLocator().locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = document()->page(m_services.currentPage());
-        }
+        Page* page = m_host.findPageContainingObject(obj, &tileCoord);
         
         if (!page) continue;
         
@@ -3005,7 +3058,7 @@ void ObjectSelectController::sendSelectedToBack()
             if (document()->isEdgeless()) {
                 document()->markTileDirty(tileCoord);
             } else {
-                document()->markPageDirty(m_services.currentPage());
+                document()->markPageDirty(m_host.pageIndexForObject(obj));
             }
         }
     }
@@ -3022,17 +3075,8 @@ void ObjectSelectController::bringSelectedForward()
         if (!obj) continue;
         
         // Find the page/tile containing this object
-        Page* page = nullptr;
         Document::TileCoord tileCoord = {0, 0};
-        
-        if (document()->isEdgeless()) {
-            if (const ObjectLocator::Location located = m_services.objectLocator().locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = document()->page(m_services.currentPage());
-        }
+        Page* page = m_host.findPageContainingObject(obj, &tileCoord);
         
         if (!page) continue;
         
@@ -3061,7 +3105,7 @@ void ObjectSelectController::bringSelectedForward()
             if (document()->isEdgeless()) {
                 document()->markTileDirty(tileCoord);
             } else {
-                document()->markPageDirty(m_services.currentPage());
+                document()->markPageDirty(m_host.pageIndexForObject(obj));
             }
         }
     }
@@ -3078,17 +3122,8 @@ void ObjectSelectController::sendSelectedBackward()
         if (!obj) continue;
         
         // Find the page/tile containing this object
-        Page* page = nullptr;
         Document::TileCoord tileCoord = {0, 0};
-        
-        if (document()->isEdgeless()) {
-            if (const ObjectLocator::Location located = m_services.objectLocator().locate(obj->id)) {
-                page = located.container;
-                tileCoord = located.tile;
-            }
-        } else {
-            page = document()->page(m_services.currentPage());
-        }
+        Page* page = m_host.findPageContainingObject(obj, &tileCoord);
         
         if (!page) continue;
         
@@ -3117,7 +3152,7 @@ void ObjectSelectController::sendSelectedBackward()
             if (document()->isEdgeless()) {
                 document()->markTileDirty(tileCoord);
             } else {
-                document()->markPageDirty(m_services.currentPage());
+                document()->markPageDirty(m_host.pageIndexForObject(obj));
             }
         }
     }
@@ -3130,23 +3165,17 @@ void ObjectSelectController::increaseSelectedAffinity()
 {
     if (!document() || m_selectedObjects.isEmpty()) return;
     
-    int maxAffinity = getMaxAffinity();
-    #ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "increaseSelectedAffinity: maxAffinity =" << maxAffinity;
-    #endif
-    
     for (InsertedObject* obj : m_selectedObjects) {
         if (!obj) continue;
-        
-        int currentAffinity = obj->getLayerAffinity();
-        if (currentAffinity >= maxAffinity) {
-            qDebug() << "  obj" << obj->id << "already at max affinity" << currentAffinity;
-            continue;
-        }
         
         Document::TileCoord tileCoord = {0, 0};
         Page* page = m_host.findPageContainingObject(obj, &tileCoord);
         if (!page) continue;
+
+        const int currentAffinity = obj->getLayerAffinity();
+        if (currentAffinity >= page->layerCount() - 1) {
+            continue;  // above all layers
+        }
         
         int oldAffinity = currentAffinity;
         page->updateObjectAffinity(obj->id, currentAffinity + 1);
@@ -3162,7 +3191,7 @@ void ObjectSelectController::increaseSelectedAffinity()
         if (document()->isEdgeless()) {
             document()->markTileDirty(tileCoord);
         } else {
-            document()->markPageDirty(m_services.currentPage());
+            document()->markPageDirty(m_host.pageIndexForObject(obj));
         }
     }
     
@@ -3207,7 +3236,7 @@ void ObjectSelectController::decreaseSelectedAffinity()
         if (document()->isEdgeless()) {
             document()->markTileDirty(tileCoord);
         } else {
-            document()->markPageDirty(m_services.currentPage());
+            document()->markPageDirty(m_host.pageIndexForObject(obj));
         }
     }
     
@@ -3263,7 +3292,7 @@ void ObjectSelectController::toggleImageAspectRatioLock()
         m_host.findPageContainingObject(obj, &tileCoord);
         document()->markTileDirty(tileCoord);
     } else {
-        document()->markPageDirty(m_services.currentPage());
+        document()->markPageDirty(m_host.pageIndexForObject(obj));
     }
     
     m_services.notify(ViewportEvent::ObjectSelectionChanged);
@@ -3308,7 +3337,7 @@ void ObjectSelectController::sendSelectedToBackground()
         if (document()->isEdgeless()) {
             document()->markTileDirty(tileCoord);
         } else {
-            document()->markPageDirty(m_services.currentPage());
+            document()->markPageDirty(m_host.pageIndexForObject(obj));
         }
     }
     
@@ -3335,18 +3364,35 @@ int ObjectSelectController::getNextZOrderForAffinity(Page* page, int affinity) c
 }
 
 // The maximum valid affinity value (layerCount - 1). Phase O3.5.3.
-int ObjectSelectController::getMaxAffinity() const
+void ObjectSelectController::moveSelectedToLayer(int layer)
 {
-    if (!document()) return 0;
-    
-    if (document()->isEdgeless()) {
-        return document()->edgelessLayerCount() - 1;
-    } else {
-        Page* page = document()->page(m_services.currentPage());
-        if (page) {
-            return page->layerCount() - 1;
+    if (!document() || layer < 0) {
+        return;
+    }
+    const QList<InsertedObject*> objects = m_selectedObjects;  // the selection ends with it
+    bool moved = false;
+    for (InsertedObject* obj : objects) {
+        Document::TileCoord tileCoord = {0, 0};
+        Page* page = m_host.findPageContainingObject(obj, &tileCoord);
+        const int before = obj->getLayerAffinity();
+        if (!page || layer >= page->layerCount() || before == layer - 1) {
+            continue;
         }
-        return 0;
+        const int pageIndex = m_host.pageIndexForObject(obj);
+        obj->zOrder = getNextZOrderForAffinity(page, layer - 1);
+        page->updateObjectAffinity(obj->id, layer - 1);
+        pushObjectAffinityUndo(obj, before);
+        if (document()->isEdgeless()) {
+            document()->markTileDirty(tileCoord);
+        } else {
+            document()->markPageDirty(pageIndex);
+        }
+        moved = true;
+    }
+    if (moved) {
+        deselectAllObjects();  // only those on the layer in use can be selected
+        m_services.notify(ViewportEvent::DocumentModified);
+        m_services.requestRepaint();
     }
 }
 
@@ -3471,7 +3517,7 @@ void ObjectSelectController::pushObjectAffinityUndo(InsertedObject* obj, int old
             action.objectTileCoord = located.tile;
         }
     } else {
-        action.objectPageIndex = m_services.currentPage();
+        action.objectPageIndex = m_host.pageIndexForObject(obj);
     }
     m_services.undoSink().push(action);
 }
