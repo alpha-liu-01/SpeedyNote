@@ -35,7 +35,7 @@ Item {
     Label { id: number; visible: line.count > 0 && !line.more; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: line.count; color: Theme.dim; size: Theme.small }
     HoverHandler { id: hover }
     Reach { says: line.there ? line.name : qsTr("%1, not there right now").arg(line.name); on: line.on; onPressed: line.picked(); onHeld: line.asked() }
-    TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: line.picked(); onLongPressed: line.asked() }
+    TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: line.picked(); onLongPressed: { App.tick(); line.asked() } }
     TapHandler { acceptedButtons: Qt.RightButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onTapped: line.asked() }
     IconButton {
         visible: line.more; objectName: "more"

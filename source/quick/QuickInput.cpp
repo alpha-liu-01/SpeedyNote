@@ -5,6 +5,7 @@
 #include "QuickInput.h"
 
 #include "CanvasItem.h"
+#include "../platform/PlatformServices.h"
 #include "QuickFrames.h"
 #include "WordEditor.h"
 #include "../core/DocumentViewport.h"
@@ -123,6 +124,9 @@ QuickInput::QuickInput(QQuickWindow* window)
             m_tap.canvas->words().hold(m_tap.at);
         } else if (m_tap.canvas->fingerHold(in(*m_tap.canvas, m_tap.at))) {
             m_tap.good = false;
+        }
+        if (!m_tap.good) {
+            PlatformServices::instance().tick();  // something was there to be held
         }
     });
 }
@@ -342,6 +346,13 @@ void QuickInput::sendMenu(CanvasItem& canvas, const QMouseEvent& event)
 
 bool QuickInput::mouse(QMouseEvent* event)
 {
+    // Windows repeats what a finger or the pen did, as a mouse. Qt Quick doesn't look at that either.
+    // It would end the writing that the finger has just begun there.
+    if (event->source() == Qt::MouseEventSynthesizedBySystem
+        && (event->type() != QEvent::MouseMove || event->buttons() != Qt::NoButton)) {
+        event->accept();
+        return true;
+    }
     // A dialog that opened with the press got the release
     if (m_mouse && (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonPress)
         && (event->buttons() & ~event->button()) == Qt::NoButton) {

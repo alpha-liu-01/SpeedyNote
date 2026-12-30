@@ -47,6 +47,26 @@ Item {
             }
         }
     }
+    // Under the system's bars, so that these can be read on every page. A bar for gestures needs none.
+    component Shade: Rectangle {
+        property int inset: 0
+        property int deep: Math.round(inset * 1.25)
+        property bool upright: true
+        property bool ends: false       // the bar is at the end of it
+        visible: inset > 0 && !App.fillsScreen
+        readonly property color full: Qt.rgba(Theme.around.r, Theme.around.g, Theme.around.b, 0.85)
+        readonly property color none: Qt.rgba(Theme.around.r, Theme.around.g, Theme.around.b, 0)
+        gradient: Gradient {
+            orientation: upright ? Gradient.Vertical : Gradient.Horizontal
+            GradientStop { position: 0; color: ends ? none : full }
+            GradientStop { position: ends ? 0.3 : 0.7; color: full }
+            GradientStop { position: 1; color: ends ? full : none }
+        }
+    }
+    Shade { objectName: "shadeTop"; inset: page.tabbed ? 0 : Form.insetTop; width: parent.width; height: deep }
+    Shade { inset: Form.insetBottom >= 40 ? Form.insetBottom : 0; ends: true; y: parent.height - height; width: parent.width; height: deep }
+    Shade { inset: Form.insetLeft >= 40 ? Form.insetLeft : 0; upright: false; width: deep; height: parent.height }
+    Shade { inset: Form.insetRight >= 40 ? Form.insetRight : 0; upright: false; ends: true; x: parent.width - width; width: deep; height: parent.height }
     Item { id: inUse; x: canvases.x + App.pane.area.x; y: canvases.y + App.pane.area.y; width: App.pane.area.width; height: App.pane.area.height }
     Loader {
         id: layout

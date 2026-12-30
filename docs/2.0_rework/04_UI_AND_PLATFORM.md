@@ -76,10 +76,12 @@ Keep stylus-specific glyphs (pen, marker, highlighter, lasso) as custom SVGs.
 ### Styles
 
 **Decided (Dec 2026):** the app comes with three styles, Material 3, WinUI 3 and Adwaita, and starts with the one that belongs to the
-platform. Every style works on every platform. Mac and iPad wait for an Apple-like style of their own.
+platform. Every style works on every platform, except the Apple-like one for Mac and iPad (beta1): its icons are SF Symbols, which come
+from the system while the app runs. Apple allows them only in apps for its own systems, so none are in the repository.
 
 - **A style is data, not code:** a folder with one JSON file (colours for light and dark, corners, shadows, font, a few choices such as
   how a tab looks) and SVG icons. The UI reads tokens only and doesn't know which style is on.
+- **Strong contrast** (a contrast theme on Windows, "increase contrast" elsewhere): the colours of the system replace those of any style.
 - **Users can make their own.** What a style leaves out comes from the one it is based on, so changing one colour takes a few lines.
 - **A style can't break the app:** values are limited to sensible ranges, the smallest tap target is fixed, and layout and behaviour are not
   part of it. A style's SVG files must not be able to load other files.

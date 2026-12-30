@@ -92,6 +92,18 @@ public:
                                            jboolean(dark), jboolean(follows));
     }
 
+    /// The page goes on under the bars of the system. The bars get no colour of their own.
+    Qt::WindowFlags windowFlags() const override { return Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint; }
+
+    bool canKeepAwake() const override { return true; }
+
+    void keepAwake(bool on) override
+    {
+        QJniObject::callStaticMethod<void>(kActivity, "keepAwake", "(Z)V", jboolean(on));
+    }
+
+    void tick() override { QJniObject::callStaticMethod<void>(kActivity, "tick", "()V"); }
+
     void makesRoomForKeyboard() override
     {
         QJniObject::callStaticMethod<void>(kActivity, "makesRoomForKeyboard", "()V");

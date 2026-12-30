@@ -13,7 +13,7 @@
 
 namespace MacMenuBar {
 
-/// Once, after QApplication. It stays until the app ends, also without a window.
+/// Once, after the window, which brings most of the actions. It stays until the app ends, also without a window.
 void create();
 
 } // namespace MacMenuBar

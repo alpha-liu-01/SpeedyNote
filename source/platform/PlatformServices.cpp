@@ -55,7 +55,8 @@ void PlatformServices::replace(PlatformServices* other)
     s_replacement = other;
 }
 
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(Q_OS_WIN) && !defined(Q_OS_HARMONY)
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(Q_OS_WIN) && !defined(Q_OS_HARMONY) && !defined(Q_OS_MACOS) \
+    && !defined(Q_OS_LINUX)
 std::unique_ptr<PlatformServices> makePlatformServices()
 {
     return std::make_unique<PlatformServices>();
@@ -95,9 +96,19 @@ void PlatformServices::applyLook(bool dark)
 
 QColor PlatformServices::accent() const { return {}; }
 
+std::optional<bool> PlatformServices::isDark() const { return {}; }
+
+PlatformServices::Contrast PlatformServices::contrast() const { return {}; }
+
+QImage PlatformServices::symbol(const QString&, const QColor&, int) const { return {}; }
+
 void PlatformServices::setWindowColor(const QColor&, bool, bool) {}
 
 void PlatformServices::windowShown(QWindow*) {}
+
+Qt::WindowFlags PlatformServices::windowFlags() const { return {}; }
+
+void PlatformServices::colorTitleBar(QWindow*, const QColor&, const QColor&) {}
 
 QMargins PlatformServices::safeArea(const QWindow* window) const
 {
@@ -111,11 +122,20 @@ QMargins PlatformServices::safeArea(const QWindow* window) const
 
 // ===== Window =====
 
+void PlatformServices::showKeyboard() {}
+
 void PlatformServices::makesRoomForKeyboard() {}
+
 bool PlatformServices::toBackground()
 {
     return false;
 }
+
+bool PlatformServices::canKeepAwake() const { return false; }
+
+void PlatformServices::keepAwake(bool) {}
+
+void PlatformServices::tick() {}
 
 // ===== Files =====
 

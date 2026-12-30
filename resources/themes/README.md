@@ -2,6 +2,7 @@
 
 A style is a folder with one text file, `style.json`, and maybe some icons. It holds only values, no code, so a broken or
 strange one can't harm anything. The three that come with the app (Adwaita, WinUI 3, Material 3) are made the same way.
+On a Mac and an iPad there are Apple-like ones as well.
 
 1. Copy one of the folders here, or make a new one, with a name of its own: small letters, digits, `-` and `_`.
 2. Put it into the folder `styles` where SpeedyNote keeps its data:
@@ -27,6 +28,7 @@ the accent colour is four lines long.
 | `corners` | How round, 0 to 40: `surface` (menus, cards), `tray`, `sheet`, `button`, `field`, `item` (entries in menus), `chip`, `tile` (notebook covers), `track`, `tab` |
 | `looks` | `tabs`: `pill` or `joined`. `choice`: `buttons` or `track`. `knob` (of a switch): `full`, `small` or `growing`. Yes or no: `markedStrong` (names, buttons and what is chosen are as heavy as headings), `choiceBar` (bar next to what is chosen), `outlines`, `fieldOutline`, `trackOutline` |
 | `colors` | `light` and `dark`, each `#rrggbb` |
+| `symbols` | Pictures that the system itself has, by its names (only on a Mac and an iPad: SF Symbols). They come before those in `icons/`. `"home": "books.vertical"`; the first one that exists: `"pencil.line\|pencil"`; with a filled form: `["bookmark", "bookmark.fill"]` |
 | `shadows` | `light` and `dark`, each `low` and `high`: up to three layers of [down, blur, grow, percent black] |
 
 | Colour | Where |
@@ -40,6 +42,9 @@ the accent colour is four lines long.
 
 **Icons** go into `icons/` as SVG, named as in [`material/icons`](material/icons). `name-on.svg` is the filled form for what is chosen, and may be missing, as may
 any icon. `currentColor` and `#232629` are replaced by the colour of the style.
+
+**Strong contrast:** if the user has turned that on in the system, its colours replace those of the style, and thin lines come around everything.
+A style needs nothing for that.
 
 **What a style can't change:** the size of things to tap (48), where things are, and what they do. Styles of the app can't be replaced by one with the same
 folder name.

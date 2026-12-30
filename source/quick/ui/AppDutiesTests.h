@@ -47,6 +47,7 @@ public:
             N::s_folder = folder.path();
             Settings::set(Option::welcomed, true);
             Settings::set(Option::look, QStringLiteral("light"));
+            ToolState::instance().load();  // a dark system has light pens
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
             Settings::set(Option::restoreTabs, false);

@@ -62,6 +62,7 @@ public:
             Settings::set(Option::welcomed, true);
             Settings::set(Option::restoreTabs, false);  // only where it is tested
             Settings::set(Option::look, QStringLiteral("light"));
+            ToolState::instance().load();  // a dark system has light pens
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
             if (const int rounds = qEnvironmentVariableIntValue("SN_TEST_ROUNDS"); rounds > 0) {

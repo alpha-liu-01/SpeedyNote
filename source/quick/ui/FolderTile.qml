@@ -22,6 +22,6 @@ Item {
     }
     HoverHandler { id: hover }
     Reach { says: tile.folder.name; corner: 18; onPressed: tile.opened(); onHeld: tile.asked() }
-    TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: tile.opened(); onLongPressed: tile.asked() }
+    TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: tile.opened(); onLongPressed: { App.tick(); tile.asked() } }
     TapHandler { acceptedButtons: Qt.RightButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onTapped: tile.asked() }
 }

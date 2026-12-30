@@ -150,13 +150,12 @@ static void enableDebugConsole()
 
 #endif // Q_OS_WIN
 
-#if (defined(Q_OS_WIN) || defined(Q_OS_MACOS)) \
-    && (defined(SPEEDYNOTE_BENCH) || defined(SPEEDYNOTE_DEBUG) || defined(SPEEDYNOTE_INPUT_RECORDER))
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #define SPEEDYNOTE_CAN_ISOLATE
-/// Keeps a benchmark or test build away from an installed SpeedyNote's settings
-/// when SPEEDYNOTE_ISOLATED=1, or any other word: each has settings of its own.
-/// Linux has XDG_CONFIG_HOME for this. The registry is the user's, and so are the
-/// settings macOS keeps, whatever $HOME says.
+/// Keeps a benchmark, a test or a try-out away from an installed SpeedyNote's settings and
+/// notebooks when SPEEDYNOTE_ISOLATED=1, or any other word: each has settings of its own.
+/// Linux has XDG_CONFIG_HOME for this. The registry is the user's, and so are the settings
+/// macOS keeps, whatever $HOME says. In every build: one that ignored it would use the real ones.
 static void isolateSettings()
 {
     const QString word = qEnvironmentVariable("SPEEDYNOTE_ISOLATED");
@@ -167,15 +166,20 @@ static void isolateSettings()
         + (word == QLatin1String("1") ? QString() : QLatin1Char('-') + word);
 #ifdef Q_OS_WIN
     QStandardPaths::setTestModeEnabled(true);
-    const std::wstring path = (QStringLiteral("Software\\") + name).toStdWString();
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr,
-                        &key, nullptr) != ERROR_SUCCESS
-        || RegOverridePredefKey(HKEY_CURRENT_USER, key) != ERROR_SUCCESS) {
-        fprintf(stderr, "Could not isolate the settings\n");
-        exit(1);
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    QDir().mkpath(folder);
+    const QString path = folder + QStringLiteral("/%1.ini").arg(name);
+    if (!QFile::exists(path)) {
+        // Until beta1 they were in the registry
+        const QSettings before(QStringLiteral("HKEY_CURRENT_USER\\Software\\%1\\Software\\SpeedyNote\\App").arg(name),
+                               QSettings::NativeFormat);
+        QSettings now(path, QSettings::IniFormat);
+        for (const QString& key : before.allKeys()) {
+            now.setValue(key, before.value(key));
+        }
+        now.sync();
     }
-    RegCloseKey(key);
+    Settings::useFile(path);
 #else
     Settings::useFile(QDir::homePath() + QStringLiteral("/Library/Preferences/%1.ini").arg(name));
 #endif
@@ -555,7 +559,6 @@ private:
 static int runApp(QApplication& app, const QString& file)
 {
 #if defined(Q_OS_MACOS)
-    MacMenuBar::create();
     FileOpenEventFilter fileOpenFilter;
     app.installEventFilter(&fileOpenFilter);
 #endif
@@ -569,6 +572,9 @@ static int runApp(QApplication& app, const QString& file)
         if (!window.start()) {
             return exitCode;
         }
+#if defined(Q_OS_MACOS)
+        MacMenuBar::create();
+#endif
         Back::setHandler([&window] { return window.back(); });
         OneInstance::listen(&window, [&window](const QString& path) {
             window.raise();

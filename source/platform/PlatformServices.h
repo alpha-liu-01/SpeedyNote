@@ -13,12 +13,15 @@
 #include "../viewport/InputSystem.h"
 
 #include <QColor>
+#include <QImage>
 #include <QMargins>
 #include <QObject>
+#include <QRectF>
 #include <QStringList>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QApplication;
 class QCursor;
@@ -52,12 +55,28 @@ public:
     static bool isPaletteDark();
     /// The colour that the user has chosen for all apps, if the system has such a thing.
     virtual QColor accent() const;
+    /// Whether the system is dark, where Qt may not know it
+    virtual std::optional<bool> isDark() const;
+    /// The user wants strong contrast, and the system has colours of its own for that. Otherwise
+    /// they are invalid; ThemeManager knows whether it is wanted.
+    struct Contrast {
+        QColor back, text, accent, accentInk, link;
+    };
+    virtual Contrast contrast() const;
+    /// A picture that the system has for its apps (Style::symbols), in the middle of a square.
+    /// Null if it has none of that name.
+    virtual QImage symbol(const QString& name, const QColor& color, int size) const;
+
     /// What is seen of a window before anything is drawn in it, also at the next start.
     /// @p follows: it changes when the system goes from light to dark.
     virtual void setWindowColor(const QColor& color, bool dark, bool follows);
 
     /// A window with something to write on or type into is about to come up.
     virtual void windowShown(QWindow* window);
+    /// What the UI's window needs before it is made, beside the usual
+    virtual Qt::WindowFlags windowFlags() const;
+    /// The title bar, where the system draws it and lets the app choose
+    virtual void colorTitleBar(QWindow* window, const QColor& back, const QColor& text);
     /// Parts of the window that the system covers: status bar, camera, rounded corners
     virtual QMargins safeArea(const QWindow* window) const;
 
@@ -68,6 +87,14 @@ public:
     /// The UI makes room for the keyboard on the screen itself: the system doesn't push the
     /// window up.
     virtual void makesRoomForKeyboard();
+    /// Text was touched that already has the focus. Where Qt brings the keyboard, nothing is left to do.
+    virtual void showKeyboard();
+
+    /// The screen doesn't go dark by itself. Only where it does so soon.
+    virtual bool canKeepAwake() const;
+    virtual void keepAwake(bool on);
+    /// A short tick under the finger: something was held long enough. Follows the system's setting.
+    virtual void tick();
 
     // ===== Files =====
 
@@ -138,6 +165,8 @@ signals:
     void fileGiven(const QString& path);
     /// Colours of the system have changed. What Qt reports itself needs no signal.
     void lookChanged();
+    /// There is a keyboard on the screen, and where, in the window. What Qt reports itself needs no signal.
+    void keyboardShown(bool shown, const QRectF& where);
     void penTapped(PlatformServices::PenTap what);
     /// Android's Back button or gesture
     void backPressed();

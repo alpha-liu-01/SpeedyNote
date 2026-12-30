@@ -28,6 +28,8 @@ public:
     {
         return run({
             {"the three styles", ownStyles},
+            {"strong contrast", strong},
+            {"symbols of the system", symbols},
             {"what a style leaves out", basedOn},
             {"strange styles", strange},
             {"another accent", accents},
@@ -63,8 +65,10 @@ private:
     static void ownStyles()
     {
         const UserStyles none;
+#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
         check(Style::available() == QStringList({"adwaita", "material", "winui"}), "three of them");
-        for (const QString& id : Style::available()) {
+#endif
+        for (const QString& id : all()) {
             const Style style = Style::load(id);
             check(style.id() == id && !style.name().isEmpty() && style.problem().isEmpty(), "it can be read");
             check(!style.fonts(false, false).isEmpty(), "it has fonts");
@@ -87,6 +91,92 @@ private:
                   && windows.fonts(true, true).first().contains(QLatin1String("Display"))
                   && windows.fonts(true, true).contains(QStringLiteral("Segoe UI")), "a family for each weight");
         check(Style::load(QString()).id() == Style::usual(), "the platform's own");
+    }
+
+    /// Also those of other systems
+    static QStringList all() { return {"adwaita", "material", "winui", "apple", "apple-round"}; }
+
+    /// Strong contrast, in every style
+    static void strong()
+    {
+        const UserStyles none;
+        const Style::Contrast night{QColor(0x20, 0x20, 0x20), Qt::white, QColor(0x8e, 0xe3, 0xf0), Qt::black, QColor(0x75, 0xe9, 0xfc)};
+        for (const QString& id : all()) {
+            for (const Style& style : {Style::load(id).withContrast(), Style::load(id).withContrast(night),
+                                       Style::load(id).withAccent(QColor(0x30, 0x20, 0x90)).withContrast()}) {
+                check(style.outlines() && style.fieldOutline() && style.trackOutline(), "everything has an outline");
+                for (const bool dark : {false, true}) {
+                    const auto on = [&](Role what, Role behind) {
+                        return Style::contrast(style.color(what, dark), style.color(behind, dark));
+                    };
+                    bool all = on(Role::AccentInk, Role::Accent) >= 6.9 && on(Role::ChosenInk, Role::Chosen) >= 6.9
+                        && on(Role::TabInk, Role::Chosen) >= 6.9 && on(Role::Accent, Role::Surface) >= 6.9;
+                    for (const Role behind : {Role::Page, Role::Surface, Role::Bar, Role::Side, Role::Sunken}) {
+                        for (const Role what : {Role::Text, Role::Dim, Role::Outline, Role::AccentText, Role::Danger}) {
+                            all = all && on(what, behind) >= 6.9;
+                        }
+                    }
+                    check(all, qPrintable(QStringLiteral("%1 can be read").arg(id)));
+                }
+            }
+        }
+        check(Style::load(QStringLiteral("winui")).withContrast(night).color(Role::Surface, true) == night.back, "the system's colours");
+
+        struct Contrasts : PlatformServices {
+            Contrast now;
+            Contrast contrast() const override { return now; }
+        } system;
+        const SettingsFile file;
+        ThemeManager& theme = ThemeManager::instance();
+        PlatformServices::replace(&system);
+        ThemeManager::setLook(Look::Light);
+        check(!theme.isStrong() && !theme.isDark(), "not wanted");
+        system.now = {night.back, night.text, night.accent, night.accentInk, night.link};
+        ThemeManager::setLook(Look::System);
+        check(theme.isStrong() && theme.isDark() && theme.style().color(Role::Page, true) == night.back, "it is, and dark");
+        ThemeManager::setLook(Look::Light);
+        check(theme.isDark(), "whatever was chosen here");
+        system.clearLook();
+        PlatformServices::replace(nullptr);
+        ThemeManager::setLook(Look::System);
+        check(!theme.isStrong(), "as before");
+        Settings::remove(Option::look);
+    }
+
+    static void symbols()
+    {
+        UserStyles user;
+        user.add(QStringLiteral("mine"), R"({"symbols": {"pen": "a|b", "eye": ["c", "d|e"], "cut": 5, "add": []}})");
+        const Style mine = Style::load(QStringLiteral("mine"));
+        const QString pen = QStringLiteral("pen"), eye = QStringLiteral("eye");
+        check(mine.symbols(pen, false) == QStringList({"a", "b"}) && mine.symbols(pen, true) == QStringList({"a", "b"}), "several to try");
+        check(mine.symbols(eye, false) == QStringList{"c"} && mine.symbols(eye, true) == QStringList({"d", "e"}), "a filled one");
+        check(mine.symbols(QStringLiteral("cut"), false).isEmpty() && mine.symbols(QStringLiteral("add"), true).isEmpty()
+                  && mine.symbols(QStringLiteral("gone"), true).isEmpty(), "none");
+        const Style apple = Style::load(QStringLiteral("apple")), round = Style::load(QStringLiteral("apple-round"));
+        for (QDirIterator it(QStringLiteral(":/themes/adwaita/icons")); it.hasNext();) {
+            const QString name = QFileInfo(it.next()).completeBaseName();
+            const QStringList wanted = apple.symbols(name, false);
+            check(!wanted.isEmpty() && round.symbols(name, false) == wanted && !wanted.join(QChar()).contains(QLatin1String("pencil.tip")),
+                  qPrintable(QStringLiteral("a symbol for %1").arg(name)));  // Apple keeps the pen's tip for PencilKit
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+            for (const bool filled : {false, true}) {
+                QImage drawn;
+                for (const QString& symbol : apple.symbols(name, filled)) {
+                    drawn = drawn.isNull() ? PlatformServices::instance().symbol(symbol, Qt::red, 48) : drawn;
+                }
+                int red = 0, other = 0;
+                for (int y = 0; y < drawn.height(); ++y) {
+                    for (int x = 0; x < drawn.width(); ++x) {
+                        const QColor c = drawn.pixelColor(x, y);
+                        if (c.alpha() > 100) (c.red() > 200 && c.green() + c.blue() < 120 ? red : other)++;
+                    }
+                }
+                check(red > 40 && other == 0, qPrintable(QStringLiteral("the system draws %1").arg(name)));
+            }
+#endif
+        }
+        check(PlatformServices::instance().symbol(QStringLiteral("no.such.symbol"), Qt::red, 20).isNull(), "or none");
     }
 
     static void basedOn()
@@ -150,7 +240,7 @@ private:
     static void accents()
     {
         const UserStyles none;
-        for (const QString& id : Style::available()) {
+        for (const QString& id : all()) {
             const Style plain = Style::load(id);
             check(plain.withAccent(QColor()).color(Role::Accent, false) == plain.color(Role::Accent, false), "none");
             for (const bool dark : {false, true}) {
@@ -308,7 +398,8 @@ private:
     {
         const SettingsFile file;
         ThemeManager& theme = ThemeManager::instance();
-        const QColor plain = theme.style().color(Role::Accent, false);
+        const QColor before = theme.style().color(Role::Accent, false);  // maybe of this computer's system
+        const QColor plain = Style::load(QString()).color(Role::Accent, false);
         Colourful system;
         PlatformServices::replace(&system);
         theme.readStyleAgain();
@@ -324,6 +415,6 @@ private:
         PlatformServices::replace(nullptr);
         Settings::remove(Option::useCustomAccentColor);
         Settings::remove(Option::customAccentColor);
-        check(theme.style().color(Role::Accent, false) == plain, "as before");
+        check(theme.style().color(Role::Accent, false) == before, "as before");
     }
 };

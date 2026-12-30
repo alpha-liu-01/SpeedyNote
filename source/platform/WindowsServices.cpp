@@ -1,20 +1,25 @@
 // ============================================================================
-// WindowsServices - Colours, and no drawings of Windows' own under the pen
+// WindowsServices - Colours, the title bar, the keyboard on the screen, and no drawings
+// of Windows' own under the pen
 // ============================================================================
 
 #include "AppPalette.h"
 #include "PlatformServices.h"
+#include "WindowsKeyboard.h"
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QColor>
 #include <QFont>
+#include <QInputMethod>
+#include <QLineF>
 #include <QLocale>
 #include <QSettings>
 #include <QTimer>
 #include <QWindow>
 
 #include <windows.h>
+#include <windowsx.h>
 
 #include <cwchar>
 
@@ -62,7 +67,27 @@ public:
         m_lookTimer.setSingleShot(true);
         m_lookTimer.setInterval(100);  // the registry follows the message
         connect(&m_lookTimer, &QTimer::timeout, this, &PlatformServices::lookChanged);
+
+        // Something to write in gets the focus, or loses it; it may be the next one's at once
+        m_typeTimer.setSingleShot(true);
+        connect(&m_typeTimer, &QTimer::timeout, this, [this] {
+            if (!QInputMethod::queryFocusObject(Qt::ImEnabled, {}).toBool()) {
+                m_doneTimer.start(150);
+            } else if (m_byHand) {
+                m_doneTimer.stop();
+                m_keyboard.want(QGuiApplication::focusWindow(), true);
+            }
+        });
+        m_doneTimer.setSingleShot(true);
+        connect(&m_doneTimer, &QTimer::timeout, this, [this] {
+            if (!QInputMethod::queryFocusObject(Qt::ImEnabled, {}).toBool()) {
+                m_keyboard.want(QGuiApplication::focusWindow(), false);
+            }
+        });
+        connect(&app, &QGuiApplication::focusObjectChanged, this, [this] { m_typeTimer.start(0); });
     }
+
+    void showKeyboard() override { m_typeTimer.start(0); }
 
     void applyLook(bool dark) override
     {
@@ -83,6 +108,43 @@ public:
         }
         const quint32 abgr = quint32(stored.toLongLong());
         return QColor(int(abgr & 0xff), int(abgr >> 8 & 0xff), int(abgr >> 16 & 0xff));
+    }
+
+    /// Only if one of the contrast themes is on
+    Contrast contrast() const override
+    {
+        HIGHCONTRASTW now{};
+        now.cbSize = sizeof(now);
+        if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(now), &now, 0) || !(now.dwFlags & HCF_HIGHCONTRASTON)) {
+            return {};
+        }
+        const auto color = [](int which) {
+            const COLORREF c = GetSysColor(which);
+            return QColor(GetRValue(c), GetGValue(c), GetBValue(c));
+        };
+        return {color(COLOR_WINDOW), color(COLOR_WINDOWTEXT), color(COLOR_HIGHLIGHT), color(COLOR_HIGHLIGHTTEXT), color(COLOR_HOTLIGHT)};
+    }
+
+    /// Windows 11. Before that it is light or dark, which Qt says.
+    void colorTitleBar(QWindow* window, const QColor& back, const QColor& text) override
+    {
+        using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        static const auto setAttribute = reinterpret_cast<SetAttribute>(reinterpret_cast<void*>(
+            GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmSetWindowAttribute")));
+        if (!setAttribute || QGuiApplication::platformName() != QLatin1String("windows")) {
+            return;
+        }
+        // With a contrast theme, or if the user wants title bars in the accent colour, they are as Windows makes them
+        const QSettings settings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\DWM"),
+                                 QSettings::NativeFormat);
+        const bool own = !contrast().back.isValid() && settings.value(QStringLiteral("ColorPrevalence")).toInt() == 0;
+        constexpr COLORREF usual = 0xFFFFFFFF;  // DWMWA_COLOR_DEFAULT
+        constexpr DWORD captionColor = 35, textColor = 36;
+        const COLORREF colors[] = {own ? RGB(back.red(), back.green(), back.blue()) : usual,
+                                   own ? RGB(text.red(), text.green(), text.blue()) : usual};
+        const HWND handle = reinterpret_cast<HWND>(window->winId());
+        setAttribute(handle, captionColor, &colors[0], sizeof(COLORREF));
+        setAttribute(handle, textColor, &colors[1], sizeof(COLORREF));
     }
 
     void windowShown(QWindow* window) override
@@ -111,16 +173,45 @@ public:
     {
         if (type == "windows_generic_MSG") {
             const MSG* msg = static_cast<const MSG*>(message);
-            if (msg->message == WM_SETTINGCHANGE && msg->lParam != 0
-                && std::wcscmp(reinterpret_cast<const wchar_t*>(msg->lParam), L"ImmersiveColorSet") == 0) {
+            if ((msg->message == WM_SETTINGCHANGE && msg->lParam != 0
+                 && std::wcscmp(reinterpret_cast<const wchar_t*>(msg->lParam), L"ImmersiveColorSet") == 0)
+                || (msg->message == WM_SETTINGCHANGE && msg->wParam == SPI_SETHIGHCONTRAST)
+                || msg->message == WM_THEMECHANGED || msg->message == WM_SYSCOLORCHANGE) {
                 m_lookTimer.start();  // every window gets the message
+            }
+            if (msg->message == WM_POINTERDOWN) {
+                POINTER_INPUT_TYPE by = PT_POINTER;
+                GetPointerType(GET_POINTERID_WPARAM(msg->wParam), &by);
+                m_byHand = by == PT_TOUCH || by == PT_PEN;
+                m_down = {GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};  // msg->pt is where the cursor still is
+            } else if (msg->message == WM_LBUTTONDOWN && (GetMessageExtraInfo() & 0xFFFFFF00) != 0xFF515700) {
+                m_byHand = false;  // a real mouse
+            } else if (msg->message == WM_POINTERUP && m_byHand && isOnText(*msg)) {
+                m_typeTimer.start(0);  // it may have been sent away, and the focus stays where it was
             }
         }
         return false;
     }
 
 private:
+    /// A tap on what has the focus
+    bool isOnText(const MSG& up) const
+    {
+        const QWindow* window = QGuiApplication::focusWindow();
+        POINT at{GET_X_LPARAM(up.lParam), GET_Y_LPARAM(up.lParam)};
+        if (!window || QLineF(m_down.x, m_down.y, at.x, at.y).length() > 20) {
+            return false;
+        }
+        ScreenToClient(up.hwnd, &at);
+        return QGuiApplication::inputMethod()->inputItemClipRectangle().contains(QPointF(at.x, at.y) / window->devicePixelRatio());
+    }
+
     QTimer m_lookTimer;
+    QTimer m_typeTimer;
+    QTimer m_doneTimer;
+    WindowsKeyboard m_keyboard{[this](bool shown, const QRectF& where) { emit keyboardShown(shown, where); }};
+    bool m_byHand = false;  // the last press: a finger or the pen
+    POINT m_down{};
 };
 
 } // namespace

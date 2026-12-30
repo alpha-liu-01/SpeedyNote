@@ -173,6 +173,8 @@ QString Style::usual()
     return QStringLiteral("material");
 #elif defined(Q_OS_WIN)
     return QStringLiteral("winui");
+#elif defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    return QStringLiteral("apple");
 #else
     return QStringLiteral("adwaita");
 #endif
@@ -190,6 +192,11 @@ void Style::setUserFolder(const QString& folder) { s_userFolder = folder; }
 QStringList Style::available()
 {
     QStringList all{QStringLiteral("adwaita"), QStringLiteral("material"), QStringLiteral("winui")};
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    // Its icons are the system's, which only apps there may show
+    all.prepend(QStringLiteral("apple-round"));
+    all.prepend(QStringLiteral("apple"));
+#endif
     const QStringList found = QDir(userFolder()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QString& id : found) {
         if (all.size() < kMostStyles && !all.contains(id) && !folderOf(id).isEmpty()) {
@@ -275,6 +282,17 @@ void Style::read(const QJsonObject& from)
             }
             m_shadows[dark][high] = read;
         }
+    }
+
+    // name: "symbol", or ["symbol", "filled symbol"]; "a|b" is b where the system doesn't have a yet
+    const QJsonObject symbols = from.value(QLatin1String("symbols")).toObject();
+    for (auto it = symbols.begin(); it != symbols.end() && m_symbols.size() < 300; ++it) {
+        const auto names = [](const QJsonValue& value) {
+            return value.toString().left(200).split(QLatin1Char('|'), Qt::SkipEmptyParts);
+        };
+        const QStringList plain = names(it->isArray() ? it->toArray().at(0) : it.value());
+        const QStringList filled = it->isArray() ? names(it->toArray().at(1)) : QStringList();
+        m_symbols[it.key()] = {plain, filled.isEmpty() ? plain : filled};
     }
 
     const QJsonObject corners = from.value(QLatin1String("corners")).toObject();
@@ -403,9 +421,46 @@ Style Style::withAccent(const QColor& accent) const
     return style;
 }
 
+Style Style::withContrast(const Contrast& own) const
+{
+    Style style = *this;
+    style.m_outlines = style.m_fieldOutline = style.m_trackOutline = style.m_markedStrong = true;
+    for (const bool dark : {false, true}) {
+        const auto color = [&](Role role) -> QColor& { return style.m_colors[dark][size_t(role)]; };
+        const QColor back = own.back.isValid() ? own.back : dark ? QColor(Qt::black) : QColor(Qt::white);
+        const QColor text = own.text.isValid() ? own.text : dark ? QColor(Qt::white) : QColor(Qt::black);
+        for (const Role role : {Role::Around, Role::Page, Role::Surface, Role::Bar, Role::Side, Role::Sunken}) {
+            color(role) = back;
+        }
+        for (const Role role : {Role::Text, Role::Dim, Role::Outline, Role::Ring}) {
+            color(role) = text;
+        }
+        if (own.accent.isValid() && own.accentInk.isValid()) {
+            color(Role::Accent) = color(Role::Chosen) = own.accent;
+            color(Role::AccentInk) = color(Role::ChosenInk) = color(Role::TabInk) = own.accentInk;
+        } else {
+            keepReadable(color(Role::Accent), back, 7);
+            color(Role::AccentInk) = back;
+            color(Role::Chosen) = text;
+            color(Role::ChosenInk) = color(Role::TabInk) = back;
+        }
+        if (own.link.isValid()) {
+            color(Role::AccentText) = own.link;
+        }
+        keepReadable(color(Role::AccentText), back, 7);
+        keepReadable(color(Role::Danger), back, 7);
+    }
+    return style;
+}
+
 // ============================================================================
 // Icons
 // ============================================================================
+
+QStringList Style::symbols(const QString& name, bool filled) const
+{
+    return m_symbols.value(name)[filled];
+}
 
 QString Style::iconFile(const QString& name, bool filled) const
 {

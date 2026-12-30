@@ -68,6 +68,7 @@ public:
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
+            {"styles", styles},
         };
         if (const int pages = qEnvironmentVariableIntValue("SN_TEST_PAGES"); pages > 0) {
             large(pages);
@@ -96,6 +97,7 @@ public:
             s_folder = folder.path();
             Settings::set(Option::welcomed, true);
             Settings::set(Option::look, QStringLiteral("light"));
+            ToolState::instance().load();  // a dark system has light pens
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
             Settings::set(Option::restoreTabs, false);
@@ -1227,6 +1229,13 @@ private:
         Q::touch(stage, {300, 900});
         Q::pump(200);
         check(wordsOf(stage).isOn(), "a tap does");
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent again(type, QPointF(300, 900), QPointF(300, 900), QPointF(300, 900), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier, Qt::MouseEventSynthesizedBySystem);
+            QCoreApplication::sendEvent(stage.content(), &again);
+        }
+        Q::pump(100);
+        check(wordsOf(stage).isOn(), "also where Windows repeats it as a mouse");
         stage.app.form().setKeyboard(500);
         Q::pump(500);
         const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
@@ -2889,6 +2898,91 @@ private:
         stage.app.back();
         stage.app.back();
         check(!part<FindModel>(stage).isOpen(), "Back ends it");
+    }
+
+    // ===== Styles =====
+
+    static inline int s_warnings = 0;
+    static inline QtMessageHandler s_before = nullptr;
+
+    /// Everything is there in every style, light, dark and with strong contrast, and changes while the app runs.
+    /// SN_TEST_STYLE=<id>: only that one. With SN_TEST_SHOT, pictures.
+    static void styles()
+    {
+        const QString out = qEnvironmentVariable("SN_TEST_SHOT"), only = qEnvironmentVariable("SN_TEST_STYLE");
+        QDir(s_folder).mkpath(QStringLiteral("Physics"));
+        make(QStringLiteral("Physics/Optics"), 3);
+        for (const char* name : {"Analysis", "Ideas", "Lecture 4", "Letters", "Shopping"}) {
+            make(QLatin1String(name), 2);
+        }
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Settings::set(Option::sidebarOpen, false);
+        Stage stage;
+        open(stage, make(QStringLiteral("Linear algebra"), 5));
+        QuickTools& tools = part<QuickTools>(stage);
+        s_warnings = 0;
+        s_before = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& context, const QString& text) {
+            s_warnings += text.contains(QLatin1String("No icon")) || text.contains(QLatin1String("Failed to get image"));
+            s_before(type, context, text);
+        });
+        int pictures = 0;
+        const auto look = [&](const QString& name) {
+            Q::pump(450);
+            const QImage seen = stage.grab();
+            pictures += !seen.isNull();
+            if (!out.isEmpty()) {
+                seen.save(QStringLiteral("%1/%2.png").arg(out, name));
+            }
+        };
+        for (const QString& id : allStyles()) {
+            if (!only.isEmpty() && id != only) {
+                continue;
+            }
+            Settings::set(Option::style, id);
+            for (const bool dark : {false, true}) {
+                const QString name = id + (dark ? QStringLiteral("-dark-") : QStringLiteral("-light-"));
+                Settings::set(Option::look, dark ? QStringLiteral("dark") : QStringLiteral("light"));
+                stage.app.window().frame()->resize(1200, 800);
+                tools.pick(QStringLiteral("pen"));
+                stage.click("moreButton");
+                look(name + QStringLiteral("menu"));
+                stage.app.back();
+                stage.click("pen");  // a second time: its colours
+                stage.app.setSidebarOpen(true);
+                look(name + QStringLiteral("notebook"));
+                stage.app.setSidebarOpen(false);
+                stage.app.talk().open(QStringLiteral("pages"));
+                look(name + QStringLiteral("overview"));
+                stage.app.back();
+                stage.click("pen");
+                stage.app.openSettings(QStringLiteral("look"));
+                look(name + QStringLiteral("settings"));
+                stage.app.closeCover();
+                stage.app.showLauncher();
+                look(name + QStringLiteral("launcher"));
+                stage.app.showNotebook();
+                Q::pump(400);
+                stage.app.window().frame()->resize(390, 780);
+                look(name + QStringLiteral("phone"));
+                stage.app.talk().open(QStringLiteral("pen"));
+                look(name + QStringLiteral("phone-pen"));
+                stage.app.back();
+            }
+        }
+        qInstallMessageHandler(s_before);
+        check(pictures > 0 && pictures % 14 == 0, "every style can be seen");
+        check(s_warnings == 0, "and has all its icons");
+        Settings::set(Option::look, QStringLiteral("light"));
+    }
+    static QStringList allStyles()
+    {
+        QStringList all = Style::available();
+        for (const char* other : {"apple", "apple-round"}) {
+            if (!all.contains(QLatin1String(other))) {
+                all += QLatin1String(other);
+            }
+        }
+        return all;
     }
 
     // ===== Sheets =====

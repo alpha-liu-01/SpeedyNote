@@ -12,6 +12,7 @@
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/gpu/GpuCanvasRenderer.h"
 
+#include <QAccessible>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QGuiApplication>
@@ -21,6 +22,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QtQml/qqml.h>
+#include <QtQuick/private/qquickaccessibleattached_p.h>
 
 #include <rhi/qrhi.h>
 
@@ -172,6 +174,13 @@ void CanvasItem::focusCanvas()
         m_words->takeFocus();
     } else {
         forceActiveFocus(Qt::OtherFocusReason);
+#if QT_CONFIG(accessibility)
+        if (QAccessible::isActive()) {
+            // Not said by Qt after the text that had it was hidden
+            QAccessibleEvent now(this, QAccessible::Focus);
+            QAccessible::updateAccessibility(&now);
+        }
+#endif
     }
 }
 
@@ -256,6 +265,14 @@ void CanvasItem::askForImage(std::function<void(const QString&)> done)
 CanvasItem::CanvasItem(QQuickItem* parent)
 {
     setFlag(ItemAcceptsDrops);  // pages from another notebook
+#if QT_CONFIG(accessibility)
+    // Or the system wouldn't get to know when the focus goes from the text back to the page, and Windows
+    // would bring its keyboard again
+    if (auto* said = qobject_cast<QQuickAccessibleAttached*>(qmlAttachedPropertiesObject<QQuickAccessibleAttached>(this))) {
+        said->setRole(QAccessible::Canvas);
+        said->setName(tr("Page"));
+    }
+#endif
     m_viewport = std::make_unique<DocumentViewport>(*this, this);
     setParent(parent);
     setParentItem(parent);  // now, or it would miss that it gets a window

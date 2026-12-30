@@ -67,6 +67,10 @@ public:
     /// The focus is in a text field, which wants the keys for itself.
     static bool isTyping();
 
+signals:
+    /// The pen itself asks for them: a double tap on it, where the user has chosen that
+    void colorsWanted();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 

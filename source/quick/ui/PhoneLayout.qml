@@ -10,10 +10,10 @@ Item {
     readonly property int below: upper + Theme.target + 10
     readonly property int ledge: 60 + Form.insetBottom
 
-    NameSign { x: 8 + Form.insetLeft; y: root.upper; paged: true; first: App.split; most: root.width - corner.width - 24 }
-    Loader { active: App.split; x: 8 + Form.insetLeft; y: App.panes[1].area.y + 8; sourceComponent: PaneSign { most: root.width - 90 } }
+    NameSign { x: 8 + Form.insetLeft; y: root.upper; paged: true; first: App.split; most: (App.split && !App.stacked ? App.panes[0].area.width : root.width - actions.width) - 24 }
+    Loader { active: App.split; x: App.stacked ? 8 + Form.insetLeft : App.panes[1].area.x + 8; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: App.stacked ? root.width - 90 : actions.x - App.panes[1].area.x - 16 } }
     Surface {
-        id: corner
+        id: actions
         x: root.width - width - 8 - Form.insetRight; y: root.upper
         width: buttons.width + 8; height: Theme.target + 2; radius: Theme.trayRadius
         Row {
@@ -42,8 +42,10 @@ Item {
         PenBox {
             x: 4 + Form.insetLeft; y: 60 - height; width: Math.min(wanted, parent.width - x - tools.width - Form.insetRight); height: 96
             edge: "bottom"; deep: 96
+            id: box
             onAsked: what => Talk.open(what)
         }
+        Connections { target: App; function onColorsWanted() { box.askAboutPen() } }
         Row {
             id: tools
             x: parent.width - width - Form.insetRight; y: 8

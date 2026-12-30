@@ -41,7 +41,8 @@ QtObject {
                 { kind: "layouts", key: "ui/layout", words: "layout tray tabs pens toolbar edge" },
                 { kind: "go", key: "tray", name: qsTr("Tools in the tray"), words: "toolbar order hide" },
                 { kind: "switch", key: "text/onLines", name: qsTr("Text stands on the lines of the paper"), note: qsTr("It also moves from one to the next."), words: "snap grid align text box" },
-                { kind: "switch", key: "app/scrollBars", name: qsTr("Scroll bars are always there"), note: qsTr("Otherwise only while the page moves."), words: "scrollbar pin" } ] },
+                { kind: "switch", key: "app/scrollBars", name: qsTr("Scroll bars are always there"), note: qsTr("Otherwise only while the page moves."), words: "scrollbar pin" }  ]
+                .concat(App.canKeepAwake ? [ { kind: "switch", key: "ui/keepAwake", name: qsTr("The screen stays on"), note: qsTr("Until a notebook hasn't been touched for 5 minutes."), words: "awake sleep dark timeout" } ] : []) },
             { name: qsTr("PDFs"), rows: [
                 { kind: "switch", key: "display/pdfDarkMode", name: qsTr("Darken PDF pages in dark mode"), words: "invert" },
                 { kind: "switch", key: "display/skipImageMasking", name: qsTr("Pictures in them too"), needs: "display/pdfDarkMode", words: "invert images pdf" } ] },

@@ -12,12 +12,13 @@
 #include "../viewport/CanvasHost.h"
 
 #include <QApplication>
+#include <QImage>
 #include <QTimer>
 #include <QWindow>
 
 #import <UIKit/UIKit.h>
 
-// Tells SpeedyNote about a double tap on the Pencil (#396).
+// Tells SpeedyNote about a double tap on the Pencil (#396), and about squeezing it.
 @interface SNPencilTaps : NSObject <UIPencilInteractionDelegate>
 @end
 
@@ -25,10 +26,24 @@
 - (void)pencilInteractionDidTap:(UIPencilInteraction *)interaction
 {
     Q_UNUSED(interaction);
+    [self does:UIPencilInteraction.preferredTapAction];
+}
+
+// Apple Pencil Pro
+- (void)pencilInteraction:(UIPencilInteraction *)interaction didReceiveSqueeze:(UIPencilInteractionSqueeze *)squeeze API_AVAILABLE(ios(17.5))
+{
+    Q_UNUSED(interaction);
+    if (squeeze.phase == UIPencilInteractionPhaseEnded) {
+        [self does:UIPencilInteraction.preferredSqueezeAction];
+    }
+}
+
+- (void)does:(UIPencilPreferredAction)action
+{
     using Tap = PlatformServices::PenTap;
     PlatformServices &services = PlatformServices::instance();
     // Chosen in Settings > Apple Pencil. "Off" and shortcuts are up to iPadOS.
-    switch (UIPencilInteraction.preferredTapAction) {
+    switch (action) {
     case UIPencilPreferredActionSwitchEraser:
         emit services.penTapped(Tap::SwitchEraser);
         break;
@@ -36,6 +51,7 @@
         emit services.penTapped(Tap::PreviousTool);
         break;
     case UIPencilPreferredActionShowColorPalette:
+    case UIPencilPreferredActionShowInkAttributes:
         emit services.penTapped(Tap::ShowColors);
         break;
     default:
@@ -68,6 +84,47 @@ public:
             IOSPlatformHelper::disableEditMenuOverlay();
             listenToPencil((__bridge UIView *)reinterpret_cast<void *>(window->winId()));
         });
+    }
+
+    /// The page goes on under the bars of the system.
+    Qt::WindowFlags windowFlags() const override { return Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint; }
+
+    QImage symbol(const QString& name, const QColor& color, int size) const override
+    {
+        // The largest that fits: some are wider than others
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:size * 0.78
+                                                                                             weight:UIImageSymbolWeightRegular];
+        UIImage *symbol = [UIImage systemImageNamed:name.toNSString() withConfiguration:config];
+        if (!symbol) {
+            return {};
+        }
+        symbol = [symbol imageWithTintColor:[UIColor colorWithRed:color.redF() green:color.greenF() blue:color.blueF() alpha:color.alphaF()]
+                              renderingMode:UIImageRenderingModeAlwaysOriginal];
+        QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        const CGFloat fit = MIN(1.0, size / MAX(symbol.size.width, symbol.size.height));
+        const CGSize is = CGSizeMake(symbol.size.width * fit, symbol.size.height * fit);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(image.bits(), size, size, 8, image.bytesPerLine(), space,
+                                                     uint32_t(kCGImageAlphaPremultipliedFirst) | uint32_t(kCGBitmapByteOrder32Host));
+        CGColorSpaceRelease(space);
+        CGContextTranslateCTM(context, 0, size);
+        CGContextScaleCTM(context, 1, -1);
+        UIGraphicsPushContext(context);
+        [symbol drawInRect:CGRectMake((size - is.width) / 2, (size - is.height) / 2, is.width, is.height)];
+        UIGraphicsPopContext();
+        CGContextRelease(context);
+        return image;
+    }
+
+    bool canKeepAwake() const override { return true; }
+    void keepAwake(bool on) override { UIApplication.sharedApplication.idleTimerDisabled = on; }
+
+    void tick() override
+    {
+        // iPads have nothing that could move; iPhones do
+        static UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [generator impactOccurred];
     }
 
     bool canShare() const override { return IOSShareHelper::isAvailable(); }

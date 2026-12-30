@@ -31,7 +31,7 @@ Grid {
                 border { width: dots.hollow ? 1.5 : 0; color: ink }
             }
             HoverHandler { id: hover }
-            TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: dots.picked(dot.index); onLongPressed: dots.held(dot.index) }
+            TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: dots.picked(dot.index); onLongPressed: { App.tick(); dots.held(dot.index) } }
         }
     }
 }

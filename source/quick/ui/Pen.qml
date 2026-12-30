@@ -25,5 +25,5 @@ Item {
         source: "image://pen/1/" + pen.shape + "/" + String(pen.ink).slice(-6) + (Theme.dark ? "/dark" : "")
     }
     Reach { says: pen.says; on: pen.on; onPressed: pen.clicked(); onHeld: pen.held() }
-    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: pen.clicked(); onLongPressed: pen.held() }
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: pen.clicked(); onLongPressed: { App.tick(); pen.held() } }
 }

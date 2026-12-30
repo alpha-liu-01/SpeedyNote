@@ -10,10 +10,12 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import org.qtproject.qt.android.bindings.QtActivity;
@@ -78,6 +80,30 @@ public class SpeedyNoteActivity extends QtActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         keepGivenFile(intent);
+    }
+    
+    // ===== Another density while running: display size in the settings, DeX, a window on another display =====
+    
+    private int mDensity = 0;
+    
+    /**
+     * Qt asks for the density when the display says that it has changed. The activity still has the
+     * old one then, and Qt would find the new one much later, in the middle of something else.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration now) {
+        if (now.densityDpi != mDensity) {
+            mDensity = now.densityDpi;
+            try {
+                final java.lang.reflect.Method update = Class.forName("org.qtproject.qt.android.QtDisplayManager")
+                    .getDeclaredMethod("updateScreenDensity", android.app.Activity.class);
+                update.setAccessible(true);
+                update.invoke(null, this);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                Log.w(TAG, "Qt can't be told about the density: " + e);
+            }
+        }
+        super.onConfigurationChanged(now);
     }
     
     // ===== Files that other apps want to be opened here (PlatformServices::takeFiles) =====
@@ -163,6 +189,8 @@ public class SpeedyNoteActivity extends QtActivity {
         }
         activity.runOnUiThread(() -> {
             activity.getWindow().setBackgroundDrawable(new ColorDrawable(color));
+            activity.mDark = dark;
+            activity.applyBars();
             activity.getSharedPreferences(LOOK, MODE_PRIVATE).edit()
                 .putInt("color", color).putBoolean("night", dark).putBoolean("follows", follows).apply();
             if (Build.VERSION.SDK_INT >= 31) {
@@ -171,6 +199,62 @@ public class SpeedyNoteActivity extends QtActivity {
                     follows ? UiModeManager.MODE_NIGHT_AUTO : dark ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO);
             }
         });
+    }
+    
+    private Boolean mDark = null;
+    
+    /** Clock and battery, and the buttons of the lower bar, can be read on what is under them. */
+    @SuppressWarnings("deprecation")
+    private void applyBars() {
+        if (mDark == null) {
+            return;
+        }
+        final View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            final WindowInsetsController bars = decor.getWindowInsetsController();
+            final int dark = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) {
+                bars.setSystemBarsAppearance(mDark ? 0 : dark, dark);
+            }
+        } else {
+            final int dark = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(mDark ? decor.getSystemUiVisibility() & ~dark : decor.getSystemUiVisibility() | dark);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+    }
+    
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyBars();  // Qt sets them, too, when it changes what the window covers
+        }
+    }
+    
+    // ===== The screen stays on, and a tick under the finger (PlatformServices::keepAwake, tick) =====
+    
+    public static void keepAwake(boolean on) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                if (on) {
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+    }
+    
+    /** Android does nothing if the user has turned it off. */
+    public static void tick() {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
+        }
     }
     
     /** The colour that Android 12 makes from the wallpaper, or 0. */

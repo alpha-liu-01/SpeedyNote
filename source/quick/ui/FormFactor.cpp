@@ -42,6 +42,10 @@ FormFactor::FormFactor(QObject* parent)
     const QInputMethod* keyboard = QGuiApplication::inputMethod();
     connect(keyboard, &QInputMethod::visibleChanged, this, &FormFactor::lookAtKeyboard);
     connect(keyboard, &QInputMethod::keyboardRectangleChanged, this, &FormFactor::lookAtKeyboard);
+    connect(&PlatformServices::instance(), &PlatformServices::keyboardShown, this, [this](bool shown, const QRectF& where) {
+        m_told = true;
+        keyboardSays(shown, where);
+    });
 }
 
 void FormFactor::follow(QQuickWindow* window)
@@ -119,6 +123,9 @@ void FormFactor::look()
 
 void FormFactor::lookAtKeyboard()
 {
+    if (m_told) {
+        return;  // Qt doesn't know this keyboard
+    }
     const QInputMethod* method = QGuiApplication::inputMethod();
     // Android and Wayland say it in their own pixels
     const QString system = QGuiApplication::platformName();

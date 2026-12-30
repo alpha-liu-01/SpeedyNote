@@ -108,6 +108,7 @@ private:
     bool m_low = false;
     int m_keyboard = 0;
     bool m_shown = false;       // a keyboard
+    bool m_told = false;        // PlatformServices::keyboardShown
     QRectF m_where;
     QSizeF m_whole;             // the window without a keyboard
     QSizeF m_before;            // and before it became lower the last time, at m_lowered

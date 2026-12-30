@@ -46,7 +46,7 @@ Column {
             Icon { visible: Layers.picking ? line.picked : line.active; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } size: 18; name: Layers.picking ? "check" : "pen"; color: Theme.chosenInk }
             HoverHandler { id: hover }
             Reach { role: Accessible.RadioButton; says: line.name; on: line.active; corner: Theme.itemRadius; onPressed: line.go(); onHeld: Layers.pick(line.index) }
-            TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: line.go(); onLongPressed: Layers.pick(line.index) }
+            TapHandler { id: tap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: line.go(); onLongPressed: { App.tick(); Layers.pick(line.index) } }
         }
     }
     Flow {                              // for the one in use

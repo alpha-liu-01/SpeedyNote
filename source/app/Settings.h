@@ -231,6 +231,7 @@ inline const Declared<QString> controlSize(QStringLiteral("theme/controlSize"),
                                            QStringLiteral("auto"));  // auto, touch, dense
 inline const Declared<QString> trayEdge(QStringLiteral("ui/trayEdge"), QStringLiteral("top"));  // top, bottom, left, right
 inline const Declared<bool> trayFolds(QStringLiteral("ui/trayFolds"), true);  // gets small while writing
+inline const Declared<bool> keepAwake(QStringLiteral("ui/keepAwake"), true);  // the screen, while a notebook is used
 inline const Declared<QString> hand(QStringLiteral("ui/hand"), QStringLiteral("right"));  // that writes: left, right
 inline const Declared<QString> layout(QStringLiteral("ui/layout"), QStringLiteral("tray"));  // tray, pens
 inline const Declared<QString> trayTools(QStringLiteral("ui/trayTools"));  // see QuickTools::tray(); empty: the usual ones

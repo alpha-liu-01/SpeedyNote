@@ -48,6 +48,7 @@ Surface {
         function onWritingChanged() { if (App.writing && !App.moving) fold.start(); else fold.stop() }
         function onTrayChanged() { tray.folded = false }
         function onPageChanged() { tray.folded = false }
+        function onColorsWanted() { const open = tray.opened; tray.folded = false; tray.more = !open }
     }
     Connections {                       // the pen comes near: open
         target: App
@@ -82,7 +83,7 @@ Surface {
         objectName: modelData; size: tray.size
         icon: modelData; says: tray.names[modelData]; on: Tools.tool === modelData
         onClicked: tray.use(modelData)
-        onHeld: Talk.open("tray")
+        onHeld: { App.tick(); Talk.open("tray") }
         Rectangle { visible: parent.ink.valid; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 5 } width: 18; height: 4; radius: 2; color: parent.ink; border { width: Theme.dark ? 1 : 0; color: "#60ffffff" } }
     }
     readonly property var names: ({ pen: qsTr("Pen"), marker: qsTr("Marker"), highlighter: qsTr("Highlight text"), eraser: qsTr("Eraser"), lasso: qsTr("Lasso"),
@@ -166,7 +167,7 @@ Surface {
                         }
                         function change() { Tools.pickPen(index); Talk.open("pen") }
                         Reach { role: Accessible.RadioButton; says: (chip.modelData.tool === "marker" ? qsTr("Marker %1") : qsTr("Pen %1")).arg(chip.index + 1); on: chip.on; onPressed: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onHeld: chip.change() }
-                        TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onLongPressed: chip.change() }
+                        TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onLongPressed: { App.tick(); chip.change() } }
                     }
                 }
                 IconButton { objectName: "straight"; size: options.dot; icon: "line"; says: qsTr("Straight lines"); on: Tools.straight; onClicked: Tools.straight = !Tools.straight }

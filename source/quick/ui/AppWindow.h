@@ -81,6 +81,8 @@ class AppWindow final : public QObject
     /// The window can cover the whole screen, and does
     Q_PROPERTY(bool canFillScreen READ canFillScreen CONSTANT)
     Q_PROPERTY(bool fillsScreen READ fillsScreen NOTIFY panelChanged)
+    /// The screen goes dark soon here, if nobody prevents it
+    Q_PROPERTY(bool canKeepAwake READ canKeepAwake CONSTANT)
     /// Pages of the notebook, beside it
     Q_PROPERTY(bool sidebar READ isSidebarOpen WRITE setSidebarOpen NOTIFY sidebarChanged)
     /// The panel with the layers, beside the page. On phones it is a sheet instead.
@@ -176,6 +178,9 @@ public:
     QString panel() const { return m_panel; }
     void setPanel(const QString& panel);
     static bool canFillScreen();
+    static bool canKeepAwake();
+    /// Something was held long enough: felt under the finger, where a device can do that
+    Q_INVOKABLE void tick();
     bool fillsScreen() const;
     bool isSidebarOpen() const { return m_sidebar; }
     void setSidebarOpen(bool open);
@@ -349,6 +354,8 @@ signals:
     void findRequested();
     /// Something is touched on the canvas: what is open closes.
     void canvasPressed();
+    /// Colours and widths of the pen in use, please
+    void colorsWanted();
     void penHovers(const QPointF& at);
     /// @p at: in the window
     void menuRequested(const QVariantList& entries, const QPointF& at);
@@ -357,6 +364,8 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void colorTitleBar();
+    void keepAwake(bool on);
     friend class AppWindowTests;
     friend class AppShellTests;
     friend class LauncherTests;
@@ -525,6 +534,8 @@ private:
     bool m_sidebar = false;
     bool m_layersOpen = false;
     qreal m_covered = 0.0;
+    bool m_isAwake = false;     ///< The screen stays on
+    QTimer m_awake;             ///< until then, unless something is touched
     QSet<QString> m_closedNotices;  ///< With the notebook they are about
     bool m_debugs = false;
     bool m_measures = false;

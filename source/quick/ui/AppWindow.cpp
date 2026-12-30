@@ -81,6 +81,8 @@ namespace {
 constexpr int kSlideMs = 280;
 /// Notebooks of the last time are open, and nothing has crashed
 constexpr int kOpenedMs = 3000;
+/// The screen stays on for so long after the last touch
+constexpr int kAwakeMs = 5 * 60 * 1000;
 
 /// The objects that QML knows by name belong to a window, and so to its engine.
 template <typename T>
@@ -283,6 +285,13 @@ AppWindow::AppWindow(QObject* parent)
     Settings::instance().onChange(Option::trayEdge, this, [this] { emit trayChanged(); });
     Settings::instance().onChange(Option::trayFolds, this, [this] { emit trayChanged(); });
 
+    m_awake.setSingleShot(true);
+    m_awake.setInterval(kAwakeMs);
+    connect(&m_awake, &QTimer::timeout, this, [this] { keepAwake(false); });
+    connect(this, &AppWindow::canvasPressed, this, [this] { keepAwake(true); });
+    connect(this, &AppWindow::pageChanged, this, [this] { keepAwake(m_atNotebook); });
+    Settings::instance().onChange(Option::keepAwake, this, [this] { keepAwake(m_atNotebook); });
+
     // Saving in the background makes the copy for 1.x on its way. This is for saving at once.
     m_documents->setUpgradeHandler([this](Document* notebook) {
         if (m_hurry) {
@@ -417,6 +426,16 @@ bool AppWindow::start()
     if (content != frame) {
         PlatformServices::instance().windowShown(content);
     }
+    connect(&Actions::instance(), &Actions::colorsWanted, this, [this] {
+        if (m_atNotebook && m_cover.isEmpty() && !m_talk->isOpen()) {
+            emit colorsWanted();
+        }
+    });
+    colorTitleBar();
+    connect(m_theme, &QuickTheme::changed, this, &AppWindow::colorTitleBar);
+    connect(m_form, &FormFactor::changed, this, &AppWindow::colorTitleBar);
+    connect(this, &AppWindow::pageChanged, this, &AppWindow::colorTitleBar);
+    connect(this, &AppWindow::coverChanged, this, &AppWindow::colorTitleBar);
     m_window->show();
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
@@ -452,6 +471,32 @@ void AppWindow::raise()
 }
 
 QQuickItem* AppWindow::root() const { return m_root; }
+
+/// As what is below it, so that both are one
+void AppWindow::colorTitleBar()
+{
+    const bool tabs = m_atNotebook && m_cover.isEmpty();
+    const QColor color = !tabs ? m_theme->page() : m_form->layout() == QLatin1String("tray") ? m_theme->bar() : m_theme->around();
+    PlatformServices::instance().colorTitleBar(m_window->frame(), color, m_theme->text());
+}
+
+bool AppWindow::canKeepAwake() { return PlatformServices::instance().canKeepAwake(); }
+
+void AppWindow::keepAwake(bool on)
+{
+    on = on && canKeepAwake() && Settings::get(Option::keepAwake);
+    if (on != m_isAwake) {
+        m_isAwake = on;
+        PlatformServices::instance().keepAwake(on);
+    }
+    if (on) {
+        m_awake.start();
+    } else {
+        m_awake.stop();
+    }
+}
+
+void AppWindow::tick() { PlatformServices::instance().tick(); }
 
 bool AppWindow::eventFilter(QObject* watched, QEvent* event)
 {

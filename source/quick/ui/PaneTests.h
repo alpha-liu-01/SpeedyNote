@@ -40,6 +40,7 @@ public:
             }
             Settings::set(Option::welcomed, true);
             Settings::set(Option::look, QStringLiteral("light"));
+            ToolState::instance().load();  // a dark system has light pens
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
             Settings::set(Option::restoreTabs, false);
@@ -902,6 +903,22 @@ private:
         Shell::size(stage, {400, 800});
         check(app.isSplit() && app.isStacked() && area(stage, 0).width() == 400, "upright on a phone they are on top of each other");
         check(find(stage, "paneSign") && find(stage, "paneSign")->isVisible(), "and the lower one has its name on it");
+        Shell::size(stage, {850, 400});
+        Q::pump(300);
+        shot(stage, "phone-sideways");
+        for (const char* what : {"name", "paneSign", "corner"}) {
+            const QQuickItem* item = find(stage, what);
+            const QRectF at = item ? QRectF(item->mapToScene(QPointF()), item->size()) : QRectF();
+            check(at.width() >= 60 && at.left() >= 0 && at.right() <= 850, qPrintable(QStringLiteral("sideways %1 is whole: %2 to %3").arg(QLatin1String(what)).arg(at.left()).arg(at.right())));
+        }
+        Shell::size(stage, {590, 850});
+        Q::pump(300);
+        shot(stage, "phone-beside");
+        const QQuickItem* one = find(stage, "name");
+        const QQuickItem* other = find(stage, "paneSign");
+        check(!app.isStacked() && one && other && one->mapToScene(QPointF(one->width(), 0)).x() < other->mapToScene(QPointF()).x() && other->width() >= 60,
+              "beside each other in a narrow window, each has its name on it");
+        Shell::size(stage, {400, 800});
         Shell::size(stage, {400, 380});
         check(!app.isSplit() && app.name() == QLatin1String("Down") && area(stage, 1).height() == 380, "without room for two, the one in use has all of it");
         check(stage.click("name") && app.panel() == QLatin1String("tabs"), "the tabs are in a menu");

@@ -1,0 +1,41 @@
+{
+    "format": 1,
+    "name": "Apple",
+    "font": [".AppleSystemUIFont"],
+    "fontSize": 15, "strong": 600, "iconSize": 20,
+    "corners": { "surface": 13, "tray": 16, "sheet": 14, "button": 10, "field": 10, "item": 8, "chip": 16, "tile": 10, "track": 9, "tab": 9 },
+    "looks": { "knob": "full", "tabs": "pill", "choice": "track", "choiceBar": false, "outlines": true, "fieldOutline": false, "trackOutline": false },
+    "colors": {
+        "light": { "around": "#dedee3", "surface": "#ffffff", "bar": "#f7f7fa", "side": "#f2f2f7", "page": "#f2f2f7", "sunken": "#e9e9ee", "text": "#000000", "dim": "#66666b", "outline": "#d1d1d6",
+                   "accent": "#007aff", "accentText": "#0062cc", "accentInk": "#ffffff", "chosen": "#e2e2e8", "chosenInk": "#0055b3", "tabInk": "#000000", "ring": "#007aff", "danger": "#d70015" },
+        "dark": { "around": "#0c0c0e", "surface": "#2c2c2e", "bar": "#1c1c1e", "side": "#1c1c1e", "page": "#111113", "sunken": "#3a3a3d", "text": "#ffffff", "dim": "#aeaeb2", "outline": "#48484a",
+                  "accent": "#0a84ff", "accentText": "#6cb4ff", "accentInk": "#ffffff", "chosen": "#48484b", "chosenInk": "#9ccbff", "tabInk": "#ffffff", "ring": "#0a84ff", "danger": "#ff8a80" }
+    },
+    "shadows": {
+        "light": { "low": [[0, 1, 0, 8], [3, 14, 1, 10]], "high": [[0, 1, 0, 8], [8, 34, 4, 18]] },
+        "dark": { "low": [[0, 1, 0, 40], [3, 14, 1, 40]], "high": [[0, 1, 0, 40], [8, 34, 4, 55]] }
+    },
+    "symbols": {
+        "add": "plus", "align-center": "text.aligncenter", "align-left": "text.alignleft", "align-right": "text.alignright",
+        "back": "chevron.backward", "beside": ["rectangle.split.2x1", "rectangle.split.2x1.fill"], "bold": "bold",
+        "bookmark": ["bookmark", "bookmark.fill"], "boxes": "checklist", "canvas": "squareshape.dashed.squareshape|rectangle.dashed",
+        "check": "checkmark", "close": "xmark", "copy": "doc.on.doc", "cut": "scissors", "deeper": "increase.indent", "delete": "trash",
+        "down": "chevron.down", "eraser": ["eraser", "eraser.fill"], "eye-off": "eye.slash", "eye": "eye", "folder-add": "folder.badge.plus",
+        "folder": ["folder", "folder.fill"], "formula": "function", "front": "square.2.layers.3d.top.filled",
+        "hand": ["hand.raised", "hand.raised.fill"], "highlighter": "textformat.abc.dottedunderline",
+        "home": ["books.vertical", "books.vertical.fill"], "image": ["photo", "photo.fill"], "info": ["info.circle", "info.circle.fill"],
+        "italic": "italic", "keyboard": ["keyboard", "keyboard.fill"], "laser": "laser.burst|rays", "lasso": "lasso", "layers": "square.3.layers.3d",
+        "less-deep": "decrease.indent", "line": "line.diagonal", "link": "link", "list": "list.bullet", "lock": "lock",
+        "look": ["paintbrush", "paintbrush.fill"], "marker": "highlighter", "more": "ellipsis", "move": "folder", "next": "chevron.forward",
+        "note": "note.text", "notebook": ["book.closed", "book.closed.fill"], "numbers": "list.number",
+        "open": ["arrow.up.forward.square", "arrow.up.forward.square.fill"], "overview": ["rectangle.grid.2x2", "rectangle.grid.2x2.fill"],
+        "paper": ["doc.text", "doc.text.fill"], "pdf": ["doc.richtext", "doc.richtext.fill"], "pen": "pencil.line|pencil", "pin": ["pin", "pin.fill"],
+        "plain": "text.justify", "points": "list.bullet", "recent": ["clock", "clock.fill"], "redo": "arrow.uturn.forward",
+        "reload": "arrow.clockwise", "rename": "character.cursor.ibeam", "search": "magnifyingglass",
+        "select": ["checkmark.circle", "checkmark.circle.fill"], "share": "square.and.arrow.up", "side-left": "sidebar.left",
+        "side-right": "sidebar.right", "sliders": ["gearshape", "gearshape.fill"], "sort": "arrow.up.arrow.down",
+        "stacked": ["rectangle.split.1x2", "rectangle.split.1x2.fill"], "star-on": "star.fill", "star": ["star", "star.fill"],
+        "strike": "strikethrough", "text-color": ["paintpalette", "paintpalette.fill"], "text-style": "textformat.size", "text": "textformat",
+        "underline": "underline", "undo": "arrow.uturn.backward"
+    }
+}

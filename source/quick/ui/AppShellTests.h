@@ -38,6 +38,7 @@ public:
             }
             Settings::set(Option::welcomed, true);
             Settings::set(Option::look, QStringLiteral("light"));
+            ToolState::instance().load();  // a dark system has light pens
             Settings::set(Option::style, QStringLiteral("adwaita"));
             Settings::set(Option::controlSize, QStringLiteral("dense"));
             Settings::set(Option::restoreTabs, false);
@@ -62,6 +63,7 @@ public:
             part("choosing", [&] { choosing(folder); });
             part("tabbing", [&] { tabbing(folder); });
             part("leaving", [&] { leaving(folder); });
+            part("system", [&] { system(folder); });
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 if (!before.contains(book.bundlePath)) {
                     NotebookLibrary::instance()->removeFromRecent(book.bundlePath);
@@ -92,6 +94,12 @@ private:
             }
         }
         return found ? Q::Stage::find(found, QLatin1String("sheet")) : nullptr;
+    }
+    static void shot(Stage& stage, const char* name)
+    {
+        if (qEnvironmentVariableIsSet("SN_TEST_SHOT")) {
+            stage.grab().save(QStringLiteral("%1/%2.png").arg(qEnvironmentVariable("SN_TEST_SHOT"), QLatin1String(name)));
+        }
     }
     static QRectF place(const QQuickItem* item) { return item->mapRectToScene(QRectF(0, 0, item->width(), item->height())); }
 
@@ -738,6 +746,94 @@ private:
         const auto left = std::count_if(all.cbegin(), all.cend(), [](const QPointer<QQuickItem>& item) { return !item.isNull(); });
         printf("       (%lld of %lld items left)\n", (long long)left, (long long)all.size());
         check(all.size() > 50 && left == 0, "nothing of the window outlives it");
+    }
+
+    /// Notes what the UI asks the system for
+    struct Pretended final : PlatformServices {
+        QList<bool> awake;
+        int ticks = 0;
+        QColor bar, words;
+        Contrast strong;
+        bool canKeepAwake() const override { return true; }
+        void keepAwake(bool on) override { awake += on; }
+        void tick() override { ++ticks; }
+        void colorTitleBar(QWindow*, const QColor& back, const QColor& text) override { bar = back; words = text; }
+        Contrast contrast() const override { return strong; }
+    };
+
+    static void system(const QTemporaryDir& folder)
+    {
+        Pretended pretended;
+        PlatformServices::replace(&pretended);
+        {
+            Stage stage({1200, 800});
+            const QuickTheme& theme = *stage.app.findChild<QuickTheme*>();
+            check(pretended.bar == theme.page() && pretended.words == theme.text(), "the title bar is as the launcher");
+            check(pretended.awake.isEmpty(), "where nobody writes the screen may go dark");
+            book(stage, folder, QStringLiteral("System"));
+            check(pretended.awake == QList<bool>{true}, "it stays on in a notebook, said once");
+            check(pretended.bar == theme.bar() && theme.bar() != theme.page(), "the title bar is as the tabs");
+            stage.app.m_awake.setInterval(300);
+            Q::pump(500);
+            stage.write({400, 500}, {600, 530});
+            pretended.awake.clear();
+            Q::pump(200);
+            check(pretended.awake.isEmpty(), "for a while after the last touch");
+            Q::pump(300);
+            check(pretended.awake == QList<bool>{false}, "and no longer");
+            stage.write({400, 550}, {600, 580});
+            check(pretended.awake == QList<bool>({false, true}), "the next stroke turns it on again");
+            Settings::set(Option::keepAwake, false);
+            stage.write({400, 600}, {600, 630});
+            check(pretended.awake == QList<bool>({false, true, false}), "not if the user doesn't want it");
+            Settings::set(Option::keepAwake, true);
+            stage.app.showLauncher();
+            Q::pump(300);
+            check(pretended.awake == QList<bool>({false, true, false, true, false}), "nor in the launcher");
+            stage.app.showNotebook();
+            Q::pump(800);
+            tools(stage)->pick(QStringLiteral("pen"));
+            const auto open = [&] { return find(stage, "tray")->property("opened").toBool(); };
+            const bool before = open();
+            emit Actions::instance().colorsWanted();
+            Q::pump(400);
+            check(open() != before, "a tap on the pen itself shows its colours");
+            if (!open()) {
+                emit Actions::instance().colorsWanted();
+                Q::pump(400);
+            }
+            QQuickItem* pen = find(stage, "pen1");
+            check(pen && open(), "and the next one hides them");
+            if (pen) {
+                const QPointF at = pen->mapToScene(QPointF(pen->width() / 2, pen->height() / 2));
+                tools(stage)->pick(QStringLiteral("marker"));  // a tap on the pen in use shows its sheet
+                Q::pump(200);
+                Q::touch(stage, at);
+                check(pretended.ticks == 0, "no tick for a tap");
+                Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, at}});
+                for (int i = 0; i < 100 && pretended.ticks == 0; ++i) {
+                    Q::pump(50);
+                }
+                Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, at}});
+                Q::pump(200);
+                check(pretended.ticks == 1 && sheet(stage) == QLatin1String("pen"), "one under a finger that holds it");
+                printf("       (%d ticks, sheet %s)\n", pretended.ticks, qPrintable(sheet(stage)));
+                stage.app.talk().close();
+                Q::pump(300);
+            }
+
+            pretended.strong = {QColor(0, 0, 0), QColor(255, 255, 255), QColor(26, 235, 255), QColor(0, 0, 0), QColor(255, 255, 0)};
+            ThemeManager::instance().setLook(ThemeManager::Look::System);
+            check(theme.dark() && theme.page() == QColor(0, 0, 0) && theme.text() == QColor(255, 255, 255), "a contrast theme: its colours at once");
+            shot(stage, "contrast-dark");
+            pretended.strong = {QColor(255, 255, 255), QColor(0, 0, 0), QColor(55, 0, 110), QColor(255, 255, 255), QColor(0, 0, 159)};
+            ThemeManager::instance().setLook(ThemeManager::Look::Dark);
+            check(!theme.dark() && theme.page() == QColor(255, 255, 255) && theme.text() == QColor(0, 0, 0), "a light one is light whatever was chosen here");
+            shot(stage, "contrast-light");
+            pretended.strong = {};
+            ThemeManager::instance().setLook(ThemeManager::Look::Light);
+        }
+        PlatformServices::replace(nullptr);
     }
 
     static void choosing(const QTemporaryDir& folder)

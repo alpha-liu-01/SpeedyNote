@@ -23,6 +23,7 @@ Item {
             beside.at = at
             App.panel = App.panel === what ? "" : what
         }
+        Connections { target: App; function onColorsWanted() { box.askAboutPen() } }
         width: 62 + inset; height: Math.min(room, box.wanted + rest.height + 20)
         x: root.atLeft ? 0 : root.width - width
         y: root.low ? root.below : Math.max(root.below, (root.height - height) / 2)
@@ -70,10 +71,11 @@ Item {
         }
     }
 
-    NameSign { x: 12 + Form.insetLeft; y: root.upper; first: App.split; most: (App.split && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - corner.width - 12) - Form.insetLeft; z: 1 }
+    NameSign { x: 12 + Form.insetLeft; y: root.upper; first: App.split; most: (App.split && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - actions.width - 12) - Form.insetLeft; z: 1 }
     TabsMenu { x: 12 + Form.insetLeft; y: root.below; most: root.height - y - 8; z: 2 }
     Surface {
-        id: corner
+        id: actions
+        objectName: "corner"
         x: root.width - width - 12 - Form.insetRight; y: root.upper
         width: buttons.width + 8; height: Theme.target + 2; radius: Theme.trayRadius
         Row {
@@ -97,5 +99,5 @@ Item {
     }
     Sign { pane: App.panes[0] }
     Loader { active: App.panes[1].area.width > 0; sourceComponent: Sign { objectName: "pageSign2"; pane: App.panes[1] } }
-    Loader { active: App.split; x: App.stacked ? 12 + Form.insetLeft : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : corner.x - App.panes[1].area.x - 20) } }
+    Loader { active: App.split; x: App.stacked ? 12 + Form.insetLeft : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : actions.x - App.panes[1].area.x - 20) } }
 }

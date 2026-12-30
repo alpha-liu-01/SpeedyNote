@@ -146,6 +146,7 @@ signals:
     void caretMoved();
 
 private:
+    void finishComposing();
     class Input;
     class Picture;
 

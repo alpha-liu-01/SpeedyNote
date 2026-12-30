@@ -9,11 +9,12 @@
 // are kept within limits, so no style can make the app unusable. How to make one is
 // in resources/themes/README.md.
 //
-// Three come with the app: material, winui and adwaita. The user's own are in a
-// folder of the app's data and can't replace those.
+// These come with the app: material, winui and adwaita, and on Apple's systems apple. The
+// user's own are in a folder of the app's data and can't replace those.
 // ============================================================================
 
 #include <QColor>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -106,6 +107,21 @@ public:
     /// so what could be read still can.
     Style withAccent(const QColor& accent) const;
 
+    /// The same style for people who need strong contrast: outlines around everything, and
+    /// text as dark or light as can be. @p colors: the system's own for that, if it has any.
+    struct Contrast {
+        QColor back, text, accent, accentInk, link;
+        bool operator==(const Contrast& o) const
+        {
+            return back == o.back && text == o.text && accent == o.accent && accentInk == o.accentInk && link == o.link;
+        }
+    };
+    Style withContrast(const Contrast& colors = {}) const;
+
+    /// Names of the same icon among those that the system has for its apps, the best first.
+    /// Empty if this style has pictures only.
+    QStringList symbols(const QString& name, bool filled) const;
+
     /// The file of an icon, from the styles it is based on if it has none itself. Empty if
     /// there is none at all. @p filled: for what is chosen; not every style has such icons.
     QString iconFile(const QString& name, bool filled) const;
@@ -125,6 +141,7 @@ private:
     std::array<int, kCorners> m_corners{};
     std::array<std::array<QVector<Shadow>, 2>, 2> m_shadows;
     std::array<std::array<QStringList, 2>, 2> m_fonts;  ///< [strong][large]
+    QHash<QString, std::array<QStringList, 2>> m_symbols;  ///< [filled]
     int m_fontSize = 15;
     int m_strongWeight = 600;
     int m_iconSize = 20;

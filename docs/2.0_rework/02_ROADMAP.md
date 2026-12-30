@@ -186,6 +186,7 @@ Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI 
 - **F9**: more converters. **F10**: scripts.
 - Opacity and lock of layers: both are in the file and are drawn, but had no switch in the old UI either.
 - **F12**: things beside the page. More than two panes (F4). Handwritten formulas to LaTeX (OCR).
+- Preview of the back gesture on Android 13 and newer. Qt has nothing for it yet.
 - **O4, O5, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 
 ### Parallel track: OCR
@@ -206,9 +207,9 @@ from the 1.6.3 release.
 | **Text boxes in PDF export** (part of E1) | Done | alpha2, not ported |
 | Smooth inertia on 90 and 120 Hz screens | Done in 2.0 (R5) | not ported |
 | PDF cache entries kept across zoom changes | Replaced by R2 | not ported |
-| Android Back (A2) | Done for the old UI: menu or dialog, search, sidebars, selection, leaving the notebook (saved first), background. Sheets come with U7. | alpha3 and beta1 |
+| Android Back (A2) | Done for the old UI: menu or dialog, search, sidebars, selection, leaving the notebook (saved first), background. In beta1 also sheets, panels, choosing pages and text. | alpha3 and beta1 |
 | Adaptive icon and splash on Android (A4) | Done, with a themed icon | alpha3 |
-| Edge-to-edge on Android 15 and newer (A1) | Open, needs a check on a recent device | check in alpha2, layout in beta1 |
+| Edge-to-edge on Android 15 and newer (A1) | Done in beta1, on all Android versions: the page goes on under the bars | beta1 |
 | OCR preprocessing (O2) | Open | any time |
 
 ## 5. Release criteria for 2.0

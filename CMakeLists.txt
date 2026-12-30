@@ -1291,7 +1291,9 @@ set(MACOS_PLATFORM_SOURCES "")
 if(APPLE AND NOT IOS)
     set(MACOS_PLATFORM_SOURCES
         source/macos/MacMenuBar.cpp
+        source/macos/MacServices.mm
     )
+    set_source_files_properties(source/macos/MacServices.mm PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
 # HarmonyOS-specific utilities and UI. The NAPI/ArkTS bridges that stand in for
@@ -1313,7 +1315,9 @@ set(PLATFORM_SOURCES
 )
 
 if(WIN32)
-    list(APPEND PLATFORM_SOURCES source/platform/WindowsServices.cpp)
+    list(APPEND PLATFORM_SOURCES source/platform/WindowsServices.cpp source/platform/WindowsKeyboard.cpp)
+elseif(UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
+    list(APPEND PLATFORM_SOURCES source/platform/LinuxServices.cpp)
 endif()
 
 # All the tests are in Main.cpp. Optimizing them takes most of the time of a build
@@ -1663,6 +1667,7 @@ elseif(APPLE)
             "-framework Vision" "-framework CoreGraphics" "-framework Foundation")
         message(STATUS "Apple Vision OCR: linking Vision/CoreGraphics/Foundation")
     endif()
+    list(APPEND PLATFORM_LIBS "-framework AppKit")  # MacServices
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 
 elseif(ANDROID)
@@ -1959,6 +1964,9 @@ endif()
 # window's wl_surface). Without them the benchmark falls back to paint times.
 if(ENABLE_BENCHMARK AND WIN32)
     target_link_libraries(speedynote d3d11 dxgi)  # ScreenWatch
+endif()
+if(WIN32)
+    target_link_libraries(speedynote runtimeobject powrprof)  # WindowsKeyboard
 endif()
 if(ENABLE_BENCHMARK AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT OHOS)
     pkg_check_modules(SN_WAYLAND_CLIENT QUIET wayland-client)

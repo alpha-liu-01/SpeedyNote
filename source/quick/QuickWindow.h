@@ -38,6 +38,9 @@ public:
     void showFullScreen();
     void hide();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     class Frame;
 

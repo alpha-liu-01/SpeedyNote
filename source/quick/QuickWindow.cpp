@@ -5,6 +5,7 @@
 #include "QuickWindow.h"
 
 #include "QuickFrames.h"
+#include "../platform/PlatformServices.h"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -14,7 +15,11 @@
 #include <QQuickWindow>
 #include <QRasterWindow>
 
+#include <QTimer>
+
 #include <QtQuick/private/qquickitem_p.h>
+#include <qpa/qplatformwindow.h>
+#include <qpa/qwindowsysteminterface.h>
 
 /// The plain window on Wayland.
 class QuickWindow::Frame final : public QRasterWindow {
@@ -73,6 +78,7 @@ QuickWindow::QuickWindow(QObject* parent)
 {
     QuickFrames::prepareApp();
     m_content = new QQuickWindow;
+    m_content->setFlags(m_content->flags() | PlatformServices::instance().windowFlags());
     QuickFrames::prepareWindow(m_content);
     QuickFrames::of(m_content);
     if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
@@ -80,6 +86,9 @@ QuickWindow::QuickWindow(QObject* parent)
     }
     connect(m_content->contentItem(), &QQuickItem::widthChanged, this, &QuickWindow::fit);
     connect(m_content->contentItem(), &QQuickItem::heightChanged, this, &QuickWindow::fit);
+    if (QGuiApplication::platformName() == QLatin1String("android")) {
+        m_content->installEventFilter(this);
+    }
 }
 
 QuickWindow::~QuickWindow()
@@ -103,6 +112,22 @@ void QuickWindow::setItem(QQuickItem* item, std::function<qreal(const QSizeF&)> 
     m_below = std::move(below);
     item->setParentItem(m_content->contentItem());
     fit();
+}
+
+/// Another density and another size may come in any order (DeX, a window that goes to another display).
+/// Qt works out the size with the density of that moment, and leaves it at that.
+bool QuickWindow::eventFilter(QObject* watched, QEvent* event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    if (event->type() == QEvent::DevicePixelRatioChange) {
+        QTimer::singleShot(0, this, [this] {
+            if (m_content && m_content->handle()) {
+                QWindowSystemInterface::handleGeometryChange(m_content, m_content->handle()->geometry());
+            }
+        });
+    }
+#endif
+    return QObject::eventFilter(watched, event);
 }
 
 void QuickWindow::fit()

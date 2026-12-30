@@ -7,9 +7,13 @@
 #include "../app/Settings.h"
 #include "../platform/PlatformServices.h"
 
+#include <QDebug>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleHints>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+#include <QAccessibilityHints>
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QInputDevice>
 #endif
@@ -39,6 +43,9 @@ void ThemeManager::start()
     connect(&PlatformServices::instance(), &PlatformServices::lookChanged, this, again);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, again);
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged, this, again);
 #endif
     // Some systems say nothing when their accent changes. By then another app was in front.
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
@@ -82,6 +89,9 @@ bool ThemeManager::findDark() const
         if (scheme != Qt::ColorScheme::Unknown) {
             return scheme == Qt::ColorScheme::Dark;
         }
+        if (const std::optional<bool> dark = PlatformServices::instance().isDark()) {
+            return *dark;
+        }
     }
 #endif
     return PlatformServices::isPaletteDark();
@@ -109,7 +119,11 @@ void ThemeManager::refresh()
     if (look() == Look::System) {
         system.clearLook();  // or it would be our own palette that is asked
     }
-    m_dark = findDark();
+    const PlatformServices::Contrast colors = system.contrast();
+    m_contrast = {colors.back, colors.text, colors.accent, colors.accentInk, colors.link};
+    m_strong = findStrong(m_contrast);
+    // The system's colours for strong contrast are dark or light whatever was chosen here
+    m_dark = colors.back.isValid() ? colors.back.lightness() < 128 : findDark();
     m_dense = findDense();
     system.applyLook(m_dark);
 
@@ -119,6 +133,10 @@ void ThemeManager::refresh()
     m_refreshing = false;
     if (different) {
         m_style.reset();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+        qDebug() << "[Theme]" << (m_dark ? "dark" : "light") << (m_strong ? "strong" : "") << "for" << int(look())
+                 << "system" << QGuiApplication::styleHints()->colorScheme() << "accent" << chosenAccent();
+#endif
     }
     if (different || m_told != look()) {
         // Android may have to give up our choice before it says what the system's is
@@ -131,7 +149,7 @@ void ThemeManager::refresh()
 
 ThemeManager::State ThemeManager::state() const
 {
-    return {m_dark, m_dense, chosenAccent(), Settings::get(Option::style)};
+    return {m_dark, m_dense, chosenAccent(), Settings::get(Option::style), m_strong, m_contrast};
 }
 
 // ===== Accent =====
@@ -150,6 +168,9 @@ const Style& ThemeManager::style() const
 {
     if (!m_style) {
         m_style = Style::load(Settings::get(Option::style)).withAccent(chosenAccent());
+        if (m_strong) {
+            m_style = m_style->withContrast(m_contrast);
+        }
     }
     return *m_style;
 }
@@ -177,6 +198,16 @@ bool ThemeManager::findDense()
     }
     return true;
 #endif
+}
+
+bool ThemeManager::findStrong(const Style::Contrast& colors)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    if (QGuiApplication::styleHints()->accessibility()->contrastPreference() == Qt::ContrastPreference::HighContrast) {
+        return true;
+    }
+#endif
+    return colors.back.isValid();
 }
 
 void ThemeManager::tellWindow()

@@ -21,6 +21,7 @@ Flickable {
         if (upright) contentX = Math.max(0, Math.min(contentWidth - width, Math.max(contentX, (i + 1) * step - width), i * step))
         else contentY = Math.max(0, Math.min(contentHeight - height, Math.min(Math.max(contentY, (i + 1) * step - height), i * step)))
     }
+    function askAboutPen() { if (Tools.pen >= 0) asked("pen", Tools.pen * step - (upright ? contentX : contentY)) }
     Connections { target: Tools; function onChanged() { box.show(Tools.pen) } }
     Grid {
         id: all

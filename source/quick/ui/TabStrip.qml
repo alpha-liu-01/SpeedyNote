@@ -48,7 +48,7 @@ ListView {
             color: tab.on ? Theme.tabInk : tab.seen ? Theme.text : Theme.dim
             weight: tab.on && !Theme.joinedTabs ? Theme.marked : Font.Normal
         }
-        TapHandler { onTapped: tab.press(); onLongPressed: tab.lifted = true }
+        TapHandler { onTapped: tab.press(); onLongPressed: { App.tick(); tab.lifted = true } }
         TapHandler { acceptedButtons: Qt.RightButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onTapped: App.askAboutTab(tab.number, tab.mapToItem(null, 0, 0), tab.width) }
         TapHandler { acceptedButtons: Qt.MiddleButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onTapped: App.closeTab(tab.number) }
         PointHandler {

@@ -5,6 +5,7 @@
 #include "QuickTheme.h"
 
 #include "../../app/Settings.h"
+#include "../../platform/PlatformServices.h"
 #include "../../theme/ThemeIcons.h"
 
 #include <QElapsedTimer>
@@ -30,8 +31,13 @@ public:
         const QStringList part = id.split(QLatin1Char('/'));  // number, name, colour, "on"
         const Style& style = ThemeManager::instance().style();
         const int side = wanted.isEmpty() ? 48 : qMin(wanted.width(), 512);
-        QImage icon = ThemeIcons::draw(style.iconFile(part.value(1), part.size() > 3),
-                                       QColor(QLatin1Char('#') + part.value(2)), side);
+        const bool filled = part.size() > 3;
+        const QColor color(QLatin1Char('#') + part.value(2));
+        QImage icon;
+        for (const QString& symbol : style.symbols(part.value(1), filled)) {
+            icon = icon.isNull() ? PlatformServices::instance().symbol(symbol, color, side) : icon;
+        }
+        icon = icon.isNull() ? ThemeIcons::draw(style.iconFile(part.value(1), filled), color, side) : icon;
         if (icon.isNull()) {
             qWarning() << "No icon" << part.value(1);
             icon = QImage(side, side, QImage::Format_ARGB32_Premultiplied);

@@ -215,7 +215,8 @@ void Actions::penTapped(PlatformServices::PenTap what)
         m_app->pickTool(m_app->previousTool());
         break;
     case PlatformServices::PenTap::ShowColors:
-        break;  // the toolbar always shows them
+        emit colorsWanted();
+        break;
     }
 }
 

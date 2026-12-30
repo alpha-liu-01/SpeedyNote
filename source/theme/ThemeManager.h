@@ -37,6 +37,9 @@ public:
     /// Its files have changed.
     void readStyleAgain();
 
+    /// The user has asked the system for strong contrast.
+    bool isStrong() const { return m_strong; }
+
     /// Small things to click on, because there is no touch screen.
     bool isDense() const { return m_dense; }
 
@@ -49,6 +52,7 @@ private:
     void refresh();
     bool findDark() const;
     static bool findDense();
+    static bool findStrong(const Style::Contrast& colors);
     static QColor chosenAccent();
     void tellWindow();
 
@@ -58,11 +62,13 @@ private:
         bool dense = false;
         QColor accent;
         QString style;
+        bool strong = false;
+        Style::Contrast contrast;
 
         bool operator==(const State& o) const
         {
             return dark == o.dark && dense == o.dense && accent == o.accent
-                && style == o.style;
+                && style == o.style && strong == o.strong && contrast == o.contrast;
         }
     };
     State state() const;
@@ -71,6 +77,8 @@ private:
     bool m_refreshing = false;
     bool m_dark = false;
     bool m_dense = false;
+    bool m_strong = false;
+    Style::Contrast m_contrast;  ///< The system's own colours for it, if it has any
     std::optional<Look> m_told;  ///< What the window was told last
     int m_requested = 0;  ///< Qt::ColorScheme, of the system
     State m_last;

@@ -8,6 +8,7 @@
 #include "QuickFrames.h"
 #include "../core/DocumentViewport.h"
 #include "../core/ShortcutManager.h"
+#include "../platform/PlatformServices.h"
 #include "../text/Formula.h"
 #include "../viewport/InputSystem.h"
 
@@ -32,6 +33,7 @@
 #include <QTextList>
 
 #include <QtGui/private/qkeymapper_p.h>
+#include <QtQuick/private/qquickaccessibleattached_p.h>
 #include <QtQuick/private/qquicktextedit_p.h>
 
 #include <algorithm>
@@ -68,6 +70,14 @@ public:
         setProperty("typesOnPage", true);  // QuickInput: fingers move the page here, too
         setProperty("canvas", QVariant::fromValue<QObject*>(editor->m_canvas));  // also if it lies elsewhere
         setObjectName(QStringLiteral("words"));
+#if QT_CONFIG(accessibility)
+        // Also for Windows: its keyboard goes away when what has the focus is nothing to write in
+        if (auto* said = qobject_cast<QQuickAccessibleAttached*>(qmlAttachedPropertiesObject<QQuickAccessibleAttached>(this))) {
+            said->setRole(QAccessible::EditableText);
+            said->set_multiLine(true);
+            said->setName(WordEditor::tr("Text"));
+        }
+#endif
         setTextFormat(QQuickTextEdit::RichText);
         setWrapMode(QQuickTextEdit::WrapAtWordBoundaryOrAnywhere);
         setSelectByMouse(true);
@@ -548,7 +558,18 @@ qreal WordEditor::scaleNow() const
 void WordEditor::settle()
 {
     if (hasFocus()) {
-        QGuiApplication::inputMethod()->commit();
+        finishComposing();
+    }
+}
+
+/// What a keyboard or input method is still putting together becomes text. In Qt for Windows commit()
+/// does nothing, and reset() is what takes it over (6.10); elsewhere reset() throws it away.
+void WordEditor::finishComposing()
+{
+    QInputMethod* method = QGuiApplication::inputMethod();
+    method->commit();
+    if (!m_input->preeditText().isEmpty() && QGuiApplication::platformName() == QLatin1String("windows")) {
+        method->reset();
     }
 }
 
@@ -752,7 +773,7 @@ void WordEditor::restore(const Step& step)
 
 void WordEditor::goTo(QList<Step>& from, QList<Step>& back)
 {
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     if (!m_open || from.isEmpty()) {
         return;
     }
@@ -1293,7 +1314,7 @@ void WordEditor::formula()
     if (m_plain) {
         return;
     }
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     if (m_formula) {
         leaveFormula();
         return;
@@ -1337,7 +1358,7 @@ void WordEditor::insertLatex(const QString& what)
     if (m_plain) {
         return;
     }
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     edit([&] {
         if (!m_formula) {
             beginFormula();
@@ -1412,7 +1433,7 @@ int WordEditor::placeAhead() const
 
 void WordEditor::goToPlace()
 {
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     if (const int at = placeAhead(); at >= 0) {
         edit([&] { select(at, at); }, How::Look);
     }
@@ -1612,7 +1633,7 @@ bool WordEditor::key(QKeyEvent* event)
 
 void WordEditor::newLine()
 {
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     if (m_formula) {
         leaveFormula();
         return;
@@ -1750,7 +1771,7 @@ void WordEditor::changeLook(const std::function<void(TextPiece&)>& change)
     if (m_plain) {
         return;
     }
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     const Open open = openNow();
     if (!hasSelection() && !open.number) {
         TextPiece next = look();
@@ -1900,7 +1921,7 @@ void WordEditor::changeParagraphs(const std::function<void(TextParagraph&, int)>
     if (m_plain) {
         return;
     }
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     const std::optional<TextPiece> next = m_next;
     edit([&] {
         QTextDocument& doc = *m_input->doc();
@@ -2042,7 +2063,7 @@ void WordEditor::insert(const StyledText& given)
     if (given.isNull()) {
         return;
     }
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     if (m_formula) {
         insertLatex(given.toPlain().remove(QLatin1Char('$')).simplified().replace(QLatin1Char('|'), QLatin1String("\\vert ")));
         return;
@@ -2100,7 +2121,7 @@ void WordEditor::showMenu(const QPoint& globalPos)
 void WordEditor::tap(const QPointF& scenePos)
 {
     const QPointF at = m_input->mapFromScene(scenePos);
-    QGuiApplication::inputMethod()->commit();
+    finishComposing();
     if (const QTextBlock box = m_input->doc()->documentLayout()->blockWithMarkerAt(at); box.isValid()) {
         edit([&] {
             TextParagraph p = StyledText::paragraph(box);
@@ -2130,6 +2151,7 @@ void WordEditor::tap(const QPointF& scenePos)
         m_input->setCursorPosition(position);
     }
     QGuiApplication::inputMethod()->show();
+    PlatformServices::instance().showKeyboard();
 }
 
 void WordEditor::hold(const QPointF& scenePos)

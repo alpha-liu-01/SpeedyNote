@@ -65,7 +65,7 @@ Item {
         id: tap
         gesturePolicy: TapHandler.ReleaseWithinBounds
         onTapped: book.open()
-        onLongPressed: { Library.pick(book.path); if (!book.gone && book.picked) book.lifted = true }
+        onLongPressed: { App.tick(); Library.pick(book.path); if (!book.gone && book.picked) book.lifted = true }
     }
     PointHandler { id: held; onActiveChanged: if (!active) book.lifted = false }
     TapHandler { acceptedButtons: Qt.RightButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onTapped: book.ask() }

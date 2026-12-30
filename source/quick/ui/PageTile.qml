@@ -109,7 +109,7 @@ Item {
                 gesturePolicy: TapHandler.ReleaseWithinBounds
                 acceptedModifiers: Qt.NoModifier
                 onTapped: cell.go()
-                onLongPressed: { if (!cell.picked) Pages.pick(cell.number); cell.lifted = Pages.canChange }
+                onLongPressed: { App.tick(); if (!cell.picked) Pages.pick(cell.number); cell.lifted = Pages.canChange }
             }
             TapHandler { acceptedModifiers: Qt.ControlModifier; onTapped: Pages.pick(cell.number) }
             TapHandler { acceptedModifiers: Qt.ShiftModifier; onTapped: Pages.pickUpTo(cell.number) }
