@@ -46,7 +46,10 @@ ScrollModel::ScrollModel(AppState* app, PagesModel* pages, FindModel* find, QObj
     });
     app->follow(&DocumentViewport::linkObjectListMayHaveChanged, this, soon);
     connect(app, &AppState::viewChanged, this, [this] {
+        m_marks.clear();
+        m_bands.clear();
         look();
+        show();
         collect();
     });
     connect(pages, &PagesModel::listChanged, this, [this, soon] {
@@ -99,10 +102,13 @@ void ScrollModel::look()
 void ScrollModel::collect()
 {
     m_soon.stop();
-    m_marks.clear();
-    m_bands.clear();
     const DocumentViewport* view = m_app->isPaged() ? m_app->view() : nullptr;
     const Document* notebook = m_app->notebook();
+    if (view && notebook != m_pages->notebook()) {
+        return;  // the other pane is in use
+    }
+    m_marks.clear();
+    m_bands.clear();
     if (view && notebook) {
         const auto add = [this, view](int page, int kind) {
             if (const qreal at = view->pageTrackFraction(page); at >= 0.0) {

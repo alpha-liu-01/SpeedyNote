@@ -1936,6 +1936,9 @@ if(SN_QUICK)
         source/quick/ui/AppWindowNotebook.cpp
         source/quick/ui/AppWindowSaving.cpp
         source/quick/ui/AppWindowShelf.cpp
+        source/quick/ui/AppWindowPanes.cpp
+        source/quick/ui/Pane.cpp
+        source/quick/ui/Pane.h
         source/quick/ui/FindModel.cpp
         source/quick/ui/FindModel.h
         source/quick/ui/FormFactor.cpp

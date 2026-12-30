@@ -81,6 +81,7 @@ public:
     void endLending(bool back);
     /// Pasted here instead of there
     void pasted();
+    bool isLending() const { return m_lentTo; }
 
     // ===== Actions only the window can do =====
 

@@ -321,7 +321,8 @@ public:
     quint64 removals() const { return m_store.removals(); }
 
     /// Report a viewport's size in device pixels (drives the detail budget).
-    void setViewportSize(quintptr requester, const QSize& devicePixels);
+    /// @p shown: right now, and not in a tab behind others
+    void setViewportSize(quintptr requester, const QSize& devicePixels, bool shown = true);
     void removeViewport(quintptr requester);
 
     /// Zoom settled / style changed: drop this viewport's queued requests and
@@ -384,7 +385,11 @@ private:
 
     PdfTileStore m_store;
     std::unique_ptr<PdfTileWorker> m_worker;
-    QHash<quintptr, QSize> m_viewports;
+    struct Viewport {
+        QSize size;
+        bool shown = true;
+    };
+    QHash<quintptr, Viewport> m_viewports;
     QHash<QString, quint32> m_pdfEpochs;  ///< bumped by dropPdf(); stale results are discarded
     /// Page sizes read by the workers, per PDF path: block index -> sizes
     /// (an empty size marks an unreadable page), and the page count (-1 until

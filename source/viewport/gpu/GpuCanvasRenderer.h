@@ -62,7 +62,8 @@ class LinkObject;
 
 class GpuCanvasRenderer final : public CanvasRenderer {
 public:
-    ~GpuCanvasRenderer() override { stopJobs(); }
+    GpuCanvasRenderer();
+    ~GpuCanvasRenderer() override;
 
     /// Allow work in the background. @p wake is called when some is done and a
     /// frame would show it, from another thread, until this is destroyed or
@@ -124,6 +125,7 @@ public:
     qint64 patternBytes() const { return m_patterns.bytes(); }
     qint64 pdfBytes() const { return m_pdf.bytes(); }
     qint64 pictureBytes() const { return m_pictures.bytes(); }
+    qint64 textureBytes() const { return m_textures.bytes(); }
     qint64 imageBytes() const
     {
         return m_textures.bytes() + m_pdf.bytes() + m_pictures.bytes()
@@ -489,6 +491,9 @@ private:
     qint64 m_inkVertices = 0;
 
     // ----- Content caches -----
+    /// The limits are for all canvases of the app together: what this one may have of @p limit
+    /// now. With two panes, each can count on half of it, and has more while the other needs less.
+    qint64 roomIn(qint64 limit, qint64 (GpuCanvasRenderer::*held)() const) const;
     /// Two or three screens of content; what is on screen is never evicted.
     qint64 m_inkBudget = 64ll << 20;
     FrameCache<quint64, LayerInk> m_ink;     ///< By VectorLayer::instance()

@@ -425,6 +425,19 @@ void QuickTools::takeUpPen()
     }
 }
 
+void QuickTools::carry(View* from, View* to)
+{
+    // What was taken for the selection there isn't wanted here
+    const ToolType tool = m_back && m_backIn == from ? *m_back : from->currentTool();
+    if (from->toolChoice() && to->toolChoice()) {
+        to->toolChoice()->take(*from->toolChoice());
+    }
+    if (to->currentTool() != tool) {
+        to->setCurrentTool(tool);
+    }
+    to->setStraightLineMode(from->straightLineMode());
+}
+
 void QuickTools::changePen(int index, const QString& what, const QVariant& value)
 {
     const QList<FavoriteTool>& all = ToolState::instance().favorites();

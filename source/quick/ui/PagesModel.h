@@ -57,6 +57,8 @@ public:
     int count() const { return int(m_pages.size()); }
     qreal tallest() const { return m_tallest; }
     bool canChange() const;
+    /// Null for a canvas
+    const Document* notebook() const;
 
     // ===== Choosing. Numbers are from 1, as people count =====
 
@@ -85,6 +87,8 @@ public:
     Q_INVOKABLE void drag(int number, int after);
     /// @p target: an id from targets(). @p after: that many of its pages, -1: at the end
     Q_INVOKABLE void copyTo(const QString& target, int after);
+    /// Dragged there; as drag() if this one isn't among those that are chosen
+    Q_INVOKABLE void dragTo(int number, const QString& target, int after);
     /// As a PDF
     Q_INVOKABLE void give();
 
@@ -128,6 +132,7 @@ private:
     void takeChanges();
     /// Chosen, or the one in use. In order.
     QList<int> targetPages() const;
+    void copy(const QList<int>& pages, const QString& target, int after);
     QString named(const QList<int>& pages) const;
     void goTo(int index);
     void emitFor(const QString& page, const QList<int>& roles = {});
@@ -152,4 +157,5 @@ private:
     int m_look = 0;                  ///< Of all of them
     QSet<QString> m_changed;         ///< Since the last time
     QTimer m_takeChanges;
+    QTimer m_useSoon;                 ///< Another notebook is in use, the pen is still writing
 };

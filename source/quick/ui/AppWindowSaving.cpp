@@ -36,6 +36,8 @@
 #include <QThread>
 #include <QtConcurrent>
 
+#include <algorithm>
+
 namespace {
 
 /// Most copies for 1.x are made in this time. Longer ones are shown, and can be stopped.
@@ -53,7 +55,7 @@ void AppWindow::keepPositions()
 {
     for (const Open& open : m_open) {
         if (open.notebook) {
-            Notebooks::keepPosition(*open.notebook, open.canvas->viewport());
+            keepPosition(open.notebook);
         }
     }
 }
@@ -185,13 +187,17 @@ void AppWindow::closeAll(std::function<void()> then)
 
 void AppWindow::closeNext(size_t index, std::shared_ptr<QSet<Document*>> lost, std::function<void()> then)
 {
-    while (index < m_open.size() && !m_open[index].notebook) {
+    // Each notebook once, whatever the number of its tabs
+    const auto done = [this](size_t i) {
+        return !m_open[i].notebook || std::any_of(m_open.cbegin(), m_open.cbegin() + long(i), [&](const Open& o) { return o.notebook == m_open[i].notebook; });
+    };
+    while (index < m_open.size() && done(index)) {
         ++index;
     }
     if (index < m_open.size()) {
         const Open& open = m_open[index];
-        open.canvas->viewport().commitInlineTextEdit();
-        Notebooks::keepPosition(*open.notebook, open.canvas->viewport());
+        commitWords(open.notebook);
+        keepPosition(open.notebook);
         saveFirst(open.notebook, [this, index, lost, then, notebook = open.notebook](bool without) {
             if (without) {
                 lost->insert(notebook);
@@ -278,9 +284,8 @@ void AppWindow::saveAs(Document* notebook, const QString& path, std::function<vo
     if (path.isEmpty() || indexOf(notebook) < 0) {
         return;
     }
-    DocumentViewport& view = m_open[size_t(indexOf(notebook))].canvas->viewport();
-    view.commitInlineTextEdit();
-    Notebooks::notePosition(*notebook, view);
+    commitWords(notebook);
+    Notebooks::notePosition(*notebook, m_open[size_t(indexOf(notebook))].canvas->viewport());
     const QString nameBefore = notebook->name;
     notebook->name = QFileInfo(path).completeBaseName();
     if (m_documents->saveDocumentAs(notebook, path)) {

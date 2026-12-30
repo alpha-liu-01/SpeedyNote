@@ -6,6 +6,7 @@ Column {
     id: list
     property string of: ""              // a pinned one; empty: the one that is open
     property var card: ({})
+    property var cards: App.cards       // of its pane
     property bool live: false           // it can be changed here
     property int adding: -1             // a new note is written there
     property int letters: Theme.normal
@@ -23,7 +24,7 @@ Column {
             required property int index
             readonly property var thing: list.things[index] || ({ kind: "note", text: "", index: -1 })
             readonly property bool isNote: thing.kind === "note" && thing.gone !== true
-            readonly property bool writes: list.live && Cards.writing === index
+            readonly property bool writes: list.live && list.cards.writing === index
             readonly property bool asks: list.live && !App.readOnly && thing.index >= 0 && (list.things.length > 1 || !isNote)
             readonly property Item words: note
             objectName: "thing" + index
@@ -33,9 +34,9 @@ Column {
                 if (writes) return
                 if (isNote) {
                     const at = Qt.point(p.x - note.x, p.y - note.y)
-                    if (Cards.touch(list.of, thing.index, note, at)) return
-                    if (list.live) Cards.write(index, note, at); else list.opened()
-                } else if (thing.kind === "link" || thing.kind === "place") Cards.go(list.of, thing.index)
+                    if (list.cards.touch(list.of, thing.index, note, at)) return
+                    if (list.live) list.cards.write(index, note, at); else list.opened()
+                } else if (thing.kind === "link" || thing.kind === "place") list.cards.go(list.of, thing.index)
                 else if (!list.live) list.opened()
             }
             Label { id: title; visible: line.isNote && !!line.thing.title; width: note.width; elide: Text.ElideRight; text: line.thing.title || ""; size: Theme.small; weight: Theme.strong; color: Theme.dim }
@@ -58,7 +59,7 @@ Column {
             }
             Reach { width: note.width; anchors.fill: undefined; height: parent.height; visible: !line.writes; corner: 6
                 available: !line.writes && line.thing.gone !== true && line.thing.kind !== "other"; says: line.isNote ? qsTr("Note: %1").arg(note.text) : name.text
-                onPressed: line.isNote && list.live ? Cards.write(line.index, note, Qt.point(-1, -1)) : line.isNote ? list.opened() : line.tapAt(Qt.point(0, 0)) }
+                onPressed: line.isNote && list.live ? list.cards.write(line.index, note, Qt.point(-1, -1)) : line.isNote ? list.opened() : line.tapAt(Qt.point(0, 0)) }
             TapHandler { enabled: !line.writes; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: point => line.tapAt(point.position) }
             IconButton { id: more; objectName: "thingMore"; visible: line.asks; icon: "more"; says: qsTr("More"); size: 44; tint: Theme.dim; x: line.width - 40; onClicked: list.asked(line.index, more) }
         }

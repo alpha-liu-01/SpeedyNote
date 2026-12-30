@@ -880,7 +880,8 @@ void GpuCanvasRenderer::preparePicturesAhead(const CanvasScene& scene)
         return;
     }
     const qreal scale = scene.zoom * scene.devicePixelRatio;
-    const qint64 budget = m_pictureBudget * 3 / 4;
+    const qint64 room = roomIn(m_pictureBudget, &GpuCanvasRenderer::pictureBytes);
+    const qint64 budget = room * 3 / 4;
     m_uploadRoom = std::min(m_uploadRoom, kAheadPerFrame);
     /// False once the budget is full
     const auto prepare = [&](const Page& page) {
@@ -905,7 +906,7 @@ void GpuCanvasRenderer::preparePicturesAhead(const CanvasScene& scene)
                     continue;
                 }
                 const PictureLevel& whole = request.levels.whole;
-                m_pictures.trim(m_pictureBudget - bytesOf(whole.pixels()), [](Picture&) {});
+                m_pictures.trim(room - bytesOf(whole.pixels()), [](Picture&) {});
             }
             preparePicture(request);
         }

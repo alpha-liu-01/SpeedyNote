@@ -44,7 +44,7 @@ bool takesInput(const QQuickItem* item)
 }
 
 /// The topmost of @p item and what is in it that takes input, or is a canvas.
-bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, QQuickItem*& found)
+bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, bool finger, QQuickItem*& found)
 {
     // What is disabled slides away, or something lies over it
     if (!item->isVisible() || !item->isEnabled() || item->opacity() <= 0.0) {
@@ -53,6 +53,9 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, QQuickItem*& fo
     if (pen && item->property("letsPenThrough").toBool()) {
         return false;  // scroll bars lie on the page
     }
+    if (!finger && item->property("onlyForFingers").toBool()) {
+        return false;
+    }
     const bool inside = item->contains(item->mapFromScene(scenePos));
     if (!inside && item->clip()) {
         return false;
@@ -60,7 +63,7 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, QQuickItem*& fo
     const QList<QQuickItem*> children = QQuickItemPrivate::get(item)->paintOrderChildItems();
     int i = int(children.size()) - 1;
     for (; i >= 0 && children.at(i)->z() >= 0; --i) {
-        if (lookAt(children.at(i), scenePos, pen, found)) {
+        if (lookAt(children.at(i), scenePos, pen, finger, found)) {
             return true;
         }
     }
@@ -71,7 +74,7 @@ bool lookAt(QQuickItem* item, const QPointF& scenePos, bool pen, QQuickItem*& fo
         }
     }
     for (; i >= 0; --i) {
-        if (lookAt(children.at(i), scenePos, pen, found)) {
+        if (lookAt(children.at(i), scenePos, pen, finger, found)) {
             return true;
         }
     }
@@ -112,6 +115,9 @@ QuickInput::QuickInput(QQuickWindow* window)
         if (!m_tap.good || !m_tap.canvas || m_tap.item) {
             return;
         }
+        if (m_tap.canvas->isAside()) {
+            press(*m_tap.canvas);
+        }
         if (m_tap.onText && m_tap.canvas->isTyping()) {
             m_tap.good = false;
             m_tap.canvas->words().hold(m_tap.at);
@@ -137,6 +143,9 @@ void QuickInput::lookAtTap(const QTouchEvent& event)
     if (m_tap.good && event.type() == QEvent::TouchEnd) {
         m_tap.good = false;
         const QPointer<CanvasItem> canvas = m_tap.onlyHold ? nullptr : m_tap.canvas;
+        if (canvas && canvas->isAside()) {
+            press(*canvas);
+        }
         if (m_tap.item) {
             QMetaObject::invokeMethod(m_tap.item, "tapAt", Q_ARG(QVariant, m_tap.item->mapFromScene(m_tap.at)));
         } else if (canvas && m_tap.onText && canvas->isTyping()) {
@@ -150,16 +159,16 @@ void QuickInput::lookAtTap(const QTouchEvent& event)
     }
 }
 
-QQuickItem* QuickInput::itemAt(const QPointF& scenePos, bool pen) const
+QQuickItem* QuickInput::itemAt(const QPointF& scenePos, bool pen, bool finger) const
 {
     QQuickItem* found = nullptr;
-    lookAt(m_window->contentItem(), scenePos, pen, found);
+    lookAt(m_window->contentItem(), scenePos, pen, finger, found);
     return found;
 }
 
-CanvasItem* QuickInput::canvasAt(const QPointF& scenePos, bool pen) const
+CanvasItem* QuickInput::canvasAt(const QPointF& scenePos, bool pen, bool finger) const
 {
-    return qobject_cast<CanvasItem*>(itemAt(scenePos, pen));
+    return qobject_cast<CanvasItem*>(itemAt(scenePos, pen, finger));
 }
 
 /// The one that text is being written on right there, or that a card lies on. Fingers move the
@@ -167,7 +176,7 @@ CanvasItem* QuickInput::canvasAt(const QPointF& scenePos, bool pen) const
 /// move the card itself with; what can be tapped has a function tapAt(point).
 CanvasItem* QuickInput::canvasWithInputAt(const QPointF& scenePos, QQuickItem** tapped) const
 {
-    QQuickItem* const item = itemAt(scenePos);
+    QQuickItem* const item = itemAt(scenePos, false, true);
     if (item && item->property("typesOnPage").toBool()) {
         for (QQuickItem* in = item->parentItem(); in; in = in->parentItem()) {
             if (auto* canvas = qobject_cast<CanvasItem*>(in)) {
@@ -519,7 +528,7 @@ bool QuickInput::touch(QTouchEvent* event)
     const QList<QEventPoint>& points = event->points();
     for (const QEventPoint& point : points) {
         if (point.state() == QEventPoint::Pressed || !m_fingers.contains(point.id())) {
-            CanvasItem* canvas = canvasAt(point.position());
+            CanvasItem* canvas = canvasAt(point.position(), false, true);
             QQuickItem* onPage = nullptr;
             CanvasItem* const typing = canvas ? nullptr : canvasWithInputAt(point.position(), &onPage);
             canvas = canvas ? canvas : typing;
@@ -578,11 +587,14 @@ bool QuickInput::touch(QTouchEvent* event)
             return f.canvas != canvas;
         }));
         if (begins) {
-            press(*canvas);
+            canvas->isAside() ? emit canvas->touchedAside() : press(*canvas);
         }
         canvas->viewport().touch(frame);
         // Bars and menus go out of the way, as for the pen
         const bool grabs = canvas->viewport().isFingerGrabbing();
+        if (grabs && canvas->isAside()) {
+            press(*canvas);
+        }
         if (grabs != (m_grabs == canvas)) {
             m_grabs = grabs ? canvas : nullptr;
             if (!m_pen && !m_mouse) {

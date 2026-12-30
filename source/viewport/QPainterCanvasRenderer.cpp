@@ -210,33 +210,13 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
     //    pageSize * zoom * dpr physical pixels with devicePixelRatio
     //    zoom * dpr, so Qt handles the coordinate mapping.
     m_painter.setRenderHint(QPainter::Antialiasing, true);
-    const qreal dpr = scene.devicePixelRatio;
 
     for (int layerIdx = 0; layerIdx < page->layerCount(); ++layerIdx) {
         VectorLayer* layer = page->layer(layerIdx);
         bool layerIsVisible = layer && layer->visible;
 
         if (layerIsVisible) {
-            // When we won't draw from the capped pixmap this paint, free it
-            // outright - holding a 4096^2 pixmap per layer per page burns
-            // ~67 MB without serving any frame.
-            if (sc.tier != VectorLayer::RenderTier::Capped &&
-                layer->hasStrokeCacheAllocated()) {
-                layer->releaseStrokeCache();
-            }
-
-            // Lasso-selected strokes are drawn by the selection overlay, so
-            // the source layer leaves them out (CR-2B-7). The tiered excluder
-            // keeps the high-zoom path under viewport clipping. Both manage
-            // their own painter save/restore.
-            if (layerIdx == sc.lassoLayer) {
-                layer->renderExcludingTiered(m_painter, scene.lassoExcludedIds,
-                                             pageSize, zoom, dpr,
-                                             sc.tier, sc.focusRect);
-            } else {
-                layer->renderTiered(m_painter, pageSize, zoom, dpr,
-                                    sc.tier, sc.focusRect);
-            }
+            drawStrokes(scene, sc, layer, layerIdx == sc.lassoLayer);
         }
 
         // Objects with affinity K are tied to Layer K+1 (O3.5.8)
@@ -390,23 +370,43 @@ void QPainterCanvasRenderer::drawTileLayer(const CanvasScene& scene, const Scene
     VectorLayer* layer = tile->layer(layerIdx);
     if (!layer || !layer->visible) return;
 
-    const QSizeF tileSize = tile->size;
+    drawStrokes(scene, sc, layer, !scene.lassoExcludedIds.isEmpty() && layerIdx == scene.edgeless.lassoLayer);
+}
 
+/// The strokes of a layer, from its cache where that is quicker.
+void QPainterCanvasRenderer::drawStrokes(const CanvasScene& scene, const SceneContainer& sc, VectorLayer* layer,
+                                         bool isLassoSource)
+{
+    const QSizeF size = sc.container.content->size;
+    const qreal zoom = scene.zoom;
+    const qreal dpr = scene.devicePixelRatio;
+
+    // A layer has one cache. If two views with different zooms took turns with it, each
+    // stroke would paint all of it twice. So the view that hasn't got it paints small parts
+    // without one, and leaves it to the other.
+    if (scene.severalViews && scene.partial && !isLassoSource
+        && !layer->hasCacheFor(sc.tier, zoom, dpr, sc.focusRect)) {
+        const QRectF part = m_painter.transform().inverted().mapRect(QRectF(scene.dirtyRect));
+        const qreal pixel = 2 / zoom;
+        m_painter.save();  // it leaves its brush behind
+        layer->renderDirectClipped(m_painter, part.adjusted(-pixel, -pixel, pixel, pixel));
+        m_painter.restore();
+        return;
+    }
+
+    // When we won't draw from the capped pixmap this paint, free it outright: holding
+    // a 4096^2 pixmap per layer per page burns ~67 MB without serving any frame.
     if (sc.tier != VectorLayer::RenderTier::Capped && layer->hasStrokeCacheAllocated()) {
         layer->releaseStrokeCache();
     }
 
-    // Lasso-selected strokes are excluded on the active layer (CR-2B-7),
-    // through the tiered excluder so the high-zoom path keeps the focus rect.
-    const bool isLassoSourceLayer =
-        !scene.lassoExcludedIds.isEmpty() && layerIdx == scene.edgeless.lassoLayer;
-    if (isLassoSourceLayer) {
-        layer->renderExcludingTiered(m_painter, scene.lassoExcludedIds,
-                                     tileSize, scene.zoom, scene.devicePixelRatio,
-                                     sc.tier, sc.focusRect);
+    // Lasso-selected strokes are drawn by the selection overlay, so the source layer
+    // leaves them out (CR-2B-7). The tiered excluder keeps the high-zoom path under
+    // viewport clipping. Both manage their own painter save/restore.
+    if (isLassoSource) {
+        layer->renderExcludingTiered(m_painter, scene.lassoExcludedIds, size, zoom, dpr, sc.tier, sc.focusRect);
     } else {
-        layer->renderTiered(m_painter, tileSize, scene.zoom, scene.devicePixelRatio,
-                            sc.tier, sc.focusRect);
+        layer->renderTiered(m_painter, size, zoom, dpr, sc.tier, sc.focusRect);
     }
 }
 

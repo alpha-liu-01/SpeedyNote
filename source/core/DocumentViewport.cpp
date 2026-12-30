@@ -2300,12 +2300,12 @@ int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outL
     return after ? page + 1 : page;
 }
 
-/// The PDF tile budget scales with the largest viewport (Q2.2).
+/// The PDF tile budget scales with what is seen of pages at once (Q2.2).
 void DocumentViewport::tellTileCacheSize()
 {
     const qreal dpr = devicePixelRatioF();
     PdfTileCache::instance().setViewportSize(
-        pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
+        pdfRequesterId(), QSize(qRound(width() * dpr), qRound(height() * dpr)), isVisible());
 }
 
 /// Centre what is narrower than the view, so that toggling a sidebar twice brings the
@@ -2842,6 +2842,7 @@ void DocumentViewport::hidden()
     if (m_surface) {
         m_surface->renderer().trimToView();
     }
+    tellTileCacheSize();
 }
 
 void DocumentViewport::shown()
@@ -2855,6 +2856,7 @@ void DocumentViewport::shown()
     // that can crash Qt's touch event processing. Reject all touch events
     // for a brief period to let the system stabilize.
     m_input.startTouchCooldown();
+    tellTileCacheSize();
     
     // BUG FIX: For edgeless documents with saved position, set pan offset NOW
     // before the first paint.

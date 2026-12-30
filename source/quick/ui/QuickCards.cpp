@@ -7,6 +7,7 @@
 #include "AppWindow.h"
 #include "FormFactor.h"
 #include "NoteText.h"
+#include "Pane.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
 #include "../WordEditor.h"
@@ -52,9 +53,10 @@ QString oneLine(const QString& text) { return text.simplified(); }
 
 } // namespace
 
-QuickCards::QuickCards(AppWindow* window, AppState* app, FormFactor* form, Talk* talk, QObject* parent)
+QuickCards::QuickCards(AppWindow* window, Pane* pane, AppState* app, FormFactor* form, Talk* talk, QObject* parent)
     : QObject(parent)
     , m_window(window)
+    , m_pane(pane)
     , m_app(app)
     , m_form(form)
     , m_talk(talk)
@@ -136,9 +138,15 @@ void QuickCards::add(CanvasItem* canvas)
     });
 }
 
+void QuickCards::remove(CanvasItem* canvas)
+{
+    canvas->taps = {};
+    disconnect(canvas, nullptr, this, nullptr);
+}
+
 void QuickCards::useView()
 {
-    CanvasItem* const canvas = m_window->canvas();
+    CanvasItem* const canvas = m_pane->canvas();
     if (canvas == m_canvas && canvas) {
         return;
     }
@@ -164,9 +172,9 @@ void QuickCards::useView()
     emit moved();
 }
 
-void QuickCards::leave(const Document* left)
+void QuickCards::leave(const CanvasItem* left)
 {
-    if (left && notebook() == left) {
+    if (left && m_canvas == left) {
         close();
         stopWaiting();
         disconnect(m_following);

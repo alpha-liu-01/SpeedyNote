@@ -7,7 +7,9 @@ Item {
     id: pin
     required property var modelData
     property Item area                  // of the canvas
-    property Item onPage: Cards.canvas  // see QuickInput
+    required property var cards         // of its pane
+    property int side: 0
+    property Item onPage: cards.canvas  // see QuickInput
     readonly property var card: modelData.card
     readonly property bool folded: modelData.folded === true
     readonly property int highest: 340
@@ -17,12 +19,12 @@ Item {
     property real dy: 0
     objectName: "pinned"
     x: modelData.x + dx; y: modelData.y + dy; z: dx !== 0 || dy !== 0 ? 1 : 0
-    width: Cards.cardWidth; height: folded ? 38 : Math.min(highest, whole)
-    opacity: Cards.open && Cards.card.id === modelData.id ? 0 : 1
-    function tell() { if (things.item) Cards.setHeight(modelData.id, Math.min(highest, whole)) }
+    width: cards.cardWidth; height: folded ? 38 : Math.min(highest, whole)
+    opacity: cards.open && cards.card.id === modelData.id ? 0 : 1
+    function tell() { if (things.item) cards.setHeight(modelData.id, Math.min(highest, whole)) }
     onWholeChanged: tell()
     Component.onCompleted: tell()
-    function tapAt(p) { const at = mapToItem(area, 0, 0), to = mapToItem(area, width, height); Cards.openPinned(modelData.id, Qt.rect(at.x, at.y, to.x - at.x, to.y - at.y)) }
+    function tapAt(p) { const at = mapToItem(area, 0, 0), to = mapToItem(area, width, height); App.side = pin.side; cards.openPinned(modelData.id, Qt.rect(at.x, at.y, to.x - at.x, to.y - at.y)) }
 
     Rectangle { anchors.fill: parent; radius: Math.min(12, Theme.radius); color: Theme.surface; border { width: 1; color: Theme.outline } }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: pin.tapAt(Qt.point(0, 0)) }
@@ -43,7 +45,7 @@ Item {
             active: !pin.folded || pin.modelData.measured
             x: 12; y: head.visible ? head.y + head.height + 4 : 8; width: pin.width - 24
             onLoaded: pin.tell()
-            sourceComponent: CardThings { of: pin.modelData.id; card: pin.card; letters: 13; onOpened: pin.tapAt(Qt.point(0, 0)) }
+            sourceComponent: CardThings { cards: pin.cards; of: pin.modelData.id; card: pin.card; letters: 13; onOpened: pin.tapAt(Qt.point(0, 0)) }
         }
         Rectangle {                     // there is more
             visible: parent.clip; width: parent.width - 2; x: 1; height: 28; y: parent.height - height
@@ -59,8 +61,8 @@ Item {
         DragHandler {
             property point last
             target: null; dragThreshold: 6
-            onTranslationChanged: if (active) { last = Qt.point(activeTranslation.x, activeTranslation.y); pin.dx = last.x / Cards.zoom; pin.dy = last.y / Cards.zoom }
-            onActiveChanged: if (!active && (pin.dx !== 0 || pin.dy !== 0)) { Cards.movePinned(pin.modelData.id, last.x, last.y); pin.dx = 0; pin.dy = 0 }
+            onTranslationChanged: if (active) { last = Qt.point(activeTranslation.x, activeTranslation.y); pin.dx = last.x / cards.zoom; pin.dy = last.y / cards.zoom }
+            onActiveChanged: if (!active && (pin.dx !== 0 || pin.dy !== 0)) { cards.movePinned(pin.modelData.id, last.x, last.y); pin.dx = 0; pin.dy = 0 }
         }
     }
 }

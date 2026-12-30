@@ -39,6 +39,7 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     scene.viewportRect = rect();
     scene.dirtyRect = dirtyRect;
     scene.zoom = m_camera.zoom();
+    scene.severalViews = m_session && m_session->hasSeveralViews();
     scene.pan = m_camera.pan();
     scene.devicePixelRatio = devicePixelRatioF();
     scene.backgroundColor = m_backgroundColor;

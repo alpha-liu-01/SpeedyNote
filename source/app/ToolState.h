@@ -163,6 +163,9 @@ public:
     QColor color(Kit kit) const;
     ToolState::Width width(Kit kit) const;
 
+    /// The same as another view has.
+    void take(const ToolChoice& other);
+
     /// The view is in use now, so new views start with this.
     void makeLast() const;
 

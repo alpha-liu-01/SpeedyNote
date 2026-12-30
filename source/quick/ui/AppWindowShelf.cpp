@@ -32,13 +32,17 @@ constexpr int kWaitForSyncMs = 1000;
 
 int AppWindow::indexOfPath(const QString& path) const
 {
+    int found = -1;
     for (size_t i = 0; i < m_open.size(); ++i) {
         const Open& open = m_open[i];
         if (QFileInfo(open.notebook ? m_documents->documentPath(open.notebook) : open.path) == QFileInfo(path)) {
-            return int(i);
+            if (open.notebook) {
+                return indexOf(open.notebook);  // of two tabs, the other may be only a name so far
+            }
+            found = found < 0 ? int(i) : found;
         }
     }
-    return -1;
+    return found;
 }
 
 bool AppWindow::isLoaded(const QString& path) const
@@ -55,7 +59,7 @@ void AppWindow::saveTabs(const QStringList& paths, std::function<void()> then)
         if (!notebook || notebook->isReadOnly()) {
             continue;
         }
-        m_open[size_t(index)].canvas->viewport().commitInlineTextEdit();
+        commitWords(notebook);
         notebook->finishSaving();
         if (m_documents->hasUnsavedChanges(notebook) && !m_documents->saveInPlace(notebook)) {
             if (!waitsForCopy(notebook, [this, paths, then] { saveTabs(paths, then); }) && !m_documents->wasSaveCancelled()) {
@@ -71,16 +75,16 @@ void AppWindow::saveTabs(const QStringList& paths, std::function<void()> then)
 void AppWindow::closeTabs(const QStringList& paths, std::function<void()> then)
 {
     for (const QString& path : paths) {
-        const int index = indexOfPath(path);
+        int index = indexOfPath(path);
+        while (index >= 0 && !m_open[size_t(index)].notebook) {
+            closeTab(index);
+            index = indexOfPath(path);
+        }
         if (index < 0) {
             continue;
         }
         Document* notebook = m_open[size_t(index)].notebook;
-        if (!notebook) {
-            closeTab(index);
-            continue;
-        }
-        m_open[size_t(index)].canvas->viewport().commitInlineTextEdit();
+        commitWords(notebook);
         saveFirst(notebook, [this, notebook, paths, then](bool lost) {
             if (lost) {
                 m_documents->discardChanges(notebook);
@@ -101,16 +105,17 @@ void AppWindow::parkTabs(const QStringList& paths, std::function<void()> then)
             continue;
         }
         Document* notebook = m_open[size_t(index)].notebook;
-        Notebooks::keepPosition(*notebook, m_open[size_t(index)].canvas->viewport());
+        commitWords(notebook);
+        keepPosition(notebook);
         saveFirst(notebook, [this, notebook, path, paths, then](bool) {
-            if (const int at = indexOf(notebook); at >= 0) {
-                if (at == m_current && m_atNotebook) {
+            const QString name = notebook->displayName();
+            for (Open* open : viewsOf(notebook)) {
+                if ((open->shown || open == current()) && m_atNotebook) {
                     showLauncher();
                 }
-                Open& open = m_open[size_t(at)];
-                open.name = notebook->displayName();
-                open.path = path;
-                release(open);
+                open->name = name;
+                open->path = path;
+                release(*open);
             }
             parkTabs(paths, then);
         });
@@ -125,12 +130,14 @@ bool AppWindow::aboutToMove(const QString& path)
     if (index < 0 || !m_open[size_t(index)].notebook) {
         return true;
     }
-    const Open& open = m_open[size_t(index)];
-    open.canvas->viewport().cancelPdfTileRequests();
+    Document* notebook = m_open[size_t(index)].notebook;
+    for (const Open* open : viewsOf(notebook)) {
+        open->canvas->viewport().cancelPdfTileRequests();
+    }
     m_find->search().stop();
-    m_cards->close();  // what is being written goes to its file
-    m_pages->leave(open.notebook);
-    return m_documents->aboutToMove(open.notebook);
+    cardsInUse()->close();  // what is being written goes to its file
+    m_pages->leave(notebook);
+    return m_documents->aboutToMove(notebook);
 }
 
 void AppWindow::hasMoved(const QString& path, const QString& to, const QHash<QString, QString>& pdfs)
@@ -139,13 +146,15 @@ void AppWindow::hasMoved(const QString& path, const QString& to, const QHash<QSt
     if (index < 0 || !m_open[size_t(index)].notebook) {
         return;
     }
-    const Open& open = m_open[size_t(index)];
+    Document* notebook = m_open[size_t(index)].notebook;
     if (path == to) {
-        open.notebook->pdfsMoved({});  // opens them again
+        notebook->pdfsMoved({});  // opens them again
     } else {
-        m_documents->moved(open.notebook, to, pdfs);
+        m_documents->moved(notebook, to, pdfs);
     }
-    open.canvas->viewport().update();
+    for (const Open* open : viewsOf(notebook)) {
+        open->canvas->viewport().update();
+    }
     m_pages->useNotebook();
     keepSession();
     emit tabsChanged();

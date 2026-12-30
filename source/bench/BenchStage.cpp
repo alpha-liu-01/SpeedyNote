@@ -176,6 +176,18 @@ public:
         waitFor(window());
     }
     void hide() override { m_app.window().hide(); }
+    DocumentViewport* split() override
+    {
+        DocumentViewport* const first = m_app.state().view();
+        m_app.newNotebook(false);
+        DocumentViewport* const second = m_app.state().view();
+        m_app.openBeside(m_app.tab());
+        m_app.setSide(0);
+        if (m_app.state().view() != first) {
+            m_app.setTab(0);
+        }
+        return m_app.isSplit() && m_app.state().view() == first ? second : nullptr;
+    }
     void onFrame(std::function<void()> call) override
     {
         QuickFrames::of(m_app.window().content())->onFrame = std::move(call);

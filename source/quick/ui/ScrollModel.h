@@ -1,8 +1,10 @@
 #pragma once
 
 // ============================================================================
-// ScrollModel - `Scroll` in QML: where the view is among the pages (beta1 3.3)
+// ScrollModel - `App.panes[n].scroll` in QML: where the view is among the pages (beta1 3.3)
 // ============================================================================
+// For one pane. While the other one is in use with another notebook, marks stay as they were.
+//
 // Two bars: along the pages, which go down or sideways, and across them. On the first one
 // there are marks: matches of the search, bookmarks, notes and links; and a band for each
 // PDF if there are several.

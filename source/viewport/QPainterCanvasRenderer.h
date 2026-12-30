@@ -34,6 +34,7 @@ private:
     void drawEdgeless(const CanvasScene& scene);
     void drawEdgelessObjects(const CanvasScene& scene, int affinity);
     void drawTileLayer(const CanvasScene& scene, const SceneContainer& sc, int layerIdx);
+    void drawStrokes(const CanvasScene& scene, const SceneContainer& sc, VectorLayer* layer, bool isLassoSource);
     void fillBackgroundAround(const QRectF& coveredLogical);
 
     QPainter m_painter;

@@ -4,6 +4,8 @@ import SpeedyNote 1.0
 // The page has the whole window: pens at the edge, small buttons in the corners. Also for phones held sideways.
 Item {
     id: root
+    required property Item room         // of the panes
+    readonly property bool signed: App.split && App.paneLook === "A"
     readonly property bool atLeft: Form.side === "left"
     readonly property bool low: Form.low
     readonly property int upper: Form.insetTop + 8
@@ -69,7 +71,7 @@ Item {
         }
     }
 
-    NameSign { x: 12 + Form.insetLeft; y: root.upper; most: root.width - 24 - Form.insetLeft - Form.insetRight - corner.width - 12; z: 1 }
+    NameSign { x: 12 + Form.insetLeft; y: root.upper; first: root.signed; most: (root.signed && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - corner.width - 12) - Form.insetLeft; z: 1 }
     TabsMenu { x: 12 + Form.insetLeft; y: root.below; most: root.height - y - 8; z: 2 }
     Surface {
         id: corner
@@ -86,9 +88,15 @@ Item {
         }
     }
     MoreMenu { x: root.width - width - 12 - Form.insetRight; y: root.below; most: root.height - y - 8; z: 2 }
-    PageSign {
-        x: root.atLeft ? 14 + Form.insetLeft : root.width - width - 14 - Form.insetRight
-        visible: App.paged && !root.low && rail.y + rail.height < y - 8
-        anchors { bottom: parent.bottom; bottomMargin: 14 + Form.insetBottom }
+    component Sign: PageSign {
+        readonly property rect on: pane.area
+        readonly property bool toLeft: App.split && !App.stacked ? pane.side === 1 : root.atLeft
+        readonly property real low: root.room.y + Math.min(on.y + on.height, root.room.height - Form.insetBottom)
+        x: root.room.x + (toLeft ? Math.max(on.x, Form.insetLeft) + 14 : Math.min(on.x + on.width, root.room.width - Form.insetRight) - width - 14)
+        y: low - height - 14
+        visible: pane.paged && on.width > 0 && !root.low && (on.y + on.height < root.room.height - 1 || rail.y + rail.height < y - 8 || (root.atLeft ? x > rail.width : x + width < rail.x))
     }
+    Sign { pane: App.panes[0] }
+    Loader { active: App.panes[1].area.width > 0; sourceComponent: Sign { objectName: "pageSign2"; pane: App.panes[1] } }
+    Loader { active: root.signed; x: App.stacked ? 12 + Form.insetLeft : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : corner.x - App.panes[1].area.x - 20) } }
 }

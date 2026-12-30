@@ -135,6 +135,7 @@ struct CanvasScene {
     QRect viewportRect;          ///< Logical, (0, 0, width, height)
     QRect dirtyRect;             ///< Logical damaged area
     bool partial = false;        ///< Only dirtyRect needs drawing
+    bool severalViews = false;   ///< Others show the notebook too, maybe with another zoom
     qreal zoom = 1.0;
     QPointF pan;
     qreal devicePixelRatio = 1.0;

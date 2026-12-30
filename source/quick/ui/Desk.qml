@@ -4,26 +4,28 @@ import SpeedyNote 1.0
 // What lies beside the pages. Moves and grows with them, as one.
 Item {
     id: canvasArea
+    required property var cards         // of its pane
+    property int side: 0
     Item {
         objectName: "desk"
-        x: Cards.desk.x; y: Cards.desk.y; scale: Cards.zoom; transformOrigin: Item.TopLeft
+        x: canvasArea.cards.desk.x; y: canvasArea.cards.desk.y; scale: canvasArea.cards.zoom; transformOrigin: Item.TopLeft
         Repeater {
-            model: Cards.pinned
+            model: canvasArea.cards.pinned
             Loader {                    // made between frames, as there may be many when a page comes into view
                 id: place
                 required property var modelData
                 asynchronous: true
                 z: item ? item.z : 0
-                sourceComponent: PinnedCard { modelData: place.modelData; area: canvasArea }
+                sourceComponent: PinnedCard { cards: canvasArea.cards; side: canvasArea.side; modelData: place.modelData; area: canvasArea }
             }
         }
     }
     Rectangle {                         // the place that a link led to
         id: ring
         objectName: "arrived"
-        readonly property bool shown: Cards.arrived.width > 0
+        readonly property bool shown: canvasArea.cards.arrived.width > 0
         property rect at
-        Connections { target: Cards; function onMoved() { if (ring.shown) ring.at = Cards.arrived } }
+        Connections { target: canvasArea.cards; function onMoved() { if (ring.shown) ring.at = canvasArea.cards.arrived } }
         visible: opacity > 0
         opacity: shown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: ring.shown ? 0 : Theme.calm } }

@@ -111,6 +111,7 @@ public:
     void removeView(SessionView* view);
     /// Changes come from this one from now on, unless a ChangeFrom says otherwise.
     void setActiveView(SessionView* view);
+    bool hasSeveralViews() const { return m_views.size() > 1; }
 
     struct From {
         Origin origin = Origin::View;

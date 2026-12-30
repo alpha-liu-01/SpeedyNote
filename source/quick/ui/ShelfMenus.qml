@@ -7,7 +7,8 @@ QtObject {
     function ofBook(book) {
         if (!book) return []
         if (book.left >= 0) return [ { icon: "undo", text: qsTr("Put back"), key: "back" }, { icon: "select", text: qsTr("Choose several"), key: "pick" }, { icon: "delete", text: qsTr("Delete for good"), key: "gone", danger: true } ]
-        const all = [ { icon: "rename", text: qsTr("Rename"), key: "rename" }, { icon: "move", text: qsTr("Move to folder"), key: "move" }, { icon: "copy", text: qsTr("Duplicate"), key: "copy" } ]
+        const all = App.tabs.length > 0 && App.canSplit ? [ { icon: "beside", text: qsTr("Open beside"), key: "beside" } ] : []
+        all.push({ icon: "rename", text: qsTr("Rename"), key: "rename" }, { icon: "move", text: qsTr("Move to folder"), key: "move" }, { icon: "copy", text: qsTr("Duplicate"), key: "copy" })
         if (Shelf.hasFiles) all.push({ icon: "copy", text: qsTr("Save a copy"), key: "saveCopy" })
         all.push({ icon: "share", text: Shelf.hasFiles ? qsTr("Export") : qsTr("Share or export"), key: "give" })
         if (Shelf.oldCopyOf(book.path) !== "") all.push({ icon: "share", text: qsTr("Share the copy for 1.x"), key: "old" })
@@ -16,7 +17,8 @@ QtObject {
     }
     function doBook(key, book) {
         const one = [book.path]
-        if (key === "rename") Shelf.rename(book.path)
+        if (key === "beside") App.openNotebookBeside(book.path)
+        else if (key === "rename") Shelf.rename(book.path)
         else if (key === "move") Talk.open("moveTo", { paths: one })
         else if (key === "copy") Shelf.duplicate(one)
         else if (key === "saveCopy") Shelf.saveCopy(book.path)

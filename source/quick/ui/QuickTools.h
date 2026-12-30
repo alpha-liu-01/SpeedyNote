@@ -95,6 +95,8 @@ public:
     Q_INVOKABLE QVariantList widthsFor(const QString& tool) const;
     /// Where only finished pens can be seen: one of them instead of a pen or marker that is none.
     void takeUpPen();
+    /// The other pane is in use now: the tools in the tray are the ones it has, too.
+    void carry(DocumentViewport* from, DocumentViewport* to);
 
     QStringList tray() const;
     void setTray(const QStringList& tools);

@@ -26,23 +26,37 @@ Item {
         target: App; property: "covered"
         value: Math.max(page.tabbed ? 84 : 66 + Form.insetTop, finder.active ? finder.y + finder.height + 8 - (page.tabbed ? page.bar : 0) : 0)
     }
-    Desk { anchors.fill: canvases; enabled: page.used }
-    ScrollBars {
-        id: scrolling
+    Item {
+        x: canvases.x; y: canvases.y; width: canvases.width; height: canvases.height
         enabled: page.used
-        x: page.leftLimit + Form.insetLeft; width: parent.width - page.leftLimit - page.rightLimit - Form.insetLeft - Form.insetRight
-        y: page.tabbed ? page.bar : Form.insetTop; height: parent.height - y - Form.insetBottom
-        under: Form.layout === "phone" && !App.readOnly ? 60 : 0
+        PaneView { pane: App.panes[0]; room: canvases; inset: page.tabbed ? 0 : Form.insetTop }
+        Loader {
+            property bool was: false
+            active: App.panes[1].area.width > 0 || was
+            onLoaded: was = true
+            sourceComponent: PaneView { pane: App.panes[1]; room: canvases; inset: page.tabbed ? 0 : Form.insetTop }
+        }
+        Loader { active: App.split; anchors.fill: parent; sourceComponent: Item { PaneBorder { room: canvases } } }
+        Loader {                        // the tabs of the lower pane
+            active: App.between > 0
+            y: App.panes[1].area.y - App.between; width: parent.width; height: App.between
+            sourceComponent: Rectangle {
+                property bool solid: true
+                color: Theme.bar
+                TabStrip { side: 1; carrier: drag; anchors { fill: parent; leftMargin: 8 + Form.insetLeft; rightMargin: 8 + Form.insetRight } }
+            }
+        }
     }
+    Item { id: inUse; x: canvases.x + App.pane.area.x; y: canvases.y + App.pane.area.y; width: App.pane.area.width; height: App.pane.area.height }
     Loader {
         id: layout
         active: page.wanted
         anchors.fill: parent
         enabled: page.used
         sourceComponent: page.tabbed ? tray : Form.layout === "pens" ? pens : phone
-        Component { id: tray; TrayLayout { book: page } }
-        Component { id: pens; PensLayout {} }
-        Component { id: phone; PhoneLayout {} }
+        Component { id: tray; TrayLayout { book: page; carrier: drag; room: canvases } }
+        Component { id: pens; PensLayout { room: canvases } }
+        Component { id: phone; PhoneLayout { room: canvases } }
     }
     // Search and layers, where the sidebar doesn't have them. The layout has made room for neither, so they lie on it.
     Loader {
@@ -71,22 +85,22 @@ Item {
         id: annotation
         readonly property real topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop
         property bool was: false        // stays then
-        active: Cards.open || was
+        active: App.cards.open || was
         onLoaded: was = true
         enabled: page.used
         anchors.fill: parent
-        sourceComponent: OpenCard { topLimit: annotation.topLimit; leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; area: canvases }
+        sourceComponent: OpenCard { topLimit: annotation.topLimit; leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; area: inUse }
     }
     Surface {                           // a place on the page is wanted
         objectName: "wanted"
         enabled: page.used
-        visible: Cards.wanted !== ""
+        visible: App.cards.wanted !== ""
         deep: true
         radius: Theme.trayRadius
         width: Math.min(parent.width - 28, asks.implicitWidth + stop.width + 30); height: Math.max(Theme.target + 6, asks.height + 20)
         x: page.leftLimit + (parent.width - page.leftLimit - page.rightLimit - width) / 2; y: page.tabbed ? page.bar + App.covered : annotation.topLimit
-        Label { id: asks; x: 18; anchors.verticalCenter: parent.verticalCenter; width: parent.width - stop.width - 30; wrapMode: Text.Wrap; text: Cards.wanted }
-        IconButton { id: stop; objectName: "stopWanted"; label: qsTr("Cancel"); tint: Theme.accentText; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } onClicked: Cards.stopWaiting() }
+        Label { id: asks; x: 18; anchors.verticalCenter: parent.verticalCenter; width: parent.width - stop.width - 30; wrapMode: Text.Wrap; text: App.cards.wanted }
+        IconButton { id: stop; objectName: "stopWanted"; label: qsTr("Cancel"); tint: Theme.accentText; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } onClicked: App.cards.stopWaiting() }
     }
     TextBar { anchors.fill: parent; enabled: page.used; card: annotation.item ? annotation.item.box : Qt.rect(0, 0, 0, 0); leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
     Surface {                           // what the user should know
@@ -102,5 +116,18 @@ Item {
         IconButton { id: act; objectName: "act"; visible: label !== ""; label: App.noticeAction; tint: Theme.accentText; x: notice.under ? 6 : notice.width - 46 - width; y: notice.under ? notice.height - height - 4 : (notice.height - height) / 2; onClicked: App.actOnNotice() }
         IconButton { objectName: "closeNotice"; icon: "close"; says: qsTr("Close"); size: 44; anchors { right: parent.right; rightMargin: 4 } y: notice.under ? 2 : (notice.height - height) / 2; onClicked: App.closeNotice() }
     }
+    TabMenu { }
+    Loader {                            // where pages of the sidebar would go in the other notebook
+        active: App.drop.target !== undefined
+        sourceComponent: Item {
+            Rectangle { objectName: "dropPages"; x: App.drop.mark.x; y: App.drop.mark.y; width: App.drop.mark.width; height: App.drop.mark.height; radius: 2; color: Theme.accent }
+            Surface {
+                deep: true; width: goes.implicitWidth + 32; height: 40; radius: Theme.trayRadius
+                x: Math.max(4, Math.min(page.width - width - 4, App.drop.at.x - width / 2)); y: Math.max(4, App.drop.at.y - 62)
+                Label { id: goes; anchors.centerIn: parent; text: App.drop.text }
+            }
+        }
+    }
+    TabDrag { id: drag; room: canvases; anchors.fill: parent }
     Loader { active: App.debugs; anchors { fill: parent; topMargin: page.bar } sourceComponent: Item { DebugPanel {} } }
 }

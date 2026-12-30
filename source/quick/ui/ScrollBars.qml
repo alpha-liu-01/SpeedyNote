@@ -5,13 +5,15 @@ import SpeedyNote 1.0
 // they are there. The pen writes through them. Marks: matches, bookmarks, notes, links.
 Item {
     id: bars
+    required property var pane
+    required property var scroll        // ScrollModel
     property bool atRight: Form.side === "left"
     property real under: 0              // kept free below, for the pens of a phone
     property bool awake: false
-    readonly property bool shown: App.paged && (Scroll.stays || awake || along.busy || across.busy)
+    readonly property bool shown: pane.paged && (bars.scroll.stays || awake || along.busy || across.busy)
     function wake() { awake = true; sleep.restart() }
     Timer { id: sleep; interval: 1500; onTriggered: bars.awake = false }
-    Connections { target: Scroll; function onMoved() { if (App.paged) bars.wake() } }
+    Connections { target: bars.scroll; function onMoved() { if (pane.paged) bars.wake() } }
 
     component Bar: Item {
         id: bar
@@ -94,29 +96,29 @@ Item {
             width: number.width + 32; height: 48; radius: Theme.trayRadius
             x: bar.upright ? (bar.atEnd ? -width - 14 : bar.width + 14) : Math.max(0, Math.min(bar.width - width, bar.start + (bar.handle - width) / 2))
             y: bar.upright ? Math.max(0, Math.min(bar.height - height, bar.start + (bar.handle - height) / 2)) : -height - 14
-            Label { id: number; anchors.centerIn: parent; text: App.pageNumber + " / " + App.pageCount; size: Theme.large; weight: Theme.marked }
+            Label { id: number; anchors.centerIn: parent; text: bars.pane.pageNumber + " / " + bars.pane.pageCount; size: Theme.large; weight: Theme.marked }
         }
     }
     Bar {
         id: along
         objectName: "scrollAlong"
-        upright: Scroll.down; atEnd: Scroll.down ? bars.atRight : true
-        x: Scroll.down && bars.atRight ? parent.width - width : 0; y: Scroll.down ? 6 : parent.height - bars.under - height
-        width: Scroll.down ? 28 : parent.width; height: Scroll.down ? parent.height - 12 - bars.under - (Scroll.acrossPart < 0.999 ? 14 : 0) : 28
-        at: Scroll.along; part: Scroll.alongPart; marks: Scroll.marks; bands: Scroll.bands
-        onLengthChanged: Scroll.length = length
-        onMoved: to => Scroll.goAlong(to)
-        onTapped: (at, reach) => Scroll.tapped(at, reach)
+        upright: bars.scroll.down; atEnd: bars.scroll.down ? bars.atRight : true
+        x: bars.scroll.down && bars.atRight ? parent.width - width : 0; y: bars.scroll.down ? 6 : parent.height - bars.under - height
+        width: bars.scroll.down ? 28 : parent.width; height: bars.scroll.down ? parent.height - 12 - bars.under - (bars.scroll.acrossPart < 0.999 ? 14 : 0) : 28
+        at: bars.scroll.along; part: bars.scroll.alongPart; marks: bars.scroll.marks; bands: bars.scroll.bands
+        onLengthChanged: bars.scroll.length = length
+        onMoved: to => bars.scroll.goAlong(to)
+        onTapped: (at, reach) => bars.scroll.tapped(at, reach)
     }
     Bar {
         id: across
         objectName: "scrollAcross"
         main: false
-        upright: !Scroll.down; atEnd: Scroll.down ? true : bars.atRight
-        x: Scroll.down ? 6 : bars.atRight ? parent.width - width : 0; y: Scroll.down ? parent.height - bars.under - height : 6
-        width: Scroll.down ? parent.width - 26 : 28; height: Scroll.down ? 28 : parent.height - 26 - bars.under
-        at: Scroll.across; part: Scroll.acrossPart
-        onMoved: to => Scroll.goAcross(to)
-        onTapped: (at, reach) => Scroll.goAcross(at)
+        upright: !bars.scroll.down; atEnd: bars.scroll.down ? true : bars.atRight
+        x: bars.scroll.down ? 6 : bars.atRight ? parent.width - width : 0; y: bars.scroll.down ? parent.height - bars.under - height : 6
+        width: bars.scroll.down ? parent.width - 26 : 28; height: bars.scroll.down ? 28 : parent.height - 26 - bars.under
+        at: bars.scroll.across; part: bars.scroll.acrossPart
+        onMoved: to => bars.scroll.goAcross(to)
+        onTapped: (at, reach) => bars.scroll.goAcross(at)
     }
 }

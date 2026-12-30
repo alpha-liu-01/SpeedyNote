@@ -204,6 +204,7 @@ private:
         ok &= objectEditTest(canvas);
         ok &= objectLoadingTest(canvas);
         ok &= objectLayoutTest(canvas);
+        renderer.releaseResources();  // all of them share one limit
         ok &= objectBudgetTest(canvas);
         ok &= liftedTest(canvas);
         ok &= tileEdgeTest(canvas);

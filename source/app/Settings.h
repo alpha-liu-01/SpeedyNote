@@ -260,8 +260,12 @@ inline const Setting<QStringList> libraryOpenFolders{QStringLiteral("library/ope
 inline const Setting<bool> offeredToMove{QStringLiteral("notes/offeredToMove"), false};
 
 // ----- What the app remembers by itself -----
+inline const Setting<QString> paneLook{QStringLiteral("ui/paneLook"), QStringLiteral("A")};  // two versions to choose from (beta1 6.1)
 inline const Setting<QStringList> lastOpenTabs{QStringLiteral("session/lastOpenTabs")};
 inline const Setting<int> lastActiveTab{QStringLiteral("session/activeTabIndex"), 0};
+/// If there were two panes: how many of these tabs are in the first one, which one the other pane
+/// shows, "beside" or "stacked", the part of the first one, and where the second view of a notebook was
+inline const Setting<QStringList> lastPanes{QStringLiteral("session/panes")};
 inline const Setting<bool> lastWasOpen{QStringLiteral("session/notebookShown"), true};  // or the launcher
 inline const Setting<bool> openingTabs{QStringLiteral("session/opening"), false};  // still set: it crashed doing that
 inline const Setting<bool> sidebarOpen{QStringLiteral("ui/sidebarOpen"), false};

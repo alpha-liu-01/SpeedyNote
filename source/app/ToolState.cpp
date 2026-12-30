@@ -623,6 +623,13 @@ ToolState::Width ToolChoice::width(Kit kit) const
     return m_picked.ownWidth[int(kit)].value_or(widths[qBound(0, m_picked.width[int(kit)], int(widths.size()) - 1)]);
 }
 
+void ToolChoice::take(const ToolChoice& other)
+{
+    m_picked = other.m_picked;
+    makeLast();
+    emit changed();
+}
+
 void ToolChoice::makeLast() const
 {
     ToolState::instance().m_last = m_picked;

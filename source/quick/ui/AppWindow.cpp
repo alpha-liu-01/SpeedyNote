@@ -14,6 +14,7 @@
 #include "PagePictures.h"
 #include "NotebookOptions.h"
 #include "PagesModel.h"
+#include "Pane.h"
 #include "QuickCards.h"
 #include "NoteText.h"
 #include "PdfsModel.h"
@@ -69,6 +70,8 @@
 #include <QStyleHints>
 #include <QtConcurrent>
 
+#include <algorithm>
+#include <numeric>
 #include <utility>
 
 namespace {
@@ -133,7 +136,6 @@ void AppWindow::registerTypes()
     registerPart<QuickTheme>("Theme");
     registerPart<QuickTools>("Tools");
     registerPart<QuickWords>("Words");
-    registerPart<QuickCards>("Cards");
     registerPart<LibraryModel>("Library");
     registerPart<Shelf>("Shelf");
     registerPart<FormFactor>("Form");
@@ -146,7 +148,6 @@ void AppWindow::registerTypes()
     registerPart<Ocr>("Ocr");
     registerPart<PdfsModel>("Pdfs");
     registerPart<HistoryModel>("History");
-    registerPart<ScrollModel>("Scroll");
 }
 
 AppWindow::AppWindow(QObject* parent)
@@ -160,7 +161,6 @@ AppWindow::AppWindow(QObject* parent)
     , m_theme(new QuickTheme(this))
     , m_tools(new QuickTools(m_app, this))
     , m_words(new QuickWords(m_app, m_form, m_talk, this))
-    , m_cards(new QuickCards(this, m_app, m_form, m_talk, this))
     , m_library(new LibraryModel(this))
     , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
@@ -172,13 +172,32 @@ AppWindow::AppWindow(QObject* parent)
     , m_notebookOptions(new NotebookOptions(m_app, m_ocr, this))
     , m_pdfs(new PdfsModel(this, m_app, m_talk, this))
     , m_history(new HistoryModel(this, m_app, m_talk, this))
-    , m_scroll(new ScrollModel(m_app, m_pages, m_find, this))
+    , m_panes{new Pane(0, this, m_form, m_talk, m_pages, m_find), new Pane(1, this, m_form, m_talk, m_pages, m_find)}
 {
+    for (Pane* pane : m_panes) {
+        QJSEngine::setObjectOwnership(pane, QJSEngine::CppOwnership);
+        QJSEngine::setObjectOwnership(&pane->cards(), QJSEngine::CppOwnership);
+        QJSEngine::setObjectOwnership(&pane->scroll(), QJSEngine::CppOwnership);
+    }
+    m_app->setOtherView([this] { return asideView(); });
+    m_app->follow(&DocumentViewport::toolChanged, this, [this] {
+        // As there is one tray for both. What is selected over there stays
+        DocumentViewport* const other = asideView();
+        if (other && !m_app->isLending() && !other->hasLassoSelection() && !other->hasSelectedObjects() && !other->isTyping()) {
+            m_tools->carry(view(), other);
+        }
+    });
+    // The row of tabs is made anew. Not while a stroke begins on the other side
+    m_tabsSoon.setSingleShot(true);
+    m_tabsSoon.setInterval(200);
+    connect(&m_tabsSoon, &QTimer::timeout, this, [this] { isWriting() ? m_tabsSoon.start() : emit tabsChanged(); });
+    m_sessionSoon.setSingleShot(true);
+    m_sessionSoon.setInterval(800);
+    connect(&m_sessionSoon, &QTimer::timeout, this, &AppWindow::keepSession);
     m_engine->setProperty("App", QVariant::fromValue<QObject*>(this));
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
     m_engine->setProperty("Tools", QVariant::fromValue<QObject*>(m_tools));
     m_engine->setProperty("Words", QVariant::fromValue<QObject*>(m_words));
-    m_engine->setProperty("Cards", QVariant::fromValue<QObject*>(m_cards));
     m_engine->setProperty("Library", QVariant::fromValue<QObject*>(m_library));
     m_engine->setProperty("Shelf", QVariant::fromValue<QObject*>(m_shelf));
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
@@ -191,7 +210,6 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Ocr", QVariant::fromValue<QObject*>(m_ocr));
     m_engine->setProperty("Pdfs", QVariant::fromValue<QObject*>(m_pdfs));
     m_engine->setProperty("History", QVariant::fromValue<QObject*>(m_history));
-    m_engine->setProperty("Scroll", QVariant::fromValue<QObject*>(m_scroll));
     m_options->setNotebook(m_notebookOptions);
     m_engine->setIncubationController(new Piecemeal(this));
     QuickTheme::addPictures(*m_engine);
@@ -199,7 +217,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->addImageProvider(QStringLiteral("version"), m_history->provider());
 
     connect(m_app, &AppState::changed, this, &AppWindow::changed);
-    connect(&m_find->search(), &Search::noteFound, m_cards, &QuickCards::openAt);
+    connect(&m_find->search(), &Search::noteFound, this, [this](int page, const QRectF& at) { cardsInUse()->openAt(page, at); });
     m_app->follow(&DocumentViewport::lassoSelectionChanged, this, [this] { updateSelection(); });
     m_app->follow(&DocumentViewport::objectSelectionChanged, this, [this] { updateSelection(); });
     m_app->follow(&DocumentViewport::textSelectionChanged, this, [this] { updateSelection(); });
@@ -250,6 +268,7 @@ AppWindow::AppWindow(QObject* parent)
             m_tools->takeUpPen();
         }
         setPanel(QString());  // it belongs to a button that may be somewhere else now
+        place();
     });
     connect(m_words, &QuickWords::lookChanged, this, &AppWindow::changed);  // steps to undo are its own
     connect(m_words, &QuickWords::onChanged, this, &AppWindow::updateSelection);
@@ -277,8 +296,8 @@ AppWindow::AppWindow(QObject* parent)
         });
     });
     connect(m_documents, &DocumentManager::documentModified, this, [this](Document* notebook) {
-        if (const int i = indexOf(notebook); i >= 0) {
-            m_open[size_t(i)].drawnSince = true;
+        for (Open* open : viewsOf(notebook)) {
+            open->drawnSince = true;
         }
     });
     connect(m_documents, &DocumentManager::documentSaved, this, [this] {
@@ -341,10 +360,13 @@ AppWindow::~AppWindow()
     Actions::instance().setKeyWindow(nullptr);
     Actions::instance().setApp(nullptr);
     m_app->setView(nullptr);
+    for (Pane* pane : m_panes) {
+        pane->cards().close();
+        pane->show(nullptr);
+    }
     for (const Open& open : m_open) {
         if (open.canvas) {
             m_pages->leave(open.notebook);
-            m_cards->leave(open.notebook);
             open.canvas->viewport().cancelPdfTileRequests();
             open.canvas->viewport().setDocument(nullptr);
             delete open.canvas;
@@ -368,15 +390,9 @@ bool AppWindow::start()
         return false;
     }
     m_canvases = m_root->findChild<QQuickItem*>(QStringLiteral("canvases"));
-    const auto fit = [this] {
-        for (const Open& open : m_open) {
-            if (open.canvas) {
-                open.canvas->setSize(m_canvases->size());
-            }
-        }
-    };
-    connect(m_canvases, &QQuickItem::widthChanged, this, fit);
-    connect(m_canvases, &QQuickItem::heightChanged, this, fit);
+    connect(m_canvases, &QQuickItem::widthChanged, this, &AppWindow::place);
+    connect(m_canvases, &QQuickItem::heightChanged, this, &AppWindow::place);
+    place();
 
     ThemeManager::instance().setNewUi(true);
     QQuickWindow* content = m_window->content();
@@ -474,6 +490,7 @@ void AppWindow::showNotebook()
         return;
     }
     m_atNotebook = true;
+    place();  // the other pane loads its notebook now
     keepSession();
     updateShown();
     emit pageChanged();
@@ -594,12 +611,12 @@ bool AppWindow::back()
             m_words->done();
             return true;
         }
-        if (!m_cards->wanted().isEmpty()) {
-            m_cards->stopWaiting();
+        if (!cardsInUse()->wanted().isEmpty()) {
+            cardsInUse()->stopWaiting();
             return true;
         }
-        if (m_cards->isOpen()) {
-            m_cards->close();
+        if (cardsInUse()->isOpen()) {
+            cardsInUse()->close();
             return true;
         }
         if (view() && view()->handleEscapeKey()) {
@@ -646,12 +663,40 @@ DocumentViewport* AppWindow::view() const { return current() ? &current()->canva
 
 int AppWindow::indexOf(const Document* notebook) const
 {
+    int found = -1;
     for (size_t i = 0; i < m_open.size(); ++i) {
-        if (m_open[i].notebook == notebook) {
-            return int(i);
+        if (m_open[i].notebook == notebook && (found < 0 || int(i) == m_current || (m_open[i].shown && found != m_current))) {
+            found = int(i);
         }
     }
-    return -1;
+    return found;
+}
+
+std::vector<AppWindow::Open*> AppWindow::viewsOf(const Document* notebook)
+{
+    std::vector<Open*> views;
+    for (Open& open : m_open) {
+        if (notebook && open.notebook == notebook) {
+            views.push_back(&open);
+        }
+    }
+    return views;
+}
+
+/// What is being typed becomes part of it.
+void AppWindow::commitWords(const Document* notebook)
+{
+    for (const Open* open : viewsOf(notebook)) {
+        open->canvas->viewport().commitInlineTextEdit();
+    }
+}
+
+/// Of its views, the one in use says where the user is.
+void AppWindow::keepPosition(Document* notebook)
+{
+    if (const int index = indexOf(notebook); index >= 0) {
+        Notebooks::keepPosition(*notebook, m_open[size_t(index)].canvas->viewport());
+    }
 }
 
 QStringList AppWindow::tabs() const
@@ -688,9 +733,11 @@ void AppWindow::lookAtPictures()
 
 void AppWindow::add(Document* notebook, bool isNew)
 {
-    m_open.emplace_back();
-    equip(m_open.back(), notebook, isNew);
-    show(int(m_open.size()) - 1);
+    Open open;
+    open.side = side();
+    const int at = insert(open);
+    equip(m_open[size_t(at)], notebook, isNew);
+    show(at);
 }
 
 /// Gives a tab its notebook, and that a canvas.
@@ -698,7 +745,7 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
 {
     auto* canvas = new CanvasItem(m_canvases);
     canvas->setVisible(false);
-    canvas->setSize(m_canvases->size());
+    canvas->setSize(m_areas[open.side].isValid() ? m_areas[open.side].size() : m_canvases->size());
     DocumentViewport& view = canvas->viewport();
     view.followTools();
     view.setCoveredAtTop(m_covered);
@@ -706,12 +753,26 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     view.setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
     view.setDocument(notebook);
     m_words->add(canvas);
-    m_cards->add(canvas);
+    m_panes[open.side]->cards().add(canvas);
     applyLook(*canvas);
     open.notebook = notebook;
     open.canvas = canvas;
 
-    connect(canvas, &CanvasItem::pressed, this, [this] {
+    connect(canvas, &CanvasItem::touchedAside, this, [this] {
+        m_form->touched();
+        setPanel(QString());
+    });
+    connect(canvas, &CanvasItem::pressed, this, [this, canvas] {
+        if (canvas->isAside()) {
+            for (size_t i = 0; i < m_open.size(); ++i) {
+                if (m_open[i].canvas == canvas) {
+                    m_byPress = true;
+                    setSide(m_open[i].side);
+                    m_byPress = false;
+                    break;
+                }
+            }
+        }
         m_form->touched();
         setPanel(QString());
         emit canvasPressed();
@@ -731,11 +792,9 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
             }
         });
     });
-    connect(&view, &DocumentViewport::addPageRequested, this, [this, notebook] {
-        if (const int i = indexOf(notebook); i >= 0) {
-            m_open[size_t(i)].canvas->viewport().session()->appendPage();
-            emit changed();
-        }
+    connect(&view, &DocumentViewport::addPageRequested, this, [this, canvas] {
+        canvas->viewport().session()->appendPage();
+        emit changed();
     });
 
     // Where it begins depends on the size of the view, which it has now
@@ -763,19 +822,31 @@ void AppWindow::show(int index)
     if (index >= 0 && !m_open[size_t(index)].canvas && !load(index)) {
         return;  // it is gone, and another one is shown
     }
+    const int sideBefore = side();
+    DocumentViewport* const from = view();
+    if (current() && index != m_current) {
+        keepLayers(*current());
+    }
     m_current = index;
-    for (size_t i = 0; i < m_open.size(); ++i) {
-        if (m_open[i].canvas) {
-            m_open[i].canvas->setVisible(int(i) == index);
+    if (index >= 0) {
+        for (Open& open : m_open) {
+            open.shown = open.side == side() ? &open == &m_open[size_t(index)] : open.shown;
+        }
+        m_open[size_t(index)].used = ++m_uses;
+        takeLayers(m_open[size_t(index)]);
+        if (from && from != view() && side() != sideBefore && !m_app->isLending()) {
+            m_tools->carry(from, view());
         }
     }
+    place();
     m_app->setView(view());
     if (view() && m_form->layout() != QLatin1String("tray")) {
         m_tools->takeUpPen();
     }
     updateSelection();
-    keepSession();
-    emit tabsChanged();
+    side() != sideBefore ? m_sessionSoon.start() : keepSession();  // that one may be on the way to writing
+    m_byPress ? m_tabsSoon.start() : emit tabsChanged();
+    emit panesChanged();
     emit writingChanged();
     if (index < 0) {
         m_pictures.stop();
@@ -795,6 +866,14 @@ void AppWindow::show(int index)
 bool AppWindow::load(int index)
 {
     const QString path = m_open[size_t(index)].path;
+    // The other pane may have it
+    for (const Open& open : m_open) {
+        if (open.notebook && QFileInfo(m_documents->documentPath(open.notebook).isEmpty() ? open.notebook->pdfPath()
+                                                                                         : m_documents->documentPath(open.notebook)) == QFileInfo(path)) {
+            equip(m_open[size_t(index)], open.notebook, false);
+            return true;
+        }
+    }
     QString problem;
     Document* notebook = m_documents->loadDocument(path, &problem);
     if (!notebook) {
@@ -865,7 +944,14 @@ void AppWindow::openNotebook(const QString& path, bool again)
         m_newPlace = m_library->newPlace();
     } else {
         const QString id = Document::peekBundleId(path);
-        for (size_t i = 0; i < m_open.size(); ++i) {
+        // If it is in two tabs: in the one that is in use, or else one that is seen
+        std::vector<size_t> order(m_open.size());
+        std::iota(order.begin(), order.end(), size_t(0));
+        std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b) {
+            const auto rank = [this](size_t i) { return int(i) == m_current ? 0 : m_open[i].side == side() ? 1 : m_open[i].shown ? 2 : 3; };
+            return rank(a) < rank(b);
+        });
+        for (const size_t i : order) {
             const Open& open = m_open[i];
             // Copies made with a file manager have the same id
             if (open.notebook ? !id.isEmpty() && open.notebook->id == id
@@ -876,8 +962,7 @@ void AppWindow::openNotebook(const QString& path, bool again)
             }
         }
     }
-    m_open.push_back({file.absoluteFilePath(), file.completeBaseName(), nullptr, nullptr, true});
-    show(int(m_open.size()) - 1);
+    show(insert({file.absoluteFilePath(), file.completeBaseName(), nullptr, nullptr, true, side()}));
 }
 
 void AppWindow::openFile(const QString& given, bool temporary)
@@ -901,7 +986,8 @@ void AppWindow::keepSession()
         return;
     }
     QStringList paths;
-    int active = 0;
+    int active = 0, first = 0, other = 0;
+    const int seen = shownOn(1 - side());
     for (size_t i = 0; i < m_open.size(); ++i) {
         const Open& open = m_open[i];
         QString path = open.notebook ? m_documents->documentPath(open.notebook) : open.path;
@@ -911,11 +997,27 @@ void AppWindow::keepSession()
         if (int(i) == m_current) {
             active = int(paths.size());
         }
+        if (int(i) == seen) {
+            other = int(paths.size());
+        }
         if (!path.isEmpty()) {
             paths += QFileInfo(path).absoluteFilePath();
+            first += open.side == 0 ? 1 : 0;
+        }
+    }
+    QStringList panes;
+    if (first > 0 && first < paths.size() && seen >= 0) {
+        panes = {QString::number(first), QString::number(other), m_stacked ? QStringLiteral("stacked") : QStringLiteral("beside"),
+                 QString::number(m_share, 'f', 4)};
+        // A notebook remembers one place, and this may be another one
+        if (const Open& there = m_open[size_t(seen)]; current() && there.canvas && there.notebook == current()->notebook) {
+            const DocumentViewport& at = there.canvas->viewport();
+            panes += there.notebook->isEdgeless() ? QStringLiteral("%1,%2").arg(at.panOffset().x()).arg(at.panOffset().y())
+                                                  : QString::number(at.currentPageIndex());
         }
     }
     const Settings::Together together;
+    Settings::set(Option::lastPanes, panes);
     Settings::set(Option::lastOpenTabs, paths);
     Settings::set(Option::lastActiveTab, qMin(active, qMax(0, int(paths.size()) - 1)));
     Settings::set(Option::lastWasOpen, m_atNotebook);
@@ -947,11 +1049,13 @@ void AppWindow::restoreTabs()
         }
         if (QFileInfo::exists(path)) {
             m_open.push_back({path, names.value(path, QFileInfo(path).completeBaseName()), nullptr, nullptr, true});
+            m_open.back().was = i;
         }
     }
     if (m_open.empty()) {
         return;
     }
+    restorePanes();
     m_current = qMin(current, int(m_open.size()) - 1);
     emit tabsChanged();
     // If opening it is what crashed, the user decides whether to try it again
@@ -989,19 +1093,41 @@ void AppWindow::openPdf()
         });
 }
 
-/// Its canvas goes away, and what isn't saved is lost.
+/// Its canvas goes away, and what isn't saved is lost with the last one.
 void AppWindow::drop(int index)
 {
     Open open = m_open[size_t(index)];
+    const auto beside = [this, &open](int i) { return i >= 0 && i < int(m_open.size()) && m_open[size_t(i)].side == open.side; };
+    const int neighbour = beside(index + 1) ? index + 1 : beside(index - 1) ? index - 1 : -1;
+    if (open.shown && neighbour >= 0) {
+        m_open[size_t(neighbour)].shown = true;
+    }
+    int next = index != m_current ? m_current : neighbour >= 0 ? neighbour : shownOn(1 - open.side);
     m_open.erase(m_open.begin() + index);
-    m_current = -1;
-    if (open.notebook) {
+    m_current = next > index ? next - 1 : next;
+    if (open.canvas) {
         release(open);
     }
 }
 
 void AppWindow::release(Open& open)
 {
+    const std::vector<Open*> views = viewsOf(open.notebook);
+    const bool last = std::none_of(views.cbegin(), views.cend(), [&open](const Open* other) { return other->canvas != open.canvas; });
+    m_panes[open.side]->cards().leave(open.canvas);
+    if (m_panes[open.side]->canvas() == open.canvas) {
+        m_panes[open.side]->show(nullptr);
+    }
+    if (!last) {
+        if (&open.canvas->viewport() == m_app->view()) {
+            m_app->setView(nullptr);
+        }
+        open.canvas->viewport().cancelPdfTileRequests();
+        open.canvas->viewport().setDocument(nullptr);
+        delete std::exchange(open.canvas, nullptr);
+        open.notebook = nullptr;
+        return;
+    }
     if (const QString path = m_documents->documentPath(open.notebook);
         !path.isEmpty() && open.drawnSince && !m_documents->isDiscarded(open.notebook)) {
         if (const QPixmap picture = Notebooks::preview(*open.notebook, open.canvas->canvasDpr()); !picture.isNull()) {
@@ -1012,7 +1138,6 @@ void AppWindow::release(Open& open)
         m_app->setView(nullptr);
     }
     m_pages->leave(open.notebook);
-    m_cards->leave(open.notebook);
     open.canvas->viewport().cancelPdfTileRequests();
     open.canvas->viewport().setDocument(nullptr);
     delete std::exchange(open.canvas, nullptr);
@@ -1022,19 +1147,27 @@ void AppWindow::release(Open& open)
 /// It is saved.
 void AppWindow::finish(Document* notebook)
 {
-    const int index = indexOf(notebook);
-    if (index < 0) {
+    if (indexOf(notebook) < 0) {
         return;
     }
     setPanel(QString());
-    const int next = index < m_current ? m_current - 1 : qMin(m_current, int(m_open.size()) - 2);
-    drop(index);
-    if (m_atNotebook || next < 0) {
-        show(next);
+    for (int i = int(m_open.size()) - 1; i >= 0; --i) {
+        if (m_open[size_t(i)].notebook == notebook) {
+            drop(i);
+        }
+    }
+    showNext();
+}
+
+/// After tabs were closed
+void AppWindow::showNext()
+{
+    if (m_atNotebook || m_current < 0) {
+        show(m_current);
         return;
     }
     // From the launcher: the next one can wait until somebody wants to see it
-    m_current = next;
+    place();
     m_app->setView(view());
     keepSession();
     emit tabsChanged();
@@ -1046,20 +1179,25 @@ void AppWindow::closeTab(int index)
         return;
     }
     const Open& open = m_open[size_t(index)];
-    if (!open.notebook) {
+    if (!open.notebook || viewsOf(open.notebook).size() > 1) {
+        if (open.notebook) {
+            open.canvas->viewport().commitInlineTextEdit();  // the notebook stays open in the other tab
+            setPanel(QString());
+        }
         const bool inUse = index == m_current;
-        m_open.erase(m_open.begin() + index);
-        m_current = index < m_current ? m_current - 1 : qMin(m_current, int(m_open.size()) - 1);
-        if (inUse && m_atNotebook) {
+        const bool seen = open.shown;
+        drop(index);
+        if ((inUse || seen) && m_atNotebook) {
             show(m_current);
         } else {
+            place();
             keepSession();
             emit tabsChanged();
         }
         return;
     }
     open.canvas->viewport().commitInlineTextEdit();
-    Notebooks::keepPosition(*open.notebook, open.canvas->viewport());
+    keepPosition(open.notebook);
     saveFirst(open.notebook, [this, notebook = open.notebook](bool lost) {
         if (lost) {
             m_documents->discardChanges(notebook);
@@ -1077,7 +1215,9 @@ void AppWindow::makePictures()
             if (const QPixmap picture = Notebooks::preview(*open.notebook, open.canvas->canvasDpr()); !picture.isNull()) {
                 NotebookLibrary::instance()->saveThumbnail(path, picture);
             }
-            open.drawnSince = false;
+            for (Open* view : viewsOf(open.notebook)) {
+                view->drawnSince = false;
+            }
             m_pictures.start(0);  // the next one a moment later, so that nothing stands still for long
             return;
         }
@@ -1148,7 +1288,7 @@ void AppWindow::run(const QString& action) { Actions::instance().run(action); }
 void AppWindow::recolorSelection(const QColor& color)
 {
     if (view() && view()->selectedLink()) {
-        m_cards->recolor(color);
+        cardsInUse()->recolor(color);
     } else if (view()) {
         view()->recolorLassoSelection(color);
     }
@@ -1175,11 +1315,7 @@ void AppWindow::setCovered(qreal pixels)
 {
     if (m_covered != pixels) {
         m_covered = pixels;
-        for (const Open& open : m_open) {
-            if (open.canvas) {
-                open.canvas->viewport().setCoveredAtTop(pixels);
-            }
-        }
+        place();
         emit coveredChanged();
     }
 }
@@ -1239,6 +1375,7 @@ void AppWindow::provideActions()
         }
     }, [this] { return m_sidebar; });
     provideNotebookActions();
+    providePaneActions();
     provide("app.settings", [this] { openSettings(); });
     provide("app.keyboard_shortcuts", [this] { openSettings(QStringLiteral("keys")); });
     provide("navigation.escape", [this] {
@@ -1313,8 +1450,14 @@ void AppWindow::provideActions()
     }
     provide("navigation.launcher", [this] { m_atNotebook ? showLauncher() : showNotebook(); });
     const auto turn = [this](int by) {
-        if (const int count = int(m_open.size()); count > 1) {
-            show((m_current + by + count) % count);
+        // Through those of the pane in use
+        const QVariantList mine = tabsOf(side());
+        const int count = int(mine.size());
+        for (int i = 0; count > 1 && i < count; ++i) {
+            if (mine[i].toMap().value(QStringLiteral("index")).toInt() == m_current) {
+                show(mine[(i + by + count) % count].toMap().value(QStringLiteral("index")).toInt());
+                return;
+            }
         }
     };
     provide("navigation.next_tab", [turn] { turn(1); });

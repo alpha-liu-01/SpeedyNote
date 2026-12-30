@@ -57,6 +57,11 @@ public:
     /// Where a point of a page is now, on this item.
     Q_INVOKABLE QPointF onPage(int page, qreal x, qreal y) const;
 
+    /// In the pane that isn't in use. A finger may move its page, which changes nothing
+    /// about that; whatever else is done there does.
+    bool isAside() const { return m_aside; }
+    void setAside(bool aside) { m_aside = aside; }
+
     // The answers to menuRequested() and textRequested(). -1: none was chosen.
     Q_INVOKABLE void chooseFromMenu(int index);
     Q_INVOKABLE void answerText(const QString& text);
@@ -116,6 +121,8 @@ public:
 signals:
     /// Finger, pen or mouse went down on it: menus should close.
     void pressed();
+    /// A finger went down on it, but it is still aside.
+    void touchedAside();
     void writingChanged();
     /// Once per frame at most, and before the items are placed for it.
     void shownMoved();
@@ -158,6 +165,7 @@ private:
     bool m_shown = false;
     bool m_writing = false;
     bool m_moving = false;
+    bool m_aside = false;
     qreal m_shownZoom = 1.0;
     QPointF m_shownPan;
     QRectF m_shownPage;                 ///< The current page: its place can change, too

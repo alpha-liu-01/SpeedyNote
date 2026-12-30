@@ -1777,6 +1777,11 @@ struct PanContext {
     bool idle = false;  // this input has nothing to show: the pen is up
     int inputHz = 120;
     qint64 compositorPid = -1;
+    DocumentViewport* beside = nullptr;  // the other pane, if there are two
+    bool glides = false;                 // and a finger moves it all the time
+    double besideAt = 0.0;               // seconds of that so far
+    int besidePending = 0;               // frames in which it wasn't complete
+    qint64 gpuBytes = 0;                 // most that both had
 };
 
 /**
@@ -1802,6 +1807,10 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
     const qint64 guiStart = cpuNs(true);
     phase.beginNs = monoNs();
     begin();
+    ctx.besideAt = 0.0;
+    if (ctx.beside && ctx.glides) {
+        ctx.beside->beginPanGesture();
+    }
 
     QEventLoop loop;
     QTimer timer;
@@ -1812,6 +1821,12 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
         const qint64 now = monoNs();
         const double t = std::min(seconds, (now - start) / 1.0e9);
         step(t);
+        if (ctx.beside && ctx.glides) {
+            // 1,000 px/s, two seconds down and two up
+            const double by = std::exchange(ctx.besideAt, t);
+            const bool down = std::fmod(t, 4.0) < 2.0;
+            ctx.beside->updatePanGesture(QPointF(0.0, (down ? -1000.0 : 1000.0) * (t - by) / ctx.beside->zoomLevel()));
+        }
         ++phase.inputEvents;
         if (ctx.inputSinceNs < 0 && !ctx.idle) {
             ctx.inputSinceNs = now;
@@ -1824,6 +1839,9 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
     loop.exec();
     timer.stop();
     end();
+    if (ctx.beside && ctx.glides) {
+        ctx.beside->endPanGesture();
+    }
     phase.inputEndNs = monoNs();
     if (appStart >= 0) {
         phase.appCpuMs = (cpuNs(false) - appStart) / 1.0e6;
@@ -2358,6 +2376,32 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         stage->show();
         waitReady(vp);
         pump(500);
+        // SPEEDYNOTE_BENCH_BESIDE: a second pane, with the notebook once more ("still"), which a
+        // finger moves all the time ("glide"), or both are views of one ("same", also "glide,same").
+        // "half": only the room for it
+        const QStringList second = qEnvironmentVariable("SPEEDYNOTE_BENCH_BESIDE").split(QLatin1Char(','), Qt::SkipEmptyParts);
+        std::unique_ptr<Document> besideDoc;
+        ctx.beside = nullptr;
+        ctx.glides = second.contains(QLatin1String("glide"));
+        ctx.besidePending = 0;
+        ctx.gpuBytes = 0;
+        if (!second.isEmpty()) {
+            DocumentViewport* const beside = stage->split();
+            if (!beside) {
+                return 4;
+            }
+            if (!second.contains(QLatin1String("half"))) {
+                ctx.beside = beside;
+                if (!second.contains(QLatin1String("same"))) {
+                    besideDoc = spec.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)
+                        ? Document::createForPdf(name, QFileInfo(spec).absoluteFilePath())
+                        : Document::loadBundle(synthetic ? QDir(work).filePath(QStringLiteral("pan-%1.snb").arg(spec)) : spec);
+                }
+                beside->setDocument(besideDoc ? besideDoc.get() : doc.get());
+                waitReady(*beside);
+            }
+            pump(500);
+        }
 
         QWidget* const surface = stage->widget()
             ? stage->widget()->findChild<QWidget*>(QStringLiteral("canvasSurface")) : nullptr;
@@ -2385,6 +2429,10 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             }
             const qint64 tag = ctx.phase->paints.size();
             const int pending = vp.benchmarkPending();
+            if (ctx.beside) {
+                ctx.besidePending += ctx.beside->benchmarkPending() > 0;
+            }
+            ctx.gpuBytes = std::max(ctx.gpuBytes, vp.benchmarkGpuBytes() + (ctx.beside ? ctx.beside->benchmarkGpuBytes() : 0));
             ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs,
                                       watch.updateNs, -1, watch.rasterPaints, pending,
                                       vp.benchmarkShownPan().y()});
@@ -2720,6 +2768,14 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             env["canvas"] = vp.canvasRendererName();  // the CPU if the GPU failed
         }
         vp.setPerfFrameSink({});
+        out << "pan: " << name << ": at most " << fmt(ctx.gpuBytes / 1048576.0) << " MB on the GPU, peak of the process "
+            << fmt(procStatusKb("VmHWM:") / 1024.0) << " MB, now " << fmt(procStatusKb("VmRSS:") / 1024.0) << " MB";
+        if (ctx.beside) {
+            out << "; the other pane was incomplete in " << ctx.besidePending << " frames";
+            ctx.beside->setDocument(nullptr);
+            ctx.beside = nullptr;
+        }
+        out << Qt::endl;
         vp.stopBenchmark();
         stage->onFrame({});
         ctx.presentation.reset();

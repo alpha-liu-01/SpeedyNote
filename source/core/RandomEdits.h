@@ -30,8 +30,10 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QHash>
 #include <QJsonObject>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimeZone>
 
@@ -64,11 +66,18 @@ public:
 
     RandomEdits(Document& doc, quint64 number) : m_doc(doc), m_random(number)
     {
-        CanvasWidget::of(m_view).resize(800, 600);
-        m_view.setDocument(&doc);
-        CanvasWidget::of(m_view).grab();  // laid out, though nobody sees it
-        m_view.setZoomLevel(1.0);
-        m_view.setPenThickness(3.0);
+        prepare(m_widget);
+    }
+    /// From now on through two views of it, in turns nobody can foresee. What is done stays
+    /// the same: places are on the page, and the second view is only somewhere else.
+    void useTwoViews()
+    {
+        m_two = true;
+        prepare(m_second);
+        DocumentViewport& second = m_second.viewport();
+        if (m_doc.isEdgeless()) {
+            second.setPanOffset(m_now->panOffset() + QPointF(1024, 512));
+        }
     }
 
     /// Does one thing. @return what, for people.
@@ -76,6 +85,9 @@ public:
     {
         // How often, compared to the others
         static constexpr std::array<int, Kinds> weights{30, 8, 8, 6, 9, 4, 6, 4, 3, 3, 2, 3, 2, 2, 1, 2, 2, 3, 4, 3, 1};
+        if (m_two) {
+            m_now = &((m_which() % 2 ? m_second : m_widget).viewport());
+        }
         for (;;) {
             int pick = below(106);
             int kind = 0;
@@ -94,6 +106,16 @@ public:
     const std::array<int, Kinds>& done() const { return m_done; }
 
 private:
+    void prepare(CanvasWidget& widget)
+    {
+        DocumentViewport& view = widget.viewport();
+        widget.resize(800, 600);
+        view.setDocument(&m_doc);
+        widget.grab();  // laid out, though nobody sees it
+        view.setZoomLevel(1.0);
+        view.setPenThickness(3.0);
+    }
+
     /// The same on every platform, unlike std::uniform_int_distribution.
     int below(int n) { return int(m_random() % quint64(n)); }
     /// In steps that a double holds exactly: ARM and x86 round differently.
@@ -127,7 +149,7 @@ private:
         } else {
             place.index = below(m_doc.pageCount());
             place.page = m_doc.page(place.index);
-            m_view.scrollToPage(place.index);
+            m_now->scrollToPage(place.index);
         }
         if (withContent && place.page && !place.page->hasContent()) place.page = nullptr;
         return place;
@@ -135,8 +157,8 @@ private:
 
     QPointF viewportPos(const Place& place, QPointF pos) const
     {
-        return m_doc.isEdgeless() ? m_view.documentToViewport(place.origin + pos)
-                                  : m_view.pageToViewport(place.index, pos);
+        return m_doc.isEdgeless() ? m_now->documentToViewport(place.origin + pos)
+                                  : m_now->pageToViewport(place.index, pos);
     }
 
     void pointer(PointerEvent::Type type, QPointF viewportPos)
@@ -145,11 +167,11 @@ private:
         pe.type = type;
         pe.source = PointerEvent::Stylus;
         pe.viewportPos = viewportPos;
-        pe.pageHit = m_view.viewportToPage(viewportPos);
+        pe.pageHit = m_now->viewportToPage(viewportPos);
         pe.button = Qt::LeftButton;
         pe.buttons = type == PointerEvent::Release ? Qt::NoButton : Qt::LeftButton;
         pe.pressure = type == PointerEvent::Release ? 0.0 : (1 + below(8)) / 8.0;
-        m_view.handlePointerEvent(pe);
+        m_now->handlePointerEvent(pe);
     }
     /// Pen down at the first, along the others, and up again.
     void drag(const QVector<QPointF>& viewportPath)
@@ -166,7 +188,7 @@ private:
     {
         const VectorLayer* layer = nullptr;
         if (place.page) {
-            layer = m_doc.isEdgeless() ? place.page->layer(m_view.edgelessActiveLayerIndex())
+            layer = m_doc.isEdgeless() ? place.page->layer(m_now->edgelessActiveLayerIndex())
                                        : place.page->activeLayer();
         }
         if (!layer || layer->strokes().isEmpty()) return nullptr;
@@ -196,8 +218,8 @@ private:
                 const bool undo = kind == Undo;
                 int times = 1 + below(3);
                 int done = 0;
-                while (times-- > 0 && (undo ? m_view.canUndo() : m_view.canRedo())) {
-                    undo ? m_view.undo() : m_view.redo();
+                while (times-- > 0 && (undo ? m_now->canUndo() : m_now->canRedo())) {
+                    undo ? m_now->undo() : m_now->redo();
                     ++done;
                 }
                 return done ? QStringLiteral("%1 %2 times").arg(what).arg(done) : QString();
@@ -223,7 +245,7 @@ private:
             case DeletePage: {
                 if (m_doc.isEdgeless() || m_doc.pageCount() < 4) return {};
                 const int at = below(m_doc.pageCount());
-                return m_view.deletePagesWithUndo({at}) ? QStringLiteral("%1: %2").arg(what).arg(at + 1) : QString();
+                return m_now->deletePagesWithUndo({at}) ? QStringLiteral("%1: %2").arg(what).arg(at + 1) : QString();
             }
             case AddLayer:
             case RemoveLayer:
@@ -247,11 +269,11 @@ private:
                             : pointBetween(60, 700, 60, 900);
         QVector<QPointF> path;
         for (int i = 4 + below(12); i >= 0; --i) {
-            path << (canvas ? m_view.documentToViewport(at) : viewportPos(place, at));
+            path << (canvas ? m_now->documentToViewport(at) : viewportPos(place, at));
             at += pointBetween(-60, 60, -60, 60);
             if (!canvas) at = QPointF(qBound(20.0, at.x(), 780.0), qBound(20.0, at.y(), 1020.0));
         }
-        m_view.setCurrentTool(ToolType::Pen);
+        m_now->setCurrentTool(ToolType::Pen);
         drag(path);
         return QStringLiteral("draw %1 points%2").arg(path.size())
             .arg(canvas ? QString() : QStringLiteral(" on ") + where(m_doc, place));
@@ -264,9 +286,9 @@ private:
         if (!stroke) return {};
         const QString id = stroke->id.left(8);
         const QPointF at = viewportPos(place, stroke->points[int(stroke->points.size()) / 2].pos);
-        m_view.setCurrentTool(ToolType::Eraser);
-        m_view.setEraserMode(mode);
-        m_view.setEraserSize(12);
+        m_now->setCurrentTool(ToolType::Eraser);
+        m_now->setEraserMode(mode);
+        m_now->setEraserSize(12);
         drag({at, at + QPointF(3, 3)});
         return QStringLiteral("%1 of stroke %2 on %3").arg(what, id, where(m_doc, place));
     }
@@ -289,11 +311,11 @@ private:
         around << viewportPos(place, corners[4]);
         const QPointF inside = viewportPos(place, box.center());
         const QPointF by = pointBetween(-80, 80, -80, 80);
-        m_view.setCurrentTool(ToolType::Lasso);
+        m_now->setCurrentTool(ToolType::Lasso);
         drag(around);
-        recolour ? m_view.recolorLassoSelection(QColor::fromRgb(QRgb(0xff000000u | uint(below(0x1000000)))))
+        recolour ? m_now->recolorLassoSelection(QColor::fromRgb(QRgb(0xff000000u | uint(below(0x1000000)))))
                  : drag({inside, inside + by / 2, inside + by});
-        m_view.setCurrentTool(ToolType::Pen);  // that is when it is written
+        m_now->setCurrentTool(ToolType::Pen);  // that is when it is written
         return QStringLiteral("%1 stroke %2 on %3").arg(QLatin1String(recolour ? "recolour" : "move"), id, where(m_doc, place));
     }
 
@@ -320,7 +342,7 @@ private:
         InsertedObject* added = box.get();
         place.page->addObject(std::move(box));
         m_doc.isEdgeless() ? m_doc.markTileDirty(place.tile) : m_doc.markPageDirty(place.index);
-        m_view.pushObjectInsertUndo(added, place.index, place.tile);
+        m_now->pushObjectInsertUndo(added, place.index, place.tile);
         return QStringLiteral("type on ") + where(m_doc, place);
     }
 
@@ -331,16 +353,23 @@ private:
         InsertedObject* object = place.page->objects[size_t(below(int(place.page->objects.size())))].get();
         const QString id = object->id.left(8);
         const QPointF centre = viewportPos(place, object->position + QPointF(object->size.width(), object->size.height()) / 2);
-        m_view.setCurrentTool(ToolType::ObjectSelect);
-        m_view.selectObject(object);
+        m_now->setCurrentTool(ToolType::ObjectSelect);
+        m_now->selectObject(object);
         if (remove) {
-            m_view.handleDeleteAction();
+            m_now->handleDeleteAction();
         } else {
             const QPointF by = pointBetween(-150, 150, -150, 150);
             drag({centre, centre + by / 2, centre + by});
         }
-        m_view.setCurrentTool(ToolType::Pen);
+        m_now->setCurrentTool(ToolType::Pen);
         return QStringLiteral("%1 object %2 on %3").arg(QLatin1String(remove ? "delete" : "move"), id, where(m_doc, place));
+    }
+
+    /// On a canvas the view has a layer of its own. Here both write on the same one.
+    void chooseLayer(int index)
+    {
+        m_widget.viewport().setEdgelessActiveLayerIndex(index);
+        if (m_two) m_second.viewport().setEdgelessActiveLayerIndex(index);
     }
 
     /// As the layer panel and MainWindow do it.
@@ -375,14 +404,14 @@ private:
                 break;
             default:
                 ok = count > 1;
-                if (ok && canvas) m_view.setEdgelessActiveLayerIndex(at);
+                if (ok && canvas) chooseLayer(at);
                 else if (ok) page->activeLayerIndex = at;
                 break;
         }
         if (!ok) return {};
         if (canvas) {
             const int layers = m_doc.edgelessLayerCount();
-            if (m_view.edgelessActiveLayerIndex() >= layers) m_view.setEdgelessActiveLayerIndex(layers - 1);
+            if (m_now->edgelessActiveLayerIndex() >= layers) chooseLayer(layers - 1);
         } else {
             m_doc.markPageDirty(place.index);
         }
@@ -393,7 +422,10 @@ private:
     Document& m_doc;
     std::mt19937_64 m_random;
     CanvasWidget m_widget;
-    DocumentViewport& m_view = m_widget.viewport();
+    CanvasWidget m_second;
+    DocumentViewport* m_now = &m_widget.viewport();
+    bool m_two = false;
+    std::mt19937 m_which{5};
     std::array<int, Kinds> m_done{};
 };
 
@@ -448,6 +480,45 @@ struct NotebookContents {
                                     + QStringLiteral(".json")), canvas);
         }
         return c;
+    }
+
+    /// Everything in its order, with ids named after where they come first. New ids can't be
+    /// compared between runs that load their pages at other moments: loading uses some up.
+    static QStringList linesWithoutIds(const QString& path)
+    {
+        const QJsonObject main = json(path + QStringLiteral("/notebook.json"));
+        const bool canvas = main.contains(QStringLiteral("tiles"));
+        QStringList out;
+        QHash<QString, QString> names;
+        const auto add = [&](const QString& what, const QJsonArray& list) {
+            for (const auto& value : list) {
+                out << what + QLatin1Char(' ')
+                           + QString::fromUtf8(QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact));
+            }
+        };
+        const QJsonArray places = main[QLatin1String(canvas ? "tiles" : "pages")].toArray();
+        add(QStringLiteral("place"), places);
+        add(QStringLiteral("layer"), main[QStringLiteral("layers")].toArray());
+        for (const auto& entry : places) {
+            const QString id = entry.toObject()[QStringLiteral("id")].toString();
+            const QJsonObject page = json(path + QLatin1String(canvas ? "/tiles/" : "/pages/") + id + QStringLiteral(".json"));
+            for (const auto& value : page[QStringLiteral("layers")].toArray()) {
+                QJsonObject layer = value.toObject();
+                const QJsonArray strokes = layer.take(QStringLiteral("strokes")).toArray();
+                add(QStringLiteral("layer on ") + id, {layer});
+                add(QStringLiteral("stroke on ") + id, strokes);
+            }
+            add(QStringLiteral("object on ") + id, page[QStringLiteral("objects")].toArray());
+        }
+        static const QRegularExpression ids(QStringLiteral("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"));
+        for (QString& line : out) {
+            for (auto id = ids.match(line); id.hasMatch(); id = ids.match(line)) {
+                const QString name = names.value(id.captured(), QStringLiteral("<%1>").arg(names.size()));
+                names.insert(id.captured(), name);
+                line.replace(id.captured(), name);
+            }
+        }
+        return out;
     }
 
     /// A line for each thing, to compare two and to look at.
@@ -595,6 +666,9 @@ public:
         return what();
     }
 
+    /// What is changed from now on is changed through two views, as with two panes.
+    bool twoViews = false;
+
     /// Time goes by on all devices.
     static void wait(qint64 ms) { s_nowMs += ms; }
 
@@ -611,6 +685,9 @@ private:
     void change(Document& doc, int i, int steps)
     {
         RandomEdits edits(doc, m_number * 1000 + quint64(++m_rounds));
+        if (twoViews) {
+            edits.useTwoViews();
+        }
         for (int n = 0; n < steps; ++n) {
             s_nowMs += 1000;
             s_input.nowNs += 1000000000;  // never back, not for the next notebook either

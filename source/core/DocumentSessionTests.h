@@ -42,6 +42,7 @@ public:
         struct Test { const char* name; std::function<bool()> fn; };
         const Test tests[] = {
             {"a stroke drawn in one view shows in the other", testStrokeInBoth},
+            {"two zooms don't take the painted strokes from each other", testTwoZooms},
             {"one history: either view undoes, both know", testOneHistory},
             {"the history outlives a view, not the document", testHistoryLives},
             {"undo finishes the text typed in another view first", testUndoFinishesOther},
@@ -230,6 +231,42 @@ private:
             t.b->undo();
             check(CanvasWidget::of(t.a)->grab().toImage() == before && CanvasWidget::of(t.b)->grab().toImage() == before,
                   "undone in the other, it is gone from both");
+        }
+        return true;
+    }
+
+    /// Without the GPU a layer has one picture of its strokes, for one zoom.
+    static bool testTwoZooms()
+    {
+        for (const qreal other : {0.5, 1.0, 6.0}) {
+            Two t(2);
+            t.b->setZoomLevel(other);
+            t.b->setPanOffset(other > 1 ? QPointF(85, 85) : QPointF(20, 20));
+            for (int i = 0; i < 50; ++i) t.strokes() << line({30.0 + i * 5, 60}, {90.0 + i * 5, 400});
+            CanvasWidget* const a = CanvasWidget::of(t.a);
+            CanvasWidget* const b = CanvasWidget::of(t.b);
+            const VectorLayer* const layer = t.doc->page(0)->activeLayer();
+            b->grab();
+            a->grab();
+            check(layer->isCacheValidForZoom(1.0), "painted for the view that came last");
+            draw(*t.a, {100, 100}, {160, 130});
+            const auto part = [](CanvasWidget* view, QImage& into, const QRect& rect) {
+                QPainter painter(&into);
+                view->render(&painter, rect.topLeft(), QRegion(rect));
+            };
+            const QRect inB = QRectF(t.b->pageToViewport(0, {90, 90}), t.b->pageToViewport(0, {180, 140})).toAlignedRect()
+                              & QRect(0, 0, 390, 290);
+            QImage picture(b->size(), QImage::Format_RGB32);
+            part(b, picture, inB);
+            check(layer->isCacheValidForZoom(1.0), QStringLiteral("the other view, at %1, leaves it alone").arg(other));
+            const QImage whole = b->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            int differ = 0;
+            for (int y = inB.top() + 1; y < inB.bottom(); ++y) {
+                for (int x = inB.left() + 1; x < inB.right(); ++x) {
+                    differ += qAbs(qGray(picture.pixel(x, y)) - qGray(whole.pixel(x, y))) > 40;
+                }
+            }
+            check(!inB.isEmpty() && differ * 100 <= inB.width() * inB.height(), QStringLiteral("and shows the same, %1 pixels differ").arg(differ));
         }
         return true;
     }

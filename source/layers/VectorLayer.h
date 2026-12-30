@@ -453,6 +453,20 @@ public:
         return !m_strokeCacheDirty && !m_strokeCache.isNull() && qFuzzyCompare(m_cacheZoom, zoom);
     }
     
+    /// Whether the cache of @p tier can be drawn without painting all of it again.
+    bool hasCacheFor(RenderTier tier, qreal zoom, qreal dpr, const QRectF& focusRect) const
+    {
+        switch (tier) {
+            case RenderTier::Capped:
+                return isCacheValidForZoom(zoom) && qFuzzyCompare(m_cacheDpr, dpr);
+            case RenderTier::Focus:
+                return !m_focusCacheDirty && !m_focusCache.isNull() && m_focusRect == focusRect
+                    && qFuzzyCompare(m_focusZoom, zoom) && qFuzzyCompare(m_focusDpr, dpr);
+            case RenderTier::Direct: break;  // it has none
+        }
+        return false;
+    }
+
     /**
      * @brief Invalidate stroke cache (call when strokes change destructively).
      * Note: This only marks the cache dirty, it does NOT free memory.

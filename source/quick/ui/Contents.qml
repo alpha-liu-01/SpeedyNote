@@ -55,6 +55,7 @@ Item {
         readonly property int across: contents.large ? Math.max(3, Math.floor((width - 12) / (width < 500 ? 108 : 176))) : 2
         property var carried: 0         // the page that is dragged, or 0
         property int drop: -1           // behind this many pages
+        property var away: null         // or in the other notebook
         visible: !contents.headings && !contents.finding
         x: 6; width: parent.width - 12; y: 112; height: parent.height - y - (bar.visible ? bar.height : 0)
         clip: true; boundsBehavior: Flickable.StopAtBounds
@@ -81,9 +82,10 @@ Item {
             onAsked: (after, at) => add.ask(after, at)
             onDragged: on => {
                 if (on) { grid.carried = number; return }
-                const from = grid.carried, to = grid.drop
-                grid.carried = 0; grid.drop = -1
-                if (from > 0 && to >= 0) Pages.drag(from, to)
+                const from = grid.carried, to = grid.drop, there = grid.away
+                grid.carried = 0; grid.drop = -1; grid.away = null; App.showDrop(null)
+                if (from > 0 && there) Pages.dragTo(from, there.target, there.after)
+                else if (from > 0 && to >= 0) Pages.drag(from, to)
             }
             onMovedTo: at => grid.over(at)
         }
@@ -105,6 +107,9 @@ Item {
             drop = Math.max(0, Math.min(Pages.count, row * across + column + (x - column * cellWidth > cellWidth / 2 ? 1 : 0)))
             const inside = finger.x > -40 && finger.x < width + 40
             if (!inside) drop = -1
+            // Over the other notebook, if there are two beside each other
+            away = contents.large || inside ? null : App.dropFor(at)
+            App.showDrop(away)
             mark.row = Math.floor(Math.max(0, drop - (column === across - 1 && drop % across === 0 && drop > 0 ? 1 : 0)) / across)
             mark.column = drop - mark.row * across
         }

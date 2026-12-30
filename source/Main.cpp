@@ -94,6 +94,7 @@
 #ifdef SPEEDYNOTE_QUICK
 #include "quick/QuickHostTests.h"
 #include "quick/ui/AppShellTests.h"
+#include "quick/ui/PaneTests.h"
 #include "quick/ui/AppWindowTests.h"
 #include "quick/ui/LauncherTests.h"
 #include "quick/ui/NotebookPageTests.h"
@@ -503,9 +504,10 @@ static int runTests(const QString& testType)
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
-    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher" || testType == "app-notebook") {
+    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher" || testType == "app-notebook" || testType == "app-panes") {
 #ifdef SPEEDYNOTE_QUICK
         success = testType == "app-shell"      ? AppShellTests::runAllTests()
+                  : testType == "app-panes"    ? PaneTests::runAllTests()
                   : testType == "app-launcher" ? LauncherTests::runAllTests()
                   : testType == "app-notebook" ? NotebookPageTests::runAllTests()
                                                : AppWindowTests::runAllTests();
@@ -1037,6 +1039,8 @@ int main(int argc, char* argv[])
             testToRun = "gpu-golden";
         } else if (arg == "--test-gpu-host") {
             testToRun = "gpu-host";
+        } else if (arg == "--test-app-panes") {
+            testToRun = "app-panes";
         } else if (arg == "--test-app-shell") {
             testToRun = "app-shell";
         } else if (arg == "--test-app-launcher") {

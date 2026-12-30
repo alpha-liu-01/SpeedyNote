@@ -18,6 +18,7 @@ class AppShellTests {
     using Stage = AppWindowTests::Stage;
     friend class LauncherTests;
     friend class NotebookPageTests;
+    friend class PaneTests;
 
 public:
     static bool runAllTests()

@@ -49,7 +49,15 @@ PagesModel::PagesModel(AppWindow* window, AppState* app, Talk* talk, QObject* pa
     m_takeChanges.setSingleShot(true);
     m_takeChanges.setInterval(kSettledMs);
     connect(&m_takeChanges, &QTimer::timeout, this, &PagesModel::takeChanges);
-    connect(m_app, &AppState::viewChanged, this, &PagesModel::useNotebook);
+    // Reading the list of a long notebook takes a while: never when the pen has just come down
+    connect(m_app, &AppState::viewChanged, this, [this] {
+        m_window->isChangedByPress() ? m_useSoon.start() : useNotebook();
+    });
+    m_useSoon.setSingleShot(true);
+    m_useSoon.setInterval(200);
+    connect(&m_useSoon, &QTimer::timeout, this, [this] {
+        m_window->isWriting() ? m_useSoon.start() : useNotebook();
+    });
     m_app->follow(&DocumentViewport::documentIndexed, this, [this] { readSigns(); });
     m_app->follow(&DocumentViewport::pageStructureChangedByUndo, this, [this](int page) { goTo(page); });
     connect(m_window, &AppWindow::writingChanged, this, [this] { m_pictures->setPaused(m_window->isWriting()); });
@@ -64,6 +72,7 @@ PagesModel::~PagesModel() { disconnect(m_following); }
 
 void PagesModel::useNotebook()
 {
+    m_useSoon.stop();
     Document* notebook = m_app->isPaged() ? m_app->notebook() : nullptr;
     DocumentSession* session = notebook ? m_app->view()->session() : nullptr;
     if (session == m_session && (session || m_pages.isEmpty())) {
@@ -92,6 +101,8 @@ void PagesModel::useNotebook()
     emit notebookChanged();
     emit targetsChanged();
 }
+
+const Document* PagesModel::notebook() const { return m_session ? m_session->document() : nullptr; }
 
 void PagesModel::leave(Document* notebook)
 {
@@ -604,9 +615,18 @@ int PagesModel::pagesOf(const QString& target) const
     return 0;
 }
 
-void PagesModel::copyTo(const QString& target, int after)
+void PagesModel::copyTo(const QString& target, int after) { copy(targetPages(), target, after); }
+
+void PagesModel::dragTo(int number, const QString& target, int after)
 {
-    const QList<int> pages = targetPages();
+    const QString uuid = m_pages.value(number - 1);
+    if (!uuid.isEmpty()) {
+        copy(m_picked.contains(uuid) ? targetPages() : QList<int>{number - 1}, target, after);
+    }
+}
+
+void PagesModel::copy(const QList<int>& pages, const QString& target, int after)
+{
     if (pages.isEmpty() || !m_session) {
         return;
     }

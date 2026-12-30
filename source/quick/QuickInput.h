@@ -36,9 +36,9 @@ public:
     static QuickInput* of(QQuickWindow* window);
 
     /// What gets input at this place of the window: a canvas, or null for the UI.
-    CanvasItem* canvasAt(const QPointF& scenePos, bool pen = false) const;
+    CanvasItem* canvasAt(const QPointF& scenePos, bool pen = false, bool finger = false) const;
     /// The item that gets it.
-    QQuickItem* itemAt(const QPointF& scenePos, bool pen = false) const;
+    QQuickItem* itemAt(const QPointF& scenePos, bool pen = false, bool finger = false) const;
     /// The one whose page lies below something there that belongs to it: text that is being written,
     /// or a pinned card. Fingers move the page there, too.
     /// @p tapped: gets what a tap there is for, if it isn't text

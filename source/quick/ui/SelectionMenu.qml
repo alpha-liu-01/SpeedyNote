@@ -65,7 +65,7 @@ Item {
             IconButton { objectName: "highlight"; visible: !App.readOnly && root.kind === "text"; icon: "highlighter"; label: root.width < 600 ? "" : qsTr("Highlight"); says: qsTr("Highlight"); onClicked: App.run("annotation.highlight") }
             IconButton { objectName: "note"; visible: !App.readOnly && (root.kind === "text" || (root.link && App.selected.things === 0)); icon: "note"; label: root.width < 600 ? "" : qsTr("Note"); says: qsTr("Note"); onClicked: App.run("annotation.note") }
             IconButton { objectName: "openCard"; visible: root.link && App.selected.things > 0; icon: "note"; label: root.width < 600 ? "" : qsTr("Open"); says: qsTr("Open"); onClicked: App.run("annotation.open") }
-            IconButton { objectName: "copyMarked"; visible: root.link && App.selected.words === true; icon: "copy"; says: qsTr("Copy the words"); onClicked: Cards.copyWords() }
+            IconButton { objectName: "copyMarked"; visible: root.link && App.selected.words === true; icon: "copy"; says: qsTr("Copy the words"); onClicked: App.cards.copyWords() }
             IconButton { objectName: "copy"; visible: !root.link; icon: "copy"; label: root.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
             IconButton { objectName: "cut"; visible: root.changes && !root.link; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
             IconButton { objectName: "delete"; visible: root.changes; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: App.run("edit.delete") }

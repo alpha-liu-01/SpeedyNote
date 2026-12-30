@@ -31,6 +31,7 @@ public:
         const Test tests[] = {
             {"the same number gives the same notebooks", testRepeatable},
             {"two devices change a notebook, and what they save is sound", testSound},
+            {"through two views it becomes the same as through one", testTwoViews},
         };
         int failed = 0;
         for (const Test& t : tests) {
@@ -75,6 +76,7 @@ private:
                 digests[run] = NotebookContents::read(copies.path(0)).digest()
                                + NotebookContents::read(copies.path(1)).digest();
                 logs[run] = copies.log();
+                    logs[run].replaceInStrings(QRegularExpression(QStringLiteral("(stroke|object|text of) [0-9a-f]{8}")), QStringLiteral("\\1"));
                 lines[run] = NotebookContents::read(copies.path(0)).lines() + NotebookContents::read(copies.path(1)).lines();
             }
             check(digests[0] == digests[1] && logs[0] == logs[1], canvas ? "canvas" : "pages");
@@ -88,6 +90,38 @@ private:
             }
             // To compare with other computers
             qInfo().noquote() << "    number 7," << (canvas ? "canvas:" : "pages:") << digests[0];
+        }
+    }
+
+    /// (beta1 6.3) With undo, which is one history for both
+    static void testTwoViews()
+    {
+        const int from = fromEnvironment("SPEEDYNOTE_RANDOM_FROM", 1);
+        const int count = qMax(1, fromEnvironment("SPEEDYNOTE_RANDOM_COUNT", 30) / 2);
+        for (int number = from; number < from + count; ++number) {
+            for (const bool canvas : {false, true}) {
+                QStringList logs[2], lines[2];
+                for (int run = 0; run < 2; ++run) {
+                    QTemporaryDir dir;
+                    NotebookCopies copies(dir.path(), quint64(number), canvas);
+                    copies.twoViews = run == 1;
+                    check(copies.edit(0, 60), QStringLiteral("it can be changed"));
+                    logs[run] = copies.log();
+                    logs[run].replaceInStrings(QRegularExpression(QStringLiteral("(stroke|object|text of) [0-9a-f]{8}")), QStringLiteral("\\1"));
+                    lines[run] = NotebookContents::linesWithoutIds(copies.path(0));
+                }
+                if (check(lines[0] == lines[1], QStringLiteral("number %1, %2").arg(number).arg(QLatin1String(canvas ? "canvas" : "pages")))) {
+                    continue;
+                }
+                for (const auto* text : {&logs, &lines}) {
+                    for (int i = 0; i < (*text)[0].size(); ++i) {
+                        if ((*text)[0][i] != (*text)[1].value(i)) {
+                            qInfo().noquote() << "    one view: " << (*text)[0][i] << "\n    two views:" << (*text)[1].value(i);
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 

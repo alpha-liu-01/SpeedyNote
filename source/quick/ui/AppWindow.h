@@ -15,6 +15,10 @@
 // Tabs of the last time are only names until somebody looks at them, so the start takes as
 // long with thirty as with one.
 //
+// There can be two panes, side by side or on top of each other, each with tabs of its own. One of
+// them is in use: `canvas()`, `view()` and AppState are about that one. A notebook may be in two
+// tabs; its canvases are views of one DocumentSession, and it is closed with the last of them.
+//
 // The notebook has objects of its own there: `Pages`, `Headings`, `Find`, `Layers`, `Ocr`.
 //
 // Unfinished, and only behind a switch (Option::newUi, or --new-ui).
@@ -23,6 +27,7 @@
 #include "../../core/NotebookUpgrade.h"
 #include "../../library/NotebookMover.h"
 
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QRectF>
@@ -46,10 +51,10 @@ class HeadingsModel;
 class HistoryModel;
 class NotebookOptions;
 class PdfsModel;
-class ScrollModel;
 class LayersModel;
 class LibraryModel;
 class Ocr;
+class Pane;
 class PagesModel;
 class Shelf;
 class QQmlEngine;
@@ -90,6 +95,26 @@ class AppWindow final : public QObject
     // ----- Notebooks -----
     Q_PROPERTY(QStringList tabs READ tabs NOTIFY tabsChanged)
     Q_PROPERTY(int tab READ tab WRITE setTab NOTIFY tabsChanged)
+
+    // ----- Panes (AppWindowPanes.cpp) -----
+    Q_PROPERTY(QVariantList panes READ panes CONSTANT)          ///< Two, see Pane.h
+    Q_PROPERTY(QObject* pane READ pane NOTIFY panesChanged)     ///< The one in use
+    Q_PROPERTY(QObject* cards READ cards NOTIFY panesChanged)   ///< Its annotations
+    Q_PROPERTY(int side READ side WRITE setSide NOTIFY panesChanged)
+    /// There are two, and both have room
+    Q_PROPERTY(bool split READ isSplit NOTIFY panesChanged)
+    /// The second one is below the first
+    Q_PROPERTY(bool stacked READ isStacked NOTIFY panesChanged)
+    /// There is room for two
+    Q_PROPERTY(bool canSplit READ canSplit NOTIFY panesChanged)
+    /// The first one's part of both, 0 to 1
+    Q_PROPERTY(qreal share READ share WRITE setShare NOTIFY panesChanged)
+    /// Kept free between two that are stacked, for the tabs of the second one
+    Q_PROPERTY(qreal between READ between NOTIFY panesChanged)
+    /// Pages of the sidebar would be dropped there, see dropFor()
+    Q_PROPERTY(QVariantMap drop READ drop NOTIFY dropChanged)
+    /// Two versions to choose from: "A", a row of tabs for each pane, or "B", one for both
+    Q_PROPERTY(QString paneLook READ paneLook WRITE setPaneLook NOTIFY panesChanged)
 
     // ----- The one in use -----
     Q_PROPERTY(bool paged READ isPaged NOTIFY changed)
@@ -189,6 +214,49 @@ public:
     /// Closes everything and ends the app.
     void quit();
 
+    // ----- Panes -----
+    QVariantList panes() const;
+    QObject* pane() const;
+    QObject* cards() const;
+    int side() const;
+    void setSide(int side);
+    bool isSplit() const { return m_areas[1].isValid() && m_areas[0].isValid(); }
+    bool isStacked() const { return m_stackedNow; }
+    bool canSplit() const { return m_canSplit; }
+    qreal share() const { return m_share; }
+    void setShare(qreal share);
+    qreal between() const { return m_between; }
+    QString paneLook() const;
+    void setPaneLook(const QString& look);
+    /// `name`, `index` (as of `tabs`), `side` and `shown` of those on this side, or with -1 of both
+    Q_INVOKABLE QVariantList tabsOf(int side) const;
+    /// There is room for two like that
+    Q_INVOKABLE bool fits(bool stacked) const { return stacked ? m_fitsBelow : m_fitsBeside; }
+    /// Opens the menu of a tab. @p at: where that is in the window
+    Q_INVOKABLE void askAboutTab(int index, const QPointF& at, qreal width);
+    /// Pages are dragged to this place in the window: `target` (as for Pages.copyTo), `after`, `mark` (where in the
+    /// window they would go), `text`. Null if nothing can come there.
+    Q_INVOKABLE QVariant dropFor(const QPointF& at) const;
+    /// Shows it. Null: no more
+    Q_INVOKABLE void showDrop(const QVariant& where);
+    QVariantMap drop() const { return m_drop; }
+    /// Which tab this side shows, or -1
+    Q_INVOKABLE int shownOn(int side) const;
+    /// To this side, and there before the tab @p before (-1: as the last one). It is shown then.
+    Q_INVOKABLE void moveTab(int index, int side, int before = -1);
+    /// To the other side. If it is the only one, its notebook gets a second view there.
+    Q_INVOKABLE void openBeside(int index);
+    /// Its notebook once more, on the other side
+    Q_INVOKABLE void openTwice(int index);
+    /// Dropped at an edge of the page: "left", "right", "top" or "bottom"
+    Q_INVOKABLE void dropAt(int index, const QString& edge);
+    /// All tabs in one pane again
+    Q_INVOKABLE void mergePanes();
+    /// Side by side, or on top of each other
+    Q_INVOKABLE void turnPanes();
+    /// A notebook from the launcher, beside the one in use
+    Q_INVOKABLE void openNotebookBeside(const QString& path);
+
     // ----- The one in use -----
     bool isPaged() const;
     int pageNumber() const;
@@ -207,6 +275,8 @@ public:
     QRectF selection() const { return m_selection; }
     QVariantMap selected() const { return m_selected; }
     bool isWriting() const;
+    /// The pen, or a tap, just goes to the other side. What isn't needed to write can wait.
+    bool isChangedByPress() const { return m_byPress; }
     bool isMoving() const;
     /// By name, as shortcuts do (Actions).
     Q_INVOKABLE void run(const QString& action);
@@ -275,6 +345,9 @@ signals:
     void coveredChanged();
     void trayChanged();
     void tabsChanged();
+    void panesChanged();
+    void dropChanged();
+    void tabMenuRequested(int index, const QPointF& at, qreal width);
     void changed();
     void selectionChanged();
     void writingChanged();
@@ -295,6 +368,7 @@ private:
     friend class AppShellTests;
     friend class LauncherTests;
     friend class NotebookPageTests;
+    friend class PaneTests;
 
     struct Open {
         QString path;                  ///< Until it is loaded, and what it is called
@@ -302,21 +376,40 @@ private:
         Document* notebook = nullptr;
         CanvasItem* canvas = nullptr;  ///< Belongs to the item for all of them
         bool drawnSince = true;        ///< since the picture for the launcher was made
+        int side = 0;                  ///< Which pane it is in. All of the first one come first.
+        bool shown = false;            ///< by its pane, if that is there
+        int was = -1;                  ///< Its number the last time
+        quint64 used = 0;              ///< When, as a count
+        // If the page was made smaller to fit into the pane
+        qreal zoomBefore = 0.0;
+        qreal zoomMade = 0.0;
+        /// If it is in both panes: the layer in use on pages this view had, by UUID ("": on a canvas)
+        QHash<QString, int> layers;
     };
 
     /// Null if none is, or it isn't loaded yet.
     Open* current();
     const Open* current() const;
     DocumentViewport* view() const;
+    /// The first of its tabs, but rather one that is seen
     int indexOf(const Document* notebook) const;
+    /// All of its tabs
+    std::vector<Open*> viewsOf(const Document* notebook);
+    void commitWords(const Document* notebook);
+    void keepPosition(Document* notebook);
+    /// The one of this side that was in use last, other than @p but. -1: none
+    int lastUsedOn(int side, int but) const;
+    /// Puts it at the end of its side. @return where that is
+    int insert(Open open);
     void add(Document* notebook, bool isNew);
     bool load(int index);
     void equip(Open& open, Document* notebook, bool isNew);
     void show(int index);
     void applyLook(CanvasItem& canvas);
     void lookAtPictures();
+    /// The tab goes away. m_current is the one to be shown now.
     void drop(int index);
-    /// Its canvas and its notebook, without the tab
+    /// Its canvas, without the tab; and its notebook, if no other tab has that
     void release(Open& open);
     int indexOfPath(const QString& path) const;
     /// Somebody else has moved it.
@@ -324,7 +417,23 @@ private:
     /// @p again: a PDF that was written on before, but in another notebook now
     void openNotebook(const QString& path, bool again);
     void finish(Document* notebook);
+    void showNext();
     void keepSession();
+
+    // ----- Panes -----
+    QuickCards* cardsInUse() const;
+    /// Which tabs are seen, and where. After every change of tabs, sizes and sides.
+    void place();
+    void placeCanvas(const Open& open, const QRectF& area);
+    /// The other pane shows a tab of the last time.
+    void loadAside();
+    DocumentViewport* asideView() const;
+    /// Pages that were seen as a whole still are.
+    void fitPages();
+    void providePaneActions();
+    void restorePanes();
+    void keepLayers(Open& open);
+    void takeLayers(Open& open);
     void setCover(const QString& name);
     void updateKeys();
 
@@ -374,7 +483,6 @@ private:
     QuickTheme* m_theme;
     QuickTools* m_tools;
     QuickWords* m_words;
-    QuickCards* m_cards;
     LibraryModel* m_library;
     Shelf* m_shelf;
     QuickOptions* m_options;
@@ -386,12 +494,27 @@ private:
     NotebookOptions* m_notebookOptions;
     PdfsModel* m_pdfs;
     HistoryModel* m_history;
-    ScrollModel* m_scroll;
+    Pane* m_panes[2];             ///< Last: they follow the others
     bool m_readsAll = false;      ///< Handwriting of the whole notebook
     QPointer<QQuickItem> m_root;
     QPointer<QQuickItem> m_canvases;  ///< Has the canvases in it; from QML
     std::vector<Open> m_open;
     int m_current = -1;
+    quint64 m_uses = 0;
+    bool m_stacked = false;       ///< What the user wants
+    bool m_stackedNow = false;    ///< and what there is room for
+    bool m_canSplit = false;
+    bool m_fitsBeside = false;
+    bool m_fitsBelow = false;
+    QVariantMap m_drop;
+    qreal m_share = 0.5;
+    qreal m_between = 0.0;
+    qreal m_coveredBelow = 0.0;   ///< As m_covered, but of the second one when they are stacked
+    QRectF m_areas[2];
+    QString m_besideAt;           ///< Of the last time, until that tab is loaded
+    QTimer m_sessionSoon;
+    QTimer m_tabsSoon;
+    bool m_byPress = false;
     QString m_newPlace;           ///< The folder for new notebooks, as it was when the last one was made
     bool m_atNotebook = false;
     bool m_watching = false;      ///< Folders are looked at every few seconds

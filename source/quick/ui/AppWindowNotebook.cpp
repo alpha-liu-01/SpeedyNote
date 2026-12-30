@@ -15,6 +15,7 @@
 #include "LibraryModel.h"
 #include "NotebookOptions.h"
 #include "PagesModel.h"
+#include "Pane.h"
 #include "PdfsModel.h"
 #include "QuickCards.h"
 #include "QuickTools.h"
@@ -90,8 +91,7 @@ DocumentViewport* AppWindow::openForCopy(const QString& id)
     if (index < 0) {
         index = indexOfPath(id);
         if (index < 0) {
-            m_open.push_back({id, QFileInfo(id).completeBaseName(), nullptr, nullptr, true});
-            index = int(m_open.size()) - 1;
+            index = insert({id, QFileInfo(id).completeBaseName(), nullptr, nullptr, true, side()});
         }
         if (!m_open[size_t(index)].notebook && !load(index)) {
             return nullptr;  // it was told why
@@ -131,9 +131,8 @@ void AppWindow::aboutToChangePdfs() { m_find->search().forget(); }
 
 void AppWindow::pdfsChanged(Document* notebook)
 {
-    const int index = indexOf(notebook);
-    if (index >= 0) {
-        m_open[size_t(index)].canvas->viewport().notifyPdfChanged();
+    for (const Open* open : viewsOf(notebook)) {
+        open->canvas->viewport().notifyPdfChanged();
     }
     if (notebook == m_app->notebook()) {
         m_headings->forget();
@@ -165,17 +164,17 @@ void AppWindow::restoreVersion(qint64 point, const QString& page)
     m_find->setOpen(false);
     // What is there now becomes a version too, so all of it has to be in the files
     saveTabs({path()}, [this, notebook, point, page] {
-        const int index = indexOf(notebook);
-        if (index < 0 || index != m_current) {
+        if (indexOf(notebook) < 0 || !current() || current()->notebook != notebook) {
             return;
         }
-        Open& open = m_open[size_t(index)];
-        const QString id = notebook->id, path = m_documents->documentPath(notebook);
-        open.name = notebook->displayName();
-        open.path = path;
-        Notebooks::keepPosition(*notebook, open.canvas->viewport());
+        const QString id = notebook->id, path = m_documents->documentPath(notebook), name = notebook->displayName();
+        keepPosition(notebook);
         m_find->search().stop();
-        release(open);
+        for (Open* open : viewsOf(notebook)) {
+            open->name = name;
+            open->path = path;
+            release(*open);
+        }
         emit changed();
         m_talk->beginWork(tr("Restoring the earlier version"));
         m_talk->openWork(nullptr);  // nobody may read its files meanwhile
@@ -184,7 +183,8 @@ void AppWindow::restoreVersion(qint64 point, const QString& page)
             const bool restored = watcher->result();
             watcher->deleteLater();
             m_talk->endWork();
-            if (const int again = indexOfPath(path); again >= 0) {
+            if (const int again = m_current >= 0 && QFileInfo(m_open[size_t(m_current)].path) == QFileInfo(path) ? m_current : indexOfPath(path);
+                again >= 0) {
                 show(again);
             }
             if (!restored) {
@@ -428,19 +428,19 @@ void AppWindow::provideNotebookActions()
     });
     name("object.edit_text", tr("Edit the Selected Text"), tr("Objects"));
     provide("object.edit_text", [this] { view()->editSelectedText(); });
-    provide("annotation.note", [this] { m_cards->newNote(); });
-    provide("annotation.highlight", [this] { m_cards->highlight(); });
-    provide("annotation.open", [this] { m_cards->openSelected(); });
+    provide("annotation.note", [this] { cardsInUse()->newNote(); });
+    provide("annotation.highlight", [this] { cardsInUse()->highlight(); });
+    provide("annotation.open", [this] { cardsInUse()->openSelected(); });
     // As in the old UI, where there were three slots and a tool
     shortcuts->registerAction(QStringLiteral("object.mode_link"), QStringLiteral("Ctrl+."), tr("New Note or Link"), tr("Annotations"));
-    provide("object.mode_link", [this] { m_cards->newNote(); });
+    provide("object.mode_link", [this] { cardsInUse()->newNote(); });
     for (int i = 0; i < 3; ++i) {
         const QString id = QStringLiteral("link.slot_%1").arg(i + 1);
         const QString keys[] = {QStringLiteral("Ctrl+8"), QStringLiteral("Ctrl+9"), QStringLiteral("Alt+0")};
         shortcuts->registerAction(id, keys[i], tr("Open Thing %1 of the Annotation").arg(i + 1), tr("Annotations"));
-        provide(qPrintable(id), [this, i] { m_cards->openThing(i); });
+        provide(qPrintable(id), [this, i] { cardsInUse()->openThing(i); });
     }
-    provide("navigation.back", [this] { m_cards->goBack(); });
+    provide("navigation.back", [this] { cardsInUse()->goBack(); });
     name("annotation.adjust", tr("Make the Highlight Larger or Smaller"), tr("Annotations"));
     provide("annotation.adjust", [this] {
         if (view()->isAdjustingHighlight()) {

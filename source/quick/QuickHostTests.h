@@ -78,6 +78,7 @@ public:
 private:
     friend class AppWindowTests;
     friend class AppShellTests;
+    friend class PaneTests;
     friend class LauncherTests;
     friend class NotebookPageTests;
 

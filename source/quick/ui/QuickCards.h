@@ -1,7 +1,7 @@
 #pragma once
 
 // ============================================================================
-// QuickCards - `Cards` in QML: annotations, open and beside the page (beta1 Phase 5)
+// QuickCards - `App.cards` in QML: annotations, open and beside the page (beta1 Phase 5)
 // ============================================================================
 // An annotation is a sign or a highlight with a list of things: notes, links, places. With
 // one of them, a tap goes straight to it; with several, or with a note, the card opens. That
@@ -10,6 +10,8 @@
 // A pinned card stays beside the page, at the height of what it is about. All of those lie on
 // the "desk": an item that is where the pages are, so they are placed in units of the canvas,
 // and moving or zooming the page moves one item. Only pages that are in view are looked at.
+//
+// Each pane has its own; a card is open only in the one in use.
 //
 // This also asks for places on the page: where a new note belongs, or what a link leads to.
 // ============================================================================
@@ -40,6 +42,7 @@ class DocumentSession;
 class DocumentViewport;
 class FormFactor;
 class NoteText;
+class Pane;
 class Talk;
 class WordEditor;
 struct DocumentChange;
@@ -82,10 +85,12 @@ public:
     // `text` (Markdown; or what a link or place says), `address` (of a link), `gone`
     // (the file or page isn't there), `title` (of a note, if it says something new)
 
-    QuickCards(AppWindow* window, AppState* app, FormFactor* form, Talk* talk, QObject* parent);
+    QuickCards(AppWindow* window, Pane* pane, AppState* app, FormFactor* form, Talk* talk, QObject* parent);
     ~QuickCards() override;
 
+    /// The tab with this canvas is on the side of this pane now.
     void add(CanvasItem* canvas);
+    void remove(CanvasItem* canvas);
     static void registerActions();
 
     QQuickItem* canvas() const;
@@ -148,8 +153,8 @@ public:
 
     Q_INVOKABLE void goBack();
 
-    /// Its notebook is about to be closed.
-    void leave(const Document* notebook);
+    /// Its canvas is about to be deleted.
+    void leave(const CanvasItem* canvas);
 
 signals:
     void canvasChanged();
@@ -216,6 +221,7 @@ private:
     void goTo(const Annotations::Target& to);
 
     AppWindow* m_window;
+    Pane* m_pane;
     AppState* m_app;
     FormFactor* m_form;
     Talk* m_talk;

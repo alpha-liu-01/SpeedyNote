@@ -1069,6 +1069,7 @@ public:
 
     /// So much of the canvas is under a tray or the like. What one goes to is shown below it.
     void setCoveredAtTop(qreal pixels) { m_coveredAtTop = pixels; }
+    qreal coveredAtTop() const { return m_coveredAtTop; }
 
     /// A finger touched the canvas for a moment, and the tool in the hand isn't one for
     /// fingers: a text is selected, edited or begun, or typing ends. New UI only.

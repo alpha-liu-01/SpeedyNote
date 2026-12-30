@@ -60,6 +60,33 @@ QShader loadShader(const char* name)
 // Resources
 // ============================================================================
 
+namespace {
+/// All there are, on the GUI thread like everything they do outside of jobs
+std::vector<const GpuCanvasRenderer*>& allRenderers()
+{
+    static std::vector<const GpuCanvasRenderer*> all;
+    return all;
+}
+} // namespace
+
+GpuCanvasRenderer::GpuCanvasRenderer() { allRenderers().push_back(this); }
+
+GpuCanvasRenderer::~GpuCanvasRenderer()
+{
+    stopJobs();
+    auto& all = allRenderers();
+    all.erase(std::remove(all.begin(), all.end(), this), all.end());
+}
+
+qint64 GpuCanvasRenderer::roomIn(qint64 limit, qint64 (GpuCanvasRenderer::*held)() const) const
+{
+    qint64 others = 0;
+    for (const GpuCanvasRenderer* renderer : allRenderers()) {
+        others += renderer != this ? (renderer->*held)() : 0;
+    }
+    return std::max(limit - others, limit / 2);
+}
+
 void GpuCanvasRenderer::releaseResources()
 {
     stopJobs();
@@ -997,7 +1024,7 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
             m_ink.find(page->layer(i)->instance());
         }
     }
-    const qint64 budget = m_inkBudget * 3 / 4;
+    const qint64 budget = roomIn(m_inkBudget, &GpuCanvasRenderer::inkBytes) * 3 / 4;
     m_ink.trim(budget, [](LayerInk&) {});
     const auto busy = [this] {
         return std::count_if(m_jobs.cbegin(), m_jobs.cend(),
@@ -1586,7 +1613,7 @@ void GpuCanvasRenderer::afterFrame()
         m_apartStencil.reset();
         m_apartSize = QSize();
     }
-    m_ink.trim(m_inkBudget, [](LayerInk&) {});
+    m_ink.trim(roomIn(m_inkBudget, &GpuCanvasRenderer::inkBytes), [](LayerInk&) {});
     if (m_live.frame != m_frame) {
         m_live = LiveInk();  // put down, or given up
     }
@@ -1600,8 +1627,8 @@ void GpuCanvasRenderer::afterFrame()
                                                                 : std::next(job);
     }
     m_patterns.trim(kPatternBudget, [](Pattern&) {});
-    m_textures.trim(kImageBudget, [](Texture&) {});
-    m_pictures.trim(m_pictureBudget, [](Picture&) {});
+    m_textures.trim(roomIn(kImageBudget, &GpuCanvasRenderer::textureBytes), [](Texture&) {});
+    m_pictures.trim(roomIn(m_pictureBudget, &GpuCanvasRenderer::pictureBytes), [](Picture&) {});
     m_pictureJobs.removeIf([](const RunningPictures& r) { return r.future.isFinished(); });
     // What the tile cache let go, for its budget or because the PDF changed
     if (const PdfTileCache* cache = PdfTileCache::existingInstance();

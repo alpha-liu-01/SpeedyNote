@@ -30,6 +30,8 @@ public:
     virtual QWindow* window() = 0;
     /// Whose frames show it.
     virtual QWindow* frameWindow() = 0;
+    /// A second canvas beside the first, which gets half of the room. Null: it can't.
+    virtual DocumentViewport* split() { return nullptr; }
     /// Full screen; back when it is there.
     virtual void show() = 0;
     virtual void hide() = 0;
