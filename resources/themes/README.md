@@ -2,7 +2,7 @@
 
 A style is a folder with one text file, `style.json`, and maybe some icons. It holds only values, no code, so a broken or
 strange one can't harm anything. The three that come with the app (Adwaita, WinUI 3, Material 3) are made the same way.
-On a Mac and an iPad there are Apple-like ones as well.
+On a Mac and an iPad there is an Apple-like one as well.
 
 1. Copy one of the folders here, or make a new one, with a name of its own: small letters, digits, `-` and `_`.
 2. Put it into the folder `styles` where SpeedyNote keeps its data:

@@ -2977,10 +2977,8 @@ private:
     static QStringList allStyles()
     {
         QStringList all = Style::available();
-        for (const char* other : {"apple", "apple-round"}) {
-            if (!all.contains(QLatin1String(other))) {
-                all += QLatin1String(other);
-            }
+        if (!all.contains(QLatin1String("apple"))) {
+            all += QStringLiteral("apple");
         }
         return all;
     }

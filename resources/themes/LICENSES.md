@@ -8,7 +8,7 @@
 | `material/icons` | [Material Symbols](https://github.com/google/material-design-icons), Google | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | `winui/icons` | [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), Microsoft | MIT, below |
 
-`apple` and `apple-round` have no icons of their own. They name SF Symbols, which macOS and iPadOS draw for the app while it runs. Apple allows
+`apple` has no icons of its own. It names SF Symbols, which macOS and iPadOS draw for the app while it runs. Apple allows
 these only in apps for its own systems, so neither the symbols nor pictures of them may be put into this folder.
 
 Changes: some were renamed, and their colour was set to the one that SpeedyNote replaces.

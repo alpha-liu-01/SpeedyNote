@@ -193,8 +193,7 @@ QStringList Style::available()
 {
     QStringList all{QStringLiteral("adwaita"), QStringLiteral("material"), QStringLiteral("winui")};
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    // Its icons are the system's, which only apps there may show
-    all.prepend(QStringLiteral("apple-round"));
+    // The icons of this one are the system's, which only apps there may show
     all.prepend(QStringLiteral("apple"));
 #endif
     const QStringList found = QDir(userFolder()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);

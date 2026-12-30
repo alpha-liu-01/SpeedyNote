@@ -94,7 +94,7 @@ private:
     }
 
     /// Also those of other systems
-    static QStringList all() { return {"adwaita", "material", "winui", "apple", "apple-round"}; }
+    static QStringList all() { return {"adwaita", "material", "winui", "apple"}; }
 
     /// Strong contrast, in every style
     static void strong()
@@ -153,11 +153,11 @@ private:
         check(mine.symbols(eye, false) == QStringList{"c"} && mine.symbols(eye, true) == QStringList({"d", "e"}), "a filled one");
         check(mine.symbols(QStringLiteral("cut"), false).isEmpty() && mine.symbols(QStringLiteral("add"), true).isEmpty()
                   && mine.symbols(QStringLiteral("gone"), true).isEmpty(), "none");
-        const Style apple = Style::load(QStringLiteral("apple")), round = Style::load(QStringLiteral("apple-round"));
+        const Style apple = Style::load(QStringLiteral("apple"));
         for (QDirIterator it(QStringLiteral(":/themes/adwaita/icons")); it.hasNext();) {
             const QString name = QFileInfo(it.next()).completeBaseName();
             const QStringList wanted = apple.symbols(name, false);
-            check(!wanted.isEmpty() && round.symbols(name, false) == wanted && !wanted.join(QChar()).contains(QLatin1String("pencil.tip")),
+            check(!wanted.isEmpty() && !wanted.join(QChar()).contains(QLatin1String("pencil.tip")),
                   qPrintable(QStringLiteral("a symbol for %1").arg(name)));  // Apple keeps the pen's tip for PencilKit
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
             for (const bool filled : {false, true}) {
