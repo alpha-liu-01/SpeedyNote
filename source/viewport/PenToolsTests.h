@@ -6,7 +6,7 @@
 // Run with: speedynote --test-pen-tools (debug-output builds)
 // ============================================================================
 
-#include "CanvasWidget.h"
+#include "TestCanvas.h"
 #include "CpuCanvas.h"
 #include "InputSystem.h"
 #include "tools/LaserController.h"
@@ -22,7 +22,6 @@
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QImage>
-#include <QLabel>
 
 #include <functional>
 #include <memory>
@@ -39,7 +38,6 @@ public:
             {"soft start: the setting reaches open views", testSoftStartSetting},
             {"cursor: a dot of the pen's colour and size", testCursor},
             {"cursor: limits, and an outline for any paper", testCursorLook},
-            {"cursor: not on what lies on the canvas", testCursorOnChildren},
             {"cursor: the eraser end, before it touches", testCursorEraserEnd},
             {"laser: glows, and leaves the notebook alone", testLaserLeavesNothing},
             {"laser: stays while the user goes on, then fades", testLaserTime},
@@ -80,7 +78,7 @@ private:
 
     struct Fixture {
         std::unique_ptr<Document> doc;
-        CanvasWidget::Owned view;
+        TestCanvas::Owned view;
         InputSystem::Answers answers;
 
         explicit Fixture(bool edgeless = false)
@@ -90,10 +88,10 @@ private:
             if (!edgeless) {
                 doc->addPage();
             }
-            view = CanvasWidget::createOwned();
-            CanvasWidget::of(view)->resize(800, 600);
+            view = TestCanvas::createOwned();
+            TestCanvas::of(view)->resize(800, 600);
             view->setDocument(doc.get());
-            CanvasWidget::of(view)->show();
+            TestCanvas::of(view)->show();
             view->setZoomLevel(1.0);
             view->setPanOffset(QPointF(-20, -20));
             view->setTouchGestureMode(TouchGestureMode::Full);
@@ -179,7 +177,7 @@ private:
             }
             return int(out.size());
         }
-        QCursor cursor() const { return CanvasWidget::of(view)->cursor(); }
+        QCursor cursor() const { return TestCanvas::of(view)->cursor(); }
         qreal cursorSize() const
         {
             const QPixmap p = cursor().pixmap();
@@ -337,18 +335,6 @@ private:
         return true;
     }
 
-    static bool testCursorOnChildren()
-    {
-        Fixture f;
-        f.view->setCurrentTool(ToolType::Pen);
-        f.view->refreshCursor();
-        QLabel* bar = new QLabel(CanvasWidget::of(f.view));
-        check(bar->cursor().shape() == Qt::ArrowCursor, "an arrow over a bar");
-        bar->setCursor(Qt::IBeamCursor);
-        check(bar->cursor().shape() == Qt::IBeamCursor, "unless it wants another one");
-        return true;
-    }
-
     /// Turned around, the pen is an eraser: its circle, not the dot of the pen.
     static bool testCursorEraserEnd()
     {
@@ -402,10 +388,10 @@ private:
         f.view->setCurrentTool(ToolType::Laser);
         f.doc->modified = false;
         check(f.overlays() == 0 && !f.laser().m_timer.isActive(), "nothing to draw before");
-        const QImage before = CanvasWidget::of(f.view)->grab().toImage();
+        const QImage before = TestCanvas::of(f.view)->grab().toImage();
         f.line(QPointF(200, 200), QPointF(400, 200));
         check(f.overlays() > 0 && f.laser().glows(), "it glows");
-        const QImage glowing = CanvasWidget::of(f.view)->grab().toImage();
+        const QImage glowing = TestCanvas::of(f.view)->grab().toImage();
         if (const QString out = qEnvironmentVariable("SPEEDYNOTE_LASER_PICTURE"); !out.isEmpty()) {
             glowing.save(out);
         }
@@ -417,7 +403,7 @@ private:
         f.later(1499);
         f.later(1000);
         check(f.overlays() == 0 && !f.laser().glows() && !f.laser().m_timer.isActive(), "nothing to draw after");
-        check(CanvasWidget::of(f.view)->grab().toImage() == before, "and nothing is left on the page");
+        check(TestCanvas::of(f.view)->grab().toImage() == before, "and nothing is left on the page");
         return true;
     }
 
@@ -492,18 +478,18 @@ private:
         check(f.laser().m_lines.size() == 1, "a palm lands first");
         const QPointF at(300, 300);
         QTabletEvent press(QEvent::TabletPress, QPointingDevice::primaryPointingDevice(), at,
-                           CanvasWidget::of(f.view)->mapToGlobal(at.toPoint()), 0.7, 0, 0, 0.0, 0.0, 0,
+                           TestCanvas::of(f.view)->mapToGlobal(at.toPoint()), 0.7, 0, 0, 0.0, 0.0, 0,
                            Qt::NoModifier, Qt::LeftButton, Qt::LeftButton);
-        QApplication::sendEvent(CanvasWidget::of(f.view), &press);
+        QApplication::sendEvent(TestCanvas::of(f.view), &press);
         f.touch(TouchFrame::Update, {QPointF(505, 420)});
         check(f.laser().m_lines.size() == 1 && f.laser().m_lines.first().points.size() == 1
                   && QLineF(f.view->documentToViewport(f.laser().m_origin
                                                        + f.laser().m_lines.first().points.first().pos), at).length() < 1.0,
               "then only the pen draws");
         QTabletEvent release(QEvent::TabletRelease, QPointingDevice::primaryPointingDevice(), at,
-                             CanvasWidget::of(f.view)->mapToGlobal(at.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
+                             TestCanvas::of(f.view)->mapToGlobal(at.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
                              Qt::NoModifier, Qt::LeftButton, Qt::NoButton);
-        QApplication::sendEvent(CanvasWidget::of(f.view), &release);
+        QApplication::sendEvent(TestCanvas::of(f.view), &release);
         check(!f.view->m_input.pointerActive() && !f.laser().m_pressed, "and it ends with the pen");
 #endif
         return true;
@@ -538,9 +524,9 @@ private:
 
         f.view->setCurrentTool(ToolType::Laser);
         f.line(QPointF(200, 200), QPointF(400, 200));
-        CanvasWidget::of(f.view)->hide();
+        TestCanvas::of(f.view)->hide();
         check(!f.laser().glows() && !f.laser().m_timer.isActive(), "gone from a hidden view");
-        CanvasWidget::of(f.view)->show();
+        TestCanvas::of(f.view)->show();
         f.line(QPointF(200, 200), QPointF(400, 200));
         const auto other = Document::createNew(QStringLiteral("Other"));
         f.view->setDocument(other.get());

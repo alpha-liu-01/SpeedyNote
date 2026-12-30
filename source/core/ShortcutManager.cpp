@@ -218,7 +218,6 @@ void ShortcutManager::registerDefaults()
     registerAction("view.layout_single", QString(), tr("One Page at a Time"), tr("View"), Scope::PagedOnly);
     registerAction("view.right_to_left", QString(), tr("Read from Right to Left"), tr("View"), Scope::PagedOnly);
     registerAction("view.left_sidebar", "Ctrl+Shift+L", tr("Toggle Left Sidebar"), tr("View"));
-    registerAction("view.right_sidebar", "Ctrl+Shift+M", tr("Toggle Right Sidebar"), tr("View"));
     registerAction("view.split_right", "Ctrl+\\", tr("Split Tab Right"), tr("View"));
     registerAction("view.merge_panes", "Ctrl+Shift+\\", tr("Merge All to Left"), tr("View"));
     registerAction("view.focus_left_pane", "Ctrl+3", tr("Focus Left Pane"), tr("View"));
@@ -387,7 +386,7 @@ QString ShortcutManager::defaultShortcutForAction(const QString& actionId) const
         return QString();
     }
     // MAC.1: On macOS, the "default" the user would revert to is the
-    // platform-specific default if set. This keeps the ControlPanelDialog
+    // platform-specific default if set. This keeps the settings
     // "Default" column and the "Reset to Default" preview in sync with what
     // shortcutForAction() actually resolves to after clearing the override.
 #ifdef Q_OS_MACOS
@@ -559,7 +558,7 @@ void ShortcutManager::setUserShortcut(const QString& actionId, const QString& sh
 
     // If the new shortcut matches the platform-effective default, clear the
     // override instead. This avoids storing redundant overrides and keeps
-    // the ControlPanelDialog "overridden" badge accurate on macOS where the
+    // the settings "overridden" badge accurate on macOS where the
     // effective default may be macosDefault rather than defaultShortcut.
     if (normalizedShortcut == defaultShortcutForAction(actionId)) {
         entry.userShortcut.clear();

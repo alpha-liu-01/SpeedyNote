@@ -224,7 +224,7 @@ systems place, resize or hide it wrongly, and opening one can send the app to th
 - **Desktops may open more windows**, for two notebooks on two screens. Each is a full
   window of the same kind, never a dialog.
 
-**Known trap:** next to a GPU canvas inside the window (`QRhiWidget`), Qt clears opaque
+**Known trap** (with widgets, so gone since beta1): next to a GPU canvas inside the window (`QRhiWidget`), Qt clears opaque
 widgets without redrawing them, which gave the black bars on Android and iPadOS. At least one
 widget in the window must stay non-opaque.
 

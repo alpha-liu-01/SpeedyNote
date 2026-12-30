@@ -16,7 +16,7 @@
 #include "NotebookIndex.h"
 #include "Page.h"
 #include "../objects/LinkObject.h"
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 
 #include <QDebug>
 #include <QDirIterator>
@@ -223,7 +223,7 @@ private:
 
     struct Stage {
         std::unique_ptr<Document> doc;
-        CanvasWidget canvas;
+        TestCanvas canvas;
         DocumentViewport& view = canvas.viewport();
         QString page;
         QString id;

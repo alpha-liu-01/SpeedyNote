@@ -106,7 +106,7 @@ public:
     const std::array<int, Kinds>& done() const { return m_done; }
 
 private:
-    void prepare(CanvasWidget& widget)
+    void prepare(TestCanvas& widget)
     {
         DocumentViewport& view = widget.viewport();
         widget.resize(800, 600);
@@ -372,7 +372,7 @@ private:
         if (m_two) m_second.viewport().setEdgelessActiveLayerIndex(index);
     }
 
-    /// As the layer panel and MainWindow do it.
+    /// As the layer panel and the window do it.
     QString layer(Kind kind)
     {
         const bool canvas = m_doc.isEdgeless();
@@ -421,8 +421,8 @@ private:
 
     Document& m_doc;
     std::mt19937_64 m_random;
-    CanvasWidget m_widget;
-    CanvasWidget m_second;
+    TestCanvas m_widget;
+    TestCanvas m_second;
     DocumentViewport* m_now = &m_widget.viewport();
     bool m_two = false;
     std::mt19937 m_which{5};

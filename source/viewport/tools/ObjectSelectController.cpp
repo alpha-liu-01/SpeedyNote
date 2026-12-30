@@ -933,11 +933,6 @@ void ObjectSelectController::selectObject(InsertedObject* obj, bool addToSelecti
 {
     if (!obj) return;
 
-    // Commit a pending description edit while its object is still the selected
-    // one. Doing this after the selection moves would apply the text to the
-    // newly selected object instead.
-    m_host.closeLinkObjectBarPopups(true);
-
     bool changed = false;
     
     if (!addToSelection) {
@@ -956,8 +951,6 @@ void ObjectSelectController::selectObject(InsertedObject* obj, bool addToSelecti
     }
     
     if (changed) {
-        m_host.closeTextBoxFormatPopups(true);
-        m_host.finishTextBoxFormatInteraction(true);
         m_services.notify(ViewportEvent::ObjectSelectionChanged);
         
         // Phase C.2.4: Auto-switch insert mode based on selected object type.
@@ -990,11 +983,6 @@ void ObjectSelectController::deselectObject(InsertedObject* obj)
 {
     if (!obj) return;
     
-    if (m_selectedObjects.contains(obj)) {
-        m_host.closeTextBoxFormatPopups(true);
-        m_host.closeLinkObjectBarPopups(true);
-        m_host.finishTextBoxFormatInteraction(true);
-    }
     if (m_selectedObjects.removeOne(obj)) {
         m_services.notify(ViewportEvent::ObjectSelectionChanged);
         m_services.requestRepaint();
@@ -1019,9 +1007,6 @@ void ObjectSelectController::deselectAllObjects()
 
     if (m_selectedObjects.isEmpty()) return;
 
-    m_host.closeTextBoxFormatPopups(true);
-    m_host.closeLinkObjectBarPopups(true);
-    m_host.finishTextBoxFormatInteraction(true);
     m_selectedObjects.clear();
     for (int p : m_pendingThumbnailPages)
         m_services.notify(ViewportEvent::PageModified, p);
@@ -1034,9 +1019,6 @@ void ObjectSelectController::deselectObjectById(const QString& objectId)
 {
     for (int i = static_cast<int>(m_selectedObjects.size()) - 1; i >= 0; --i) {
         if (m_selectedObjects[i] && m_selectedObjects[i]->id == objectId) {
-            m_host.closeTextBoxFormatPopups(true);
-            m_host.closeLinkObjectBarPopups(true);
-            m_host.finishTextBoxFormatInteraction(true);
             m_selectedObjects.removeAt(i);
             m_services.notify(ViewportEvent::ObjectSelectionChanged);
             m_services.requestRepaint();
@@ -1055,9 +1037,6 @@ void ObjectSelectController::clearObjectSelection()
     // Same reasoning for Adjust: its target is the selected annotation.
     m_host.commitHighlightAdjust();
 
-    m_host.closeTextBoxFormatPopups(true);
-    m_host.closeLinkObjectBarPopups(true);
-    m_host.finishTextBoxFormatInteraction(true);
     cancelObjectPointerGesture();
 
     bool hadSelection = !m_selectedObjects.isEmpty();
@@ -1305,8 +1284,6 @@ void ObjectSelectController::updateObjectDrag(const QPointF& totalDelta)
     // Note: Page/tile dirty marking is done on drag release (O2.3.2)
     // to avoid marking dirty on every micro-movement during drag.
     // Tile boundary crossing is handled in O2.3.4.
-    m_host.updateTextBoxFormatBarGeometry();
-    m_host.updateLinkObjectBarGeometry();
     
     // Phase O4.1.3: Throttle updates to ~60fps
     // High-DPI mice/tablets can send 100s of events per second.
@@ -1432,8 +1409,6 @@ void ObjectSelectController::moveSelectedObjects(const QPointF& delta)
         obj->position += delta;
         clampObjectToPage(obj, m_host.pageIndexForObject(obj));
     }
-    m_host.updateTextBoxFormatBarGeometry();
-    m_host.updateLinkObjectBarGeometry();
     
     if (!m_dragUpdateTimer.isValid() || 
         m_dragUpdateTimer.elapsed() >= DRAG_UPDATE_INTERVAL_MS) {
@@ -1490,8 +1465,6 @@ void ObjectSelectController::updateObjectResize(const QPointF& currentViewport)
             // Rotation leaves position/size alone, but clamp anyway so a
             // rotated object near an edge can never end up unreachable.
             clampObjectToPage(obj, m_resizeObjectPageIndex);
-            m_host.updateTextBoxFormatBarGeometry();
-            m_host.updateLinkObjectBarGeometry();
             return;  // Don't apply resize logic below
         }
     
@@ -1621,7 +1594,6 @@ void ObjectSelectController::updateObjectResize(const QPointF& currentViewport)
             showObjectGeometryFeedback(
                 QCoreApplication::translate("DocumentViewport", "Text box cannot grow beyond the page"),
                 objectBoundsInViewport(textBox));
-            m_host.updateTextBoxFormatBarGeometry();
             return;
         }
 
@@ -1634,7 +1606,6 @@ void ObjectSelectController::updateObjectResize(const QPointF& currentViewport)
                 != m_resizeOriginalTextBoxState.textLayoutVersion
             || !qFuzzyCompare(1.0 + candidate.fontSize,
                               1.0 + m_resizeOriginalTextBoxState.fontSize);
-        m_host.updateTextBoxFormatBarGeometry();
         return;
     }
     
@@ -1964,7 +1935,6 @@ QRectF ObjectSelectController::proposedTextBoxCreationRect(
     const Paper paper = paperFor(pageIndex);
     probe.fontSize = paper.line > 0.0 ? newTextSize(paper) : TextBoxObject::DEFAULT_BASE_FONT_SIZE;
     probe.lineStep = paper.line;
-    probe.fontColor = m_host.newTextBoxColor();
     probe.text.clear();
     probe.size = QSizeF(width, 1.0);
     probe.reflowToWidth(width);
@@ -2477,11 +2447,6 @@ void ObjectSelectController::deleteSelectedObjects()
     if (!document() || m_selectedObjects.isEmpty()) {
         return;
     }
-    m_host.closeTextBoxFormatPopups(true);
-    // Discard: the object is about to be deleted, so committing text to it is
-    // pointless and would push a stray undo entry ahead of the delete.
-    m_host.closeLinkObjectBarPopups(false);
-    m_host.finishTextBoxFormatInteraction(true);
     if (m_host.inlineEditActive()) {
         m_host.endInlineTextEdit(false, true);
         if (m_selectedObjects.isEmpty())
@@ -3041,8 +3006,6 @@ bool ObjectSelectController::convertOcrTextToTextBox(OcrTextObject* ocr,
     if (!container)
         return false;
 
-    m_host.closeTextBoxFormatPopups(true);
-    m_host.finishTextBoxFormatInteraction(true);
     if (m_host.inlineEditActive())
         m_host.commitInlineTextEdit();
 

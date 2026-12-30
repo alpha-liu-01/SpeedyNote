@@ -7,16 +7,10 @@
 #include "AppState.h"
 #include "ToolState.h"
 
-#include <QAbstractSpinBox>
 #include <QAction>
-#include <QApplication>
-#include <QComboBox>
+#include <QGuiApplication>
 #include <QKeyEvent>
-#include <QLineEdit>
 #include <QMouseEvent>
-#include <QPlainTextEdit>
-#include <QTextBrowser>
-#include <QTextEdit>
 
 namespace {
 
@@ -28,96 +22,37 @@ bool isWindowSwitch(const QString& id)
 {
     static const QSet<QString> ids = {
         QStringLiteral("view.fullscreen"),   QStringLiteral("view.debug_overlay"), QStringLiteral("view.perf_hud"),
-        QStringLiteral("view.left_sidebar"),  QStringLiteral("view.right_sidebar"),
+        QStringLiteral("view.left_sidebar"),
         QStringLiteral("ocr.auto_ocr"),      QStringLiteral("ocr.show_text"),      QStringLiteral("ocr.snap_grid"),
     };
     return ids.contains(id);
 }
 
-// ===== Text fields come first =====
-
-enum class Edit { Undo, Redo, Copy, Cut, Paste, Delete };
-
-template <typename Field>
-void editIn(Field* field, Edit what)
+/// The text field that is typed into, if there is one
+QObject* textField()
 {
-    switch (what) {
-    case Edit::Undo:
-        field->undo();
-        break;
-    case Edit::Redo:
-        field->redo();
-        break;
-    case Edit::Copy:
-        field->copy();
-        break;
-    case Edit::Cut:
-        field->cut();
-        break;
-    case Edit::Paste:
-        field->paste();
-        break;
-    case Edit::Delete:
-        if constexpr (std::is_same_v<Field, QLineEdit>) {
-            field->del();
-        } else {
-            QTextCursor cursor = field->textCursor();
-            if (cursor.hasSelection()) {
-                cursor.removeSelectedText();
-            } else {
-                cursor.deleteChar();
-            }
-            field->setTextCursor(cursor);
-        }
-        break;
-    }
+    QObject* item = QGuiApplication::focusObject();
+    return item && (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit")) ? item : nullptr;
 }
 
-// The controls of the bar for text boxes wrap their line edit rather than being one.
-QLineEdit* lineEditIn(QWidget* focused)
+/// A text field gets its keys before any shortcut does, but the Mac's menu bar comes first of
+/// all. So it gets them from here, and does with them what it always does.
+bool editText(const QString& id)
 {
-    if (auto* edit = qobject_cast<QLineEdit*>(focused)) {
-        return edit;
+    static const QHash<QString, QKeySequence::StandardKey> edits = {
+        {QStringLiteral("edit.undo"), QKeySequence::Undo},       {QStringLiteral("edit.redo"), QKeySequence::Redo},
+        {QStringLiteral("edit.redo_alt"), QKeySequence::Redo},   {QStringLiteral("edit.copy"), QKeySequence::Copy},
+        {QStringLiteral("edit.cut"), QKeySequence::Cut},         {QStringLiteral("edit.paste"), QKeySequence::Paste},
+        {QStringLiteral("edit.delete"), QKeySequence::Delete},   {QStringLiteral("edit.select_all"), QKeySequence::SelectAll},
+    };
+    QObject* const field = textField();
+    const QKeySequence keys(edits.value(id, QKeySequence::UnknownKey));
+    if (!field || keys.isEmpty()) {
+        return false;
     }
-    if (auto* spin = qobject_cast<QAbstractSpinBox*>(focused)) {
-        return spin->findChild<QLineEdit*>();
-    }
-    if (auto* combo = qobject_cast<QComboBox*>(focused)) {
-        return combo->lineEdit();
-    }
-    return nullptr;
-}
-
-/// Whether a text field on the canvas has taken it. The others get such keys
-/// before any shortcut does.
-bool editText(const AppState& app, Edit what)
-{
-    QWidget* focused = QApplication::focusWidget();
-    const View* view = app.view();
-    if (view && (view->textBoxFormatBarHasFocus() || view->linkObjectBarHasFocus())) {
-        const bool steps = what == Edit::Undo || what == Edit::Redo;
-        QLineEdit* edit = steps ? lineEditIn(focused) : qobject_cast<QLineEdit*>(focused);
-        if (edit) {
-            editIn(edit, what);
-        }
-        // Anything but undo would hit the notebook while the user looks at the bar
-        if (edit || !steps) {
-            return true;
-        }
-    }
-    if (view && view->inlineTextEditorHasFocus()) {
-        if (auto* edit = qobject_cast<QPlainTextEdit*>(focused)) {
-            editIn(edit, what);
-            return true;
-        }
-    }
-    // Notes that are only shown can still be copied from
-    if (auto* browser = qobject_cast<QTextBrowser*>(focused);
-        browser && what == Edit::Copy && browser->textCursor().hasSelection()) {
-        browser->copy();
-        return true;
-    }
-    return false;
+    QKeyEvent press(QEvent::KeyPress, keys[0].key(), keys[0].keyboardModifiers());
+    QCoreApplication::sendEvent(field, &press);
+    return true;
 }
 
 } // namespace
@@ -157,6 +92,8 @@ void Actions::connectShortcut(const QString& id)
     shortcuts->setActionContext(id, Qt::ApplicationShortcut);
     connect(shortcuts->action(id), &QAction::triggered, this, [this, id] { pressed(id); });
 }
+
+AppState* Actions::app() const { return m_app; }
 
 void Actions::setApp(AppState* app)
 {
@@ -231,37 +168,14 @@ bool Actions::run(const QString& id)
     return false;
 }
 
-bool Actions::isTyping()
-{
-    if (const QObject* item = QGuiApplication::focusObject();
-        item && (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit"))) {
-        return true;
-    }
-    QWidget* focused = QApplication::focusWidget();
-    if (qobject_cast<QLineEdit*>(focused) || qobject_cast<QTextEdit*>(focused)
-        || qobject_cast<QPlainTextEdit*>(focused)) {
-        return true;
-    }
-    for (QWidget* widget = focused; widget; widget = widget->parentWidget()) {
-        if (widget->objectName() == QLatin1String("textBoxFormatBar")) {
-            return true;
-        }
-    }
-    return false;
-}
+bool Actions::isTyping() { return textField() != nullptr; }
 
 void Actions::pressed(const QString& id)
 {
     if (!m_app) {
         return;
     }
-    static const QHash<QString, Edit> edits = {
-        {QStringLiteral("edit.undo"), Edit::Undo},   {QStringLiteral("edit.redo"), Edit::Redo},
-        {QStringLiteral("edit.redo_alt"), Edit::Redo}, {QStringLiteral("edit.copy"), Edit::Copy},
-        {QStringLiteral("edit.cut"), Edit::Cut},     {QStringLiteral("edit.paste"), Edit::Paste},
-        {QStringLiteral("edit.delete"), Edit::Delete},
-    };
-    if (const auto edit = edits.constFind(id); edit != edits.constEnd() && editText(*m_app, *edit)) {
+    if (editText(id)) {
         return;
     }
     if (const Action* action = find(id); action && action->notWhileTyping && isTyping()) {
@@ -290,7 +204,7 @@ void Actions::takeTurns(const QString& id)
 
 void Actions::penTapped(PlatformServices::PenTap what)
 {
-    if (!m_app || !m_app->view() || QApplication::activeModalWidget() || QApplication::activePopupWidget()) {
+    if (!m_app || !m_app->view() || !isWindowInUse()) {
         return;
     }
     switch (what) {
@@ -301,7 +215,7 @@ void Actions::penTapped(PlatformServices::PenTap what)
         m_app->pickTool(m_app->previousTool());
         break;
     case PlatformServices::PenTap::ShowColors:
-        break;  // the toolbar always shows them; the new UI has something to open
+        break;  // the toolbar always shows them
     }
 }
 

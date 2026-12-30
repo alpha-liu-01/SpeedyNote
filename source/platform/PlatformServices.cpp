@@ -6,9 +6,6 @@
 
 #include "AppPalette.h"
 #include "SystemNotification.h"
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-#include "../ui/dialogs/BatchImportDialog.h"
-#endif
 
 // Android and HarmonyOS are Linux as well
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && !defined(Q_OS_HARMONY)
@@ -38,7 +35,6 @@
 #include <QProcess>
 #include <QStorageInfo>
 #include <QUrl>
-#include <QWidget>
 #include <QWindow>
 
 namespace {
@@ -101,7 +97,7 @@ QColor PlatformServices::accent() const { return {}; }
 
 void PlatformServices::setWindowColor(const QColor&, bool, bool) {}
 
-void PlatformServices::windowShown(QWidget*) {}
+void PlatformServices::windowShown(QWindow*) {}
 
 QMargins PlatformServices::safeArea(const QWindow* window) const
 {
@@ -114,14 +110,6 @@ QMargins PlatformServices::safeArea(const QWindow* window) const
 }
 
 // ===== Window =====
-
-void PlatformServices::setFullScreen(QWidget* window, bool on)
-{
-    // Not showNormal(): that would forget that the window was maximized.
-    const Qt::WindowStates state = window->windowState();
-    window->setWindowState(on ? state | Qt::WindowFullScreen : state & ~Qt::WindowFullScreen);
-    window->show();
-}
 
 void PlatformServices::makesRoomForKeyboard() {}
 bool PlatformServices::toBackground()
@@ -139,10 +127,10 @@ bool PlatformServices::canShare() const
 
 void PlatformServices::share(const QStringList&, const QString&, const QString&) {}
 
-void PlatformServices::pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done)
+void PlatformServices::pickPdf(const QString& title, const QString& folder, const Picked& done)
 {
     auto* const dialog = new QFileDialog(
-        parent, title, folder, QCoreApplication::translate("MainWindow", "PDF Files (*.pdf);;All Files (*)"));
+        nullptr, title, folder, QCoreApplication::translate("MainWindow", "PDF Files (*.pdf);;All Files (*)"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setFileMode(QFileDialog::ExistingFile);
     connect(dialog, &QFileDialog::fileSelected, dialog, [done](const QString& file) {
@@ -212,19 +200,7 @@ void PlatformServices::showInFileManager(const QString& path)
 #endif
 }
 
-void PlatformServices::pickNotebooks(QWidget* parent, const PickedNotebooks& done)
-{
-#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
-    QString folder;
-    const QStringList files = BatchImportDialog::getImportFiles(parent, &folder);
-    if (!files.isEmpty() && !folder.isEmpty()) {
-        done(files, folder);
-    }
-#else
-    Q_UNUSED(parent);
-    Q_UNUSED(done);
-#endif
-}
+void PlatformServices::pickNotebooks(const PickedNotebooks&) {}
 
 // ===== Notifications =====
 

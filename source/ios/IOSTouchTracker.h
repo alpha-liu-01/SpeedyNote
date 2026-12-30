@@ -28,7 +28,7 @@ namespace IOSTouchTracker {
 /**
  * @brief Install the native touch tracker on the key window.
  *
- * Call once after the first QWidget::show() so that Qt's UIWindow exists.
+ * Call once after the window was shown first, so that Qt's UIWindow exists.
  * Safe to call multiple times (subsequent calls are no-ops).
  */
 void install();

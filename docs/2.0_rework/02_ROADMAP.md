@@ -10,7 +10,8 @@
 
 **Where we are (Dec 2026):** 2.0.0-alpha1 is out: the new canvas (workstream R). 2.0.0-alpha2,
 safe notebooks, is done, but not published on its own. Neither will alpha3 be: beta1 is the next
-public release and brings both. Next is the new UI, then sync (§3).
+public release and brings both. The new UI (beta1) does all that the old one did, and the old one is
+deleted since December 30, 2026. Next are the platforms' own styles, then sync (§3).
 
 2.0 is a **re-platforming of the canvas and the UI shell on top of the existing data
 model**, not a rewrite. `Document`, `Page`, `VectorLayer`, the objects, MuPDF, the
@@ -155,7 +156,7 @@ sync` is still in a week of real use between two devices.
 
 ### beta1: The new UI
 
-**The order:** first everything the old UI can do, then what is new. **The old UI is deleted before beta1 comes out.** The
+**The order:** first everything the old UI can do, then what is new. **The old UI was deleted on December 30, 2026.** The
 Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI has been built there.
 
 - **U7**: one window. The launcher, settings and dialogs become pages and sheets inside it.

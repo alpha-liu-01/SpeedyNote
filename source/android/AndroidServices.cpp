@@ -6,7 +6,6 @@
 #include "PdfPickerAndroid.h"
 #include "SnbxPickerAndroid.h"
 #include "../platform/AppPalette.h"
-#include "../platform/MobileDialogFilter.h"
 #include "../platform/PlatformServices.h"
 #include "../viewport/CanvasHost.h"
 
@@ -22,14 +21,13 @@
 #include <QLocale>
 #include <QStandardPaths>
 #include <QTimer>
-#include <QWidget>
 #include <QtConcurrent>
 
 namespace {
 
 constexpr const char* kActivity = "org/speedynote/app/SpeedyNoteActivity";
 
-/// Back never reaches a widget: Qt would put the app in the background.
+/// Back never reaches the window: Qt would put the app in the background.
 class BackFilter final : public QObject
 {
 public:
@@ -73,7 +71,6 @@ public:
 
         app.setStyle(QStringLiteral("Fusion"));
         app.setFont(font());
-        app.installEventFilter(new MobileDialogFilter(&app));
         app.installEventFilter(&m_back);
     }
 
@@ -126,14 +123,14 @@ public:
         AndroidShareHelper::shareMultipleFiles(files, mimeType, title);
     }
 
-    void pickPdf(QWidget*, const QString&, const QString&, const Picked& done) override
+    void pickPdf(const QString&, const QString&, const Picked& done) override
     {
         PdfPickerAndroid::pickPdfFile([done](const QString& file) { done(file, QString()); });
     }
 
-    void pickNotebooks(QWidget*, const PickedNotebooks& done) override
+    void pickNotebooks(const PickedNotebooks& done) override
     {
-        SnbxPickerAndroid::pickSnbxFiles([done](const QStringList& files) { done(files, QString()); });
+        SnbxPickerAndroid::pickSnbxFiles([done](const QStringList& files) { done(files); });
     }
 
     // ===== Touch and pen =====

@@ -215,11 +215,13 @@ void QuickInput::hover(CanvasItem* canvas)
     if (m_under) {
         QEvent leave(QEvent::Leave);
         m_under->viewport().hostEvent(&leave);
+        m_under->setPointedAt(false);
     }
     m_under = canvas;
     if (m_under) {
         QEvent enter(QEvent::Enter);
         m_under->viewport().hostEvent(&enter);
+        m_under->setPointedAt(true);
     }
 }
 

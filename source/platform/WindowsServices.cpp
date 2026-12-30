@@ -12,18 +12,13 @@
 #include <QLocale>
 #include <QSettings>
 #include <QTimer>
-#include <QWidget>
+#include <QWindow>
 
 #include <windows.h>
 
 #include <cwchar>
 
 namespace {
-
-bool isWindows11()
-{
-    return QSysInfo::kernelVersion().split(QLatin1Char('.')).value(2).toInt() >= 22000;
-}
 
 /// Windows' own fonts, Segoe UI first. The same characters look different in
 /// Chinese, Japanese and Korean, so the language of the system decides which
@@ -71,14 +66,6 @@ public:
 
     void applyLook(bool dark) override
     {
-        if (!isWindows11()) {
-            // The old style ignores palettes.
-            const QString style = dark ? QStringLiteral("Fusion") : QStringLiteral("windowsvista");
-            if (m_style != style) {
-                m_style = style;
-                QApplication::setStyle(style);
-            }
-        }
         if (dark) {
             usePalette(AppPalette::dark());
         } else {
@@ -98,7 +85,7 @@ public:
         return QColor(int(abgr & 0xff), int(abgr >> 8 & 0xff), int(abgr >> 16 & 0xff));
     }
 
-    void windowShown(QWidget* window) override
+    void windowShown(QWindow* window) override
     {
         // Windows draws rings where the pen taps, over the ink and later than it.
         // Fingers keep theirs. From PR #397 by wanan522z. Looked up at run time,
@@ -133,7 +120,6 @@ public:
     }
 
 private:
-    QString m_style;
     QTimer m_lookTimer;
 };
 

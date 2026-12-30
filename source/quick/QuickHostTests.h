@@ -21,7 +21,7 @@
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
 #include "../objects/LinkObject.h"
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "../viewport/gpu/GpuGoldenCompare.h"
 
 #include <QCoreApplication>
@@ -79,6 +79,7 @@ private:
     friend class AppWindowTests;
     friend class AppShellTests;
     friend class PaneTests;
+    friend class AppDutiesTests;
     friend class LauncherTests;
     friend class NotebookPageTests;
 
@@ -371,7 +372,7 @@ private:
         qputenv("SPEEDYNOTE_RENDERER", "cpu");
         QImage widget;
         QWidget window;
-        CanvasWidget host(&window);
+        TestCanvas host(&window);
         {
             host.setFixedSize(size);
             DocumentViewport& view = host.viewport();
@@ -553,6 +554,16 @@ private:
         line({150, 300}, {250, 340});
         check(strokes(*doc) == had + 1, "it draws on the canvas");
         check(a->hasActiveFocus(), "which has the focus then");
+        const auto pointer = [&](QPointF at) {
+            mouse(stage, QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+            pump(60);
+            return stage.content()->cursor().shape();
+        };
+        const int there = pointer({200, 300}), onButton = pointer({350, 130}), back = pointer({200, 310});
+        check(there == Qt::BitmapCursor && onButton == Qt::ArrowCursor && back == there, "the mouse is a dot of the pen there, and an arrow over a button");
+        if (there != Qt::BitmapCursor || onButton != Qt::ArrowCursor) {
+            printf("       %d, over the button %d\n", there, onButton);
+        }
         line({250, 130}, {450, 130});
         check(strokes(*doc) == had + 2, "a line that passes under a button goes on");
         line({350, 130}, {350, 131});
@@ -799,6 +810,7 @@ private:
             };
             /// Nothing of the mark is seen beside the sign that covers it
             const auto covered = [&] {
+                pump(150);  // the picture is taken without what goes before a frame: the last step has to be on the screen
                 const QImage all = stage.grab(a).convertToFormat(QImage::Format_RGB32);
                 int red = 0, green = 0;
                 for (int y = 0; y < all.height(); ++y) {
@@ -835,6 +847,9 @@ private:
                 fingers(stage, QEvent::TouchUpdate, {{1, P::Updated, {300.0 - 5 * i, 300}}, {2, P::Updated, {400.0 + 5 * i, 300}}});
             }
             report("and while two fingers zoom");
+            for (int i = 0; i < 20 && sign->width() <= 150 * 0.8 * 1.3; ++i) {
+                pump(50);  // a slow computer hasn't drawn the last step yet
+            }
             check(sign->width() > 150 * 0.8 * 1.3 && covered(), "it grows with the page");
             fingers(stage, QEvent::TouchEnd, {{1, P::Released, {225, 300}}, {2, P::Released, {475, 300}}});
             pump(300);

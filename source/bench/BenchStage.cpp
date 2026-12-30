@@ -5,8 +5,7 @@
 #include "BenchStage.h"
 
 #include "../core/DocumentViewport.h"
-#include "../viewport/CanvasSurface.h"
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -58,12 +57,6 @@ public:
     DocumentViewport& viewport() override { return m_canvas.viewport(); }
     QWidget* widget() override { return &m_canvas; }
     QWindow* window() override { return m_canvas.windowHandle(); }
-    QWindow* frameWindow() override
-    {
-        auto* surface = dynamic_cast<CanvasSurface*>(
-            m_canvas.findChild<QWidget*>(QStringLiteral("canvasSurface")));
-        return surface ? surface->frameWindow() : window();
-    }
     void show() override
     {
         // Already that size before the compositor's reply. Left to itself, Qt fits an
@@ -76,7 +69,7 @@ public:
     void hide() override { m_canvas.hide(); }
 
 private:
-    CanvasWidget m_canvas;
+    TestCanvas m_canvas;
 };
 
 #ifdef SPEEDYNOTE_QUICK
@@ -127,7 +120,6 @@ public:
 
     DocumentViewport& viewport() override { return m_canvas->viewport(); }
     QWindow* window() override { return m_window.content(); }
-    QWindow* frameWindow() override { return m_window.content(); }
     void show() override
     {
         m_window.frame()->resize(m_window.frame()->screen()->size());
@@ -168,7 +160,6 @@ public:
 
     DocumentViewport& viewport() override { return *m_app.state().view(); }
     QWindow* window() override { return m_app.window().content(); }
-    QWindow* frameWindow() override { return window(); }
     void show() override
     {
         m_app.window().frame()->resize(window()->screen()->size());

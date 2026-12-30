@@ -1,17 +1,11 @@
 #pragma once
 
 // ============================================================================
-// CanvasPacer - when canvases with surfaces of their own paint (R5 Task 5.4)
+// CanvasPacer - when a window with canvases in it paints (R5 Task 5.4)
 // ============================================================================
-// What FramePacer does for a window with canvases in it, for canvases that are
-// windows themselves (GpuCanvasWindow): no frame is painted before the compositor
-// has taken the one before, so that the buffer swap never waits, and where there
-// is time to spare painting starts a little later (LateStart), for newer input.
-//
-// Each canvas hears from the compositor on its own, but all of one window (split
-// view) share this: they paint on the same thread and the same GPU, so when both
-// move, one that waits holds up the other. They wait together, and a refresh that
-// either misses ends the wait for both.
+// No frame is painted before the compositor has taken the one before, so that the
+// buffer swap never waits, and where there is time to spare painting starts a little
+// later (LateStart), for newer input.
 //
 // Where the GPU has time to spare, or the user says so, they paint twice per refresh
 // instead (DoubleRate, CanvasChoice::Rate). Then nothing waits for the compositor;
@@ -29,8 +23,6 @@
 
 #include <functional>
 #include <memory>
-
-class QWidget;
 
 class CanvasPacer final : public QObject {
 public:
@@ -55,9 +47,6 @@ public:
         QElapsedTimer m_since;     ///< It asked for this frame; invalid if it didn't
         QElapsedTimer m_handedOver;  ///< The frame that the compositor's answer is about
     };
-
-    /// The one that all canvases in @p window share.
-    static std::shared_ptr<CanvasPacer> of(const QWidget* window);
 
     /// @p paced, @p late: see SPEEDYNOTE_FRAME_PACING and SPEEDYNOTE_LATE_START.
     /// @p asks: the compositor answers waitForCompositor() when it wants a frame.

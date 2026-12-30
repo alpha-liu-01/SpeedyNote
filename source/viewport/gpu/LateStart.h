@@ -100,7 +100,7 @@ private:
 
 /// On Windows no compositor asks for frames and misses can't be seen. With
 /// Direct3D 11 a frame that is handed over first waits for the screen, and then for
-/// the next picture of the screen: with one frame in the queue (GpuCanvasSurface) a
+/// the next picture of the screen: with one frame in the queue a
 /// frame painted at once shows input some 40 ms old. So painting waits after each
 /// frame, as long as the paint itself still fits in before the refresh. The GPU
 /// keeps more than one refresh for its part, so it loses nothing.

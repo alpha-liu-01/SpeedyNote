@@ -46,7 +46,7 @@
 #include "../../objects/OcrTextObject.h"
 #include "../../platform/PlatformServices.h"
 #include "../../viewport/CanvasChoice.h"
-#include "../../ui/DebugOverlay.h"
+#include "../../app/DebugText.h"
 
 #include <QBasicTimer>
 #include <QCloseEvent>
@@ -388,7 +388,7 @@ bool AppWindow::start()
     QQmlComponent component(m_engine.get(), QUrl(QStringLiteral("qrc:/quick/ui/Main.qml")));
     m_root = qobject_cast<QQuickItem*>(component.create());
     if (!m_root) {
-        qWarning() << "The new UI can't be shown:" << component.errorString();
+        qWarning() << "The UI can't be shown:" << component.errorString();
         return false;
     }
     m_canvases = m_root->findChild<QQuickItem*>(QStringLiteral("canvases"));
@@ -396,7 +396,6 @@ bool AppWindow::start()
     connect(m_canvases, &QQuickItem::heightChanged, this, &AppWindow::place);
     place();
 
-    ThemeManager::instance().setNewUi(true);
     QQuickWindow* content = m_window->content();
     content->setColor(m_theme->page());
     m_window->setItem(m_root, [this](const QSizeF& size) { return m_form->below(size); });
@@ -414,6 +413,10 @@ bool AppWindow::start()
     }
     m_form->follow(content);
     m_shelf->readDeleted();
+    PlatformServices::instance().windowShown(frame);
+    if (content != frame) {
+        PlatformServices::instance().windowShown(content);
+    }
     m_window->show();
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
@@ -1094,7 +1097,7 @@ void AppWindow::newNotebook(bool edgeless)
 void AppWindow::openPdf()
 {
     PlatformServices::instance().pickPdf(
-        nullptr, tr("Write on a PDF"), Settings::folder(Option::lastOpenFolder, QDir::homePath()),
+        tr("Write on a PDF"), Settings::folder(Option::lastOpenFolder, QDir::homePath()),
         [self = QPointer<AppWindow>(this)](const QString& file, const QString& folder) {
             if (!folder.isEmpty()) {
                 Settings::set(Option::lastOpenFolder, folder);
@@ -1392,6 +1395,7 @@ void AppWindow::provideActions()
     provideNotebookActions();
     providePaneActions();
     provide("app.settings", [this] { openSettings(); });
+    provide("app.about", [this] { openSettings(QStringLiteral("about")); });
     provide("app.keyboard_shortcuts", [this] { openSettings(QStringLiteral("keys")); });
     provide("navigation.escape", [this] {
         const QQuickItem* focus = m_window->content()->activeFocusItem();
@@ -1489,15 +1493,4 @@ void AppWindow::provideActions()
     }, [this] { return fillsScreen(); });
     // Those that only this window has got their names here, after the user's keys were read
     shortcuts->loadUserShortcuts();
-}
-
-void AppWindow::useOldUi()
-{
-    Settings::set(Option::newUi, false);
-    m_talk->ask(tr("The old interface comes back"), tr("It is there the next time SpeedyNote starts."),
-                {tr("Close SpeedyNote"), tr("Later")}, [this](int button) {
-                    if (button == 0) {
-                        quit();
-                    }
-                });
 }

@@ -248,6 +248,15 @@ inline bool testParsePageRange()
         }
     }
     
+    // In order, whatever the order they are written in, and as far as there are pages
+    if (MuPdfExporter::parsePageRange("5, 2-3, 2", 6) != QVector<int>{1, 2, 4}
+        || MuPdfExporter::parsePageRange("0-2000000000", 3) != QVector<int>{0, 1, 2}
+        || MuPdfExporter::parsePageRange("1-999999999999999999999", 3) != QVector<int>{0, 1, 2}
+        || !MuPdfExporter::parsePageRange("999999999999999999999", 3).isEmpty()) {
+        qDebug() << "FAIL: order, or numbers without end";
+        success = false;
+    }
+
     // Test 13: Invalid input causes error "1, abc, 3"
     {
         QVector<int> result = MuPdfExporter::parsePageRange("1, abc, 3", 5);

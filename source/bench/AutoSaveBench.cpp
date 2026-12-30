@@ -9,7 +9,7 @@
 
 #include "ViewportBenchmark.h"
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "../core/AutoSave.h"
 #include "../core/Document.h"
 #include "../core/DocumentManager.h"
@@ -96,10 +96,10 @@ int ViewportBenchmark::runAutoSave(const QString& outDir)
 
     DocumentManager manager;
     Document* doc = manager.loadDocument(path);
-    CanvasWidget vpWidget;
+    TestCanvas vpWidget;
     DocumentViewport& vp = vpWidget.viewport();
-    CanvasWidget::of(vp).resize(1200, 800);
-    CanvasWidget::of(vp).show();
+    TestCanvas::of(vp).resize(1200, 800);
+    TestCanvas::of(vp).show();
     vp.setDocument(doc);
     vp.setCurrentTool(ToolType::Pen);
     Part with, without;
@@ -127,7 +127,7 @@ int ViewportBenchmark::runAutoSave(const QString& outDir)
             if (k < 32) {  // the rest is the way to the next stroke
                 send(k == 0 ? PointerEvent::Press : k == 31 ? PointerEvent::Release : PointerEvent::Move, at);
             }
-            CanvasWidget::of(vp).repaint();
+            TestCanvas::of(vp).repaint();
             QCoreApplication::processEvents();
             into->steps.append(step.nsecsElapsed() / 1e6);
             const qint64 rest = (i + 1) * 8 - clock.elapsed();

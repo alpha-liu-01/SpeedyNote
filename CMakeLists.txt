@@ -66,7 +66,6 @@ endif()
 # ============================================================================
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
-set(CMAKE_AUTOUIC ON)
 
 # ============================================================================
 # Platform Detection and Configuration
@@ -629,14 +628,7 @@ elseif(OHOS)
     # No DBus: notifications go through Notification Kit rather than
     # org.freedesktop.Notifications. No Test either — the golden-image tests are
     # desktop-only.
-    #
-    # The three private modules are all for HarmonyWindowSwitch: GuiPrivate for
-    # qpa/qplatformnativeinterface.h, which is how it reaches the QPA function that
-    # makes a MainWindow a sub-window; HarmonyExtrasPrivate for the startAbility()
-    # fallback, Qt shipping that whole module as private API with no public
-    # counterpart; and CorePrivate because HarmonyExtras' private headers include
-    # QtCore private ones and do not pull them in themselves.
-    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Concurrent Xml Network Svg CorePrivate GuiPrivate HarmonyExtrasPrivate)
+    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Concurrent Xml Network Svg)
 
     # MuPDF is cross-compiled separately by harmony/build-mupdf.sh. Only
     # arm64-v8a exists, so unlike Android there is no per-ABI directory.
@@ -793,25 +785,6 @@ include_directories(${CMAKE_SOURCE_DIR}/thirdparty/miniz)
 file(GLOB TS_FILES "${CMAKE_SOURCE_DIR}/resources/translations/app_*.ts")
 
 # ============================================================================
-# QMarkdownTextEdit (bundled library)
-# ============================================================================
-set(QMARKDOWNTEXTEDIT_SOURCES
-        markdown/qmarkdowntextedit.cpp
-        markdown/markdownhighlighter.cpp
-        markdown/qownlanguagedata.cpp
-        markdown/qplaintexteditsearchwidget.cpp
-)
-
-if(USE_QT5)
-    qt5_wrap_cpp(QMARKDOWNTEXTEDIT_MOC_SOURCES markdown/linenumberarea.h)
-    qt5_wrap_ui(QMARKDOWNTEXTEDIT_UI_HEADERS markdown/qplaintexteditsearchwidget.ui)
-else()
-    qt6_wrap_cpp(QMARKDOWNTEXTEDIT_MOC_SOURCES markdown/linenumberarea.h)
-    qt6_wrap_ui(QMARKDOWNTEXTEDIT_UI_HEADERS markdown/qplaintexteditsearchwidget.ui)
-endif()
-
-# ============================================================================
-# ============================================================================
 # Qt translation catalogs (qtbase_<lang>.qm)
 # ============================================================================
 # These hold the QMessageBox / QFileDialog standard button strings
@@ -911,7 +884,7 @@ endif()
 # ============================================================================
 # Resources
 # ============================================================================
-set(RESOURCES resources.qrc markdown/media.qrc)
+set(RESOURCES resources.qrc)
 if(_QT_TRANSLATIONS_QRC)
     list(APPEND RESOURCES "${_QT_TRANSLATIONS_QRC}")
 endif()
@@ -998,24 +971,36 @@ else()
     message(STATUS "GPU canvas: OFF (SPEEDYNOTE_GPU_CANVAS=${SPEEDYNOTE_GPU_CANVAS})")
 endif()
 
-# The new UI (beta1) and its canvas, in Qt Quick: source/quick/. AUTO builds it when Qt
-# has what it needs. Not on macOS, iPadOS and HarmonyOS until it can be used there; tests
-# and benchmarks have it.
-set(SPEEDYNOTE_QUICK AUTO CACHE STRING "Build the new UI (AUTO, ON, OFF)")
-set_property(CACHE SPEEDYNOTE_QUICK PROPERTY STRINGS AUTO ON OFF)
+# The UI, in Qt Quick (source/quick/). OFF builds only the command line (and with
+# ENABLE_DEBUG_OUTPUT the tests of what is below the UI), which needs neither a new Qt
+# nor its private headers.
+option(SPEEDYNOTE_QUICK "Build the UI; OFF: only the command line" ON)
 set(SN_QUICK FALSE)
-if(SPEEDYNOTE_QUICK AND SN_GPU_CANVAS
-   AND (NOT SPEEDYNOTE_QUICK STREQUAL "AUTO" OR ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK
-        OR NOT (APPLE OR OHOS)))
-    find_package(Qt6 QUIET COMPONENTS Quick QuickPrivate Qml)
-    if(TARGET Qt6::QuickPrivate AND TARGET Qt6::Qml)
-        set(SN_QUICK TRUE)
+if(SPEEDYNOTE_QUICK)
+    if(Qt6_VERSION VERSION_GREATER_EQUAL 6.9 AND SN_GPU_CANVAS)
+        find_package(Qt6 QUIET COMPONENTS Quick QuickPrivate Qml)
+        if(TARGET Qt6::QuickPrivate AND TARGET Qt6::Qml)
+            set(SN_QUICK TRUE)
+        endif()
+    endif()
+    if(NOT SN_QUICK)
+        if(NOT Qt6_VERSION VERSION_GREATER_EQUAL 6.9)
+            set(_sn_quick_missing "this is Qt ${Qt${QT_VERSION_MAJOR}_VERSION}")
+        elseif(NOT SN_GPU_CANVAS)
+            set(_sn_quick_missing "the GPU canvas is off or can't be built: see \"GPU canvas\" above")
+        else()
+            set(_sn_quick_missing "Qt Quick or its private headers are missing")
+        endif()
+        message(FATAL_ERROR
+            "SpeedyNote needs Qt 6.9 or newer with Qt Quick, Qt Shader Tools and the private headers "
+            "of both Qt Gui and Qt Quick; ${_sn_quick_missing}.\n"
+            "Distributions have the private headers in packages of their own, such as qt6-base-private-dev "
+            "and qt6-declarative-private-dev (Debian), qt6-qtbase-private-devel and "
+            "qt6-qtdeclarative-private-devel (Fedora).\n"
+            "-DSPEEDYNOTE_QUICK=OFF builds only the command line.")
     endif()
 endif()
-if(NOT SN_QUICK AND SPEEDYNOTE_QUICK AND NOT SPEEDYNOTE_QUICK STREQUAL "AUTO")
-    message(FATAL_ERROR "SPEEDYNOTE_QUICK=ON needs the GPU canvas and Qt Quick with its private headers")
-endif()
-message(STATUS "New UI (Qt Quick): ${SN_QUICK}")
+message(STATUS "User interface: ${SN_QUICK}")
 
 # ============================================================================
 # Source Files
@@ -1067,9 +1052,7 @@ set(CORE_SOURCES
     source/core/DocumentViewportScene.cpp
     source/viewport/QPainterCanvasRenderer.cpp
     source/viewport/CanvasSurface.cpp
-    source/viewport/CanvasWidget.cpp
     source/viewport/CanvasChoice.cpp
-    source/viewport/CanvasWidgets.cpp
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
     source/viewport/ContentLoader.cpp
@@ -1089,14 +1072,16 @@ set(CORE_SOURCES
     source/core/NotebookLibrary.cpp
     source/library/DeletedNotebooks.cpp
     source/library/NotebookMover.cpp
+    source/library/NotebookPreview.cpp
     source/library/NotesFolders.cpp
+    source/library/PagePicture.cpp
     source/library/PlaceNames.cpp
     source/core/MarkdownNote.cpp
     source/core/ShortcutManager.cpp
     source/core/DarkModeUtils.cpp
 )
 
-# What the app keeps and offers, without any widgets
+# What the app keeps and offers, whatever it looks like
 set(APP_SOURCES
     source/app/Languages.cpp
     source/app/Settings.cpp
@@ -1104,6 +1089,8 @@ set(APP_SOURCES
     source/app/AppState.cpp
     source/app/Actions.cpp
     source/app/Back.cpp
+    source/app/DebugText.cpp
+    source/app/OneInstance.cpp
     source/app/Notebooks.cpp
     source/app/Ocr.cpp
     source/app/Search.cpp
@@ -1170,91 +1157,6 @@ if(SPEEDYNOTE_ENABLE_PADDLE_OCR)
     list(APPEND OCR_SOURCES source/ocr/engines/PaddleOcrEngine_linux.cpp)
 endif()
 
-# UI components
-set(UI_SOURCES
-    # Core UI
-    source/ui/TabManager.cpp
-    source/ui/DebugOverlay.cpp
-    source/ui/NotebookPreview.cpp
-    source/ui/PagePicture.cpp
-    source/ui/ToolbarButtons.cpp
-    source/ui/NavigationBar.cpp
-    source/ui/Toolbar.cpp
-    source/ui/StyleLoader.cpp
-    source/ui/MenuPopup.cpp
-    source/ui/TabBar.cpp
-    source/ui/SplitViewManager.cpp
-    source/ui/PageThumbnailModel.cpp
-    source/ui/PageThumbnailDelegate.cpp
-    source/ui/ThumbnailRenderer.cpp
-    # Sidebars
-    source/ui/sidebars/LayerPanel.cpp
-    source/ui/sidebars/LeftSidebarContainer.cpp
-    source/ui/sidebars/OutlinePanel.cpp
-    source/ui/sidebars/OutlinePanelTreeWidget.cpp
-    source/ui/sidebars/OutlineItemDelegate.cpp
-    source/ui/sidebars/NotesTreePanel.cpp
-    source/ui/sidebars/NotesTreeWidget.cpp
-    source/ui/sidebars/NotesTreeDelegate.cpp
-    source/ui/sidebars/PagePanel.cpp
-    source/ui/sidebars/PagePanelListView.cpp
-    # Widgets
-    source/ui/widgets/ColorPresetButton.cpp
-    source/ui/widgets/ThicknessPresetButton.cpp
-    source/ui/widgets/ToggleButton.cpp
-    source/ui/widgets/ModeToggleButton.cpp
-    source/ui/widgets/IconPresetButton.cpp
-    source/ui/widgets/LinkSlotButton.cpp
-    source/ui/widgets/ActionBarButton.cpp
-    source/ui/widgets/PageWheelPicker.cpp
-    source/ui/widgets/UndoDeleteButton.cpp
-    source/ui/widgets/ExportProgressWidget.cpp
-    source/ui/widgets/LayerItemWidget.cpp
-    source/ui/widgets/LayerPanelPillButton.cpp
-    source/ui/widgets/PdfSearchBar.cpp
-    source/ui/widgets/ExpandableToolButton.cpp
-    source/ui/widgets/ViewportScrollBar.cpp
-    # Subtoolbars
-    source/ui/subtoolbars/SubToolbar.cpp
-    
-    source/ui/subtoolbars/PenSubToolbar.cpp
-    source/ui/subtoolbars/MarkerSubToolbar.cpp
-    source/ui/subtoolbars/LaserSubToolbar.cpp
-    source/ui/subtoolbars/EraserSubToolbar.cpp
-    source/ui/subtoolbars/HighlighterSubToolbar.cpp
-    source/ui/subtoolbars/OcrSubToolbar.cpp
-    # Panels
-    source/ui/panels/InlineTextBoxEditor.cpp
-    source/ui/panels/TextBoxFormatBar.cpp
-    source/ui/panels/LinkObjectBar.cpp
-    # Action bars
-    source/ui/actionbars/ActionBar.cpp
-    source/ui/actionbars/ActionBarContainer.cpp
-    source/ui/actionbars/LassoActionBar.cpp
-    source/ui/actionbars/ObjectSelectActionBar.cpp
-    source/ui/actionbars/PagePanelActionBar.cpp
-    # Banners
-    source/ui/banners/MissingPdfBanner.cpp
-    # Launcher
-    source/ui/launcher/Launcher.cpp
-    source/ui/launcher/LauncherNavButton.cpp
-    source/ui/launcher/TimelineModel.cpp
-    source/ui/launcher/TimelineDelegate.cpp
-    source/ui/launcher/TimelineListView.cpp
-    source/ui/launcher/KineticScrollHelper.cpp
-    source/ui/launcher/KineticListView.cpp
-    source/ui/launcher/NotebookCardDelegate.cpp
-    source/ui/launcher/FolderHeaderDelegate.cpp
-    source/ui/launcher/SearchModel.cpp
-    source/ui/launcher/StarredModel.cpp
-    source/ui/launcher/SearchListView.cpp
-    source/ui/launcher/StarredListView.cpp
-    source/ui/launcher/StarredView.cpp
-    source/ui/launcher/SearchView.cpp
-    source/ui/launcher/FloatingActionButton.cpp
-    source/ui/launcher/FolderPickerDialog.cpp
-)
-
 # PDF abstraction layer
 # As of v1.2.1, SpeedyNote uses MuPDF exclusively on all platforms:
 # - Eliminates symbol conflicts between MuPDF and Poppler/OpenJPEG
@@ -1298,7 +1200,14 @@ endif()
 # Formulas: MicroTeX (MIT license, see thirdparty/microtex/README.md) and what makes shapes of it.
 # Apart from the rest, as its headers are called common.h or render.h.
 file(GLOB_RECURSE SN_MICROTEX_SOURCES CONFIGURE_DEPENDS thirdparty/microtex/src/*.cpp)
-add_library(speedynote_formulas OBJECT ${SN_MICROTEX_SOURCES} source/text/Formula.cpp source/text/Formula.h)
+# (projects for Xcode can't take the object files of another target)
+set(SN_FORMULAS_KIND OBJECT)
+set(SN_FORMULAS_OBJECTS $<TARGET_OBJECTS:speedynote_formulas>)
+if(IOS)
+    set(SN_FORMULAS_KIND STATIC)
+    set(SN_FORMULAS_OBJECTS "")
+endif()
+add_library(speedynote_formulas ${SN_FORMULAS_KIND} ${SN_MICROTEX_SOURCES} source/text/Formula.cpp source/text/Formula.h)
 set_target_properties(speedynote_formulas PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF POSITION_INDEPENDENT_CODE ON)
 target_include_directories(speedynote_formulas PRIVATE thirdparty/microtex/src)
 target_link_libraries(speedynote_formulas PRIVATE Qt${QT_VERSION_MAJOR}::Gui)
@@ -1324,7 +1233,6 @@ set(BATCH_SOURCES
 )
 
 # CLI module (Desktop only - headless batch operations)
-# Mobile platforms (Android/iOS) use launcher UI for batch operations instead.
 # HarmonyOS is excluded for a structural reason rather than a UX one: Qt builds
 # the app as a shared module loaded by an ArkTS host, so there is no argv-taking
 # executable for a command line to attach to.
@@ -1339,15 +1247,6 @@ if(NOT ANDROID AND NOT IOS AND NOT OHOS)
         source/cli/CliPlaces.h
         source/cli/CliSync.cpp
         source/cli/CliSignal.cpp
-        source/ui/dialogs/BatchImportDialog.cpp  # Desktop-only batch import dialog
-    )
-elseif(OHOS)
-    # HarmonyOS drops the CLI proper but keeps the batch import dialog. That
-    # dialog is ordinary Qt widget code and only sits in this list by grouping;
-    # 2-in-1 HarmonyOS devices are windowed and pointer-driven, so the desktop
-    # import flow is the one that fits them.
-    set(CLI_SOURCES
-        source/ui/dialogs/BatchImportDialog.cpp
     )
 endif()
 
@@ -1359,7 +1258,6 @@ if(ANDROID)
         source/android/AndroidShareHelper.cpp
         source/android/AndroidServices.cpp
         source/android/SnbxPickerAndroid.cpp
-        source/ui/dialogs/SaveDocumentDialog.cpp  # BUG-A002: Touch-friendly save dialog
     )
 endif()
 
@@ -1373,7 +1271,6 @@ if(IOS)
         source/ios/IOSPlatformHelper.mm
         source/ios/IOSTouchTracker.mm
         source/ios/IOSServices.mm
-        source/ui/dialogs/SaveDocumentDialog.cpp  # Reuse Android's touch-friendly save dialog
     )
     # Enable Objective-C++ compilation for .mm files
     set_source_files_properties(
@@ -1387,21 +1284,18 @@ if(IOS)
     )
 endif()
 
-# macOS desktop-specific sources (system menu bar, About dialog).
+# macOS desktop-specific sources (system menu bar).
 # Excluded from iOS, Android, Windows, Linux. APPLE is true for both macOS
 # and iOS, so the explicit "AND NOT IOS" guard is required.
 set(MACOS_PLATFORM_SOURCES "")
 if(APPLE AND NOT IOS)
     set(MACOS_PLATFORM_SOURCES
         source/macos/MacMenuBar.cpp
-        source/macos/AboutDialog.cpp
     )
 endif()
 
 # HarmonyOS-specific utilities and UI. The NAPI/ArkTS bridges that stand in for
-# the JNI ones (file picking, sharing, Core Vision Kit OCR) are not written yet;
-# for now this only picks up the touch-friendly save dialog that both mobile
-# platforms already share.
+# the JNI ones (file picking, sharing, Core Vision Kit OCR) are not written yet.
 set(HARMONY_PLATFORM_SOURCES "")
 if(OHOS)
     set(HARMONY_PLATFORM_SOURCES
@@ -1409,36 +1303,27 @@ if(OHOS)
         source/harmony/HarmonyPdfImport.cpp
         source/harmony/HarmonyPersistentGrant.cpp
         source/harmony/HarmonyServices.cpp
-        source/ui/dialogs/SaveDocumentDialog.cpp
     )
 endif()
 
 # Cross-platform utilities (Step 3.11: System notifications)
-# HarmonyWindowSwitch lives under source/harmony/ because HarmonyOS is the only
-# reason it exists, but it carries the shared Launcher/MainWindow switch for every
-# platform, so it is built unconditionally.
 set(PLATFORM_SOURCES
     source/platform/PlatformServices.cpp
     source/platform/SystemNotification.cpp
-    source/harmony/HarmonyWindowSwitch.cpp
 )
 
 if(WIN32)
     list(APPEND PLATFORM_SOURCES source/platform/WindowsServices.cpp)
 endif()
 
-# Desktop-only sources (tests require Qt::Test, debug builds only)
-set(DESKTOP_ONLY_SOURCES "")
 # All the tests are in Main.cpp. Optimizing them takes most of the time of a build
 if(ENABLE_DEBUG_OUTPUT AND NOT MSVC)
     set_source_files_properties(source/Main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
 endif()
 
-if(NOT ANDROID AND NOT IOS AND NOT OHOS AND ENABLE_DEBUG_OUTPUT)
-    set(DESKTOP_ONLY_SOURCES
-        source/ui/ToolbarButtonTests.cpp
-        source/ui/ToolbarButtonTestWidget.cpp
-    )
+# A canvas in a plain widget, for tests, the benchmark and the recorder of gestures
+if(ENABLE_DEBUG_OUTPUT OR ENABLE_BENCHMARK OR ENABLE_INPUT_RECORDER)
+    list(APPEND CORE_SOURCES source/viewport/TestCanvas.cpp source/viewport/TestCanvas.h)
 endif()
 
 # ============================================================================
@@ -1446,26 +1331,12 @@ endif()
 # ============================================================================
 set(APP_SOURCES
         source/Main.cpp
-        source/MainWindow.cpp
-    source/ControlPanelDialog.cpp
-    source/ui/dialogs/KeyCaptureDialog.cpp
-    source/ui/dialogs/PageRangeSelectDialog.cpp
-    source/ui/dialogs/PdfSourcesDialog.cpp
-    source/ui/dialogs/CopyPagesToDocDialog.cpp
-    source/ui/dialogs/BatchExportDialog.cpp
-    source/ui/dialogs/NotebookUpgradeDialog.cpp
-    source/ui/dialogs/HistoryDialog.cpp
-    source/ui/dialogs/ExportResultsDialog.cpp
-    source/ui/dialogs/DocumentSettingsDialog.cpp
-    source/text/MarkdownNoteEntry.cpp
     source/text/StyledText.cpp
-    $<TARGET_OBJECTS:speedynote_formulas>
-    source/ui/MarkdownNotesSidebar.cpp
+    ${SN_FORMULAS_OBJECTS}
         ${CORE_SOURCES}
     ${APP_SOURCES}
     ${OBJECT_SOURCES}
     ${OCR_SOURCES}
-        ${UI_SOURCES}
         ${PDF_SOURCES}
     ${SHARING_SOURCES}
     ${BATCH_SOURCES}
@@ -1475,10 +1346,6 @@ set(APP_SOURCES
     ${IOS_PLATFORM_SOURCES}
     ${MACOS_PLATFORM_SOURCES}
     ${HARMONY_PLATFORM_SOURCES}
-    ${DESKTOP_ONLY_SOURCES}
-        ${QMARKDOWNTEXTEDIT_SOURCES}
-    ${QMARKDOWNTEXTEDIT_MOC_SOURCES}
-        ${QMARKDOWNTEXTEDIT_UI_HEADERS}
     ${QRCC_FILES}
         ${WIN_RESOURCES}
 )
@@ -1585,8 +1452,7 @@ elseif(OHOS)
     # buy anything: the restriction was meant to make window.restore() work
     # (QTBUG-148467), but on a tablet that call is refused for being off a PC
     # ("Restore: This is not PC or PcAppInPad, not supported") no matter what the
-    # manifest declares. The Launcher/MainWindow switch avoids restore() instead,
-    # by never minimising a window. See HarmonyWindowSwitch.
+    # manifest declares.
 
     # App identity. Without these the HAP ships as Qt's template
     # (org.qtproject.example.speedynote, vendor "example", label "speedynote"),
@@ -1733,6 +1599,7 @@ if(WIN32)
     target_link_libraries(speedynote ${PLATFORM_LIBS})
 
 elseif(IOS)
+    target_link_libraries(speedynote PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,speedynote_formulas>")
     target_link_libraries(speedynote PRIVATE
         Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Concurrent Qt${QT_VERSION_MAJOR}::Xml Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Svg
         ${MUPDF_LIBRARIES}
@@ -1811,7 +1678,6 @@ elseif(OHOS)
     # there is no system z here -- unlike Android, which links it explicitly.
     target_link_libraries(speedynote PRIVATE
         Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Concurrent Qt${QT_VERSION_MAJOR}::Xml Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Svg
-        Qt${QT_VERSION_MAJOR}::CorePrivate Qt${QT_VERSION_MAJOR}::GuiPrivate Qt${QT_VERSION_MAJOR}::HarmonyExtrasPrivate
         ${MUPDF_LIBRARIES}
         # Core File Kit: OH_Environment_GetUserDocumentDir() and friends, used by
         # source/harmony/HarmonyEnvironment.cpp to find the user's real Documents
@@ -1880,11 +1746,8 @@ if(SN_GPU_CANVAS)
         source/viewport/gpu/GpuCanvasRenderer.cpp
         source/viewport/gpu/GpuCanvasPictures.cpp
         source/viewport/gpu/GpuCanvasOverlays.cpp
-        source/viewport/gpu/GpuCanvasSurface.cpp
         source/viewport/gpu/GpuDevice.cpp
-        source/viewport/gpu/GpuCanvasWindow.cpp
-        source/viewport/gpu/CanvasPacer.cpp
-        source/viewport/gpu/FramePacer.cpp)
+        source/viewport/gpu/CanvasPacer.cpp)
     qt_add_shaders(speedynote "gpu_canvas_shaders"
         PREFIX "/gpu"
         BASE "source/viewport/gpu/shaders"

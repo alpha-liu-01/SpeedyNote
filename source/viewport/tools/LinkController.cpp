@@ -38,28 +38,10 @@ LinkController::LinkController(ViewportServices& services, ObjectHost& host,
 {
 }
 
-LinkController::~LinkController()
-{
-    // The link bar is the host's and outlives this controller; nothing the user
-    // does with it may reach it any more.
-    if (m_linkObjectBar) {
-        m_linkObjectBar->onSlotActivated = [](int) {};
-        m_linkObjectBar->onSlotCleared = [](int) {};
-        m_linkObjectBar->onPairingCancelled = [] {};
-        m_linkObjectBar->onLinkColor = [](const QColor&) {};
-        m_linkObjectBar->onRegionColor = [](const QColor&) {};
-        m_linkObjectBar->onRegionStyle = [](int) {};
-        m_linkObjectBar->onDescription = [](const QString&) {};
-        m_linkObjectBar->onAdjust = [](bool) {};
-    }
-}
+LinkController::~LinkController() = default;
 
 void LinkController::objectGoingAway(const QString& objectId)
 {
-    // The object is being destroyed, so a pending description edit has nowhere
-    // to land.
-    closeLinkObjectBarPopups(false);
-
     // A half-made position link whose origin is being deleted has no other end
     // left to write, so drop it rather than let it strand.
     if (m_positionPairing.active
@@ -71,9 +53,6 @@ void LinkController::objectGoingAway(const QString& objectId)
 void LinkController::setDarkMode(bool dark)
 {
     m_isDarkMode = dark;
-    if (m_linkObjectBar)
-        m_linkObjectBar->setDarkMode(dark);
-    updateLinkObjectBarGeometry();
 }
 
 void LinkController::releaseCaches()
@@ -233,137 +212,6 @@ LinkObject* LinkController::selectedLinkForBar() const
     if (!selected || selected->type() != QLatin1String("link"))
         return nullptr;
     return static_cast<LinkObject*>(selected);
-}
-
-bool LinkController::linkObjectBarHasFocus() const
-{
-    return m_linkObjectBar && m_linkObjectBar->hasFocus();
-}
-
-void LinkController::ensureLinkObjectBar()
-{
-    if (m_linkObjectBar)
-        return;
-
-    m_linkObjectBar = m_services.canvasHost().linkBar();
-    if (!m_linkObjectBar)
-        return;
-    m_linkObjectBar->setDarkMode(m_isDarkMode);
-    m_linkObjectBar->onSlotActivated = [this](int slot) { activateLinkSlot(slot); };
-    m_linkObjectBar->onSlotCleared = [this](int slot) { clearLinkSlot(slot); };
-    m_linkObjectBar->onPairingCancelled = [this] { cancelPositionLinkPairing(); };
-    m_linkObjectBar->onLinkColor = [this](const QColor& color) { setSelectedLinkColor(color); };
-    m_linkObjectBar->onRegionColor = [this](const QColor& color) { setSelectedLinkRegionColor(color); };
-    m_linkObjectBar->onRegionStyle = [this](int style) { setSelectedLinkRegionStyle(style); };
-    m_linkObjectBar->onDescription = [this](const QString& text) { setSelectedLinkDescription(text); };
-    m_linkObjectBar->onAdjust = [this](bool adjusting) {
-        if (adjusting) {
-            if (!m_host.beginHighlightAdjust()) {
-                // Nothing to adjust; put the toggle back rather than leaving it
-                // stuck on with no session behind it.
-                syncLinkObjectBar();
-            }
-        } else {
-            m_host.commitHighlightAdjust();
-        }
-    };
-}
-
-void LinkController::syncLinkObjectBar()
-{
-    LinkObject* link = selectedLinkForBar();
-    if (!link) {
-        // Discard rather than commit: the selection has already moved on by the
-        // time this runs, so confirming here would write the text onto whatever
-        // object is selected now. The selection-mutating call sites commit
-        // first, while the correct object is still selected.
-        closeLinkObjectBarPopups(false);
-        if (m_linkObjectBar)
-            m_linkObjectBar->setShown(false);
-        return;
-    }
-
-    ensureLinkObjectBar();
-    if (!m_linkObjectBar)
-        return;
-
-    static_assert(LinkObject::SLOT_COUNT == CanvasLinkBar::kSlots);
-    using SlotState = CanvasLinkBar::Slot;
-    CanvasLinkBar::Values values;
-    auto& states = values.states;
-    for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-        switch (link->linkSlots[i].type) {
-            case LinkSlot::Type::Empty:    states[i] = SlotState::Empty; break;
-            case LinkSlot::Type::Position: states[i] = SlotState::Position; break;
-            case LinkSlot::Type::Url:      states[i] = SlotState::Url; break;
-            case LinkSlot::Type::Markdown: states[i] = SlotState::Markdown; break;
-            case LinkSlot::Type::Unknown:  states[i] = SlotState::Unknown; break;
-        }
-    }
-
-    // An armed slot is still Empty on disk, so the pending look is applied here
-    // rather than being derivable from the slot's type.
-    int armedSlot = -1;
-    if (isPairingOrigin(link, &armedSlot)
-        && armedSlot >= 0 && armedSlot < LinkObject::SLOT_COUNT
-        && states[armedSlot] == SlotState::Empty) {
-        states[armedSlot] = SlotState::PendingOrigin;
-    }
-
-    // Which slots would take a second slot with them if cleared. Read straight
-    // off the slot rather than resolving the partner, so selecting an
-    // annotation never loads another page just to build its bar; the clear
-    // itself does the real verification.
-    for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-        const LinkSlot& s = link->linkSlots[i];
-        values.paired[i] = s.type == LinkSlot::Type::Position
-                    && !s.targetObjectId.isEmpty()
-                    && s.targetSlotIndex >= 0;
-    }
-
-    // hasRegion drives which colour the single swatch edits and whether the
-    // style dropdown shows; regionAdjustable additionally requires the object
-    // to be unlocked, since Adjust moves the region's bounding box.
-    const bool hasRegion = !link->region.isEmpty();
-    values.iconColor = link->iconColor;
-    values.description = link->description;
-    values.regionAdjustable = hasRegion && !link->locked;
-    values.adjusting = m_host.highlightAdjustObjectId() == link->id;
-    values.hasRegion = hasRegion;
-    values.regionColor = link->region.color;
-    values.regionStyle = static_cast<int>(link->region.style);
-    m_linkObjectBar->setValues(values);
-    m_linkObjectBar->setShown(true);
-    updateLinkObjectBarGeometry();
-}
-
-void LinkController::refreshLinkObjectBar()
-{
-    syncLinkObjectBar();
-}
-
-void LinkController::updateLinkObjectBarGeometry()
-{
-    if (!m_linkObjectBar || !m_linkObjectBar->isShown())
-        return;
-    LinkObject* link = selectedLinkForBar();
-    if (!link) {
-        m_linkObjectBar->setShown(false);
-        return;
-    }
-
-    const QRectF unrotated = m_objects.objectBoundsInViewport(link);
-    if (unrotated.isEmpty())
-        return;
-    m_host.placeFloatingBar(*m_linkObjectBar,
-                     ObjectGeometry::rotatedViewportBounds(unrotated, unrotated.center(),
-                                           link->rotation));
-}
-
-void LinkController::closeLinkObjectBarPopups(bool acceptPreview)
-{
-    if (m_linkObjectBar)
-        m_linkObjectBar->closePopups(acceptPreview);
 }
 
 void LinkController::setSelectedLinkColor(const QColor& color)
@@ -646,7 +494,7 @@ void LinkController::addLinkToSlot(int slotIndex)
 
 void LinkController::clearLinkSlot(int slotIndex)
 {
-    // Phase D: Clear a LinkObject slot content (called from LinkObjectBar)
+    // Phase D: Clear a LinkObject slot content (called from the card)
     
     if (m_objects.selectedObjects().size() != 1) {
         #ifdef SPEEDYNOTE_DEBUG
@@ -931,9 +779,6 @@ void LinkController::beginPositionLinkPairing(LinkObject* origin, int slotIndex)
     m_positionPairing.originDescription = origin->description;
     m_positionPairing.active = true;
 
-    // Repaints the armed slot in its accent colour, which is the only standing
-    // sign that a link is half-made.
-    syncLinkObjectBar();
     m_services.requestRepaint();
 }
 
@@ -942,7 +787,6 @@ void LinkController::cancelPositionLinkPairing()
     if (!m_positionPairing.active) return;
 
     m_positionPairing.clear();
-    syncLinkObjectBar();
     m_services.requestRepaint();
 }
 

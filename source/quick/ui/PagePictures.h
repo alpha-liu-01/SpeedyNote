@@ -11,7 +11,7 @@
 // a pause while the pen is down. The last ones are kept, up to a limit in bytes.
 // ============================================================================
 
-#include "../../ui/PagePicture.h"
+#include "../../library/PagePicture.h"
 
 #include <QCache>
 #include <QList>

@@ -103,7 +103,7 @@ void PdfsModel::locate(const QString& id)
     if (folder.isEmpty() || !QDir(folder).exists()) {
         folder = QDir::homePath();
     }
-    PlatformServices::instance().pickPdf(nullptr, tr("Where is the PDF?"), folder,
+    PlatformServices::instance().pickPdf(tr("Where is the PDF?"), folder,
         [self = QPointer<PdfsModel>(this), session = now->sessionId(), id](const QString& file, const QString&) {
             if (self && !file.isEmpty()) {
                 self->use(session, id, file);

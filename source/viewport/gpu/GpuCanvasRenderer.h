@@ -36,7 +36,6 @@
 // ============================================================================
 
 #include "../CanvasRenderer.h"
-#include "../CanvasWidgets.h"
 #include "FrameCache.h"
 #include "InkMesh.h"
 #include "LiveInkMesh.h"
@@ -87,9 +86,6 @@ public:
     /// The GPU does not take the shaders: nothing would show.
     bool failed() const { return m_failed; }
     void setFailed() { m_failed = true; }  // for tests
-
-    /// Drawn on top of everything, in every frame from now on.
-    void setWidgets(const QVector<CanvasWidgetLayer>& widgets) { m_widgets = widgets; }
 
     /// The last frame left something to improve: draw another.
     bool needsFrame() const { return m_needsFrame; }
@@ -389,7 +385,6 @@ private:
     void addOverlays(const OverlayList& items, int begin, int end, const QTransform& toPixels);
     bool addShapes(const OverlayItem& item, const QTransform& t);
     void addLabel(const OverlayItem& item, const QTransform& t);
-    void addWidgets();
     const LayerInk* overlayInk(quint64 key, const QVector<VectorStroke>& strokes, qreal tolerance);
     void addSelectedStrokes(const OverlayItem& item, const QTransform& toPixels);
     void addLines(const OverlayItem& item, const QTransform& toPixels);
@@ -448,7 +443,6 @@ private:
     QVector<SolidRect> m_rects, m_paper;
     QVector<SceneImage> m_sceneImages;
     QVector<QPointF> m_linePoints;
-    QVector<CanvasWidgetLayer> m_widgets;
     QVector<Instance> m_expanded;    ///< m_instances, as they are uploaded
     size_t m_exclusion = 0;          ///< Of the strokes the scene leaves out: a key for them
     CanvasScene m_shown;             ///< The scene less the PDF images still to upload

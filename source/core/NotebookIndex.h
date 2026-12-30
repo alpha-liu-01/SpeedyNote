@@ -22,7 +22,7 @@
 // ============================================================================
 
 #include "TileReach.h"
-#include "../ui/sidebars/LinkOutlineEntry.h"
+#include "LinkOutlineEntry.h"
 
 #include <QByteArray>
 #include <QHash>

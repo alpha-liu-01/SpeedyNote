@@ -93,7 +93,7 @@ void QuickFrames::prepareApp()
 void QuickFrames::prepareWindow(QQuickWindow* window)
 {
 #ifdef Q_OS_WIN
-    // As GpuCanvasSurface. Qt reads all of it when the window is shown.
+    // Qt reads all of it when the window is shown.
     if (useDirect3D12()) {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D12);
     } else {

@@ -19,7 +19,7 @@
 // temp dir path printed in the log.
 // ============================================================================
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "DocumentViewport.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
@@ -268,7 +268,7 @@ private:
 
     struct Fixture {
         std::unique_ptr<Document> doc;
-        CanvasWidget::Owned view;
+        TestCanvas::Owned view;
     };
 
     static Fixture pagedFixture(int pages)
@@ -281,12 +281,12 @@ private:
         for (int i = 0; i < pages; ++i) {
             decoratePage(f.doc->page(i), i);
         }
-        f.view = CanvasWidget::createOwned();
-        CanvasWidget::of(f.view)->resize(800, 600);
+        f.view = TestCanvas::createOwned();
+        TestCanvas::of(f.view)->resize(800, 600);
         f.view->setDarkMode(false);
         f.view->setPdfDarkModeEnabled(false);
         f.view->setDocument(f.doc.get());
-        CanvasWidget::of(f.view)->grab();  // applies the initial fit-to-width zoom
+        TestCanvas::of(f.view)->grab();  // applies the initial fit-to-width zoom
         QCoreApplication::processEvents();
         return f;
     }
@@ -309,7 +309,7 @@ private:
 
     static QImage shot(DocumentViewport& view)
     {
-        return s_shot ? s_shot(view) : CanvasWidget::of(view).grab().toImage();
+        return s_shot ? s_shot(view) : TestCanvas::of(view).grab().toImage();
     }
 
     static QImage pagedScene(bool dark, PageLayout layout, qreal zoom)
@@ -389,7 +389,7 @@ private:
     {
         Fixture f = arrangedFixture({Flow::Single, Across::One, false}, rightToLeft, 0.5, 1);
         DocumentViewport& view = *f.view;
-        CanvasWidget::of(view).show();
+        TestCanvas::of(view).show();
         view.scrollToPage(2);
         frame(view, 0.5, view.panOffset());
         view.beginPanGesture();
@@ -444,7 +444,7 @@ private:
         QElapsedTimer t;
         t.start();
         while (t.elapsed() < 15000) {
-            CanvasWidget::of(view).grab();
+            TestCanvas::of(view).grab();
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
             bool complete = true;
             for (int pageIndex : view.visiblePages()) {
@@ -478,14 +478,14 @@ private:
         }
         decoratePage(doc->page(0), 0);
         doc->page(0)->backgroundType = Page::BackgroundType::PDF;  // keep the PDF background
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         view.setDarkMode(dark);
         if (dark) view.setAroundColor(kDarkAround);
         view.setPdfDarkModeEnabled(dark);
         view.setDocument(doc.get());
-        CanvasWidget::of(view).grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.5, QPointF(40, 60));
         if (!waitPdfComplete(view)) {
@@ -512,12 +512,12 @@ private:
         image->position = QPointF(tile - 260, 380);
         image->size = QSizeF(160, 120);
         a->addObject(std::move(image));
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         view.setDarkMode(false);
         view.setDocument(doc.get());
-        CanvasWidget::of(view).grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.0, QPointF(tile - 400, 100));
         return shot(view);
@@ -588,13 +588,13 @@ private:
         if (!doc) {
             return QImage();
         }
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         view.setDarkMode(false);
         view.setPdfDarkModeEnabled(false);
         view.setDocument(doc.get());
-        CanvasWidget::of(view).grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.0, QPointF(0, 0));
         if (!waitPdfComplete(view)) {
@@ -701,12 +701,12 @@ private:
         const qreal tile = Document::EDGELESS_TILE_SIZE;
         a->activeLayer()->addStroke(makeStroke(Qt::black, 4.0, QPointF(tile - 300, 200),
                                                QPointF(tile - 10, 260), 20));
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         view.setDarkMode(false);
         view.setDocument(doc.get());
-        CanvasWidget::of(view).grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.0, QPointF(tile - 400, 100));
         view.setCurrentTool(ToolType::Highlighter);
@@ -835,7 +835,7 @@ private:
     {
         Fixture f = pagedFixture(1);
         DocumentViewport& view = *f.view;
-        CanvasWidget::of(view).show();  // gestures only start on a visible viewport
+        TestCanvas::of(view).show();  // gestures only start on a visible viewport
         frame(view, 1.0, QPointF(-20, -20));
         const QPointF centre(400, 300);
         QImage image;

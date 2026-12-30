@@ -9,7 +9,7 @@
 #include "../../app/AppState.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
-#include "../../ui/NotebookPreview.h"
+#include "../../library/NotebookPreview.h"
 
 #include <QDateTime>
 #include <QFutureWatcher>

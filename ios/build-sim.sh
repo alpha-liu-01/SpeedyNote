@@ -57,7 +57,7 @@ if [ ! -f "${QT_CMAKE}" ]; then
     exit 1
 fi
 
-# CMake would leave the GPU canvas out with only a status line. The package
+# The canvas needs it. Better to know now than after CMake has begun. The package
 # belongs to the target's Qt, the shader compiler to the host's.
 if [ ! -d "${HOME}/Qt/6.9.3/ios/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${HOME}/Qt/6.9.3/macos/bin/qsb" ]; then
     echo "ERROR: Qt ShaderTools not found in ~/Qt/6.9.3 (ios and macos). The GPU canvas needs it."

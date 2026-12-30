@@ -39,7 +39,7 @@ public:
 
     /// The window in use. Null when there is none.
     void setApp(AppState* app);
-    AppState* app() const { return m_app; }
+    AppState* app() const;
 
     /// Qt gives the keys of shortcuts to widgets only. In this window they work, too.
     /// Null while it has something open that wants all keys.

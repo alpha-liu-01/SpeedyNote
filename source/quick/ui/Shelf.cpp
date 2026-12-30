@@ -1043,7 +1043,7 @@ void Shelf::openFiles()
 {
     PlatformServices& system = PlatformServices::instance();
     if (!hasFiles()) {
-        system.pickNotebooks(nullptr, [self = QPointer<Shelf>(this)](const QStringList& files, const QString&) {
+        system.pickNotebooks([self = QPointer<Shelf>(this)](const QStringList& files) {
             if (self) {
                 self->import(files, true);
             }

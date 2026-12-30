@@ -231,7 +231,7 @@ public:
      * lifetime. Its shortcut, context, display name, and enabled state are
      * managed by ShortcutManager. The QAction is not added to any widget by
      * default — its shortcut will not fire until a consumer (menu bar,
-     * MainWindow, toolbar) calls widget->addAction(action) or adds it to a
+     * the window, toolbar) calls widget->addAction(action) or adds it to a
      * QMenu in a visible menu bar.
      *
      * Returns nullptr if actionId is not registered.
@@ -274,7 +274,7 @@ public:
      *   - Scope::EdgelessOnly actions are enabled iff scope == EdgelessOnly
      *   - When scope == Global, all actions are enabled (e.g., no document open)
      *
-     * Per QA Q6.5.5: ShortcutManager owns scope enforcement. MainWindow plumbs
+     * Per QA Q6.5.5: ShortcutManager owns scope enforcement. The window plumbs
      * SplitViewManager::activeViewportChanged into this setter.
      */
     void setActiveDocumentScope(Scope scope);

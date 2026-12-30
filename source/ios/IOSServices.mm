@@ -8,13 +8,12 @@
 #include "PdfPickerIOS.h"
 #include "SnbxPickerIOS.h"
 #include "../platform/AppPalette.h"
-#include "../platform/MobileDialogFilter.h"
 #include "../platform/PlatformServices.h"
 #include "../viewport/CanvasHost.h"
 
 #include <QApplication>
 #include <QTimer>
-#include <QWidget>
+#include <QWindow>
 
 #import <UIKit/UIKit.h>
 
@@ -54,9 +53,7 @@ public:
     {
         app.setStyle(QStringLiteral("Fusion"));
         IOSPlatformHelper::applyFonts(app);
-        IOSPlatformHelper::installKeyboardFilter(app);
         IOSTouchTracker::install();
-        app.installEventFilter(new MobileDialogFilter(&app));
     }
 
     void applyLook(bool dark) override
@@ -64,7 +61,7 @@ public:
         usePalette(dark ? AppPalette::dark() : AppPalette::light(QColor(0, 120, 215), Qt::white));
     }
 
-    void windowShown(QWidget* window) override
+    void windowShown(QWindow* window) override
     {
         // Later, when Qt has made its view
         QTimer::singleShot(0, window, [window] {
@@ -82,7 +79,7 @@ public:
 
     // Both answer later: the picker runs in another process, and its answer
     // can't be received in a nested event loop.
-    void pickPdf(QWidget*, const QString&, const QString&, const Picked& done) override
+    void pickPdf(const QString&, const QString&, const Picked& done) override
     {
         PdfPickerIOS::pickPdfFile([done](const QString& file) {
             if (!file.isEmpty()) {
@@ -91,11 +88,11 @@ public:
         });
     }
 
-    void pickNotebooks(QWidget*, const PickedNotebooks& done) override
+    void pickNotebooks(const PickedNotebooks& done) override
     {
         SnbxPickerIOS::pickSnbxFiles([done](const QStringList& files) {
             if (!files.isEmpty()) {
-                done(files, QString());
+                done(files);
             }
         });
     }

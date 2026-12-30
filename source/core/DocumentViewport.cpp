@@ -28,14 +28,12 @@
 #include "../viewport/tools/HighlighterController.h"
 #include "../viewport/tools/ObjectGeometry.h"
 #include "DarkModeUtils.h"
-// Note: ShortcutManager.h no longer needed here - all shortcuts handled by MainWindow
 #include "../layers/VectorLayer.h"
 #include "../pdf/PdfProvider.h"     // Use abstract interface, not concrete impl
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
 #include "../objects/OcrTextObject.h"  // Phase 1D: OCR text object deletion
 #include "../objects/TextBoxObject.h"
-#include "../ui/banners/MissingPdfBanner.h"  // Phase R.3: Missing PDF notification
 
 #include <QPainter>
 #include <QRegion>
@@ -89,7 +87,6 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
     m_lassoTool = std::make_unique<LassoController>(services());
     m_objectTool = std::make_unique<ObjectSelectController>(services(), objectHost());
     m_textBoxes = std::make_unique<TextBoxController>(services(), objectHost(), *m_objectTool);
-    m_textBoxes->setDarkMode(m_isDarkMode);  // setDarkMode() skips the unchanged default
     m_links = std::make_unique<LinkController>(services(), objectHost(), *m_objectTool);
     m_links->setDarkMode(m_isDarkMode);
     m_highlighter = std::make_unique<HighlighterController>(services(), objectHost(),
@@ -107,26 +104,11 @@ DocumentViewport::DocumentViewport(CanvasHost& host, QObject* parent)
             updateToolCursor();  // as large as the line
         }
         m_textBoxes->updateInlineTextEditorGeometry();
-        m_textBoxes->updateTextBoxFormatBarGeometry();
-        m_links->updateLinkObjectBarGeometry();
     });
     connect(this, &DocumentViewport::panChanged, this,
             [this]() {
         m_textBoxes->updateInlineTextEditorGeometry();
-        m_textBoxes->updateTextBoxFormatBarGeometry();
-        m_links->updateLinkObjectBarGeometry();
     });
-    connect(this, &DocumentViewport::objectSelectionChanged,
-            this, [this]() { m_textBoxes->syncTextBoxFormatBar(); });
-    connect(this, &DocumentViewport::textBoxLayoutCommitted,
-            this, [this]() { m_textBoxes->syncTextBoxFormatBar(); });
-    connect(this, &DocumentViewport::objectSelectionChanged,
-            this, [this]() { m_links->syncLinkObjectBar(); });
-    // Slot contents can change without the selection changing (adding a URL or
-    // markdown note, clearing a slot), so the buttons need this second trigger.
-    connect(this, &DocumentViewport::linkSlotsChanged,
-            this, [this]() { m_links->syncLinkObjectBar(); });
-
     // Scroll-settle timer (SP1) - defers heavy housekeeping (preload/evict) until
     // the immediate-pan route (wheel/touchpad/scroll-bar) stops for a beat.
     m_scrollSettleTimer = new QTimer(this);
@@ -192,9 +174,6 @@ DocumentViewport::~DocumentViewport()
     // First: its frame callback uses everything below.
     delete std::exchange(m_surface, nullptr);
 
-    m_textBoxes->closeTextBoxFormatPopups(true);
-    m_links->closeLinkObjectBarPopups(true);
-    m_textBoxes->finishTextBoxFormatInteraction(true);
     m_textBoxes->commitInlineTextEdit();
 
     // Stop gesture timer
@@ -276,9 +255,6 @@ void DocumentViewport::setDocument(Document* doc)
         m_loader->clear();
     }
 
-    m_textBoxes->closeTextBoxFormatPopups(true);
-    m_links->closeLinkObjectBarPopups(true);
-    m_textBoxes->finishTextBoxFormatInteraction(true);
     m_textBoxes->commitInlineTextEdit();
     // The adjusted highlight belongs to the outgoing document.
     m_highlighter->discardHighlightAdjust();
@@ -323,9 +299,6 @@ void DocumentViewport::setDocument(Document* doc)
     if (hadUndo != canUndo()) emit undoAvailableChanged(canUndo());
     if (hadRedo != canRedo()) emit redoAvailableChanged(canRedo());
     
-    m_readOnlyDismissed = false;
-    m_saveProblem.clear();
-    m_changedElsewhere = false;
     if (isReadOnly()) {
         setCurrentTool(ToolType::Pan);
     }
@@ -438,76 +411,6 @@ void DocumentViewport::setDocument(Document* doc)
     emit panChanged(m_camera.pan());
     emit currentPageChanged(m_currentPageIndex);
     emitScrollFractions();
-    m_textBoxes->syncTextBoxFormatBar();
-    m_links->syncLinkObjectBar();
-}
-
-// ===== PDF source warning banner =====
-
-void DocumentViewport::showPdfSourceWarning(int sourceCount, int affectedPages,
-                                            const QString& singleSourceName,
-                                            const QString& warningSignature)
-{
-    const int reserveBefore = topBannerReserve();
-
-    m_pdfWarningSourceCount = sourceCount;
-    m_pdfWarningAffectedPages = affectedPages;
-    m_pdfWarningSingleName = singleSourceName;
-    m_pdfWarningSignature = warningSignature;
-
-    emit pdfWarningChanged();
-    // Only when the strip genuinely appears or disappears. A re-show carrying
-    // the same signature must not make top-anchored overlays jump.
-    if (topBannerReserve() != reserveBefore) emit topBannerReserveChanged();
-}
-
-void DocumentViewport::hidePdfSourceWarning()
-{
-    const int reserveBefore = topBannerReserve();
-
-    m_pdfWarningSignature.clear();
-    m_dismissedPdfWarningSignature.clear();
-
-    emit pdfWarningChanged();
-    if (topBannerReserve() != reserveBefore) emit topBannerReserveChanged();
-}
-
-DocumentViewport::PdfWarning DocumentViewport::pdfWarning() const
-{
-    PdfWarning w;
-    if (!m_saveProblem.isEmpty()) {
-        w.visible = true;
-        w.saveProblem = m_saveProblem;
-        return w;
-    }
-    if (m_changedElsewhere) {
-        w.visible = true;
-        w.changedElsewhere = true;
-        return w;
-    }
-    if (isReadOnly() && !m_readOnlyDismissed) {
-        w.visible = true;
-        w.offersCopy = m_document->readOnly() != Document::ReadOnly::NewerVersion;
-        switch (m_document->readOnly()) {
-        case Document::ReadOnly::NewerVersion:
-            w.readOnlyText = tr("Read only: a newer SpeedyNote has added something that this version would damage.");
-            break;
-        case Document::ReadOnly::OldCopy:
-            w.readOnlyText = tr("Read only: this is the copy for SpeedyNote 1.x.");
-            break;
-        case Document::ReadOnly::NoPermission:
-        case Document::ReadOnly::No:
-            w.readOnlyText = tr("Read only: SpeedyNote may not write to this folder.");
-            break;
-        }
-        return w;
-    }
-    w.visible = !m_pdfWarningSignature.isEmpty()
-             && m_dismissedPdfWarningSignature != m_pdfWarningSignature;
-    w.sourceCount = m_pdfWarningSourceCount;
-    w.affectedPages = m_pdfWarningAffectedPages;
-    w.singleSourceName = m_pdfWarningSingleName;
-    return w;
 }
 
 bool DocumentViewport::isReadOnly() const
@@ -515,61 +418,10 @@ bool DocumentViewport::isReadOnly() const
     return m_document && m_document->isReadOnly();
 }
 
-void DocumentViewport::setSaveProblem(const QString& text)
-{
-    if (m_saveProblem != text) {
-        m_saveProblem = text;
-        emit pdfWarningChanged();
-        emit topBannerReserveChanged();
-    }
-}
-
-void DocumentViewport::setChangedElsewhere(bool changed)
-{
-    if (m_changedElsewhere != changed) {
-        m_changedElsewhere = changed;
-        emit pdfWarningChanged();
-        emit topBannerReserveChanged();
-    }
-}
-
 void DocumentViewport::readOnlyChanged()
 {
-    m_readOnlyDismissed = false;
     update();  // with or without the button for a new page
     refreshCursor();
-    emit pdfWarningChanged();
-    emit topBannerReserveChanged();
-}
-
-void DocumentViewport::dismissPdfSourceWarning()
-{
-    if (m_changedElsewhere) {
-        setChangedElsewhere(false);
-        return;
-    }
-    if (isReadOnly() && !m_readOnlyDismissed) {
-        m_readOnlyDismissed = true;
-        emit pdfWarningChanged();  // the one about PDFs may be next
-        emit topBannerReserveChanged();
-        return;
-    }
-    if (m_pdfWarningSignature.isEmpty()) return;
-    if (m_dismissedPdfWarningSignature == m_pdfWarningSignature) return;
-
-    m_dismissedPdfWarningSignature = m_pdfWarningSignature;
-
-    emit pdfWarningChanged();
-    emit topBannerReserveChanged();
-}
-
-int DocumentViewport::topBannerReserve() const
-{
-    // Derived from the state, not from the widget, which the viewport no longer
-    // owns. Reporting a dismissed warning as gone while its slide-out is still
-    // playing is deliberate: a top-anchored overlay settles in one move instead
-    // of chasing the animation in either direction.
-    return pdfWarning().visible ? MissingPdfBanner::BANNER_HEIGHT : 0;
 }
 
 // ===== Theme / Dark Mode =====
@@ -607,7 +459,6 @@ void DocumentViewport::setDarkMode(bool dark)
         PdfTileCache::instance().bumpGeneration(pdfRequesterId());
     }
 
-    m_textBoxes->setDarkMode(dark);
     m_links->setDarkMode(dark);
 
     // Trigger repaint
@@ -1875,7 +1726,7 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
 // had to be moved after them, and stood still while a gesture moved the page.
 // InputRouter has the presses.
 //
-// The viewport only asks for a page. MainWindow owns the append itself, since
+// The viewport only asks for a page. The window owns the append itself, since
 // that also has to mark the owning tab modified and refresh the page panel.
 
 QRectF DocumentViewport::lastRowRect() const
@@ -2445,8 +2296,6 @@ void DocumentViewport::resized(const QSize& oldSize)
             updateCurrentPageIndex();
         }
         m_textBoxes->updateInlineTextEditorGeometry();
-        m_textBoxes->updateTextBoxFormatBarGeometry();
-        m_links->updateLinkObjectBarGeometry();
         update();
         emitScrollFractions();
         return;
@@ -2475,8 +2324,6 @@ void DocumentViewport::resized(const QSize& oldSize)
     update();
     
     m_textBoxes->updateInlineTextEditorGeometry();
-    m_textBoxes->updateTextBoxFormatBarGeometry();
-    m_links->updateLinkObjectBarGeometry();
 }
 
 // ===== Qt input events =====
@@ -2490,11 +2337,6 @@ bool DocumentViewport::dismissEditorsForCanvasPress()
     const bool onlyThat = m_selectsAnything && isTyping() && m_currentTool == ToolType::ObjectSelect;
     if (isTyping())
         m_textBoxes->commitInlineTextEdit();
-    else {
-        m_textBoxes->closeTextBoxFormatPopups(true);
-        m_textBoxes->finishTextBoxFormatInteraction(true);
-    }
-    m_links->closeLinkObjectBarPopups(true);
     return onlyThat;
 }
 
@@ -2703,15 +2545,6 @@ bool DocumentViewport::toolOwnsMouseGesture() const
     return controllerFor(m_currentTool)->ownsMouseGesture();
 }
 
-void DocumentViewport::afterAlternateButtonRelease()
-{
-    // The release just placed an inline editor under the cursor, either by
-    // creating a text box or by opening an existing one. Windows raises the
-    // context menu off this same release, so the brand-new editor would answer
-    // it with its own menu.
-    m_textBoxes->suppressNextEditorContextMenu();
-}
-
 bool DocumentViewport::toolGestureInFlight() const
 {
     return m_penTool->gestureInFlight() || m_lassoTool->gestureInFlight()
@@ -2800,13 +2633,7 @@ void DocumentViewport::onTabletHover(QPointF viewportPos, bool eraserEnd)
 
 bool DocumentViewport::contextMenu(QContextMenuEvent* event)
 {
-    if (m_textBoxes->contextMenuTargetsInlineEditor()) {
-        m_textBoxes->clearContextMenuTargetsInlineEditor();
-        if (m_textBoxes->showEditorContextMenu(event->globalPos())) {
-            event->accept();
-            return true;
-        }
-    }
+    m_textBoxes->clearContextMenuTargetsInlineEditor();
 
     // Right-clicking something on the canvas is not a request for canvas actions.
     // Unlike the pointer handlers this needs no gesture check: a menu request
@@ -2896,9 +2723,6 @@ void DocumentViewport::hidden()
     qDebug() << "[DocumentViewport] hidden - clearing gesture state"
              << "wasActive:" << m_gesture.isActive();
 #endif
-    m_textBoxes->closeTextBoxFormatPopups(true);
-    m_links->closeLinkObjectBarPopups(true);
-    m_textBoxes->finishTextBoxFormatInteraction(true);
     if (isTyping())
         m_textBoxes->commitInlineTextEdit();
     m_highlighter->commitHighlightAdjust();
@@ -2952,8 +2776,6 @@ void DocumentViewport::shown()
         // If restore failed (invalid dimensions), resizeEvent will handle it
     }
     
-    m_textBoxes->syncTextBoxFormatBar();
-    m_links->syncLinkObjectBar();
 }
 
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
@@ -4206,15 +4028,6 @@ void DocumentViewport::endInlineTextEdit(bool commit, bool targetBeingDeleted)
 {
     m_textBoxes->endInlineTextEdit(commit, targetBeingDeleted);
 }
-void DocumentViewport::closeTextBoxFormatPopups(bool acceptPreview)
-{
-    m_textBoxes->closeTextBoxFormatPopups(acceptPreview);
-}
-void DocumentViewport::finishTextBoxFormatInteraction(bool accept)
-{
-    m_textBoxes->finishTextBoxFormatInteraction(accept);
-}
-void DocumentViewport::updateTextBoxFormatBarGeometry() { m_textBoxes->updateTextBoxFormatBarGeometry(); }
 void DocumentViewport::createTextBoxAtRect(int pageIndex, const QRectF& rect, const QPointF& viewportPos)
 {
     m_textBoxes->createTextBoxAtRect(pageIndex, rect, viewportPos);
@@ -4230,21 +4043,16 @@ bool DocumentViewport::claimPressForInlineEditor(Qt::MouseButton button, QPointF
     return m_textBoxes->claimPressForInlineEditor(button, viewportPos);
 }
 bool DocumentViewport::inlineTextEditorHasFocus() const { return m_textBoxes->inlineTextEditorHasFocus(); }
-bool DocumentViewport::textBoxFormatBarHasFocus() const { return m_textBoxes->textBoxFormatBarHasFocus(); }
 // Links: LinkController (R1 Task 6.3)
 bool DocumentViewport::positionPairingActive() const { return m_links->pairingActive(); }
 QString DocumentViewport::positionPairingOriginId() const { return m_links->pairingOriginId(); }
 void DocumentViewport::cancelPositionLinkPairing() { m_links->cancelPositionLinkPairing(); }
-void DocumentViewport::closeLinkObjectBarPopups(bool acceptPreview) { m_links->closeLinkObjectBarPopups(acceptPreview); }
-void DocumentViewport::updateLinkObjectBarGeometry() { m_links->updateLinkObjectBarGeometry(); }
 void DocumentViewport::createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos, const QPointF& viewportPos)
 {
     m_links->createLinkObjectAtPosition(pageIndex, pagePos, viewportPos);
 }
 LinkObject* DocumentViewport::selectedLinkForBar() const { return m_links->selectedLinkForBar(); }
 void DocumentViewport::copyAnnotationText() { m_links->copyAnnotationText(); }
-bool DocumentViewport::linkObjectBarHasFocus() const { return m_links->linkObjectBarHasFocus(); }
-void DocumentViewport::refreshLinkObjectBar() { m_links->refreshLinkObjectBar(); }
 void DocumentViewport::activateLinkSlot(int slotIndex) { m_links->activateLinkSlot(slotIndex); }
 bool DocumentViewport::isPairingPositionLink() const { return m_links->pairingActive(); }
 QString DocumentViewport::pairingOriginDescription() const { return m_links->pairingOriginDescription(); }
@@ -4291,7 +4099,6 @@ DocumentViewport::HighlighterMode DocumentViewport::highlighterMode() const { re
 bool DocumentViewport::hasTextSelection() const { return m_highlighter->hasTextSelection(); }
 bool DocumentViewport::isAdjustingHighlight() const { return m_highlighter->adjustActive(); }
 // Objects: still the viewport's own
-QColor DocumentViewport::newTextBoxColor() const { return m_penTool->penColor(); }
 void DocumentViewport::requestOcrConversion(InsertedObject* obj) { emit convertOcrTextRequested(obj); }
 bool DocumentViewport::pointerInViewport() const { return m_pointerInViewport; }
 
@@ -4382,72 +4189,7 @@ void DocumentViewport::applyOcrConversion(const UndoAction& action)
     }
 }
 
-// ===== Phase 2C: Text Box Creation =====
-
-void DocumentViewport::placeFloatingBar(CanvasBar& bar, const QRectF& anchorRect)
-{
-    if (anchorRect.isEmpty())
-        return;
-
-    const int inset = 8;
-    const qreal gap = 8.0;
-    const QRectF available = QRectF(rect()).adjusted(
-        inset, inset, -inset, -inset);
-    QSize size = bar.wantedSize();
-    size.setWidth(qMin(size.width(),
-                       qMax(1, available.toAlignedRect().width())));
-    size.setHeight(qMin(size.height(),
-                        qMax(1, available.toAlignedRect().height())));
-
-    const qreal centeredX = anchorRect.center().x()
-        - size.width() / 2.0;
-    const qreal centeredY = anchorRect.center().y()
-        - size.height() / 2.0;
-    const QVector<QRectF> candidates = {
-        QRectF(centeredX, anchorRect.top() - gap - size.height(),
-               size.width(), size.height()),
-        QRectF(centeredX, anchorRect.bottom() + gap,
-               size.width(), size.height()),
-        QRectF(anchorRect.right() + gap, centeredY,
-               size.width(), size.height()),
-        QRectF(anchorRect.left() - gap - size.width(), centeredY,
-               size.width(), size.height())
-    };
-
-    QRectF chosen;
-    for (const QRectF& candidate : candidates) {
-        if (available.contains(candidate)) {
-            chosen = candidate;
-            break;
-        }
-    }
-    if (chosen.isEmpty()) {
-        auto overflowScore = [&available](const QRectF& candidate) {
-            return qMax<qreal>(0.0, available.left() - candidate.left())
-                + qMax<qreal>(0.0, candidate.right() - available.right())
-                + qMax<qreal>(0.0, available.top() - candidate.top())
-                + qMax<qreal>(0.0, candidate.bottom()
-                              - available.bottom());
-        };
-        chosen = candidates.first();
-        qreal bestScore = overflowScore(chosen);
-        for (int i = 1; i < candidates.size(); ++i) {
-            const qreal score = overflowScore(candidates.at(i));
-            if (score < bestScore) {
-                chosen = candidates.at(i);
-                bestScore = score;
-            }
-        }
-        chosen.moveLeft(qBound(available.left(), chosen.left(),
-                               available.right() - chosen.width()));
-        chosen.moveTop(qBound(available.top(), chosen.top(),
-                              available.bottom() - chosen.height()));
-    }
-
-    bar.place(chosen.toAlignedRect());
-}
-
-// ===== LinkObject floating controls =====
+// ===== Paper =====
 
 QColor DocumentViewport::textBackdropForPage(const Page* page) const
 {
@@ -4496,7 +4238,7 @@ bool DocumentViewport::handleEscapeKey()
 {
     // Handle Escape key for cancelling selections/states.
     // Returns true if something was cancelled, false if nothing to cancel.
-    // Called by MainWindow to determine whether to toggle to launcher.
+    // Called by the window to determine whether to toggle to launcher.
     if (m_textBoxes->wordsAreLent()) {
         m_textBoxes->commitInlineTextEdit();
         return true;
@@ -4537,7 +4279,7 @@ bool DocumentViewport::handleEscapeKey()
 }
 
 // ===== Context-Dependent Shortcut Handlers =====
-// Called by MainWindow's QShortcut system
+// Called by Actions
 
 void DocumentViewport::handleCopyAction()
 {
@@ -4960,9 +4702,6 @@ void DocumentViewport::indexRead()
 
 void DocumentViewport::finishEditing()
 {
-    m_textBoxes->closeTextBoxFormatPopups(true);
-    m_links->closeLinkObjectBarPopups(true);
-    m_textBoxes->finishTextBoxFormatInteraction(true);
     if (isTyping()) {
         m_textBoxes->commitInlineTextEdit();
     }

@@ -8,7 +8,6 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QHash>
-#include <QWidget>
 
 namespace {
 
@@ -27,20 +26,6 @@ bool compositorAsks()
 }
 
 } // namespace
-
-std::shared_ptr<CanvasPacer> CanvasPacer::of(const QWidget* window)
-{
-    static QHash<const QWidget*, std::weak_ptr<CanvasPacer>> pacers;
-    pacers.removeIf([](const auto& entry) { return entry.value().expired(); });
-    std::shared_ptr<CanvasPacer> pacer = pacers.value(window).lock();
-    if (!pacer) {
-        pacer = std::make_shared<CanvasPacer>(allowed("SPEEDYNOTE_FRAME_PACING"),
-                                              allowed("SPEEDYNOTE_LATE_START"),
-                                              CanvasChoice::rate(), compositorAsks());
-        pacers.insert(window, pacer);
-    }
-    return pacer;
-}
 
 CanvasPacer::CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate, bool asks)
     : m_paced(paced)

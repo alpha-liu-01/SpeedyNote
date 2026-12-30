@@ -131,29 +131,10 @@ void ThemeManager::refresh()
 
 ThemeManager::State ThemeManager::state() const
 {
-    return {m_dark, m_dense, widgetAccent(), chosenAccent(), Settings::get(Option::style)};
+    return {m_dark, m_dense, chosenAccent(), Settings::get(Option::style)};
 }
 
 // ===== Accent =====
-
-QColor ThemeManager::widgetAccent() const
-{
-    if (Settings::get(Option::useCustomAccentColor)) {
-        const QColor color(Settings::get(Option::customAccentColor));
-        return color.isValid() ? color : QColor(Option::customAccentColor.fallback);
-    }
-    const QPalette palette = QGuiApplication::palette();
-    const QColor highlight = palette.color(QPalette::Highlight);
-#if defined(Q_OS_LINUX)  // Android, too
-    // Qt's generic fallback Highlight is #0078d7 (Windows 10's blue), used when
-    // the platform provides no real accent color (lightweight Linux DEs, Android).
-    // Replace with SpeedyNote's own light/dark defaults.
-    if (highlight == QColor(0, 120, 215)) {
-        return isDark() ? QColor(0x31, 0x68, 0x82) : QColor(0xcf, 0xff, 0xf5);
-    }
-#endif
-    return highlight;
-}
 
 QColor ThemeManager::chosenAccent()
 {
@@ -198,16 +179,9 @@ bool ThemeManager::findDense()
 #endif
 }
 
-void ThemeManager::setNewUi(bool on)
-{
-    m_newUi = on;
-    tellWindow();
-}
-
 void ThemeManager::tellWindow()
 {
     m_told = look();
-    const QColor color = m_newUi ? style().color(Style::Role::Page, m_dark)
-                                 : QGuiApplication::palette().color(QPalette::Window);
-    PlatformServices::instance().setWindowColor(color, m_dark, look() == Look::System);
+    // The window has it before the first frame
+    PlatformServices::instance().setWindowColor(style().color(Style::Role::Page, m_dark), m_dark, look() == Look::System);
 }

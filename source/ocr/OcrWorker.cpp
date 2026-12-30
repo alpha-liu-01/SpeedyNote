@@ -283,7 +283,7 @@ void OcrWorker::initEngine()
     if (m_engine) {
         // Forward engine status (e.g. Linux on-demand model download) to the UI.
         // The callback runs on this worker thread; emitting the signal hops to
-        // the GUI thread via the queued connection MainWindow installs.
+        // the GUI thread via the queued connection the window installs.
         m_engine->setStatusCallback([this](const QString& message) {
             emit statusMessage(message);
         });
@@ -384,7 +384,7 @@ void OcrWorker::processPage(const QString& pageId,
         QVector<StrokeLineGroup> groups;
         if (snap.cjkGridMode && snap.backgroundIsGrid) {
             // Grid-cell snapping ONLY for CJK (snap.cjkGridMode is already gated
-            // on a CJK language in MainWindow::buildOcrSnapParams).
+            // on a CJK language where the snap parameters are made).
             groups = groupStrokesByGridCells(filtered, snap.gridSpacing);
         } else {
             // Everything else (Latin on grid OR lines): line snapping by line

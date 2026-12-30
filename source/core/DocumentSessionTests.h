@@ -6,21 +6,18 @@
 // Run with: speedynote --test-document-session (debug-output builds)
 // ============================================================================
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "AutoSave.h"
 #include "Document.h"
 #include "DocumentManager.h"
 #include "DocumentSession.h"
 #include "DocumentViewport.h"
 #include "Page.h"
-#include "../MainWindow.h"
 #include "../app/Ocr.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
 #include "../ocr/OcrWorker.h"
-#include "../ui/sidebars/LayerPanel.h"
-#include "../ui/panels/InlineTextBoxEditor.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
 #include "../viewport/tools/TextBoxController.h"
@@ -68,8 +65,6 @@ public:
             {"the paper of a canvas: tiles that aren't loaded too", testPaperTiles},
             {"the paper in parts, while pages come and go", testPaperInParts},
             {"the manager tells of changes, whoever makes them", testManager},
-            {"the app: layers of a page are saved, the tab is marked", testAppLayers},
-            {"the app: reading a whole notebook, a few pages at a time", testAppReadsAll},
         };
         int passed = 0;
         int failed = 0;
@@ -96,14 +91,14 @@ private:
         return condition;
     }
 
-    using View = CanvasWidget::Owned;
+    using View = TestCanvas::Owned;
 
     static View viewOf(Document* doc)
     {
-        View view = CanvasWidget::createOwned();
-        CanvasWidget::of(view)->resize(800, 600);
+        View view = TestCanvas::createOwned();
+        TestCanvas::of(view)->resize(800, 600);
         view->setDocument(doc);
-        CanvasWidget::of(view)->grab();
+        TestCanvas::of(view)->grab();
         QCoreApplication::processEvents();  // it fits the width first
         view->setZoomLevel(1.0);
         view->setPanOffset(QPointF(-20, -20));
@@ -222,15 +217,15 @@ private:
         for (const auto mode : {Document::Mode::Paged, Document::Mode::Edgeless}) {
             Two t(2, mode);
             check(t.a->session() == t.b->session(), "they share a session");
-            const QImage before = CanvasWidget::of(t.b)->grab().toImage();
+            const QImage before = TestCanvas::of(t.b)->grab().toImage();
             QSignalSpy modified(t.a.get(), &DocumentViewport::documentModified);
             draw(*t.a, {150, 150}, {400, 300});
             check(modified.count() == 1, "the view it was drawn in tells the app");
-            const QImage after = CanvasWidget::of(t.b)->grab().toImage();
+            const QImage after = TestCanvas::of(t.b)->grab().toImage();
             check(after != before, "the other one shows it");
-            check(after == CanvasWidget::of(t.a)->grab().toImage(), "the same as the one it was drawn in");
+            check(after == TestCanvas::of(t.a)->grab().toImage(), "the same as the one it was drawn in");
             t.b->undo();
-            check(CanvasWidget::of(t.a)->grab().toImage() == before && CanvasWidget::of(t.b)->grab().toImage() == before,
+            check(TestCanvas::of(t.a)->grab().toImage() == before && TestCanvas::of(t.b)->grab().toImage() == before,
                   "undone in the other, it is gone from both");
         }
         return true;
@@ -244,14 +239,14 @@ private:
             t.b->setZoomLevel(other);
             t.b->setPanOffset(other > 1 ? QPointF(85, 85) : QPointF(20, 20));
             for (int i = 0; i < 50; ++i) t.strokes() << line({30.0 + i * 5, 60}, {90.0 + i * 5, 400});
-            CanvasWidget* const a = CanvasWidget::of(t.a);
-            CanvasWidget* const b = CanvasWidget::of(t.b);
+            TestCanvas* const a = TestCanvas::of(t.a);
+            TestCanvas* const b = TestCanvas::of(t.b);
             const VectorLayer* const layer = t.doc->page(0)->activeLayer();
             b->grab();
             a->grab();
             check(layer->isCacheValidForZoom(1.0), "painted for the view that came last");
             draw(*t.a, {100, 100}, {160, 130});
-            const auto part = [](CanvasWidget* view, QImage& into, const QRect& rect) {
+            const auto part = [](TestCanvas* view, QImage& into, const QRect& rect) {
                 QPainter painter(&into);
                 view->render(&painter, rect.topLeft(), QRegion(rect));
             };
@@ -277,7 +272,7 @@ private:
         for (const auto mode : {Document::Mode::Paged, Document::Mode::Edgeless}) {
             Two t(1, mode);
             const bool canvas = t.doc->isEdgeless();
-            const QImage empty = CanvasWidget::of(t.a)->grab().toImage();
+            const QImage empty = TestCanvas::of(t.a)->grab().toImage();
             canvas ? void(t.doc->addEdgelessLayer(QStringLiteral("Answers"))) : void(t.doc->page(0)->addLayer(QStringLiteral("Answers")));
             for (DocumentViewport* view : {t.a.get(), t.b.get()}) {
                 canvas ? view->setEdgelessActiveLayerIndex(1) : void(t.doc->page(0)->activeLayerIndex = 1);
@@ -291,21 +286,21 @@ private:
             Page* const on = canvas ? t.doc->getTile(0, 0) : t.doc->page(0);
             on->addObject(std::move(box));
             const QPointF there = canvas ? QPointF(300, 380) : t.a->pagePosition(0) + QPointF(300, 380);
-            const QImage with = CanvasWidget::of(t.a)->grab().toImage();
-            check(with != empty && CanvasWidget::of(t.b)->grab().toImage() == with, "both show it");
+            const QImage with = TestCanvas::of(t.a)->grab().toImage();
+            check(with != empty && TestCanvas::of(t.b)->grab().toImage() == with, "both show it");
             check(t.b->objectAtPoint(there), "the text can be taken");
             const QString id = canvas ? t.doc->edgelessLayers()[1].id : on->layer(1)->name;
             QSignalSpy modified(t.b.get(), &DocumentViewport::documentModified);
             t.b->setLayersShown({{id, false}});
-            check(CanvasWidget::of(t.b)->grab().toImage() == empty, "hidden in one of them, with the text on it");
-            check(CanvasWidget::of(t.a)->grab().toImage() == with, "the other one still shows it");
+            check(TestCanvas::of(t.b)->grab().toImage() == empty, "hidden in one of them, with the text on it");
+            check(TestCanvas::of(t.a)->grab().toImage() == with, "the other one still shows it");
             check(!t.b->objectAtPoint(there) && t.a->objectAtPoint(there), "what isn't seen can't be taken");
             check(on->layer(1)->visible && modified.isEmpty(), "the notebook is as it was");
             // And the other way round: shown although the notebook hides it
             canvas ? t.doc->setEdgelessLayerVisible(1, false) : void(on->layer(1)->visible = false);
             t.b->setLayersShown({{id, true}});
             t.a->update();
-            check(CanvasWidget::of(t.b)->grab().toImage() == with && CanvasWidget::of(t.a)->grab().toImage() == empty, "shown in one only");
+            check(TestCanvas::of(t.b)->grab().toImage() == with && TestCanvas::of(t.a)->grab().toImage() == empty, "shown in one only");
         }
         return true;
     }
@@ -378,7 +373,7 @@ private:
         const QString id = box->id;
         t.b->startInlineTextEdit(box, false);
         check(t.b->m_textBoxes->hasActiveInlineTextEdit(), "typing in the second view");
-        CanvasWidget::of(t.b)->textEditorWidget()->editor()->setPlainText(QStringLiteral("After"));
+        TestCanvas::of(t.b)->words().type(QStringLiteral("After"));
         draw(*t.a, {100, 300}, {300, 300});
         t.a->undo();
         check(!t.b->m_textBoxes->hasActiveInlineTextEdit(), "undo in the first ends that");
@@ -409,7 +404,7 @@ private:
         check(!t.doc->page(0)->objectById(id), "deleted in the first view");
         check(!t.b->hasSelectedObjects() && !t.b->m_objectTool->hoveredObject() && told.count() == 1,
               "the second has no pointer to it");
-        CanvasWidget::of(t.b)->grab();
+        TestCanvas::of(t.b)->grab();
 
         t.a->undo();
         InsertedObject* back = t.doc->page(0)->objectById(id);
@@ -422,7 +417,7 @@ private:
         t.b->selectObject(t.doc->page(0)->objectById(id));
         t.a->deletePagesWithUndo({0});
         check(!t.b->hasSelectedObjects(), "and so does deleting its page");
-        CanvasWidget::of(t.b)->grab();
+        TestCanvas::of(t.b)->grab();
         return true;
     }
 
@@ -511,8 +506,8 @@ private:
         View b = viewOf(doc.get());
         const int size = Document::EDGELESS_TILE_SIZE;
         b->setPanOffset(QPointF(15 * size, 0));
-        CanvasWidget::of(a)->grab();
-        CanvasWidget::of(b)->grab();
+        TestCanvas::of(a)->grab();
+        TestCanvas::of(b)->grab();
         a->evictDistantTiles();
         check(doc->isTileLoaded({0, 0}), "the first view's tile");
         b->evictDistantTiles();
@@ -521,7 +516,7 @@ private:
         doc->evictTile({15, 0});
         check(doc->isTileLoaded({15, 0}), "nobody can unload those");
         b->setPanOffset(QPointF(0, 0));
-        CanvasWidget::of(b)->grab();
+        TestCanvas::of(b)->grab();
         b->evictDistantTiles();
         check(!doc->isTileLoaded({15, 0}) && doc->isTileLoaded({0, 0}), "until the view moves on");
         a.reset();
@@ -769,7 +764,7 @@ private:
             for (const char* name : {"B", "C"}) {
                 edgeless ? void(doc->addEdgelessLayer(QLatin1String(name))) : void(page->addLayer(QLatin1String(name)));
             }
-            CanvasWidget viewWidget;
+            TestCanvas viewWidget;
             DocumentViewport& view = viewWidget.viewport();
             view.setDocument(doc.get());
             const QString c = page->layer(2)->id;
@@ -854,7 +849,7 @@ private:
             const QString file = path + QStringLiteral("/pages/") + doc->pageUuidAt(1) + QStringLiteral(".json");
             doc->markPageDirty(1);
             check(doc->saveBundle(path) && !notes(file), "nothing gone yet");
-            CanvasWidget viewWidget;
+            TestCanvas viewWidget;
             DocumentViewport& view = viewWidget.viewport();
             view.setDocument(doc.get());
             doc->page(1)->activeLayer()->removeStroke(QStringLiteral("first"));
@@ -908,7 +903,7 @@ private:
         check(firstPages == QVector<int>{2}, "four pages, one report");
         check(t.b->currentPageIndex() == 1 && moved.count() == 1, "it is on a page that exists");
         check(t.b->totalContentSize().height() < height / 2, "and knows how long the document is");
-        CanvasWidget::of(t.b)->grab();
+        TestCanvas::of(t.b)->grab();
         t.a->undo();
         check(firstPages.size() == 2 && qAbs(t.b->totalContentSize().height() - height) < 1,
               "undo in the first view reaches it too");
@@ -1072,7 +1067,7 @@ private:
         QTemporaryDir dir;
         auto doc = saved(dir, 70, true);
         View view = viewOf(doc.get());
-        CanvasWidget::of(view)->grab();
+        TestCanvas::of(view)->grab();
         const int before = doc->tileCount();
         view->session()->setPaperOfAllPages({Page::BackgroundType::Lines, Qt::white, Qt::blue, 32, 24});
         check(doc->tileCount() == before, "the same tiles in memory as before");
@@ -1131,137 +1126,6 @@ private:
         manager.closeDocument(other);
         manager.closeDocument(doc);
         check(manager.documentCount() == 0, "closed");
-        return true;
-    }
-
-    static bool testAppLayers()
-    {
-        struct ByHand {  // then the tab tells what isn't saved
-            ByHand() { AutoSave::setOn(false); }
-            ~ByHand() { AutoSave::setOn(true); }
-        } const byHand;
-        QTemporaryDir dir;
-        QString path;
-        {
-            auto doc = saved(dir, 3);
-            path = doc->bundlePath();
-        }
-        {
-            MainWindow window;
-            window.openFileInNewTab(path);
-            auto* view = window.findChild<DocumentViewport*>();
-            auto* panel = window.findChild<LayerPanel*>();
-            Document* doc = view ? view->document() : nullptr;
-            if (!check(doc && panel && panel->currentPage() == doc->page(0), "the notebook is open")) {
-                return false;
-            }
-            auto* tabs = window.findChild<TabManager*>();
-            check(tabs && !tabs->isTabModified(0), "nothing changed yet");
-            // As the panel does it
-            doc->page(0)->addLayer(QStringLiteral("Second"));
-            emit panel->layerAdded(1);
-            check(doc->isPageDirty(0), "a new layer changes its page");
-            check(tabs && tabs->isTabModified(0), "and the tab says so");
-            check(doc->saveBundle(path), "saved");
-            tabs->markTabModified(0, false);
-
-            window.applyBackgroundSettings(Page::BackgroundType::Grid, Qt::white, Qt::red, 32, 32);
-            check(tabs->isTabModified(0), "another paper too");
-            check(doc->saveBundle(path), "saved");
-
-            // The panel's page goes away
-            view->deletePagesWithUndo({0});
-            view->undo();
-            check(panel->currentPage() == doc->page(view->currentPageIndex()), "the panel has the new one");
-            check(doc->saveBundle(path), "saved");
-        }
-        QCoreApplication::processEvents();
-        auto doc = Document::loadBundle(path);
-        check(doc && doc->page(0)->layerCount() == 2
-                  && doc->page(2)->backgroundType == Page::BackgroundType::Grid,
-              "both are there after opening it again");
-        return true;
-    }
-
-    /// Reads "word" wherever there is ink.
-    struct FakeOcr final : OcrEngine {
-        QVector<VectorStroke> strokes;
-        QString engineId() const override { return QStringLiteral("fake"); }
-        bool isAvailable() const override { return true; }
-        QStringList availableLanguages() const override { return {}; }
-        void setLanguage(const QString&) override {}
-        QString language() const override { return {}; }
-        void addStrokes(const QVector<VectorStroke>& more) override { strokes += more; }
-        void removeStrokes(const QVector<QString>&) override {}
-        void clearStrokes() override { strokes.clear(); }
-        QVector<Result> analyze() override
-        {
-            if (strokes.isEmpty()) return {};
-            Result result;
-            result.text = QStringLiteral("word");
-            result.boundingRect = strokes.first().boundingBox;
-            result.sourceStrokeIds = {strokes.first().id};
-            return {result};
-        }
-    };
-
-    static bool testAppReadsAll()
-    {
-        for (const bool edgeless : {false, true}) {
-            QTemporaryDir dir;
-            constexpr int kPages = 60;
-            QString path;
-            {
-                auto doc = saved(dir, kPages, edgeless);
-                path = doc->bundlePath();
-            }
-            MainWindow window;
-            QMetaObject::invokeMethod(window.m_ocr->m_worker, [&] {
-                window.m_ocr->m_worker->setEngine(std::make_unique<FakeOcr>());
-            }, Qt::BlockingQueuedConnection);
-            window.openFileInNewTab(path);
-            auto* view = window.findChild<DocumentViewport*>();
-            Document* doc = view ? view->document() : nullptr;
-            if (!check(doc, "the notebook is open")) return false;
-            const auto inMemory = [&] { return edgeless ? doc->tileCount() : doc->loadedPageCount(); };
-            const auto run = [&] {
-                int most = 0;
-                QElapsedTimer limit;
-                limit.start();
-                while (window.m_ocr->m_run.waiting && !limit.hasExpired(20000)) {
-                    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-                    most = std::max(most, inMemory());
-                }
-                QCoreApplication::processEvents();
-                return most;
-            };
-            window.ocr()->readAll();
-            window.ocr()->readAll();  // again: only this one counts
-            const int most = run();
-            check(!window.m_ocr->m_run.waiting && window.m_ocr->m_run.withText == kPages
-                      && window.m_ocr->m_run.read == kPages,
-                  QStringLiteral("%1 pages have text").arg(window.m_ocr->m_run.withText));
-            check(most <= 16, QStringLiteral("at most %1 pages in memory").arg(most));
-            check(!doc->modified, "reading is no change");
-            int found = 0;
-            for (int i = 0; i < kPages; ++i) {
-                const Page* page = edgeless ? doc->getTile(i, 0) : doc->page(i);
-                found += page && page->ocrTextBlocks.size() == 1
-                    && page->ocrTextBlocks.first().text == QLatin1String("word");
-            }
-            check(found == kPages, QStringLiteral("%1 pages keep their text").arg(found));
-
-            // Closed in the middle
-            window.ocr()->readAll();
-            view->setDocument(nullptr);
-            window.m_documentManager->closeDocument(doc);
-            QElapsedTimer limit;
-            limit.start();
-            while (window.m_ocr->m_run.waiting && !limit.hasExpired(20000)) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-            }
-            check(!window.m_ocr->m_run.waiting, "closing the notebook ends it");
-        }
         return true;
     }
 };

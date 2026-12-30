@@ -9,7 +9,7 @@
 // nothing unknown gets lost is in FutureNotebookTests.
 // ============================================================================
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "DeviceStore.h"
 #include "Document.h"
 #include "AutoSave.h"
@@ -1014,9 +1014,9 @@ private:
         check(NotebookUpgrade::makeOldCopy(path).done(), "a copy for 1.x");
         const DocPtr doc = Document::loadBundle(copyOf(path));
         const DocPtr normal = Document::loadBundle(path);
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(400, 400);
+        TestCanvas::of(viewport).resize(400, 400);
         viewport.setDocument(normal.get());
         viewport.setCurrentTool(ToolType::Pen);
         check(!viewport.isReadOnly() && viewport.currentTool() == ToolType::Pen, "a normal one takes the pen");
@@ -1024,7 +1024,7 @@ private:
         check(viewport.isReadOnly() && viewport.currentTool() == ToolType::Pan, "this one is only moved");
         viewport.setCurrentTool(ToolType::Pen);
         check(viewport.currentTool() == ToolType::Pan, "whatever is chosen");
-        const QPixmap picture = CanvasWidget::of(viewport).grab();
+        const QPixmap picture = TestCanvas::of(viewport).grab();
         check(!picture.isNull() && !doc->modified, "it is shown");
         viewport.setDocument(normal.get());
         viewport.setCurrentTool(ToolType::Pen);
@@ -1045,9 +1045,9 @@ private:
         doc->page(0)->addObject(std::move(link));
         doc->markPageDirty(0);
         check(doc->saveBundle(path), "saved");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(400, 400);
+        TestCanvas::of(viewport).resize(400, 400);
         viewport.setDocument(doc.get());
         viewport.setCurrentTool(ToolType::ObjectSelect);
         viewport.selectObject(raw, false);

@@ -19,7 +19,6 @@
 #include "NotebookHistory.h"
 #include "NotebookLibrary.h"
 #include "PageSnapshot.h"
-#include "../MainWindow.h"
 #include "../objects/TextBoxObject.h"
 #include "../platform/BundleFile.h"
 
@@ -61,7 +60,6 @@ public:
             {"a PDF opens with what was written on it", pdfAgain},
             {"deleted PDF pages come back after a save", pdfPagesBack},
             {"killed for real: only the last moments are lost", killed},
-            {"the app: nothing is asked, problems are shown", app},
         };
         const AutoSave::Times times = AutoSave::times;
         AutoSave::times = {40, 400, 5, 40, 80};
@@ -917,37 +915,5 @@ private:
         check(points > 3 * rounds, "earlier versions were kept");
         qDebug() << "  " << strokes << "strokes, killed" << rounds << "times," << unfinished
                  << "in the middle of a save. The oldest stroke that was lost was" << most << "ms old";
-    }
-
-    // ----- The app -----
-
-    static void app()
-    {
-        const QTemporaryDir dir;
-        const QString path = notebook(dir, false);
-        MainWindow window;
-        window.openFileInNewTab(path);
-        auto* tabs = window.findChild<TabManager*>();
-        auto* view = window.findChild<DocumentViewport*>();
-        Document* doc = view ? view->document() : nullptr;
-        if (!check(doc && tabs, "it is open")) {
-            return;
-        }
-        drawOn(*doc, 0, QStringLiteral("a"));
-        check(!tabs->isTabModified(0), "no asterisk: it is saved in a moment");
-        BundleSteps::before = [](const QString&) { return false; };
-        check(waitFor([&] { return view->pdfWarning().visible; }), "a problem is shown");
-        check(!view->pdfWarning().saveProblem.isEmpty() && tabs->isTabModified(0), "with a reason");
-        view->dismissPdfSourceWarning();
-        check(view->pdfWarning().visible, "and stays");
-        doc->finishSaving();
-        BundleSteps::before = nullptr;
-        check(waitFor([&] { return !view->pdfWarning().visible; }) && !tabs->isTabModified(0), "until it is saved");
-
-        // No question, or this would wait for an answer
-        drawOn(*doc, 0, QStringLiteral("b"));
-        check(window.closeDocumentById(doc->id, false, path), "closed");
-        check(idsOnDisk(path, 0).size() == 3, "with everything saved");
-        NotebookLibrary::instance()->removeFromRecent(path);
     }
 };

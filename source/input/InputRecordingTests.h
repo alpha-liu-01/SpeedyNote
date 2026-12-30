@@ -215,43 +215,43 @@ private:
         {
             InputStage stage;
             DocumentViewport& view = stage.view();
-            CanvasWidget::of(view).resize(800, 600);
-            CanvasWidget::of(view).show();
-            (void)QTest::qWaitForWindowExposed(CanvasWidget::of(&view));
+            TestCanvas::of(view).resize(800, 600);
+            TestCanvas::of(view).show();
+            (void)QTest::qWaitForWindowExposed(TestCanvas::of(&view));
             stage.settle(QPointF(0, 1500), 1.0);
             InputTape tape(stage);
             tape.start(InputSystem::nowNs());
             std::unique_ptr<QPointingDevice> device(QTest::createTouchDevice());
-            const auto fingers = [&] { return QTest::touchEvent(CanvasWidget::of(&view), device.get()); };
+            const auto fingers = [&] { return QTest::touchEvent(TestCanvas::of(&view), device.get()); };
 
             // Drag, and stop before lifting: no coasting, whose way depends on the frames
-            fingers().press(0, QPoint(400, 400), CanvasWidget::of(&view));
+            fingers().press(0, QPoint(400, 400), TestCanvas::of(&view));
             for (int i = 1; i <= 10; ++i) {
                 QTest::qWait(5);
-                fingers().move(0, QPoint(400 - i, 400 - 9 * i), CanvasWidget::of(&view));
+                fingers().move(0, QPoint(400 - i, 400 - 9 * i), TestCanvas::of(&view));
             }
             QTest::qWait(120);
-            fingers().release(0, QPoint(390, 310), CanvasWidget::of(&view));
+            fingers().release(0, QPoint(390, 310), TestCanvas::of(&view));
             // Two fingers, one after the other, and one stays longer. (Not stationary():
             // QTest says of such a finger that it is at -2, -2.)
-            fingers().press(0, QPoint(300, 300), CanvasWidget::of(&view));
+            fingers().press(0, QPoint(300, 300), TestCanvas::of(&view));
             QTest::qWait(5);
-            fingers().move(0, QPoint(300, 300), CanvasWidget::of(&view)).press(1, QPoint(500, 300), CanvasWidget::of(&view));
+            fingers().move(0, QPoint(300, 300), TestCanvas::of(&view)).press(1, QPoint(500, 300), TestCanvas::of(&view));
             for (int i = 1; i <= 10; ++i) {
                 QTest::qWait(5);
-                fingers().move(0, QPoint(300 - 8 * i, 300), CanvasWidget::of(&view)).move(1, QPoint(500 + 8 * i, 300 + i), CanvasWidget::of(&view));
+                fingers().move(0, QPoint(300 - 8 * i, 300), TestCanvas::of(&view)).move(1, QPoint(500 + 8 * i, 300 + i), TestCanvas::of(&view));
             }
-            fingers().release(0, QPoint(220, 300), CanvasWidget::of(&view)).move(1, QPoint(580, 310), CanvasWidget::of(&view));
-            fingers().move(1, QPoint(560, 330), CanvasWidget::of(&view));
+            fingers().release(0, QPoint(220, 300), TestCanvas::of(&view)).move(1, QPoint(580, 310), TestCanvas::of(&view));
+            fingers().move(1, QPoint(560, 330), TestCanvas::of(&view));
             QTest::qWait(120);
-            fingers().release(1, QPoint(560, 330), CanvasWidget::of(&view));
+            fingers().release(1, QPoint(560, 330), TestCanvas::of(&view));
             // The pen
             const auto pen = [&view](QEvent::Type type, QPointF pos, qreal pressure) {
-                QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos, CanvasWidget::of(view).mapToGlobal(pos),
+                QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos, TestCanvas::of(view).mapToGlobal(pos),
                                 pressure, 0, 0, 0, 0, 0, Qt::NoModifier,
                                 type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                                 type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton);
-                QApplication::sendEvent(CanvasWidget::of(&view), &ev);
+                QApplication::sendEvent(TestCanvas::of(&view), &ev);
             };
             pen(QEvent::TabletPress, QPointF(300.25, 200), 0.25);
             pen(QEvent::TabletMove, QPointF(310, 210.5), 0.75);

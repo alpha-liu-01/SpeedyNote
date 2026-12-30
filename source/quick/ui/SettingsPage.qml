@@ -33,7 +33,6 @@ Rectangle {
         else if (o.key === "config") Options.showSettingsFolder()
         else if (o.key === "web") Options.showWeb()
         else if (o.key === "licences") Talk.open("licences")
-        else if (o.key === "old") App.useOldUi()
     }
     SettingsPages { id: all }
     TapHandler {}

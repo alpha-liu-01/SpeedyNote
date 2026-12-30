@@ -99,12 +99,12 @@
 | ----------- | ------------------------ | ---------------- |
 | **Windows** | Windows 10 1809, 64-bit ¹ | Windows 11       |
 | **macOS**   | macOS 12                 | macOS 15+        |
-| **Linux**   | Ubuntu 22.04 / Fedora 38 | Any with Qt 6.9+ ² |
+| **Linux**   | Any with Flatpak ²       | Any with Flatpak |
 | **Android** | Android 9 (API 28)       | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
 
 ¹ For Windows 7 and 32-bit Windows, use [SpeedyNote 1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3).  
-² With an older Qt, the CPU draws the canvas instead of the GPU.
+² To build it from source, the distribution needs Qt 6.9 or newer.
 
 **Hardware:** Any x86_64 or ARM64 CPU. Tested on Intel Core i5 470UM (2010), Celeron N4000, Snapdragon 7c Gen 2, Rockchip RK3399, Apple M4
 
@@ -140,7 +140,7 @@ Download the latest release from **[GitHub Releases](https://github.com/alpha-li
 | All      | CMake 3.16+, C++17 compiler                                                  |
 | Windows  | MSYS2 with clang64/clangarm64 toolchain                                      |
 | macOS    | Xcode Command Line Tools, Homebrew                                           |
-| Linux    | Qt 6.4+ dev packages, MuPDF (handwriting OCR optional, see Linux guide)       |
+| Linux    | Qt 6.9+ dev packages with the private headers, MuPDF (handwriting OCR optional, see [Linux guide](./docs/build_docs/SpeedyNote_Linux_Build_en.md)) |
 | Android  | Docker (see [Android Build Guide](./docs/build_docs/ANDROID_BUILD_GUIDE.md)) |
 | iPadOS   | macOS, Xcode 15+, Qt 6.9.3 for iOS (see [iPadOS Build Guide](./docs/build_docs/IOS_BUILD_GUIDE.md)) |
 
@@ -460,7 +460,6 @@ See [LICENSE](./LICENSE) for details.
 | ----------------- | ------- | -------------------- |
 | Qt 6              | LGPL v3 | UI framework         |
 | MuPDF             | AGPL v3 | PDF rendering/export |
-| QMarkdownTextEdit | MIT     | Markdown editor      |
 | miniz             | MIT     | ZIP compression      |
 
 ---

@@ -7,6 +7,7 @@
 > **Status:** the *Today* column comes from the code (alpha1). In *Direction*, **bold** is
 > decided by the maintainer and everything else was a proposal. **Decided for beta1 (Dec 2026):** where
 > *Decision* is empty, *Direction* counts, with the changes in [§6](#6-decided-for-beta1-dec-2026).
+> The new UI covers the list, and the old one was deleted on December 30, 2026.
 
 Most of this is about replacing, not removing: what people can do stays, how they do it changes.
 

@@ -360,9 +360,6 @@ void InputRouter::mouseRelease(QMouseEvent* event)
 
     toTool(fromMouse(event, PointerEvent::Release));
 
-    if (alternateButton) {
-        m_host.afterAlternateButtonRelease();
-    }
     event->accept();
 }
 

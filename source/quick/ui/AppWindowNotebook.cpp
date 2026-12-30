@@ -36,7 +36,7 @@
 #include "../../core/NotebookLibrary.h"
 #include "../../core/ShortcutManager.h"
 #include "../../objects/OcrTextObject.h"
-#include "../../ui/DebugOverlay.h"
+#include "../../app/DebugText.h"
 
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -467,13 +467,19 @@ void AppWindow::provideNotebookActions()
         updateSelection();
     });
     name("ocr.make_text_box", tr("Turn Into a Text Box"), tr("OCR"));
-    provide("ocr.make_text_box", [this] {
-        const auto& selected = view()->selectedObjects();
-        auto* text = selected.size() == 1 ? dynamic_cast<OcrTextObject*>(selected.first()) : nullptr;
-        if (text && !isReadOnly() && view()->convertOcrTextToTextBox(text, false)) {
+    const auto makeTextBox = [this](InsertedObject* object, bool write) {
+        auto* text = dynamic_cast<OcrTextObject*>(object);
+        if (text && !isReadOnly() && view()->convertOcrTextToTextBox(text, write)) {
             m_pages->sayDone(tr("Now it is a text box. Its handwriting won't be read again."));
         }
+    };
+    provide("ocr.make_text_box", [this, makeTextBox] {
+        const auto& selected = view()->selectedObjects();
+        makeTextBox(selected.size() == 1 ? selected.first() : nullptr, false);
     });
+    // A double click on it: to change what was read
+    m_app->follow(&DocumentViewport::convertOcrTextRequested, this,
+                  [makeTextBox](InsertedObject* object) { makeTextBox(object, true); });
 
     // ----- Handwriting -----
     const auto canRead = [this] {
@@ -497,10 +503,10 @@ void AppWindow::provideNotebookActions()
 QString AppWindow::debugText()
 {
     if (!m_debugText) {
-        m_debugText = std::make_unique<DebugOverlay>();
+        m_debugText = std::make_unique<DebugText>();
     }
     m_debugText->setViewport(view());
-    return m_debugText->textNow();
+    return m_debugText->now();
 }
 
 void AppWindow::setMeasuring(bool on)

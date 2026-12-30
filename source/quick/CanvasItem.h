@@ -15,6 +15,7 @@
 #include "../viewport/CanvasHost.h"
 
 #include <QColor>
+#include <QCursor>
 #include <QImage>
 #include <QPointer>
 #include <QQuickItem>
@@ -62,6 +63,10 @@ public:
     bool isAside() const { return m_aside; }
     void setAside(bool aside) { m_aside = aside; }
 
+    /// Mouse or pen is over it, with nothing of the UI in between. Only then it has a pointer of
+    /// its own: Qt Quick would look for one through everything that lies on it.
+    void setPointedAt(bool pointedAt);
+
     // The answers to menuRequested() and textRequested(). -1: none was chosen.
     Q_INVOKABLE void chooseFromMenu(int index);
     Q_INVOKABLE void answerText(const QString& text);
@@ -104,7 +109,7 @@ public:
     void setCanvasColor(const QColor& color) override;
     QFont canvasFont() const override;
 
-    void setCanvasCursor(const QCursor& cursor) override { setCursor(cursor); }
+    void setCanvasCursor(const QCursor& cursor) override;
     bool canvasHasFocus() const override { return hasActiveFocus(); }
     void focusCanvas() override;
 
@@ -113,10 +118,6 @@ public:
                     std::function<void(const QString&)> done) override;
     void askForImage(std::function<void(const QString&)> done) override;
     CanvasWordEditor* wordEditor() override;
-    CanvasTextEditor* textEditor() override { return nullptr; }
-    // The new UI has its own
-    CanvasFormatBar* formatBar() override { return nullptr; }
-    CanvasLinkBar* linkBar() override { return nullptr; }
 
 signals:
     /// Finger, pen or mouse went down on it: menus should close.
@@ -166,6 +167,8 @@ private:
     bool m_writing = false;
     bool m_moving = false;
     bool m_aside = false;
+    bool m_pointedAt = false;
+    QCursor m_pointer;
     qreal m_shownZoom = 1.0;
     QPointF m_shownPan;
     QRectF m_shownPage;                 ///< The current page: its place can change, too

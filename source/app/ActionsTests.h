@@ -5,22 +5,15 @@
 // ============================================================================
 // Run with: speedynote --test-actions (debug-output builds)
 //
-// Keys go to the window as from a keyboard, so Qt finds the shortcuts itself.
+// Keys go to the window as from a keyboard, so Qt finds the shortcuts itself. How they get
+// there in the app is tested in AppWindowTests.
 // ============================================================================
 
 #include "Actions.h"
 #include "AppState.h"
 #include "SettingsTests.h"
-#include "../MainWindow.h"
-#include "../ui/SplitViewManager.h"
-#include "../ui/TabManager.h"
-#include "../ui/Toolbar.h"
-#include "../ui/actionbars/LassoActionBar.h"
-#include "../ui/actionbars/PagePanelActionBar.h"
-#include "../ui/widgets/ColorPresetButton.h"
 
 #include <QAction>
-#include <QLineEdit>
 #include <QTest>
 #include <QWindow>
 
@@ -36,7 +29,6 @@ public:
             {"what can be done", possible},
             {"the tool before", previousTool},
             {"a tool lent to the view beside", lending},
-            {"every shortcut does something", everyAction},
             {"press", press},
             {"hold", hold},
             {"the end of holding", holdEnds},
@@ -44,11 +36,9 @@ public:
             {"holding what is on or off", holdSwitch},
             {"a highlighter style, and back", highlighterStyle},
             {"how the pages are arranged", arranging},
-            {"while typing", typing},
             {"mouse buttons", mouseButtons},
             {"kept in shortcuts.json", stored},
             {"two windows", twoWindows},
-            {"the app: two tabs with different pens", app},
         });
         shortcuts().resetAllToDefaults();
         return ok;
@@ -66,10 +56,10 @@ private:
         explicit Window(bool edgeless = false, int pages = 5)
             : doc(edgeless ? Document::createNew(QStringLiteral("Actions"), Document::Mode::Edgeless)
                            : Document::createNew(QStringLiteral("Actions")))
-            , view(CanvasWidget::create(this))
+            , view(TestCanvas::create(this))
         {
             resize(800, 600);
-            CanvasWidget::of(view)->resize(800, 600);
+            TestCanvas::of(view)->resize(800, 600);
             for (int i = 1; i < pages && !edgeless; ++i) {
                 doc->addPage();
             }
@@ -89,7 +79,7 @@ private:
         {
             Actions::instance().setApp(nullptr);
             app.setView(nullptr);
-            delete CanvasWidget::of(view);  // before its notebook
+            delete TestCanvas::of(view);  // before its notebook
         }
         void use()
         {
@@ -163,7 +153,7 @@ private:
     {
         const SettingsFile file;
         const auto doc = Document::createNew(QStringLiteral("a"));
-        CanvasWidget widgets[2];
+        TestCanvas widgets[2];
         View& first = widgets[0].viewport();
         View& second = widgets[1].viewport();
         first.setDocument(doc.get());
@@ -237,7 +227,7 @@ private:
     {
         const SettingsFile file;
         const auto doc = Document::createNew(QStringLiteral("a"));
-        CanvasWidget widgets[2];
+        TestCanvas widgets[2];
         View& left = widgets[0].viewport();
         View& right = widgets[1].viewport();
         left.setDocument(doc.get());
@@ -260,25 +250,6 @@ private:
         app.endLending(false);
         app.endLending(true);
         check(right.currentTool() == ToolType::ObjectSelect, "the window isn't split any more");
-    }
-
-    static void everyAction()
-    {
-        const SettingsFile file;
-        MainWindow window;
-        const Actions& actions = Actions::instance();
-        QStringList idle;
-        for (const QString& id : shortcuts().allActionIds()) {
-            if (!actions.exists(id)) {
-                idle.append(id);
-            } else if (!window.actions().contains(shortcuts().action(id))) {
-                check(false, qPrintable(id + QStringLiteral(" has no key in the window")));
-            }
-        }
-        idle.sort();
-        // The old UI has a way of its own for this one
-        check(idle == QStringList(QStringLiteral("navigation.escape")), qPrintable(idle.join(QLatin1Char(' '))));
-        check(!Actions::instance().run(QStringLiteral("no.such")), "an unknown one");
     }
 
     static void press()
@@ -319,9 +290,9 @@ private:
         window.down(Qt::Key_H);
         check(window.tool() == ToolType::Pan && Actions::instance().isHolding(), "while it is down");
         QKeyEvent repeat(QEvent::KeyPress, Qt::Key_H, {}, QStringLiteral("h"), true);
-        QCoreApplication::sendEvent(CanvasWidget::of(window.view), &repeat);
+        QCoreApplication::sendEvent(TestCanvas::of(window.view), &repeat);
         QKeyEvent repeatUp(QEvent::KeyRelease, Qt::Key_H, {}, QStringLiteral("h"), true);
-        QCoreApplication::sendEvent(CanvasWidget::of(window.view), &repeatUp);
+        QCoreApplication::sendEvent(TestCanvas::of(window.view), &repeatUp);
         check(window.tool() == ToolType::Pan, "however long");
         window.up(Qt::Key_H);
         check(window.tool() == ToolType::Marker && !Actions::instance().isHolding(), "and back");
@@ -385,7 +356,7 @@ private:
         check(window.tool() == ToolType::Eraser, "a tool picked meanwhile stays");
 
         start();
-        CanvasWidget otherWidget(&window);
+        TestCanvas otherWidget(&window);
         View& other = otherWidget.viewport();
         other.setDocument(window.doc.get());
         window.app.setView(&other);
@@ -473,33 +444,13 @@ private:
         check(tools.highlighterMode() == HighlighterMode::Ocr, "text from OCR");
     }
 
-    static void typing()
-    {
-        const SettingsFile file;
-        const Defaults defaults;
-        Window window;
-        QLineEdit field(&window);
-        field.show();
-        field.setFocus();
-        window.type(Qt::Key_E);
-        window.type(Qt::Key_H);
-        window.type(Qt::Key_C);
-        check(window.tool() == ToolType::Pen && field.text() == QLatin1String("ehc"), "letters are for the text");
-        shortcuts().setHow(QStringLiteral("highlighter.style_cover"), How::Hold);
-        window.down(Qt::Key_H, Qt::ControlModifier);
-        check(window.tool() == ToolType::Highlighter, "but not with Ctrl");
-        window.up(Qt::Key_H, Qt::ControlModifier);
-        check(Actions::instance().run(QStringLiteral("tool.eraser")) && window.tool() == ToolType::Eraser,
-              "a button works all the same");
-    }
-
     static void mouseButtons()
     {
         const SettingsFile file;
         const Defaults defaults;
         Window window;
         const auto click = [&](Qt::MouseButton button, Qt::KeyboardModifiers keys = {}) {
-            QTest::mouseClick(CanvasWidget::of(window.view), button, keys, QPoint(300, 300));
+            QTest::mouseClick(TestCanvas::of(window.view), button, keys, QPoint(300, 300));
         };
         click(Qt::ForwardButton);
         click(Qt::ForwardButton);
@@ -515,9 +466,9 @@ private:
 
         shortcuts().setMouse(QStringLiteral("tool.eraser"), QStringLiteral("Forward"));
         shortcuts().setHow(QStringLiteral("tool.eraser"), How::Hold);
-        QTest::mousePress(CanvasWidget::of(window.view), Qt::ForwardButton, {}, QPoint(300, 300));
+        QTest::mousePress(TestCanvas::of(window.view), Qt::ForwardButton, {}, QPoint(300, 300));
         check(window.tool() == ToolType::Eraser, "held");
-        QTest::mouseRelease(CanvasWidget::of(window.view), Qt::ForwardButton, {}, QPoint(300, 300));
+        QTest::mouseRelease(TestCanvas::of(window.view), Qt::ForwardButton, {}, QPoint(300, 300));
         check(window.tool() == ToolType::Pen, "and back");
         window.down(Qt::Key_E);
         check(window.tool() == ToolType::Eraser, "the key does the same");
@@ -598,74 +549,5 @@ private:
         check(first.tool() == ToolType::Pan && second.tool() == ToolType::Eraser, "holding, too");
         first.up(Qt::Key_H);
         check(first.tool() == ToolType::Pen, "back");
-    }
-
-    static void app()
-    {
-        const SettingsFile file;
-        const Defaults defaults;
-        MainWindow window;
-        window.resize(1200, 800);
-        window.addNewTab();
-        window.addNewTab();
-        window.show();
-        window.activateWindow();
-        check(QTest::qWaitForWindowActive(&window), "in use");
-        QTest::qWait(150);  // the constructor's timers
-        TabManager* tabs = window.m_splitViewManager->activeTabManager();
-        View* first = tabs->viewportAt(0);
-        View* second = tabs->viewportAt(1);
-        const auto type = [&](Qt::Key key, Qt::KeyboardModifiers keys = {}) {
-            QTest::keyClick(window.windowHandle(), key, keys);
-        };
-        window.currentViewport()->setFocus();
-        check(window.currentViewport() == second && window.m_app->view() == second, "the second tab");
-        type(Qt::Key_M);
-        type(Qt::Key_C);
-        check(second->currentTool() == ToolType::Marker && second->toolChoice()->colorIndex(Kit::Marker) == 1, "its marker");
-
-        tabs->switchToNextTab();
-        check(window.m_app->view() == first && first->currentTool() == ToolType::Pen, "the first tab");
-        first->setFocus();
-        const auto pens = window.m_toolbar->findChildren<ColorPresetButton*>().mid(0, 3);
-        QTest::mouseClick(pens.at(0), Qt::LeftButton);
-        ToolState& tools = ToolState::instance();
-        check(first->penColor() == tools.colors(Kit::Pen)[0] && second->penColor() == tools.colors(Kit::Pen)[2],
-              "a button picks for this tab only");
-        tools.setColor(Kit::Pen, 2, QColor(1, 2, 3));
-        tools.setColor(Kit::Marker, 1, QColor(4, 5, 6));
-        check(second->penColor() == QColor(1, 2, 3) && first->penColor() == tools.colors(Kit::Pen)[0]
-                  && second->markerColor().rgb() == QColor(4, 5, 6).rgb() && pens.at(2)->color() == QColor(1, 2, 3),
-              "a changed color is right in both, and on the button");
-        check(window.m_lassoActionBar->overrideColor() == first->penColor(), "the lasso's color follows the pen");
-        tabs->switchToNextTab();
-        check(pens.at(2)->isSelected() && !pens.at(0)->isSelected(), "the buttons show the other tab's again");
-
-        window.addPageToDocument();
-        window.addPageToDocument();
-        second->setFocus();
-        type(Qt::Key_PageDown);
-        check(second->currentPageIndex() == 1 && first->currentPageIndex() == 0, "pages turn in this tab");
-        emit window.m_pagePanelActionBar->pageDownClicked();
-        check(second->currentPageIndex() == 2, "with its button, too");
-        type(Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
-        const bool left = window.m_leftSidebar->isVisible();
-        type(Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
-        check(left != window.m_leftSidebar->isVisible(), "the sidebar");
-
-        window.m_splitViewManager->splitTab(1, SplitViewManager::Left);
-        View* other = window.m_splitViewManager->inactiveViewport();
-        check(window.m_splitViewManager->isSplit() && other && other != window.m_app->view(), "side by side");
-        type(Qt::Key_3, Qt::ControlModifier);
-        View* before = window.m_app->view();
-        type(Qt::Key_4, Qt::ControlModifier);
-        check(before != window.m_app->view(), "from one pane to the other");
-        window.m_app->view()->setFocus();
-        type(Qt::Key_E);
-        check(window.m_app->view()->currentTool() == ToolType::Eraser && before->currentTool() != ToolType::Eraser,
-              "a tool for this pane");
-        for (int i = 0; i < window.m_documentManager->documentCount(); ++i) {
-            window.m_documentManager->documentAt(i)->clearModified();
-        }
     }
 };

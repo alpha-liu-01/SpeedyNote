@@ -8,7 +8,7 @@
 // They use files of their own, never the user's settings.
 // ============================================================================
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "Settings.h"
 #include "ToolState.h"
 #include "../core/Document.h"
@@ -239,8 +239,6 @@ private:
         check(!Settings::get(Option::pdfDarkMode) && Settings::get(Option::skipImageMasking), "PDF colors");
         check(Settings::get(Option::wheelScrollSpeed) == 65 && !Settings::get(Option::panOutsidePages), "scrolling");
         check(!Settings::get(Option::scrollBarPinned, true), "scroll bars");
-        check(Settings::get(Option::scrollBarVerticalEdge) == QLatin1String("Right"), "scroll bar edge");
-        check(Settings::get(Option::leftSidebarWidth) == 310, "sidebar");
         const Settings::Paper paper = Settings::paper(true);
         check(paper.size == QSizeF(794, 1123) && paper.type == int(Page::BackgroundType::Lines)
                   && paper.color == QColor(0xff, 0xff, 0xf0) && paper.gridColor == QColor(0xc0, 0xc0, 0xff)
@@ -521,11 +519,11 @@ private:
     {
         const SettingsFile file;
         const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("ToolState"));
-        CanvasWidget leftWidget;
+        TestCanvas leftWidget;
         DocumentViewport& left = leftWidget.viewport();
-        CanvasWidget rightWidget;
+        TestCanvas rightWidget;
         DocumentViewport& right = rightWidget.viewport();
-        CanvasWidget apartWidget;
+        TestCanvas apartWidget;
         DocumentViewport& apart = apartWidget.viewport();
         const QColor plain = apart.penColor();
         for (DocumentViewport* view : {&left, &right}) {

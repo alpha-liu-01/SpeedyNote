@@ -20,8 +20,6 @@
 // tabs; its canvases are views of one DocumentSession, and it is closed with the last of them.
 //
 // The notebook has objects of its own there: `Pages`, `Headings`, `Find`, `Layers`, `Ocr`.
-//
-// Unfinished, and only behind a switch (Option::newUi, or --new-ui).
 // ============================================================================
 
 #include "../../core/NotebookUpgrade.h"
@@ -46,7 +44,7 @@ class Document;
 class DocumentManager;
 class DocumentViewport;
 class FindModel;
-class DebugOverlay;
+class DebugText;
 class HeadingsModel;
 class HistoryModel;
 class NotebookOptions;
@@ -286,7 +284,6 @@ public:
     /// Of the menu that the canvas asked for: which entry, or -1.
     Q_INVOKABLE void chooseFromMenu(int index);
 
-    Q_INVOKABLE void useOldUi();
 
     /// All pages get the paper that new ones have.
     Q_INVOKABLE void usePaperForAll();
@@ -531,7 +528,7 @@ private:
     QSet<QString> m_closedNotices;  ///< With the notebook they are about
     bool m_debugs = false;
     bool m_measures = false;
-    std::unique_ptr<DebugOverlay> m_debugText;
+    std::unique_ptr<DebugText> m_debugText;
     QRectF m_selection;
     QVariantMap m_selected;
     QTimer m_pictures;

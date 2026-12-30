@@ -4,28 +4,21 @@
 
 #include <functional>
 #include <QApplication>
-#include <QElapsedTimer>
-#include <QThread>
-#include <QTimer>
 #include <QTranslator>
 #include <QLocale>
 #include <QFileInfo>
-#include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
-#include <optional>
 #include <QLibraryInfo>
-#include <algorithm>
 
 #include "core/DeviceStore.h"
 #include "app/Back.h"
+#include "app/OneInstance.h"
 #include "app/Settings.h"
 #include <QDir>
 #include "core/StorageCare.h"
 #include "core/DocumentManager.h"
-#include "MainWindow.h"
 #include "pdf/PdfTileCache.h"
-#include "ui/launcher/Launcher.h"
 #ifdef SPEEDYNOTE_QUICK
 #include "library/NotebookMover.h"
 #include "quick/ui/AppWindow.h"
@@ -53,8 +46,6 @@
 #include "macos/MacMenuBar.h"
 #endif
 
-#include "harmony/HarmonyWindowSwitch.h"
-
 // Test includes (desktop debug builds only)
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
 // windows.h defines these as (empty) macros; the tests use them as names.
@@ -68,7 +59,6 @@
 #include "core/NotebookLibraryTests.h"
 #include "core/SandboxPdfOwnershipTests.h"
 #include "core/DocumentViewportTests.h"
-#include "ui/ToolbarButtonTests.h"
 #include "objects/LinkObjectTests.h"
 #include "objects/ObjectPictureTests.h"
 #include "objects/TextBoxObjectTests.h"
@@ -89,20 +79,20 @@
 #include "core/ViewportGoldenTests.h"
 #ifdef SPEEDYNOTE_GPU_CANVAS
 #include "viewport/gpu/GpuGoldenTests.h"
-#include "viewport/gpu/GpuHostTests.h"
 #endif
 #ifdef SPEEDYNOTE_QUICK
+#include "viewport/gpu/GpuHostTests.h"
 #include "quick/QuickHostTests.h"
 #include "quick/ui/AppShellTests.h"
 #include "quick/ui/PaneTests.h"
 #include "quick/ui/AppWindowTests.h"
 #include "quick/ui/LauncherTests.h"
 #include "quick/ui/NotebookPageTests.h"
+#include "quick/ui/AppDutiesTests.h"
 #endif
 #include "viewport/ViewportCameraTests.h"
 #include "viewport/InputRouterTests.h"
 #include "viewport/CanvasSceneTests.h"
-#include "viewport/CanvasWidgetsTests.h"
 #include "viewport/CanvasChoiceTests.h"
 #include "viewport/PageLayoutTests.h"
 #include "viewport/PenToolsTests.h"
@@ -116,10 +106,8 @@
 #include "app/SettingsTests.h"
 #include "theme/ThemeTests.h"
 #include "app/ActionsTests.h"
-#include "app/WindowTests.h"
+#include "app/ModelTests.h"
 #include "viewport/ObjectLocatorTests.h"
-#include "ui/actionbars/ActionBarContainerTests.h"
-#include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
 #include "ocr/OcrGoldenTests.h"
 #ifdef SPEEDYNOTE_HAS_VISION_OCR
@@ -307,156 +295,6 @@ static void loadTranslations(QApplication& app, QTranslator& translator)
 }
 
 // ============================================================================
-// Launcher Setup
-// ============================================================================
-
-static void connectLauncherSignals(Launcher* launcher)
-{
-    // Helper to get or create MainWindow
-    auto getMainWindow = [](Launcher* l) -> std::pair<MainWindow*, bool> {
-        MainWindow* w = MainWindow::findExistingMainWindow();
-        bool existing = (w != nullptr);
-        if (!w) {
-            w = new MainWindow();
-            w->setAttribute(Qt::WA_DeleteOnClose);
-        }
-        w->preserveWindowState(l, existing);
-        w->bringToFront();
-        return {w, existing};
-    };
-
-    QObject::connect(launcher, &Launcher::notebookSelected, [=](const QString& bundlePath) {
-        auto [w, _] = getMainWindow(launcher);
-        if (!w->switchToDocument(bundlePath)) {
-            w->openFileInNewTab(bundlePath);
-        }
-        launcher->hideWithAnimation();
-    });
-
-    QObject::connect(launcher, &Launcher::createNewEdgeless, [=]() {
-        auto [w, _] = getMainWindow(launcher);
-        w->addNewEdgelessTab();
-        launcher->hideWithAnimation();
-    });
-
-    QObject::connect(launcher, &Launcher::createNewPaged, [=]() {
-        auto [w, _] = getMainWindow(launcher);
-        w->addNewTab();
-        launcher->hideWithAnimation();
-    });
-
-    QObject::connect(launcher, &Launcher::openPdfRequested, [=]() {
-        auto [w, _] = getMainWindow(launcher);
-        w->showOpenPdfDialog();
-        launcher->hideWithAnimation();
-    });
-
-    QObject::connect(launcher, &Launcher::openNotebookRequested, [=]() {
-        auto [w, _] = getMainWindow(launcher);
-        w->loadFolderDocument();
-        launcher->hideWithAnimation();
-    });
-    
-    // Handle Escape/return to MainWindow request
-    // Only return if MainWindow exists and has open tabs
-    QObject::connect(launcher, &Launcher::returnToMainWindowRequested, [=]() {
-        MainWindow* w = MainWindow::findExistingMainWindow();
-        if (w && w->tabCount() > 0) {
-            // MainWindow exists with open tabs - toggle back to it
-            w->preserveWindowState(launcher, true);
-            w->bringToFront();
-            launcher->hideWithAnimation();
-        }
-        // Otherwise, do nothing (stay on Launcher)
-    });
-}
-
-// Pre-create the Launcher used for the entire app lifetime. On macOS,
-// also show() it immediately and run one event-loop tick so NSApp
-// transitions to .regular activation before the heavyweight MainWindow
-// is shown on top. Without this priming, on macOS 26 NSApp stays in a
-// half-active state where QMenu popups (Add / Overflow), the fullscreen
-// toggle, and the back-to-Launcher button all misbehave until the user
-// manually activates the app via the dock icon.
-//
-// On Windows / Linux / iOS / Android this is a no-op (Launcher created
-// but not shown), preserving today's behavior on those platforms.
-static Launcher* createLauncherForColdStart()
-{
-    auto* launcher = new Launcher();
-    launcher->setAttribute(Qt::WA_DeleteOnClose);
-    connectLauncherSignals(launcher);
-#if defined(Q_OS_MACOS) || defined(Q_OS_HARMONY)
-    launcher->show();
-    // Exclude user-input events: at this point in main() the only events we
-    // want to process are the ones that realize the native window (and on
-    // macOS activate NSApp). We don't want the launcher to spuriously react
-    // to a stray mouse or key event delivered during the priming tick.
-    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-#endif
-
-#ifdef Q_OS_HARMONY
-    // One tick is not always enough, and every rect used for the rest of the cold
-    // start is measured against this window. The platform sizes it asynchronously,
-    // and until it does, geometry() reads as QWidget's default 640x480 -- a rect
-    // nothing treats as suspect, so the session prompt centred on it lands in the
-    // top-left quadrant and a MainWindow given it comes up small. It depends purely
-    // on whether the resize arrived in time, which is why it showed up as an
-    // intermittent misplacement on roughly the first launch after a cold start.
-    //
-    // Filling the display's width is what says the platform has had its say. The
-    // wait is bounded because a window manager that gives the Launcher less than the
-    // full width -- PC mode does -- would never satisfy that, and a mispositioned
-    // dialog is a far better outcome than a startup that hangs.
-    if (const QScreen* screen = launcher->screen()) {
-        QElapsedTimer settling;
-        settling.start();
-        while (launcher->width() < screen->geometry().width() && settling.elapsed() < 500) {
-            QApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
-        }
-    }
-#endif
-
-    return launcher;
-}
-
-// Show MainWindow at cold start. On macOS this routes through the
-// already-visible Launcher using the exact sequence that the proven-
-// working Launcher::notebookSelected click uses (preserveWindowState +
-// bringToFront + launcher->hide()). On other platforms it just calls
-// show().
-static void showMainWindowAtColdStart(MainWindow* w, Launcher* launcher)
-{
-#ifdef Q_OS_MACOS
-    w->preserveWindowState(launcher, /*existing*/false);
-    w->bringToFront();
-    launcher->hide();
-#elif defined(Q_OS_HARMONY)
-    // The launcher is already visible here (see createLauncherForColdStart) and
-    // stays that way: hide() would minimise its ability instance, and the paired
-    // restore() is broken, so the user's first toggle back to the Launcher would
-    // find nothing to restore. Raising the MainWindow over it is the whole
-    // dismissal. See HarmonyWindowSwitch.
-    HarmonyWindowSwitch::switchTo(/*incoming*/w, /*outgoing*/launcher);
-#else
-    (void)launcher;
-    w->show();
-#endif
-}
-
-// Make Launcher visible at cold start for branches that want to land on
-// the Launcher. On macOS and HarmonyOS the Launcher is already visible from
-// createLauncherForColdStart(), so this is a no-op there.
-static void showLauncherAtColdStart(Launcher* launcher)
-{
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_HARMONY)
-    launcher->show();
-#else
-    (void)launcher;
-#endif
-}
-
-// ============================================================================
 // Test Runners (Desktop Debug Builds Only)
 // ============================================================================
 
@@ -497,26 +335,26 @@ static int runTests(const QString& testType)
         success = MuPdfExporterTests::runAllTests();
     } else if (testType == "viewport-golden") {
         success = ViewportGoldenTests::runAllTests();
-    } else if (testType == "gpu-golden" || testType == "gpu-host") {
+    } else if (testType == "gpu-golden") {
 #ifdef SPEEDYNOTE_GPU_CANVAS
-        success = testType == "gpu-golden" ? GpuGoldenTests::runAllTests()
-                                           : GpuHostTests::runAllTests();
+        success = GpuGoldenTests::runAllTests();
 #else
         printf("This build has no GPU canvas (SPEEDYNOTE_GPU_CANVAS)\n");
 #endif
-    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher" || testType == "app-notebook" || testType == "app-panes") {
+    } else if (testType == "app-window" || testType == "app-shell" || testType == "app-launcher" || testType == "app-notebook" || testType == "app-panes" || testType == "app-duties") {
 #ifdef SPEEDYNOTE_QUICK
         success = testType == "app-shell"      ? AppShellTests::runAllTests()
                   : testType == "app-panes"    ? PaneTests::runAllTests()
+                  : testType == "app-duties"   ? AppDutiesTests::runAllTests()
                   : testType == "app-launcher" ? LauncherTests::runAllTests()
                   : testType == "app-notebook" ? NotebookPageTests::runAllTests()
                                                : AppWindowTests::runAllTests();
 #else
         printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
 #endif
-    } else if (testType == "quick-host") {
+    } else if (testType == "quick-host" || testType == "gpu-host") {
 #ifdef SPEEDYNOTE_QUICK
-        success = QuickHostTests::runAllTests();
+        success = testType == "gpu-host" ? GpuHostTests::runAllTests() : QuickHostTests::runAllTests();
 #else
         printf("This build has no canvas for Qt Quick (SPEEDYNOTE_QUICK)\n");
 #endif
@@ -532,8 +370,6 @@ static int runTests(const QString& testType)
         success = PenToolsTests::runAllTests();
     } else if (testType == "canvas-choice") {
         success = CanvasChoiceTests::runAllTests();
-    } else if (testType == "canvas-widgets") {
-        success = CanvasWidgetsTests::runAllTests();
     } else if (testType == "autosave") {
         success = AutoSaveTests::runAllTests();
     } else if (testType == "notebook-history") {
@@ -548,8 +384,8 @@ static int runTests(const QString& testType)
         success = SettingsTests::runAllTests();
     } else if (testType == "theme") {
         success = ThemeTests::runAllTests();
-    } else if (testType == "window") {
-        success = WindowTests::runAllTests();
+    } else if (testType == "models") {
+        success = ModelTests::runAllTests();
     } else if (testType == "actions") {
         success = ActionsTests::runAllTests();
     } else if (testType == "tool-state") {
@@ -580,8 +416,6 @@ static int runTests(const QString& testType)
     } else if (testType == "merge-random") {
         success = MergeRandomTests::runAllTests();
 #endif
-    } else if (testType == "actionbars") {
-        success = ActionBarContainerTests::runAllTests();
     } else if (testType == "ocr-raster") {
         success = OcrRasterTests::runAllTests();
     } else if (testType == "ocr-golden") {
@@ -594,9 +428,6 @@ static int runTests(const QString& testType)
     } else if (testType == "ocr-paddle") {
         success = OcrPaddleTests::runAllTests();
 #endif
-    } else if (testType == "buttons") {
-        ToolbarButtonTests tests;
-        return QTest::qExec(&tests);
     }
 
     // What is to be deleted later isn't a leak, though there is no later here
@@ -605,69 +436,35 @@ static int runTests(const QString& testType)
 }
 #endif
 
+#ifdef SPEEDYNOTE_QUICK
+
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-/// Files the system wants to be opened go here while the new UI runs.
-static std::function<void(const QString& path, bool temporary)> s_openInNewUi;
+/// Files the system wants to be opened go here while there is a window.
+static std::function<void(const QString& path, bool temporary)> s_openFile;
 #endif
 
 // ============================================================================
-// macOS: QFileOpenEvent handler (works on macOS, NOT on iOS)
+// macOS: files from the Finder. iOS doesn't send this event.
 // ============================================================================
 #if defined(Q_OS_MACOS)
 #include <QFileOpenEvent>
-#include <QFileInfo>
-#include <QDir>
 
 class FileOpenEventFilter : public QObject
 {
-public:
-    using QObject::QObject;
-
-    void setLauncher(Launcher *l) { m_launcher = l; }
-    void setMainWindow(MainWindow *w) { m_mainWindow = w; }
-
 protected:
-    bool eventFilter(QObject *obj, QEvent *event) override
+    bool eventFilter(QObject* obj, QEvent* event) override
     {
-        if (event->type() != QEvent::FileOpen)
+        if (event->type() != QEvent::FileOpen) {
             return QObject::eventFilter(obj, event);
-
-        auto *foe = static_cast<QFileOpenEvent *>(event);
-        QString path = foe->file();
-        if (path.isEmpty())
-            return true;
-        #ifdef SPEEDYNOTE_DEBUG
-        fprintf(stderr, "[FileOpen] received: %s\n", qPrintable(path));
-        #endif
-
-        if (s_openInNewUi) {
-            s_openInNewUi(path, false);
-            return true;
         }
-
-        QFileInfo fi(path);
-        QString ext = fi.suffix().toLower();
-
-        if (ext == "snbx") {
-            if (m_launcher) {
-                m_launcher->importFiles(QStringList{path});
-            }
-        } else if (ext == "pdf" || (fi.isDir() && path.endsWith(".snb"))) {
-            MainWindow *w = m_mainWindow
-                ? m_mainWindow
-                : MainWindow::findExistingMainWindow();
-            if (w) {
-                w->openFileInNewTab(path);
-            }
+        const QString path = static_cast<QFileOpenEvent*>(event)->file();
+        if (!path.isEmpty() && s_openFile) {
+            s_openFile(path, false);
         }
         return true;
     }
-
-private:
-    Launcher *m_launcher = nullptr;
-    MainWindow *m_mainWindow = nullptr;
 };
-#endif // Q_OS_MACOS
+#endif
 
 // ============================================================================
 // iOS: Inbox directory watcher
@@ -678,169 +475,102 @@ private:
 // directory and process new arrivals.
 #if defined(Q_OS_IOS)
 #include <QFileSystemWatcher>
+#include <QSet>
 #include <QTimer>
-#include <QFileInfo>
-#include <QDir>
-#include <QPointer>
 
 class IOSInboxWatcher : public QObject
 {
 public:
-    explicit IOSInboxWatcher(QObject *parent = nullptr)
-        : QObject(parent)
+    IOSInboxWatcher()
+        : m_inboxPath(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                      + QStringLiteral("/Inbox"))
     {
-        m_inboxPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                      + QStringLiteral("/Inbox");
         QDir().mkpath(m_inboxPath);
-
         m_watcher.addPath(m_inboxPath);
-        connect(&m_watcher, &QFileSystemWatcher::directoryChanged,
-                this, &IOSInboxWatcher::onDirectoryChanged);
+        connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this,
+                [this] { QTimer::singleShot(400, this, &IOSInboxWatcher::processInbox); });
 
         // Process anything already sitting in Inbox at launch
         QTimer::singleShot(800, this, &IOSInboxWatcher::processInbox);
     }
 
-    void setLauncher(Launcher *l) { m_launcher = l; }
-    void setMainWindow(MainWindow *w) { m_mainWindow = w; }
-
 private:
-    void onDirectoryChanged(const QString &)
+    static QString copyPdfToPermanentStorage(const QString& inboxPath)
     {
-        if (m_processing)
-            return;
-        QTimer::singleShot(400, this, &IOSInboxWatcher::processInbox);
-    }
-
-    QString copyPdfToPermanentStorage(const QString &inboxPath)
-    {
-        QString pdfsDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-                          + QStringLiteral("/pdfs");
+        const QString pdfsDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                                + QStringLiteral("/pdfs");
         QDir().mkpath(pdfsDir);
-
-        QFileInfo fi(inboxPath);
-        QString destPath = pdfsDir + "/" + fi.fileName();
-
-        if (QFile::exists(destPath)) {
-            QString baseName = fi.completeBaseName();
-            QString ext = fi.suffix();
-            int counter = 1;
-            do {
-                destPath = pdfsDir + "/" + baseName
-                           + QString("_%1.").arg(counter++) + ext;
-            } while (QFile::exists(destPath));
+        const QFileInfo fi(inboxPath);
+        QString destPath = pdfsDir + QLatin1Char('/') + fi.fileName();
+        for (int counter = 1; QFile::exists(destPath); ++counter) {
+            destPath = QStringLiteral("%1/%2_%3.%4").arg(pdfsDir, fi.completeBaseName(),
+                                                         QString::number(counter), fi.suffix());
         }
-
-        if (QFile::copy(inboxPath, destPath))
-            return destPath;
-        return QString();
-    }
-
-    MainWindow* getOrCreateMainWindow()
-    {
-        MainWindow *w = m_mainWindow
-            ? m_mainWindow.data()
-            : MainWindow::findExistingMainWindow();
-        if (w)
-            return w;
-
-        w = new MainWindow();
-        w->setAttribute(Qt::WA_DeleteOnClose);
-        if (m_launcher) {
-            w->preserveWindowState(m_launcher, false);
-            m_launcher->hideWithAnimation();
-        }
-        w->show();
-        m_mainWindow = w;
-        return w;
+        return QFile::copy(inboxPath, destPath) ? destPath : QString();
     }
 
     void processInbox()
     {
-        if (m_processing)
+        if (!s_openFile) {
             return;
-        m_processing = true;
-
-        QDir inbox(m_inboxPath);
-        const QFileInfoList entries = inbox.entryInfoList(
-            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
-
-        QStringList snbxFiles;
-        m_given.removeIf([](const QString& path) { return !QFileInfo::exists(path); });
-
-        for (const QFileInfo &fi : entries) {
-            QString ext = fi.suffix().toLower();
-            QString path = fi.absoluteFilePath();
-
-            if (s_openInNewUi && ext == "snbx") {
-                if (m_given.contains(path)) {
-                    continue;  // still being unpacked
-                }
-                m_given.insert(path);
-                s_openInNewUi(path, true);
-            } else if (s_openInNewUi && fi.isDir() && ext == "snb") {
-                s_openInNewUi(path, false);
-            } else if (ext == "snbx") {
-                snbxFiles.append(path);
-            } else if (ext == "pdf") {
-                QString permanentPath = copyPdfToPermanentStorage(path);
-                if (!permanentPath.isEmpty() && s_openInNewUi) {
-                    s_openInNewUi(permanentPath, false);
-                } else if (!permanentPath.isEmpty()) {
-                    MainWindow *w = getOrCreateMainWindow();
-                    if (w)
-                        w->openFileInNewTab(permanentPath);
-                }
-                QFile::remove(path);
-            } else if (fi.isDir() && path.endsWith(QStringLiteral(".snb"))) {
-                MainWindow *w = getOrCreateMainWindow();
-                if (w)
-                    w->openFileInNewTab(path);
-            }
         }
-
-        // performBatchImport handles Inbox cleanup internally, no need to
-        // remove snbx files here (it would be a harmless double-delete).
-        if (!snbxFiles.isEmpty() && m_launcher) {
-            m_launcher->importFiles(snbxFiles);
+        m_given.removeIf([](const QString& path) { return !QFileInfo::exists(path); });
+        const QFileInfoList entries = QDir(m_inboxPath).entryInfoList(
+            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo& fi : entries) {
+            const QString ext = fi.suffix().toLower();
+            const QString path = fi.absoluteFilePath();
+            if (ext == QLatin1String("snbx")) {
+                if (!m_given.contains(path)) {  // else it is still being unpacked
+                    m_given.insert(path);
+                    s_openFile(path, true);
+                }
+            } else if (fi.isDir() && ext == QLatin1String("snb")) {
+                s_openFile(path, false);
+            } else if (ext == QLatin1String("pdf")) {
+                const QString permanentPath = copyPdfToPermanentStorage(path);
+                if (!permanentPath.isEmpty()) {
+                    s_openFile(permanentPath, false);
+                    QFile::remove(path);
+                }
+            }
         }
 
         // Re-add the path in case QFileSystemWatcher dropped it
         if (!m_watcher.directories().contains(m_inboxPath)) {
             m_watcher.addPath(m_inboxPath);
         }
-
-        m_processing = false;
     }
 
     QFileSystemWatcher m_watcher;
     QString m_inboxPath;
-    QSet<QString> m_given;  ///< To the new UI, which deletes them when it is done
-    QPointer<Launcher> m_launcher;
-    QPointer<MainWindow> m_mainWindow;
-    bool m_processing = false;
+    QSet<QString> m_given;  ///< To the window, which deletes them when it is done
 };
 #endif // Q_OS_IOS
 
 // ============================================================================
-// The new UI (alpha3), behind a switch
+// The app
 // ============================================================================
-#ifdef SPEEDYNOTE_QUICK
-/// @return what the app ends with, or nothing if the new UI can't be shown here.
-static std::optional<int> runNewUi(QApplication& app, const QString& file)
+/// @p file: to open. @return what the app ends with.
+static int runApp(QApplication& app, const QString& file)
 {
+#if defined(Q_OS_MACOS)
+    MacMenuBar::create();
+    FileOpenEventFilter fileOpenFilter;
+    app.installEventFilter(&fileOpenFilter);
+#endif
     AppWindow::registerTypes();
     NotebookMover::recover();  // before anything looks at notebooks
     DocumentManager::recoverLeftovers();
     DocumentManager::findUnnamed();
-    int exitCode = 0;
+    int exitCode = 1;
     {
         AppWindow window;
         if (!window.start()) {
-            return std::nullopt;
+            return exitCode;
         }
         Back::setHandler([&window] { return window.back(); });
-        MainWindow::listenToOthers(&window, [&window](const QString& path) {
+        OneInstance::listen(&window, [&window](const QString& path) {
             window.raise();
             if (!path.isEmpty()) {
                 window.openFile(path);
@@ -852,18 +582,24 @@ static std::optional<int> runNewUi(QApplication& app, const QString& file)
         }
         PlatformServices::instance().takeFiles();
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        s_openInNewUi = [&window](const QString& path, bool temporary) {
+        s_openFile = [&window](const QString& path, bool temporary) {
             window.raise();
             window.openFile(path, temporary);
         };
 #endif
+#if defined(Q_OS_IOS)
+        IOSInboxWatcher inboxWatcher;
+#endif
         StorageCare::start();
         exitCode = app.exec();
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        s_openInNewUi = nullptr;
+        s_openFile = nullptr;
 #endif
         Back::setHandler(nullptr);
     }
+    // Stop the PDF tile workers and free the tile pixmaps while the GUI
+    // platform still exists: as a child of the application, the cache would
+    // otherwise die in ~QObject, after ~QGuiApplication has torn it down.
     delete PdfTileCache::existingInstance();
     return exitCode;
 }
@@ -962,10 +698,6 @@ int main(int argc, char* argv[])
 
     // ========== Parse Command Line Arguments ==========
     QString inputFile;
-    bool createNewPackage = false;
-#ifdef SPEEDYNOTE_QUICK
-    bool newUi = Settings::get(Option::newUi);
-#endif
 #ifdef SPEEDYNOTE_BENCH
     QString benchPdf;
     QString benchOut;
@@ -980,7 +712,6 @@ int main(int argc, char* argv[])
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
     QString testToRun;
-    bool runButtonVisualTest = false;
     bool runViewportTests = false;
 #endif
 
@@ -988,7 +719,6 @@ int main(int argc, char* argv[])
         QString arg = QString::fromLocal8Bit(argv[i]);
 
         if (arg == "--create-new" && i + 1 < argc) {
-            createNewPackage = true;
             inputFile = QString::fromLocal8Bit(argv[++i]);
         }
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
@@ -1017,10 +747,6 @@ int main(int argc, char* argv[])
             testToRun = "viewport-unit";
         } else if (arg == "--test-viewport") {
             runViewportTests = true;
-        } else if (arg == "--test-buttons") {
-            testToRun = "buttons";
-        } else if (arg == "--test-buttons-visual") {
-            runButtonVisualTest = true;
         } else if (arg == "--test-linkobject") {
             testToRun = "linkobject";
         } else if (arg == "--test-objectpicture") {
@@ -1039,6 +765,8 @@ int main(int argc, char* argv[])
             testToRun = "gpu-golden";
         } else if (arg == "--test-gpu-host") {
             testToRun = "gpu-host";
+        } else if (arg == "--test-app-duties") {
+            testToRun = "app-duties";
         } else if (arg == "--test-app-panes") {
             testToRun = "app-panes";
         } else if (arg == "--test-app-shell") {
@@ -1063,8 +791,6 @@ int main(int argc, char* argv[])
             testToRun = "pen-tools";
         } else if (arg == "--test-canvas-choice") {
             testToRun = "canvas-choice";
-        } else if (arg == "--test-canvas-widgets") {
-            testToRun = "canvas-widgets";
         } else if (arg == "--test-notebook-history") {
             testToRun = "notebook-history";
         } else if (arg == "--test-annotations") {
@@ -1081,8 +807,8 @@ int main(int argc, char* argv[])
             testToRun = "theme";
         } else if (arg == "--test-settings") {
             testToRun = "settings";
-        } else if (arg == "--test-window") {
-            testToRun = "window";
+        } else if (arg == "--test-models") {
+            testToRun = "models";
         } else if (arg == "--test-actions") {
             testToRun = "actions";
         } else if (arg == "--test-tool-state") {
@@ -1118,8 +844,6 @@ int main(int argc, char* argv[])
             const bool accept = i + 1 < argc && qstrcmp(argv[i + 1], "--accept") == 0;
             return InputPlayer::run(recordings, accept);
 #endif
-        } else if (arg == "--test-actionbars") {
-            testToRun = "actionbars";
         } else if (arg == "--test-ocr-raster") {
             testToRun = "ocr-raster";
         } else if (arg == "--test-ocr-golden") {
@@ -1149,11 +873,6 @@ int main(int argc, char* argv[])
             benchPan = QString::fromLocal8Bit(argv[++i]);
         } else if (arg == "--bench-ink") {
             benchInk = true;
-        }
-#endif
-#ifdef SPEEDYNOTE_QUICK
-        else if (arg == "--new-ui" || arg == "--old-ui") {
-            newUi = arg == "--new-ui";
         }
 #endif
         else if (!arg.startsWith("--") && inputFile.isEmpty()) {
@@ -1210,186 +929,21 @@ int main(int argc, char* argv[])
         int result = DocumentViewportTests::runVisualTest();
         return result;
     }
-
-    if (runButtonVisualTest) {
-        auto* testWidget = new ToolbarButtonTestWidget();
-        testWidget->setAttribute(Qt::WA_DeleteOnClose);
-        testWidget->show();
-        int result = app.exec();
-        return result;
-    }
-#endif
-
-    // ========== Single Instance Check ==========
-    if (MainWindow::isInstanceRunning()) {
-        // The other one may have been started in another folder
-        const QString path = inputFile.isEmpty() ? QString() : QFileInfo(inputFile).absoluteFilePath();
-        MainWindow::sendToExistingInstance(createNewPackage ? QString("--create-new|%1").arg(path) : path);
-        return 0;
-    }
-
-    // ========== macOS File Open Handler ==========
-#if defined(Q_OS_MACOS)
-    // MAC.2: Instantiate the global system menu bar before any MainWindow.
-    // The QMenuBar inside MacMenuBar is parent-less so it stays alive for
-    // the QApplication's lifetime and remains visible when no window is open.
-    MacMenuBar::instance();
-
-    FileOpenEventFilter fileOpenFilter;
-    app.installEventFilter(&fileOpenFilter);
-#endif
-
-    // ========== iOS Inbox Watcher ==========
-#if defined(Q_OS_IOS)
-    IOSInboxWatcher inboxWatcher;
 #endif
 
 #ifdef SPEEDYNOTE_QUICK
-    if (newUi) {
-        if (const auto exitCode = runNewUi(app, inputFile)) {
-            return *exitCode;
-        }
+    // ========== Single Instance Check ==========
+    if (OneInstance::isRunning()) {
+        // The other one may have been started in another folder
+        OneInstance::send(inputFile.isEmpty() ? QString() : QFileInfo(inputFile).absoluteFilePath());
+        return 0;
     }
-#endif
-
-    // ========== Session Restore ==========
-    QStringList sessionTabs = Settings::get(Option::lastOpenTabs);
-    int sessionActiveIndex = Settings::get(Option::lastActiveTab);
-
-    // Clear immediately so a crash during restore doesn't loop
-    Settings::remove(Option::lastOpenTabs);
-    Settings::remove(Option::lastActiveTab);
-    Settings::sync();
-
-    // Filter out files that no longer exist
-    sessionTabs.erase(std::remove_if(sessionTabs.begin(), sessionTabs.end(),
-        [](const QString& p) { return !QFileInfo::exists(p); }), sessionTabs.end());
-
-    // If launching with a file argument, remove it from session list to avoid duplicate
-    bool inputFileWasInSession = false;
-    if (!inputFile.isEmpty() && !sessionTabs.isEmpty()) {
-        QString normalizedInput = QFileInfo(inputFile).absoluteFilePath();
-        int sizeBefore = sessionTabs.size();
-        sessionTabs.erase(std::remove_if(sessionTabs.begin(), sessionTabs.end(),
-            [&normalizedInput](const QString& p) {
-                return QFileInfo(p).absoluteFilePath() == normalizedInput;
-            }), sessionTabs.end());
-        inputFileWasInSession = (sessionTabs.size() < sizeBefore);
-    }
-
-    DocumentManager::recoverLeftovers();
-    DocumentManager::findUnnamed();
-
-    // ========== Launch Application ==========
-    // Always create the Launcher upfront. On macOS this also show()s it
-    // briefly to prime NSApp activation; on other platforms it's hidden
-    // until a branch decides to surface it. See createLauncherForColdStart.
-    auto* launcher = createLauncherForColdStart();
-
-    // Local helpers fold the per-branch platform-conditional registration
-    // into one place. fileOpenFilter / inboxWatcher are local-to-main and
-    // platform-conditional themselves, hence the lambdas (a free function
-    // would force ifdef'd parameters).
-    auto registerMainWindowWithPlatform = [&](MainWindow* w) {
-#if defined(Q_OS_MACOS)
-        fileOpenFilter.setMainWindow(w);
-#elif defined(Q_OS_IOS)
-        inboxWatcher.setMainWindow(w);
-#endif
-        (void)w;
-    };
-    auto registerLauncherWithPlatform = [&](Launcher* l) {
-#if defined(Q_OS_MACOS)
-        fileOpenFilter.setLauncher(l);
-#elif defined(Q_OS_IOS)
-        inboxWatcher.setLauncher(l);
-#endif
-        (void)l;
-    };
-
-    // Parent for the session-restore prompt in the no-file branch.
-    // On macOS the launcher is visible (priming pass), so we get a real
-    // sheet/window-modal dialog. On other platforms the launcher is
-    // hidden, so a hidden parent would weaken modality - keep nullptr
-    // (preserves the original application-modal behavior).
-    //
-    // HarmonyOS has no choice in the matter: a parentless prompt here is fatal,
-    // not merely less modal. Every top-level Qt window is backed by an ability
-    // instance, and starting one requires the app to be in the foreground --
-    // which it stops being the moment it has no window at all. So a prompt shown
-    // before any window exists would take the app to the background when it
-    // closed, and the show() immediately after would abort inside libqohos.so
-    // with "Failed to start the Ability with instance id: 1", killing the app
-    // whichever button was pressed. The launcher is therefore shown up front
-    // (see createLauncherForColdStart) and owns this dialog, which also suits a
-    // platform that downgrades Qt::ApplicationModal to WindowModal anyway.
-#if defined(Q_OS_MACOS) || defined(Q_OS_HARMONY)
-    QWidget* sessionPromptParent = launcher;
-#else
-    QWidget* sessionPromptParent = nullptr;
-#endif
-
-    if (!inputFile.isEmpty()) {
-        // File argument provided - open in MainWindow.
-        auto* w = new MainWindow();
-        w->setAttribute(Qt::WA_DeleteOnClose);
-        showMainWindowAtColdStart(w, launcher);
-        w->openFileInNewTab(inputFile);
-
-        if (!sessionTabs.isEmpty()) {
-            auto reply = QMessageBox::question(w,
-                QObject::tr("Restore Previous Session"),
-                QObject::tr("You had %1 other tab(s) open last time. Restore them?")
-                    .arg(sessionTabs.size()),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-            if (reply == QMessageBox::Yes) {
-                for (const QString& path : sessionTabs)
-                    w->openFileInNewTab(path);
-                int adjustedIndex = inputFileWasInSession
-                    ? sessionActiveIndex : sessionActiveIndex + 1;
-                if (adjustedIndex >= 0 && adjustedIndex < w->tabCount())
-                    w->switchToTabIndex(adjustedIndex);
-            }
-        }
-
-        registerMainWindowWithPlatform(w);
-    } else if (!sessionTabs.isEmpty()) {
-        // No file, but previous session exists - ask to restore.
-        auto reply = QMessageBox::question(sessionPromptParent,
-            QObject::tr("Restore Previous Session"),
-            QObject::tr("You had %1 tab(s) open last time. Restore them?")
-                .arg(sessionTabs.size()),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-
-        if (reply == QMessageBox::Yes) {
-            auto* w = new MainWindow();
-            w->setAttribute(Qt::WA_DeleteOnClose);
-            showMainWindowAtColdStart(w, launcher);
-            for (const QString& path : sessionTabs)
-                w->openFileInNewTab(path);
-            if (sessionActiveIndex >= 0 && sessionActiveIndex < w->tabCount())
-                w->switchToTabIndex(sessionActiveIndex);
-
-            registerMainWindowWithPlatform(w);
-        } else {
-            // User declined - land on the Launcher.
-            showLauncherAtColdStart(launcher);
-            registerLauncherWithPlatform(launcher);
-        }
-    } else {
-        // No file, no session - land on the Launcher.
-        showLauncherAtColdStart(launcher);
-        registerLauncherWithPlatform(launcher);
-    }
-
-    StorageCare::start();
-
-    int exitCode = app.exec();
-
-    // Stop the PDF tile workers and free the tile pixmaps while the GUI
-    // platform still exists: as a child of the application, the cache would
-    // otherwise die in ~QObject, after ~QGuiApplication has torn it down.
-    delete PdfTileCache::existingInstance();
-
+    const int exitCode = runApp(app, inputFile);
+    OneInstance::leave();
     return exitCode;
+#else
+    fprintf(stderr, "This SpeedyNote was built without its user interface. "
+                    "Its commands work: speedynote --help\n");
+    return 1;
+#endif
 }

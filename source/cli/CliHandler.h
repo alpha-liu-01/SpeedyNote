@@ -62,7 +62,7 @@ int handleHistory(const QCommandLineParser& parser);
 /// Merges what sync programs left, and syncs with a server (LocalMerge, ServerSync).
 int handleSync(const QCommandLineParser& parser);
 
-/// Without MainWindow::isInstanceRunning(), which registers this process as the one
+/// Only looks: the app itself registers its process as the one
 /// that is running.
 bool isAppRunning();
 

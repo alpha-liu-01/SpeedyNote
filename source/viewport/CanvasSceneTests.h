@@ -11,7 +11,7 @@
 // and which pages and tiles the residency service keeps.
 // ============================================================================
 
-#include "CanvasWidget.h"
+#include "TestCanvas.h"
 #include "CpuCanvas.h"
 #include "CanvasContainer.h"
 #include "ContentResidency.h"
@@ -186,11 +186,11 @@ private:
     {
         const CpuCanvas cpu;  // the GPU canvas has no live-stroke pixmap
         auto doc = strokedDoc(2);
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         view.setDocument(doc.get());
-        CanvasWidget::of(view).grab();
+        TestCanvas::of(view).grab();
         view.setCurrentTool(ToolType::Pen);
 
         // A stroke in progress puts the live-stroke pixmap in the scene
@@ -204,7 +204,7 @@ private:
             pe.pageHit = view.viewportToPage(pe.viewportPos);
             view.handlePointerEvent(pe);
         }
-        CanvasWidget::of(view).grab();
+        TestCanvas::of(view).grab();
 
         const CanvasScene& scene = view.m_scene;
         check(scene.containers.isEmpty() && scene.viewportOverlays.isEmpty()
@@ -579,9 +579,9 @@ private:
             doc->evictTile(c);
         }
 
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         // As with a GPU surface, which this build may not have
         int arrivals = 0;
         view.m_loader = std::make_unique<ContentLoader>([&] { ++arrivals; });
@@ -696,14 +696,14 @@ private:
             doc->evictPage(i);
         }
 
-        CanvasWidget viewWidget;
+        TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
-        CanvasWidget::of(view).resize(800, 600);
+        TestCanvas::of(view).resize(800, 600);
         view.m_loader = std::make_unique<ContentLoader>([&] { view.boundLoadedContent(); });
         view.m_residency.setUsesStrokeCaches(false);
         view.setDocument(doc.get());
-        CanvasWidget::of(view).show();  // or it takes no gestures
-        CanvasWidget::of(view).setUpdatesEnabled(false);  // its own frames are of the CPU canvas
+        TestCanvas::of(view).show();  // or it takes no gestures
+        TestCanvas::of(view).setUpdatesEnabled(false);  // its own frames are of the CPU canvas
         QCoreApplication::processEvents();  // it fits the width first
         view.setZoomLevel(0.5);
         struct Frame final : CanvasRenderer {

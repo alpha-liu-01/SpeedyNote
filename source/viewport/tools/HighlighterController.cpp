@@ -2156,7 +2156,6 @@ bool HighlighterController::beginHighlightAdjust()
         m_textSelection.clear();
     }
 
-    m_links.syncLinkObjectBar();
     m_services.refreshCursor();
     m_services.requestRepaint();
     return true;
@@ -2199,7 +2198,6 @@ bool HighlighterController::applyAdjustedRangeToRegion()
         document()->markPageDirty(m_adjustSession.pageIndex);
     }
 
-    m_links.updateLinkObjectBarGeometry();
     return true;
 }
 
@@ -2253,7 +2251,6 @@ void HighlighterController::commitHighlightAdjust()
         m_services.notify(ViewportEvent::TextSelectionChanged);
     }
 
-    m_links.syncLinkObjectBar();
     m_services.refreshCursor();
     m_services.requestRepaint();
 }
@@ -2315,7 +2312,6 @@ void HighlighterController::cancelHighlightAdjust()
         m_services.notify(ViewportEvent::TextSelectionChanged);
     }
 
-    m_links.syncLinkObjectBar();
     m_services.refreshCursor();
     m_services.requestRepaint();
 }

@@ -3,8 +3,8 @@
 // ============================================================================
 // BenchStage - the canvas that --bench-pan measures, and what it is in
 // ============================================================================
-// A widget, or with SPEEDYNOTE_CANVAS_QUICK=1 an item in Qt Quick, with BenchUi.qml
-// around it (alpha3 4.4), or with SPEEDYNOTE_CANVAS_QUICK=app the real new UI (7.5).
+// A widget without the GPU, or with SPEEDYNOTE_CANVAS_QUICK=1 an item in Qt Quick, with BenchUi.qml
+// around it (alpha3 4.4), or with SPEEDYNOTE_CANVAS_QUICK=app the app itself (7.5).
 // ============================================================================
 
 #include <functional>
@@ -26,10 +26,8 @@ public:
     virtual DocumentViewport& viewport() = 0;
     /// Null in Qt Quick.
     virtual QWidget* widget() { return nullptr; }
-    /// Where the canvas gets its input, and on the screen.
+    /// Where the canvas gets its input, and whose frames show it.
     virtual QWindow* window() = 0;
-    /// Whose frames show it.
-    virtual QWindow* frameWindow() = 0;
     /// A second canvas beside the first, which gets half of the room. Null: it can't.
     virtual DocumentViewport* split() { return nullptr; }
     /// Full screen; back when it is there.

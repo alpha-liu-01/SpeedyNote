@@ -82,8 +82,7 @@ QtObject {
                 .concat(Options.gpuGivenUp ? [ { kind: "do", key: "gpu", name: qsTr("The GPU isn't used after a crash"), label: qsTr("Try again"), words: "gpu crash" } ] : []) },
             { name: qsTr("Help"), rows: (Options.showsFolders ? [ { kind: "go", key: "config", name: qsTr("Folder with the settings"), words: "config" } ] : []).concat([
                 { kind: "go", key: "web", name: qsTr("Questions and problems"), says: "GitHub", words: "bug issue" },
-                { kind: "go", key: "licences", name: qsTr("Licences"), words: "license" },
-                { kind: "do", key: "old", name: qsTr("Old interface"), label: qsTr("Go back"), words: "classic" } ]) } ] }
+                { kind: "go", key: "licences", name: qsTr("Licences"), words: "license" } ]) } ] }
     ]
     function page(id) { return pages.find(p => p.id === id) }
     /// Pages with only what fits the text

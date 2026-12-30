@@ -9,7 +9,7 @@
 // - Displays pages from a Document with pan/zoom
 // - Routes input to the correct page
 // - Manages caching for smooth scrolling
-// - Communicates with MainWindow via signals
+// - Communicates with the window via signals
 //
 // Replaces: InkCanvas (view/input portions)
 // ============================================================================
@@ -264,7 +264,7 @@ public:
     /**
      * @brief Drop this viewport's queued PDF tile requests and abort its
      *        in-flight renders (R2). Results go to the app-wide PdfTileCache,
-     *        never to the viewport, so nothing has to be waited for. MainWindow
+     *        never to the viewport, so nothing has to be waited for. The window
      *        calls it before a document goes away.
      */
     void cancelPdfTileRequests();
@@ -275,65 +275,11 @@ public:
      */
     Document* document() const override { return m_document; }
     
-    // ===== Missing PDF Banner (Phase R.3) =====
-    //
-    // The viewport owns the warning state, not the widget. The banner itself is
-    // one per pane, owned by SplitViewManager and parented to the pane's stack,
-    // so it never enters the canvas snapshot or the canvas input path. It reads
-    // the bound viewport's pdfWarning() and follows pdfWarningChanged().
-
-    /**
-     * @brief What a pane's banner should be showing for this document.
-     */
-    struct PdfWarning {
-        bool visible = false;   ///< Whether the banner should be up at all.
-        int sourceCount = 0;
-        int affectedPages = 0;
-        QString singleSourceName;
-        QString readOnlyText;     ///< Instead of the above: why nothing can be changed.
-        bool offersCopy = false;  ///< Saved elsewhere, it could be changed.
-        QString saveProblem;      ///< Goes before all others, and can't be dismissed.
-        bool changedElsewhere = false;  ///< See Document::changedElsewhere()
-    };
-
     /// Whether the document can only be looked at. The only tool is the hand then.
     bool isReadOnly() const;
     /// After saving at another place, it may be possible to change it.
     void readOnlyChanged();
 
-    /// The document can't be saved right now. Empty: it can again.
-    void setSaveProblem(const QString& text);
-    /// A save has replaced what somebody else had changed. Until the user dismisses it.
-    void setChangedElsewhere(bool changed);
-
-    void showPdfSourceWarning(int sourceCount, int affectedPages,
-                              const QString& singleSourceName,
-                              const QString& warningSignature);
-    
-    /**
-     * @brief Clear the warning, and the memory of it having been dismissed.
-     */
-    void hidePdfSourceWarning();
-
-    PdfWarning pdfWarning() const;
-
-    /**
-     * @brief Record that the user dismissed the warning currently in effect.
-     *
-     * Suppresses it until the underlying source health changes, which shows up
-     * as a different signature.
-     */
-    void dismissPdfSourceWarning();
-
-    /**
-     * @brief Height of the strip the missing-PDF banner occupies at the top of
-     *        the viewport, or 0 when it is not showing.
-     *
-     * Lets overlays anchored to the top of the viewport (the search bar) keep
-     * clear of the banner so its buttons stay reachable.
-     */
-    int topBannerReserve() const;
-    
     // ===== Theme / Dark Mode =====
     
     /**
@@ -651,7 +597,7 @@ public:
     /**
      * @brief Invalidate cached OCR text blocks for (optionally) one page.
      *
-     * Called by external code (e.g. MainWindow after an OCR rescan rewrites
+     * Called by external code (e.g. The window after an OCR rescan rewrites
      * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
      * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
      */
@@ -1024,8 +970,6 @@ public:
     bool hasSelectedObjects() const;
 
     bool inlineTextEditorHasFocus() const;
-    bool textBoxFormatBarHasFocus() const;
-    bool linkObjectBarHasFocus() const;
     void commitInlineTextEdit() override;
     // ===== Highlight Adjust mode (stage 3) =====
 
@@ -1045,14 +989,6 @@ public:
 
     /// Exit Adjust, keeping the new range as one undo entry.
     void commitHighlightAdjust() override;
-
-    /**
-     * @brief Re-read the selected LinkObject's state into the floating bar.
-     *
-     * For callers that mutate a LinkObject from outside the viewport (the
-     * markdown notes sidebar clearing a slot, for instance).
-     */
-    void refreshLinkObjectBar();
 
     /**
      * @brief Check if a lasso selection exists.
@@ -1155,13 +1091,13 @@ public:
      * @return True if Escape was handled (something was cancelled), 
      *         false if nothing to cancel.
      * 
-     * Called by MainWindow when Escape is pressed. If this returns false,
-     * MainWindow should toggle to the launcher.
+     * Called by the window when Escape is pressed. If this returns false,
+     * the window should toggle to the launcher.
      */
     bool handleEscapeKey();
     
     // ========== Context-Dependent Shortcut Handlers ==========
-    // These are called by MainWindow's QShortcut system and handle
+    // These are called by Actions and handle
     // the action based on the current tool and selection state.
     
     /**
@@ -1524,8 +1460,6 @@ public:
      */
     void discardHighlightAdjust() override;
 
-    void updateTextBoxFormatBarGeometry() override;
-
     // ===== Add-page affordance =====
 
     /**
@@ -1546,18 +1480,6 @@ public:
     QRectF addPageButtonRect() const;
     void contributeAddPageButton(OverlayList& overlays) const;
 
-    /**
-     * @brief Position a floating control bar next to an anchor rect.
-     * @param bar The bar to move.
-     * @param anchorRect The anchor, in viewport coordinates.
-     *
-     * Tries above, below, right and left in that order, takes the first
-     * placement that fits, and otherwise picks the least-overflowing candidate
-     * and clamps it inside the viewport. Shared by the text box format bar and
-     * the LinkObject bar.
-     */
-    void placeFloatingBar(CanvasBar& bar, const QRectF& anchorRect) override;
-
     LinkObject* selectedLinkForBar() const override;
 
     /// Put the selected annotation's text on the system clipboard.
@@ -1569,9 +1491,6 @@ public:
     /// different answer.
     void copyAnnotationText() override;
 
-    void updateLinkObjectBarGeometry() override;
-    void closeLinkObjectBarPopups(bool acceptPreview) override;
-
     /// The selected annotation when it carries an editable highlight.
     LinkObject* selectedHighlightForAppearance() const override;
 
@@ -1582,8 +1501,6 @@ public:
                                       const HighlightRegion& oldRegion,
                                       const QColor& oldIconColor) override;
 
-    void finishTextBoxFormatInteraction(bool accept) override;
-    void closeTextBoxFormatPopups(bool acceptPreview) override;
     bool textBoxGeometryProposalAllowed(const TextBoxState& oldState,
                                         const TextBoxState& proposedState,
                                         int pageIndex) const override;
@@ -2165,7 +2082,7 @@ signals:
     /**
      * @brief Emitted when undo/redo of a PageDelete changed the page structure (Plan A2).
      *
-     * MainWindow reacts by refreshing the page panel, navigating to
+     * The window reacts by refreshing the page panel, navigating to
      * @p focusPageIndex, and marking the tab modified.
      *
      * @param focusPageIndex Page index to scroll to after the change.
@@ -2176,7 +2093,7 @@ signals:
      * @brief Emitted when a cross-document page-transfer drag is dropped onto
      *        this viewport (Plan D2).
      *
-     * MainWindow resolves @p srcToken to the live source Document (by
+     * The window resolves @p srcToken to the live source Document (by
      * Document::sessionId()), then copies @p srcUuids into this viewport's
      * document at @p destIndex via importPagesWithUndo, and refreshes.
      *
@@ -2189,7 +2106,7 @@ signals:
     /**
      * @brief Emitted when the add-page button below the last page is pressed.
      *
-     * The viewport only asks. MainWindow performs the append, because that also
+     * The viewport only asks. The window performs the append, because that also
      * has to mark the owning tab modified and refresh the page panel, and
      * because in split view the sender may not be the active viewport.
      */
@@ -2286,7 +2203,7 @@ signals:
     /**
      * @brief Emitted when the auto-highlight style changes.
      *
-     * Routed by MainWindow to the Highlighter subtoolbar so the dropdown
+     * So the dropdown
      * reflects the active viewport's current style on tab switches.
      * @param style New auto-highlight style.
      */
@@ -2295,7 +2212,7 @@ signals:
     /**
      * @brief Emitted when the select-vs-highlight mode changes.
      *
-     * Routed by MainWindow to the Highlighter subtoolbar so the toggle reflects
+     * So the toggle reflects
      * the active viewport, the same way the style dropdown does.
      */
     void highlightOnReleaseChanged(bool enabled);
@@ -2303,7 +2220,7 @@ signals:
     /**
      * @brief Emitted when the highlighter selection source (PDF vs OCR) changes.
      *
-     * MainWindow routes this back to HighlighterSubToolbar so the per-viewport
+     * The window routes this back to HighlighterSubToolbar so the per-viewport
      * mode toggle stays in sync on tab switches.
      */
     void highlighterModeChanged(HighlighterMode mode);
@@ -2314,7 +2231,7 @@ signals:
      * @param linkObjectId The parent LinkObject ID (for navigation).
      * 
      * Phase M.2: Emitted after creating or opening a markdown note.
-     * MainWindow connects this to open the markdown notes sidebar.
+     * The window connects this to open the markdown notes sidebar.
      */
     void requestOpenMarkdownNote(const QString& noteId, const QString& linkObjectId);
 
@@ -2331,20 +2248,9 @@ signals:
     void strokesChanged();
 
     /**
-     * @brief pdfWarning() changed, so the pane's banner needs re-rendering.
-     */
-    void pdfWarningChanged();
-
-    /**
-     * @brief The missing-PDF banner appeared or went away, so topBannerReserve()
-     *        has changed and top-anchored overlays need repositioning.
-     */
-    void topBannerReserveChanged();
-
-    /**
      * @brief A recognized OCR block was double-clicked to be made editable.
      *
-     * The viewport does not own dialogs, so MainWindow confirms the exchange
+     * The viewport does not own dialogs, so the window confirms the exchange
      * before calling convertOcrTextToTextBox().
      */
     void convertOcrTextRequested(InsertedObject* obj);
@@ -2379,17 +2285,6 @@ private:
 
     // ===== Document Reference =====
     Document* m_document = nullptr;
-    
-    // ===== Missing PDF Banner (Phase R.3) =====
-    // State only; the widget belongs to the pane. See the public section.
-    bool m_readOnlyDismissed = false;
-    QString m_saveProblem;
-    bool m_changedElsewhere = false;
-    int m_pdfWarningSourceCount = 0;
-    int m_pdfWarningAffectedPages = 0;
-    QString m_pdfWarningSingleName;
-    QString m_pdfWarningSignature;
-    QString m_dismissedPdfWarningSignature;
     
     // ===== Theme / Dark Mode =====
     bool m_isDarkMode = true;  ///< Cached dark mode state (default: dark)
@@ -2427,7 +2322,7 @@ private:
     // =========================================================================
     // CUSTOMIZABLE VALUES
     // =========================================================================
-    // These values should eventually come from user settings (ControlPanelDialog).
+    // These values should eventually come from the settings.
     // TODO: Load from QSettings or a Settings class in Phase 4.
     // =========================================================================
     
@@ -2443,7 +2338,7 @@ private:
     static inline bool s_panOutsidePagesEnabled = true;  ///< Empty space around pages acts as the Pan tool
     
     // ----- Tool Defaults -----
-    // These are initial values; MainWindow will set them from user preferences.
+    // These are initial values; the window will set them from user preferences.
     ToolChoice* m_toolChoice = nullptr;  ///< Child object; see followTools()
     ToolType m_currentTool = ToolType::Pen;
     // Pen and Marker settings: PenController (R1 Phase 4)
@@ -2803,17 +2698,16 @@ private:
     // R1 Phases 4-6 move these into the tool controllers.
 
     /**
-     * @brief Claim a right-press on the inline editor's box for its text menu.
+     * @brief Claim a right-press on the box that is written in.
      *
      * Also forgets the previous context-menu target. Has to run before the
-     * outside-click commit, which would dismiss the editor the menu belongs to.
+     * outside-click commit.
      * @return true if claimed; the press goes no further.
      */
     bool claimPressForInlineEditor(Qt::MouseButton button, QPointF viewportPos);
 
     /**
-     * @brief A press reached the canvas: commit the inline edit, or close the
-     * text box and link object popups.
+     * @brief A press reached the canvas: what was written stays.
      */
     /// @return true if the press is done with that.
     bool dismissEditorsForCanvasPress();
@@ -2828,9 +2722,6 @@ private:
     /// True if a further mouse press must be swallowed by the current tool's
     /// gesture in flight.
     bool toolOwnsMouseGesture() const;
-    /// After an alternate-button release: keep a just-opened inline editor
-    /// from answering the platform context menu raised by the same release.
-    void afterAlternateButtonRelease();
     /// True while any tool gesture (stroke, lasso, transform, object drag...)
     /// is in flight, so a press cannot start an off-page pan.
     bool toolGestureInFlight() const;
@@ -2983,7 +2874,6 @@ private:
     // ObjectHost (the facade's own methods are marked override where declared)
     bool inlineEditActive() const override;
     QString inlineEditObjectId() const override;
-    QColor newTextBoxColor() const override;
     void requestOcrConversion(InsertedObject* obj) override;
     bool positionPairingActive() const override;
     QString positionPairingOriginId() const override;

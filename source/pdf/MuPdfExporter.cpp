@@ -29,7 +29,8 @@
 #include <QTransform>
 #include <QUrl>
 
-#include <algorithm> // for std::sort
+#include <algorithm>
+#include <limits>
 #include <cmath>     // for cosf, sinf, M_PI
 #include <functional> // OUT2: std::function for the outline export-index resolver
 #include <map>
@@ -846,8 +847,14 @@ QVector<int> MuPdfExporter::parsePageRange(const QString& rangeString, int total
         // Try range pattern (e.g., "1-10")
         QRegularExpressionMatch rangeMatch = rangePattern.match(part);
         if (rangeMatch.hasMatch()) {
-            int start = rangeMatch.captured(1).toInt();
-            int end = rangeMatch.captured(2).toInt();
+            // More digits than fit: after the last page
+            const auto number = [&rangeMatch](int part) {
+                bool fits = false;
+                const int number = rangeMatch.captured(part).toInt(&fits);
+                return fits ? number : std::numeric_limits<int>::max();
+            };
+            int start = number(1);
+            int end = number(2);
             
             // Validate range is within document bounds
             // Return empty (error) if entire range is out of bounds

@@ -51,6 +51,7 @@ class NotebookPageTests {
     using Q = QuickHostTests;
     using Stage = AppWindowTests::Stage;
     using Shell = AppShellTests;
+    friend class AppDutiesTests;
 
 public:
     static bool runAllTests()

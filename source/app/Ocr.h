@@ -157,5 +157,5 @@ private:
     } m_run;
 
     friend class DocumentSessionTests;
-    friend class WindowTests;
+    friend class ModelTests;
 };

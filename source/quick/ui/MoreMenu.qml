@@ -34,14 +34,12 @@ Menu {
         if (App.canFillScreen) all.push({ icon: "front", text: qsTr("Whole screen"), key: "view.fullscreen", on: App.fillsScreen })
         all.push({ text: "" })
         all.push({ icon: "sliders", text: qsTr("Settings"), key: "settings" })
-        all.push({ icon: "back", text: qsTr("Old interface"), key: "old" })
         return all
     }
     onChosen: (index, key) => {
         App.panel = ""
         if (key === "touch") Options.set("touchGestureMode", touch === 0 ? 2 : 0)
         else if (key === "settings") App.openSettings()
-        else if (key === "old") App.useOldUi()
         else App.run(key)
     }
 }

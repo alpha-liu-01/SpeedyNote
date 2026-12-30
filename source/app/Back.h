@@ -12,7 +12,7 @@
 
 namespace Back {
 
-/// The window of the new UI answers for itself: false if it has nothing left. Null: the old UI.
+/// The window answers: false if it has nothing left to go back from.
 void setHandler(std::function<bool()> handler);
 
 /// @return false if there was nothing left to go back from.

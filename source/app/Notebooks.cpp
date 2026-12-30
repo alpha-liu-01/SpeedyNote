@@ -7,7 +7,7 @@
 #include "Settings.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
-#include "../ui/NotebookPreview.h"
+#include "../library/NotebookPreview.h"
 
 #include <QCoreApplication>
 #include <QDir>

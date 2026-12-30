@@ -6,10 +6,9 @@
 
 #include "InputRecorder.h"
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 
 #include "../core/DocumentViewport.h"
-#include "../viewport/CanvasSurface.h"
 
 #include <QApplication>
 #include <QDir>
@@ -115,7 +114,6 @@ InputRecorder::InputRecorder(const QString& folder)
     : m_folder(folder)
 {
     setWindowTitle(QStringLiteral("SpeedyNote input recorder"));
-    CanvasSurface::prepareWindow(this);  // the views come when it is already shown
     m_title = label(this, 1.3, true);
     m_text = label(this, 1.0, false);
     m_count = label(this, 0.9, false);
@@ -217,8 +215,8 @@ void InputRecorder::begin(int index)
     // A view of its own for each: whatever the last gesture left behind is gone,
     // and the player starts the same way.
     m_stage = std::make_unique<InputStage>(this);
-    m_layout->addWidget(CanvasWidget::of(&m_stage->view()), 1000);
-    CanvasWidget::of(m_stage->view()).show();
+    m_layout->addWidget(TestCanvas::of(&m_stage->view()), 1000);
+    TestCanvas::of(m_stage->view()).show();
 
     // The layout has to give it its size, and the finger has to leave the button
     QTimer::singleShot(400, &m_stage->view(), [this] {
@@ -267,7 +265,7 @@ void InputRecorder::finish(bool keep)
 bool InputRecorder::eventFilter(QObject* watched, QEvent* event)
 {
     if (m_tape) {
-        if (event->type() == QEvent::Resize && watched == CanvasWidget::of(&m_stage->view())) {
+        if (event->type() == QEvent::Resize && watched == TestCanvas::of(&m_stage->view())) {
             // After the view has dealt with it
             QTimer::singleShot(0, watched, [this] {
                 if (m_tape) m_tape->resized(m_stage->view().size());

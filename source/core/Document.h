@@ -26,7 +26,7 @@
 #include "Revision.h"
 #include "UnknownFields.h"
 #include "../pdf/PdfProvider.h"
-#include "../ui/sidebars/LinkOutlineEntry.h"
+#include "LinkOutlineEntry.h"
 
 #include <QCoreApplication>  // For translate() in displayName()
 #include <QString>

@@ -41,6 +41,7 @@ class AppWindowTests {
     friend class LauncherTests;
     friend class NotebookPageTests;
     friend class PaneTests;
+    friend class AppDutiesTests;
     using Q = QuickHostTests;
 
 public:

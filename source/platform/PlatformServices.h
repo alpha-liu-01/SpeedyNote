@@ -24,7 +24,6 @@ class QApplication;
 class QCursor;
 class QPalette;
 class CanvasHost;
-class QWidget;
 class QWindow;
 
 class PlatformServices : public QObject
@@ -46,9 +45,9 @@ public:
     virtual void start(QApplication& app);
 
     // Whether it is dark is ThemeManager's to know: ask there.
-    /// Gives the widgets their colours. The system's own if those are as dark as wanted.
+    /// For dialogs that Qt draws. The system's own colours if those are as dark as wanted.
     virtual void applyLook(bool dark);
-    /// Back to the colours that the system has for widgets, if it has any.
+    /// Back to the colours that the system has, if it has any.
     void clearLook();
     static bool isPaletteDark();
     /// The colour that the user has chosen for all apps, if the system has such a thing.
@@ -57,15 +56,13 @@ public:
     /// @p follows: it changes when the system goes from light to dark.
     virtual void setWindowColor(const QColor& color, bool dark, bool follows);
 
-    /// A window with something to write on or type into has come up.
-    virtual void windowShown(QWidget* window);
+    /// A window with something to write on or type into is about to come up.
+    virtual void windowShown(QWindow* window);
     /// Parts of the window that the system covers: status bar, camera, rounded corners
     virtual QMargins safeArea(const QWindow* window) const;
 
     // ===== Window =====
 
-    /// Fullscreen and back to what it was before
-    virtual void setFullScreen(QWidget* window, bool on);
     /// The app goes away without ending. @return false if there is no such thing
     virtual bool toBackground();
     /// The UI makes room for the keyboard on the screen itself: the system doesn't push the
@@ -82,11 +79,11 @@ public:
 
     /// @p folder: where the user found it, to start there next time. Empty if unknown.
     using Picked = std::function<void(const QString& file, const QString& folder)>;
-    using PickedNotebooks = std::function<void(const QStringList& files, const QString& folder)>;
+    using PickedNotebooks = std::function<void(const QStringList& files)>;
 
     /// Lets the user choose a PDF and calls @p done, now or later; not at all if they cancel.
     /// @p folder is where to look first, if the platform has folders.
-    virtual void pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done);
+    virtual void pickPdf(const QString& title, const QString& folder, const Picked& done);
     /// The system has a bin that the user knows. Elsewhere the app keeps what was deleted (DeletedNotebooks).
     static constexpr bool hasRecycleBin()
     {
@@ -102,8 +99,8 @@ public:
     /// Opens the file manager where it is.
     virtual void showInFileManager(const QString& path);
 
-    /// Exported notebooks (.snbx), and where to put them (empty: the usual folder)
-    virtual void pickNotebooks(QWidget* parent, const PickedNotebooks& done);
+    /// Exported notebooks (.snbx), where the system has a picker of its own for them
+    virtual void pickNotebooks(const PickedNotebooks& done);
 
     // ===== Notifications =====
 

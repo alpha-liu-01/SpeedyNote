@@ -26,8 +26,8 @@ a **host**, either a widget or a Qt Quick item.
 
 | Piece | Files | Does |
 |---|---|---|
-| **DocumentViewport** | `source/core/DocumentViewport.{h,cpp}`, `DocumentViewportScene.cpp` | Owns everything below, the public API MainWindow uses, undo/redo, navigation, search highlights, and what the context menus hold. Implements `ViewportServices`, `UndoSink` and `ObjectHost` privately |
-| **CanvasHost** | `source/viewport/CanvasHost.h` | What the canvas needs from around it: size, scale, repaints, cursor, focus, menus, the inline text editor, choosing a picture. `CanvasWidget` is the one for widgets, `source/quick/CanvasItem` the one for Qt Quick |
+| **DocumentViewport** | `source/core/DocumentViewport.{h,cpp}`, `DocumentViewportScene.cpp` | Owns everything below, the public API for the UI, undo/redo, navigation, search highlights, and what the context menus hold. Implements `ViewportServices`, `UndoSink` and `ObjectHost` privately |
+| **CanvasHost** | `source/viewport/CanvasHost.h` | What the canvas needs from around it: size, scale, repaints, cursor, focus, menus, the text editor, choosing a picture. `source/quick/CanvasItem` is the one of the app; `TestCanvas` is a plain widget for tests, benchmarks and the recorder of gestures, and draws with the CPU |
 | **InputRouter** | `source/viewport/InputRouter.{h,cpp}` | Turns mouse, tablet and touch events into `PointerEvent`s; tracks the pointer sequence, the stylus eraser end and the off-page pan |
 | **Fingers** | `FingerTracker`, `TouchGestures`, `PenNearby` (in `source/viewport/`) | `FingerTracker` works out which fingers are really down, with every correction for Android and iPadOS. `TouchGestures` makes pan, flick and pinch of them, and knows no platform |
 | **ViewportCamera** | `source/viewport/ViewportCamera.{h,cpp}` | Zoom, pan and page layout: document ↔ viewport ↔ page conversions, which pages are visible, binary-searched page lookups |
@@ -66,8 +66,8 @@ Whether a notebook is read from right to left is in the notebook (`Document::rig
 | `LassoController` | Lasso | Selecting ink, moving/rotating/scaling it, recolour, the stroke clipboard |
 | `ObjectSelectController` | ObjectSelect | The object selection (shared by all tools), drag and resize, insert, delete, z-order, the object clipboard |
 | `HighlighterController` | Highlighter | Text selection over PDF and OCR text, highlight annotations, Adjust |
-| `TextBoxController` | (none) | Creating text boxes, the inline editor session, the format bar |
-| `LinkController` | (none) | Link objects, the link bar, link slots and position links, PDF links |
+| `TextBoxController` | (none) | Creating text boxes, writing in them, how a whole box looks |
+| `LinkController` | (none) | Link objects, their slots and position links, PDF links |
 
 Text boxes and links are objects, not tools. Their controllers serve
 ObjectSelect and the Highlighter, and are plain classes rather than
@@ -75,7 +75,8 @@ ObjectSelect and the Highlighter, and are plain classes rather than
 
 ### The Qt Quick host
 
-For the new UI; until beta1 only in test and benchmark builds (`SPEEDYNOTE_QUICK`).
+What the UI is made of. Without it (`-DSPEEDYNOTE_QUICK=OFF`) only the command line is built, and
+the tests of everything below the UI.
 
 | Piece (in `source/quick/`) | Does |
 |---|---|
@@ -167,6 +168,7 @@ makes a viewport row grow with the page count is a regression.
 | `--test-viewport-unit` | The viewport as a whole, driven by synthetic pointer events |
 | `--test-gpu-golden`, `--test-gpu-host` | The GPU canvas: the same frames, and in a real window. `tools/cross/cross.sh gpu-test` runs them in a container |
 | `--test-quick-host` | The Qt Quick host in a real window: pictures, frames, input, menus, text editor |
+| `--test-app-window`, `-shell`, `-launcher`, `-notebook`, `-panes`, `-duties` | The app, by clicking, writing and typing in its windows |
 | `--test-input-recordings` | Gestures recorded on real devices do what they did before (`tests/input/`) |
 | `--test-random-edits` | Notebooks changed at random by two devices, through the tools; each can be repeated by its number |
 | `--test-merge` | Merging two copies of a notebook: each rule by itself |

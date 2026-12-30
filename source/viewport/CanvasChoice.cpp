@@ -86,8 +86,7 @@ bool CanvasChoice::gpuByDefault()
 #if defined(Q_OS_ANDROID) || defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
     return true;
 #else
-    // Not on X11, where the canvas is drawn another way (GpuCanvasSurface) that no
-    // real GPU has run yet
+    // Not on X11, where no real GPU has run it yet
     return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
 #endif
 }

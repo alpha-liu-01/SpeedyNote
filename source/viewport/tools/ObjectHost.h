@@ -21,7 +21,6 @@
 #include <QRectF>
 #include <QString>
 
-class CanvasBar;
 class InsertedObject;
 struct HighlightRegion;
 class LinkObject;
@@ -54,13 +53,8 @@ public:
     virtual void showTextSelectionContextMenu(const QPoint& globalPos) = 0;
     /// Background a new text box gets on @p page (paper colour, dark mode).
     virtual QColor textBackdropForPage(const Page* page) const = 0;
-    /// Position a floating bar (format bar, link bar) next to @p anchorRect.
-    virtual void placeFloatingBar(CanvasBar& bar, const QRectF& anchorRect) = 0;
 
     // ----- Text boxes (TextBoxController, Task 6.2) -----
-    virtual void closeTextBoxFormatPopups(bool acceptPreview) = 0;
-    virtual void finishTextBoxFormatInteraction(bool accept) = 0;
-    virtual void updateTextBoxFormatBarGeometry() = 0;
     virtual bool inlineEditActive() const = 0;
     /// Object being edited inline (meaningful while inlineEditActive()).
     virtual QString inlineEditObjectId() const = 0;
@@ -73,17 +67,12 @@ public:
                                                 const TextBoxState& proposedState,
                                                 int pageIndex) const = 0;
     virtual void applyOcrConversion(const UndoAction& action) = 0;
-    /// Font colour of a new text box (the pen colour).
-    virtual QColor newTextBoxColor() const = 0;
-    /// A right-press landed on the box being edited: its context menu is the
-    /// inline editor's, not an object gesture.
+    /// A right-press landed on the box being edited: no object gesture.
     virtual bool inlineEditorClaimsContextMenu() const = 0;
     /// A double-click asks to convert an OCR object into a text box.
     virtual void requestOcrConversion(InsertedObject* obj) = 0;
 
     // ----- Links (LinkController, Task 6.3) -----
-    virtual void closeLinkObjectBarPopups(bool acceptPreview) = 0;
-    virtual void updateLinkObjectBarGeometry() = 0;
     virtual void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos,
                                             const QPointF& viewportPos) = 0;
     virtual bool positionPairingActive() const = 0;

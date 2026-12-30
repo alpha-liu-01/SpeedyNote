@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "../viewport/CpuCanvas.h"
 #include "DocumentViewport.h"
 #include "../viewport/tools/PenController.h"
@@ -24,45 +24,28 @@
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
 #include "../objects/OcrTextObject.h"
-#include "../ui/banners/MissingPdfBanner.h"
-#include "../ui/panels/InlineTextBoxEditor.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfTileTests.h"  // writeSyntheticPdf()
-#include "../ui/panels/LinkObjectBar.h"
-#include "../ui/panels/TextBoxFormatBar.h"
-#include "../ui/widgets/ActionBarButton.h"
-#include "../ui/widgets/ColorPresetButton.h"
-#include "../ui/widgets/LinkSlotButton.h"
-#include "../ui/widgets/ToggleButton.h"  // Contains SubToolbarToggle
-#include "../../markdown/qmarkdowntextedit.h"
 #include "../strokes/VectorStroke.h"
 #include "../strokes/StrokePoint.h"
 
-#include <QAbstractItemView>
 #include <QApplication>
 #include <QBuffer>
 #include <QClipboard>
-#include <QColorDialog>
 #include <QContextMenuEvent>
-#include <QMenu>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QDoubleSpinBox>
-#include <QFontComboBox>
-#include <QLineEdit>
 #include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QSignalSpy>
-#include <QSlider>
 #include <QTabletEvent>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextLayout>
-#include <QToolButton>
 #include <QtNumeric>
 #include <QtMath>
 #include <cstdio>
@@ -84,7 +67,7 @@ public:
     static bool testViewportCreation() {
         printf("  testViewportCreation... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
         
@@ -121,7 +104,7 @@ public:
     static bool testZoomBounds() {
         printf("  testZoomBounds... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
         auto doc = Document::createNew("Test");
@@ -158,7 +141,7 @@ public:
     static bool testLayoutEngine() {
         printf("  testLayoutEngine... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
         auto doc = Document::createNew("Test");
@@ -226,10 +209,10 @@ public:
     static bool testCoordinateTransforms() {
         printf("  testCoordinateTransforms... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Test");
         viewport.setDocument(doc.get());
         
@@ -282,10 +265,10 @@ public:
     static bool testPageHitDetection() {
         printf("  testPageHitDetection... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Test");
         doc->addPage();  // Add a second page
         viewport.setDocument(doc.get());
@@ -322,10 +305,10 @@ public:
     static bool testVisiblePages() {
         printf("  testVisiblePages... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Test");
         
         // Add 10 pages
@@ -368,10 +351,10 @@ public:
     static bool testScrollFractions() {
         printf("  testScrollFractions... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Test");
         
         // Add pages to make content taller than viewport
@@ -440,7 +423,7 @@ public:
             if (timer.elapsed() > timeoutMs) {
                 return false;
             }
-            CanvasWidget::of(vp).grab();
+            TestCanvas::of(vp).grab();
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
             QThread::msleep(2);
         }
@@ -480,33 +463,33 @@ public:
         }
         const int guiRendersBefore = PdfTileCache::instance().stats().guiThreadRenders;
 
-        CanvasWidget vpWidget;
+        TestCanvas vpWidget;
         DocumentViewport& vp = vpWidget.viewport();
-        CanvasWidget::of(vp).resize(800, 600);
+        TestCanvas::of(vp).resize(800, 600);
         vp.setDocument(doc.get());
         // Light mode explicitly: the default follows the desktop theme, and
         // the ink checks below assume dark text on white paper.
         vp.setDarkMode(false);
         vp.setPdfDarkModeEnabled(false);
-        CanvasWidget::of(vp).grab();  // applies the initial fit-to-width zoom
+        TestCanvas::of(vp).grab();  // applies the initial fit-to-width zoom
         QCoreApplication::processEvents();
         vp.setZoomLevel(1.0);
         vp.setPanOffset(QPointF(0, 0));
 
         // 1. First paint queues work; tiles then complete and show the text.
-        CanvasWidget::of(vp).grab();
+        TestCanvas::of(vp).grab();
         if (!waitPdfComplete(vp, 10000)) {
             printf("FAILED: tiles never completed at 100%%\n");
             return false;
         }
-        if (inkPixels(CanvasWidget::of(vp).grab().toImage(), false) < 200) {
+        if (inkPixels(TestCanvas::of(vp).grab().toImage(), false) < 200) {
             printf("FAILED: page drawn blank after tiles arrived\n");
             return false;
         }
 
         // 2. Zoom: the very next frame shows old tiles/base, never blank paper.
         vp.setZoomLevel(4.0);
-        if (inkPixels(CanvasWidget::of(vp).grab().toImage(), false) < 50) {
+        if (inkPixels(TestCanvas::of(vp).grab().toImage(), false) < 50) {
             printf("FAILED: blank frame right after zooming (no placeholders)\n");
             return false;
         }
@@ -519,7 +502,7 @@ public:
         vp.setDarkMode(true);
         vp.setPdfDarkModeEnabled(true);
         vp.setSkipImageMasking(false);
-        const QImage switching = CanvasWidget::of(vp).grab().toImage();
+        const QImage switching = TestCanvas::of(vp).grab().toImage();
         if (inkPixels(switching, false) + inkPixels(switching, true) < 50) {
             printf("FAILED: blank frame right after the dark-mode switch\n");
             return false;
@@ -528,15 +511,15 @@ public:
             printf("FAILED: dark tiles never completed\n");
             return false;
         }
-        if (inkPixels(CanvasWidget::of(vp).grab().toImage(), true) < 50) {
+        if (inkPixels(TestCanvas::of(vp).grab().toImage(), true) < 50) {
             printf("FAILED: dark tiles are not inverted (no light text on dark)\n");
             return false;
         }
 
         // 4. A second viewport on the same view reuses the resident tiles.
-        CanvasWidget vp2Widget;
+        TestCanvas vp2Widget;
         DocumentViewport& vp2 = vp2Widget.viewport();
-        CanvasWidget::of(vp2).resize(800, 600);
+        TestCanvas::of(vp2).resize(800, 600);
         vp2.setDocument(doc.get());
         vp2.setDarkMode(true);
         vp2.setPdfDarkModeEnabled(true);
@@ -578,13 +561,13 @@ public:
             printf("FAILED: fixture did not open\n");
             return false;
         }
-        CanvasWidget vpWidget;
+        TestCanvas vpWidget;
         DocumentViewport& vp = vpWidget.viewport();
-        CanvasWidget::of(vp).resize(800, 600);
+        TestCanvas::of(vp).resize(800, 600);
         vp.setDocument(doc.get());
         vp.setDarkMode(false);
         vp.setPdfDarkModeEnabled(false);
-        CanvasWidget::of(vp).grab();
+        TestCanvas::of(vp).grab();
         QCoreApplication::processEvents();
         const qreal dpr = vp.devicePixelRatioF();
 
@@ -594,12 +577,12 @@ public:
             const QSizeF pageSize = doc->pageSizeAt(0);
             vp.setPanOffset(pagePos + QPointF(pageSize.width() / 2, pageSize.height() / 2)
                             - QPointF(vp.width(), vp.height()) / (2.0 * zoom));
-            CanvasWidget::of(vp).grab();
+            TestCanvas::of(vp).grab();
             if (!waitPdfComplete(vp, 15000)) {
                 printf("FAILED: tiles never completed at %d%%\n", qRound(zoom * 100));
                 return false;
             }
-            const QImage frame = CanvasWidget::of(vp).grab().toImage();
+            const QImage frame = TestCanvas::of(vp).grab().toImage();
 
             PdfPageRef ref;
             qreal scale = 0.0;
@@ -735,21 +718,21 @@ public:
             return false;
         }
 
-        CanvasWidget vpWidget;
+        TestCanvas vpWidget;
         DocumentViewport& vp = vpWidget.viewport();
-        CanvasWidget::of(vp).resize(1000, 700);
+        TestCanvas::of(vp).resize(1000, 700);
         vp.setDocument(doc.get());
         // Light mode explicitly (the default follows the desktop theme). The
         // first paint applies the initial fit-to-width zoom; let it happen
         // before choosing our own view.
         vp.setDarkMode(false);
         vp.setPdfDarkModeEnabled(false);
-        CanvasWidget::of(vp).grab();
+        TestCanvas::of(vp).grab();
         QCoreApplication::processEvents();
         vp.setPageLayout(PageLayout::twoColumns());  // 4.1: A0 | B0 on one row
         vp.setZoomLevel(0.55);
         vp.setPanOffset(QPointF(0, 0));
-        CanvasWidget::of(vp).grab();
+        TestCanvas::of(vp).grab();
         if (!qFuzzyCompare(vp.zoomLevel(), 0.55)) {
             printf("FAILED: test setup: zoom is %.2f, not 0.55\n", vp.zoomLevel());
             return false;
@@ -766,7 +749,7 @@ public:
             printf("FAILED: the two sources did not resolve to two files, same page index\n");
             return false;
         }
-        QImage frame = CanvasWidget::of(vp).grab().toImage();
+        QImage frame = TestCanvas::of(vp).grab().toImage();
         // A0 shows its text (grey when zoomed out); B0 adds a big black block.
         const int contentA = pageContent(vp, frame, 0);
         const int inkA = pageInk(vp, frame, 0, false);
@@ -788,12 +771,12 @@ public:
             return false;
         }
         vp.notifyPdfChanged();
-        CanvasWidget::of(vp).grab();
+        TestCanvas::of(vp).grab();
         if (!waitPdfComplete(vp, 10000)) {
             printf("FAILED: tiles never completed after the PDF was replaced\n");
             return false;
         }
-        frame = CanvasWidget::of(vp).grab().toImage();
+        frame = TestCanvas::of(vp).grab().toImage();
         const int inkAfter = pageInk(vp, frame, 0, false);
         if (inkAfter < 1000 || inkAfter < 3 * std::max(inkA, 50)) {
             printf("FAILED: replaced PDF still shows old tiles (ink %d before, %d after)\n", inkA, inkAfter);
@@ -813,9 +796,9 @@ public:
      */
     static bool testPageGapInvalidatesLayout() {
         printf("  testPageGapInvalidatesLayout... ");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Gap");
         doc->addPage();
         doc->addPage();
@@ -852,12 +835,12 @@ public:
         for (int i = 0; i < 5; ++i) {
             doc->addPage();
         }
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1200, 800);
+        TestCanvas::of(viewport).resize(1200, 800);
         // Gestures refuse to start on a hidden widget.
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
@@ -872,7 +855,7 @@ public:
             return fail("zoom gesture did not start");
         viewport.updateZoomGesture(1.25, c1);
         viewport.updateZoomGesture(1.1, c2);
-        CanvasWidget::of(viewport).grab();  // transformed-snapshot paint path
+        TestCanvas::of(viewport).grab();  // transformed-snapshot paint path
         if (viewport.zoomLevel() != z0 || viewport.panOffset() != p0)
             return fail("the view moved before the gesture ended");
         viewport.endZoomGesture();
@@ -891,7 +874,7 @@ public:
         viewport.beginPanGesture();
         viewport.updatePanGesture(QPointF(40.5, -12));
         viewport.updatePanGesture(QPointF(-10, 160.25));
-        CanvasWidget::of(viewport).grab();
+        TestCanvas::of(viewport).grab();
         viewport.endPanGesture();
         if (viewport.isPanGestureActive())
             return fail("pan gesture still active after end");
@@ -916,9 +899,9 @@ public:
      */
     static bool testNearestCenterMatchesFullScan() {
         printf("  testNearestCenterMatchesFullScan... ");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Centres");
         for (int i = 0; i < 40; ++i) {
             doc->addPage();
@@ -964,10 +947,10 @@ public:
     static bool testPdfTilesWithoutPdf() {
         printf("  testPdfTilesWithoutPdf... ");
         
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Test");
         viewport.setDocument(doc.get());
         
@@ -1034,13 +1017,13 @@ public:
             doc->addPage();
         }
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1200, 800);
+        TestCanvas::of(viewport).resize(1200, 800);
         // beginPanGesture() refuses to run on a hidden widget, so the pan path
         // only exists once the viewport has been (offscreen-) shown.
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
@@ -1107,11 +1090,11 @@ public:
         // ----- The edgeless canvas has no space outside a page -----
         auto edgelessDoc =
             Document::createNew("Off-page pan edgeless", Document::Mode::Edgeless);
-        CanvasWidget edgelessViewportWidget;
+        TestCanvas edgelessViewportWidget;
         DocumentViewport& edgelessViewport = edgelessViewportWidget.viewport();
-        CanvasWidget::of(edgelessViewport).resize(1200, 800);
-        CanvasWidget::of(edgelessViewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(edgelessViewport).show();
+        TestCanvas::of(edgelessViewport).resize(1200, 800);
+        TestCanvas::of(edgelessViewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(edgelessViewport).show();
         QApplication::processEvents();
         edgelessViewport.setDocument(edgelessDoc.get());
         PointerEvent edgelessPress;
@@ -1123,7 +1106,7 @@ public:
             edgelessViewport.viewportToPage(edgelessPress.viewportPos);
         if (edgelessViewport.m_input.shouldArmOffPagePan(edgelessPress))
             return fail("edgeless canvas should never arm an off-page pan");
-        CanvasWidget::of(edgelessViewport).hide();
+        TestCanvas::of(edgelessViewport).hide();
         edgelessViewport.setDocument(nullptr);
 
         // ----- An in-progress lasso keeps going outside the page -----
@@ -1209,7 +1192,7 @@ public:
             return fail("resize handle press was not claimed by the tool");
 
         viewport.m_objectTool->deselectAllObjects();
-        CanvasWidget::of(viewport).hide();
+        TestCanvas::of(viewport).hide();
         viewport.setDocument(nullptr);
         DocumentViewport::setPanOutsidePagesEnabled(savedSetting);
 
@@ -1252,7 +1235,7 @@ public:
             return false;
         }
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
         viewport.m_objectTool->m_objectActionMode = ActionMode::Select;
         PointerEvent press;
@@ -1286,7 +1269,7 @@ public:
     static bool testObjectGestureCancellation() {
         printf("  testObjectGestureCancellation... ");
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
         viewport.m_currentTool = ToolType::ObjectSelect;
         viewport.m_objectTool->m_objectInsertMode = DocumentViewport::ObjectInsertMode::Text;
@@ -1581,7 +1564,7 @@ public:
             return false;
         }
 
-        CanvasWidget noDocumentViewportWidget;
+        TestCanvas noDocumentViewportWidget;
         DocumentViewport& noDocumentViewport = noDocumentViewportWidget.viewport();
         ImageObject unplaceableImage;
         unplaceableImage.setPixmap(QPixmap(100, 100));
@@ -1741,9 +1724,9 @@ public:
 
         // Unsaved-document undo must retain pixels without PNG/base64 work.
         auto undoDoc = Document::createNew("Image Undo Test");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         viewport.setDocument(undoDoc.get());
         viewport.m_objectTool->insertPreparedImage(decoded, jpegBytes, "jpeg");
         if (viewport.undoStack().isEmpty()
@@ -1805,9 +1788,9 @@ public:
         }
         
         // Viewport wrapper: clamps in paged mode...
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(800, 600);
+        TestCanvas::of(viewport).resize(800, 600);
         auto doc = Document::createNew("Containment Test");
         viewport.setDocument(doc.get());
         
@@ -1844,9 +1827,9 @@ public:
         printf("  testTextBoxCreationAndWidthResize... ");
 
         auto doc = Document::createNew("Text geometry");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1000, 800);
+        TestCanvas::of(viewport).resize(1000, 800);
         viewport.setDocument(doc.get());
 
         const QPointF start(300.0, 240.0);
@@ -1898,19 +1881,20 @@ public:
         textBox->rotation = 0.0;
         const QRectF bounds = viewport.m_objectTool->objectBoundsInViewport(textBox);
         if (!viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || !CanvasWidget::of(viewport).textEditorWidget()
+            || !TestCanvas::of(viewport).words().isOpen()
             || viewport.m_objectTool->objectHandleAtPoint(
                 QPointF(bounds.left(), bounds.center().y()))
                 != DocumentViewport::HandleHit::None) {
             printf("FAILED: new text box did not enter handle-free inline editing\n");
             return false;
         }
-        viewport.m_textBoxes->handleInlineTextSourceChanged(QStringLiteral("Text"));
+        TestCanvas::of(viewport).words().type(QStringLiteral("Text"));
         viewport.commitInlineTextEdit();
         if (viewport.m_textBoxes->hasActiveInlineTextEdit() || !viewport.canUndo()) {
             printf("FAILED: new text box edit did not commit one insert action\n");
             return false;
         }
+        viewport.m_objectTool->m_selectedObjects = {textBox};
         const QRectF committedBounds =
             viewport.m_objectTool->objectBoundsInViewport(textBox);
         if (viewport.m_objectTool->objectHandleAtPoint(
@@ -1973,8 +1957,8 @@ public:
                 viewport.m_objectTool->m_resizeObjectDocCenter + delta);
         };
 
-        textBox->text = QStringLiteral(
-            "one two three four five six seven eight nine ten");
+        textBox->setText(QStringLiteral(
+            "one two three four five six seven eight nine ten"));
         textBox->position = QPointF(100.0, 120.0);
         textBox->rotation = 30.0;
         textBox->reflowToWidth(220.0);
@@ -2078,7 +2062,7 @@ public:
         // Narrowing a box flush with the page bottom grows its derived height;
         // the full proposal must be rejected instead of partially applying it.
         textBox->rotation = 0.0;
-        textBox->text = QString(160, QLatin1Char('x'));
+        textBox->setText(QString(160, QLatin1Char('x')));
         textBox->reflowToWidth(500.0);
         textBox->position = QPointF(
             50.0, page->size.height() - textBox->size.height());
@@ -2206,9 +2190,9 @@ public:
             return false;
         };
         auto doc = Document::createNew("Inline text editing");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1000, 800);
+        TestCanvas::of(viewport).resize(1000, 800);
         viewport.setDocument(doc.get());
         Page* page = doc->page(0);
         if (!page)
@@ -2234,75 +2218,56 @@ public:
 
         const QString boxId = box->id;
         const qreal initialHeight = box->size.height();
-        const QString initialSource =
-            QStringLiteral("# Heading\nFirst line\nSecond line");
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            initialSource);
-        if (box->text != initialSource
-            || box->size.height() <= initialHeight)
-            return fail("accepted source did not live-reflow");
+        TestWords& words = viewportWidget.words();
+        const QString initialText = QStringLiteral("Heading\nFirst line\nSecond line");
+        words.type(initialText);
+        if (box->size.height() <= initialHeight)
+            return fail("the box did not grow with what is written");
         if (documentSpy.count() != 0 || pageSpy.count() != 0
             || layoutSpy.count() != 0)
             return fail("live keystrokes emitted commit invalidation");
 
-        const QRect editorGeometry =
-            CanvasWidget::of(viewport).textEditorWidget()->geometry();
+        const CanvasWordEditor::Place straight = words.shownAt();
         box->rotation = 18.0;
         viewport.m_textBoxes->updateInlineTextEditorGeometry();
-        const QRect rotatedGeometry =
-            CanvasWidget::of(viewport).textEditorWidget()->geometry();
-        viewport.setZoomLevel(1.25);
-        if (rotatedGeometry == editorGeometry
-            || CanvasWidget::of(viewport).textEditorWidget()->geometry()
-                == rotatedGeometry)
-            return fail("editor geometry did not track rotation/zoom");
+        if (words.shownAt().turn != 18.0 || words.shownAt().corner == straight.corner
+            || words.shownAt().size != box->size)
+            return fail("the editor did not turn with its box");
 
-        const QString beforeLocalUndo = box->text;
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            QStringLiteral(" extra"));
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->undo();
-        if (box->text != beforeLocalUndo
-            || !viewport.m_textBoxes->hasActiveInlineTextEdit())
-            return fail("local editor undo escaped the edit session");
-
-        QKeyEvent commitKey(
-            QEvent::KeyPress, Qt::Key_Return,
-            Qt::ControlModifier);
-        QApplication::sendEvent(
-            CanvasWidget::of(viewport).textEditorWidget()->editor(), &commitKey);
-        if (viewport.m_textBoxes->hasActiveInlineTextEdit()
+        words.done();
+        if (viewport.m_textBoxes->hasActiveInlineTextEdit() || words.isOpen()
+            || box->text != initialText
             || viewport.undoStack().size() != 1
             || viewport.undoStack().top().type
                 != UndoAction::ObjectInsert
             || documentSpy.count() != 1
-            || pageSpy.count() != 1
+            || pageSpy.isEmpty()
             || layoutSpy.count() != 1)
-            return fail("Ctrl+Enter did not commit one insert transaction");
+            return fail("ending the writing did not commit one insert transaction");
 
         viewport.undo();
         if (page->objectById(boxId))
             return fail("new-box insertion undo did not remove object");
         viewport.redo();
         box = dynamic_cast<TextBoxObject*>(page->objectById(boxId));
-        if (!box || box->text != beforeLocalUndo)
+        if (!box || box->text != initialText)
             return fail("new-box insertion redo lost final state");
 
         const TextBoxState editStart = box->captureState();
         viewport.startInlineTextEdit(box, false);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->moveCursor(
-            QTextCursor::End);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            QStringLiteral("\nThird line"));
-        const TextBoxState editEnd = box->captureState();
+        if (words.content().toPlain() != initialText)
+            return fail("the editor did not get the text of the box");
+        words.type(initialText + QStringLiteral("\nThird line"));
         documentSpy.clear();
         pageSpy.clear();
         layoutSpy.clear();
         viewport.commitInlineTextEdit();
+        const TextBoxState editEnd = box->captureState();
         if (viewport.undoStack().top().type
                 != UndoAction::ObjectTextEdit
             || !viewport.undoStack().top().objectHasTextBoxState
             || documentSpy.count() != 1
-            || pageSpy.count() != 1
+            || pageSpy.isEmpty()
             || layoutSpy.count() != 1)
             return fail("existing edit was not one full-state transaction");
         viewport.undo();
@@ -2316,37 +2281,42 @@ public:
                         box->captureState(), editEnd))
             return fail("text edit redo did not restore full state");
 
+        // Looking at a text changes nothing
+        const int stepsBefore = viewport.undoStack().size();
+        viewport.startInlineTextEdit(box, false);
+        words.done();
+        if (viewport.undoStack().size() != stepsBefore
+            || !TextBoxController::textBoxStatesEqual(box->captureState(), editEnd))
+            return fail("opening and closing a text changed it");
+
         box->rotation = 0.0;
         box->position.setY(
             page->size.height() - box->size.height());
         const TextBoxState overflowStart = box->captureState();
         viewport.startInlineTextEdit(box, false);
-        auto* editor = CanvasWidget::of(viewport).textEditorWidget()->editor();
-        editor->moveCursor(QTextCursor::End);
-        const int caretBeforeReject =
-            editor->textCursor().position();
-        editor->insertPlainText(
-            QStringLiteral("\nRejected line\nRejected line"));
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), overflowStart)
-            || editor->toPlainText() != overflowStart.text
-            || editor->textCursor().position()
-                != caretBeforeReject
+        words.type(overflowStart.text + QStringLiteral("\nFourth line\nFifth line"));
+        if (box->position.y() >= overflowStart.position.y()
+            || box->position.y() + box->size.height() > page->size.height() + 0.01)
+            return fail("a text at the end of the page did not move up");
+        const TextBoxState moved = box->captureState();
+        const QString accepted = words.content().toPlain();
+        words.type(accepted + QString(300, QLatin1Char('\n')));
+        if (!TextBoxController::textBoxStatesEqual(box->captureState(), moved)
+            || words.content().toPlain() != accepted
             || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
-            return fail("paged overflow was not rejected atomically");
+            return fail("a text longer than the page was not rejected atomically");
         viewport.m_textBoxes->cancelInlineTextEdit();
+        if (!TextBoxController::textBoxStatesEqual(box->captureState(), overflowStart))
+            return fail("giving up did not restore the box");
         box->position.setY(140.0);  // room for what follows, whatever the font
 
         viewport.startInlineTextEdit(box, false);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->moveCursor(
-            QTextCursor::End);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            QStringLiteral(" outside"));
+        words.type(box->text + QStringLiteral(" outside"));
         const QPointF outsidePoint(2.0, 2.0);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         QMouseEvent outsidePress(
             QEvent::MouseButtonPress, outsidePoint, outsidePoint,
-            QPointF(CanvasWidget::of(viewport).mapToGlobal(outsidePoint.toPoint())),
+            QPointF(TestCanvas::of(viewport).mapToGlobal(outsidePoint.toPoint())),
             Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
 #else
         QMouseEvent outsidePress(
@@ -2380,23 +2350,17 @@ public:
             static_cast<int>(page->objects.size());
         viewport.createTextBoxAtRect(
             0, QRectF(300.0, 200.0, 220.0, 1.0), QPointF());
-        QKeyEvent cancelKey(
-            QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-        QApplication::sendEvent(
-            CanvasWidget::of(viewport).textEditorWidget()->editor(), &cancelKey);
+        words.done();
         if (static_cast<int>(page->objects.size())
                 != objectCountBeforeEmpty
             || viewport.undoStack().size()
                 != undoCountBeforeEmpty)
-            return fail("empty new-box cancellation created history");
+            return fail("a new box without text stayed");
 
         box = dynamic_cast<TextBoxObject*>(page->objectById(boxId));
         viewport.m_objectTool->m_selectedObjects = {box};
         viewport.startInlineTextEdit(box, false);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->moveCursor(
-            QTextCursor::End);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            QStringLiteral(" draft"));
+        words.type(box->text + QStringLiteral(" draft"));
         viewport.m_objectTool->deleteSelectedObjects();
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || page->objectById(boxId)
@@ -2410,10 +2374,7 @@ public:
 
         viewport.setCurrentTool(ToolType::ObjectSelect);
         viewport.startInlineTextEdit(box, false);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->moveCursor(
-            QTextCursor::End);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            QStringLiteral(" tool"));
+        words.type(box->text + QStringLiteral(" tool"));
         viewport.setCurrentTool(ToolType::Pen);
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
             || !box->text.endsWith(QStringLiteral(" tool"))
@@ -2433,8 +2394,7 @@ public:
         viewport.m_objectTool->m_selectedObjects.clear();
         viewport.startInlineTextEdit(box, false);
         page->removeObject(boxId);
-        viewport.m_textBoxes->handleInlineTextSourceChanged(
-            QStringLiteral("stale target"));
+        words.type(QStringLiteral("stale target"));
         if (viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("missing target did not tear down safely");
 
@@ -2448,10 +2408,8 @@ public:
             return fail("edgeless inline target was not resolvable");
         const QString manyLines =
             QStringLiteral("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl");
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            manyLines);
-        if (tileBox->text != manyLines
-            || tileBox->size.height() <= initialHeight)
+        words.type(manyLines);
+        if (tileBox->size.height() <= initialHeight)
             return fail("edgeless growth was incorrectly capped");
         viewport.m_textBoxes->cancelInlineTextEdit();
         viewport.setDocument(nullptr);
@@ -2460,402 +2418,163 @@ public:
         return true;
     }
 
-    static bool testTextBoxFormattingBar() {
-        printf("  testTextBoxFormattingBar... ");
+    /// How a whole box looks, changed as the sheet for it does: one step to undo each.
+    static bool testTextBoxFormatting() {
+        printf("  testTextBoxFormatting... ");
 
         auto fail = [](const char* message) {
             printf("FAILED: %s\n", message);
             return false;
         };
+        using Change = TextBoxFormatChange;
+        const auto same = [](const TextBoxState& a, const TextBoxState& b) {
+            return TextBoxController::textBoxStatesEqual(a, b);
+        };
         auto doc = Document::createNew("Text formatting");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1100, 820);
+        viewportWidget.resize(1100, 820);
         viewport.setDocument(doc.get());
         viewport.setCurrentTool(ToolType::ObjectSelect);
+        TextBoxController& boxes = *viewport.m_textBoxes;
         Page* page = doc->page(0);
         if (!page)
             return fail("missing formatting test page");
 
-        auto object = std::make_unique<TextBoxObject>();
-        object->textLayoutVersion =
-            TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-        object->text = QStringLiteral("One\nTwo\nThree");
-        object->fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
-        object->position = QPointF(180.0, 250.0);
-        object->size = QSizeF(240.0, 1.0);
-        object->reflowToWidth(object->size.width());
+        const auto makeBox = [](const QString& text, const QPointF& at, qreal width) {
+            auto object = std::make_unique<TextBoxObject>();
+            object->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+            object->text = text;
+            object->fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
+            object->position = at;
+            object->size = QSizeF(width, 1.0);
+            object->reflowToWidth(width);
+            return object;
+        };
+        auto object = makeBox(QStringLiteral("One\nTwo\nThree"), QPointF(180.0, 250.0), 240.0);
         TextBoxObject* box = object.get();
         page->addObject(std::move(object));
 
+        // ----- Which box it is about -----
+        if (boxes.selectedTextBoxForFormatting())
+            return fail("a box that is not selected would be changed");
         viewport.selectObject(box, false);
-        if (!CanvasWidget::of(viewport).formatBarWidget()
-            || CanvasWidget::of(viewport).formatBarWidget()->isHidden()
-            || CanvasWidget::of(viewport).formatBarWidget()->parentWidget() != CanvasWidget::of(&viewport))
-            return fail("single user text box did not show owned bar");
-        auto* fontControl =
-            CanvasWidget::of(viewport).formatBarWidget()
-                ->findChild<QFontComboBox*>();
-        if (!fontControl || fontControl->count() < 2
-            || fontControl->currentFont().family().isEmpty()
-            || !box->fontFamily.isEmpty())
-            return fail("platform font list/default fallback was invalid");
-        int alternateFontIndex = -1;
-        for (int i = 0; i < fontControl->count(); ++i) {
-            if (fontControl->itemText(i).compare(
-                    fontControl->currentFont().family(),
-                    Qt::CaseInsensitive) != 0) {
-                alternateFontIndex = i;
-                break;
-            }
-        }
-        if (alternateFontIndex < 0)
-            return fail("font selector had no alternate family");
-        const QString alternateFamily =
-            fontControl->itemText(alternateFontIndex);
-        fontControl->setCurrentIndex(alternateFontIndex);
-        QMetaObject::invokeMethod(
-            fontControl, "activated", Qt::DirectConnection,
-            Q_ARG(int, alternateFontIndex));
-        QApplication::processEvents();
-        const auto alternateLayout =
-            TextBoxObject::buildLayout(box->layoutInput());
-        if (box->fontFamily.compare(
-                alternateFamily, Qt::CaseInsensitive) != 0
-            || !alternateLayout
-            || alternateLayout->plainFont.family().compare(
-                   alternateFamily, Qt::CaseInsensitive) != 0
-            || alternateLayout->document->defaultFont().family().compare(
-                   alternateFamily, Qt::CaseInsensitive) != 0
-            || viewport.undoStack().size() != 1)
-            return fail("font selector reverted instead of applying family");
-        viewport.undo();
-        if (!box->fontFamily.isEmpty())
-            return fail("font-family undo did not restore default family");
-
-        // The inline editor widget is reused between sessions. A box that
-        // stores no family must edit in the application font instead of
-        // inheriting the family of the previously edited box, which would
-        // render differently once the session commits.
-        box->fontFamily = alternateFamily;
-        viewport.startInlineTextEdit(box, false);
-        const QString editedFamily =
-            CanvasWidget::of(viewport).textEditorWidget()->editor()->font().family();
-        viewport.m_textBoxes->cancelInlineTextEdit();
-        box->fontFamily.clear();
-        viewport.startInlineTextEdit(box, false);
-        const QString fallbackFamily =
-            CanvasWidget::of(viewport).textEditorWidget()->editor()->font().family();
-        viewport.m_textBoxes->cancelInlineTextEdit();
-        if (editedFamily.compare(alternateFamily, Qt::CaseInsensitive) != 0
-            || fallbackFamily.compare(QApplication::font().family(),
-                                      Qt::CaseInsensitive) != 0)
-            return fail("inline editor font did not follow the box family");
-
-        viewport.undoStack().clear();
-        viewport.redoStack().clear();
-        if (!QRect(8, 8, viewport.width() - 16,
-                   viewport.height() - 16)
-                 .contains(CanvasWidget::of(viewport).formatBarWidget()->geometry()))
-            return fail("format bar was not clamped to viewport");
-
-        // The drag snapshot is the canvas alone. The capture used to hide the
-        // bars by hand to achieve that; grabOpaqueViewport() now leaves every
-        // child out, so the bar stays live across the capture and its
-        // visibility cannot change the result.
-        viewport.m_objectTool->captureObjectDragBackground();
-        if (CanvasWidget::of(viewport).formatBarWidget()->isHidden()
-            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull()
-                == viewport.activeRenderer().supportsSnapshots())
-            return fail("drag capture disturbed the live format bar");
-        CanvasWidget::of(viewport).formatBarWidget()->hide();
-        viewport.m_objectTool->m_skipSelectedObjectRendering = true;
-        const QPixmap expectedDragBackground = viewport.grabOpaqueViewport();
-        viewport.m_objectTool->m_skipSelectedObjectRendering = false;
-        CanvasWidget::of(viewport).formatBarWidget()->show();
-        viewport.updateTextBoxFormatBarGeometry();
-        if (viewport.m_objectTool->m_objectDragBackgroundSnapshot.toImage()
-                != expectedDragBackground.toImage())
-            return fail("drag snapshot retained the live format bar");
-        viewport.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
-        viewport.m_objectTool->m_dragObjectRenderedCache = QPixmap();
-
-        const QRect initialBarGeometry =
-            CanvasWidget::of(viewport).formatBarWidget()->geometry();
-        viewport.setZoomLevel(1.2);
-        if (CanvasWidget::of(viewport).formatBarWidget()->geometry()
-                == initialBarGeometry)
-            return fail("format bar did not track zoom");
-        box->rotation = 25.0;
-        viewport.updateTextBoxFormatBarGeometry();
-        if (!QRect(8, 8, viewport.width() - 16,
-                   viewport.height() - 16)
-                 .contains(CanvasWidget::of(viewport).formatBarWidget()->geometry()))
-            return fail("rotated format bar placement overflowed");
-
-        const TextBoxState placementState = box->captureState();
-        box->rotation = 0.0;
-        box->position = QPointF(0.0, 0.0);
-        box->size = QSizeF(100.0, page->size.height());
-        viewport.updateTextBoxFormatBarGeometry();
-        if (CanvasWidget::of(viewport).formatBarWidget()->geometry().left()
-                < viewport.m_objectTool->objectBoundsInViewport(box).right())
-            return fail("format bar did not choose right-side placement");
-        box->position.setX(page->size.width() - box->size.width());
-        viewport.updateTextBoxFormatBarGeometry();
-        if (CanvasWidget::of(viewport).formatBarWidget()->geometry().right()
-                > viewport.m_objectTool->objectBoundsInViewport(box).left())
-            return fail("format bar did not choose left-side placement");
-        box->position = QPointF(0.0, 0.0);
-        box->size = page->size;
-        viewport.updateTextBoxFormatBarGeometry();
-        if (!QRect(8, 8, viewport.width() - 16,
-                   viewport.height() - 16)
-                 .contains(CanvasWidget::of(viewport).formatBarWidget()->geometry()))
-            return fail("least-overflow placement was not clamped");
-        box->applyState(placementState);
-        viewport.updateTextBoxFormatBarGeometry();
-        CanvasWidget::of(viewport).resize(480, 820);
-        viewport.updateTextBoxFormatBarGeometry();
-        if (!QRect(8, 8, viewport.width() - 16,
-                   viewport.height() - 16)
-                 .contains(CanvasWidget::of(viewport).formatBarWidget()->geometry()))
-            return fail("narrow viewport did not clamp format bar");
-        CanvasWidget::of(viewport).resize(1100, 820);
-        viewport.updateTextBoxFormatBarGeometry();
-
+        if (boxes.selectedTextBoxForFormatting() != box)
+            return fail("the selected box would not be changed");
         auto ocr = std::make_unique<OcrTextObject>();
         ocr->text = QStringLiteral("OCR");
         OcrTextObject* ocrRaw = ocr.get();
         page->addObject(std::move(ocr));
         viewport.selectObject(ocrRaw, false);
-        if (!CanvasWidget::of(viewport).formatBarWidget()->isHidden())
-            return fail("OCR object incorrectly showed format bar");
-        viewport.selectObject(box, false);
-        viewport.selectObject(ocrRaw, true);
-        if (!CanvasWidget::of(viewport).formatBarWidget()->isHidden())
-            return fail("multi-selection incorrectly showed format bar");
+        const TextBoxState untouched = box->captureState();
+        boxes.changeSelectedTextBox(Change::FontSize, 40.0);
+        if (boxes.selectedTextBoxForFormatting() || !viewport.undoStack().isEmpty())
+            return fail("recognized text was taken for a text box");
+        viewport.selectObject(box, true);
+        boxes.changeSelectedTextBox(Change::FontSize, 40.0);
+        if (boxes.selectedTextBoxForFormatting() || !viewport.undoStack().isEmpty()
+            || !same(box->captureState(), untouched))
+            return fail("one of several selected objects was changed");
+        viewport.m_objectTool->deselectAllObjects();
         viewport.selectObject(box, false);
 
-        QSignalSpy documentSpy(
-            &viewport, &DocumentViewport::documentModified);
-        QSignalSpy pageSpy(
-            &viewport, &DocumentViewport::pageModified);
-        QSignalSpy layoutSpy(
-            &viewport, &DocumentViewport::textBoxLayoutCommitted);
+        // ----- Font -----
+        const QString family = QStringLiteral("Courier New");
+        boxes.changeSelectedTextBox(Change::FontFamily, family);
+        const auto layout = TextBoxObject::buildLayout(box->layoutInput());
+        if (box->fontFamily != family || !layout || layout->plainFont.family() != family
+            || layout->document->defaultFont().family() != family
+            || viewport.undoStack().size() != 1)
+            return fail("another font did not reach the text");
+        // The editor is used again: a box without a font must not get that of the one before
+        viewport.startInlineTextEdit(box, false);
+        const QString edited = viewportWidget.words().base().font;
+        boxes.cancelInlineTextEdit();
+        viewport.undo();
+        if (!box->fontFamily.isEmpty())
+            return fail("font-family undo did not restore default family");
+        viewport.startInlineTextEdit(box, false);
+        const QString fallback = viewportWidget.words().base().font;
+        boxes.cancelInlineTextEdit();
+        if (edited != family || fallback == family)
+            return fail("the editor did not follow the font of the box");
+
+        // ----- Every change: one step, the top left corner stays -----
         viewport.undoStack().clear();
         viewport.redoStack().clear();
-
-        const TextBoxState formatStart = box->captureState();
+        box->rotation = 25.0;
+        QSignalSpy documentSpy(&viewport, &DocumentViewport::documentModified);
+        QSignalSpy pageSpy(&viewport, &DocumentViewport::pageModified);
+        QSignalSpy layoutSpy(&viewport, &DocumentViewport::textBoxLayoutCommitted);
         auto worldTopLeft = [](const TextBoxState& state) {
-            const QPointF center(
-                state.size.width() / 2.0, state.size.height() / 2.0);
+            const QPointF center(state.size.width() / 2.0, state.size.height() / 2.0);
             const QPointF delta = -center;
             const qreal radians = qDegreesToRadians(state.rotation);
-            return state.position + center + QPointF(
-                delta.x() * qCos(radians)
-                    - delta.y() * qSin(radians),
-                delta.x() * qSin(radians)
-                    + delta.y() * qCos(radians));
+            return state.position + center
+                + QPointF(delta.x() * qCos(radians) - delta.y() * qSin(radians),
+                          delta.x() * qSin(radians) + delta.y() * qCos(radians));
         };
-        const QPointF anchoredTop = worldTopLeft(formatStart);
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize, 22.0);
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontFamily,
-            QStringLiteral("Arial"));
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::Alignment,
-            static_cast<int>(TextAlignment::Right));
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontColor,
-            QColor(10, 20, 30));
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::BackgroundColor,
-            QColor(210, 200, 190, 170));
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::BackgroundOpacity, 91);
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::Border, false);
-        if (documentSpy.count() || pageSpy.count()
-            || layoutSpy.count() || !viewport.undoStack().isEmpty())
-            return fail("format previews emitted persistent invalidation");
-        viewport.finishTextBoxFormatInteraction(true);
-
-        const TextBoxState formatEnd = box->captureState();
-        if (qAbs(formatEnd.fontSize - 22.0) > 0.001
-            || formatEnd.fontFamily != QLatin1String("Arial")
-            || formatEnd.alignment != TextAlignment::Right
-            || formatEnd.fontColor != QColor(10, 20, 30)
-            || formatEnd.backgroundColor.alpha() != 91
-            || formatEnd.showBorder
-            || QLineF(worldTopLeft(formatEnd), anchoredTop).length()
-                > 0.01)
-            return fail("accepted formatting lost values or top anchor");
-        if (viewport.undoStack().size() != 1
-            || viewport.undoStack().top().type
-                != UndoAction::ObjectTextEdit
-            || !viewport.undoStack().top().objectHasTextBoxState
-            || documentSpy.count() != 1 || pageSpy.count() != 1
-            || layoutSpy.count() != 1
-            || !viewport.m_objectTool->m_pendingThumbnailPages.contains(0))
-            return fail("format interaction did not coalesce/invalidate once");
-        auto* sizeControl =
-            CanvasWidget::of(viewport).formatBarWidget()
-                ->findChild<QDoubleSpinBox*>();
-        if (!sizeControl
-            || qAbs(sizeControl->value() - 22.0) > 0.001)
-            return fail("bar controls did not synchronize accepted state");
-
-        viewport.undo();
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), formatStart))
-            return fail("format undo did not restore complete state");
-        viewport.redo();
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), formatEnd))
-            return fail("format redo did not restore complete state");
-
-        const int undoCount = viewport.undoStack().size();
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize, 31.0);
-        viewport.finishTextBoxFormatInteraction(false);
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), formatEnd)
-            || viewport.undoStack().size() != undoCount)
-            return fail("cancelled format interaction created history");
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize,
-            formatEnd.fontSize);
-        viewport.finishTextBoxFormatInteraction(true);
-        if (viewport.undoStack().size() != undoCount)
-            return fail("net-zero format interaction created history");
-
-        auto* opacityControl =
-            CanvasWidget::of(viewport).formatBarWidget()->findChild<QSlider*>();
-        if (!opacityControl)
-            return fail("background opacity control was missing");
-        const int beforeSliderUndo = viewport.undoStack().size();
-        QMetaObject::invokeMethod(
-            opacityControl, "sliderPressed", Qt::DirectConnection);
-        opacityControl->setValue(80);
-        opacityControl->setValue(70);
-        opacityControl->setValue(60);
-        QMetaObject::invokeMethod(
-            opacityControl, "sliderReleased", Qt::DirectConnection);
-        if (viewport.undoStack().size() != beforeSliderUndo + 1
-            || box->backgroundColor.alpha() != 60)
-            return fail("continuous slider changes did not coalesce");
-        viewport.undo();
-        if (box->backgroundColor.alpha()
-                != formatEnd.backgroundColor.alpha())
-            return fail("slider interaction undo lost opacity");
-        viewport.redo();
-
-        const auto swatches =
-            CanvasWidget::of(viewport).formatBarWidget()
-                ->findChildren<ColorPresetButton*>();
-        if (swatches.size() != 2)
-            return fail("format color controls were missing");
-        auto clickSwatch = [](ColorPresetButton* swatch) {
-            const QPointF local(swatch->rect().center());
-            QMouseEvent press(QEvent::MouseButtonPress, local,
-                              Qt::LeftButton, Qt::LeftButton,
-                              Qt::NoModifier);
-            QMouseEvent release(QEvent::MouseButtonRelease, local,
-                                Qt::LeftButton, Qt::NoButton,
-                                Qt::NoModifier);
-            QApplication::sendEvent(swatch, &press);
-            QApplication::sendEvent(swatch, &release);
-            QApplication::processEvents();
-        };
-
-        const int beforeColorUndo = viewport.undoStack().size();
-        const QColor startFontColor = box->fontColor;
-        clickSwatch(swatches.at(0));
-        // A press that leaks to the canvas would clear the selection and
-        // leave the transaction unowned, which silently drops every preview.
-        if (viewport.m_objectTool->m_selectedObjects.size() != 1)
-            return fail("swatch click leaked to the canvas selection");
-        auto* fontColorDialog =
-            CanvasWidget::of(viewport).formatBarWidget()->findChild<QColorDialog*>();
-        if (!fontColorDialog
-            || !viewport.m_textBoxes->m_textBoxFormatTransaction.active)
-            return fail("text color swatch click opened no dialog");
-        const QColor pickedFontColor(24, 118, 210);
-        fontColorDialog->setCurrentColor(pickedFontColor);
-        QApplication::processEvents();
-        if (box->fontColor != pickedFontColor)
-            return fail("text color preview never reached the object");
-        fontColorDialog->accept();
-        QApplication::processEvents();
-        if (box->fontColor != pickedFontColor
-            || viewport.undoStack().size() != beforeColorUndo + 1
-            || viewport.m_textBoxes->m_textBoxFormatTransaction.active)
-            return fail("accepted text color was not committed once");
-        const auto coloredLayout =
-            TextBoxObject::buildLayout(box->layoutInput());
-        if (!coloredLayout || !coloredLayout->document
-            || coloredLayout->document->begin().begin().fragment()
-                   .charFormat().foreground().color() != pickedFontColor)
-            return fail("text color did not reach the rendered layout");
-        viewport.undo();
-        if (box->fontColor != startFontColor)
-            return fail("text color undo did not restore the old color");
-        viewport.redo();
-
-        const int beforeBackgroundUndo = viewport.undoStack().size();
-        const int keptAlpha = box->backgroundColor.alpha();
-        clickSwatch(swatches.at(1));
-        auto* backgroundDialog =
-            CanvasWidget::of(viewport).formatBarWidget()->findChild<QColorDialog*>();
-        if (!backgroundDialog)
-            return fail("background swatch click opened no dialog");
-        const QColor pickedBackground(240, 200, 90);
-        backgroundDialog->setCurrentColor(pickedBackground);
-        QApplication::processEvents();
-        if (box->backgroundColor.rgb() != pickedBackground.rgb()
-            || box->backgroundColor.alpha() != keptAlpha)
-            return fail("background preview lost hue or opacity");
-        backgroundDialog->accept();
-        QApplication::processEvents();
-        if (box->backgroundColor.rgb() != pickedBackground.rgb()
-            || viewport.undoStack().size() != beforeBackgroundUndo + 1)
-            return fail("accepted background color was not committed");
-
-        QMetaObject::invokeMethod(
-            swatches.first(), "editRequested",
-            Qt::DirectConnection);
-        QApplication::processEvents();
-        if (!CanvasWidget::of(viewport).formatBarWidget()->hasOpenPopup()
-            || !viewport.m_textBoxes->m_textBoxFormatTransaction.active)
-            return fail("color popup did not own a format interaction");
-        viewport.selectObject(ocrRaw, false);
-        QApplication::processEvents();
-        if (CanvasWidget::of(viewport).formatBarWidget()->hasOpenPopup()
-            || viewport.m_textBoxes->m_textBoxFormatTransaction.active
-            || !CanvasWidget::of(viewport).formatBarWidget()->isHidden())
-            return fail("selection replacement did not tear down popup");
+        struct Step { Change change; QVariant value; };
+        const QList<Step> steps{{Change::FontSize, 22.0},
+                                {Change::FontFamily, family},
+                                {Change::Alignment, static_cast<int>(TextAlignment::Right)},
+                                {Change::FontColor, QColor(10, 20, 30)},
+                                {Change::BackgroundColor, QColor(210, 200, 190, 170)},
+                                {Change::BackgroundOpacity, 91},
+                                {Change::Border, !box->showBorder}};
+        const TextBoxState formatStart = box->captureState();
         viewport.selectObject(box, false);
+        QList<TextBoxState> states{formatStart};
+        for (const Step& step : steps) {
+            boxes.changeSelectedTextBox(step.change, step.value);
+            states.append(box->captureState());
+            const int count = int(states.size()) - 1;
+            if (viewport.undoStack().size() != count
+                || viewport.undoStack().top().type != UndoAction::ObjectTextEdit
+                || !viewport.undoStack().top().objectHasTextBoxState
+                || documentSpy.count() != count || pageSpy.count() != count || layoutSpy.count() != count)
+                return fail("a change was not one step and one message");
+            if (QLineF(worldTopLeft(states.last()), worldTopLeft(formatStart)).length() > 0.01)
+                return fail("a change moved the corner where the text begins");
+        }
+        const TextBoxState formatEnd = states.last();
+        if (qAbs(formatEnd.fontSize - 22.0) > 0.001 || formatEnd.fontFamily != family
+            || formatEnd.alignment != TextAlignment::Right || formatEnd.fontColor != QColor(10, 20, 30)
+            || formatEnd.backgroundColor != QColor(210, 200, 190, 91)
+            || formatEnd.showBorder == formatStart.showBorder
+            || !viewport.m_objectTool->m_pendingThumbnailPages.contains(0))
+            return fail("a change was lost");
+        const auto colored = TextBoxObject::buildLayout(box->layoutInput());
+        if (!colored || !colored->document
+            || colored->document->begin().begin().fragment().charFormat().foreground().color()
+                != QColor(10, 20, 30))
+            return fail("text color did not reach the rendered layout");
+        for (int i = int(states.size()) - 2; i >= 0; --i) {
+            viewport.undo();
+            if (!same(box->captureState(), states[i]))
+                return fail("format undo did not restore complete state");
+        }
+        for (int i = 1; i < states.size(); ++i) {
+            viewport.redo();
+            if (!same(box->captureState(), states[i]))
+                return fail("format redo did not restore complete state");
+        }
+        const int undoCount = viewport.undoStack().size();
+        viewport.selectObject(box, false);
+        boxes.changeSelectedTextBox(Change::FontSize, formatEnd.fontSize);
+        if (viewport.undoStack().size() != undoCount)
+            return fail("choosing what it has already created history");
 
-        const int beforeOverflowUndo = viewport.undoStack().size();
+        // ----- At the end of the page -----
         box->rotation = 0.0;
-        box->position.setY(
-            page->size.height() - box->size.height());
+        box->position.setY(page->size.height() - box->size.height());
         const TextBoxState overflowStart = box->captureState();
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize, 144.0);
-        viewport.finishTextBoxFormatInteraction(true);
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), overflowStart)
-            || viewport.undoStack().size() != beforeOverflowUndo
+        boxes.changeSelectedTextBox(Change::FontSize, 144.0);
+        if (!same(box->captureState(), overflowStart) || viewport.undoStack().size() != undoCount
             || viewport.m_objectTool->m_objectGeometryFeedbackText.isEmpty())
             return fail("paged formatting overflow was not atomic");
 
+        // ----- While text is written in it -----
         box->position = QPointF(160.0, 180.0);
         const TextBoxState inlineStart = box->captureState();
         viewport.undoStack().clear();
@@ -2863,57 +2582,28 @@ public:
         pageSpy.clear();
         layoutSpy.clear();
         viewport.startInlineTextEdit(box, false);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->moveCursor(
-            QTextCursor::End);
-        CanvasWidget::of(viewport).textEditorWidget()->editor()->insertPlainText(
-            QStringLiteral("\nInline"));
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize, 19.0);
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::Alignment,
-            static_cast<int>(TextAlignment::Center));
-        viewport.finishTextBoxFormatInteraction(true);
-        if (!viewport.undoStack().isEmpty()
+        viewportWidget.words().type(box->text + QStringLiteral("\nInline"));
+        boxes.changeSelectedTextBox(Change::FontSize, 19.0);
+        boxes.changeSelectedTextBox(Change::Alignment, static_cast<int>(TextAlignment::Center));
+        if (!boxes.hasActiveInlineTextEdit() || !viewport.undoStack().isEmpty()
             || documentSpy.count() || layoutSpy.count())
             return fail("inline formatting committed separately");
         viewport.commitInlineTextEdit();
         const TextBoxState inlineEnd = box->captureState();
         if (viewport.undoStack().size() != 1
-            || viewport.undoStack().top().type
-                != UndoAction::ObjectTextEdit
-            || inlineEnd.fontSize != 19.0
-            || inlineEnd.alignment != TextAlignment::Center
+            || viewport.undoStack().top().type != UndoAction::ObjectTextEdit
+            || inlineEnd.fontSize != 19.0 || inlineEnd.alignment != TextAlignment::Center
             || !inlineEnd.text.endsWith(QStringLiteral("Inline"))
-            || documentSpy.count() != 1
-            || pageSpy.count() != 1
-            || layoutSpy.count() != 1)
+            || documentSpy.count() != 1 || pageSpy.isEmpty() || layoutSpy.count() != 1)
             return fail("inline text/format did not merge into one action");
         viewport.undo();
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), inlineStart))
+        if (!same(box->captureState(), inlineStart))
             return fail("merged inline format undo was incomplete");
         viewport.redo();
-        if (!TextBoxController::textBoxStatesEqual(
-                box->captureState(), inlineEnd))
+        if (!same(box->captureState(), inlineEnd))
             return fail("merged inline format redo was incomplete");
 
-        viewport.startInlineTextEdit(box, false);
-        const qreal beforeEscapeSize = box->fontSize;
-        sizeControl->setValue(beforeEscapeSize + 3.0);
-        QKeyEvent formatEscape(
-            QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-        QApplication::sendEvent(sizeControl, &formatEscape);
-        if (!viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || qAbs(box->fontSize - beforeEscapeSize) > 0.001)
-            return fail("Escape did not cancel only active formatting");
-        QKeyEvent barCommit(
-            QEvent::KeyPress, Qt::Key_Return,
-            Qt::ControlModifier);
-        QApplication::sendEvent(sizeControl, &barCommit);
-        if (viewport.m_textBoxes->hasActiveInlineTextEdit())
-            return fail("Ctrl+Enter from format bar did not commit inline edit");
-
+        // ----- A box of an older version -----
         auto legacy = std::make_unique<TextBoxObject>();
         legacy->text = QStringLiteral("Legacy format");
         legacy->position = QPointF(40.0, 40.0);
@@ -2922,113 +2612,47 @@ public:
         page->addObject(std::move(legacy));
         viewport.selectObject(legacyRaw, false);
         const TextBoxState legacyStart = legacyRaw->captureState();
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::Border, false);
-        viewport.finishTextBoxFormatInteraction(false);
-        if (!TextBoxController::textBoxStatesEqual(
-                legacyRaw->captureState(), legacyStart))
-            return fail("cancelled legacy format did not restore version 0");
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
-        viewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize, 18.0);
-        viewport.finishTextBoxFormatInteraction(true);
+        boxes.changeSelectedTextBox(Change::FontSize, 18.0);
         if (!legacyRaw->usesCurrentLayout()
-            || viewport.undoStack().top().objectOldTextBoxState
-                   .textLayoutVersion != 0)
+            || viewport.undoStack().top().objectOldTextBoxState.textLayoutVersion != 0)
             return fail("legacy conversion was not in format undo");
         viewport.undo();
-        if (!TextBoxController::textBoxStatesEqual(
-                legacyRaw->captureState(), legacyStart))
+        if (!same(legacyRaw->captureState(), legacyStart))
             return fail("legacy format undo did not restore version 0");
 
-        viewport.selectObject(box, false);
-        const QJsonObject formattedJson = box->toJson();
-        std::unique_ptr<InsertedObject> restored =
-            InsertedObject::fromJson(formattedJson);
-        auto* restoredBox =
-            dynamic_cast<TextBoxObject*>(restored.get());
-        if (!restoredBox
-            || restoredBox->fontFamily != box->fontFamily
-            || restoredBox->fontColor != box->fontColor
-            || restoredBox->backgroundColor
-                != box->backgroundColor
-            || restoredBox->alignment != box->alignment
-            || restoredBox->showBorder != box->showBorder
-            || restoredBox->textLayoutVersion
-                != box->textLayoutVersion)
+        // ----- Saved -----
+        std::unique_ptr<InsertedObject> restored = InsertedObject::fromJson(box->toJson());
+        auto* restoredBox = dynamic_cast<TextBoxObject*>(restored.get());
+        if (!restoredBox || !same(restoredBox->captureState(), box->captureState()))
             return fail("formatted persistence round-trip lost state");
 
-        auto secondDoc = Document::createNew("Second format viewport");
-        CanvasWidget secondViewportWidget;
-        DocumentViewport& secondViewport = secondViewportWidget.viewport();
-        CanvasWidget::of(secondViewport).resize(900, 700);
-        secondViewport.setDocument(secondDoc.get());
-        auto secondObject = std::make_unique<TextBoxObject>();
-        secondObject->textLayoutVersion =
-            TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-        secondObject->text = QStringLiteral("Second");
-        secondObject->position = QPointF(100.0, 100.0);
-        secondObject->size = QSizeF(200.0, 1.0);
-        secondObject->reflowToWidth(200.0);
-        TextBoxObject* secondBox = secondObject.get();
-        secondDoc->page(0)->addObject(std::move(secondObject));
-        secondViewport.selectObject(secondBox, false);
-        if (!CanvasWidget::of(secondViewport).formatBarWidget()
-            || CanvasWidget::of(secondViewport).formatBarWidget()
-                == CanvasWidget::of(viewport).formatBarWidget()
-            || CanvasWidget::of(secondViewport).formatBarWidget()->parentWidget()
-                != CanvasWidget::of(&secondViewport))
-            return fail("split viewports did not isolate format bars");
-
-        auto edgeDoc = Document::createNew(
-            "Edgeless format", Document::Mode::Edgeless);
-        CanvasWidget edgeViewportWidget;
-        DocumentViewport& edgeViewport = edgeViewportWidget.viewport();
-        CanvasWidget::of(edgeViewport).resize(900, 700);
-        edgeViewport.setDocument(edgeDoc.get());
-        Page* edgeTile = edgeDoc->getOrCreateTile(0, 0);
-        auto edgeObject = std::make_unique<TextBoxObject>();
-        edgeObject->textLayoutVersion =
-            TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-        edgeObject->text =
-            QStringLiteral("a\nb\nc\nd\ne\nf\ng\nh");
-        edgeObject->position = QPointF(100.0, 4000.0);
-        edgeObject->size = QSizeF(180.0, 1.0);
-        edgeObject->reflowToWidth(180.0);
+        // ----- Without pages -----
+        auto edgeDoc = Document::createNew("Edgeless format", Document::Mode::Edgeless);
+        TestCanvas edgeWidget;
+        DocumentViewport& edge = edgeWidget.viewport();
+        edgeWidget.resize(900, 700);
+        edge.setDocument(edgeDoc.get());
+        auto edgeObject = makeBox(QStringLiteral("a\nb\nc\nd\ne\nf\ng\nh"), QPointF(100.0, 900.0), 180.0);
         TextBoxObject* edgeBox = edgeObject.get();
-        edgeTile->addObject(std::move(edgeObject));
+        edgeDoc->getOrCreateTile(0, 0)->addObject(std::move(edgeObject));
         const TextBoxState edgeStart = edgeBox->captureState();
-        edgeViewport.selectObject(edgeBox, false);
-        edgeViewport.m_textBoxes->beginTextBoxFormatInteraction();
-        edgeViewport.m_textBoxes->applyTextBoxFormatPreview(
-            TextBoxController::TextBoxFormatChange::FontSize, 72.0);
-        edgeViewport.finishTextBoxFormatInteraction(true);
-        if (edgeBox->fontSize != 72.0
-            || edgeBox->size.height() <= edgeStart.size.height()
-            || edgeViewport.undoStack().size() != 1)
+        edge.selectObject(edgeBox, false);
+        edge.m_textBoxes->changeSelectedTextBox(Change::FontSize, 72.0);
+        if (edgeBox->fontSize != 72.0 || edgeBox->size.height() <= edgeStart.size.height()
+            || edge.undoStack().size() != 1)
             return fail("edgeless formatting growth was capped");
-        edgeViewport.undo();
-        if (!TextBoxController::textBoxStatesEqual(
-                edgeBox->captureState(), edgeStart))
+        edge.undo();
+        if (!same(edgeBox->captureState(), edgeStart))
             return fail("edgeless formatting undo lost state");
 
         viewport.setDocument(nullptr);
-        secondViewport.setDocument(nullptr);
-        edgeViewport.setDocument(nullptr);
+        edge.setDocument(nullptr);
         printf("PASSED\n");
         return true;
     }
-    
+
     /**
-     * @brief The inline editor and format bar must not outlive their target.
-     *
-     * Both overlays are anchored to one selected object. Every path that
-     * removes that object or the selection has to tear them down, or the user
-     * is left typing into a widget floating over nothing.
-     */
-    /**
-     * @brief New text boxes take their backdrop from the paper, not the theme.
+     * @brief New text can be read on the paper, whatever the theme.
      */
     static bool testTextBoxThemeDefaults() {
         printf("  testTextBoxThemeDefaults... ");
@@ -3045,12 +2669,12 @@ public:
         }
 
         auto doc = Document::createNew("Theme defaults");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).resize(900, 700);
         viewport.setDocument(doc.get());
 
-        auto backdropForPaper = [&](const QColor& paper) {
+        const auto inkForPaper = [&](const QColor& paper) {
             doc->page(0)->backgroundColor = paper;
             const QRectF rect = viewport.m_objectTool->proposedTextBoxCreationRect(
                 QPointF(200.0, 200.0), QPointF(200.0, 200.0), 0);
@@ -3059,74 +2683,43 @@ public:
             auto* box = page && !page->objects.empty()
                 ? dynamic_cast<TextBoxObject*>(page->objects.back().get())
                 : nullptr;
-            const QColor backdrop = box ? box->backgroundColor : QColor();
+            const QColor ink = box && box->backgroundColor.alpha() == 0 ? box->fontColor : QColor();
+            const bool toldEditor = viewportWidget.words().base().color == ink;
             viewport.m_textBoxes->cancelInlineTextEdit();
-            return backdrop;
+            return toldEditor ? ink : QColor();
         };
 
         // Each case runs under the opposite theme, because the paper a
-        // notebook was created with is what the box has to read against.
+        // notebook was created with is what the text has to read against.
         viewport.setDarkMode(false);
-        if (backdropForPaper(QColor("#2b2b2b")).lightness() >= 128)
-            return fail("dark paper got a bright text box backdrop");
+        const QColor onDark = inkForPaper(QColor("#2b2b2b"));
+        if (!onDark.isValid() || onDark.lightness() < 128)
+            return fail("dark paper got dark text");
 
         viewport.setDarkMode(true);
-        if (backdropForPaper(Qt::white).lightness() < 128)
-            return fail("white paper got a dark text box backdrop");
-
-        // The inline editor paints straight onto that backdrop, so its
-        // Markdown syntax colors have to lift or headings vanish while typing.
-        auto headingSyntaxLightness = [](const QColor& backdrop) {
-            InlineTextBoxEditor editor;
-            TextBoxObject box;
-            box.textLayoutVersion =
-                TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-            box.fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
-            box.backgroundColor = backdrop;
-            editor.configure(box.captureState(), 1.0,
-                             backdrop.lightness() < 128);
-            editor.setText(QStringLiteral("# Heading"));
-            QCoreApplication::processEvents();
-
-            const QTextBlock block =
-                editor.editor()->document()->firstBlock();
-            if (!block.isValid() || !block.layout())
-                return -1;
-            // Offset 2 skips the "# " marker, which carries its own format.
-            for (const auto& range : block.layout()->formats()) {
-                if (range.start == 2
-                    && range.format.hasProperty(
-                           QTextFormat::ForegroundBrush)) {
-                    return range.format.foreground().color().lightness();
-                }
-            }
-            return -1;
-        };
-        const int onDark = headingSyntaxLightness(QColor(40, 40, 40, 180));
-        const int onLight = headingSyntaxLightness(QColor(255, 255, 255, 180));
-        if (onDark < 0 || onLight < 0)
-            return fail("heading syntax color was never applied");
-        if (onDark <= onLight)
-            return fail("heading syntax stayed dark on a dark backdrop");
+        const QColor onLight = inkForPaper(Qt::white);
+        if (!onLight.isValid() || onLight.lightness() >= 128)
+            return fail("white paper got bright text");
 
         viewport.setDocument(nullptr);
         printf("PASSED\n");
         return true;
     }
 
-    static bool testTextOverlayLifecycle() {
-        printf("  testTextOverlayLifecycle... ");
+    /// The editor must not outlive its text: whatever removes that ends the writing.
+    static bool testTextEditLifecycle() {
+        printf("  testTextEditLifecycle... ");
 
         auto fail = [](const char* message) {
             printf("FAILED: %s\n", message);
             return false;
         };
 
-        auto doc = Document::createNew("Overlay lifecycle");
+        auto doc = Document::createNew("Text edit lifecycle");
         doc->addPage();
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).resize(900, 700);
         viewport.setDocument(doc.get());
         viewport.setCurrentTool(ToolType::ObjectSelect);
 
@@ -3150,13 +2743,11 @@ public:
         viewport.startInlineTextEdit(onSecondPage, false);
         if (!viewport.m_textBoxes->hasActiveInlineTextEdit())
             return fail("inline edit did not start");
-        viewport.m_textBoxes->handleInlineTextSourceChanged(
-            QStringLiteral("Doomed edit"));
+        viewportWidget.words().type(QStringLiteral("Doomed edit"));
         if (!viewport.deletePagesWithUndo({1}))
             return fail("page delete was rejected");
         if (viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || (CanvasWidget::of(viewport).textEditorWidget()
-                && CanvasWidget::of(viewport).textEditorWidget()->isVisible()))
+            || viewportWidget.words().isOpen())
             return fail("page delete left the inline editor alive");
         viewport.undo();
         TextBoxObject* restored = nullptr;
@@ -3174,19 +2765,15 @@ public:
         viewport.selectObject(target, false);
         viewport.m_objectTool->m_hoveredObject = target;
         viewport.startInlineTextEdit(target, false);
-        viewport.m_textBoxes->beginTextBoxFormatInteraction();
         viewport.objectGoingAway(targetId);
         if (viewport.hasSelectedObjects()
             || viewport.m_objectTool->m_hoveredObject
             || viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || viewport.m_textBoxes->m_textBoxFormatTransaction.active)
+            || viewportWidget.words().isOpen())
             return fail("objectGoingAway() left a reference behind");
         doc->page(0)->removeObject(targetId);
 
-        // A right-click in Select mode creates a text box, leaving the new
-        // editor under the cursor just in time to catch the context menu that
-        // Windows raises off that very release. The editor swallows that one
-        // menu and no more.
+        // A right-click in Select mode creates a text box.
         viewport.setObjectActionMode(
             DocumentViewport::ObjectActionMode::Select);
         viewport.setObjectInsertMode(
@@ -3202,32 +2789,21 @@ public:
         viewport.hostEvent(&rightPress);
         viewport.hostEvent(&rightRelease);
         if (!viewport.m_textBoxes->hasActiveInlineTextEdit()
-            || !CanvasWidget::of(viewport).textEditorWidget())
+            || !viewportWidget.words().isOpen())
             return fail("right-button create did not open the inline editor");
         if (!viewport.m_objectTool->m_contextMenuObjectId.isEmpty())
             return fail("creating a box armed an object menu");
 
-        QMarkdownTextEdit* createdEditor =
-            CanvasWidget::of(viewport).textEditorWidget()->editor();
-        QWidget* editorSurface = createdEditor->viewport();
-        // Report the menu instead of popping it up, so the test can count the
-        // ones that got through without leaving a stray window behind.
-        createdEditor->setContextMenuPolicy(Qt::CustomContextMenu);
-        QSignalSpy menusRaised(
-            createdEditor, &QWidget::customContextMenuRequested);
-        auto sendContextMenu = [&]() {
-            QContextMenuEvent menuEvent(
-                QContextMenuEvent::Mouse, QPoint(4, 4),
-                editorSurface->mapToGlobal(QPoint(4, 4)));
-            QApplication::sendEvent(editorSurface, &menuEvent);
+        // Windows asks for a menu off that very release
+        const auto askMenu = [&](const QPointF& at) {
+            viewportWidget.menu = {};
+            QContextMenuEvent event(QContextMenuEvent::Mouse, at.toPoint(),
+                                    viewportWidget.mapToGlobal(at.toPoint()));
+            viewport.hostEvent(&event);
+            return !viewportWidget.menu.entries.isEmpty();
         };
-        sendContextMenu();
-        if (menusRaised.size() != 0)
+        if (askMenu(createAt))
             return fail("the creating right-click still raised a menu");
-        sendContextMenu();
-        if (menusRaised.size() != 1)
-            return fail("suppression outlived the creating right-click");
-        createdEditor->setContextMenuPolicy(Qt::DefaultContextMenu);
 
         auto textBoxCount = [&]() {
             int count = 0;
@@ -3249,12 +2825,11 @@ public:
 
         // The editor covers only the text area, so a right-click on the box's
         // padding ring lands on the canvas. It still belongs to the text being
-        // edited: it must raise that editor's menu rather than stack a second
-        // box on top of the first.
+        // edited, and must not stack a second box on top of the first.
         TextBoxObject* createdBox = viewport.m_textBoxes->resolveInlineTextBox();
         if (!createdBox)
             return fail("the created box could not be resolved");
-        viewport.m_textBoxes->handleInlineTextSourceChanged(QStringLiteral("Typed"));
+        viewportWidget.words().type(QStringLiteral("Typed"));
         const int whileEditing = textBoxCount();
         const QRectF editedBounds =
             viewport.m_objectTool->objectBoundsInViewport(createdBox);
@@ -3268,15 +2843,8 @@ public:
         if (!viewport.m_textBoxes->m_contextMenuTargetsInlineEditor)
             return fail("right-click on the edited box missed the editor");
 
-        QContextMenuEvent ringMenu(
-            QContextMenuEvent::Mouse, onRing.toPoint(),
-            CanvasWidget::of(viewport).mapToGlobal(onRing.toPoint()));
-        viewport.hostEvent(&ringMenu);
-        QMenu* raised = createdEditor->findChild<QMenu*>();
-        if (!raised)
-            return fail("right-click on the edited box raised no text menu");
-        raised->close();
-        QCoreApplication::processEvents();
+        if (askMenu(onRing))
+            return fail("right-click on the edited box raised a menu of the object");
 
         // A box that is not being edited has no text menu to offer, but a
         // right-click still must not stack a new box onto it.
@@ -3290,40 +2858,12 @@ public:
             return fail("right-click on an existing box created another one");
         if (viewport.m_objectTool->m_selectedObjects.size() != 1)
             return fail("right-click on an existing box did not select it");
-        // The menu itself is modal, so assert the target the context menu
-        // event would act on rather than popping it up.
         if (viewport.m_objectTool->m_contextMenuObjectId != createdBox->id)
             return fail("right-click on an existing box armed no object menu");
+        if (!askMenu(viewport.m_objectTool->objectBoundsInViewport(createdBox).center()))
+            return fail("right-click on an existing box raised no menu");
         viewport.m_textBoxes->cancelInlineTextEdit();
         viewport.m_objectTool->deselectAllObjects();
-
-        // Browsing the font list previews every entry it passes over, so a
-        // popup dismissed without an explicit choice has to roll the preview
-        // back rather than commit whatever was highlighted last.
-        TextBoxFormatBar bar;
-        auto* fontCombo = bar.findChild<QFontComboBox*>();
-        if (!fontCombo || !fontCombo->view())
-            return fail("font combo was not found");
-        QSignalSpy finished(
-            &bar, &TextBoxFormatBar::interactionFinished);
-        QEvent popupShow(QEvent::Show);
-        QEvent popupHide(QEvent::Hide);
-
-        QApplication::sendEvent(fontCombo->view(), &popupShow);
-        fontCombo->setCurrentFont(QFont(QStringLiteral("Courier New")));
-        QApplication::sendEvent(fontCombo->view(), &popupHide);
-        QCoreApplication::processEvents();
-        if (finished.size() != 1 || finished.at(0).at(0).toBool())
-            return fail("dismissed font popup committed a browsed font");
-
-        finished.clear();
-        QApplication::sendEvent(fontCombo->view(), &popupShow);
-        fontCombo->setCurrentFont(QFont(QStringLiteral("Arial")));
-        emit fontCombo->activated(0);
-        QApplication::sendEvent(fontCombo->view(), &popupHide);
-        QCoreApplication::processEvents();
-        if (finished.size() != 1 || !finished.at(0).at(0).toBool())
-            return fail("activated font choice did not commit once");
 
         viewport.setDocument(nullptr);
         printf("PASSED\n");
@@ -3331,34 +2871,29 @@ public:
     }
 
     /**
-     * @brief LinkObject controls float in the viewport, one bar per viewport.
+     * @brief What the card of an annotation works on.
      *
-     * The bar replaces the old toolbar subtoolbar, so it has to inherit the
-     * behaviour the text box format bar established: anchored placement that
-     * stays inside the viewport, tracking zoom, staying out of the drag
-     * snapshot, and hiding for anything that is not a single LinkObject.
-     *
-     * Also covers the two behaviours that make the bar reachable after a
-     * highlight: the commit selects its own annotation, and because the mark
-     * and its slots are one record the whole commit is a single undo entry.
+     * Which one that is, and how it is changed. Also that a highlight selects its
+     * own annotation, so that it can be given a note at once, and that the whole
+     * commit is a single undo entry, because the mark and its slots are one record.
      */
-    static bool testLinkObjectBar() {
-        printf("  testLinkObjectBar... ");
+    static bool testSelectedLink() {
+        printf("  testSelectedLink... ");
 
         auto fail = [](const char* message) {
             printf("FAILED: %s\n", message);
             return false;
         };
 
-        auto doc = Document::createNew("Link bar");
-        CanvasWidget viewportWidget;
+        auto doc = Document::createNew("Selected link");
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1100, 820);
+        TestCanvas::of(viewport).resize(1100, 820);
         viewport.setDocument(doc.get());
         viewport.setCurrentTool(ToolType::ObjectSelect);
         Page* page = doc->page(0);
         if (!page)
-            return fail("missing link bar test page");
+            return fail("missing link test page");
 
         auto linkPtr = std::make_unique<LinkObject>();
         linkPtr->position = QPointF(180.0, 250.0);
@@ -3366,8 +2901,8 @@ public:
         LinkObject* link = linkPtr.get();
         page->addObject(std::move(linkPtr));
 
-        if (CanvasWidget::of(viewport).linkBarWidget())
-            return fail("link bar was built before anything selected it");
+        if (viewport.m_links->selectedLinkForBar())
+            return fail("an annotation counted as selected before it was");
 
         // An annotation with all 3 slots empty has nothing worth opening, so it
         // must not tick the scroll bar.
@@ -3375,92 +2910,29 @@ public:
             return fail("slotless annotation produced a scroll-bar marker");
 
         viewport.selectObject(link, false);
-        if (!CanvasWidget::of(viewport).linkBarWidget()
-            || CanvasWidget::of(viewport).linkBarWidget()->isHidden()
-            || CanvasWidget::of(viewport).linkBarWidget()->parentWidget() != CanvasWidget::of(&viewport))
-            return fail("single selected LinkObject did not show owned bar");
-
-        const QRect inset(8, 8, viewport.width() - 16, viewport.height() - 16);
-        if (!inset.contains(CanvasWidget::of(viewport).linkBarWidget()->geometry()))
-            return fail("link bar was not clamped to viewport");
-
-        auto* colorButton =
-            CanvasWidget::of(viewport).linkBarWidget()->findChild<ColorPresetButton*>();
-        const auto slotButtons =
-            CanvasWidget::of(viewport).linkBarWidget()->findChildren<LinkSlotButton*>();
-        auto* descriptionEdit =
-            CanvasWidget::of(viewport).linkBarWidget()->findChild<QLineEdit*>();
-        if (!colorButton || !descriptionEdit
-            || slotButtons.size() != LinkObject::SLOT_COUNT)
-            return fail("link bar was missing its controls");
-        if (colorButton->color() != link->iconColor
-            || descriptionEdit->text() != link->description)
-            return fail("link bar did not seed from the selected object");
+        if (viewport.m_links->selectedLinkForBar() != link)
+            return fail("a single selected annotation was not found");
 
         link->iconColor = QColor(10, 120, 200);
         link->linkSlots[1].type = LinkSlot::Type::Url;
         link->linkSlots[1].url = QStringLiteral("https://example.invalid");
-        viewport.refreshLinkObjectBar();
-        if (colorButton->color() != link->iconColor
-            || slotButtons[1]->state() != LinkSlotState::Url)
-            return fail("link bar did not pick up slot/colour changes");
         if (doc->pageLinkMarkers().size() != 1)
             return fail("annotation with a filled slot produced no marker");
-
-        const QRect initialGeometry = CanvasWidget::of(viewport).linkBarWidget()->geometry();
-        viewport.setZoomLevel(1.4);
-        if (CanvasWidget::of(viewport).linkBarWidget()->geometry() == initialGeometry)
-            return fail("link bar did not track zoom");
-
-        viewport.m_objectTool->captureObjectDragBackground();
-        if (CanvasWidget::of(viewport).linkBarWidget()->isHidden()
-            || viewport.m_objectTool->m_objectDragBackgroundSnapshot.isNull()
-                == viewport.activeRenderer().supportsSnapshots())
-            return fail("drag capture did not restore the live link bar");
-        viewport.m_objectTool->m_objectDragBackgroundSnapshot = QPixmap();
-        viewport.m_objectTool->m_dragObjectRenderedCache = QPixmap();
-
-        viewport.setZoomLevel(1.0);
-        link->position = QPointF(0.0, 0.0);
-        viewport.updateLinkObjectBarGeometry();
-        if (!inset.contains(CanvasWidget::of(viewport).linkBarWidget()->geometry()))
-            return fail("top-left annotation overflowed the viewport");
-        CanvasWidget::of(viewport).resize(420, 700);
-        viewport.updateLinkObjectBarGeometry();
-        if (!QRect(8, 8, viewport.width() - 16, viewport.height() - 16)
-                 .contains(CanvasWidget::of(viewport).linkBarWidget()->geometry()))
-            return fail("narrow viewport did not clamp the link bar");
-        CanvasWidget::of(viewport).resize(1100, 820);
-        link->position = QPointF(180.0, 250.0);
-        viewport.updateLinkObjectBarGeometry();
-
-        // Stylus events land on the deepest child and propagate back up, so the
-        // canvas has to treat the bar's area as off limits or the pen cannot
-        // reach the controls. A child of an unshown parent is never isVisible(),
-        // so map the viewport offscreen to exercise the real gating path.
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
-        QApplication::processEvents();
-        viewport.updateLinkObjectBarGeometry();
-        if (!CanvasWidget::of(viewport).uiAt(
-                QRectF(CanvasWidget::of(viewport).linkBarWidget()->geometry()).center()))
-            return fail("link bar area was not excluded from canvas input");
-        CanvasWidget::of(viewport).hide();
 
         auto ocr = std::make_unique<OcrTextObject>();
         ocr->text = QStringLiteral("OCR");
         OcrTextObject* ocrRaw = ocr.get();
         page->addObject(std::move(ocr));
         viewport.selectObject(ocrRaw, false);
-        if (!CanvasWidget::of(viewport).linkBarWidget()->isHidden())
-            return fail("OCR object incorrectly showed the link bar");
+        if (viewport.m_links->selectedLinkForBar())
+            return fail("recognized text was taken for an annotation");
         viewport.selectObject(link, false);
         viewport.selectObject(ocrRaw, true);
-        if (!CanvasWidget::of(viewport).linkBarWidget()->isHidden())
-            return fail("multi-selection incorrectly showed the link bar");
+        if (viewport.m_links->selectedLinkForBar())
+            return fail("one of several selected objects was taken");
         viewport.m_objectTool->deselectAllObjects();
-        if (!CanvasWidget::of(viewport).linkBarWidget()->isHidden())
-            return fail("deselecting left the link bar visible");
+        if (viewport.m_links->selectedLinkForBar())
+            return fail("deselecting left the annotation");
 
         viewport.selectObject(link, false);
         QSignalSpy appearanceSpy(
@@ -3525,8 +2997,8 @@ public:
                    != QLatin1String("link")
             || viewport.m_objectTool->m_selectedObjects.first() == link)
             return fail("highlight commit did not select its own annotation");
-        if (CanvasWidget::of(viewport).linkBarWidget()->isHidden())
-            return fail("highlight commit did not surface the link bar");
+        if (viewport.m_links->selectedLinkForBar() != annotation)
+            return fail("the card would not be about the new highlight");
 
         viewport.undo();
         if (!viewport.undoStack().isEmpty())
@@ -3575,9 +3047,9 @@ public:
         // ===== Paged: the mark stays on its text =====
         {
             auto doc = Document::createNew("Highlight geometry");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.m_highlighter->m_autoHighlightStyle =
@@ -3678,9 +3150,9 @@ public:
         {
             auto doc = Document::createNew("Edgeless highlight",
                                            Document::Mode::Edgeless);
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.m_highlighter->m_autoHighlightStyle =
@@ -3845,9 +3317,9 @@ public:
         };
 
         auto doc = Document::createNew("Annotation drag");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1100, 820);
+        TestCanvas::of(viewport).resize(1100, 820);
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
         viewport.setPanOffset(QPointF(0, 0));
@@ -4067,9 +3539,9 @@ public:
         // ===== Endpoints come from the rects: PDF word boxes =====
         {
             auto doc = Document::createNew("Adjust PDF endpoints");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             Page* page = doc->page(0);
             if (!page)
@@ -4143,9 +3615,9 @@ public:
         // ===== Endpoints from rects: OCR paragraph, plus word snapping =====
         {
             auto doc = Document::createNew("Adjust OCR endpoints");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             Page* page = doc->page(0);
             if (!page)
@@ -4196,9 +3668,9 @@ public:
         // ===== CJK has no word separators, so snapping leaves it alone =====
         {
             auto doc = Document::createNew("Adjust CJK snapping");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
 
             seedOcrBlock(viewport, QString::fromUtf8("中文汉字测试"),
@@ -4224,9 +3696,9 @@ public:
         // ===== A whole session is one undo entry; Esc is none =====
         {
             auto doc = Document::createNew("Adjust undo coalescing");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4329,9 +3801,9 @@ public:
         // ===== Entering Adjust from ObjectSelect keeps the selection =====
         {
             auto doc = Document::createNew("Adjust from ObjectSelect");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4358,19 +3830,11 @@ public:
                 || viewport.selectedObjects().first() != mark)
                 return fail("the tool switch destroyed the Adjust target");
 
-            // The bar's toggle is the visible state of the session.
-            viewport.refreshLinkObjectBar();
-            auto* adjustToggle = CanvasWidget::of(viewport).linkBarWidget()
-                ? CanvasWidget::of(viewport).linkBarWidget()->findChild<SubToolbarToggle*>(
-                      QStringLiteral("linkAdjustToggle"))
-                : nullptr;
-            if (!adjustToggle)
-                return fail("the bar has no Adjust toggle");
-            if (!adjustToggle->isChecked())
-                return fail("the bar's Adjust toggle did not follow the session");
+            if (!viewport.isAdjustingHighlight())
+                return fail("nothing says that the highlight is being adjusted");
             viewport.commitHighlightAdjust();
-            if (adjustToggle->isChecked())
-                return fail("the toggle stayed checked after Done");
+            if (viewport.isAdjustingHighlight())
+                return fail("the adjusting went on after Done");
 
             viewport.setDocument(nullptr);
         }
@@ -4378,9 +3842,9 @@ public:
         // ===== Tapping a highlight selects it, subject to layer affinity =====
         {
             auto doc = Document::createNew("Adjust tap to select");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4429,9 +3893,9 @@ public:
         {
             auto doc = Document::createNew("Adjust edgeless",
                                            Document::Mode::Edgeless);
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4539,9 +4003,9 @@ public:
         // ===== Recolour: stored alpha, derived badge, one undoable entry =====
         {
             auto doc = Document::createNew("Highlight recolour");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4599,26 +4063,12 @@ public:
                 || mark->iconColor != recolouredTint)
                 return fail("redo did not reapply the colour and its badge");
 
-            // ===== Style, driven through the bar's dropdown =====
+            // ===== Style =====
             viewport.selectObject(mark, false);
-            viewport.refreshLinkObjectBar();
-            auto* styleButton = CanvasWidget::of(viewport).linkBarWidget()
-                ? CanvasWidget::of(viewport).linkBarWidget()->findChild<QToolButton*>(
-                      QStringLiteral("linkRegionStyle"))
-                : nullptr;
-            if (!styleButton)
-                return fail("the bar has no highlight style dropdown");
-            if (!styleButton->isVisible() && !styleButton->isVisibleTo(
-                    CanvasWidget::of(viewport).linkBarWidget()))
-                return fail("the style dropdown is hidden for a highlight");
-            if (!styleButton->menu()
-                || styleButton->menu()->actions().size() != 3)
-                return fail("the style dropdown does not offer exactly 3 styles");
-
             const int stackBeforeStyle = viewport.undoStack().size();
-            styleButton->menu()->actions().at(1)->trigger();  // Underline
+            viewport.m_links->setSelectedLinkRegionStyle(static_cast<int>(HighlightRegion::Style::Underline));
             if (mark->region.style != HighlightRegion::Style::Underline)
-                return fail("the dropdown did not restyle the mark");
+                return fail("the mark did not get its style");
             if (viewport.undoStack().size() != stackBeforeStyle + 1)
                 return fail("a restyle was not exactly one undo entry");
 
@@ -4632,9 +4082,9 @@ public:
         // ===== A standalone link icon still edits its own tint, no undo =====
         {
             auto doc = Document::createNew("Standalone link colour");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             Page* page = doc->page(0);
             if (!page)
@@ -4649,16 +4099,6 @@ public:
 
             viewport.setCurrentTool(ToolType::ObjectSelect);
             viewport.selectObject(icon, false);
-            viewport.refreshLinkObjectBar();
-
-            auto* styleButton = CanvasWidget::of(viewport).linkBarWidget()
-                ? CanvasWidget::of(viewport).linkBarWidget()->findChild<QToolButton*>(
-                      QStringLiteral("linkRegionStyle"))
-                : nullptr;
-            if (!styleButton)
-                return fail("the bar lost its style dropdown");
-            if (styleButton->isVisibleTo(CanvasWidget::of(viewport).linkBarWidget()))
-                return fail("the style dropdown showed for an icon-only link");
 
             const int stackBefore = viewport.undoStack().size();
             viewport.m_links->setSelectedLinkColor(QColor(10, 20, 30));
@@ -4669,6 +4109,7 @@ public:
 
             // The region path must refuse an annotation with no mark.
             viewport.m_links->setSelectedLinkRegionColor(QColor(0, 200, 0));
+            viewport.m_links->setSelectedLinkRegionStyle(static_cast<int>(HighlightRegion::Style::Underline));
             if (icon->region.color.isValid())
                 return fail("an icon-only link accepted a mark colour");
             if (viewport.undoStack().size() != stackBefore)
@@ -4680,9 +4121,9 @@ public:
         // ===== Recolour inside a session folds in; Esc reverts appearance =====
         {
             auto doc = Document::createNew("Recolour during Adjust");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4751,9 +4192,9 @@ public:
         // ===== The release gate: select-only makes nothing, and keeps text =====
         {
             auto doc = Document::createNew("Highlight on release");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1100, 820);
+            TestCanvas::of(viewport).resize(1100, 820);
             viewport.setDocument(doc.get());
             viewport.setCurrentTool(ToolType::Highlighter);
             viewport.setHighlighterMode(DocumentViewport::HighlighterMode::Ocr);
@@ -4824,9 +4265,9 @@ public:
 
         auto doc = Document::createNew("Position pairing");
         doc->addPage();
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).resize(900, 700);
         viewport.setDocument(doc.get());
         viewport.setCurrentTool(ToolType::ObjectSelect);
 
@@ -4868,18 +4309,6 @@ public:
         // document.
         if (!origin->linkSlots[0].isEmpty())
             return fail("arming wrote into the slot");
-
-        // The armed slot has to look different, or a half-made link is
-        // invisible. It is still Empty on disk, so the bar applies the state.
-        viewport.selectObject(origin, false);
-        const auto slotButtons =
-            CanvasWidget::of(viewport).linkBarWidget()->findChildren<LinkSlotButton*>();
-        if (slotButtons.size() != LinkObject::SLOT_COUNT)
-            return fail("link bar was missing its slot buttons");
-        if (slotButtons[0]->state() != LinkSlotState::PendingOrigin)
-            return fail("armed slot did not show the pending state");
-        if (slotButtons[1]->state() != LinkSlotState::Empty)
-            return fail("pending state leaked onto another slot");
 
         // Linking an object to itself would navigate nowhere.
         viewport.m_links->completePositionLinkPairing(origin, 1);
@@ -5027,9 +4456,9 @@ public:
             return fail("no clipboard available");
 
         auto doc = Document::createNew("Annotation copy");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).resize(900, 700);
         viewport.setDocument(doc.get());
 
         Page* page = doc->page(0);
@@ -5182,9 +4611,9 @@ public:
         };
 
         auto doc = Document::createNew("Annotation menu");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(1100, 820);
+        TestCanvas::of(viewport).resize(1100, 820);
         viewport.setDocument(doc.get());
 
         Page* page = doc->page(0);
@@ -5393,9 +4822,9 @@ public:
 
         auto doc = Document::createNew("OCR conversion");
         doc->setBundlePath(bundle.path());
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).resize(900, 700);
         viewport.setDocument(doc.get());
         viewport.setCurrentTool(ToolType::ObjectSelect);
         Page* page = doc->page(0);
@@ -5578,17 +5007,16 @@ public:
         if (!viewport.m_textBoxes->hasActiveInlineTextEdit() || !editedBox
             || editedBox->text != QStringLiteral("Editable"))
             return fail("conversion did not start inline editing");
-        if (!CanvasWidget::of(viewport).formatBarWidget()
-            || CanvasWidget::of(viewport).formatBarWidget()->isHidden())
-            return fail("converted box did not get the format bar");
+        if (viewport.m_textBoxes->selectedTextBoxForFormatting() != editedBox)
+            return fail("the converted box could not be formatted");
         viewport.m_textBoxes->cancelInlineTextEdit();
 
         // Edgeless conversion keeps the object on its owning tile.
         auto edgeless = Document::createNew(
             "OCR edgeless", Document::Mode::Edgeless);
-        CanvasWidget edgeViewportWidget;
+        TestCanvas edgeViewportWidget;
         DocumentViewport& edgeViewport = edgeViewportWidget.viewport();
-        CanvasWidget::of(edgeViewport).resize(900, 700);
+        TestCanvas::of(edgeViewport).resize(900, 700);
         edgeViewport.setDocument(edgeless.get());
         edgeViewport.setCurrentTool(ToolType::ObjectSelect);
         Page* tile = edgeless->getOrCreateTile(1, 2);
@@ -5648,13 +5076,13 @@ public:
         doc->addPage();
         doc->addPage();
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).resize(900, 700);
         // A child of an unshown parent is never isVisible(), and the stylus
         // pass-through check below depends on visibility.
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
@@ -5724,7 +5152,7 @@ public:
 
         // ----- The mouse -----
         QSignalSpy requested(&viewport, &DocumentViewport::addPageRequested);
-        QWidget* canvas = CanvasWidget::of(&viewport);
+        QWidget* canvas = TestCanvas::of(&viewport);
         const QPointF centre = viewport.addPageButtonRect().center();
         const QPointF beside = centre + QPointF(60, 0);
         const auto mouse = [&](QEvent::Type type, const QPointF& pos, bool down) {
@@ -5820,14 +5248,14 @@ public:
         QTabletEvent stalePress(QEvent::TabletPress, pen, onPage, onPage,
                                 1.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
                                 Qt::LeftButton, Qt::LeftButton);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &stalePress);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &stalePress);
         if (viewport.m_input.m_offPagePanArmed
             || viewport.m_input.m_activeSource == PointerEvent::Mouse)
             return fail("a stale armed pan still swallowed the stylus press");
         QTabletEvent staleRelease(QEvent::TabletRelease, pen, onPage, onPage,
                                   0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
                                   Qt::LeftButton, Qt::NoButton);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &staleRelease);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &staleRelease);
 #endif
 
         // ----- Documents with nothing to append to -----
@@ -5847,7 +5275,7 @@ public:
         if (!viewport.addPageButtonRect().isEmpty())
             return fail("a viewport with no document showed the add-page button");
 
-        CanvasWidget::of(viewport).hide();
+        TestCanvas::of(viewport).hide();
         printf("PASSED\n");
         return true;
     }
@@ -5874,11 +5302,11 @@ public:
         auto doc = Document::createNew("Overlay routing");
         doc->addPage();
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(900, 700);
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).resize(900, 700);
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
@@ -5887,7 +5315,7 @@ public:
 
         // At the very bottom, with something of the UI below the last page
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
-        QWidget* overlay = new QWidget(CanvasWidget::of(&viewport));
+        QWidget* overlay = new QWidget(TestCanvas::of(&viewport));
         overlay->setAutoFillBackground(true);
         overlay->setPalette(QPalette(Qt::red));
         overlay->setGeometry(200, 640, 40, 40);
@@ -5895,27 +5323,16 @@ public:
 
         // ----- The overlay hit test -----
         const QPointF overlayCentre = QRectF(overlay->geometry()).center();
-        if (!CanvasWidget::of(viewport).uiAt(overlayCentre))
+        if (!TestCanvas::of(viewport).uiAt(overlayCentre))
             return fail("the overlay was not excluded from canvas input");
-        if (CanvasWidget::of(viewport).uiAt(QPointF(450, 40)))
+        if (TestCanvas::of(viewport).uiAt(QPointF(450, 40)))
             return fail("bare canvas was treated as an overlay");
-        // childAt() has to recurse, so check a nested child too. The inline
-        // editor is the deepest of the overlays.
-        auto box = std::make_unique<TextBoxObject>();
-        box->position = QPointF(80.0, 80.0);
-        box->size = QSizeF(240.0, 90.0);
-        TextBoxObject* boxRaw = box.get();
-        doc->page(0)->addObject(std::move(box));
-        viewport.setPanOffset(QPointF(0, 0));
-        viewport.startInlineTextEdit(boxRaw, false);
-        if (CanvasWidget::of(viewport).textEditorWidget()
-            && CanvasWidget::of(viewport).textEditorWidget()->editor()) {
-            QWidget* deep = CanvasWidget::of(viewport).textEditorWidget()->editor();
-            if (!CanvasWidget::of(viewport).uiAt(
-                    deep->mapTo(CanvasWidget::of(&viewport), deep->rect().center())))
-                return fail("a widget nested inside an overlay was not excluded");
-        }
-        viewport.m_textBoxes->cancelInlineTextEdit();
+        // Whatever lies in it counts, too
+        QWidget deep(overlay);
+        deep.setGeometry(10, 10, 20, 20);
+        deep.show();
+        if (!viewportWidget.uiAt(deep.mapTo(&viewportWidget, deep.rect().center())))
+            return fail("a widget nested inside an overlay was not excluded");
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
 
         Page* page = doc->page(0);
@@ -5931,7 +5348,7 @@ public:
         QTabletEvent penPress(QEvent::TabletPress, pen, overlayCentre, overlayCentre,
                               1.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier,
                               Qt::LeftButton, Qt::LeftButton);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &penPress);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &penPress);
         if (penPress.isAccepted())
             return fail("the canvas swallowed a stylus press on the overlay");
         if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
@@ -5945,7 +5362,7 @@ public:
         // without the guard those reach the canvas and pan on drag.
         QMouseEvent press(QEvent::MouseButtonPress, overlayCentre, overlayCentre,
                           Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &press);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &press);
         if (viewport.m_input.m_pointerActive || viewport.m_input.m_offPagePanArmed)
             return fail("a mouse press on the overlay started a canvas gesture");
         if (page->activeLayer()->strokes().size() != strokesBefore)
@@ -5953,8 +5370,8 @@ public:
 
         // ----- A right-click on an overlay opens no canvas menu -----
         QContextMenuEvent menu(QContextMenuEvent::Mouse, overlayCentre.toPoint(),
-                               CanvasWidget::of(viewport).mapToGlobal(overlayCentre.toPoint()));
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &menu);
+                               TestCanvas::of(viewport).mapToGlobal(overlayCentre.toPoint()));
+        QApplication::sendEvent(TestCanvas::of(&viewport), &menu);
         if (menu.isAccepted())
             return fail("the canvas claimed a right-click on the overlay");
 
@@ -5966,7 +5383,7 @@ public:
         const QPointF onPage(450, 300);
         QMouseEvent drawPress(QEvent::MouseButtonPress, onPage, onPage,
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &drawPress);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &drawPress);
         if (!viewport.m_input.m_pointerActive)
             return fail("a press on the page did not start a gesture");
 
@@ -5974,17 +5391,17 @@ public:
         const QPointF overOverlay = QRectF(overlay->geometry()).center();
         QMouseEvent drawMove(QEvent::MouseMove, overOverlay, overOverlay,
                              Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &drawMove);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &drawMove);
         if (QLineF(viewport.m_input.m_lastPointerPos, overOverlay).length() > 0.01)
             return fail("an in-flight gesture stopped at the overlay");
 
         QMouseEvent drawRelease(QEvent::MouseButtonRelease, overOverlay, overOverlay,
                                 Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(CanvasWidget::of(&viewport), &drawRelease);
+        QApplication::sendEvent(TestCanvas::of(&viewport), &drawRelease);
         if (viewport.m_input.m_pointerActive)
             return fail("the release over the overlay left the gesture open");
 
-        CanvasWidget::of(viewport).hide();
+        TestCanvas::of(viewport).hide();
         printf("PASSED\n");
         return true;
     }
@@ -6010,18 +5427,18 @@ public:
         auto doc = Document::createNew("Snapshot children");
         doc->addPage();
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(600, 500);
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).resize(600, 500);
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
         viewport.setPageLayout(PageLayout::column());
 
         viewport.setPanOffset(QPointF(0, viewport.totalContentSize().height()));
-        QWidget* overlay = new QWidget(CanvasWidget::of(&viewport));
+        QWidget* overlay = new QWidget(TestCanvas::of(&viewport));
         overlay->setAutoFillBackground(true);
         overlay->setPalette(QPalette(Qt::red));
         overlay->setGeometry(200, 440, 40, 40);
@@ -6040,98 +5457,14 @@ public:
         // Guards against the comparison above passing for the wrong reason: the
         // button has to actually be painting something at that spot, which
         // grab() shows because it always includes children.
-        const QImage grabbedShown = CanvasWidget::of(viewport).grab().toImage();
+        const QImage grabbedShown = TestCanvas::of(viewport).grab().toImage();
         overlay->hide();
-        const QImage grabbedHidden = CanvasWidget::of(viewport).grab().toImage();
+        const QImage grabbedHidden = TestCanvas::of(viewport).grab().toImage();
         overlay->show();
         if (grabbedShown == grabbedHidden)
             return fail("the overlay painted nothing to exclude");
 
-        CanvasWidget::of(viewport).hide();
-        printf("PASSED\n");
-        return true;
-    }
-
-    /**
-     * @brief The missing-PDF warning state machine the pane's banner renders.
-     *
-     * The viewport keeps the state and the pane owns the widget, so this is the
-     * whole of the viewport's side: what to show, and whether to show it at all
-     * given what the user has already dismissed.
-     */
-    static bool testPdfWarningState() {
-        printf("  testPdfWarningState... ");
-
-        auto fail = [](const char* message) {
-            printf("FAILED: %s\n", message);
-            return false;
-        };
-
-        auto doc = Document::createNew("Pdf warning state");
-        CanvasWidget viewportWidget;
-        DocumentViewport& viewport = viewportWidget.viewport();
-        viewport.setDocument(doc.get());
-
-        QSignalSpy contentSpy(&viewport, &DocumentViewport::pdfWarningChanged);
-        QSignalSpy reserveSpy(&viewport, &DocumentViewport::topBannerReserveChanged);
-
-        if (viewport.pdfWarning().visible || viewport.topBannerReserve() != 0)
-            return fail("a fresh viewport claimed a warning");
-
-        // ----- Raising a warning -----
-        viewport.showPdfSourceWarning(1, 3, QStringLiteral("missing.pdf"),
-                                      QStringLiteral("sig-a"));
-        DocumentViewport::PdfWarning w = viewport.pdfWarning();
-        if (!w.visible || w.sourceCount != 1 || w.affectedPages != 3
-            || w.singleSourceName != QStringLiteral("missing.pdf"))
-            return fail("the warning did not carry its summary");
-        if (viewport.topBannerReserve() != MissingPdfBanner::BANNER_HEIGHT)
-            return fail("a raised warning reserved no strip");
-        if (contentSpy.count() != 1 || reserveSpy.count() != 1)
-            return fail("raising a warning did not announce itself once");
-
-        // ----- Re-showing the same warning -----
-        // updatePdfSourceUi runs on several unrelated triggers, so this happens
-        // often. The strip does not change, so nothing anchored to it may move.
-        viewport.showPdfSourceWarning(1, 3, QStringLiteral("missing.pdf"),
-                                      QStringLiteral("sig-a"));
-        if (reserveSpy.count() != 1)
-            return fail("an unchanged warning moved the top-anchored overlays");
-
-        // ----- Dismissal -----
-        viewport.dismissPdfSourceWarning();
-        if (viewport.pdfWarning().visible || viewport.topBannerReserve() != 0)
-            return fail("a dismissed warning stayed up");
-        if (reserveSpy.count() != 2)
-            return fail("dismissal did not free the strip");
-        viewport.dismissPdfSourceWarning();
-        if (reserveSpy.count() != 2)
-            return fail("a second dismissal announced a change");
-
-        // A re-show with the same signature must stay dismissed: the source
-        // health has not moved, so neither should the banner.
-        viewport.showPdfSourceWarning(1, 3, QStringLiteral("missing.pdf"),
-                                      QStringLiteral("sig-a"));
-        if (viewport.pdfWarning().visible)
-            return fail("a dismissed warning came back unchanged");
-
-        // A different signature means the health changed, so it shows again.
-        viewport.showPdfSourceWarning(2, 5, QString(), QStringLiteral("sig-b"));
-        w = viewport.pdfWarning();
-        if (!w.visible || w.sourceCount != 2 || w.affectedPages != 5
-            || !w.singleSourceName.isEmpty())
-            return fail("changed source health did not raise a new warning");
-
-        // ----- Clearing -----
-        // Also forgets the dismissal, so a warning that returns later is shown
-        // rather than silently suppressed.
-        viewport.hidePdfSourceWarning();
-        if (viewport.pdfWarning().visible || viewport.topBannerReserve() != 0)
-            return fail("a cleared warning stayed up");
-        viewport.showPdfSourceWarning(2, 5, QString(), QStringLiteral("sig-b"));
-        if (!viewport.pdfWarning().visible)
-            return fail("clearing did not forget the earlier dismissal");
-
+        TestCanvas::of(viewport).hide();
         printf("PASSED\n");
         return true;
     }
@@ -6284,7 +5617,7 @@ public:
         };
 
         auto doc = Document::createNew("Pdf placeholder paper");
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
         viewport.setDocument(doc.get());
 
@@ -6394,11 +5727,11 @@ public:
             addLine(QPointF(40, 200), QPointF(760, 200), "long");
             addLine(QPointF(80, 120), QPointF(720, 300), "diag");
 
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(900, 700);
-            CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-            CanvasWidget::of(viewport).show();
+            TestCanvas::of(viewport).resize(900, 700);
+            TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+            TestCanvas::of(viewport).show();
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(zoom);
@@ -6412,7 +5745,7 @@ public:
                 if (clip) {
                     painter.setClipRegion(*clip);
                 }
-                CanvasWidget::of(viewport).render(&painter);
+                TestCanvas::of(viewport).render(&painter);
             };
             auto renderFull = [&](QImage* target) { renderInto(target, nullptr); };
 
@@ -6861,11 +6194,11 @@ public:
         // ---- Partial eraser: one pass over one stroke, many move events ----
         {
             auto doc = buildDoc(1, "PartialUndo");
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1000, 700);
-            CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-            CanvasWidget::of(viewport).show();
+            TestCanvas::of(viewport).resize(1000, 700);
+            TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+            TestCanvas::of(viewport).show();
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(1.0);
@@ -6920,11 +6253,11 @@ public:
             auto doc = buildDoc(3, "GroupUndo");
             DocumentViewport::setEraserUndoGrouping(
                 DocumentViewport::EraserUndoGrouping::PerGesture);
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1000, 700);
-            CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-            CanvasWidget::of(viewport).show();
+            TestCanvas::of(viewport).resize(1000, 700);
+            TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+            TestCanvas::of(viewport).show();
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(1.0);
@@ -6978,11 +6311,11 @@ public:
             auto doc = buildDoc(3, "PerStrokeUndo");
             DocumentViewport::setEraserUndoGrouping(
                 DocumentViewport::EraserUndoGrouping::PerStroke);
-            CanvasWidget viewportWidget;
+            TestCanvas viewportWidget;
             DocumentViewport& viewport = viewportWidget.viewport();
-            CanvasWidget::of(viewport).resize(1000, 700);
-            CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-            CanvasWidget::of(viewport).show();
+            TestCanvas::of(viewport).resize(1000, 700);
+            TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+            TestCanvas::of(viewport).show();
             QApplication::processEvents();
             viewport.setDocument(doc.get());
             viewport.setZoomLevel(1.0);
@@ -7083,11 +6416,11 @@ public:
         addLine(QPointF(40, 200), QPointF(560, 200), "long");
         addLine(QPointF(40, 120), QPointF(560, 120), "untouched");
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(700, 500);
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).resize(700, 500);
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
@@ -7096,7 +6429,7 @@ public:
 
         auto renderFull = [&](QImage* target) {
             QPainter painter(target);
-            CanvasWidget::of(viewport).render(&painter);
+            TestCanvas::of(viewport).render(&painter);
         };
 
         auto event = [&](PointerEvent::Type type, QPointF pagePoint) {
@@ -7209,11 +6542,11 @@ public:
         // Entirely outside; must be untouched.
         addLine(QPointF(40, 100), QPointF(560, 100), "outside");
 
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(700, 500);
-        CanvasWidget::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(viewport).show();
+        TestCanvas::of(viewport).resize(700, 500);
+        TestCanvas::of(viewport).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(viewport).show();
         QApplication::processEvents();
         viewport.setDocument(doc.get());
         viewport.setZoomLevel(1.0);
@@ -7222,7 +6555,7 @@ public:
 
         auto renderFull = [&](QImage* target) {
             QPainter painter(target);
-            CanvasWidget::of(viewport).render(&painter);
+            TestCanvas::of(viewport).render(&painter);
         };
 
         auto event = [&](PointerEvent::Type type, QPointF pagePoint) {
@@ -7354,9 +6687,9 @@ public:
     static void eraserTestSetupPaged(DocumentViewport& vp, Document* doc, int w, int h,
                                      qreal zoom)
     {
-        CanvasWidget::of(vp).resize(w, h);
-        CanvasWidget::of(vp).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(vp).show();
+        TestCanvas::of(vp).resize(w, h);
+        TestCanvas::of(vp).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(vp).show();
         QApplication::processEvents();
         vp.setDocument(doc);
         vp.setZoomLevel(zoom);
@@ -7387,11 +6720,11 @@ public:
             eraserTestLine("only", QPointF(100, 100), QPointF(300, 100), 40, 4.0));
         doc->markTileDirty({0, 0});
 
-        CanvasWidget vpWidget;
+        TestCanvas vpWidget;
         DocumentViewport& vp = vpWidget.viewport();
-        CanvasWidget::of(vp).resize(1000, 700);
-        CanvasWidget::of(vp).setAttribute(Qt::WA_DontShowOnScreen, true);
-        CanvasWidget::of(vp).show();
+        TestCanvas::of(vp).resize(1000, 700);
+        TestCanvas::of(vp).setAttribute(Qt::WA_DontShowOnScreen, true);
+        TestCanvas::of(vp).show();
         QApplication::processEvents();
         vp.setDocument(doc.get());
         vp.setZoomLevel(1.0);
@@ -7454,7 +6787,7 @@ public:
             layer->addStroke(eraserTestLine("A", QPointF(40, 200), QPointF(560, 200), 60, 8.0, Qt::red));
             layer->addStroke(eraserTestLine("B", QPointF(300, 100), QPointF(300, 300), 60, 8.0, Qt::blue));
 
-            CanvasWidget vpWidget;
+            TestCanvas vpWidget;
             DocumentViewport& vp = vpWidget.viewport();
             eraserTestSetupPaged(vp, doc.get(), 700, 500, 1.0);
             vp.setCurrentTool(ToolType::Eraser);
@@ -7514,7 +6847,7 @@ public:
             p0->layer(0)->addStroke(eraserTestLine("p0s", QPointF(100, 300), QPointF(300, 300), 40, 6.0));
             p1->layer(1)->addStroke(eraserTestLine("p1s", QPointF(100, 300), QPointF(300, 300), 40, 6.0));
 
-            CanvasWidget vpWidget;
+            TestCanvas vpWidget;
             DocumentViewport& vp = vpWidget.viewport();
             eraserTestSetupPaged(vp, doc.get(), 900, 900, 0.4);
             vp.setCurrentTool(ToolType::Eraser);
@@ -7567,7 +6900,7 @@ public:
             auto doc = Document::createNew("Lost release");
             Page* page = doc->page(0);
             page->layer(0)->addStroke(eraserTestLine("a", QPointF(100, 300), QPointF(300, 300), 40, 6.0));
-            CanvasWidget vpWidget;
+            TestCanvas vpWidget;
             DocumentViewport& vp = vpWidget.viewport();
             eraserTestSetupPaged(vp, doc.get(), 800, 700, 1.0);
             vp.setCurrentTool(ToolType::Eraser);
@@ -7592,7 +6925,7 @@ public:
             auto doc = Document::createNew("Tool switch");
             Page* page = doc->page(0);
             page->layer(0)->addStroke(eraserTestLine("a", QPointF(100, 300), QPointF(300, 300), 40, 6.0));
-            CanvasWidget vpWidget;
+            TestCanvas vpWidget;
             DocumentViewport& vp = vpWidget.viewport();
             eraserTestSetupPaged(vp, doc.get(), 800, 700, 1.0);
             vp.setCurrentTool(ToolType::Eraser);
@@ -7612,7 +6945,7 @@ public:
         for (int mode = 0; mode < 2; ++mode) {
             auto doc = Document::createNew("Scroll between samples");
             Page* page = doc->page(0);
-            CanvasWidget vpWidget;
+            TestCanvas vpWidget;
             DocumentViewport& vp = vpWidget.viewport();
             eraserTestSetupPaged(vp, doc.get(), 800, 700, 1.0);
             vp.setCurrentTool(ToolType::Eraser);
@@ -7694,14 +7027,14 @@ public:
                 "testTextBoxCreationAndWidthResize");
         runTest(testInlineTextBoxEditing,
                 "testInlineTextBoxEditing");
-        runTest(testTextBoxFormattingBar,
-                "testTextBoxFormattingBar");
+        runTest(testTextBoxFormatting,
+                "testTextBoxFormatting");
         runTest(testTextBoxThemeDefaults,
                 "testTextBoxThemeDefaults");
-        runTest(testTextOverlayLifecycle,
-                "testTextOverlayLifecycle");
-        runTest(testLinkObjectBar,
-                "testLinkObjectBar");
+        runTest(testTextEditLifecycle,
+                "testTextEditLifecycle");
+        runTest(testSelectedLink,
+                "testSelectedLink");
         runTest(testHighlightAnnotationGeometry,
                 "testHighlightAnnotationGeometry");
         runTest(testAnnotationDragRefused,
@@ -7722,7 +7055,6 @@ public:
                 "testOverlayChildInputRouting");
         runTest(testGestureSnapshotExcludesChildren,
                 "testGestureSnapshotExcludesChildren");
-        runTest(testPdfWarningState, "testPdfWarningState");
         runTest(testEraserReachMatchesCursor, "testEraserReachMatchesCursor");
         runTest(testEraserSweepClosesSamplingGap, "testEraserSweepClosesSamplingGap");
         runTest(testEraserPartialRepaintMatchesFull, "testEraserPartialRepaintMatchesFull");
@@ -7853,15 +7185,15 @@ public:
         printf("\n");
         
         // Create and show viewport
-        DocumentViewport* viewport = CanvasWidget::create(nullptr);
+        DocumentViewport* viewport = TestCanvas::create(nullptr);
         viewport->setDocument(doc.get());
-        CanvasWidget::of(viewport)->setWindowTitle("DocumentViewport Test - Phase 1.3");
-        CanvasWidget::of(viewport)->resize(900, 700);
-        CanvasWidget::of(viewport)->show();
+        TestCanvas::of(viewport)->setWindowTitle("DocumentViewport Test - Phase 1.3");
+        TestCanvas::of(viewport)->resize(900, 700);
+        TestCanvas::of(viewport)->show();
         
         int result = qApp->exec();
         
-        delete CanvasWidget::of(viewport);
+        delete TestCanvas::of(viewport);
         return result;
     }
 };

@@ -301,7 +301,7 @@ public:
     /**
      * @brief Invalidate cached OCR text blocks for (optionally) one page.
      *
-     * Called by external code (e.g. MainWindow after an OCR rescan rewrites
+     * Called by external code (e.g. the window after an OCR rescan rewrites
      * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
      * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
      */

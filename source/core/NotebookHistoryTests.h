@@ -21,12 +21,9 @@
 #include "NotebookIndex.h"
 #include "NotebookLibrary.h"
 #include "StorageCare.h"
-#include "../MainWindow.h"
 #include "../objects/ImageObject.h"
 #include "../platform/BundleFile.h"
-#include "../ui/NotebookPreview.h"
-#include "../ui/TabManager.h"
-#include "../ui/dialogs/HistoryDialog.h"
+#include "../library/NotebookPreview.h"
 
 #include <QComboBox>
 #include <QDebug>
@@ -65,7 +62,6 @@ public:
             {"what old versions left in the temporary folder", leftovers},
             {"a thousand notebooks leave nothing", leaks},
             {"pictures of earlier versions", previews},
-            {"the app: notice, history, and back in the same tab", app},
         };
         const QTemporaryDir store;
         DeviceStore::setRoot(store.path());
@@ -782,97 +778,6 @@ private:
         const QPointF center(3.5 * Document::EDGELESS_TILE_SIZE, 0.5 * Document::EDGELESS_TILE_SIZE);
         const QImage thenCanvas = old.canvas(center, 1024, 200, 1.0).toImage();
         check(!thenCanvas.isNull() && thenCanvas != NotebookPreview::canvas(*doc, center, 1024, 200, 1.0).toImage(), "a canvas");
-    }
-
-    static bool waitFor(const std::function<bool()>& condition, int ms = 5000)
-    {
-        QElapsedTimer time;
-        time.start();
-        while (!condition() && time.elapsed() < ms) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-            QThread::msleep(1);
-        }
-        return condition();
-    }
-
-    static void app()
-    {
-        const AutoSave::Times times = AutoSave::times;
-        AutoSave::times = {40, 400, 5, 40, 80};
-        const QTemporaryDir dir;
-        const QString path = notebook(dir, 4);
-        const QString other = notebook(dir, 1, QStringLiteral("other"));
-        const QStringList before = contents(path);
-        {
-            MainWindow window;
-            window.openFileInNewTab(path);
-            window.openFileInNewTab(other);
-            window.openFileInNewTab(path);
-            auto* tabs = window.findChild<TabManager*>();
-            DocumentViewport* view = tabs ? tabs->currentViewport() : nullptr;
-            Document* doc = view ? view->document() : nullptr;
-            if (!check(doc && tabs->tabCount() == 2 && doc->pageCount() == 4, "it is open")) {
-                return;
-            }
-            const QString first = doc->pageUuidAt(0);
-            const QString third = doc->pageUuidAt(2);
-            const auto saved = [&] { return waitFor([&] { return !doc->modified && !doc->isSaving(); }); };
-            draw(*doc, 0, QStringLiteral("a"));
-            doc->removePage(2);
-            check(saved(), "saved");
-            check(!view->pdfWarning().visible, "nothing to say");
-
-            changeElsewhere(QStringLiteral("%1/pages/%2.json").arg(path, first), QStringLiteral("theirs"));
-            draw(*doc, 0, QStringLiteral("b"));
-            check(waitFor([&] { return view->pdfWarning().changedElsewhere; }), "the user is told");
-            view->dismissPdfSourceWarning();
-            check(!view->pdfWarning().visible, "until they have seen it");
-
-            HistoryDialog::Notebook notebook{doc->id, path, QStringLiteral("a"), first, {}, true};
-            {
-                HistoryDialog dialog(notebook, &window);
-                dialog.show();
-                auto* list = dialog.findChild<QListWidget*>();
-                check(list->count() == 2 && list->item(0)->text().contains(HistoryDialog::kindText(Kind::Elsewhere))
-                          && list->item(1)->text().contains(HistoryDialog::kindText(Kind::Opened)), "both versions of the page");
-                dialog.findChild<QComboBox*>()->setCurrentIndex(1);
-                check(list->count() >= 3 || list->count() == 2, "all of the notebook");
-                shoot(dialog, "history");
-            }
-
-            // With something that isn't saved yet
-            const qint64 opened = historyOf(path).points().first().time;
-            draw(*doc, 1, QStringLiteral("c"));
-            check(window.restoreVersion(doc, opened, third), "the deleted page");
-            doc = view->document();
-            check(doc && tabs->tabCount() == 2 && tabs->currentViewport() == view && doc->pageCount() == 4, "in the same tab");
-            check(doc->pageUuidAt(2) == third && view->currentPageIndex() == 2, "it is shown");
-            check(contents(path).at(1).endsWith(QStringLiteral(" c")), "the rest is as it was");
-            draw(*doc, 3, QStringLiteral("d"));
-            check(saved(), "and the user can go on");
-            const QStringList after = contents(path);
-
-            check(window.restoreVersion(doc, opened, QString()), "the whole notebook");
-            doc = view->document();
-            check(contents(path) == before && doc->pageCount() == 4, "as it was opened");
-            check(doc->page(0) && doc->page(0)->activeLayer()->strokes().size() == 1, "on the screen as well");
-            check(window.restoreVersion(doc, historyOf(path).points().last().time, QString()) && contents(path) == after, "and forward again");
-            doc = view->document();
-            check(window.closeDocumentById(doc->id, false, path), "closed");
-        }
-        IndexWork::finish();
-        NotebookLibrary::instance()->removeFromRecent(path);
-        NotebookLibrary::instance()->removeFromRecent(other);
-        AutoSave::times = times;
-    }
-
-    /// For looking at it.
-    static void shoot(QWidget& widget, const char* name)
-    {
-        if (const QString folder = qEnvironmentVariable("SPEEDYNOTE_SHOTS"); !folder.isEmpty()) {
-            QCoreApplication::processEvents();
-            widget.grab().save(folder + QLatin1Char('/') + QLatin1String(name) + QStringLiteral(".png"));
-        }
     }
 
     static void limits()

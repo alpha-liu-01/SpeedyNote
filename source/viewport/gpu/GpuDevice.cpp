@@ -4,8 +4,6 @@
 
 #include "GpuDevice.h"
 
-#include "GpuCanvasWindow.h"
-
 #include "../CanvasChoice.h"
 
 #include <QOffscreenSurface>
@@ -60,9 +58,6 @@ GpuDevice probe()
     QRhiD3D11InitParams params;
     return deviceOf(std::unique_ptr<QRhi>(QRhi::create(QRhi::D3D11, &params)).get());
 #else
-    if (GpuCanvasWindow::available()) {
-        return deviceOf(GpuCanvasWindow::sharedRhi());  // the canvas keeps using it
-    }
 #if QT_CONFIG(opengl)
     QRhiGles2InitParams params;
     const std::unique_ptr<QOffscreenSurface> surface(QRhiGles2InitParams::newFallbackSurface());

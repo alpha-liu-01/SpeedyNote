@@ -339,7 +339,7 @@ void DocumentManager::closeDocument(Document* doc)
 #endif
     
     // Emit signal before deletion so receivers can clean up
-    // Phase P.2.8: MainWindow should connect to this signal to save thumbnail
+    // Phase P.2.8: the window should connect to this signal to save thumbnail
     // via NotebookLibrary::instance()->saveThumbnail(path, thumbnail)
     emit documentClosed(doc);
     

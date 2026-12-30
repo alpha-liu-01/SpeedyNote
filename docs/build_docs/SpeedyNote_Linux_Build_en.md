@@ -2,9 +2,9 @@
 
 ### Preparation
 
-- Ubuntu 22.04+ or other Debian-based distribution (x86_64 or ARM64)
+- Ubuntu 26.04+ or another distribution with Qt 6.9 or newer (x86_64 or ARM64)
 - CMake 3.16+
-- Qt 6.4+
+- Qt 6.9+ with Qt Quick, Qt Shader Tools and the private headers of Qt Gui and Qt Quick
 - GCC or Clang compiler
 
 ---
@@ -30,7 +30,7 @@ sudo apt install libmupdf-dev libharfbuzz-dev libfreetype-dev libjpeg-dev libope
 | Component       | Packages                                                                                | Purpose                            |
 | --------------- | --------------------------------------------------------------------------------------- | ---------------------------------- |
 | **Build tools** | `build-essential cmake pkg-config`                                                      | Compilation                        |
-| **Qt6**         | `qt6-base-dev qt6-tools-dev`                                                            | UI framework                       |
+| **Qt6**         | `qt6-base-dev qt6-declarative-dev`, their `-private-dev` packages, `qt6-shadertools-dev qt6-svg-dev qt6-tools-dev` | UI, canvas on the GPU, translations |
 | **MuPDF**       | `libmupdf-dev`                                                                          | PDF viewing and export             |
 | **MuPDF deps**  | `libharfbuzz-dev libfreetype-dev libjpeg-dev libopenjp2-7-dev libgumbo-dev libmujs-dev` | MuPDF dependencies                 |
 | **OCR**         | `curl tar coreutils` (+ vendored ONNX Runtime & models, see below)                      | Handwriting OCR (optional)         |

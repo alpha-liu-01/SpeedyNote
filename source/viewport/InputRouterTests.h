@@ -11,7 +11,7 @@
 // synthesised mouse, touch filtering, native pinch, the eraser latch).
 // ============================================================================
 
-#include "CanvasWidget.h"
+#include "TestCanvas.h"
 #include "InputRouter.h"
 #include "InputSystem.h"
 #include "../app/Settings.h"
@@ -94,7 +94,7 @@ private:
     /// A shown 800x600 viewport on a five-page paged document at zoom 1, pan 0.
     struct Fixture {
         std::unique_ptr<Document> doc;
-        CanvasWidget::Owned view;
+        TestCanvas::Owned view;
 
         Fixture()
         {
@@ -102,10 +102,10 @@ private:
             while (doc->pageCount() < 5) {
                 doc->addPage();
             }
-            view = CanvasWidget::createOwned();
-            CanvasWidget::of(view)->resize(800, 600);
+            view = TestCanvas::createOwned();
+            TestCanvas::of(view)->resize(800, 600);
             view->setDocument(doc.get());
-            CanvasWidget::of(view)->show();
+            TestCanvas::of(view)->show();
             view->setZoomLevel(1.0);
             view->setPanOffset(QPointF(0, 0));
         }
@@ -128,9 +128,9 @@ private:
                       QPoint pixelDelta = QPoint())
     {
         const QPointF pos(400, 300);
-        QWheelEvent ev(pos, CanvasWidget::of(view).mapToGlobal(pos.toPoint()), pixelDelta, angleDelta,
+        QWheelEvent ev(pos, TestCanvas::of(view).mapToGlobal(pos.toPoint()), pixelDelta, angleDelta,
                        Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
-        QApplication::sendEvent(CanvasWidget::of(&view), &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
 
     static bool key(DocumentViewport& view, QEvent::Type type, int keyCode,
@@ -144,9 +144,9 @@ private:
     static void mouse(DocumentViewport& view, QEvent::Type type, QPointF pos,
                       Qt::MouseButton button, Qt::MouseButtons buttons)
     {
-        QMouseEvent ev(type, pos, CanvasWidget::of(view).mapToGlobal(pos.toPoint()), button, buttons,
+        QMouseEvent ev(type, pos, TestCanvas::of(view).mapToGlobal(pos.toPoint()), button, buttons,
                        Qt::NoModifier);
-        QApplication::sendEvent(CanvasWidget::of(&view), &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
 
     // ----- Wheel -----
@@ -171,7 +171,7 @@ private:
                   .arg(p2.y()).arg(f.view->panOffset().y()));
 
         // No document: the router leaves the event for the parent.
-        CanvasWidget emptyWidget;
+        TestCanvas emptyWidget;
         DocumentViewport& empty = emptyWidget.viewport();
         const QPointF pos(10, 10);
         QWheelEvent ev(pos, pos, QPoint(), QPoint(0, -120), Qt::NoButton,
@@ -281,7 +281,7 @@ private:
         Fixture f;
         f.view->setCurrentTool(ToolType::Pen);
         const QPointF pos = f.pageCentre();
-        const QPointF global = CanvasWidget::of(f.view)->mapToGlobal(pos.toPoint());
+        const QPointF global = TestCanvas::of(f.view)->mapToGlobal(pos.toPoint());
         for (Qt::MouseEventSource source : {Qt::MouseEventSynthesizedBySystem,
                                             Qt::MouseEventSynthesizedByQt}) {
             QMouseEvent press(QEvent::MouseButtonPress, pos, pos, global, Qt::LeftButton,
@@ -423,9 +423,9 @@ private:
         Fixture f;
         const QPointingDevice* pen = QPointingDevice::primaryPointingDevice();
         auto hover = [&](QPointF pos) {
-            QTabletEvent ev(QEvent::TabletMove, pen, pos, CanvasWidget::of(f.view)->mapToGlobal(pos.toPoint()),
+            QTabletEvent ev(QEvent::TabletMove, pen, pos, TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()),
                             0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier, Qt::NoButton, Qt::NoButton);
-            QApplication::sendEvent(CanvasWidget::of(f.view.get()), &ev);
+            QApplication::sendEvent(TestCanvas::of(f.view.get()), &ev);
         };
 
         f.view->setCurrentTool(ToolType::Pen);
@@ -510,9 +510,9 @@ private:
         };
         auto hover = [](DocumentViewport& view, QPointF pos) {
             QTabletEvent ev(QEvent::TabletMove, QPointingDevice::primaryPointingDevice(), pos,
-                            CanvasWidget::of(view).mapToGlobal(pos.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
+                            TestCanvas::of(view).mapToGlobal(pos.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
                             Qt::NoModifier, Qt::NoButton, Qt::NoButton);
-            QApplication::sendEvent(CanvasWidget::of(&view), &ev);
+            QApplication::sendEvent(TestCanvas::of(&view), &ev);
         };
         check(!QGuiApplication::overrideCursor(), "no override to begin with");
         {
@@ -567,7 +567,7 @@ private:
             QEventPoint::State state = type == QEvent::TouchBegin ? QEventPoint::Pressed
                                      : type == QEvent::TouchEnd   ? QEventPoint::Released
                                                                   : QEventPoint::Updated;
-            QEventPoint point(1, state, pos, CanvasWidget::of(f.view)->mapToGlobal(pos.toPoint()));
+            QEventPoint point(1, state, pos, TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()));
             QTouchEvent ev(type, dev, Qt::NoModifier, {point});
             return r.gestureEvent(&ev);
         };
@@ -585,7 +585,7 @@ private:
         // A sequence that begins on a child stays with the child to its end.
         // Delivered through the window-system path (QTest): QEventPoint's
         // local position is only filled in there, not by sendEvent().
-        QWidget child(CanvasWidget::of(f.view));
+        QWidget child(TestCanvas::of(f.view));
         child.setGeometry(20, 20, 60, 40);
         child.show();
         // Registered with the window system; the caller deletes it (Qt docs).
@@ -594,11 +594,11 @@ private:
         auto deliver = [&](QEvent::Type type, QPointF pos) {
             const QPoint p = pos.toPoint();
             if (type == QEvent::TouchBegin) {
-                QTest::touchEvent(CanvasWidget::of(f.view), finger).press(0, p, CanvasWidget::of(f.view));
+                QTest::touchEvent(TestCanvas::of(f.view), finger).press(0, p, TestCanvas::of(f.view));
             } else if (type == QEvent::TouchEnd) {
-                QTest::touchEvent(CanvasWidget::of(f.view), finger).release(0, p, CanvasWidget::of(f.view));
+                QTest::touchEvent(TestCanvas::of(f.view), finger).release(0, p, TestCanvas::of(f.view));
             } else {
-                QTest::touchEvent(CanvasWidget::of(f.view), finger).move(0, p, CanvasWidget::of(f.view));
+                QTest::touchEvent(TestCanvas::of(f.view), finger).move(0, p, TestCanvas::of(f.view));
             }
         };
         deliver(QEvent::TouchBegin, QPointF(40, 40));
@@ -623,7 +623,7 @@ private:
         // Hidden mid-sequence: the end never arrives.
         deliver(QEvent::TouchBegin, QPointF(40, 40));
         check(r.m_touchSequenceOnChild, "latched again");
-        CanvasWidget::of(f.view)->hide();
+        TestCanvas::of(f.view)->hide();
         check(!r.m_touchSequenceOnChild, "hiding the viewport clears the latch");
 #endif
         return true;
@@ -636,7 +636,7 @@ private:
         const QPointingDevice* dev = QPointingDevice::primaryPointingDevice();
         auto gesture = [&](Qt::NativeGestureType type, qreal value) {
             const QPointF pos(400, 300);
-            QNativeGestureEvent ev(type, dev, 2, pos, pos, CanvasWidget::of(f.view)->mapToGlobal(pos.toPoint()),
+            QNativeGestureEvent ev(type, dev, 2, pos, pos, TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()),
                                    value, QPointF());
             return f.router().gestureEvent(&ev);
         };
@@ -672,15 +672,15 @@ private:
         {
             view.setTouchGestureMode(TouchGestureMode::Full);
             // A new document is fitted to the view once the window has its size
-            QTest::qWaitForWindowExposed(CanvasWidget::of(&view));
+            QTest::qWaitForWindowExposed(TestCanvas::of(&view));
             QTest::qWait(150);
             f.router().m_touchCooldownActive = false;
             view.setZoomLevel(1.0);
             view.setPanOffset(QPointF());
         }
-        void down(QPoint p) { QTest::touchEvent(CanvasWidget::of(&view), device.get()).press(0, p, CanvasWidget::of(&view)); at = p; }
-        void move(QPoint p) { QTest::touchEvent(CanvasWidget::of(&view), device.get()).move(0, p, CanvasWidget::of(&view)); at = p; }
-        void up() { QTest::touchEvent(CanvasWidget::of(&view), device.get()).release(0, at, CanvasWidget::of(&view)); }
+        void down(QPoint p) { QTest::touchEvent(TestCanvas::of(&view), device.get()).press(0, p, TestCanvas::of(&view)); at = p; }
+        void move(QPoint p) { QTest::touchEvent(TestCanvas::of(&view), device.get()).move(0, p, TestCanvas::of(&view)); at = p; }
+        void up() { QTest::touchEvent(TestCanvas::of(&view), device.get()).release(0, at, TestCanvas::of(&view)); }
         /// Up by 160 pixels in some 80 ms.
         void flick()
         {
@@ -697,10 +697,10 @@ private:
     {
         const bool down = type != QEvent::TabletRelease;
         QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos,
-                        CanvasWidget::of(view).mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0, 0.0, 0,
+                        TestCanvas::of(view).mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0, 0.0, 0,
                         Qt::NoModifier, type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                         down ? Qt::LeftButton : Qt::NoButton);
-        QApplication::sendEvent(CanvasWidget::of(&view), &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
     static QPointF shownPan(const DocumentViewport& view)
     {
@@ -749,7 +749,7 @@ private:
               QStringLiteral("for %1 ms").arg(t.elapsed()));
         check(moves > 10, QStringLiteral("in %1 steps").arg(moves));
         // Qt doesn't hold a widget back that asks for a repaint in each one
-        const qreal refreshes = t.elapsed() * CanvasWidget::of(f.view)->screen()->refreshRate() / 1000.0;
+        const qreal refreshes = t.elapsed() * TestCanvas::of(f.view)->screen()->refreshRate() / 1000.0;
         check(paints.count < 1.1 * refreshes + 4,
               QStringLiteral("%1 paints in %2 refreshes").arg(paints.count).arg(refreshes));
         const QPointF rest = f.view->panOffset();

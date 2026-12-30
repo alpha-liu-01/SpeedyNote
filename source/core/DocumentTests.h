@@ -16,7 +16,6 @@
 #include "Document.h"
 #include "Page.h"
 #include "../pdf/PdfProvider.h"
-#include "../ui/dialogs/PageRangeSelectDialog.h"
 #include <QDebug>
 #include <QJsonDocument>
 #include <QFileInfo>
@@ -1454,26 +1453,6 @@ inline bool testMultiPdfSourceRecovery()
     return success;
 }
 
-inline bool testPdfImportPageRanges()
-{
-    const QList<int> all = PageRangeSelectDialog::parseRange(QStringLiteral("all"), 4);
-    const QList<int> subset =
-        PageRangeSelectDialog::parseRange(QStringLiteral("5, 2-3, 2"), 6);
-    const QList<int> clamped =
-        PageRangeSelectDialog::parseRange(QStringLiteral("0-2000000000"), 3);
-    const QList<int> overflow =
-        PageRangeSelectDialog::parseRange(QStringLiteral("1-999999999999999999999"), 3);
-    const QList<int> expectedAll{0, 1, 2, 3};
-    const QList<int> expectedSubset{1, 2, 4};
-    const QList<int> expectedClamped{0, 1, 2};
-    const bool success = all == expectedAll
-        && subset == expectedSubset
-        && clamped == expectedClamped
-        && overflow.isEmpty();
-    if (!success) qDebug() << "FAIL: PDF import page-range parsing/order";
-    return success;
-}
-
 /**
  * @brief Test movePage() operations in detail.
  * 
@@ -1843,7 +1822,6 @@ inline bool runAllTests()
     allPass &= testPdfSourceDriftTolerance();
     qDebug() << "";
 
-    allPass &= testPdfImportPageRanges();
     qDebug() << "";
 
     allPass &= testRefilledTile();

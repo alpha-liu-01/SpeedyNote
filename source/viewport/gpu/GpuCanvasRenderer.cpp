@@ -1385,7 +1385,6 @@ void GpuCanvasRenderer::endFrame()
         preparePicturesAhead(*m_picturesAheadOf);
         m_picturesAheadOf = nullptr;
     }
-    addWidgets();
     const QSize pixels = viewPixels();
 
     // Covers everything, for the stencil clear

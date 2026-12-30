@@ -43,7 +43,7 @@ public:
     explicit Surface(CanvasItem* item)
         : m_item(item)
     {
-        // From a worker thread, see GpuCanvasSurface
+        // From a worker thread
         m_renderer.setBackground([item] {
             QMetaObject::invokeMethod(item, [item] {
                 if (item->m_surface) {
@@ -75,7 +75,6 @@ public:
     }
 
     // ----- CanvasSurface -----
-    QWidget* widget() override { return nullptr; }
     CanvasRenderer& renderer() override { return m_renderer; }
     QWindow* frameWindow() override { return m_item->window(); }
 
@@ -258,6 +257,7 @@ CanvasItem::CanvasItem(QQuickItem* parent)
 {
     setFlag(ItemAcceptsDrops);  // pages from another notebook
     m_viewport = std::make_unique<DocumentViewport>(*this, this);
+    setParent(parent);
     setParentItem(parent);  // now, or it would miss that it gets a window
 }
 
@@ -274,6 +274,22 @@ void CanvasItem::setWriting(bool writing, bool withFinger)
         m_writing = writing;
         m_moving = withFinger;
         emit writingChanged();
+    }
+}
+
+void CanvasItem::setCanvasCursor(const QCursor& cursor)
+{
+    m_pointer = cursor;
+    if (m_pointedAt) {
+        setCursor(cursor);
+    }
+}
+
+void CanvasItem::setPointedAt(bool pointedAt)
+{
+    if (m_pointedAt != pointedAt) {
+        m_pointedAt = pointedAt;
+        pointedAt ? setCursor(m_pointer) : unsetCursor();
     }
 }
 

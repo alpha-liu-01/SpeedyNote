@@ -670,11 +670,7 @@ build_project() {
         echo -e "${YELLOW}PaddleOCR explicitly disabled for this build (musl/apk).${NC}"
         ocr_opt=(-DSPEEDYNOTE_ENABLE_PADDLE_OCR=OFF)
     fi
-    cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr "${ocr_opt[@]}" .. | tee configure.log
-    if [[ ${PIPESTATUS[0]} -ne 0 ]]; then
-        exit 1
-    fi
-    NO_GPU_CANVAS=$(sed -n 's/^-- GPU canvas: OFF (\(.*\))$/\1/p' configure.log)
+    cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr "${ocr_opt[@]}" .. || exit 1
     
     # Determine number of parallel jobs based on architecture
     # ARM64 devices often have limited memory/thermal headroom, so use half the cores
@@ -1256,9 +1252,6 @@ show_package_info() {
     echo -e "Version: $(./tools/version.sh)"
     echo -e "Formats created: ${PACKAGE_FORMATS[*]}"
     echo -e "PDF file association: Enabled"
-    if [[ -n "$NO_GPU_CANVAS" ]]; then
-        echo -e "${YELLOW}GPU canvas: left out, ${NO_GPU_CANVAS}. The CPU draws the canvas.${NC}"
-    fi
     echo
     
     echo -e "${CYAN}=== Created Packages ===${NC}"

@@ -318,7 +318,7 @@ setup_environment() {
     echo -e "${CYAN}Using Qt prefix: ${qt_prefix}${NC}"
 }
 
-# CMake would leave the GPU canvas out with only a status line.
+# The canvas needs it. Better to know now than after CMake has begun.
 check_gpu_canvas_tools() {
     local qt_prefix=$(get_qt_prefix)
 

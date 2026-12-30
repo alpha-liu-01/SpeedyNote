@@ -547,7 +547,7 @@ void PagesModel::addFromPdf(int after)
     // Pages may have moved until a file is chosen
     const QString before = after > 0 ? m_pages.value(after - 1) : QString();
     PlatformServices::instance().pickPdf(
-        nullptr, tr("Add pages of a PDF"), Settings::folder(Option::lastOpenFolder, QDir::homePath()),
+        tr("Add pages of a PDF"), Settings::folder(Option::lastOpenFolder, QDir::homePath()),
         [self = QPointer<PagesModel>(this), session = m_session, before](const QString& file, const QString& folder) {
             if (!folder.isEmpty()) {
                 Settings::set(Option::lastOpenFolder, folder);

@@ -6,10 +6,8 @@
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md,
 // Task 6.2). Text boxes are objects (ObjectSelectController selects, drags and
 // resizes them); this controller adds what is particular to them: creating one
-// from a dragged rectangle, the inline editor session (a live preview that
-// becomes one undo entry, or nothing if cancelled), and the format bar's
-// preview-then-commit transaction. The editor and the format bar are the host's
-// (CanvasHost); this controller drives them.
+// from a dragged rectangle, writing in it, and changing how it looks. What one
+// writes with is the host's (CanvasHost::wordEditor()); this controller drives it.
 // ============================================================================
 
 #include "ObjectHost.h"
@@ -41,8 +39,7 @@ public:
         TextBoxState lastAcceptedState;
         bool active = false;
         bool newBox = false;
-        // With a word editor (beta1): the text is in there until keepWords()
-        bool words = false;
+        // The text is in the word editor until keepInlineTextEdit()
         bool plain = false;     ///< It shows the Markdown itself
         bool touched = false;
 
@@ -55,31 +52,7 @@ public:
             lastAcceptedState = TextBoxState();
             active = false;
             newBox = false;
-            words = plain = touched = false;
-        }
-    };
-
-    struct TextBoxFormatTransaction {
-        Document* document = nullptr;
-        QString objectId;
-        int pageIndex = -1;
-        Document::TileCoord tileCoord = {0, 0};
-        TextBoxState startState;
-        TextBoxState lastAcceptedState;
-        QRectF dirtyViewport;
-        bool active = false;
-        bool attachedToInlineEdit = false;
-
-        void clear() {
-            document = nullptr;
-            objectId.clear();
-            pageIndex = -1;
-            tileCoord = {0, 0};
-            startState = TextBoxState();
-            lastAcceptedState = TextBoxState();
-            dirtyViewport = QRectF();
-            active = false;
-            attachedToInlineEdit = false;
+            plain = touched = false;
         }
     };
 
@@ -100,23 +73,15 @@ public:
     /// is the editor's.
     bool contextMenuTargetsInlineEditor() const { return m_contextMenuTargetsInlineEditor; }
     void clearContextMenuTargetsInlineEditor() { m_contextMenuTargetsInlineEditor = false; }
-    /// Open the editor's text menu at @p globalPos if an edit is active.
-    bool showEditorContextMenu(const QPoint& globalPos);
-    /// The next context-menu event belongs to the canvas (an alternate-button
-    /// gesture ended over the editor).
-    void suppressNextEditorContextMenu();
-    /// @p objectId is being deleted: end an edit or format transaction on it
+    /// @p objectId is being deleted: end writing in it
     /// without committing.
     void objectGoingAway(const QString& objectId);
-    void setDarkMode(bool dark);
 
     // ----- Editing -----
 
     bool hasActiveInlineTextEdit() const;
 
     bool inlineTextEditorHasFocus() const;
-
-    bool textBoxFormatBarHasFocus() const;
 
     /**
      * @brief Claim a right-press on the inline editor's box for its text menu.
@@ -130,10 +95,8 @@ public:
     /**
      * @brief Does @p viewportPos fall on the text box currently being edited?
      *
-     * The editor widget only covers the text area, so the box's padding and
-     * border still belong to the canvas. Treating that ring as part of the
-     * editor keeps a right-click anywhere on the box from committing the
-     * session before its context menu can open.
+     * The editor only covers the text, so the box's padding and border still
+     * belong to the canvas. They count as part of the editor.
      */
     bool inlineEditTargetContains(const QPointF& viewportPos) const;
 
@@ -150,7 +113,7 @@ public:
     /// While text is written in it, steps to undo are those within the text.
     CanvasWordEditor* openWordEditor() const
     {
-        return m_borrower.end || (m_inlineEditSession.active && m_inlineEditSession.words) ? m_words : nullptr;
+        return m_borrower.end || m_inlineEditSession.active ? m_words : nullptr;
     }
 
     /// Somebody else writes with the word editor: a note in its card (beta1 5.3).
@@ -176,14 +139,6 @@ public:
     /// One change of the whole selected box, as one step to undo.
     void changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value);
 
-    void closeTextBoxFormatPopups(bool acceptPreview);
-
-    void finishTextBoxFormatInteraction(bool accept);
-
-    void updateTextBoxFormatBarGeometry();
-
-    void syncTextBoxFormatBar();
-
     TextBoxObject* selectedTextBoxForFormatting() const;
 
     /**
@@ -204,17 +159,8 @@ public:
 private:
     Document* document() const { return m_services.document(); }
     const ViewportCamera& camera() const { return m_services.camera(); }
-    TextBoxObject* resolveTextBoxFormatTarget() const;
-
-    void ensureTextBoxFormatBar();
-
-    void beginTextBoxFormatInteraction();
-
     static void preserveTextBoxTopAnchor(const TextBoxState& previous,
                                          TextBoxState& candidate);
-
-    void applyTextBoxFormatPreview(TextBoxFormatChange change,
-                                   const QVariant& value);
 
     void markTextBoxFormatCommitted(int pageIndex,
                                     Document::TileCoord tileCoord);
@@ -224,17 +170,12 @@ private:
 
     TextBoxObject* resolveInlineTextBox() const;
 
-    // ----- With a word editor -----
     void openWords(TextBoxObject* textBox);
     void handleWordsChanged();
     void takeWords(TextBoxObject* textBox);
     CanvasWordEditor::Place wordsPlace(const TextBoxObject* textBox) const;
     QPointF containerOrigin() const;
     CanvasWordEditor* words();
-
-    QRectF inlineTextEditorRect(TextBoxObject* textBox) const;
-
-    void handleInlineTextSourceChanged(const QString& source);
 
     void markInlineTextEditCommitted();
 
@@ -249,26 +190,15 @@ private:
     ViewportServices& m_services;
     ObjectHost& m_host;
     ObjectSelectController& m_objects;
-    bool m_isDarkMode = false;
-
-    CanvasTextEditor* m_inlineTextBoxEditor = nullptr;  ///< The host's
-    CanvasWordEditor* m_words = nullptr;                ///< The host's, instead of that one
+    CanvasWordEditor* m_words = nullptr;  ///< The host's
     QTimer m_keepSoon;
     Borrower m_borrower;
 
     InlineTextEditSession m_inlineEditSession;
 
-    bool m_revertingInlineText = false;
-
-    /// Set on a right-press that landed on the box being edited, so the
-    /// context menu that follows opens the editor's menu instead of the
-    /// canvas one. Creating a box can never set it: at press time the click
-    /// was on bare page.
+    /// Set on a right-press that landed on the box being edited: neither the press nor what
+    /// follows it ends the writing.
     bool m_contextMenuTargetsInlineEditor = false;
-
-    CanvasFormatBar* m_textBoxFormatBar = nullptr;  ///< The host's
-
-    TextBoxFormatTransaction m_textBoxFormatTransaction;
 
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;

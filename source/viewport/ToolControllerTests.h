@@ -11,7 +11,7 @@
 // state the Pen, Pan and Eraser controllers now own.
 // ============================================================================
 
-#include "CanvasWidget.h"
+#include "TestCanvas.h"
 #include "CpuCanvas.h"
 #include "tools/EraserController.h"
 #include "tools/LassoController.h"
@@ -21,9 +21,6 @@
 #include "tools/HighlighterController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
-#include "../../markdown/qmarkdowntextedit.h"
-#include "../ui/panels/InlineTextBoxEditor.h"
-#include "../ui/panels/LinkObjectBar.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
@@ -74,12 +71,10 @@ public:
             {"objects: removing pages again drops the selection", testObjectPageRedo},
             {"lasso: strokes in tiles that were unloaded since", testLassoUnloadedTiles},
             {"lasso: undo keeps the order of the strokes", testLassoUndoOrder},
-            {"text boxes: a fresh controller has the viewport's dark mode", testTextBoxDarkMode},
             {"text boxes: the box being edited is left out of its page", testTextBoxSuppressed},
             {"text boxes: editor signals stop when the controller goes", testTextBoxDisconnect},
             {"text boxes: deleting the edited box ends the edit, no commit", testTextBoxGoingAway},
             {"links: a fresh controller has the viewport's dark mode", testLinkDarkMode},
-            {"links: link bar signals stop when the controller goes", testLinkDisconnect},
             {"links: pairing two slots announces the slot change", testLinkPairing},
             {"links: deleting the origin drops a half-made link", testLinkGoingAway},
             {"links: warnings reach userWarning", testLinkWarning},
@@ -120,7 +115,7 @@ private:
 
     struct Fixture {
         std::unique_ptr<Document> doc;
-        CanvasWidget::Owned view;
+        TestCanvas::Owned view;
 
         explicit Fixture(int pages = 2)
         {
@@ -128,10 +123,10 @@ private:
             while (doc->pageCount() < pages) {
                 doc->addPage();
             }
-            view = CanvasWidget::createOwned();
-            CanvasWidget::of(view)->resize(800, 600);
+            view = TestCanvas::createOwned();
+            TestCanvas::of(view)->resize(800, 600);
             view->setDocument(doc.get());
-            CanvasWidget::of(view)->grab();
+            TestCanvas::of(view)->grab();
             view->setZoomLevel(1.0);
             view->setPanOffset(QPointF(-20, -20));
         }
@@ -328,7 +323,7 @@ private:
             f.view->handlePointerEvent(f.event(PointerEvent::Move, corners[c]));
         }
         f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
-        CanvasWidget::of(f.view)->grab();  // builds the selection cache
+        TestCanvas::of(f.view)->grab();  // builds the selection cache
 
         // The pen's eraser end hovers in lasso-eraser mode, drawing its path,
         // over the Lasso tool's selection
@@ -411,16 +406,16 @@ private:
     static bool testPanController()
     {
         Fixture f(4);
-        CanvasWidget::of(f.view)->show();  // view gestures only start on a visible viewport
+        TestCanvas::of(f.view)->show();  // view gestures only start on a visible viewport
         f.view->setCurrentTool(ToolType::Pan);
-        check(CanvasWidget::of(f.view)->cursor().shape() == Qt::OpenHandCursor, "open hand when idle");
+        check(TestCanvas::of(f.view)->cursor().shape() == Qt::OpenHandCursor, "open hand when idle");
         const QPointF start = f.view->panOffset();
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(300, 300)));
-        check(f.view->m_panTool->isDragging() && CanvasWidget::of(f.view)->cursor().shape() == Qt::ClosedHandCursor,
+        check(f.view->m_panTool->isDragging() && TestCanvas::of(f.view)->cursor().shape() == Qt::ClosedHandCursor,
               "closed hand while dragging");
         f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(300, 240)));
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(300, 240)));
-        check(!f.view->m_panTool->isDragging() && CanvasWidget::of(f.view)->cursor().shape() == Qt::OpenHandCursor,
+        check(!f.view->m_panTool->isDragging() && TestCanvas::of(f.view)->cursor().shape() == Qt::OpenHandCursor,
               "the release ends the drag");
         check(qAbs(f.view->panOffset().y() - (start.y() + 60)) < 0.5,
               QStringLiteral("dragging up 60 px pans down 60: %1 -> %2")
@@ -588,7 +583,7 @@ private:
         f.view->setCurrentTool(ToolType::Lasso);
         lassoAround(f, QRectF(80, 80, 240, 60));
         LassoController& lasso = *f.view->m_lassoTool;
-        CanvasWidget::of(f.view)->grab();
+        TestCanvas::of(f.view)->grab();
         // The GPU canvas draws the strokes themselves
         check(lasso.m_selectionCacheDirty == f.view->overlaysAsGeometry(),
               "the selection cache is built, if this canvas uses it");
@@ -600,7 +595,7 @@ private:
               "recolour changes the layer and the selection");
         check(lasso.hasSelection() && lasso.m_selectionCacheDirty, "the selection stays, repainted");
 
-        CanvasWidget::of(f.view)->grab();
+        TestCanvas::of(f.view)->grab();
         f.view->undo();
         check(f.layer()->strokes().first().color == Qt::black
                   && lasso.selection().selectedStrokes.first().color == Qt::black,
@@ -1035,7 +1030,7 @@ private:
         check(f.doc->pageCount() == 2 && !objects.hasSelectedObjects()
                   && objects.hoveredObject() == nullptr,
               "deleting it again leaves no pointer to its objects");
-        CanvasWidget::of(f.view)->grab();
+        TestCanvas::of(f.view)->grab();
         return true;
     }
 
@@ -1063,9 +1058,9 @@ private:
                 doc->markTileDirty({x, 0});
             }
             check(doc->saveBundle(dir.filePath(QStringLiteral("%1.snb").arg(what))), "saved");
-            CanvasWidget viewWidget;
+            TestCanvas viewWidget;
             DocumentViewport& view = viewWidget.viewport();
-            CanvasWidget::of(view).resize(800, 600);
+            TestCanvas::of(view).resize(800, 600);
             view.setDocument(doc.get());
             LassoController& lasso = *view.m_lassoTool;
             const QRectF around(50, 50, 4000, 200);
@@ -1149,21 +1144,11 @@ private:
         return raw;
     }
 
-    static bool testTextBoxDarkMode()
-    {
-        Fixture f;
-        check(f.view->m_textBoxes->m_isDarkMode == f.view->m_isDarkMode,
-              "the controller starts with the viewport's theme");
-        f.view->setDarkMode(!f.view->m_isDarkMode);
-        check(f.view->m_textBoxes->m_isDarkMode == f.view->m_isDarkMode, "and follows it");
-        return true;
-    }
-
     static bool testTextBoxSuppressed()
     {
         Fixture f(2);
         TextBoxObject* box = addTextBox(f, QPointF(100, 100));
-        CanvasWidget::of(f.view)->show();
+        TestCanvas::of(f.view)->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
         TextBoxController& boxes = *f.view->m_textBoxes;
@@ -1190,15 +1175,17 @@ private:
     {
         Fixture f;
         TextBoxObject* box = addTextBox(f, QPointF(100, 100));
-        CanvasWidget::of(f.view)->show();
+        TestCanvas::of(f.view)->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
-        auto* editor = CanvasWidget::of(f.view)->textEditorWidget()->editor();
-        editor->setPlainText(QStringLiteral("heard"));
+        TestWords& words = TestCanvas::of(f.view)->words();
+        words.type(QStringLiteral("heard"));
+        f.view->keepInlineTextEdit();
         check(box->text == QLatin1String("heard"), "the editor is connected");
         f.view->m_textBoxes->m_inlineEditSession.clear();  // nothing to commit on teardown
         f.view->m_textBoxes.reset();
-        editor->setPlainText(QStringLiteral("not any more"));
+        words.type(QStringLiteral("not any more"));
+        words.done();
         check(box->text == QLatin1String("heard"), "but not after the controller has gone");
         f.view->m_textBoxes = std::make_unique<TextBoxController>(
             f.view->services(), f.view->objectHost(), *f.view->m_objectTool);
@@ -1209,7 +1196,7 @@ private:
     {
         Fixture f;
         TextBoxObject* box = addTextBox(f, QPointF(100, 100));
-        CanvasWidget::of(f.view)->show();
+        TestCanvas::of(f.view)->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
         const int undoBefore = f.view->undoStack().size();
@@ -1240,25 +1227,6 @@ private:
               "the controller starts with the viewport's theme");
         f.view->setDarkMode(!f.view->m_isDarkMode);
         check(f.view->m_links->m_isDarkMode == f.view->m_isDarkMode, "and follows it");
-        return true;
-    }
-
-    static bool testLinkDisconnect()
-    {
-        Fixture f;
-        LinkObject* link = addLink(f, QPointF(100, 100));
-        CanvasWidget::of(f.view)->show();
-        f.view->setCurrentTool(ToolType::ObjectSelect);
-        f.view->selectObject(link);  // shows the link bar
-        LinkObjectBar* bar = CanvasWidget::of(f.view)->linkBarWidget();
-        check(bar != nullptr, "the link bar exists");
-        emit bar->linkObjectDescriptionChanged(QStringLiteral("heard"));
-        check(link->description == QLatin1String("heard"), "and is connected");
-        f.view->m_links.reset();
-        emit bar->linkObjectDescriptionChanged(QStringLiteral("not any more"));
-        check(link->description == QLatin1String("heard"), "but not after the controller has gone");
-        f.view->m_links = std::make_unique<LinkController>(
-            f.view->services(), f.view->objectHost(), *f.view->m_objectTool);
         return true;
     }
 
@@ -1434,9 +1402,9 @@ private:
         // Hover reaches the tool: the Highlighter in PDF mode refuses a page
         // with no PDF behind it
         f.view->setCurrentTool(ToolType::Highlighter);
-        CanvasWidget::of(f.view)->setCursor(Qt::ArrowCursor);
+        TestCanvas::of(f.view)->setCursor(Qt::ArrowCursor);
         f.view->onMouseHover(f.view->pageToViewport(0, QPointF(200, 200)));
-        check(CanvasWidget::of(f.view)->cursor().shape() == Qt::ForbiddenCursor,
+        check(TestCanvas::of(f.view)->cursor().shape() == Qt::ForbiddenCursor,
               "hovering a plain page under the Highlighter shows it cannot select");
         return true;
     }

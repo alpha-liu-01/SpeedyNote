@@ -9,7 +9,7 @@
 // the user does with them: a finger, a wheel, the pen, keys, another window size.
 // ============================================================================
 
-#include "CanvasWidget.h"
+#include "TestCanvas.h"
 #include "CpuCanvas.h"
 #include "InputSystem.h"
 #include "PageTurner.h"
@@ -115,7 +115,7 @@ private:
     struct Fixture {
         std::unique_ptr<QWidget> window = std::make_unique<QWidget>();
         std::unique_ptr<Document> doc;
-        CanvasWidget::Owned view;
+        TestCanvas::Owned view;
 
         explicit Fixture(PageLayout layout = {}, bool rightToLeft = false, int pages = 6)
             : Fixture(notebook(pages), layout, rightToLeft) {}
@@ -124,8 +124,8 @@ private:
         {
             doc->rightToLeft = rightToLeft;
             window->resize(1000, 700);
-            view.reset(CanvasWidget::create(window.get()));
-            CanvasWidget::of(view)->resize(800, 600);
+            view.reset(TestCanvas::create(window.get()));
+            TestCanvas::of(view)->resize(800, 600);
             view->setPageLayout(layout);
             doc->pageLayout = layout;
             view->setDocument(doc.get());
@@ -167,7 +167,7 @@ private:
         std::unique_ptr<QPointingDevice> device{QTest::createTouchDevice()};
         QPoint at;
 
-        explicit Finger(Fixture& f) : widget(CanvasWidget::of(f.view)) {}
+        explicit Finger(Fixture& f) : widget(TestCanvas::of(f.view)) {}
         void down(QPoint p) { QTest::touchEvent(widget, device.get()).press(0, p, widget); at = p; }
         void move(QPoint p) { QTest::touchEvent(widget, device.get()).move(0, p, widget); at = p; }
         void up() { QTest::touchEvent(widget, device.get()).release(0, at, widget); }
@@ -197,9 +197,9 @@ private:
                       Qt::ScrollPhase phase = Qt::NoScrollPhase)
     {
         const QPointF pos(400, 300);
-        QWheelEvent ev(pos, CanvasWidget::of(view).mapToGlobal(pos.toPoint()), pixels, angle, Qt::NoButton,
+        QWheelEvent ev(pos, TestCanvas::of(view).mapToGlobal(pos.toPoint()), pixels, angle, Qt::NoButton,
                        Qt::NoModifier, phase, false);
-        QApplication::sendEvent(CanvasWidget::of(&view), &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
 
     static constexpr PageLayout single() { return {Flow::Single, Across::One, false}; }
@@ -470,10 +470,10 @@ private:
             const auto pen = [&](QEvent::Type type, QPointF pos) {
                 const bool down = type != QEvent::TabletRelease;
                 QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos,
-                                CanvasWidget::of(f.view)->mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0,
+                                TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0,
                                 0.0, 0, Qt::NoModifier, type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                                 down ? Qt::LeftButton : Qt::NoButton);
-                QApplication::sendEvent(CanvasWidget::of(f.view), &ev);
+                QApplication::sendEvent(TestCanvas::of(f.view), &ev);
             };
             pen(QEvent::TabletPress, {600, 300});
             for (int i = 1; i <= 20; ++i) {
@@ -753,11 +753,11 @@ private:
                 const auto expected = [&] { return f.camera().fitZoom(fit, 3); };
                 const qreal first = f.view->zoomLevel();
                 check(near(first, expected()), "fits" + in);
-                CanvasWidget::of(f.view)->resize(600, 900);  // turned
+                TestCanvas::of(f.view)->resize(600, 900);  // turned
                 QTest::qWait(10);
                 check(near(f.view->zoomLevel(), expected()) && !near(f.view->zoomLevel(), first), "still fits" + in);
                 check(f.page() == 3 && f.centred(), QStringLiteral("the same page: %1").arg(f.page()) + in);
-                CanvasWidget::of(f.view)->resize(800, 600);
+                TestCanvas::of(f.view)->resize(800, 600);
                 QTest::qWait(10);
                 check(near(f.view->zoomLevel(), first) && f.page() == 3, "and back" + in);
                 if (flow == Flow::Down && fit == PageFit::Width) {
@@ -765,16 +765,16 @@ private:
                     for (int page : {0, 3}) {
                         f.view->scrollToPage(page);
                         const qreal top = f.view->visibleRect().top();
-                        CanvasWidget::of(f.view)->resize(450, 600);
+                        TestCanvas::of(f.view)->resize(450, 600);
                         check(near(f.view->visibleRect().top(), top), "nothing empty above" + in);
-                        CanvasWidget::of(f.view)->resize(800, 600);
+                        TestCanvas::of(f.view)->resize(800, 600);
                         check(near(f.view->visibleRect().top(), top), "as it was" + in);
                     }
                 }
                 f.view->zoomIn();
                 const qreal own = f.view->zoomLevel();
                 check(f.view->pageFit() == PageFit::None, "by hand" + in);
-                CanvasWidget::of(f.view)->resize(600, 900);
+                TestCanvas::of(f.view)->resize(600, 900);
                 QTest::qWait(10);
                 check(near(f.view->zoomLevel(), own) && f.page() == 3, "then it is the user's" + in);
             }
@@ -788,7 +788,7 @@ private:
             Fixture f({flow, Across::One, false}, false);
             f.view->scrollToPage(3);
             f.view->setPageFit(PageFit::Width);
-            QWidget* const canvas = CanvasWidget::of(f.view);
+            QWidget* const canvas = TestCanvas::of(f.view);
             canvas->hide();
             canvas->resize(500, 600);  // as when another tab is in front
             canvas->show();
@@ -802,7 +802,7 @@ private:
             Fixture f(std::move(mixed), {}, false);
             f.view->setPageFit(PageFit::Width);
             for (const QSize& size : {QSize(1000, 500), QSize(500, 700), QSize(800, 600)}) {
-                CanvasWidget::of(f.view)->resize(size);
+                TestCanvas::of(f.view)->resize(size);
                 QTest::qWait(10);
                 check(f.page() == 0 && f.centred(), QStringLiteral("in the middle, though another page is %1 wide").arg(width));
             }
@@ -825,8 +825,8 @@ private:
         Fixture f(single());
         f.view->turnPage(1);
         check(f.view->isCoasting(), "it slides");
-        CanvasWidget::of(f.view)->hide();
-        CanvasWidget::of(f.view)->show();
+        TestCanvas::of(f.view)->hide();
+        TestCanvas::of(f.view)->show();
         QTest::qWait(10);
         check(f.page() == 1 && f.centred() && f.view->visiblePages() == QVector<int>{1}, "hidden on the way: it is there");
         f.view->m_input.m_touchCooldownActive = false;
@@ -864,10 +864,10 @@ private:
         Fixture f({Flow::Down, Across::WhatFits, false});
         f.view->setZoomLevel(0.5);
         f.view->scrollToPage(3);
-        CanvasWidget::of(f.view)->resize(500, 600);
+        TestCanvas::of(f.view)->resize(500, 600);
         QTest::qWait(10);
         check(f.camera().pagesAcross() == 1 && f.page() == 3, "narrow: one");
-        CanvasWidget::of(f.view)->resize(900, 600);
+        TestCanvas::of(f.view)->resize(900, 600);
         QTest::qWait(10);
         check(f.camera().pagesAcross() == 2 && f.view->visiblePages().contains(3), "wide: two");
         f.view->zoomAtPoint(1.2, {400, 300});
@@ -876,7 +876,7 @@ private:
         f.view->choosePageLayout({Flow::Single, Across::WhatFits, false});
         f.view->setPageFit(PageFit::Page);
         for (int width : {500, 700, 900, 1100, 1300, 900, 500}) {
-            CanvasWidget::of(f.view)->resize(width, 600);
+            TestCanvas::of(f.view)->resize(width, 600);
             QTest::qWait(10);
             const int across = f.camera().pagesAcross();
             const qreal zoom = f.view->zoomLevel();
@@ -942,7 +942,7 @@ private:
             f.view->choosePageLayout(book);
         }
         auto doc = notebook(3);
-        auto view = CanvasWidget::createOwned();
+        auto view = TestCanvas::createOwned();
         view->setDocument(doc.get());
         check(view->pageLayout() == book, "the last choice");
         view.reset();
@@ -959,7 +959,7 @@ private:
 
         Fixture f(row());
         f.view->scrollToPage(2);
-        auto second = CanvasWidget::createOwned();
+        auto second = TestCanvas::createOwned();
         f.doc->pageLayout = row();
         second->setDocument(f.doc.get());
         f.doc->modified = false;
@@ -1074,12 +1074,12 @@ private:
         {
             // A palm on it, while the pen writes
             Fixture f(row());
-            CanvasWidget::of(f.view)->resize(400, 400);  // some window systems make the window small
+            TestCanvas::of(f.view)->resize(400, 400);  // some window systems make the window small
             f.view->setZoomLevel(0.5);
             f.view->setHorizontalScrollFraction(1.0);
             int asked = 0;
             QObject::connect(f.view.get(), &DocumentViewport::addPageRequested, f.view.get(), [&] { ++asked; });
-            QWidget* const canvas = CanvasWidget::of(f.view);
+            QWidget* const canvas = TestCanvas::of(f.view);
             const auto pen = [&](QEvent::Type type) {
                 const bool down = type != QEvent::TabletRelease;
                 QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), {100, 300}, canvas->mapToGlobal(QPoint(100, 300)),
@@ -1131,7 +1131,7 @@ private:
                 f.view->notifyDocumentStructureChanged(6);
             });
             const QPointF at = f.view->addPageButtonRect().center();
-            QWidget* canvas = CanvasWidget::of(f.view);
+            QWidget* canvas = TestCanvas::of(f.view);
             QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, at.toPoint());
             check(f.view->isGestureActive(), "it slides to the new page");
             f.atRest();
@@ -1153,7 +1153,7 @@ private:
             const QRectF button = f.view->addPageButtonRect();
             check(QRectF(0, 0, 800, 600).contains(button), "in sight");
             const QPoint ground = (button.center() + QPointF(13, 0)).toPoint();  // beside the plus
-            const auto shown = [&] { return CanvasWidget::of(f.view)->grab().toImage(); };
+            const auto shown = [&] { return TestCanvas::of(f.view)->grab().toImage(); };
             const auto colour = [&](const QImage& frame, QPoint at) {
                 return frame.pixelColor(at * frame.devicePixelRatio());
             };

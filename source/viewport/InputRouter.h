@@ -12,7 +12,7 @@
 // (FingerTracker, TouchGestures). Everything else goes to the host's handlePointerEvent(),
 // which is also the seam the tests drive.
 //
-// Not here: keyboard shortcuts (MainWindow's QShortcut system) and tool
+// Not here: keyboard shortcuts (Actions) and tool
 // behaviour (DocumentViewport until R1 Phase 4 moves it into controllers).
 // ============================================================================
 

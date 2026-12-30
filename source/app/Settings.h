@@ -210,10 +210,6 @@ inline const Declared<QString> canvasFrameRate(QStringLiteral("display/canvasFra
 inline const Declared<QString> pageLayout(QStringLiteral("display/pageLayout"),
                                           QStringLiteral("down"));  // for new notebooks, see PageLayout
 inline const Declared<bool> scrollBarPinned(QStringLiteral("scrollbar/pinned"));  // default: with a keyboard
-inline const Declared<QString> scrollBarVerticalEdge(QStringLiteral("scrollbar/verticalEdge"),
-                                                     QStringLiteral("Left"));  // Left, Right
-inline const Declared<QString> scrollBarHorizontalEdge(QStringLiteral("scrollbar/horizontalEdge"),
-                                                       QStringLiteral("Top"));  // Top, Bottom
 
 // ----- Hands and wheels -----
 inline const Declared<double> wheelScrollSpeed(QStringLiteral("tools/wheelScrollSpeed"), 40.0);
@@ -233,7 +229,6 @@ inline const Declared<QString> look(QStringLiteral("theme/look"), QStringLiteral
 inline const Declared<QString> style(QStringLiteral("theme/style"));  // empty: the platform's
 inline const Declared<QString> controlSize(QStringLiteral("theme/controlSize"),
                                            QStringLiteral("auto"));  // auto, touch, dense
-inline const Declared<bool> newUi(QStringLiteral("ui/new"), false);  // alpha3: hidden, unfinished
 inline const Declared<QString> trayEdge(QStringLiteral("ui/trayEdge"), QStringLiteral("top"));  // top, bottom, left, right
 inline const Declared<bool> trayFolds(QStringLiteral("ui/trayFolds"), true);  // gets small while writing
 inline const Declared<QString> hand(QStringLiteral("ui/hand"), QStringLiteral("right"));  // that writes: left, right
@@ -270,8 +265,6 @@ inline const Setting<bool> openingTabs{QStringLiteral("session/opening"), false}
 inline const Setting<bool> sidebarOpen{QStringLiteral("ui/sidebarOpen"), false};
 inline const Setting<bool> welcomed{QStringLiteral("ui/welcomed"), false};
 inline const Setting<QStringList> recentDocuments{QStringLiteral("RecentDocuments")};
-inline const Setting<int> leftSidebarWidth{QStringLiteral("ui/leftSidebarWidth"), 250};
-inline const Setting<int> rightSidebarWidth{QStringLiteral("ui/rightSidebarWidth"), 300};
 inline const Setting<QString> lastSaveFolder{QStringLiteral("FileDialogs/lastSaveDirectory")};
 inline const Setting<QString> lastOpenFolder{QStringLiteral("FileDialogs/lastOpenDirectory")};
 inline const Setting<bool> toldAboutUpgrade{QStringLiteral("notebooks/toldAboutUpgrade"), false};
@@ -279,8 +272,6 @@ inline const Setting<bool> gpuStarting{QStringLiteral("canvas/gpuStarting"), fal
 inline const Setting<bool> gpuCrashed{QStringLiteral("canvas/gpuCrashed"), false};
 inline const Setting<bool> gpuCrashNotice{QStringLiteral("canvas/gpuCrashNotice"), false};
 
-inline const Setting<QString> importFolder{QStringLiteral("BatchImport/destinationDirectory")};
-inline const Setting<QString> importBrowseFolder{QStringLiteral("BatchImport/lastBrowseDirectory")};
 inline const Declared<QString> exportKind(QStringLiteral("export/kind"), QStringLiteral("pdf"));  // or snbx
 inline const Declared<int> exportDpi(QStringLiteral("BatchPdfExport/dpi"), 150);
 inline const Declared<bool> exportAnnotationsOnly(QStringLiteral("BatchPdfExport/annotationsOnly"), false);
@@ -292,6 +283,5 @@ inline const Declared<int> exportCanvasLayout(QStringLiteral("BatchPdfExport/can
 inline const Declared<int> exportSheetSize(QStringLiteral("BatchPdfExport/sheetSize"), -1);
 inline const Declared<bool> exportIncludePdf(QStringLiteral("BatchSnbxExport/includePdf"), true);
 inline const Setting<QString> exportPdfFolder{QStringLiteral("BatchPdfExport/outputDirectory")};
-inline const Setting<QString> exportPackageFolder{QStringLiteral("BatchSnbxExport/outputDirectory")};
 
 } // namespace Option

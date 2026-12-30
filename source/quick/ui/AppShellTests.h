@@ -19,6 +19,7 @@ class AppShellTests {
     friend class LauncherTests;
     friend class NotebookPageTests;
     friend class PaneTests;
+    friend class AppDutiesTests;
 
 public:
     static bool runAllTests()

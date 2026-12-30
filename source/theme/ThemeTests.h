@@ -6,7 +6,7 @@
 // Run with: speedynote --test-theme (debug-output builds)
 //
 // That windows look the same after a change of colours as when made with them is in
-// WindowTests.
+// AppWindowTests.
 // ============================================================================
 
 #include "Style.h"
@@ -321,7 +321,6 @@ private:
         Settings::set(Option::useCustomAccentColor, true);
         const QColor green = theme.style().color(Role::Accent, false);
         check(green.green() > green.red() + 60, "the user's comes first");
-        check(theme.widgetAccent() == QColor(0x10, 0xa0, 0x10), "also in the old UI");
         PlatformServices::replace(nullptr);
         Settings::remove(Option::useCustomAccentColor);
         Settings::remove(Option::customAccentColor);

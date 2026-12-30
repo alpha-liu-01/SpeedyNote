@@ -1,16 +1,15 @@
 #pragma once
 
 // ============================================================================
-// LinkController - link objects, their slots, the link bar, PDF links
+// LinkController - link objects, their slots, PDF links
 // ============================================================================
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md,
 // Task 6.3). Link objects are objects (ObjectSelectController selects and
 // moves them); this controller adds what is particular to them: creating one,
-// the floating link bar (colour, description, three slots), what a slot does
+// what the cards change (colour, description, three slots), what a slot does
 // (URL, markdown note, position link) and the two-step pairing that makes a
 // position link, plus the PDF's own links (hit-testing and following them).
-// The link bar is a child widget of the viewport (it owns it); this controller
-// drives it. Camera moves go through ViewportServices.
+// Camera moves go through ViewportServices.
 // ============================================================================
 
 #include "ObjectHost.h"
@@ -87,22 +86,6 @@ public:
     // ----- Links -----
 
     LinkObject* selectedLinkForBar() const;
-
-    bool linkObjectBarHasFocus() const;
-
-    void syncLinkObjectBar();
-
-    /**
-     * @brief Re-read the selected LinkObject's state into the floating bar.
-     *
-     * For callers that mutate a LinkObject from outside the viewport (the
-     * markdown notes sidebar clearing a slot, for instance).
-     */
-    void refreshLinkObjectBar();
-
-    void updateLinkObjectBarGeometry();
-
-    void closeLinkObjectBarPopups(bool acceptPreview);
 
     /**
      * @brief Apply a new icon color to the selected LinkObject.
@@ -195,7 +178,7 @@ public:
      * @brief Clear the content of a LinkObject slot.
      * @param slotIndex The slot index (0-2) to clear.
      * 
-     * Phase D: Called from LinkObjectBar after long-press delete
+     * Phase D: Called from the card after long-press delete
      * confirmation. Clears the slot content (Position/URL/Markdown) without
      * deleting the entire LinkObject.
      */
@@ -300,7 +283,6 @@ public:
 private:
     Document* document() const { return m_services.document(); }
     const ViewportCamera& camera() const { return m_services.camera(); }
-    void ensureLinkObjectBar();
 
     /**
      * @brief Reload the armed origin, lazily loading its container.
@@ -318,7 +300,7 @@ private:
      * which survives the target being dragged, the coordinate that navigation
      * actually runs off, and the far slot index that makes the pairing
      * releasable from either end. The coordinate is the object's centre rather
-     * than its top-left, matching MainWindow::navigateToLinkObject, so a
+     * than its top-left, so a
      * highlight lands centred on its mark rather than on the corner of its
      * bounding box.
      *
@@ -362,10 +344,6 @@ private:
     int m_linkCachePageIndex = -1;
 
     PositionLinkPairing m_positionPairing;
-
-    /// Floating controls for the selected LinkObject (color, description, 3
-    /// slots). Created lazily, one per viewport, and anchored to the object.
-    CanvasLinkBar* m_linkObjectBar = nullptr;  ///< The host's
 
     friend class DocumentViewportTests;
     friend class ToolControllerTests;

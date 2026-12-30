@@ -286,7 +286,7 @@ public:
 
         // renderStroke mutates pen/brush on the outer painter and never
         // restores them. Wrap the loop so callers (Page::render, thumbnail
-        // and export paths in MainWindow) see a clean painter state on return,
+        // and export paths in the window) see a clean painter state on return,
         // matching the contract of renderExcluding.
         painter.save();
         for (const auto& stroke : m_strokes) {

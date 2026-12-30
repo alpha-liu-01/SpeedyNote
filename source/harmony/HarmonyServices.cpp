@@ -231,7 +231,7 @@ void restoreHarmonyActiveModal()
  *
  * The platform does not enforce modality in the z-order. A tap outside an open dialog
  * raises the window under it -- the dialog drops from ZOrd 104 to 103 and the fullscreen
- * MainWindow it blocks takes 104 -- so the dialog ends up buried while keeping its
+ * the window it blocks takes 104 -- so the dialog ends up buried while keeping its
  * geometry and its modality. Qt's modal event loop then discards every press that lands
  * on the window now in front, and with the dialog out of sight the app reads as frozen.
  *
@@ -309,17 +309,11 @@ public:
         app.installEventFilter(new HarmonyModalKeeper(&app));
     }
 
-    /// Only these two have been tried there.
-    void setFullScreen(QWidget* window, bool on) override
-    {
-        on ? window->showFullScreen() : window->showNormal();
-    }
-
     /// The picker's permission ends with the process, so a PDF from outside the
     /// sandbox is copied in before a notebook remembers where it is.
-    void pickPdf(QWidget* parent, const QString& title, const QString& folder, const Picked& done) override
+    void pickPdf(const QString& title, const QString& folder, const Picked& done) override
     {
-        PlatformServices::pickPdf(parent, title, folder, [done](const QString& file, const QString& from) {
+        PlatformServices::pickPdf(title, folder, [done](const QString& file, const QString& from) {
             const QString reachable = HarmonyPdfImport::ensureReachable(file);
             if (!reachable.isEmpty()) {
                 done(reachable, from);

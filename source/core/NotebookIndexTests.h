@@ -10,7 +10,7 @@
 // How far tiles reach is tested in EdgelessBorderTests.
 // ============================================================================
 
-#include "../viewport/CanvasWidget.h"
+#include "../viewport/TestCanvas.h"
 #include "ContainerFile.h"
 #include "DeviceStore.h"
 #include "Document.h"
@@ -518,7 +518,7 @@ private:
             check(doc->saveBundle(path), "saved");
         }
         const DocPtr doc = Document::loadBundle(path);
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
         QSignalSpy indexed(&viewport, &DocumentViewport::documentIndexed);
         viewport.setDocument(doc.get());
@@ -546,7 +546,7 @@ private:
             check(doc->saveBundle(path), "saved");
         }
         const DocPtr doc = Document::loadBundle(path);
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
         viewport.setDocument(doc.get());
         check(doc->saveBundle(other), "saved elsewhere at once");
@@ -841,13 +841,13 @@ private:
         const DocPtr doc = Document::createForPdf(QStringLiteral("PDF"), pdf(dir, QStringLiteral("a.pdf"), 80));
         doc->page(3)->activeLayer()->addStroke(stroke());
         doc->markPageDirty(3);
-        CanvasWidget viewportWidget;
+        TestCanvas viewportWidget;
         DocumentViewport& viewport = viewportWidget.viewport();
-        CanvasWidget::of(viewport).resize(600, 500);
+        TestCanvas::of(viewport).resize(600, 500);
         viewport.setDocument(doc.get());
         for (int i = 0; i < 80; i += 2) {
             viewport.setVerticalScrollFraction(i / 80.0);  // as the scroll bar does
-            CanvasWidget::of(viewport).grab();
+            TestCanvas::of(viewport).grab();
             QCoreApplication::processEvents();
         }
         waitFor([&] { return loadedPages(*doc) < 12; }, "when the view rests, only pages around it are in memory");

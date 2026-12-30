@@ -1,9 +1,8 @@
 // ============================================================================
 // TextBoxController - Implementation
 // ============================================================================
-// R1 Task 6.2. Moved out of DocumentViewport (text box creation, the inline
-// edit session, the format bar transaction and their geometry) unchanged, with
-// the viewport reached through ViewportServices and ObjectHost, and the object
+// R1 Task 6.2: text box creation, writing in one, and their geometry, with the
+// viewport reached through ViewportServices and ObjectHost, and the object
 // selection through ObjectSelectController.
 // ============================================================================
 
@@ -52,23 +51,11 @@ TextBoxController::TextBoxController(ViewportServices& services, ObjectHost& hos
 
 TextBoxController::~TextBoxController()
 {
-    // The editor and the format bar are the host's and outlive this controller;
-    // nothing the user does with them may reach it any more.
-    if (m_inlineTextBoxEditor) {
-        m_inlineTextBoxEditor->onTextChanged = [](const QString&) {};
-        m_inlineTextBoxEditor->onCommit = [] {};
-        m_inlineTextBoxEditor->onCancel = [] {};
-    }
+    // The editor is the host's and outlives this controller; nothing the user does with
+    // it may reach it any more.
     if (m_words) {
         m_words->onChanged = [] {};
         m_words->onDone = [] {};
-    }
-    if (m_textBoxFormatBar) {
-        m_textBoxFormatBar->onStarted = [] {};
-        m_textBoxFormatBar->onPreview = [](TextBoxFormatChange, const QVariant&) {};
-        m_textBoxFormatBar->onFinished = [](bool) {};
-        m_textBoxFormatBar->onCancelEdit = [] {};
-        m_textBoxFormatBar->onCommitEdit = [] {};
     }
 }
 
@@ -91,22 +78,6 @@ QString TextBoxController::editedObjectInTile(const Document* document,
         ? m_inlineEditSession.objectId : QString();
 }
 
-bool TextBoxController::showEditorContextMenu(const QPoint& globalPos)
-{
-    if (!m_inlineTextBoxEditor || !m_inlineEditSession.active) {
-        return false;
-    }
-    m_inlineTextBoxEditor->showTextMenu(globalPos);
-    return true;
-}
-
-void TextBoxController::suppressNextEditorContextMenu()
-{
-    if (m_inlineEditSession.active && m_inlineTextBoxEditor) {
-        m_inlineTextBoxEditor->suppressNextMenu();
-    }
-}
-
 void TextBoxController::objectGoingAway(const QString& objectId)
 {
     if (m_inlineEditSession.active
@@ -114,22 +85,6 @@ void TextBoxController::objectGoingAway(const QString& objectId)
         // The object is already doomed, so the session cannot commit into it.
         endInlineTextEdit(false, true);
     }
-
-    if (m_textBoxFormatTransaction.active
-        && m_textBoxFormatTransaction.objectId == objectId) {
-        closeTextBoxFormatPopups(false);
-        finishTextBoxFormatInteraction(false);
-    }
-}
-
-void TextBoxController::setDarkMode(bool dark)
-{
-    m_isDarkMode = dark;
-    if (m_textBoxFormatBar)
-        m_textBoxFormatBar->setDarkMode(dark);
-    if (m_inlineTextBoxEditor && m_inlineEditSession.active)
-        updateInlineTextEditorGeometry();
-    updateTextBoxFormatBarGeometry();
 }
 
 // ============================================================================
@@ -140,11 +95,8 @@ bool TextBoxController::claimPressForInlineEditor(Qt::MouseButton button, QPoint
 {
     m_objects.clearContextMenuObjectId();
 
-    // A right-press on the box being edited is asking for that editor's text
-    // menu. It has to be recognised before the outside-click commit, which
-    // would otherwise dismiss the editor the menu belongs to. The editor
-    // widget covers only the text area, so these are the presses that land on
-    // the box's padding ring or border.
+    // It has to be recognised before the outside-click commit. The editor covers only the
+    // text, so these are the presses that land on the box's padding or border.
     m_contextMenuTargetsInlineEditor =
         m_services.currentTool() == ToolType::ObjectSelect
         && button == Qt::RightButton
@@ -162,11 +114,6 @@ bool TextBoxController::inlineEditTargetContains(
 {
     if (!m_inlineEditSession.active)
         return false;
-    if (m_inlineTextBoxEditor && m_inlineTextBoxEditor->isShown()
-        && m_inlineTextBoxEditor->place().contains(
-               viewportPos.toPoint())) {
-        return true;
-    }
     TextBoxObject* textBox = resolveInlineTextBox();
     return textBox
         && m_objects.objectBoundsInViewport(textBox).contains(viewportPos);
@@ -174,10 +121,7 @@ bool TextBoxController::inlineEditTargetContains(
 
 bool TextBoxController::inlineTextEditorHasFocus() const
 {
-    if (m_inlineEditSession.active && m_inlineEditSession.words)
-        return m_words->hasFocus();
-    return m_inlineTextBoxEditor && m_inlineEditSession.active
-        && m_inlineTextBoxEditor->hasFocus();
+    return m_inlineEditSession.active && m_words->hasFocus();
 }
 
 TextBoxObject* TextBoxController::resolveInlineTextBox() const
@@ -207,66 +151,22 @@ TextBoxObject* TextBoxController::resolveInlineTextBox() const
     return static_cast<TextBoxObject*>(object);
 }
 
-QRectF TextBoxController::inlineTextEditorRect(TextBoxObject* textBox) const
-{
-    if (!textBox)
-        return QRectF();
-
-    const QRectF outer = m_objects.objectBoundsInViewport(textBox);
-    if (outer.isEmpty())
-        return QRectF();
-
-    const qreal padding =
-        TextBoxObject::CONTENT_PADDING * camera().zoom();
-    QRectF content = outer.adjusted(
-        padding, padding, -padding, -padding);
-    if (content.width() < 4.0)
-        content.setWidth(4.0);
-    if (content.height() < 4.0)
-        content.setHeight(4.0);
-
-    return ObjectGeometry::rotatedViewportBounds(content, outer.center(),
-                                 textBox->rotation);
-}
-
 void TextBoxController::updateInlineTextEditorGeometry()
 {
-    if (m_inlineEditSession.active && m_inlineEditSession.words) {
-        if (TextBoxObject* textBox = resolveInlineTextBox()) {
-            m_words->place(wordsPlace(textBox));
-        } else {
-            endInlineTextEdit(false);
-        }
+    if (!m_inlineEditSession.active)
         return;
+    if (TextBoxObject* textBox = resolveInlineTextBox()) {
+        m_words->place(wordsPlace(textBox));
+    } else {
+        endInlineTextEdit(false);
     }
-    if (!m_inlineTextBoxEditor || !m_inlineEditSession.active)
-        return;
-
-    TextBoxObject* textBox = resolveInlineTextBox();
-    if (!textBox) {
-        m_inlineTextBoxEditor->setShown(false);
-        m_inlineEditSession.clear();
-        const bool hadSelection = m_objects.dropSelectionSilently();
-        if (hadSelection)
-            m_services.notify(ViewportEvent::ObjectSelectionChanged);
-        m_services.requestRepaint();
-        return;
-    }
-
-    m_inlineTextBoxEditor->configure(
-        textBox->captureState(), camera().zoom(), m_isDarkMode);
-    QRect geometry = inlineTextEditorRect(textBox)
-        .adjusted(-1.0, -1.0, 1.0, 1.0).toAlignedRect();
-    geometry.setWidth(qMax(8, geometry.width()));
-    geometry.setHeight(qMax(8, geometry.height()));
-    m_inlineTextBoxEditor->place(geometry);
 }
 
 void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
                                            bool newBox)
 {
     if (!textBox || !document()
-        || textBox->type() != QLatin1String("textbox")) {
+        || textBox->type() != QLatin1String("textbox") || !words()) {
         return;
     }
 
@@ -307,91 +207,7 @@ void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
     session.lastAcceptedState = textBox->captureState();
     session.active = true;
     m_inlineEditSession = session;
-    syncTextBoxFormatBar();
-
-    if (words()) {
-        openWords(textBox);
-        return;
-    }
-
-    if (!m_inlineTextBoxEditor) {
-        m_inlineTextBoxEditor = m_services.canvasHost().textEditor();
-        m_inlineTextBoxEditor->onTextChanged = [this](const QString& source) {
-            handleInlineTextSourceChanged(source);
-        };
-        m_inlineTextBoxEditor->onCommit = [this] { commitInlineTextEdit(); };
-        m_inlineTextBoxEditor->onCancel = [this] { cancelInlineTextEdit(); };
-    }
-
-    m_inlineTextBoxEditor->configure(
-        session.lastAcceptedState, camera().zoom(), m_isDarkMode);
-    m_inlineTextBoxEditor->setText(session.lastAcceptedState.text);
-    updateInlineTextEditorGeometry();
-    m_inlineTextBoxEditor->setShown(true);
-    m_inlineTextBoxEditor->takeFocus();
-    updateTextBoxFormatBarGeometry();
-    m_services.requestRepaint();
-}
-
-void TextBoxController::handleInlineTextSourceChanged(
-    const QString& source)
-{
-    if (m_revertingInlineText || !m_inlineEditSession.active
-        || !m_inlineTextBoxEditor) {
-        return;
-    }
-
-    TextBoxObject* textBox = resolveInlineTextBox();
-    if (!textBox) {
-        m_inlineTextBoxEditor->setShown(false);
-        m_inlineEditSession.clear();
-        const bool hadSelection = m_objects.dropSelectionSilently();
-        if (hadSelection)
-            m_services.notify(ViewportEvent::ObjectSelectionChanged);
-        m_services.requestRepaint();
-        return;
-    }
-
-    const CanvasTextEditor::Cursor cursorBeforeChange =
-        m_inlineTextBoxEditor->takeCursorBeforeLastChange();
-    const QRectF oldBounds = m_objects.objectBoundsInViewport(textBox);
-    const TextBoxState previous =
-        m_inlineEditSession.lastAcceptedState;
-
-    textBox->applyState(previous);
-    textBox->setText(source);
-    textBox->reflowToWidth(previous.size.width());
-    TextBoxState candidate = textBox->captureState();
-
-    // Preserve the local top-left point in world/container coordinates while
-    // content-derived height changes around the object's rotation center.
-    preserveTextBoxTopAnchor(previous, candidate);
-
-    if (!textBoxGeometryProposalAllowed(
-            previous, candidate, m_inlineEditSession.pageIndex)) {
-        textBox->applyState(previous);
-        m_revertingInlineText = true;
-        const int documentLength = previous.text.size();
-        const CanvasTextEditor::Cursor restored{
-            int(qBound(0, cursorBeforeChange.anchor, documentLength)),
-            int(qBound(0, cursorBeforeChange.position, documentLength))};
-        m_inlineTextBoxEditor->setText(previous.text, &restored);
-        m_revertingInlineText = false;
-        m_objects.showObjectGeometryFeedback(
-            QCoreApplication::translate("DocumentViewport", "Text box cannot grow beyond the page"),
-            oldBounds);
-        updateInlineTextEditorGeometry();
-        return;
-    }
-
-    textBox->applyState(candidate);
-    m_inlineEditSession.lastAcceptedState = candidate;
-    updateInlineTextEditorGeometry();
-    updateTextBoxFormatBarGeometry();
-    const QRectF dirty = oldBounds.united(
-        m_objects.objectBoundsInViewport(textBox))
-        .adjusted(-8.0, -8.0, 8.0, 8.0);
-    m_services.requestRepaint(dirty.toAlignedRect());
+    openWords(textBox);
 }
 
 void TextBoxController::markInlineTextEditCommitted()
@@ -452,16 +268,12 @@ void TextBoxController::endInlineTextEdit(bool commit,
     if (!m_inlineEditSession.active)
         return;
 
-    const bool words = m_inlineEditSession.words;
-    if (words && commit)
+    if (commit)
         m_words->settle();
     m_keepSoon.stop();
     TextBoxObject* textBox = resolveInlineTextBox();
     if (!textBox) {
-        if (words)
-            m_words->close();
-        if (m_inlineTextBoxEditor)
-            m_inlineTextBoxEditor->setShown(false);
+        m_words->close();
         m_inlineEditSession.clear();
         const bool hadSelection = m_objects.dropSelectionSilently();
         if (hadSelection)
@@ -470,7 +282,7 @@ void TextBoxController::endInlineTextEdit(bool commit,
         return;
     }
 
-    if (words && commit) {
+    if (commit) {
         if (m_inlineEditSession.touched) {
             takeWords(textBox);
         } else if (!m_inlineEditSession.newBox) {
@@ -480,13 +292,14 @@ void TextBoxController::endInlineTextEdit(bool commit,
     const bool removeEmptyNew =
         m_inlineEditSession.newBox
         && textBox->text.trimmed().isEmpty();
-    const bool removeEmptied = words && commit && !targetBeingDeleted && !m_inlineEditSession.newBox
+    const bool removeEmptied = commit && !targetBeingDeleted && !m_inlineEditSession.newBox
         && m_inlineEditSession.touched && textBox->text.trimmed().isEmpty()
         && !m_inlineEditSession.startState.text.trimmed().isEmpty();
     if (targetBeingDeleted && m_inlineEditSession.newBox) {
         removeUncommittedInlineTextBox();
     } else if (targetBeingDeleted) {
-        // The delete action snapshots the current accepted object state.
+        if (m_inlineEditSession.touched)
+            takeWords(textBox);  // undo brings back what was written last, too
     } else if (!commit) {
         textBox->applyState(m_inlineEditSession.startState);
         if (m_inlineEditSession.newBox)
@@ -526,21 +339,17 @@ void TextBoxController::endInlineTextEdit(bool commit,
         }
     }
 
-    if (m_inlineTextBoxEditor)
-        m_inlineTextBoxEditor->setShown(false);
     m_inlineEditSession.clear();
-    if (words) {
-        m_words->close();
-        if (removeEmptied)
-            m_objects.deleteSelectedObjects();
-        else if (!targetBeingDeleted)
-            m_objects.deselectAllObjects();
-    }
+    m_words->close();
+    if (removeEmptied)
+        m_objects.deleteSelectedObjects();
+    else if (!targetBeingDeleted)
+        m_objects.deselectAllObjects();
     m_services.requestRepaint();
 }
 
 // ============================================================================
-// With a word editor (beta1 4.3)
+// Writing (beta1 4.3)
 // ============================================================================
 // The editor has the text and draws it. The box follows its height at every key, but gets
 // the text itself only now and then: with many pages of it, that would take longer than the
@@ -590,7 +399,6 @@ CanvasWordEditor* TextBoxController::lendWords(Borrower borrower)
 
 void TextBoxController::openWords(TextBoxObject* textBox)
 {
-    m_inlineEditSession.words = true;
     StyledText content = textBox->asStyled();
     m_inlineEditSession.plain = content.isNull();
     if (content.isNull())
@@ -605,7 +413,7 @@ void TextBoxController::openWords(TextBoxObject* textBox)
 
 void TextBoxController::handleWordsChanged()
 {
-    if (!m_inlineEditSession.active || !m_inlineEditSession.words)
+    if (!m_inlineEditSession.active)
         return;
     TextBoxObject* textBox = resolveInlineTextBox();
     if (!textBox) {
@@ -670,7 +478,7 @@ void TextBoxController::keepInlineTextEdit()
     if (m_borrower.keep)
         m_borrower.keep();
     TextBoxObject* textBox = resolveInlineTextBox();
-    if (!textBox || !m_inlineEditSession.words || !m_inlineEditSession.touched)
+    if (!textBox || !m_inlineEditSession.touched)
         return;
     const QString before = textBox->text;
     const StyledText looked = textBox->styled;
@@ -743,9 +551,76 @@ void TextBoxController::openLink(const QString& link)
 
 void TextBoxController::changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value)
 {
-    beginTextBoxFormatInteraction();
-    applyTextBoxFormatPreview(change, value);
-    finishTextBoxFormatInteraction(true);
+    TextBoxObject* textBox = selectedTextBoxForFormatting();
+    int pageIndex = -1;
+    Document::TileCoord oldTile = {0, 0};
+    if (!textBox || !locateTextBoxObject(textBox, pageIndex, oldTile))
+        return;
+
+    const TextBoxState before = textBox->captureState();
+    const QRectF oldBounds = m_objects.objectBoundsInViewport(textBox);
+    if (textBox->usesLegacyLayout())
+        textBox->upgradeToCurrentLayout();
+    const TextBoxState upgraded = textBox->captureState();
+
+    switch (change) {
+        // What parts of the text said themselves counts no more: it is about all of it
+        case TextBoxFormatChange::FontSize:
+            textBox->fontSize = qMax<qreal>(1.0, value.toReal());
+            textBox->setStyled(textBox->styled.changed([](TextPiece& p) { p.size = 0.0; }));
+            break;
+        case TextBoxFormatChange::FontFamily:
+            textBox->fontFamily = value.toString();
+            textBox->setStyled(textBox->styled.changed([](TextPiece& p) { p.font.clear(); }));
+            break;
+        case TextBoxFormatChange::Alignment:
+            textBox->alignment =
+                static_cast<TextAlignment>(value.toInt());
+            break;
+        case TextBoxFormatChange::FontColor:
+            textBox->fontColor = value.value<QColor>();
+            textBox->setStyled(textBox->styled.changed([](TextPiece& p) { p.color = QColor(); }));
+            break;
+        case TextBoxFormatChange::BackgroundColor:
+            textBox->backgroundColor = value.value<QColor>();
+            break;
+        case TextBoxFormatChange::BackgroundOpacity:
+            textBox->backgroundColor.setAlpha(qBound(0, value.toInt(), 255));
+            break;
+        case TextBoxFormatChange::Border:
+            textBox->showBorder = value.toBool();
+            break;
+    }
+
+    textBox->reflowToWidth(upgraded.size.width());
+    TextBoxState after = textBox->captureState();
+    preserveTextBoxTopAnchor(upgraded, after);
+    if (!textBoxGeometryProposalAllowed(before, after, pageIndex)) {
+        textBox->applyState(before);
+        m_objects.showObjectGeometryFeedback(
+            QCoreApplication::translate("DocumentViewport", "Text box cannot grow beyond the page"), oldBounds);
+        return;
+    }
+    textBox->applyState(after);
+
+    if (m_inlineEditSession.active && m_inlineEditSession.objectId == textBox->id) {
+        m_inlineEditSession.lastAcceptedState = after;  // one step with what is written
+        updateInlineTextEditorGeometry();
+    } else if (!textBoxStatesEqual(before, after)) {
+        Document::TileCoord newTile = oldTile;
+        if (document()->isEdgeless()) {
+            m_objects.relocateObjectsToCorrectTiles();
+            int ignoredPage = -1;
+            locateTextBoxObject(textBox, ignoredPage, newTile);
+            if (oldTile != newTile)
+                document()->markTileDirty(oldTile);
+        }
+        pushObjectTextEditUndo(textBox, before, textBox->captureState(), pageIndex, oldTile, newTile);
+        markTextBoxFormatCommitted(pageIndex, newTile);
+    }
+    m_services.requestRepaint(oldBounds.united(m_objects.objectBoundsInViewport(textBox))
+                                  .adjusted(-10.0, -10.0, 10.0, 10.0)
+                                  .toAlignedRect());
 }
 
 void TextBoxController::commitInlineTextEdit()
@@ -757,28 +632,17 @@ void TextBoxController::commitInlineTextEdit()
         m_words->close();
         return;
     }
-    closeTextBoxFormatPopups(true);
-    finishTextBoxFormatInteraction(true);
     endInlineTextEdit(true);
-    syncTextBoxFormatBar();
 }
 
 void TextBoxController::cancelInlineTextEdit()
 {
-    closeTextBoxFormatPopups(false);
-    finishTextBoxFormatInteraction(false);
     endInlineTextEdit(false);
-    syncTextBoxFormatBar();
 }
 
 // ============================================================================
-// Format bar
+// How a box looks
 // ============================================================================
-
-bool TextBoxController::textBoxFormatBarHasFocus() const
-{
-    return m_textBoxFormatBar && m_textBoxFormatBar->hasFocus();
-}
 
 TextBoxObject* TextBoxController::selectedTextBoxForFormatting() const
 {
@@ -815,126 +679,6 @@ bool TextBoxController::locateTextBoxObject(
     return pageIndex >= 0 && pageIndex < document()->pageCount();
 }
 
-TextBoxObject* TextBoxController::resolveTextBoxFormatTarget() const
-{
-    if (!m_textBoxFormatTransaction.active || !document()
-        || m_textBoxFormatTransaction.document != document()) {
-        return nullptr;
-    }
-
-    Page* container = nullptr;
-    if (document()->isEdgeless()) {
-        const auto coord = m_textBoxFormatTransaction.tileCoord;
-        container = document()->getTile(coord.first, coord.second);
-    } else if (m_textBoxFormatTransaction.pageIndex >= 0
-               && m_textBoxFormatTransaction.pageIndex
-                    < document()->pageCount()) {
-        container = document()->page(
-            m_textBoxFormatTransaction.pageIndex);
-    }
-    InsertedObject* object = container
-        ? container->objectById(m_textBoxFormatTransaction.objectId)
-        : nullptr;
-    if (!object) {
-        // The transaction pins the page/tile it started on, but an edgeless
-        // object can relocate mid-preview. Losing the target here would strand
-        // the preview mutations with no undo record and no way to roll back,
-        // so fall back to an id search across everything loaded.
-        object = m_services.objectLocator().locate(m_textBoxFormatTransaction.objectId, m_services.currentPage()).object;
-    }
-    if (!object || object->type() != QLatin1String("textbox"))
-        return nullptr;
-    return static_cast<TextBoxObject*>(object);
-}
-
-void TextBoxController::ensureTextBoxFormatBar()
-{
-    if (m_textBoxFormatBar)
-        return;
-
-    m_textBoxFormatBar = m_services.canvasHost().formatBar();
-    if (!m_textBoxFormatBar)
-        return;
-    m_textBoxFormatBar->setDarkMode(m_isDarkMode);
-    m_textBoxFormatBar->onStarted = [this] { beginTextBoxFormatInteraction(); };
-    m_textBoxFormatBar->onPreview = [this](TextBoxFormatChange change, const QVariant& value) {
-        applyTextBoxFormatPreview(change, value);
-    };
-    m_textBoxFormatBar->onFinished = [this](bool accept) { finishTextBoxFormatInteraction(accept); };
-    m_textBoxFormatBar->onCancelEdit = [this] { cancelInlineTextEdit(); };
-    m_textBoxFormatBar->onCommitEdit = [this] { commitInlineTextEdit(); };
-}
-
-void TextBoxController::syncTextBoxFormatBar()
-{
-    TextBoxObject* textBox = selectedTextBoxForFormatting();
-    if (!textBox) {
-        closeTextBoxFormatPopups(true);
-        finishTextBoxFormatInteraction(true);
-        if (m_textBoxFormatBar)
-            m_textBoxFormatBar->setShown(false);
-        return;
-    }
-
-    ensureTextBoxFormatBar();
-    if (!m_textBoxFormatBar)
-        return;
-    if (!m_textBoxFormatTransaction.active)
-        m_textBoxFormatBar->setValues(textBox->captureState());
-    m_textBoxFormatBar->setShown(true);
-    updateTextBoxFormatBarGeometry();
-}
-
-void TextBoxController::updateTextBoxFormatBarGeometry()
-{
-    if (!m_textBoxFormatBar || !m_textBoxFormatBar->isShown())
-        return;
-    TextBoxObject* textBox = selectedTextBoxForFormatting();
-    if (!textBox) {
-        m_textBoxFormatBar->setShown(false);
-        return;
-    }
-
-    const QRectF unrotated = m_objects.objectBoundsInViewport(textBox);
-    if (unrotated.isEmpty())
-        return;
-    const QRectF objectRect = ObjectGeometry::rotatedViewportBounds(
-        unrotated, unrotated.center(), textBox->rotation);
-
-    m_host.placeFloatingBar(*m_textBoxFormatBar, objectRect);
-}
-
-void TextBoxController::beginTextBoxFormatInteraction()
-{
-    if (m_textBoxFormatTransaction.active)
-        return;
-    TextBoxObject* textBox = selectedTextBoxForFormatting();
-    if (!textBox)
-        return;
-
-    TextBoxFormatTransaction transaction;
-    transaction.document = document();
-    transaction.objectId = textBox->id;
-    transaction.startState = textBox->captureState();
-    if (!locateTextBoxObject(textBox, transaction.pageIndex,
-                             transaction.tileCoord)) {
-        return;
-    }
-    transaction.attachedToInlineEdit =
-        m_inlineEditSession.active
-        && m_inlineEditSession.document == document()
-        && m_inlineEditSession.objectId == textBox->id;
-
-    if (textBox->usesLegacyLayout())
-        textBox->upgradeToCurrentLayout();
-    transaction.lastAcceptedState = textBox->captureState();
-    transaction.dirtyViewport = m_objects.objectBoundsInViewport(textBox);
-    transaction.active = true;
-    m_textBoxFormatTransaction = transaction;
-    if (m_textBoxFormatBar)
-        m_textBoxFormatBar->setValues(transaction.lastAcceptedState);
-}
-
 void TextBoxController::preserveTextBoxTopAnchor(
     const TextBoxState& previous, TextBoxState& candidate)
 {
@@ -964,84 +708,6 @@ void TextBoxController::preserveTextBoxTopAnchor(
         anchoredTopLeft - candidateCenter - rotatedCandidateDelta;
 }
 
-void TextBoxController::applyTextBoxFormatPreview(
-    TextBoxFormatChange change, const QVariant& value)
-{
-    if (!m_textBoxFormatTransaction.active)
-        beginTextBoxFormatInteraction();
-    TextBoxObject* textBox = resolveTextBoxFormatTarget();
-    if (!textBox)
-        return;
-
-    const TextBoxState previous =
-        m_textBoxFormatTransaction.lastAcceptedState;
-    const QRectF oldBounds = m_objects.objectBoundsInViewport(textBox);
-    textBox->applyState(previous);
-
-    switch (change) {
-        // What parts of the text said themselves counts no more: it is about all of it
-        case TextBoxFormatChange::FontSize:
-            textBox->fontSize = qMax<qreal>(1.0, value.toReal());
-            textBox->setStyled(textBox->styled.changed([](TextPiece& p) { p.size = 0.0; }));
-            break;
-        case TextBoxFormatChange::FontFamily:
-            textBox->fontFamily = value.toString();
-            textBox->setStyled(textBox->styled.changed([](TextPiece& p) { p.font.clear(); }));
-            break;
-        case TextBoxFormatChange::Alignment:
-            textBox->alignment =
-                static_cast<TextAlignment>(value.toInt());
-            break;
-        case TextBoxFormatChange::FontColor:
-            textBox->fontColor = value.value<QColor>();
-            textBox->setStyled(textBox->styled.changed([](TextPiece& p) { p.color = QColor(); }));
-            break;
-        case TextBoxFormatChange::BackgroundColor:
-            textBox->backgroundColor = value.value<QColor>();
-            break;
-        case TextBoxFormatChange::BackgroundOpacity: {
-            QColor color = textBox->backgroundColor;
-            color.setAlpha(qBound(0, value.toInt(), 255));
-            textBox->backgroundColor = color;
-            break;
-        }
-        case TextBoxFormatChange::Border:
-            textBox->showBorder = value.toBool();
-            break;
-    }
-
-    textBox->reflowToWidth(previous.size.width());
-    TextBoxState candidate = textBox->captureState();
-    preserveTextBoxTopAnchor(previous, candidate);
-
-    if (!textBoxGeometryProposalAllowed(
-            m_textBoxFormatTransaction.startState, candidate,
-            m_textBoxFormatTransaction.pageIndex)) {
-        textBox->applyState(previous);
-        if (m_textBoxFormatBar)
-            m_textBoxFormatBar->setValues(previous);
-        m_objects.showObjectGeometryFeedback(
-            QCoreApplication::translate("DocumentViewport", "Text box cannot grow beyond the page"), oldBounds);
-        updateInlineTextEditorGeometry();
-        updateTextBoxFormatBarGeometry();
-        return;
-    }
-
-    textBox->applyState(candidate);
-    m_textBoxFormatTransaction.lastAcceptedState = candidate;
-    if (m_textBoxFormatTransaction.attachedToInlineEdit)
-        m_inlineEditSession.lastAcceptedState = candidate;
-    m_textBoxFormatTransaction.dirtyViewport =
-        m_textBoxFormatTransaction.dirtyViewport
-            .united(oldBounds)
-            .united(m_objects.objectBoundsInViewport(textBox));
-    updateInlineTextEditorGeometry();
-    updateTextBoxFormatBarGeometry();
-    m_services.requestRepaint(m_textBoxFormatTransaction.dirtyViewport
-               .adjusted(-10.0, -10.0, 10.0, 10.0)
-               .toAlignedRect());
-}
-
 void TextBoxController::markTextBoxFormatCommitted(
     int pageIndex, Document::TileCoord tileCoord)
 {
@@ -1056,63 +722,6 @@ void TextBoxController::markTextBoxFormatCommitted(
     }
     m_services.notify(ViewportEvent::DocumentModified);
     m_services.notify(ViewportEvent::TextBoxLayoutCommitted);
-}
-
-void TextBoxController::finishTextBoxFormatInteraction(bool accept)
-{
-    if (!m_textBoxFormatTransaction.active)
-        return;
-
-    TextBoxObject* textBox = resolveTextBoxFormatTarget();
-    const TextBoxFormatTransaction transaction =
-        m_textBoxFormatTransaction;
-    m_textBoxFormatTransaction.clear();
-    if (!textBox) {
-        syncTextBoxFormatBar();
-        return;
-    }
-
-    if (!accept) {
-        textBox->applyState(transaction.startState);
-        if (transaction.attachedToInlineEdit)
-            m_inlineEditSession.lastAcceptedState =
-                transaction.startState;
-    } else if (transaction.attachedToInlineEdit) {
-        m_inlineEditSession.lastAcceptedState =
-            textBox->captureState();
-    } else if (!textBoxStatesEqual(
-                   transaction.startState,
-                   textBox->captureState())) {
-        const Document::TileCoord oldTile = transaction.tileCoord;
-        Document::TileCoord newTile = oldTile;
-        if (document()->isEdgeless()) {
-            m_objects.relocateObjectsToCorrectTiles();
-            int ignoredPage = -1;
-            locateTextBoxObject(textBox, ignoredPage, newTile);
-        }
-        pushObjectTextEditUndo(
-            textBox, transaction.startState, textBox->captureState(),
-            transaction.pageIndex, oldTile, newTile);
-        if (document()->isEdgeless() && oldTile != newTile)
-            document()->markTileDirty(oldTile);
-        markTextBoxFormatCommitted(
-            transaction.pageIndex, newTile);
-    }
-
-    if (m_textBoxFormatBar)
-        m_textBoxFormatBar->setValues(textBox->captureState());
-    updateInlineTextEditorGeometry();
-    updateTextBoxFormatBarGeometry();
-    const QRectF dirty = transaction.dirtyViewport
-        .united(m_objects.objectBoundsInViewport(textBox))
-        .adjusted(-10.0, -10.0, 10.0, 10.0);
-    m_services.requestRepaint(dirty.toAlignedRect());
-}
-
-void TextBoxController::closeTextBoxFormatPopups(bool acceptPreview)
-{
-    if (m_textBoxFormatBar)
-        m_textBoxFormatBar->closePopups(acceptPreview);
 }
 
 bool TextBoxController::textBoxStatesEqual(const TextBoxState& lhs,
@@ -1174,30 +783,21 @@ void TextBoxController::createTextBoxAtRect(int pageIndex, const QRectF& rect, c
     textObj->position = rect.topLeft();
     textObj->size = QSizeF(qMax<qreal>(1.0, rect.width()), 1.0);
     textObj->text = QString();
-    textObj->fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
     textObj->textLayoutVersion =
         TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-    textObj->showBorder = true;
     textObj->visible = true;
-    textObj->fontColor = m_host.newTextBoxColor();
-    // In the new UI, text is written on the page, not into a box
-    const bool bare = m_services.canvasHost().wordEditor() != nullptr;
-    const auto dress = [&](const Page* page) {
-        textObj->backgroundColor = m_host.textBackdropForPage(page);
-        if (bare) {
-            const QColor chosen(Settings::get(Option::textColor));
-            textObj->fontColor = chosen.isValid() ? chosen
-                : textObj->backgroundColor.lightness() < 128 ? QColor(0xe8, 0xea, 0xed) : QColor(0x23, 0x26, 0x29);
-            textObj->backgroundColor = QColor(255, 255, 255, 0);
-        }
+    // Text is written on the page, not into a box
+    textObj->showBorder = false;
+    textObj->backgroundColor = QColor(255, 255, 255, 0);
+    const auto chooseInk = [&](const Page* page) {
+        const QColor chosen(Settings::get(Option::textColor));
+        textObj->fontColor = chosen.isValid() ? chosen
+            : m_host.textBackdropForPage(page).lightness() < 128 ? QColor(0xe8, 0xea, 0xed) : QColor(0x23, 0x26, 0x29);
     };
-    if (bare) {
-        textObj->showBorder = false;
-        textObj->fontFamily = Settings::get(Option::textFont);
-        const ObjectSelectController::Paper paper = m_objects.paperFor(pageIndex);
-        textObj->fontSize = ObjectSelectController::newTextSize(paper);
-        textObj->lineStep = paper.line;
-    }
+    textObj->fontFamily = Settings::get(Option::textFont);
+    const ObjectSelectController::Paper paper = m_objects.paperFor(pageIndex);
+    textObj->fontSize = ObjectSelectController::newTextSize(paper);
+    textObj->lineStep = paper.line;
     textObj->reflowToWidth(textObj->size.width());
 
     TextBoxObject* rawPtr = textObj.get();
@@ -1214,7 +814,7 @@ void TextBoxController::createTextBoxAtRect(int pageIndex, const QRectF& rect, c
         QPointF tileOrigin(coord.first * Document::EDGELESS_TILE_SIZE,
                            coord.second * Document::EDGELESS_TILE_SIZE);
         textObj->position = rect.topLeft() - tileOrigin;
-        dress(targetTile);
+        chooseInk(targetTile);
 
         int activeLayer = m_services.edgelessActiveLayer();
         int defaultAffinity = activeLayer - 1;
@@ -1228,7 +828,7 @@ void TextBoxController::createTextBoxAtRect(int pageIndex, const QRectF& rect, c
             qWarning() << "createTextBoxAtRect: No page at index" << pageIndex;
             return;
         }
-        dress(page);
+        chooseInk(page);
 
         int activeLayer = page->activeLayerIndex;
         int defaultAffinity = activeLayer - 1;
