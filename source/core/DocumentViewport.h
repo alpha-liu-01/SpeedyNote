@@ -747,11 +747,25 @@ public:
      */
     int edgelessActiveLayerIndex() const { return m_edgelessActiveLayerIndex; }
 
-    /// Layers that this view shows or hides unlike the notebook says, by id: for a notebook in
-    /// two views, one with the answers and one without. Nothing of it is saved in the notebook.
+    /// Layers that this view shows or hides unlike the notebook says: for a notebook in two
+    /// views, one with the answers and one without. Nothing of it is saved in the notebook.
+    /// By layerKey(): a canvas has one list of layers, pages have layers of the same name.
     void setLayersShown(const QHash<QString, bool>& shown);
     const QHash<QString, bool>& layersShown() const { return m_layersShown; }
-    bool showsLayer(const QString& id, bool inNotebook) const { return m_layersShown.value(id, inNotebook); }
+    /// Of a VectorLayer or a LayerDefinition
+    template <typename Layer> const QString& layerKey(const Layer& layer) const
+    {
+        return m_document && m_document->isEdgeless() ? layer.id : layer.name;
+    }
+    template <typename Layer> bool showsLayer(const Layer& layer) const
+    {
+        return m_layersShown.isEmpty() ? layer.visible : m_layersShown.value(layerKey(layer), layer.visible);
+    }
+    /// Where the layer in use is hidden by this view, on the canvas or a page that is seen, the
+    /// nearest one that it shows is used instead. One can't write where nothing would be seen.
+    void leaveHiddenLayers();
+    /// Pages know only one layer in use: back to those before, for the other view
+    void returnToLayers();
     /// Whether the layer that it is tied to is shown
     bool showsObject(const Page& on, const InsertedObject& object) const;
     
@@ -2061,6 +2075,8 @@ signals:
      */
     void panChanged(QPointF offset);
     void layersShownChanged();
+    /// By leaveHiddenLayers()
+    void layerInUseChanged();
     
     /**
      * @brief Emitted when the current page changes.
@@ -3075,6 +3091,7 @@ private:
      * When a new tile is created, strokes go to this layer.
      */
     QHash<QString, bool> m_layersShown;
+    QHash<QString, QString> m_layersLeft;  ///< By leaveHiddenLayers(): page and layer, by id
     int m_edgelessActiveLayerIndex = 0;
     
     

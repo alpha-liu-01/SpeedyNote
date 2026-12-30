@@ -430,6 +430,7 @@ private:
     void restorePanes();
     void keepLayers(Open& open);
     void takeLayers(Open& open);
+    void layerRenamed(const QString& before, const QString& name);
     void setCover(const QString& name);
     void updateKeys();
 

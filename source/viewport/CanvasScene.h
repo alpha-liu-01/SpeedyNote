@@ -138,11 +138,11 @@ struct CanvasScene {
     bool partial = false;        ///< Only dirtyRect needs drawing
     bool severalViews = false;   ///< Others show the notebook too, maybe with another zoom
     qreal zoom = 1.0;
-    /// Layers that this view shows or hides unlike the notebook, by id
+    /// Layers that this view shows or hides unlike the notebook: by id on a canvas, by name on pages
     QHash<QString, bool> layersShown;
     bool shows(const VectorLayer& layer) const
     {
-        return layersShown.isEmpty() ? layer.visible : layersShown.value(layer.id, layer.visible);
+        return layersShown.isEmpty() ? layer.visible : layersShown.value(mode == Mode::Edgeless ? layer.id : layer.name, layer.visible);
     }
     QPointF pan;
     qreal devicePixelRatio = 1.0;

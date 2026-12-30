@@ -68,6 +68,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <QUrl>
 #include <QtConcurrent>
 
 #include <algorithm>
@@ -217,6 +218,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->addImageProvider(QStringLiteral("version"), m_history->provider());
 
     connect(m_app, &AppState::changed, this, &AppWindow::changed);
+    connect(m_layers, &LayersModel::renamed, this, &AppWindow::layerRenamed);
     connect(&m_find->search(), &Search::noteFound, this, [this](int page, const QRectF& at) { cardsInUse()->openAt(page, at); });
     m_app->follow(&DocumentViewport::lassoSelectionChanged, this, [this] { updateSelection(); });
     m_app->follow(&DocumentViewport::objectSelectionChanged, this, [this] { updateSelection(); });
@@ -1019,7 +1021,7 @@ void AppWindow::keepSession()
             for (const DocumentViewport* view : {static_cast<const DocumentViewport*>(this->view()), &at}) {
                 QStringList layers;
                 for (auto it = view->layersShown().cbegin(); it != view->layersShown().cend(); ++it) {
-                    layers += it.key() + (it.value() ? QLatin1String("=1") : QLatin1String("=0"));
+                    layers += QString::fromLatin1(QUrl::toPercentEncoding(it.key())) + (it.value() ? QLatin1String("=1") : QLatin1String("=0"));
                 }
                 layers.sort();
                 panes += layers.join(QLatin1Char(' '));

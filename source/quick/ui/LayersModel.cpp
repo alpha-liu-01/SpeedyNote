@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 
 #include <algorithm>
+#include <utility>
 
 LayersModel::LayersModel(AppState* app, Talk* talk, QObject* parent)
     : SteadyList(parent)
@@ -23,10 +24,11 @@ LayersModel::LayersModel(AppState* app, Talk* talk, QObject* parent)
         if (m_app->view() && m_app->view()->session()) {
             m_views = connect(m_app->view()->session(), &DocumentSession::viewsChanged, this, &LayersModel::read, Qt::QueuedConnection);
         }
-        read();
+        settle();
     });
-    m_app->follow(&DocumentViewport::layersShownChanged, this, [this] { read(); });
-    m_app->follow(&DocumentViewport::currentPageChanged, this, [this] { read(); });
+    m_app->follow(&DocumentViewport::layersShownChanged, this, [this] { settle(); });
+    m_app->follow(&DocumentViewport::currentPageChanged, this, [this] { settle(); });
+    m_app->follow(&DocumentViewport::layerInUseChanged, this, [this] { read(); });
     // Undo may have brought another page to this place, and a sync another layer
     m_app->follow(&DocumentViewport::undoAvailableChanged, this, [this] { read(); });
     m_app->follow(&DocumentViewport::pageStructureChangedByUndo, this, [this] { read(); });
@@ -72,6 +74,15 @@ QStringList LayersModel::names() const
 
 bool LayersModel::canChange() const { return m_app->hasNotebook() && !m_app->isReadOnly(); }
 
+void LayersModel::settle()
+{
+    if (DocumentViewport* const view = m_app->view()) {
+        page();  // it may not be loaded yet
+        view->leaveHiddenLayers();
+    }
+    read();
+}
+
 void LayersModel::read()
 {
     QList<Layer> layers;
@@ -79,14 +90,14 @@ void LayersModel::read()
     const void* of = nullptr;
     if (Document* doc = notebook(); doc && doc->isEdgeless()) {
         for (const LayerDefinition& layer : doc->edgelessLayers()) {
-            layers.prepend({layer.id, layer.name, m_app->view()->showsLayer(layer.id, layer.visible)});
+            layers.prepend({layer.id, layer.name, m_app->view()->showsLayer(layer)});
         }
         active = doc->edgelessActiveLayerIndex();
         of = doc;
     } else if (Page* on = page()) {
         for (int i = 0; i < on->layerCount(); ++i) {
             const VectorLayer& layer = *on->layer(i);
-            layers.prepend({layer.id, layer.name, m_app->view()->showsLayer(layer.id, layer.visible)});
+            layers.prepend({layer.id, layer.name, m_app->view()->showsLayer(layer)});
         }
         active = qBound(0, on->activeLayerIndex, on->layerCount() - 1);
         of = on;
@@ -148,21 +159,18 @@ void LayersModel::toggleShown(int row)
     view->putDownSelection();
     const bool shown = !m_layers[row].shown;
     if (view->session()->hasSeveralViews()) {
-        // On this side only, and not in the notebook
-        const Page* const on = page();
-        const bool inNotebook = on ? on->layer(layerOf(row))->visible : notebook()->edgelessLayers()[size_t(layerOf(row))].visible;
+        // On this side only, and not in the notebook. On all pages: they needn't be read for it,
+        // and it counts for those that come later. The notebook may say one thing on this page
+        // and another on the next, so for pages it is kept in any case.
         QHash<QString, bool> all = view->layersShown();
-        shown == inNotebook ? void(all.remove(m_layers[row].id)) : void(all.insert(m_layers[row].id, shown));
-        view->setLayersShown(all);
-        // One can't write where nothing would be seen: on the nearest that is, first below
-        for (int away = 1; !shown && row == m_now && away < count(); ++away) {
-            for (const int other : {row + away, row - away}) {
-                if (other >= 0 && other < count() && m_layers[other].shown) {
-                    choose(other);
-                    return;
-                }
-            }
+        if (page()) {
+            all.insert(m_layers[row].name, shown);
+        } else if (notebook()->edgelessLayers()[size_t(layerOf(row))].visible == shown) {
+            all.remove(m_layers[row].id);
+        } else {
+            all.insert(m_layers[row].id, shown);
         }
+        view->setLayersShown(all);  // settle() does the rest
         return;
     }
     if (Page* on = page()) {
@@ -178,8 +186,14 @@ void LayersModel::add()
     if (!canChange()) {
         return;
     }
-    // The first number that no other has
-    const QStringList taken = names();
+    // The first number that no other has. One that is hidden here would be gone at once
+    QStringList taken = names();
+    const QHash<QString, bool>& shown = m_app->view()->layersShown();
+    for (auto it = shown.cbegin(); it != shown.cend(); ++it) {
+        if (!*it) {
+            taken += it.key();
+        }
+    }
     QString name;
     for (int i = count() + 1; name.isEmpty() || taken.contains(name); ++i) {
         name = tr("Layer %1").arg(i);
@@ -262,7 +276,8 @@ void LayersModel::rename(int row)
                 continue;
             }
             if (Page* on = page()) {
-                on->layer(layerOf(i))->name = name;
+                const QString before = std::exchange(on->layer(layerOf(i))->name, name);
+                emit renamed(before, name);
             } else {
                 notebook()->setEdgelessLayerName(layerOf(i), name);
             }

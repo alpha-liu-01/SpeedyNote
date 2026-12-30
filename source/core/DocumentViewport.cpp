@@ -270,6 +270,7 @@ void DocumentViewport::setDocument(Document* doc)
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
     m_layersShown.clear();
+    m_layersLeft.clear();
     m_lastPages = {0, -1};
     if (m_loader) {
         m_loader->clear();
@@ -1720,15 +1721,83 @@ void DocumentViewport::setLayersShown(const QHash<QString, bool>& shown)
 {
     if (m_layersShown != shown) {
         m_layersShown = shown;
+        if (shown.isEmpty()) {
+            m_layersLeft.clear();
+        }
         update();
         emit layersShownChanged();
+    }
+}
+
+void DocumentViewport::leaveHiddenLayers()
+{
+    if (!m_document || m_layersShown.isEmpty()) {
+        return;
+    }
+    // First below. The same one if there is none
+    const auto nearest = [](int from, int count, const auto& shows) {
+        for (int away = 0; away < count; ++away) {
+            for (const int other : {from - away, from + away}) {
+                if (other >= 0 && other < count && shows(other)) {
+                    return other;
+                }
+            }
+        }
+        return from;
+    };
+    bool moved = false;
+    if (m_document->isEdgeless()) {
+        const auto& layers = m_document->edgelessLayers();
+        const int to = nearest(m_edgelessActiveLayerIndex, int(layers.size()), [&](int i) { return showsLayer(layers[size_t(i)]); });
+        if (to != m_edgelessActiveLayerIndex) {
+            m_document->setEdgelessActiveLayerIndex(to);
+            setEdgelessActiveLayerIndex(to);
+            moved = true;
+        }
+    } else {
+        QVector<int> pages = visiblePages();
+        if (!pages.contains(m_currentPageIndex)) {
+            pages += m_currentPageIndex;
+        }
+        for (const int index : pages) {
+            Page* const on = m_document->isPageLoaded(index) ? m_document->page(index) : nullptr;
+            const VectorLayer* const before = on ? on->activeLayer() : nullptr;
+            if (!before) {
+                continue;
+            }
+            const int to = nearest(on->activeLayerIndex, on->layerCount(), [&](int i) { return showsLayer(*on->layer(i)); });
+            if (to != on->activeLayerIndex) {
+                if (!m_layersLeft.contains(on->uuid)) {
+                    m_layersLeft.insert(on->uuid, before->id);
+                }
+                on->activeLayerIndex = to;
+                moved = true;
+            }
+        }
+    }
+    if (moved) {
+        emit layerInUseChanged();
+    }
+}
+
+void DocumentViewport::returnToLayers()
+{
+    const QHash<QString, QString> left = std::exchange(m_layersLeft, {});
+    for (auto it = left.cbegin(); it != left.cend(); ++it) {
+        const int index = m_document->pageIndexByUuid(it.key());
+        Page* const on = index >= 0 && m_document->isPageLoaded(index) ? m_document->page(index) : nullptr;
+        for (int i = 0; on && i < on->layerCount(); ++i) {
+            if (on->layer(i)->id == *it) {
+                on->activeLayerIndex = i;
+            }
+        }
     }
 }
 
 bool DocumentViewport::showsObject(const Page& on, const InsertedObject& object) const
 {
     const VectorLayer* layer = on.layer(qMax(0, object.layerAffinity + 1));
-    return !layer || showsLayer(layer->id, layer->visible);
+    return !layer || showsLayer(*layer);
 }
 
 InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
@@ -3328,7 +3397,7 @@ bool DocumentViewport::fitsAcross() const
                 return what.isEmpty() || (left + what.left() >= view.left() - slack && left + what.right() <= view.right() + slack);
             };
             for (const auto& layer : tile->vectorLayers) {
-                if (showsLayer(layer->id, layer->visible) && !fits(layer->boundingBox())) {
+                if (showsLayer(*layer) && !fits(layer->boundingBox())) {
                     return false;
                 }
             }
@@ -3855,6 +3924,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     if (m_input.armOffPagePan(pe)) {
         return;
     }
+    leaveHiddenLayers();
     
     // R1 Phase 4: the sequence belongs to the controller of the tool it
     // starts with (the eraser end selects the eraser), until its release.

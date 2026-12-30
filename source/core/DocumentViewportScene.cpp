@@ -312,7 +312,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     const auto& layers = m_document->edgelessLayers();
     info.layerVisible.reserve(static_cast<int>(layers.size()));
     for (const LayerDefinition& layer : layers) {
-        info.layerVisible.append(showsLayer(layer.id, layer.visible));
+        info.layerVisible.append(showsLayer(layer));
     }
     info.lassoLayer = m_edgelessActiveLayerIndex;
     info.objectCullRect = fullView.adjusted(-200, -200, 200, 200);

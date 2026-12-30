@@ -294,7 +294,7 @@ private:
             const QImage with = CanvasWidget::of(t.a)->grab().toImage();
             check(with != empty && CanvasWidget::of(t.b)->grab().toImage() == with, "both show it");
             check(t.b->objectAtPoint(there), "the text can be taken");
-            const QString id = canvas ? t.doc->edgelessLayers()[1].id : on->layer(1)->id;
+            const QString id = canvas ? t.doc->edgelessLayers()[1].id : on->layer(1)->name;
             QSignalSpy modified(t.b.get(), &DocumentViewport::documentModified);
             t.b->setLayersShown({{id, false}});
             check(CanvasWidget::of(t.b)->grab().toImage() == empty, "hidden in one of them, with the text on it");

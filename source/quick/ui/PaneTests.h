@@ -63,6 +63,7 @@ public:
             part("dragTabs", [&] { dragTabs(folder); });
             part("twice", [&] { twice(folder); });
             part("layersApart", [&] { layersApart(folder); });
+            part("layersOnPages", [&] { layersOnPages(folder); });
             part("closing", [&] { closing(folder); });
             part("again", [&] { again(folder); });
             part("small", [&] { small(folder); });
@@ -465,8 +466,9 @@ private:
         const QRectF on = area(stage, side);
         const QImage part = all.copy(QRectF(on.topLeft() * dpr, on.size() * dpr).toRect());
         int dark = 0;
-        for (int y = 60; y < part.height() - 60; ++y) {
-            for (int x = 40; x < part.width() - 40; ++x) {
+        const int across = qRound(40 * dpr), down = qRound(60 * dpr);  // the bars at the edges
+        for (int y = down; y < part.height() - down; ++y) {
+            for (int x = across; x < part.width() - across; ++x) {
                 dark += qRed(part.pixel(x, y)) < 150 ? 1 : 0;
             }
         }
@@ -514,7 +516,9 @@ private:
                 check((viewAt(stage, 0)->panOffset() - viewAt(stage, 1)->panOffset()).manhattanLength() < 2.0
                           && qAbs(viewAt(stage, 0)->zoomLevel() - viewAt(stage, 1)->zoomLevel()) < 0.001, "both begin at the same place, as large");
                 check(canvas || qAbs(viewAt(stage, 1)->documentToViewport(viewAt(stage, 1)->pageRect(0).center()).x() - area(stage, 1).width() / 2) < 2.0, "with the page in the middle");
+                shot(stage, canvas ? "answers-canvas" : "answers");
                 check(with > none + 40 && darkIn(stage, 1) > none + 40, "an answer is seen on both sides");
+                printf("       (%d dark dots, then %d and %d)\n", none, with, darkIn(stage, 1));
                 app.saveNow();
                 const bool before = app.documents().hasUnsavedChanges(stage.notebook());
                 app.setSide(1);
@@ -558,6 +562,111 @@ private:
                 check(!app.isSplit() && viewAt(stage, 0)->layersShown().isEmpty() && all > darkIn(stage, 0) + 30, "alone, a view shows what the notebook says");
                 check(!answers(stage), "and hiding is for the notebook again");
             }
+        }
+        Settings::set(Option::restoreTabs, false);
+        Settings::remove(Option::lastOpenTabs);
+        Settings::remove(Option::lastPanes);
+    }
+
+    /// Ten pages of problems: hidden once, the answers are hidden on all of them
+    static void layersOnPages(const QTemporaryDir& folder)
+    {
+        Settings::set(Option::restoreTabs, true);
+        Settings::remove(Option::lastOpenTabs);
+        const QString answers = QStringLiteral("The answers = 100 %");
+        const QString path = folder.filePath(QStringLiteral("Problems.snb"));
+        {
+            const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("Problems"));
+            while (doc->pageCount() < 10) {
+                doc->addPage();
+            }
+            for (int i = 0; i < 10; ++i) {
+                Page* const on = doc->page(i);
+                if (i != 7) {
+                    on->addLayer(answers);  // and it is the one in use
+                }
+                if (i == 8) {
+                    on->layer(1)->visible = false;
+                }
+            }
+            check(doc->saveBundle(path), "a notebook with answers on nearly all pages");
+        }
+        const auto active = [](Stage& stage, int page) { return stage.notebook()->page(page)->activeLayerIndex; };
+        const auto shows = [](Stage& stage, int side, int page) {
+            const DocumentViewport& view = *viewAt(stage, side);
+            return view.showsLayer(*view.document()->page(page)->layer(view.document()->page(page)->layerCount() - 1));
+        };
+        const auto turn = [](Stage& stage, int side, int page) {
+            viewAt(stage, side)->scrollToPage(page);
+            Q::pump(300);
+        };
+        {
+            Stage stage({1200, 800});
+            AppWindow& app = stage.app;
+            app.openNotebook(path);
+            Q::pump(400);
+            app.openTwice(0);
+            Q::pump(400);
+            LayersModel& layers = *app.findChild<LayersModel*>();
+            tools(stage)->pick(QStringLiteral("pen"));
+            app.setSide(1);
+            turn(stage, 1, 0);
+            check(layers.count() == 2 && layers.now() == 0, "the answers are written on");
+            layers.toggleShown(0);
+            Q::pump(300);
+            check(!shows(stage, 1, 0) && !shows(stage, 1, 3) && !shows(stage, 1, 9), "hidden on one page, they are hidden on all of that side");
+            check(shows(stage, 0, 0) && shows(stage, 0, 3) && !shows(stage, 0, 8), "the other side shows what the notebook says");
+            check(shows(stage, 1, 7), "a page without answers is seen as before");
+            turn(stage, 1, 4);
+            check(viewAt(stage, 1)->currentPageIndex() == 4, "another page");
+            check(!layers.data(layers.index(0), LayersModel::ShownRole).toBool() && layers.now() == 1, "there one doesn't write on the hidden ones either");
+            const QPointF at = onPage(stage, 1);
+            const int page = viewAt(stage, 1)->currentPageIndex();
+            stage.write(at - QPointF(40, 0), at + QPointF(40, 30));
+            Q::pump(300);
+            check(stage.notebook()->page(page)->layer(0)->strokes().size() == 1 && stage.notebook()->page(page)->layer(1)->isEmpty(), "what is written is on the one that is seen");
+            layers.choose(0);
+            check(layers.now() == 0, "a hidden one can be chosen, to give it another name");
+            stage.write(at + QPointF(-40, 40), at + QPointF(40, 60));
+            Q::pump(300);
+            check(stage.notebook()->page(page)->layer(0)->strokes().size() == 2 && layers.now() == 1, "but the pen doesn't write on it");
+            const int before = layers.count();
+            app.setSide(0);
+            turn(stage, 0, 4);
+            check(active(stage, 4) == 1 && layers.now() == 0, "the other side still writes on the answers");
+            // A layer that is made on the side with answers, and one on the side without
+            turn(stage, 0, 7);
+            layers.add();
+            stage.notebook()->page(7)->layer(1)->name = answers;
+            check(shows(stage, 0, 7) && !shows(stage, 1, 7), "answers that come later are hidden there, too");
+            app.setSide(1);
+            turn(stage, 1, 2);
+            QHash<QString, bool> shown = viewAt(stage, 1)->layersShown();
+            shown.insert(QStringLiteral("Layer 3"), false);
+            viewAt(stage, 1)->setLayersShown(shown);
+            layers.add();
+            check(layers.count() == before + 1 && layers.now() == 0 && layers.data(layers.index(0), LayersModel::ShownRole).toBool()
+                      && layers.names().first() == QLatin1String("Layer 4"), "a new layer is seen where it is made");
+            // Another name on one page
+            stage.notebook()->page(2)->layer(1)->name = QStringLiteral("Solution");
+            emit layers.renamed(answers, QStringLiteral("Solution"));
+            check(!viewAt(stage, 1)->showsLayer(*stage.notebook()->page(2)->layer(1)) && viewAt(stage, 0)->showsLayer(*stage.notebook()->page(2)->layer(1))
+                      && !shows(stage, 1, 0), "with another name they stay hidden");
+            app.saveNow();
+        }
+        {
+            Stage stage({1200, 800});
+            AppWindow& app = stage.app;
+            app.restoreTabs();
+            Q::pump(900);
+            check(app.isSplit() && !shows(stage, 1, 0) && !shows(stage, 1, 9) && shows(stage, 0, 0) && viewAt(stage, 1)->layersShown().contains(answers),
+                  "after a restart they are hidden there again");
+            check(stage.notebook()->page(0)->layer(1)->visible && !stage.notebook()->page(8)->layer(1)->visible, "the notebook says what it did");
+            app.setSide(1);
+            turn(stage, 1, 0);
+            LayersModel& layers = *app.findChild<LayersModel*>();
+            layers.toggleShown(0);
+            check(shows(stage, 1, 0) && shows(stage, 1, 3) && shows(stage, 1, 8), "and shown again on all pages with one tap");
         }
         Settings::set(Option::restoreTabs, false);
         Settings::remove(Option::lastOpenTabs);

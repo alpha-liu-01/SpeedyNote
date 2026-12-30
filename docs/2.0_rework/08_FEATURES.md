@@ -59,8 +59,9 @@ side by side with the first one alone if wanted, from right to left, and "fit wi
 that stay. The grid is the page overview of beta1. Finding a page doesn't depend on the number of pages.
 
 *Added to beta1:* each view can hide layers of its own, for a problem sheet with the answers on
-one side only. The notebook isn't changed by it. With one view the eye in the list of layers is
-the notebook's again.
+one side only. The notebook isn't changed by it. Pages have layers of their own, so there it goes
+by the name: hidden on one page, a layer is hidden on all pages of that side, also on those that
+are added later. With one view the eye in the list of layers is the notebook's again.
 
 **F4 Panes.** `SplitViewManager` knows exactly a left and a right pane. Replace it by a
 small tree of panes, so that they can be side by side or on top of each other. Sidebars dock

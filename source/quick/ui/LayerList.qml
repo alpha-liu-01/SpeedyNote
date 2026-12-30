@@ -22,7 +22,7 @@ Column {
             IconButton { visible: layers.closes && !Layers.picking; icon: "close"; says: qsTr("Close"); onClicked: layers.closed() }
         }
     }
-    Label { id: own; objectName: "layersOwn"; visible: Layers.ownShown; width: parent.width; bottomPadding: 6; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignLeft; text: qsTr("Shown or hidden on this side only"); color: Theme.dim; size: Theme.small }
+    Label { id: own; objectName: "layersOwn"; visible: Layers.ownShown; width: parent.width; bottomPadding: 6; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignLeft; text: App.paged ? qsTr("Shown or hidden on all pages of this side") : qsTr("Shown or hidden on this side only"); color: Theme.dim; size: Theme.small }
     ListView {
         id: list
         objectName: "layers"

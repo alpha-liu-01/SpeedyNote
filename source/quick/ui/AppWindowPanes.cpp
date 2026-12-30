@@ -26,6 +26,8 @@
 
 #include <QFileInfo>
 #include <QQuickItem>
+#include <QScopeGuard>
+#include <QUrl>
 
 #include <algorithm>
 #include <cmath>
@@ -241,7 +243,7 @@ void AppWindow::loadAside()
             const auto show = [](DocumentViewport& in, const QString& list) {
                 QHash<QString, bool> shown;
                 for (const QString& layer : list.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
-                    shown.insert(layer.section(QLatin1Char('='), 0, 0), layer.endsWith(QLatin1Char('1')));
+                    shown.insert(QUrl::fromPercentEncoding(layer.section(QLatin1Char('='), 0, 0).toLatin1()), layer.endsWith(QLatin1Char('1')));
                 }
                 in.setLayersShown(shown);
             };
@@ -295,6 +297,7 @@ void AppWindow::keepLayers(Open& open)
     if (viewsOf(open.notebook).size() < 2) {
         return;
     }
+    const auto putBack = qScopeGuard([&open] { open.canvas->viewport().returnToLayers(); });
     if (open.notebook->isEdgeless()) {
         const auto& layers = open.notebook->edgelessLayers();
         if (const size_t at = size_t(open.canvas->viewport().edgelessActiveLayerIndex()); at < layers.size()) {
@@ -308,6 +311,21 @@ void AppWindow::keepLayers(Open& open)
             if (const VectorLayer* layer = on->layer(on->activeLayerIndex)) {
                 open.layers.insert(open.notebook->pageUuidAt(page), layer->id);
             }
+        }
+    }
+}
+
+void AppWindow::layerRenamed(const QString& before, const QString& name)
+{
+    // Still hidden where it was. Other pages may have one with the name before
+    for (Open* open : viewsOf(m_app->notebook())) {
+        if (!open->canvas) {
+            continue;
+        }
+        QHash<QString, bool> shown = open->canvas->viewport().layersShown();
+        if (shown.contains(before) && !shown.contains(name)) {
+            shown.insert(name, shown.value(before));
+            open->canvas->viewport().setLayersShown(shown);
         }
     }
 }

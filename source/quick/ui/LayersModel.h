@@ -72,6 +72,8 @@ public:
 signals:
     void listChanged();
     void pickedChanged();
+    /// On a page. What is shown on one side only, goes by the name
+    void renamed(const QString& before, const QString& name);
 
 private:
     struct Layer {
@@ -84,6 +86,8 @@ private:
     Page* page() const;  ///< Null for a canvas
     int layerOf(int row) const { return count() - 1 - row; }
     void setActive(int layer);
+    /// Not on a layer that is hidden here, and read()
+    void settle();
     /// The notebook was changed here.
     void changed(bool mayMoveActive = true);
     /// On a canvas only in what is loaded: what isn't may have something, too
