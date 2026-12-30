@@ -19,7 +19,10 @@
 #include "InsertedObject.h"
 #include <QDebug>
 #include <QJsonDocument>
+#include <atomic>
 #include <cassert>
+#include <thread>
+#include <vector>
 
 namespace LinkObjectTests {
 
@@ -861,6 +864,31 @@ inline bool testPositionTargetObjectId()
     return success;
 }
 
+/// Page pictures and covers are drawn by threads, at the same time as the canvas.
+inline bool testIconsInThreads()
+{
+    qDebug() << "=== Test: icons drawn by several threads ===";
+    std::atomic_bool right{true};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([t, &right] {
+            for (int i = 0; i < 4000; ++i) {
+                LinkObject link;
+                link.iconColor = QColor((i * 7 + t) % 40 * 6, 90, 200);  // more than are kept
+                const QPixmap icon = link.icon(24);
+                if (icon.width() != 24) {
+                    right = false;
+                }
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    qDebug() << (right ? "  - every thread got its icons: OK" : "  FAIL: an icon is missing");
+    return right;
+}
+
 /**
  * @brief Run all LinkObject tests.
  * @return True if all tests pass.
@@ -897,6 +925,9 @@ inline bool runAllTests()
     allPass &= testPositionTargetObjectId();
     qDebug() << "";
     
+    allPass &= testIconsInThreads();
+    qDebug() << "";
+
     qDebug() << "\n========================================";
     if (allPass) {
         qDebug() << "ALL LINKOBJECT TESTS PASSED!";

@@ -5,7 +5,6 @@ import SpeedyNote 1.0
 Item {
     id: root
     required property Item room         // of the panes
-    readonly property bool signed: App.split && App.paneLook === "A"
     readonly property bool atLeft: Form.side === "left"
     readonly property bool low: Form.low
     readonly property int upper: Form.insetTop + 8
@@ -71,7 +70,7 @@ Item {
         }
     }
 
-    NameSign { x: 12 + Form.insetLeft; y: root.upper; first: root.signed; most: (root.signed && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - corner.width - 12) - Form.insetLeft; z: 1 }
+    NameSign { x: 12 + Form.insetLeft; y: root.upper; first: App.split; most: (App.split && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - corner.width - 12) - Form.insetLeft; z: 1 }
     TabsMenu { x: 12 + Form.insetLeft; y: root.below; most: root.height - y - 8; z: 2 }
     Surface {
         id: corner
@@ -98,5 +97,5 @@ Item {
     }
     Sign { pane: App.panes[0] }
     Loader { active: App.panes[1].area.width > 0; sourceComponent: Sign { objectName: "pageSign2"; pane: App.panes[1] } }
-    Loader { active: root.signed; x: App.stacked ? 12 + Form.insetLeft : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : corner.x - App.panes[1].area.x - 20) } }
+    Loader { active: App.split; x: App.stacked ? 12 + Form.insetLeft : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : corner.x - App.panes[1].area.x - 20) } }
 }

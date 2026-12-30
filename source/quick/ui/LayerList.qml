@@ -22,11 +22,12 @@ Column {
             IconButton { visible: layers.closes && !Layers.picking; icon: "close"; says: qsTr("Close"); onClicked: layers.closed() }
         }
     }
+    Label { id: own; objectName: "layersOwn"; visible: Layers.ownShown; width: parent.width; bottomPadding: 6; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignLeft; text: qsTr("Shown or hidden on this side only"); color: Theme.dim; size: Theme.small }
     ListView {
         id: list
         objectName: "layers"
         x: -8; width: parent.width + 16
-        height: Math.min(contentHeight, Math.max(96, layers.most - Theme.target - (tools.visible ? tools.height : 0)))
+        height: Math.min(contentHeight, Math.max(96, layers.most - Theme.target - (own.visible ? own.height : 0) - (tools.visible ? tools.height : 0)))
         clip: true; boundsBehavior: Flickable.StopAtBounds; interactive: contentHeight > height
         model: Layers
         delegate: Item {

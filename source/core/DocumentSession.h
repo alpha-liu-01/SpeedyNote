@@ -221,6 +221,8 @@ public:
 
 signals:
     void changed(const DocumentChange& change);
+    /// One was opened or closed. That one may be half gone: connect it queued.
+    void viewsChanged();
 
 private:
     explicit DocumentSession(Document* document);

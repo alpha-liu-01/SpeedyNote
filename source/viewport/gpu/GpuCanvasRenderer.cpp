@@ -1033,7 +1033,7 @@ void GpuCanvasRenderer::prepareInk(const CanvasScene& scene)
     for (const Page* page : scene.upcoming) {
         for (int i = 0; i < page->layerCount(); ++i) {
             const VectorLayer* layer = page->layer(i);
-            if (!layer->visible || layer->isEmpty()) {
+            if (!scene.shows(*layer) || layer->isEmpty()) {
                 continue;
             }
             if (!m_ink.find(layer->instance()) && !m_jobs.contains(layer->instance())
@@ -1097,7 +1097,7 @@ void GpuCanvasRenderer::addLayer(const CanvasScene& scene, int layerIndex, int b
     for (int i = begin; i < end && opacity < 0.0; ++i) {
         const Page* page = scene.containers.at(i).container.content;
         const VectorLayer* layer = page ? page->layer(layerIndex) : nullptr;
-        if (layer && layer->visible && !layer->isEmpty()) {
+        if (layer && scene.shows(*layer) && !layer->isEmpty()) {
             opacity = std::clamp(layer->opacity, 0.0, 1.0);
         }
     }
@@ -1133,7 +1133,7 @@ QRect GpuCanvasRenderer::addInk(const CanvasScene& scene, int container, int lay
     const bool paged = scene.mode == CanvasScene::Mode::Paged;
     const VectorLayer* layer =
         sc.container.content ? sc.container.content->layer(layerIndex) : nullptr;
-    if (!layer || !layer->visible || layer->isEmpty()) {
+    if (!layer || !scene.shows(*layer) || layer->isEmpty()) {
         return QRect();
     }
     const bool lasso = layerIndex == (paged ? sc.lassoLayer : scene.edgeless.lassoLayer);

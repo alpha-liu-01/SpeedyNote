@@ -86,17 +86,6 @@ QVariantList AppWindow::tabsOf(int side) const
     return list;
 }
 
-QString AppWindow::paneLook() const { return Settings::get(Option::paneLook); }
-
-void AppWindow::setPaneLook(const QString& look)
-{
-    if (look != paneLook()) {
-        Settings::set(Option::paneLook, look);
-        place();
-        emit panesChanged();
-    }
-}
-
 // ============================================================================
 // Where they are
 // ============================================================================
@@ -107,7 +96,7 @@ void AppWindow::placeCanvas(const Open& open, const QRectF& area)
         DocumentViewport& view = open.canvas->viewport();
         const qreal before = view.coveredAtTop(), now = open.side == 1 && m_stackedNow ? m_coveredBelow : m_covered;
         // The first page is right below that. If that was seen, it is again
-        const bool atTop = qAbs(view.panOffset().y() * view.zoomLevel() + before) < 2.0;
+        const bool atTop = (before != now || !m_onlyLower) && qAbs(view.panOffset().y() * view.zoomLevel() + before) < 2.0;
         view.setCoveredAtTop(now);
         open.canvas->setPosition(area.topLeft());
         open.canvas->setSize(area.size());
@@ -138,6 +127,9 @@ void AppWindow::place()
     }
 
     const QSizeF room = m_canvases ? m_canvases->size() : QSizeF();
+    // The window gets lower for a keyboard, and higher again: then nothing on the page moves
+    m_onlyLower = room.width() == m_room.width() && room.height() != m_room.height();
+    m_room = room;
     const bool beside = room.width() >= 2 * kLeastWide + kGap;
     // With room for a second row of tabs, whether there is one or not: or it would come and go with the split
     const bool below = room.height() >= 2 * kLeastHigh + kGap + kTabRow;
@@ -145,9 +137,9 @@ void AppWindow::place()
     const bool stacked = m_stacked ? below || !beside : !beside;
     const bool split = two && (stacked ? below : beside);
     const int used = side();
-    const qreal between = split && stacked && m_form->layout() == QLatin1String("tray") && paneLook() == QLatin1String("A") ? kTabRow : 0.0;
+    const qreal between = split && stacked && m_form->layout() == QLatin1String("tray") ? kTabRow : 0.0;
     // The name that the second one has there
-    m_coveredBelow = m_form->layout() != QLatin1String("tray") && paneLook() == QLatin1String("A") ? kSign : 0.0;
+    m_coveredBelow = m_form->layout() != QLatin1String("tray") ? kSign : 0.0;
     QRectF areas[2];
     if (split) {
         const qreal all = stacked ? room.height() - between : room.width();
@@ -213,9 +205,9 @@ void AppWindow::fitPages()
         const auto zoomTo = [&view](qreal zoom) {
             const bool atTop = qAbs(view.panOffset().y() * view.zoomLevel() + view.coveredAtTop()) < 2.0;
             view.setZoomLevel(zoom);
-            if (atTop) {
-                view.setPanOffset(QPointF(view.panOffset().x(), -view.coveredAtTop() / view.zoomLevel()));
-            }
+            // All of its width is seen, before and after
+            const qreal across = view.pageRect(view.currentPageIndex()).center().x() - view.width() / 2.0 / view.zoomLevel();
+            view.setPanOffset(QPointF(across, atTop ? -view.coveredAtTop() / view.zoomLevel() : view.panOffset().y()));
         };
         if (!isSplit()) {
             if (open.zoomBefore > 0.0 && qFuzzyCompare(view.zoomLevel(), open.zoomMade)) {
@@ -242,8 +234,20 @@ void AppWindow::loadAside()
         return;
     }
     const QString at = std::exchange(m_besideAt, QString());
+    const QStringList layers = std::exchange(m_layersAt, {});
     if (load(index) && !at.isEmpty()) {
         DocumentViewport& view = m_open[size_t(index)].canvas->viewport();
+        if (layers.size() == 2 && m_open[size_t(index)].notebook == current()->notebook) {
+            const auto show = [](DocumentViewport& in, const QString& list) {
+                QHash<QString, bool> shown;
+                for (const QString& layer : list.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                    shown.insert(layer.section(QLatin1Char('='), 0, 0), layer.endsWith(QLatin1Char('1')));
+                }
+                in.setLayersShown(shown);
+            };
+            show(*this->view(), layers[0]);
+            show(view, layers[1]);
+        }
         const QStringList numbers = at.split(QLatin1Char(','));
         QTimer::singleShot(0, m_open[size_t(index)].canvas, [&view, numbers] {
             if (view.document()->isEdgeless() && numbers.size() == 2) {
@@ -292,27 +296,45 @@ void AppWindow::keepLayers(Open& open)
         return;
     }
     if (open.notebook->isEdgeless()) {
-        open.layers.insert(QString(), open.canvas->viewport().edgelessActiveLayerIndex());
+        const auto& layers = open.notebook->edgelessLayers();
+        if (const size_t at = size_t(open.canvas->viewport().edgelessActiveLayerIndex()); at < layers.size()) {
+            open.layers.insert(QString(), layers[at].id);
+        }
         return;
     }
     for (const int page : open.canvas->viewport().visiblePages()) {
         if (open.notebook->isPageLoaded(page)) {
-            open.layers.insert(open.notebook->pageUuidAt(page), open.notebook->page(page)->activeLayerIndex);
+            const Page* const on = open.notebook->page(page);
+            if (const VectorLayer* layer = on->layer(on->activeLayerIndex)) {
+                open.layers.insert(open.notebook->pageUuidAt(page), layer->id);
+            }
         }
     }
 }
 
 void AppWindow::takeLayers(Open& open)
 {
-    const QHash<QString, int> layers = std::exchange(open.layers, {});
-    for (auto it = layers.cbegin(); it != layers.cend(); ++it) {
-        if (open.notebook->isEdgeless()) {
-            if (*it < open.notebook->edgelessLayerCount()) {
-                open.canvas->viewport().setEdgelessActiveLayerIndex(*it);
+    const QHash<QString, QString> layers = std::exchange(open.layers, {});
+    if (open.notebook->isEdgeless()) {
+        // The view and the notebook, which the list of layers reads
+        const auto& all = open.notebook->edgelessLayers();
+        for (size_t i = 0; i < all.size(); ++i) {
+            if (all[i].id == layers.value(QString())) {
+                open.notebook->setEdgelessActiveLayerIndex(int(i));
             }
-        } else if (const int page = open.notebook->pageIndexByUuid(it.key()); page >= 0 && open.notebook->isPageLoaded(page)) {
-            if (Page* on = open.notebook->page(page); *it < on->layerCount()) {
-                on->activeLayerIndex = *it;
+        }
+        open.canvas->viewport().setEdgelessActiveLayerIndex(open.notebook->edgelessActiveLayerIndex());
+        return;
+    }
+    for (auto it = layers.cbegin(); it != layers.cend(); ++it) {
+        const int page = open.notebook->pageIndexByUuid(it.key());
+        if (page < 0 || !open.notebook->isPageLoaded(page)) {
+            continue;
+        }
+        Page* const on = open.notebook->page(page);
+        for (int i = 0; i < on->layerCount(); ++i) {
+            if (on->layer(i)->id == *it) {
+                on->activeLayerIndex = i;
             }
         }
     }
@@ -418,12 +440,9 @@ void AppWindow::openTwice(int index)
         return;
     }
     Open open = m_open[size_t(index)];
-    const DocumentViewport& first = open.canvas->viewport();
-    const QPointF pan = first.panOffset();
-    const qreal zoom = first.zoomLevel();
-    const PageFit fit = first.pageFit();
+    const QPointer<CanvasItem> first = open.canvas;
     if (!open.notebook->isEdgeless()) {
-        open.notebook->lastAccessedPage = first.currentPageIndex();
+        open.notebook->lastAccessedPage = first->viewport().currentPageIndex();
     }
     if (tabsOf(1 - open.side).isEmpty()) {
         m_share = 0.5;
@@ -437,13 +456,30 @@ void AppWindow::openTwice(int index)
     }
     const int at = insert(open);
     equip(m_open[size_t(at)], open.notebook, false);
-    DocumentViewport& view = m_open[size_t(at)].canvas->viewport();
-    // At the same place, as large: before it is seen, so that it is halved like the first one
-    if (fit == PageFit::None) {
-        view.setZoomLevel(zoom);
-    }
-    view.setPanOffset(pan);
+    CanvasItem* const second = m_open[size_t(at)].canvas;
     show(at);
+    // At the same place, as large. A view that is new goes to where the notebook begins, a
+    // moment later than now (setDocument(), equip()): so it is done again after that.
+    const auto follow = [first, second] {
+        if (!first) {
+            return;
+        }
+        const DocumentViewport& from = first->viewport();
+        DocumentViewport& to = second->viewport();
+        to.setPageFit(from.pageFit());
+        if (from.pageFit() == PageFit::None) {
+            to.setZoomLevel(from.zoomLevel());
+        }
+        const auto middle = [](const DocumentViewport& view) { return QPointF(view.width(), view.height()) / 2.0 / view.zoomLevel(); };
+        QPointF pan = from.panOffset() + middle(from) - middle(to);
+        if (!from.document()->isEdgeless()) {
+            // Pages from the top, below what lies over it
+            pan.setY(from.panOffset().y() + from.coveredAtTop() / from.zoomLevel() - to.coveredAtTop() / to.zoomLevel());
+        }
+        to.setPanOffset(pan);
+    };
+    follow();
+    QTimer::singleShot(0, second, follow);
 }
 
 void AppWindow::dropAt(int index, const QString& edge)
@@ -667,4 +703,5 @@ void AppWindow::restorePanes()
     m_stacked = last[2] == QLatin1String("stacked");
     m_share = qBound(0.1, last[3].toDouble(), 0.9);
     m_besideAt = second > 0 ? last.value(4) : QString();
+    m_layersAt = second > 0 ? last.mid(5, 2) : QStringList();
 }

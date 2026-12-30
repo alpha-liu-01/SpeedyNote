@@ -785,6 +785,7 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
         emit menuRequested(entries, canvas->mapToScene(at));
     });
     connect(canvas, &CanvasItem::shownMoved, this, &AppWindow::updateSelection);
+    connect(&view, &DocumentViewport::layersShownChanged, this, [this] { m_sessionSoon.start(); });
     connect(canvas, &CanvasItem::textRequested, this, [this, canvas](const QString& title, const QString& label) {
         m_talk->askForText(title, label, QString(), [canvas = QPointer<CanvasItem>(canvas)](int button, const QString& text) {
             if (canvas) {
@@ -1014,6 +1015,15 @@ void AppWindow::keepSession()
             const DocumentViewport& at = there.canvas->viewport();
             panes += there.notebook->isEdgeless() ? QStringLiteral("%1,%2").arg(at.panOffset().x()).arg(at.panOffset().y())
                                                   : QString::number(at.currentPageIndex());
+            // Layers that only one of them shows, first of this one
+            for (const DocumentViewport* view : {static_cast<const DocumentViewport*>(this->view()), &at}) {
+                QStringList layers;
+                for (auto it = view->layersShown().cbegin(); it != view->layersShown().cend(); ++it) {
+                    layers += it.key() + (it.value() ? QLatin1String("=1") : QLatin1String("=0"));
+                }
+                layers.sort();
+                panes += layers.join(QLatin1Char(' '));
+            }
         }
     }
     const Settings::Together together;
@@ -1125,7 +1135,10 @@ void AppWindow::release(Open& open)
         open.canvas->viewport().cancelPdfTileRequests();
         open.canvas->viewport().setDocument(nullptr);
         delete std::exchange(open.canvas, nullptr);
-        open.notebook = nullptr;
+        const Document* const notebook = std::exchange(open.notebook, nullptr);
+        if (const std::vector<Open*> left = viewsOf(notebook); left.size() == 1 && left.front()->canvas) {
+            left.front()->canvas->viewport().setLayersShown({});  // alone, it shows what the notebook says
+        }
         return;
     }
     if (const QString path = m_documents->documentPath(open.notebook);

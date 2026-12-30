@@ -2,6 +2,7 @@
 #include "../core/BundleAssets.h"
 #include "../core/UnknownFields.h"
 #include <QCache>
+#include <QMutex>
 #include <QPainter>
 #include <QJsonArray>
 
@@ -260,7 +261,10 @@ QPixmap LinkObject::tintedIcon(const QColor& color, qreal size) const
         return m_cachedTintedIcon;
     }
     
-    // Links on a page mostly have the same few colours
+    // Links on a page mostly have the same few colours. The threads that draw small pictures
+    // of pages and covers come here at the same time as the canvas.
+    static QMutex lock;
+    const QMutexLocker locked(&lock);
     static QCache<QPair<quint64, qreal>, QPixmap> shared(16);
     const QPair<quint64, qreal> key(quint64(color.rgba64()), size);
     if (!shared.contains(key)) {

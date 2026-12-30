@@ -46,7 +46,7 @@ they are.
 | Part | Today | Problem | Direction | Decision |
 |---|---|---|---|---|
 | Navigation bar | Launcher, sidebar, file name, save, new, export/share, notes, fullscreen, menu | A full row for rarely used things | Merge with the tabs. "Save" goes once autosave is there. |"Save" goes, Ctrl+S stays. **"Rename", "Move to..." and, on computers, "Save a copy..." instead of "Save As..."** (Dec 2026, [F11](08_FEATURES.md#2-new-features)) |
-| Tab bar | Tabs per pane, "Split", "Merge" | Takes a third row | One row with the above; panes by dragging a tab (F4) | |
+| Tab bar | Tabs per pane, "Split", "Merge" | Takes a third row | One row with the above; panes by dragging a tab (F4) | **Each side has its tabs above it.** With the pens at the edge and on phones, a sign with its name (Dec 2026) |
 | Toolbar | Drawing tools, a second page behind "More tools", undo/redo, touch mode, straight line | Fixed strip, two pages | Floating tool tray, order chosen by the user | |
 | Subtoolbars | Colour and size presets per tool; click again to edit | "Click again to edit" is hidden | Colours and sizes in the tray, long press to edit. We might not be able to keep the Qt color panel on certain platforms, like Android. | |
 | Eraser | Four modes on a subtoolbar | — | Keep the modes, simplify the choice | |

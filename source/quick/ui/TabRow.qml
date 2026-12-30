@@ -7,7 +7,6 @@ Item {
     property bool solid: true
     property var carrier                // TabDrag
     property real border: 0             // where the second pane begins
-    readonly property bool parted: App.split && App.paneLook === "A"
     clip: true
     Rectangle { anchors.fill: parent; color: Theme.bar }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.outline; visible: Theme.outlined }
@@ -21,13 +20,13 @@ Item {
         IconButton { id: home; objectName: "home"; icon: "home"; says: qsTr("Notebooks"); x: first.visible ? first.width : 0; anchors.verticalCenter: parent.verticalCenter; onClicked: App.showLauncher() }
         TabStrip {
             id: tabs
-            side: row.parted ? 0 : -1
+            side: App.split ? 0 : -1
             carrier: row.carrier
             anchors { left: home.right; leftMargin: 6; right: beside.active ? beside.left : seek.left; rightMargin: beside.active ? 10 : 4; top: parent.top; bottom: parent.bottom }
         }
         Loader {                        // over the second pane
             id: beside
-            active: row.parted && !App.stacked
+            active: App.split && !App.stacked
             x: Math.max(home.x + home.width + 130, Math.min(seek.x - 130, row.border - inside.x)); width: seek.x - 4 - x
             height: parent.height
             sourceComponent: TabStrip { side: 1; carrier: row.carrier }

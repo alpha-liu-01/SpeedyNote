@@ -195,7 +195,7 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
     // 3. Objects with affinity -1 (below all stroke layers, e.g. a pasted test
     //    paper). They are tied to Layer 0, so Layer 0's visibility applies.
     VectorLayer* layer0 = page->layer(0);
-    bool layer0Visible = layer0 && layer0->visible;
+    bool layer0Visible = layer0 && scene.shows(*layer0);
 
     const QSet<QString>* objectExcludePtr =
         (scene.excludeSelectedObjects && !scene.excludedObjectIds.isEmpty())
@@ -213,7 +213,7 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
 
     for (int layerIdx = 0; layerIdx < page->layerCount(); ++layerIdx) {
         VectorLayer* layer = page->layer(layerIdx);
-        bool layerIsVisible = layer && layer->visible;
+        bool layerIsVisible = layer && scene.shows(*layer);
 
         if (layerIsVisible) {
             drawStrokes(scene, sc, layer, layerIdx == sc.lassoLayer);
@@ -221,7 +221,7 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
 
         // Objects with affinity K are tied to Layer K+1 (O3.5.8)
         VectorLayer* nextLayer = page->layer(layerIdx + 1);
-        bool nextLayerVisible = nextLayer ? nextLayer->visible : true;  // If no next layer, show objects
+        bool nextLayerVisible = nextLayer ? scene.shows(*nextLayer) : true;  // If no next layer, show objects
         page->renderObjectsWithAffinity(
             m_painter, 1.0, layerIdx, nextLayerVisible,
             objectExcludePtr, sc.suppressedTextObjectId);
@@ -368,7 +368,7 @@ void QPainterCanvasRenderer::drawTileLayer(const CanvasScene& scene, const Scene
     if (layerIdx < 0 || layerIdx >= tile->layerCount()) return;
 
     VectorLayer* layer = tile->layer(layerIdx);
-    if (!layer || !layer->visible) return;
+    if (!layer || !scene.shows(*layer)) return;
 
     drawStrokes(scene, sc, layer, !scene.lassoExcludedIds.isEmpty() && layerIdx == scene.edgeless.lassoLayer);
 }

@@ -18,7 +18,14 @@ LayersModel::LayersModel(AppState* app, Talk* talk, QObject* parent)
     , m_app(app)
     , m_talk(talk)
 {
-    connect(m_app, &AppState::viewChanged, this, &LayersModel::read);
+    connect(m_app, &AppState::viewChanged, this, [this] {
+        disconnect(m_views);
+        if (m_app->view() && m_app->view()->session()) {
+            m_views = connect(m_app->view()->session(), &DocumentSession::viewsChanged, this, &LayersModel::read, Qt::QueuedConnection);
+        }
+        read();
+    });
+    m_app->follow(&DocumentViewport::layersShownChanged, this, [this] { read(); });
     m_app->follow(&DocumentViewport::currentPageChanged, this, [this] { read(); });
     // Undo may have brought another page to this place, and a sync another layer
     m_app->follow(&DocumentViewport::undoAvailableChanged, this, [this] { read(); });
@@ -72,13 +79,14 @@ void LayersModel::read()
     const void* of = nullptr;
     if (Document* doc = notebook(); doc && doc->isEdgeless()) {
         for (const LayerDefinition& layer : doc->edgelessLayers()) {
-            layers.prepend({layer.id, layer.name, layer.visible});
+            layers.prepend({layer.id, layer.name, m_app->view()->showsLayer(layer.id, layer.visible)});
         }
         active = doc->edgelessActiveLayerIndex();
         of = doc;
     } else if (Page* on = page()) {
         for (int i = 0; i < on->layerCount(); ++i) {
-            layers.prepend({on->layer(i)->id, on->layer(i)->name, on->layer(i)->visible});
+            const VectorLayer& layer = *on->layer(i);
+            layers.prepend({layer.id, layer.name, m_app->view()->showsLayer(layer.id, layer.visible)});
         }
         active = qBound(0, on->activeLayerIndex, on->layerCount() - 1);
         of = on;
@@ -87,9 +95,11 @@ void LayersModel::read()
     if (of != m_of) {
         stopPicking();
     }
-    if (of == m_of && layers == m_layers && now == m_now) {
+    const bool ownShown = m_app->view() && m_app->view()->session() && m_app->view()->session()->hasSeveralViews();
+    if (of == m_of && layers == m_layers && now == m_now && ownShown == m_ownShown) {
         return;
     }
+    m_ownShown = ownShown;
     m_of = of;
     m_now = now;
     become(m_layers, layers, [](const Layer& a, const Layer& b) { return a.id == b.id; });
@@ -134,8 +144,27 @@ void LayersModel::toggleShown(int row)
     if (!canChange() || row < 0 || row >= count()) {
         return;
     }
-    m_app->view()->putDownSelection();
+    DocumentViewport* const view = m_app->view();
+    view->putDownSelection();
     const bool shown = !m_layers[row].shown;
+    if (view->session()->hasSeveralViews()) {
+        // On this side only, and not in the notebook
+        const Page* const on = page();
+        const bool inNotebook = on ? on->layer(layerOf(row))->visible : notebook()->edgelessLayers()[size_t(layerOf(row))].visible;
+        QHash<QString, bool> all = view->layersShown();
+        shown == inNotebook ? void(all.remove(m_layers[row].id)) : void(all.insert(m_layers[row].id, shown));
+        view->setLayersShown(all);
+        // One can't write where nothing would be seen: on the nearest that is, first below
+        for (int away = 1; !shown && row == m_now && away < count(); ++away) {
+            for (const int other : {row + away, row - away}) {
+                if (other >= 0 && other < count() && m_layers[other].shown) {
+                    choose(other);
+                    return;
+                }
+            }
+        }
+        return;
+    }
     if (Page* on = page()) {
         on->layer(layerOf(row))->visible = shown;
     } else {

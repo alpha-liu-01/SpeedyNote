@@ -98,7 +98,7 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
         if (paged) {
             // Layer 0 is always there; objects above the last layer show
             const VectorLayer* layer = page->layer(affinity + 1);
-            if (layer ? !layer->visible : affinity < 0) {
+            if (layer ? !scene.shows(*layer) : affinity < 0) {
                 continue;
             }
         }

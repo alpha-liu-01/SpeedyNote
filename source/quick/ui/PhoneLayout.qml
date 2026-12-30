@@ -5,14 +5,13 @@ import SpeedyNote 1.0
 Item {
     id: root
     required property Item room         // of the panes
-    readonly property bool signed: App.split && App.paneLook === "A"
     readonly property bool atLeft: Form.side === "left"
     readonly property int upper: Form.insetTop + 8
     readonly property int below: upper + Theme.target + 10
     readonly property int ledge: 60 + Form.insetBottom
 
-    NameSign { x: 8 + Form.insetLeft; y: root.upper; paged: true; first: root.signed; most: root.width - corner.width - 24 }
-    Loader { active: root.signed; x: 8 + Form.insetLeft; y: App.panes[1].area.y + 8; sourceComponent: PaneSign { most: root.width - 90 } }
+    NameSign { x: 8 + Form.insetLeft; y: root.upper; paged: true; first: App.split; most: root.width - corner.width - 24 }
+    Loader { active: App.split; x: 8 + Form.insetLeft; y: App.panes[1].area.y + 8; sourceComponent: PaneSign { most: root.width - 90 } }
     Surface {
         id: corner
         x: root.width - width - 8 - Form.insetRight; y: root.upper

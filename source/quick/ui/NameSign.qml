@@ -5,7 +5,7 @@ import SpeedyNote 1.0
 Surface {
     id: sign
     property bool paged: false          // with the page below the name
-    property bool first: false          // of the first side, as the other one has its own; else of the one in use
+    property bool first: false          // of the first side, as the other one has its own
     readonly property var pane: first ? App.panes[0] : App.pane
     property real most: 300
     width: row.width + 8; height: Theme.target + 2; radius: Theme.trayRadius

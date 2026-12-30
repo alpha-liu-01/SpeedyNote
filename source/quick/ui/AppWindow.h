@@ -113,8 +113,6 @@ class AppWindow final : public QObject
     Q_PROPERTY(qreal between READ between NOTIFY panesChanged)
     /// Pages of the sidebar would be dropped there, see dropFor()
     Q_PROPERTY(QVariantMap drop READ drop NOTIFY dropChanged)
-    /// Two versions to choose from: "A", a row of tabs for each pane, or "B", one for both
-    Q_PROPERTY(QString paneLook READ paneLook WRITE setPaneLook NOTIFY panesChanged)
 
     // ----- The one in use -----
     Q_PROPERTY(bool paged READ isPaged NOTIFY changed)
@@ -226,8 +224,6 @@ public:
     qreal share() const { return m_share; }
     void setShare(qreal share);
     qreal between() const { return m_between; }
-    QString paneLook() const;
-    void setPaneLook(const QString& look);
     /// `name`, `index` (as of `tabs`), `side` and `shown` of those on this side, or with -1 of both
     Q_INVOKABLE QVariantList tabsOf(int side) const;
     /// There is room for two like that
@@ -384,7 +380,7 @@ private:
         qreal zoomBefore = 0.0;
         qreal zoomMade = 0.0;
         /// If it is in both panes: the layer in use on pages this view had, by UUID ("": on a canvas)
-        QHash<QString, int> layers;
+        QHash<QString, QString> layers;
     };
 
     /// Null if none is, or it isn't loaded yet.
@@ -509,9 +505,12 @@ private:
     QVariantMap m_drop;
     qreal m_share = 0.5;
     qreal m_between = 0.0;
+    QSizeF m_room;               ///< Of both, the last time they were placed
+    bool m_onlyLower = false;
     qreal m_coveredBelow = 0.0;   ///< As m_covered, but of the second one when they are stacked
     QRectF m_areas[2];
     QString m_besideAt;           ///< Of the last time, until that tab is loaded
+    QStringList m_layersAt;       ///< So are these: of the one in use, and of the other
     QTimer m_sessionSoon;
     QTimer m_tabsSoon;
     bool m_byPress = false;

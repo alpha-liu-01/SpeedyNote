@@ -260,7 +260,6 @@ inline const Setting<QStringList> libraryOpenFolders{QStringLiteral("library/ope
 inline const Setting<bool> offeredToMove{QStringLiteral("notes/offeredToMove"), false};
 
 // ----- What the app remembers by itself -----
-inline const Setting<QString> paneLook{QStringLiteral("ui/paneLook"), QStringLiteral("A")};  // two versions to choose from (beta1 6.1)
 inline const Setting<QStringList> lastOpenTabs{QStringLiteral("session/lastOpenTabs")};
 inline const Setting<int> lastActiveTab{QStringLiteral("session/activeTabIndex"), 0};
 /// If there were two panes: how many of these tabs are in the first one, which one the other pane

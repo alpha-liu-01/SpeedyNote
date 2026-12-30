@@ -6,11 +6,12 @@
 //
 //   speedynote --test-app-panes         (as --test-app-window)
 //
-// SN_TEST_PICTURES=<folder>: only pictures, in both versions.
+// SN_TEST_PICTURES=<folder>: only pictures.
 // SN_TEST_PAGES=<number>: only how long things take with two notebooks of that many pages.
 // ============================================================================
 
 #include "AppShellTests.h"
+#include "LayersModel.h"
 #include "Pane.h"
 #include "PagesModel.h"
 #include "QuickCards.h"
@@ -61,12 +62,13 @@ public:
             part("border", [&] { border(folder); });
             part("dragTabs", [&] { dragTabs(folder); });
             part("twice", [&] { twice(folder); });
+            part("layersApart", [&] { layersApart(folder); });
             part("closing", [&] { closing(folder); });
             part("again", [&] { again(folder); });
             part("small", [&] { small(folder); });
             part("cards", [&] { cards(folder); });
             part("dragPages", [&] { dragPages(folder); });
-            part("versions", [&] { versions(folder); });
+            part("rows", [&] { rows(folder); });
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 if (!before.contains(book.bundlePath)) {
                     NotebookLibrary::instance()->removeFromRecent(book.bundlePath);
@@ -455,6 +457,113 @@ private:
         check(app.tabs().size() == 2 && app.isSplit() && app.documents().documentCount() == 1, "the only one is opened a second time");
     }
 
+    /// Dark dots on that side
+    static int darkIn(Stage& stage, int side)
+    {
+        const QImage all = stage.grab();
+        const qreal dpr = all.devicePixelRatio();
+        const QRectF on = area(stage, side);
+        const QImage part = all.copy(QRectF(on.topLeft() * dpr, on.size() * dpr).toRect());
+        int dark = 0;
+        for (int y = 60; y < part.height() - 60; ++y) {
+            for (int x = 40; x < part.width() - 40; ++x) {
+                dark += qRed(part.pixel(x, y)) < 150 ? 1 : 0;
+            }
+        }
+        return dark;
+    }
+
+    /// A sheet with its answers on one side, and without them on the other
+    static void layersApart(const QTemporaryDir& folder)
+    {
+        Settings::set(Option::restoreTabs, true);
+        for (const bool canvas : {false, true}) {
+            Settings::remove(Option::lastOpenTabs);
+            const QString path = folder.filePath(canvas ? QStringLiteral("Board.snb") : QStringLiteral("Sheet.snb"));
+            {
+                const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("Sheet"), canvas ? Document::Mode::Edgeless : Document::Mode::Paged);
+                check(doc->saveBundle(path), "a notebook");
+            }
+            const auto answers = [&](Stage& stage) {
+                const Document* const book = stage.notebook();
+                return canvas ? book->edgelessLayers()[1].visible : book->page(0)->layer(1)->visible;
+            };
+            {
+                Stage stage({1200, 800});
+                AppWindow& app = stage.app;
+                app.openNotebook(path);
+                Q::pump(400);
+                LayersModel& layers = *app.findChild<LayersModel*>();
+                app.run(QStringLiteral("layer.new"));
+                app.run(QStringLiteral("layer.select_top"));
+                check(!layers.isOwnShown() && layers.count() == 2 && layers.now() == 0, "a second layer for the answers");
+                viewAt(stage, 0)->setZoomLevel(0.8);
+                viewAt(stage, 0)->setPanOffset(viewAt(stage, 0)->panOffset() + QPointF(7, 30));
+                app.openTwice(0);
+                Q::pump(400);
+                tools(stage)->pick(QStringLiteral("pen"));
+                app.setSide(0);
+                layers.choose(0);
+                const auto at = [&](int side) {
+                    return canvas ? middle(area(stage, side)) : onPage(stage, side);
+                };
+                const int none = darkIn(stage, 0);
+                stage.write(at(0) - QPointF(60, 0), at(0) + QPointF(60, 40));
+                Q::pump(300);
+                const int with = darkIn(stage, 0);
+                check((viewAt(stage, 0)->panOffset() - viewAt(stage, 1)->panOffset()).manhattanLength() < 2.0
+                          && qAbs(viewAt(stage, 0)->zoomLevel() - viewAt(stage, 1)->zoomLevel()) < 0.001, "both begin at the same place, as large");
+                check(canvas || qAbs(viewAt(stage, 1)->documentToViewport(viewAt(stage, 1)->pageRect(0).center()).x() - area(stage, 1).width() / 2) < 2.0, "with the page in the middle");
+                check(with > none + 40 && darkIn(stage, 1) > none + 40, "an answer is seen on both sides");
+                app.saveNow();
+                const bool before = app.documents().hasUnsavedChanges(stage.notebook());
+                app.setSide(1);
+                layers.choose(0);
+                check(layers.isOwnShown(), "the list says that it is for this side");
+                layers.toggleShown(0);
+                Q::pump(300);
+                check(darkIn(stage, 1) < none + 20 && qAbs(darkIn(stage, 0) - with) < 10, "hidden on one side, it is still seen on the other");
+                check(!layers.data(layers.index(0), LayersModel::ShownRole).toBool() && layers.now() == 1, "that side doesn't write on it any more");
+                check(answers(stage) && app.documents().hasUnsavedChanges(stage.notebook()) == before, "the notebook itself is not changed");
+                app.setSide(0);
+                check(layers.data(layers.index(0), LayersModel::ShownRole).toBool() && layers.now() == 0, "the first side writes on it as before");
+                stage.write(at(0) + QPointF(-60, 60), at(0) + QPointF(60, 90));
+                Q::pump(300);
+                check(darkIn(stage, 0) > with + 30 && darkIn(stage, 1) < none + 20, "another answer isn't seen there either");
+                app.setSide(1);
+                stage.write(at(1) + QPointF(-60, -60), at(1) + QPointF(60, -40));
+                Q::pump(300);
+                check(darkIn(stage, 1) > none + 30, "but what is written there on the other layer");
+                app.saveNow();
+            }
+            {
+                Stage stage({1200, 800});
+                AppWindow& app = stage.app;
+                app.restoreTabs();
+                Q::pump(900);
+                check(app.isSplit() && viewAt(stage, 0) && viewAt(stage, 1) && viewAt(stage, 0)->layersShown().isEmpty() && viewAt(stage, 1)->layersShown().size() == 1,
+                      "after a restart it is hidden there again");
+                check(answers(stage), "and still not in the notebook");
+                LayersModel& layers = *app.findChild<LayersModel*>();
+                check(layers.isOwnShown(), "and the list says that it is for one side");
+                app.closeTab(0);
+                Q::pump(400);
+                viewAt(stage, 0)->setZoomLevel(0.7);  // or what was written may be out of sight
+                viewAt(stage, 0)->setPanOffset(canvas ? viewAt(stage, 0)->panOffset() : QPointF(-100, -120));
+                Q::pump(300);
+                check(!layers.isOwnShown(), "the list doesn't say so any more");
+                const int all = darkIn(stage, 0);
+                app.findChild<LayersModel*>()->toggleShown(0);
+                Q::pump(300);
+                check(!app.isSplit() && viewAt(stage, 0)->layersShown().isEmpty() && all > darkIn(stage, 0) + 30, "alone, a view shows what the notebook says");
+                check(!answers(stage), "and hiding is for the notebook again");
+            }
+        }
+        Settings::set(Option::restoreTabs, false);
+        Settings::remove(Option::lastOpenTabs);
+        Settings::remove(Option::lastPanes);
+    }
+
     static void twice(const QTemporaryDir& folder)
     {
         Stage stage({1200, 800});
@@ -477,19 +586,7 @@ private:
         left->scrollToPage(5);
         Q::pump(200);
         // What is written here is seen there
-        const auto ink = [&](int side) {
-            const QImage all = stage.grab();
-            const qreal dpr = all.devicePixelRatio();
-            const QRectF on = area(stage, side);
-            const QImage part = all.copy(QRectF(on.topLeft() * dpr, on.size() * dpr).toRect());
-            int dark = 0;
-            for (int y = 60; y < part.height() - 60; ++y) {
-                for (int x = 40; x < part.width() - 40; ++x) {
-                    dark += qRed(part.pixel(x, y)) < 150 ? 1 : 0;
-                }
-            }
-            return dark;
-        };
+        const auto ink = [&](int side) { return darkIn(stage, side); };
         tools(stage)->pick(QStringLiteral("pen"));
         app.setSide(1);
         const int before = ink(0);
@@ -663,6 +760,11 @@ private:
             Q::pump(700);
             check(stage.app.isStacked() && viewAt(stage, 0) && viewAt(stage, 1) && viewAt(stage, 0)->document() == viewAt(stage, 1)->document(), "the same notebook twice");
             check(viewAt(stage, 0) && viewAt(stage, 0)->currentPageIndex() == 2 && viewAt(stage, 1) && viewAt(stage, 1)->currentPageIndex() == 5, "each where it was");
+            check(stage.app.findChild<LayersModel*>()->isOwnShown(), "layers are shown and hidden for one side");
+            stage.app.run(QStringLiteral("view.layers"));
+            Q::pump(300);
+            shot(stage, "layers-one-side-open");
+            stage.app.run(QStringLiteral("view.layers"));
             stage.app.mergePanes();
             stage.app.saveNow();
         }
@@ -777,38 +879,33 @@ private:
         check(from->pageCount() == 5 && to->pageCount() == 6, "over its own page nothing happens");
     }
 
-    static void versions(const QTemporaryDir& folder)
+    static void rows(const QTemporaryDir& folder)
     {
         Stage stage({1200, 800});
         books(stage, folder, {QStringLiteral("Red"), QStringLiteral("Green"), QStringLiteral("Blue")});
         AppWindow& app = stage.app;
         app.openBeside(2);
         Q::pump(300);
-        for (const char* look : {"A", "B"}) {
-            app.setPaneLook(QLatin1String(look));
-            for (const bool stacked : {false, true}) {
-                if (app.isStacked() != stacked) {
-                    app.turnPanes();
-                }
-                Q::pump(300);
-                bool inside = true;
-                for (int i = 0; i < 3; ++i) {
-                    const QQuickItem* tab = find(stage, qPrintable(QStringLiteral("tab%1").arg(i)));
-                    inside &= tab && tab->isVisible() && tab->width() >= 100;
-                }
-                check(inside, "all tabs are there");
-                const bool own = !find(stage, "tabs");
-                check(own == (look[0] == 'A'), look[0] == 'A' ? "a row for each side" : "one row for both");
-                stage.click("tab0");
-                check(app.side() == 0 && app.name() == QLatin1String("Red"), "a tab takes its side into use");
-                stage.click("tab2");
-                check(app.side() == 1 && nameAt(stage, 0) == QLatin1String("Red"), "and the other one");
+        for (const bool stacked : {false, true}) {
+            if (app.isStacked() != stacked) {
+                app.turnPanes();
             }
+            Q::pump(300);
+            bool inside = true;
+            for (int i = 0; i < 3; ++i) {
+                const QQuickItem* tab = find(stage, qPrintable(QStringLiteral("tab%1").arg(i)));
+                inside &= tab && tab->isVisible() && tab->width() >= 100;
+            }
+            check(inside, "all tabs are there");
+            check(!find(stage, "tabs") && find(stage, "tabs of 0") && find(stage, "tabs of 1"), "a row for each side");
+            stage.click("tab0");
+            check(app.side() == 0 && app.name() == QLatin1String("Red"), "a tab takes its side into use");
+            stage.click("tab2");
+            check(app.side() == 1 && nameAt(stage, 0) == QLatin1String("Red"), "and the other one");
         }
-        Settings::remove(Option::paneLook);
     }
 
-    /// Both versions, in all sizes that have two
+    /// In all sizes that have two
     static void pictures(const QTemporaryDir& folder)
     {
         const QString out = qEnvironmentVariable("SN_TEST_PICTURES"), only = qEnvironmentVariable("SN_TEST_SIZE");
@@ -828,25 +925,22 @@ private:
             stage.app.openBeside(1);
             Q::pump(400);
             int number = 0;
-            const auto take = [&](const char* style, const char* look, const char* what) {
-                stage.grab().save(QStringLiteral("%1/%2-%3-%4-%5-%6-%7.png").arg(out, QLatin1String(size.name), words.isEmpty() ? QStringLiteral("plain") : words)
-                                      .arg(++number, 2, 10, QLatin1Char('0')).arg(QLatin1String(look), QLatin1String(what), QLatin1String(style)));
+            const auto take = [&](const char* style, const char* what) {
+                stage.grab().save(QStringLiteral("%1/%2-%3-%4-%5-%6.png").arg(out, QLatin1String(size.name), words.isEmpty() ? QStringLiteral("plain") : words)
+                                      .arg(++number, 2, 10, QLatin1Char('0')).arg(QLatin1String(what), QLatin1String(style)));
             };
             for (const char* style : {"material", "winui", "adwaita"}) {
                 Settings::set(Option::style, QLatin1String(style));
                 Settings::set(Option::look, QLatin1String(style) == QLatin1String("winui") ? QStringLiteral("dark") : QStringLiteral("light"));
-                for (const char* look : {"A", "B"}) {
-                    stage.app.setPaneLook(QLatin1String(look));
-                    for (const bool stacked : {false, true}) {
-                        if (!stage.app.fits(stacked)) {
-                            continue;
-                        }
-                        if (stage.app.isStacked() != stacked) {
-                            stage.app.turnPanes();
-                        }
-                        Q::pump(400);
-                        take(style, look, stacked ? "stacked" : "beside");
+                for (const bool stacked : {false, true}) {
+                    if (!stage.app.fits(stacked)) {
+                        continue;
                     }
+                    if (stage.app.isStacked() != stacked) {
+                        stage.app.turnPanes();
+                    }
+                    Q::pump(400);
+                    take(style, stacked ? "stacked" : "beside");
                 }
                 if (QQuickItem* tab = find(stage, qPrintable(QStringLiteral("tab%1").arg(stage.app.tab())))) {
                     stage.app.askAboutTab(stage.app.tab(), tab->mapToScene(QPointF()), tab->width());
@@ -854,13 +948,12 @@ private:
                     stage.app.setPanel(QStringLiteral("tabs"));
                 }
                 Q::pump(400);
-                take(style, "B", "menu");
+                take(style, "menu");
                 stage.app.setPanel(QStringLiteral("more"));
                 Q::pump(400);
-                take(style, "B", "more");
+                take(style, "more");
                 stage.app.setPanel(QString());
             }
-            Settings::remove(Option::paneLook);
         }
     }
 

@@ -40,6 +40,7 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     scene.dirtyRect = dirtyRect;
     scene.zoom = m_camera.zoom();
     scene.severalViews = m_session && m_session->hasSeveralViews();
+    scene.layersShown = m_layersShown;
     scene.pan = m_camera.pan();
     scene.devicePixelRatio = devicePixelRatioF();
     scene.backgroundColor = m_backgroundColor;
@@ -311,7 +312,7 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     const auto& layers = m_document->edgelessLayers();
     info.layerVisible.reserve(static_cast<int>(layers.size()));
     for (const LayerDefinition& layer : layers) {
-        info.layerVisible.append(layer.visible);
+        info.layerVisible.append(showsLayer(layer.id, layer.visible));
     }
     info.lassoLayer = m_edgelessActiveLayerIndex;
     info.objectCullRect = fullView.adjusted(-200, -200, 200, 200);

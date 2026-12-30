@@ -73,6 +73,7 @@ void DocumentSession::addView(SessionView* view)
     if (m_document && m_indexReader.idle()) {
         m_indexReader.start(m_document);
     }
+    emit viewsChanged();
 }
 
 void DocumentSession::removeView(SessionView* view)
@@ -84,6 +85,7 @@ void DocumentSession::removeView(SessionView* view)
     if (m_views.empty()) {
         m_indexReader.clear();  // the notebook may be about to be moved or deleted
     }
+    emit viewsChanged();
 }
 
 void DocumentSession::setActiveView(SessionView* view)

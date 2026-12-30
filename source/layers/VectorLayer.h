@@ -631,6 +631,9 @@ public:
         clearAndRepaintPatch(p, patchRect);
     }
     
+    // The functions below are for the canvas, which knows whether the layer is shown: a view may
+    // show a layer that the notebook hides, and the other way round (DocumentViewport::showsLayer).
+
     /**
      * @brief Render using zoom-aware stroke cache.
      * @param painter The QPainter to render to.
@@ -645,7 +648,7 @@ public:
      * New strokes are rendered incrementally to the existing cache (no full rebuild).
      */
     void renderWithZoomCache(QPainter& painter, const QSizeF& size, qreal zoom, qreal dpr) {
-        if (!visible || m_strokes.isEmpty()) {
+        if (m_strokes.isEmpty()) {
             return;
         }
         
@@ -699,7 +702,7 @@ public:
      * to allow per-stroke exclusion.
      */
     void renderExcluding(QPainter& painter, const QSet<QString>& excludeIds) {
-        if (!visible || m_strokes.isEmpty() || excludeIds.isEmpty()) {
+        if (m_strokes.isEmpty() || excludeIds.isEmpty()) {
             // No exclusions needed, but caller expects direct render (no cache)
             render(painter);
             return;
@@ -732,7 +735,7 @@ public:
      * on the Direct tier.
      */
     void renderDirectClipped(QPainter& painter, const QRectF& clipRect) const {
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const auto& s : m_strokes) {
             if (s.boundingBox.intersects(clipRect)) {
@@ -753,7 +756,7 @@ public:
     void renderDirectExcludingClipped(QPainter& painter,
                                       const QSet<QString>& excludeIds,
                                       const QRectF& clipRect) const {
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const auto& s : m_strokes) {
             if (excludeIds.contains(s.id)) continue;
@@ -780,7 +783,7 @@ public:
                       qreal zoom, qreal dpr,
                       RenderTier tier,
                       const QRectF& focusRect = QRectF()) {
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         // Symmetric to DocumentViewport releasing the capped cache before
         // calling us with tier != Capped: when the dispatcher picks Capped,
         // any leftover focus pixmap (from when this tile was on-screen at
@@ -832,7 +835,7 @@ public:
         Q_UNUSED(size);
         Q_UNUSED(zoom);
         Q_UNUSED(dpr);
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         if (tier == RenderTier::Capped) {
             // Same symmetry as `renderTiered`: free the focus pixmap when
             // we're back on the capped path.

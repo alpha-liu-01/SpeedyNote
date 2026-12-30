@@ -26,6 +26,8 @@ class LayersModel final : public SteadyList
     Q_PROPERTY(int now READ now NOTIFY listChanged)
     Q_PROPERTY(QStringList names READ names NOTIFY listChanged)
     Q_PROPERTY(bool canChange READ canChange NOTIFY listChanged)
+    /// The notebook is on both sides: what is hidden here, is only hidden here
+    Q_PROPERTY(bool ownShown READ isOwnShown NOTIFY listChanged)
     Q_PROPERTY(bool picking READ isPicking NOTIFY pickedChanged)
     Q_PROPERTY(int picked READ pickedCount NOTIFY pickedChanged)
 
@@ -42,6 +44,7 @@ public:
     int now() const { return m_now; }
     QStringList names() const;
     bool canChange() const;
+    bool isOwnShown() const { return m_ownShown; }
     bool isPicking() const { return m_picking; }
     int pickedCount() const { return int(m_picked.size()); }
 
@@ -87,9 +90,11 @@ private:
     bool isEmpty(int layer) const;
 
     AppState* m_app;
+    QMetaObject::Connection m_views;
     Talk* m_talk;
     QList<Layer> m_layers;  ///< The topmost first
     int m_now = -1;
+    bool m_ownShown = false;
     bool m_picking = false;
     QSet<QString> m_picked;
     const void* m_of = nullptr;  ///< Whose they are

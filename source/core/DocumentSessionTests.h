@@ -43,6 +43,7 @@ public:
         const Test tests[] = {
             {"a stroke drawn in one view shows in the other", testStrokeInBoth},
             {"two zooms don't take the painted strokes from each other", testTwoZooms},
+            {"a layer hidden in one view only", testLayersShown},
             {"one history: either view undoes, both know", testOneHistory},
             {"the history outlives a view, not the document", testHistoryLives},
             {"undo finishes the text typed in another view first", testUndoFinishesOther},
@@ -267,6 +268,44 @@ private:
                 }
             }
             check(!inB.isEmpty() && differ * 100 <= inB.width() * inB.height(), QStringLiteral("and shows the same, %1 pixels differ").arg(differ));
+        }
+        return true;
+    }
+
+    static bool testLayersShown()
+    {
+        for (const auto mode : {Document::Mode::Paged, Document::Mode::Edgeless}) {
+            Two t(1, mode);
+            const bool canvas = t.doc->isEdgeless();
+            const QImage empty = CanvasWidget::of(t.a)->grab().toImage();
+            canvas ? void(t.doc->addEdgelessLayer(QStringLiteral("Answers"))) : void(t.doc->page(0)->addLayer(QStringLiteral("Answers")));
+            for (DocumentViewport* view : {t.a.get(), t.b.get()}) {
+                canvas ? view->setEdgelessActiveLayerIndex(1) : void(t.doc->page(0)->activeLayerIndex = 1);
+            }
+            draw(*t.a, {150, 150}, {400, 300});
+            auto box = std::make_unique<TextBoxObject>();
+            box->position = QPointF(200, 350);
+            box->size = QSizeF(200, 60);
+            box->text = QStringLiteral("42");
+            box->setLayerAffinity(0);
+            Page* const on = canvas ? t.doc->getTile(0, 0) : t.doc->page(0);
+            on->addObject(std::move(box));
+            const QPointF there = canvas ? QPointF(300, 380) : t.a->pagePosition(0) + QPointF(300, 380);
+            const QImage with = CanvasWidget::of(t.a)->grab().toImage();
+            check(with != empty && CanvasWidget::of(t.b)->grab().toImage() == with, "both show it");
+            check(t.b->objectAtPoint(there), "the text can be taken");
+            const QString id = canvas ? t.doc->edgelessLayers()[1].id : on->layer(1)->id;
+            QSignalSpy modified(t.b.get(), &DocumentViewport::documentModified);
+            t.b->setLayersShown({{id, false}});
+            check(CanvasWidget::of(t.b)->grab().toImage() == empty, "hidden in one of them, with the text on it");
+            check(CanvasWidget::of(t.a)->grab().toImage() == with, "the other one still shows it");
+            check(!t.b->objectAtPoint(there) && t.a->objectAtPoint(there), "what isn't seen can't be taken");
+            check(on->layer(1)->visible && modified.isEmpty(), "the notebook is as it was");
+            // And the other way round: shown although the notebook hides it
+            canvas ? t.doc->setEdgelessLayerVisible(1, false) : void(on->layer(1)->visible = false);
+            t.b->setLayersShown({{id, true}});
+            t.a->update();
+            check(CanvasWidget::of(t.b)->grab().toImage() == with && CanvasWidget::of(t.a)->grab().toImage() == empty, "shown in one only");
         }
         return true;
     }

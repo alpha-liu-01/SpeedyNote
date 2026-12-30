@@ -269,6 +269,7 @@ void DocumentViewport::setDocument(Document* doc)
         return;
     }
     m_residency.clear();  // tracked pages belong to the outgoing document
+    m_layersShown.clear();
     m_lastPages = {0, -1};
     if (m_loader) {
         m_loader->clear();
@@ -1715,6 +1716,21 @@ QVector<int> DocumentViewport::loadedPagesNear(const QPointF& docPoint, int excl
     return result;
 }
 
+void DocumentViewport::setLayersShown(const QHash<QString, bool>& shown)
+{
+    if (m_layersShown != shown) {
+        m_layersShown = shown;
+        update();
+        emit layersShownChanged();
+    }
+}
+
+bool DocumentViewport::showsObject(const Page& on, const InsertedObject& object) const
+{
+    const VectorLayer* layer = on.layer(qMax(0, object.layerAffinity + 1));
+    return !layer || showsLayer(layer->id, layer->visible);
+}
+
 InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
 {
     if (!m_document) {
@@ -1743,7 +1759,7 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
             if (!tile) continue;
             
             const QPointF origin = StrokeTiles::tileOrigin(*it);
-            if (InsertedObject* obj = tile->objectAtPoint(docPoint - origin, affinityFilter)) {
+            if (InsertedObject* obj = tile->objectAtPoint(docPoint - origin, affinityFilter); obj && showsObject(*tile, *obj)) {
                 return obj;
             }
         }
@@ -1758,7 +1774,7 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
                 
                 // Convert to page-local coordinates
                 QPointF pageLocal = docPoint - pagePosition(pageIdx);
-                if (InsertedObject* obj = page->objectAtPoint(pageLocal, affinityFilter)) {
+                if (InsertedObject* obj = page->objectAtPoint(pageLocal, affinityFilter); obj && showsObject(*page, *obj)) {
                     return obj;
                 }
             }
@@ -1774,7 +1790,7 @@ InsertedObject* DocumentViewport::objectAtPoint(const QPointF& docPoint) const
             
             InsertedObject* obj = page->objectAtPoint(docPoint - pagePosition(neighbour),
                                                       page->activeLayerIndex - 1);
-            if (obj) {
+            if (obj && showsObject(*page, *obj)) {
                 return obj;
             }
         }
@@ -3312,7 +3328,7 @@ bool DocumentViewport::fitsAcross() const
                 return what.isEmpty() || (left + what.left() >= view.left() - slack && left + what.right() <= view.right() + slack);
             };
             for (const auto& layer : tile->vectorLayers) {
-                if (layer->visible && !fits(layer->boundingBox())) {
+                if (showsLayer(layer->id, layer->visible) && !fits(layer->boundingBox())) {
                     return false;
                 }
             }

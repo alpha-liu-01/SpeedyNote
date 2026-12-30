@@ -93,6 +93,11 @@ QuickCards::QuickCards(AppWindow* window, Pane* pane, AppState* app, FormFactor*
     connect(m_app, &AppState::viewChanged, this, &QuickCards::useView);
     connect(m_form, &FormFactor::changed, this, &QuickCards::applyBeside);
     m_app->follow(&DocumentViewport::documentIndexed, this, [this] { lookForPinned(); });
+    // Notes on a hidden layer aren't seen either
+    m_app->follow(&DocumentViewport::layersShownChanged, this, [this] {
+        m_pinsOf.clear();
+        look(true);
+    });
     // The pages may be somewhere else now, although the view hasn't moved
     m_app->follow(&DocumentViewport::pageLayoutChanged, this, [this] {
         applyBeside();
@@ -1223,7 +1228,7 @@ void QuickCards::look(bool again)
         const QPointF origin = in.isEdgeless() ? Annotations::origin(part.where) : view()->pagePosition(part.index);
         for (const auto& object : page->objects) {
             const auto* link = dynamic_cast<const LinkObject*>(object.get());
-            if (!link || !link->pinned || !link->visible) {
+            if (!link || !link->pinned || !link->visible || !view()->showsObject(*page, *link)) {
                 continue;
             }
             Pin pin;

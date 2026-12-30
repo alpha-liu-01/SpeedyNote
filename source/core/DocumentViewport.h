@@ -746,6 +746,14 @@ public:
      * @return The current active layer index.
      */
     int edgelessActiveLayerIndex() const { return m_edgelessActiveLayerIndex; }
+
+    /// Layers that this view shows or hides unlike the notebook says, by id: for a notebook in
+    /// two views, one with the answers and one without. Nothing of it is saved in the notebook.
+    void setLayersShown(const QHash<QString, bool>& shown);
+    const QHash<QString, bool>& layersShown() const { return m_layersShown; }
+    bool showsLayer(const QString& id, bool inNotebook) const { return m_layersShown.value(id, inNotebook); }
+    /// Whether the layer that it is tied to is shown
+    bool showsObject(const Page& on, const InsertedObject& object) const;
     
     // ===== Performance Instrumentation =====
     
@@ -2052,6 +2060,7 @@ signals:
      * @param offset New pan offset.
      */
     void panChanged(QPointF offset);
+    void layersShownChanged();
     
     /**
      * @brief Emitted when the current page changes.
@@ -3065,6 +3074,7 @@ private:
      * In edgeless mode, all tiles share this viewport-level active layer.
      * When a new tile is created, strokes go to this layer.
      */
+    QHash<QString, bool> m_layersShown;
     int m_edgelessActiveLayerIndex = 0;
     
     
