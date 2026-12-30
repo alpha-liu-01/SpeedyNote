@@ -83,6 +83,12 @@ struct HighlightRegion {
         DottedUnderline = 3,  ///< Row of dots on the baseline
     };
 
+    /// Of the sign beside a highlight: the same, but dark enough for white paper.
+    static QColor signColor(const QColor& highlight)
+    {
+        return QColor(int(highlight.red() * 0.5), int(highlight.green() * 0.5), int(highlight.blue() * 0.5));
+    }
+
     /**
      * @brief Which text cache the character indices below refer to.
      *

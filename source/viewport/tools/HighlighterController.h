@@ -323,10 +323,12 @@ public:
      *
      * Clears the text selection either way.
      *
+     * @param always Also if the tool is only for selecting; with a marker then.
+     *
      * @return The created annotation, or nullptr when nothing was committed
      *         (no valid selection, style None, or edgeless PDF selection).
      */
-    LinkObject* commitHighlightAnnotation();
+    LinkObject* commitHighlightAnnotation(bool always = false);
 
     /// The selected annotation when it carries an editable highlight.
     LinkObject* selectedHighlightForAppearance() const;

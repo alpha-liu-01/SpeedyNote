@@ -178,6 +178,9 @@ void CanvasItem::focusCanvas()
 
 void CanvasItem::fingerTap(const QPointF& pos)
 {
+    if (taps.tap && taps.tap(pos, true)) {
+        return;
+    }
     m_viewport->fingerTap(pos);
 }
 
@@ -298,8 +301,10 @@ bool CanvasItem::uiAt(const QPointF& pos) const
     if (!m_window) {
         return false;
     }
-    const QQuickItem* there = QuickInput::of(m_window)->itemAt(mapToScene(pos));
-    return there != this && !isInput(there);
+    const QuickInput* input = QuickInput::of(m_window);
+    const QQuickItem* there = input->itemAt(mapToScene(pos));
+    // A pinned card lies on the page like paper: fingers move both
+    return there != this && !isInput(there) && input->canvasWithInputAt(mapToScene(pos)) != this;
 }
 
 QFont CanvasItem::canvasFont() const { return QGuiApplication::font(); }

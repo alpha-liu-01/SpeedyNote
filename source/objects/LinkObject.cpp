@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QJsonArray>
 
+#include <algorithm>
 #include <array>
 
 // Note: Static icon cache moved to function-local statics in ensureIconLoaded()
@@ -172,7 +173,7 @@ std::unique_ptr<InsertedObject> LinkObject::pictureCopy() const
     copy->descriptionUserEdited = descriptionUserEdited;
     copy->iconColor = iconColor;
     copy->region = region;
-    std::copy(std::begin(linkSlots), std::end(linkSlots), std::begin(copy->linkSlots));
+    copy->linkSlots = linkSlots;
     return copy;
 }
 
@@ -370,13 +371,16 @@ QJsonObject LinkObject::toJson() const
     }
     
     QJsonArray slotsArray;
-    for (int i = 0; i < SLOT_COUNT; i++) {
-        slotsArray.append(linkSlots[i].toJson());
-    }
-    for (const auto& slot : m_moreSlots) {
-        slotsArray.append(slot);
+    for (const LinkSlot& slot : linkSlots) {
+        slotsArray.append(slot.toJson());
     }
     obj["slots"] = slotsArray;
+    if (pinned) {
+        obj["pinned"] = true;
+    }
+    if (!pinnedAt.isNull()) {
+        obj["pinnedAt"] = QJsonObject{{"x", pinnedAt.x()}, {"y", pinnedAt.y()}};
+    }
     
     // Omitted when empty so a standalone link icon serializes exactly as it did
     // before regions existed.
@@ -403,7 +407,7 @@ QStringList LinkObject::ownAssets() const
 bool LinkObject::knowsField(const QString& name) const
 {
     static constexpr const char* kFields[] = {
-        "description", "iconColor", "descriptionUserEdited", "slots", "region"};
+        "description", "iconColor", "descriptionUserEdited", "slots", "region", "pinned", "pinnedAt"};
     return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
 }
 
@@ -419,13 +423,13 @@ void LinkObject::loadFromJson(const QJsonObject& obj)
     descriptionUserEdited = obj["descriptionUserEdited"].toBool(false);
     
     QJsonArray slotsArray = obj["slots"].toArray();
-    for (int i = 0; i < SLOT_COUNT && i < slotsArray.size(); i++) {
+    linkSlots = QVector<LinkSlot>(qMax<qsizetype>(SLOT_COUNT, slotsArray.size()));
+    for (qsizetype i = 0; i < slotsArray.size(); i++) {
         linkSlots[i] = LinkSlot::fromJson(slotsArray[i].toObject());
     }
-    m_moreSlots = QJsonArray();
-    for (int i = SLOT_COUNT; i < slotsArray.size(); i++) {
-        m_moreSlots.append(slotsArray[i]);
-    }
+    pinned = obj["pinned"].toBool();
+    const QJsonObject at = obj["pinnedAt"].toObject();
+    pinnedAt = QPointF(at["x"].toDouble(), at["y"].toDouble());
     
     if (obj.contains("region")) {
         region = HighlightRegion::fromJson(obj["region"].toObject());
@@ -436,11 +440,7 @@ void LinkObject::loadFromJson(const QJsonObject& obj)
 
 int LinkObject::filledSlotCount() const
 {
-    int count = 0;
-    for (int i = 0; i < SLOT_COUNT; i++) {
-        if (!linkSlots[i].isEmpty()) count++;
-    }
-    return count;
+    return int(std::count_if(linkSlots.cbegin(), linkSlots.cend(), [](const LinkSlot& slot) { return !slot.isEmpty(); }));
 }
 
 bool LinkObject::hasEmptySlot() const
@@ -454,5 +454,31 @@ int LinkObject::firstEmptySlotIndex() const
         if (linkSlots[i].isEmpty()) return i;
     }
     return -1;
+}
+
+int LinkObject::attach(const LinkSlot& thing)
+{
+    // After the last one: a list grows at its end
+    int at = int(linkSlots.size());
+    while (at > 0 && linkSlots.at(at - 1).isEmpty()) {
+        --at;
+    }
+    if (at == linkSlots.size()) {
+        linkSlots.append(thing);
+    } else {
+        linkSlots[at] = thing;
+    }
+    return at;
+}
+
+void LinkObject::detach(int index)
+{
+    if (index < 0 || index >= linkSlots.size()) {
+        return;
+    }
+    linkSlots[index].clear();
+    while (linkSlots.size() > SLOT_COUNT && linkSlots.constLast().isEmpty()) {
+        linkSlots.removeLast();
+    }
 }
 

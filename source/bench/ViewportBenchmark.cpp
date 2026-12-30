@@ -10,6 +10,7 @@
 
 #include "../viewport/CanvasWidget.h"
 #include "../app/Settings.h"
+#include "../core/Annotations.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../ui/widgets/ViewportScrollBar.h"
@@ -1637,7 +1638,7 @@ void addPanBoxes(Page* page, int number, bool styled)
 /// other stroke in a layer of half opacity. "template": the same as "ink" on
 /// isometric dot paper. "objects": a large image, a long text box, highlights and
 /// a little ink on each page. "blank", "boxes", "formulas": nothing, or 200 text
-/// boxes on each page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
+/// boxes on each page. "cards": 50 annotations, pinned beside the page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
@@ -1656,6 +1657,24 @@ QString buildPanNotebook(const QString& root, const QString& kind)
                 ? Page::BackgroundType::Custom : Page::BackgroundType::Lines;
             if (kind == QLatin1String("objects")) {
                 addPanObjects(page, i);
+                doc->markPageDirty(i);
+                continue;
+            }
+            if (kind == QLatin1String("cards")) {
+                for (int n = 0; n < 50; ++n) {
+                    MarkdownNote note = Annotations::newNote({});
+                    note.content = QStringLiteral("A **few** words and $x^{%1}$").arg(n);
+                    doc->saveNote(note);
+                    LinkSlot slot;
+                    slot.type = LinkSlot::Type::Markdown;
+                    slot.markdownNoteId = note.id;
+                    auto link = std::make_unique<LinkObject>();
+                    link->position = QPointF(40 + 70 * (n % 10), 40 + 20 * n);
+                    link->description = QStringLiteral("Number %1").arg(n);
+                    link->pinned = true;
+                    link->attach(slot);
+                    page->addObject(std::move(link));
+                }
                 doc->markPageDirty(i);
                 continue;
             }
@@ -2290,7 +2309,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
             || spec == QLatin1String("template") || spec == QLatin1String("objects")
             || spec == QLatin1String("edgeless") || spec == QLatin1String("overview")
-            || spec == QLatin1String("blank") || spec == QLatin1String("boxes") || spec == QLatin1String("formulas");
+            || spec == QLatin1String("blank") || spec == QLatin1String("boxes") || spec == QLatin1String("formulas")
+            || spec == QLatin1String("cards");
         // As far out as the canvas goes; a bundle built before has the name, too
         const bool overview = name.contains(QLatin1String("overview"));
         if (synthetic) {

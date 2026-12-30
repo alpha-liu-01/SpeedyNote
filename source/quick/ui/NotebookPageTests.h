@@ -19,6 +19,7 @@
 #include "NotebookOptions.h"
 #include "PagesModel.h"
 #include "PdfsModel.h"
+#include "QuickCards.h"
 #include "QuickTools.h"
 #include "QuickWords.h"
 #include "QuickOptions.h"
@@ -31,6 +32,7 @@
 #include "../../core/DocumentSession.h"
 #include "../../library/NotesFolders.h"
 #include "../../objects/ImageObject.h"
+#include "../../objects/LinkObject.h"
 #include "../../objects/OcrTextObject.h"
 #include "../../objects/TextBoxObject.h"
 
@@ -64,9 +66,15 @@ public:
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
+            {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
         };
         if (const int pages = qEnvironmentVariableIntValue("SN_TEST_PAGES"); pages > 0) {
             large(pages);
+            QStandardPaths::setTestModeEnabled(false);
+            return Q::s_failures == 0;
+        }
+        if (qEnvironmentVariableIsSet("SN_TEST_NOTES")) {
+            manyNotes(qEnvironmentVariableIntValue("SN_TEST_NOTES"));
             QStandardPaths::setTestModeEnabled(false);
             return Q::s_failures == 0;
         }
@@ -1691,6 +1699,610 @@ private:
         }
     }
 
+    // ===== Annotations and notes (Phase 5) =====
+
+    static QuickCards& cardsOf(Stage& stage) { return part<QuickCards>(stage); }
+    static QPointF canvasCorner(Stage& stage) { return Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF()); }
+    /// Where a place of a page is in the window
+    static QPointF at(Stage& stage, const QPointF& onPage, int page = 0)
+    {
+        const QPointF in = stage.notebook()->isEdgeless() ? QPointF() : stage.view()->pagePosition(page);
+        return stage.view()->documentToViewport(in + onPage) + canvasCorner(stage);
+    }
+    /// On the first page, and nothing is there
+    static QPointF bare(Stage& stage)
+    {
+        QPointF spot(at(stage, {60, 0}).x(), qMin(stage.content()->height() - 40.0, at(stage, {60, 1000}).y()));
+        // The bar for text lies there, if the system has put up its keyboard
+        while (spot.y() > 200 && !qobject_cast<CanvasItem*>(QuickInput::of(stage.content())->itemAt(spot))) {
+            spot.ry() -= 20;
+        }
+        return spot;
+    }
+    static QList<LinkObject*> links(Stage& stage, int page = 0)
+    {
+        QList<LinkObject*> all;
+        const auto from = [&](const Page* on) {
+            for (const auto& object : on->objects) {
+                if (auto* link = dynamic_cast<LinkObject*>(object.get())) {
+                    all += link;
+                }
+            }
+        };
+        if (!stage.notebook()->isEdgeless()) {
+            from(stage.notebook()->page(page));
+        } else {
+            for (const auto& tile : stage.notebook()->allLoadedTileCoords()) {
+                from(stage.notebook()->getTile(tile.first, tile.second));
+            }
+        }
+        return all;
+    }
+    static QVariantList things(Stage& stage) { return cardsOf(stage).card().value(QStringLiteral("things")).toList(); }
+    static QString thing(Stage& stage, int which, const char* what) { return things(stage).value(which).toMap().value(QLatin1String(what)).toString(); }
+    static QPointF middle(const QQuickItem* item) { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)); }
+    static LinkObject* putSign(Stage& stage, int page, const QPointF& onPage, const QStringList& notes, bool pinned = false, const QString& about = {})
+    {
+        auto link = std::make_unique<LinkObject>();
+        link->position = onPage;
+        link->description = about;
+        link->pinned = pinned;
+        for (const QString& text : notes) {
+            MarkdownNote note = Annotations::newNote(about);
+            note.content = text;
+            stage.notebook()->saveNote(note);
+            LinkSlot slot;
+            slot.type = LinkSlot::Type::Markdown;
+            slot.markdownNoteId = note.id;
+            link->attach(slot);
+        }
+        LinkObject* made = link.get();
+        stage.notebook()->page(page)->addObject(std::move(link));
+        stage.notebook()->markPageDirty(page);
+        return made;
+    }
+
+    /// Something on page 1 was changed by the test itself.
+    static void tellCards(Stage& stage)
+    {
+        DocumentChange change;
+        change.kind = DocumentChange::Kind::Content;
+        change.origin = DocumentChange::Origin::Program;
+        change.page = 0;
+        emit stage.view()->session()->changed(change);
+    }
+
+    static void hoverPen(Stage& stage, QPointF at)
+    {
+        static const QPointingDevice device(QStringLiteral("test pen in the air"), 79, QInputDevice::DeviceType::Stylus, QPointingDevice::PointerType::Pen,
+                                            QInputDevice::Capability::Position | QInputDevice::Capability::Pressure | QInputDevice::Capability::Hover, 1, 1);
+        QTabletEvent event(QEvent::TabletMove, &device, at, stage.content()->mapToGlobal(at), 0.0, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::NoButton, Qt::NoButton);
+        QCoreApplication::sendEvent(stage.content(), &event);
+    }
+
+    static void notes()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Notes"), 3));
+        QuickTools& tools = part<QuickTools>(stage);
+        QuickCards& cards = cardsOf(stage);
+        tools.pick(QStringLiteral("pen"));
+        const qsizetype strokes = Q::strokes(*stage.notebook());
+        tools.pick(QStringLiteral("note"));
+        Q::pump(100);
+        check(!cards.wanted().isEmpty() && Q::Stage::find(stage.app.root(), QLatin1String("wanted"))->isVisible(), "a note: where?");
+        check(stage.app.back() && cards.wanted().isEmpty(), "one can go back");
+        tools.pick(QStringLiteral("note"));
+        Q::click(stage, at(stage, {300, 250}));
+        Q::pump(300);
+        check(cards.isOpen() && wordsOf(stage).isOn() && wordsOf(stage).isNote() && cards.writing() == 0, "a tap, and one can write");
+        check(links(stage).isEmpty(), "nothing is on the page yet");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(200);
+        check(!cards.isOpen() && links(stage).isEmpty() && !stage.view()->canUndo(), "nothing written: nothing is left");
+
+        tools.pick(QStringLiteral("note"));
+        Q::click(stage, at(stage, {300, 250}));
+        Q::pump(300);
+        type(stage, QStringLiteral("a bold idea"));
+        Q::key(stage, Qt::Key_Left, {}, Qt::ControlModifier | Qt::ShiftModifier);
+        combine(stage, Qt::Key_B);
+        combine(stage, Qt::Key_U);
+        const QQuickItem* card = Q::Stage::find(stage.app.root(), QLatin1String("card"));
+        const auto rect = [](const QQuickItem* item) { return QRectF(item->mapToScene(QPointF()), QSizeF(item->width(), item->height())); };
+        check(rect(card).contains(editorOf(stage).caret()), "the cursor is in the card");
+        const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
+        check(bar->isVisible() && !rect(bar).intersects(rect(card)), "the bar is beside it");
+        check(!stage.in("textBar", "textUnderline")->isVisible() && !stage.in("textBar", "textColor")->isVisible() && stage.in("textBar", "textBold")->isVisible(),
+              "with what a note can be");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(200);
+        check(cards.isOpen() && cards.writing() < 0, "Escape is done with writing");
+        check(links(stage).size() == 1 && links(stage).first()->filledSlotCount() == 1, "there is a sign");
+        const QString id = links(stage).first()->linkSlots.first().markdownNoteId;
+        check(stage.notebook()->note(id).content.trimmed() == QLatin1String("a bold **idea**"), "with the note, as Markdown");
+        printf("       %s\n", qPrintable(stage.notebook()->note(id).content));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(250);
+        check(!cards.isOpen() && tools.tool() == QLatin1String("pen") && Q::strokes(*stage.notebook()) == strokes, "again, and it is closed; the pen is still in hand");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(links(stage).isEmpty() && !stage.notebook()->note(id).isValid(), "one step takes it away");
+        stage.app.run(QStringLiteral("edit.redo"));
+        check(links(stage).size() == 1 && stage.notebook()->note(id).content.contains(QLatin1String("idea")), "and brings it back");
+
+        // Open and write on
+        const QPointF sign = at(stage, links(stage).first()->iconRect().center());
+        Q::click(stage, sign);
+        Q::pump(300);
+        check(cards.isOpen() && things(stage).size() == 1 && Q::strokes(*stage.notebook()) == strokes, "a click on the sign opens it, and draws nothing");
+        Q::click(stage, sign);
+        Q::pump(250);
+        check(!cards.isOpen(), "another one closes it");
+        Q::touch(stage, sign);
+        Q::pump(300);
+        check(cards.isOpen(), "a finger, too");
+        const QByteArray before = stage.notebook()->noteData(id);
+        QQuickItem* text = stage.in("card", "noteText");
+        Q::click(stage, middle(text));
+        Q::pump(200);
+        check(cards.writing() == 0 && wordsOf(stage).isOn(), "a click on the words: one can write");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(100);
+        check(stage.notebook()->noteData(id) == before, "nothing written, nothing changed");
+        Q::click(stage, middle(text));
+        Q::pump(200);
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral(" more\n[] one\ntwo"));
+        Q::pump(100);
+        check(rect(card).contains(editorOf(stage).caret()), "the card grows with it");
+        Q::click(stage, bare(stage));
+        Q::pump(300);
+        check(!cards.isOpen() && !wordsOf(stage).isOn(), "a click on the page ends it all");
+        const QString now = stage.notebook()->note(id).content;
+        printf("       %s\n", qPrintable(QString(now).replace(QLatin1Char('\n'), QLatin1String(" / "))));
+        check(now.contains(QLatin1String("more")) && now.contains(QLatin1String("[ ] ")), "and it is kept");
+        stage.view()->undo();  // the dot that the click made, if any
+        if (stage.notebook()->note(id).content == now) {
+            stage.view()->undo();
+        }
+        check(stage.notebook()->note(id).content.trimmed() == QLatin1String("a bold **idea**"), "writing was one step");
+        stage.app.run(QStringLiteral("edit.redo"));
+        check(stage.notebook()->note(id).content == now, "there and back");
+
+        // Boxes can be ticked without writing
+        Q::click(stage, sign);
+        Q::pump(300);
+        text = stage.in("card", "noteText");
+        for (qreal y = 4; y < text->height() && !stage.notebook()->note(id).content.contains(QLatin1String("[x]")); y += 8) {
+            Q::click(stage, text->mapToScene({8, y}));
+            Q::pump(80);
+            if (cards.writing() >= 0) {
+                Q::key(stage, Qt::Key_Escape);
+                Q::pump(80);
+            }
+        }
+        check(stage.notebook()->note(id).content.contains(QLatin1String("[x]")) && cards.writing() < 0, "a box is ticked with a tap");
+
+        // Several, and away with one
+        stage.click("card", "attach");
+        Q::pump(200);
+        stage.click("cardMenu", "entry0");
+        Q::pump(300);
+        check(cards.writing() == 1, "another note");
+        type(stage, QStringLiteral("the second"));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(200);
+        check(things(stage).size() == 2 && thing(stage, 1, "text").trimmed() == QLatin1String("the second"), "is below the first one");
+        const QString second = thing(stage, 1, "note");
+        cards.remove(1);
+        check(things(stage).size() == 1 && !stage.notebook()->note(second).isValid(), "and gone");
+        stage.view()->undo();
+        Q::pump(100);
+        check(things(stage).size() == 2 && stage.notebook()->note(second).isValid(), "and back, while the card is open");
+        cards.erase();
+        Q::pump(200);
+        check(!cards.isOpen() && links(stage).isEmpty() && !stage.notebook()->note(id).isValid(), "all of it deleted");
+        stage.view()->undo();
+        check(links(stage).size() == 1 && stage.notebook()->note(id).isValid() && stage.notebook()->note(second).isValid(), "and back with both notes");
+
+        // Saved and opened again
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(400);
+        const auto again = Document::loadBundle(s_folder + QStringLiteral("/Notes.snb"));
+        check(again && again->note(id).content.contains(QLatin1String("[x]")) && again->note(second).isValid(), "it is in the notebook");
+
+        // The pen opens it, too, and hovering is enough. Elsewhere it writes
+        Q::pen(stage, QEvent::TabletPress, sign);
+        Q::pen(stage, QEvent::TabletRelease, sign);
+        Q::pump(300);
+        check(cards.isOpen(), "a tap of the pen");
+        cards.close();
+        Q::pump(200);
+        hoverPen(stage, sign);
+        Q::pump(600);
+        check(cards.isOpen(), "or hovering above it");
+        const qsizetype drawn = Q::strokes(*stage.notebook());
+        stage.write(at(stage, {150, 500}), at(stage, {350, 520}));
+        Q::pump(100);
+        check(!cards.isOpen() && Q::strokes(*stage.notebook()) == drawn + 1, "the pen goes on writing, and the card closes");
+    }
+
+    static void notesOnWords()
+    {
+        Stage stage;
+        open(stage, makePdf(QStringLiteral("Script"), 3));
+        QuickTools& tools = part<QuickTools>(stage);
+        QuickCards& cards = cardsOf(stage);
+        const auto choose = [&] {
+            tools.pick(QStringLiteral("highlighter"));
+            Q::pump(200);
+            const qreal unit = 96.0 / 72.0;
+            stage.write(at(stage, {84 * unit, (842 - 705) * unit}), at(stage, {200 * unit, (842 - 705) * unit}));
+            Q::pump(300);
+        };
+        choose();
+        if (links(stage).isEmpty()) {
+            check(stage.app.selected().value(QStringLiteral("kind")) == QLatin1String("text"), "words of the PDF are chosen");
+            check(stage.click("selection", "highlight"), "a button");
+        }
+        Q::pump(200);
+        check(links(stage).size() == 1 && links(stage).first()->region.isEmpty() == false, "they are highlighted");
+        LinkObject* mark = links(stage).value(0);
+        if (!mark) {
+            return;
+        }
+        tools.pick(QStringLiteral("pen"));
+        stage.view()->putDownSelection();
+        Q::pump(100);
+        const QPointF on = at(stage, mark->boundingRect().center());
+        Q::touch(stage, on);
+        Q::pump(200);
+        check(!cards.isOpen() && stage.app.selected().value(QStringLiteral("marked")).toBool(), "nothing is in it: a tap chooses it");
+        const QColor was = mark->region.color;
+        stage.app.recolorSelection(QColor(29, 153, 243));
+        check(links(stage).first()->region.color != was && links(stage).first()->region.color.alpha() < 255, "another colour");
+        stage.app.run(QStringLiteral("annotation.style_2"));
+        check(links(stage).first()->region.style == HighlightRegion::Style::Underline, "another style");
+        stage.view()->undo();
+        stage.view()->undo();
+        check(links(stage).first()->region.color == was && links(stage).first()->region.style == HighlightRegion::Style::Cover, "two steps");
+        stage.view()->selectOnly(links(stage).first());
+        Q::pump(100);
+        stage.click("selection", "note");
+        Q::pump(300);
+        check(cards.isOpen() && cards.writing() == 0, "a note about it");
+        type(stage, QStringLiteral("important"));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(150);
+        check(things(stage).size() == 1 && cards.card().value(QStringLiteral("words")).toString().contains(QLatin1String("Kernel")), "the card says what it is about");
+        cards.close();
+        Q::pump(250);
+        Q::touch(stage, on);
+        Q::pump(300);
+        check(cards.isOpen(), "now a tap opens the note");
+        cards.select();
+        Q::pump(100);
+        stage.app.run(QStringLiteral("annotation.adjust"));
+        check(stage.app.selected().value(QStringLiteral("adjusting")).toBool(), "larger or smaller");
+        stage.app.run(QStringLiteral("annotation.adjust"));
+
+        // Straight from the words to a note
+        stage.view()->putDownSelection();
+        stage.app.goToPage(2);
+        Q::pump(300);
+        check(wait([&] { return stage.notebook()->pageCount() == 3; }), "page 2");
+    }
+
+    static void noteLinks()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Links"), 30));
+        QuickCards& cards = cardsOf(stage);
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        LinkObject* link = putSign(stage, 0, {300, 250}, {QStringLiteral("about this")});
+        const QString id = link->id;
+        const QPointF sign = at(stage, link->iconRect().center());
+        const QPointF pan = stage.view()->panOffset();
+        Q::click(stage, sign);
+        Q::pump(300);
+        cards.addPlace();
+        Q::pump(150);
+        check(!cards.isOpen() && !cards.wanted().isEmpty(), "a place: where?");
+        stage.app.goToPage(20);
+        Q::pump(500);
+        Q::click(stage, at(stage, {200, 300}, 19));
+        Q::pump(400);
+        check(cards.isOpen() && things(stage).size() == 2 && thing(stage, 1, "kind") == QLatin1String("place"), "it is in the card");
+        check((stage.view()->panOffset() - pan).manhattanLength() < 2.0, "and we are where we were");
+        QQuickItem* there = stage.in("card", "thing1");
+        Q::click(stage, there->mapToScene({30, 22}));
+        Q::pump(500);
+        check(stage.app.pageNumber() == 20 && !cards.isOpen() && cards.arrived().width() > 0, "a click goes there, and a ring shows the place");
+        check(cards.canGoBack() && stage.app.talk().canUndo(), "with a way back");
+        stage.click("told", "undoTold");
+        Q::pump(500);
+        check(stage.app.pageNumber() == 1 && cards.isOpen() && !cards.canGoBack(), "to the card");
+
+        cards.addLink();
+        Q::pump(300);
+        Q::type(stage, QStringLiteral("www.example.org/a"));
+        stage.click("sheet", "ok");
+        Q::pump(300);
+        check(things(stage).size() == 3 && thing(stage, 2, "address") == QLatin1String("https://www.example.org/a") && thing(stage, 2, "text") == QLatin1String("example.org/a"), "a link to a page of the web");
+        for (int i = 0; i < 4; ++i) {
+            LinkSlot place;
+            place.type = LinkSlot::Type::Position;
+            place.targetPageUuid = stage.notebook()->pageUuidAt(3 + i);
+            Annotations::attach(*stage.view()->session(), nullptr, {stage.notebook()->pageUuidAt(0), {0, 0}, id}, place);
+        }
+        Q::pump(200);
+        check(things(stage).size() == 7 && thing(stage, 6, "text").contains(QLatin1Char('7')), "seven things, there is no end at three");
+        const QQuickItem* scroll = stage.in("card", "thing6");
+        check(scroll && scroll->isVisible(), "all of them are in the card");
+        stage.notebook()->clearModified();
+        stage.view()->undo();
+        Q::pump(100);
+        check(things(stage).size() == 6, "one step back while it is open");
+        cards.close();
+        Q::pump(200);
+
+        // Only one place: straight there
+        auto one = std::make_unique<LinkObject>();
+        one->position = {500, 600};
+        LinkSlot to;
+        to.type = LinkSlot::Type::Position;
+        to.targetPageUuid = stage.notebook()->pageUuidAt(9);
+        to.targetPosition = {100, 100};
+        one->attach(to);
+        const QPointF onIt = at(stage, one->iconRect().center());
+        stage.notebook()->page(0)->addObject(std::move(one));
+        Q::click(stage, onIt);
+        Q::pump(500);
+        check(stage.app.pageNumber() == 10 && !cards.isOpen(), "a sign with one place leads straight there");
+        stage.app.run(QStringLiteral("navigation.back"));
+        Q::pump(400);
+        check(stage.app.pageNumber() == 1 && !cards.isOpen(), "and back");
+        stage.view()->session()->deletePages({9});
+        Q::pump(300);
+        Q::click(stage, onIt);
+        Q::pump(300);
+        check(stage.app.pageNumber() == 1 && !stage.app.talk().told().isEmpty(), "its page is deleted: it says so");
+    }
+
+    static void pinned()
+    {
+        Settings::set(Option::sidebarOpen, false);
+        Stage stage({1400, 900});
+        open(stage, make(QStringLiteral("Pinned"), 12));
+        QuickCards& cards = cardsOf(stage);
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        stage.view()->setZoomLevel(0.8);
+        LinkObject* link = putSign(stage, 0, {400, 300}, {QStringLiteral("beside the page")});
+        Q::pump(100);
+        check(!stage.view()->hasBeside(), "no space beside the page");
+        Q::click(stage, at(stage, link->iconRect().center()));
+        Q::pump(300);
+        check(stage.click("card", "pin"), "the pin");
+        Q::pump(400);
+        QQuickItem* desk = Q::Stage::find(stage.app.root(), QLatin1String("desk"));
+        const auto pin = [&](int which = 0) -> QQuickItem* {
+            QList<QQuickItem*> all;
+            for (const QQuickItem* place : desk->childItems()) {
+                for (QQuickItem* child : place->childItems()) {
+                    if (child->objectName() == QLatin1String("pinned")) {
+                        all += child;
+                    }
+                }
+            }
+            return all.value(which);
+        };
+        const auto rect = [](const QQuickItem* item) { return QRectF(item->mapToScene(QPointF()), item->mapToScene(QPointF(item->width(), item->height()))); };
+        check(!cards.isOpen() && pin() && links(stage).first()->pinned, "the card lies beside the page");
+        if (!pin()) {
+            return;
+        }
+        const auto lies = [&] {
+            const QRectF page = QRectF(at(stage, {}), at(stage, QPointF(stage.notebook()->pageSizeAt(0).width(), stage.notebook()->pageSizeAt(0).height())));
+            const QRectF card = rect(pin()), sign(at(stage, link->position), QSizeF(1, 1));
+            const bool ok = card.left() > page.right() && card.left() < page.right() + 40 && qAbs(card.top() - sign.top()) < 3.0;
+            if (!ok) {
+                printf("       card %g %g page to %g sign %g\n", card.left(), card.top(), page.right(), sign.top());
+            }
+            return ok;
+        };
+        check(lies(), "at the height of its sign");
+        check(rect(pin()).right() <= stage.content()->width(), "it can be seen, the page has made room");
+        check(stage.view()->hasBeside(), "there is space for it");
+
+        // It follows the page, in the same frame
+        stage.view()->setPanOffset(stage.view()->panOffset() + QPointF(0, 120));
+        Q::pump(60);
+        check(lies(), "it moves with it");
+        stage.view()->setZoomLevel(1.1);
+        Q::pump(60);
+        check(lies() && qAbs(rect(pin()).width() - 1.1 * QuickCards::cardWidth()) < 1.0, "and grows with it");
+        stage.view()->setZoomLevel(0.8);
+        stage.view()->setPanOffset({stage.view()->panOffset().x(), -50});
+        Q::pump(300);
+
+        // Fingers move the page there, too
+        const QPointF on = middle(pin());
+        shot(stage, "card-pinned");
+        const qreal y = stage.view()->panOffset().y(), x = stage.view()->panOffset().x();
+        Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, on}});
+        for (int i = 1; i <= 8; ++i) {
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, on - QPointF(0, 15 * i)}});
+        }
+        Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, on - QPointF(4, 120)}});
+        wait([&] { return stage.view()->panOffset().y() > y + 80; });  // it coasts on
+        printf("       (from %g to %g)\n", y, stage.view()->panOffset().y());
+        check(qAbs(stage.view()->panOffset().x() - x) < 0.5, "only up and down");
+        check(stage.view()->panOffset().y() > y + 80 && !cards.isOpen(), "a finger on the card moves the page");
+        stage.view()->setPanOffset({stage.view()->panOffset().x(), -50});
+        Q::pump(300);
+        Q::touch(stage, middle(pin()));
+        Q::pump(300);
+        check(cards.isOpen() && pin()->opacity() == 0.0, "a tap opens it in its place");
+        const QRectF live = rect(Q::Stage::find(stage.app.root(), QLatin1String("card")));
+        check(live.contains(rect(pin()).center()) && qAbs(live.top() - rect(pin()).top()) < 4, "right there");
+        Q::touch(stage, middle(stage.in("card", "noteText")));
+        Q::pump(200);
+        check(cards.writing() == 0, "and another one writes");
+        combine(stage, Qt::Key_End);
+        type(stage, QStringLiteral(", and more"));
+        Q::click(stage, at(stage, {100, 700}));
+        Q::pump(300);
+        stage.view()->undo();
+        stage.view()->redo();
+        check(!cards.isOpen() && pin() && pin()->property("card").toMap().value(QStringLiteral("things")).toList().first().toMap().value(QStringLiteral("text")).toString().contains(QLatin1String("more")),
+              "what was written is in the pinned one");
+
+        // Several at the same height make room for each other
+        for (int i = 0; i < 4; ++i) {
+            putSign(stage, 0, {300, 300.0 + i}, {QStringLiteral("card %1").arg(i)}, true, QStringLiteral("number %1").arg(i));
+        }
+        tellCards(stage);
+        Q::pump(400);
+        QList<QRectF> all;
+        for (int i = 0; i < 5; ++i) {
+            check(pin(i) != nullptr, "one of five");
+            all += pin(i) ? rect(pin(i)) : QRectF();
+        }
+        std::sort(all.begin(), all.end(), [](const QRectF& a, const QRectF& b) { return a.top() < b.top(); });
+        bool apart = true;
+        for (int i = 1; i < all.size(); ++i) {
+            apart &= all.at(i).top() >= all.at(i - 1).bottom();
+        }
+        check(apart, "none lies on another");
+        for (int i = 0; i < 45; ++i) {
+            putSign(stage, 0, {300, 20.0 * i}, {QStringLiteral("card %1").arg(i)}, true, QStringLiteral("number %1").arg(i));
+        }
+        tellCards(stage);
+        Q::pump(500);
+        check(pin(49) && pin(49)->property("folded").toBool() && pin(49)->height() < 40, "fifty: each is one line");
+        const QRectF last = rect(pin(49));
+        check(last.bottom() <= at(stage, {0, qreal(stage.notebook()->pageSizeAt(0).height())}).y() + 1, "all of them beside their page");
+
+        // One writes on such a page, and nothing is looked at again for that
+        const qsizetype strokes = Q::strokes(*stage.notebook());
+        const QPointF from = at(stage, {120, 400});
+        Q::pen(stage, QEvent::TabletPress, from);
+        for (int i = 1; i <= 6; ++i) {
+            Q::pen(stage, QEvent::TabletMove, from + QPointF(8 * i, 5 * i));
+        }
+        Q::pen(stage, QEvent::TabletRelease, from + QPointF(48, 30));
+        check(Q::strokes(*stage.notebook()) == strokes + 1, "one can write there");
+        check(cards.m_stale.isEmpty() && !cards.m_lookSoon.isActive(), "which costs nothing for the cards");
+
+        // Only pages in view, and nothing is left when they are gone
+        stage.app.goToPage(8);
+        Q::pump(400);
+        check(!pin(), "none beside another page");
+        stage.app.goToPage(1);
+        check(wait([&] { return pin(49) != nullptr; }), "there again");
+        for (LinkObject* one : links(stage)) {
+            cards.unpin(one->id);
+        }
+        Q::pump(300);
+        stage.view()->undo();
+        Q::pump(300);
+        check(cards.pinned()->rowCount() == 1 && stage.view()->hasBeside(), "undo brings one back, and the space");
+        stage.view()->redo();
+        Q::pump(300);
+        check(!pin() && !stage.notebook()->hasPinnedCards(), "all taken off");
+        check(!stage.view()->hasBeside(), "the space beside the page is gone");
+    }
+
+    static void pinnedOnCanvas()
+    {
+        Stage stage;
+        open(stage, make(QStringLiteral("Free"), 0, true));
+        QuickCards& cards = cardsOf(stage);
+        part<QuickTools>(stage).pick(QStringLiteral("note"));
+        Q::click(stage, at(stage, {200, 200}));
+        Q::pump(300);
+        type(stage, QStringLiteral("floats"));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(150);
+        check(links(stage).size() == 1, "a note on a canvas without edges");
+        cards.pin(true);
+        Q::pump(300);
+        const auto pin = [&] { return stage.in("desk", "pinned"); };
+        check(pin() != nullptr, "pinned it lies on the canvas");
+        if (!pin()) {
+            return;
+        }
+        const QPointF was = pin()->mapToScene(QPointF());
+        const QPointF grip = middle(stage.in("pinned", "grip"));
+        Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, grip}});
+        for (int i = 1; i <= 10; ++i) {
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, grip + QPointF(10 * i, 5 * i)}});
+            Q::pump(10);
+        }
+        Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, grip + QPointF(100, 50)}});
+        Q::pump(200);
+        const QPointF by = pin()->mapToScene(QPointF()) - was;
+        check((by - QPointF(100, 50)).manhattanLength() < 14, "and can be moved by its head");
+        printf("       (by %g, %g)\n", by.x(), by.y());
+        stage.view()->undo();
+        Q::pump(200);
+        check((pin()->mapToScene(QPointF()) - was).manhattanLength() < 2, "one step");
+        const QPointF before = links(stage).first()->position;
+        stage.view()->setPanOffset(stage.view()->panOffset() + QPointF(-3000, 5000));
+        Q::pump(300);
+        check(!pin() || !QRectF(0, 0, 1200, 800).contains(pin()->mapToScene(QPointF())), "elsewhere it isn't seen");
+        check(links(stage).isEmpty() || links(stage).first()->position == before, "and stays where it was");
+    }
+
+    static void notesPhone()
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({360, 760});
+        open(stage, make(QStringLiteral("Phone"), 2));
+        QuickCards& cards = cardsOf(stage);
+        const qreal zoom = stage.view()->zoomLevel();
+        part<QuickTools>(stage).pick(QStringLiteral("note"));
+        Q::touch(stage, {180, 300});
+        stage.app.form().setKeyboard(300);
+        Q::pump(500);
+        check(cards.isOpen() && cards.writing() == 0, "one can write");
+        if (!cards.isOpen()) {
+            return;  // the system made the window as large as the screen
+        }
+        QQuickItem* card = Q::Stage::find(stage.app.root(), QLatin1String("card"));
+        const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
+        for (int i = 0; i < 12; ++i) {
+            type(stage, QStringLiteral("line %1\n").arg(i));
+        }
+        Q::pump(200);
+        const QRectF caret = editorOf(stage).caret();
+        check(caret.top() > card->mapToScene(QPointF()).y() && caret.bottom() <= bar->mapToScene(QPointF()).y(), "above the keyboard and the bar");
+        printf("       (card from %g, cursor %g to %g, bar %g)\n", card->mapToScene(QPointF()).y(), caret.top(), caret.bottom(), bar->mapToScene(QPointF()).y());
+        check(card->mapToScene(QPointF()).y() > 40, "and not above the window");
+        check(qFuzzyCompare(stage.view()->zoomLevel(), zoom), "the page stays as it is");
+        stage.click("textBar", "textDone");
+        stage.app.form().setKeyboard(0);
+        Q::pump(500);
+        check(cards.isOpen() && cards.writing() < 0 && card->mapToScene(QPointF()).y() >= 760 * 0.4 - 1, "done: it is at the lower edge");
+        const QPointF head = stage.in("card", "cardHead")->mapToScene(QPointF(180, 10));
+        Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, head}});
+        for (int i = 1; i <= 10; ++i) {
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, head + QPointF(0, 12 * i)}});
+            Q::pump(10);
+        }
+        Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, head + QPointF(0, 120)}});
+        Q::pump(400);
+        check(!cards.isOpen(), "pulled down it closes");
+        links(stage).first()->pinned = true;
+        stage.notebook()->markPageDirty(0);
+        tellCards(stage);
+        Q::pump(300);
+        check(!stage.in("desk", "pinned"), "pinned ones have no room here");
+        Q::touch(stage, at(stage, links(stage).first()->iconRect().center()));
+        Q::pump(400);
+        check(cards.isOpen(), "their sign opens them");
+    }
+
     static void textLinesPdf()
     {
         Stage stage;
@@ -2614,6 +3226,95 @@ private:
         QCoreApplication::removeTranslator(&other);
     }
 
+    /// The card of an annotation in both looks, with one thing and with several, and cards beside the page
+    static void cardScenes(Stage& stage, bool touch, const std::function<void(const char*)>& all)
+    {
+        open(stage, make(QStringLiteral("Cards"), 4));
+        QuickCards& cards = cardsOf(stage);
+        part<QuickTools>(stage).pick(QStringLiteral("pen"));
+        LinkObject* one = putSign(stage, 0, {330, 170}, {QStringLiteral("Only true if the **columns are independent**. This comes up in the exam.")});
+        LinkObject* several = putSign(stage, 0, {180, 330}, {QStringLiteral("For $n > 2$ use\n\n$$\\det A = \\sum_{i=1}^{n} a_{ij} C_{ij}$$"), QStringLiteral("- [x] read chapter 3\n- [ ] exercise 4")}, false, QStringLiteral("determinant of a matrix"));
+        several->iconColor = QColor(29, 153, 243);
+        LinkSlot thing;
+        thing.type = LinkSlot::Type::Position;
+        thing.targetPageUuid = stage.notebook()->pageUuidAt(2);
+        several->attach(thing);
+        thing = LinkSlot();
+        thing.type = LinkSlot::Type::Url;
+        thing.url = QStringLiteral("https://en.wikipedia.org/wiki/Determinant");
+        several->attach(thing);
+        LinkObject* third = putSign(stage, 0, {120, 560}, {QStringLiteral("Ask about this on Monday")}, false, QStringLiteral("rank"));
+        third->iconColor = QColor(39, 174, 96);
+        const QString ids[] = {one->id, several->id, third->id};
+        const Annotations::Where first{stage.notebook()->pageUuidAt(0), {0, 0}, ids[0]}, second{first.page, {0, 0}, ids[1]};
+        Q::pump(300);
+        const auto press = [&](const char* where, const char* name) {
+            stage.click(where, name);
+            Q::pump(300);
+        };
+        for (const char* look : {"A", "B"}) {
+            cards.setLook(QLatin1String(look));
+            const auto shoot = [&](const char* what) { all(qPrintable(QStringLiteral("cards-%1-%2").arg(QLatin1String(what), QLatin1String(look)))); };
+            cards.openAt(0, QRectF(334, 174, 10, 10));
+            Q::pump(400);
+            check(cards.isOpen(), "one thing");
+            shoot("one");
+            press("card", "cardMore");
+            shoot("menu");
+            press("card", "cardMore");
+            if (touch) {
+                stage.app.form().setKeyboard(int(stage.content()->height() * 0.38));
+            }
+            stage.click(stage.in("card", "noteText"));
+            Q::pump(400);
+            check(cards.writing() == 0, "one can write");
+            if (const QString out = qEnvironmentVariable("SN_TEST_PICTURES"); !out.isEmpty()) {
+                // Another style would end it
+                stage.grab().save(QStringLiteral("%1/%2x%3~cards-writing-%4~%5.png").arg(out).arg(stage.content()->width()).arg(stage.content()->height())
+                                      .arg(QLatin1String(look), qEnvironmentVariable("SN_TEST_WORDS")));
+            }
+            stage.app.form().setKeyboard(0);
+            cards.close();
+            Q::pump(300);
+            cards.openAt(0, QRectF(184, 334, 10, 10));
+            Q::pump(400);
+            shoot("several");
+            cards.close();
+            for (const QString& id : ids) {
+                Annotations::change(*stage.view()->session(), nullptr, {first.page, {0, 0}, id}, [](LinkObject& l) { l.pinned = true; });
+            }
+            stage.app.setSidebarOpen(false);
+            Q::pump(500);
+            const qreal zoom = stage.view()->zoomLevel();
+            stage.view()->setZoomLevel(qMin(zoom, stage.view()->width() / 1130.0));
+            Q::pump(400);
+            {
+                check(cards.pinned()->rowCount() == 3 || stage.app.form().isNarrow(), "three cards beside the page");
+            }
+            shoot("pinned");
+            cards.openAt(0, QRectF(184, 334, 10, 10));
+            Q::pump(400);
+            shoot("pinned-open");
+            cards.close();
+            for (const QString& id : ids) {
+                cards.unpin(id);
+            }
+            stage.view()->setZoomLevel(zoom);
+            stage.app.setSidebarOpen(true);
+            Q::pump(300);
+        }
+        cards.setLook(QStringLiteral("A"));
+        cards.newNote();
+        Q::pump(200);
+        all("cards-where");
+        cards.stopWaiting();
+        stage.view()->selectOnly(Annotations::find(*stage.notebook(), second));
+        Q::pump(300);
+        all("cards-selected");
+        stage.view()->putDownSelection();
+        stage.app.setSidebarOpen(true);
+    }
+
     static void scenes(const QString& kind, QSize size, bool touch, const QString& words)
     {
         const QScopedValueRollback<qint64> often(NotebookHistory::everyMs, 0);
@@ -2677,6 +3378,13 @@ private:
             stage.app.talk().close();
             Q::pump(350);
         };
+
+        if (const QString part = qEnvironmentVariable("SN_TEST_PART"); part.isEmpty() || part == QLatin1String("cards")) {
+            cardScenes(stage, touch, all);
+            if (!part.isEmpty()) {
+                return;
+            }
+        }
 
         // Text that is written: the bar, its menus and sheets
         open(stage, make(QStringLiteral("Text"), 1));
@@ -2840,6 +3548,95 @@ private:
         Q::pump(400);
         all("nb-pens");
         Settings::remove(Option::layout);
+    }
+
+    /// 5000 notes on 500 pages, and so many pinned beside the first page and the second: how
+    /// smoothly the pages move, on a real screen
+    static void manyNotes(int pinned)
+    {
+        SettingsFile settings;
+        const QTemporaryDir folder;
+        s_folder = folder.path();
+        Settings::set(Option::welcomed, true);
+        Settings::set(Option::restoreTabs, false);
+        Settings::set(Option::sidebarOpen, false);
+        Settings::set(Option::notesFolders, QStringList{s_folder});
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        const QString path = make(QStringLiteral("Many"), 500);
+        {
+            const auto doc = Document::loadBundle(path);
+            for (int page = 0; page < 500; ++page) {
+                for (int i = 0; i < (page < 2 ? qMax(10, pinned) : 10); ++i) {
+                    auto link = std::make_unique<LinkObject>();
+                    link->position = {30.0 + 60 * (i % 10), 60.0 + 20 * i};
+                    link->description = QStringLiteral("thing %1").arg(i);
+                    link->pinned = page < 2 && i < pinned;
+                    MarkdownNote note = Annotations::newNote(link->description);
+                    note.content = QStringLiteral("Note %1 with a **few** words and $x^%1$").arg(i);
+                    doc->saveNote(note);
+                    LinkSlot slot;
+                    slot.type = LinkSlot::Type::Markdown;
+                    slot.markdownNoteId = note.id;
+                    link->attach(slot);
+                    doc->page(page)->addObject(std::move(link));
+                }
+                doc->markPageDirty(page);
+            }
+            check(doc->saveBundle(path), "a notebook with many notes");
+        }
+        Stage stage({1200, 900});
+        QElapsedTimer time;
+        time.start();
+        stage.app.openNotebook(path);
+        wait([&] { return stage.view() != nullptr; });
+        printf("  %8lld ms  open\n", time.elapsed());
+        Q::pump(1500);
+        const qreal fits = stage.view()->zoomLevel();
+        const auto smooth = [&](const char* what, auto step) {
+            constexpr int kMs = 2500;
+            QQuickWindow* window = stage.content();
+            int shown = 0;
+            QList<double> gaps;
+            QElapsedTimer clock;
+            clock.start();
+            double before = 0.0;
+            const auto moving = std::make_unique<QObject>();
+            QObject::connect(window, &QQuickWindow::frameSwapped, moving.get(), [&] {
+                const double now = double(clock.nsecsElapsed()) / 1e6;
+                gaps.append(now - before);
+                before = now;
+                step(++shown);
+                QuickFrames::of(window)->request();
+            }, Qt::QueuedConnection);
+            QuickFrames::of(window)->request();
+            Q::pump(kMs);
+            std::sort(gaps.begin(), gaps.end(), std::greater<>());
+            printf("  %8.1f fps  %s; longest %.1f ms, 5 %% longer than %.1f ms\n", shown * 1000.0 / kMs, what, gaps.value(0), gaps.value(gaps.size() / 20));
+        };
+        const QPointF pan = stage.view()->panOffset();
+        smooth("the first page moves", [&](int i) { stage.view()->setPanOffset({pan.x(), pan.y() + 400 * (1 - std::cos(i / 40.0))}); });
+        smooth("it is zoomed", [&](int i) { stage.view()->setZoomLevel(fits * (1.0 + 0.3 * std::sin(i / 40.0))); });
+        stage.view()->setZoomLevel(fits);
+        smooth("through the pages", [&](int i) { stage.view()->setPanOffset({pan.x(), i * 25.0}); });
+        stage.view()->setPanOffset(pan);
+        Q::pump(500);
+        double longest = 0.0;
+        QuickCards& cards = cardsOf(stage);
+        for (int i = 0; i < 10; ++i) {
+            const LinkObject* link = links(stage).value(i);
+            time.start();
+            cards.openAt(0, link->boundingRect());
+            Q::pump(1);
+            longest = qMax(longest, double(time.nsecsElapsed()) / 1e6);
+            Q::pump(200);
+            cards.close();
+            Q::pump(200);
+        }
+        printf("  %8.1f ms  to open a card, at most\n", longest);
+        smooth("a card opens and closes", [&](int i) { if (i % 60 == 1) cards.openAt(0, links(stage).first()->boundingRect()); else if (i % 60 == 31) cards.close(); });
+        cards.close();
+        QQuickItem* desk = Q::Stage::find(stage.app.root(), QLatin1String("desk"));
+        printf("  %8d cards beside the pages\n", int(desk->childItems().size()) - 1);
     }
 
     static void large(int pages)

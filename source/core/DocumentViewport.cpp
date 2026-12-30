@@ -757,7 +757,7 @@ bool DocumentViewport::refit(qreal top)
     }
     // Not under the user's hands. The keyboard of a tablet makes the view smaller
     // while a text box is being typed in.
-    if (m_textBoxes->inlineEditActive() || toolGestureInFlight()) {
+    if (isTyping() || toolGestureInFlight()) {
         return false;
     }
     checkPagesAcross();
@@ -1273,12 +1273,8 @@ void DocumentViewport::navigateToPosition(QString pageUuid, QPointF position)
     // Convert page-local position to document coordinates
     QPointF targetDocPos = pageToDocument(targetPageIndex, position);
     
-    // Calculate pan offset to center this position in viewport
-    QPointF viewportCenter(width() / 2.0, height() / 2.0);
-    QPointF targetViewportPos = documentToViewport(targetDocPos);
-    QPointF panDelta = viewportCenter - targetViewportPos;
-    
-    setPanOffset(m_camera.pan() + panDelta);
+    // It goes to the middle
+    setPanOffset(targetDocPos - QPointF(width(), height()) / (2.0 * m_camera.zoom()));
     
     // Re-center horizontally to ensure proper alignment
     recenterAcross();
@@ -2406,9 +2402,8 @@ bool DocumentViewport::dismissEditorsForCanvasPress()
 {
     // In the new UI a click beside the text only ends typing: with the tool for text in the
     // hand it would begin another one there. Who writes with the pen goes on at once.
-    const bool onlyThat = m_selectsAnything && m_textBoxes->inlineEditActive()
-        && m_currentTool == ToolType::ObjectSelect;
-    if (m_textBoxes->inlineEditActive())
+    const bool onlyThat = m_selectsAnything && isTyping() && m_currentTool == ToolType::ObjectSelect;
+    if (isTyping())
         m_textBoxes->commitInlineTextEdit();
     else {
         m_textBoxes->closeTextBoxFormatPopups(true);
@@ -2423,8 +2418,8 @@ void DocumentViewport::fingerTap(const QPointF& pos)
     if (!m_document || PenNearby::instance().isNear()) {
         return;  // a palm
     }
-    if (m_textBoxes->inlineEditActive()) {
-        if (!m_textBoxes->inlineEditTargetContains(pos)) {
+    if (isTyping()) {
+        if (m_textBoxes->wordsAreLent() || !m_textBoxes->inlineEditTargetContains(pos)) {
             m_textBoxes->commitInlineTextEdit();
         }
         return;
@@ -2469,18 +2464,21 @@ void DocumentViewport::fingerTap(const QPointF& pos)
 
 bool DocumentViewport::fingerHold(const QPointF& pos)
 {
-    if (!m_selectsAnything || !m_document || isReadOnly() || m_textBoxes->inlineEditActive() || toolTakesFinger()
+    if (!m_selectsAnything || !m_document || isReadOnly() || isTyping() || toolTakesFinger()
         || PenNearby::instance().isNear()) {
         return false;
     }
     if (!fingerGrabber(pos)) {
         InsertedObject* there = objectAtPoint(viewportToDocument(pos));
-        if (!there || LinkObject::isAnnotation(there)) {
+        if (!there) {
             return false;
         }
         putDownSelection();
         m_objectTool->selectObject(there);
         update();
+        if (LinkObject::isAnnotation(there)) {
+            return true;  // it stays on its text
+        }
     }
     return m_input.grabWithFinger(pos);
 }
@@ -2490,6 +2488,89 @@ void DocumentViewport::editSelectedText()
     TextBoxObject* text = isReadOnly() ? nullptr : m_textBoxes->selectedTextBoxForFormatting();
     if (text && !m_textBoxes->inlineEditActive()) {
         m_textBoxes->startInlineTextEdit(text, false);
+    }
+}
+
+namespace {
+/// In pixels. A sign is as large as 24 units of the page.
+constexpr qreal kSignSlack = 4.0;
+constexpr qreal kTouchTarget = 44.0;
+}
+
+bool DocumentViewport::isTyping() const { return m_textBoxes->inlineEditActive() || m_textBoxes->wordsAreLent(); }
+
+LinkObject* DocumentViewport::linkForTap(const QPointF& pos, bool finger) const
+{
+    if (!m_document || (finger && (PenNearby::instance().isNear() || toolTakesFinger() || addPageButtonAt(pos)))
+        || (!finger && m_currentTool == ToolType::ObjectSelect)) {
+        return nullptr;  // that one selects and moves
+    }
+    const auto at = [&](const QPointF& off) { return dynamic_cast<LinkObject*>(objectAtPoint(viewportToDocument(pos + off))); };
+    // Of what the pen or the mouse touches only the sign counts: one also writes on what is marked.
+    const auto isSign = [&](const LinkObject* link) {
+        int page = -1;
+        Document::TileCoord tile;
+        const Page* in = link && link->shouldShowIcon() ? locateObjectContainer(link->id, page, tile) : nullptr;
+        if (!in) {
+            return false;
+        }
+        const QPointF origin = m_document->isEdgeless() ? QPointF(tile.first, tile.second) * Document::EDGELESS_TILE_SIZE
+                                                        : pagePosition(page);
+        const qreal less = kSignSlack / m_camera.zoom();
+        return link->iconRect().translated(origin).adjusted(-less, -less, less, less).contains(viewportToDocument(pos));
+    };
+    LinkObject* link = at({});
+    if (link && (finger || isSign(link))) {
+        return link;
+    }
+    // A sign is smaller than a finger
+    const qreal slack = finger ? qMax(kSignSlack, (kTouchTarget - LinkObject::ICON_SIZE * m_camera.zoom()) / 2.0) : kSignSlack;
+    for (const QPointF& off : {QPointF(-slack, 0), QPointF(slack, 0), QPointF(0, -slack), QPointF(0, slack),
+                               QPointF(-slack, -slack), QPointF(slack, slack), QPointF(-slack, slack), QPointF(slack, -slack)}) {
+        link = at(off);
+        if (link && link->shouldShowIcon() && (finger || isSign(link))) {
+            return link;
+        }
+    }
+    return nullptr;
+}
+
+void DocumentViewport::selectOnly(InsertedObject* object)
+{
+    putDownSelection();
+    m_objectTool->selectObject(object);
+    update();
+}
+
+LinkObject* DocumentViewport::insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint,
+                                         const QVector<UndoAction::ChangedNote>& notes)
+{
+    return m_links->insertLink(std::move(link), docPoint, notes);
+}
+
+LinkObject* DocumentViewport::selectedLink() const { return m_links->selectedLinkForBar(); }
+void DocumentViewport::setHighlightColor(const QColor& color) { m_links->setSelectedLinkRegionColor(color); }
+void DocumentViewport::setHighlightStyle(int style) { m_links->setSelectedLinkRegionStyle(style); }
+LinkObject* DocumentViewport::highlightSelection() { return m_highlighter->commitHighlightAnnotation(true); }
+
+CanvasWordEditor* DocumentViewport::lendWords(std::function<void()> changed, std::function<void()> keep, std::function<void()> end)
+{
+    putDownSelection();
+    return m_textBoxes->lendWords({std::move(changed), std::move(keep), std::move(end)});
+}
+
+void DocumentViewport::openLink(const QString& link) { m_textBoxes->openLink(link); }
+
+void DocumentViewport::setBeside(qreal left, qreal right)
+{
+    if (m_camera.setBeside(left, right) && m_document) {
+        if (!isTyping()) {
+            recenterIfNarrow();
+        }
+        clampPanOffset();
+        emit panChanged(m_camera.pan());
+        emitScrollFractions();
+        update();
     }
 }
 
@@ -2733,7 +2814,7 @@ void DocumentViewport::hidden()
     m_textBoxes->closeTextBoxFormatPopups(true);
     m_links->closeLinkObjectBarPopups(true);
     m_textBoxes->finishTextBoxFormatInteraction(true);
-    if (m_textBoxes->inlineEditActive())
+    if (isTyping())
         m_textBoxes->commitInlineTextEdit();
     m_highlighter->commitHighlightAdjust();
     stopCoasting();  // a page that slides into place is there now
@@ -3194,6 +3275,11 @@ bool DocumentViewport::turnPage(int by)
         emitScrollFractions();
     }
     return true;
+}
+
+bool DocumentViewport::fitsBesideCards() const
+{
+    return m_camera.hasBeside() && m_camera.contentRect().width() <= visibleRect().width() + 1.0;
 }
 
 bool DocumentViewport::fitsAcross() const
@@ -3987,7 +4073,7 @@ QObject* DocumentViewport::context() { return this; }
 
 bool DocumentViewport::toolTakesFinger() const
 {
-    if (m_selectsAnything && m_textBoxes->inlineEditActive()) {
+    if (m_selectsAnything && isTyping()) {
         return false;  // while typing, fingers move the page
     }
     return controllerFor(m_currentTool)->takesFinger();
@@ -3995,7 +4081,7 @@ bool DocumentViewport::toolTakesFinger() const
 
 ToolController* DocumentViewport::fingerGrabber(const QPointF& pos) const
 {
-    if (!m_selectsAnything || !m_document || isReadOnly() || m_textBoxes->inlineEditActive()) {
+    if (!m_selectsAnything || !m_document || isReadOnly() || isTyping()) {
         return nullptr;
     }
     if (m_objectTool->fingerGrabs(pos)) {
@@ -4323,6 +4409,10 @@ bool DocumentViewport::handleEscapeKey()
     // Handle Escape key for cancelling selections/states.
     // Returns true if something was cancelled, false if nothing to cancel.
     // Called by MainWindow to determine whether to toggle to launcher.
+    if (m_textBoxes->wordsAreLent()) {
+        m_textBoxes->commitInlineTextEdit();
+        return true;
+    }
     if (m_textBoxes->inlineEditActive()) {
         m_textBoxes->cancelInlineTextEdit();
         return true;
@@ -4785,7 +4875,7 @@ void DocumentViewport::finishEditing()
     m_textBoxes->closeTextBoxFormatPopups(true);
     m_links->closeLinkObjectBarPopups(true);
     m_textBoxes->finishTextBoxFormatInteraction(true);
-    if (m_textBoxes->inlineEditActive()) {
+    if (isTyping()) {
         m_textBoxes->commitInlineTextEdit();
     }
     m_highlighter->commitHighlightAdjust();
@@ -4906,7 +4996,8 @@ void DocumentViewport::showStep(const std::optional<DocumentSession::Step>& step
     if (UndoAction::affectsTextLayout(action.type)) {
         emit textBoxLayoutCommitted();
     }
-    if (action.type == UndoAction::ObjectInsert || action.type == UndoAction::ObjectDelete) {
+    if (action.type == UndoAction::ObjectInsert || action.type == UndoAction::ObjectDelete
+        || action.type == UndoAction::LinkChange) {
         emit linkObjectListMayHaveChanged();
     }
     if (UndoAction::affectsInk(action.type) || action.type == UndoAction::RecolorStrokes) {

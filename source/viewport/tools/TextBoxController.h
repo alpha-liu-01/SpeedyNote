@@ -23,6 +23,8 @@
 #include <QTimer>
 #include <QVariant>
 
+#include <functional>
+
 class ObjectSelectController;
 class ViewportCamera;
 
@@ -146,7 +148,23 @@ public:
     void updateInlineTextEditorGeometry();
 
     /// While text is written in it, steps to undo are those within the text.
-    CanvasWordEditor* openWordEditor() const { return m_inlineEditSession.active && m_inlineEditSession.words ? m_words : nullptr; }
+    CanvasWordEditor* openWordEditor() const
+    {
+        return m_borrower.end || (m_inlineEditSession.active && m_inlineEditSession.words) ? m_words : nullptr;
+    }
+
+    /// Somebody else writes with the word editor: a note in its card (beta1 5.3).
+    struct Borrower {
+        std::function<void()> changed;
+        std::function<void()> keep;   ///< What was typed so far; typing goes on
+        std::function<void()> end;    ///< It is still open, and closed right after this.
+    };
+    /// Whatever ends the writing in a text box ends this, too. Null if there is none.
+    CanvasWordEditor* lendWords(Borrower borrower);
+    bool wordsAreLent() const { return bool(m_borrower.end); }
+
+    /// A web address, or a place in this notebook
+    void openLink(const QString& link);
 
     /// What was typed so far goes to the page, and typing goes on. For saving.
     void keepInlineTextEdit();
@@ -212,7 +230,7 @@ private:
     void takeWords(TextBoxObject* textBox);
     CanvasWordEditor::Place wordsPlace(const TextBoxObject* textBox) const;
     QPointF containerOrigin() const;
-    void openLink(const QString& link);
+    CanvasWordEditor* words();
 
     QRectF inlineTextEditorRect(TextBoxObject* textBox) const;
 
@@ -236,6 +254,7 @@ private:
     CanvasTextEditor* m_inlineTextBoxEditor = nullptr;  ///< The host's
     CanvasWordEditor* m_words = nullptr;                ///< The host's, instead of that one
     QTimer m_keepSoon;
+    Borrower m_borrower;
 
     InlineTextEditSession m_inlineEditSession;
 

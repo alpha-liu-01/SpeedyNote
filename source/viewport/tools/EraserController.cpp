@@ -379,7 +379,7 @@ void EraserController::eraseAt(const PointerEvent& pe)
     
     // Mark page dirty for lazy save (BUG FIX: was missing)
     if (!removedStrokes.isEmpty()) {
-        document()->markPageDirty(pe.pageHit.pageIndex);
+        document()->markPageDirty(pe.pageHit.pageIndex, true);
     }
     
     // Push undo action
@@ -651,12 +651,12 @@ void EraserController::finishCuts(const QVector<Target>& cutTargets)
 {
     for (const Target& target : cutTargets) {
         if (target.edgeless) {
-            document()->markTileDirty(target.tile);
+            document()->markTileDirty(target.tile, true);
             m_services.markOcrDirtyTile(target.tile);
             // The cut may have emptied the tile; this frees it.
             document()->removeTileIfEmpty(target.tile.first, target.tile.second);
         } else {
-            document()->markPageDirty(target.pageIndex);
+            document()->markPageDirty(target.pageIndex, true);
             m_services.markOcrDirtyPage(target.pageIndex);
         }
     }

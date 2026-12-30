@@ -7,6 +7,7 @@
 
 #include "DocumentSession.h"
 
+#include "MarkdownNote.h"
 #include "Page.h"
 #include "../layers/VectorLayer.h"
 #include "../objects/ImageObject.h"
@@ -32,6 +33,9 @@ void forEachPage(Action& action, Use use)
         for (auto& segment : *segments) {
             use(segment.pageIndex, segment.pageUuid);
         }
+    }
+    for (auto& link : action.links) {
+        use(link.pageIndex, link.pageUuid);
     }
     use(action.objectPageIndex, action.objectPageUuid);
     use(action.objectOldPageIndex, action.objectOldPageUuid);
@@ -279,6 +283,43 @@ void changeObject(Document* doc, const UndoAction& a, bool back)
     }
 }
 
+// ----- Links and their notes -----
+
+void changeLinks(Document* doc, const UndoAction& action, bool back)
+{
+    for (const UndoAction::ChangedLink& change : action.links) {
+        const auto [x, y] = change.tileCoord;
+        Page* container = doc->isEdgeless() ? doc->getTile(x, y) : doc->page(change.pageIndex);
+        auto* link = container ? dynamic_cast<LinkObject*>(container->objectById(change.id)) : nullptr;
+        if (!link) {
+            continue;
+        }
+        link->loadFromJson(back ? change.before : change.after);
+        if (doc->isEdgeless()) {
+            doc->markTileDirty(change.tileCoord);
+        } else {
+            doc->markPageDirty(change.pageIndex);
+        }
+    }
+}
+
+void changeNotes(Document* doc, UndoAction& action, bool back)
+{
+    for (UndoAction::ChangedNote& note : action.notes) {
+        // As it is now: it may have been written on since
+        const QByteArray now = doc->noteData(note.id);
+        if (!now.isNull()) {
+            (back ? note.after : note.before) = now;
+        }
+        const QByteArray& wanted = back ? note.before : note.after;
+        if (wanted.isNull()) {
+            doc->deleteNoteFile(note.id);
+        } else {
+            doc->saveNote(MarkdownNote::fromData(note.id, wanted));
+        }
+    }
+}
+
 } // namespace
 
 // ===== The history =====
@@ -386,6 +427,7 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
             const int objectSide = back ? action.objectOldPageIndex : action.objectNewPageIndex;
             step.focusPage = !action.segments.isEmpty() ? action.segments.first().pageIndex
                 : !compound.isEmpty()                   ? compound.first().pageIndex
+                : !action.links.isEmpty()               ? action.links.first().pageIndex
                 : action.objectPageIndex >= 0           ? action.objectPageIndex
                                                         : objectSide;
         }
@@ -409,9 +451,10 @@ std::optional<DocumentSession::Step> DocumentSession::step(bool back, SessionVie
     return step;
 }
 
-void DocumentSession::apply(const UndoAction& action, bool back)
+void DocumentSession::apply(UndoAction& action, bool back)
 {
     Document* const doc = m_document;
+    changeNotes(doc, action, back);  // first: whoever hears of the object reads them
     switch (action.type) {
     case UndoAction::AddStroke:
     case UndoAction::RemoveStroke:
@@ -451,6 +494,9 @@ void DocumentSession::apply(const UndoAction& action, bool back)
     case UndoAction::ObjectTextEdit:
     case UndoAction::ObjectRegionChange:
         changeObject(doc, action, back);
+        break;
+    case UndoAction::LinkChange:
+        changeLinks(doc, action, back);
         break;
     case UndoAction::ObjectAffinityChange:
         if (Page* container = containerOf(doc, action, false)) {

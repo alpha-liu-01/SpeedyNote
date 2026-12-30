@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr int kVersion = 1;
+constexpr int kVersion = 2;
 const QLatin1String kImages("assets/images/");
 
 QStringList toStrings(const QJsonArray& array)
@@ -58,8 +58,9 @@ LinkOutlineEntry entryOf(const LinkObject& link)
     // A highlight describes itself with the text it is on, so only what the user
     // wrote counts.
     entry.hasContent = link.filledSlotCount() > 0 || link.descriptionUserEdited;
-    for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-        const LinkSlot& slot = link.linkSlots[i];
+    entry.pinned = link.pinned;
+    for (int i = 0; i < link.linkSlots.size(); ++i) {
+        const LinkSlot& slot = link.linkSlots.at(i);
         if (slot.type == LinkSlot::Type::Markdown && !slot.markdownNoteId.isEmpty()) {
             entry.markdownSlots.append({i, slot.markdownNoteId});
         }
@@ -79,6 +80,9 @@ QJsonObject linkToJson(const LinkOutlineEntry& link)
     if (link.hasContent) {
         json[QStringLiteral("content")] = true;
     }
+    if (link.pinned) {
+        json[QStringLiteral("pinned")] = true;
+    }
     QJsonArray notes;
     for (const LinkOutlineSlot& slot : link.markdownSlots) {
         notes.append(QJsonArray{slot.slotIndex, slot.noteId});
@@ -97,6 +101,7 @@ LinkOutlineEntry linkFromJson(const QJsonObject& json)
     link.docPos = {json.value(QLatin1String("x")).toDouble(), json.value(QLatin1String("y")).toDouble()};
     link.description = json.value(QLatin1String("text")).toString();
     link.hasContent = json.value(QLatin1String("content")).toBool();
+    link.pinned = json.value(QLatin1String("pinned")).toBool();
     const QJsonArray notes = json.value(QLatin1String("notes")).toArray();
     for (const auto& note : notes) {
         const QJsonArray slot = note.toArray();

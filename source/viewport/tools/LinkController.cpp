@@ -182,6 +182,49 @@ void LinkController::createLinkObjectAtPosition(int pageIndex, const QPointF& pa
 #endif
 }
 
+LinkObject* LinkController::insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint,
+                                       const QVector<UndoAction::ChangedNote>& notes)
+{
+    Document* const notebook = document();
+    if (!notebook || notebook->isReadOnly()) {
+        return nullptr;
+    }
+    LinkObject* const raw = link.get();
+    const QPointF corner = docPoint - QPointF(raw->size.width(), raw->size.height()) / 2.0;
+    UndoAction action;
+    action.type = UndoAction::ObjectInsert;
+    Page* page = nullptr;
+    if (notebook->isEdgeless()) {
+        const Document::TileCoord tile = notebook->tileCoordForPoint(corner);
+        page = notebook->getOrCreateTile(tile.first, tile.second);
+        raw->position = corner - QPointF(tile.first, tile.second) * Document::EDGELESS_TILE_SIZE;
+        raw->setLayerAffinity(m_services.edgelessActiveLayer() - 1);
+        action.objectTileCoord = tile;
+    } else {
+        const int index = camera().pageAtPoint(docPoint);
+        page = index >= 0 ? notebook->page(index) : nullptr;
+        if (page) {
+            raw->position = m_objects.clampObjectPositionToPage(index, corner - camera().pagePosition(index), raw->size);
+            raw->setLayerAffinity(page->activeLayerIndex - 1);
+        }
+        action.objectPageIndex = index;
+    }
+    if (!page) {
+        return nullptr;
+    }
+    raw->zOrder = m_objects.getNextZOrderForAffinity(page, raw->getLayerAffinity());
+    action.objectData = raw->toJson();
+    action.objectId = raw->id;
+    action.notes = notes;
+    page->addObject(std::move(link));
+    markLinkContainerDirty(action.objectPageIndex, action.objectTileCoord);
+    m_services.undoSink().push(action);
+    m_services.notify(ViewportEvent::DocumentModified);
+    m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);
+    m_services.requestRepaint();
+    return raw;
+}
+
 LinkObject* LinkController::selectedLinkForBar() const
 {
     if (!document() || m_objects.selectedObjects().size() != 1)
@@ -776,7 +819,7 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
 void LinkController::followPositionLink(LinkObject* source, int slotIndex)
 {
     if (!source || !document()) return;
-    if (slotIndex < 0 || slotIndex >= LinkObject::SLOT_COUNT) return;
+    if (slotIndex < 0 || slotIndex >= source->linkSlots.size()) return;
 
     // Copied out before navigating: bringing the destination into view can
     // evict the source's page, which would leave `source` dangling. The
@@ -966,13 +1009,12 @@ LinkObject* LinkController::resolvePositionLinkPartner(
     int* partnerPageIndex, Document::TileCoord* partnerTile)
 {
     if (!source || !document()) return nullptr;
-    if (slotIndex < 0 || slotIndex >= LinkObject::SLOT_COUNT) return nullptr;
+    if (slotIndex < 0 || slotIndex >= source->linkSlots.size()) return nullptr;
 
-    const LinkSlot& slot = source->linkSlots[slotIndex];
+    const LinkSlot& slot = source->linkSlots.at(slotIndex);
     if (slot.type != LinkSlot::Type::Position) return nullptr;
     if (slot.targetObjectId.isEmpty()) return nullptr;
-    if (slot.targetSlotIndex < 0 || slot.targetSlotIndex >= LinkObject::SLOT_COUNT)
-        return nullptr;
+    if (slot.targetSlotIndex < 0) return nullptr;
 
     // The slot records where its target lives, so the partner is reachable even
     // when its page is not currently loaded.
@@ -996,7 +1038,7 @@ LinkObject* LinkController::resolvePositionLinkPartner(
     // The agreement has to hold in the other direction too. Without this a slot
     // the user re-pointed by hand, or a stale half left by an earlier teardown,
     // would be cleared as though it were still part of this pair.
-    const LinkSlot& back = partner->linkSlots[slot.targetSlotIndex];
+    const LinkSlot back = partner->linkSlots.value(slot.targetSlotIndex);
     if (back.type != LinkSlot::Type::Position
         || back.targetObjectId != source->id
         || back.targetSlotIndex != slotIndex) {

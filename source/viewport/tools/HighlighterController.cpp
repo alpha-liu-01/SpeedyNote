@@ -40,12 +40,7 @@ namespace {
 // the post-hoc recolour derive it here so the two cannot drift apart.
 QColor badgeTintForHighlight(const QColor& regionColor)
 {
-    QColor tint = regionColor;
-    tint.setRed(tint.red() * 0.5);
-    tint.setGreen(tint.green() * 0.5);
-    tint.setBlue(tint.blue() * 0.5);
-    tint.setAlpha(255);
-    return tint;
+    return HighlightRegion::signColor(regionColor);
 }
 
 }  // namespace
@@ -1796,8 +1791,14 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     return rawPtr;
 }
 
-LinkObject* HighlighterController::commitHighlightAnnotation()
+LinkObject* HighlighterController::commitHighlightAnnotation(bool always)
 {
+    if (always && m_autoHighlightStyle == HighlightStyle::None) {
+        m_autoHighlightStyle = HighlightStyle::Cover;
+        LinkObject* const made = commitHighlightAnnotation(true);
+        m_autoHighlightStyle = HighlightStyle::None;
+        return made;
+    }
     // Validate selection
     if (!m_textSelection.isValid() || m_textSelection.highlightRects.isEmpty()) {
         return nullptr;
@@ -1810,7 +1811,7 @@ LinkObject* HighlighterController::commitHighlightAnnotation()
     // Nothing to do in select-only mode, or if the style somehow reads None
     // (defensive; the release handler guards both, but we stay safe for future
     // call sites).
-    if (!m_highlightOnRelease || m_autoHighlightStyle == HighlightStyle::None) {
+    if ((!m_highlightOnRelease && !always) || m_autoHighlightStyle == HighlightStyle::None) {
         m_textSelection.clear();
         return nullptr;
     }

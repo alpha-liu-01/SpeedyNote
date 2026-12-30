@@ -237,6 +237,7 @@ inline const Declared<bool> newUi(QStringLiteral("ui/new"), false);  // alpha3: 
 inline const Declared<QString> trayEdge(QStringLiteral("ui/trayEdge"), QStringLiteral("top"));  // top, bottom, left, right
 inline const Declared<bool> trayFolds(QStringLiteral("ui/trayFolds"), true);  // gets small while writing
 inline const Declared<QString> hand(QStringLiteral("ui/hand"), QStringLiteral("right"));  // that writes: left, right
+inline const Declared<QString> cardLook(QStringLiteral("ui/cardLook"), QStringLiteral("A"));  // until one of the two is chosen
 inline const Declared<QString> layout(QStringLiteral("ui/layout"), QStringLiteral("tray"));  // tray, pens
 inline const Declared<QString> trayTools(QStringLiteral("ui/trayTools"));  // see QuickTools::tray(); empty: the usual ones
 inline const Declared<bool> restoreTabs(QStringLiteral("ui/restoreTabs"), true);  // else it starts with the launcher

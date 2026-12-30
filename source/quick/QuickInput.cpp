@@ -109,7 +109,7 @@ QuickInput::QuickInput(QQuickWindow* window)
     m_window->installEventFilter(this);
     m_hold.setSingleShot(true);
     connect(&m_hold, &QTimer::timeout, this, [this] {
-        if (!m_tap.good || !m_tap.canvas) {
+        if (!m_tap.good || !m_tap.canvas || m_tap.item) {
             return;
         }
         if (m_tap.onText && m_tap.canvas->isTyping()) {
@@ -136,8 +136,10 @@ void QuickInput::lookAtTap(const QTouchEvent& event)
     }
     if (m_tap.good && event.type() == QEvent::TouchEnd) {
         m_tap.good = false;
-        const QPointer<CanvasItem> canvas = m_tap.canvas;
-        if (canvas && m_tap.onText && canvas->isTyping()) {
+        const QPointer<CanvasItem> canvas = m_tap.onlyHold ? nullptr : m_tap.canvas;
+        if (m_tap.item) {
+            QMetaObject::invokeMethod(m_tap.item, "tapAt", Q_ARG(QVariant, m_tap.item->mapFromScene(m_tap.at)));
+        } else if (canvas && m_tap.onText && canvas->isTyping()) {
             canvas->words().tap(m_tap.at);
         } else if (canvas) {
             canvas->fingerTap(in(*canvas, m_tap.at));
@@ -160,12 +162,29 @@ CanvasItem* QuickInput::canvasAt(const QPointF& scenePos, bool pen) const
     return qobject_cast<CanvasItem*>(itemAt(scenePos, pen));
 }
 
-/// The one that text is being written on right there
-CanvasItem* QuickInput::canvasWithInputAt(const QPointF& scenePos) const
+/// The one that text is being written on right there, or that a card lies on. Fingers move the
+/// page there, too. Such a card has the canvas as its `onPage`, and may have a `grip` that fingers
+/// move the card itself with; what can be tapped has a function tapAt(point).
+CanvasItem* QuickInput::canvasWithInputAt(const QPointF& scenePos, QQuickItem** tapped) const
 {
     QQuickItem* const item = itemAt(scenePos);
-    for (QQuickItem* in = item && item->property("typesOnPage").toBool() ? item->parentItem() : nullptr; in; in = in->parentItem()) {
-        if (auto* canvas = qobject_cast<CanvasItem*>(in)) {
+    if (item && item->property("typesOnPage").toBool()) {
+        for (QQuickItem* in = item->parentItem(); in; in = in->parentItem()) {
+            if (auto* canvas = qobject_cast<CanvasItem*>(in)) {
+                return canvas;
+            }
+        }
+        return nullptr;
+    }
+    QQuickItem* forTap = nullptr;
+    for (QQuickItem* in = item; in && !in->property("grip").toBool(); in = in->parentItem()) {
+        if (!forTap && in->metaObject()->indexOfMethod("tapAt(QVariant)") >= 0) {
+            forTap = in;
+        }
+        if (auto* canvas = qobject_cast<CanvasItem*>(in->property("onPage").value<QObject*>())) {
+            if (tapped) {
+                *tapped = forTap;
+            }
             return canvas;
         }
     }
@@ -268,6 +287,32 @@ void QuickInput::send(CanvasItem& canvas, const QMouseEvent& event)
     canvas.viewport().hostEvent(&here);
 }
 
+bool QuickInput::onSign(CanvasItem& canvas, const QPointF& scenePos)
+{
+    if (!canvas.taps.wants || !canvas.taps.wants(in(canvas, scenePos))) {
+        return false;
+    }
+    m_sign = {&canvas, scenePos, true};
+    return true;
+}
+
+bool QuickInput::followSign(const QPointF& scenePos, bool released)
+{
+    if (!m_sign.canvas) {
+        return false;
+    }
+    if (QLineF(scenePos, m_sign.at).length() > QGuiApplication::styleHints()->startDragDistance() + 4) {
+        m_sign.still = false;
+    }
+    if (released) {
+        const Press sign = std::exchange(m_sign, {});
+        if (sign.still && sign.canvas->taps.tap) {
+            sign.canvas->taps.tap(in(*sign.canvas, sign.at), false);
+        }
+    }
+    return true;
+}
+
 void QuickInput::press(CanvasItem& canvas)
 {
     if (!canvas.hasActiveFocus()) {
@@ -291,6 +336,16 @@ bool QuickInput::mouse(QMouseEvent* event)
         && (event->buttons() & ~event->button()) == Qt::NoButton) {
         std::exchange(m_mouse, nullptr)->setWriting(false);
     }
+    if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick
+        && followSign(event->position(), event->type() == QEvent::MouseButtonRelease)) {
+        event->accept();
+        return true;
+    }
+    if (event->type() == QEvent::MouseButtonDblClick && m_sign.canvas) {
+        event->accept();
+        return true;  // the same press again: Qt sends both
+    }
+    m_sign = {};
     const bool right = event->button() == Qt::RightButton;
     const bool menuOnPress =
         QGuiApplication::styleHints()->contextMenuTrigger() == Qt::ContextMenuTrigger::Press;
@@ -333,6 +388,12 @@ bool QuickInput::mouse(QMouseEvent* event)
         }
         const QPointer<CanvasItem> canvas = m_mouse;
         hover(canvas);
+        if (event->button() == Qt::LeftButton && event->buttons() == Qt::LeftButton && onSign(*canvas, event->position())) {
+            m_mouse = nullptr;
+            press(*canvas);
+            event->accept();
+            return true;
+        }
         press(*canvas);
         if (canvas && event->button() == Qt::LeftButton) {
             canvas->setWriting(true);
@@ -358,6 +419,12 @@ bool QuickInput::pen(QTabletEvent* event)
     const bool hovers = event->type() == QEvent::TabletMove && event->buttons() == Qt::NoButton;
     QPointer<CanvasItem> canvas = m_pen;
     bool arrives = false;
+    if (hovers || event->type() == QEvent::TabletPress) {
+        m_sign = {};  // its release was never reported
+    } else if (followSign(scenePos, event->type() == QEvent::TabletRelease)) {
+        event->accept();
+        return true;
+    }
     if (hovers) {
         canvas = canvasAt(scenePos, true);
         arrives = canvas != m_under;
@@ -367,6 +434,14 @@ bool QuickInput::pen(QTabletEvent* event)
         }
     } else if (event->type() == QEvent::TabletPress && !m_pen) {
         canvas = m_pen = canvasAt(scenePos, true);
+        if (canvas && event->pointerType() != QPointingDevice::PointerType::Eraser && event->button() == Qt::LeftButton
+            && onSign(*canvas, scenePos)) {
+            m_pen = nullptr;
+            hover(canvas);
+            press(*canvas);
+            event->accept();
+            return true;
+        }
         if (canvas) {
             hover(canvas);
             press(*canvas);
@@ -445,11 +520,17 @@ bool QuickInput::touch(QTouchEvent* event)
     for (const QEventPoint& point : points) {
         if (point.state() == QEventPoint::Pressed || !m_fingers.contains(point.id())) {
             CanvasItem* canvas = canvasAt(point.position());
-            CanvasItem* const typing = canvas ? nullptr : canvasWithInputAt(point.position());
+            QQuickItem* onPage = nullptr;
+            CanvasItem* const typing = canvas ? nullptr : canvasWithInputAt(point.position(), &onPage);
             canvas = canvas ? canvas : typing;
             m_fingers.insert(point.id(), {canvas, !canvas});
             if (m_fingers.size() == 1 && canvas && point.state() == QEventPoint::Pressed) {
-                m_tap = {canvas, point.id(), point.position(), typing != nullptr, true};
+                m_tap = {canvas, point.id(), point.position(), typing && !onPage, true, false, onPage};
+                m_hold.start(qMin(kHoldMs, QGuiApplication::styleHints()->mousePressAndHoldInterval()));
+            } else if (QQuickItem* const input = m_fingers.size() == 1 && point.state() == QEventPoint::Pressed ? itemAt(point.position()) : nullptr;
+                       input && input->property("typesOnPage").toBool()) {
+                // A note in its card: the card scrolls, and taps are for Qt Quick
+                m_tap = {qobject_cast<CanvasItem*>(input->property("canvas").value<QObject*>()), point.id(), point.position(), true, true, true, nullptr};
                 m_hold.start(qMin(kHoldMs, QGuiApplication::styleHints()->mousePressAndHoldInterval()));
             } else {
                 m_tap.good = false;

@@ -22,7 +22,7 @@
  * @brief A single markdown slot inside a LinkObject.
  */
 struct LinkOutlineSlot {
-    int     slotIndex = 0;   ///< 0..2 (LinkObject::SLOT_COUNT - 1)
+    int     slotIndex = 0;   ///< In LinkObject::linkSlots
     QString noteId;          ///< LinkSlot::markdownNoteId (filename without .md)
 };
 
@@ -48,6 +48,8 @@ struct LinkOutlineEntry {
 
     /// The user put something there: a filled slot, or a description of their own.
     bool    hasContent = false;
+    /// Its card stays open beside the page.
+    bool    pinned = false;
 
     // Slots that point to markdown notes.
     QVector<LinkOutlineSlot> markdownSlots;

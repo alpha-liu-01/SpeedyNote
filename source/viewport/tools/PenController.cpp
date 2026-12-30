@@ -354,7 +354,7 @@ void PenController::finishStroke()
             layer->addStroke(m_currentStroke);
             
             // Mark page dirty for lazy save (BUG FIX: was missing, causing strokes to not save)
-            document()->markPageDirty(m_services.activeDrawingPage());
+            document()->markPageDirty(m_services.activeDrawingPage(), true);
             
             // Push to undo stack
             m_services.undoSink().pushPageStroke(m_services.activeDrawingPage(), UndoAction::AddStroke, m_currentStroke, page->activeLayerIndex);
@@ -489,7 +489,7 @@ void PenController::createStraightLineStroke(const QPointF& start, const QPointF
         layer->addStroke(stroke);
         
         // Mark page dirty for lazy save (BUG FIX: was missing)
-        document()->markPageDirty(m_straightLinePageIndex);
+        document()->markPageDirty(m_straightLinePageIndex, true);
         
         // Push to undo stack (same pattern as finishStroke)
         m_services.undoSink().pushPageStroke(m_straightLinePageIndex, UndoAction::AddStroke, stroke, page->activeLayerIndex);

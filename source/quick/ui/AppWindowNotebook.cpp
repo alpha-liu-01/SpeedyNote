@@ -16,6 +16,7 @@
 #include "NotebookOptions.h"
 #include "PagesModel.h"
 #include "PdfsModel.h"
+#include "QuickCards.h"
 #include "QuickTools.h"
 #include "Shelf.h"
 #include "Talk.h"
@@ -427,6 +428,39 @@ void AppWindow::provideNotebookActions()
     });
     name("object.edit_text", tr("Edit the Selected Text"), tr("Objects"));
     provide("object.edit_text", [this] { view()->editSelectedText(); });
+    provide("annotation.note", [this] { m_cards->newNote(); });
+    provide("annotation.highlight", [this] { m_cards->highlight(); });
+    provide("annotation.open", [this] { m_cards->openSelected(); });
+    // As in the old UI, where there were three slots and a tool
+    shortcuts->registerAction(QStringLiteral("object.mode_link"), QStringLiteral("Ctrl+."), tr("New Note or Link"), tr("Annotations"));
+    provide("object.mode_link", [this] { m_cards->newNote(); });
+    for (int i = 0; i < 3; ++i) {
+        const QString id = QStringLiteral("link.slot_%1").arg(i + 1);
+        const QString keys[] = {QStringLiteral("Ctrl+8"), QStringLiteral("Ctrl+9"), QStringLiteral("Alt+0")};
+        shortcuts->registerAction(id, keys[i], tr("Open Thing %1 of the Annotation").arg(i + 1), tr("Annotations"));
+        provide(qPrintable(id), [this, i] { m_cards->openThing(i); });
+    }
+    provide("navigation.back", [this] { m_cards->goBack(); });
+    name("annotation.adjust", tr("Make the Highlight Larger or Smaller"), tr("Annotations"));
+    provide("annotation.adjust", [this] {
+        if (view()->isAdjustingHighlight()) {
+            view()->commitHighlightAdjust();
+        } else if (!isReadOnly()) {
+            view()->beginHighlightAdjust();
+        }
+        updateSelection();
+    });
+    for (int style = 1; style <= 3; ++style) {
+        const QString id = QStringLiteral("annotation.style_%1").arg(style);
+        const QString names[] = {tr("Highlight as Colour"), tr("Highlight as a Line"), tr("Highlight as Dots")};
+        name(qPrintable(id), names[style - 1], tr("Annotations"));
+        provide(qPrintable(id), [this, style] {
+            if (!isReadOnly()) {
+                view()->setHighlightStyle(style);
+                updateSelection();
+            }
+        });
+    }
     name("ocr.lock", tr("Lock This Text"), tr("OCR"));
     provide("ocr.lock", [this] {
         m_ocr->toggleLock();

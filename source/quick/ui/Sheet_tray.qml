@@ -6,7 +6,7 @@ Column {
     id: sheet
     property var values: ({})
     readonly property var names: ({ pen: qsTr("Pen"), marker: qsTr("Marker"), highlighter: qsTr("Highlight text"), eraser: qsTr("Eraser"), lasso: qsTr("Lasso"),
-        hand: qsTr("Move the page"), laser: qsTr("Laser pointer"), text: qsTr("Text"), image: qsTr("Picture") })
+        hand: qsTr("Move the page"), laser: qsTr("Laser pointer"), text: qsTr("Text"), note: qsTr("Note"), image: qsTr("Picture") })
     readonly property int step: 48
     property var order: Array.from(Tools.tray).concat(Array.from(Tools.notInTray))
     readonly property int shown: Tools.tray.length

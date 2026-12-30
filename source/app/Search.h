@@ -62,6 +62,8 @@ signals:
     void counted();
     /// matches(), page() or match()
     void marksChanged();
+    /// The match gone to is in a note. @p at: its sign, on the page or canvas
+    void noteFound(int page, const QRectF& at);
 
 private:
     struct Query {

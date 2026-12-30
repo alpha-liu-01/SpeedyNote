@@ -176,7 +176,7 @@ QVector<QPair<Document::TileCoord, VectorStroke>> addToEdgelessTiles(
         piece.updateBoundingBox();
 
         layer->addStroke(piece);  // updates the cache incrementally
-        doc->markTileDirty(segment.coord);
+        doc->markTileDirty(segment.coord, true);
         added.append({segment.coord, piece});
     }
     return added;
@@ -492,7 +492,7 @@ QVector<StrokePiece> removePieces(Document* doc, int layerIndex, const QVector<S
         strokes.erase(gone, strokes.end());
         // The cache may show them far outside of what the tool touched
         layer->patchCacheAfterRemovals(bounds);
-        doc->markTileDirty(coord);
+        doc->markTileDirty(coord, true);
     }
     return removed;
 }

@@ -57,6 +57,7 @@ struct DocumentChange {
     int page = -1;                          ///< Content of a paged document
     int firstPage = 0;                      ///< PageList: those before it are as they were
     Document::TileCoord tile = {0, 0};      ///< Content of an edgeless one
+    bool onlyInk = false;                   ///< Content: strokes were drawn or erased. Not always known
 };
 
 /// What a session wants of the views of its document.
@@ -224,8 +225,8 @@ private:
     explicit DocumentSession(Document* document);
 
     // DocumentListener
-    void pageChanged(int index) override;
-    void tileChanged(TileCoord coord) override;
+    void pageChanged(int index, bool onlyInk) override;
+    void tileChanged(TileCoord coord, bool onlyInk) override;
     void pageListChanged(int firstChanged) override;
     void settingsChanged() override;
     bool isPageNeeded(int index) const override;
@@ -259,7 +260,7 @@ private:
     // DocumentUndo.cpp
     std::optional<Step> step(bool back, SessionView* view);
     void trimHistory();
-    void apply(const UndoAction& action, bool back);
+    void apply(UndoAction& action, bool back);
     void pushInserted(int first, int count);
     void removePages(UndoAction& action);
     void movePages(const QVector<UndoAction::MovedPage>& where);

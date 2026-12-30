@@ -52,6 +52,13 @@ public:
     void takeFocus() override;
     bool hasFocus() const override;
 
+    /// For a note in its card (beta1 5.3): the text is written in @p home, an item of the UI, in
+    /// all of its width, and has only the looks that Markdown can keep.
+    void openIn(QQuickItem* home, const StyledText& text, const TextBase& base, bool plain);
+    bool isNote() const { return m_home != nullptr; }
+    /// Without what Markdown has no signs for: fonts, sizes, colours, lines below, alignment
+    static StyledText onlyMarkdown(const StyledText& text);
+
     bool isOpen() const { return m_open; }
     bool isPlain() const { return m_plain; }
 
@@ -220,9 +227,13 @@ private:
     void putOnLines();
     void tellAll();
     void put();
+    void putIn(const QPointF& at, qreal zoom, qreal turn);
+    /// Pixels of the window for a unit of the text
+    qreal scaleNow() const;
 
     CanvasItem* m_canvas;
     QQuickItem* m_frame;                 ///< Where the box is; has the two others in it
+    QPointer<QQuickItem> m_home;         ///< Of a note. Null: the box is on the page
     Input* m_input;
     Picture* m_picture;
     TextBase m_base;

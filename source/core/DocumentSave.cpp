@@ -955,20 +955,18 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
     saving->needsOldCopy = saving->upgrading && needsOldCopy();
     saving->onlyNew = filesOnlyNew();
 
-    // Phase P.1.1: Write .snb_marker file to identify this as a SpeedyNote bundle
-    QString markerPath = path + "/.snb_marker";
-    if (!QFile::exists(markerPath)) {
-        QFile markerFile(markerPath);
-        if (markerFile.open(QIODevice::WriteOnly)) {
-            // Empty file - existence is enough to identify the bundle
-            markerFile.close();
-        }
-    }
-    
     // Phase O1.6: Create assets directory for object files (images, etc.)
     if (!QDir().mkpath(path + "/assets/images")) {
         qWarning() << "Cannot create assets/images directory" << path;
         return fail();
+    }
+
+    // For file managers. (After the folder is made: a new notebook had none until its second save.)
+    if (const QString marker = path + QLatin1String("/.snb_marker"); !QFile::exists(marker)) {
+        QFile file(marker);
+        if (!file.open(QIODevice::WriteOnly)) {
+            qWarning() << "Cannot write" << marker;
+        }
     }
 
     // Copy existing assets before saveUnsavedImages(). Otherwise every loaded

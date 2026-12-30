@@ -14,6 +14,8 @@
 
 namespace {
 
+constexpr qreal kTellsWay = 12.0;  ///< So far, in pixels, and one knows where the finger goes
+
 const FingersDown::Finger* fingerWithId(const FingersDown& now, int id)
 {
     const auto it = std::find_if(now.fingers.cbegin(), now.fingers.cend(),
@@ -75,7 +77,11 @@ void TouchGestures::enter(State state, const FingersDown& now)
         m_lastPos = now.fingers[0].pos;
         m_flick.clear();
         m_flick.add(now.stamp, m_lastPos);
-        m_upright = m_host.fitsAcross();
+        // Beside the pages lies something: a page that goes up doesn't go there, too
+        m_mayTurn = m_host.fitsBesideCards();
+        m_upright = m_mayTurn || m_host.fitsAcross();
+        m_sideways = false;
+        m_wayFrom = m_lastPos;
         m_host.beginPanGesture();
         m_host.letPanTurnPages();
     } else if (state == State::Pinch) {
@@ -102,6 +108,8 @@ void TouchGestures::leave(QPointF velocity)
         }
         if (m_upright) {
             velocity.setX(0);
+        } else if (m_sideways) {
+            velocity.setY(0);
         }
         m_host.coastPanGesture(velocity);  // ends it, now or when the page is at rest
     } else if (was == State::Pinch) {
@@ -136,8 +144,15 @@ void TouchGestures::pan(const FingersDown& now)
     if (m_mode == TouchGestureMode::YAxisOnly) {
         delta = m_host.alongPages(delta);
     }
+    if (const QPointF way = finger.pos - m_wayFrom; m_mayTurn && way.manhattanLength() > kTellsWay) {
+        m_mayTurn = false;
+        m_sideways = std::abs(way.x()) > 1.5 * std::abs(way.y());
+        m_upright = !m_sideways;
+    }
     if (m_upright) {
         delta.setX(0);
+    } else if (m_sideways) {
+        delta.setY(0);
     }
     m_lastPos = finger.pos;
     m_host.updatePanGesture(delta);

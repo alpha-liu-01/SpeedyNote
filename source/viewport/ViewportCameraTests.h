@@ -40,6 +40,7 @@ public:
             {"trailing band", testTrailingBand},
             {"current page for view", testCurrentPageForView},
             {"recenter horizontally", testRecenterHorizontally},
+            {"beside the pages", testBeside},
             {"a row", testRow},
             {"the cover alone", testCover},
             {"from right to left", testRightToLeft},
@@ -120,6 +121,47 @@ private:
     }
 
     // ----- tests -----
+
+    /// Space for cards: there only if somebody wants it, and never for more than the pages need
+    static bool testBeside()
+    {
+        auto doc = pagedDoc({{600, 800}, {600, 800}});
+        ViewportCamera cam, plain;
+        bind(cam, doc.get());
+        bind(plain, doc.get());
+        const auto put = [&cam](qreal zoom, QPointF pan) {
+            cam.setZoom(zoom);
+            cam.setPan(pan);
+            cam.recenterAcross();
+            cam.clampPan();
+        };
+        put(1.0, {0, 0});
+        check(near(cam.pan().x(), -100), QStringLiteral("in the middle, %1").arg(cam.pan().x()));
+        check(cam.setBeside(0, 300) && !cam.setBeside(0, 300) && cam.hasBeside(), "space at the right");
+        put(1.0, {0, 0});
+        check(near(cam.pan().x(), 0), QStringLiteral("the page moves aside, all of it can be seen: %1").arg(cam.pan().x()));
+        put(0.5, {0, 0});
+        check(near(cam.pan().x(), -500), QStringLiteral("there is room for both, and the page stays: %1").arg(cam.pan().x()));
+        put(2.0, {5000, 0});
+        check(cam.pan().x() + 400 >= 600 && cam.pan().x() + 400 <= 900 + 400, QStringLiteral("one can go there: %1").arg(cam.pan().x()));
+        const qreal furthest = cam.pan().x();
+        check(cam.scrollFractions().horizontal > 0.9, "that is the end of the scroll bar");
+        check(cam.pageAtPoint({700, 100}) < 0, "no page is there");
+        put(2.0, {furthest, 0});
+        check(near(cam.pan().x(), furthest), "and it stays there");
+        check(cam.setBeside(0, 0), "gone");
+        for (const qreal zoom : {0.5, 1.0, 2.0}) {
+            for (const qreal x : {-900.0, 0.0, 120.0, 4000.0}) {
+                put(zoom, {x, 0});
+                plain.setZoom(zoom);
+                plain.setPan({x, 0});
+                plain.recenterAcross();
+                plain.clampPan();
+                check(near(cam.pan(), plain.pan()), "without it everything is as before");
+            }
+        }
+        return true;
+    }
 
     static bool testTransformRoundTrips()
     {

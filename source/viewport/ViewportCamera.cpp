@@ -81,7 +81,7 @@ void ViewportCamera::clampPan()
         return;
     }
 
-    const QRectF content = contentRect();
+    const QRectF content = scrollRect();
     qreal viewWidth = viewWidthInDocument();
     qreal viewHeight = viewHeightInDocument();
 
@@ -121,8 +121,19 @@ bool ViewportCamera::recenterAcross()
 
     // Narrower than the view: centred. Wider: the user's position stays, but no
     // empty space on one side while content remains on the other.
-    const qreal wanted = size < viewSize ? start - (viewSize - size) / 2.0
-                                         : qBound(start, pan, start + size - viewSize);
+    // What is beside the pages is content, too, but comes after them.
+    qreal wanted = 0.0;
+    if (size < viewSize) {
+        const qreal room = (viewSize - size) / 2.0;
+        wanted = start - room;
+        if (down) {
+            const qreal right = qMax(0.0, m_besideRight - room), left = qMax(0.0, m_besideLeft - room);
+            wanted += qBound(-room, hasBeside() ? right - left : 0.0, room);
+        }
+    } else {
+        const QRectF all = scrollRect();
+        wanted = qBound(down ? all.left() : start, pan, (down ? all.right() : start + size) - viewSize);
+    }
     if (size >= viewSize && qFuzzyCompare(pan, wanted)) {
         return false;
     }
@@ -560,6 +571,38 @@ QRectF ViewportCamera::contentRect() const
     return QRectF(QPointF(isMirrored() ? -size.width() : 0.0, 0.0), size);
 }
 
+bool ViewportCamera::setBeside(qreal left, qreal right)
+{
+    if (left == m_besideLeft && right == m_besideRight) {
+        return false;
+    }
+    m_besideLeft = left;
+    m_besideRight = right;
+    return true;
+}
+
+bool ViewportCamera::hasBeside() const
+{
+    return (m_besideLeft > 0.0 || m_besideRight > 0.0) && isPaged() && flowAxis() == Qt::Vertical;
+}
+
+bool ViewportCamera::isBesideLeft(int pageIndex) const
+{
+    if (pagesAcross() < 2) {
+        return false;
+    }
+    ensureLayout();
+    // Also for a page that is alone
+    const qreal middle = isSingle() ? groupRect(groupOf(pageIndex)).center().x() : contentRect().center().x();
+    return pageRect(pageIndex).center().x() < middle - 1.0;
+}
+
+QRectF ViewportCamera::scrollRect() const
+{
+    const QRectF content = contentRect();
+    return hasBeside() ? content.adjusted(-m_besideLeft, 0.0, m_besideRight, 0.0) : content;
+}
+
 qreal ViewportCamera::pageTrackFraction(int pageIndex) const
 {
     if (!m_document || m_document->isEdgeless()) {
@@ -984,7 +1027,7 @@ ScrollFractions ViewportCamera::scrollFractions() const
         return f;
     }
 
-    const QRectF content = contentRect();
+    const QRectF content = scrollRect();
 
     const qreal scrollableWidth = content.width() - viewWidthInDocument();
     if (isSingle()) {
@@ -1006,7 +1049,7 @@ ScrollFractions ViewportCamera::scrollFractions() const
 ScrollFractions ViewportCamera::scrollHandles() const
 {
     ScrollFractions f{1.0, 1.0};
-    const QRectF content = contentRect();
+    const QRectF content = scrollRect();
     if (content.isEmpty()) {
         return f;
     }
@@ -1035,7 +1078,7 @@ bool ViewportCamera::setHorizontalScrollFraction(qreal fraction)
         return true;
     }
 
-    const QRectF content = contentRect();
+    const QRectF content = scrollRect();
     qreal scrollableWidth = content.width() - viewWidthInDocument();
     if (scrollableWidth <= 0) {
         return false;  // content fits: no horizontal scroll

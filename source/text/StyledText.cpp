@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <utility>
 
 namespace {
 
@@ -278,11 +279,22 @@ QString escapedStart(const QString& line)
     return out.insert(m.capturedStart(4) >= 0 ? m.capturedStart(4) : m.capturedStart(2), QLatin1Char('\\'));
 }
 
+/// @p words as a link, if @p p is one
+QString linked(const QString& words, const TextPiece& p)
+{
+    if (p.link.isEmpty()) {
+        return words;
+    }
+    QString link = p.link;
+    link.replace(QLatin1Char(' '), QLatin1String("%20")).replace(QLatin1Char(')'), QLatin1String("%29"));
+    return QLatin1Char('[') + words + QLatin1String("](") + link + QLatin1Char(')');
+}
+
 QString markdownOf(const TextPiece& p)
 {
     if (p.formula != TextPiece::Formula::No) {
         const QString around = StyledText::dollars(p.formula);
-        return around + p.text + around;
+        return linked(around + p.text + around, p);
     }
     // Marks only count next to a letter
     qsizetype from = 0, to = p.text.size();
@@ -307,13 +319,7 @@ QString markdownOf(const TextPiece& p)
     }
     QString back = marks;
     std::reverse(back.begin(), back.end());
-    QString words = marks + escaped(p.text.mid(from, to - from)) + back;
-    if (!p.link.isEmpty()) {
-        QString link = p.link;
-        link.replace(QLatin1Char(' '), QLatin1String("%20")).replace(QLatin1Char(')'), QLatin1String("%29"));
-        words = QLatin1Char('[') + words + QLatin1String("](") + link + QLatin1Char(')');
-    }
-    return p.text.left(from) + words + p.text.mid(to);
+    return p.text.left(from) + linked(marks + escaped(p.text.mid(from, to - from)) + back, p) + p.text.mid(to);
 }
 
 /// Pieces of the same look become one.
@@ -570,11 +576,102 @@ QString StyledText::toPlain() const
     for (const TextParagraph& p : m_paragraphs) {
         QString line;
         for (const TextPiece& piece : p.pieces) {
-            line += piece.formula != TextPiece::Formula::No ? markdownOf(piece) : piece.text;
+            const QString around = piece.formula != TextPiece::Formula::No ? dollars(piece.formula) : QString();
+            line += around + piece.text + around;
         }
         lines.append(line.replace(kLineBreak, QLatin1Char('\n')));
     }
     return lines.join(QLatin1Char('\n'));
+}
+
+namespace {
+/// Letters without a meaning, one for each formula
+constexpr char16_t kFirstPlace = 0xE000;
+constexpr int kPlaces = 0x1900;
+}
+
+QString StyledText::withoutFormulas(const QString& markdown, QStringList& formulas)
+{
+    formulas.clear();
+    const auto isPlace = [](QChar c) { return c.unicode() >= kFirstPlace && c.unicode() < kFirstPlace + kPlaces; };
+    if (!markdown.contains(QLatin1Char('$')) || std::any_of(markdown.cbegin(), markdown.cend(), isPlace)) {
+        return markdown;
+    }
+    const auto at = [&markdown](qsizetype i) { return i < markdown.size() ? markdown.at(i) : QChar(QLatin1Char('\n')); };
+    const QChar dollar = QLatin1Char('$'), slash = QLatin1Char('\\'), line = QLatin1Char('\n');
+    QString out;
+    qsizetype i = 0;
+    while (i < markdown.size()) {
+        if (at(i) == slash) {
+            out += markdown.mid(i, 2);
+            i += 2;
+            continue;
+        }
+        if (at(i) != dollar || formulas.size() >= kPlaces) {
+            out += markdown.at(i++);
+            continue;
+        }
+        const int count = at(i + 1) == dollar ? 2 : 1;
+        const qsizetype from = i + count;
+        qsizetype to = -1;
+        for (qsizetype j = from; j < markdown.size(); ++j) {
+            const QChar c = at(j);
+            if (c == slash) {
+                ++j;
+            } else if (c == line && (count == 1 || at(j + 1) == line)) {
+                break;
+            } else if (c == dollar && (count == 1 || at(j + 1) == dollar)) {
+                to = j;
+                break;
+            }
+        }
+        // "$5 or $6" are amounts
+        const bool good = to > from && !markdown.mid(from, to - from).trimmed().isEmpty()
+            && (count == 2 || (!at(from).isSpace() && !at(to - 1).isSpace() && !at(to + 1).isDigit()));
+        if (!good) {
+            out += markdown.mid(i, count);
+            i += count;
+            continue;
+        }
+        out += QChar(char16_t(kFirstPlace + formulas.size()));
+        formulas += markdown.mid(i, to + count - i);
+        i = to + count;
+    }
+    return out;
+}
+
+StyledText StyledText::withFormulas(const QStringList& formulas) const
+{
+    if (isNull() || formulas.isEmpty()) {
+        return *this;
+    }
+    QList<TextParagraph> all = m_paragraphs;
+    for (TextParagraph& paragraph : all) {
+        const QList<TextPiece> pieces = std::exchange(paragraph.pieces, {});
+        for (const TextPiece& piece : pieces) {
+            TextPiece rest = piece;
+            rest.text.clear();
+            for (const QChar c : piece.text) {
+                const int which = int(c.unicode()) - int(kFirstPlace);
+                if (which < 0 || which >= formulas.size()) {
+                    rest.text += c;
+                    continue;
+                }
+                append(paragraph.pieces, rest);
+                rest.text.clear();
+                TextPiece formula = piece;
+                const QString& latex = formulas.at(which);
+                const int count = latex.startsWith(QLatin1String("$$")) ? 2 : 1;
+                formula.formula = count == 2 ? TextPiece::Formula::Own : TextPiece::Formula::Line;
+                formula.text = latex.mid(count, latex.size() - 2 * count).simplified();
+                // Formulas don't show these, and they aren't written
+                formula.bold = formula.italic = formula.strike = false;
+                paragraph.pieces.append(formula);
+            }
+            append(paragraph.pieces, rest);
+        }
+    }
+    return StyledText(all);
 }
 
 StyledText StyledText::fromPlain(const QString& text)

@@ -54,6 +54,7 @@ QByteArray MarkdownNote::toData() const
         text += QStringLiteral("revision: ")
             + QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact)) + QLatin1Char('\n');
     }
+    text += more;
     text += QStringLiteral("---\n\n") + content;
     return text.toUtf8();
 }
@@ -92,6 +93,12 @@ MarkdownNote MarkdownNote::fromData(const QString& id, const QByteArray& data)
         note.content = text.mid(end + 5).trimmed();
         note.title = titleIn(frontMatter);
         note.revision = revisionIn(frontMatter);
+        const QStringList lines = frontMatter.split(QLatin1Char('\n'));
+        for (const QString& line : lines) {
+            if (!line.isEmpty() && !line.startsWith(QLatin1String("title:")) && !line.startsWith(QLatin1String("revision:"))) {
+                note.more += line + QLatin1Char('\n');
+            }
+        }
     } else {
         note.content = text;
         note.title = QCoreApplication::translate("MarkdownNote", "Untitled");

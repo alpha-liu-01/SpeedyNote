@@ -51,6 +51,7 @@ struct UndoAction {
         ObjectResize,
         ObjectTextEdit,
         ObjectRegionChange,     ///< A LinkObject's highlight region was re-ranged by Adjust
+        LinkChange,             ///< What is attached to one or more LinkObjects, or text of a note
         OcrLockChange,
         OcrConvertToTextBox,    ///< One OCR block replaced by an editable text box
 
@@ -171,6 +172,7 @@ struct UndoAction {
         QSet<int> result;
         for (const auto* list : {&segments, &removedSegments, &addedSegments})
             for (const StrokeSegment& segment : *list) result.insert(segment.pageIndex);
+        for (const ChangedLink& link : links) result.insert(link.pageIndex);
         result << objectPageIndex << objectOldPageIndex << objectNewPageIndex;
         result.remove(-1);
         return result;
@@ -217,6 +219,25 @@ struct UndoAction {
     /// Adjust session, which only moves geometry.
     QColor objectOldIconColor;
     QColor objectNewIconColor;
+
+    /// LinkChange: all of a LinkObject, before and after. Several if both ends of a link are.
+    struct ChangedLink {
+        int pageIndex = -1;
+        QString pageUuid;  ///< Which page that is, see DocumentSession::push()
+        Document::TileCoord tileCoord = {0, 0};
+        QString id;
+        QJsonObject before;
+        QJsonObject after;
+    };
+    QVector<ChangedLink> links;
+    /// Files of notes that come or go with it, or are changed: LinkChange, ObjectDelete.
+    /// Null: there is none on that side.
+    struct ChangedNote {
+        QString id;
+        QByteArray before;
+        QByteArray after;
+    };
+    QVector<ChangedNote> notes;
 
     // OcrLockChange fields
     QVector<QString> ocrLockObjectIds;

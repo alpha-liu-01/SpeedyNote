@@ -1998,7 +1998,7 @@ void Document::evictPage(int index)
 #endif
 }
 
-void Document::markPageDirty(int index)
+void Document::markPageDirty(int index, bool onlyInk)
 {
     if (index < 0 || index >= m_pageOrder.size()) {
         return;
@@ -2008,7 +2008,7 @@ void Document::markPageDirty(int index)
     if (!isReadOnly()) {
         noteModified();
         if (m_listener) {
-            m_listener->pageChanged(index);
+            m_listener->pageChanged(index, onlyInk);
         }
     }
 }
@@ -3233,6 +3233,15 @@ QVector<LinkOutlineEntry> Document::enumerateLinkOutline() const
     return links;
 }
 
+bool Document::hasPinnedCards() const
+{
+    bool has = false;
+    forEachContent([&has](const QString&, const NotebookIndex::Content& content) {
+        has = has || std::any_of(content.links.cbegin(), content.links.cend(), [](const LinkOutlineEntry& link) { return link.pinned; });
+    });
+    return has;
+}
+
 QVector<Document::PageLinkMarker> Document::pageLinkMarkers() const
 {
     QVector<PageLinkMarker> markers;
@@ -3747,19 +3756,19 @@ QVector<Document::TileCoord> Document::allKnownTileCoords() const
     return QVector<TileCoord>(all.begin(), all.end());
 }
 
-void Document::markTileDirty(TileCoord coord)
+void Document::markTileDirty(TileCoord coord, bool onlyInk)
 {
     m_dirtyTiles.insert(coord);
     m_reachToUpdate.insert(coord);
-    noteTileChanged(coord);
+    noteTileChanged(coord, onlyInk);
 }
 
-void Document::noteTileChanged(TileCoord coord)
+void Document::noteTileChanged(TileCoord coord, bool onlyInk)
 {
     if (!isReadOnly()) {
         noteModified();
         if (m_listener) {
-            m_listener->tileChanged(coord);
+            m_listener->tileChanged(coord, onlyInk);
         }
     }
 }
@@ -4374,18 +4383,51 @@ void Document::changeNote(const QString& noteId, const std::function<void(const 
     }
 }
 
+QByteArray Document::noteData(const QString& noteId) const
+{
+    const QString file = BundleAssets::note(noteId);
+    if (file.isEmpty()) {
+        return {};
+    }
+    if (const auto it = m_waitingAssets.constFind(file); it != m_waitingAssets.cend()) {
+        return *it;
+    }
+    QFile in(m_bundlePath + QLatin1Char('/') + file);
+    if (m_bundlePath.isEmpty() || !in.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QByteArray data = in.readAll();
+    return data.isNull() ? QByteArray("") : data;
+}
+
+MarkdownNote Document::note(const QString& noteId) const
+{
+    const QByteArray data = noteData(noteId);
+    return data.isNull() ? MarkdownNote() : MarkdownNote::fromData(noteId, data);
+}
+
 bool Document::saveNote(const MarkdownNote& note)
 {
-    if (notesPath().isEmpty() || isReadOnly() || BundleAssets::note(note.id).isEmpty()) {
+    const QString file = BundleAssets::note(note.id);
+    if (isReadOnly() || file.isEmpty()) {
         return false;
     }
-    const MarkdownNote before = MarkdownNote::loadFromFile(m_bundlePath + QLatin1Char('/') + BundleAssets::note(note.id));
+    const MarkdownNote before = this->note(note.id);
     if (before.isValid() && before.title == note.title && before.content == note.content) {
         return true;
     }
     MarkdownNote next = note;
-    next.revision = before.revision;
+    if (before.isValid()) {
+        next.revision = before.revision;
+    }
     next.revision.next();
+    if (m_bundlePath.isEmpty() || m_waitingAssets.contains(file)) {
+        m_waitingAssets.insert(file, next.toData());
+        return true;
+    }
+    if (notesPath().isEmpty()) {
+        return false;
+    }
     bool saved = false;
     changeNote(note.id, [&](const QString& path) { saved = next.saveToFile(path); });
     return saved;
@@ -4393,6 +4435,7 @@ bool Document::saveNote(const MarkdownNote& note)
 
 bool Document::deleteNoteFile(const QString& noteId)
 {
+    m_waitingAssets.remove(BundleAssets::note(noteId));
     if (notesPath().isEmpty() || BundleAssets::note(noteId).isEmpty()) {
         return false;
     }

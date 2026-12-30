@@ -99,7 +99,10 @@ void QuickWords::add(CanvasItem* canvas)
             m_editor = &editor;
             connect(&editor, &WordEditor::changed, this, &QuickWords::follow, Qt::UniqueConnection);
             connect(&editor, &WordEditor::caretMoved, this, &QuickWords::moved, Qt::UniqueConnection);
-            comeCloser();
+            m_before = {};
+            if (!editor.isNote()) {  // its card sees to that itself
+                comeCloser();
+            }
         } else if (m_editor == &editor) {
             disconnect(&editor, nullptr, this, nullptr);
             m_editor = nullptr;
@@ -124,6 +127,8 @@ void QuickWords::follow()
 }
 
 bool QuickWords::isPlain() const { return m_editor && m_editor->isPlain(); }
+bool QuickWords::isNote() const { return m_editor && m_editor->isNote(); }
+QRectF QuickWords::caret() const { return m_editor ? m_editor->caret() : QRectF(); }
 QRectF QuickWords::box() const { return m_editor ? m_editor->box() : QRectF(); }
 void QuickWords::done()
 {
@@ -232,7 +237,7 @@ void QuickWords::glideTo(qreal zoom, const QPointF& pan)
 
 void QuickWords::lookForLine()
 {
-    if (!m_editor || !m_editor->isOpen() || !m_canvas || !m_canvas->window() || m_lower <= m_upper) {
+    if (!m_editor || !m_editor->isOpen() || m_editor->isNote() || !m_canvas || !m_canvas->window() || m_lower <= m_upper) {
         return;
     }
     // While it glides, what counts is where it goes to

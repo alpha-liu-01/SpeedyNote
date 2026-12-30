@@ -10,6 +10,7 @@
 
 #include "FindModel.h"
 #include "PagesModel.h"
+#include "QuickCards.h"
 #include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
@@ -127,6 +128,7 @@ bool AppWindow::aboutToMove(const QString& path)
     const Open& open = m_open[size_t(index)];
     open.canvas->viewport().cancelPdfTileRequests();
     m_find->search().stop();
+    m_cards->close();  // what is being written goes to its file
     m_pages->leave(open.notebook);
     return m_documents->aboutToMove(open.notebook);
 }

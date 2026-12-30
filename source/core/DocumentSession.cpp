@@ -124,19 +124,21 @@ void DocumentSession::report(DocumentChange change)
     emit changed(change);
 }
 
-void DocumentSession::pageChanged(int index)
+void DocumentSession::pageChanged(int index, bool onlyInk)
 {
     DocumentChange change;
     change.kind = DocumentChange::Kind::Content;
     change.page = index;
+    change.onlyInk = onlyInk;
     report(change);
 }
 
-void DocumentSession::tileChanged(TileCoord coord)
+void DocumentSession::tileChanged(TileCoord coord, bool onlyInk)
 {
     DocumentChange change;
     change.kind = DocumentChange::Kind::Content;
     change.tile = coord;
+    change.onlyInk = onlyInk;
     report(change);
 }
 

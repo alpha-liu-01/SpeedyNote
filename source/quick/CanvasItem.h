@@ -75,6 +75,12 @@ public:
     /// It was held. @return true if it has taken hold of something.
     bool fingerHold(const QPointF& pos);
 
+    /// What a tap opens instead of writing or selecting: signs of annotations (beta1 5.2)
+    struct Taps {
+        std::function<bool(const QPointF& pos)> wants;             ///< Of a pen or the mouse that goes down there
+        std::function<bool(const QPointF& pos, bool finger)> tap;  ///< False: it was nothing
+    } taps;
+
     // ----- CanvasHost -----
     QSize canvasSize() const override { return m_size; }
     qreal canvasDpr() const override;

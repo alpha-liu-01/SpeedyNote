@@ -765,7 +765,7 @@ void MainWindow::setupUi() {
             for (const auto& objPtr : page->objects) {
                 LinkObject* link = dynamic_cast<LinkObject*>(objPtr.get());
                 if (!link || link->id != linkObjectId) continue;
-                for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
+                for (int i = 0; i < link->linkSlots.size(); ++i) {
                     if (link->linkSlots[i].type == LinkSlot::Type::Markdown &&
                         link->linkSlots[i].markdownNoteId == noteId) {
                         link->linkSlots[i].clear();

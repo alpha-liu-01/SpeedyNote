@@ -23,6 +23,7 @@ Item {
         App.panel = App.panel === name ? "" : name
     }
     property real menuAt: 0
+    property rect card                  // that a note is written in
     readonly property bool upwards: docked || bar.y > height / 2
     readonly property real menuRoom: upwards ? bar.y - Form.insetTop - 16 : floor - bar.y - bar.height - 16
     function menuX(w) { return Math.max(leftLimit + 8, Math.min(width - rightLimit - w - 8, menuAt)) }
@@ -34,7 +35,7 @@ Item {
         visible: Words.on
         radius: root.docked ? 0 : Theme.trayRadius
         deep: !root.docked
-        readonly property rect at: Words.box
+        readonly property rect at: Words.note ? root.card : Words.box
         readonly property real above: at.y - height - 14
         readonly property real under: at.y + at.height + 14
         width: root.docked ? root.width + 2 : (root.look.formula ? signs.width : row.width) + 12
@@ -55,16 +56,16 @@ Item {
             Gap {}
             Tool { objectName: "textBold"; visible: !Words.plain; icon: "bold"; says: qsTr("Bold"); on: root.look.bold; onClicked: Words.run("text.bold") }
             Tool { objectName: "textItalic"; visible: !Words.plain && !root.compact; icon: "italic"; says: qsTr("Italic"); on: root.look.italic; onClicked: Words.run("text.italic") }
-            Tool { objectName: "textUnderline"; visible: !Words.plain && !root.compact; icon: "underline"; says: qsTr("Underlined"); on: root.look.underline; onClicked: Words.run("text.underline") }
+            Tool { objectName: "textUnderline"; visible: !Words.note && !Words.plain && !root.compact; icon: "underline"; says: qsTr("Underlined"); on: root.look.underline; onClicked: Words.run("text.underline") }
             Tool { objectName: "textStrike"; visible: !Words.plain && !root.compact; icon: "strike"; says: qsTr("Struck through"); on: root.look.strike; onClicked: Words.run("text.strike") }
             Tool {
                 id: color
-                objectName: "textColor"; visible: !Words.plain; icon: "text-color"; says: qsTr("Colour"); onClicked: root.open("textColor", color)
+                objectName: "textColor"; visible: !Words.note && !Words.plain; icon: "text-color"; says: qsTr("Colour"); onClicked: root.open("textColor", color)
                 Rectangle { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 7 } width: 18; height: 3; radius: 1.5; color: root.look.color || Theme.text }
             }
             Gap {}
             Tool { id: list; objectName: "textList"; visible: !Words.plain; icon: root.look.list || "points"; says: qsTr("List"); on: root.look.list !== ""; onClicked: root.open("textList", list) }
-            Tool { id: align; objectName: "textAlign"; visible: !Words.plain && !root.compact; icon: "align-" + root.look.align; says: qsTr("Alignment"); onClicked: root.open("textAlign", align) }
+            Tool { id: align; objectName: "textAlign"; visible: !Words.note && !Words.plain && !root.compact; icon: "align-" + root.look.align; says: qsTr("Alignment"); onClicked: root.open("textAlign", align) }
             Tool { objectName: "textFormula"; visible: !Words.plain && !root.compact; icon: "formula"; says: qsTr("Formula"); onClicked: Words.run("text.formula") }
             Tool { objectName: "textLink"; visible: !Words.plain && !root.compact; icon: "link"; says: qsTr("Link"); on: root.look.link !== ""; onClicked: Words.askForLink() }
             Gap {}
@@ -162,11 +163,13 @@ Item {
             const all = [{ text: qsTr("Text"), key: "text.no_heading", on: l.heading === 0 }]
             for (let i = 1; i <= 3; ++i) all.push({ text: qsTr("Heading %1").arg(i), key: "text.heading_" + i, on: l.heading === i })
             all.push({ text: "" })
-            if (root.compact) all.push({ icon: "formula", text: qsTr("Formula"), key: "text.formula" }, { text: "" }, { icon: "italic", text: qsTr("Italic"), key: "text.italic", on: l.italic },
-                                       { icon: "underline", text: qsTr("Underlined"), key: "text.underline", on: l.underline },
-                                       { icon: "strike", text: qsTr("Struck through"), key: "text.strike", on: l.strike }, { text: "" })
+            if (root.compact) {
+                all.push({ icon: "formula", text: qsTr("Formula"), key: "text.formula" }, { text: "" }, { icon: "italic", text: qsTr("Italic"), key: "text.italic", on: l.italic })
+                if (!Words.note) all.push({ icon: "underline", text: qsTr("Underlined"), key: "text.underline", on: l.underline })
+                all.push({ icon: "strike", text: qsTr("Struck through"), key: "text.strike", on: l.strike }, { text: "" })
+            }
             all.push({ icon: "plain", text: qsTr("Clear formatting"), key: "text.plain" })
-            all.push({ icon: "text-style", text: qsTr("Font and size"), key: "letters" })
+            if (!Words.note) all.push({ icon: "text-style", text: qsTr("Font and size"), key: "letters" })
             return all
         }
     }
@@ -192,7 +195,7 @@ Item {
             if (!Words.plain) all.push({ icon: "plain", text: qsTr("Paste only the words"), key: "text.paste_plain" })
             all.push({ icon: "select", text: qsTr("Select all"), key: "all" })
             if (root.docked) all.push({ icon: "redo", text: qsTr("Redo"), key: "redo", off: !App.canRedo })
-            if (root.compact && !Words.plain) all.push({ text: "" }, { icon: "link", text: qsTr("Link"), key: "link", on: root.look.link !== "" }, ...root.aligns)
+            if (root.compact && !Words.plain) all.push({ text: "" }, { icon: "link", text: qsTr("Link"), key: "link", on: root.look.link !== "" }, ...(Words.note ? [] : root.aligns))
             return all
         }
     }

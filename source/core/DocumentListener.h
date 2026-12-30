@@ -17,8 +17,9 @@ public:
     using TileCoord = std::pair<int, int>;
 
     /// Something on this page or tile. The change may still be going on.
-    virtual void pageChanged(int index) = 0;
-    virtual void tileChanged(TileCoord coord) = 0;
+    /// @p onlyInk: strokes, nothing else
+    virtual void pageChanged(int index, bool onlyInk) = 0;
+    virtual void tileChanged(TileCoord coord, bool onlyInk) = 0;
     /// Pages were added, removed, moved or got another size, from @p firstChanged on.
     virtual void pageListChanged(int firstChanged) = 0;
     /// Something that isn't on a page: settings, layers of the canvas, bookmarks.

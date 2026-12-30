@@ -39,6 +39,10 @@ public:
     CanvasItem* canvasAt(const QPointF& scenePos, bool pen = false) const;
     /// The item that gets it.
     QQuickItem* itemAt(const QPointF& scenePos, bool pen = false) const;
+    /// The one whose page lies below something there that belongs to it: text that is being written,
+    /// or a pinned card. Fingers move the page there, too.
+    /// @p tapped: gets what a tap there is for, if it isn't text
+    CanvasItem* canvasWithInputAt(const QPointF& scenePos, QQuickItem** tapped = nullptr) const;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -56,7 +60,6 @@ private:
     static void send(CanvasItem& canvas, const QMouseEvent& event);
     static void sendMenu(CanvasItem& canvas, const QMouseEvent& event);
 
-    CanvasItem* canvasWithInputAt(const QPointF& scenePos) const;
     void lookAtTap(const QTouchEvent& event);
 
     struct Tap {
@@ -65,6 +68,8 @@ private:
         QPointF at;
         bool onText = false;        ///< that is being written
         bool good = false;          ///< It still may be one.
+        bool onlyHold = false;      ///< Qt Quick sees to taps there.
+        QPointer<QQuickItem> item;  ///< It is for this one, which lies on the page.
     };
 
     struct Finger {
@@ -80,6 +85,17 @@ private:
     Tap m_tap;
     QTimer m_hold;
     QPointer<CanvasItem> m_grabs;   ///< On which a finger moves something
+    struct Press {
+        QPointer<CanvasItem> canvas;    ///< Null: none
+        QPointF at;                     ///< In the window
+        bool still = false;             ///< It has stayed there
+    };
+    /// Pen or mouse went down on a sign, or shows a place: nothing is written then.
+    Press m_sign;
+    bool onSign(CanvasItem& canvas, const QPointF& scenePos);
+    /// @return true if the event was about that
+    bool followSign(const QPointF& scenePos, bool released);
+
     bool m_uiTouched = false;       ///< Qt Quick knows of a finger
     bool m_passing = false;
 };

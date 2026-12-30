@@ -227,9 +227,28 @@ public:
     /// The trailing band in document units (0 when it does not apply).
     qreal trailingBand() const;
 
+    /**
+     * @brief The space beside the pages, in document units (beta1 5.2b).
+     *
+     * What lies there belongs to the page next to it and is placed relative to it. One can
+     * scroll into it, and a page that is narrower than the view moves aside for it as far
+     * as that leaves all of the page in view. The layout of the pages, what "fit" means and
+     * which page the view is on don't depend on it.
+     *
+     * Only where nothing else is beside a page: not if the pages follow each other sideways.
+     * One group at a time has it as far as there is room anyway. @return true if it changed.
+     */
+    bool setBeside(qreal left, qreal right);
+    bool hasBeside() const;
+    /// Two pages side by side: this one has its space on the left.
+    bool isBesideLeft(int pageIndex) const;
+
     /// The scrollable content: the page layout plus the trailing band, the group
     /// the view is on (one at a time), or the edgeless canvas's current size.
+    /// Without what is beside the pages.
     QRectF contentRect() const;
+    /// With it
+    QRectF scrollRect() const;
     QSizeF contentSize() const { return contentRect().size(); }
 
     /// Where @p pageIndex starts on the scroll bar along the flow, from 0 at its
@@ -356,6 +375,7 @@ private:
     bool m_two = false;     ///< Two pages in a group
     int m_pageGap = 20;  ///< CUSTOMIZABLE: Pixels between pages (range: 0-100)
     qreal m_trailingBandPx = 0.0;
+    qreal m_besideLeft = 0.0, m_besideRight = 0.0;
 
     // One group at a time
     int m_group = 0;

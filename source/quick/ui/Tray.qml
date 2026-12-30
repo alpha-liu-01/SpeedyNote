@@ -86,7 +86,7 @@ Surface {
         Rectangle { visible: parent.ink.valid; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 5 } width: 18; height: 4; radius: 2; color: parent.ink; border { width: Theme.dark ? 1 : 0; color: "#60ffffff" } }
     }
     readonly property var names: ({ pen: qsTr("Pen"), marker: qsTr("Marker"), highlighter: qsTr("Highlight text"), eraser: qsTr("Eraser"), lasso: qsTr("Lasso"),
-        hand: qsTr("Move the page"), laser: qsTr("Laser pointer"), text: qsTr("Text"), image: qsTr("Picture") })
+        hand: qsTr("Move the page"), laser: qsTr("Laser pointer"), text: qsTr("Text"), note: qsTr("Note"), image: qsTr("Picture") })
 
     Item {
         anchors.fill: parent; clip: true

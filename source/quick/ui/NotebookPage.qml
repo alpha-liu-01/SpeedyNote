@@ -18,6 +18,7 @@ Item {
 
     Rectangle { anchors.fill: parent; color: Theme.around; visible: App.tabs.length === 0 }
     Item {
+        id: canvases
         objectName: "canvases"          // AppWindow puts them here
         anchors { fill: parent; topMargin: page.tabbed ? page.bar : 0; leftMargin: page.leftLimit; rightMargin: page.rightLimit }
     }
@@ -25,6 +26,7 @@ Item {
         target: App; property: "covered"
         value: Math.max(page.tabbed ? 84 : 66 + Form.insetTop, finder.active ? finder.y + finder.height + 8 - (page.tabbed ? page.bar : 0) : 0)
     }
+    Desk { anchors.fill: canvases; enabled: page.used }
     ScrollBars {
         id: scrolling
         enabled: page.used
@@ -65,7 +67,28 @@ Item {
         }
     }
     SelectionMenu { anchors.fill: parent; enabled: page.used; leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
-    TextBar { anchors.fill: parent; enabled: page.used; leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
+    Loader {
+        id: annotation
+        readonly property real topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop
+        property bool was: false        // stays then
+        active: Cards.open || was
+        onLoaded: was = true
+        enabled: page.used
+        anchors.fill: parent
+        sourceComponent: OpenCard { topLimit: annotation.topLimit; leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; area: canvases }
+    }
+    Surface {                           // a place on the page is wanted
+        objectName: "wanted"
+        enabled: page.used
+        visible: Cards.wanted !== ""
+        deep: true
+        radius: Theme.trayRadius
+        width: Math.min(parent.width - 28, asks.implicitWidth + stop.width + 30); height: Math.max(Theme.target + 6, asks.height + 20)
+        x: page.leftLimit + (parent.width - page.leftLimit - page.rightLimit - width) / 2; y: page.tabbed ? page.bar + App.covered : annotation.topLimit
+        Label { id: asks; x: 18; anchors.verticalCenter: parent.verticalCenter; width: parent.width - stop.width - 30; wrapMode: Text.Wrap; text: Cards.wanted }
+        IconButton { id: stop; objectName: "stopWanted"; label: qsTr("Cancel"); tint: Theme.accentText; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } onClicked: Cards.stopWaiting() }
+    }
+    TextBar { anchors.fill: parent; enabled: page.used; card: annotation.item ? annotation.item.box : Qt.rect(0, 0, 0, 0); leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
     Surface {                           // what the user should know
         id: notice
         objectName: "notice"

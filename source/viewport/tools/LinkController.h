@@ -16,12 +16,15 @@
 #include "ObjectHost.h"
 #include "../CanvasHost.h"
 #include "../ViewportServices.h"
+#include "../../core/UndoAction.h"
 #include "../../pdf/PdfProvider.h"  // PdfLink
 
 #include <QList>
 #include <QMetaObject>
 #include <QObject>
 #include <QVector>
+
+#include <memory>
 
 struct HighlightRegion;
 class LinkObject;
@@ -155,6 +158,15 @@ public:
      *                    which tile in edgeless mode - do NOT use QCursor::pos())
      */
     void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos, const QPointF& viewportPos);
+
+    /**
+     * @brief Puts @p link there, on the page or canvas, as one step to undo.
+     *
+     * @p docPoint is where its sign has its middle. With @p notes, whose files are there
+     * already. It isn't selected. @return null if there is no page.
+     */
+    LinkObject* insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint,
+                           const QVector<UndoAction::ChangedNote>& notes);
 
     /**
      * @brief Activate a link slot on the selected LinkObject.

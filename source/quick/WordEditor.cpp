@@ -66,6 +66,7 @@ public:
     {
         setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
         setProperty("typesOnPage", true);  // QuickInput: fingers move the page here, too
+        setProperty("canvas", QVariant::fromValue<QObject*>(editor->m_canvas));  // also if it lies elsewhere
         setObjectName(QStringLiteral("words"));
         setTextFormat(QQuickTextEdit::RichText);
         setWrapMode(QQuickTextEdit::WrapAtWordBoundaryOrAnywhere);
@@ -271,7 +272,7 @@ protected:
         }
         const bool shown = m_cursorOn && m_editor->hasFocus() && !m_editor->hasSelection();
         const QRectF at = m_editor->m_input->cursorRectangle();
-        const qreal wide = qMax(1.0, qRound(1.6 * dpr()) / dpr()) / qMax(0.01, m_editor->m_frame->scale());
+        const qreal wide = qMax(1.0, qRound(1.6 * dpr()) / dpr()) / qMax(0.01, m_editor->scaleNow());
         m_cursor->setRect(QRectF(at.x() - wide / 2, at.y(), wide, at.height()));
         m_cursor->setColor(shown ? m_editor->cursorColor() : QColor(Qt::transparent));
         return root;
@@ -286,14 +287,14 @@ private:
         const qreal out = m_editor->m_base.lines / 2;  // of large letters, above the first line
         const QRectF all = QRectF(0, 0, width(), qMax(height(), m_editor->textHeight()) + 4).adjusted(0, -out, 0, out);
         const QRectF view = mapRectFromScene(QRectF(0, 0, window()->width(), window()->height()));
-        const qreal more = 80.0 / qMax(0.01, m_editor->m_frame->scale());
+        const qreal more = 80.0 / qMax(0.01, m_editor->scaleNow());
         return all.adjusted(-more, 0, more, 0) & view.adjusted(-more, -more, more, more);
     }
 
     void draw(QSGNode* root)
     {
         const bool turned = std::fmod(m_editor->m_place.turn, 90.0) != 0.0;
-        const qreal scale = m_editor->m_frame->scale() * dpr() * (turned ? kFiner : 1.0);
+        const qreal scale = m_editor->scaleNow() * dpr() * (turned ? kFiner : 1.0);
         const QRectF part = seen();
         // As the picture of a finished box: that begins one unit outside of it, on a whole pixel
         const QPointF text = QPointF(1.0 + m_editor->m_place.padding, 1.0 + m_editor->textTop()) * scale;
@@ -396,6 +397,30 @@ WordEditor::~WordEditor()
 QQuickItem* WordEditor::input() const { return m_input; }
 QTextDocument* WordEditor::document() const { return m_input->doc(); }
 
+void WordEditor::openIn(QQuickItem* home, const StyledText& text, const TextBase& base, bool plain)
+{
+    Place place;
+    place.size = QSizeF(home->width(), 0);
+    m_home = home;
+    m_frame->setParentItem(home);
+    open(text, base, place, plain);
+}
+
+StyledText WordEditor::onlyMarkdown(const StyledText& text)
+{
+    QList<TextParagraph> all = text.paragraphs();
+    for (TextParagraph& paragraph : all) {
+        paragraph.align.reset();
+        for (TextPiece& piece : paragraph.pieces) {
+            piece.underline = false;
+            piece.font.clear();
+            piece.size = 0.0;
+            piece.color = piece.background = QColor();
+        }
+    }
+    return StyledText(all);
+}
+
 void WordEditor::open(const StyledText& text, const TextBase& base, const Place& place, bool plain)
 {
     ++m_busy;
@@ -439,6 +464,8 @@ void WordEditor::close()
     m_picture->stop();
     m_picture->update();
     m_frame->setVisible(false);
+    m_frame->setParentItem(m_canvas);
+    m_home = nullptr;
     m_input->deselect();
     if (focused) {
         QGuiApplication::inputMethod()->hide();
@@ -462,6 +489,11 @@ void WordEditor::put()
     if (!m_open) {
         return;
     }
+    if (m_home) {
+        m_place.size.setWidth(m_home->width());
+        putIn({}, 1.0, 0.0);
+        return;
+    }
     const DocumentViewport::ShownView view{m_canvas->shownZoom(), m_canvas->shownPan()};
     const qreal turn = m_place.turn * M_PI / 180.0;
     const qreal c = std::cos(turn), s = std::sin(turn);
@@ -474,12 +506,16 @@ void WordEditor::put()
         const QPointF px = (origin + at - out(view.zoom, view.zoom)) * dpr;
         at = QPointF(std::round(px.x()), std::round(px.y())) / dpr - origin + out(view.zoom, view.zoom);
     }
-    at += out(m_place.padding * view.zoom, textTop() * view.zoom);
-    const bool zoomed = !qFuzzyCompare(m_frame->scale(), view.zoom);
-    const bool elsewhere = zoomed || m_frame->position() != at || m_frame->rotation() != m_place.turn;
+    putIn(at + out(m_place.padding * view.zoom, textTop() * view.zoom), view.zoom, m_place.turn);
+}
+
+void WordEditor::putIn(const QPointF& at, qreal zoom, qreal turn)
+{
+    const bool zoomed = !qFuzzyCompare(m_frame->scale(), zoom);
+    const bool elsewhere = zoomed || m_frame->position() != at || m_frame->rotation() != turn;
     m_frame->setPosition(at);
-    m_frame->setScale(view.zoom);
-    m_frame->setRotation(m_place.turn);
+    m_frame->setScale(zoom);
+    m_frame->setRotation(turn);
     const QSizeF size(qMax(1.0, m_place.size.width() - 2 * m_place.padding), qMax(1.0, textHeight()));
     if (m_input->size() != size) {
         const bool wider = m_input->width() != size.width();
@@ -498,6 +534,15 @@ void WordEditor::put()
         m_input->tellWhereItIs();
         emit caretMoved();
     }
+}
+
+qreal WordEditor::scaleNow() const
+{
+    if (!m_home) {
+        return m_frame->scale();
+    }
+    const QPointF from = m_frame->mapToScene(QPointF()), to = m_frame->mapToScene(QPointF(1.0, 0.0));
+    return QLineF(from, to).length();
 }
 
 void WordEditor::settle()
@@ -1748,15 +1793,18 @@ void WordEditor::changeLook(const std::function<void(TextPiece&)>& change)
 
 void WordEditor::setBold(bool on) { changeLook([on](TextPiece& p) { p.bold = on; }); }
 void WordEditor::setItalic(bool on) { changeLook([on](TextPiece& p) { p.italic = on; }); }
-void WordEditor::setUnderline(bool on) { changeLook([on](TextPiece& p) { p.underline = on; }); }
+void WordEditor::setUnderline(bool on) { if (isNote()) return; changeLook([on](TextPiece& p) { p.underline = on; }); }
 void WordEditor::setStrike(bool on) { changeLook([on](TextPiece& p) { p.strike = on; }); }
-void WordEditor::setFont(const QString& family) { changeLook([&](TextPiece& p) { p.font = family; }); }
+void WordEditor::setFont(const QString& family) { if (isNote()) return; changeLook([&](TextPiece& p) { p.font = family; }); }
 void WordEditor::setSize(qreal size)
 {
+    if (isNote()) {
+        return;
+    }
     changeLook([this, size](TextPiece& p) { p.size = qFuzzyCompare(size, m_base.size) ? 0.0 : size; });
 }
-void WordEditor::setColor(const QColor& color) { changeLook([&](TextPiece& p) { p.color = color; }); }
-void WordEditor::setBackground(const QColor& color) { changeLook([&](TextPiece& p) { p.background = color; }); }
+void WordEditor::setColor(const QColor& color) { if (isNote()) return; changeLook([&](TextPiece& p) { p.color = color; }); }
+void WordEditor::setBackground(const QColor& color) { if (isNote()) return; changeLook([&](TextPiece& p) { p.background = color; }); }
 
 void WordEditor::removeLook()
 {
@@ -1897,6 +1945,9 @@ void WordEditor::setList(TextParagraph::List list)
 
 void WordEditor::setAlign(TextAlignment align)
 {
+    if (isNote()) {
+        return;
+    }
     changeParagraphs([this, align](TextParagraph& p, int) {
         p.align = align == m_base.align ? std::nullopt : std::optional(align);
     });
@@ -1996,7 +2047,7 @@ void WordEditor::insert(const StyledText& given)
         insertLatex(given.toPlain().remove(QLatin1Char('$')).simplified().replace(QLatin1Char('|'), QLatin1String("\\vert ")));
         return;
     }
-    const StyledText text = m_plain ? StyledText::fromPlain(given.toPlain()) : given;
+    const StyledText text = m_plain ? StyledText::fromPlain(given.toPlain()) : isNote() ? onlyMarkdown(given) : given;
     edit([&] {
         QTextCursor c(m_input->doc());
         c.setPosition(m_input->selectionStart());

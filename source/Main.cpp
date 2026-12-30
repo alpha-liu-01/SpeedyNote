@@ -110,6 +110,7 @@
 #include "core/DocumentSessionTests.h"
 #include "core/AutoSaveTests.h"
 #include "core/NotebookHistoryTests.h"
+#include "core/AnnotationTests.h"
 #include "viewport/ToolControllerTests.h"
 #include "app/SettingsTests.h"
 #include "theme/ThemeTests.h"
@@ -535,6 +536,8 @@ static int runTests(const QString& testType)
         success = AutoSaveTests::runAllTests();
     } else if (testType == "notebook-history") {
         success = NotebookHistoryTests::runAllTests();
+    } else if (testType == "annotations") {
+        success = AnnotationTests::runAllTests();
     } else if (testType == "document-session") {
         success = DocumentSessionTests::runAllTests();
     } else if (testType == "notebook-index") {
@@ -1060,6 +1063,8 @@ int main(int argc, char* argv[])
             testToRun = "canvas-widgets";
         } else if (arg == "--test-notebook-history") {
             testToRun = "notebook-history";
+        } else if (arg == "--test-annotations") {
+            testToRun = "annotations";
         } else if (arg == "--test-autosave") {
             testToRun = "autosave";
         } else if (arg == "--test-document-session") {

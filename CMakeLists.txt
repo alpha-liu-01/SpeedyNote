@@ -1028,6 +1028,7 @@ set(CORE_SOURCES
     source/core/PageBackground.cpp
     source/core/AutoSave.cpp
     source/core/BundleSave.cpp
+    source/core/Annotations.cpp
     source/core/BundleAssets.cpp
     source/core/DeviceStore.cpp
     source/core/NotebookFile.cpp
@@ -1428,6 +1429,11 @@ endif()
 
 # Desktop-only sources (tests require Qt::Test, debug builds only)
 set(DESKTOP_ONLY_SOURCES "")
+# All the tests are in Main.cpp. Optimizing them takes most of the time of a build
+if(ENABLE_DEBUG_OUTPUT AND NOT MSVC)
+    set_source_files_properties(source/Main.cpp PROPERTIES COMPILE_OPTIONS "-O1")
+endif()
+
 if(NOT ANDROID AND NOT IOS AND NOT OHOS AND ENABLE_DEBUG_OUTPUT)
     set(DESKTOP_ONLY_SOURCES
         source/ui/ToolbarButtonTests.cpp
@@ -1956,6 +1962,10 @@ if(SN_QUICK)
         source/quick/ui/QuickTools.h
         source/quick/ui/FormulaPicture.cpp
         source/quick/ui/FormulaPicture.h
+        source/quick/ui/QuickCards.cpp
+        source/quick/ui/QuickCards.h
+        source/quick/ui/NoteText.cpp
+        source/quick/ui/NoteText.h
         source/quick/ui/QuickWords.cpp
         source/quick/ui/QuickWords.h
         source/quick/ui/ShadowItem.cpp

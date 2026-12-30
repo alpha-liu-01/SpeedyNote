@@ -97,6 +97,10 @@ public:
     /// Lines of words; formulas as LaTeX. For other apps.
     QString toPlain() const;
     static StyledText fromPlain(const QString& text);
+    /// For notes, which are only Markdown: formulas between dollars, as toMarkdown() writes them.
+    /// Each becomes one letter, so that the rest can be read. withFormulas() puts them back.
+    static QString withoutFormulas(const QString& markdown, QStringList& formulas);
+    StyledText withFormulas(const QStringList& formulas) const;
     /// With @p change done to each piece. Null stays null.
     StyledText changed(const std::function<void(TextPiece&)>& change) const;
     /// With other colours, for paper that is lighter.

@@ -59,6 +59,7 @@ class QuickTools;
 class QuickWords;
 class QuickWindow;
 class FormFactor;
+class QuickCards;
 class QuickOptions;
 class Talk;
 
@@ -133,6 +134,8 @@ public:
     DocumentManager& documents() { return *m_documents; }
 
     Talk& talk() { return *m_talk; }
+    /// Of the notebook in use, or null
+    CanvasItem* canvas() const { return current() ? current()->canvas : nullptr; }
     FormFactor& form() { return *m_form; }
 
     // ----- Pages -----
@@ -371,6 +374,7 @@ private:
     QuickTheme* m_theme;
     QuickTools* m_tools;
     QuickWords* m_words;
+    QuickCards* m_cards;
     LibraryModel* m_library;
     Shelf* m_shelf;
     QuickOptions* m_options;

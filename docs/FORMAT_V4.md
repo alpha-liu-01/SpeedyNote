@@ -227,10 +227,14 @@ What the types add:
 - **`ocr_text`:** like `textbox`, with `sourceStrokeIds`, `words`, `engineId`, `confidence`, `ocrDirty`,
   `ocrLocked`. Only locked ones are in a page's file; the others are made from its `.ocr.json`.
 - **`link`:** `description`, `descriptionUserEdited`, `iconColor`, and
-  - `slots`: `{"type": "empty"}`, `{"type": "url", "url": …}`, `{"type": "markdown", "noteId": …}`
+  - `slots`: what is attached, a list of any length. SpeedyNote 1.x had exactly three, so there are never
+    fewer than three; what is taken away leaves an `empty` one, unless it was the last of more than
+    three. Each is `{"type": "empty"}`, `{"type": "url", "url": …}`, `{"type": "markdown", "noteId": …}`
     (file `assets/notes/<noteId>.md`; it may be missing for a while), or `{"type": "position"}` with
     `x`, `y`, either `pageUuid` or `edgeless`, `tileX`, `tileY`, and for a link between two objects
     `targetObjectId` and `targetSlotIndex`.
+  - `pinned`: `true` if its card stays beside the page, else missing. `pinnedAt` (`x`, `y`): where the card
+    lies on an edgeless canvas, from the position of the object; missing: next to it.
   - `region`, for highlighted text: `style` (`0` none, `1` marker, `2` underline, `3` dots), `color`,
     `rects` (`x`, `y`, `w`, `h`), and `sourceRange`, which says what text it was made from.
 
@@ -333,7 +337,7 @@ Entries of both lists are dropped after 90 days, except layers: a tile may be re
 later. A page or tile that was changed after it was deleted comes back.
 
 Notes (`assets/notes/<noteId>.md`) have the same fields in the lines at their top, as
-`revision: {"rev": …, …}`.
+`revision: {"rev": …, …}`. Other lines there, such as `tags` of another program, are kept.
 
 ## Saving
 

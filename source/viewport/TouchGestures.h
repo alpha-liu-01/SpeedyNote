@@ -62,6 +62,9 @@ private:
 
     DocumentViewport& m_host;
     bool m_upright = false;       ///< This pan goes only up and down
+    bool m_sideways = false;      ///< or only to the side
+    bool m_mayTurn = false;       ///< which it does if it begins so
+    QPointF m_wayFrom;
     TouchGestureMode m_mode = TouchGestureMode::Disabled;
     State m_state = State::None;
 

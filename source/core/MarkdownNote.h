@@ -59,6 +59,7 @@ public:
     QString title;    ///< Note title (stored in YAML front matter)
     QString content;  ///< Markdown content (after front matter)
     Revision revision;  ///< Who changed the file last. Document::saveNote() sees to it.
+    QString more;     ///< Lines of the front matter that other programs wrote, like tags
     
     // ===== File I/O =====
     

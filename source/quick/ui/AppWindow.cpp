@@ -14,6 +14,8 @@
 #include "PagePictures.h"
 #include "NotebookOptions.h"
 #include "PagesModel.h"
+#include "QuickCards.h"
+#include "NoteText.h"
 #include "PdfsModel.h"
 #include "QuickOptions.h"
 #include "QuickTheme.h"
@@ -39,6 +41,7 @@
 #include "../../core/NotebookLibrary.h"
 #include "../../library/NotesFolders.h"
 #include "../../objects/ImageObject.h"
+#include "../../objects/LinkObject.h"
 #include "../../objects/OcrTextObject.h"
 #include "../../platform/PlatformServices.h"
 #include "../../viewport/CanvasChoice.h"
@@ -125,10 +128,12 @@ void AppWindow::registerTypes()
     CanvasItem::registerTypes();
     qmlRegisterType<ShadowItem>("SpeedyNote", 1, 0, "Shadow");
     qmlRegisterType<FormulaPicture>("SpeedyNote", 1, 0, "FormulaPicture");
+    qmlRegisterType<NoteText>("SpeedyNote", 1, 0, "NoteText");
     registerPart<AppWindow>("App");
     registerPart<QuickTheme>("Theme");
     registerPart<QuickTools>("Tools");
     registerPart<QuickWords>("Words");
+    registerPart<QuickCards>("Cards");
     registerPart<LibraryModel>("Library");
     registerPart<Shelf>("Shelf");
     registerPart<FormFactor>("Form");
@@ -155,6 +160,7 @@ AppWindow::AppWindow(QObject* parent)
     , m_theme(new QuickTheme(this))
     , m_tools(new QuickTools(m_app, this))
     , m_words(new QuickWords(m_app, m_form, m_talk, this))
+    , m_cards(new QuickCards(this, m_app, m_form, m_talk, this))
     , m_library(new LibraryModel(this))
     , m_shelf(new Shelf(this, m_library, m_talk, this))
     , m_options(new QuickOptions(m_app, this))
@@ -172,6 +178,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->setProperty("Theme", QVariant::fromValue<QObject*>(m_theme));
     m_engine->setProperty("Tools", QVariant::fromValue<QObject*>(m_tools));
     m_engine->setProperty("Words", QVariant::fromValue<QObject*>(m_words));
+    m_engine->setProperty("Cards", QVariant::fromValue<QObject*>(m_cards));
     m_engine->setProperty("Library", QVariant::fromValue<QObject*>(m_library));
     m_engine->setProperty("Shelf", QVariant::fromValue<QObject*>(m_shelf));
     m_engine->setProperty("Form", QVariant::fromValue<QObject*>(m_form));
@@ -192,6 +199,7 @@ AppWindow::AppWindow(QObject* parent)
     m_engine->addImageProvider(QStringLiteral("version"), m_history->provider());
 
     connect(m_app, &AppState::changed, this, &AppWindow::changed);
+    connect(&m_find->search(), &Search::noteFound, m_cards, &QuickCards::openAt);
     m_app->follow(&DocumentViewport::lassoSelectionChanged, this, [this] { updateSelection(); });
     m_app->follow(&DocumentViewport::objectSelectionChanged, this, [this] { updateSelection(); });
     m_app->follow(&DocumentViewport::textSelectionChanged, this, [this] { updateSelection(); });
@@ -336,6 +344,7 @@ AppWindow::~AppWindow()
     for (const Open& open : m_open) {
         if (open.canvas) {
             m_pages->leave(open.notebook);
+            m_cards->leave(open.notebook);
             open.canvas->viewport().cancelPdfTileRequests();
             open.canvas->viewport().setDocument(nullptr);
             delete open.canvas;
@@ -583,6 +592,14 @@ bool AppWindow::back()
             m_words->done();
             return true;
         }
+        if (!m_cards->wanted().isEmpty()) {
+            m_cards->stopWaiting();
+            return true;
+        }
+        if (m_cards->isOpen()) {
+            m_cards->close();
+            return true;
+        }
         if (view() && view()->handleEscapeKey()) {
             return true;
         }
@@ -687,6 +704,7 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     view.setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
     view.setDocument(notebook);
     m_words->add(canvas);
+    m_cards->add(canvas);
     applyLook(*canvas);
     open.notebook = notebook;
     open.canvas = canvas;
@@ -992,6 +1010,7 @@ void AppWindow::release(Open& open)
         m_app->setView(nullptr);
     }
     m_pages->leave(open.notebook);
+    m_cards->leave(open.notebook);
     open.canvas->viewport().cancelPdfTileRequests();
     open.canvas->viewport().setDocument(nullptr);
     delete std::exchange(open.canvas, nullptr);
@@ -1101,6 +1120,12 @@ void AppWindow::updateSelection()
                     what.insert(QStringLiteral("keepsShape"), image->maintainAspectRatio);
                 } else if (const auto* text = dynamic_cast<const OcrTextObject*>(objects.first())) {
                     what.insert(QStringLiteral("locked"), text->ocrLocked);
+                } else if (const auto* link = dynamic_cast<const LinkObject*>(objects.first())) {
+                    what.insert(QStringLiteral("marked"), !link->region.isEmpty());
+                    what.insert(QStringLiteral("style"), int(link->region.style));
+                    what.insert(QStringLiteral("things"), link->filledSlotCount());
+                    what.insert(QStringLiteral("adjusting"), in->isAdjustingHighlight());
+                    what.insert(QStringLiteral("words"), !link->description.isEmpty());
                 }
             }
         } else if (in->hasTextSelection()) {
@@ -1120,7 +1145,9 @@ void AppWindow::run(const QString& action) { Actions::instance().run(action); }
 
 void AppWindow::recolorSelection(const QColor& color)
 {
-    if (view()) {
+    if (view() && view()->selectedLink()) {
+        m_cards->recolor(color);
+    } else if (view()) {
         view()->recolorLassoSelection(color);
     }
 }
@@ -1189,6 +1216,7 @@ void AppWindow::provideActions()
     shortcuts->registerAction(QStringLiteral("view.pens_at_edge"), QString(), tr("Pens at the Edge, or Tabs and Tray"), tr("View"));
     shortcuts->registerAction(QStringLiteral("tool.straight"), QString(), tr("Straight Lines"), tr("Tools"));
     QuickWords::registerActions();
+    QuickCards::registerActions();
     for (int i = 0; i < 6; ++i) {
         const QString id = QStringLiteral("tool.finished_pen_%1").arg(i + 1);
         shortcuts->registerAction(id, QString::number(i + 1), tr("Finished Pen %1").arg(i + 1), tr("Tools"));

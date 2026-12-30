@@ -716,6 +716,43 @@ inline void testOnLines()
     check(StyledText::sizeForLines(32) == 20 && StyledText::sizeForLines(10) == 13 && StyledText::sizeForLines(100) == 30, "sizes that fit");
 }
 
+/// Notes are only Markdown: what is between dollars is a formula there
+inline void testNotes()
+{
+    const auto read = [](const QString& markdown) {
+        QStringList formulas;
+        TextBoxObject box;
+        box.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+        box.setText(StyledText::withoutFormulas(markdown, formulas));
+        return box.asStyled().withFormulas(formulas);
+    };
+    const auto count = [](const StyledText& text) {
+        int all = 0;
+        for (const TextParagraph& p : text.paragraphs()) {
+            all += int(std::count_if(p.pieces.cbegin(), p.pieces.cend(), [](const TextPiece& piece) { return piece.formula != TextPiece::Formula::No; }));
+        }
+        return all;
+    };
+    const StyledText text = read(QStringLiteral("For $n > 2$ and **$a_1*b_2*c$** use\n\n$$\\det A = \\sum_{i=1}^{n} a_{ij}$$\n\n- [ ] $\\frac{a}{b}$"));
+    check(count(text) == 4, "four formulas");
+    check(text.toPlain().contains(QLatin1String("a_1*b_2*c")) && text.toPlain().contains(QLatin1String("\\sum_{i=1}^{n} a_{ij}")), "Markdown leaves them alone");
+    check(read(text.toMarkdown()) == text && read(text.toMarkdown()).toMarkdown() == text.toMarkdown(), "written and read again");
+    for (const char* mixed : {"**a$x$b** c", "*$x$* and ~~d $y$~~", "[$x$](https://a.b/c)", "see [the $x$](https://a.b/c) there", "**$x$**$y$**z**"}) {
+        const StyledText once = read(QString::fromUtf8(mixed)), twice = read(once.toMarkdown());
+        check(count(once) >= 1 && count(twice) == count(once) && twice.toPlain() == once.toPlain() && twice.toMarkdown() == once.toMarkdown(), mixed, once.toMarkdown());
+    }
+    check(read(QStringLiteral("[$x$](https://a.b/c)")).toMarkdown() == QLatin1String("[$x$](https://a.b/c)"), "a formula stays a link");
+    for (const char* plain : {"$5 or $6", "5$ or 6$", "US$ and $", "\\$x\\$", "$ x $", "a $b\nc$ d", "$$", "$$$$", "$"}) {
+        check(count(read(QString::fromUtf8(plain))) == 0, plain);
+    }
+    const StyledText money = read(QStringLiteral("costs $5 or $6"));
+    check(money.toPlain() == QLatin1String("costs $5 or $6") && read(money.toMarkdown()) == money, "dollars stay dollars");
+    for (const char* odd : {"\\", "$\\", "$a\\$", "\uE000 $x$", "$$a\n\nb$$"}) {
+        read(QString::fromUtf8(odd));
+    }
+    check(count(read(QStringLiteral("$$a\nb$$"))) == 1, "over two lines");
+}
+
 inline bool runAllTests()
 {
     failures = 0;
@@ -725,6 +762,7 @@ inline bool runAllTests()
     testBox();
     testOldBoxes();
     testMarkdown();
+    testNotes();
     testForeign();
     testInsert();
     testRandom(400);

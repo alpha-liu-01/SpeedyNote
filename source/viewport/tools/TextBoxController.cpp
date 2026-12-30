@@ -30,6 +30,8 @@
 
 #include <cmath>
 
+#include <utility>
+
 namespace {
 
 /// After a pause of this length, what was typed is in the page, and will be saved with it.
@@ -268,6 +270,8 @@ void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
         return;
     }
 
+    if (wordsAreLent())
+        commitInlineTextEdit();
     if (m_inlineEditSession.active) {
         if (m_inlineEditSession.objectId == textBox->id)
             return;
@@ -305,12 +309,7 @@ void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
     m_inlineEditSession = session;
     syncTextBoxFormatBar();
 
-    if (CanvasWordEditor* words = m_services.canvasHost().wordEditor()) {
-        if (!m_words) {
-            m_words = words;
-            m_words->onChanged = [this] { handleWordsChanged(); };
-            m_words->onDone = [this] { commitInlineTextEdit(); };
-        }
+    if (words()) {
         openWords(textBox);
         return;
     }
@@ -568,6 +567,27 @@ CanvasWordEditor::Place TextBoxController::wordsPlace(const TextBoxObject* textB
     return place;
 }
 
+CanvasWordEditor* TextBoxController::words()
+{
+    if (!m_words) {
+        m_words = m_services.canvasHost().wordEditor();
+        if (m_words) {
+            m_words->onChanged = [this] { m_borrower.changed ? m_borrower.changed() : handleWordsChanged(); };
+            m_words->onDone = [this] { commitInlineTextEdit(); };
+        }
+    }
+    return m_words;
+}
+
+CanvasWordEditor* TextBoxController::lendWords(Borrower borrower)
+{
+    commitInlineTextEdit();
+    if (!words())
+        return nullptr;
+    m_borrower = std::move(borrower);
+    return m_words;
+}
+
 void TextBoxController::openWords(TextBoxObject* textBox)
 {
     m_inlineEditSession.words = true;
@@ -647,6 +667,8 @@ void TextBoxController::takeWords(TextBoxObject* textBox)
 void TextBoxController::keepInlineTextEdit()
 {
     m_keepSoon.stop();
+    if (m_borrower.keep)
+        m_borrower.keep();
     TextBoxObject* textBox = resolveInlineTextBox();
     if (!textBox || !m_inlineEditSession.words || !m_inlineEditSession.touched)
         return;
@@ -728,6 +750,13 @@ void TextBoxController::changeSelectedTextBox(TextBoxFormatChange change, const 
 
 void TextBoxController::commitInlineTextEdit()
 {
+    if (wordsAreLent()) {
+        m_words->settle();
+        const Borrower borrower = std::exchange(m_borrower, {});
+        borrower.end();
+        m_words->close();
+        return;
+    }
     closeTextBoxFormatPopups(true);
     finishTextBoxFormatInteraction(true);
     endInlineTextEdit(true);

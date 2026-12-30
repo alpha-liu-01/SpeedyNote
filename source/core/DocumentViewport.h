@@ -85,6 +85,7 @@ class QDragMoveEvent;
 class QDragLeaveEvent;
 class QDropEvent;
 class LinkObject;
+class CanvasWordEditor;
 struct LinkSlot;
 
 /**
@@ -684,6 +685,8 @@ public:
     
     /// What this view shares with others of the same document. Null without one.
     DocumentSession* session() const { return m_session.get(); }
+    /// Itself, as those know it who say in which view something was changed
+    const SessionView* asSessionView() const { return this; }
 
     /// DocumentSession::deletePages()
     bool deletePagesWithUndo(const QList<int>& indices);
@@ -1077,6 +1080,34 @@ public:
     bool isFingerGrabbing() const { return m_input.isFingerGrabbing(); }
     /// The selected text can be written in.
     void editSelectedText();
+    /// Text is being written, in a box or in a note.
+    bool isTyping() const;
+
+    // ----- Annotations of the new UI (beta1 Phase 5) -----
+    /// What a tap there opens. A finger may touch all of what is marked, and a bit beside the
+    /// sign; pen and mouse only the sign.
+    LinkObject* linkForTap(const QPointF& pos, bool finger) const;
+    void selectOnly(InsertedObject* object);
+    /// See LinkController::insertLink().
+    LinkObject* insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint, const QVector<UndoAction::ChangedNote>& notes);
+    /// The selected annotation, or null. How its highlight looks: `style` as in HighlightRegion
+    LinkObject* selectedLink() const;
+    void setHighlightColor(const QColor& color);
+    void setHighlightStyle(int style);
+    /// Marks what is selected of the text of a PDF or of handwriting, in any case. Null: nothing is.
+    LinkObject* highlightSelection();
+    /// To write something else than a text box with it. @p end: it is about to be closed.
+    CanvasWordEditor* lendWords(std::function<void()> changed, std::function<void()> keep, std::function<void()> end);
+    /// A web address, or a place in this notebook
+    void openLink(const QString& link);
+    /// See ViewportCamera::setBeside().
+    void setBeside(qreal left, qreal right);
+    bool isBesideLeft(int page) const { return m_camera.isBesideLeft(page); }
+    /// Not where the next page is
+    bool hasRoomBeside() const { return m_camera.pageLayout().flow != PageLayout::Flow::Sideways; }
+    /// There is something beside them, now and in this layout.
+    bool hasBeside() const { return m_camera.hasBeside(); }
+    bool isTwoAcross() const { return m_camera.pagesAcross() > 1; }
     /// To the middle of what is selected, for a link in a text of this notebook
     QString linkToSelection() const;
     /// What was typed so far goes to the page, and typing goes on.
@@ -1915,6 +1946,8 @@ public slots:
     /// A canvas on a phone is used like a notepad: what is around here lies between the left
     /// and the right edge of the view, so a finger needs to go only up and down (Q9.6).
     bool fitsAcross() const;
+    /// The pages fit across the view, but not what lies beside them.
+    bool fitsBesideCards() const;
     /// What is left of @p delta if fingers may only scroll along the pages.
     QPointF alongPages(QPointF delta) const;
     /// A wheel or touchpad where the pages don't follow each other downwards.

@@ -11,6 +11,8 @@ Item {
     readonly property string kind: App.selected.kind || ""
     readonly property string type: App.selected.type || ""      // of a single object
     readonly property bool changes: !App.readOnly && kind !== "text"
+    readonly property bool link: type === "link"                // a sign or highlight
+    readonly property bool marked: link && App.selected.marked === true
     readonly property var others: {     // what isn't in the row
         const all = []
         if (!changes) return all
@@ -20,7 +22,15 @@ Item {
             all.push({ icon: "lock", text: qsTr("Lock"), key: "ocr.lock", on: App.selected.locked === true })
             all.push({ icon: "text", text: qsTr("Make a text box"), key: "ocr.make_text_box" })
         }
-        if (kind === "objects") {
+        if (marked) {
+            all.push({ icon: "select", text: qsTr("Larger or smaller"), key: "annotation.adjust", on: App.selected.adjusting === true }, { text: "" })
+            const names = [qsTr("As colour"), qsTr("As a line"), qsTr("As dots")]
+            for (let i = 1; i <= 3; ++i) all.push({ icon: i === 1 ? "highlighter" : i === 2 ? "underline" : "more", text: names[i - 1], key: "annotation.style_" + i, on: App.selected.style === i })
+        }
+        if (link) {
+            if (all.length > 0) all.push({ text: "" })
+            all.push({ icon: "link", text: qsTr("Copy a link to this"), key: "place" })
+        } else if (kind === "objects") {
             if (all.length > 0) all.push({ text: "" })
             all.push({ icon: "front", text: qsTr("To the front"), key: "object.bring_front" })
             all.push({ text: qsTr("Forward"), key: "object.bring_forward" })
@@ -52,12 +62,16 @@ Item {
             id: actions
             x: 6; y: 3; visible: !menu.recolor
             IconButton { objectName: "edit"; visible: root.changes && root.type === "textbox"; icon: "rename"; label: root.width < 600 ? "" : qsTr("Edit"); says: qsTr("Edit"); onClicked: App.run("object.edit_text") }
-            IconButton { objectName: "copy"; icon: "copy"; label: root.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
-            IconButton { objectName: "cut"; visible: root.changes; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
+            IconButton { objectName: "highlight"; visible: !App.readOnly && root.kind === "text"; icon: "highlighter"; label: root.width < 600 ? "" : qsTr("Highlight"); says: qsTr("Highlight"); onClicked: App.run("annotation.highlight") }
+            IconButton { objectName: "note"; visible: !App.readOnly && (root.kind === "text" || (root.link && App.selected.things === 0)); icon: "note"; label: root.width < 600 ? "" : qsTr("Note"); says: qsTr("Note"); onClicked: App.run("annotation.note") }
+            IconButton { objectName: "openCard"; visible: root.link && App.selected.things > 0; icon: "note"; label: root.width < 600 ? "" : qsTr("Open"); says: qsTr("Open"); onClicked: App.run("annotation.open") }
+            IconButton { objectName: "copyMarked"; visible: root.link && App.selected.words === true; icon: "copy"; says: qsTr("Copy the words"); onClicked: Cards.copyWords() }
+            IconButton { objectName: "copy"; visible: !root.link; icon: "copy"; label: root.width < 600 ? "" : qsTr("Copy"); says: qsTr("Copy"); onClicked: App.run("edit.copy") }
+            IconButton { objectName: "cut"; visible: root.changes && !root.link; icon: "cut"; says: qsTr("Cut"); onClicked: App.run("edit.cut") }
             IconButton { objectName: "delete"; visible: root.changes; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: App.run("edit.delete") }
             Line { visible: root.changes; anchors.verticalCenter: parent.verticalCenter }
             Item {
-                visible: root.kind === "strokes" && root.changes
+                visible: (root.kind === "strokes" || root.link) && root.changes
                 width: Theme.target; height: width
                 Rectangle {
                     anchors.centerIn: parent; width: 24; height: 24; radius: 12; border.color: Theme.outline

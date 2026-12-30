@@ -33,6 +33,8 @@ class QuickWords final : public QObject
     Q_PROPERTY(bool on READ isOn NOTIFY onChanged)
     /// Only words: a box with something that can't be shown while it is changed, like a table
     Q_PROPERTY(bool plain READ isPlain NOTIFY onChanged)
+    /// A note in its card: it has only the looks that Markdown can keep.
+    Q_PROPERTY(bool note READ isNote NOTIFY onChanged)
     /// `bold`, `italic`, `underline`, `strike`, `link`, `heading` (0 to 6), `list` ("", "points",
     /// "numbers", "boxes"), `align` ("left", "center", "right"), `font` ("": the system's),
     /// `size`, `color`, `background` ("": none), `marked` (something is), `formula` (one is
@@ -40,6 +42,8 @@ class QuickWords final : public QObject
     Q_PROPERTY(QVariantMap look READ typingLook NOTIFY lookChanged)
     /// The box, in the window
     Q_PROPERTY(QRectF box READ box NOTIFY moved)
+    /// The cursor, in the window
+    Q_PROPERTY(QRectF caret READ caret NOTIFY moved)
     /// Between these two the line one writes in can be seen, in the window.
     Q_PROPERTY(qreal upper READ upper WRITE setUpper NOTIFY roomChanged)
     Q_PROPERTY(qreal lower READ lower WRITE setLower NOTIFY roomChanged)
@@ -54,8 +58,10 @@ public:
 
     bool isOn() const { return !m_editor.isNull(); }
     bool isPlain() const;
+    bool isNote() const;
     QVariantMap typingLook() const { return lookOf(QStringLiteral("typing")); }
     QRectF box() const;
+    QRectF caret() const;
     qreal upper() const { return m_upper; }
     void setUpper(qreal y);
     qreal lower() const { return m_lower; }

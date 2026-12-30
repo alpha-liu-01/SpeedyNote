@@ -2581,33 +2581,14 @@ void ObjectSelectController::deleteSelectedObjects()
         }
     }
     
-    // Phase M.2: Cascade delete markdown notes linked to LinkObjects
-    int noteCount = 0;
+    // The notes go with the links they belong to. Afterwards: undoing brings them back,
+    // so what is in them is read when the link is taken away.
+    QStringList notes;
     for (InsertedObject* obj : regularObjects) {
-        if (LinkObject* link = dynamic_cast<LinkObject*>(obj)) {
-            for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-                if (link->linkSlots[i].type == LinkSlot::Type::Markdown) {
-                    noteCount++;
-                }
-            }
-        }
-    }
-    
-    if (noteCount > 0) {
-        #ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "deleteSelectedObjects: Cascade deleting" << noteCount << "markdown note(s)";
-        #endif
-    }
-    
-    // Delete markdown note files before removing LinkObjects
-    for (InsertedObject* obj : regularObjects) {
-        if (LinkObject* link = dynamic_cast<LinkObject*>(obj)) {
-            for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-                if (link->linkSlots[i].type == LinkSlot::Type::Markdown) {
-                    QString noteId = link->linkSlots[i].markdownNoteId;
-                    if (!noteId.isEmpty()) {
-                        document()->deleteNoteFile(noteId);
-                    }
+        if (const auto* link = dynamic_cast<LinkObject*>(obj)) {
+            for (const LinkSlot& slot : link->linkSlots) {
+                if (slot.type == LinkSlot::Type::Markdown && !slot.markdownNoteId.isEmpty()) {
+                    notes.append(slot.markdownNoteId);
                 }
             }
         }
@@ -2666,6 +2647,10 @@ void ObjectSelectController::deleteSelectedObjects()
         }
     }
     
+    
+    for (const QString& note : std::as_const(notes)) {
+        document()->deleteNoteFile(note);
+    }
     
     // Clear selection (objects are now deleted, pointers are invalid)
     m_selectedObjects.clear();
@@ -3633,6 +3618,14 @@ void ObjectSelectController::pushObjectDeleteUndo(InsertedObject* obj, int pageI
         }
     } else {
         action.objectData = obj->toJson();
+    }
+    if (const auto* link = dynamic_cast<LinkObject*>(obj); link && document()) {
+        for (const LinkSlot& slot : link->linkSlots) {
+            const QByteArray data = slot.type == LinkSlot::Type::Markdown ? document()->noteData(slot.markdownNoteId) : QByteArray();
+            if (!data.isNull()) {
+                action.notes.append({slot.markdownNoteId, data, {}});
+            }
+        }
     }
     action.objectId = obj->id;
     if (document() && document()->isEdgeless()) {

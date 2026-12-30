@@ -222,6 +222,11 @@ void Search::setNow(int page, int match, const QVector<PdfSearchMatch>& onPage)
     const auto it = std::find_if(onPage.begin(), onPage.end(),
                                  [match](const PdfSearchMatch& other) { return other.matchIndex == match; });
     m_view->setSearchMatches(onPage, it == onPage.end() ? -1 : int(it - onPage.begin()), page);
+    if (it != onPage.end() && it->source == PdfSearchMatch::Note) {
+        emit noteFound(page, it->boundingRect);
+    } else if (it != onPage.end() && it->source == PdfSearchMatch::NoteTile) {
+        emit noteFound(page, it->boundingRect.translated(QPointF(it->tileX, it->tileY) * Document::EDGELESS_TILE_SIZE));
+    }
     emit counted();
     emit marksChanged();
 }

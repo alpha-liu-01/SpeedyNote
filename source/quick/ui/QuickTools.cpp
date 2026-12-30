@@ -4,6 +4,7 @@
 
 #include "QuickTools.h"
 
+#include "../../app/Actions.h"
 #include "../../app/AppState.h"
 #include "../../app/Settings.h"
 
@@ -31,7 +32,7 @@ constexpr Named kTools[] = {
 };
 
 // What can be in the tray, in the usual order
-constexpr const char* kTray[] = {"pen", "marker", "highlighter", "eraser", "lasso", "hand", "laser", "text", "image"};
+constexpr const char* kTray[] = {"pen", "marker", "highlighter", "eraser", "lasso", "hand", "laser", "text", "note", "image"};
 
 ToolType toolOf(Kit kit) { return kit == Kit::Marker ? ToolType::Marker : ToolType::Pen; }
 QString nameOf(Kit kit) { return kit == Kit::Marker ? QStringLiteral("marker") : QStringLiteral("pen"); }
@@ -208,6 +209,10 @@ void QuickTools::pick(const QString& tool)
     }
     if (tool == QLatin1String("image")) {
         view->insertPicture();  // one, and the tool in hand stays
+        return;
+    }
+    if (tool == QLatin1String("note")) {
+        Actions::instance().run(QStringLiteral("annotation.note"));  // asks where
         return;
     }
     m_back.reset();

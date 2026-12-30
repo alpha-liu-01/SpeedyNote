@@ -594,9 +594,13 @@ public:
     bool takeAsset(const QString& file, const QString& source,
                    const std::optional<QByteArray>& data = {});
     
-    /// Writes a linked note into the notebook. False if there is no folder for it yet,
-    /// or it can't be written.
+    /// Writes a linked note into the notebook. False if it can't be written. Without a
+    /// folder for it yet, it is kept in memory until the notebook is saved.
     bool saveNote(const MarkdownNote& note);
+    /// All of its file. Null if there is none.
+    QByteArray noteData(const QString& noteId) const;
+    /// Invalid if there is none.
+    MarkdownNote note(const QString& noteId) const;
     
     /**
      * @brief Delete a markdown note file from the notes directory.
@@ -617,6 +621,9 @@ public:
 
     /// Every link with at least one markdown note, by page or tile.
     QVector<LinkOutlineEntry> enumerateLinkOutline() const;
+
+    /// Whether a card is pinned beside any page.
+    bool hasPinnedCards() const;
 
     /// For the scroll bar: the topmost link of each page that has any the user put
     /// something into. Empty for edgeless notebooks.
@@ -767,8 +774,9 @@ public:
     /**
      * @brief Mark a tile as dirty (modified since last save).
      * @param coord Tile coordinate.
+     * @param onlyInk Strokes were added or removed, and nothing else.
      */
-    void markTileDirty(TileCoord coord);
+    void markTileDirty(TileCoord coord, bool onlyInk = false);
     
     /**
      * @brief Check if a tile is dirty.
@@ -1802,8 +1810,9 @@ public:
     /**
      * @brief Mark a page as dirty (modified since last save).
      * @param index 0-based page index.
+     * @param onlyInk Strokes were added or removed, and nothing else.
      */
-    void markPageDirty(int index);
+    void markPageDirty(int index, bool onlyInk = false);
     
     /**
      * @brief Check if a page is dirty.
@@ -2268,7 +2277,7 @@ private:
         modified = true;
         lastModified = QDateTime::currentDateTime();
     }
-    void noteTileChanged(TileCoord coord);
+    void noteTileChanged(TileCoord coord, bool onlyInk = false);
     /// After the list of pages was changed, from this one on.
     void notePageListChanged(int firstChanged)
     {

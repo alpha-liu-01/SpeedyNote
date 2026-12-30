@@ -31,17 +31,15 @@ The right sidebar shows Markdown notes as a tree: page, annotation, note. **It i
 removed:** reading there is awkward, above all on 4:3 tablets and upright, where it takes the
 width that the page needs.
 
-**A proposal to discuss, not a decision:**
+**Decided, and built for beta1:**
 - **A note opens where it belongs:** tap a highlight or a note icon, and a card appears next to
-  it. It can be moved, and pinned to stay open while you write. On a phone it is a bottom sheet.
+  it. Pinned, it stays beside the page while you write. On a phone it is a bottom sheet.
 - **An annotation has a list of things attached to it**, instead of three slots: notes, links,
   places in the notebook. With one of them, a tap opens it directly.
-- **Finding notes** happens in one overview for the notebook, together with the outline and
-  search, not in a sidebar of its own.
+- **Notes are found** by the search of the notebook, not in a sidebar of their own.
 
-**This can wait for the mockups.** The three slots are part of the file format, but what replaces
-them can be a new object type, added at any time after
-[format v4](06_SYNC.md#2-phase-s1-a-sync-safe-bundle-format-v4).
+The list lies where the three slots were ([FORMAT_V4.md](../FORMAT_V4.md)), so notebooks of 1.x stay as
+they are.
 
 ## 3. Around the canvas
 
