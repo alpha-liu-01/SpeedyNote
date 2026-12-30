@@ -2651,7 +2651,7 @@ void ObjectSelectController::deleteSelectedObjects()
     for (const QString& note : std::as_const(notes)) {
         document()->deleteNoteFile(note);
     }
-    
+
     // Clear selection (objects are now deleted, pointers are invalid)
     m_selectedObjects.clear();
     m_hoveredObject = nullptr;

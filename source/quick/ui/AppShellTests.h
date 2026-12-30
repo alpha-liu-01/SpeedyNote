@@ -11,6 +11,8 @@
 #include "../../core/AutoSave.h"
 #include "../../core/BundleSave.h"
 
+#include <QElapsedTimer>
+
 class AppShellTests {
     using Q = QuickHostTests;
     using Stage = AppWindowTests::Stage;
@@ -57,6 +59,7 @@ public:
             part("upgrade", [&] { upgrade(folder); });
             part("choosing", [&] { choosing(folder); });
             part("tabbing", [&] { tabbing(folder); });
+            part("leaving", [&] { leaving(folder); });
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 if (!before.contains(book.bundlePath)) {
                     NotebookLibrary::instance()->removeFromRecent(book.bundlePath);
@@ -704,11 +707,35 @@ private:
         } else {
             printf("       (the disk is too fast to see the copy being made)\n");
         }
-        for (int i = 0; i < 100 && !closed; ++i) {
+        QElapsedTimer copying;
+        copying.start();
+        while (!closed && copying.elapsed() < 90000) {  // 900 MB, on whatever disk
             Q::pump(100);
         }
+        printf("       (copied in %.1f s)\n", double(copying.elapsed()) / 1000.0);
         check(closed && stage.app.tabs().isEmpty(), "and closes when the copy is there");
         check(!stage.app.talk().isOpen(), "nothing is left to say");
+    }
+
+    /// Whatever is left when the engine is gone crashes later, when the program ends
+    static void leaving(const QTemporaryDir& folder)
+    {
+        QList<QPointer<QQuickItem>> all;
+        {
+            Stage stage({1200, 800});
+            book(stage, folder, QStringLiteral("Leaving"));
+            Q::pump(400);
+            const std::function<void(QQuickItem*)> add = [&](QQuickItem* item) {
+                all += item;
+                for (QQuickItem* child : item->childItems()) {
+                    add(child);
+                }
+            };
+            add(stage.app.root());
+        }
+        const auto left = std::count_if(all.cbegin(), all.cend(), [](const QPointer<QQuickItem>& item) { return !item.isNull(); });
+        printf("       (%lld of %lld items left)\n", (long long)left, (long long)all.size());
+        check(all.size() > 50 && left == 0, "nothing of the window outlives it");
     }
 
     static void choosing(const QTemporaryDir& folder)

@@ -8,7 +8,6 @@ Column {
     property var card: ({})
     property bool live: false           // it can be changed here
     property int adding: -1             // a new note is written there
-    property bool boxes: true           // behind links and places
     property int letters: Theme.normal
     property color ink: Theme.text
     readonly property var things: card.things || []
@@ -52,9 +51,9 @@ Column {
             Rectangle {
                 visible: !line.isNote
                 width: Math.min(name.x + name.implicitWidth + 14, note.width); height: 36; anchors.verticalCenter: parent.verticalCenter
-                radius: Theme.chipRadius; color: list.boxes ? Theme.sunken : "transparent"
-                Icon { id: sign; x: list.boxes ? 10 : 0; anchors.verticalCenter: parent.verticalCenter; size: 18; name: line.thing.kind === "place" ? "paper" : line.thing.kind === "link" ? "link" : "info"; color: name.color }
-                Label { id: name; x: sign.x + 26; width: Math.min(implicitWidth, note.width - x - (list.boxes ? 14 : 0)); anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; size: list.of === "" ? Theme.normal : list.letters
+                radius: Theme.chipRadius; color: Theme.sunken
+                Icon { id: sign; x: 10; anchors.verticalCenter: parent.verticalCenter; size: 18; name: line.thing.kind === "place" ? "paper" : line.thing.kind === "link" ? "link" : "info"; color: name.color }
+                Label { id: name; x: sign.x + 26; width: Math.min(implicitWidth, note.width - x - 14); anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; size: list.of === "" ? Theme.normal : list.letters
                     text: line.thing.kind === "note" ? qsTr("The file of this note is missing") : line.thing.text || ""; color: line.thing.gone || line.thing.kind === "other" ? Theme.dim : Theme.accentText }
             }
             Reach { width: note.width; anchors.fill: undefined; height: parent.height; visible: !line.writes; corner: 6

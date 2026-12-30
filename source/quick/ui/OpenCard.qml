@@ -9,7 +9,6 @@ Item {
     property real rightLimit: 0
     property Item area                  // of the canvas
     readonly property bool docked: Form.narrow
-    readonly property bool bare: Cards.look === "B"
     readonly property real floor: Words.on ? Words.lower : height - Form.insetBottom - Form.keyboard
     readonly property rect box: Qt.rect(body.x, body.y, body.width, body.height)
     property var card: Cards.card       // stays while it fades
@@ -84,8 +83,6 @@ Item {
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Annotation")
 
-        // Without a head: a bar in the colour of the mark
-        Rectangle { visible: root.bare; x: 0; y: 14; width: 4; height: body.tall - 28; radius: 2; color: root.card.color || "transparent" }
         Item {                          // pulled down it closes, on a phone
             objectName: "cardHead"
             width: parent.width; height: scroll.y
@@ -99,7 +96,6 @@ Item {
         readonly property int lead: root.docked ? 12 : 0
         Item {
             id: head
-            visible: !root.bare
             y: body.lead; width: parent.width; height: 48
             Rectangle { visible: root.card.marked === true; x: 16; width: 12; height: 12; radius: 6; anchors.verticalCenter: parent.verticalCenter; color: root.card.color || "transparent"; border { width: 1; color: "#30000000" } }
             Label {
@@ -113,23 +109,22 @@ Item {
         component Closing: IconButton { objectName: "closeCard"; size: 44; icon: "close"; says: qsTr("Close"); onClicked: Cards.close() }
         Row {
             id: buttons
-            anchors { right: parent.right; rightMargin: root.bare ? 6 : 4 } y: root.bare ? foot.y + 2 : body.lead + 2; z: 1
+            anchors { right: parent.right; rightMargin: 4 } y: body.lead + 2; z: 1
             Pinning {} More {} Closing {}
         }
         Flickable {
             id: scroll
-            x: 16; y: root.bare ? body.lead + 14 : body.lead + 48
+            x: 16; y: body.lead + 48
             width: parent.width - 32; height: Math.max(0, body.tall - y - foot.height - 12)
             contentHeight: inside.height; clip: true
             interactive: contentHeight > height + 1; boundsBehavior: Flickable.StopAtBounds
             Column {
                 id: inside
                 width: parent.width; spacing: 8
-                Label { visible: root.bare && root.card.words !== ""; width: parent.width; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText; text: root.card.words || ""; color: Theme.dim; size: Theme.small }
                 CardThings {
                     id: list
                     width: parent.width
-                    card: root.card; live: true; adding: root.adding; boxes: !root.bare
+                    card: root.card; live: true; adding: root.adding
                     onAsked: (index, at) => root.ask("thing", index, at)
                 }
             }
@@ -137,11 +132,11 @@ Item {
         Item {
             id: foot
             y: body.tall - height - 6
-            width: parent.width; height: root.bare ? 48 : root.changes ? 46 : 0
+            width: parent.width; height: root.changes ? 46 : 0
             Item {
                 id: attach
                 objectName: "attach"
-                visible: !root.bare && root.changes
+                visible: root.changes
                 x: 12; width: chip.width + 8; height: 44; anchors.verticalCenter: parent.verticalCenter
                 function go() { root.ask("add", -1, attach) }
                 Rectangle {
@@ -153,12 +148,6 @@ Item {
                 }
                 Reach { says: qsTr("Attach"); onPressed: attach.go() }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: attach.go() }
-            }
-            Row {
-                visible: root.bare && root.changes; x: 6; y: 2
-                IconButton { objectName: "addNote"; size: 44; icon: "note"; tint: Theme.dim; says: qsTr("Add a note"); onClicked: root.writeNew(root.things.length) }
-                IconButton { objectName: "addLink"; size: 44; icon: "link"; tint: Theme.dim; says: qsTr("Add a link"); onClicked: Cards.addLink() }
-                IconButton { objectName: "addPlace"; size: 44; icon: "paper"; tint: Theme.dim; says: qsTr("Add a place in this notebook"); onClicked: Cards.addPlace() }
             }
         }
     }
@@ -185,7 +174,6 @@ Item {
                 if (alone && root.things[0].title) all.push({ icon: "text-style", text: qsTr("Title of the note"), key: "change" })
             }
             if (root.card.words) all.push({ icon: "copy", text: root.card.marked && !root.card.named ? qsTr("Copy the marked words") : qsTr("Copy the heading"), key: "copy" })
-            all.push({ icon: "look", text: root.bare ? qsTr("The other look (A)") : qsTr("The other look (B)"), key: "look" })
             if (root.changes) {
                 all.push({ text: "" })
                 if (alone && root.card.marked) all.push({ icon: "close", text: qsTr("Delete only the note"), key: "remove" })
@@ -205,7 +193,6 @@ Item {
             else if (key === "copy") Cards.copyWords()
             else if (key === "select") Cards.select()
             else if (key === "erase") Cards.erase()
-            else if (key === "look") Cards.look = root.bare ? "A" : "B"
         }
     }
 }

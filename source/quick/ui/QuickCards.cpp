@@ -105,14 +105,6 @@ DocumentViewport* QuickCards::view() const { return m_canvas ? &m_canvas->viewpo
 DocumentSession* QuickCards::session() const { return m_session; }
 Document* QuickCards::notebook() const { return m_session ? m_session->document() : nullptr; }
 
-QString QuickCards::look() const { return Settings::get(Option::cardLook); }
-void QuickCards::setLook(const QString& look)
-{
-    Settings::set(Option::cardLook, look);
-    m_heights.clear();
-    emit lookChanged();
-}
-
 qreal QuickCards::cardWidth() { return kCardWidth; }
 
 // ============================================================================

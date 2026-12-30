@@ -10,9 +10,8 @@ Item {
     property Item onPage: Cards.canvas  // see QuickInput
     readonly property var card: modelData.card
     readonly property bool folded: modelData.folded === true
-    readonly property bool bare: Cards.look === "B"
     readonly property int highest: 340
-    readonly property real whole: things.y + things.height + (bare ? 4 : 10)
+    readonly property real whole: things.y + things.height + 10
     readonly property string about: card.words || (card.things.length > 0 ? card.things[0].text : "")
     property real dx: 0                 // while it is dragged, on a canvas without edges
     property real dy: 0
@@ -25,17 +24,16 @@ Item {
     Component.onCompleted: tell()
     function tapAt(p) { const at = mapToItem(area, 0, 0), to = mapToItem(area, width, height); Cards.openPinned(modelData.id, Qt.rect(at.x, at.y, to.x - at.x, to.y - at.y)) }
 
-    Rectangle { visible: !pin.bare; anchors.fill: parent; radius: Math.min(12, Theme.radius); color: Theme.surface; border { width: 1; color: Theme.outline } }
-    Rectangle { visible: pin.bare; width: 3; height: parent.height; radius: 1.5; color: pin.card.color }
+    Rectangle { anchors.fill: parent; radius: Math.min(12, Theme.radius); color: Theme.surface; border { width: 1; color: Theme.outline } }
     TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: pin.tapAt(Qt.point(0, 0)) }
     Reach { says: qsTr("Pinned: %1").arg(pin.about); corner: Theme.radius; onPressed: pin.tapAt(Qt.point(0, 0)) }
-    Rectangle { visible: !pin.bare && head.visible; x: 12; y: head.y + (head.height - height) / 2; width: 9; height: 9; radius: 4.5; color: pin.card.color; border { width: 1; color: "#30000000" } }
+    Rectangle { visible: head.visible; x: 12; y: head.y + (head.height - height) / 2; width: 9; height: 9; radius: 4.5; color: pin.card.color; border { width: 1; color: "#30000000" } }
     Label {
         id: head
         visible: pin.folded || pin.card.words !== ""
-        x: pin.bare ? 12 : 28; y: pin.folded ? (38 - height) / 2 : pin.bare ? 0 : 9; width: pin.width - x - 12
+        x: 28; y: pin.folded ? (38 - height) / 2 : 9; width: pin.width - x - 12
         elide: Text.ElideRight; maximumLineCount: 1; textFormat: Text.PlainText
-        text: pin.folded ? pin.about : pin.card.words; size: 12; weight: pin.bare ? Font.Normal : Theme.strong; color: pin.folded ? Theme.text : Theme.dim
+        text: pin.folded ? pin.about : pin.card.words; size: 12; weight: Theme.strong; color: pin.folded ? Theme.text : Theme.dim
     }
     Item {
         visible: !pin.folded
@@ -43,20 +41,20 @@ Item {
         Loader {
             id: things
             active: !pin.folded || pin.modelData.measured
-            x: 12; y: head.visible ? head.y + head.height + 4 : pin.bare ? 0 : 8; width: pin.width - (pin.bare ? 12 : 24)
+            x: 12; y: head.visible ? head.y + head.height + 4 : 8; width: pin.width - 24
             onLoaded: pin.tell()
-            sourceComponent: CardThings { of: pin.modelData.id; card: pin.card; boxes: !pin.bare; letters: 13; onOpened: pin.tapAt(Qt.point(0, 0)) }
+            sourceComponent: CardThings { of: pin.modelData.id; card: pin.card; letters: 13; onOpened: pin.tapAt(Qt.point(0, 0)) }
         }
         Rectangle {                     // there is more
             visible: parent.clip; width: parent.width - 2; x: 1; height: 28; y: parent.height - height
-            gradient: Gradient { GradientStop { position: 0; color: "transparent" } GradientStop { position: 1; color: pin.bare ? Theme.around : Theme.surface } }
+            gradient: Gradient { GradientStop { position: 0; color: "transparent" } GradientStop { position: 1; color: Theme.surface } }
         }
     }
     Item {                              // where fingers move the card, and not the page
         property bool grip: true
         objectName: "grip"
         visible: !App.paged && !App.readOnly
-        width: pin.bare ? 26 : pin.width; height: pin.bare ? pin.height : 32; x: pin.bare ? -12 : 0
+        width: pin.width; height: 32
         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: pin.tapAt(Qt.point(0, 0)) }
         DragHandler {
             property point last

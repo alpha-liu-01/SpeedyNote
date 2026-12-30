@@ -355,6 +355,8 @@ AppWindow::~AppWindow()
         m_oldCopy->progress.cancel = true;
     }
     delete m_root;
+    // What Loaders held is only marked for that. Without the engine it would crash, and with it the program at its end
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 bool AppWindow::start()

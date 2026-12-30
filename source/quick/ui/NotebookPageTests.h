@@ -3226,7 +3226,7 @@ private:
         QCoreApplication::removeTranslator(&other);
     }
 
-    /// The card of an annotation in both looks, with one thing and with several, and cards beside the page
+    /// The card of an annotation, with one thing and with several, and cards beside the page
     static void cardScenes(Stage& stage, bool touch, const std::function<void(const char*)>& all)
     {
         open(stage, make(QStringLiteral("Cards"), 4));
@@ -3252,58 +3252,52 @@ private:
             stage.click(where, name);
             Q::pump(300);
         };
-        for (const char* look : {"A", "B"}) {
-            cards.setLook(QLatin1String(look));
-            const auto shoot = [&](const char* what) { all(qPrintable(QStringLiteral("cards-%1-%2").arg(QLatin1String(what), QLatin1String(look)))); };
-            cards.openAt(0, QRectF(334, 174, 10, 10));
-            Q::pump(400);
-            check(cards.isOpen(), "one thing");
-            shoot("one");
-            press("card", "cardMore");
-            shoot("menu");
-            press("card", "cardMore");
-            if (touch) {
-                stage.app.form().setKeyboard(int(stage.content()->height() * 0.38));
-            }
-            stage.click(stage.in("card", "noteText"));
-            Q::pump(400);
-            check(cards.writing() == 0, "one can write");
-            if (const QString out = qEnvironmentVariable("SN_TEST_PICTURES"); !out.isEmpty()) {
-                // Another style would end it
-                stage.grab().save(QStringLiteral("%1/%2x%3~cards-writing-%4~%5.png").arg(out).arg(stage.content()->width()).arg(stage.content()->height())
-                                      .arg(QLatin1String(look), qEnvironmentVariable("SN_TEST_WORDS")));
-            }
-            stage.app.form().setKeyboard(0);
-            cards.close();
-            Q::pump(300);
-            cards.openAt(0, QRectF(184, 334, 10, 10));
-            Q::pump(400);
-            shoot("several");
-            cards.close();
-            for (const QString& id : ids) {
-                Annotations::change(*stage.view()->session(), nullptr, {first.page, {0, 0}, id}, [](LinkObject& l) { l.pinned = true; });
-            }
-            stage.app.setSidebarOpen(false);
-            Q::pump(500);
-            const qreal zoom = stage.view()->zoomLevel();
-            stage.view()->setZoomLevel(qMin(zoom, stage.view()->width() / 1130.0));
-            Q::pump(400);
-            {
-                check(cards.pinned()->rowCount() == 3 || stage.app.form().isNarrow(), "three cards beside the page");
-            }
-            shoot("pinned");
-            cards.openAt(0, QRectF(184, 334, 10, 10));
-            Q::pump(400);
-            shoot("pinned-open");
-            cards.close();
-            for (const QString& id : ids) {
-                cards.unpin(id);
-            }
-            stage.view()->setZoomLevel(zoom);
-            stage.app.setSidebarOpen(true);
-            Q::pump(300);
+        const auto shoot = [&](const char* what) { all(qPrintable(QStringLiteral("cards-") + QLatin1String(what))); };
+        cards.openAt(0, QRectF(334, 174, 10, 10));
+        Q::pump(400);
+        check(cards.isOpen(), "one thing");
+        shoot("one");
+        press("card", "cardMore");
+        shoot("menu");
+        press("card", "cardMore");
+        if (touch) {
+            stage.app.form().setKeyboard(int(stage.content()->height() * 0.38));
         }
-        cards.setLook(QStringLiteral("A"));
+        stage.click(stage.in("card", "noteText"));
+        Q::pump(400);
+        check(cards.writing() == 0, "one can write");
+        if (const QString out = qEnvironmentVariable("SN_TEST_PICTURES"); !out.isEmpty()) {
+            // Another style would end it
+            stage.grab().save(QStringLiteral("%1/%2x%3~cards-writing~%4.png").arg(out).arg(stage.content()->width()).arg(stage.content()->height())
+                                  .arg(qEnvironmentVariable("SN_TEST_WORDS")));
+        }
+        stage.app.form().setKeyboard(0);
+        cards.close();
+        Q::pump(300);
+        cards.openAt(0, QRectF(184, 334, 10, 10));
+        Q::pump(400);
+        shoot("several");
+        cards.close();
+        for (const QString& id : ids) {
+            Annotations::change(*stage.view()->session(), nullptr, {first.page, {0, 0}, id}, [](LinkObject& l) { l.pinned = true; });
+        }
+        stage.app.setSidebarOpen(false);
+        Q::pump(500);
+        const qreal zoom = stage.view()->zoomLevel();
+        stage.view()->setZoomLevel(qMin(zoom, stage.view()->width() / 1130.0));
+        Q::pump(400);
+        check(cards.pinned()->rowCount() == 3 || stage.app.form().isNarrow(), "three cards beside the page");
+        shoot("pinned");
+        cards.openAt(0, QRectF(184, 334, 10, 10));
+        Q::pump(400);
+        shoot("pinned-open");
+        cards.close();
+        for (const QString& id : ids) {
+            cards.unpin(id);
+        }
+        stage.view()->setZoomLevel(zoom);
+        stage.app.setSidebarOpen(true);
+        Q::pump(300);
         cards.newNote();
         Q::pump(200);
         all("cards-where");

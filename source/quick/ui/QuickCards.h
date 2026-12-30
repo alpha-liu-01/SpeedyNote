@@ -77,9 +77,6 @@ class QuickCards final : public QObject
     /// A place one has come to. Empty after a moment
     Q_PROPERTY(QRectF arrived READ arrived NOTIFY moved)
 
-    /// "A" or "B": two looks, until one is chosen
-    Q_PROPERTY(QString look READ look WRITE setLook NOTIFY lookChanged)
-
 public:
     // Each of `things`: `index` (in the list), `kind` ("note", "link", "place", "other"),
     // `text` (Markdown; or what a link or place says), `address` (of a link), `gone`
@@ -104,8 +101,6 @@ public:
     QString wanted() const { return m_wanted; }
     bool canGoBack() const { return !m_back.isEmpty(); }
     QRectF arrived() const;
-    QString look() const;
-    void setLook(const QString& look);
 
     // ===== Opening =====
 
@@ -162,7 +157,6 @@ signals:
     void writingChanged();
     void wantedChanged();
     void backChanged();
-    void lookChanged();
     /// Once per frame at most
     void moved();
     /// The user wants to write a note into the card that has just opened.
