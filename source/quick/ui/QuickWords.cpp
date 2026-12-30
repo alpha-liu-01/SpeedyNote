@@ -160,7 +160,7 @@ void QuickWords::write(const QString& latex)
 void QuickWords::nextPlace()
 {
     if (m_editor) {
-        m_editor->nextPlace();
+        m_editor->goToPlace();
     }
 }
 
@@ -350,6 +350,7 @@ QVariantMap QuickWords::lookOf(const QString& of) const
         map.insert(QStringLiteral("formula"), m_editor->inFormula());
         map.insert(QStringLiteral("latex"), m_editor->latex());
         map.insert(QStringLiteral("own"), m_editor->isFormulaOwn());
+        map.insert(QStringLiteral("place"), m_editor->hasPlace());
         return map;
     }
     if (of == QLatin1String("box")) {
@@ -365,9 +366,11 @@ QVariantMap QuickWords::lookOf(const QString& of) const
     }
     TextBase base;
     base.font = Settings::get(Option::textFont);
-    base.size = Settings::get(Option::textSize);
+    base.size = view() ? view()->newTextSize() : Settings::get(Option::textSize);
     base.color = QColor(Settings::get(Option::textColor));
-    return mapOf({}, {}, base);
+    QVariantMap map = mapOf({}, {}, base);
+    map.insert(QStringLiteral("lines"), Settings::get(Option::textOnLines));
+    return map;
 }
 
 void QuickWords::change(const QString& of, const QString& what, const QVariant& value)
@@ -439,6 +442,9 @@ void QuickWords::change(const QString& of, const QString& what, const QVariant& 
         Settings::set(Option::textFont, text);
     } else if (is("size")) {
         Settings::set(Option::textSize, value.toDouble());
+    } else if (is("lines")) {
+        Settings::set(Option::textOnLines, value.toBool());
+        Settings::remove(Option::textSize);  // the one that fits
     } else if (is("color")) {
         Settings::set(Option::textColor, text);
     }

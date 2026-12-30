@@ -37,5 +37,6 @@ Column {
         }
         Label { id: number; width: 34; horizontalAlignment: Text.AlignRight; anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: Math.round((letters.look.size || 16) * 10) / 10; color: Theme.dim }
     }
+    Switch { objectName: "onLines"; visible: letters.of === "new"; width: parent.width; label: qsTr("On the lines of the paper"); on: letters.look.lines === true; onTurned: on => Words.change("new", "lines", on) }
     LetterColors { width: parent.width; of: letters.of; look: letters.look }
 }

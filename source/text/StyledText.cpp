@@ -18,12 +18,14 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFrame>
+#include <QTextLayout>
 #include <QTextList>
 #include <QTextObjectInterface>
 #include <QTextOption>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 
 namespace {
 
@@ -38,6 +40,7 @@ enum Property {
     kLatex,          ///< Of a formula ...
     kFormula,        ///< ... which kind, also while it is text
     kFormulaSize,    ///< ... for letters of how many pixels
+    kFontOfBox,      ///< ... and that its font is only that of the box
     kOpen,           ///< Number of a formula that is text
     kHeading = QTextFormat::HeadingLevel,
     kOwnAlign = QTextFormat::UserProperty + 0x5321,
@@ -414,6 +417,7 @@ QTextCharFormat formulaFormat(const TextPiece& piece, int heading, const TextBas
     f.setProperty(QTextFormat::FontPixelSize, qMax(1, qRound(size)));
     if (piece.font.isEmpty() && !base.font.isEmpty()) {
         f.setProperty(QTextFormat::FontFamilies, QStringList(base.font));
+        f.setProperty(kFontOfBox, true);
     }
     f.setObjectType(kFormulaObject);
     f.setProperty(kLatex, piece.text);
@@ -685,7 +689,7 @@ TextPiece StyledText::look(const QTextCharFormat& f)
     p.other = f.property(kOther).toJsonObject();
     p.italic = f.fontItalic();
     p.strike = f.fontStrikeOut();
-    p.font = f.fontFamilies().toStringList().value(0);
+    p.font = f.property(kFontOfBox).toBool() ? QString() : f.fontFamilies().toStringList().value(0);
     if (f.hasProperty(QTextFormat::BackgroundBrush)) {
         p.background = f.background().color();
     }
@@ -951,6 +955,140 @@ QTextCharFormat emptyFormat(const TextParagraph& p, const TextBase& base)
 
 } // namespace
 
+// ----- On the lines of the paper -----
+// Qt knows one line height for a whole paragraph. With a fixed one the base line is always at
+// 4/5 of it, whatever the letters are, and a paragraph may begin anywhere, also higher than the
+// end of the one before. So a paragraph has lines of k times the paper's, and begins where
+// its base lines come to lie on the paper's.
+
+namespace {
+
+constexpr qreal kBase = 0.8;          ///< Where Qt puts the base line in a line of fixed height
+constexpr qreal kAboveLine = 0.5;     ///< The paper's line isn't covered: half of its width
+constexpr qreal kBelowBase = 0.3;     ///< Room for what is below the last base line, in lines
+constexpr qreal kNoMargin = -100000;  ///< Of two margins Qt takes the larger one
+
+/// What a paragraph needs beside one line for each of its lines
+struct Extra {
+    int up = 0, down = 0;   ///< For each of them
+    int before = 0;         ///< Once
+    qreal middle = 0.0;     ///< Of a formula alone: its base line isn't on one, but this much below where it would be
+    /// Of its upper edge, from where its lines on the paper begin
+    qreal shift(qreal lines) const { return ((1 - kBase) * up - kBase * down) * lines + middle; }
+};
+
+Extra extraOf(const QTextBlock& block, const TextBase& base, qreal room)
+{
+    Extra extra;
+    const auto more = [](qreal lines) { return qBound(0, int(std::ceil(lines - 0.02)), 50); };
+    const auto letters = [&](const QTextCharFormat& f) {
+        const qreal size = f.hasProperty(QTextFormat::FontPixelSize) ? f.intProperty(QTextFormat::FontPixelSize) : base.size;
+        extra.up = qMax(extra.up, more(size / base.lines - 1.0));
+    };
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextCharFormat f = it.fragment().charFormat();
+        if (!StyledText::isFormula(f)) {
+            letters(f);
+            continue;
+        }
+        const FormulasInText::Measures m = FormulasInText::measure(f, room);
+        extra.up = qMax(extra.up, more(m.formula->height() * m.size * m.scale / base.lines - 0.85));
+        extra.down = qMax(extra.down, more(m.formula->depth() * m.size * m.scale / base.lines - 0.42));
+    }
+    if (block.length() <= 1) {
+        letters(block.charFormat());
+    }
+    // (an empty block has no first piece: asking for its format isn't allowed)
+    if (const QTextCharFormat f = block.length() == 2 ? block.begin().fragment().charFormat() : QTextCharFormat(); StyledText::isFormula(f)) {
+        // In the middle between what may be of the words above and below it, if it needs that room
+        const FormulasInText::Measures m = FormulasInText::measure(f, room);
+        const qreal up = m.formula->height() * m.size * m.scale, down = m.formula->depth() * m.size * m.scale;
+        if (extra.up + extra.down > 0 || up + down > 0.95 * base.lines) {
+            const qreal line = base.lines, before = 0.25 * base.size - (1 - kBase) * line;
+            const qreal after = (1 + more(base.size / line - 1.0) - (1 - kBase)) * line - 0.88 * base.size;
+            extra.up = qMax(1, more((up + down + 0.12 * base.size + before - after) / line)) - 1;
+            extra.down = 0;
+            const qreal wanted = (before + (extra.up + 1) * line + after + up - down) / 2.0;
+            extra.middle = wanted - (extra.up + 1 - (1 - kBase)) * line;
+        }
+    }
+    const int heading = StyledText::heading(block);
+    const QTextBlock above = block.previous();
+    extra.before = heading >= 1 && heading <= 3 && above.isValid() && above.length() > 1 ? 1 : 0;
+    return extra;
+}
+
+struct Ends {
+    Extra first, last;
+};
+
+Ends setLineHeights(QTextDocument& document, const TextBase& base)
+{
+    Ends ends;
+    QTextCursor cursor(&document);
+    cursor.beginEditBlock();
+    Extra above;
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const Extra extra = extraOf(block, base, document.textWidth());
+        const bool first = block == document.begin();
+        ends.last = extra;
+        if (first) {
+            ends.first = extra;
+        }
+        const qreal height = (1 + extra.up + extra.down) * base.lines;
+        const qreal margin = first ? 0.0 : extra.before * base.lines + extra.shift(base.lines) - above.shift(base.lines);
+        above = extra;
+        QTextBlockFormat f = block.blockFormat();
+        if (f.lineHeightType() != QTextBlockFormat::FixedHeight || f.lineHeight() != height || f.topMargin() != margin
+            || f.bottomMargin() != kNoMargin) {
+            f.setLineHeight(height, QTextBlockFormat::FixedHeight);
+            f.setTopMargin(margin);
+            f.setBottomMargin(kNoMargin);
+            cursor.setPosition(block.position());
+            cursor.setBlockFormat(f);
+        }
+    }
+    cursor.endEditBlock();
+    return ends;
+}
+
+} // namespace
+
+StyledText::OnLines StyledText::putOnLines(QTextDocument& document, const TextBase& base)
+{
+    const Ends ends = setLineHeights(document, base);
+    const qreal height = document.documentLayout()->documentSize().height();
+    straighten(document);
+    const qreal first = ends.first.shift(base.lines), last = ends.last.shift(base.lines);
+    const int lines = qMax(1, qRound((height + first - last) / base.lines));
+    return {first + (1 - kBase) * base.lines - kAboveLine, std::ceil((lines + kBelowBase) * base.lines)};
+}
+
+void StyledText::straighten(const QTextDocument& document)
+{
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const QTextBlockFormat f = block.blockFormat();
+        if (f.lineHeightType() != QTextBlockFormat::FixedHeight) {
+            continue;
+        }
+        const QTextLayout* layout = block.layout();
+        for (int i = 0; i < layout->lineCount(); ++i) {
+            QTextLine line = layout->lineAt(i);
+            const qreal y = (i + kBase) * f.lineHeight() - line.ascent();
+            if (qAbs(y - line.y()) > 0.02) {
+                line.setPosition(QPointF(line.x(), y));
+            }
+        }
+    }
+}
+
+qreal StyledText::sizeForLines(qreal lines)
+{
+    // On fine squares two or more of them for a line
+    const qreal line = lines < 20.0 ? lines * std::ceil(20.0 / qMax(1.0, lines)) : lines;
+    return qBound(10.0, qreal(qRound(0.625 * line)), 30.0);
+}
+
 void StyledText::fill(QTextDocument& document, const TextBase& base) const
 {
     const bool undo = document.isUndoRedoEnabled();
@@ -991,6 +1129,9 @@ void StyledText::fill(QTextDocument& document, const TextBase& base) const
             }
         }
         insertPieces(cursor, p, base);
+    }
+    if (base.lines > 0.0) {
+        setLineHeights(document, base);
     }
     cursor.endEditBlock();
     document.setUndoRedoEnabled(undo);

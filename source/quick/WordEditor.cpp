@@ -142,7 +142,16 @@ protected:
             event->accept();
             return;
         }
-        m_editor->edit([&] { QQuickTextEdit::inputMethodEvent(event); },
+        // What is being composed looks as it will. Qt only knows the line below it.
+        QList<QInputMethodEvent::Attribute> looks = event->attributes();
+        if (!event->preeditString().isEmpty() && !m_editor->isPlain() && !m_editor->inFormula()) {
+            const QTextCharFormat look = StyledText::charFormat(m_editor->look(), StyledText::heading(doc()->findBlock(cursorPosition())),
+                                                                m_editor->base());
+            looks.prepend({QInputMethodEvent::TextFormat, 0, int(event->preeditString().size()), look});
+        }
+        QInputMethodEvent composed(event->preeditString(), looks);
+        composed.setCommitString(event->commitString(), event->replacementStart(), event->replacementLength());
+        m_editor->edit([&] { QQuickTextEdit::inputMethodEvent(&composed); event->setAccepted(composed.isAccepted()); },
                        !event->commitString().isEmpty() ? How::Write : event->replacementLength() > 0 ? How::Erase : How::Look);
     }
 
@@ -274,7 +283,8 @@ private:
     /// The part of the text that is in the window, with some around it.
     QRectF seen() const
     {
-        const QRectF all(0, 0, width(), qMax(height(), m_editor->height()) + 4);
+        const qreal out = m_editor->m_base.lines / 2;  // of large letters, above the first line
+        const QRectF all = QRectF(0, 0, width(), qMax(height(), m_editor->textHeight()) + 4).adjusted(0, -out, 0, out);
         const QRectF view = mapRectFromScene(QRectF(0, 0, window()->width(), window()->height()));
         const qreal more = 80.0 / qMax(0.01, m_editor->m_frame->scale());
         return all.adjusted(-more, 0, more, 0) & view.adjusted(-more, -more, more, more);
@@ -286,7 +296,7 @@ private:
         const qreal scale = m_editor->m_frame->scale() * dpr() * (turned ? kFiner : 1.0);
         const QRectF part = seen();
         // As the picture of a finished box: that begins one unit outside of it, on a whole pixel
-        const QPointF text = QPointF(1, 1) * (1.0 + m_editor->m_place.padding) * scale;
+        const QPointF text = QPointF(1.0 + m_editor->m_place.padding, 1.0 + m_editor->textTop()) * scale;
         const QRect px = QRectF(part.topLeft() * scale + text, part.size() * scale).toAlignedRect();
         if (px.isEmpty()) {
             delete m_image;
@@ -369,7 +379,12 @@ WordEditor::WordEditor(CanvasItem* canvas)
     });
     // Of a document as large as this one no other layout exists that says so
     connect(m_input->doc()->documentLayout(), &QAbstractTextDocumentLayout::update, m_picture,
-            [this] { m_picture->redraw(); });
+            [this] {
+                if (m_base.lines > 0.0) {
+                    StyledText::straighten(*m_input->doc());
+                }
+                m_picture->redraw();
+            });
 }
 
 WordEditor::~WordEditor()
@@ -399,6 +414,7 @@ void WordEditor::open(const StyledText& text, const TextBase& base, const Place&
     text.fill(*m_input->doc(), base);
     m_input->setFont(m_input->doc()->defaultFont());
     text.fill(*m_input->doc(), base);  // which the font of the item is in the way of
+    putOnLines();
     m_input->setCursorPosition(m_input->doc()->characterCount() - 1);
     --m_busy;
     put();
@@ -449,27 +465,28 @@ void WordEditor::put()
     const DocumentViewport::ShownView view{m_canvas->shownZoom(), m_canvas->shownPan()};
     const qreal turn = m_place.turn * M_PI / 180.0;
     const qreal c = std::cos(turn), s = std::sin(turn);
-    const auto out = [&](qreal by) { return QPointF(by * c - by * s, by * s + by * c); };
+    const auto out = [&](qreal x, qreal y) { return QPointF(x * c - y * s, x * s + y * c); };
     QPointF at = view.map(m_place.corner);
     if (m_place.turn == 0.0 && m_canvas->window()) {
         // The picture of a finished box begins on a whole pixel, one unit outside
         const qreal dpr = m_canvas->canvasDpr();
         const QPointF origin = m_canvas->mapToScene(QPointF());
-        const QPointF px = (origin + at - out(view.zoom)) * dpr;
-        at = QPointF(std::round(px.x()), std::round(px.y())) / dpr - origin + out(view.zoom);
+        const QPointF px = (origin + at - out(view.zoom, view.zoom)) * dpr;
+        at = QPointF(std::round(px.x()), std::round(px.y())) / dpr - origin + out(view.zoom, view.zoom);
     }
-    at += out(m_place.padding * view.zoom);
+    at += out(m_place.padding * view.zoom, textTop() * view.zoom);
     const bool zoomed = !qFuzzyCompare(m_frame->scale(), view.zoom);
     const bool elsewhere = zoomed || m_frame->position() != at || m_frame->rotation() != m_place.turn;
     m_frame->setPosition(at);
     m_frame->setScale(view.zoom);
     m_frame->setRotation(m_place.turn);
-    const QSizeF size(qMax(1.0, m_place.size.width() - 2 * m_place.padding), qMax(1.0, height()));
+    const QSizeF size(qMax(1.0, m_place.size.width() - 2 * m_place.padding), qMax(1.0, textHeight()));
     if (m_input->size() != size) {
         const bool wider = m_input->width() != size.width();
         m_input->setSize(size);
         if (wider) {
             StyledText::refit(*m_input->doc());
+            putOnLines();
         }
     }
     if (m_picture->size() != size) {
@@ -492,7 +509,21 @@ void WordEditor::settle()
 
 StyledText WordEditor::content() const { return StyledText::of(*m_input->doc()); }
 
-qreal WordEditor::height() const { return m_input->doc()->documentLayout()->documentSize().height(); }
+qreal WordEditor::textHeight() const { return m_input->doc()->documentLayout()->documentSize().height(); }
+
+qreal WordEditor::height() const
+{
+    return m_base.lines > 0.0 ? m_onLines.height : qCeil(textHeight() + 2.0 * m_place.padding);
+}
+
+void WordEditor::putOnLines()
+{
+    if (m_base.lines > 0.0) {
+        ++m_busy;
+        m_onLines = StyledText::putOnLines(*m_input->doc(), m_base);
+        --m_busy;
+    }
+}
 
 void WordEditor::takeFocus() { m_input->forceActiveFocus(Qt::OtherFocusReason); }
 bool WordEditor::hasFocus() const { return m_input->hasActiveFocus(); }
@@ -514,7 +545,7 @@ QRectF WordEditor::caret() const
 
 QRectF WordEditor::box() const
 {
-    return m_open ? m_input->mapRectToScene(QRectF(0, 0, m_input->width(), height())) : QRectF();
+    return m_open ? m_input->mapRectToScene(QRectF(0, 0, m_input->width(), textHeight())) : QRectF();
 }
 
 void WordEditor::tellAll()
@@ -586,6 +617,7 @@ void WordEditor::edit(const std::function<void()>& change, How how)
         return;  // it was Escape, or something like it
     }
     if (changed) {
+        putOnLines();
         onChanged();
         put();
     }
@@ -596,6 +628,7 @@ void WordEditor::tellChanged()
 {
     m_keptBefore = -1;
     m_run = How::Look;
+    putOnLines();
     onChanged();
     put();
     tellAll();
@@ -928,6 +961,7 @@ void WordEditor::takeBack()
     }
     m_typedFrom = m_typedTo = -1;
     m_keptBefore = -1;
+    putOnLines();
     m_runAt = m_input->cursorPosition();
     --m_busy;
     m_picture->redraw();
@@ -1303,6 +1337,40 @@ bool WordEditor::nextPlace(bool back)
         edit([&] { select(open.from + int(found) + 1, open.from + int(found) + 1); }, How::Look);
     }
     return true;
+}
+
+int WordEditor::placeAhead() const
+{
+    const Open open = openNow();
+    if (!open.number) {
+        return -1;
+    }
+    const QLatin1String gap("{}");
+    const qsizetype now = m_input->cursorPosition() - open.from;
+    if (const qsizetype ahead = open.text.indexOf(gap, now); ahead >= 0) {
+        return open.from + int(ahead) + 1;
+    }
+    int deep = 0;
+    for (qsizetype i = now; i < open.text.size() - open.edge(); ++i) {
+        const QChar c = open.text.at(i);
+        if (c == QLatin1Char('\\')) {
+            ++i;  // "\}" is a sign
+        } else if (c == QLatin1Char('{')) {
+            ++deep;
+        } else if (c == QLatin1Char('}') && --deep < 0) {
+            return open.from + int(i) + 1;
+        }
+    }
+    const qsizetype before = open.text.indexOf(gap);
+    return before >= 0 ? open.from + int(before) + 1 : -1;
+}
+
+void WordEditor::goToPlace()
+{
+    QGuiApplication::inputMethod()->commit();
+    if (const int at = placeAhead(); at >= 0) {
+        edit([&] { select(at, at); }, How::Look);
+    }
 }
 
 // ----- Keys -----

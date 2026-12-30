@@ -68,6 +68,8 @@ struct TextBase {
     qreal size = 16.0;
     QColor color;
     TextAlignment align = TextAlignment::Left;
+    /// How far the lines of the paper are apart that the text stands on. 0: it has its own.
+    qreal lines = 0.0;
 };
 
 class StyledText {
@@ -106,6 +108,18 @@ public:
     void fill(QTextDocument& document, const TextBase& base) const;
     /// After the text got another width: formulas that were too wide for it, or are now.
     static void refit(QTextDocument& document);
+    /// Where the document is in a box whose upper edge is on a line of the paper, and how high
+    /// that box is.
+    struct OnLines {
+        qreal top = 0.0, height = 0.0;
+    };
+    /// Each line of the text on one of the paper, `base.lines` apart. What is higher than that
+    /// gets several, and a large heading one more above it. After every change of the text or its width.
+    static OnLines putOnLines(QTextDocument& document, const TextBase& base);
+    /// Qt leaves out of its reckoning that some fonts want more room between lines. After every layout.
+    static void straighten(const QTextDocument& document);
+    /// For text on lines that far apart: 20 for 32
+    static qreal sizeForLines(qreal lines);
     /// At the cursor, instead of what is selected. A single paragraph joins the one it is put in.
     void insert(QTextCursor& cursor, const TextBase& base) const;
     /// @p from, @p to: only this part.

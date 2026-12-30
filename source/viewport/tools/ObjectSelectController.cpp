@@ -1260,14 +1260,17 @@ void ObjectSelectController::updateObjectDrag(const QPointF& totalDelta)
             auto posIt = m_objectOriginalPositions.constFind(obj->id);
             if (posIt == m_objectOriginalPositions.constEnd()) continue;
             
-            obj->position = clampObjectPositionToPage(
-                m_objectOriginalPageIndices.value(obj->id, -1),
-                *posIt + totalDelta, obj->size);
+            const int page = m_objectOriginalPageIndices.value(obj->id, -1);
+            obj->position = clampObjectPositionToPage(page, *posIt + totalDelta, obj->size);
+            if (page >= 0 && standsOnLines(obj)) {
+                obj->position = onPaper(obj->position, obj->size, paperFor(page), document()->pageSizeAt(page));
+            }
         }
     } else {
         // Correction that keeps the selection inside a page. Stays zero in
         // edgeless mode, which has no edges to clamp against.
         QPointF correction;
+        int onPage = -1;
         
         if (haveGroupRect) {
             // Resolve the target page from the FREE centre, not the clamped
@@ -1276,13 +1279,21 @@ void ObjectSelectController::updateObjectDrag(const QPointF& totalDelta)
             int targetPage = camera().nearestPageToPoint(freeGroupRect.center());
             
             if (targetPage >= 0) {
+                onPage = targetPage;
                 QRectF localRect = freeGroupRect.translated(-camera().pagePosition(targetPage));
                 correction = ObjectConstraints::correctionToPage(
                     localRect, document()->pageSizeAt(targetPage));
             }
         }
         
-        const QPointF appliedDelta = totalDelta + correction;
+        QPointF appliedDelta = totalDelta + correction;
+        const QPointF snap = dragOntoLines(appliedDelta, onPage);
+        // Others that are selected with it stay on the page
+        if (m_selectedObjects.size() == 1 || onPage < 0
+            || ObjectConstraints::correctionToPage(freeGroupRect.translated(correction + snap - camera().pagePosition(onPage)),
+                                                   document()->pageSizeAt(onPage)).manhattanLength() < 0.01) {
+            appliedDelta += snap;
+        }
         for (InsertedObject* obj : m_selectedObjects) {
             if (!obj) continue;
             auto posIt = m_objectOriginalPositions.constFind(obj->id);
@@ -1307,6 +1318,90 @@ void ObjectSelectController::updateObjectDrag(const QPointF& totalDelta)
         m_services.requestRepaint();
     }
     // If throttled, the final position will be rendered on pointer release.
+}
+
+// ----- On the lines of the paper -----
+
+ObjectSelectController::Paper ObjectSelectController::paperFor(int pageIndex) const
+{
+    if (!document() || !m_selectsFirst || !Settings::get(Option::textOnLines)) {
+        return {};
+    }
+    Page::BackgroundType type = document()->defaultBackgroundType;
+    int grid = document()->defaultGridSpacing, lines = document()->defaultLineSpacing;
+    if (!document()->isEdgeless()) {
+        const Page* page = pageIndex >= 0 && pageIndex < document()->pageCount() ? document()->page(pageIndex) : nullptr;
+        if (!page) {
+            return {};
+        }
+        type = page->backgroundType;
+        grid = page->gridSpacing;
+        lines = page->lineSpacing;
+    }
+    constexpr int kFinest = 4;
+    if (type == Page::BackgroundType::Grid && grid >= kFinest) {
+        return {qreal(grid), qreal(grid)};
+    }
+    if (type == Page::BackgroundType::Lines && lines >= kFinest) {
+        return {0.0, qreal(lines)};
+    }
+    return {};
+}
+
+qreal ObjectSelectController::newTextSize(const Paper& paper)
+{
+    return qBound(4.0, paper.line > 0.0 && !Settings::has(Option::textSize) ? StyledText::sizeForLines(paper.line)
+                                                                            : Settings::get(Option::textSize), 400.0);
+}
+
+QPointF ObjectSelectController::onPaper(const QPointF& corner, const QSizeF& size, const Paper& paper, const QSizeF& page)
+{
+    constexpr qreal kTile = Document::EDGELESS_TILE_SIZE;
+    const auto nearest = [](qreal at, qreal length, qreal step, qreal end) {
+        if (step <= 0.0) {
+            return at;
+        }
+        if (end <= 0.0) {
+            const qreal tile = kTile * std::floor(at / kTile);
+            const qreal line = tile + step * std::round((at - tile) / step);
+            return line > tile + kTile || tile + kTile - at < std::abs(line - at) ? tile + kTile : line;
+        }
+        const qreal last = step * std::floor((end - length) / step + 0.001);
+        return qMax(0.0, qMin(step * std::round(at / step), last));
+    };
+    return {nearest(corner.x(), size.width(), paper.column, page.width()),
+            nearest(corner.y(), size.height(), paper.line, page.height())};
+}
+
+bool ObjectSelectController::standsOnLines(const InsertedObject* object)
+{
+    return object && object->type() == QLatin1String("textbox") && object->rotation == 0.0
+        && static_cast<const TextBoxObject*>(object)->isOnLines();
+}
+
+QPointF ObjectSelectController::originOf(const InsertedObject* object, int pageIndex) const
+{
+    if (!document()->isEdgeless()) {
+        return camera().pagePosition(pageIndex);
+    }
+    const ObjectLocator::Location located = m_services.objectLocator().locate(object);
+    return located ? QPointF(located.tile.first, located.tile.second) * Document::EDGELESS_TILE_SIZE : QPointF();
+}
+
+QPointF ObjectSelectController::dragOntoLines(const QPointF& delta, int targetPage) const
+{
+    const auto first = std::find_if(m_selectedObjects.cbegin(), m_selectedObjects.cend(), [this](const InsertedObject* obj) {
+        return standsOnLines(obj) && m_objectOriginalPositions.contains(obj->id);
+    });
+    const bool canvas = document() && document()->isEdgeless();
+    if (first == m_selectedObjects.cend() || (!canvas && targetPage < 0)) {
+        return {};
+    }
+    const InsertedObject* text = *first;
+    const QPointF target = canvas ? QPointF() : camera().pagePosition(targetPage);
+    const QPointF at = originOf(text, m_objectOriginalPageIndices.value(text->id, -1))
+        + m_objectOriginalPositions.value(text->id) + delta - target;
+    return onPaper(at, text->size, paperFor(targetPage), canvas ? QSizeF() : document()->pageSizeAt(targetPage)) - at;
 }
 
 void ObjectSelectController::noteChangingObjects() const
@@ -1447,6 +1542,20 @@ void ObjectSelectController::updateObjectResize(const QPointF& currentViewport)
                 qMax<qreal>(TextBoxObject::MINIMUM_WIDTH,
                             document()->pageSizeAt(
                                 m_resizeObjectPageIndex).width()));
+        }
+
+        if (const Paper paper = paperFor(m_resizeObjectPageIndex); paper.column > 0.0 && standsOnLines(obj)) {
+            // The edge goes from one column to the next
+            const bool canvas = document()->isEdgeless();
+            const qreal origin = canvas ? originOf(obj, -1).x() : 0.0;
+            const qreal left = origin + m_resizeOriginalPosition.x(), right = left + m_resizeOriginalSize.width();
+            const qreal end = canvas ? 0.0 : document()->pageSizeAt(m_resizeObjectPageIndex).width();
+            const auto column = [&](qreal x) { return onPaper({x, 0.0}, QSizeF(0, 0), paper, QSizeF(end, 0.0)).x(); };
+            proposedWidth = m_objectResizeHandle == HandleHit::Right ? column(left + proposedWidth) - left
+                                                                     : right - column(right - proposedWidth);
+            while (proposedWidth < TextBoxObject::MINIMUM_WIDTH) {
+                proposedWidth += paper.column;
+            }
         }
 
         if (!m_textBoxResizeActivated
@@ -1852,7 +1961,9 @@ QRectF ObjectSelectController::proposedTextBoxCreationRect(
 
     TextBoxObject probe;
     probe.textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
-    probe.fontSize = TextBoxObject::DEFAULT_BASE_FONT_SIZE;
+    const Paper paper = paperFor(pageIndex);
+    probe.fontSize = paper.line > 0.0 ? newTextSize(paper) : TextBoxObject::DEFAULT_BASE_FONT_SIZE;
+    probe.lineStep = paper.line;
     probe.fontColor = m_host.newTextBoxColor();
     probe.text.clear();
     probe.size = QSizeF(width, 1.0);
@@ -1862,6 +1973,11 @@ QRectF ObjectSelectController::proposedTextBoxCreationRect(
         ? startPoint.x() - width / 2.0
         : qMin(startPoint.x(), currentPoint.x());
     QPointF topLeft(left, startPoint.y() - probe.size.height() / 2.0);
+    if (paper.line > 0.0) {
+        const bool canvas = document()->isEdgeless();
+        return QRectF(onPaper({left, startPoint.y() - paper.line / 2.0}, probe.size, paper,
+                              canvas ? QSizeF() : document()->pageSizeAt(pageIndex)), probe.size);
+    }
 
     if (document() && !document()->isEdgeless() && pageIndex >= 0) {
         topLeft = ObjectConstraints::clampPosition(
@@ -1874,9 +1990,21 @@ QRectF ObjectSelectController::roomForText(const QPointF& start, int pageIndex) 
 {
     constexpr qreal kMargin = 24.0, kLeast = 160.0;
     constexpr qreal kColumn = 520.0;     // on a canvas, where nothing else ends a line
-    const qreal size = Settings::get(Option::textSize);
+    const Paper paper = paperFor(pageIndex);
+    const qreal size = newTextSize(paper);
     qreal left = start.x() - TextBoxObject::CONTENT_PADDING;
-    const qreal top = start.y() - 0.75 * size - TextBoxObject::CONTENT_PADDING;
+    qreal top = start.y() - 0.75 * size - TextBoxObject::CONTENT_PADDING;
+    qreal height = 1.5 * size + 2 * TextBoxObject::CONTENT_PADDING;
+    if (paper.line > 0.0) {
+        // Its first base line is the paper's line below the place
+        const qreal above = paper.line * qMax(0.0, std::ceil(size / paper.line - 1.02));
+        top = start.y() - paper.line / 2.0 - above;
+        height = above + 1.5 * paper.line;
+    }
+    // Between two columns there
+    const auto columns = [&paper](qreal width) {
+        return paper.column > 0.0 && width >= paper.column ? paper.column * std::floor(width / paper.column + 0.001) : width;
+    };
     if (!document()->isEdgeless() && pageIndex >= 0) {
         const QSizeF page = document()->pageSizeAt(pageIndex);
         const qreal end = page.width() - qMin(kMargin, page.width() / 10);
@@ -1884,7 +2012,11 @@ QRectF ObjectSelectController::roomForText(const QPointF& start, int pageIndex) 
         qreal width = end - left;
         if (const qreal view = camera().viewportSize().width(); view < kPhone)
             width = qMin(width, qMax(kLeast, (view - 24.0) / qMax(camera().zoom(), kReadable / qMax<qreal>(4.0, size))));
-        const QSizeF box(width, 1.5 * size + 2 * TextBoxObject::CONTENT_PADDING);
+        if (paper.line > 0.0) {
+            const QPointF corner = onPaper({left, top}, QSizeF(kLeast, height), paper, page);
+            return QRectF(corner, QSizeF(columns(qMin(width, end - corner.x())), height));
+        }
+        const QSizeF box(width, height);
         return QRectF(ObjectConstraints::clampPosition(QPointF(left, top), box, page), box);
     }
     const QRectF view = camera().visibleRect();
@@ -1899,6 +2031,14 @@ QRectF ObjectSelectController::roomForText(const QPointF& start, int pageIndex) 
             width = kLeast;
             left = view.right() - edge - width;
         }
+    }
+    if (paper.line > 0.0) {
+        const qreal right = left + width;
+        QPointF corner = onPaper({left, top}, QSizeF(), paper, QSizeF());
+        if (corner.x() < view.left()) {
+            corner.rx() += paper.column;
+        }
+        return QRectF(corner, QSizeF(qMax(TextBoxObject::MINIMUM_WIDTH, columns(right - corner.x())), 1.0));
     }
     return QRectF(left, top, qMax(TextBoxObject::MINIMUM_WIDTH, width), 1.0);
 }
@@ -2751,6 +2891,23 @@ void ObjectSelectController::pasteObjects(bool inMiddle)
             obj->setLayerAffinity((page ? page->activeLayerIndex : m_services.edgelessActiveLayer()) - 1);
         }
         
+        if (standsOnLines(obj.get())) {
+            const int index = m_services.currentPage();
+            const Paper paper = paperFor(index);
+            const QSizeF end = document()->isEdgeless() ? QSizeF() : document()->pageSizeAt(index);
+            obj->position = onPaper(obj->position, obj->size, paper, end);
+            // Not right on top of another one
+            const Page* page = document()->isEdgeless() ? nullptr : document()->page(index);
+            const auto taken = [&] {
+                return page && std::any_of(page->objects.cbegin(), page->objects.cend(), [&](const auto& other) {
+                    return standsOnLines(other.get()) && (other->position - obj->position).manhattanLength() < 1.0;
+                });
+            };
+            for (int i = 0; paper.line > 0.0 && i < 20 && taken(); ++i) {
+                obj->position = onPaper(obj->position + QPointF(0, paper.line), obj->size, paper, end);
+            }
+        }
+
         // Phase O2.C: Load any external assets (type-agnostic)
         bool assetLoaded = false;
         if (!document()->bundlePath().isEmpty()) {

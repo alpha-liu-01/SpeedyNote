@@ -36,7 +36,7 @@ class QuickWords final : public QObject
     /// `bold`, `italic`, `underline`, `strike`, `link`, `heading` (0 to 6), `list` ("", "points",
     /// "numbers", "boxes"), `align` ("left", "center", "right"), `font` ("": the system's),
     /// `size`, `color`, `background` ("": none), `marked` (something is), `formula` (one is
-    /// written), `latex`, `own` (on a line of its own)
+    /// written), `latex`, `own` (on a line of its own), `place` (nextPlace() has one to go to)
     Q_PROPERTY(QVariantMap look READ typingLook NOTIFY lookChanged)
     /// The box, in the window
     Q_PROPERTY(QRectF box READ box NOTIFY moved)
@@ -65,6 +65,8 @@ public:
 
     /// @p of: "typing", "box" (also `opacity`, 0 to 1, and `border`) or "new"
     Q_INVOKABLE QVariantMap lookOf(const QString& of) const;
+    /// "new" also has `lines`: on those of the paper, if it has any. Its size then fits them
+    /// until somebody chooses one.
     /// @p what: a name from lookOf()
     Q_INVOKABLE void change(const QString& of, const QString& what, const QVariant& value);
     /// Asks for an address or a page. An empty answer takes the link away.
@@ -76,7 +78,7 @@ public:
     Q_INVOKABLE void run(const QString& what);
     /// Into the formula. The cursor goes where "|" is.
     Q_INVOKABLE void write(const QString& latex);
-    /// To what is still empty in the formula, or out of it
+    /// To what is still empty in the formula, or out of the braces around the cursor
     Q_INVOKABLE void nextPlace();
     /// Those actions, with their keys
     static void registerActions();

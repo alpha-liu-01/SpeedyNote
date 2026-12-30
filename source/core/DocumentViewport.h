@@ -1284,6 +1284,8 @@ public:
     /// tool selects a box before it adds one. For the new UI.
     void setSelectsAnything(bool on);
     /// Around all selected objects, on the canvas. Empty: none are.
+    /// Of a text that would be written on this page
+    qreal newTextSize() const;
     QRectF selectedObjectsBounds() const;
     /// Around the selected text of a page, as far as it is known
     QRectF textSelectionBounds() const;

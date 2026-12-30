@@ -19,6 +19,7 @@ struct TextBoxState {
     TextAlignment alignment = TextAlignment::Left;
     bool showBorder = true;
     int textLayoutVersion = 0;
+    qreal lineStep = 0.0;
     QPointF position;
     QSizeF size;
     qreal rotation = 0.0;
@@ -33,6 +34,7 @@ struct TextBoxLayoutInput {
     TextAlignment alignment = TextAlignment::Left;
     QSizeF objectSize;
     int textLayoutVersion = 0;
+    qreal lineStep = 0.0;
     bool userTextBox = true;
     qreal legacyZoom = 1.0;
 };
@@ -86,6 +88,9 @@ public:
     TextAlignment alignment = TextAlignment::Left;
     bool showBorder = true;   // true for manual textbox, false for ocr_text
     int textLayoutVersion = 0; ///< 0/missing = legacy rectangle-driven layout
+    /// Its text stands on the lines of the paper, which are that far apart (beta1 4.11): if the
+    /// upper edge is on one of them, so are all base lines. 0: lines as high as the font wants.
+    qreal lineStep = 0.0;
 
     TextBoxObject() = default;
     ~TextBoxObject() override;
@@ -123,6 +128,7 @@ public:
     bool isMarkdown() const;
     bool usesCurrentLayout() const;
     bool usesLegacyLayout() const;
+    bool isOnLines() const { return lineStep > 0.0 && usesCurrentLayout(); }
 
     TextBoxLayoutInput layoutInput(qreal legacyZoom = 1.0) const;
     static std::unique_ptr<TextBoxLayoutResult> buildLayout(

@@ -221,7 +221,8 @@ inline const Declared<bool> panOutsidePages(QStringLiteral("tools/panOutsidePage
 inline const Declared<int> eraserUndoGrouping(QStringLiteral("tools/eraserUndoGrouping"), 0);  // 1: per stroke
 inline const Declared<int> touchGestureMode(QStringLiteral("touchGestureMode"), 2);  // TouchGestureMode::Full
 inline const Declared<QString> textFont(QStringLiteral("text/font"));  // of new text boxes; empty: the system's
-inline const Declared<double> textSize(QStringLiteral("text/size"), 16.0);
+inline const Declared<double> textSize(QStringLiteral("text/size"), 16.0);  // not set: on lined paper what fits it
+inline const Declared<bool> textOnLines(QStringLiteral("text/onLines"), true);  // of the paper
 inline const Declared<QString> textColor(QStringLiteral("text/color"));  // empty: dark or light, whatever can be read
 inline const Declared<bool> softStart(QStringLiteral("pen/softStart"), false);
 inline const Declared<bool> palmRejection(QStringLiteral("palmRejection/enabled"), false);

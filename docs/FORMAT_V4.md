@@ -221,8 +221,9 @@ What the types add:
   `originalAspectRatio`. `embeddedImageData` and `embeddedImageFormat` hold the picture if its file
   could not be written.
 - **`textbox`:** `text` (Markdown), `fontFamily`, `fontSize`, `fontColor`, `backgroundColor`,
-  `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout), and
-  `styled`, see [Text with a look](#text-with-a-look).
+  `alignment` (`center` or `right`), `showBorder`, `textLayoutVersion` (missing: an older layout),
+  `lineStep`, see [Text on lines](#text-on-the-lines-of-the-paper), and `styled`, see
+  [Text with a look](#text-with-a-look).
 - **`ocr_text`:** like `textbox`, with `sourceStrokeIds`, `words`, `engineId`, `confidence`, `ocrDirty`,
   `ocrLocked`. Only locked ones are in a page's file; the others are made from its `.ocr.json`.
 - **`link`:** `description`, `descriptionUserEdited`, `iconColor`, and
@@ -273,6 +274,22 @@ SpeedyNote 2.0 also has `styled`: the same text again, with everything about its
   loads a page.
 - **What Markdown can and `styled` can't** (tables, code, quotes, pictures) stays in a box without
   `styled`. Other old boxes get it when their text is changed for the first time, never by looking at them.
+
+### Text on the lines of the paper
+
+`lineStep` of a `textbox` says that its text stands on lines that are so far apart, like those of the
+paper. If the upper edge of the box is on a line of the paper, all of its base lines are on lines, too.
+Missing or `0`: lines are as high as the font wants.
+
+- The first base line is one `lineStep` below the upper edge, the next one another `lineStep` below that.
+- Text that is larger than `lineStep` gets as many of them for each line as it needs. So does a paragraph
+  with a formula in it that is higher.
+- Headings of level 1 to 3 have an empty line above them, unless they are the first paragraph or come after
+  an empty one.
+- A formula alone in its paragraph (`own`) takes whole lines, and is in the middle of them.
+- The box ends 0.3 `lineStep` below the last base line.
+
+It stays as it is on other paper. An app that doesn't know it shows the text with lines of its own.
 
 ## Changes
 

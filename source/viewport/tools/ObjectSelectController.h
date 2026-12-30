@@ -243,6 +243,15 @@ public:
     /// Selecting comes before adding: a press on a text box selects it instead of
     /// putting another one on it. For the new UI, which has no "add" and "select" modes.
     void setSelectsFirst(bool on) { m_selectsFirst = on; }
+
+    // ----- On the lines of the paper (beta1 4.11) -----
+    /// How far lines and columns are apart that text snaps to; 0: anywhere. Of a page, or of a canvas.
+    struct Paper {
+        qreal column = 0.0, line = 0.0;
+    };
+    /// Nothing on paper without lines, if it is turned off, or in the old UI.
+    Paper paperFor(int pageIndex) const;
+    static qreal newTextSize(const Paper& paper);
     /// For a finger, which doesn't draw a rectangle: a text that begins where it touched,
     /// and is as wide as there is room.
     void createTextAt(const QPointF& viewportPos);
@@ -539,6 +548,15 @@ private:
     static constexpr qreal kPhone = 600.0, kReadable = 15.0;
     /// Of a text that begins at @p start, for a tap.
     QRectF roomForText(const QPointF& start, int pageIndex) const;
+
+    /// The nearest place on @p paper for the corner of something as large as @p size. @p page: its
+    /// size, or empty on a canvas, where the paper begins anew with each tile.
+    static QPointF onPaper(const QPointF& corner, const QSizeF& size, const Paper& paper, const QSizeF& page);
+    static bool standsOnLines(const InsertedObject* object);
+    /// Where the page of an object that is being moved begins, or its tile, in document coordinates
+    QPointF originOf(const InsertedObject* object, int pageIndex) const;
+    /// What is to be added to a drag, so that the first text on lines gets onto some
+    QPointF dragOntoLines(const QPointF& delta, int targetPage) const;
 
     void pushObjectDeleteUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0});

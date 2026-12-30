@@ -355,6 +355,7 @@ bool sameLayoutInput(const TextBoxLayoutInput& a, const TextBoxLayoutInput& b)
         && qFuzzyCompare(1.0 + a.fontSize, 1.0 + b.fontSize)
         && a.fontColor == b.fontColor
         && a.alignment == b.alignment
+        && a.lineStep == b.lineStep
         && qFuzzyCompare(1.0 + a.legacyZoom, 1.0 + b.legacyZoom);
 }
 
@@ -483,6 +484,7 @@ TextBoxLayoutInput TextBoxObject::layoutInput(qreal legacyZoom) const
     input.alignment = alignment;
     input.objectSize = size;
     input.textLayoutVersion = textLayoutVersion;
+    input.lineStep = lineStep;
     input.userTextBox = type() == QLatin1String("textbox");
     input.legacyZoom = validPositive(legacyZoom) ? legacyZoom : 1.0;
     return input;
@@ -545,11 +547,10 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
     result->document->setDocumentMargin(0.0);
 
     if (result->versioned) {
+        const TextBase base{input.fontFamily, basePixelSize, input.fontColor, input.alignment, input.lineStep};
         if (!input.styled.isNull()) {
             result->document->setTextWidth(contentWidth);  // for formulas that are wider
-            input.styled.fill(*result->document,
-                              {input.fontFamily, basePixelSize, input.fontColor,
-                               input.alignment});
+            input.styled.fill(*result->document, base);
             result->textColor = input.fontColor;
         } else {
             result->document->setDefaultFont(baseFont);
@@ -560,6 +561,13 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
             applyFontColor(*result->document, input.fontColor);
         }
         result->document->setTextWidth(contentWidth);
+
+        if (base.lines > 0.0) {
+            const StyledText::OnLines on = StyledText::putOnLines(*result->document, base);
+            result->contentRect = QRectF(CONTENT_PADDING, on.top, contentWidth, on.height - on.top);
+            result->normalizedHeight = on.height;
+            return result;
+        }
 
         const qreal lineHeight = QFontMetricsF(baseFont).height();
         const qreal measuredHeight =
@@ -654,7 +662,7 @@ void TextBoxObject::setStyled(const StyledText& content)
 TextBase TextBoxObject::textBase() const
 {
     return {fontFamily, validPositive(fontSize) ? fontSize : DEFAULT_BASE_FONT_SIZE,
-            fontColor, alignment};
+            fontColor, alignment, lineStep};
 }
 
 StyledText TextBoxObject::asStyled() const
@@ -702,6 +710,7 @@ TextBoxState TextBoxObject::captureState() const
     state.alignment = alignment;
     state.showBorder = showBorder;
     state.textLayoutVersion = textLayoutVersion;
+    state.lineStep = lineStep;
     state.position = position;
     state.size = size;
     state.rotation = rotation;
@@ -719,6 +728,7 @@ void TextBoxObject::applyState(const TextBoxState& state)
     alignment = state.alignment;
     showBorder = state.showBorder;
     textLayoutVersion = state.textLayoutVersion;
+    lineStep = state.lineStep;
     position = state.position;
     size = state.size;
     rotation = state.rotation;
@@ -860,7 +870,7 @@ size_t TextBoxObject::pictureKey() const
 {
     return qHashMulti(0, text, fontFamily, fontSize, quint64(fontColor.rgba64()),
                       quint64(backgroundColor.rgba64()), int(alignment), showBorder,
-                      textLayoutVersion, size.width(), size.height(), styled.hash());
+                      textLayoutVersion, size.width(), size.height(), styled.hash(), lineStep);
 }
 
 QRectF TextBoxObject::pictureBounds() const
@@ -880,6 +890,7 @@ void TextBoxObject::copyTextTo(TextBoxObject& copy) const
     copy.alignment = alignment;
     copy.showBorder = showBorder;
     copy.textLayoutVersion = textLayoutVersion;
+    copy.lineStep = lineStep;
 }
 
 std::unique_ptr<InsertedObject> TextBoxObject::pictureCopy() const
@@ -989,8 +1000,10 @@ void TextBoxObject::renderInternal(QPainter& painter, qreal zoom,
 
             painter.translate(textOrigin);
             painter.scale(zoom, zoom);
-            const QRectF clip(0.0, 0.0, layout->contentRect.width(),
-                              availableHeight);
+            // On lines, something of a letter may be above the first or below the last one
+            const QRectF clip = isOnLines()
+                ? QRectF(0.0, -layout->contentRect.top(), layout->contentRect.width(), size.height())
+                : QRectF(0.0, 0.0, layout->contentRect.width(), availableHeight);
             painter.setClipRect(clip);
             layout->draw(painter, clip);
         }
@@ -1078,6 +1091,8 @@ QJsonObject TextBoxObject::toJson() const
         obj["fontFamily"] = fontFamily;
     if (textLayoutVersion > 0)
         obj["textLayoutVersion"] = textLayoutVersion;
+    if (lineStep > 0.0)
+        obj["lineStep"] = lineStep;
     if (validPositive(fontSize))
         obj["fontSize"] = fontSize;
     else if (usesCurrentLayout())
@@ -1101,7 +1116,7 @@ QJsonObject TextBoxObject::toJson() const
 bool TextBoxObject::knowsField(const QString& name) const
 {
     static constexpr const char* kFields[] = {
-        "text", "styled", "fontFamily", "textLayoutVersion", "fontSize", "fontColor", "backgroundColor",
+        "text", "styled", "fontFamily", "textLayoutVersion", "lineStep", "fontSize", "fontColor", "backgroundColor",
         "alignment", "showBorder"};
     return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
 }
@@ -1119,6 +1134,8 @@ void TextBoxObject::loadFromJson(const QJsonObject& obj)
         && !validPositive(fontSize)) {
         fontSize = DEFAULT_BASE_FONT_SIZE;
     }
+    const double lines = obj["lineStep"].toDouble();
+    lineStep = lines >= 4.0 && lines <= 1000.0 ? lines : 0.0;
     if (obj.contains("fontColor"))
         fontColor = QColor(obj["fontColor"].toString());
     if (obj.contains("backgroundColor"))

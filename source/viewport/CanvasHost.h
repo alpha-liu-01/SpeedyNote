@@ -95,7 +95,7 @@ public:
     struct Place {
         QPointF corner;     ///< Of the box, upper left, turned, in document coordinates
         QSizeF size;        ///< Of the box
-        qreal padding = 0;  ///< Between its edge and the text
+        qreal padding = 0;  ///< Between its edge and the text. Text on lines knows its place itself.
         qreal turn = 0;     ///< Degrees
     };
 
@@ -108,7 +108,7 @@ public:
     /// What is still being composed with an input method becomes text.
     virtual void settle() = 0;
     virtual StyledText content() const = 0;
-    /// Of the text.
+    /// Of a box for the text.
     virtual qreal height() const = 0;
     /// The change that onChanged tells of can't stay.
     virtual void takeBack() = 0;

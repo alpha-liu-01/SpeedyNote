@@ -20,6 +20,7 @@
 #include <QTextList>
 #include <QThread>
 
+#include <cmath>
 #include <cstdio>
 
 namespace StyledTextTests {
@@ -525,9 +526,200 @@ inline void testFormulas()
     check(d.toPlainText() == QLatin1String("$\\frac{1$") && StyledText::of(d) == broken, "one that can't be read is text");
 }
 
+/// How far the line furthest from the paper's is away from it, for a box whose upper edge is on one
+inline qreal offTheLines(const QTextDocument& document, qreal top, qreal lines)
+{
+    qreal worst = 0.0;
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const qreal y = block.layout()->position().y();
+        if (block.length() == 2 && StyledText::isFormula(block.begin().fragment().charFormat())) {
+            continue;  // alone it is in the middle of its lines
+        }
+        for (int i = 0; i < block.layout()->lineCount(); ++i) {
+            const QTextLine line = block.layout()->lineAt(i);
+            const qreal base = top + y + line.y() + line.ascent() + 0.5;  // it stands on the line, not in it
+            worst = qMax(worst, qAbs(base - lines * std::round(base / lines)));
+        }
+    }
+    return worst;
+}
+
+/// Text on the lines of the paper (4.11)
+inline void testOnLines()
+{
+    const StyledText all = parsed(R"([
+        {"heading": 1, "pieces": [{"text": "Heading that is long enough to go on in the next line"}]},
+        {"pieces": [{"text": "Only Latin gypq, "}, {"text": "bold", "bold": true}, {"text": " 速度等于距离 ภาษาไทย עברית and more so that it goes on for some lines of the paper"}]},
+        {},
+        {"heading": 2, "pieces": [{"text": "二"}]},
+        {"list": "points", "pieces": [{"text": "a point that is long enough to go on in the next line of it"}]},
+        {"list": "numbers", "indent": 1, "pieces": [{"text": "one"}]},
+        {"list": "boxes", "done": true, "pieces": [{"text": "done"}]},
+        {"pieces": [{"text": "a line with "}, {"text": "\\frac{1}{2}", "formula": "line"}, {"text": " in it"}]},
+        {"pieces": [{"text": "\\sum_{i=1}^{n} \\frac{\\sqrt{x_i}}{1+\\frac{a}{b}}", "formula": "own"}]},
+        {"pieces": [{"text": "words, "}, {"text": "\\begin{pmatrix}a&b\\\\c&d\\\\e&f\\end{pmatrix}", "formula": "line"}, {"text": " and a lot of other words around it, for more than one line"}]},
+        {"pieces": [{"text": "large ", "size": 48}, {"text": "and small", "size": 9}]},
+        {"heading": 3, "pieces": [{"text": "End"}]},
+        {"pieces": [{"text": "$\\frac{1"}]}
+    ])");
+    check(all.paragraphs().size() == 13, "text for the lines");
+    const QString pictures = qEnvironmentVariable("SN_TEST_SHOT");
+    for (const qreal lines : {8.0, 16.0, 24.0, 32.0, 45.0, 64.0}) {
+        for (const char* font : {"", "Carlito", "Liberation Serif", "DejaVu Sans"}) {
+            Box box{QString(), 420};
+            box.setStyled(all);
+            box.fontFamily = QString::fromLatin1(font);
+            box.fontSize = StyledText::sizeForLines(lines);
+            box.lineStep = lines;
+            box.reflowToWidth(420);
+            const TextBoxLayoutResult* layout = box.ensureLayout();
+            const QString which = QStringLiteral("%1 apart, \"%2\"").arg(lines).arg(QLatin1String(font));
+            const qreal off = offTheLines(*layout->document, layout->contentRect.top(), lines);
+            check(off < 0.1, "every line on one of the paper", QStringLiteral("%1: off by %2").arg(which).arg(off));
+            // In a box that ends below the last one
+            const QTextBlock last = layout->document->lastBlock();
+            const QTextLine line = last.layout()->lineAt(last.layout()->lineCount() - 1);
+            const qreal base = layout->contentRect.top() + last.layout()->position().y() + line.y() + line.ascent();
+            check(box.size.height() - base > 0.25 * lines && box.size.height() - base < 0.45 * lines + 2, "as high as it needs",
+                  QStringLiteral("%1: %2 below the last base line").arg(which).arg(box.size.height() - base));
+            check(StyledText::of(*layout->document) == all, "it is the same text", which);
+            // The same when it is laid out again, and by an editor that changes it
+            const StyledText::OnLines before = StyledText::putOnLines(*layout->document, box.textBase());
+            check(qAbs(before.top - layout->contentRect.top()) < 0.01 && before.height == box.size.height(), "again the same", which);
+            QTextCursor typing(layout->document.get());
+            for (const int at : {0, 60, 130, 200}) {
+                typing.setPosition(at);
+                typing.insertText(QStringLiteral("速 more\nand"));
+            }
+            const StyledText::OnLines now = StyledText::putOnLines(*layout->document, box.textBase());
+            const qreal typed = offTheLines(*layout->document, now.top, lines);
+            check(typed < 0.1, "also after typing", QStringLiteral("%1: off by %2").arg(which).arg(typed));
+
+            if (!pictures.isEmpty() && (lines == 32.0 || lines == 24.0) && qstrlen(font) == 0) {
+                box.invalidateLayoutCache();
+                QImage image(480, int(box.size.height()) + 2 * int(lines), QImage::Format_RGB32);
+                image.fill(Qt::white);
+                QPainter p(&image);
+                p.setPen(QColor(185, 200, 225));
+                for (qreal y = lines; y < image.height(); y += lines) {
+                    p.drawLine(QPointF(0, y), QPointF(480, y));
+                }
+                box.position = QPointF(lines, lines);
+                box.backgroundColor = QColor(255, 255, 255, 0);
+                box.showBorder = false;
+                box.render(p, 1.0);
+                p.end();
+                image.save(pictures + QStringLiteral("/onlines-%1.png").arg(int(lines)));
+            }
+        }
+    }
+
+    // A formula alone touches neither the words above nor those below
+    for (const char* latex : {"\\frac{1}{2}", "\\frac{\\frac{a}{b}}{c}", "\\sum_{i=1}^{n} i", "\\int_0^1 x", "\\begin{pmatrix}a&b\\\\c&d\\\\e&f\\end{pmatrix}", "\\sqrt{\\frac{\\frac{a}{b}}{\\frac{c}{d}}}"}) {
+        for (const qreal lines : {16.0, 24.0, 32.0, 45.0}) {
+            Box box{QString()};
+            TextParagraph words, own;
+            words.pieces = {[] { TextPiece p; p.text = QStringLiteral("速gyp"); return p; }()};
+            own.pieces = {[&] { TextPiece p; p.text = QString::fromLatin1(latex); p.formula = TextPiece::Formula::Own; return p; }()};
+            box.setStyled(StyledText({words, own, words}));
+            box.fontSize = StyledText::sizeForLines(lines);
+            box.lineStep = lines;
+            box.backgroundColor = QColor(255, 255, 255, 0);
+            box.showBorder = false;
+            box.reflowToWidth(200);
+            const auto layout = box.ensureLayout();
+            const qreal first = layout->contentRect.top() + layout->document->begin().layout()->lineAt(0).ascent() + layout->document->begin().layout()->lineAt(0).y();
+            const QTextBlock end = layout->document->lastBlock();
+            const qreal last = layout->contentRect.top() + end.layout()->position().y() + end.layout()->lineAt(0).y() + end.layout()->lineAt(0).ascent();
+            constexpr int kFine = 4;
+            QImage image((box.size * kFine).toSize(), QImage::Format_Grayscale8);
+            image.fill(Qt::white);
+            {
+                QPainter p(&image);
+                box.render(p, kFine);
+            }
+            // Rows without any ink between the first words and the last
+            const auto white = [&](qreal from, qreal to) {
+                int most = 0, run = 0;
+                for (int y = int(from * kFine); y < int(to * kFine); ++y) {
+                    bool ink = false;
+                    for (int x = 0; x < image.width() && !ink; ++x) {
+                        ink = image.constScanLine(y)[x] < 200;
+                    }
+                    run = ink ? 0 : run + 1;
+                    most = qMax(most, run);
+                }
+                return most / qreal(kFine);
+            };
+            const qreal above = white(first, (first + last) / 2 - lines * 0.2), below = white((first + last) / 2 + lines * 0.2, last);
+            check(above >= 0.75 && below >= 0.75, "a formula alone touches nothing",
+                  QStringLiteral("%1, %2 apart: %3 above, %4 below, %5 lines").arg(QLatin1String(latex)).arg(lines).arg(above).arg(below).arg((last - first) / lines - 1));
+            check(qAbs((last - first) / lines - std::round((last - first) / lines)) < 0.01, "and takes whole lines");
+            if (lines == 32) printf("  %s: %g lines, %.1f free above, %.1f below\n", latex, (last - first) / lines - 1, above, below);
+        }
+    }
+
+    // As fast as other text, also at every key
+    {
+        TextParagraph words;
+        words.pieces = {[] { TextPiece p; p.text = QStringLiteral("Some words that go on until they need another line of the paper, or two"); return p; }()};
+        const StyledText much(QList<TextParagraph>(1000, words));
+        for (const qreal lines : {0.0, 32.0}) {
+            Box box{QString(), 400};
+            box.setStyled(much);
+            box.fontSize = 20;
+            box.lineStep = lines;
+            QElapsedTimer time;
+            time.start();
+            box.reflowToWidth(400);
+            const qreal made = time.nsecsElapsed() / 1e6;
+            QTextDocument& document = *box.ensureLayout()->document;
+            QTextCursor c(&document);
+            c.setPosition(5000);
+            time.restart();
+            for (int i = 0; i < 20; ++i) {
+                c.insertText(QStringLiteral("a"));
+                if (lines > 0) {
+                    StyledText::putOnLines(document, box.textBase());
+                }
+                document.documentLayout()->documentSize();
+            }
+            printf("  1000 paragraphs, %s: made in %.1f ms, a key %.2f ms\n", lines > 0 ? "on lines" : "as before", made, time.nsecsElapsed() / 20e6);
+        }
+    }
+
+    // One line and nothing in it
+    for (const char* text : {"", "a"}) {
+        Box box{QString()};
+        box.setStyled(StyledText::fromPlain(QString::fromLatin1(text)));
+        box.fontSize = 20;
+        box.lineStep = 32;
+        box.reflowToWidth(200);
+        check(box.size.height() == 42 && offTheLines(*box.ensureLayout()->document, box.ensureLayout()->contentRect.top(), 32) < 0.1, "a single line", QString::number(box.size.height()));
+    }
+
+    // Stored; and without it nothing is different
+    Box box{QStringLiteral("some **words**")};
+    box.lineStep = 32;
+    box.reflowToWidth(260);
+    check(offTheLines(*box.ensureLayout()->document, box.ensureLayout()->contentRect.top(), 32) < 0.1, "Markdown too");
+    const auto back = InsertedObject::fromJson(box.toJson());
+    check(back && static_cast<TextBoxObject&>(*back).lineStep == 32 && back->size == box.size, "stored");
+    check(static_cast<TextBoxObject&>(*box.pictureCopy()).lineStep == 32 && static_cast<TextBoxObject&>(*box.exportCopy(true)).lineStep == 32, "in copies");
+    const size_t key = box.pictureKey();
+    box.lineStep = 0;
+    box.reflowToWidth(260);
+    check(!box.toJson().contains(QLatin1String("lineStep")) && box.pictureKey() != key && box.size.height() < 40, "turned off it is as before");
+    QJsonObject odd = box.toJson();
+    odd[QStringLiteral("lineStep")] = -3;
+    check(static_cast<TextBoxObject&>(*InsertedObject::fromJson(odd)).lineStep == 0, "nonsense is nothing");
+    check(StyledText::sizeForLines(32) == 20 && StyledText::sizeForLines(10) == 13 && StyledText::sizeForLines(100) == 30, "sizes that fit");
+}
+
 inline bool runAllTests()
 {
     failures = 0;
+    testOnLines();
     testFormulas();
     testStored();
     testBox();

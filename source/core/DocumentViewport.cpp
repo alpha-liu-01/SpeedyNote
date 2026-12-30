@@ -4446,6 +4446,11 @@ void DocumentViewport::setSelectsAnything(bool on)
     m_lassoTool->setForFingers(on);
 }
 
+qreal DocumentViewport::newTextSize() const
+{
+    return m_document ? m_objectTool->newTextSize(m_objectTool->paperFor(m_currentPageIndex)) : Settings::get(Option::textSize);
+}
+
 QRectF DocumentViewport::selectedObjectsBounds() const { return m_objectTool->selectionBounds(); }
 QRectF DocumentViewport::textSelectionBounds() const { return m_highlighter->selectionBounds(); }
 

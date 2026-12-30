@@ -63,7 +63,7 @@ public:
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
-            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
+            {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
         };
         if (const int pages = qEnvironmentVariableIntValue("SN_TEST_PAGES"); pages > 0) {
             large(pages);
@@ -347,6 +347,34 @@ private:
         chosen.setCommitString(QString::fromUtf8("\u4f60\u597d"));
         QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &chosen);
         check(editorOf(stage).content().toPlain() == QString::fromUtf8("\u4f60\u597d"), "composed");
+        {
+            // It looks as it will: large in a heading, also in one that is still empty
+            WordEditor& editor = editorOf(stage);
+            editor.act(QStringLiteral("text.heading_1"));
+            type(stage, QStringLiteral("\n"));
+            editor.act(QStringLiteral("text.heading_1"));
+            const auto wide = [&](bool composed) {
+                QInputMethodEvent word(composed ? QStringLiteral("wide") : QString(), {});
+                word.setCommitString(composed ? QString() : QStringLiteral("wide"));
+                QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &word);
+                Q::pump(50);
+                return editor.document()->lastBlock().layout()->lineAt(0).naturalTextWidth();
+            };
+            const qreal before = wide(true), after = wide(false);
+            check(before > 20 && qAbs(before - after) < 1.0, "a heading is as large while it is composed");
+            if (qAbs(before - after) >= 1.0) printf("       %.1f and %.1f wide\n", before, after);
+            editor.setItalic(true);
+            editor.setBold(true);
+            wide(true);
+            const auto formats = editor.document()->lastBlock().layout()->formats();
+            check(!formats.isEmpty() && formats.first().format.fontItalic(), "with what was chosen for it");
+            combine(stage, Qt::Key_A);
+            QInputMethodEvent again;
+            again.setCommitString(QString::fromUtf8("\u4f60\u597d"));
+            QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &again);
+            editor.act(QStringLiteral("text.no_heading"));
+            check(editor.content().toPlain() == QString::fromUtf8("\u4f60\u597d"), "written over");
+        }
         QInputMethodEvent open(QStringLiteral("ma"), {});
         QCoreApplication::sendEvent(stage.content()->activeFocusItem(), &open);
         Q::pump(50);
@@ -601,10 +629,13 @@ private:
         shows("empty it is nothing", kinds().endsWith(QLatin1String("/-/")) && now().endsWith(QLatin1String("hence $$")));
         check(stage.click("textBar", "signFraction"), "a fraction");
         type(stage, QStringLiteral("1"));
-        check(stage.click("textBar", "signNext"), "next");
+        const auto next = [&] { return stage.in("textBar", "signNext")->property("available").toBool(); };
+        check(next() && stage.click("textBar", "signNext"), "next");
         type(stage, QStringLiteral("n"));
         shows("filled in one after the other", text().endsWith(QLatin1String("hence $\\frac{1}{n}$")));
-        Q::key(stage, Qt::Key_Right);
+        check(next() && stage.click("textBar", "signNext") && editor.inFormula() && !next(), "then behind the fraction, and there is no next");
+        stage.click("textBar", "signNext");
+        check(editor.inFormula(), "which does nothing");
         stage.click("textBar", "signPower");
         type(stage, QStringLiteral("2"));
         Q::key(stage, Qt::Key_Tab);
@@ -613,12 +644,14 @@ private:
         combine(stage, Qt::Key_M);
         stage.click("textBar", "signGreek");
         Q::pump(250);
-        check(stage.app.panel() == QLatin1String("signsGreek") && stage.click("signsGreek", "sign \\omega ") && stage.app.panel().isEmpty() && editor.hasFocus(), "a Greek letter");
+        check(stage.app.panel() == QLatin1String("signsGreek") && stage.click("signsGreek", "sign \\omega ") && editor.hasFocus(), "a Greek letter");
+        check(stage.app.panel() == QLatin1String("signsGreek"), "one could take another one");
         stage.click("textBar", "signMore");
         Q::pump(250);
         check(stage.click("signsMore", "sign \\le "), "a sign");
         type(stage, QStringLiteral("3$"));
         shows("the dollar ends it", text().endsWith(QLatin1String("$\\omega \\le 3$")) && !editor.inFormula());
+        check(stage.app.panel().isEmpty(), "and closes the signs");
 
         // Words that are there become one, and a chosen part goes into a sign
         type(stage, QStringLiteral(" a+b"));
@@ -1248,6 +1281,247 @@ private:
         }
     }
 
+    // ----- On the lines of the paper (4.11) -----
+
+    static QString makeLined(const QString& name, Page::BackgroundType type, int apart, bool canvas = false)
+    {
+        const QString path = make(name, 2, canvas);
+        const std::unique_ptr<Document> doc = Document::loadBundle(path);
+        doc->defaultBackgroundType = type;
+        doc->defaultGridSpacing = doc->defaultLineSpacing = apart;
+        for (int i = 0; !canvas && i < doc->pageCount(); ++i) {
+            Page* page = doc->page(i);
+            page->backgroundType = type;
+            page->gridSpacing = page->lineSpacing = apart;
+            doc->markPageDirty(i);
+        }
+        doc->markModified();
+        check(doc->saveBundle(path), "on lined paper");
+        return path;
+    }
+    /// Of a box in its page or tile: how far its base lines are from the paper's, at worst
+    static qreal offLines(const TextBoxObject* box, qreal apart)
+    {
+        const TextBoxLayoutResult* layout = box->ensureLayout();
+        qreal worst = 0.0;
+        for (QTextBlock block = layout->document->begin(); block.isValid(); block = block.next()) {
+            if (block.length() == 2 && StyledText::isFormula(block.begin().fragment().charFormat())) {
+                continue;  // alone it is in the middle of its lines
+            }
+            for (int i = 0; i < block.layout()->lineCount(); ++i) {
+                const QTextLine line = block.layout()->lineAt(i);
+                const qreal base = box->position.y() + layout->contentRect.top() + block.layout()->position().y() + line.y() + line.ascent() + 0.5;
+                worst = qMax(worst, qAbs(base - apart * std::round(base / apart)));
+            }
+        }
+        if (worst >= 0.1) printf("       off by %.2f, box at %.2f, %.2f, %g high\n", worst, box->position.x(), box->position.y(), box->size.height());
+        return worst;
+    }
+    static bool onNode(qreal x, qreal apart) { return qAbs(x - apart * std::round(x / apart)) < 0.01; }
+
+    static void textLines()
+    {
+        Stage stage({900, 1100});
+        QuickTools& tools = part<QuickTools>(stage);
+        const auto write = [&](QPointF at, const char* text) {
+            tools.pick(QStringLiteral("text"));
+            Q::click(stage, at);
+            Q::pump(100);
+            type(stage, QString::fromUtf8(text));
+        };
+        const auto done = [&] {
+            stage.click("textBar", "textDone");
+            Q::pump(100);
+            tools.pick(QStringLiteral("pen"));
+        };
+        const auto drag = [&](QPointF from, QPointF by) {
+            Q::pump(500);  // or it is a second click, which writes in it
+            Q::mouse(stage, QEvent::MouseMove, from, Qt::NoButton, Qt::NoButton);
+            Q::mouse(stage, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+            for (int i = 1; i <= 8; ++i) {
+                Q::mouse(stage, QEvent::MouseMove, from + by * i / 8, Qt::NoButton, Qt::LeftButton);
+            }
+            Q::mouse(stage, QEvent::MouseButtonRelease, from + by, Qt::LeftButton, Qt::NoButton);
+            Q::pump(100);
+        };
+
+        // Squares
+        open(stage, makeLined(QStringLiteral("Squares"), Page::BackgroundType::Grid, 32));
+        DocumentViewport* view = stage.view();
+        const auto fit = [&] {
+            // On a screen that is wide and low, all of it can be reached
+            stage.app.run(QStringLiteral("zoom.fit"));
+            Q::pump(400);
+        };
+        fit();
+        const auto box = [&](int page = 0) { return boxes(stage, page).value(0); };
+        const QPointF canvas = Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        const auto inWindow = [&](QPointF onPage) { return view->documentToViewport(view->pagePosition(0) + onPage) + canvas; };
+        write(inWindow({155, 305}), "words");
+        check(editorOf(stage).base().size == 20, "a size that fits the squares");
+        check(box() && box()->position == QPointF(160, 288) && onNode(box()->position.x() + box()->size.width(), 32), "it begins at the nearest corner, in the row that was tapped");
+        if (!box()) return;
+        qreal high = box()->size.height();
+        type(stage, QStringLiteral(" that go on and on until they reach the edge of the page and beyond, and more"));
+        check(box()->size.height() - high == 32, "it grows by a square");
+        type(stage, QStringLiteral("\n# Heading\n$$\\frac{\\frac{a}{b}}{c}$$\n速度 and"));
+        const QRectF caret = editorOf(stage).caret();
+        done();
+        {
+            const TextBoxLayoutResult* layout = box()->ensureLayout();
+            const QTextBlock last = layout->document->lastBlock();
+            const qreal line = box()->position.y() + layout->contentRect.top() + last.layout()->position().y() + last.layout()->lineAt(last.layout()->lineCount() - 1).y();
+            check(qAbs(caret.top() - inWindow({0, line}).y()) < 1.5, "it is where it was while it was written");
+            if (qAbs(caret.top() - inWindow({0, line}).y()) >= 1.5) printf("       cursor at %g, line at %g\n", caret.top(), inWindow({0, line}).y());
+        }
+        check(offLines(box(), 32) < 0.1 && onNode(box()->position.y(), 32), "with a heading and a formula, all on the lines");
+        check(view->selectedObjects().isEmpty(), "done");
+
+        // Like a piece of Lego
+        const QPointF at = box()->position;
+        const auto middle = [&] { return middleOf(stage, box()); };
+        tools.pick(QStringLiteral("text"));
+        Q::click(stage, middle());
+        Q::pump(100);
+        const qreal zoom = view->zoomLevel();
+        drag(middle(), QPointF(-50, 75) * zoom);
+        check(box()->position == at + QPointF(-64, 64), "it moves from corner to corner");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(box()->position == at, "undone");
+        drag(middle(), QPointF(5, -7) * zoom);
+        check(box()->position == at, "a little is nothing");
+        drag(middle(), QPointF(3000, 0) * zoom);
+        check(onNode(box()->position.x(), 32) && box()->position.x() + box()->size.width() <= stage.notebook()->page(0)->size.width(), "it stays on the page");
+        stage.app.run(QStringLiteral("edit.undo"));
+        drag(middle(), QPointF(0, 5000) * zoom);
+        for (int page = 0; page < 2; ++page) {
+            if (box(page)) check(onNode(box(page)->position.y(), 32) && offLines(box(page), 32) < 0.1, "below it, too");
+        }
+        stage.app.run(QStringLiteral("edit.undo"));
+        if (check(box() && box()->position == at, "back"); !box()) return;
+        const auto select = [&] {
+            view->putDownSelection();
+            tools.pick(QStringLiteral("text"));
+            Q::pump(500);
+            Q::click(stage, middle());
+            Q::pump(100);
+        };
+        select();
+        const qreal width = box()->size.width();
+        const QPointF edge = middle() + QPointF(width / 2 * zoom, 0);
+        drag(edge, QPointF(-100, 0) * zoom);
+        check(box()->size.width() == width - 96 && box()->position == at && offLines(box(), 32) < 0.1, "its width changes by whole squares");
+        stage.app.run(QStringLiteral("edit.copy"));
+        stage.app.run(QStringLiteral("edit.paste"));
+        Q::pump(200);
+        check(boxes(stage).size() == 2 && offLines(boxes(stage)[1], 32) < 0.1 && onNode(boxes(stage)[1]->position.x(), 32), "a copy is on the lines as well");
+        stage.app.run(QStringLiteral("edit.undo"));
+        shot(stage, "lines-squares");
+        select();
+        Q::pump(300);
+        Q::click(stage, middle());
+        Q::pump(300);
+        shot(stage, "lines-writing");
+        done();
+        Q::pump(200);
+
+        // Turned, it goes anywhere
+        TextBoxObject* turned = const_cast<TextBoxObject*>(box());
+        turned->rotation = 15;
+        const QPointF free = turned->position;
+        select();
+        drag(middle(), QPointF(10, 11) * zoom);
+        check((box()->position - free - QPointF(10, 11)).manhattanLength() < 2, "one that is turned goes anywhere");
+        turned->rotation = 0;
+
+        // Turned off
+        view->putDownSelection();
+        wordsOf(stage).change(QStringLiteral("new"), QStringLiteral("lines"), false);
+        write(inWindow({150, 903}), "free");
+        done();
+        const TextBoxObject* plain = boxes(stage).value(1);
+        check(plain && plain->lineStep == 0 && plain->fontSize == 16 && !onNode(plain->position.y(), 32), "turned off a text begins where it was tapped");
+        select();
+        const QPointF before = box()->position;
+        drag(middle(), QPointF(10, 11) * zoom);
+        check((box()->position - before - QPointF(10, 11)).manhattanLength() < 2 && box()->lineStep == 32, "and those that are there can go anywhere");
+        view->putDownSelection();
+        wordsOf(stage).change(QStringLiteral("new"), QStringLiteral("lines"), true);
+        wordsOf(stage).change(QStringLiteral("new"), QStringLiteral("size"), 36);
+        write(inWindow({500, 1003}), "large");
+        done();
+        const TextBoxObject* large = boxes(stage).value(2);
+        check(large && large->fontSize == 36 && large->size.height() == 74 && offLines(large, 32) < 0.1, "a larger size takes two lines");
+        Settings::remove(Option::textSize);
+
+        // Lines: only up and down
+        open(stage, makeLined(QStringLiteral("Lines"), Page::BackgroundType::Lines, 45));
+        view = stage.view();
+        fit();
+        write(inWindow({151, 300}), "words\nand more");
+        done();
+        check(box() && box()->position == QPointF(145, 270) && box()->fontSize == 28 && offLines(box(), 45) < 0.1, "on lines it begins where it was tapped, but on one");
+        if (!box()) return;
+        select();
+        const QPointF was = box()->position;
+        drag(middle(), QPointF(21, 60) * view->zoomLevel());
+        check(qAbs(box()->position.x() - was.x() - 21) < 1.5 && box()->position.y() == was.y() + 45, "and goes from line to line");
+        check(stage.app.canUndo(), "a step");
+        view->putDownSelection();
+        // At the end of the page there is no line left: it goes up
+        const qreal end = stage.notebook()->page(0)->size.height();
+        view->setPanOffset({0, end - 500});
+        Q::pump(100);
+        write(inWindow({151, end - 40}), "a\nb\nc\nd");
+        done();
+        const TextBoxObject* last = boxes(stage).value(1);
+        check(last && last->plainText() == QLatin1String("a\nb\nc\nd") && last->position.y() + last->size.height() <= end && onNode(last->position.y(), 45) && offLines(last, 45) < 0.1, "at the end of the page it goes up by lines");
+
+        // Paper without any
+        open(stage, make(QStringLiteral("Plain"), 1));
+        view = stage.view();
+        fit();
+        write(inWindow({150, 300}), "words");
+        done();
+        check(box() && box()->lineStep == 0 && box()->fontSize == 16, "on plain paper nothing is different");
+
+        // A canvas, whose squares begin anew with each tile
+        open(stage, makeLined(QStringLiteral("Canvas"), Page::BackgroundType::Grid, 60, true));
+        view = stage.view();
+        fit();
+        write({500, 500}, "words\nmore");
+        done();
+        check(box() && box()->lineStep == 60 && onNode(box()->position.x(), 60) && offLines(box(), 60) < 0.1, "on a canvas");
+        if (!box()) return;
+        select();
+        for (int i = 0; i < 6; ++i) {
+            drag(middle(), i % 2 ? QPointF(-310, 130) : QPointF(290, 95));
+            if (!box()) {
+                check(false, "it is somewhere");
+                return;
+            }
+            check(onNode(box()->position.x(), 60) && onNode(box()->position.y(), 60), "from square to square, also into the next tile");
+        }
+
+        // Kept
+        const QString path = stage.notebook()->bundlePath();
+        const QPointF where = box()->position;
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(500);
+        const std::unique_ptr<Document> saved = Document::loadBundle(path);
+        bool found = false;
+        for (const auto& tile : saved->allKnownTileCoords()) {
+            const Page* page = saved->getTile(tile.first, tile.second);
+            if (!page) {
+                continue;
+            }
+            for (const auto& object : page->objects) {
+                found |= object->type() == QLatin1String("textbox") && static_cast<TextBoxObject&>(*object).lineStep == 60 && object->position == where;
+            }
+        }
+        check(found, "saved");
+    }
+
     static void textPhone()
     {
         Settings::set(Option::controlSize, QStringLiteral("touch"));
@@ -1414,6 +1688,55 @@ private:
             const int all = dark(there, QRectF(box->position, box->size));
             printf("       %d dark dots in the PDF\n", all);
             check(all > 300, "with the text in it");
+        }
+    }
+
+    static void textLinesPdf()
+    {
+        Stage stage;
+        const QString path = makeLined(QStringLiteral("Lined"), Page::BackgroundType::Lines, 32);
+        open(stage, path);
+        part<QuickTools>(stage).pick(QStringLiteral("text"));
+        Q::click(stage, stage.view()->documentToViewport({200, 400}) + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF()));
+        Q::pump(150);
+        type(stage, QStringLiteral("HHH\n# HH\n$$\\frac{1}{2}$$\n- HHH\nHHH"));
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(200);
+        const TextBoxObject* box = boxes(stage).value(0);
+        if (check(box != nullptr, "a text"); !box) return;
+        const QRectF at(box->position, box->size);
+        const QTextDocument& text = *box->ensureLayout()->document;
+        QList<qreal> bases;
+        for (QTextBlock block = text.begin(); block.isValid(); block = block.next()) {
+            const QTextLine line = block.layout()->lineAt(0);
+            bases.append(at.top() + box->ensureLayout()->contentRect.top() + block.layout()->position().y() + line.y() + line.ascent());
+        }
+        bases.removeAt(2);  // the formula
+        stage.app.run(QStringLiteral("file.save"));
+        Q::pump(500);
+        const QString file = s_folder + QStringLiteral("/Lined.pdf");
+        part<Shelf>(stage).write({path}, {{QStringLiteral("kind"), QStringLiteral("pdf")}}, file);
+        check(wait([&] { return QFileInfo::exists(file) && stage.app.talk().work().isEmpty(); }), "exported");
+        const auto pdf = Document::createForPdf(QStringLiteral("Lined"), file);
+        const QImage there = pdf ? pdf->renderPdfPageToImage(0, 384.0) : QImage();
+        if (check(!there.isNull(), "as a PDF"); there.isNull()) return;
+        const qreal scale = there.width() / stage.notebook()->pageSizeAt(0).width();
+        const auto inked = [&](int y) {
+            int count = 0;
+            for (int x = int(at.left() * scale); x < int((at.left() + 160) * scale); ++x) {
+                count += qGray(there.pixel(x, y)) < 100;
+            }
+            return count > 0;
+        };
+        for (const qreal base : std::as_const(bases)) {
+            int y = qRound((base - 6) * scale);
+            while (y < there.height() && inked(y)) {
+                ++y;
+            }
+            const qreal line = 32 * std::round(base / 32);
+            const bool on = qAbs(y / scale - line) < 1.0 && qAbs(base + 0.5 - line) < 0.1;
+            check(on, "in the PDF the letters stand on the line");
+            if (!on) printf("       %.2f instead of %.2f\n", y / scale, line);
         }
     }
 

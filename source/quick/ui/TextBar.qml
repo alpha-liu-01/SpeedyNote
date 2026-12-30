@@ -13,6 +13,8 @@ Item {
     readonly property var look: Words.look
     readonly property int size: compact ? Math.max(44, Math.min(Theme.target, Math.floor((width - 8) / 8))) : Theme.target
     readonly property string panel: Words.on ? App.panel : ""
+    readonly property bool inFormula: look.formula === true
+    onInFormulaChanged: if (!inFormula && App.panel.startsWith("signs")) App.panel = ""
     Binding { target: Words; property: "upper"; value: Math.min(root.topLimit + (root.docked ? 0 : root.size + 18), root.lower - 90) }
     Binding { target: Words; property: "lower"; value: root.lower }
     readonly property real lower: docked ? floor - size - 6 - (look.formula ? Math.max(64, preview.height) + 16 : 0) : floor
@@ -76,7 +78,7 @@ Item {
             y: 3
             x: root.docked ? (bar.width - width) / 2 : 6
             visible: root.look.formula === true
-            component Sign: SignButton { size: root.size; property string writes; onClicked: { App.panel = ""; Words.write(writes) } }
+            component Sign: SignButton { size: root.size; property string writes; onClicked: Words.write(writes) }
             Sign { objectName: "signFraction"; shows: "\\frac{a}{b}"; writes: "\\frac{|}{}"; says: qsTr("Fraction") }
             Sign { objectName: "signRoot"; shows: "\\sqrt{x}"; writes: "\\sqrt{|}"; says: qsTr("Root") }
             Sign { objectName: "signPower"; shows: "x^{n}"; writes: "^{|}"; says: qsTr("Power") }
@@ -86,7 +88,7 @@ Item {
             Sign { objectName: "signMatrix"; visible: !root.compact; shows: "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}"; writes: root.matrix; says: qsTr("Matrix") }
             Sign { id: greek; objectName: "signGreek"; shows: "\\alpha\\beta"; says: qsTr("Greek letters"); on: root.panel === "signsGreek"; onClicked: root.open("signsGreek", greek) }
             Sign { id: others; objectName: "signMore"; shows: "\\le\\infty"; says: qsTr("More signs"); on: root.panel === "signsMore"; onClicked: root.open("signsMore", others) }
-            Tool { objectName: "signNext"; icon: "next"; says: qsTr("Next place"); onClicked: { App.panel = ""; Words.nextPlace() } }
+            Tool { objectName: "signNext"; icon: "next"; says: qsTr("Next place"); available: root.look.place === true; onClicked: Words.nextPlace() }
             Tool { objectName: "formulaDone"; icon: "check"; says: qsTr("Formula done"); tint: Theme.accentText; onClicked: { App.panel = ""; Words.run("text.formula") } }
         }
     }
@@ -119,7 +121,7 @@ Item {
         readonly property real beside: preview.shown ? preview.height + 8 : 0
         most: Math.max(120, Math.min(root.menuRoom - beside, 380)); widest: root.width - root.leftLimit - root.rightLimit - 16
         x: root.menuX(width); y: root.menuY(height) + (root.upwards ? -beside : beside)
-        onChosen: latex => { App.panel = ""; Words.write(latex) }
+        onChosen: latex => Words.write(latex)     // stays open, for more of them
     }
     function plainSigns(names) { return names.split(" ").map(n => ["\\" + n, "\\" + n + " ", n]) }
     Signs {

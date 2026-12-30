@@ -596,14 +596,17 @@ void TextBoxController::handleWordsChanged()
     const QRectF oldBounds = m_objects.objectBoundsInViewport(textBox);
     const TextBoxState previous = m_inlineEditSession.lastAcceptedState;
     TextBoxState candidate = previous;
-    candidate.size.setHeight(qCeil(m_words->height() + 2.0 * TextBoxObject::CONTENT_PADDING));
+    candidate.size.setHeight(m_words->height());
     preserveTextBoxTopAnchor(previous, candidate);
     const int page = m_inlineEditSession.pageIndex;
     if (!textBoxGeometryProposalAllowed(previous, candidate, page) && candidate.rotation == 0.0) {
         // The page ends here: the text goes up, as long as there is room
         const qreal over = candidate.position.y() + candidate.size.height() - document()->pageSizeAt(page).height();
+        // On lines from one to another
+        const qreal step = candidate.lineStep;
+        const qreal room = step > 0.0 ? step * std::floor(candidate.position.y() / step + 0.001) : candidate.position.y();
         if (over > 0.0)
-            candidate.position.ry() -= qMin(over, candidate.position.y());
+            candidate.position.ry() -= qMin(step > 0.0 ? step * std::ceil(over / step - 0.001) : over, room);
     }
     if (!textBoxGeometryProposalAllowed(previous, candidate, page)) {
         m_words->takeBack();
@@ -1095,6 +1098,7 @@ bool TextBoxController::textBoxStatesEqual(const TextBoxState& lhs,
         && lhs.alignment == rhs.alignment
         && lhs.showBorder == rhs.showBorder
         && lhs.textLayoutVersion == rhs.textLayoutVersion
+        && lhs.lineStep == rhs.lineStep
         && QLineF(lhs.position, rhs.position).length() < 0.001
         && qAbs(lhs.size.width() - rhs.size.width()) < 0.001
         && qAbs(lhs.size.height() - rhs.size.height()) < 0.001
@@ -1161,7 +1165,9 @@ void TextBoxController::createTextBoxAtRect(int pageIndex, const QRectF& rect, c
     if (bare) {
         textObj->showBorder = false;
         textObj->fontFamily = Settings::get(Option::textFont);
-        textObj->fontSize = qBound(4.0, Settings::get(Option::textSize), 400.0);
+        const ObjectSelectController::Paper paper = m_objects.paperFor(pageIndex);
+        textObj->fontSize = ObjectSelectController::newTextSize(paper);
+        textObj->lineStep = paper.line;
     }
     textObj->reflowToWidth(textObj->size.width());
 

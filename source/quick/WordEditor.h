@@ -86,6 +86,10 @@ public:
     void insertLatex(const QString& what);
     /// To the next "{}", or out of the formula. False: there is none.
     bool nextPlace(bool back = false);
+    /// For a button, which never leaves the formula: to the next "{}", out of the braces that the
+    /// cursor is in, or to a "{}" before it. False from hasPlace(): there is none of them.
+    void goToPlace();
+    bool hasPlace() const { return placeAhead() >= 0; }
 
     // ----- Text -----
     bool hasSelection() const;
@@ -191,6 +195,7 @@ private:
     void openFormula(int position, bool atEnd);
     void beginFormula();
     bool endsFormula();
+    int placeAhead() const;
     void followSoon();
     void hintInput();
     void press(const QPointF& at);
@@ -209,6 +214,10 @@ private:
     void showMenu(const QPoint& globalPos);
     QColor selectionColor() const;
     QColor cursorColor() const;
+    qreal textHeight() const;
+    /// Between the upper edge of the box and the text
+    qreal textTop() const { return m_base.lines > 0.0 ? m_onLines.top : m_place.padding; }
+    void putOnLines();
     void tellAll();
     void put();
 
@@ -218,6 +227,7 @@ private:
     Picture* m_picture;
     TextBase m_base;
     Place m_place;
+    StyledText::OnLines m_onLines;       ///< If the text stands on lines
     bool m_open = false;
     bool m_plain = false;
     int m_busy = 0;                      ///< In edit(): others that hear of a change wait
