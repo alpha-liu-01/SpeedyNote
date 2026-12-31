@@ -595,7 +595,8 @@ private:
         const int across = qRound(40 * dpr), down = qRound(60 * dpr);  // the bars at the edges
         for (int y = down; y < part.height() - down; ++y) {
             for (int x = across; x < part.width() - across; ++x) {
-                dark += qRed(part.pixel(x, y)) < 150 ? 1 : 0;
+                // The phone layout can select a red favourite. Count dark ink of any hue.
+                dark += qGray(part.pixel(x, y)) < 150 ? 1 : 0;
             }
         }
         return dark;
