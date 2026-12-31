@@ -274,7 +274,7 @@ get_build_dependencies() {
         deb)
             # MuPDF for PDF rendering and export (static linking, needs dev packages for build)
             # jbig2dec, gumbo, mujs are MuPDF's optional dependencies that it was compiled with
-            echo "cmake, make, pkg-config, qt6-base-dev, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, qt6-tools-dev, qt6-svg-dev, qt6-shadertools-dev, qt6-base-private-dev, qt6-declarative-dev, qt6-declarative-private-dev, libmupdf-dev, libharfbuzz-dev, libfreetype-dev, libjpeg-dev, libopenjp2-7-dev, libjbig2dec0-dev, libgumbo-dev, libmujs-dev"
+            echo "cmake, make, pkg-config, qt6-base-dev, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, qt6-l10n-tools, qt6-svg-dev, qt6-shadertools-dev, qt6-base-private-dev, qt6-declarative-dev, qt6-declarative-private-dev, libmupdf-dev, libharfbuzz-dev, libfreetype-dev, libjpeg-dev, libopenjp2-7-dev, libjbig2dec0-dev, libgumbo-dev, libmujs-dev"
             ;;
         rpm)
             # MuPDF for PDF rendering and export (static linking, needs devel packages for build)
@@ -510,6 +510,32 @@ check_packaging_dependencies() {
     
     echo -e "${GREEN}All packaging dependencies are available for $format!${NC}"
     return 0
+}
+
+# What the build itself needs. rpmbuild and makepkg check that on their own;
+# .deb and .apk are made from a binary that is built here first.
+check_build_dependencies() {
+    local format=$1
+    local missing=()
+    local package
+    while IFS= read -r package; do
+        case $format in
+            deb) dpkg-query -W -f '${db:Status-Abbrev}\n' "$package" 2>/dev/null | grep -q '^ii' || missing+=("$package") ;;
+            apk) apk info -e "$package" >/dev/null 2>&1 || missing+=("$package") ;;
+        esac
+    done < <(get_build_dependencies "$format" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '|')
+
+    if [[ ${#missing[@]} -ne 0 ]]; then
+        echo -e "${RED}These packages are needed to build SpeedyNote and are not installed:${NC}"
+        printf '  - %s\n' "${missing[@]}"
+        echo
+        case $format in
+            deb) echo -e "${YELLOW}Install with: sudo apt install ${missing[*]}${NC}" ;;
+            apk) echo -e "${YELLOW}Install with: sudo apk add ${missing[*]}${NC}" ;;
+        esac
+        return 1
+    fi
+    echo -e "${GREEN}Everything needed for the build is installed.${NC}"
 }
 
 # Function to check and setup abuild signing keys (Alpine only)
@@ -1302,7 +1328,12 @@ main() {
     # Step 2: Check packaging dependencies for each format
     FAILED_FORMATS=()
     for format in "${PACKAGE_FORMATS[@]}"; do
-        if ! check_packaging_dependencies "$format"; then
+        local complete=true
+        check_packaging_dependencies "$format" || complete=false
+        case $format in
+            deb|apk) check_build_dependencies "$format" || complete=false ;;
+        esac
+        if [[ $complete == false ]]; then
             FAILED_FORMATS+=("$format")
         fi
     done
