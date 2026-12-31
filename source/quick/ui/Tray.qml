@@ -146,37 +146,51 @@ Surface {
             columns: tray.upright ? 99 : 1
             spacing: 8
             horizontalItemAlignment: Grid.AlignHCenter; verticalItemAlignment: Grid.AlignVCenter
-            Grid {                      // the finished pens
-                objectName: "finished"
+            Grid {                      // the finished pens and, if there is room, the shapes in the same row
+                id: first
+                readonly property bool together: Tools.pens.length + 7 <= (tray.upright ? options.down : Math.floor(tray.roomX / options.dot))
                 visible: tray.draws
-                columns: tray.upright ? Math.ceil((Tools.pens.length + 1) / options.down) : Math.max(4, Math.floor(tray.roomX / options.dot))
-                verticalItemAlignment: Grid.AlignVCenter
-                Repeater {
-                    model: Tools.pens
-                    Item {
-                        id: chip
-                        required property var modelData
-                        required property int index
-                        readonly property bool on: Tools.pen === index
-                        objectName: "pen" + index
-                        width: options.dot; height: options.dot; clip: true
-                        Back { anchors { fill: parent; margins: 1 } radius: Math.min(Theme.buttonRadius, height / 2); on: chip.on; pressed: press.pressed }
-                        Image {         // stands in it with its tip upwards
-                            width: 96; height: 32; x: (parent.width - width) / 2; y: chip.on ? 36 : 40; rotation: -90
-                            Behavior on y { NumberAnimation { duration: Theme.calm; easing.type: Easing.OutBack } }
-                            sourceSize: Qt.size(96, 32); source: "image://pen/1/" + chip.modelData.tool + "/" + String(chip.modelData.color).slice(-6) + (Theme.dark ? "/dark" : "")
+                columns: tray.upright === together ? 1 : 2
+                Grid {                      // the finished pens
+                    objectName: "finished"
+                    columns: tray.upright ? Math.ceil((Tools.pens.length + 1) / options.down) : Math.max(4, Math.floor(tray.roomX / options.dot))
+                    verticalItemAlignment: Grid.AlignVCenter
+                    Repeater {
+                        model: Tools.pens
+                        Item {
+                            id: chip
+                            required property var modelData
+                            required property int index
+                            readonly property bool on: Tools.pen === index
+                            objectName: "pen" + index
+                            width: options.dot; height: options.dot; clip: true
+                            Back { anchors { fill: parent; margins: 1 } radius: Math.min(Theme.buttonRadius, height / 2); on: chip.on; pressed: press.pressed }
+                            Image {         // stands in it with its tip upwards
+                                width: 96; height: 32; x: (parent.width - width) / 2; y: chip.on ? 36 : 40; rotation: -90
+                                Behavior on y { NumberAnimation { duration: Theme.calm; easing.type: Easing.OutBack } }
+                                sourceSize: Qt.size(96, 32); source: "image://pen/1/" + chip.modelData.tool + "/" + String(chip.modelData.color).slice(-6) + (Theme.dark ? "/dark" : "")
+                            }
+                            function change() { Tools.pickPen(index); Talk.open("pen") }
+                            Reach { role: Accessible.RadioButton; says: (chip.modelData.tool === "marker" ? qsTr("Marker %1") : qsTr("Pen %1")).arg(chip.index + 1); on: chip.on; onPressed: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onHeld: chip.change() }
+                            TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onLongPressed: { App.tick(); chip.change() } }
                         }
-                        function change() { Tools.pickPen(index); Talk.open("pen") }
-                        Reach { role: Accessible.RadioButton; says: (chip.modelData.tool === "marker" ? qsTr("Marker %1") : qsTr("Pen %1")).arg(chip.index + 1); on: chip.on; onPressed: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onHeld: chip.change() }
-                        TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onLongPressed: { App.tick(); chip.change() } }
+                    }
+                    IconButton {            // stays open as long as one of them is in the hand
+                        objectName: "shapes"; size: options.dot; icon: "shapes"; says: qsTr("Shapes")
+                        onClicked: { if (Tools.shape !== "") { Tools.shape = ""; tray.shapes = false } else tray.shapes = !tray.shapes }
                     }
                 }
-                IconButton {            // stays open as long as one of them is in the hand
-                    objectName: "shapes"; size: options.dot; icon: Tools.shape || "shapes"; says: qsTr("Shapes"); on: Tools.shape !== ""
-                    onClicked: { if (Tools.shape !== "") { Tools.shape = ""; tray.shapes = false } else tray.shapes = !tray.shapes }
+                Item {                  // pulled out of their button: the pens make room
+                    readonly property bool open: tray.shapes || Tools.shape !== ""
+                    readonly property bool down: tray.upright === first.together      // or to the right
+                    property real part: open ? 1 : 0
+                    Behavior on part { enabled: tray.opened; NumberAnimation { duration: Theme.calm; easing.type: Easing.OutCubic } }
+                    visible: part > 0; enabled: open
+                    opacity: part; clip: part < 1
+                    width: shapeRow.width * (down ? 1 : part); height: shapeRow.height * (down ? part : 1)
+                    Shapes { id: shapeRow; objectName: "shapeRow"; size: options.dot; columns: !tray.upright ? 6 : first.together ? 1 : Math.ceil(6 / options.down) }
                 }
             }
-            Shapes { objectName: "shapeRow"; visible: tray.draws && (tray.shapes || Tools.shape !== ""); size: options.dot; columns: tray.upright ? Math.ceil(6 / options.down) : 6 }
             Grid {
                 columns: 99; spacing: 10
                 verticalItemAlignment: Grid.AlignVCenter

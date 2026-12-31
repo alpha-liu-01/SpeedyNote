@@ -57,6 +57,6 @@ Item {
             }
         }
     }
-    TabsMenu { x: 8 + Form.insetLeft; y: root.below; most: root.height - y - 8 }
+    TabsMenu { homeX: 8 + Form.insetLeft; homeY: root.below }
     MoreMenu { x: root.width - width - 8 - Form.insetRight; y: root.below; most: root.height - y - 8 }
 }

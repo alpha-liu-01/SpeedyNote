@@ -9,6 +9,9 @@ Item {
     readonly property bool low: Form.low
     readonly property int upper: Form.insetTop + 8
     readonly property int below: upper + Theme.target + 10
+    /// With panes on top of each other the pens stand beside both: what is on a page stays clear of them
+    function clearOfPens(y, height) { return App.stacked && rail.visible && y < rail.y + rail.height + 8 && y + height > rail.y - 8 ? rail.inset + 100 : 0 }
+    readonly property real lowerX: Math.max(12 + Form.insetLeft, atLeft ? clearOfPens(App.panes[1].area.y + 8, Theme.target + 2) : 0)
 
     Item {
         id: rail
@@ -72,7 +75,7 @@ Item {
     }
 
     NameSign { x: 12 + Form.insetLeft; y: root.upper; first: App.split; most: (App.split && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - actions.width - 12) - Form.insetLeft; z: 1 }
-    TabsMenu { x: 12 + Form.insetLeft; y: root.below; most: root.height - y - 8; z: 2 }
+    TabsMenu { homeX: 12 + Form.insetLeft; homeY: root.below; lowerX: root.lowerX; z: 2 }
     Surface {
         id: actions
         objectName: "corner"
@@ -93,11 +96,12 @@ Item {
         readonly property rect on: pane.area
         readonly property bool toLeft: App.split && !App.stacked ? pane.side === 1 : root.atLeft
         readonly property real low: root.room.y + Math.min(on.y + on.height, root.room.height - Form.insetBottom)
-        x: root.room.x + (toLeft ? Math.max(on.x, Form.insetLeft) + 14 : Math.min(on.x + on.width, root.room.width - Form.insetRight) - width - 14)
+        readonly property real aside: root.clearOfPens(y, height)
+        x: root.room.x + (toLeft ? Math.max(on.x + 14, Form.insetLeft + 14, aside) : Math.min(on.x + on.width - 14, root.room.width - Form.insetRight - 14, root.room.width - aside) - width)
         y: low - height - 14
         visible: (pane.paged || pane.shows) && on.width > 0 && !root.low && (on.y + on.height < root.room.height - 1 || rail.y + rail.height < y - 8 || (root.atLeft ? x > rail.width : x + width < rail.x))
     }
     Sign { pane: App.panes[0] }
     Loader { active: App.panes[1].area.width > 0; sourceComponent: Sign { objectName: "pageSign2"; pane: App.panes[1] } }
-    Loader { active: App.split; x: App.stacked ? 12 + Form.insetLeft : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : actions.x - App.panes[1].area.x - 20) } }
+    Loader { active: App.split; x: App.stacked ? root.lowerX : App.panes[1].area.x + 10; y: App.stacked ? App.panes[1].area.y + 8 : root.upper; sourceComponent: PaneSign { most: Math.min(240, App.stacked ? 240 : actions.x - App.panes[1].area.x - 20) } }
 }

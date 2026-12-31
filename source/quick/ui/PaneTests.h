@@ -71,6 +71,7 @@ public:
             part("cards", [&] { cards(folder); });
             part("dragPages", [&] { dragPages(folder); });
             part("rows", [&] { rows(folder); });
+            part("menus", [&] { menus(folder); });
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 if (!before.contains(book.bundlePath)) {
                     NotebookLibrary::instance()->removeFromRecent(book.bundlePath);
@@ -1029,6 +1030,67 @@ private:
             stage.click("tab2");
             check(app.side() == 1 && nameAt(stage, 0) == QLatin1String("Red"), "and the other one");
         }
+    }
+
+    /// Where there is no row of tabs, the name of each side opens the menu of that side
+    static void menus(const QTemporaryDir& folder)
+    {
+        Settings::set(Option::layout, QStringLiteral("pens"));
+        for (const QSize& size : {QSize(1200, 800), QSize(400, 800)}) {
+            Stage stage(size);
+            books(stage, folder, {QStringLiteral("Red"), QStringLiteral("Green"), QStringLiteral("Blue"), QStringLiteral("Grey")});
+            AppWindow& app = stage.app;
+            app.openBeside(2);
+            app.moveTab(int(app.tabs().indexOf(QLatin1String("Grey"))), 1);
+            Q::pump(300);
+            for (const bool stacked : {false, true}) {
+                if (!app.fits(stacked)) {
+                    continue;
+                }
+                if (app.isStacked() != stacked) {
+                    app.turnPanes();
+                }
+                app.setSide(0);
+                Q::pump(400);
+                const auto texts = [&] {
+                    QStringList list;
+                    const QVariantList entries = find(stage, "tabs")->property("entries").value<QJSValue>().toVariant().toList();
+                    for (const QVariant& entry : entries) {
+                        if (entry.toMap().value(QStringLiteral("key")) == QLatin1String("tab")) list += entry.toMap().value(QStringLiteral("text")).toString();
+                    }
+                    return list;
+                };
+                const auto at = [&](const char* name) { const QQuickItem* i = find(stage, name); return i ? QRectF(i->mapToScene(QPointF()), i->size()) : QRectF(); };
+                const QString first = nameAt(stage, 0);
+                check(stage.click("paneSign") && app.panel() == QLatin1String("tabs"), "the name of the second side opens a menu");
+                Q::pump(500);
+                shot(stage, qPrintable(QStringLiteral("menu-second-%1-%2").arg(size.width()).arg(int(stacked))));
+                if (find(stage, "rail") && find(stage, "pageSign")) {  // on phones the pens are below
+                    const QRectF box = at("rail").adjusted(0, 0, 30, 0);  // a pen stands out
+                    check(!box.intersects(at("paneSign")) && !box.intersects(at("pageSign")), "no name and no page number lies on the pens");
+                }
+                check(texts() == QStringList({QStringLiteral("Blue"), QStringLiteral("Grey")}), "with the notebooks of that side");
+                check(at("tabs").top() >= at("paneSign").bottom() && at("tabs").top() < at("paneSign").bottom() + 30 && qAbs(at("tabs").left() - at("paneSign").left()) < 12, "right below that name");
+                const QString shown = nameAt(stage, 1);
+                stage.click("tabs", shown == QLatin1String("Blue") ? "entry1" : "entry0");
+                Q::pump(400);
+                check(app.side() == 1 && nameAt(stage, 1) != shown && nameAt(stage, 0) == first, "one chosen there changes that side, and not the other");
+                stage.click("paneSign");
+                Q::pump(300);
+                stage.click("name");
+                Q::pump(400);
+                check(app.panel() == QLatin1String("tabs") && app.side() == 0 && texts() == QStringList({QStringLiteral("Red"), QStringLiteral("Green")}) && at("tabs").left() < 20, "the other name opens the one of the first side");
+                app.setPanel(QString());
+            }
+            app.setSide(1);
+            const int there = app.tabsOf(1).size();
+            stage.click("paneSign");
+            Q::pump(400);
+            stage.click("tabs", "entry3");
+            Q::pump(300);
+            check(app.tabsOf(1).size() == there - 1 && app.tabsOf(0).size() == 3, "and one can go to the other side");
+        }
+        Settings::remove(Option::layout);
     }
 
     /// In all sizes that have two

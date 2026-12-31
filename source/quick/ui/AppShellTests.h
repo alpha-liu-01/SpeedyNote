@@ -510,9 +510,14 @@ private:
         Q::pump(300);
         stage.click("tray", "pen1");
         check(all->pen() == 1, "finished pens are first under the pen");
+        const qreal low = tray->height();
+        const auto place = [&](const char* name) { return find(stage, name)->mapToScene(QPointF()); };
+        const qreal before = place("pen0").x();
         stage.click("tray", "shapes");
-        Q::pump(300);
+        Q::pump(700);
         shot(stage, "shapes");
+        check(qAbs(tray->height() - low) < 1 && place("pen0").x() < before - 40 && qAbs(place("polygon").y() - place("shapes").y()) < 2 && place("line").x() > place("shapes").x(),
+              "shapes are in the row of the pens, which make room");
         stage.click("tray", "line");
         check(all->isStraight(), "and straight lines");
         stage.click("tray", "rectangle");
