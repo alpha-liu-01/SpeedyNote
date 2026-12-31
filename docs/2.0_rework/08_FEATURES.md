@@ -16,11 +16,12 @@
 | F2 | One notebook in two views (#198) | N2, U7 | beta1 | M |
 | F3 | Page layouts: horizontal, single page, fit width or page | — | alpha3 | M |
 | F4 | Free arrangement of panes in the window | U7 | beta1: two; more in 2.1 | M–L |
-| F5a | Page templates as files | S1 | beta2 | M |
+| F5a | Page templates as files | S1 | 2.0.0 | M |
 | F5b | Template fields with OCR, template editor | F5a, O2 | 2.1 | L |
 | F6 | Shape tool | U1, S1 | beta1 | M |
 | F7 | Laser pointer | U1 | alpha3 | S |
 | F8 | New text tool, with formulas | S1, U4 | beta1 | L |
+| F8b | Formulas as in LaTeX: `$$…$$` on its own line | F8 | 2.0.0 | S |
 | F9 | Converters from other apps | S1 | Xournal++ any time after alpha2, others 2.1+ | S–M each |
 | F10 | Extensions | F5a, F9, N2 | 2.1+ | see §4 |
 | F11 | One notes folder, real folders, "Move to" and "Save a copy" | F1, U7 | beta1 | M |
@@ -98,6 +99,10 @@ select a word and make it bold (#354), and Markdown can't express colours and si
   the editor offers only what Markdown can there: other programs can read them.
 - **Formulas** in LaTeX, typed in the text between `$` signs and shown as a formula once the cursor has left. A bar with
   fractions, roots, sums and Greek letters for those without a keyboard. Drawn as shapes, also in the exported PDF.
+- **F8b, formulas as people know them from LaTeX** (asked for by the community, Dec 2026). `$…$` stands in the line. `$$…$$` always gets
+  a line of its own, large and centred, also in the middle of a sentence, and also typed over several lines (`$$`, Enter, the formula,
+  Enter, `$$`). Now it stays in the sentence, isn't centred, and is not found over several lines. The *fx* button offers both. A formula
+  that is higher than a line of the paper takes as many as it needs; now it runs into the next one.
 - **Tap and type.** The text tool is always in sight, also on phones, and no rectangle has to be drawn first. On a phone,
   new notebooks are canvases without edges, so that text has its normal size; a page comes closer while typing.
 - Text input on Android is the weakest point of Qt Widgets. Try it there **first**, as part of
@@ -123,10 +128,10 @@ never sees it.
 - **One notes folder.** `Documents/SpeedyNote` on computers, the app's own storage on mobile. A new notebook is there from
   the first change on, under a name such as "Untitled 2". An empty one leaves nothing behind, as today.
 - **On computers, more folders can be added**, for example one that Syncthing shares, or one on an external drive.
-  On mobile, other folders come with A9 and I3 (beta2, [07](07_PLATFORMS.md)).
+  On mobile, other folders come with A9 and I3 (2.0.0, [07](07_PLATFORMS.md)).
 - **The folders in the launcher are the folders on disk.** Today they are only labels for starred notebooks, and
   another device doesn't get them. The star stays, as a mark.
-- **Sync is a setting of a folder**, not a second kind of folder ([06 §4](06_SYNC.md#for-the-app-beta2)). Nobody has to
+- **Sync is a setting of a folder**, not a second kind of folder ([06 §4](06_SYNC.md#for-the-app-200)). Nobody has to
   know whether a notebook is in the "save" or in the "sync" folder.
 - **Two commands instead of "Save As...":**
 

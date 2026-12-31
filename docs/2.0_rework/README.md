@@ -21,10 +21,10 @@ It does this **without giving up what 1.x does well**: low latency on cheap hard
 | [08_FEATURES.md](08_FEATURES.md) | Workstreams F and E: new features (autosave, two views, templates, tools, converters, extensions) and gaps in existing ones |
 | [09_UI_LIST.md](09_UI_LIST.md) | Every part of today's UI, and what replaces it |
 
-**State (Dec 2026):** the GPU canvas was released as 2.0.0-alpha1. 2.0.0-beta1 brings safe notebooks
-(alpha2), folders, merging and `speedynote sync` (alpha3), and the new UI. `speedynote sync` is
-still experimental. Next is beta2: sync inside the app, and the final notebook format. Flathub and
-HarmonyOS get 2.0 when it is finished.
+**State (Dec 31, 2026):** the GPU canvas was released as 2.0.0-alpha1. Safe notebooks (alpha2), folders, merging and
+`speedynote sync` (alpha3) and the new UI (beta1) are done, but not published: a community group tests them. The next
+public release is **2.0.0**, for GitHub, Flathub and HarmonyOS. Before it come formulas and a Plasma style, handwriting
+recognition without a grid, sync inside the app, and page templates.
 
 ## The short version
 

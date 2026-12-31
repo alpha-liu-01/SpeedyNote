@@ -87,7 +87,11 @@ from the system while the app runs. Apple allows them only in apps for its own s
   part of it. A style's SVG files must not be able to load other files.
 - **Fonts by size and weight:** Windows 11 has families of its own for semibold and for large text. Asked for weight 600,
   "Segoe UI Variable Text" gives full bold in Qt, so a style can name them. WinUI uses semibold for headings only.
-- **Icons:** Material Symbols, Fluent UI System Icons and GNOME's, plus our own for pens. Not Breeze, Lucide or Phosphor.
+- **Icons:** Material Symbols, Fluent UI System Icons and GNOME's, plus our own for pens. Not Lucide or Phosphor. Breeze only in the
+  style for Plasma, if the maintainer likes it there.
+- **A style for Plasma (U8, 2.0.0).** Adwaita looks out of place on Plasma, the community says. Breeze's corners, thin outlines, spacing and
+  tabs, with the colours of the user's own colour scheme, light and dark. It is chosen by itself on Plasma, also on Plasma Mobile;
+  Adwaita stays for GNOME and the others. Two mockups first: with Breeze's icons (LGPL), and with those of Adwaita.
 
 **Design direction**, proposed for a design subplan with mockups first:
 - **Content-first.** The canvas is the app. Chrome floats over it as rounded, slightly
@@ -255,4 +259,5 @@ The redesign is much cheaper once **MainWindow stops being the mediator**:
 | U3 | **Standard-widget style** (only with Widgets, §4)**:** the Qlementine spike, then adopt it or write `SpeedyNoteStyle`. | M | Dialogs and settings restyled on desktop. |
 | U4 | **Canvas chrome redesign**: tool pill, subtoolbars, action bars, page and layer panels. | XL | Matches mockups on all six platforms. |
 | U5 | **FormFactor and adaptive layouts**: bottom sheets, insets, density. | L | No `MobileDialogFilter`. Every touch target is at least 44 px in Touch mode. |
+| U8 | **A style for Plasma** (§3). | S | The maintainer has chosen between two mockups on a real Plasma desktop. |
 | U6 | **Platform polish**: the beta1 items from [07_PLATFORMS.md §8](07_PLATFORMS.md#8-ordering), led by Android. | L | Per-platform checklists in 07. |

@@ -1,4 +1,4 @@
-# Workstream O: OCR 2.0 (closing the Linux accuracy gap)
+# Workstream O: OCR 2.0 (reliable without a grid, on every system)
 
 > Part of the [2.0 rework docs](README.md). The engine overview is in
 > [01_OVERVIEW.md §6](01_OVERVIEW.md#6-ocr-the-root-of-complaint-3).
@@ -33,6 +33,14 @@ On top of the model mismatch, the **preprocessing loses information** (see
    Slanted lines, i-dots and tall strokes can split or merge lines.
 5. **Very long lines get squashed** at the 4096 px strip cap.
 6. **Japanese goes through the Chinese model.**
+
+**On every system, one problem comes first: finding the lines.** Except on Windows, where the system does it, the strokes of a page
+are cut into lines by the vertical middle of each stroke, with a limit made from the height of a *stroke*
+(`ocr/OcrLineGrouper.h`, `groupStrokesIntoLines`). That fits Latin letters written in one go. A Chinese character has many flat
+strokes, so the limit gets much smaller than the character: a dot on top or a stroke below can become a line of its own, and a
+slanted line runs into the next. The grid mode is more reliable because the squares do this work. ML Kit reads one line
+at a time and works better if it is told how high a line is and what stands before it. We tell it neither.
+*This is what the code says. How many mistakes come from it is the first thing O1 measures.*
 
 ## 2. Strategy
 
@@ -94,11 +102,36 @@ user preference: "System engine" or "Built-in engine".
 - Run inference with more than one thread when the device has idle cores, for faster
   first-pass OCR on desktop.
 
-## 3. Sub-phases
+## 3. What 2.0 does: reading without a grid
+
+**The wish of the community (Dec 2026):** write anywhere, at any size, and it is read. Today this is only reliable with one character in
+each square of a grid, which nobody likes to write in.
+
+**O1, small.** 20 to 30 pages by several people, in Chinese, English and both mixed: neat and fast, small and large, slanted, on
+blank, lined and squared paper. Each with its right text and where its lines are. Only from people who agree; what may not be
+published stays out of the repository. For every engine two numbers: mistakes with **our** lines, and with the lines given **by hand**.
+The difference is what O6 can win. What is left is the engine itself (O2 to O4).
+
+**O6, lines and characters from the strokes.**
+- The size of the writing comes from groups of strokes that belong together, not from single strokes. For Chinese that is a character.
+- Whoever writes goes on where the last stroke was. The order and the time of the strokes say more about lines than their height
+  alone, and later corrections are put where they belong.
+- A line may be slanted or bent. Two columns, a note at the edge and a drawing are not one line.
+- ML Kit gets the height of the line and the text before it ([Google recommends both](https://developers.google.com/ml-kit/vision/digital-ink-recognition/android)).
+- On Windows the system finds the lines. Whether ours are better is measured.
+- Lines and squares of the paper become a hint, not a condition. The grid mode stays as an option as long as it is better anywhere.
+- As everywhere: the work after a stroke depends on what is near it, not on the page or the notebook.
+
+**If the engine is the limit:** on Linux the larger PP-OCRv5 *server* model is the first to try. Its
+[model card](https://huggingface.co/PaddlePaddle/PP-OCRv5_server_rec_onnx) says that 58 % of handwritten lines in Chinese and in English are read
+without a single mistake, so it isn't perfect either. A commercial engine such as MyScript is closed and paid, which doesn't fit SpeedyNote's licence.
+
+## 4. Sub-phases
 
 | ID | Sub-phase | Size | Exit criteria |
 |---|---|---|---|
 | O1 | Eval set and benchmark runner | M | Baseline CER for all engines committed |
+| O6 | Lines and characters from the strokes (§3). In 2.0.0 | M | Without a grid no more mistakes than with one today; the target after O1 |
 | O2 | Preprocessing fixes | S–M | Linux Latin CER improves measurably on O1, with no regression on macOS Vision (they share the rasterizer) |
 | O3 | Beam search and lexicon | M | Further CER drop on Latin |
 | O4 | Model evaluation and selection | M | A decision record. Optional model downloads wired through the existing on-demand downloader. |

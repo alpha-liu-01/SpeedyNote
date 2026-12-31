@@ -22,7 +22,7 @@
 
 ---
 
-> **This page describes SpeedyNote 2.0, which is in testing.** The test version is 2.0.0-beta1, on the [releases page](https://github.com/alpha-liu-01/SpeedyNote/releases). For daily use there is [1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3), which is also what Flathub has.
+> **This page describes SpeedyNote 2.0, which isn't released yet.** For now there is [1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3), which is also what Flathub has.
 
 ## Why SpeedyNote?
 

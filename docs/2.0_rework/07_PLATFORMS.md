@@ -187,7 +187,7 @@ scheduled job is something no App Store app can do. The audience is small (45 do
 | alpha2 | The **A1** check on a recent Android device |
 | alpha3 | `PlatformServices` with the existing helpers behind it, **P1** (one touch path), **A2** as far as it goes without U7, **A4**, **A6** with U2 |
 | beta1 | **A1** (full), the rest of **A2**, **A3**, **A5**, **A8**, **A10**, **W1**, **W2**, **W3**. With the Apple style: **I1**, **I2** |
-| beta2 | **A9**, **I3** (both are needed for folder sync; A9 is also issue #394), **W4** |
+| 2.0.0 | **A9**, **I3** (both are needed for folder sync; A9 is also issue #394), **W4** |
 | 2.x | **A7** (pen prediction), **A11** with O5, **I4**, **M1–M3**, Linux and HarmonyOS items, predictive back |
 
 **Design rule that follows from the numbers:** U0 mockups and the R0 benchmarks use
@@ -197,9 +197,11 @@ phones too, but they are not the design target.
 
 ## 9. The Plasma look and mobile Linux (maintainer's wish, at low cost)
 
-The community isn't asking for a Plasma look, but most of it comes free with 2.0:
-- **A Plasma look would be a style** ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer), [04 §3](04_UI_AND_PLATFORM.md#styles)):
-  one file and icons, no code. The default on Linux is Adwaita; the Breeze icons were tried in the mockups and not chosen.
+The community asks for a Plasma look since the first builds of the new UI (Dec 2026), as Adwaita looks out of place there. Most
+of it comes free with 2.0:
+- **The Plasma look is a style** (U8, for 2.0.0) ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer), [04 §3](04_UI_AND_PLATFORM.md#styles)):
+  one file and icons, and a few lines that choose it on Plasma. Elsewhere on Linux the default stays Adwaita. Breeze icons were tried
+  in the mockups of beta1 for all of Linux and not chosen; for Plasma alone they are looked at again.
 - **On Plasma desktop** (cheap Linux-tier items):
   - Follow the KDE colour scheme and accent through `QStyleHints` and the platform theme.
 - **On Plasma Mobile and postmarketOS:** the `FormFactor` Compact and Medium layouts
