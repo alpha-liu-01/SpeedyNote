@@ -103,6 +103,10 @@ public:
     /// Notebooks aren't looked for while the list is loaded, as NotesFolders does that in the
     /// background. Before instance().
     static inline bool looksLater = false;
+#ifdef SPEEDYNOTE_DEBUG
+    /// For the test runner only. Set before instance() so each run has its own metadata and covers.
+    static inline QString testFolder;
+#endif
     
     /// Also those whose drive isn't connected, in no order.
     const QList<NotebookInfo>& all() const { return m_notebooks; }

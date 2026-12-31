@@ -31,6 +31,11 @@ NotebookLibrary::NotebookLibrary(QObject* parent)
     // Set up paths for library data (persistent) and thumbnail cache (clearable)
     QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QString cachePath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+#ifdef SPEEDYNOTE_DEBUG
+    if (!testFolder.isEmpty()) {
+        dataPath = cachePath = testFolder;
+    }
+#endif
     
     m_libraryFilePath = dataPath + "/notebook_library.json";
     m_thumbnailCachePath = cachePath + "/thumbnails";
