@@ -287,7 +287,7 @@ void QuickWords::comeCloser()
     const DocumentViewport& view = m_canvas->viewport();
     m_before = {view.zoomLevel(), view.panOffset(), view.zoomLevel(), int(view.pageFit())};
     m_put = view.panOffset();
-    if (!m_form->isNarrow() || !m_editor) {
+    if (view.zoomLocked() || !m_form->isNarrow() || !m_editor) {
         return;
     }
     const QRectF box = m_editor->box().translated(-m_canvas->mapToScene(QPointF()));

@@ -40,6 +40,8 @@ public:
             {"trailing band", testTrailingBand},
             {"current page for view", testCurrentPageForView},
             {"recenter horizontally", testRecenterHorizontally},
+            {"centre lock across page layouts", testCenterLock},
+            {"centre lock throughout a drag and pinch", testCenterLockGesture},
             {"beside the pages", testBeside},
             {"a row", testRow},
             {"the cover alone", testCover},
@@ -479,6 +481,87 @@ private:
         return true;
     }
 
+    static bool testCenterLock()
+    {
+        auto doc = pagedDoc({{600, 800}, {1000, 1100}, {500, 700}});
+        for (bool rtl : {false, true}) {
+            doc->rightToLeft = rtl;
+            ViewportCamera cam;
+            bind(cam, doc.get());
+            cam.setPageLayout({PageLayout::Flow::Down, PageLayout::Across::Two, true});
+            cam.setBeside(500, 0);
+            cam.setZoom(2.0);
+            cam.setPan({-20, 15});
+            check(!cam.centerLocked(), "free by default");
+            cam.setCenterLocked(true);
+            const auto centered = [&cam](int group) {
+                return near(cam.viewportCenterInDocument().x(), cam.groupRect(group).center().x());
+            };
+            check(centered(0) && cam.pan().y() == 15, "cover alone, without a blank space or cards");
+            check(cam.setVerticalScrollFraction(0.75) && centered(1), "mixed-width spread");
+            check(!cam.setHorizontalScrollFraction(0.9) && cam.scrollHandles().horizontal == 1,
+                  "no horizontal scroll bar");
+            const qreal before = cam.viewportCenterInDocument().y();
+            cam.setViewportSize({600, 800});
+            cam.keepCenterAcrossResize({800, 600});
+            check(centered(1) && near(cam.viewportCenterInDocument().y(), before), "rotation keeps the reading position");
+            check(cam.zoomAt(3.0, {50, 200}) && centered(1), "wheel zoom has a centre constraint");
+
+            cam.setPageLayout({PageLayout::Flow::Sideways, PageLayout::Across::One, false});
+            cam.setPan(cam.pageRect(1).topLeft());
+            cam.recenterAcross();
+            check(near(cam.viewportCenterInDocument().y(), 550), "a row scrolls sideways");
+            check(!cam.setVerticalScrollFraction(0.5) && cam.scrollHandles().vertical == 1, "cross-axis disabled");
+            check(cam.setHorizontalScrollFraction(rtl ? 0.0 : 1.0)
+                  && near(cam.viewportCenterInDocument().y(), 350), "another height");
+
+            cam.setPageLayout({PageLayout::Flow::Single, PageLayout::Across::One, false});
+            cam.setGroup(0);
+            cam.clampPan();
+            check(centered(0) && cam.restingPans(0).width() == 0, "single page rests in the middle");
+            check(cam.setHorizontalScrollFraction(0.5) && centered(1), "page turns still work");
+            check(cam.setVerticalScrollFraction(0.5) && centered(1), "single page can scroll vertically");
+            cam.setCenterLocked(false);
+            check(cam.restingPans(1).width() > 0, "free again");
+        }
+        auto canvas = Document::createNew(QStringLiteral("Free"), Document::Mode::Edgeless);
+        ViewportCamera free;
+        bind(free, canvas.get());
+        free.setPan({-2000, 4200});
+        free.setCenterLocked(true);
+        check(free.pan() == QPointF(-2000, 4200), "edgeless remains unbounded");
+        return true;
+    }
+
+    static bool testCenterLockGesture()
+    {
+        auto doc = pagedDoc({{600, 800}, {1000, 1100}});
+        ViewportCamera cam;
+        bind(cam, doc.get());
+        cam.setCenterLocked(true);
+        const auto checkFrame = [&cam](const ViewGesture& gesture) {
+            const QPointF page = cam.pageRect(1).center();
+            const QRectF frame = ViewportCamera::gestureFrameRect(gesture, cam.viewportSize());
+            const qreal snapshotX = frame.left() + (page.x() - gesture.startPan.x()) * gesture.targetZoom;
+            ViewportCamera live = cam;
+            live.showGesture(gesture);
+            check(near(snapshotX, 400) && near(live.documentToViewport(page).x(), 400), "both previews stay centred");
+            cam.applyGesture(gesture, ViewportCamera::MIN_ZOOM);
+            check(near(cam.pan(), live.pan()) && near(cam.zoom(), live.zoom()), "no snap when released");
+        };
+        ViewGesture pan = cam.beginGesture(ViewGesture::Pan);
+        cam.updatePanGesture(pan, {-80, 840});
+        checkFrame(pan);
+        check(near(cam.pan().y(), 840), "vertical motion preserved");
+        ViewGesture pinch = cam.beginGesture(ViewGesture::Zoom, {190, 60});
+        cam.updateZoomGesture(pinch, 1.5, {50, 100});
+        cam.updateZoomGesture(pinch, 1.2, {110, 120});
+        checkFrame(pinch);
+        check(near(cam.zoom(), 1.8) && near(cam.viewportToDocument({110, 120}).y(), 900),
+              "free zoom and vertical anchor");
+        return true;
+    }
+
     static bool testRow()
     {
         auto doc = pagedDoc({{600, 800}, {800, 400}, {500, 500}});
@@ -698,23 +781,23 @@ private:
         ViewGesture pinch = cam.beginGesture(ViewGesture::Zoom, {400, 300});
         check(pinch.active() && pinch.startZoom == 1.3 && pinch.startPan == QPointF(250, -80),
               "begin snapshots zoom and pan");
-        ViewportCamera::updateZoomGesture(pinch, 1.25, {420, 290});
-        ViewportCamera::updateZoomGesture(pinch, 1.1, {455, 270});
+        cam.updateZoomGesture(pinch, 1.25, {420, 290});
+        cam.updateZoomGesture(pinch, 1.1, {455, 270});
         checkLanding(pinch, QStringLiteral("pinch"));
-        ViewportCamera::updateZoomGesture(pinch, 0.4, {380, 330});
+        cam.updateZoomGesture(pinch, 0.4, {380, 330});
         checkLanding(pinch, QStringLiteral("pinch out"));
 
         ViewGesture pan = cam.beginGesture(ViewGesture::Pan);
-        ViewportCamera::updatePanGesture(pan, {35.5, -12});
-        ViewportCamera::updatePanGesture(pan, {-200, 64.25});
+        cam.updatePanGesture(pan, {35.5, -12});
+        cam.updatePanGesture(pan, {-200, 64.25});
         checkLanding(pan, QStringLiteral("pan"));
 
         ViewGesture huge = cam.beginGesture(ViewGesture::Zoom, {0, 0});
-        ViewportCamera::updateZoomGesture(huge, 1000.0, {0, 0});
+        cam.updateZoomGesture(huge, 1000.0, {0, 0});
         check(huge.targetZoom == ViewportCamera::MAX_ZOOM, "pinch bounded to max");
         ViewportCamera bounded = cam;
         ViewGesture small = cam.beginGesture(ViewGesture::Zoom, {0, 0});
-        ViewportCamera::updateZoomGesture(small, 0.1, {0, 0});
+        cam.updateZoomGesture(small, 0.1, {0, 0});
         bounded.applyGesture(small, 0.5);
         check(bounded.zoom() == 0.5, "apply honours the host's minimum");
         return true;

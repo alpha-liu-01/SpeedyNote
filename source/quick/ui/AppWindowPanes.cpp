@@ -202,7 +202,7 @@ void AppWindow::fitPages()
             continue;
         }
         DocumentViewport& view = open.canvas->viewport();
-        if (view.pageFit() != PageFit::None || view.flowAxis() != Qt::Vertical) {
+        if (view.zoomLocked() || view.pageFit() != PageFit::None || view.flowAxis() != Qt::Vertical) {
             continue;
         }
         // The first page stays right below what lies over the top
@@ -488,10 +488,13 @@ void AppWindow::openTwice(int index)
         }
         const DocumentViewport& from = first->viewport();
         DocumentViewport& to = second->viewport();
+        to.setZoomLocked(false);
         to.setPageFit(from.pageFit());
         if (from.pageFit() == PageFit::None) {
             to.setZoomLevel(from.zoomLevel());
         }
+        to.setZoomLocked(from.zoomLocked());
+        to.setCenterLocked(from.centerLocked());
         const auto middle = [](const DocumentViewport& view) { return QPointF(view.width(), view.height()) / 2.0 / view.zoomLevel(); };
         QPointF pan = from.panOffset() + middle(from) - middle(to);
         if (!from.document()->isEdgeless()) {

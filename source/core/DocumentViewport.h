@@ -406,6 +406,11 @@ public:
     /// The zoom that follows the size of the view.
     PageFit pageFit() const { return m_fit; }
     void setPageFit(PageFit fit);
+    /// Independent for each pane. Zoom lock keeps the current scale, including on resize.
+    bool zoomLocked() const { return m_zoomLocked; }
+    void setZoomLocked(bool locked);
+    bool centerLocked() const { return m_camera.centerLocked(); }
+    void setCenterLocked(bool locked);
 
     /// @p by groups of pages on, or back if negative. Slides if only one group is
     /// shown at a time. @return false if there is none.
@@ -2548,6 +2553,7 @@ private:
     ViewportGestureState m_gesture;
     PageTurner m_turner{m_camera};
     PageFit m_fit = PageFit::None;
+    bool m_zoomLocked = false;
     QSize m_lastSize;                         ///< When it was resized last
     bool m_rightToLeft = false;               ///< As the view shows it: the document's may be new
     QTimer* m_gestureTimeoutTimer = nullptr;  ///< Fallback gesture end detection

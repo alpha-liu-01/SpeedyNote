@@ -61,6 +61,7 @@ public:
             part("sides", [&] { sides(folder); });
             part("input", [&] { input(folder); });
             part("border", [&] { border(folder); });
+            part("lockedPanes", [&] { lockedPanes(folder); });
             part("dragTabs", [&] { dragTabs(folder); });
             part("mobileTabs", [&] { mobileTabs(folder); });
             part("longRow", [&] { longRow(folder); });
@@ -396,6 +397,35 @@ private:
         Q::click(stage, middle(line));
         Q::pump(200);
         check(qAbs(app.share() - 0.5) < 0.01 || !stage.ok, "a double click halves it");
+    }
+
+    static void lockedPanes(const QTemporaryDir& folder)
+    {
+        Stage stage({1200, 800});
+        books(stage, folder, {QStringLiteral("Locked")});
+        AppWindow& app = stage.app;
+        auto* first = viewAt(stage, 0);
+        first->zoomToWidth();
+        first->setZoomLocked(true);
+        first->setCenterLocked(true);
+        const qreal scale = first->zoomLevel();
+        app.openTwice(0);
+        Q::pump(400);
+        auto* second = viewAt(stage, 1);
+        check(second && second->zoomLocked() && second->centerLocked(), "a second view inherits the locks");
+        if (!second) return;
+        app.setShare(0.4);
+        Q::pump(250);
+        for (auto* view : {first, second}) {
+            const qreal x = view->documentToViewport(view->pageRect(0).center()).x();
+            check(qAbs(x - view->width() / 2.0) < 1 && qFuzzyCompare(view->zoomLevel(), scale),
+                  "centred in its own pane at the original scale");
+        }
+        second->setZoomLocked(false);
+        second->setCenterLocked(false);
+        second->zoomOut();
+        check(first->zoomLocked() && first->centerLocked() && qFuzzyCompare(first->zoomLevel(), scale)
+                  && second->zoomLevel() < scale, "unlocking the other pane is independent");
     }
 
     static void dragTabs(const QTemporaryDir& folder)

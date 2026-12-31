@@ -120,6 +120,11 @@ public:
     void setPanX(qreal x) { m_pan.setX(x); }
     void setPanY(qreal y) { m_pan.setY(y); }
 
+    /// Centre the current page or spread across the reading direction. In
+    /// single-page mode it rests on the vertical midline between page turns.
+    bool centerLocked() const { return m_centerLocked; }
+    void setCenterLocked(bool locked);
+
     /**
      * @brief Zoom to @p newZoom keeping the document point under
      *        @p viewportPt fixed, then clamp the pan.
@@ -308,10 +313,10 @@ public:
     ViewGesture beginGesture(ViewGesture::Type type, QPointF centerPoint = QPointF()) const;
     /// Pinch step: multiplies the target zoom by @p scaleFactor (bounded to
     /// [@p minZoom, MAX_ZOOM]) and pans with the centre's movement since the start.
-    static void updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint,
-                                  qreal minZoom = MIN_ZOOM);
+    void updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint,
+                           qreal minZoom = MIN_ZOOM) const;
     /// Pan step: adds @p panDelta (document units) to the target pan, unclamped.
-    static void updatePanGesture(ViewGesture& gesture, QPointF panDelta);
+    void updatePanGesture(ViewGesture& gesture, QPointF panDelta) const;
     /// Where the snapshot taken at the start belongs now, in viewport
     /// coordinates, for a snapshot of @p frameSize logical pixels.
     static QRectF gestureFrameRect(const ViewGesture& gesture, QSizeF frameSize);
@@ -353,6 +358,8 @@ private:
     /// The last group that starts at or before @p along, or -1. O(log N).
     int lastGroupStartingBefore(qreal along) const;
     qreal alongFlow(QPointF documentPt) const;
+    /// Constrain only the locked axis, including during a deferred gesture.
+    QPointF centeredPan(QPointF pan, qreal zoom) const;
     /// The pages that exist for queries around @p pageIndex.
     void limitToGroup(int& first, int& last) const;
     /// Single: the gap for the zoom and size of now. Keeps the group in its place.
@@ -370,6 +377,7 @@ private:
 
     qreal m_zoom = 1.0;
     QPointF m_pan;
+    bool m_centerLocked = false;
 
     PageLayout m_layout;
     bool m_two = false;     ///< Two pages in a group
