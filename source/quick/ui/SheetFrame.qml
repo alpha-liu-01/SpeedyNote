@@ -41,7 +41,9 @@ FocusScope {
         objectName: "sheet"
         readonly property int handle: frame.below ? 28 : 20
         readonly property real room: frame.height - Form.insetTop - 12 - Form.keyboard - (frame.below ? 0 : 12 + Form.insetBottom)
-        readonly property real wanted: (inside.item ? inside.item.implicitHeight : 100) + handle + 16 + (frame.below && Form.keyboard === 0 ? Form.insetBottom : 0)
+        readonly property real safeBottom: frame.below && Form.keyboard === 0 ? Form.insetBottom : 0
+        readonly property real footerSpace: actions.item ? actions.height + 16 : 0
+        readonly property real wanted: (inside.item ? inside.item.implicitHeight : 100) + handle + view.padding + footerSpace + safeBottom
         readonly property real tall: Math.min(room, wanted)
         readonly property int beyond: frame.below ? 40 : 0      // its lower corners aren't seen
         deep: true
@@ -72,10 +74,12 @@ FocusScope {
         }
         Flickable {                     // for windows lower than what is in it, such as a phone held sideways
             id: view
+            PenScroll { scroller: view; blocked: !["book", "color", "folder", "give", "marks"].includes(frame.values.name) }
             readonly property bool fills: inside.item !== null && inside.item.fills === true      // it scrolls by itself
             y: body.handle; width: parent.width       // as wide as the sheet, or it would cut off what reaches into its edge
-            height: body.tall - y - (frame.below && Form.keyboard === 0 ? Form.insetBottom : 0)
-            contentHeight: fills ? height : inside.height + 16; interactive: contentHeight > height + 1; clip: interactive || fills
+            readonly property int padding: actions.item ? 12 : 16
+            height: Math.max(0, body.tall - y - body.safeBottom - body.footerSpace)
+            contentHeight: fills ? height : inside.height + padding; interactive: contentHeight > height + 1; clip: interactive || fills
             boundsBehavior: Flickable.StopAtBounds
             Loader {
                 id: inside
@@ -94,6 +98,12 @@ FocusScope {
                     contentY = Math.max(0, Math.min(contentHeight - height, Math.max(at.y + typed.height + 16 - height, Math.min(contentY, at.y - 16))))
                 }
             }
+        }
+        // A sheet may keep its actions outside the scrolling area, above the keyboard and navigation bar.
+        Loader {
+            id: actions
+            x: inside.x; width: inside.width; y: view.y + view.height
+            sourceComponent: inside.item ? inside.item.footer || null : null
         }
     }
 }

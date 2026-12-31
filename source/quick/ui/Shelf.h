@@ -28,6 +28,7 @@
 
 class AppWindow;
 class LibraryModel;
+class QTemporaryDir;
 class Talk;
 
 class Shelf final : public QObject
@@ -37,6 +38,8 @@ class Shelf final : public QObject
     Q_PROPERTY(bool hasBin READ hasBin CONSTANT)
     /// The user has a file manager, and can choose folders
     Q_PROPERTY(bool hasFiles READ hasFiles CONSTANT)
+    /// A system save picker, in addition to the share sheet
+    Q_PROPERTY(bool canSaveExports READ canSaveExports CONSTANT)
     /// The notes folders: `path`, `name`, `there`, `main`
     Q_PROPERTY(QVariantList roots READ roots NOTIFY rootsChanged)
     /// Where notebooks are that are in no notes folder, see OldPlaces.qml: `id`, `name`, `about`,
@@ -49,6 +52,7 @@ public:
 
     static bool hasBin();
     static bool hasFiles();
+    static bool canSaveExports();
     /// Only where the user has files. @p then not if they cancel
     static void chooseFolder(QObject* context, const QString& title, const QString& from, std::function<void(const QString& folder)> then);
 
@@ -63,6 +67,9 @@ public:
     Q_INVOKABLE void remove(const QStringList& paths);
     Q_INVOKABLE void toggleMark(const QStringList& paths, int mark);
     Q_INVOKABLE void nameMark(int mark);
+    Q_INVOKABLE void newCategory(const QStringList& paths);
+    Q_INVOKABLE void setCategory(const QStringList& paths, const QString& name);
+    Q_INVOKABLE void setRating(const QStringList& paths, int stars);
     Q_INVOKABLE void showFile(const QString& path);
 
     // ----- "Deleted" -----
@@ -95,7 +102,7 @@ public:
     /// Notebooks, packages and PDFs
     Q_INVOKABLE void openFiles();
     void import(const QStringList& packages, bool temporary);
-    /// Exports or shares them as the settings say. @p how: what is different this time, `kind`, `range`
+    /// @p how: `kind`, `range`, `save` (use the system picker instead of sharing)
     Q_INVOKABLE void give(const QStringList& paths, const QVariantMap& how);
     /// `canvas`: one of them is a canvas. `pages`: one of them has pages. `count`: how many, if it is only one
     Q_INVOKABLE QVariantMap about(const QStringList& paths) const;
@@ -152,7 +159,8 @@ private:
     void copySaved(const QString& path, const QString& name, const QString& to);
     void renameSaved(const QString& path, const QString& to);
     void giveSaved(const QStringList& paths, const QVariantMap& how);
-    void write(const QStringList& paths, const QVariantMap& how, const QString& output);
+    void write(const QStringList& paths, const QVariantMap& how, const QString& output,
+               std::shared_ptr<QTemporaryDir> staging = {});
     /// PDFs that notebooks besides @p without use
     static QSet<QString> pdfsBeside(const QStringList& without);
 

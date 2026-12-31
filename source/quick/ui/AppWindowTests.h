@@ -121,10 +121,10 @@ private:
         DocumentViewport* view() { return app.state().view(); }
         Document* notebook() { return app.state().notebook(); }
 
-        QQuickItem* in(const char* where, const char* name) const
+        QQuickItem* in(const char* where, QAnyStringView name) const
         {
             QQuickItem* parent = Q::Stage::find(app.root(), QLatin1String(where));
-            return parent ? Q::Stage::find(parent, QLatin1String(name)) : nullptr;
+            return parent ? Q::Stage::find(parent, name) : nullptr;
         }
         bool click(QQuickItem* item)
         {
@@ -144,7 +144,7 @@ private:
             Q::pump(20);
             return click(Q::Stage::find(app.root(), QLatin1String(name)));
         }
-        bool click(const char* where, const char* name)
+        bool click(const char* where, QAnyStringView name)
         {
             Q::pump(20);
             return click(in(where, name));

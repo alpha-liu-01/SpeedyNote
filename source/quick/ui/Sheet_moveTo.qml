@@ -12,6 +12,7 @@ Item {
     IconButton { id: add; objectName: "newFolder"; anchors.right: parent.right; anchors.rightMargin: -8; y: -6; icon: "folder-add"; label: qsTr("New folder"); tint: Theme.accentText; onClicked: { const paths = sheet.values.paths; Talk.close(); Shelf.newFolder("", paths) } }
     ListView {
         id: list
+        PenScroll { scroller: list }
         objectName: "targets"
         x: -8; y: 46; width: parent.width + 16; height: parent.height - y
         clip: true; boundsBehavior: Flickable.StopAtBounds

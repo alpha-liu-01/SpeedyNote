@@ -20,6 +20,7 @@
 #include "../../library/DeletedNotebooks.h"
 #include "../../library/NotesFolders.h"
 #include "../../pdf/PdfProvider.h"
+#include "../../platform/PlatformServices.h"
 
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -52,8 +53,9 @@ public:
         }
         const struct { const char* name; void (*run)(); } tests[] = {
             {"places", places}, {"names", names}, {"moving", moving}, {"dragging", dragging}, {"several", several},
+            {"classification", classification}, {"penScroll", penScroll},
             {"deleting", deleting}, {"folders", folders}, {"marks", marks}, {"new", fresh}, {"first", firstFolder}, {"pdf", pdfs}, {"covers", covers}, {"old", old}, {"meanwhile", meanwhile},
-            {"trouble", trouble}, {"inout", inOut}, {"others", others}, {"phone", phone}, {"many", many},
+            {"trouble", trouble}, {"inout", inOut}, {"others", others}, {"phone", phone}, {"export", exportPicker}, {"many", many},
         };
         const QStringList only = qEnvironmentVariable("SN_TEST_PART").split(QLatin1Char('+'), Qt::SkipEmptyParts);
         for (const auto& test : tests) {
@@ -79,7 +81,16 @@ public:
                 before += book.bundlePath;
             }
             NotebookLibrary::instance()->changeSeveral({}, before);
-            test.run();
+            // Sandboxed tests can exercise removal and undo without the system recycle bin.
+            const bool localBin = (test.run == folders || test.run == deleting) && qEnvironmentVariableIsSet("SN_TEST_LOCAL_BIN");
+            if (localBin) {
+                TestBin bin;
+                PlatformServices::replace(&bin);
+                test.run();
+                PlatformServices::replace(nullptr);
+            } else {
+                test.run();
+            }
             NotesFolders::instance().finish();
         }
         DeletedNotebooks::testFolder.clear();
@@ -89,6 +100,14 @@ public:
     }
 
 private:
+    struct TestBin final : PlatformServices {
+        QTemporaryDir trash;
+        bool recycle(const QString& path) override
+        {
+            return trash.isValid() && QDir().rename(path, trash.filePath(QFileInfo(path).fileName()));
+        }
+    };
+
     static inline QString s_root;
 
     static void check(bool ok, const char* what) { Q::check(ok, what); }
@@ -215,7 +234,7 @@ private:
         check(wait([&] { return library(stage).count() == 6; }), "all that is in the folder");
         check(tree(stage) == QStringList({QStringLiteral("Empty 0"), QStringLiteral("Home 1"), QStringLiteral("Physics 4")}), "folders at the side, with how many there are");
         const QString physics = LibraryModel::placeOf(at("Physics")), lab = LibraryModel::placeOf(at("Physics/Lab"));
-        stage.click("tree", qPrintable(physics));
+        stage.click("tree", physics);
         check(library(stage).place() == physics && shown(stage) == QStringList(QStringLiteral("Optics")), "a folder shows what is directly in it");
         check(stage.click("tile Lab") && library(stage).place() == lab, "a folder in it is a tile");
         check(shown(stage) == QStringList({QStringLiteral("Pendulum"), QStringLiteral("Spring 9"), QStringLiteral("Spring 10")}), "by name, and numbers as numbers");
@@ -297,7 +316,7 @@ private:
         library(stage).setPlace(QStringLiteral("all"));
         const QString physics = LibraryModel::placeOf(at("Physics"));
         check(menu(stage, "Two", "move") && Shell::sheet(stage) == QLatin1String("moveTo"), "the menu asks for a folder");
-        check(stage.click("targets", qPrintable(physics)), "which is a tap");
+        check(stage.click("targets", physics), "which is a tap");
         check(wait([&] { return there("Physics/Two.snb"); }) && !there("Two.snb") && idle(stage), "it is there now");
         Q::pump(60);
         check(stage.app.talk().canUndo() && stage.click("undoTold"), "Undo");
@@ -356,7 +375,7 @@ private:
         const QString physics = LibraryModel::placeOf(at("Physics"));
         const auto drag = [&](const char* name, bool drop) {
             const QQuickItem* from = book(stage, name);
-            const QQuickItem* to = stage.in("tree", qPrintable(physics));
+            const QQuickItem* to = stage.in("tree", physics);
             if (!from || !to) {
                 return false;
             }
@@ -413,7 +432,7 @@ private:
         Q::pump(300);
         stage.click("movePicked");
         Q::pump(300);
-        stage.click("targets", qPrintable(LibraryModel::placeOf(at("Physics"))));
+        stage.click("targets", LibraryModel::placeOf(at("Physics")));
         check(wait([&] { return there("Physics/A.snb") && there("Physics/B.snb"); }) && !library(stage).isPicking(), "moved together");
         idle(stage);
         Q::pump(60);
@@ -592,6 +611,73 @@ private:
         shelf(stage).finish();
     }
 
+    static void classification()
+    {
+        make("One.snb");
+        make("Two.snb");
+        Stage stage;
+        LibraryModel& model = library(stage);
+        const QString one = at("One.snb"), two = at("Two.snb");
+        wait([&] { return model.count() == 2; });
+        model.setPlace(QStringLiteral("all"));
+        check(menu(stage, "One", "marks") && Shell::sheet(stage) == QLatin1String("marks"), "classify one notebook from its menu");
+        Q::pump(300);
+        check(Shell::clickIn(stage, Shell::top(stage), "rate4"), "choose four stars");
+        check(Shell::clickIn(stage, Shell::top(stage), "category") && Shell::sheet(stage) == QLatin1String("text"), "enter a category");
+        type(stage, QStringLiteral("  Research  "));
+        ok(stage);
+        ok(stage, "done");
+        Q::pump(300);
+        check(model.data(model.index(0), LibraryModel::CategoryRole).toString() == QStringLiteral("Research")
+                  && model.data(model.index(0), LibraryModel::RatingRole).toInt() == 4, "the notebook has a category and rating");
+        const QVariantMap both = model.classificationOf({one, two});
+        check(both.value(QStringLiteral("mixed")).toBool() && both.value(QStringLiteral("rating")).toInt() == -1,
+              "mixed values are not shown as a common choice");
+        check(stage.click("tree", "showCategories") && Shell::sheet(stage) == QLatin1String("categories"), "browse categories");
+        Q::pump(300);
+        check(Shell::clickIn(stage, Shell::top(stage), "category:Research") && shown(stage) == QStringList(QStringLiteral("One")),
+              "a category shows just its notebooks");
+        model.setText(QStringLiteral("research"));
+        check(model.count() == 1, "search matches a category");
+        model.setText({});
+        shelf(stage).setCategory({one, two}, QStringLiteral("Research"));
+        check(model.count() == 2, "assign the category in bulk");
+        model.setPlace(QStringLiteral("rating:4"));
+        check(shown(stage) == QStringList(QStringLiteral("One")), "filter by rating");
+        shelf(stage).setRating({one, two}, 5);
+        check(model.count() == 0 && model.hasCategories(), "the rating filter updates without clearing the category");
+        check(model.up(true) && model.place() == QLatin1String("marks"), "back to the phone's marks page");
+        model.setPlace(QStringLiteral("category:Research"));
+        shelf(stage).setCategory({one, two}, {});
+        check(model.count() == 0 && !model.hasCategories() && model.hasRatings(), "clear only the category");
+        shelf(stage).setRating({one, two}, 0);
+        check(!model.hasRatings(), "clear ratings");
+    }
+
+    static void penScroll()
+    {
+        for (int i = 0; i < 16; ++i) {
+            make(qPrintable(QStringLiteral("Book%1.snb").arg(i)));
+        }
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({360, 760});
+        check(wait([&] { return library(stage).count() == 16; }), "the pen fixture has all sixteen notebooks");
+        for (bool rows : {false, true}) {
+            library(stage).setList(rows);
+            Q::pump(250);
+            const QQuickItem* view = Shell::find(stage, "books");
+            check(view->property("contentHeight").toReal() > view->height(), "there are books below the fold");
+            const qreal before = view->property("contentY").toReal();
+            const QPointF from = view->mapToScene(QPointF(60, 380));
+            stage.write(from, from - QPointF(0, 180), 120);
+            printf("  pen scroll: %.1f to %.1f, picking=%d, sheet=%s\n", before, view->property("contentY").toReal(),
+                   int(library(stage).isPicking()), qPrintable(Shell::sheet(stage)));
+            check(view->property("contentY").toReal() > before + 80 && !library(stage).isPicking()
+                      && stage.app.page() == QLatin1String("launcher") && !stage.app.talk().isOpen(),
+                  rows ? "pen scrolls the list without opening a notebook" : "pen scrolls the covers without moving a notebook");
+        }
+    }
+
     // ===== New ones =====
 
     /// The notes folder is made with the first thing in it. Until then it isn't one that is gone.
@@ -608,7 +694,7 @@ private:
         look(stage);
         stage.app.talk().open(QStringLiteral("moveTo"), {{QStringLiteral("paths"), QStringList{elsewhere}}});
         Q::pump(300);
-        check(!QFileInfo::exists(root) && Shell::clickIn(stage, Shell::top(stage), qPrintable(LibraryModel::placeOf(root))), "it can be chosen");
+        check(!QFileInfo::exists(root) && Shell::clickIn(stage, Shell::top(stage), LibraryModel::placeOf(root)), "it can be chosen");
         check(wait([&] { return QFileInfo::exists(root + QStringLiteral("/Optics.snb")); }) && !QFileInfo::exists(elsewhere) && idle(stage), "and is made");
 
         shelf(stage).newFolder(QString());
@@ -1115,6 +1201,76 @@ private:
 
     // ===== On a phone =====
 
+    static void exportPicker()
+    {
+        struct Picker final : PlatformServices {
+            QStringList files;
+            QString type;
+            ExportsSaved finish;
+            bool canSaveExports() const override { return true; }
+            void saveExports(const QStringList& paths, const QString& mime, const ExportsSaved& done) override
+            {
+                files = paths;
+                type = mime;
+                finish = done;
+            }
+        } picker;
+        make("First.snb", false, 3);
+        make("Second.snb");
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Settings::set(Option::exportKind, QStringLiteral("pdf"));
+        PlatformServices::replace(&picker);
+        {
+            Stage stage({360, 760});
+            wait([&] { return library(stage).count() == 2; });
+            Q::pump(300);
+            const auto tap = [&](QQuickItem* item) {
+                if (!item || !item->isVisible() || !item->isEnabled()) {
+                    return false;
+                }
+                Q::touch(stage, Shell::place(item).center());
+                Q::pump(320);
+                return true;
+            };
+            const auto action = [&](const char* name) {
+                QQuickItem* top = Shell::top(stage);
+                return top ? Q::Stage::find(top, QLatin1String(name)) : nullptr;
+            };
+            QQuickItem* first = book(stage, "First");
+            check(first && tap(Q::Stage::find(first, QLatin1String("more"))) && tap(action("entry give"))
+                  && Shell::sheet(stage) == QLatin1String("give"), "a finger opens export from a notebook's menu");
+            stage.app.window().frame()->resize(760, 360);
+            stage.app.talk().say(QStringLiteral("A long notification would cover the button on the export sheet"));
+            Q::pump(400);
+            check(action("shareExport") && action("shareExport")->isVisible() && tap(action("go")),
+                  "both actions stay in reach on a short screen even with a message");
+            check(wait([&] { return bool(picker.finish); }) && picker.type == QLatin1String("application/pdf")
+                  && picker.files.size() == 1 && QFileInfo(picker.files.first()).size() > 0, "a PDF is ready before the picker opens");
+            if (picker.finish) {
+                picker.finish(-1);
+                picker.finish = nullptr;
+                check(!QFileInfo::exists(picker.files.first()) && stage.app.talk().work().isEmpty()
+                      && !stage.app.talk().isOpen(), "cancelling removes the temporary file, without an error");
+            }
+            Settings::set(Option::exportKind, QStringLiteral("snbx"));
+            library(stage).pick(at("First.snb"));
+            library(stage).pick(at("Second.snb"));
+            stage.app.talk().say(QStringLiteral("A message that would otherwise cover the export button"));
+            Q::pump(400);
+            check(tap(Shell::find(stage, "givePicked")) && tap(action("go")), "the selection bar exports even with a message");
+            check(wait([&] { return bool(picker.finish); }) && picker.files.size() == 2
+                  && picker.type == QLatin1String("application/octet-stream"), "a single picker receives both packages");
+            if (picker.finish) {
+                picker.finish(1);
+                picker.finish = nullptr;
+                check(stage.app.talk().isOpen() && !QFileInfo::exists(picker.files.first())
+                      && there("First.snb") && there("Second.snb"), "partial failure is reported and both originals remain");
+                stage.app.talk().close();
+            }
+        }
+        PlatformServices::replace(nullptr);
+    }
+
     static void phone()
     {
         make("Physics/Optics.snb");
@@ -1124,7 +1280,7 @@ private:
         wait([&] { return library(stage).count() == 2; });
         Q::pump(300);
         check(stage.click("bar folders") && Shell::find(stage, "phoneTree")->isVisible(), "folders have a page of their own");
-        stage.click("phoneTree", qPrintable(LibraryModel::placeOf(at("Physics"))));
+        stage.click("phoneTree", LibraryModel::placeOf(at("Physics")));
         check(shown(stage) == QStringList(QStringLiteral("Optics")) && stage.click("up") && library(stage).place() == QLatin1String("folders"), "one of them, and back to all");
         check(stage.app.back() && library(stage).place() == QLatin1String("recent") && !stage.app.back(), "back leads to the first page, then out");
         const auto middle = [](QQuickItem* item) { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)); };
@@ -1364,6 +1520,8 @@ private:
             book.documentId = QString::number(i);
             book.lastModified = now.addSecs(-i * 100);
             book.marks = i % 5 == 0 ? QList<int>{1 + i % 7} : QList<int>();
+            book.category = QString::number(i % 100);
+            book.rating = i % 6;
             books += book;
         }
         Stage stage;
@@ -1382,6 +1540,18 @@ private:
         took("there and back", 100, [&] { library(stage).setPlace(QStringLiteral("recent")); library(stage).setPlace(QStringLiteral("all")); });
         took("one letter in the search", 40, [&] { library(stage).setText(QStringLiteral("1")); });
         library(stage).setText({});
+        took("select one category", 40, [&] { library(stage).setPlace(QStringLiteral("category:42")); });
+        check(library(stage).count() == 20, "only the notebooks with this category");
+        library(stage).setPlace(QStringLiteral("all"));
+        QStringList allPaths;
+        for (const NotebookInfo& book : std::as_const(books)) {
+            allPaths += book.bundlePath;
+        }
+        took("common marks and rating for all", 40, [&] {
+            check(library(stage).marksOf(allPaths).isEmpty()
+                      && library(stage).classificationOf(allPaths).value(QStringLiteral("rating")).toInt() == -1,
+                  "mixed marks and ratings");
+        });
         Q::pump(200);
         QQuickItem* view = Shell::find(stage, "books");
         const auto cells = [&] { return view->property("contentItem").value<QQuickItem*>()->childItems().size(); };

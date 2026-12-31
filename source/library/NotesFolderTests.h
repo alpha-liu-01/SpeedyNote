@@ -393,11 +393,15 @@ private:
     {
         const QString path = at(QStringLiteral("notes/Physics/One.snb"));
         const QString id = make(path, QStringLiteral("One"));
-        check(DeletedNotebooks::put(info(path), {}).isEmpty() && !QFileInfo::exists(path), "deleted");
+        NotebookInfo book = info(path);
+        book.category = QStringLiteral("Lectures");
+        book.rating = 4;
+        check(DeletedNotebooks::put(book, {}).isEmpty() && !QFileInfo::exists(path), "deleted");
         QList<DeletedNotebooks::Entry> list = DeletedNotebooks::list();
         if (!check(list.size() == 1 && list.first().from == path && list.first().book.documentId == id && list.first().daysLeft(QDateTime::currentDateTime()) == 30, "it is in the list")) {
             return;
         }
+        check(list.first().book.category == book.category && list.first().book.rating == book.rating, "keeps its category and rating");
         QDir().rmdir(at(QStringLiteral("notes/Physics")));
         QString to;
         check(DeletedNotebooks::putBack(list.first(), to).isEmpty() && to == path && idOf(path) == id && DeletedNotebooks::list().isEmpty(), "and back, with its folder");

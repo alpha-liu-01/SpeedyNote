@@ -20,6 +20,7 @@ Rectangle {
     property point at                   // where that is
     // While something is dragged
     property var carried: []
+    property Item lifted: null          // the pen has been held long enough to move this notebook
     property string over: ""            // the folder below it
     color: Theme.page
 
@@ -45,6 +46,7 @@ Rectangle {
     component Tree: ListView {
         id: folders
         clip: true; boundsBehavior: Flickable.StopAtBounds
+        PenScroll { scroller: folders }
         model: Library.tree
         function itemAtPoint(point) { const p = mapFromItem(null, point.x, point.y); if (!contains(p)) return ""; const line = itemAt(p.x, p.y + contentY); return line && line.modelData && line.there ? line.modelData.id : "" }
         delegate: PlaceLine {
@@ -80,6 +82,18 @@ Rectangle {
         Repeater {
             model: Library.marks
             Place { required property var modelData; width: lines.width; place: modelData.id; dot: Theme.marks[modelData.mark - 1]; name: modelData.name; count: modelData.count; onAsked: Shelf.nameMark(modelData.mark) }
+        }
+        PlaceLine {
+            objectName: "showCategories"
+            width: lines.width; visible: Library.hasCategories
+            icon: "folder"; name: qsTr("Categories")
+            on: Library.place.startsWith("category:") && Library.text === ""
+            onPicked: Talk.open("categories")
+        }
+        Heading { visible: Library.hasRatings; width: lines.width; text: qsTr("Rating") }
+        Repeater {
+            model: Library.ratings
+            Place { required property var modelData; width: lines.width; place: modelData.id; icon: "star"; name: modelData.name; count: modelData.count }
         }
     }
 
@@ -159,6 +173,7 @@ Rectangle {
             // What is above gets its height only later: at the top until somebody scrolls
             property bool atTop: true
             onMovementStarted: atTop = false
+            PenScroll { scroller: books; blocked: page.lifted !== null; onStarted: books.atTop = false }
             function toTop() { atTop = true; Qt.callLater(positionViewAtBeginning) }
             Connections { target: Library; function onWentElsewhere() { books.toTop() } }
             Connections { target: books.headerItem; function onHeightChanged() { if (books.atTop) Qt.callLater(books.positionViewAtBeginning) } }
@@ -196,6 +211,7 @@ Rectangle {
             footer: Item { width: 1; height: (page.narrow ? 88 : 24) + (Library.picking ? 60 : 0) + (page.narrow ? 0 : Form.insetBottom) }
             delegate: Book {
                 width: books.cellWidth; height: books.cellHeight; row: books.rows
+                onLiftedChanged: { if (lifted) page.lifted = this; else if (page.lifted === this) page.lifted = null }
                 onAsked: (book, item) => page.askBook(book, item)
                 onDragged: on => page.carry(on, info())
                 onMovedTo: point => page.carryTo(point)
@@ -218,7 +234,9 @@ Rectangle {
             }
         }
         Flickable {
+            id: markList
             objectName: "markPage"
+            PenScroll { scroller: markList }
             visible: page.markPage
             x: 8; y: top.height; width: parent.width - 16; height: parent.height - y
             contentHeight: marksThere.height + 90; clip: true; boundsBehavior: Flickable.StopAtBounds
@@ -244,7 +262,8 @@ Rectangle {
                 Item {
                     id: below
                     required property var modelData
-                    readonly property string group: Library.place === "recent" ? "recent" : Library.place.startsWith("mark") || Library.place.startsWith("label:") ? "marks" : "folders"
+                    readonly property string group: Library.place === "recent" ? "recent"
+                        : ["mark", "label:", "category:", "rating:"].some(prefix => Library.place.startsWith(prefix)) ? "marks" : "folders"
                     readonly property bool on: group === modelData.id
                     objectName: "bar " + modelData.id
                     width: page.width / 4; height: 66
@@ -269,29 +288,39 @@ Rectangle {
     }
 
     // Several at once
+    readonly property int selectionHeight: several.shown ? several.height + (narrow ? 78 : 20) : 0
     Surface {
         id: several
         objectName: "several"
         readonly property bool shown: Library.picking
         deep: true; solid: shown
-        width: Math.min(parent.width - 16, bar.width + 12); height: bar.height + 8; radius: Theme.trayRadius
-        x: page.side + (parent.width - page.side - width) / 2
-        y: shown ? parent.height - height - (page.narrow ? 78 : 20) - Form.insetBottom : parent.height + 60
+        readonly property int leftEdge: Math.max(page.side, Form.insetLeft)
+        readonly property int room: page.width - leftEdge - Form.insetRight
+        width: bar.width + 12; height: bar.height + 8; radius: Theme.trayRadius
+        x: leftEdge + (room - width) / 2
+        y: shown ? parent.height - page.selectionHeight - Form.insetBottom : parent.height + 60
         visible: y < parent.height
         Behavior on y { NumberAnimation { duration: Theme.calm; easing.type: Easing.OutCubic } }
-        Row {
+        Flow {
             id: bar
             x: 6; y: 4
+            width: Math.min(several.room - 28, countRow.width + actionsRow.width)
             readonly property bool brief: page.width < 700
-            IconButton { objectName: "stopPicking"; icon: "close"; says: qsTr("Stop choosing"); onClicked: Library.stopPicking() }
-            Label { width: Math.max(bar.brief ? 26 : 0, implicitWidth); horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; text: bar.brief ? Library.picked.length : qsTr("%n chosen", "", Library.picked.length); weight: Theme.marked }
-            IconButton { objectName: "pickAll"; visible: page.width > 380; icon: "select"; says: qsTr("Choose all"); onClicked: Library.pickAll() }
-            Line { anchors.verticalCenter: parent.verticalCenter }
-            IconButton { visible: !page.deletedPage; objectName: "marksOfPicked"; icon: "star"; says: qsTr("Marks"); onClicked: Talk.open("marks", { paths: Library.picked }) }
-            IconButton { visible: !page.deletedPage; objectName: "movePicked"; icon: "move"; says: qsTr("Move to folder"); onClicked: Talk.open("moveTo", { paths: Library.picked }) }
-            IconButton { visible: !page.deletedPage; objectName: "givePicked"; icon: "share"; says: qsTr("Export"); onClicked: Talk.open("give", { paths: Library.picked }) }
-            IconButton { visible: page.deletedPage; icon: "undo"; says: qsTr("Put back"); onClicked: Shelf.putBack(Library.picked) }
-            IconButton { objectName: "deletePicked"; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: if (page.deletedPage) Shelf.removeForGood(Library.picked); else Shelf.remove(Library.picked) }
+            Row {
+                id: countRow
+                IconButton { objectName: "stopPicking"; icon: "close"; says: qsTr("Stop choosing"); onClicked: Library.stopPicking() }
+                Label { width: Math.max(bar.brief ? 26 : 0, implicitWidth); horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; text: bar.brief ? Library.picked.length : qsTr("%n chosen", "", Library.picked.length); weight: Theme.marked }
+                IconButton { objectName: "pickAll"; visible: page.width > 380; icon: "select"; says: qsTr("Choose all"); onClicked: Library.pickAll() }
+                Line { anchors.verticalCenter: parent.verticalCenter }
+            }
+            Row {
+                id: actionsRow
+                IconButton { visible: !page.deletedPage; objectName: "marksOfPicked"; icon: "star"; says: qsTr("Category, rating and colour marks"); onClicked: Talk.open("marks", { paths: Library.picked }) }
+                IconButton { visible: !page.deletedPage; objectName: "movePicked"; icon: "move"; says: qsTr("Move to folder"); onClicked: Talk.open("moveTo", { paths: Library.picked }) }
+                IconButton { visible: !page.deletedPage; objectName: "givePicked"; icon: "share"; says: qsTr("Export"); onClicked: Talk.open("give", { paths: Library.picked }) }
+                IconButton { visible: page.deletedPage; icon: "undo"; says: qsTr("Put back"); onClicked: Shelf.putBack(Library.picked) }
+                IconButton { objectName: "deletePicked"; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; onClicked: if (page.deletedPage) Shelf.removeForGood(Library.picked); else Shelf.remove(Library.picked) }
+            }
         }
     }
 

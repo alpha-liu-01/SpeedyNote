@@ -2,6 +2,7 @@
 #define NOTEBOOKLIBRARY_H
 
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -12,6 +13,7 @@
 #include <QTimer>
 
 #include <functional>
+#include <optional>
 
 /**
  * @brief Metadata for a notebook stored in the library.
@@ -40,6 +42,12 @@ struct NotebookInfo {
     QString pdfHash;          ///< Of the one it was made for, see Document::computePdfHash()
     QString stamp;            ///< Of the main file when it was read. Empty: it has to be read
     bool away = false;        ///< Its drive isn't connected
+    // Personal to this library. Neither depends on the yellow (starred) colour mark.
+    QString category;
+    int rating = 0;           ///< 1 to 5 stars, 0 for no rating
+    static constexpr int kStars = 5;
+    void readClassification(const QJsonObject& info);
+    void writeClassification(QJsonObject& info) const;
     
     /// When it was opened here, or changed anywhere if it never was
     QDateTime when() const { return lastAccessed.isValid() ? lastAccessed : lastModified; }
@@ -103,6 +111,10 @@ public:
     /// Notebooks aren't looked for while the list is loaded, as NotesFolders does that in the
     /// background. Before instance().
     static inline bool looksLater = false;
+#ifdef SPEEDYNOTE_DEBUG
+    /// For the test runner only. Set before instance() so each run has its own metadata and covers.
+    static inline QString testFolder;
+#endif
     
     /// Also those whose drive isn't connected, in no order.
     const QList<NotebookInfo>& all() const { return m_notebooks; }
@@ -120,6 +132,8 @@ public:
     /// The user has done this with several: one signal for all. @p moved: from, to
     void changeSeveral(const QHash<QString, QString>& moved, const QStringList& removed, const QList<NotebookInfo>& added = {});
     void setMarks(const QStringList& bundlePaths, const std::function<void(NotebookInfo&)>& change);
+    /// Unspecified fields are left as they are, including on a mixed selection.
+    void setClassification(const QStringList& paths, const std::optional<QString>& category, std::optional<int> rating);
     
     /// By the notebook's id. Empty if there is none.
     QString thumbnailOf(const QString& documentId) const;

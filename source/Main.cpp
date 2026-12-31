@@ -948,7 +948,13 @@ int main(int argc, char* argv[])
     if (!testToRun.isEmpty()) {
         // Nothing of what the tests do is to be found next to the user's notebooks
         const QTemporaryDir deviceStore;
+        if (!deviceStore.isValid()) {
+            qCritical() << "Cannot create the temporary folder for tests";
+            return 1;
+        }
         DeviceStore::setRoot(deviceStore.path());
+        Settings::useFile(deviceStore.filePath(QStringLiteral("settings.ini")));
+        NotebookLibrary::testFolder = deviceStore.filePath(QStringLiteral("library"));
         Document::checkMainFile = true;
         CanvasChoice::ignoreSettings();
         return runTests(testToRun);

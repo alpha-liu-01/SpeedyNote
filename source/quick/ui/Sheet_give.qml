@@ -15,6 +15,12 @@ Column {
     readonly property var dpis: [96, 150, 300]
     property int dpi: Options.value("BatchPdfExport/dpi")
     property int layout: Options.value("BatchPdfExport/canvasLayout")
+    function send(save) {
+        const paths = sheet.values.paths
+        const how = { kind: sheet.kind, range: sheet.kind === "pdf" && sheet.about.pages ? range.text : "", save: save }
+        Talk.close()
+        Shelf.give(paths, how)
+    }
     onValuesChanged: { about = Shelf.about(values.paths || []); range.text = values.range || "" }
     Connections {
         target: Options
@@ -91,9 +97,21 @@ Column {
         }
     }
     Line { visible: sheet.kind === "snbx"; option: ({ kind: "switch", key: "BatchSnbxExport/includePdf", name: qsTr("With the PDF it was written on") }) }
+    readonly property Component footer: Shelf.canSaveExports ? saveActions : null
+    Component {
+        id: saveActions
+        Flow {
+            layoutDirection: Qt.RightToLeft
+            spacing: Theme.gap
+            Button { objectName: "go"; height: 48; available: sheet.good; label: qsTr("Save to…"); onClicked: sheet.send(true) }
+            Button { objectName: "shareExport"; height: 48; main: false; available: sheet.good; label: qsTr("Share"); onClicked: sheet.send(false) }
+            Button { main: false; height: 48; label: qsTranslate("QPlatformTheme", "Cancel"); onClicked: Talk.close() }
+        }
+    }
     Row {
+        visible: !Shelf.canSaveExports
         anchors.right: parent.right; spacing: Theme.gap
         Button { main: false; label: qsTranslate("QPlatformTheme", "Cancel"); onClicked: Talk.close() }
-        Button { objectName: "go"; available: sheet.good; label: Shelf.hasFiles ? qsTr("Export") : qsTr("Share"); onClicked: { const paths = sheet.values.paths, how = { kind: sheet.kind, range: sheet.kind === "pdf" && sheet.about.pages ? range.text : "" }; Talk.close(); Shelf.give(paths, how) } }
+        Button { objectName: Shelf.canSaveExports ? "" : "go"; available: sheet.good; label: Shelf.hasFiles ? qsTr("Export") : qsTr("Share"); onClicked: sheet.send(false) }
     }
 }

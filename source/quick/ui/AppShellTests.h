@@ -103,9 +103,9 @@ private:
     }
     static QRectF place(const QQuickItem* item) { return item->mapRectToScene(QRectF(0, 0, item->width(), item->height())); }
 
-    static bool clickIn(Stage& stage, QQuickItem* where, const char* name)
+    static bool clickIn(Stage& stage, QQuickItem* where, QAnyStringView name)
     {
-        return where && stage.click(Q::Stage::find(where, QLatin1String(name)));
+        return where && stage.click(Q::Stage::find(where, name));
     }
 
     /// A notebook with a name and a stroke, saved

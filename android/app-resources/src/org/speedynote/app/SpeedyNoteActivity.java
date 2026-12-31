@@ -522,6 +522,10 @@ public class SpeedyNoteActivity extends QtActivity {
             return;
         }
         
+        if (ExportHelper.handleActivityResult(this, requestCode, resultCode, data)) {
+            return;
+        }
+
         // If not handled, pass to Qt's default handling
         super.onActivityResult(requestCode, resultCode, data);
     }

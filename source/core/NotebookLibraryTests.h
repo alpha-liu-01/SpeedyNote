@@ -148,6 +148,10 @@ inline bool testBundlePathMigration()
     library->createStarredFolder(folderName);
     library->setStarredFolder(folderOldPath, folderName);
     library->setStarred(unfiledOldPath, true);
+    const QString category = QStringLiteral("Term 1");
+    library->setClassification({folderOldPath, plainOldPath}, category, 4);
+    library->setClassification({plainOldPath}, std::nullopt, 2);
+    library->setClassification({plainOldPath}, std::nullopt, 6);
 
     const NotebookInfo folderBefore = notebookAtPath(library, folderOldPath);
     const NotebookInfo unfiledBefore = notebookAtPath(library, unfiledOldPath);
@@ -228,15 +232,25 @@ inline bool testBundlePathMigration()
                      "Non-starred notebook appears in starred notebooks");
 
     library->save();
-    const QString libraryFilePath =
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-        + "/notebook_library.json";
+    const QString libraryFilePath = NotebookLibrary::testFolder + "/notebook_library.json";
     success &= check(persistedEntryMatches(libraryFilePath, folderNewPath, true, folderName),
                      "Folder-assigned starred state was not persisted");
     success &= check(persistedEntryMatches(libraryFilePath, unfiledNewPath, true, QString()),
                      "Unfiled starred state was not persisted");
     success &= check(persistedEntryMatches(libraryFilePath, plainNewPath, false, QString()),
                      "Non-starred state was not persisted");
+
+    library->load();
+    const NotebookInfo rated = notebookAtPath(library, plainNewPath);
+    success &= check(rated.category == category && rated.rating == 2 && !rated.isStarred,
+                     "A personal rating must survive renaming and reloading without setting a colour mark");
+    success &= check(notebookAtPath(library, folderNewPath).rating == 4 && notebookAtPath(library, unfiledNewPath).rating == 0,
+                     "Batch and single ratings must stay independent of the yellow mark");
+    library->setClassification({plainNewPath}, QString(), 0);
+    library->take({rated}, {}, {}, {});  // the folder scan began before the edit
+    const NotebookInfo cleared = notebookAtPath(library, plainNewPath);
+    success &= check(cleared.category.isEmpty() && cleared.rating == 0,
+                     "A late scan must not bring back a cleared category or rating");
 
     library->removeFromRecent(folderNewPath);
     library->removeFromRecent(unfiledNewPath);
@@ -256,17 +270,7 @@ inline bool runAllTests()
     QCoreApplication::setApplicationName("SpeedyNote-NotebookLibraryTests");
     QStandardPaths::setTestModeEnabled(true);
 
-    const QString dataPath =
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    const QString cachePath =
-        QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir(dataPath).removeRecursively();
-    QDir(cachePath).removeRecursively();
-
     const bool success = testBundlePathMigration();
-
-    QDir(dataPath).removeRecursively();
-    QDir(cachePath).removeRecursively();
 
     qDebug() << "========================================";
     qDebug() << (success ? "All NotebookLibrary tests PASSED"

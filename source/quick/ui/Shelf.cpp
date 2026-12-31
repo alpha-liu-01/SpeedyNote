@@ -28,8 +28,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <algorithm>
@@ -96,6 +98,8 @@ Shelf::~Shelf()
 }
 
 bool Shelf::hasBin() { return PlatformServices::hasRecycleBin(); }
+
+bool Shelf::canSaveExports() { return PlatformServices::instance().canSaveExports(); }
 
 bool Shelf::hasFiles()
 {
@@ -724,6 +728,26 @@ void Shelf::toggleMark(const QStringList& paths, int mark)
     });
 }
 
+void Shelf::newCategory(const QStringList& paths)
+{
+    m_talk->askForText(tr("New category"), tr("Category and rating are kept on this device."), {},
+                       [this, paths](int button, const QString& text) {
+                           if (button >= 0) {
+                               setCategory(paths, text);
+                           }
+                       }, nullptr, true);
+}
+
+void Shelf::setCategory(const QStringList& paths, const QString& name)
+{
+    NotebookLibrary::instance()->setClassification(paths, name, std::nullopt);
+}
+
+void Shelf::setRating(const QStringList& paths, int stars)
+{
+    NotebookLibrary::instance()->setClassification(paths, std::nullopt, stars);
+}
+
 void Shelf::nameMark(int mark)
 {
     m_talk->askForText(tr("Name of this mark"), tr("Only on this device. Without a name it is called by its colour."),
@@ -1202,6 +1226,17 @@ bool Shelf::isRange(const QString& text, int count)
 void Shelf::giveSaved(const QStringList& paths, const QVariantMap& how)
 {
     const QString suffix = how.value(QStringLiteral("kind")) == QLatin1String("pdf") ? QStringLiteral(".pdf") : QStringLiteral(".snbx");
+    if (canSaveExports() && how.value(QStringLiteral("save")).toBool()) {
+        // The exporters need seekable files. A document provider may only offer
+        // a stream. Keep these separate from files still in use by a share.
+        const auto staging = std::make_shared<QTemporaryDir>();
+        if (!staging->isValid()) {
+            m_talk->tell(tr("Nothing was exported"), staging->errorString());
+            return;
+        }
+        write(paths, how, staging->path(), staging);
+        return;
+    }
     if (!hasFiles()) {
         const QString folder = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/share");
         QDir(folder).removeRecursively();
@@ -1231,7 +1266,8 @@ void Shelf::giveSaved(const QStringList& paths, const QVariantMap& how)
     dialog->open();
 }
 
-void Shelf::write(const QStringList& paths, const QVariantMap& how, const QString& output)
+void Shelf::write(const QStringList& paths, const QVariantMap& how, const QString& output,
+                  std::shared_ptr<QTemporaryDir> staging)
 {
     const bool pdf = how.value(QStringLiteral("kind")) == QLatin1String("pdf");
     m_stopExport = std::make_shared<std::atomic_bool>(false);
@@ -1266,10 +1302,7 @@ void Shelf::write(const QStringList& paths, const QVariantMap& how, const QStrin
     inBackground(m_exports, [paths, pdf, asPdf, asPackage, stop = m_stopExport] {
         return pdf ? BatchOps::exportPdfBatch(paths, asPdf, nullptr, stop.get())
                    : BatchOps::exportSnbxBatch(paths, asPackage, nullptr, stop.get());
-    }, [this, pdf, output, work, stop = m_stopExport](const BatchOps::BatchResult& result) {
-        if (m_stopExport == stop) {
-            m_stopExport.reset();
-        }
+    }, [this, pdf, staging, work, stop = m_stopExport](const BatchOps::BatchResult& result) {
         m_talk->endWork(work);
         QStringList files, problems;
         for (const BatchOps::FileResult& one : result.results) {
@@ -1281,12 +1314,33 @@ void Shelf::write(const QStringList& paths, const QVariantMap& how, const QStrin
             }
         }
         tellProblems(files.isEmpty() ? tr("Nothing was exported") : tr("Exported, but not everything"), problems);
-        if (files.isEmpty()) {
+        PlatformServices& system = PlatformServices::instance();
+        const QString mime = pdf ? QStringLiteral("application/pdf") : QStringLiteral("application/octet-stream");
+        if (staging && !files.isEmpty() && !*stop) {
+            const int saving = m_talk->beginWork(tr("Saving files"));
+            system.saveExports(files, mime, [self = QPointer<Shelf>(this), staging, stop, saving, total = int(files.size())](int saved) {
+                if (!self || self->m_stopExport != stop) {
+                    return;
+                }
+                self->m_stopExport.reset();
+                self->m_talk->endWork(saving);
+                if (saved == total) {
+                    self->m_talk->say(tr("%n notebook(s) exported", nullptr, saved));
+                } else if (saved >= 0) {
+                    self->m_talk->tell(saved ? tr("Exported, but not everything") : tr("Nothing was exported"),
+                                       tr("Saved %1 of %2 files. Check the destination and available space.").arg(saved).arg(total));
+                }
+            });
             return;
         }
-        PlatformServices& system = PlatformServices::instance();
+        if (m_stopExport == stop) {
+            m_stopExport.reset();
+        }
+        if (files.isEmpty() || staging) {
+            return;
+        }
         if (!hasFiles()) {
-            system.share(files, pdf ? QStringLiteral("application/pdf") : QStringLiteral("application/octet-stream"), QFileInfo(files.first()).fileName());
+            system.share(files, mime, QFileInfo(files.first()).fileName());
             return;
         }
         const QString text = files.size() == 1 ? tr("Exported to \"%1\"").arg(QFileInfo(files.first()).fileName())

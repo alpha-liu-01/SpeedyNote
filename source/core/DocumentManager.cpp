@@ -643,6 +643,12 @@ bool DocumentManager::finalizeSources(Document* doc)
 
 QString DocumentManager::unnamedFolder()
 {
+#ifdef SPEEDYNOTE_DEBUG
+    // Unnamed notebooks belong with the isolated library when running save and restore tests.
+    if (!NotebookLibrary::testFolder.isEmpty()) {
+        return NotebookLibrary::testFolder + QStringLiteral("/unnamed notebooks");
+    }
+#endif
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/unnamed notebooks");
 }
 

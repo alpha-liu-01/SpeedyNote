@@ -171,7 +171,7 @@ private:
             return find(root, QLatin1String(name));
         }
         /// Items that a Repeater made are nobody's QObject children
-        static QQuickItem* find(QQuickItem* in, QLatin1String name)
+        static QQuickItem* find(QQuickItem* in, QAnyStringView name)
         {
             if (in->objectName() == name) {
                 return in;
@@ -291,6 +291,8 @@ private:
                            0, 0, 0, Qt::NoModifier,
                            type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                            down ? Qt::LeftButton : Qt::NoButton);
+        // At timestamp zero Qt can reuse a previous stroke's press position, even across windows.
+        event.setTimestamp(now());
         QCoreApplication::sendEvent(stage.content(), &event);
     }
     struct Finger {

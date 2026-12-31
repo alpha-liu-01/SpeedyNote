@@ -31,6 +31,11 @@ NotebookLibrary::NotebookLibrary(QObject* parent)
     // Set up paths for library data (persistent) and thumbnail cache (clearable)
     QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QString cachePath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+#ifdef SPEEDYNOTE_DEBUG
+    if (!testFolder.isEmpty()) {
+        dataPath = cachePath = testFolder;
+    }
+#endif
     
     m_libraryFilePath = dataPath + "/notebook_library.json";
     m_thumbnailCachePath = cachePath + "/thumbnails";
@@ -66,6 +71,51 @@ NotebookLibrary* NotebookLibrary::instance()
 }
 
 // === For the new UI ===
+
+void NotebookInfo::readClassification(const QJsonObject& info)
+{
+    category = info.value(QLatin1String("category")).toString().trimmed();
+    rating = info.value(QLatin1String("rating")).toInt();
+    if (rating < 0 || rating > kStars) {
+        rating = 0;
+    }
+}
+
+void NotebookInfo::writeClassification(QJsonObject& info) const
+{
+    if (!category.isEmpty()) {
+        info.insert(QStringLiteral("category"), category);
+    }
+    if (rating > 0) {
+        info.insert(QStringLiteral("rating"), rating);
+    }
+}
+
+void NotebookLibrary::setClassification(const QStringList& paths, const std::optional<QString>& category, std::optional<int> rating)
+{
+    if (paths.isEmpty() || (rating && (*rating < 0 || *rating > NotebookInfo::kStars))) {
+        return;
+    }
+    const QSet<QString> selected(paths.cbegin(), paths.cend());
+    const QString name = category ? category->trimmed() : QString();
+    bool changed = false;
+    for (NotebookInfo& book : m_notebooks) {
+        if (!selected.contains(book.bundlePath)) {
+            continue;
+        }
+        if (category && book.category != name) {
+            book.category = name;
+            changed = true;
+        }
+        if (rating && book.rating != *rating) {
+            book.rating = *rating;
+            changed = true;
+        }
+    }
+    if (changed) {
+        markDirty();
+    }
+}
 
 /// The star of the old UI, and of 1.x, is the third mark. Nobody has told the notebook.
 static void putStarIntoMarks(NotebookInfo& book)
@@ -159,6 +209,8 @@ void NotebookLibrary::take(const QList<NotebookInfo>& books, const QStringList& 
         if (const auto was = before.constFind(book.bundlePath); was != before.cend() && place == places.cend()) {
             book.lastAccessed = was->lastAccessed;
             book.starredFolder = was->starredFolder;
+            book.category = was->category;
+            book.rating = was->rating;
             if (was->marksHere) {
                 book.marks = was->marks;
                 book.marksHere = true;
@@ -175,6 +227,9 @@ void NotebookLibrary::take(const QList<NotebookInfo>& books, const QStringList& 
                 book.lastAccessed = now.lastAccessed;
             }
             book.starredFolder = now.starredFolder;
+            // A background scan can have started before the latest edit.
+            book.category = now.category;
+            book.rating = now.rating;
             if (now.marksHere) {
                 book.marks = now.marks;
                 book.marksHere = true;
@@ -810,6 +865,7 @@ QByteArray NotebookLibrary::toData(const QList<NotebookInfo>& notebooks, const Q
         nbObj["lastAccessed"] = nb.lastAccessed.toString(Qt::ISODate);
         nbObj["isStarred"] = nb.isStarred;
         nbObj["starredFolder"] = nb.starredFolder;
+        nb.writeClassification(nbObj);
         nbObj["isPdfBased"] = nb.isPdfBased;
         nbObj["isEdgeless"] = nb.isEdgeless;
         nbObj["pdfFileName"] = nb.pdfFileName;
@@ -924,6 +980,7 @@ void NotebookLibrary::load()
         nb.lastAccessed = QDateTime::fromString(nbObj["lastAccessed"].toString(), Qt::ISODate);
         nb.isStarred = nbObj["isStarred"].toBool();
         nb.starredFolder = nbObj["starredFolder"].toString();
+        nb.readClassification(nbObj);
         nb.isPdfBased = nbObj["isPdfBased"].toBool();
         nb.isEdgeless = nbObj["isEdgeless"].toBool();
         nb.pdfFileName = nbObj["pdfFileName"].toString();

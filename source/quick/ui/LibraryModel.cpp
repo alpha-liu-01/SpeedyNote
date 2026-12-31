@@ -19,6 +19,8 @@ namespace {
 const QLatin1String kFolder("folder:");
 const QLatin1String kMark("mark:");
 const QLatin1String kLabel("label:");
+const QLatin1String kCategory("category:");
+const QLatin1String kRating("rating:");
 const QLatin1String kDeleted("deleted");
 
 QString parentOf(const QString& path) { return path.left(qMax(qsizetype(0), path.lastIndexOf(QLatin1Char('/')))); }
@@ -67,7 +69,8 @@ void LibraryModel::coverChanged(const QString& path)
 QHash<int, QByteArray> LibraryModel::roleNames() const
 {
     return {{PathRole, "path"},   {NameRole, "name"},   {DateRole, "date"},     {PagesRole, "pages"}, {KindRole, "kind"},
-            {MarksRole, "marks"}, {CoverRole, "cover"}, {PickedRole, "picked"}, {LeftRole, "daysLeft"}};
+            {MarksRole, "marks"}, {CoverRole, "cover"}, {PickedRole, "picked"}, {LeftRole, "daysLeft"},
+            {CategoryRole, "category"}, {RatingRole, "rating"}};
 }
 
 QVariant LibraryModel::data(const QModelIndex& index, int role) const
@@ -97,6 +100,10 @@ QVariant LibraryModel::data(const QModelIndex& index, int role) const
                                  : QStringLiteral("pages");
     case MarksRole:
         return QVariant::fromValue(book.marks);
+    case CategoryRole:
+        return book.category;
+    case RatingRole:
+        return book.rating;
     case PickedRole:
         return m_picked.contains(book.bundlePath);
     case LeftRole:
@@ -176,7 +183,8 @@ bool LibraryModel::up(bool byLists)
     if (m_place == QLatin1String("recent") || (m_place == QLatin1String("all") && !byLists)) {
         return false;
     }
-    setPlace(!byLists || isList ? QStringLiteral("recent") : m_place.startsWith(kMark) ? QStringLiteral("marks") : QStringLiteral("folders"));
+    const bool underMarks = m_place.startsWith(kMark) || m_place.startsWith(kCategory) || m_place.startsWith(kRating);
+    setPlace(!byLists || isList ? QStringLiteral("recent") : underMarks ? QStringLiteral("marks") : QStringLiteral("folders"));
     return true;
 }
 
@@ -194,6 +202,12 @@ QString LibraryModel::title() const
     }
     if (m_place.startsWith(kLabel)) {
         return m_place.mid(kLabel.size());
+    }
+    if (m_place.startsWith(kCategory)) {
+        return m_place.mid(kCategory.size());
+    }
+    if (m_place.startsWith(kRating)) {
+        return tr("%n star(s)", nullptr, m_place.mid(kRating.size()).toInt());
     }
     return m_place == QLatin1String("recent")  ? tr("Recent")
          : m_place == QLatin1String("other")   ? tr("Other places")
@@ -308,6 +322,8 @@ void LibraryModel::readPlaces()
     const QList<NotesFolders::Folder>& folders = NotesFolders::instance().folders();
     QHash<QString, int> counts;
     int marked[NotebookFile::kMarks + 1] = {};
+    int rated[NotebookInfo::kStars + 1] = {};
+    m_hasCategories = false;
     QHash<QString, int> labels;
     m_others = 0;
     for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
@@ -318,6 +334,10 @@ void LibraryModel::readPlaces()
         home.isEmpty() ? ++m_others : ++counts[home];
         for (int mark : book.marks) {
             ++marked[qBound(0, mark, NotebookFile::kMarks)];
+        }
+        m_hasCategories |= !book.category.isEmpty();
+        if (book.rating > 0 && book.rating <= NotebookInfo::kStars) {
+            ++rated[book.rating];
         }
         if (book.isStarred && !book.starredFolder.isEmpty()) {
             ++labels[book.starredFolder];
@@ -392,6 +412,14 @@ void LibraryModel::readPlaces()
                       {QStringLiteral("name"), markName(mark)}, {QStringLiteral("count"), marked[mark]}};
         }
     }
+    QList<QVariantMap> ratings;
+    for (int stars = NotebookInfo::kStars; stars > 0; --stars) {
+        if (rated[stars] > 0) {
+            ratings += {{QStringLiteral("id"), kRating + QString::number(stars)},
+                        {QStringLiteral("name"), tr("%n star(s)", nullptr, stars)}, {QStringLiteral("count"), rated[stars]}};
+        }
+    }
+    m_ratings.set(ratings);
     m_tree.set(tree);
     m_wholeTree.set(whole);
     m_inside.set(inside);
@@ -462,7 +490,7 @@ void LibraryModel::sortStrings(QStringList& names) const
     std::sort(names.begin(), names.end(), [this](const QString& a, const QString& b) { return m_byName.compare(PlaceNames::sortable(a), PlaceNames::sortable(b)) < 0; });
 }
 
-/// Every word is in the name, or in that of the PDF. Names that begin with it come first.
+/// Every word is in the name, PDF name or category. Names that begin with it come first.
 namespace {
 bool isLater(const NotebookInfo& a, const NotebookInfo& b) { return a.when() > b.when(); }
 } // namespace
@@ -475,7 +503,8 @@ QList<NotebookInfo> LibraryModel::found() const
     for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
         const QString name = book.displayName();
         if (std::all_of(words.cbegin(), words.cend(), [&](const QString& word) {
-                return name.contains(word, Qt::CaseInsensitive) || book.pdfFileName.contains(word, Qt::CaseInsensitive);
+                return name.contains(word, Qt::CaseInsensitive) || book.pdfFileName.contains(word, Qt::CaseInsensitive)
+                    || book.category.contains(word, Qt::CaseInsensitive);
             }) && !isHidden(book)) {
             first += book;
         }
@@ -501,6 +530,8 @@ QList<NotebookInfo> LibraryModel::booksOf(const QString& place) const
     const bool inFolder = place.startsWith(kFolder);
     const int mark = place.startsWith(kMark) ? place.mid(kMark.size()).toInt() : 0;
     const QString label = place.startsWith(kLabel) ? place.mid(kLabel.size()) : QString();
+    const QString category = place.startsWith(kCategory) ? place.mid(kCategory.size()) : QString();
+    const int rating = place.startsWith(kRating) ? place.mid(kRating.size()).toInt() : 0;
     const bool others = place == QLatin1String("other");
     const bool all = place == QLatin1String("all") || place == QLatin1String("recent");
     if (all) {
@@ -508,6 +539,7 @@ QList<NotebookInfo> LibraryModel::booksOf(const QString& place) const
     }
     for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
         const bool here = all || (inFolder && homeOf(book) == folder) || (mark > 0 && book.marks.contains(mark))
+            || (!category.isEmpty() && book.category == category) || (rating > 0 && book.rating == rating)
             || (!label.isEmpty() && book.starredFolder == label) || (others && homeOf(book).isEmpty());
         if (here && !isHidden(book)) {
             books += book;
@@ -561,14 +593,70 @@ void LibraryModel::read(bool elsewhere)
     }
 }
 
+QVariantList LibraryModel::categories() const
+{
+    // Only requested by the category picker. Typing in search needn't sort all the categories.
+    QHash<QString, int> counts;
+    for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
+        if (!book.category.isEmpty() && !isHidden(book)) {
+            ++counts[book.category];
+        }
+    }
+    QStringList names = counts.keys();
+    sortStrings(names);
+    QVariantList choices;
+    for (const QString& name : std::as_const(names)) {
+        choices += QVariantMap{{QStringLiteral("id"), kCategory + name}, {QStringLiteral("name"), name},
+                               {QStringLiteral("count"), counts.value(name)}};
+    }
+    return choices;
+}
+
+QVariantMap LibraryModel::classificationOf(const QStringList& paths) const
+{
+    const QSet<QString> selected(paths.cbegin(), paths.cend());
+    const NotebookInfo* first = nullptr;
+    bool mixed = false;
+    int rating = 0;
+    for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
+        if (!selected.contains(book.bundlePath)) {
+            continue;
+        }
+        if (!first) {
+            first = &book;
+            rating = book.rating;
+        } else {
+            mixed |= first->category != book.category;
+            if (rating != book.rating) {
+                rating = -1;
+            }
+        }
+    }
+    return {{QStringLiteral("category"), first && !mixed ? first->category : QString()},
+            {QStringLiteral("mixed"), mixed}, {QStringLiteral("rating"), rating}};
+}
+
 QVariantList LibraryModel::marksOf(const QStringList& paths) const
 {
+    // The marks sheet refreshes this on every change of category or rating as well.
+    // Looking up each path separately would be quadratic for "Choose all".
+    if (paths.isEmpty()) {
+        return {};
+    }
+    const QSet<QString> selected(paths.cbegin(), paths.cend());
+    int counts[NotebookFile::kMarks + 1] = {};
+    for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
+        if (selected.contains(book.bundlePath)) {
+            for (int mark : book.marks) {
+                if (mark >= 1 && mark <= NotebookFile::kMarks) {
+                    ++counts[mark];
+                }
+            }
+        }
+    }
     QVariantList marks;
-    for (int mark = 1; mark <= NotebookFile::kMarks && !paths.isEmpty(); ++mark) {
-        if (std::all_of(paths.cbegin(), paths.cend(), [mark](const QString& path) {
-                const NotebookInfo* book = NotebookLibrary::instance()->find(path);
-                return book && book->marks.contains(mark);
-            })) {
+    for (int mark = 1; mark <= NotebookFile::kMarks; ++mark) {
+        if (counts[mark] == selected.size()) {
             marks += mark;
         }
     }

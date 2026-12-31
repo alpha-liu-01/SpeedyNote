@@ -9,8 +9,11 @@ QtObject {
         if (book.left >= 0) return [ { icon: "undo", text: qsTr("Put back"), key: "back" }, { icon: "select", text: qsTr("Choose several"), key: "pick" }, { icon: "delete", text: qsTr("Delete for good"), key: "gone", danger: true } ]
         const all = App.tabs.length > 0 && App.canSplit ? [ { icon: "beside", text: qsTr("Open beside"), key: "beside" } ] : []
         all.push({ icon: "rename", text: qsTr("Rename"), key: "rename" }, { icon: "move", text: qsTr("Move to folder"), key: "move" }, { icon: "copy", text: qsTr("Duplicate"), key: "copy" })
+        all.push({ icon: "star", text: qsTr("Category and rating"), key: "marks" })
         if (Shelf.hasFiles) all.push({ icon: "copy", text: qsTr("Save a copy"), key: "saveCopy" })
-        all.push({ icon: "share", text: Shelf.hasFiles ? qsTr("Export") : qsTr("Share or export"), key: "give" })
+        const give = { icon: "share", text: Shelf.hasFiles ? qsTr("Export") : qsTr("Share or export"), key: "give" }
+        if (Shelf.canSaveExports) all.unshift(give) // in reach on a phone held sideways
+        else all.push(give)
         if (Shelf.oldCopyOf(book.path) !== "") all.push({ icon: "share", text: qsTr("Share the copy for 1.x"), key: "old" })
         if (Shelf.hasFiles) all.push({ icon: "open", text: qsTr("Show in the file manager"), key: "show" })
         return all.concat([ { icon: "select", text: qsTr("Choose several"), key: "pick" }, { icon: "delete", text: qsTr("Delete"), key: "delete", danger: true } ])
@@ -19,6 +22,7 @@ QtObject {
         const one = [book.path]
         if (key === "beside") App.openNotebookBeside(book.path)
         else if (key === "rename") Shelf.rename(book.path)
+        else if (key === "marks") Talk.open("marks", { paths: one })
         else if (key === "move") Talk.open("moveTo", { paths: one })
         else if (key === "copy") Shelf.duplicate(one)
         else if (key === "saveCopy") Shelf.saveCopy(book.path)

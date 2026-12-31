@@ -104,6 +104,12 @@ public:
     virtual bool canShare() const;
     virtual void share(const QStringList& files, const QString& mimeType, const QString& title);
 
+    /// A system picker for writing files outside the app's own storage.
+    /// The caller keeps the files until done: number saved, or -1 if cancelled.
+    using ExportsSaved = std::function<void(int)>;
+    virtual bool canSaveExports() const { return false; }
+    virtual void saveExports(const QStringList&, const QString&, const ExportsSaved& done) { done(0); }
+
     /// @p folder: where the user found it, to start there next time. Empty if unknown.
     using Picked = std::function<void(const QString& file, const QString& folder)>;
     using PickedNotebooks = std::function<void(const QStringList& files)>;

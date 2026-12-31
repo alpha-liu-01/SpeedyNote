@@ -9,6 +9,7 @@
 // A place is one of
 //     recent, all        other: not in a notes folder       deleted: see DeletedNotebooks
 //     folder:<path>      mark:<1 to 7>                      label:<name>, a starred folder of 1.x
+//     category:<name>    rating:<1 to 5>
 //     folders, marks     lists of these, where there is no room for them at the side
 //
 // Everything here comes from NotebookLibrary and NotesFolders, which have it in memory. The
@@ -49,6 +50,10 @@ class LibraryModel final : public SteadyList
     /// The marks in use: `mark`, `id`, `name`, `count`
     Q_PROPERTY(QAbstractItemModel* marks READ marks CONSTANT)
     Q_PROPERTY(bool hasMarks READ hasMarks NOTIFY placesChanged)
+    Q_PROPERTY(bool hasCategories READ hasCategories NOTIFY placesChanged)
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY placesChanged)
+    Q_PROPERTY(QAbstractItemModel* ratings READ ratings CONSTANT)
+    Q_PROPERTY(bool hasRatings READ hasRatings NOTIFY placesChanged)
     /// How many notebooks are in no notes folder
     Q_PROPERTY(int others READ others NOTIFY placesChanged)
     Q_PROPERTY(int deleted READ deletedCount NOTIFY placesChanged)
@@ -68,6 +73,7 @@ public:
     enum Roles {
         PathRole = Qt::UserRole + 1, NameRole, DateRole, PagesRole, KindRole, MarksRole, CoverRole, PickedRole,
         LeftRole,   ///< Days until it goes for good, or -1
+        CategoryRole, RatingRole,
     };
     static constexpr int kRecent = 30;
 
@@ -102,6 +108,10 @@ public:
     bool hasFolders() const { return m_tree.rowCount() > 0; }
     QAbstractItemModel* marks() { return &m_marks; }
     bool hasMarks() const { return m_marks.rowCount() > 0; }
+    bool hasCategories() const { return m_hasCategories; }
+    QVariantList categories() const;
+    QAbstractItemModel* ratings() { return &m_ratings; }
+    bool hasRatings() const { return m_ratings.rowCount() > 0; }
     int others() const { return m_others; }
     int deletedCount() const { return int(m_deleted.size()); }
 
@@ -122,6 +132,8 @@ public:
 
     /// The marks that all of these have
     Q_INVOKABLE QVariantList marksOf(const QStringList& paths) const;
+    /// Shared values for batch editing. A mixed rating is -1.
+    Q_INVOKABLE QVariantMap classificationOf(const QStringList& paths) const;
 
     /// They are about to go: nobody sees them any more. @p folders: with everything in them
     void hide(const QStringList& paths, const QStringList& folders = {});
@@ -174,6 +186,8 @@ private:
     SteadyMaps m_tree{this};
     SteadyMaps m_wholeTree{this};
     SteadyMaps m_marks{this};
+    SteadyMaps m_ratings{this};
+    bool m_hasCategories = false;
     QSet<QString> m_openFolders;      ///< Keys (NotesFolders::key)
     int m_others = 0;
     QList<DeletedNotebooks::Entry> m_deleted;

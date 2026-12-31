@@ -70,11 +70,13 @@ Item {
     }
     Told {
         id: told
-        z: 3
+        // A recent message can cover the buttons of these sheets on short screens.
+        z: ["book", "give", "color"].includes(Talk.sheet.name) ? 1 : 3
         // Above the buttons that stand at the lower edge
         readonly property int low: App.page !== "notebook" || App.cover !== "" ? Form.narrow && App.cover === "" ? 88 + 56 : 20
                                  : Form.layout === "phone" ? 110 + Theme.target : Form.layout === "tray" && App.trayEdge === "bottom" ? 86 : 20
-        y: parent.height - height - low - Math.max(Form.insetBottom, Form.keyboard)
+        readonly property int picking: App.page === "launcher" && App.cover === "" && launcher.item ? launcher.item.selectionHeight : 0
+        y: parent.height - height - Math.max(low, picking + 8) - Math.max(Form.insetBottom, Form.keyboard)
     }
     Sheets { z: 2; anchors.fill: parent }
 }

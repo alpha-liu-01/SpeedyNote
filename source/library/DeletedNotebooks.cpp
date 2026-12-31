@@ -75,6 +75,7 @@ QList<Entry> list()
             entry.since = place.lastModified();
         }
         entry.book.lastAccessed = entry.since;
+        entry.book.readClassification(info);
         entries.append(entry);
     }
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.since > b.since; });
@@ -84,9 +85,10 @@ QList<Entry> list()
 QString put(const NotebookInfo& book, const QSet<QString>& shared)
 {
     const QString place = folder() + QLatin1Char('/') + NewId::make();
-    const QJsonObject info{{QStringLiteral("from"), toRelative(book.bundlePath)},
-                           {QStringLiteral("id"), book.documentId},
-                           {QStringLiteral("since"), QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    QJsonObject info{{QStringLiteral("from"), toRelative(book.bundlePath)},
+                     {QStringLiteral("id"), book.documentId},
+                     {QStringLiteral("since"), QDateTime::currentDateTime().toString(Qt::ISODate)}};
+    book.writeClassification(info);
     QSaveFile file(place + QLatin1Char('/') + QLatin1String(kInfo));
     if (!QDir().mkpath(place) || !file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(info).toJson()) < 0 || !file.commit()) {
         tidy(place);

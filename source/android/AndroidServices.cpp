@@ -23,9 +23,14 @@
 #include <QTimer>
 #include <QtConcurrent>
 
+#include <utility>
+
 namespace {
 
 constexpr const char* kActivity = "org/speedynote/app/SpeedyNoteActivity";
+
+// As for the import pickers, only Qt's GUI thread touches the callback.
+PlatformServices::ExportsSaved s_saved;
 
 /// Back never reaches the window: Qt would put the app in the background.
 class BackFilter final : public QObject
@@ -133,6 +138,35 @@ public:
     void share(const QStringList& files, const QString& mimeType, const QString& title) override
     {
         AndroidShareHelper::shareMultipleFiles(files, mimeType, title);
+    }
+
+    bool canSaveExports() const override { return true; }
+
+    void saveExports(const QStringList& files, const QString& mime, const ExportsSaved& done) override
+    {
+        const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (s_saved || files.isEmpty() || !activity.isValid() || !QNativeInterface::QAndroidApplication::isActivityContext()) {
+            done(0);
+            return;
+        }
+
+        QJniEnvironment env;
+        const auto paths = env->NewObjectArray(jsize(files.size()), env.findClass("java/lang/String"), nullptr);
+        if (env.checkAndClearExceptions() || !paths) {
+            done(0);
+            return;
+        }
+        for (int i = 0; i < files.size(); ++i) {
+            env->SetObjectArrayElement(paths, i, QJniObject::fromString(files[i]).object<jstring>());
+        }
+        s_saved = done;
+        const bool started = !env.checkAndClearExceptions() && QJniObject::callStaticMethod<jboolean>(
+            "org/speedynote/app/ExportHelper", "save", "(Landroid/app/Activity;[Ljava/lang/String;Ljava/lang/String;)Z",
+            activity.object(), paths, QJniObject::fromString(mime).object<jstring>());
+        env->DeleteLocalRef(paths);
+        if (!started) {
+            std::exchange(s_saved, nullptr)(0);
+        }
     }
 
     void pickPdf(const QString&, const QString&, const Picked& done) override
@@ -278,6 +312,18 @@ private:
 };
 
 } // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_speedynote_app_ExportHelper_onSaved(JNIEnv*, jclass, jint saved)
+{
+    if (qApp) {
+        QMetaObject::invokeMethod(qApp, [saved] {
+            if (auto done = std::exchange(s_saved, nullptr)) {
+                done(int(saved));
+            }
+        }, Qt::QueuedConnection);
+    }
+}
 
 std::unique_ptr<PlatformServices> makePlatformServices()
 {
