@@ -20,7 +20,13 @@ Column {
     Line { option: ({ kind: "few", key: "book/flow", name: qsTr("The pages follow each other"), choices: [[0, qsTr("Down")], [1, qsTr("Sideways")], [2, qsTr("One at a time")]] }) }
     Line { visible: sheet.flow !== 1; first: false; option: ({ kind: "few", key: "book/across", name: qsTr("Next to each other"), choices: [[0, qsTr("One")], [1, qsTr("Two")], [2, qsTr("Two if they fit")]] }) }
     Line { visible: sheet.flow !== 1 && sheet.across !== 0; first: false; option: ({ kind: "switch", key: "book/cover", name: qsTr("The first one alone"), note: qsTr("As the cover of a book.") }) }
-    Line { first: false; option: ({ kind: "few", key: "book/fit", name: qsTr("As large as"), choices: [[0, qsTr("I zoom")], [1, qsTr("The width")], [2, qsTr("The window")]] }) }
+    Line { id: zoomLock; first: false; option: ({ kind: "switch", key: "book/zoomLocked", name: qsTr("Lock zoom"), note: qsTr("Two fingers only move the page then.") }) }
+    Line { visible: !zoomLock.value; first: false; option: ({ kind: "few", key: "book/fit", name: qsTr("As large as"), choices: [[0, qsTr("I zoom")], [1, qsTr("The width")], [2, qsTr("The window")]] }) }
+    Line {
+        first: false
+        option: ({ kind: "switch", key: "book/centerLocked", name: qsTr("Keep pages centred"),
+                   note: sheet.flow === 1 ? qsTr("Scroll sideways without drifting up or down.") : qsTr("Scroll vertically without drifting sideways.") })
+    }
     Line { visible: !App.readOnly; first: false; option: ({ kind: "switch", key: "book/rightToLeft", name: qsTr("Read from right to left"), note: qsTr("Saved in the notebook.") }) }
     Button { anchors.right: parent.right; label: qsTr("Done"); onClicked: Talk.close() }
 }

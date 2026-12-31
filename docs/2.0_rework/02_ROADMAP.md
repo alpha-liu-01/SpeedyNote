@@ -8,10 +8,10 @@
 
 ## 1. What 2.0 is
 
-**Where we are (Dec 2026):** 2.0.0-alpha1 is out: the new canvas (workstream R). 2.0.0-alpha2,
-safe notebooks, is done, but not published on its own. Neither will alpha3 be: beta1 is the next
-public release and brings both. The new UI (beta1) does all that the old one did, and the old one is
-deleted since December 30, 2026. Next are the platforms' own styles, then sync (§3).
+**Where we are (Dec 31, 2026):** 2.0.0-alpha1 is out: the new canvas (workstream R). Safe notebooks
+(alpha2), the foundations (alpha3) and the new UI (beta1) are done and **not published**: the
+community group tests builds of beta1 for Windows and Android. **The next public release is 2.0.0**
+(decided Dec 31, 2026). What is left for it is in §3: what the group asked for, sync, and templates.
 
 2.0 is a **re-platforming of the canvas and the UI shell on top of the existing data
 model**, not a rewrite. `Document`, `Page`, `VectorLayer`, the objects, MuPDF, the
@@ -21,7 +21,7 @@ OCR engines, the CLI and the test suites all carry over. What changes:
 |---|---|---|
 | Low frame rate on high-DPI / 120 Hz Android | GPU canvas (QRhi) with ink as retained GPU geometry, a tiled PDF pyramid, and vsync-paced gestures. The CPU renderer stays as a fallback. | [R: Rendering](03_RENDERING.md) |
 | UI looks dated, especially on mobile | **A remake, not a reskin:** one window for the whole app, a design system (tokens, SVG icons, ThemeManager), new canvas chrome, adaptive layouts, and motion that runs on the GPU. **Built with Qt Quick** ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). | [U: UI & Platform](04_UI_AND_PLATFORM.md) |
-| Linux OCR accuracy | An eval harness, preprocessing fixes, LM decoding, and model upgrades chosen by measurement. A portable engine for Android without GMS and for HarmonyOS. | [O: OCR](05_OCR.md) |
+| Handwriting recognition is only reliable in the squares of a grid, and worst on Linux | Find the lines and characters without help from the paper (2.0). An eval harness, preprocessing fixes, LM decoding, and model upgrades chosen by measurement. A portable engine for Android without GMS and for HarmonyOS (2.1). | [O: OCR](05_OCR.md) |
 | No GUI sync | Sync-safe bundle format v4, page-level 3-way merge, folder-sync support, then built-in WebDAV. Experimental in 2.0. | [S: Sync](06_SYNC.md) |
 | Android performs and looks worst, yet is ≈ 52% of downloads | Android becomes the **primary reference platform**. `PlatformServices` handles system integration (insets, back, stylus buttons, accent, icons), with tiered polish per platform. | [P: Platforms](07_PLATFORMS.md) |
 | Missing features, and existing ones with gaps | Autosave, one notebook in two views, more page layouts, templates, new tools, converters, complete PDF export. | [F and E: Features](08_FEATURES.md) |
@@ -62,16 +62,16 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
    design decisions, so it can start now.
 2. **Then the UI (alpha3 and beta1).** Features that live in the UI wait for it.
    Building a shape toolbar today means building it twice.
-3. **Then sync and templates in the UI (beta2).** Their engines are built earlier and
-   tested through the CLI.
+3. **Then what testers ask for, and sync and templates in the UI (2.0.0).** The engine of
+   sync was built earlier and is tested through the CLI.
 4. **Fixes to existing features go where their code is being changed anyway.** Bugs that
    lose content don't wait.
 5. **Platform hacks are replaced, not polished.** Most of them disappear with the single
    window and `PlatformServices`.
 
 ```
-              alpha1 ✔        alpha2            alpha3             beta1            beta2          2.1+
-              GPU canvas  →   Safe notebooks →  UI foundations  →  New UI       →   Sync and    →  Later
+              alpha1 ✔        alpha2 ✔          alpha3 ✔           beta1 ✔          2.0.0          2.1+
+              GPU canvas  →   Safe notebooks →  UI foundations  →  New UI       →   Sync, OCR,  →  Later
                                                                                     templates
  Render       R0–R6
  Notebook                     S0, S1, N1, N2    S2                                  S3a
@@ -83,7 +83,8 @@ to 6.12.1 (`docs/ANDROID_BUG_TRACKING.md`).
                                                 P1 touch, A2, A4   A8, A10, W1–W3,
                                                                    I1, I2)
  Sync                                           S3b (CLI only)                      S3b (GUI)
- OCR          O1, O2, O3 at any time (parallel track) ─────────────────────────►    O4, O5
+ OCR                                                                                O1, O6, O2     O3, O4, O5
+ Asked for                                                                          F8b, U8, #406
 ```
 
 ### Done: 2.0.0-alpha1 (Dec 2026)
@@ -106,7 +107,7 @@ guards it.
 ### alpha2: Safe notebooks
 
 **Done (Dec 2026), not published on its own.** Its release notes, with the warning about the
-format, and the checks on Android, macOS and iPad go with beta1.
+format, go with 2.0.0.
 
 It looks the same as alpha1. What it gives users: nothing gets lost.
 
@@ -140,7 +141,7 @@ It looks the same as alpha1. What it gives users: nothing gets lost.
 
 ### alpha3: Foundations of the new UI
 
-**Done (Dec 2026). A milestone, not a release.** Its notes go with beta1, like those of alpha2. `speedynote
+**Done (Dec 2026). A milestone, not a release.** Its notes go with 2.0.0, like those of alpha2. `speedynote
 sync` is still in a week of real use between two devices.
 
 - **U1**: AppState, ToolState and Settings models, so MainWindow stops being the mediator.
@@ -156,8 +157,10 @@ sync` is still in a week of real use between two devices.
 
 ### beta1: The new UI
 
-**The order:** first everything the old UI can do, then what is new. **The old UI was deleted on December 30, 2026.** The
-Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI has been built there.
+**Done (Dec 31, 2026). Not published:** the community group has builds for Windows and Android. They write notebooks in the
+draft of format v4, so 2.0.0 must open those.
+
+**The order was:** first everything the old UI can do, then what is new. **The old UI was deleted on December 30, 2026.**
 
 - **U7**: one window. The launcher, settings and dialogs become pages and sheets inside it.
   This comes before U4, because it decides where everything else is placed.
@@ -168,17 +171,30 @@ Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI 
   and **F8** (the new text tool, with formulas).
 - **Annotations** as cards next to their place, or pinned beside the page. There is no notes sidebar any more.
 - **F11**: one notes folder, where new notebooks are from the start, with real folders and colour marks in the launcher.
-  Sync in beta2 builds on it.
+  Sync in 2.0.0 builds on it.
 - **E3, E5, E6, E7**: dark mode that only changes how a page is shown, finding your way on edgeless canvases, dropping
   images, drawing with a finger.
 
-### beta2: Sync and templates
+### 2.0.0: The release
 
-- **S3a** and the GUI of **S3b**: WebDAV with automatic sync, labelled *Experimental*.
-  It is a setting of a notes folder (F11).
-- **F5a**: page templates as files.
-- Android and iPad folder access (**A9**, **I3**), shell integration (**W4**).
-- Then the translations, docs, screenshots and README. **RC**, then **2.0**.
+**The order:** first what testers run into every day, then sync, then templates, because templates are the first to go if time runs
+short (§6). Each phase ends with something the group can try.
+
+1. **What the group asked for, the small ones.**
+   - **#406** by KevinElvis119: drag tabs on phones, lock the zoom, keep pages centred, hide the tab bar, the whole screen on Android.
+     The setting for the orientation of the screen waits for a test on a tablet with Android 16.
+   - **F8b, formulas as people know them from LaTeX** ([08 §2](08_FEATURES.md#2-new-features)): `$…$` in the line, `$$…$$` always on
+     a line of its own and centred, also when it is typed over several lines. Tall formulas no longer run into the next line.
+   - **U8, a style for Plasma** ([04 §3](04_UI_AND_PLATFORM.md#styles)), chosen by itself there.
+2. **OCR that needs no grid** ([05 §3](05_OCR.md#3-what-20-does-reading-without-a-grid)): **O1** in a small form (what is
+   right is measured, not guessed), then **O6** (finding lines and characters from the strokes), then what of **O2** the numbers ask for.
+   The least certain part of 2.0: how good it gets is known only after O1.
+3. **Sync in the app**: **S3a** and the GUI of **S3b**, WebDAV with automatic sync, labelled *Experimental*. It is a setting of a
+   notes folder (F11). With it folder access on Android and iPad (**A9**, **I3**).
+4. **F5a**: page templates as files. **W4**: shell integration on Windows.
+5. **Release.** Format v4 becomes final. Review, all suites also on Windows, the Mac and Android. Translations of what is new, docs,
+   screenshots, README, and one set of notes for everything since 1.6.3. A **release candidate for the group**, then 2.0.0 on GitHub,
+   Flathub and HarmonyOS.
 
 ### 2.1 and later
 
@@ -189,11 +205,11 @@ Mac and the iPad get beta1 when their style is ready, HarmonyOS when the new UI 
 - Preview of the back gesture on Android 13 and newer. Qt has nothing for it yet.
 - **O4, O5, A11**, a possible App Store release (D16), HarmonyOS on official Qt.
 
-### Parallel track: OCR
-O1, O2 and O3 can land at any time. O4 (model choice) and O5 (the built-in engine on
-Android without Google services and on HarmonyOS) are planned after 2.0. Issue #380 (OCR
-does nothing in the Flatpak): the Flatpak reads and finds the text, but nobody is told. Failures are
-now reported and the confidence is right; the new UI (beta1) says what was found and shows it.
+### OCR
+**Changed on December 31, 2026:** O1 and O6 belong to 2.0.0 now, because that is what the community misses most. O3 (decoding with a
+language model), O4 (other models) and O5 (a built-in engine for Android without Google services and for HarmonyOS) come after 2.0,
+unless O1 shows that one of them is what counts. Issue #380 (OCR does nothing in the Flatpak): the Flatpak reads and finds the text,
+but nobody was told. The new UI says what was found and shows it.
 
 ## 4. The 1.x branch and early fixes
 
@@ -210,7 +226,7 @@ from the 1.6.3 release.
 | Android Back (A2) | Done for the old UI: menu or dialog, search, sidebars, selection, leaving the notebook (saved first), background. In beta1 also sheets, panels, choosing pages and text. | alpha3 and beta1 |
 | Adaptive icon and splash on Android (A4) | Done, with a themed icon | alpha3 |
 | Edge-to-edge on Android 15 and newer (A1) | Done in beta1, on all Android versions: the page goes on under the bars | beta1 |
-| OCR preprocessing (O2) | Open | any time |
+| OCR preprocessing (O2) | Open | 2.0.0, as far as O1 asks for it |
 
 ## 5. Release criteria for 2.0
 
@@ -223,8 +239,8 @@ from the 1.6.3 release.
    sidebars and lists move at 50 fps or more on the Acer, and at 60 on the N4000. Every touch target is at least 44 px in Touch density.
 5. A v3 notebook opens, edits, saves as v4 and round-trips through `.snbx` on all
    platforms.
-6. Linux OCR CER measurably closer to Windows Ink on the O1 set. The target is set
-   after the O1 baseline.
+6. OCR without a grid makes no more mistakes on the O1 set than with one today, in Chinese and
+   in English, on Windows, Android and Linux. The exact target is set after the O1 baseline.
 7. Killing the app at any moment, also in the middle of a save, loses at most the last
    few seconds and never the notebook.
 8. No separate top-level windows on Android and iPadOS.
@@ -235,9 +251,8 @@ from the 1.6.3 release.
 ## 6. Cut lines, if time runs short
 
 In order of what to cut first:
-1. **F6** (shapes, except the straight line), then **E7** (drawing with a finger), then **F2** (one notebook in two views),
-   then the darkening of paper in **E3**.
-2. **F5a** (templates as files) moves to 2.1. The room for it in format v4 stays.
+1. **F5a** (templates as files) moves to 2.1. The room for it in format v4 stays.
+2. **W4** (shell integration), then the rest of **O2**.
 3. **S3b's GUI moves to 2.1.** 2.0 still ships format v4, version history, folder-sync
    merging and `speedynote sync`.
 4. **Tier-3 platform polish** (iPadOS, macOS, Linux, HarmonyOS items in 07) moves to 2.x.
@@ -246,7 +261,8 @@ In order of what to cut first:
 Never cut: S0, S1, N2 and F1 (no lost notes), E1, the single window, the CPU fallback,
 format migration tests, or the version history that has to ship with any sync.
 
-**New ideas go on the 2.1 list by default.** Adding one to 2.0 means taking one out.
+**New ideas go on the 2.1 list by default.** Adding one to 2.0 means taking one out. *Dec 31, 2026:* O1 and O6 came in, so
+F5a is now the first to go.
 
 ## 7. Top risks
 
@@ -254,12 +270,14 @@ format migration tests, or the version history that has to ship with any sync.
 |---|---|---|
 | **The scope grows faster than it is finished.** 2.0 now has a canvas, a format, a UI remake, sync and new features. | High | Every release stands on its own and is useful. Cut lines and the 2.1 list (§6). |
 | Format v4 damages notebooks or strands users on one version | Critical | The first change keeps a v3 copy. Old versions cannot open v4 at all. Migration and kill-during-save tests before alpha2. |
-| The UI remake drops something people rely on | Medium | The [list](09_UI_LIST.md) covers every part of today's UI. The maintainer signs it off and uses only the new UI before the old one is deleted. A few others try it before beta1. |
+| The UI remake drops something people rely on | Medium | The [list](09_UI_LIST.md) covers every part of today's UI. The maintainer signs it off and uses only the new UI before the old one is deleted. The community group tries it before 2.0.0. |
 | `qrhi.h` is semi-public (no compatibility guarantee between Qt minor versions) | Medium | Isolate it behind `GpuCanvasRenderer`. Pin the Qt version per release. |
 | Android Qt GL bugs (6.10 and 6.11 aborted at startup; solved in R3.3) | Medium | Try the Vulkan back-end if new ones appear. Keep the CPU fallback and Android on its own Qt pin if needed. |
 | New chrome over the canvas brings back repaint bugs (black bars on Android and iPadOS) | Medium | Known cause and rule: next to a GPU canvas, at least one widget in the window stays non-opaque. Test on real devices early in U7. |
 | One maintainer, six platforms | High | Phase gates. Cut lines (§6). Keep the 1.x branch narrow (serious fixes only). |
 | Qt Quick makes the pen slower or needs too much memory on small devices | High | Measured in U0b on seven devices: pen lag is no worse than alpha2, memory is within the limits. Both are checked again when the real UI is built. |
+| **OCR stays unreliable without a grid** however well lines are found, because the engine itself misreads | Medium | O1 separates the two: lines given by hand against lines found. Grid mode stays. Nothing about OCR is promised before the numbers are there. |
+| Nobody outside the group has tried anything since alpha1 when 2.0.0 comes out | High | A release candidate first. Every notebook of the group must open. The v3 copy stays for 30 days or longer. |
 | Sync data loss | Critical | Version history first. Merge property tests. Experimental label. Never silently drop. |
 
 ## 8. Decisions needed from the maintainer
@@ -271,7 +289,7 @@ format migration tests, or the version history that has to ship with any sync.
 | D3 | Canvas Painter vs raw QRhi for ink | **Decided (Dec 2026): raw QRhi**, for the whole canvas ([03 §4](03_RENDERING.md#4-gpu-technology-choice)) |
 | D4 | Widgets or Qt Quick for the new UI | **Decided (Dec 2026): Qt Quick**, measured on seven devices ([04 §4](04_UI_AND_PLATFORM.md#the-result)). Widgets are not GPU accelerated: a single one that repaints 30 times a second takes the canvas on the Acer from 50–60 to 17 fps. |
 | D5 | Standard-widget style | **No longer needed**, because D4 is Qt Quick. The new UI draws its own controls from the design tokens. **No Fluent libraries.** |
-| D6 | Design language | **Decided (Dec 2026), from running mockups: three styles, each where it belongs.** Material 3 on Android, WinUI 3 on Windows, Adwaita on Linux. Mac and iPad get an Apple-like style, made for beta1: calm, with thin lines, on every version of iPadOS and macOS. A style is a folder with values and icons, no code, so users can make their own ([04 §3](04_UI_AND_PLATFORM.md#styles)). Layout and behaviour are the same in all of them. This replaces the earlier plan of one Breeze-inspired look. |
+| D6 | Design language | **Decided (Dec 2026), from running mockups: three styles, each where it belongs.** Material 3 on Android, WinUI 3 on Windows, Adwaita on Linux (on Plasma its own style from 2.0.0 on, U8). Mac and iPad get an Apple-like style, made for beta1: calm, with thin lines, on every version of iPadOS and macOS. A style is a folder with values and icons, no code, so users can make their own ([04 §3](04_UI_AND_PLATFORM.md#styles)). Layout and behaviour are the same in all of them. This replaces the earlier plan of one Breeze-inspired look. |
 | D7 | Sync scope for 2.0 | Format v4, version history, folder-sync merging, and WebDAV marked *Experimental*. No provider-specific OAuth APIs. |
 | D8 | OCR model licensing | Ship only weights with redistributable licenses. No research-only datasets (e.g. IAM-OnDB) in shipped models. |
 | D9 | Primary reference platform for performance gates and mockups | **An Android tablet**, then a Windows 2-in-1 |
@@ -283,3 +301,4 @@ format migration tests, or the version history that has to ship with any sync.
 | D15 | Extensions | **Files and programs first, scripts later, native plugins never** ([08 §4](08_FEATURES.md#4-extensions-f10)) |
 | D16 | App Store | **Not for 2.0.** It depends on licences, not on code ([07 §5](07_PLATFORMS.md#5-tier-3-ipados--4-correct-basics)). Ask Artifex and the contributors first. |
 | D17 | Text | **One rich-text editor in the canvas**, instead of the Markdown editor, with formulas in LaTeX. Notes on annotations stay Markdown files ([08 §2](08_FEATURES.md#2-new-features)) |
+| D18 | Is there a public beta? | **Decided (Dec 31, 2026): no.** Builds go to the community group, and 2.0.0 is the next public release. |

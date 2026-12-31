@@ -276,9 +276,11 @@ private:
         window.type(Qt::Key_1, Qt::ControlModifier);
         window.type(Qt::Key_Minus, Qt::ControlModifier);
         check(window.view->zoomLevel() != zoom, "zoom");
+        window.view->setObjectActionMode(View::ObjectActionMode::Select);
         window.type(Qt::Key_T, Qt::ControlModifier);
         check(window.tool() == ToolType::ObjectSelect
                   && window.view->objectInsertMode() == View::ObjectInsertMode::Text, "a tool with a mode");
+        check(window.view->objectActionMode() == View::ObjectActionMode::Create, "and the next click writes there");
     }
 
     static void hold()
@@ -440,7 +442,7 @@ private:
                   && !tools.highlightOnRelease(), "all as before");
         window.type(Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
         check(window.tool() == ToolType::Highlighter && !tools.highlightOnRelease(), "only selecting");
-        window.type(Qt::Key_T, Qt::ControlModifier | Qt::AltModifier);
+        window.type(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
         check(tools.highlighterMode() == HighlighterMode::Ocr, "text from OCR");
     }
 

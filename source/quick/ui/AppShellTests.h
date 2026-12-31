@@ -8,6 +8,7 @@
 // ============================================================================
 
 #include "AppWindowTests.h"
+#include "WheelGlide.h"
 #include "../../core/AutoSave.h"
 #include "../../core/BundleSave.h"
 
@@ -408,6 +409,27 @@ private:
         Q::pump(300);
         const qsizetype rows = list->property("contentItem").value<QQuickItem*>()->childItems().size();
         check(list->property("count").toInt() > 80 && rows < 45, "of a hundred shortcuts only those are made that are seen");
+        {
+            const auto turn = [&](int notches, int angle) {
+                const QPointF at = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+                for (int i = 0; i < notches; ++i) {
+                    QWheelEvent wheel(at, stage.content()->mapToGlobal(at), QPoint(), QPoint(0, angle), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                    QCoreApplication::sendEvent(stage.content(), &wheel);
+                    Q::pump(15);
+                }
+                Q::pump(300);
+                return list->property("contentY").toReal();  // (where it begins is only guessed on the way)
+            };
+            const qreal notch = WheelGlide::notch();
+            const qreal little = notch / 9;  // the list may find out on the way that it begins a few pixels lower
+            check(qAbs(turn(10, -120) - 10 * notch) < little, "ten notches of the wheel go ten times as far as one, however fast");
+            check(qAbs(turn(12, -30) - 13 * notch) < little, "a wheel with finer steps, too");
+            check(qAbs(turn(3, 120) - 10 * notch) < little, "and back");
+            check(turn(30, 120) < 1, "not beyond the end");
+            stage.click("part language");
+            Q::pump(200);
+            check(find(stage, "option app/language") && find(stage, "option app/handwriting"), "the languages have a page");
+        }
         for (const char* part : {"books", "about", "look", "pen"}) {
             stage.click(qPrintable(QStringLiteral("part ") + QLatin1String(part)));
             Q::pump(200);

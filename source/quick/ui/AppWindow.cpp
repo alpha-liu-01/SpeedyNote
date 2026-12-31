@@ -23,6 +23,7 @@
 #include "QuickTools.h"
 #include "QuickWords.h"
 #include "ShadowItem.h"
+#include "WheelGlide.h"
 #include "ScrollModel.h"
 #include "Shelf.h"
 #include "Talk.h"
@@ -283,6 +284,7 @@ AppWindow::AppWindow(QObject* parent)
     connect(m_words, &QuickWords::lookChanged, this, &AppWindow::changed);  // steps to undo are its own
     connect(m_words, &QuickWords::onChanged, this, &AppWindow::updateSelection);
     m_sidebar = Settings::get(Option::sidebarOpen);
+    m_tabsHidden = Settings::get(Option::tabsHidden);
 
     m_newPlace = NotesFolders::main();
     m_documents->setNewPlace([this] { return m_newPlace; });
@@ -338,6 +340,8 @@ AppWindow::AppWindow(QObject* parent)
     m_pictures.setSingleShot(true);
     m_pictures.setInterval(kSlideMs + 200);  // not while the page slides
     connect(&m_pictures, &QTimer::timeout, this, &AppWindow::makePictures);
+
+    new WheelGlide(this);
 
     // Qt waits 800 ms before it takes something for held. Phones have taught everybody half a second.
     QGuiApplication::styleHints()->setMousePressAndHoldInterval(500);
@@ -459,7 +463,21 @@ bool AppWindow::start()
     connect(m_form, &FormFactor::changed, this, &AppWindow::colorTitleBar);
     connect(this, &AppWindow::pageChanged, this, &AppWindow::colorTitleBar);
     connect(this, &AppWindow::coverChanged, this, &AppWindow::colorTitleBar);
+    connect(this, &AppWindow::tabsHiddenChanged, this, &AppWindow::colorTitleBar);
     m_window->show();
+#ifdef Q_OS_ANDROID
+    if (Settings::get(Option::fillsScreen)) {
+        frame->setWindowStates(frame->windowStates() | Qt::WindowFullScreen);  // (show() has set its own)
+    }
+#endif
+    connect(frame, &QWindow::windowStateChanged, this, [this] {
+        emit fullScreenChanged();
+#ifdef Q_OS_ANDROID
+        if (!m_quitting && !(m_window->frame()->windowStates() & Qt::WindowMinimized)) {
+            Settings::set(Option::fillsScreen, fillsScreen());
+        }
+#endif
+    });
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
     updateKeys();
@@ -506,8 +524,9 @@ QQuickItem* AppWindow::root() const { return m_root; }
 /// As what is below it, so that both are one
 void AppWindow::colorTitleBar()
 {
-    const bool tabs = m_atNotebook && m_cover.isEmpty();
-    const QColor color = !tabs ? m_theme->page() : m_form->layout() == QLatin1String("tray") ? m_theme->bar() : m_theme->around();
+    const bool notebook = m_atNotebook && m_cover.isEmpty();
+    const bool tabs = m_form->layout() == QLatin1String("tray") && !m_tabsHidden;
+    const QColor color = !notebook ? m_theme->page() : tabs ? m_theme->bar() : m_theme->around();
     PlatformServices::instance().colorTitleBar(m_window->frame(), color, m_theme->text());
 }
 
@@ -648,7 +667,7 @@ void AppWindow::setTrayFolds(bool on) { Settings::set(Option::trayFolds, on); }
 
 bool AppWindow::canFillScreen()
 {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+#if defined(Q_OS_IOS)
     return false;  // it always does
 #else
     return true;
@@ -656,6 +675,16 @@ bool AppWindow::canFillScreen()
 }
 
 bool AppWindow::fillsScreen() const { return m_window->frame()->windowStates() & Qt::WindowFullScreen; }
+
+void AppWindow::setTabsHidden(bool hidden)
+{
+    if (m_tabsHidden != hidden) {
+        m_tabsHidden = hidden;
+        Settings::set(Option::tabsHidden, hidden);
+        emit tabsHiddenChanged();
+        place();  // the lower pane can have a tab row too
+    }
+}
 
 void AppWindow::setSidebarOpen(bool open)
 {
@@ -907,6 +936,13 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     });
     connect(canvas, &CanvasItem::shownMoved, this, &AppWindow::updateSelection);
     connect(&view, &DocumentViewport::fingerScribbles, this, &AppWindow::fingerScribbles, Qt::QueuedConnection);
+    connect(&view, &DocumentViewport::zoomRefused, this, [this, view = QPointer<DocumentViewport>(&view)] {
+        m_talk->offer(tr("The zoom is locked."), tr("Unlock"), [view] {
+            if (view) {
+                view->setZoomLocked(false);
+            }
+        });
+    }, Qt::QueuedConnection);
     connect(&view, &DocumentViewport::layersShownChanged, this, [this] { m_sessionSoon.start(); });
     connect(canvas, &CanvasItem::textRequested, this, [this, canvas](const QString& title, const QString& label) {
         m_talk->askForText(title, label, QString(), [canvas = QPointer<CanvasItem>(canvas)](int button, const QString& text) {

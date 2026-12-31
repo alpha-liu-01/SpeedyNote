@@ -10,6 +10,7 @@
 // ============================================================================
 
 #include "../viewport/TestCanvas.h"
+#include "../app/Notebooks.h"
 #include "DeviceStore.h"
 #include "Document.h"
 #include "AutoSave.h"
@@ -69,6 +70,7 @@ public:
             {"the canvas of a notebook that can only be read", readOnlyCanvas},
             {"a link to a note that isn't there", missingNote},
             {"what stays on the device", deviceStore},
+            {"the view locks stay on this device", viewLocks},
             {"PDFs are found again", pdfPaths},
             {"packages", packages},
             {"what the launcher knows", library},
@@ -1063,6 +1065,38 @@ private:
     }
 
     // ----- This device -----
+
+    static void viewLocks()
+    {
+        QTemporaryDir dir;
+        for (bool paged : {true, false}) {
+            const QString path = dir.filePath(paged ? QStringLiteral("pages.snb") : QStringLiteral("canvas.snb"));
+            DocPtr doc = paged ? makePages(path) : makeCanvas(path);
+            const auto before = files(path);
+            TestCanvas canvas;
+            DocumentViewport& view = canvas.viewport();
+            canvas.resize(620, 800);
+            view.setDocument(doc.get());
+            view.setZoomLevel(1.75);
+            view.setZoomLocked(true);
+            view.setCenterLocked(true);
+            Notebooks::keepPosition(*doc, view);
+            view.setDocument(nullptr);
+            check(files(path) == before, "the notebook didn't change");
+            doc = Document::loadBundle(path);
+            view.setDocument(doc.get());
+            QCoreApplication::processEvents();  // a deferred fit must not override the restored scale
+            view.zoomToWidth();
+            check(view.zoomLocked() && qFuzzyCompare(view.zoomLevel(), 1.75), "scale survives reopening");
+            check(view.centerLocked() == paged, "only pages have a centre lock");
+            view.setZoomLocked(false);
+            view.setCenterLocked(false);
+            Notebooks::keepPosition(*doc, view);
+            view.setDocument(nullptr);
+            doc = Document::loadBundle(path);
+            check(doc->lockedZoom == 0 && !doc->centerLocked, "unlocking clears both preferences");
+        }
+    }
 
     static void deviceStore()
     {

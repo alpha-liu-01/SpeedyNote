@@ -61,7 +61,11 @@ public:
             part("sides", [&] { sides(folder); });
             part("input", [&] { input(folder); });
             part("border", [&] { border(folder); });
+            part("lockedPanes", [&] { lockedPanes(folder); });
             part("dragTabs", [&] { dragTabs(folder); });
+            part("mobileTabs", [&] { mobileTabs(folder); });
+            part("longRow", [&] { longRow(folder); });
+            part("hiddenTabs", [&] { hiddenTabs(folder); });
             part("twice", [&] { twice(folder); });
             part("layersApart", [&] { layersApart(folder); });
             part("layersOnPages", [&] { layersOnPages(folder); });
@@ -352,7 +356,7 @@ private:
         check(qAbs(area(stage, 0).width() - was - 150) < 4, "the border goes where the mouse is");
         check(viewAt(stage, 0)->width() == int(area(stage, 0).width()) && viewAt(stage, 1)->width() == int(area(stage, 1).width()), "and the pages with it");
         QQuickItem* grip = find(stage, "borderGrip");
-        check(grip->width() >= 44 && grip->height() >= 44, "large enough for a finger");
+        check(grip->width() >= 56 && grip->height() >= 136, "a finger can grab beside the visible line");
         swipe(stage, middle(grip) + QPointF(18, 0), middle(grip) + QPointF(-132, 0));
         check(qAbs(area(stage, 0).width() - was) < 8, "which takes it beside the line, too");
         swipe(stage, middle(grip), QPointF(1190, 400));
@@ -384,12 +388,44 @@ private:
         Q::pump(300);
         line = find(stage, "border");
         const qreal high = area(stage, 0).height();
-        drag(stage, middle(line), middle(line) + QPointF(0, -80));
+        drag(stage, middle(line), middle(line) + QPointF(0, -80), [&] {
+            check(find(stage, "splitRatio") != nullptr, "the split ratio is shown while dragging");
+        });
         check(qAbs(area(stage, 0).height() - high + 80) < 4, "up and down as well");
+        check(!find(stage, "splitRatio"), "the ratio doesn't cover the page afterwards");
         Q::click(stage, middle(line));
         Q::click(stage, middle(line));
         Q::pump(200);
         check(qAbs(app.share() - 0.5) < 0.01 || !stage.ok, "a double click halves it");
+    }
+
+    static void lockedPanes(const QTemporaryDir& folder)
+    {
+        Stage stage({1200, 800});
+        books(stage, folder, {QStringLiteral("Locked")});
+        AppWindow& app = stage.app;
+        auto* first = viewAt(stage, 0);
+        first->zoomToWidth();
+        first->setZoomLocked(true);
+        first->setCenterLocked(true);
+        const qreal scale = first->zoomLevel();
+        app.openTwice(0);
+        Q::pump(400);
+        auto* second = viewAt(stage, 1);
+        check(second && second->zoomLocked() && second->centerLocked(), "a second view inherits the locks");
+        if (!second) return;
+        app.setShare(0.4);
+        Q::pump(250);
+        for (auto* view : {first, second}) {
+            const qreal x = view->documentToViewport(view->pageRect(0).center()).x();
+            check(qAbs(x - view->width() / 2.0) < 1 && qFuzzyCompare(view->zoomLevel(), scale),
+                  "centred in its own pane at the original scale");
+        }
+        second->setZoomLocked(false);
+        second->setCenterLocked(false);
+        second->zoomOut();
+        check(first->zoomLocked() && first->centerLocked() && qFuzzyCompare(first->zoomLevel(), scale)
+                  && second->zoomLevel() < scale, "unlocking the other pane is independent");
     }
 
     static void dragTabs(const QTemporaryDir& folder)
@@ -461,6 +497,106 @@ private:
         check(app.tabs().size() == 2 && app.isSplit() && app.documents().documentCount() == 1, "the only one is opened a second time");
     }
 
+    static void mobileTabs(const QTemporaryDir& folder)
+    {
+        Stage stage({400, 800});
+        books(stage, folder, {QStringLiteral("Ink"), QStringLiteral("Paper"), QStringLiteral("Pencil")});
+        AppWindow& app = stage.app;
+        const auto firstGrip = [&]() -> QQuickItem* {
+            stage.click("name");
+            Q::pump(300);
+            return stage.in("tabs", "tabGrip0");
+        };
+        QQuickItem* handle = firstGrip();
+        QQuickItem* last = stage.in("tabs", "entry2");
+        check(handle && last, "the phone menu has tab grips");
+        if (!handle || !last) return;
+        swipe(stage, middle(handle), middle(last) + QPointF(0, 10));
+        check(app.tabs() == QStringList({QStringLiteral("Paper"), QStringLiteral("Pencil"), QStringLiteral("Ink")})
+                  && app.name() == QLatin1String("Pencil") && app.panel().isEmpty(), "a grip reorders without switching notebooks");
+        handle = firstGrip();
+        check(handle != nullptr, "a grip is available again");
+        if (!handle) return;
+        swipe(stage, middle(handle), QPointF(340, 650));
+        check(app.isSplit() && app.isStacked() && nameAt(stage, 1) == QLatin1String("Paper"), "dragging out of the menu opens a second pane");
+        if (!app.isSplit()) return;
+        QQuickItem* grip = find(stage, "borderGrip");
+        check(grip && grip->width() >= 136 && grip->height() >= 56, "the horizontal handle has a wide hit area");
+        if (!grip) return;
+        const QPointF start = middle(grip) + QPointF(55, 22);
+        swipe(stage, start, start + QPointF(0, -75));
+        check(app.share() < 0.45, "a touch near the edge of the handle moves the divider");
+        app.mergePanes();
+        Q::pump(200);
+        app.dropAt(0, QStringLiteral("left"));
+        check(!app.isSplit(), "an edge no longer available after rotation is ignored");
+    }
+
+    static void longRow(const QTemporaryDir& folder)
+    {
+        Stage stage({1000, 800});
+        QStringList order;
+        for (int i = 0; i < 20; ++i) {
+            order.append(QStringLiteral("A long notebook name for the narrow menu %1").arg(i));
+        }
+        books(stage, folder, order);
+        AppWindow& app = stage.app;
+        app.setTab(0);
+        Q::pump(500);
+        const QQuickItem* row = find(stage, "tabs");
+        const QQuickItem* second = find(stage, "tab1");
+        check(row && second, "a strip with more tabs than fit");
+        if (!row || !second) return;
+        const QPointF end = row->mapToScene(QPointF(row->width() - 3, row->height() / 2));
+        drag(stage, middle(second), end, [&] { Q::pump(3500); });
+        order.move(1, order.size() - 1);
+        check(app.tabs() == order && app.tab() == 0, "dragging past the visible tabs keeps the grabbed tab alive");
+        Shell::size(stage, {400, 800});
+        stage.click("name");
+        Q::pump(300);
+        QQuickItem* handle = stage.in("tabs", "tabGrip0");
+        check(handle != nullptr, "the long menu can be dragged");
+        if (!handle) return;
+        swipe(stage, middle(handle), QPointF(200, 749));
+        check(app.isSplit() && app.isStacked(), "the bottom edge stays reachable below a full menu");
+    }
+
+    static void hiddenTabs(const QTemporaryDir& folder)
+    {
+        Settings::remove(Option::tabsHidden);
+        {
+            Stage stage({1200, 800});
+            books(stage, folder, {QStringLiteral("Journal"), QStringLiteral("Notes"), QStringLiteral("Ideas")});
+            AppWindow& app = stage.app;
+            app.dropAt(1, QStringLiteral("bottom"));
+            Q::pump(300);
+            const qreal row = app.between();
+            check(row > 0 && !find(stage, "tabsHidden")->isVisible(), "two rows of tabs");
+            stage.click("moreButton");
+            Q::pump(300);
+            app.setPanel(QString());
+            app.run(QStringLiteral("view.hide_tabs"));
+            Q::pump(300);
+            shot(stage, "tabs-hidden");
+            check(app.tabsHidden() && app.between() == 0, "both are gone");
+            const auto button = [&](const char* name) { return stage.in("tabsHidden", name); };
+            check(button("moreButton") && button("showTabs"), "the menu and a way back stay");
+            stage.click("tabsHidden", "moreButton");
+            Q::pump(300);
+            const QQuickItem* menu = find(stage, "more");
+            const QQuickItem* left = find(stage, "tabsHidden");
+            check(app.panel() == QLatin1String("more") && menu->y() >= left->y() + left->height(), "the menu opens below its button");
+            app.setPanel(QString());
+        }
+        {
+            Stage stage({1200, 800});
+            books(stage, folder, {QStringLiteral("Journal")});
+            check(stage.app.tabsHidden(), "still hidden after the next start");
+            check(stage.click("showTabs") && !stage.app.tabsHidden() && !Settings::get(Option::tabsHidden), "and back");
+        }
+        Settings::remove(Option::tabsHidden);
+    }
+
     /// Dark dots on that side
     static int darkIn(Stage& stage, int side)
     {
@@ -472,7 +608,8 @@ private:
         const int across = qRound(40 * dpr), down = qRound(60 * dpr);  // the bars at the edges
         for (int y = down; y < part.height() - down; ++y) {
             for (int x = across; x < part.width() - across; ++x) {
-                dark += qRed(part.pixel(x, y)) < 150 ? 1 : 0;
+                // The phone layout can select a red favourite. Count dark ink of any hue.
+                dark += qGray(part.pixel(x, y)) < 150 ? 1 : 0;
             }
         }
         return dark;

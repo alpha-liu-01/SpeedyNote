@@ -5,6 +5,7 @@ import SpeedyNote 1.0
 Item {
     id: root
     required property Item room         // of the panes
+    required property Item carrier
     readonly property bool atLeft: Form.side === "left"
     readonly property bool low: Form.low
     readonly property int upper: Form.insetTop + 8
@@ -75,7 +76,7 @@ Item {
     }
 
     NameSign { x: 12 + Form.insetLeft; y: root.upper; first: App.split; most: (App.split && !App.stacked ? App.panes[0].area.width - 24 : root.width - 24 - Form.insetRight - actions.width - 12) - Form.insetLeft; z: 1 }
-    TabsMenu { homeX: 12 + Form.insetLeft; homeY: root.below; lowerX: root.lowerX; z: 2 }
+    TabsMenu { carrier: root.carrier; homeX: 12 + Form.insetLeft; homeY: root.below; lowerX: root.lowerX; z: 2 }
     Surface {
         id: actions
         objectName: "corner"

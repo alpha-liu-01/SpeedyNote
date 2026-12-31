@@ -32,7 +32,7 @@ QtObject {
             { name: qsTr("Mouse"), rows: [
                 { kind: "slider", key: "tools/wheelScrollSpeed", name: qsTr("Speed of the wheel"), from: 10, to: 200, step: 10, unit: "px", words: "scroll" },
                 { kind: "switch", key: "tools/panOutsidePages", name: qsTr("Drag next to the page to move it"), note: qsTr("Works with a pen too."), words: "pan empty space" } ] } ] },
-        { id: "look", icon: "look", name: qsTr("Appearance"), about: qsTr("Style, dark mode, layout, language"), groups: [
+        { id: "look", icon: "look", name: qsTr("Appearance"), about: qsTr("Style, dark mode, layout"), groups: [
             { name: qsTr("Style"), rows: [
                 { kind: "styles", key: "theme/style", words: "style theme look adwaita winui material" },
                 { kind: "few", key: "theme/look", name: qsTr("Light or dark"), choices: [["system", qsTr("System")], ["light", qsTr("Light")], ["dark", qsTr("Dark")]], words: "mode theme" },
@@ -47,9 +47,13 @@ QtObject {
                 .concat(App.canKeepAwake ? [ { kind: "switch", key: "ui/keepAwake", name: qsTr("The screen stays on"), note: qsTr("Until a notebook hasn't been touched for 5 minutes."), words: "awake sleep dark timeout" } ] : []) },
             { name: qsTr("PDFs"), rows: [
                 { kind: "switch", key: "display/pdfDarkMode", name: qsTr("Darken PDF pages in dark mode"), words: "invert" },
-                { kind: "switch", key: "display/skipImageMasking", name: qsTr("Pictures in them too"), needs: "display/pdfDarkMode", words: "invert images pdf" } ] },
-            { name: qsTr("Language"), rows: [
-                { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language" } ] } ] },
+                { kind: "switch", key: "display/skipImageMasking", name: qsTr("Pictures in them too"), needs: "display/pdfDarkMode", words: "invert images pdf" } ] } ] },
+        { id: "language", icon: "language", name: qsTr("Language"), about: qsTr("Of the app, and of the handwriting"), groups: [
+            { name: "", rows: [
+                { kind: "one", key: "app/language", name: qsTr("Language of the app"), note: qsTr("After the next start."), words: "language system english translation" } ] },
+            { name: qsTr("Handwriting"), rows: [
+                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" },
+                { kind: "switch", key: "ocrCjkGridMode", name: qsTr("One character in each square"), note: qsTr("For Chinese, Japanese and Korean on paper with a grid, if the text snaps to it."), words: "ocr cjk grid cells" } ] } ] },
         { id: "paper", icon: "paper", name: qsTr("New notebooks"), about: qsTr("Page size, lines, colours"), groups: [
             { name: "", rows: [
                 { kind: "paper", words: "page background" } ] },
@@ -59,16 +63,13 @@ QtObject {
                 { kind: "slider", key: "paper/spacing", name: qsTr("Distance between them"), from: 16, to: 64, step: 4, unit: "px", words: "line grid spacing density" },
                 { kind: "colors", key: "paper/color", raw: "background/color", name: qsTr("Paper"), choices: ["", "#ffffff", "#fdf8ea", "#eef4ea", "#2b2d31"], words: "background color" },
                 { kind: "colors", key: "paper/lines", raw: "background/gridColor", name: qsTr("Lines"), choices: ["", "#c8c8c8", "#c8d3e0", "#d9d2c3", "#e3b7b7"], words: "grid color" } ] } ] },
-        { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Folders, saving, handwriting, storage"), groups: [
+        { id: "books", icon: "notebook", name: qsTr("Notebooks"), about: qsTr("Folders, saving, storage"), groups: [
             { name: qsTr("Notes folder"), rows: (Shelf.hasFiles ? [
                 { kind: "go", key: "roots", name: qsTr("Where notebooks are"), note: Shelf.roots.map(r => r.shown).join("\n"), words: "folder path location documents" },
                 { kind: "switch", key: "notes/copyPdfs", name: qsTr("Copy PDFs next to the notebook"), note: qsTr("As soon as you write on one. Those in Downloads are always copied."), words: "pdf" } ] : [])
                 .concat(Library.others > 0 ? [ { kind: "do", key: "oldPlaces", name: qsTr("Notebooks in other places"), note: qsTr("%n notebook(s)", "", Library.others), label: qsTr("Move them"), words: "1.x update" } ] : []) },
             { name: qsTr("Saving"), rows: [
                 { kind: "switch", key: "autosave/on", name: qsTr("Save automatically"), note: qsTr("Otherwise only when you do it, and closing a notebook asks.") } ] },
-            { name: qsTr("Handwriting"), rows: [
-                { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" },
-                { kind: "switch", key: "ocrCjkGridMode", name: qsTr("One character in each square"), note: qsTr("For Chinese, Japanese and Korean on paper with a grid, if the text snaps to it."), words: "ocr cjk grid cells" } ] },
             { name: qsTr("Start"), rows: [
                 { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" } ] },
             { name: qsTr("Storage"), rows: [

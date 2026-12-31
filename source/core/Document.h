@@ -280,6 +280,8 @@ public:
     int lastAccessedPage = 0;           ///< Last viewed page index (for restoring position)
     std::optional<PageLayout> pageLayout;  ///< On this device, like the page. Empty: none yet
     PageFit pageFit = PageFit::None;
+    qreal lockedZoom = 0.0;  ///< Device-local view state. Zero means free zoom.
+    bool centerLocked = false;
 
     /// Books in Japanese or Chinese: the next page is to the left. In the notebook.
     bool rightToLeft = false;

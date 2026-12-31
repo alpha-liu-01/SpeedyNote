@@ -376,6 +376,25 @@ void AppWindow::provideNotebookActions()
             m_talk->open(QStringLiteral("layout"));
         }
     });
+    name("view.lock_zoom", tr("Lock Zoom"), tr("View"));
+    provide("view.lock_zoom", [this] {
+        const bool locked = !view()->zoomLocked();
+        view()->setZoomLocked(locked);
+        m_talk->say(locked ? tr("The zoom is locked.") : tr("The zoom is free again."));
+    }, [this] { return view() && view()->zoomLocked(); });
+    name("view.center_pages", tr("Keep Pages Centred"), tr("View"));
+    provide("view.center_pages", [this] {
+        if (isPaged()) {
+            view()->setCenterLocked(!view()->centerLocked());
+            m_talk->say(view()->centerLocked() ? tr("The pages stay centred.") : tr("The pages move freely again."));
+        }
+    }, [this] { return view() && view()->centerLocked(); });
+    name("view.hide_tabs", tr("Hide Tab Bar"), tr("View"));
+    provide("view.hide_tabs", [this] {
+        if (m_form->layout() == QLatin1String("tray")) {
+            setTabsHidden(!m_tabsHidden);
+        }
+    }, [this] { return m_tabsHidden; });
     name("document.settings", tr("Notebook Settings"), tr("File"));
     sheet("document.settings", "notebook");
     name("document.pdfs", tr("PDFs of the Notebook"), tr("File"));

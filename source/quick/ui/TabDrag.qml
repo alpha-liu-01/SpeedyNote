@@ -10,6 +10,7 @@ Item {
     property string name
     property point at
     property var strips: []
+    property Item menu: null            // on phones and in the pens layout
     // Where it would go: a place in a strip, a side, or an edge
     property var strip: null
     property int before: -1             // number of a tab, -1: at the end
@@ -19,10 +20,31 @@ Item {
     function add(strip) { strips = strips.concat([strip]) }
     function remove(strip) { strips = strips.filter(s => s !== strip) }
 
-    function take(number, called, point) { carried = number; name = called; over(point) }
+    function take(number, called, point, fromMenu) {
+        menu = fromMenu || null
+        carried = number; name = called; over(point)
+    }
+    function cancel() {
+        carried = -1; menu = null; strip = null; side = -1; edge = ""
+    }
+    Connections {
+        target: App
+        function onTabsChanged() { drag.cancel() } // the indices may now name other notebooks
+        function onPanelChanged() { if (drag.menu && !drag.menu.open) drag.cancel() }
+    }
     function over(point) {
+        if (carried < 0) return
         at = mapFromItem(null, point)
         strip = null; side = -1; edge = ""; before = -1
+        if (menu) {
+            const slot = menu.insertion(point)
+            if (slot) {
+                if (slot.side >= 0) {
+                    strip = menu; side = slot.side; before = slot.before; shown = slot.mark
+                }
+                return
+            }
+        }
         for (const s of strips) {
             const p = s.mapFromItem(null, point)
             if (!s.visible || p.x < 0 || p.x > s.width || p.y < 0 || p.y > s.height) continue
@@ -42,7 +64,7 @@ Item {
                 const a = pane.area
                 if (p.x >= a.x && p.x <= a.x + a.width && p.y >= a.y && p.y <= a.y + a.height) { side = pane.side; shown = area(a) }
             }
-            if (App.shownOn(side) === carried) side = -1        // it is there
+            if (side >= 0 && App.shownOn(side) === carried) side = -1
             return
         }
         // The nearest edge, unless it is in the middle
@@ -55,12 +77,36 @@ Item {
         shown = area(edge === "left" ? Qt.rect(0, 0, w / 2, h) : edge === "right" ? Qt.rect(w / 2, 0, w / 2, h) : edge === "top" ? Qt.rect(0, 0, w, h / 2) : Qt.rect(0, h / 2, w, h / 2))
     }
     function drop() {
-        const number = carried, to = side, next = before, at = edge
-        carried = -1
+        const number = carried, to = side, next = before, at = edge, fromMenu = menu !== null
+        cancel()
         if (number < 0) return
+        if (fromMenu && (to >= 0 || at !== "")) App.panel = ""
         // Later: the tab that is held belongs to a list that is made anew
         if (at !== "") Qt.callLater(() => App.dropAt(number, at))
         else if (to >= 0) Qt.callLater(() => App.moveTab(number, to, next))
+    }
+    // Reach tabs outside the visible part of a long row or menu without lifting the pen.
+    Timer {
+        interval: 24; repeat: true
+        running: drag.carried >= 0 && drag.strip !== null
+        onTriggered: {
+            const vertical = !!drag.menu
+            const view = vertical ? drag.menu.viewport : drag.strip
+            if (!view) return
+            const p = view.mapFromItem(drag, drag.at)
+            const pos = vertical ? p.y : p.x, length = vertical ? view.height : view.width
+            const zone = Math.min(36, length / 4)
+            const by = pos < zone ? pos - zone : pos > length - zone ? pos - length + zone : 0
+            if (!by) return
+            const low = vertical ? view.originY : view.originX
+            const current = vertical ? view.contentY : view.contentX
+            const high = low + (vertical ? view.contentHeight : view.contentWidth) - length
+            const to = Math.max(low, Math.min(high, current + by / 2))
+            if (current === to || high <= low) return
+            if (vertical) view.contentY = to
+            else view.contentX = to
+            drag.over(drag.mapToItem(null, drag.at))
+        }
     }
     Rectangle {
         objectName: "dropMark"

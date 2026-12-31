@@ -10,6 +10,8 @@ Surface {
     property bool made: true            // false: its entries are only made with make(), before it opens
     property real most: parent.height - 16
     property Item former: null          // had the focus before, if keys are used
+    readonly property alias viewport: options
+    function entryAt(index) { return rows.itemAt(index) }
     readonly property bool icons: entries.some(e => e.icon !== undefined)
     signal chosen(int index, string key)
     signal closed(int index)            // of an entry with `close`
@@ -36,6 +38,7 @@ Surface {
     Behavior on opacity { NumberAnimation { duration: Theme.quick } }
     Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.OutCubic } }
     Flickable {
+        id: options
         x: 6; y: 6; width: parent.width - 12; height: parent.height - 12
         contentHeight: list.height; interactive: contentHeight > height + 1; clip: interactive; boundsBehavior: Flickable.StopAtBounds
         Column {
@@ -69,6 +72,11 @@ Surface {
                     Rectangle { visible: entry.line; y: 4; width: parent.width; height: 1; color: Theme.outline }
                     Back { visible: !entry.line; anchors.fill: parent; radius: Theme.itemRadius; on: entry.on; pressed: tap.pressed; hovered: hover.hovered }
                     Icon { x: 12; anchors.verticalCenter: parent.verticalCenter; name: entry.modelData.icon || ""; filled: entry.on; size: 22; color: entry.ink }
+                    Loader {
+                        property var option: entry.modelData
+                        width: 44; height: entry.height
+                        sourceComponent: menu.open ? entry.modelData.leading || null : null
+                    }
                     Label {
                         id: name
                         x: menu.icons ? 46 : 14

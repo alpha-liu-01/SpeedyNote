@@ -8,7 +8,7 @@ Column {
     spacing: 12
     Label { width: parent.width; text: qsTr("Licences"); size: Theme.large; weight: Theme.strong }
     Repeater {
-        model: [["SpeedyNote", "GPL 3"], ["Qt", "LGPL 3"], ["MuPDF", "AGPL 3"], ["MicroTeX", "MIT"], ["Computer Modern, AMS and doublestroke, fonts for formulas", "Knuth License, OFL 1.1, free"], ["Adwaita icons, GNOME", "LGPL 3, CC BY-SA 3.0, CC0"], ["Material Symbols, Google", "Apache 2.0"], ["Fluent UI System Icons, Microsoft", "MIT"]]
+        model: [["SpeedyNote", "GPL 3"], ["Qt", "LGPL 3"], ["MuPDF", "AGPL 3"], ["MicroTeX", "MIT"], ["Computer Modern, AMS and doublestroke, fonts for formulas", "Knuth License, OFL 1.1, free"], ["Adwaita icons, GNOME", "LGPL 3, CC BY-SA 3.0, CC0"], ["Material Symbols, Google", "Apache 2.0"], ["Fluent UI System Icons, Microsoft", "MIT"], ["miniz", "MIT"], ["ML Kit, Google (Android, iPadOS)", "ML Kit Terms of Service"], ["ONNX Runtime, PaddleOCR (Linux)", "MIT, Apache 2.0"]]
         Column {
             required property var modelData
             width: sheet.width; spacing: 1

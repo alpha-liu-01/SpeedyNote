@@ -38,6 +38,7 @@ Menu {
             all.push({ icon: "beside", text: qsTr("Open beside"), key: "view.split_right" })
         }
         if (Form.choosable) all.push(Form.layout === "tray" ? { icon: "pen", text: qsTr("Pens at the edge"), key: "view.pens_at_edge" } : { icon: "overview", text: qsTr("Tabs and tray"), key: "view.pens_at_edge" })
+        if (Form.layout === "tray") all.push(App.tabsHidden ? { icon: "eye", text: qsTr("Show tab bar"), key: "view.hide_tabs" } : { icon: "eye-off", text: qsTr("Hide tab bar"), key: "view.hide_tabs" })
         if (!App.readOnly) all.push({ icon: "pen", text: qsTr("Write with one finger"), key: "finger", on: draws && touch !== 0 })
         all.push({ icon: "hand", text: qsTr("Fingers do nothing"), key: "touch", on: touch === 0 })
         if (App.canFillScreen) all.push({ icon: "front", text: qsTr("Whole screen"), key: "view.fullscreen", on: App.fillsScreen })

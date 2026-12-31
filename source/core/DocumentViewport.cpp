@@ -333,7 +333,9 @@ void DocumentViewport::setDocument(Document* doc)
     m_highlighter->invalidateOcrBlockCache();
     
     // Reset view state
-    m_camera.setZoom(1.0);
+    m_camera.setCenterLocked(false);
+    m_zoomLocked = doc && doc->lockedZoom > 0.0;
+    m_camera.setZoom(m_zoomLocked ? qBound(minZoom(), doc->lockedZoom, MAX_ZOOM) : 1.0);
     m_camera.setPan(QPointF(0, 0));
     m_fit = PageFit::None;
     m_currentPageIndex = 0;
@@ -373,6 +375,11 @@ void DocumentViewport::setDocument(Document* doc)
             m_rightToLeft = m_document->rightToLeft;
             m_camera.setPageLayout(m_document->pageLayout ? *m_document->pageLayout
                                        : PageLayout::fromString(Settings::get(Option::pageLayout)));
+            m_camera.setCenterLocked(m_document->centerLocked);
+            if (m_zoomLocked) {
+                checkPagesAcross();
+                recenterAcross();
+            }
         }
         if (!m_document->isEdgeless() && m_document->lastAccessedPage > 0) {
             m_currentPageIndex = qMin(m_document->lastAccessedPage, 
@@ -648,6 +655,42 @@ void DocumentViewport::checkPagesAcross()
     }
 }
 
+void DocumentViewport::setZoomLocked(bool locked)
+{
+    if (m_zoomLocked == locked) {
+        return;
+    }
+    // Commit the visible frame before freezing its scale, even mid-pinch.
+    onGestureTimeout();
+    stopCoasting();
+    if (locked) {
+        m_fit = PageFit::None;
+    }
+    m_zoomLocked = locked;
+}
+
+bool DocumentViewport::refusesZoom()
+{
+    if (m_zoomLocked) {
+        emit zoomRefused();
+    }
+    return m_zoomLocked;
+}
+
+void DocumentViewport::setCenterLocked(bool locked)
+{
+    if (centerLocked() == locked || !m_document || m_document->isEdgeless()) {
+        return;
+    }
+    onGestureTimeout();
+    stopCoasting();
+    m_camera.setCenterLocked(locked);
+    updateCurrentPageIndex();
+    emit panChanged(m_camera.pan());
+    emitScrollFractions();
+    update();
+}
+
 void DocumentViewport::setPageFit(PageFit fit)
 {
     if (fit == PageFit::Width) {
@@ -685,7 +728,7 @@ bool DocumentViewport::refit(qreal top)
     m_camera.setPan(pagePosition(m_currentPageIndex) + pan);
     clampPanOffset();
     recenterAcross();
-    if (!m_camera.isSingle() && m_camera.flowAxis() == Qt::Vertical) {
+    if (!centerLocked() && !m_camera.isSingle() && m_camera.flowAxis() == Qt::Vertical) {
         // It is this page that fits. A wider one elsewhere would have moved it to the side.
         m_camera.setPanX(m_camera.groupRect(m_camera.groupOf(m_currentPageIndex)).center().x() - view.width() / 2.0);
     }
@@ -707,7 +750,7 @@ void DocumentViewport::notifyDocumentStructureChanged(int firstChangedPage)
     // Page count or sizes changed from firstChangedPage on: the camera
     // rebuilds only that part of the layout on the next query.
     m_camera.invalidateLayoutFrom(firstChangedPage);
-    if (m_camera.isSingle()) {
+    if (m_camera.isSingle() || centerLocked()) {
         clampPanOffset();  // the page it is on may be elsewhere
     }
     
@@ -919,6 +962,9 @@ void DocumentViewport::setEraserMode(EraserMode mode)
 
 void DocumentViewport::setZoomLevel(qreal zoom)
 {
+    if (zoomLocked()) {
+        return;
+    }
     m_fit = PageFit::None;
     applyZoom(zoom);
 }
@@ -1422,6 +1468,9 @@ void DocumentViewport::scrollBy(QPointF delta, bool steppedScroll)
 
 void DocumentViewport::zoomToFit()
 {
+    if (zoomLocked()) {
+        return;
+    }
     stopCoasting();  // the page it is on now counts
     if (!m_document || m_document->pageCount() == 0) {
         setZoomLevel(1.0);
@@ -1524,6 +1573,9 @@ QRectF DocumentViewport::contentBounds() const
 /// Goes there in a moment, so that one sees where that is.
 void DocumentViewport::flyTo(qreal zoom, const QPointF& center)
 {
+    if (zoomLocked()) {
+        zoom = zoomLevel();
+    }
     if (!m_flight) {
         m_flight = new QVariantAnimation(this);
         m_flight->setDuration(260);
@@ -1561,7 +1613,9 @@ void DocumentViewport::showAt(qreal zoom, const QPointF& center)
 void DocumentViewport::showAll()
 {
     if (!m_document || !m_document->isEdgeless()) {
-        zoomToFit();
+        if (!refusesZoom()) {
+            zoomToFit();
+        }
         return;
     }
     const std::pair<qreal, QPointF> now = {m_camera.zoom(), visibleRect().center()};
@@ -1624,6 +1678,9 @@ void DocumentViewport::goToContent()
 
 void DocumentViewport::zoomToWidth()
 {
+    if (zoomLocked()) {
+        return;
+    }
     stopCoasting();  // the page it is on now counts
     if (!m_document || m_document->pageCount() == 0) {
         setZoomLevel(1.0);
@@ -1655,6 +1712,9 @@ void DocumentViewport::zoomToWidth()
 
 void DocumentViewport::zoomIn()
 {
+    if (refusesZoom()) {
+        return;
+    }
     // Zoom step factor (1.25x = 25% increase per step)
     static constexpr qreal ZOOM_STEP = 1.25;
     
@@ -1667,6 +1727,9 @@ void DocumentViewport::zoomIn()
 
 void DocumentViewport::zoomOut()
 {
+    if (refusesZoom()) {
+        return;
+    }
     // Zoom step factor (1/1.25 = 20% decrease per step)
     static constexpr qreal ZOOM_STEP = 1.25;
     
@@ -1679,6 +1742,9 @@ void DocumentViewport::zoomOut()
 
 void DocumentViewport::zoomToActualSize()
 {
+    if (refusesZoom()) {
+        return;
+    }
     setZoomLevel(1.0);
     
     // Recenter content for paged documents (no-op for edgeless)
@@ -2931,6 +2997,9 @@ QPointF DocumentViewport::viewportCenter() const
 
 void DocumentViewport::zoomAtPoint(qreal newZoom, QPointF viewportPt)
 {
+    if (zoomLocked() && zoomLevel() >= minZoom()) {
+        return;
+    }
     stopCoasting();
     // The camera keeps the document point under viewportPt fixed and clamps.
     m_fit = PageFit::None;
@@ -3013,8 +3082,18 @@ void DocumentViewport::updateZoomGesture(qreal scaleFactor, QPointF centerPoint)
     // Accumulate zoom and pan with the centre's movement
     // The CPU canvas scales a picture and ends at the limit; what is drawn live
     // must not go past it, or it would have to load all that comes into view.
-    ViewportCamera::updateZoomGesture(m_gesture.view, scaleFactor, centerPoint,
-                                      m_surface ? minZoom() : qMin(minZoom(), MIN_ZOOM));
+    // The centroid still moves the page with two fingers when scaling is off.
+    m_camera.updateZoomGesture(m_gesture.view, zoomLocked() ? 1.0 : scaleFactor, centerPoint,
+                               m_surface ? minZoom() : qMin(minZoom(), MIN_ZOOM));
+    
+    // Two fingers that move the page never keep quite the same distance. More than that is meant.
+    if (m_zoomLocked && m_gesture.refused > 0.0) {
+        m_gesture.refused *= scaleFactor;
+        if (m_gesture.refused > 1.25 || m_gesture.refused < 0.8) {
+            m_gesture.refused = 0.0;
+            emit zoomRefused();
+        }
+    }
     
     // Restart timeout timer (each event resets the timeout)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -3143,7 +3222,7 @@ void DocumentViewport::updatePanGesture(QPointF panDelta)
         m_gesture.view.targetPan = m_turner.drag(panDelta);
         grabPageBeside();
     } else {
-        ViewportCamera::updatePanGesture(m_gesture.view, panDelta);
+        m_camera.updatePanGesture(m_gesture.view, panDelta);
     }
     
     // Restart timeout timer (each event resets the timeout)
@@ -3457,7 +3536,7 @@ void DocumentViewport::coast()
     if (m_gesture.glide.active()) {
         m_gesture.view.targetPan = m_gesture.glide.advance(ms);
     } else {
-        ViewportCamera::updatePanGesture(m_gesture.view, m_gesture.momentum.advance(ms));
+        m_camera.updatePanGesture(m_gesture.view, m_gesture.momentum.advance(ms));
         if (m_camera.isTurning()) {
             // Up to the edge of the page, and no further by itself
             m_gesture.view.targetPan = m_camera.restingPan(m_camera.group(), m_gesture.view.targetPan);

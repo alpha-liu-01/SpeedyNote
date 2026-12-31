@@ -29,12 +29,15 @@
     <p>Key features include:</p>
     <ul>
       <li>Instant PDF loading with clickable internal links and outline navigation</li>
-      <li>Multi-layer editing with add, delete, reorder, and merge operations</li>
-      <li>Touch gestures: two-finger pan, pinch-to-zoom, and palm rejection</li>
+      <li>Text with lists, links and LaTeX formulas right on the page</li>
+      <li>Notebooks in folders on your disk, with a history of earlier versions</li>
+      <li>Two notebooks side by side, and tabs for as many as you like</li>
+      <li>Shapes, layers, and an eraser that can cut strokes</li>
+      <li>Search in handwriting, text and PDFs</li>
+      <li>Dark paper that keeps the colours of your ink</li>
       <li>Cross-platform note sharing via .snbx notebook packages</li>
-      <li>Powerful command-line interface for batch PDF export and notebook management</li>
-      <li>Multi-tab editing to work on multiple documents simultaneously</li>
-      <li>Auto-save so you never lose work</li>
+      <li>Command line for PDF export, backup, and merging notes from several devices</li>
+      <li>Saves while you write, so you never lose work</li>
     </ul>
   </description>
 
@@ -42,16 +45,28 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://i.imgur.com/mTpp0xk.png</image>
-      <caption>SpeedyNote pressure-sensitive stylus tools</caption>
+      <image>https://raw.githubusercontent.com/alpha-liu-01/SpeedyNote/v2.0.0-beta1/docs/pictures/pdf.png</image>
+      <caption>Notes on a PDF</caption>
     </screenshot>
     <screenshot>
-      <image>https://i.imgur.com/dzSVHki.png</image>
-      <caption>SpeedyNote PDF Annotations</caption>
+      <image>https://raw.githubusercontent.com/alpha-liu-01/SpeedyNote/v2.0.0-beta1/docs/pictures/notebooks.png</image>
+      <caption>Notebooks, folders and colour marks</caption>
     </screenshot>
     <screenshot>
-      <image>https://i.imgur.com/V2D8rPl.png</image>
-      <caption>SpeedyNote CLI support</caption>
+      <image>https://raw.githubusercontent.com/alpha-liu-01/SpeedyNote/v2.0.0-beta1/docs/pictures/handwriting.png</image>
+      <caption>Handwriting on squared paper</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/alpha-liu-01/SpeedyNote/v2.0.0-beta1/docs/pictures/text.png</image>
+      <caption>Text and formulas on dark paper</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/alpha-liu-01/SpeedyNote/v2.0.0-beta1/docs/pictures/canvas.png</image>
+      <caption>A canvas without edges</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/alpha-liu-01/SpeedyNote/v2.0.0-beta1/docs/pictures/side-by-side.png</image>
+      <caption>Two notebooks side by side</caption>
     </screenshot>
   </screenshots>
 
@@ -79,25 +94,30 @@
 
 
   <releases type="embedded">
-    <release version="2.0.0~alpha2" date="2026-12-26" type="development">
+    <release version="2.0.0~beta1" date="2026-12-31" type="development">
       <description>
-        <p>The second test version of SpeedyNote 2.0. It is about keeping your notes safe. Notebooks changed with it can't be opened by SpeedyNote 1.x or 2.0.0-alpha1 afterwards. The first change keeps a copy that they can open.</p>
+        <p>SpeedyNote 2.0 with its new design. This is a test version: please back up your notebooks first. Notebooks changed with it can't be opened by SpeedyNote 1.x or 2.0.0-alpha1 afterwards. The first change keeps a copy that they can open.</p>
         <p>New Features:</p>
         <ul>
+          <li>A new design for computers, tablets and phones, light or dark, with tools in a tray or as a row of pens.</li>
           <li>Notes are saved automatically while you write, and new notebooks are kept even without a name.</li>
+          <li>Notebooks are in folders on your disk, can have colour marks, and come back from the recycle bin.</li>
           <li>Earlier versions of pages and notebooks can be brought back under History.</li>
+          <li>Text is written right on the page, with headings, lists, boxes to tick, links and LaTeX formulas, and stands on the lines of the paper.</li>
+          <li>Two notebooks side by side, pages side by side or one at a time, and an overview to move, copy and delete pages.</li>
+          <li>Shapes, a laser pointer, writing with a finger, and dark paper that keeps the colours of your ink.</li>
           <li>Edgeless notebooks can be exported as PDF, as one page or as an overview with sheets.</li>
-          <li>On an edgeless canvas, long lines are one line for the eraser and the lasso.</li>
+          <li>The new command "speedynote sync" merges what was written on two devices, and syncs with WebDAV servers. It is experimental.</li>
         </ul>
         <p>Bug Fixes and Improvements:</p>
         <ul>
           <li>A crash while saving no longer damages the notebook.</li>
           <li>Text boxes and all other objects are part of the exported PDF.</li>
           <li>Exported PDFs no longer look empty in other programs on systems in German, French and other languages.</li>
-          <li>Large notebooks close and save faster.</li>
-          <li>Strokes have round ends and clean corners, and translucent ink is even.</li>
-          <li>Changes to the layers of a page, and to the background of all pages, are always saved.</li>
           <li>Undo works after pages were moved, inserted or deleted.</li>
+          <li>Changes to the layers of a page, and to the background of all pages, are always saved.</li>
+          <li>Strokes have round ends and clean corners, and translucent ink is even.</li>
+          <li>Large notebooks close and save faster.</li>
         </ul>
       </description>
     </release>

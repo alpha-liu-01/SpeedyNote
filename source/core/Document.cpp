@@ -4641,6 +4641,9 @@ void Document::readLists(const QJsonObject& json)
 QJsonObject Document::viewToJson() const
 {
     QJsonObject view = m_viewUnknown;
+    if (lockedZoom > 0.0) {
+        view[QStringLiteral("locked_zoom")] = lockedZoom;
+    }
     if (mode == Mode::Edgeless) {
         const auto toJson = [](const QPointF& point) {
             return QJsonObject{{QStringLiteral("x"), point.x()}, {QStringLiteral("y"), point.y()}};
@@ -4654,6 +4657,9 @@ QJsonObject Document::viewToJson() const
         view[QStringLiteral("position_history")] = history;
     } else {
         view[QStringLiteral("last_page")] = lastAccessedPage;
+        if (centerLocked) {
+            view[QStringLiteral("center_locked")] = true;
+        }
         if (pageLayout) {
             view[QStringLiteral("layout")] = pageLayout->toString();
         }
@@ -4676,7 +4682,7 @@ QJsonObject Document::viewToJson() const
 void Document::readView(const QJsonObject& view)
 {
     static constexpr const char* kFields[] = {"active_layer", "position", "position_history",
-                                              "last_page", "pdf_paths", "layout", "fit"};
+                                              "last_page", "pdf_paths", "layout", "fit", "locked_zoom", "center_locked"};
     m_viewUnknown = UnknownFields::of(view, kFields);
     const auto toPoint = [](const QJsonValue& value) {
         const QJsonObject json = value.toObject();
@@ -4687,6 +4693,8 @@ void Document::readView(const QJsonObject& view)
         pageLayout = PageLayout::fromString(layout);
     }
     pageFit = pageFitFrom(view.value(QStringLiteral("fit")).toString());
+    lockedZoom = qMax(0.0, view.value(QStringLiteral("locked_zoom")).toDouble());
+    centerLocked = view.value(QStringLiteral("center_locked")).toBool();
     m_edgelessActiveLayerIndex = qBound(0, view.value(QStringLiteral("active_layer")).toInt(0),
                                         qMax(0, static_cast<int>(m_edgelessLayers.size()) - 1));
     m_edgelessLastPosition = toPoint(view.value(QStringLiteral("position")));

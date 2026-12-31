@@ -66,7 +66,8 @@ public:
         const struct { const char* name; void (*run)(); } tests[] = {
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
-            {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
+            {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"viewLocks", viewLocks},
+            {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
@@ -274,6 +275,21 @@ private:
         Q::click(stage, {700, 300});
         Q::pump(150);
         check(wordsOf(stage).isOn() && editorOf(stage).hasFocus(), "a click with the text tool, and one can write");
+        {
+            // The letters of all tools, and keys that do something to the page otherwise
+            const int pagesBefore = doc.pageCount(), layersBefore = doc.page(0)->layerCount();
+            const ToolType toolBefore = stage.view()->currentTool();
+            type(stage, QStringLiteral("help, move box 123"));
+            combine(stage, Qt::Key_E);
+            combine(stage, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+            Q::key(stage, Qt::Key_Home);
+            Q::key(stage, Qt::Key_Delete);
+            check(wordsOf(stage).isOn() && stage.view()->currentTool() == toolBefore && doc.pageCount() == pagesBefore
+                      && doc.page(0)->layerCount() == layersBefore && editorOf(stage).document()->toPlainText() == QLatin1String("elp, move box 123"),
+                  "letters are text and no shortcuts, and the page stays as it is");
+            combine(stage, Qt::Key_A);
+            Q::key(stage, Qt::Key_Delete);
+        }
         if (const QInputMethod* keyboard = QGuiApplication::inputMethod(); keyboard->isVisible()) {
             Q::pump(qEnvironmentVariableIntValue("SN_TEST_WAIT"));  // for a picture of the screen
             const QRectF at = keyboard->keyboardRectangle();
@@ -3701,6 +3717,77 @@ private:
         Q::pump(100);
         check(part<QuickOptions>(stage).value(QStringLiteral("book/flow")) == 0, "the shortcut changes what it shows");
         check(choose("option book/fit", "choice2") && stage.view()->pageFit() == PageFit::Page, "as large as the window");
+    }
+
+    static void viewLocks()
+    {
+        Settings::set(Option::sidebarOpen, false);
+        Stage stage({800, 1100});
+        open(stage, make(QStringLiteral("Reading"), 3));
+        DocumentViewport& view = *stage.view();
+        const auto centered = [&] {
+            return qAbs(view.shownView().map(view.pageRect(0).center()).x() - view.width() / 2.0) < 1;
+        };
+        const auto layout = [&] {
+            stage.app.run(QStringLiteral("view.page_layout"));
+            Q::pump(400);
+        };
+        const auto done = [&] { stage.app.talk().close(); Q::pump(300); };
+        check(!view.zoomLocked() && !view.centerLocked(), "new notebooks start with both locks off");
+        view.zoomToWidth();
+        const qreal zoom = view.zoomLevel();
+        view.setPanOffset(view.panOffset() + QPointF(100, 0));
+        check(!centered(), "the page starts off centre");
+        layout();
+        check(stage.click("sheet", "option book/zoomLocked") && view.zoomLocked(), "lock the current zoom");
+        const QQuickItem* fit = stage.in("sheet", "option book/fit");
+        check(fit && !fit->isVisible() && !centered(), "no auto-fit or change of position when locking zoom");
+        check(stage.click("sheet", "option book/centerLocked") && view.centerLocked() && centered(), "centre immediately");
+        done();
+
+        // Spread the fingers while moving diagonally. Check the preview as well as the final position.
+        const auto pinch = [&] {
+            using P = QEventPoint;
+            const QPointF one(290, 450), two(440, 450);
+            Q::fingers(stage, QEvent::TouchBegin, {{1, P::Pressed, one}});
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, P::Stationary, one}, {2, P::Pressed, two}});
+            for (int i = 1; i <= 10; ++i) {
+                Q::fingers(stage, QEvent::TouchUpdate, {{1, P::Updated, one + QPointF(-3, -9) * i}, {2, P::Updated, two + QPointF(15, -9) * i}});
+            }
+            const qreal shown = view.shownView().zoom;
+            check(centered(), "the page stays centred during the pinch");
+            Q::fingers(stage, QEvent::TouchEnd, {{1, P::Released, one + QPointF(-30, -90)}, {2, P::Released, two + QPointF(150, -90)}});
+            Q::pump(300);
+            return shown;
+        };
+        const qreal top = view.panOffset().y();
+        check(qFuzzyCompare(pinch(), zoom) && qFuzzyCompare(view.zoomLevel(), zoom) && centered(), "a pinch cannot change the locked scale");
+        check((view.panOffset().y() - top) * zoom > 50, "two fingers can still scroll down");
+        const QPointF at(320, 400);
+        QWheelEvent wheel(at, stage.content()->mapToGlobal(at), QPoint(), QPoint(0, 120),
+                          Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(stage.content(), &wheel);
+        Q::pump(400);
+        view.zoomIn();
+        check(qFuzzyCompare(view.zoomLevel(), zoom) && centered(), "Ctrl-wheel and zoom in respect the locks");
+        check(!stage.app.talk().told().isEmpty() && stage.app.talk().canUndo(), "and one is told why");
+        stage.app.talk().undo();
+        check(!view.zoomLocked(), "with a button that unlocks it");
+        stage.app.run(QStringLiteral("view.lock_zoom"));
+        check(view.zoomLocked() && qFuzzyCompare(view.zoomLevel(), zoom), "locked by name");
+        stage.app.window().frame()->resize(1100, 800);
+        Q::pump(500);
+        check(view.width() > view.height() && qFuzzyCompare(view.zoomLevel(), zoom) && centered(), "turning to landscape keeps both locks");
+
+        layout();
+        check(stage.click("sheet", "option book/zoomLocked") && !view.zoomLocked() && view.centerLocked(), "unlock just the scale");
+        done();
+        check(pinch() > zoom * 1.2 && view.zoomLevel() > zoom * 1.2 && centered(), "zooming is back, still centred");
+        layout();
+        check(stage.click("sheet", "option book/centerLocked") && !view.centerLocked(), "unlock the page centre");
+        done();
+        view.setPanOffset(view.panOffset() + QPointF(50, 0));
+        check(!centered(), "the page can move sideways again");
     }
 
     static void handwriting()

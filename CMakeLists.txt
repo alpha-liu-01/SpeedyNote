@@ -4,7 +4,7 @@ cmake_policy(SET CMP0074 NEW)
 project(SpeedyNote VERSION 2.0.0 LANGUAGES C CXX)
 # "alpha1", "beta2" or "rc1" before a release, "" for the release itself. The packaging
 # scripts and workflows get both from tools/version.sh.
-set(SPEEDYNOTE_PRERELEASE "alpha2")
+set(SPEEDYNOTE_PRERELEASE "beta1")
 set(SPEEDYNOTE_VERSION "${PROJECT_VERSION}")
 if(SPEEDYNOTE_PRERELEASE)
     string(APPEND SPEEDYNOTE_VERSION "-${SPEEDYNOTE_PRERELEASE}")
@@ -984,20 +984,50 @@ if(SPEEDYNOTE_QUICK)
         endif()
     endif()
     if(NOT SN_QUICK)
+        set(_sn_version "${Qt${QT_VERSION_MAJOR}_VERSION}")
         if(NOT Qt6_VERSION VERSION_GREATER_EQUAL 6.9)
-            set(_sn_quick_missing "this is Qt ${Qt${QT_VERSION_MAJOR}_VERSION}")
-        elseif(NOT SN_GPU_CANVAS)
-            set(_sn_quick_missing "the GPU canvas is off or can't be built: see \"GPU canvas\" above")
-        else()
-            set(_sn_quick_missing "Qt Quick or its private headers are missing")
+            message(FATAL_ERROR
+                "SpeedyNote needs Qt 6.9 or newer, and this is Qt ${_sn_version}.\n"
+                "-DSPEEDYNOTE_QUICK=OFF builds only the command line.")
+        elseif(NOT SPEEDYNOTE_GPU_CANVAS)
+            message(FATAL_ERROR
+                "The user interface needs the GPU canvas, but SPEEDYNOTE_GPU_CANVAS is ${SPEEDYNOTE_GPU_CANVAS}. "
+                "(What it draws with can be chosen in the app.)\n"
+                "-DSPEEDYNOTE_QUICK=OFF builds only the command line.")
+        endif()
+        # All that is missing at once, with the names of the packages for Debian/Ubuntu and Fedora
+        find_package(Qt6 QUIET COMPONENTS ShaderTools Qml Quick QuickPrivate)
+        sn_check_gui_private(rhi/qrhi.h _sn_have_qrhi)
+        set(_sn_missing "")
+        set(_sn_deb "")
+        set(_sn_rpm "")
+        if(NOT TARGET Qt6::ShaderTools)
+            string(APPEND _sn_missing "\n  - Qt Shader Tools")
+            string(APPEND _sn_deb " qt6-shadertools-dev")
+            string(APPEND _sn_rpm " qt6-qtshadertools-devel")
+        endif()
+        if(NOT _sn_have_qrhi)
+            string(APPEND _sn_missing "\n  - the private headers of Qt Gui")
+            string(APPEND _sn_deb " qt6-base-private-dev")
+            string(APPEND _sn_rpm " qt6-qtbase-private-devel")
+        endif()
+        if(NOT TARGET Qt6::Quick OR NOT TARGET Qt6::Qml)
+            string(APPEND _sn_missing "\n  - Qt Quick")
+            string(APPEND _sn_deb " qt6-declarative-dev")
+            string(APPEND _sn_rpm " qt6-qtdeclarative-devel")
+        endif()
+        if(NOT TARGET Qt6::QuickPrivate)
+            string(APPEND _sn_missing "\n  - the private headers of Qt Quick")
+            string(APPEND _sn_deb " qt6-declarative-private-dev")
+            if(TARGET Qt6::Quick)  # Fedora has both in one package
+                string(APPEND _sn_rpm " qt6-qtdeclarative-devel")
+            endif()
         endif()
         message(FATAL_ERROR
-            "SpeedyNote needs Qt 6.9 or newer with Qt Quick, Qt Shader Tools and the private headers "
-            "of both Qt Gui and Qt Quick; ${_sn_quick_missing}.\n"
-            "Distributions have the private headers in packages of their own, such as qt6-base-private-dev "
-            "and qt6-declarative-private-dev (Debian), qt6-qtbase-private-devel and "
-            "qt6-qtdeclarative-private-devel (Fedora).\n"
-            "-DSPEEDYNOTE_QUICK=OFF builds only the command line.")
+            "Qt ${_sn_version} is new enough, but these parts of it for developers are not installed:${_sn_missing}\n"
+            "Debian, Ubuntu:\n  sudo apt install${_sn_deb}\n"
+            "Fedora:\n  sudo dnf install${_sn_rpm}\n"
+            "Then run this again. -DSPEEDYNOTE_QUICK=OFF builds only the command line.")
     endif()
 endif()
 message(STATUS "User interface: ${SN_QUICK}")
@@ -1844,6 +1874,8 @@ if(SN_QUICK)
         source/quick/ui/QuickWords.h
         source/quick/ui/ShadowItem.cpp
         source/quick/ui/ShadowItem.h
+        source/quick/ui/WheelGlide.cpp
+        source/quick/ui/WheelGlide.h
         source/quick/ui/CoverMaker.cpp
         source/quick/ui/CoverMaker.h
         source/quick/ui/Shelf.cpp

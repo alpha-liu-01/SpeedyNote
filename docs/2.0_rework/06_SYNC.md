@@ -272,7 +272,7 @@ this computer), never to another server than the one in the address, and it isn'
   request that changes something, the notebook on the server has to be complete.
 - The same with real servers: `SPEEDYNOTE_TEST_SERVER`, `_USER`, `_PASSWORD` (Nextcloud, Apache, rclone).
 
-### For the app (beta2)
+### For the app (2.0.0)
 
 - **Automatic by default:** sync when a notebook is opened and closed, and a while after
   each autosave ([F1](08_FEATURES.md#2-new-features)). Changes from another device reach an
@@ -304,5 +304,5 @@ this computer), never to another server than the one in the address, and it isn'
 | S0 | Manifest-last commit order, new `notebook_id` on import-as-copy | S | Kill-during-save test: the bundle always opens |
 | S1 | Format v4 (§2), including local version history | M–L | v3 to v4 migration tests. Fuzzed partial-write tests. 1.6.3 and alpha1 cannot open or change a v4 bundle. |
 | S2 ✅ | Merge engine (§3), built for alpha3, with a property-based test suite: random concurrent edit sequences, all three merge orders converge | L | Convergence tests pass, and no data is lost |
-| S3a ✅ | Folder-sync conflict handling (`speedynote sync`, alpha3). In the app by itself: beta2. | M | Syncthing and Dropbox conflict files merged automatically |
-| S3b | WebDAV transport and CLI `sync` (built for alpha3), then GUI (beta2) | L | Two-device soak test on Nextcloud for a week of real use |
+| S3a ✅ | Folder-sync conflict handling (`speedynote sync`, alpha3). In the app by itself: 2.0.0. | M | Syncthing and Dropbox conflict files merged automatically |
+| S3b | WebDAV transport and CLI `sync` (built for alpha3), then GUI (2.0.0) | L | Two-device soak test on Nextcloud for a week of real use |

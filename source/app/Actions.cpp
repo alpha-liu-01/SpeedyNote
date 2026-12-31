@@ -35,6 +35,39 @@ QObject* textField()
     return item && (item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit")) ? item : nullptr;
 }
 
+/// Something is written with it, or changed in what is written: never a shortcut while one types,
+/// whatever the text field says about it.
+bool isForText(const QKeyEvent& key)
+{
+    const Qt::KeyboardModifiers with = key.modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier | Qt::GroupSwitchModifier);
+    if (with == Qt::NoModifier) {
+        switch (key.key()) {
+        case Qt::Key_Tab: case Qt::Key_Backtab: case Qt::Key_Backspace: case Qt::Key_Return: case Qt::Key_Enter:
+        case Qt::Key_Insert: case Qt::Key_Delete: case Qt::Key_Home: case Qt::Key_End:
+        case Qt::Key_Left: case Qt::Key_Up: case Qt::Key_Right: case Qt::Key_Down:
+            return true;
+        default:
+            return key.key() < Qt::Key_Escape || (!key.text().isEmpty() && key.text().at(0).isPrint());
+        }
+    }
+    // AltGr is Ctrl+Alt on Windows, and Option makes signs on a Mac
+#ifdef Q_OS_MACOS
+    const bool makesSigns = with == Qt::AltModifier;
+#else
+    const bool makesSigns = with == (Qt::ControlModifier | Qt::AltModifier);
+#endif
+    return makesSigns && !key.text().isEmpty() && key.text().at(0).isPrint() && key.text().at(0).toUpper().unicode() != key.key();
+}
+
+/// What changes the page behind the text. Many of these keys mean something else in a word processor.
+bool isForPage(const QString& id)
+{
+    static const QStringList kinds = {QStringLiteral("tool."),  QStringLiteral("object."), QStringLiteral("layer."),
+                                      QStringLiteral("link."),  QStringLiteral("highlighter."), QStringLiteral("edgeless.")};
+    return id == QLatin1String("document.delete_page") || id == QLatin1String("edit.deselect")
+        || std::any_of(kinds.begin(), kinds.end(), [&id](const QString& kind) { return id.startsWith(kind); });
+}
+
 /// A text field gets its keys before any shortcut does, but the Mac's menu bar comes first of
 /// all. So it gets them from here, and does with them what it always does.
 bool editText(const QString& id)
@@ -296,6 +329,10 @@ QString Actions::among(const QStringList& ids, const QKeyEvent& event) const
 
 bool Actions::pressedInKeyWindow(const QKeyEvent& event)
 {
+    const bool typing = isTyping();
+    if (typing && isForText(event)) {
+        return false;
+    }
     // As Qt does it: what is typed into may want the key for itself
     if (QObject* focused = QGuiApplication::focusObject()) {
         QKeyEvent wanted(QEvent::ShortcutOverride, event.key(), event.modifiers(), event.text());
@@ -307,7 +344,7 @@ bool Actions::pressedInKeyWindow(const QKeyEvent& event)
     }
     const QString id = among(ShortcutManager::instance()->allActionIds(), event);
     // Without a notebook in sight only what the window does itself
-    if (id.isEmpty() || !exists(id) || (!isWindowInUse() && !(m_app && m_app->provides(id)))) {
+    if (id.isEmpty() || !exists(id) || (typing && isForPage(id)) || (!isWindowInUse() && !(m_app && m_app->provides(id)))) {
         return false;
     }
     pressed(id);
@@ -329,8 +366,7 @@ bool Actions::filterKey(QObject* watched, QEvent* event)
     }
     if (!key.isAutoRepeat() && isWindowInUse()) {
         const QString id = among(ShortcutManager::instance()->heldActions(), key);
-        const bool isText = !(key.modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
-        if (!id.isEmpty() && !(isText && isTyping()) && startHold(id, key.key(), Qt::NoButton)) {
+        if (!id.isEmpty() && !(isTyping() && (isForText(key) || isForPage(id))) && startHold(id, key.key(), Qt::NoButton)) {
             return true;
         }
     }
@@ -515,7 +551,11 @@ void Actions::addAll()
     add("zoom.out", [](View& view) { view.zoomOut(); });
     add("zoom.fit", [](View& view) { view.showAll(); });  // of a canvas everything; the next time back again
     add("zoom.100", [](View& view) { view.zoomToActualSize(); });
-    add("zoom.fit_width", [](View& view) { view.zoomToWidth(); });
+    add("zoom.fit_width", [](View& view) {
+        if (!view.refusesZoom()) {
+            view.zoomToWidth();
+        }
+    });
 
     // ----- Going places -----
     const auto addPage = [this](const char* id, bool last) {
@@ -629,13 +669,24 @@ void Actions::addAll()
     };
 
     // ----- Objects: also pick the tool -----
+    // With what the button does too: the next click puts one there
     const auto addInsert = [this](const char* id, View::ObjectInsertMode mode) {
         addTool(QLatin1String(id), ToolType::ObjectSelect,
-                [mode](AppState& app) { app.view()->setObjectInsertMode(mode); },
-                [mode](AppState& app) { return app.view()->objectInsertMode() == mode; },
+                [mode](AppState& app) {
+                    app.view()->setObjectInsertMode(mode);
+                    app.view()->setObjectActionMode(View::ObjectActionMode::Create);
+                },
+                [mode](AppState& app) {
+                    return app.view()->objectInsertMode() == mode
+                        && app.view()->objectActionMode() == View::ObjectActionMode::Create;
+                },
                 [](AppState& app) -> Way {
-                    return [view = QPointer<View>(app.view()), before = app.view()->objectInsertMode()] {
-                        if (view) view->setObjectInsertMode(before);
+                    return [view = QPointer<View>(app.view()), insert = app.view()->objectInsertMode(),
+                            action = app.view()->objectActionMode()] {
+                        if (view) {
+                            view->setObjectInsertMode(insert);
+                            view->setObjectActionMode(action);
+                        }
                     };
                 });
     };

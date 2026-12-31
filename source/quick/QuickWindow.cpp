@@ -17,6 +17,7 @@
 
 #include <QTimer>
 
+#include <QtQuick/private/qquickdeliveryagent_p_p.h>
 #include <QtQuick/private/qquickitem_p.h>
 #include <qpa/qplatformwindow.h>
 #include <qpa/qwindowsysteminterface.h>
@@ -49,10 +50,14 @@ protected:
                 QCoreApplication::sendEvent(m_content, event);
                 return event->isAccepted() ? QRasterWindow::event(event) : true;
             case QEvent::FocusIn: {
-                // Qt lets the content have it only if its own window is the focus window
-                QQuickItem* all = m_content->contentItem();
-                QQuickItemPrivate::get(all)->focus = true;
-                all->setFocus(true, static_cast<QFocusEvent*>(event)->reason());
+                // Qt lets the content have it only if its own window is the focus window. Not with
+                // setFocus(): before 6.12 that does nothing once the item is marked.
+                QQuickItemPrivate* all = QQuickItemPrivate::get(m_content->contentItem());
+                all->focus = true;
+                if (!all->activeFocus) {
+                    all->deliveryAgentPrivate()->setFocusInScope(nullptr, m_content->contentItem(),
+                                                                 static_cast<QFocusEvent*>(event)->reason());
+                }
                 return true;
             }
             default:

@@ -268,6 +268,8 @@ inline const Setting<QStringList> lastPanes{QStringLiteral("session/panes")};
 inline const Setting<bool> lastWasOpen{QStringLiteral("session/notebookShown"), true};  // or the launcher
 inline const Setting<bool> openingTabs{QStringLiteral("session/opening"), false};  // still set: it crashed doing that
 inline const Setting<bool> sidebarOpen{QStringLiteral("ui/sidebarOpen"), false};
+inline const Setting<bool> tabsHidden{QStringLiteral("ui/tabsHidden"), false};
+inline const Setting<bool> fillsScreen{QStringLiteral("ui/fillsScreen"), false};  // Android: without the system's bars
 inline const Setting<bool> welcomed{QStringLiteral("ui/welcomed"), false};
 inline const Setting<QStringList> recentDocuments{QStringLiteral("RecentDocuments")};
 inline const Setting<QString> lastSaveFolder{QStringLiteral("FileDialogs/lastSaveDirectory")};

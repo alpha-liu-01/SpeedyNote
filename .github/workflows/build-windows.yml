@@ -213,6 +213,10 @@ jobs:
             ".qt",                    # Qt internal cache
             "speedynote_autogen",        # CMake Qt autogen (MOC/UIC/RCC)
             "qmlcache",                  # QML files made into C++
+            "qmltooling",             # Qt's plugins for debugging QML
+            "*.qrc",                  # Lists of the built-in files
+            "*.qrc.depends",
+            "*.rc",
             "CMakeFiles",             # CMake internal files
             "CMakeCache.txt",         # CMake cache
             "cmake_install.cmake",    # CMake install script
@@ -512,7 +516,7 @@ jobs:
           $cleanupItems = @(
             ".qt", "speedynote_autogen", "qmlcache", "CMakeFiles", "CMakeCache.txt",
             "cmake_install.cmake", "Makefile", "compile_commands.json",
-            "qrc_*.cpp", "*.o", "*.obj"
+            "qrc_*.cpp", "*.o", "*.obj", "qmltooling", "*.qrc", "*.qrc.depends", "*.rc"
           )
 
           $cleanedCount = 0

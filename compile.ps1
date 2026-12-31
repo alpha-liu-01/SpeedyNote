@@ -641,6 +641,10 @@ if ($dirty) {
         ".qt",                    # Qt internal cache
         "speedynote_autogen",     # CMake Qt autogen (MOC/UIC/RCC)
         "qmlcache",               # QML files made into C++
+        "qmltooling",             # Qt's plugins for debugging QML
+        "*.qrc",                  # Lists of the built-in files
+        "*.qrc.depends",
+        "*.rc",
         "CMakeFiles",             # CMake internal files
         "CMakeCache.txt",         # CMake cache
         "cmake_install.cmake",    # CMake install script
