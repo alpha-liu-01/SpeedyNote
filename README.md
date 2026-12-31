@@ -22,6 +22,8 @@
 
 ---
 
+> **This page describes SpeedyNote 2.0, which is in testing.** The test version is 2.0.0-beta1, on the [releases page](https://github.com/alpha-liu-01/SpeedyNote/releases). For daily use there is [1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3), which is also what Flathub has.
+
 ## Why SpeedyNote?
 
 | The Problem                                        | SpeedyNote's Solution                                         |
@@ -42,52 +44,55 @@
 - **Small memory footprint** - native C++ with no Electron bloat
 - **ARM64 native builds** - optimized for Snapdragon laptops and Rockchip Chromebooks
 
-### Professional Drawing Tools
+### Writing and Drawing
 
-- **Pressure-sensitive inking** with Pen, Marker, and Highlighter tools
-- **Vector-based strokes** - always sharp at non-extreme zoom levels
-- **Multi-layer editing** (SAI2-style) - add, delete, reorder, merge layers
-- **Stroke eraser** with full undo/redo support
-- **Touch gestures** - two-finger pan, pinch-to-zoom, palm rejection
+- **Pressure-sensitive ink** with pen, marker and highlighter, always sharp because strokes are vectors
+- **Shapes** - draw a line, arrow, circle or box and hold the pen still, or pull one open
+- **Eraser** that takes whole strokes or cuts them, and a **lasso** for ink, text and pictures
+- **Layers** (SAI2-style) - add, delete, reorder, merge
+- **Laser pointer**, touch gestures, palm rejection, and writing with a finger if you have no pen
 
-### Document Modes
+### Notebooks, Canvases and PDFs
 
-- **Paged Notebooks** - traditional page-by-page notes (`.snb)
-- **Edgeless Canvas** - infinite whiteboard with lazy-loading tiles (`.snb)
-- **PDF Backgrounds** - annotate PDFs with clickable internal links
-- **Sharing** - `.snbx` note bundles allows easy cross-platform note sharing. 
+- **Notebooks** with pages, **canvases** without edges, and **PDFs** to write on, with their links and headings
+- **Overview of all pages** - move, copy, duplicate and delete them, or add pages from another PDF
+- **One page, two pages, or two notebooks side by side**
+- **PDF export** of everything, with a map and sheets for large canvases
 
-### Tablet-First UX
+### Text and Formulas
 
-- **Action bars** - context-sensitive buttons appear when you need them
-- **Subtoolbars** - quick access to tool settings without menu diving
-- **Page panel** - thumbnail navigation with drag-to-reorder
-- **PDF outline** - click TOC entries to jump to sections
+- **Text right on the page** - headings, lists, boxes to tick, links, Markdown while you type
+- **On the lines of the paper**, like handwriting
+- **LaTeX formulas** that stay sharp at every size
+- **Notes** on words, highlights and places, which can be pinned beside the page
 
-### Advanced Features
+### Find and Keep
 
-- **Handwriting OCR** - recognize handwritten notes on-device for text search and selection (macOS & Linux); supports Latin scripts, Chinese, Japanese, and Korean
-- **Link objects** - create clickable links to markdown notes, URLs, or positions
-- **Markdown notes** - attach rich text notes to any page or position
-- **Multi-tab editing** - work on multiple documents simultaneously
+- **Folders on your disk**, colour marks, recent notebooks
+- **Search** in PDFs, text, notes and handwriting
+- **Handwriting recognition** on the device - Latin scripts, Chinese, Japanese and Korean
+- **Saves while you write**, and a **history** brings back earlier versions of a page or notebook
+- **Merging and WebDAV sync** of notes from several devices, on the [command line](#sync) (experimental)
+
+### At Home on Every Device
+
+- **Phone, tablet and computer** - tools in a tray on any side, or a row of pens
+- **Looks like your system** - Material, Windows, GNOME or Apple style, with its colours, light or dark
+- **Dark paper** that keeps a blue blue. Exported PDFs look as on paper
 
 ---
 
 ## Screenshots
 
-<!-- TODO: Replace with actual screenshots -->
+![Notes on a PDF](docs/pictures/pdf.png)
 
-| PDF Annotation                          | Layer Panel                                | Page Thumbnails                           |
-| --------------------------------------- | ------------------------------------------ | ----------------------------------------- |
-| ![PDF](https://i.imgur.com/xgmYhfK.png) | ![Layers](https://i.imgur.com/NelpAMv.png) | ![Pages](https://i.imgur.com/A93UeAT.png) |
-
-| Edgeless Canvas                              | Action Bar                                 | Subtoolbar                                     |
-| -------------------------------------------- | ------------------------------------------ | ---------------------------------------------- |
-| ![Edgeless](https://i.imgur.com/wHLeyIj.png) | ![Action](https://i.imgur.com/wHLeyIj.png) | ![Subtoolbar](https://i.imgur.com/VSvZaxA.png) |
-
-| Link Objects                                    | Markdown Support                             | Android                                     |
-| ----------------------------------------------- | -------------------------------------------- | ------------------------------------------- |
-| ![LinkObjects](https://i.imgur.com/QkEw57Y.png) | ![Markdown](https://i.imgur.com/yKVJw5E.png) | ![Android](https://i.imgur.com/rfAJMNF.png) |
+| Notebooks and folders | Handwriting |
+| --------------------- | ----------- |
+| ![Notebooks and folders](docs/pictures/notebooks.png) | ![Handwriting on squared paper](docs/pictures/handwriting.png) |
+| **Text and formulas, dark paper** | **Canvas without edges** |
+| ![Text and formulas on dark paper](docs/pictures/text.png) | ![A canvas without edges](docs/pictures/canvas.png) |
+| **Two notebooks side by side** | **On a phone** |
+| ![Two notebooks side by side](docs/pictures/side-by-side.png) | ![SpeedyNote on a phone](docs/pictures/phone.png) |
 
 ---
 
@@ -178,7 +183,7 @@ cd SpeedyNote
 
 | Format  | Description              | Use Case                        |
 | ------- | ------------------------ | ------------------------------- |
-| `.snb`  | Bundle folder with tiles | Edgeless canvas, large projects |
+| `.snb`  | A folder with the pages  | Your notebooks                  |
 | `.snbx` | Compressed bundle (ZIP)  | Sharing, backup                 |
 
 **Note:** The legacy `.spn` format from v0.x is not supported.
@@ -187,7 +192,7 @@ cd SpeedyNote
 
 ## Command Line Interface (Desktop)
 
-SpeedyNote includes a powerful CLI for batch operations on Windows and Linux. Perfect for scripting, automation, and syncing notes between devices.
+SpeedyNote includes a powerful CLI for batch operations on Windows, macOS and Linux. Perfect for scripting, automation, and syncing notes between devices.
 
 ### Quick Start
 
@@ -460,7 +465,12 @@ See [LICENSE](./LICENSE) for details.
 | ----------------- | ------- | -------------------- |
 | Qt 6              | LGPL v3 | UI framework         |
 | MuPDF             | AGPL v3 | PDF rendering/export |
+| MicroTeX          | MIT     | Formulas             |
 | miniz             | MIT     | ZIP compression      |
+| ML Kit            | [Google's terms](https://developers.google.com/ml-kit/terms) | Handwriting on Android and iPadOS |
+| ONNX Runtime, PaddleOCR | MIT, Apache 2.0 | Handwriting on Linux |
+
+The icons are listed in [LICENSES.md](./resources/themes/LICENSES.md).
 
 ---
 
@@ -480,6 +490,6 @@ If SpeedyNote helps you, consider:
 
 **Made for students who deserve better tools**
 
-*SpeedyNote v1.x*
+*SpeedyNote 2.0*
 
 </div>

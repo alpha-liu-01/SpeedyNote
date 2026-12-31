@@ -796,11 +796,57 @@ bundle_qt_frameworks() {
         echo -e "${CYAN}  → Running macdeployqt...${NC}"
         # Filter out misleading "ERROR:" messages from macdeployqt (they're actually debug info about rpaths)
         "$macdeployqt" "$app_path" -qmldir=source/quick -verbose=0 2>&1 | grep -v -E "^ERROR:|using QList" || true
+        remove_unused_qt "$app_path"
         echo -e "${GREEN}  ✓ Qt frameworks bundled${NC}"
     else
         echo -e "${YELLOW}  ⚠ macdeployqt not found, skipping Qt framework bundling${NC}"
         echo -e "${YELLOW}    App will require Qt@6 to be installed${NC}"
     fi
+}
+
+# macdeployqt copies the whole QtQuick folder: Controls in all their styles,
+# dialogs, particles, and the frameworks behind them. The user interface only
+# uses "import QtQuick", so everything else goes.
+remove_unused_qt() {
+    local contents="$1/Contents"
+    local frameworks="${contents}/Frameworks"
+    local qml="${contents}/Resources/qml"
+    [[ -d "${qml}/QtQuick" ]] || return 0
+
+    echo -e "${CYAN}  → Removing the parts of Qt that aren't used...${NC}"
+    local entry
+    for entry in "${qml}"/QtQuick/*/; do
+        rm -rf "${entry%/}"
+    done
+    rm -rf "${qml}/QtQml/XmlListModel" "${contents}/PlugIns/sqldrivers"
+    for entry in "${contents}"/PlugIns/quick/*.dylib; do
+        case "$(basename "$entry")" in
+            libqmlplugin.dylib|libmodelsplugin.dylib|libworkerscriptplugin.dylib|libqtquick2plugin.dylib) ;;
+            *) rm -f "$entry" ;;
+        esac
+    done
+
+    # Then the frameworks that nothing left over needs.
+    local todo needed=" " file name
+    todo=$(find "${contents}/MacOS" "${contents}/PlugIns" -type f
+           find "$frameworks" -maxdepth 1 -name "*.dylib")
+    while [[ -n "$todo" ]]; do
+        local next=""
+        while IFS= read -r file; do
+            for name in $(otool -L "$file" 2>/dev/null | sed -n 's#.*/\(Qt[A-Za-z0-9]*\)\.framework/.*#\1#p' | sort -u); do
+                [[ "$needed" == *" $name "* ]] && continue
+                needed="${needed}${name} "
+                next="${next}${frameworks}/${name}.framework/Versions/A/${name}"$'\n'
+            done
+        done <<< "$todo"
+        todo="${next%$'\n'}"
+    done
+    # Without a list something went wrong: rather too big than broken.
+    [[ "$needed" == *" QtCore "* && "$needed" == *" QtQuick "* ]] || return 0
+    for entry in "${frameworks}"/Qt*.framework; do
+        name=$(basename "$entry" .framework)
+        [[ "$needed" == *" $name "* ]] || rm -rf "$entry"
+    done
 }
 
 # Ad-hoc code sign the app bundle (required for ARM64 Macs)
