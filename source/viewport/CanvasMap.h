@@ -14,6 +14,7 @@
 // ============================================================================
 
 #include "../core/Document.h"
+#include "../library/PagePicture.h"
 #include "CanvasScene.h"
 
 #include <QColor>
@@ -37,7 +38,13 @@ public:
     struct Look {
         QColor paper;          ///< Where there is nothing, as it is shown
         DarkMode mode;
-        QVector<bool> layers;  ///< Which are shown; those behind the end are
+        struct Layer {
+            QString id;
+            qreal opacity = 1.0;
+            bool shown = true;
+            bool operator==(const Layer& o) const { return id == o.id && opacity == o.opacity && shown == o.shown; }
+        };
+        QVector<Layer> layers;  ///< From the lowest; those behind the end are shown
         bool operator==(const Look& o) const { return paper == o.paper && mode == o.mode && layers == o.layers; }
     };
 
@@ -100,6 +107,7 @@ private:
     std::function<void()> m_changed;
     Document* m_document = nullptr;
     Look m_look;
+    PagePicture::Make m_make;        ///< Tiles from their files, with m_look's layers
     QHash<Key, std::shared_ptr<Piece>> m_pieces;
     QVector<Key> m_wanted;           ///< In view and not whole, best first
     quint64 m_frame = 0;
@@ -111,10 +119,13 @@ private:
     int m_listedLevel = -1;
     quint64 m_listedVersion = 0;
     QHash<TileCoord, QVector<TileCoord>> m_listed;
+    /// How far those reached that reach into others. Now it may be less.
+    QHash<TileCoord, TileReach::Span> m_reached;
 
     QThreadPool m_threads;
     std::shared_ptr<std::atomic_bool> m_stop;
 
     friend class NotebookPageTests;
+    friend class ToolControllerTests;
     friend class GpuHostTests;
 };

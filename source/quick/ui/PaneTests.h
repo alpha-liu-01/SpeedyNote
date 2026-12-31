@@ -72,6 +72,7 @@ public:
             part("dragPages", [&] { dragPages(folder); });
             part("rows", [&] { rows(folder); });
             part("menus", [&] { menus(folder); });
+            part("trouble", [&] { trouble(folder); });
             for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
                 if (!before.contains(book.bundlePath)) {
                     NotebookLibrary::instance()->removeFromRecent(book.bundlePath);
@@ -815,7 +816,7 @@ private:
         Q::pump(300);
         const QString path = folder.filePath(QStringLiteral("Go.snb"));
         bool parked = false;
-        app.parkTabs({path}, [&] { parked = true; });
+        app.parkTabs({path}, [&] { parked = true; }, [] {});
         Q::pump(400);
         check(parked && app.documents().documentCount() == 0 && app.tabs().size() == 2, "both can be only names");
         app.showNotebook();
@@ -1091,6 +1092,90 @@ private:
             check(app.tabsOf(1).size() == there - 1 && app.tabsOf(0).size() == 3, "and one can go to the other side");
         }
         Settings::remove(Option::layout);
+    }
+
+    /// What the review of beta1 found
+    static void trouble(const QTemporaryDir& folder)
+    {
+        Stage stage({1200, 800});
+        books(stage, folder, {QStringLiteral("North"), QStringLiteral("South"), QStringLiteral("West")});
+        AppWindow& app = stage.app;
+        app.setTab(0);
+        app.openBeside(1);
+        Q::pump(300);
+        check(app.isSplit() && app.side() == 1, "two sides");
+        app.setSide(0);
+        Q::pump(100);
+        Document* const north = stage.notebook();
+        Document* const south = viewAt(stage, 1)->document();
+        const auto count = [](Document* in) { return Q::strokes(*in); };
+
+        // Moved with the lasso, and then the pen goes to the other side
+        tools(stage)->pick(QStringLiteral("pen"));
+        const QPointF here = onPage(stage, 0), there = onPage(stage, 1);
+        stage.write(here, here + QPointF(60, 10));
+        const auto northHad = count(north);
+        const QPointF was = north->page(0)->activeLayer()->strokes().last().points.first().pos;
+        app.run(QStringLiteral("edit.select_all"));
+        Q::pump(200);
+        const QRectF frame = app.selection();
+        check(!frame.isEmpty(), "selected");
+        Q::mouse(stage, QEvent::MouseButtonPress, frame.center(), Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 5; ++i) {
+            Q::mouse(stage, QEvent::MouseMove, frame.center() + QPointF(0, 16 * i), Qt::NoButton, Qt::LeftButton);
+        }
+        Q::mouse(stage, QEvent::MouseButtonRelease, frame.center() + QPointF(0, 80), Qt::LeftButton, Qt::NoButton);
+        Q::pump(200);
+        check(viewAt(stage, 0)->hasLassoSelection() && app.selection().center().y() > frame.center().y() + 40, "it follows the mouse");
+        app.setSide(1);
+        Q::pump(200);
+        check(count(north) == northHad && north->page(0)->activeLayer()->strokes().last().points.first().pos.y() > was.y() + 20, "what was moved is moved");
+
+        // A finger that writes over there
+        Settings::set(Option::fingerDraws, true);
+        app.setSide(0);
+        tools(stage)->pick(QStringLiteral("marker"));
+        const auto before = count(south);
+        swipe(stage, there, there + QPointF(90, 30));
+        check(app.side() == 1 && count(south) == before + 1 && count(north) == northHad, "a finger writes on the side it is on");
+        if (count(south) == before + 1) {
+            check(south->page(viewAt(stage, 1)->currentPageIndex())->activeLayer()->strokes().last().color.alpha() < 255, "with what is in the tray");
+        }
+        Settings::remove(Option::fingerDraws);
+
+        // A tab that isn't in use goes elsewhere while somebody types
+        app.setSide(0);
+        Q::pump(100);
+        tools(stage)->pick(QStringLiteral("text"));
+        Q::click(stage, onPage(stage, 0) + QPointF(0, 150));
+        Q::pump(200);
+        const QString typing = app.name();
+        const int west = int(app.tabs().indexOf(QStringLiteral("West")));
+        check(west >= 0 && typing != QLatin1String("West"), "another tab");
+        app.moveTab(west, app.tabsOf(0).size() > 1 && names(stage, 0).contains(QStringLiteral("West")) ? 1 : 0);
+        Q::pump(300);
+        const int now = app.tab();
+        check(now >= 0 && now < app.tabs().size() && stage.view() && stage.view()->document() == app.documents().documentAt(now), "what is in use is what is shown");
+
+        // Beside a tab that is only a name so far
+        const QString path = folder.filePath(QStringLiteral("West.snb"));
+        bool parked = false;
+        app.mergePanes();
+        Q::pump(200);
+        app.showLauncher();
+        app.parkTabs({folder.filePath(QStringLiteral("North.snb")), folder.filePath(QStringLiteral("South.snb")), path}, [&] { parked = true; }, [] {});
+        Q::pump(400);
+        check(parked && app.documents().documentCount() == 0, "all are only names");
+        app.openNotebookBeside(path);
+        Q::pump(600);
+        check(app.isSplit() && viewAt(stage, 0) && viewAt(stage, 1) && viewAt(stage, 0)->document() && viewAt(stage, 1)->document(), "both sides have a notebook");
+        app.openNotebookBeside(folder.filePath(QStringLiteral("no such.snb")));
+        Q::pump(400);
+        if (app.talk().isOpen()) {
+            app.talk().answer(0);
+        }
+        Q::pump(200);
+        check(stage.view() && stage.view()->document() && viewAt(stage, 0) && viewAt(stage, 1), "one that isn't there changes nothing");
     }
 
     /// In all sizes that have two

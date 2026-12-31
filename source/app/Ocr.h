@@ -73,7 +73,9 @@ public:
     bool isAutomatic() const { return notebook() && notebook()->ocrAutoRecognize; }
     void setAutomatic(bool automatic);
     bool isTextShown() const { return notebook() && notebook()->ocrTextVisible(); }
-    void setTextShown(bool shown);
+    void setTextShown(bool shown) { setTextShown(shown, QString()); }
+    /// @p session: of another notebook than the one in use
+    void setTextShown(bool shown, const QString& session);
     bool isUnsureMarked() const { return m_scores && notebook() && notebook()->ocrShowConfidence(); }
     void setUnsureMarked(bool marked);
     bool isSnapped() const { return notebook() && notebook()->ocrSnapToBackground; }
@@ -100,6 +102,7 @@ public:
         int failed = 0;
         bool hidden = false; ///< There is text, but it isn't shown.
         QString failure;     ///< What the engine says
+        QString notebook;    ///< Of all pages: its session. Another one may be in use by now.
     };
 
 signals:

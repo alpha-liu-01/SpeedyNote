@@ -123,10 +123,10 @@ public:
      * @brief The folder of an open notebook was moved, with these PDFs (from, to).
      *
      * Call aboutToMove() before that: it is saved then, or that returns false, and none of
-     * its files is open.
+     * its files is open. moved() is false, and changes nothing, if another notebook is there.
      */
     bool aboutToMove(Document* doc);
-    void moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs);
+    bool moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs);
     /// Next to the notebook, and put there by the app, not by the user. Any thread.
     static QStringList copiedPdfs(const QString& notebookId, const QString& bundlePath);
     /// The PDFs of new notebooks are copied next to them in the background. Waits for it.

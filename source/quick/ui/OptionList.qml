@@ -12,6 +12,9 @@ ListView {
     readonly property real edge: Math.max(16, (width - wide) / 2)
     property var choices: row => row.choices
     signal asked(var option, Item from)
+    // One more in each frame, from the top, while it opens: all at once would hold up a slow device
+    property int made: 1
+    FrameAnimation { running: view.made < view.count; onTriggered: view.made = view.made > view.height / 56 ? 100000 : view.made + 1 }
     clip: true; boundsBehavior: Flickable.StopAtBounds
     cacheBuffer: 400
     footer: Item { width: 1; height: 40 + Form.insetBottom + Form.keyboard }
@@ -33,17 +36,19 @@ ListView {
     delegate: Loader {
         id: line
         required property var modelData
-        width: view.width
+        required property int index
+        width: view.width; height: item ? item.implicitHeight : 56  // not its height: the Loader sets that one, and a row that grew later kept the old one
+        active: index < view.made
         sourceComponent: modelData.option ? row : modelData.page ? page : group
-        Component { id: page; Label { text: line.modelData.page; size: Theme.large; weight: Theme.strong; topPadding: 14; leftPadding: view.edge } }
-        Component { id: group; Label { text: line.modelData.group || ""; color: Theme.dim; size: Theme.small; weight: Theme.strong; topPadding: 14; bottomPadding: 8; height: text === "" ? 10 : implicitHeight; leftPadding: view.edge + 4 } }
+        Component { id: page; Item { implicitHeight: name.height; Label { id: name; text: line.modelData.page; size: Theme.large; weight: Theme.strong; topPadding: 14; leftPadding: view.edge } } }
+        Component { id: group; Item { implicitHeight: name.text === "" ? 10 : name.height; Label { id: name; text: line.modelData.group || ""; color: Theme.dim; size: Theme.small; weight: Theme.strong; topPadding: 14; bottomPadding: 8; leftPadding: view.edge + 4 } } }
         Component { id: row
             Item {
                 id: part
                 property bool more: line.modelData.tail !== "" && Options.value(line.modelData.tail) === true
                 readonly property bool last: line.modelData.last || (line.modelData.tail !== "" && !more)
                 Connections { target: Options; enabled: line.modelData.tail !== ""; function onChanged(key) { if (key === line.modelData.tail) part.more = Options.value(key) === true } }
-                height: option.height
+                implicitHeight: option.height
                 Item {                  // its part of a card around the whole group
                     x: view.edge; width: view.wide; height: parent.height; clip: true
                     Rectangle {

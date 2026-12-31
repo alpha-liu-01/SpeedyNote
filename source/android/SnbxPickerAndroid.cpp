@@ -6,6 +6,8 @@
 
 #ifdef Q_OS_ANDROID
 
+#include "../platform/PlatformServices.h"
+
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
@@ -22,12 +24,16 @@ namespace {
 
 /// Who asked last. Qt's thread only.
 SnbxPickerAndroid::Picked s_done;
+bool s_copying = false;
 
 /// From Android's thread. Nothing was chosen if there are no @p paths.
 void answer(const QStringList& paths)
 {
     QMetaObject::invokeMethod(qApp, [paths] {
         const SnbxPickerAndroid::Picked done = std::exchange(s_done, nullptr);
+        if (std::exchange(s_copying, false)) {
+            emit PlatformServices::instance().filePicked();
+        }
         if (done && !paths.isEmpty()) {
             done(paths);
         }
@@ -37,10 +43,14 @@ void answer(const QStringList& paths)
 } // namespace
 
 // From ImportHelper.java, which has copied the files while it was allowed to read them
+/// It may come from a server
 extern "C" JNIEXPORT void JNICALL
-Java_org_speedynote_app_ImportHelper_onPackageFilePicked(JNIEnv*, jclass, jstring path)
+Java_org_speedynote_app_ImportHelper_onCopying(JNIEnv*, jclass)
 {
-    answer({QJniObject(path).toString()});
+    QMetaObject::invokeMethod(qApp, [] {
+        s_copying = true;
+        emit PlatformServices::instance().fileComing();
+    }, Qt::QueuedConnection);
 }
 
 extern "C" JNIEXPORT void JNICALL

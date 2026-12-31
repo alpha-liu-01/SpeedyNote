@@ -35,6 +35,7 @@
 #include "../../core/NotebookHistory.h"
 #include "../../core/NotebookLibrary.h"
 #include "../../core/ShortcutManager.h"
+#include "../../library/PlaceNames.h"
 #include "../../objects/OcrTextObject.h"
 #include "../../app/DebugText.h"
 
@@ -145,9 +146,9 @@ void AppWindow::pdfsChanged(Document* notebook)
 
 void AppWindow::usePaperForAll()
 {
-    m_talk->beginWork(tr("Changing the paper of all pages"));
-    m_talk->openWork([this] { m_notebookOptions->stop(); });
-    m_notebookOptions->useForAll([this](qreal part) { m_talk->setWork(part); }, [this] { m_talk->endWork(); });
+    const int work = m_talk->beginWork(tr("Changing the paper of all pages"));
+    m_talk->openWork(work, [this] { m_notebookOptions->stop(); });
+    m_notebookOptions->useForAll([this, work](qreal part) { m_talk->setWork(work, part); }, [this, work] { m_talk->endWork(work); });
 }
 
 // ============================================================================
@@ -160,7 +161,7 @@ void AppWindow::restoreVersion(qint64 point, const QString& page)
         return;
     }
     Document* notebook = current()->notebook;
-    view()->commitInlineTextEdit();
+    view()->settleEdits();
     m_find->setOpen(false);
     // What is there now becomes a version too, so all of it has to be in the files
     saveTabs({path()}, [this, notebook, point, page] {
@@ -176,14 +177,14 @@ void AppWindow::restoreVersion(qint64 point, const QString& page)
             release(*open);
         }
         emit changed();
-        m_talk->beginWork(tr("Restoring the earlier version"));
-        m_talk->openWork(nullptr);  // nobody may read its files meanwhile
+        const int work = m_talk->beginWork(tr("Restoring the earlier version"));
+        m_talk->openWork(work, nullptr);  // nobody may read its files meanwhile
         auto* watcher = new QFutureWatcher<bool>(this);
-        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, path, page] {
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, path, page, work] {
             const bool restored = watcher->result();
             watcher->deleteLater();
-            m_talk->endWork();
-            if (const int again = m_current >= 0 && QFileInfo(m_open[size_t(m_current)].path) == QFileInfo(path) ? m_current : indexOfPath(path);
+            m_talk->endWork(work);
+            if (const int again = m_current >= 0 && PlaceNames::isSamePath(m_open[size_t(m_current)].path, path) ? m_current : indexOfPath(path);
                 again >= 0) {
                 show(again);
             }
@@ -290,12 +291,12 @@ void AppWindow::followOcr()
     connect(m_ocr, &Ocr::progressChanged, this, [this] {
         const qreal part = m_ocr->progress();
         if (part >= 0) {
-            if (!std::exchange(m_readsAll, true)) {
-                m_talk->beginWork(tr("Reading the handwriting"), [this] { m_ocr->stopReading(); });
+            if (m_readsAll == 0) {
+                m_readsAll = m_talk->beginWork(tr("Reading the handwriting"), [this] { m_ocr->stopReading(); });
             }
-            m_talk->setWork(part);
-        } else if (std::exchange(m_readsAll, false)) {
-            m_talk->endWork();
+            m_talk->setWork(m_readsAll, part);
+        } else if (const int work = std::exchange(m_readsAll, 0)) {
+            m_talk->endWork(work);
         }
     });
     connect(m_ocr, &Ocr::reported, this, [this](const Ocr::Report& report) {
@@ -314,7 +315,8 @@ void AppWindow::followOcr()
             text = text.isEmpty() ? failed : failed + QLatin1Char(' ') + text;
         }
         if (report.hidden) {
-            m_talk->offer(text + QLatin1Char(' ') + tr("Search finds it."), tr("Show text"), [this] { m_ocr->setTextShown(true); });
+            m_talk->offer(text + QLatin1Char(' ') + tr("Search finds it."), tr("Show text"),
+                          [this, in = report.notebook] { m_ocr->setTextShown(true, in); });
         } else {
             m_talk->say(text);
         }

@@ -8,6 +8,9 @@
 //
 // What happens on the disk in every unusual case is in NotesFolderTests. Here it is about
 // what the user sees and can do, with real files below.
+//
+// SN_TEST_HOME=<folder for pictures>: only the first start with the settings and notebooks that
+// an older version has left in this HOME. It changes them. Never with one's own.
 // ============================================================================
 
 #include "AppShellTests.h"
@@ -35,6 +38,11 @@ public:
         printf("\n=== The launcher of the new UI (beta1) ===\n");
         Q::s_failures = 0;
         qputenv("SPEEDYNOTE_RENDERER", "gpu");
+        if (qEnvironmentVariableIsSet("SN_TEST_HOME")) {
+            AppWindow::registerTypes();
+            updated(qEnvironmentVariable("SN_TEST_HOME"));
+            return Q::s_failures == 0;
+        }
         QStandardPaths::setTestModeEnabled(true);
         AppWindow::registerTypes();
         if (qEnvironmentVariableIsSet("SN_TEST_PICTURES")) {
@@ -45,7 +53,7 @@ public:
         const struct { const char* name; void (*run)(); } tests[] = {
             {"places", places}, {"names", names}, {"moving", moving}, {"dragging", dragging}, {"several", several},
             {"deleting", deleting}, {"folders", folders}, {"marks", marks}, {"new", fresh}, {"first", firstFolder}, {"pdf", pdfs}, {"covers", covers}, {"old", old}, {"meanwhile", meanwhile},
-            {"inout", inOut}, {"others", others}, {"phone", phone}, {"many", many},
+            {"trouble", trouble}, {"inout", inOut}, {"others", others}, {"phone", phone}, {"many", many},
         };
         const QStringList only = qEnvironmentVariable("SN_TEST_PART").split(QLatin1Char('+'), Qt::SkipEmptyParts);
         for (const auto& test : tests) {
@@ -891,6 +899,163 @@ private:
         check(wait(fresh) && NotebookLibrary::instance()->find(to)->isStarred && !NotebookLibrary::instance()->find(from), "looked at afterwards, with its star");
     }
 
+    /// What the review of beta1 found
+    static void trouble()
+    {
+        // Several open ones in a folder that gets another name
+        for (const char* name : {"Physics/A.snb", "Physics/B.snb", "Physics/C.snb", "Else/D.snb", "Old/E.snb"}) {
+            make(name);
+        }
+        Stage stage;
+        wait([&] { return library(stage).count() == 5; });
+        QList<Document*> open;
+        for (const char* name : {"Physics/A.snb", "Physics/B.snb", "Physics/C.snb"}) {
+            stage.app.openNotebook(at(name));
+            Q::pump(200);
+            open += stage.notebook();
+        }
+        AppShellTests::tools(stage)->pick(QStringLiteral("pen"));
+        stage.app.showLauncher();
+        library(stage).setPlace(LibraryModel::placeOf(at("Physics")));
+        Q::pump(300);
+        stage.click("folderMore");
+        choose(stage, "folderMenu", "rename");
+        type(stage, QStringLiteral("Physik"));
+        ok(stage);
+        Q::pump(300);
+        bool right = open.size() == 3;
+        for (int i = 0; right && i < 3; ++i) {
+            const QString name = QString(QLatin1Char('A' + i));
+            right = open[i]->bundlePath() == at("Physik/") + name + QStringLiteral(".snb") && open[i]->displayName() == name;
+        }
+        check(right, "each one still belongs to its own folder");
+        stage.app.showNotebook();
+        Q::pump(300);
+        stage.write({400, 400}, {600, 430});
+        bool closed = false;
+        stage.app.closeAll([&] { closed = true; });
+        check(wait([&] { return closed; }), "all can be closed");
+        const auto strokes = [&](const char* name) {
+            const auto doc = Document::loadBundle(at(name));
+            return doc ? int(doc->page(0)->activeLayer()->strokes().size()) : -1;
+        };
+        check(strokes("Physik/A.snb") == 0 && strokes("Physik/B.snb") == 0 && strokes("Physik/C.snb") == 1, "and what was written is in the right one");
+
+        // While it is on its way
+        stage.app.showLauncher();
+        look(stage);
+        shelf(stage).moveTo({at("Else/D.snb")}, LibraryModel::placeOf(at("Old")));
+        if (shelf(stage).isMoving(at("Else/D.snb"))) {
+            stage.app.openNotebook(at("Else/D.snb"));
+            check(stage.app.tabs().isEmpty() && !stage.app.talk().told().isEmpty(), "one that is being moved waits to be opened");
+        } else {
+            check(false, "it is being moved");
+        }
+        check(wait([&] { return there("Old/D.snb"); }) && !there("Else/D.snb") && idle(stage), "it arrives");
+        stage.app.openNotebook(at("Old/D.snb"));
+        Q::pump(200);
+        check(stage.app.tabs().size() == 1, "and can be opened then");
+        stage.app.closeTab(0);
+        Q::pump(200);
+        stage.app.showLauncher();
+
+        // A new one while the folder that is shown is about to be deleted
+        library(stage).setPlace(LibraryModel::placeOf(at("Old")));
+        Q::pump(200);
+        shelf(stage).removeFolder(LibraryModel::placeOf(at("Old")));
+        if (wait([&] { return Shell::sheet(stage) == QLatin1String("question") || !tree(stage).join(QString()).contains(QLatin1String("Old")); }) && stage.app.talk().isOpen()) {
+            stage.app.talk().answer(0);
+        }
+        Q::pump(200);
+        stage.app.newNotebook(false);
+        Q::pump(300);
+        AppShellTests::tools(stage)->pick(QStringLiteral("pen"));
+        stage.write({400, 400}, {600, 430});
+        stage.app.talk().forget();
+        check(wait([&] { return !there("Old"); }), "the folder goes");
+        closed = false;
+        stage.app.closeAll([&] { closed = true; });
+        check(wait([&] { return closed; }), "closed");
+        QStringList left;
+        for (QDirIterator it(s_root, {QStringLiteral("*.snb")}, QDir::Dirs, QDirIterator::Subdirectories); it.hasNext();) {
+            const QString path = it.next();
+            const auto doc = Document::loadBundle(path);
+            left += doc && !doc->page(0)->activeLayer()->strokes().isEmpty() && !path.contains(QLatin1String("Physik")) ? QStringList(path) : QStringList();
+        }
+        check(left.size() == 1, "but not the new notebook");
+    }
+
+    /// Prints what the new version has taken over.
+    static void updated(const QString& out)
+    {
+        const auto say = [](const QString& what) { printf("  %s\n", qPrintable(what)); };
+        const auto picture = [&](Stage& stage, const char* name) { Q::pump(500); stage.grab().save(QStringLiteral("%1/%2.png").arg(out, QLatin1String(name))); };
+        const ShortcutManager& keys = *ShortcutManager::instance();
+        for (const char* id : {"tool.pen", "edit.undo", "view.fullscreen", "navigation.launcher", "view.left_sidebar"}) {
+            say(QStringLiteral("key %1: %2").arg(QLatin1String(id), keys.shortcutForAction(QLatin1String(id))));
+        }
+        const ToolState& tools = ToolState::instance();
+        for (const Kit kit : {Kit::Pen, Kit::Marker, Kit::Highlighter, Kit::WholeEraser, Kit::PartialEraser}) {
+            QString line = QStringLiteral("kit %1:").arg(int(kit));
+            for (const QColor& color : kit == Kit::WholeEraser || kit == Kit::PartialEraser ? QList<QColor>() : tools.colors(kit)) {
+                line += QLatin1Char(' ') + color.name(QColor::HexArgb);
+            }
+            for (const ToolState::Width& width : tools.widths(kit)) {
+                line += QStringLiteral(" %1/%2").arg(width.width).arg(width.min);
+            }
+            say(line);
+        }
+        say(QStringLiteral("eraser %1, highlighter %2").arg(int(tools.eraserMode())).arg(int(tools.highlightStyle())));
+        say(QStringLiteral("paper %1 x %2, %3, touch %4, language %5, notes in %6").arg(Settings::get(Option::pageWidth)).arg(Settings::get(Option::pageHeight))
+                .arg(Settings::get(Option::paperColor)).arg(Settings::get(Option::touchGestureMode)).arg(Settings::get(Option::language), NotesFolders::main()));
+        const auto books = [&](const char* when) {
+            say(QStringLiteral("%1: %2 notebooks, folders: %3").arg(QLatin1String(when)).arg(NotebookLibrary::instance()->all().size()).arg(NotebookLibrary::instance()->starredFolders().join(QStringLiteral(", "))));
+            for (const NotebookInfo& book : NotebookLibrary::instance()->all()) {
+                QStringList marks;
+                for (const int mark : book.marks) {
+                    marks += QString::number(mark);
+                }
+                say(QStringLiteral("  %1 | %2 | star %3 | \"%4\" | marks %5").arg(book.bundlePath, book.name).arg(book.isStarred).arg(book.starredFolder, marks.join(QLatin1Char(','))));
+            }
+        };
+        books("before");
+        Stage stage;
+        stage.app.restoreTabs();
+        picture(stage, "1-welcome");
+        say(QStringLiteral("page %1, cover %2, tabs: %3").arg(stage.app.page(), stage.app.cover(), stage.app.tabs().join(QStringLiteral(", "))));
+        for (const QVariant& place : shelf(stage).oldPlaces()) {
+            say(QStringLiteral("old place: ") + QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(place.toMap())).toJson(QJsonDocument::Compact)));
+        }
+        check(stage.click("begin"), "begun");
+        Q::pump(3000);
+        idle(stage);
+        say(QStringLiteral("page %1, cover %2, tabs: %3").arg(stage.app.page(), stage.app.cover(), stage.app.tabs().join(QStringLiteral(", "))));
+        picture(stage, "2-begun");
+        if (stage.app.talk().isOpen()) {
+            say(QStringLiteral("it says: ") + stage.app.talk().sheet().value(QStringLiteral("title")).toString() + QStringLiteral(" / ") + stage.app.talk().sheet().value(QStringLiteral("text")).toString());
+            stage.app.talk().answer(0);
+        }
+        stage.app.showLauncher();
+        library(stage).setPlace(QStringLiteral("all"));
+        look(stage);
+        picture(stage, "3-all");
+        books("after");
+        const QList<NotebookInfo> all = NotebookLibrary::instance()->all();
+        int opened = 0, strokes = 0;
+        for (const NotebookInfo& book : all) {
+            stage.app.openNotebook(book.bundlePath);
+            Q::pump(300);
+            if (stage.notebook() && QFileInfo(stage.notebook()->bundlePath()) == QFileInfo(book.bundlePath)) {
+                ++opened;
+                strokes += int(Q::strokes(*stage.notebook()));
+            }
+        }
+        picture(stage, "4-open");
+        say(QStringLiteral("%1 of %2 open, %3 strokes on the pages in memory").arg(opened).arg(all.size()).arg(strokes));
+        check(!all.isEmpty() && opened == all.size(), "all of them open");
+        NotesFolders::instance().finish();
+    }
+
     // ===== In and out =====
 
     static void inOut()
@@ -1203,6 +1368,7 @@ private:
         }
         Stage stage;
         NotesFolders::instance().finish();
+        NotesFolders::instance().hold();  // it would find that there are no files, sooner or later
         NotebookLibrary::instance()->changeSeveral({}, {}, books);
         QElapsedTimer time;
         const auto took = [&](const char* what, qreal most, const std::function<void()>& run) {

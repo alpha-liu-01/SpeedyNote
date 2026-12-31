@@ -86,6 +86,8 @@ public:
     bool straightLineMode() const { return m_shapeKind == Shape::Kind::Line; }
     /// Abandon a straight line being drawn (its preview disappears).
     void cancelStraightLine();
+    /// The page that is being written on has another number now.
+    void pageHasMoved(int index) { m_straightLinePageIndex = m_straightLinePageIndex >= 0 ? index : -1; }
 
     /**
      * @brief Clamp the pen's capture pressure to the preset's minimum width.

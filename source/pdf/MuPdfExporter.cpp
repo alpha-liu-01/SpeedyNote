@@ -2002,7 +2002,7 @@ static pdf_obj* buildHighlightAppearance(fz_context* ctx, pdf_document* outputDo
                     const qreal y = sr.bottom() - tSn * 0.5;
                     const qreal firstX = sr.left() + tSn * 0.5;
                     const qreal lastX = sr.right() - tSn * 0.5;
-                    if (lastX < firstX) break;
+                    if (lastX < firstX || (lastX - firstX) / step > HighlightRegion::MOST_DOTS) break;
                     
                     for (qreal x = firstX; x <= lastX; x += step) {
                         appendCircle(ops, QPointF(x, y), tSn * 0.5, toPdf);

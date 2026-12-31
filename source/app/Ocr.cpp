@@ -149,7 +149,7 @@ Ocr::Ocr(AppState* app, DocumentManager* notebooks, QObject* parent)
             m_page.failure = message;
             askedIsDone(id);
         } else {
-            emit reported({Report::Failed, 0, 0, 0, 1, false, message});
+            emit reported({Report::Failed, 0, 0, 0, 1, false, message, {}});
         }
         // Only what went wrong in the notebook the user is looking at
         if (separator <= 0 || (notebook() && notebook()->sessionId() == id.left(separator))) {
@@ -276,9 +276,9 @@ void Ocr::setAutomatic(bool automatic)
     }
 }
 
-void Ocr::setTextShown(bool shown)
+void Ocr::setTextShown(bool shown, const QString& session)
 {
-    Document* doc = notebook();
+    Document* doc = session.isEmpty() ? notebook() : notebookBySession(session);
     if (doc && doc->ocrTextVisible() != shown) {
         doc->setOcrTextVisible(shown);
         doc->markModified();
@@ -550,7 +550,7 @@ void Ocr::readNextPages()
     }
     emit progressChanged();
     emit reported({Report::All, 0, m_run.read, m_run.withText, m_run.failed,
-                   m_run.withText > 0 && doc && !doc->ocrTextVisible(), m_run.failure});
+                   m_run.withText > 0 && doc && !doc->ocrTextVisible(), m_run.failure, m_run.notebook});
     QString message = QCoreApplication::translate("MainWindow", "OCR complete: %1 pages scanned, %2 with text")
                           .arg(m_run.read).arg(m_run.withText);
     if (m_run.failed > 0) {

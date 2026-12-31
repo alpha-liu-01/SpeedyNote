@@ -7,6 +7,7 @@ Surface {
     property var entries: []            // { icon, text, key, on, off, close }
     property var marked: []             // paths of notebooks: their marks are on top
     property bool open: false
+    property bool made: true            // false: its entries are only made with make(), before it opens
     property real most: parent.height - 16
     property Item former: null          // had the focus before, if keys are used
     readonly property bool icons: entries.some(e => e.icon !== undefined)
@@ -16,6 +17,7 @@ Surface {
         if (open && Form.keys) { former = Window.activeFocusItem; Qt.callLater(enter) }
         else if (!open) { if (former && former.enabled) former.forceActiveFocus(Qt.OtherFocusReason); former = null }
     }
+    function make() { if (!made) { made = true; list.measure() } }
     function enter() { if (open) nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason) }      // its entries can have the focus now
     function step(forward) {
         const next = Window.activeFocusItem.nextItemInFocusChain(forward)
@@ -50,7 +52,7 @@ Surface {
                 }
             }
             Repeater {
-                model: menu.entries
+                model: menu.made ? menu.entries : []
                 id: rows
                 Item {
                     id: entry

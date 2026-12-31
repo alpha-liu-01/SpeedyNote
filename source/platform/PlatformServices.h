@@ -163,6 +163,8 @@ signals:
     // so (Android): it is being copied, and it is there. An empty path: that has failed.
     void fileComing();
     void fileGiven(const QString& path);
+    /// What was coming is one that the user has picked: whoever asked for it has it now, if it is there.
+    void filePicked();
     /// Colours of the system have changed. What Qt reports itself needs no signal.
     void lookChanged();
     /// There is a keyboard on the screen, and where, in the window. What Qt reports itself needs no signal.

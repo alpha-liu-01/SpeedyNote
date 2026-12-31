@@ -258,8 +258,11 @@ QString escaped(const QString& text)
 {
     QString out;
     out.reserve(text.size() + 8);
-    for (const QChar c : text) {
-        if (QStringView(u"\\`*_[]<~$|").contains(c)) {
+    static const QRegularExpression entity(QStringLiteral("&#?[A-Za-z0-9]+;"));
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text[i];
+        if (QStringView(u"\\`*_[]<~$|").contains(c)
+            || (c == QLatin1Char('&') && entity.match(text, i, QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption).hasMatch())) {
             out += QLatin1Char('\\');
         }
         out += c;
@@ -286,11 +289,15 @@ QString linked(const QString& words, const TextPiece& p)
         return words;
     }
     QString link = p.link;
-    link.replace(QLatin1Char(' '), QLatin1String("%20")).replace(QLatin1Char(')'), QLatin1String("%29"));
+    link.replace(QLatin1Char(' '), QLatin1String("%20")).replace(QLatin1Char('('), QLatin1String("%28"))
+        .replace(QLatin1Char(')'), QLatin1String("%29"));
     return QLatin1Char('[') + words + QLatin1String("](") + link + QLatin1Char(')');
 }
 
-QString markdownOf(const TextPiece& p)
+bool isMark(QChar c) { return c.isPunct() || c.isSymbol(); }
+
+/// @p before and @p after: the signs next to it, or a space
+QString markdownOf(const TextPiece& p, QChar before, QChar after)
 {
     if (p.formula != TextPiece::Formula::No) {
         const QString around = StyledText::dollars(p.formula);
@@ -304,8 +311,22 @@ QString markdownOf(const TextPiece& p)
     while (to > from && p.text[to - 1].isSpace()) {
         --to;
     }
+    // "**So:**it" and "it**(so)**" stay stars: between a full stop and a letter they don't count
+    if (p.link.isEmpty() && (p.strike || p.bold || p.italic)) {
+        const auto isLetter = [](QChar c) { return !c.isSpace() && !isMark(c); };
+        if (from == 0 && isLetter(before)) {
+            while (from < to && isMark(p.text[from])) {
+                ++from;
+            }
+        }
+        if (to == p.text.size() && isLetter(after)) {
+            while (to > from && isMark(p.text[to - 1])) {
+                --to;
+            }
+        }
+    }
     if (from == to) {
-        return p.text;
+        return escaped(p.text);
     }
     QString marks;
     if (p.strike) {
@@ -319,7 +340,7 @@ QString markdownOf(const TextPiece& p)
     }
     QString back = marks;
     std::reverse(back.begin(), back.end());
-    return p.text.left(from) + linked(marks + escaped(p.text.mid(from, to - from)) + back, p) + p.text.mid(to);
+    return escaped(p.text.left(from)) + linked(marks + escaped(p.text.mid(from, to - from)) + back, p) + escaped(p.text.mid(to));
 }
 
 /// Pieces of the same look become one.
@@ -527,31 +548,40 @@ StyledText StyledText::fromJson(const QJsonObject& json, const QString& text)
 QString StyledText::toMarkdown() const
 {
     QStringList lines;
-    QList<int> numbers;     // of the lists around, by depth
+    struct Level { int indent; int number; };
+    QList<Level> levels;    // of the lists around. Only what is in another list may stand further in, or it would be code.
     bool inList = false;
     for (const TextParagraph& p : m_paragraphs) {
         QString words;
-        for (const TextPiece& piece : p.pieces) {
-            words += markdownOf(piece);
+        for (qsizetype i = 0; i < p.pieces.size(); ++i) {
+            // Whatever is written with marks begins and ends with one
+            const auto edge = [&p](qsizetype at, bool end) {
+                if (at < 0 || at >= p.pieces.size() || p.pieces[at].text.isEmpty()) {
+                    return QChar(QLatin1Char(' '));
+                }
+                const TextPiece& next = p.pieces[at];
+                const bool marked = next.formula != TextPiece::Formula::No || !next.link.isEmpty() || next.bold || next.italic || next.strike;
+                return marked ? QChar(QLatin1Char('*')) : end ? next.text.back() : next.text.front();
+            };
+            words += markdownOf(p.pieces[i], edge(i - 1, true), edge(i + 1, false));
         }
         const bool list = p.list != TextParagraph::List::No;
         QString before;
         if (list) {
-            while (numbers.size() > p.indent + 1) {
-                numbers.removeLast();
+            while (!levels.isEmpty() && levels.last().indent > p.indent) {
+                levels.removeLast();
             }
-            const bool first = numbers.size() <= p.indent || numbers[p.indent] < 0
-                || p.list != TextParagraph::List::Numbers;
-            while (numbers.size() <= p.indent) {
-                numbers.append(-1);
+            if (levels.isEmpty() || levels.last().indent < p.indent) {
+                levels.append({p.indent, -1});
             }
-            numbers[p.indent] = p.list != TextParagraph::List::Numbers ? -1 : first ? p.start : numbers[p.indent] + 1;
-            before = QString(4 * p.indent, QLatin1Char(' '))
-                + (p.list == TextParagraph::List::Numbers ? QString::number(numbers[p.indent]) + QLatin1String(". ")
+            int& number = levels.last().number;
+            number = p.list != TextParagraph::List::Numbers ? -1 : number < 0 ? p.start : number + 1;
+            before = QString(4 * (levels.size() - 1), QLatin1Char(' '))
+                + (p.list == TextParagraph::List::Numbers ? QString::number(number) + QLatin1String(". ")
                    : p.list == TextParagraph::List::Points ? QStringLiteral("- ")
                    : p.done ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] "));
         } else {
-            numbers.clear();
+            levels.clear();
         }
         if (p.heading > 0 && !words.isEmpty()) {
             before += QString(p.heading, QLatin1Char('#')) + QLatin1Char(' ');
@@ -564,7 +594,7 @@ QString StyledText::toMarkdown() const
         QStringList parts = words.split(kLineBreak);
         for (qsizetype i = 0; i < parts.size(); ++i) {
             const QString line = i == 0 && !before.isEmpty() ? parts[i] : escapedStart(parts[i]);
-            lines.append(i == 0 ? before + line : QString(list ? 4 * p.indent + 2 : 0, QLatin1Char(' ')) + line);
+            lines.append(i == 0 ? before + line : QString(list ? 4 * (levels.size() - 1) + 2 : 0, QLatin1Char(' ')) + line);
         }
     }
     return lines.join(QLatin1Char('\n'));

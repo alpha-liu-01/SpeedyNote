@@ -224,7 +224,7 @@ void LinkObject::renderRegion(QPainter& painter, qreal zoom) const
                 const qreal y = r.bottom() - t * qreal(0.5);
                 const qreal firstX = r.left() + t * qreal(0.5);
                 const qreal lastX = r.right() - t * qreal(0.5);
-                if (lastX < firstX) break;
+                if (lastX < firstX || (lastX - firstX) / step > HighlightRegion::MOST_DOTS) break;
                 
                 const bool wasAntialiased =
                     painter.renderHints().testFlag(QPainter::Antialiasing);

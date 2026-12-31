@@ -36,7 +36,7 @@ class HeadingsModel final : public QObject
     /// Which line the page in use belongs to, or -1
     Q_PROPERTY(int now READ now NOTIFY nowChanged)
     /// They are seen, and have to be right.
-    Q_PROPERTY(bool shown READ isShown WRITE setShown NOTIFY changed)
+    Q_PROPERTY(bool shown READ isShown NOTIFY changed)
     /// The user looks at them rather than at the pages. Kept for each notebook.
     Q_PROPERTY(bool chosen READ isChosen WRITE setChosen NOTIFY chosenChanged)
 
@@ -46,8 +46,9 @@ public:
     QAbstractListModel* lines() { return &m_lines; }
     bool any() const { return !m_items.isEmpty() || m_hasBookmarks; }
     int now() const { return m_now; }
-    bool isShown() const { return m_shown; }
-    void setShown(bool shown);
+    bool isShown() const { return m_shown > 0; }
+    /// Each list that is there says so, and when it goes: the sidebar and the overview may both have one.
+    Q_INVOKABLE void show(bool on);
     bool isChosen() const { return m_chosen.contains(notebook()); }
     void setChosen(bool chosen);
     /// Of a PDF, if there are several
@@ -88,7 +89,7 @@ private:
     QList<Item> m_items;            ///< All of them, each before what is inside it
     QPointer<QObject> m_of;         ///< The session they are of
     bool m_read = false;
-    bool m_shown = false;
+    int m_shown = 0;
     bool m_hasBookmarks = false;
     int m_now = -1;
     SteadyMaps m_lines;

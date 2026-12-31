@@ -209,7 +209,7 @@ QColor QuickTools::onPaper(const QColor& color) const
 
 QString QuickTools::tool() const
 {
-    const ToolType now = m_back && m_backIn == m_app->view() ? *m_back : m_app->tool();
+    const ToolType now = m_back && m_app->view() && m_backIn == m_app->view() ? *m_back : m_app->tool();
     if (now == ToolType::ObjectSelect) {
         return m_app->view()->objectInsertMode() == View::ObjectInsertMode::Text ? QStringLiteral("text")
                                                                                  : QStringLiteral("image");

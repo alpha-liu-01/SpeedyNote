@@ -908,7 +908,7 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
         return nullptr;
     }
     // Written again, it would have only the pages that are in memory
-    if (!newPlace && m_lazyLoadEnabled && !QFileInfo::exists(path)) {
+    if (!newPlace && m_lazyLoadEnabled && !NotebookFile::exists(path)) {
         qWarning() << "Not saved, as its folder is gone:" << path;
         m_saveProblem = SaveProblem::FolderGone;
         return nullptr;
@@ -982,6 +982,9 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
             const QString target = path + QLatin1Char('/') + file;
             // Images are named after their content. Anything else, such as the
             // linked notes, may differ from what a replaced notebook had there.
+            if (m_waitingAssets.contains(file)) {
+                continue;  // a newer note that couldn't be written there
+            }
             if (!file.startsWith(QLatin1String("assets/images/"))) {
                 save.copy(source, file);
             } else if (!QFile::exists(target) && !BundleSave::copyFile(source, target)) {

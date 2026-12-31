@@ -1912,9 +1912,6 @@ void HighlighterController::finishRegionAppearanceChange(LinkObject* link,
     }
 
     m_services.notify(ViewportEvent::DocumentModified);
-    // Appearance only: the set of annotations is unchanged, so rebuilding the
-    // notes sidebar would collapse its expanded subtrees for nothing.
-    m_host.notifyLinkObjectAppearance(link->id, link->description, link->iconColor);
     m_services.requestRepaint();
 }
 
@@ -2308,13 +2305,7 @@ void HighlighterController::cancelHighlightAdjust()
         }
 
         if (tintReverted) {
-            // A recolour mid-session already pushed the new tint into the
-            // notes sidebar, which has to come back with it. Only the appearance signal fires: the set of annotations is
-            // unchanged, so rebuilding the sidebar would collapse its subtrees
-            // for nothing.
-            m_links.markLinkContainerDirty(link);
-            m_host.notifyLinkObjectAppearance(link->id, link->description,
-                                             link->iconColor);
+            m_links.markLinkContainerDirty(link);  // an unloaded page is shown with the colour that it had
         }
     }
 

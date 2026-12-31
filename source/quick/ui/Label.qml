@@ -7,5 +7,6 @@ Text {
     property int size: Theme.normal
     property int weight: Font.Normal
     color: Theme.text
+    textFormat: Text.PlainText          // names and links come from other people's notebooks, too
     font: { Theme.number; return Theme.font(label.size, label.weight) }
 }

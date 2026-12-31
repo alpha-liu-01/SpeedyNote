@@ -16,6 +16,7 @@ Item {
         visible: launcher.away > 0       // under the launcher, the canvas needn't paint
         used: App.page === "notebook" && App.cover === "" && !root.asked
         wanted: App.page === "notebook" || root.settled
+        stage: root.stage
     }
     Loader {
         id: launcher
@@ -29,8 +30,10 @@ Item {
         sourceComponent: LauncherPage {}
     }
     // What isn't seen at the start is made a little later, so that the first picture comes sooner
-    property bool settled: false
-    Timer { running: true; interval: 600; onTriggered: root.settled = true }
+    // (In whole parts, one after another. Not with `asynchronous`: what measures its entries would do that too soon.)
+    property int stage: 0
+    readonly property bool settled: stage > 0
+    Timer { running: root.stage < 3; repeat: true; interval: root.stage === 0 ? 600 : 60; onTriggered: ++root.stage }
 
     // What the canvas asks for, such as cut and copy
     Menu {

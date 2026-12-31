@@ -914,6 +914,7 @@ private:
             wait([&] { return stage.content()->height() == height; }, 1000);
             Q::pump(50);
         };
+        wait([&] { return Q::Stage::find(stage.app.root(), QLatin1String("textBar")) != nullptr; }, 3000);  // a little after the start
         const QQuickItem* bar = Q::Stage::find(stage.app.root(), QLatin1String("textBar"));
         const auto barBottom = [&] { return bar->mapToScene(QPointF(0, bar->height())).y(); };
         for (const bool fits : {false, true}) {
@@ -3706,6 +3707,7 @@ private:
     {
         Stage stage;
         open(stage, make(QStringLiteral("One"), 1));
+        Q::pump(1200);  // an engine tells a little after the start that it is there, and then the sheet has more rows
         stage.app.run(QStringLiteral("ocr.show_sheet"));
         Q::pump(400);
         shot(stage, "handwriting");

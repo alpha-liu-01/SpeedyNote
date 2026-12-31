@@ -44,7 +44,7 @@ NotebookOptions::NotebookOptions(AppState* app, Ocr* ocr, QObject* parent)
     connect(ocr, &Ocr::changed, this, [this] { tell({"language", "automatic", "textShown", "unsure", "snapped"}); });
     m_canvasRests.setSingleShot(true);
     m_canvasRests.setInterval(kRestMs);
-    connect(&m_canvasRests, &QTimer::timeout, this, [this] { useForAll(nullptr, nullptr); });
+    connect(&m_canvasRests, &QTimer::timeout, this, [this] { useFor(m_canvasRestsIn, nullptr, nullptr); });
 }
 
 Document* NotebookOptions::notebook() const { return m_app->notebook(); }
@@ -153,6 +153,7 @@ bool NotebookOptions::setPaper(const QString& key, const QVariant& value)
     }
     in.markModified();
     if (in.isEdgeless()) {
+        m_canvasRestsIn = m_app->view()->session();  // another one may be in use by then
         m_canvasRests.start();
     }
     return true;
@@ -250,16 +251,24 @@ QString NotebookOptions::languageHint() const { return m_ocr->anyLanguageHint();
 
 void NotebookOptions::useForAll(std::function<void(qreal)> progress, std::function<void()> done)
 {
+    useFor(m_app->view() ? m_app->view()->session() : nullptr, std::move(progress), std::move(done));
+}
+
+void NotebookOptions::useFor(DocumentSession* session, std::function<void(qreal)> progress, std::function<void()> done)
+{
     m_canvasRests.stop();
-    if (!notebook() || m_app->isReadOnly() || !m_app->view()->session()) {
+    if (!session || !session->document() || session->document()->isReadOnly()) {
+        if (done) {
+            done();
+        }
         return;
     }
     stop();
-    const Document& in = *notebook();
+    const Document& in = *session->document();
     m_work = std::make_unique<Work>();
     m_work->change.paper = {in.defaultBackgroundType, in.defaultBackgroundColor, in.defaultGridColor,
                             in.defaultGridSpacing, in.defaultLineSpacing};
-    m_work->session = m_app->view()->session();
+    m_work->session = session;
     m_work->progress = std::move(progress);
     m_work->done = std::move(done);
     next();

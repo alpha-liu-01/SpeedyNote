@@ -39,7 +39,7 @@ public:
         const Test tests[] = {
             {"names", names}, {"moving", moving}, {"PDFs go along", pdfs}, {"copies", copies},
             {"deleted ones", deleted}, {"what is there", finding}, {"new notebooks", fresh}, {"an open one moves", openMoves},
-            {"marks", marks}, {"left by a sync program", leftovers}, {"two thousand", many}, {"stopped at any point", random},
+            {"after trouble", trouble}, {"marks", marks}, {"left by a sync program", leftovers}, {"two thousand", many}, {"stopped at any point", random},
         };
         const SettingsFile settings;
         if (qEnvironmentVariableIsSet("SN_SHARED")) {
@@ -886,6 +886,108 @@ private:
             doc->markPageDirty(doc->pageCount() - 1);
         }
         check(doc->saveBundle(notebook), "drawn");
+    }
+
+    static QString hiddenAt(const QString& path, const char* end)
+    {
+        return QFileInfo(path).path() + QStringLiteral("/.") + QFileInfo(path).fileName() + QLatin1String(end);
+    }
+    static void job(const QString& id, const QString& from, const QString& to, const QString& pdf = {}, const QString& pdfTo = {})
+    {
+        QJsonArray pdfs;
+        if (!pdf.isEmpty()) {
+            pdfs.append(QJsonObject{{QStringLiteral("from"), pdf}, {QStringLiteral("to"), pdfTo}, {QStringLiteral("stays"), false}});
+        }
+        write(DeviceStore::root() + QStringLiteral("/moving/test.json"),
+              QJsonDocument(QJsonObject{{QStringLiteral("copy"), false}, {QStringLiteral("id"), id}, {QStringLiteral("from"), from},
+                                        {QStringLiteral("to"), to}, {QStringLiteral("pdfs"), pdfs}}).toJson());
+    }
+
+    /// What a power cut, a full disk or another program may leave behind
+    static void trouble()
+    {
+        check(!PlaceNames::isSamePath(at(QStringLiteral("no/A.snb")), at(QStringLiteral("no/B.snb"))), "two that are gone are not the same");
+        check(PlaceNames::isSamePath(at(QStringLiteral("no/A.snb")), at(QStringLiteral("no/../no/A.snb"))), "one that is gone is itself");
+
+        // The original is half deleted, but the disk has forgotten the new name of the copy
+        const QString from = at(QStringLiteral("a/Physics.snb")), to = at(QStringLiteral("b/Physics.snb"));
+        const QString id = make(from, QStringLiteral("Physics"));
+        const QSet<QString> strokes = strokesOf(from);
+        QDir().mkpath(at(QStringLiteral("b")));
+        check(BundleSave::copyFolder(from, hiddenAt(to, ".part")) && QDir().rename(from, hiddenAt(from, ".old")), "made");
+        QFile::remove(hiddenAt(from, ".old") + QStringLiteral("/notebook.json"));
+        job(id, from, to);
+        NotebookMover::recover();
+        check(idOf(to) == id && strokesOf(to) == strokes && !QFileInfo::exists(from) && hiddenIn(s_world).isEmpty() && jobs() == 0,
+              "the whole one is kept");
+
+        // The copy isn't whole
+        check(BundleSave::copyFolder(to, hiddenAt(from, ".part")) && QDir().rename(to, hiddenAt(to, ".old")), "made again");
+        QFile::remove(hiddenAt(from, ".part") + QStringLiteral("/notebook.json"));
+        job(id, to, from);
+        NotebookMover::recover();
+        check(idOf(to) == id && strokesOf(to) == strokes && !QFileInfo::exists(from) && hiddenIn(s_world).isEmpty() && jobs() == 0,
+              "then the original is");
+
+        // Neither the new name nor the old one can be had for a moment
+        int step = 0;
+        NotebookMover::testOtherDisk = true;
+        BundleSteps::before = [&](const QString& path) { return !(path == from || (path == to && ++step > 0)); };
+        const NotebookMover::Result result = move(to, from);
+        BundleSteps::before = nullptr;
+        check(!result.ok() && jobs() == 1, "it is written down that it isn't there");
+        NotebookMover::recover();
+        check(idOf(to) == id && strokesOf(to) == strokes && hiddenIn(s_world).isEmpty() && jobs() == 0, "the next start brings it back");
+
+        // A sync program writes into it while it is copied
+        const QString file = to + pageFile(to) + QStringLiteral(".json");
+        bool wrote = false;
+        BundleSteps::before = [&](const QString& path) {
+            if (path == hiddenAt(to, ".old") && !std::exchange(wrote, true)) {
+                write(file, read(file) + "\n");
+            }
+            return true;
+        };
+        check(move(to, from).problem == Problem::Busy && wrote && read(file).endsWith("\n") && !QFileInfo::exists(from), "nothing of that is lost");
+        BundleSteps::before = nullptr;
+        NotebookMover::testOtherDisk = false;
+
+        // Another program had the PDF open, so the old one stayed. The user has written into it since.
+        const QString pdf = at(QStringLiteral("a/S.pdf")), pdfTo = at(QStringLiteral("b/S.pdf"));
+        write(pdf, pdfData(QStringLiteral("with notes")));
+        write(pdfTo, pdfData(QStringLiteral("without")));
+        job(id, from, to, pdf, pdfTo);
+        NotebookMover::recover();
+        check(QFileInfo::exists(pdf) && QFileInfo::exists(pdfTo) && jobs() == 0, "a PDF that was changed isn't deleted");
+        write(pdf, read(pdfTo));
+        job(id, from, to, pdf, pdfTo);
+        NotebookMover::recover();
+        check(!QFileInfo::exists(pdf) && QFileInfo::exists(pdfTo) && jobs() == 0, "one that is the same is");
+        // Or it has another name by now
+        write(pdf, read(pdfTo));
+        job(id, from, at(QStringLiteral("b/Before.snb")), pdf, pdfTo);
+        NotebookMover::recover();
+        check(QFileInfo::exists(pdfTo) && idOf(to) == id && jobs() == 0, "the PDF of a notebook that was renamed since stays");
+
+        // Two deleted ones that share a PDF in the app's own storage
+        const QString own = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/pdfs/shared of the tests.pdf");
+        write(own, pdfData(QStringLiteral("shared")));
+        for (const char* name : {"One", "Two"}) {
+            const QString path = at(QStringLiteral("notes/%1.snb").arg(QLatin1String(name)));
+            make(path, QLatin1String(name), own);
+            check(DeletedNotebooks::put(info(path), {own}).isEmpty(), "deleted");
+            QThread::msleep(20);
+        }
+        const QList<DeletedNotebooks::Entry> list = DeletedNotebooks::list();
+        QFile details(QFileInfo(list.last().book.bundlePath).path() + QStringLiteral("/info.json"));
+        details.open(QIODevice::ReadOnly);
+        QJsonObject json = QJsonDocument::fromJson(details.readAll()).object();
+        details.close();
+        json[QStringLiteral("since")] = QDateTime::currentDateTime().addDays(-31).toString(Qt::ISODate);
+        write(details.fileName(), QJsonDocument(json).toJson());
+        check(DeletedNotebooks::removeExpired(QDateTime::currentDateTime(), {}) == 1 && DeletedNotebooks::list().size() == 1
+                  && QFileInfo::exists(own), "the PDF of the other one stays");
+        check(DeletedNotebooks::removeExpired(QDateTime::currentDateTime().addDays(31), {}) == 1 && !QFileInfo::exists(own), "and goes with it");
     }
 
     static void leftovers()

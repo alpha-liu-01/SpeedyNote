@@ -8,6 +8,7 @@
 
 #include "Settings.h"
 
+#include <QColor>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -254,11 +255,14 @@ void ToolState::migrateEraser()
     Settings::set(kEraserVersion, 3);
 }
 
-/// Whoever had a dark app until now chose the colours for that.
+/// Whoever had a dark app until now chose the colours for that, or for the paper they had chosen.
 void ToolState::lookWhatPensAreFor()
 {
     if (!Settings::has(kPensFor)) {
-        Settings::set(kPensFor, ThemeManager::instance().isDark() ? QStringLiteral("dark") : QStringLiteral("light"));
+        const QColor paper(Settings::get(Option::paperColor));
+        const bool dark = Settings::has(Option::paperColor) && paper.isValid() ? paper.lightnessF() < 0.5
+                                                                               : ThemeManager::instance().isDark();
+        Settings::set(kPensFor, dark ? QStringLiteral("dark") : QStringLiteral("light"));
     }
     m_pensForDark = Settings::get(kPensFor) == QLatin1String("dark");
 }

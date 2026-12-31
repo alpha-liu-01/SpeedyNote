@@ -87,12 +87,10 @@ public:
     virtual void copyAnnotationText() = 0;
     /// Tell the user something did not work (userWarning()).
     virtual void warnUser(const QString& message) = 0;
-    /// Ask the app to open a link slot's markdown note (requestOpenMarkdownNote()).
+    /// Opens a link that came with a notebook or a PDF, if it is of a kind that can do no harm.
+    virtual void openLink(const QString& link) = 0;
+    /// The Markdown note of a link slot is wanted (requestOpenMarkdownNote()).
     virtual void openMarkdownNote(const QString& noteId, const QString& linkObjectId) = 0;
-    /// A link's description or colour changed (linkObjectAppearanceChanged()).
-    virtual void notifyLinkObjectAppearance(const QString& linkObjectId,
-                                            const QString& description,
-                                            const QColor& color) = 0;
 
     // ----- Highlighter (HighlighterController, Task 6.4) -----
     virtual void commitHighlightAdjust() = 0;

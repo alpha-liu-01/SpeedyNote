@@ -1094,7 +1094,7 @@ public:
     /// To write something else than a text box with it. @p end: it is about to be closed.
     CanvasWordEditor* lendWords(std::function<void()> changed, std::function<void()> keep, std::function<void()> end);
     /// A web address, or a place in this notebook
-    void openLink(const QString& link);
+    void openLink(const QString& link) override;
     /// See ViewportCamera::setBeside().
     void setBeside(qreal left, qreal right);
     bool isBesideLeft(int page) const { return m_camera.isBesideLeft(page); }
@@ -1106,7 +1106,12 @@ public:
     /// To the middle of what is selected, for a link in a text of this notebook
     QString linkToSelection() const;
     /// What was typed so far goes to the page, and typing goes on.
-    void keepInlineTextEdit();
+    /// What is still in the hand gets into the notebook: words, and what was moved with the lasso.
+    void settleEdits() { finishEditing(); }
+    /// Puts down what was moved with the lasso.
+    void keepMoved();
+    /// @p settled: with the word that the keyboard is still putting together
+    void keepInlineTextEdit(bool settled = false);
     /// One change of the whole text box that is selected, as one step to undo.
     void changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value);
     
@@ -2047,6 +2052,8 @@ signals:
     void panChanged(QPointF offset);
     /// See watchForScribbles().
     void fingerScribbles();
+    /// A finger is about to use the tool here. Not sent for one that moves the page.
+    void fingerBegins();
     void layersShownChanged();
     /// By leaveHiddenLayers()
     void layerInUseChanged();
@@ -2098,18 +2105,6 @@ signals:
      * slot buttons.
      */
     void linkSlotsChanged();
-
-    /**
-     * @brief Emitted when one LinkObject's description or icon color changes.
-     *
-     * Narrower still: nothing about the set of LinkObjects or their slots has
-     * changed, only how this one presents itself. Lets the notes sidebar patch
-     * the single row in place instead of rebuilding the tree, which would
-     * collapse expanded subtrees and drop focus.
-     */
-    void linkObjectAppearanceChanged(const QString& linkObjectId,
-                                     const QString& description,
-                                     const QColor& color);
 
     /**
      * @brief Emitted when the current tool changes.
@@ -2907,8 +2902,6 @@ private:
     bool enteringAdjustMode() const override;
     void warnUser(const QString& message) override;
     void openMarkdownNote(const QString& noteId, const QString& linkObjectId) override;
-    void notifyLinkObjectAppearance(const QString& linkObjectId, const QString& description,
-                                    const QColor& color) override;
     QString highlightAdjustObjectId() const override;
     void notifyTextSelected(const QString& text) override;
     bool inlineEditorClaimsContextMenu() const override;

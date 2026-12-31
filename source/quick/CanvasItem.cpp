@@ -274,6 +274,13 @@ CanvasItem::CanvasItem(QQuickItem* parent)
     }
 #endif
     m_viewport = std::make_unique<DocumentViewport>(*this, this);
+    // Before the tool gets the finger: this side's tools are the ones in the panel from now on
+    connect(m_viewport.get(), &DocumentViewport::fingerBegins, this, [this] {
+        if (isAside()) {
+            focusCanvas();
+            emit pressed();
+        }
+    });
     setParent(parent);
     setParentItem(parent);  // now, or it would miss that it gets a window
 }

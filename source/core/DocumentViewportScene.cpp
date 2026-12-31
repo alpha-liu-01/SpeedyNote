@@ -241,7 +241,7 @@ bool DocumentViewport::buildMap(CanvasScene& scene, const QRectF& view, qreal zo
     look.mode = darkMode();
     look.paper = lookOfPage(nullptr).turned ? DarkPaper::paper(m_document->defaultBackgroundColor) : m_document->defaultBackgroundColor;
     for (const LayerDefinition& layer : m_document->edgelessLayers()) {
-        look.layers.append(showsLayer(layer));
+        look.layers.append({layer.id, layer.opacity, showsLayer(layer)});
     }
     const bool whole = m_map->show(scene, view, zoom * devicePixelRatioF(), look);
     if (!isMap()) {

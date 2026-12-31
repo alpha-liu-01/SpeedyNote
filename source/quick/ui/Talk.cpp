@@ -52,7 +52,7 @@ void Talk::answer(int button, const QString& text)
     if (m_sheets.empty()) {
         return;
     }
-    if (m_sheets.back().number == m_workSheet && m_sheets.back().values.value(QStringLiteral("stays")).toBool()) {
+    if (m_sheets.back().values.value(QStringLiteral("stays")).toBool()) {
         return;
     }
     const Sheet sheet = std::move(m_sheets.back());
@@ -157,55 +157,94 @@ void Talk::hold(bool on)
 
 // ===== Long work =====
 
-void Talk::beginWork(const QString& text, std::function<void()> stop)
+std::vector<Talk::Work>::iterator Talk::find(int work)
 {
-    m_stop = std::move(stop);
-    m_work = {{QStringLiteral("text"), text}, {QStringLiteral("part"), -1.0}, {QStringLiteral("canStop"), bool(m_stop)}};
-    emit workChanged();
+    return std::find_if(m_works.begin(), m_works.end(), [work](const Work& w) { return w.number == work; });
 }
 
-void Talk::setWork(qreal part, const QString& text)
+std::vector<Talk::Work>::const_iterator Talk::shownWork() const
 {
-    if (m_work.isEmpty()) {
+    const auto inSheet = std::find_if(m_works.cbegin(), m_works.cend(), [](const Work& w) { return w.sheet != 0; });
+    return inSheet != m_works.cend() || m_works.empty() ? inSheet : m_works.cend() - 1;
+}
+
+QVariantMap Talk::work() const
+{
+    const auto shown = shownWork();
+    return shown == m_works.cend() ? QVariantMap() : shown->values;
+}
+
+int Talk::beginWork(const QString& text, std::function<void()> stop)
+{
+    const int number = ++m_number;
+    const bool canStop = bool(stop);
+    m_works.push_back({number, {{QStringLiteral("text"), text}, {QStringLiteral("part"), -1.0}, {QStringLiteral("canStop"), canStop}},
+                       std::move(stop), 0});
+    emit workChanged();
+    return number;
+}
+
+void Talk::setWork(int number, qreal part, const QString& text)
+{
+    const auto work = find(number);
+    if (work == m_works.end()) {
         return;
     }
-    m_work.insert(QStringLiteral("part"), part);
+    work->values.insert(QStringLiteral("part"), part);
     if (!text.isEmpty()) {
-        m_work.insert(QStringLiteral("text"), text);
+        work->values.insert(QStringLiteral("text"), text);
     }
-    emit workChanged();
-}
-
-void Talk::openWork(std::function<void()> stop)
-{
-    m_workSheet = push({{QStringLiteral("name"), QStringLiteral("work")}, {QStringLiteral("stays"), !stop}}, [this, stop](int, const QString&) {
-        if (std::exchange(m_workSheet, 0) != 0) {
-            stop();
-        }
-    });
-}
-
-void Talk::endWork()
-{
-    m_stop = nullptr;
-    if (const int number = std::exchange(m_workSheet, 0)) {
-        const auto sheet = std::find_if(m_sheets.begin(), m_sheets.end(), [number](const Sheet& s) { return s.number == number; });
-        if (sheet != m_sheets.end()) {
-            m_sheets.erase(sheet);
-            emit sheetClosed(number);
-            emit sheetChanged();
-        }
-    }
-    if (!m_work.isEmpty()) {
-        m_work.clear();
+    if (work == shownWork()) {
         emit workChanged();
     }
 }
 
+void Talk::openWork(int number, std::function<void()> stop)
+{
+    const auto work = find(number);
+    if (work == m_works.end()) {
+        return;
+    }
+    const bool stays = !stop;
+    const int sheet = push({{QStringLiteral("name"), QStringLiteral("work")}, {QStringLiteral("stays"), stays}},
+                           [this, number, stop = std::move(stop)](int, const QString&) {
+        if (const auto work = find(number); work != m_works.end() && std::exchange(work->sheet, 0) != 0 && stop) {
+            emit workChanged();
+            stop();
+        }
+    });
+    find(number)->sheet = sheet;
+    emit workChanged();
+}
+
+void Talk::endWork(int number)
+{
+    const auto work = find(number);
+    if (work == m_works.end()) {
+        return;
+    }
+    const int its = work->sheet;
+    m_works.erase(work);
+    if (its != 0) {
+        const auto sheet = std::find_if(m_sheets.begin(), m_sheets.end(), [its](const Sheet& s) { return s.number == its; });
+        if (sheet != m_sheets.end()) {
+            m_sheets.erase(sheet);
+            emit sheetClosed(its);
+            emit sheetChanged();
+        }
+    }
+    emit workChanged();
+}
+
 void Talk::stopWork()
 {
-    if (const auto stop = std::exchange(m_stop, nullptr)) {
-        m_work.insert(QStringLiteral("canStop"), false);  // it ends as soon as it can
+    const auto shown = shownWork();
+    if (shown == m_works.cend()) {
+        return;
+    }
+    const auto work = find(shown->number);
+    if (const auto stop = std::exchange(work->stop, nullptr)) {
+        work->values.insert(QStringLiteral("canStop"), false);  // it ends as soon as it can
         emit workChanged();
         stop();
     }

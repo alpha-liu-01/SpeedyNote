@@ -74,6 +74,24 @@ QString PlaceNames::shown(const QString& name, const QString& bundlePath)
 
 QString PlaceNames::key(const QString& name) { return name.normalized(QString::NormalizationForm_C).toCaseFolded(); }
 
+bool PlaceNames::isSamePath(const QString& one, const QString& other)
+{
+    if (one.isEmpty() || other.isEmpty()) {
+        return one.isEmpty() && other.isEmpty();
+    }
+#ifdef Q_OS_WIN
+    constexpr Qt::CaseSensitivity capitals = Qt::CaseInsensitive;
+#else
+    constexpr Qt::CaseSensitivity capitals = Qt::CaseSensitive;
+#endif
+    const QFileInfo a(one), b(other);
+    if (QDir::cleanPath(a.absoluteFilePath()).compare(QDir::cleanPath(b.absoluteFilePath()), capitals) == 0) {
+        return true;
+    }
+    const QString place = a.canonicalFilePath();  // empty if nothing is there
+    return !place.isEmpty() && place.compare(b.canonicalFilePath(), capitals) == 0;
+}
+
 QString PlaceNames::sortable(const QString& name)
 {
     constexpr qsizetype kDigits = 9;

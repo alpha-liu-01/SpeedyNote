@@ -2935,14 +2935,11 @@ public:
             return fail("deselecting left the annotation");
 
         viewport.selectObject(link, false);
-        QSignalSpy appearanceSpy(
-            &viewport, &DocumentViewport::linkObjectAppearanceChanged);
         viewport.m_links->setSelectedLinkDescription(QStringLiteral("edited"));
         viewport.m_links->setSelectedLinkColor(QColor(200, 30, 40));
         if (link->description != QStringLiteral("edited")
-            || link->iconColor != QColor(200, 30, 40)
-            || appearanceSpy.count() != 2)
-            return fail("viewport link handlers did not apply or notify");
+            || link->iconColor != QColor(200, 30, 40))
+            return fail("viewport link handlers did not apply");
 
         // A multi-line highlight is a single record, so a single Ctrl+Z, and it
         // emits no ink at all.

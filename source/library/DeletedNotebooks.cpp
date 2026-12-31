@@ -164,10 +164,18 @@ int removeExpired(const QDateTime& now, const QList<NotebookInfo>& others)
 {
     int count = 0;
     const QList<Entry> entries = list();
+    // A clock that was set back doesn't delete anything
+    const auto goes = [&now](const Entry& entry) { return entry.since.daysTo(now) >= kDays; };
+    // Those that stay may use the same PDFs
+    QList<NotebookInfo> all = others;
     for (const Entry& entry : entries) {
-        // A clock that was set back doesn't delete anything
-        if (entry.since.daysTo(now) >= kDays) {
-            count += remove(entry.book.bundlePath, entry.book.documentId, others) ? 1 : 0;
+        if (!goes(entry)) {
+            all.append(entry.book);
+        }
+    }
+    for (const Entry& entry : entries) {
+        if (goes(entry)) {
+            count += remove(entry.book.bundlePath, entry.book.documentId, all) ? 1 : 0;
         }
     }
     const QFileInfoList places = QDir(folder()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);

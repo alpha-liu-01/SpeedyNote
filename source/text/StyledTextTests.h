@@ -248,6 +248,60 @@ inline void testMarkdown()
     }
 }
 
+/// What once got lost, or was read as something else, between StyledText and its Markdown
+inline void testAsWritten()
+{
+    // All of the words of a box from before are there, and can be written on
+    for (const char* old : {"vector<int> v = {1, 2};\nmore", "one<br>two", "a <b>bold</b> <i>word", "x < y and y > z", "5 <!-- note",
+                            "[1]: the first source\n[2]: the second", "---\ntitle: x\n---\nwords", "<div>\nwords in it"}) {
+        const Box box(QString::fromUtf8(old));
+        const StyledText read = box.asStyled();
+        const QString shown = box.ensureLayout()->document->toPlainText();
+        QStringList words = QString::fromUtf8(old).split(QRegularExpression(QStringLiteral("[^a-z0-9]+")), Qt::SkipEmptyParts);
+        for (const char* tag : {"b", "i", "br", "div", "title", "x"}) {
+            words.removeAll(QString::fromLatin1(tag));
+        }
+        for (const QString& word : std::as_const(words)) {
+            check(read.isNull() || read.toPlain().contains(word), "nothing is lost when it is written on", QString::fromUtf8(old) + QStringLiteral(": ") + word);
+            if (!QString::fromUtf8(old).startsWith(QLatin1Char('[')) && !QString::fromUtf8(old).startsWith(QLatin1String("---"))) {
+                check(shown.contains(word), "nor is it when it is shown", shown + QStringLiteral(": ") + word);
+            }
+        }
+    }
+    const auto again = [](const StyledText& text) {
+        const Box box(text.toMarkdown());
+        return box.asStyled();
+    };
+    const auto bolds = [](const StyledText& text) {
+        QString all;
+        for (const TextParagraph& p : text.paragraphs()) {
+            for (const TextPiece& piece : p.pieces) {
+                all += piece.bold ? piece.text : QString();
+            }
+        }
+        return all;
+    };
+    const StyledText marks = parsed(R"x([{"pieces": [{"text": "结论：", "bold": true}, {"text": "成立"}]},
+                                        {"pieces": [{"text": "so"}, {"text": "(here)", "bold": true}, {"text": "it is"}]}])x");
+    const StyledText read = again(marks);
+    check(read.toPlain() == marks.toPlain() && bolds(read).contains(QStringLiteral("结论")) && bolds(read).contains(QLatin1String("here")),
+          "bold beside a colon or a bracket", marks.toMarkdown());
+    const StyledText links = parsed(R"x([{"pieces": [{"text": "wiki", "link": "https://a.org/Ring_(algebra)"}, {"text": " (see)"}]}])x");
+    check(again(links).paragraphs()[0].pieces[0].link == QLatin1String("https://a.org/Ring_(algebra)")
+              || again(links).paragraphs()[0].pieces[0].link == QLatin1String("https://a.org/Ring_%28algebra%29"), "brackets in an address", show(again(links)));
+    check(again(links).toPlain() == QLatin1String("wiki (see)"), "and beside it");
+    const StyledText deep = parsed(R"x([{"list": "points", "indent": 2, "pieces": [{"text": "deep"}]}, {"list": "points", "pieces": [{"text": "top"}]},
+                                       {"list": "numbers", "indent": 1, "pieces": [{"text": "one"}]}, {"list": "numbers", "indent": 1, "pieces": [{"text": "two"}]}])x");
+    const StyledText lists = again(deep);
+    bool all = lists.paragraphs().size() == 4;
+    for (const TextParagraph& p : lists.paragraphs()) {
+        all = all && p.list != TextParagraph::List::No;
+    }
+    check(all && lists.toPlain() == deep.toPlain(), "a list that begins further in is one", deep.toMarkdown());
+    const StyledText entity = StyledText::fromPlain(QStringLiteral("AT&amp;T, &lt;b&gt; & co"));
+    check(again(entity).toPlain() == entity.toPlain(), "an & is one", entity.toMarkdown());
+}
+
 inline void testForeign()
 {
     QTextDocument html;
@@ -762,6 +816,7 @@ inline bool runAllTests()
     testBox();
     testOldBoxes();
     testMarkdown();
+    testAsWritten();
     testNotes();
     testForeign();
     testInsert();

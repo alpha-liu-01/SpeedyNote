@@ -81,15 +81,18 @@ public:
 
     // ===== Long work =====
 
-    /// @p stop: null if it can't be stopped
-    void beginWork(const QString& text, std::function<void()> stop = nullptr);
-    void setWork(qreal part, const QString& text = {});
-    void endWork();
+    // Several things may go on at the same time. The one in a sheet is shown, or else the last one.
+
+    /// @p stop: null if it can't be stopped. @return its number, never 0
+    int beginWork(const QString& text, std::function<void()> stop = nullptr);
+    void setWork(int number, qreal part, const QString& text = {});
+    void endWork(int number);
     /// In a sheet, because nothing else may be done meanwhile. It closes with the work.
     /// @p stop: null if it can't be stopped. Then the sheet stays until endWork().
-    void openWork(std::function<void()> stop);
+    void openWork(int number, std::function<void()> stop);
+    /// The one that is shown
     Q_INVOKABLE void stopWork();
-    QVariantMap work() const { return m_work; }
+    QVariantMap work() const;
 
 signals:
     void sheetChanged();
@@ -106,6 +109,14 @@ private:
         Answered answered;
         Check check;
     };
+    struct Work {
+        int number = 0;
+        QVariantMap values;
+        std::function<void()> stop;
+        int sheet = 0;
+    };
+    std::vector<Work>::iterator find(int work);
+    std::vector<Work>::const_iterator shownWork() const;
     int push(const QVariantMap& values, Answered answered, Check check = nullptr);
 
     std::vector<Sheet> m_sheets;  ///< The last one is on top
@@ -115,7 +126,5 @@ private:
     std::function<void()> m_undo;
     std::function<void()> m_tooLate;
     QTimer m_forget;
-    QVariantMap m_work;
-    std::function<void()> m_stop;
-    int m_workSheet = 0;
+    std::vector<Work> m_works;
 };

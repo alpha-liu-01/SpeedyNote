@@ -212,6 +212,7 @@ jobs:
           $cleanupItems = @(
             ".qt",                    # Qt internal cache
             "speedynote_autogen",        # CMake Qt autogen (MOC/UIC/RCC)
+            "qmlcache",                  # QML files made into C++
             "CMakeFiles",             # CMake internal files
             "CMakeCache.txt",         # CMake cache
             "cmake_install.cmake",    # CMake install script
@@ -274,6 +275,14 @@ jobs:
           Write-Host "Installer created successfully!" -ForegroundColor Green
           Get-ChildItem -Path "Output" -Filter "*.exe" | Format-List Name,Length,LastWriteTime
         shell: pwsh
+
+      # For trying it beside an installed SpeedyNote: unpack it and start speedynote.exe
+      - name: Upload folder without installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: speedynote-windows-x86_64
+          path: build
 
       - name: Upload Installer
         uses: actions/upload-artifact@v4
@@ -501,7 +510,7 @@ jobs:
 
           Write-Host "::group::Clean up build artifacts" -ForegroundColor Cyan
           $cleanupItems = @(
-            ".qt", "speedynote_autogen", "CMakeFiles", "CMakeCache.txt",
+            ".qt", "speedynote_autogen", "qmlcache", "CMakeFiles", "CMakeCache.txt",
             "cmake_install.cmake", "Makefile", "compile_commands.json",
             "qrc_*.cpp", "*.o", "*.obj"
           )
@@ -555,6 +564,14 @@ jobs:
           Write-Host "Installer created successfully!" -ForegroundColor Green
           Get-ChildItem -Path "Output" -Filter "*.exe" | Format-List Name,Length,LastWriteTime
         shell: pwsh
+
+      # For trying it beside an installed SpeedyNote: unpack it and start speedynote.exe
+      - name: Upload folder without installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: speedynote-windows-arm64
+          path: build
 
       - name: Upload Installer
         uses: actions/upload-artifact@v4

@@ -149,6 +149,12 @@ void LibraryModel::setText(const QString& text)
     }
 }
 
+/// In a folder that is deleted as soon as "Undo" is gone. A new notebook mustn't go there.
+bool LibraryModel::isGoing(const QString& folder) const
+{
+    return std::any_of(m_hiddenFolders.cbegin(), m_hiddenFolders.cend(), [&](const QString& gone) { return NotesFolders::isInside(folder, gone); });
+}
+
 bool LibraryModel::up(bool byLists)
 {
     if (!m_text.isEmpty()) {
@@ -339,7 +345,7 @@ void LibraryModel::readPlaces()
     bool hereIsThere = here.isEmpty();
     for (qsizetype i = 0; i < folders.size(); ++i) {
         const NotesFolders::Folder& folder = folders[i];
-        if (std::any_of(m_hiddenFolders.cbegin(), m_hiddenFolders.cend(), [&](const QString& gone) { return NotesFolders::isInside(folder.path, gone); })) {
+        if (isGoing(folder.path)) {
             continue;
         }
         const QString key = NotesFolders::key(folder.path);
@@ -395,7 +401,7 @@ void LibraryModel::readPlaces()
     // Somebody has removed or renamed the folder that is shown
     if (!hereIsThere && NotesFolders::instance().isKnown()) {
         QString above = here;
-        while (!above.isEmpty() && !QFileInfo(above).isDir()) {
+        while (!above.isEmpty() && (!QFileInfo(above).isDir() || isGoing(above))) {
             above = parentOf(above);
         }
         const QString root = NotesFolders::rootOf(above);

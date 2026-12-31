@@ -266,7 +266,7 @@ void GpuCanvasRenderer::addLink(const LinkObject& link, const QPointF& origin, q
             bool newRun = true;
             for (const QRectF& r : region.rects) {
                 const qreal size = HighlightRegion::underlineThickness(r);
-                if (r.width() < 0.1 || r.height() < 0.1) {
+                if (r.width() < 0.1 || r.height() < 0.1 || r.width() / (size * HighlightRegion::DOT_SPACING_FACTOR) > HighlightRegion::MOST_DOTS) {
                     continue;
                 }
                 for (qreal x = r.left() + size / 2; x <= r.right() - size / 2;

@@ -782,14 +782,20 @@ bool DocumentManager::aboutToMove(Document* doc)
     return true;
 }
 
-void DocumentManager::moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs)
+bool DocumentManager::moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs)
 {
+    // It would be saved over that one
+    if (const QString there = Document::peekBundleId(to); !there.isEmpty() && there != doc->id) {
+        qWarning() << "DocumentManager: another notebook is at" << to;
+        return false;
+    }
     m_recentPaths.removeAll(documentPath(doc));
     addToRecent(to);
     setPath(doc, to);
     doc->setBundlePath(to);
     doc->pdfsMoved(pdfs);
     emit documentSaved(doc);  // it is somewhere else, for everybody who cares
+    return true;
 }
 
 /// A PDF in Downloads is gone as soon as somebody tidies up there, and sync only takes what is

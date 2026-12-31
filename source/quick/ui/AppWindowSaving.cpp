@@ -65,7 +65,8 @@ void AppWindow::saveNow()
 {
     for (const Open& open : m_open) {
         if (open.canvas) {
-            open.canvas->viewport().keepInlineTextEdit();  // who comes back goes on typing
+            open.canvas->viewport().keepInlineTextEdit(true);  // who comes back goes on typing
+            open.canvas->viewport().keepMoved();
         }
     }
     keepPositions();
@@ -113,6 +114,10 @@ void AppWindow::saveFirst(Document* notebook, Closed then)
 
 void AppWindow::trySaving(Document* notebook, Closed then)
 {
+    if (indexOf(notebook) < 0) {
+        stay();  // closed while this was waiting for the copy for 1.x
+        return;
+    }
     const auto again = [this, notebook, then] { trySaving(notebook, then); };
     if ((m_documents->hasUnsavedChanges(notebook) || m_documents->isOnlyTemporary(notebook))
         && !m_documents->saveInPlace(notebook)) {
@@ -178,6 +183,9 @@ void AppWindow::stay()
         m_quitting = false;
         keepSession();
     }
+    if (const auto instead = std::exchange(m_instead, nullptr)) {
+        instead();
+    }
 }
 
 void AppWindow::closeAll(std::function<void()> then)
@@ -220,7 +228,8 @@ void AppWindow::closeNext(size_t index, std::shared_ptr<QSet<Document*>> lost, s
 
 void AppWindow::quit()
 {
-    if (m_quitting) {
+    // While a question about one notebook is open, or its copy is made, that comes first
+    if (m_quitting || m_asksToClose || m_oldCopy) {
         return;
     }
     keepSession();
@@ -349,13 +358,13 @@ void AppWindow::keepOldCopy(Document* notebook)
     }
     // Nobody may change or save the notebook meanwhile: the sheet and holdSaving() see to that
     m_documents->holdSaving(true);
-    m_talk->beginWork(tr("Keeping a copy of \"%1\" for SpeedyNote 1.x").arg(notebook->displayName()));
-    m_talk->openWork([copy] { copy->progress.cancel = true; });
+    copy->work = m_talk->beginWork(tr("Keeping a copy of \"%1\" for SpeedyNote 1.x").arg(notebook->displayName()));
+    m_talk->openWork(copy->work, [copy] { copy->progress.cancel = true; });
     auto* watcher = new QFutureWatcher<bool>(this);
     auto* look = new QTimer(watcher);
     connect(look, &QTimer::timeout, this, [this, copy] {
         if (const qint64 all = copy->progress.allBytes; all > 0) {
-            m_talk->setWork(qreal(copy->progress.doneBytes) / qreal(all));
+            m_talk->setWork(copy->work, qreal(copy->progress.doneBytes) / qreal(all));
         }
     });
     look->start(100);
@@ -379,7 +388,7 @@ void AppWindow::oldCopyDone(bool done)
 {
     const std::shared_ptr<OldCopy> copy = std::exchange(m_oldCopy, nullptr);
     m_documents->holdSaving(false);
-    m_talk->endWork();
+    m_talk->endWork(copy->work);
     const auto goOn = [copy] {
         for (const auto& then : copy->then) {
             then();

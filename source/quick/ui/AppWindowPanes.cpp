@@ -23,6 +23,7 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
 #include "../../core/ShortcutManager.h"
+#include "../../library/PlaceNames.h"
 
 #include <QFileInfo>
 #include <QQuickItem>
@@ -428,8 +429,10 @@ void AppWindow::moveTab(int index, int side, int before)
         at = insert(std::move(open));
     }
     if (changes || inUse) {
-        m_current = at;
-        show(at);
+        if (inUse) {
+            m_current = at;
+        }
+        show(at);  // also puts down what is being typed in the one before
     } else {
         keepSession();
         emit tabsChanged();
@@ -538,7 +541,7 @@ void AppWindow::dropAt(int index, const QString& edge)
             m_panes[0]->show(nullptr);
             m_open.erase(m_open.begin() + index);
             m_open.insert(m_open.begin(), open);
-            m_current = 0;
+            m_current = m_current == index ? 0 : m_current >= 0 && m_current < index ? m_current + 1 : m_current;
             show(0);
         } else if (!alone) {
             openBeside(index);
@@ -591,9 +594,19 @@ void AppWindow::turnPanes()
 void AppWindow::openNotebookBeside(const QString& path)
 {
     if (tabsOf(1).isEmpty()) {
+        // The one before may be only a name so far
+        const bool any = m_current >= 0 && m_current < int(m_open.size());
         const Document* const before = current() ? current()->notebook : nullptr;
+        if (any && !before && PlaceNames::isSamePath(m_open[size_t(m_current)].path, path)) {
+            show(m_current);
+            if (current()) {
+                openTwice(m_current);
+            }
+            return;
+        }
+        const bool there = QFileInfo::exists(path);
         openNotebook(path);
-        if (current() && before) {
+        if (any && there && current() && m_atNotebook) {
             current()->notebook == before ? openTwice(m_current) : openBeside(m_current);
         }
     } else {

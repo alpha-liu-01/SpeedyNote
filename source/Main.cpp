@@ -21,6 +21,8 @@
 #include "pdf/PdfTileCache.h"
 #ifdef SPEEDYNOTE_QUICK
 #include "library/NotebookMover.h"
+#include "library/NotesFolders.h"
+#include "library/PlaceNames.h"
 #include "quick/ui/AppWindow.h"
 #endif
 #include "platform/PlatformServices.h"
@@ -536,7 +538,10 @@ private:
                     s_openFile(path, true);
                 }
             } else if (fi.isDir() && ext == QLatin1String("snb")) {
-                s_openFile(path, false);
+                // The Inbox is for what comes in: the system may clear it
+                QDir().mkpath(NotesFolders::main());
+                const QString kept = PlaceNames::freePath(NotesFolders::main(), fi.completeBaseName());
+                s_openFile(QDir().rename(path, kept) ? kept : path, false);
             } else if (ext == QLatin1String("pdf")) {
                 const QString permanentPath = copyPdfToPermanentStorage(path);
                 if (!permanentPath.isEmpty()) {
@@ -561,8 +566,8 @@ private:
 // ============================================================================
 // The app
 // ============================================================================
-/// @p file: to open. @return what the app ends with.
-static int runApp(QApplication& app, const QString& file)
+/// @p files: to open. @return what the app ends with.
+static int runApp(QApplication& app, const QStringList& files)
 {
 #if defined(Q_OS_MACOS)
     FileOpenEventFilter fileOpenFilter;
@@ -582,14 +587,14 @@ static int runApp(QApplication& app, const QString& file)
         MacMenuBar::create();
 #endif
         Back::setHandler([&window] { return window.back(); });
-        OneInstance::listen(&window, [&window](const QString& path) {
+        OneInstance::listen(&window, [&window](const QStringList& paths) {
             window.raise();
-            if (!path.isEmpty()) {
+            for (const QString& path : paths) {
                 window.openFile(path);
             }
         });
         window.restoreTabs();
-        if (!file.isEmpty()) {
+        for (const QString& file : files) {
             window.openFile(QFileInfo(file).absoluteFilePath());
         }
         PlatformServices::instance().takeFiles();
@@ -646,6 +651,12 @@ int main(int argc, char* argv[])
             app.setApplicationName("App");
             return Cli::run(app, argc, argv);
         }
+#if defined(Q_OS_LINUX)
+        if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM") && qEnvironmentVariableIsEmpty("DISPLAY")
+            && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+            qputenv("QT_QPA_PLATFORM", "offscreen");  // over SSH, or from a script at night
+        }
+#endif
         QGuiApplication app(argc, argv);
         app.setOrganizationName("SpeedyNote");
         app.setApplicationName("App");
@@ -709,7 +720,9 @@ int main(int argc, char* argv[])
 #endif
 
     // ========== Parse Command Line Arguments ==========
-    QString inputFile;
+    // As Qt has them: on Windows, argv lacks what the language of the system can't write
+    const QStringList args = QCoreApplication::arguments();
+    QStringList inputFiles;
 #ifdef SPEEDYNOTE_BENCH
     QString benchPdf;
     QString benchOut;
@@ -727,11 +740,11 @@ int main(int argc, char* argv[])
     bool runViewportTests = false;
 #endif
 
-    for (int i = 1; i < argc; ++i) {
-        QString arg = QString::fromLocal8Bit(argv[i]);
+    for (int i = 1; i < args.size(); ++i) {
+        const QString& arg = args[i];
 
-        if (arg == "--create-new" && i + 1 < argc) {
-            inputFile = QString::fromLocal8Bit(argv[++i]);
+        if (arg == "--create-new" && i + 1 < args.size()) {
+            inputFiles += args[++i];
         }
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && defined(SPEEDYNOTE_DEBUG)
         else if (arg == "--test-page") {
@@ -740,13 +753,13 @@ int main(int argc, char* argv[])
             testToRun = "document";
         } else if (arg == "--test-bundle-save") {
             testToRun = "bundle-save";
-        } else if (arg == "--test-bundle-save-victim" && i + 2 < argc) {
+        } else if (arg == "--test-bundle-save-victim" && i + 2 < args.size()) {
             const QCoreApplication victim(argc, argv);
-            return BundleSaveTests::runVictim(QString::fromLocal8Bit(argv[i + 1]),
-                                              QString::fromLatin1(argv[i + 2]));
-        } else if (arg == "--test-autosave-victim" && i + 1 < argc) {
+            return BundleSaveTests::runVictim(args[i + 1],
+                                              args[i + 2]);
+        } else if (arg == "--test-autosave-victim" && i + 1 < args.size()) {
             const QCoreApplication victim(argc, argv);
-            return AutoSaveTests::runVictim(QString::fromLocal8Bit(argv[i + 1]));
+            return AutoSaveTests::runVictim(args[i + 1]);
         } else if (arg == "--test-future-notebook") {
             testToRun = "future-notebook";
         } else if (arg == "--test-notebook-format") {
@@ -837,9 +850,9 @@ int main(int argc, char* argv[])
             testToRun = "pdfsearch";
         } else if (arg == "--test-pdf-tiles") {
             testToRun = "pdf-tiles";
-        } else if (arg == "--pdf-corpus" && i + 1 < argc) {
+        } else if (arg == "--pdf-corpus" && i + 1 < args.size()) {
             // Directory of real-world PDFs for --test-pdf-tiles (never committed).
-            qputenv("SPEEDYNOTE_TEST_PDF_DIR", QByteArray(argv[++i]));
+            qputenv("SPEEDYNOTE_TEST_PDF_DIR", QFile::encodeName(args[++i]));
         } else if (arg == "--test-random-edits") {
             testToRun = QStringLiteral("random-edits");
         } else if (arg == "--test-notes-folder") {
@@ -855,9 +868,9 @@ int main(int argc, char* argv[])
         } else if (arg == "--test-input-recordings") {
             testToRun = QStringLiteral("input-recordings");
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        } else if (arg == "--play-input" && i + 1 < argc) {
-            const QString recordings = QString::fromLocal8Bit(argv[++i]);
-            const bool accept = i + 1 < argc && qstrcmp(argv[i + 1], "--accept") == 0;
+        } else if (arg == "--play-input" && i + 1 < args.size()) {
+            const QString recordings = args[++i];
+            const bool accept = i + 1 < args.size() && args[i + 1] == QLatin1String("--accept");
             return InputPlayer::run(recordings, accept);
 #endif
         } else if (arg == "--test-ocr-raster") {
@@ -871,28 +884,28 @@ int main(int argc, char* argv[])
         }
 #endif
 #ifdef SPEEDYNOTE_BENCH
-        else if (arg == "--bench-pdf" && i + 1 < argc) {
-            benchPdf = QString::fromLocal8Bit(argv[++i]);
-        } else if (arg == "--bench-out" && i + 1 < argc) {
-            benchOut = QString::fromLocal8Bit(argv[++i]);
-        } else if (arg == "--bench-label" && i + 1 < argc) {
-            benchLabel = QString::fromLocal8Bit(argv[++i]);
-        } else if (arg == "--bench-soak" && i + 1 < argc) {
-            benchSoakSeconds = QString::fromLocal8Bit(argv[++i]).toInt();
+        else if (arg == "--bench-pdf" && i + 1 < args.size()) {
+            benchPdf = args[++i];
+        } else if (arg == "--bench-out" && i + 1 < args.size()) {
+            benchOut = args[++i];
+        } else if (arg == "--bench-label" && i + 1 < args.size()) {
+            benchLabel = args[++i];
+        } else if (arg == "--bench-soak" && i + 1 < args.size()) {
+            benchSoakSeconds = args[++i].toInt();
         } else if (arg == "--bench-scaling") {
             benchScaling = true;
         } else if (arg == "--bench-autosave") {
             benchAutoSave = true;
         } else if (arg == "--bench-live") {
             benchLive = true;
-        } else if (arg == "--bench-pan" && i + 1 < argc) {
-            benchPan = QString::fromLocal8Bit(argv[++i]);
+        } else if (arg == "--bench-pan" && i + 1 < args.size()) {
+            benchPan = args[++i];
         } else if (arg == "--bench-ink") {
             benchInk = true;
         }
 #endif
-        else if (!arg.startsWith("--") && inputFile.isEmpty()) {
-            inputFile = arg;
+        else if (!arg.startsWith("--") && !arg.isEmpty()) {
+            inputFiles += arg;
         }
     }
 
@@ -951,10 +964,13 @@ int main(int argc, char* argv[])
     // ========== Single Instance Check ==========
     if (OneInstance::isRunning()) {
         // The other one may have been started in another folder
-        OneInstance::send(inputFile.isEmpty() ? QString() : QFileInfo(inputFile).absoluteFilePath());
+        for (QString& file : inputFiles) {
+            file = QFileInfo(file).absoluteFilePath();
+        }
+        OneInstance::send(inputFiles);
         return 0;
     }
-    const int exitCode = runApp(app, inputFile);
+    const int exitCode = runApp(app, inputFiles);
     OneInstance::leave();
     return exitCode;
 #else

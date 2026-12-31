@@ -20,6 +20,8 @@
 #include "../../core/Page.h"
 #include "../../layers/VectorLayer.h"
 
+#include <QHash>
+#include <QSet>
 
 #include <algorithm>
 #include <cmath>
@@ -216,6 +218,38 @@ void LassoController::deactivate(ToolType from, ToolType to)
     if (from == ToolType::Lasso && to != ToolType::Lasso) {
         putDown();
     }
+}
+
+bool LassoController::isSelectionThere() const
+{
+    if (!m_lassoSelection.isValid() || !document()) {
+        return false;
+    }
+    const auto idsOf = [this](const Page* page) {
+        QSet<QString> ids;
+        if (const VectorLayer* layer = page ? page->layer(m_lassoSelection.sourceLayerIndex) : nullptr) {
+            for (const VectorStroke& stroke : layer->strokes()) {
+                ids.insert(stroke.id);
+            }
+        }
+        return ids;
+    };
+    if (!document()->isEdgeless()) {
+        const int page = m_lassoSelection.sourcePageIndex;
+        const QSet<QString> there = idsOf(document()->isPageLoaded(page) ? document()->page(page) : nullptr);
+        return std::all_of(m_lassoSelection.selectedStrokes.cbegin(), m_lassoSelection.selectedStrokes.cend(),
+                           [&](const VectorStroke& stroke) { return there.contains(stroke.id); });
+    }
+    QHash<Document::TileCoord, QSet<QString>> there;
+    return std::all_of(m_lassoSelection.pieces.cbegin(), m_lassoSelection.pieces.cend(), [&](const StrokeTiles::StrokePiece& piece) {
+        if (!document()->isTileLoaded(piece.tile)) {
+            return document()->tileExistsOnDisk(piece.tile);  // then nothing was undone there
+        }
+        if (!there.contains(piece.tile)) {
+            there.insert(piece.tile, idsOf(document()->getTile(piece.tile.first, piece.tile.second)));
+        }
+        return there.value(piece.tile).contains(piece.stroke.id);
+    });
 }
 
 void LassoController::putDown()
@@ -1152,7 +1186,8 @@ void LassoController::startSelectionTransform(HandleHit handle, const QPointF& v
     // P5: Capture background snapshot for fast transform rendering
     // Only capture if we don't already have a valid snapshot
     // (consecutive transforms reuse the existing snapshot)
-    if (m_selectionBackgroundSnapshot.isNull()) {
+    if (m_selectionBackgroundSnapshot.isNull() || m_snapshotPan != camera().pan()
+        || !qFuzzyCompare(m_snapshotZoom, camera().zoom())) {
         captureSelectionBackground();
     }
     
@@ -1648,6 +1683,8 @@ void LassoController::captureSelectionBackground()
     // Capture the viewport (this triggers a paint without selection)
     m_selectionBackgroundSnapshot = m_services.grabViewport();
     m_backgroundSnapshotDpr = m_selectionBackgroundSnapshot.devicePixelRatio();
+    m_snapshotPan = camera().pan();
+    m_snapshotZoom = camera().zoom();
     
     // Re-enable selection rendering
     m_skipSelectionRendering = false;

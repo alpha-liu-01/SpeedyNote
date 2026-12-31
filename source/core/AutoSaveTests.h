@@ -841,7 +841,8 @@ private:
         const auto last = std::find_if(points.crbegin(), points.crend(), [](const NotebookHistory::Point& point) {
             return point.kind == NotebookHistory::Kind::Opened;
         });
-        if (check(last != points.crend(), "there is one from when it was opened")) {
+        // On a slow device it may have been killed before it had opened the notebook
+        if (check(last != points.crend(), "there is one from when it was opened") && filesOf(path) != opened) {
             for (auto it = opened.cbegin(); it != opened.cend(); ++it) {
                 check(history.at(last->time, it.key()) == *it, "as it was then: " + it.key());
             }

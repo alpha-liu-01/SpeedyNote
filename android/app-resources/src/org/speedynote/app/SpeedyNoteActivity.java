@@ -120,6 +120,18 @@ public class SpeedyNoteActivity extends QtActivity {
         }
     }
     
+    /**
+     * What was picked, though SpeedyNote was ended meanwhile (the system does so when it needs the
+     * memory) and nobody knows any more what it was for: then it is opened.
+     */
+    static void keepPicked(Uri uri) {
+        if (uri != null) {
+            synchronized (sGiven) {
+                sGiven.add(uri);
+            }
+        }
+    }
+    
     public static boolean isGivenFile() {
         synchronized (sGiven) {
             return !sGiven.isEmpty();

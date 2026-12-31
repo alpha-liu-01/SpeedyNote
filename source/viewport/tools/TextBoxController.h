@@ -43,6 +43,7 @@ public:
         bool plain = false;     ///< It shows the Markdown itself
         bool turned = false;  ///< PaperLook of the page when it was opened
         bool touched = false;
+        bool kept = false;      ///< keepInlineTextEdit() has changed the page
 
         void clear() {
             document = nullptr;
@@ -53,7 +54,7 @@ public:
             lastAcceptedState = TextBoxState();
             active = false;
             newBox = false;
-            plain = touched = false;
+            plain = touched = kept = false;
         }
     };
 
@@ -131,7 +132,8 @@ public:
     void openLink(const QString& link);
 
     /// What was typed so far goes to the page, and typing goes on. For saving.
-    void keepInlineTextEdit();
+    /// @p settled: with the word that the keyboard is still putting together
+    void keepInlineTextEdit(bool settled = false);
 
     /// Ticks the box in a list that is at @p docPoint, or follows the link there.
     /// @return false if there is neither.
@@ -176,6 +178,7 @@ private:
     StyledText typedWords() const;
     void handleWordsChanged();
     void takeWords(TextBoxObject* textBox);
+    void markKept();
     CanvasWordEditor::Place wordsPlace(const TextBoxObject* textBox) const;
     QPointF containerOrigin() const;
     CanvasWordEditor* words();

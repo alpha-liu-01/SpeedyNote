@@ -10,8 +10,8 @@ Item {
     readonly property string type: from === "book/" ? "book/type" : "background/type"
     function now(key) { turn; return Options.value(key) }
     readonly property var size: String(now(from + "size")).split("x").map(Number)
-    readonly property int kind: now(type)
-    readonly property color line: now(from + "lines")
+    readonly property int kind: now(type) || 0             // undefined while the row goes
+    readonly property color line: now(from + "lines") || "transparent"
     readonly property real part: 200 / 1632                   // so that all sizes fit, and can be compared
     readonly property real gap: Number(now(from + "spacing")) * part
     implicitHeight: 216; height: 216

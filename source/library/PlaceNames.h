@@ -37,6 +37,10 @@ QString existing(const QString& folder, const QString& fileName);
 QString freePath(const QString& folder, const QString& name, const QString& suffix = QStringLiteral(".snb"),
                  const QStringList& taken = {});
 
+/// Whether both paths lead to the same thing. QFileInfo says so of any two that lead nowhere,
+/// such as those of two notebooks in a folder that was just renamed.
+bool isSamePath(const QString& one, const QString& other);
+
 /// What sync programs and others keep for themselves, like ".stversions": not for the user, and
 /// Windows alone doesn't take it for hidden.
 bool isHidden(const QString& name);

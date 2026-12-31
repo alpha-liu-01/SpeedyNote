@@ -178,6 +178,9 @@ void Actions::pressed(const QString& id)
     if (editText(id)) {
         return;
     }
+    if (m_paused) {
+        return;  // from the menu bar of macOS, whose keys don't come through eventFilter()
+    }
     if (const Action* action = find(id); action && action->notWhileTyping && isTyping()) {
         return;
     }

@@ -195,12 +195,12 @@ void PdfsModel::locateInFolder()
         }
     }
     Shelf::chooseFolder(this, tr("Where are the PDFs?"), QDir::homePath(), [this, session = now->sessionId(), wanted](const QString& folder) {
-        m_talk->beginWork(tr("Looking for the PDFs"));
+        const int work = m_talk->beginWork(tr("Looking for the PDFs"));
         using Found = QHash<QString, QString>;
         auto* watcher = new QFutureWatcher<Found>(this);
-        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, session] {
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, session, work] {
             watcher->deleteLater();
-            m_talk->endWork();
+            m_talk->endWork(work);
             Document* same = notebook(session);
             const Found found = watcher->result();
             int done = 0;

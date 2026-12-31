@@ -20,7 +20,7 @@ Column {
                 width: sheet.width / sheet.tools.length; height: 56 + name.height + 8
                 function go() { Tools.pick(modelData[0]); if (modelData[0] !== "highlighter") { App.panel = ""; if (Talk.sheet.name === "insert") Talk.close() } }
                 Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 52; height: 52; radius: Theme.tileRadius; color: tile.on ? Theme.chosen : Theme.sunken; Icon { anchors.centerIn: parent; name: tile.modelData[0]; filled: tile.on; color: tile.on ? Theme.chosenInk : Theme.text } }
-                Label { id: name; y: 57; width: parent.width - 4; anchors.horizontalCenter: parent.horizontalCenter; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; text: tile.modelData[1]; size: 12 }
+                Label { id: name; y: 57; width: parent.width - 2; anchors.horizontalCenter: parent.horizontalCenter; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; text: tile.modelData[1]; size: sheet.width < 300 ? 11 : 12 }
                 Reach { says: tile.modelData[1]; on: tile.on; onPressed: tile.go() }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: tile.go() }
             }

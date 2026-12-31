@@ -23,10 +23,11 @@ HeadingsModel::HeadingsModel(AppState* app, PagesModel* pages, QObject* parent)
     m_app->follow(&DocumentViewport::currentPageChanged, this, [this] { findNow(); });
 }
 
-void HeadingsModel::setShown(bool shown)
+void HeadingsModel::show(bool on)
 {
-    if (m_shown != shown) {
-        m_shown = shown;
+    const bool before = isShown();
+    m_shown = qMax(0, m_shown + (on ? 1 : -1));
+    if (before != isShown()) {
         update();
         emit changed();
     }
@@ -48,6 +49,8 @@ void HeadingsModel::forget()
 {
     m_read = false;
     m_items.clear();
+    m_at.clear();
+    m_lines.set({});
     update();
 }
 
@@ -96,7 +99,7 @@ int HeadingsModel::pageOf(const Item& item) const
 
 void HeadingsModel::update()
 {
-    if (!m_shown) {
+    if (!isShown()) {
         return;
     }
     const bool before = any();
@@ -137,7 +140,7 @@ void HeadingsModel::update()
 void HeadingsModel::findNow()
 {
     int now = -1;
-    if (const Document* notebook = m_shown && m_app->isPaged() ? m_app->notebook() : nullptr; notebook && !m_items.isEmpty()) {
+    if (const Document* notebook = isShown() && m_app->isPaged() ? m_app->notebook() : nullptr; notebook && !m_items.isEmpty()) {
         QString source;
         int page = -1;
         if (!notebook->pdfBindingWithoutLoading(m_app->page(), source, page)) {

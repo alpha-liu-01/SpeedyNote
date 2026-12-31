@@ -2361,6 +2361,9 @@ bool Document::takeAsset(const QString& file, const QString& source,
     if (QFile::exists(m_bundlePath + QLatin1Char('/') + file)) {
         return true;
     }
+    if (!QFileInfo::exists(m_bundlePath)) {
+        return false;  // it was moved
+    }
     if (data) {
         return writeBundleFile(file, *data);
     }
@@ -3812,8 +3815,27 @@ bool Document::loadTileFromDisk(TileCoord coord) const
     return !m_bundlePath.isEmpty() && adoptTile(coord, ContainerFile::read(tileRequest(coord)));
 }
 
-std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
+std::function<std::unique_ptr<Page>(ContainerFile&& file, const QString& bundlePath)> Document::tileMaker() const
 {
+    // A notebook without a folder and without tiles, which nobody changes
+    const auto like = std::make_shared<Document>();
+    like->mode = mode;
+    like->defaultBackgroundType = defaultBackgroundType;
+    like->defaultBackgroundColor = defaultBackgroundColor;
+    like->defaultGridColor = defaultGridColor;
+    like->defaultGridSpacing = defaultGridSpacing;
+    like->defaultLineSpacing = defaultLineSpacing;
+    like->m_edgelessLayers = m_edgelessLayers;
+    like->m_goneLayers = m_goneLayers;
+    like->m_oldLayerOrder = m_oldLayerOrder;
+    return [like](ContainerFile&& file, const QString& bundlePath) {
+        return std::as_const(*like).tileFromFile(std::move(file), bundlePath);
+    };
+}
+
+std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file, const QString& given) const
+{
+    const QString& bundlePath = given.isEmpty() ? m_bundlePath : given;
     const QJsonObject& obj = file.json;
     
     // Phase 5.6.4: For edgeless mode, reconstruct layers from manifest
@@ -3898,7 +3920,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
             
             // Phase O2 (BF.3): Load image objects from assets folder.
             // InsertedObject::fromJson() only sets imagePath; it does NOT load the pixmap.
-            tile->loadImages(m_bundlePath, file.images);
+            tile->loadImages(bundlePath, file.images);
         }
         
         tile->revision = Revision::read(obj);
@@ -3917,7 +3939,7 @@ std::unique_ptr<Page> Document::tileFromFile(ContainerFile&& file) const
         
         // Phase O2 (BF.3): Load image objects from assets folder.
         // Page::fromJson() only sets imagePath; it does NOT load the actual pixmap.
-        tile->loadImages(m_bundlePath, file.images);
+        tile->loadImages(bundlePath, file.images);
         
         applyOcrSidecar(tile.get(), file.ocr);
         return tile;
@@ -4162,7 +4184,7 @@ bool Document::enqueueImageAssetWrite(ImageObject* imageObject, const QImage& so
     m_unusedImages = true;  // until something that uses it is saved
 
     const QString assetsDir = m_bundlePath + "/assets/images";
-    if (!QDir().mkpath(assetsDir)) {
+    if (!QFileInfo::exists(m_bundlePath) || !QDir().mkpath(assetsDir)) {
         return false;
     }
     const QString fullPath = assetsDir + "/" + imageObject->imagePath;
@@ -4235,7 +4257,8 @@ int Document::saveUnsavedImages(const QString& bundlePath)
     bool hadFailure = false;
     
     for (auto it = m_waitingAssets.begin(); it != m_waitingAssets.end();) {
-        const bool written = QFile::exists(bundlePath + QLatin1Char('/') + it.key())
+        // Images are named after what is in them, notes are not
+        const bool written = (!it.key().startsWith(QLatin1String("assets/notes/")) && QFile::exists(bundlePath + QLatin1Char('/') + it.key()))
             || writeBundleFile(it.key(), it.value());
         hadFailure = hadFailure || !written;
         it = written ? m_waitingAssets.erase(it) : std::next(it);
@@ -4399,7 +4422,9 @@ QString Document::notesPath() const
     }
     
     QString notes = assets + "/notes";
-    QDir().mkpath(notes);
+    if (QFileInfo::exists(m_bundlePath)) {  // else it was moved, and half a notebook would be there again
+        QDir().mkpath(notes);
+    }
     return notes;
 }
 
@@ -4459,12 +4484,17 @@ bool Document::saveNote(const MarkdownNote& note)
         m_waitingAssets.insert(file, next.toData());
         return true;
     }
-    if (notesPath().isEmpty()) {
-        return false;
-    }
+    notesPath();  // makes the folder
     bool saved = false;
-    changeNote(note.id, [&](const QString& path) { saved = next.saveToFile(path); });
-    return saved;
+    if (QFileInfo::exists(m_bundlePath)) {
+        changeNote(note.id, [&](const QString& path) { saved = next.saveToFile(path); });
+    }
+    if (!saved) {
+        // The disk is full or gone. Like what is written on pages, it is kept and tried again.
+        m_waitingAssets.insert(file, next.toData());
+        markModified();
+    }
+    return true;
 }
 
 bool Document::deleteNoteFile(const QString& noteId)

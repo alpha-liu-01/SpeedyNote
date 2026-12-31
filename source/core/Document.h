@@ -510,6 +510,9 @@ public:
     QVector<TileCoord> tilesReachingInto(const QRectF& docRect) const;
     /// How far the objects of that tile reach into others
     TileReach::Span tileReach(TileCoord coord) const;
+    /// Makes tiles from their files as this notebook would now, with its paper and its layers.
+    /// Several threads may use it at the same time, while the notebook goes on being changed.
+    std::function<std::unique_ptr<Page>(ContainerFile&& file, const QString& bundlePath)> tileMaker() const;
     /// Another number whenever a tile came or went for good, not when one is loaded or let go.
     quint64 tileSetVersion() const { return m_tileSetVersion; }
     /// All tiles together, with what sticks out of them. Empty: there are none.
@@ -2373,7 +2376,8 @@ private:
     /// Second half of loading (see ContainerFile): puts the container in memory.
     bool adoptPage(int index, ContainerFile&& file) const;
     bool adoptTile(TileCoord coord, ContainerFile&& file) const;
-    std::unique_ptr<Page> tileFromFile(ContainerFile&& file) const;
+    /// @p bundlePath: where its pictures are, if not in this notebook's folder
+    std::unique_ptr<Page> tileFromFile(ContainerFile&& file, const QString& bundlePath = {}) const;
 
     // ===== Saving (DocumentSave.cpp) =====
     struct MainFile;

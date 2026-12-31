@@ -6,6 +6,7 @@ Item {
     id: page
     property bool used: true            // nothing else is in front
     property bool wanted: true          // or it will be soon
+    property int stage: 3               // since the start: what isn't seen at once comes a little later
     readonly property bool tabbed: Form.layout === "tray"
     readonly property int bar: 50 + Form.insetTop
     readonly property int sideWidth: 320 + (Form.side === "left" ? Form.insetLeft : Form.insetRight)
@@ -100,7 +101,13 @@ Item {
             LayerList { id: list; x: 14; y: 8; width: parent.width - 28; closes: true; most: page.height - layers.y - 110 - Form.insetBottom; onClosed: App.layersOpen = false }
         }
     }
-    SelectionMenu { anchors.fill: parent; enabled: page.used; leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
+    Loader {
+        property bool was: false
+        active: page.stage > 1 || App.selected.kind !== undefined || was
+        onLoaded: was = true
+        anchors.fill: parent; enabled: page.used
+        sourceComponent: SelectionMenu { leftLimit: page.leftLimit; rightLimit: page.rightLimit; topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop }
+    }
     Loader {
         id: annotation
         readonly property real topLimit: page.tabbed ? page.bar + 12 : 66 + Form.insetTop
@@ -122,7 +129,13 @@ Item {
         Label { id: asks; x: 18; anchors.verticalCenter: parent.verticalCenter; width: parent.width - stop.width - 30; wrapMode: Text.Wrap; text: App.cards.wanted }
         IconButton { id: stop; objectName: "stopWanted"; label: qsTr("Cancel"); tint: Theme.accentText; anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter } onClicked: App.cards.stopWaiting() }
     }
-    TextBar { anchors.fill: parent; enabled: page.used; card: annotation.item ? annotation.item.box : Qt.rect(0, 0, 0, 0); leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
+    Loader {
+        property bool was: false
+        active: page.stage > 2 || Words.on || was
+        onLoaded: was = true
+        anchors.fill: parent; enabled: page.used
+        sourceComponent: TextBar { card: annotation.item ? annotation.item.box : Qt.rect(0, 0, 0, 0); leftLimit: page.leftLimit + Form.insetLeft; rightLimit: page.rightLimit + Form.insetRight; topLimit: page.tabbed ? page.bar + App.covered : 66 + Form.insetTop }
+    }
     Surface {                           // what the user should know
         id: notice
         objectName: "notice"

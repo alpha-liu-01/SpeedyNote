@@ -22,6 +22,7 @@ Changed, as a formula can come from somebody else's notebook:
   in `indexed_arr.h`, `&` and `\multicolumn` within a group (`parser.cpp`, `macro_impl.h`), tables whose
   `\multicolumn`, `\multirow`, `\hdotsfor` or `\hline` go beyond them, and small matrices (`atom_matrix.cpp`), sizes that
   are no number (`render.cpp`).
+- A matrix that isn't finished gives back its memory (`macro_impl.h`). While one types, that is after each key.
 - `Formula(Strict, latex)` says when something can't be read, also a `{` without its end or a missing argument.
 - `\color` colours the rest of its group, as in LaTeX, not only the next sign (`macro_impl.h`).
 - `SymbolAtom::get()` gives a copy, and `Formula::_forget_()` drops the ready-made formulas: some commands change the

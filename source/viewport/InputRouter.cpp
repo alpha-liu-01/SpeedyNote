@@ -1307,6 +1307,7 @@ bool InputRouter::fingerWrites(const FingersDown& now, bool palm)
         }
         m_fingerWaits = false;
         m_fingerDraws = m_fingerWrites = true;
+        emit m_host.fingerBegins();
         m_host.dismissEditorsForCanvasPress();
         toTool(fromFinger(PointerEvent::Press));
         if (!m_fingerDraws) {
@@ -1354,6 +1355,7 @@ bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
         }
         // From where it landed, so that it stays under the finger
         m_fingerDraws = m_fingerGrabs = true;
+        emit m_host.fingerBegins();
         m_host.dismissEditorsForCanvasPress();
         toTool(fromFinger(PointerEvent::Press));
     }
@@ -1398,6 +1400,7 @@ bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
     }
     m_fingerDraws = true;
     m_fingerPos = now.fingers[0].pos;
+    emit m_host.fingerBegins();
     m_host.dismissEditorsForCanvasPress();
     toTool(fromFinger(PointerEvent::Press));
     return true;

@@ -34,7 +34,7 @@ public:
             {"everyAction", everyAction}, {"letters", letters}, {"twoTabs", twoTabs}, {"fullScreen", fullScreen},
             {"asked", asked}, {"goingBack", goingBack}, {"unsaved", unsaved}, {"elsewhere", elsewhere},
             {"untouched", untouched}, {"applied", applied}, {"deletedPage", deletedPage}, {"readText", readText},
-            {"marks", marks}, {"keptLayers", keptLayers},
+            {"marks", marks}, {"keptLayers", keptLayers}, {"trouble", trouble},
         };
         const QStringList only = qEnvironmentVariable("SN_TEST_PART").split(QLatin1Char('+'), Qt::SkipEmptyParts);
         for (const auto& test : tests) {
@@ -192,6 +192,69 @@ private:
         check(Settings::get(Option::lastOpenFolder) == QLatin1String("/where/it/was"), "and where it was");
         stage.app.openPdf();
         check(system.asked.last() == QDir::homePath() || system.asked.last() == QLatin1String("/where/it/was"), "to begin there");
+    }
+
+    /// What the review of beta1 found
+    static void trouble()
+    {
+        System system;
+        Stage stage;
+        // A PDF nobody has written on is open already
+        const QString pdf = N::makePdf(QStringLiteral("Paper"), 2);
+        stage.app.openNotebook(pdf);
+        Q::pump(300);
+        stage.app.openNotebook(pdf);
+        Q::pump(300);
+        check(stage.app.tabs().size() == 1, "opened again, it is only shown");
+
+        // Pasted with the text tool, and closed: no tool to go back to is left
+        QuickTools* tools = Shell::tools(stage);
+        N::open(stage, N::make(QStringLiteral("One"), 1));
+        tools->pick(QStringLiteral("pen"));
+        stage.write({500, 400}, {600, 430});
+        stage.app.run(QStringLiteral("edit.select_all"));
+        Q::pump(100);
+        stage.app.run(QStringLiteral("edit.copy"));
+        stage.app.clearSelection();
+        tools->pick(QStringLiteral("text"));
+        stage.app.run(QStringLiteral("edit.paste"));
+        Q::pump(200);
+        while (!stage.app.tabs().isEmpty()) {
+            stage.app.closeTab(0);
+            Q::pump(300);
+        }
+        check(!tools->tool().isEmpty(), "there is always a tool");
+
+        // "Undo" in a message means what the message says
+        N::open(stage, N::make(QStringLiteral("Two"), 1));
+        LayersModel& layers = N::part<LayersModel>(stage);
+        stage.app.run(QStringLiteral("view.layers"));
+        Q::pump(200);
+        stage.click("layerNew");
+        tools->pick(QStringLiteral("pen"));
+        stage.write({700, 400}, {800, 430});
+        stage.app.run(QStringLiteral("edit.select_all"));
+        Q::pump(100);
+        layers.takeSelection(1);
+        stage.app.clearSelection();
+        Q::pump(100);
+        check(!stage.app.talk().told().isEmpty(), "it says where it is now");
+        tools->pick(QStringLiteral("pen"));
+        stage.write({700, 500}, {800, 530});
+        const auto had = Q::strokes(*stage.notebook());
+        stage.app.talk().undo();
+        Q::pump(100);
+        check(Q::strokes(*stage.notebook()) == had, "and doesn't take back what was written since");
+
+        // The list of headings may be there twice for a moment
+        HeadingsModel& headings = N::part<HeadingsModel>(stage);
+        headings.show(true);
+        headings.show(true);
+        headings.show(false);
+        check(headings.isShown(), "one of two that show it went");
+        headings.show(false);
+        check(!headings.isShown(), "both");
+        check(stage.notebook() != nullptr, "still open");
     }
 
     /// Android's Back, one step each

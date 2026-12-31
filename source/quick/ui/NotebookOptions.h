@@ -73,9 +73,11 @@ private:
     bool setHandwriting(const QString& key, const QVariant& value);
     void tell(std::initializer_list<const char*> keys);
     void next();
+    void useFor(DocumentSession* session, std::function<void(qreal)> progress, std::function<void()> done);
 
     AppState* m_app;
     Ocr* m_ocr;
     std::unique_ptr<Work> m_work;
     QTimer m_canvasRests;
+    QPointer<DocumentSession> m_canvasRestsIn;
 };

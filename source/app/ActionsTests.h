@@ -533,6 +533,10 @@ private:
         check(root.value(QLatin1String("version")).toInt() == 1
                   && root.value(QLatin1String("overrides")).toObject().size() == 2, "1.x finds its keys, and no others");
 
+        // view.right_sidebar was one of 1.6.3
+        write(R"({"version": 1, "overrides": {"view.right_sidebar": "Ctrl+Z"}})");
+        check(keys.shortcutForAction(QStringLiteral("edit.undo")) == QLatin1String("Ctrl+Z"), "what is no longer there takes no key away");
+
         write(R"({"version": 1, "how": {"tool.pen": "dance", "no.such": "hold"}, "mouse": {"no.such": "Back"}})");
         check(keys.how(QStringLiteral("tool.pen")) == How::Press && !keys.hasAction(QStringLiteral("no.such")), "nonsense");
     }

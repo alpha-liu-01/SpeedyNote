@@ -2,10 +2,12 @@
 #include "../core/DarkPaper.h"
 #include "../core/UnknownFields.h"
 #include "../core/DarkModeUtils.h"
+#include "../text/QuietDocument.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QFontInfo>
 #include <QFontMetricsF>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCharFormat>
@@ -86,6 +88,52 @@ bool blankLineCarriesStructure(const QString& line)
         }
     }
     return false;
+}
+
+/// A tag of HTML, or a comment. Not an address in <>, nor what StyledText has escaped.
+const QRegularExpression& htmlTag()
+{
+    static const QRegularExpression tag(QStringLiteral(R"((?<!\\)(?:\\\\)*<(?:([/]?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)|[!?]))"),
+                                        QRegularExpression::MultilineOption);
+    return tag;
+}
+
+/// Qt leaves out everything after a tag that isn't closed: "vector<int> v", "one<br>two".
+bool isHtmlWhole(const QString& markdown)
+{
+    QStringList open;
+    for (auto it = htmlTag().globalMatch(markdown); it.hasNext();) {
+        const QRegularExpressionMatch tag = it.next();
+        const QString name = tag.captured(2).toLower();
+        if (name.isEmpty()) {
+            return false;
+        }
+        if (tag.capturedLength(1) == 0) {
+            open.append(name);
+        } else if (open.isEmpty() || open.takeLast() != name) {
+            return false;
+        }
+    }
+    return open.isEmpty();
+}
+
+/// Nothing of it is left out, if it can be helped.
+void readMarkdown(QTextDocument& document, const QString& markdown)
+{
+    QTextDocument::MarkdownFeatures how = QTextDocument::MarkdownDialectGitHub;
+    if (!isHtmlWhole(markdown)) {
+        how |= QTextDocument::MarkdownNoHTML;
+    }
+    document.setMarkdown(markdown, how);
+}
+
+/// It would lose something as a StyledText: HTML, a picture (without a description, Qt leaves it
+/// out), addresses that are named once for several links, or what looks like the head of a file.
+bool hasMoreThanWords(const QString& markdown)
+{
+    static const QRegularExpression named(QStringLiteral("^ {0,3}\\[[^\\]]+\\]:"), QRegularExpression::MultilineOption);
+    return markdown.contains(QLatin1String("![")) || markdown.startsWith(QLatin1String("---\n"))
+        || markdown.contains(htmlTag()) || markdown.contains(named);
 }
 
 QString markdownWithPreservedSoftBreaks(const QString& source)
@@ -544,7 +592,7 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
     }
     result->plainFont = baseFont;
 
-    result->document = std::make_unique<QTextDocument>();
+    result->document = std::make_unique<QuietDocument>();
     result->document->setDocumentMargin(0.0);
 
     if (result->versioned) {
@@ -555,8 +603,7 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
             result->textColor = input.fontColor;
         } else {
             result->document->setDefaultFont(baseFont);
-            result->document->setMarkdown(
-                markdownWithPreservedSoftBreaks(input.text));
+            readMarkdown(*result->document, markdownWithPreservedSoftBreaks(input.text));
             applyHeadingSizes(*result->document, baseFont, basePixelSize);
             applyAlignment(*result->document, input.alignment);
             applyFontColor(*result->document, input.fontColor);
@@ -582,7 +629,7 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
 
     // Keep the legacy document setup order and scaling semantics intact.
     if (useMarkdown) {
-        result->document->setMarkdown(input.text);
+        readMarkdown(*result->document, input.text);
         applyFontColor(*result->document, input.fontColor);
         result->document->setTextWidth(contentWidth);
         applyAlignment(*result->document, input.alignment);
@@ -677,11 +724,12 @@ StyledText TextBoxObject::asStyled() const
     if (type() != QLatin1String("textbox") || (usesLegacyLayout() && !isMarkdown())) {
         return StyledText::fromPlain(text);
     }
-    if (text.contains(QLatin1String("!["))) {
-        return {};  // a picture; without a description, Qt leaves it out
+    const QString markdown = markdownWithPreservedSoftBreaks(text);
+    if (hasMoreThanWords(markdown)) {
+        return {};
     }
-    QTextDocument document;
-    document.setMarkdown(markdownWithPreservedSoftBreaks(text));
+    QuietDocument document;
+    readMarkdown(document, markdown);
     return StyledText::ofForeign(document, false);
 }
 

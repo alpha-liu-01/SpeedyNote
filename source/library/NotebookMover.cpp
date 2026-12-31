@@ -31,6 +31,11 @@
 #include <algorithm>
 #include <functional>
 
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace NotebookMover {
 
 namespace {
@@ -168,6 +173,50 @@ bool hasRoom(const QString& folder, qint64 bytes)
     return !disk.isValid() || disk.bytesAvailable() < 0 || disk.bytesAvailable() > bytes + kReserveBytes;
 }
 
+/// What has got a name in this folder, or lost one, stays so even if the power fails now.
+void settleFolder(const QString& folder)
+{
+#ifdef Q_OS_UNIX
+    if (const int handle = ::open(QFile::encodeName(folder).constData(), O_RDONLY); handle >= 0) {
+        ::fsync(handle);
+        ::close(handle);
+    }
+#else
+    Q_UNUSED(folder)
+#endif
+}
+
+void settleFolders(const QString& top)
+{
+    QDirIterator it(top, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        settleFolder(it.next());
+    }
+    settleFolder(top);
+}
+
+/// Of each file: how large, and when it was written
+QHash<QString, QPair<qint64, QDateTime>> stateOf(const QString& folder)
+{
+    QHash<QString, QPair<qint64, QDateTime>> state;
+    const QDir dir(folder);
+    QDirIterator it(folder, QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        state.insert(dir.relativeFilePath(it.filePath()), {it.fileInfo().size(), it.fileInfo().lastModified()});
+    }
+    return state;
+}
+
+/// @p whole has everything that is in @p folder
+bool isIn(const QString& folder, const QString& whole)
+{
+    const QStringList files = filesIn(folder);
+    return std::all_of(files.cbegin(), files.cend(), [&](const QString& file) {
+        return sameContent(folder + QLatin1Char('/') + file, whole + QLatin1Char('/') + file);
+    });
+}
+
 // ----- What is going on, written down -----
 
 QString jobFolder() { return DeviceStore::root() + QStringLiteral("/moving"); }
@@ -293,12 +342,13 @@ bool bringPdfs(const QList<Pdf>& pdfs, bool sameDisk, Progress* progress)
     return true;
 }
 
-/// The notebook is at its new place. @return false if something is left
-bool leavePdfs(const QList<Pdf>& pdfs)
+/// The notebook is at its new place. @return false if something is left. @p later: not right after
+/// they were copied. Then somebody may have written into the old one meanwhile, and it stays.
+bool leavePdfs(const QList<Pdf>& pdfs, bool later)
 {
     bool done = true;
     for (const Pdf& pdf : pdfs) {
-        if (!pdf.stays && QFileInfo::exists(pdf.to) && QFileInfo::exists(pdf.from)) {
+        if (!pdf.stays && QFileInfo::exists(pdf.to) && QFileInfo::exists(pdf.from) && (!later || sameContent(pdf.from, pdf.to))) {
             done = removeFile(pdf.from) && done;
         }
         if (QFileInfo(folderOf(pdf.from)).fileName() == QLatin1String("embedded")) {
@@ -308,13 +358,16 @@ bool leavePdfs(const QList<Pdf>& pdfs)
     return done;
 }
 
-/// The notebook is at its old place, and stays there.
-bool returnPdfs(const QList<Pdf>& pdfs)
+/// The notebook is at its old place, and stays there. @p later: as for leavePdfs()
+bool returnPdfs(const QList<Pdf>& pdfs, bool later = false)
 {
     bool done = true;
     for (const Pdf& pdf : pdfs) {
         removeFile(partOf(pdf.to));
         if (!QFileInfo::exists(pdf.to)) {
+            continue;
+        }
+        if (later && QFileInfo::exists(pdf.from) && !sameContent(pdf.from, pdf.to)) {
             continue;
         }
         done = (QFileInfo::exists(pdf.from) ? removeFile(pdf.to) : renameFile(pdf.to, pdf.from) || copyWhole(pdf.to, pdf.from)) && done;
@@ -429,28 +482,33 @@ Problem moveFolder(const QString& from, const QString& to, bool sameDisk, bool o
     if (onlyHere) {
         return sameDisk ? Problem::InUse : Problem::OtherDisk;
     }
+    const auto before = stateOf(from);
     if (const Problem problem = copyToPart(from, to, true, progress); problem != Problem::None) {
         return problem;
     }
+    settleFolders(partOf(to));
     // If it can't be renamed, it can't be deleted either: there would be two
     if (!renameFolder(from, oldOf(from))) {
         removeFolder(partOf(to));
         return QFileInfo(folderOf(from)).isWritable() ? Problem::InUse : Problem::NoPermission;
     }
-    if (!renameFolder(partOf(to), to)) {
+    // A sync program may have written into it while it was copied
+    const bool same = stateOf(oldOf(from)) == before;
+    if (!same || !renameFolder(partOf(to), to)) {
         renameFolder(oldOf(from), from);
         removeFolder(partOf(to));
-        return Problem::Failed;
+        return same ? Problem::Failed : Problem::Busy;
     }
+    settleFolder(folderOf(to));  // before the original goes
     return Problem::None;
 }
 
-/// What is left to do when the notebook is at its new place.
-bool finishMove(const Job& job)
+/// What is left to do when the notebook is at its new place. @p later: by recover()
+bool finishMove(const Job& job, bool later)
 {
     DeviceStore::moved(job.id, job.from, job.to);
     const bool folderGone = removeFolder(oldOf(job.from));
-    return leavePdfs(job.pdfs) && folderGone;
+    return leavePdfs(job.pdfs, later) && folderGone;
 }
 
 } // namespace
@@ -540,12 +598,13 @@ Result move(const Move& what, Progress* progress)
         problem = moveFolder(job.from, job.to, sameDisk, what.onlyHere, progress);
     }
     if (problem != Problem::None) {
-        if (returnPdfs(job.pdfs)) {
+        // If even the way back failed, the next start finds it by this
+        if (returnPdfs(job.pdfs) && QFileInfo::exists(job.from)) {
             removeFile(job.file);
         }
         return stays(problem);
     }
-    const bool done = finishMove(job);
+    const bool done = finishMove(job, false);
     if (!what.open) {
         const QHash<QString, QString> now = placesNow(pdfs, moved);
         notePdfs(job.id, job.to, now);
@@ -639,10 +698,20 @@ void recover()
         bool done = true;
         if (usable) {
             qInfo() << "NotebookMover: was interrupted:" << job.from << "to" << job.to;
+            const QString part = partOf(job.to), old = oldOf(job.from);
+            const bool wasThere = !job.isCopy && !QFileInfo::exists(job.to) && !QFileInfo::exists(job.from)
+                && QFileInfo::exists(part) && QFileInfo::exists(old);
+            bool partIsMore = false;
+            if (wasThere && isIn(old, part)) {
+                // The disk has forgotten its name there. The original may be half gone already.
+                renameFolder(part, job.to);
+            } else if (wasThere) {
+                partIsMore = !isIn(part, old);
+            }
             const bool arrived = QFileInfo::exists(job.to);
             if (job.isCopy) {
                 done = removeFolder(partOf(job.to)) && (arrived || returnPdfs(job.pdfs));
-            } else if (arrived && (!QFileInfo::exists(job.from) || QFileInfo(job.from) == QFileInfo(job.to))) {
+            } else if (arrived && (!QFileInfo::exists(job.from) || PlaceNames::isSamePath(job.from, job.to))) {
                 done = removeFolder(partOf(job.to)) && bringPdfs(job.pdfs, true, nullptr);
                 const NotebookFile::Contents contents = NotebookFile::read(job.to);
                 DeviceStore::moved(job.id, job.from, job.to);
@@ -657,15 +726,19 @@ void recover()
                         }
                     }
                 }
-                done = done && finishMove(job);
+                done = done && finishMove(job, true);
                 pdfs = placesNow(pdfs, moved);
                 notePdfs(job.id, job.to, pdfs);
                 Document::setPdfPlaces(job.to, pdfs);
             } else {
-                if (QFileInfo::exists(oldOf(job.from)) && !QFileInfo::exists(job.from)) {
-                    done = renameFolder(oldOf(job.from), job.from);
+                if (QFileInfo::exists(old) && !QFileInfo::exists(job.from)) {
+                    done = renameFolder(old, job.from);
                 }
-                done = done && removeFolder(partOf(job.to)) && returnPdfs(job.pdfs);
+                // If it is at neither place, somebody has moved it on, maybe with the PDFs
+                done = done && (!QFileInfo::exists(job.from) || ((partIsMore || removeFolder(part)) && returnPdfs(job.pdfs, true)));
+                if (partIsMore) {
+                    qWarning() << "NotebookMover: neither is whole. The other one is kept:" << part;
+                }
             }
         }
         if (done) {

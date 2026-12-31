@@ -322,7 +322,7 @@ void ObjectSelectController::press(const PointerEvent& pe)
 
             if (!href.isEmpty()) {
                 cancelObjectPointerGesture();
-                QDesktopServices::openUrl(QUrl(href));
+                m_host.openLink(href);
                 return;
             }
         }

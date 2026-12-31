@@ -41,7 +41,7 @@ QString put(const NotebookInfo& book, const QSet<QString>& shared);
 QString putBack(const Entry& entry, QString& to);
 
 /// For good: the notebook, what this device keeps about it, and PDFs that the app has copied and
-/// that none of @p others uses.
+/// that none of @p others uses. Those of list() that stay belong to @p others as well.
 bool remove(const QString& bundlePath, const QString& notebookId, const QList<NotebookInfo>& others);
 /// Those that have been here too long. @return how many
 int removeExpired(const QDateTime& now, const QList<NotebookInfo>& others);

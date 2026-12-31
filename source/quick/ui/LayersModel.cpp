@@ -10,6 +10,7 @@
 #include "../../core/DocumentSession.h"
 
 #include <QCoreApplication>
+#include <QPointer>
 
 #include <algorithm>
 #include <utility>
@@ -379,7 +380,14 @@ void LayersModel::merge()
 void LayersModel::takeSelection(int row)
 {
     if (canChange() && row >= 0 && row < count() && row != m_now) {
-        m_app->view()->moveSelectionToLayer(layerOf(row));
-        m_talk->say(tr("Now on \"%1\"").arg(m_layers[row].name), [this] { m_app->view()->undo(); });
+        DocumentViewport* const in = m_app->view();
+        in->moveSelectionToLayer(layerOf(row));
+        // Only as long as it is the last thing that was done there
+        m_talk->say(tr("Now on \"%1\"").arg(m_layers[row].name),
+                    [view = QPointer<DocumentViewport>(in), session = QPointer<DocumentSession>(in->session()), state = in->session()->historyState()] {
+                        if (view && session && view->session() == session && session->historyState() == state) {
+                            view->undo();
+                        }
+                    });
     }
 }

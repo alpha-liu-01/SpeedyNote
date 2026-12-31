@@ -756,6 +756,7 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     // CR-2B-1: Disable straight line mode when switching to Eraser or Lasso
     // (straight lines only work with Pen and Marker)
     if ((tool == ToolType::Eraser || tool == ToolType::Lasso) && shapeKind() != Shape::Kind::None) {
+        m_penTool->cancelStraightLine();  // or what is pulled open would become a line
         m_penTool->setShapeKind(Shape::Kind::None);
         emit shapeKindChanged();
     }
@@ -2595,7 +2596,7 @@ QString DocumentViewport::linkToSelection() const
                     : QStringLiteral("speedynote:page/") + m_document->pageUuidAt(page) + place(at - pagePosition(page));
 }
 
-void DocumentViewport::keepInlineTextEdit() { m_textBoxes->keepInlineTextEdit(); }
+void DocumentViewport::keepInlineTextEdit(bool settled) { m_textBoxes->keepInlineTextEdit(settled); }
 
 void DocumentViewport::changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value)
 {
@@ -4174,12 +4175,6 @@ void DocumentViewport::openMarkdownNote(const QString& noteId, const QString& li
 {
     emit requestOpenMarkdownNote(noteId, linkObjectId);
 }
-void DocumentViewport::notifyLinkObjectAppearance(const QString& linkObjectId,
-                                                  const QString& description,
-                                                  const QColor& color)
-{
-    emit linkObjectAppearanceChanged(linkObjectId, description, color);
-}
 // Highlighter: HighlighterController (R1 Task 6.4)
 QString DocumentViewport::highlightAdjustObjectId() const { return m_highlighter->adjustObjectId(); }
 bool DocumentViewport::enteringAdjustMode() const { return m_highlighter->enteringAdjustMode(); }
@@ -4398,7 +4393,8 @@ void DocumentViewport::handlePasteAction()
 
 void DocumentViewport::handleSelectAllAction()
 {
-    if (isReadOnly() || m_input.pointerActive()) {
+    // From far away it would load everything that is in view
+    if (isReadOnly() || m_input.pointerActive() || isMap()) {
         return;
     }
     if (m_currentTool == ToolType::ObjectSelect) {
@@ -4728,6 +4724,16 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
         const QStringList before = std::exchange(m_pagesKnown, m_document->pageOrder());
         const auto start = change.firstPage <= m_currentPageIndex
             ? m_camera.startBefore(m_currentPageIndex) : std::nullopt;
+        if (m_activeDrawingPage >= change.firstPage && m_activeDrawingPage >= 0) {
+            // With the other hand, or from the other side, while the pen is down
+            const int page = m_document->pageIndexByUuid(before.value(m_activeDrawingPage));
+            if (page < 0) {
+                abandonToolSequence();
+            } else {
+                m_activeDrawingPage = page;
+                m_penTool->pageHasMoved(page);
+            }
+        }
         const int now = start ? m_document->pageIndexByUuid(before.value(m_currentPageIndex)) : -1;
         const QPointF pan = m_camera.pan();
         notifyDocumentStructureChanged(change.firstPage);
@@ -4747,12 +4753,12 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
             update();
         }
     }
-    if (mine) {
+    if (mine && change.origin != DocumentChange::Origin::Undo) {
         return;
     }
-    // Copies of strokes that may be others now
+    // Copies of strokes that may be others now, or gone
     if (change.kind == DocumentChange::Kind::Content && lasso.hasSelection()
-        && change.origin != DocumentChange::Origin::Ocr
+        && !(mine && lasso.isSelectionThere()) && change.origin != DocumentChange::Origin::Ocr
         && change.origin != DocumentChange::Origin::Program) {
         const LassoController::LassoSelection& selection = lasso.selection();
         const bool touched = m_document->isEdgeless()
@@ -4763,7 +4769,9 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
             lasso.clearSelection();
         }
     }
-    update();
+    if (!mine) {
+        update();
+    }
 }
 
 /// Pages before the one the user looks at came or went, or it was moved itself: what
@@ -4816,6 +4824,15 @@ void DocumentViewport::finishEditing()
         m_textBoxes->commitInlineTextEdit();
     }
     m_highlighter->commitHighlightAdjust();
+    keepMoved();
+}
+
+void DocumentViewport::keepMoved()
+{
+    // It is not in the layer yet. Undo would take back the step before it.
+    if (m_lassoTool->hasSelection() && m_lassoTool->selection().hasTransform()) {
+        m_lassoTool->putDown();
+    }
 }
 
 void DocumentViewport::objectGoingAway(const QString& objectId)

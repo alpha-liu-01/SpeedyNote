@@ -50,12 +50,13 @@ struct CanvasMap::Job {
     QImage work;
     QVector<QPair<QPoint, QImage>> smaller;        ///< Of the level below, by quarter
     QVector<QPair<TileCoord, ContainerRequest>> files;
+    PagePicture::Make make;
     QVector<Loaded> loaded;
     /// Objects of the loaded ones, for each layer they lie on, from -1 on. They have pixmaps and
     /// documents of their own, which no other thread may use.
     QVector<QImage> objects;
 
-    bool shows(int layer) const { return look.layers.value(layer, true); }
+    bool shows(int layer) const { return layer >= look.layers.size() || layer < 0 || look.layers[layer].shown; }
 
     QImage draw(const std::atomic_bool& stop)
     {
@@ -74,7 +75,7 @@ struct CanvasMap::Job {
             if (stop) {
                 return QImage();
             }
-            const std::unique_ptr<Page> tile = PagePicture::read(request, stop);
+            const std::unique_ptr<Page> tile = PagePicture::read(request, stop, make);
             if (!tile) {
                 continue;  // it can't be read, which is said elsewhere
             }
@@ -170,6 +171,8 @@ void CanvasMap::setDocument(Document* document)
     ++m_round;
     m_running = 0;
     m_document = document;
+    m_make = {};
+    m_reached.clear();
     m_pieces.clear();
     m_wanted.clear();
     m_listed.clear();
@@ -181,7 +184,13 @@ void CanvasMap::tileChanged(TileCoord coord)
     if (m_pieces.isEmpty()) {
         return;
     }
-    const TileReach::Span reach = m_document->tileReach(coord);
+    TileReach::Span reach = m_document->tileReach(coord);
+    if (const auto before = m_reached.constFind(coord); before != m_reached.cend()) {
+        reach.left = std::max(reach.left, before->left);  // a picture that is gone was seen there
+        reach.top = std::max(reach.top, before->top);
+        reach.right = std::max(reach.right, before->right);
+        reach.bottom = std::max(reach.bottom, before->bottom);
+    }
     int top = 0;
     for (auto it = m_pieces.cbegin(); it != m_pieces.cend(); ++it) {
         top = std::max(top, it.key().level);
@@ -220,8 +229,12 @@ void CanvasMap::listTiles(int level)
     m_listedLevel = level;
     m_listedVersion = m_document->tileSetVersion();
     m_listed.clear();
+    m_reached.clear();
     for (const TileCoord& coord : m_document->allKnownTileCoords()) {
         const TileReach::Span reach = m_document->tileReach(coord);
+        if (!reach.isNull()) {
+            m_reached.insert(coord, reach);
+        }
         for (int y = floorDiv(coord.second - reach.top, level); y <= floorDiv(coord.second + reach.bottom, level); ++y) {
             for (int x = floorDiv(coord.first - reach.left, level); x <= floorDiv(coord.first + reach.right, level); ++x) {
                 m_listed[{x, y}].append(coord);
@@ -263,8 +276,9 @@ bool CanvasMap::show(CanvasScene& scene, const QRectF& view, qreal scale, const 
     if (!m_document || view.isEmpty() || scale <= 0.0) {
         return true;
     }
-    if (!(look == m_look)) {
+    if (!(look == m_look) || !m_make) {
         m_look = look;
+        m_make = m_document->tileMaker();
         for (const auto& piece : std::as_const(m_pieces)) {
             piece->whole = false;  // until then as before
             piece->work = QImage();
@@ -399,6 +413,7 @@ void CanvasMap::begin(const Key& key, Piece& piece)
     auto job = std::make_shared<Job>();
     job->area = key.rect();
     job->look = m_look;
+    job->make = m_make;
     if (piece.work.isNull()) {
         piece.left = m_listed.value({key.x, key.y});
         for (int i = 0; key.level > 0 && i < 4; ++i) {

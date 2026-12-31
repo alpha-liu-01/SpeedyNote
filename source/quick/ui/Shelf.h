@@ -104,6 +104,8 @@ public:
     /// The copy for SpeedyNote 1.x that the app keeps. Empty: there is none, or the user can get at it.
     Q_INVOKABLE QString oldCopyOf(const QString& path) const;
 
+    /// It can't be opened just now.
+    bool isMoving(const QString& path) const;
     /// What was going on ends, and what is deleted goes. Before the app does.
     void finish();
     /// "Deleted", without those that have been there long enough
@@ -133,6 +135,7 @@ private:
     /// @p work in the thread, @p then here
     template <typename Work, typename After>
     void inBackground(QThreadPool& pool, Work work, After then);
+    std::shared_ptr<NotebookMover::Progress> newProgress();
     /// The same for what moves, adds or deletes notebooks
     template <typename Work, typename After>
     void changeFiles(Work work, After then);
@@ -158,6 +161,7 @@ private:
     Talk* m_talk;
     QThreadPool m_disk;       ///< One thing after the other
     QThreadPool m_exports;    ///< Beside it, as they take long
-    std::shared_ptr<NotebookMover::Progress> m_progress;
+    QList<std::shared_ptr<NotebookMover::Progress>> m_going;
+    QStringList m_moving;     ///< Closed ones on their way to another folder
     std::shared_ptr<std::atomic_bool> m_stopExport;
 };

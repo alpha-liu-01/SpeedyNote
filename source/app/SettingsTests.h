@@ -373,6 +373,7 @@ public:
             {"the pens of 1.6.3", old163},
             {"the pens of alpha1", oldAlpha1},
             {"pens nobody has changed", defaults},
+            {"pens for the paper one has", forPaper},
             {"older ways to store the highlighter", oldHighlighter},
             {"1.x can read them", for1x},
             {"lists of any length", anyLength},
@@ -432,6 +433,18 @@ private:
         check(choice.width(Kit::WholeEraser).width == 15 && tools().eraserMode() == EraserMode::Normal, "eraser");
         check(tools().highlightOnRelease() && tools().highlightStyle() == HighlightStyle::Cover, "highlighter");
         check(!file.content().replace("colorsFor", "").contains("color"), "nothing stored that nobody chose");
+    }
+
+    /// Whoever had chosen white paper in a dark app has pens for white paper
+    static void forPaper()
+    {
+        const Setting<QString> kept{QStringLiteral("tools/colorsFor")};
+        {
+            const SettingsFile file("[background]\ncolor=#ffffff\n");
+            check(Settings::get(kept) == QLatin1String("light"), "white");
+        }
+        const SettingsFile file("[background]\ncolor=#202020\n");
+        check(Settings::get(kept) == QLatin1String("dark"), "nearly black");
     }
 
     static void oldHighlighter()

@@ -20,6 +20,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 
 class Document;
@@ -40,7 +41,9 @@ public:
     /// Null if the page can't be read, or @p stop is set before that was done.
     QImage draw(const std::atomic_bool& stop);
     /// From its file, with its pictures. Null: it can't be read, or @p stop is set.
-    static std::unique_ptr<Page> read(const ContainerRequest& file, const std::atomic_bool& stop);
+    /// @p make: for tiles, whose files don't have all (Document::tileMaker())
+    using Make = std::function<std::unique_ptr<Page>(ContainerFile&& file, const QString& bundlePath)>;
+    static std::unique_ptr<Page> read(const ContainerRequest& file, const std::atomic_bool& stop, const Make& make = {});
     /// What lies on that layer; -1: below all of them. @p turned: see PaperLook.
     /// @p asks: not if the page hides it
     static void drawObjects(QPainter& painter, const Page& page, int layer, bool turned, bool asks = true);

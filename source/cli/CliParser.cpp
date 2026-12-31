@@ -677,11 +677,8 @@ int run(QCoreApplication& app, int argc, char* argv[])
     
     // Build argument list without the command name
     // (QCommandLineParser doesn't understand subcommands)
-    QStringList args;
-    args << QString::fromLocal8Bit(argv[0]);  // Program name
-    for (int i = 2; i < argc; ++i) {
-        args << QString::fromLocal8Bit(argv[i]);
-    }
+    QStringList args = QCoreApplication::arguments();  // argv lacks some letters on Windows
+    args.removeAt(1);
     
     // Parse arguments
     if (!parser.parse(args)) {

@@ -53,6 +53,9 @@ static QString normalizeShortcut(const QString& shortcut)
 }
 
 /// As stored, in the order of ShortcutManager::How
+/// The category of what the file has a shortcut for, though there is no such action (any more)
+constexpr char kNotThere[] = "Unknown";
+
 static const QStringList& howNames()
 {
     static const QStringList names = {QStringLiteral("press"), QStringLiteral("hold"), QStringLiteral("switch")};
@@ -291,10 +294,14 @@ void ShortcutManager::registerAction(const QString& actionId,
     if (m_shortcuts.contains(actionId)) {
         // Update existing entry but preserve user override
         ShortcutEntry& entry = m_shortcuts[actionId];
+        const bool wasMissing = entry.category == QLatin1String(kNotThere);
         entry.defaultShortcut = defaultShortcut;
         entry.displayName = displayName;
         entry.category = category;
         entry.scope = scope;
+        if (wasMissing) {
+            letDefaultsGiveWay();
+        }
     } else {
         // New entry
         ShortcutEntry entry;
@@ -625,7 +632,7 @@ QStringList ShortcutManager::letDefaultsGiveWay()
 {
     QMultiHash<QString, QString> chosen;
     for (auto it = m_shortcuts.constBegin(); it != m_shortcuts.constEnd(); ++it) {
-        if (!it->userShortcut.isEmpty()) {
+        if (!it->userShortcut.isEmpty() && it->category != QLatin1String(kNotThere)) {
             chosen.insert(it->userShortcut, it.key());
         }
     }
@@ -758,7 +765,7 @@ void ShortcutManager::loadUserShortcuts()
             entry.defaultShortcut = QString();
             entry.userShortcut = shortcut;
             entry.displayName = actionId;  // Placeholder
-            entry.category = "Unknown";
+            entry.category = QLatin1String(kNotThere);
             m_shortcuts.insert(actionId, entry);
         }
     }

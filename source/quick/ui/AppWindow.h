@@ -322,7 +322,8 @@ public:
     /// Those of them that are open are saved and closed. @p then only if the user agrees to all.
     void closeTabs(const QStringList& paths, std::function<void()> then);
     /// Saved and closed, but their tabs stay. They are opened again when somebody looks.
-    void parkTabs(const QStringList& paths, std::function<void()> then);
+    /// @p instead: if one of them can't be closed
+    void parkTabs(const QStringList& paths, std::function<void()> then, std::function<void()> instead);
     /// On the same disk only, at once.
     NotebookMover::Result moveOpen(NotebookMover::Move move);
     /// Nothing holds its files any more, until hasMoved(). False: it can't be saved.
@@ -416,6 +417,8 @@ private:
     /// Its canvas, without the tab; and its notebook, if no other tab has that
     void release(Open& open);
     int indexOfPath(const QString& path) const;
+    QString pathOf(const Open& open) const;
+    bool sayIfMoving(const QString& path);
     /// Somebody else has moved it.
     void follow(const QString& from, const QString& to);
     /// @p again: a PDF that was written on before, but in another notebook now
@@ -505,7 +508,10 @@ private:
     PdfsModel* m_pdfs;
     HistoryModel* m_history;
     Pane* m_panes[2];             ///< Last: they follow the others
-    bool m_readsAll = false;      ///< Handwriting of the whole notebook
+    int m_readsAll = 0;           ///< Handwriting of the whole notebook: its number in Talk
+    QList<int> m_filesComing;     ///< Numbers in Talk
+    void endFileComing();
+    bool m_cannotDraw = false;    ///< And has been told so
     QPointer<QQuickItem> m_root;
     QPointer<QQuickItem> m_canvases;  ///< Has the canvases in it; from QML
     std::vector<Open> m_open;
@@ -556,6 +562,8 @@ private:
         Document* notebook = nullptr;
         NotebookUpgrade::Progress progress;
         std::vector<std::function<void()>> then;
+        int work = 0;  ///< In Talk
     };
     std::shared_ptr<OldCopy> m_oldCopy;
+    std::function<void()> m_instead;  ///< What parkTabs() does if a notebook stays open
 };

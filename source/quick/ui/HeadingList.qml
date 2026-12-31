@@ -8,8 +8,8 @@ ListView {
     signal went()
     clip: true; boundsBehavior: Flickable.StopAtBounds
     model: Headings.lines
-    Component.onCompleted: { Headings.shown = true; if (Headings.now >= 0) positionViewAtIndex(Headings.now, ListView.Center) }
-    Component.onDestruction: Headings.shown = false
+    Component.onCompleted: { Headings.show(true); if (Headings.now >= 0) positionViewAtIndex(Headings.now, ListView.Center) }
+    Component.onDestruction: Headings.show(false)
     Label {
         visible: !Headings.any
         anchors { top: parent.top; topMargin: 40; left: parent.left; right: parent.right; margins: 20 }

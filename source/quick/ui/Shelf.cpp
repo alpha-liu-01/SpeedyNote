@@ -106,6 +106,12 @@ bool Shelf::hasFiles()
 #endif
 }
 
+std::shared_ptr<NotebookMover::Progress> Shelf::newProgress()
+{
+    m_going.append(std::make_shared<NotebookMover::Progress>());
+    return m_going.last();
+}
+
 template <typename Work, typename After>
 void Shelf::inBackground(QThreadPool& pool, Work work, After then)
 {
@@ -128,8 +134,8 @@ void Shelf::changeFiles(Work work, After then)
 void Shelf::finish()
 {
     m_talk->forget();
-    if (m_progress) {
-        m_progress->cancel = true;
+    for (const auto& progress : std::as_const(m_going)) {
+        progress->cancel = true;
     }
     if (m_stopExport) {
         *m_stopExport = true;
@@ -198,6 +204,15 @@ void Shelf::moveSaved(const QList<Wanted>& wanted, const QString& text, Then the
             done->problems += tr("\"%1\": %2").arg(nameOf(one.from), NotebookMover::text(result.problem));
         }
     }
+    for (const Wanted& one : std::as_const(closed)) {
+        m_moving.append(one.from);
+    }
+    const auto over = [this, closed] {
+        for (const Wanted& one : closed) {
+            m_moving.removeOne(one.from);
+        }
+        NotesFolders::instance().letGo();
+    };
     if (closed.isEmpty()) {
         NotebookLibrary::instance()->changeSeveral(done->moved, {});
         then(*done);
@@ -206,14 +221,23 @@ void Shelf::moveSaved(const QList<Wanted>& wanted, const QString& text, Then the
     }
     const bool looksAtIt = m_window->page() == QLatin1String("notebook") && toClose.contains(m_window->path());
     m_window->parkTabs(toClose, [=, this] {
-        moveClosed(closed, text, done, [this, looksAtIt, then](const Done& all) {
+        moveClosed(closed, text, done, [this, looksAtIt, then, over](const Done& all) {
+            over();
             if (looksAtIt) {
                 m_window->setTab(m_window->tab());
             }
             then(all);
-            NotesFolders::instance().letGo();
         });
+    }, [=] {  // one of them stays open: those that are somewhere else already are all
+        NotebookLibrary::instance()->changeSeveral(done->moved, {});
+        over();
+        then(*done);
     });
+}
+
+bool Shelf::isMoving(const QString& path) const
+{
+    return std::any_of(m_moving.cbegin(), m_moving.cend(), [&](const QString& one) { return PlaceNames::isSamePath(one, path); });
 }
 
 void Shelf::moveClosed(const QList<Wanted>& wanted, const QString& text, std::shared_ptr<Done> done, Then then)
@@ -228,15 +252,14 @@ void Shelf::moveClosed(const QList<Wanted>& wanted, const QString& text, std::sh
         pdfs.insert(book.bundlePath, book.pdfs);
         names.insert(book.bundlePath, book.displayName());
     }
-    m_progress = std::make_shared<NotebookMover::Progress>();
-    const std::shared_ptr<NotebookMover::Progress> progress = m_progress;
+    const auto progress = newProgress();
     const auto at = std::make_shared<std::atomic_int>(0);
-    m_talk->beginWork(text, [progress] { progress->cancel = true; });
+    const int work = m_talk->beginWork(text, [progress] { progress->cancel = true; });
     auto* look = new QTimer(this);
-    connect(look, &QTimer::timeout, this, [this, progress, at, all = wanted.size()] {
+    connect(look, &QTimer::timeout, this, [this, progress, at, work, all = wanted.size()] {
         const qint64 bytes = progress->allBytes;
         const qreal part = bytes > 0 ? qreal(progress->doneBytes) / qreal(bytes) : 0;
-        m_talk->setWork((at->load() + qMin(part, 1.0)) / qreal(all));
+        m_talk->setWork(work, (at->load() + qMin(part, 1.0)) / qreal(all));
     });
     look->start(kLookMs);
     inBackground(m_disk, [wanted, users, pdfs, names, progress, at] {
@@ -270,10 +293,10 @@ void Shelf::moveClosed(const QList<Wanted>& wanted, const QString& text, std::sh
             ++*at;
         }
         return now;
-    }, [this, look, done, then](const Done& now) {
+    }, [this, look, done, then, work, progress](const Done& now) {
         look->deleteLater();
-        m_progress.reset();
-        m_talk->endWork();
+        m_going.removeOne(progress);
+        m_talk->endWork(work);
         done->moved.insert(now.moved);
         done->problems += now.problems;
         done->stopped = now.stopped;
@@ -368,10 +391,10 @@ void Shelf::duplicateSaved(const QStringList& paths)
     for (const QString& path : paths) {
         books.append({path, nameOf(path)});
     }
-    m_progress = std::make_shared<NotebookMover::Progress>();
-    m_talk->beginWork(tr("Copying %1").arg(named(paths)), [progress = m_progress] { progress->cancel = true; });
+    const auto progress = newProgress();
+    const int work = m_talk->beginWork(tr("Copying %1").arg(named(paths)), [progress] { progress->cancel = true; });
     struct Made { QList<NotebookInfo> books; QStringList problems; };
-    changeFiles([books, progress = m_progress] {
+    changeFiles([books, progress] {
         Made made;
         for (const auto& [path, name] : books) {
             const QString copy = tr("%1 copy").arg(name);
@@ -385,9 +408,9 @@ void Shelf::duplicateSaved(const QStringList& paths)
             }
         }
         return made;
-    }, [this](const Made& made) {
-        m_progress.reset();
-        m_talk->endWork();
+    }, [this, work, progress](const Made& made) {
+        m_going.removeOne(progress);
+        m_talk->endWork(work);
         NotebookLibrary::instance()->changeSeveral({}, {}, made.books);
         tellProblems(tr("Not everything was copied"), made.problems);
         if (made.books.size() == 1) {
@@ -413,13 +436,13 @@ void Shelf::saveCopy(const QString& path)
 
 void Shelf::copySaved(const QString& path, const QString& name, const QString& to)
 {
-    m_progress = std::make_shared<NotebookMover::Progress>();
-    m_talk->beginWork(tr("Copying \"%1\"").arg(name), [progress = m_progress] { progress->cancel = true; });
-    changeFiles([path, to, progress = m_progress] {
+    const auto progress = newProgress();
+    const int work = m_talk->beginWork(tr("Copying \"%1\"").arg(name), [progress] { progress->cancel = true; });
+    changeFiles([path, to, progress] {
         return NotebookMover::copy(path, to, QFileInfo(to).completeBaseName(), progress.get());
-    }, [this](const NotebookMover::Result& result) {
-        m_progress.reset();
-        m_talk->endWork();
+    }, [this, work, progress](const NotebookMover::Result& result) {
+        m_going.removeOne(progress);
+        m_talk->endWork(work);
         if (result.ok()) {
             NotebookInfo info;
             info.bundlePath = result.path;
@@ -560,8 +583,14 @@ void Shelf::removeNow(const QList<NotebookInfo>& books, const QString& folder)
     QList<NotebookInfo> others = NotebookLibrary::instance()->all();
     others.removeIf([&](const NotebookInfo& book) { return going.contains(book.bundlePath); });
     struct Gone { QStringList paths; QStringList problems; };
-    changeFiles([books, folder, others] {
+    changeFiles([books, folder, others, going]() mutable {
         Gone gone;
+        const QList<DeletedNotebooks::Entry> deleted = hasBin() ? QList<DeletedNotebooks::Entry>() : DeletedNotebooks::list();
+        for (const DeletedNotebooks::Entry& entry : deleted) {
+            if (!going.contains(entry.book.bundlePath)) {
+                others.append(entry.book);  // it may come back, and use the same PDF
+            }
+        }
         for (const NotebookInfo& book : books) {
             if (DeletedNotebooks::remove(book.bundlePath, book.documentId, others)) {
                 gone.paths += book.bundlePath;
@@ -1083,12 +1112,12 @@ void Shelf::import(const QStringList& packages, bool temporary)
     if (!QFileInfo(folder).isDir() && folder != NotesFolders::usual()) {
         folder = DocumentManager::unnamedFolder();  // the drive isn't connected
     }
-    m_progress = std::make_shared<NotebookMover::Progress>();
-    m_talk->beginWork(packages.size() == 1 ? tr("Unpacking \"%1\"").arg(QFileInfo(packages.first()).completeBaseName())
-                                           : tr("Unpacking %n notebook(s)", nullptr, int(packages.size())),
-                      packages.size() == 1 ? std::function<void()>() : [progress = m_progress] { progress->cancel = true; });
+    const auto progress = newProgress();
+    const int work = m_talk->beginWork(packages.size() == 1 ? tr("Unpacking \"%1\"").arg(QFileInfo(packages.first()).completeBaseName())
+                                                            : tr("Unpacking %n notebook(s)", nullptr, int(packages.size())),
+                      packages.size() == 1 ? std::function<void()>() : [progress] { progress->cancel = true; });
     struct Unpacked { QList<NotebookInfo> books; QStringList problems; };
-    changeFiles([packages, folder, temporary, progress = m_progress, known = NotebookLibrary::instance()->all()]() mutable {
+    changeFiles([packages, folder, temporary, progress, known = NotebookLibrary::instance()->all()]() mutable {
         Unpacked unpacked;
         QDir().mkpath(folder);
         for (const QString& package : std::as_const(packages)) {
@@ -1110,9 +1139,9 @@ void Shelf::import(const QStringList& packages, bool temporary)
             }
         }
         return unpacked;
-    }, [this](const Unpacked& unpacked) {
-        m_progress.reset();
-        m_talk->endWork();
+    }, [this, work, progress](const Unpacked& unpacked) {
+        m_going.removeOne(progress);
+        m_talk->endWork(work);
         NotebookLibrary::instance()->changeSeveral({}, {}, unpacked.books);
         NotesFolders::instance().look();
         tellProblems(tr("This can't be opened"), unpacked.problems);
@@ -1206,16 +1235,12 @@ void Shelf::write(const QStringList& paths, const QVariantMap& how, const QStrin
 {
     const bool pdf = how.value(QStringLiteral("kind")) == QLatin1String("pdf");
     m_stopExport = std::make_shared<std::atomic_bool>(false);
-    m_talk->beginWork(tr("Exporting %1").arg(named(paths)), [stop = m_stopExport] { *stop = true; });
+    const int work = m_talk->beginWork(tr("Exporting %1").arg(named(paths)), [stop = m_stopExport] { *stop = true; });
     // Not more often than one can see
-    const auto onPart = [this, last = std::make_shared<double>(-1.0)](double part) {
+    const auto onPart = [this, work, last = std::make_shared<double>(-1.0)](double part) {
         if (part - *last >= 0.01) {
             *last = part;
-            QMetaObject::invokeMethod(this, [this, part] {
-                if (m_stopExport) {
-                    m_talk->setWork(part);
-                }
-            }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this, work, part] { m_talk->setWork(work, part); }, Qt::QueuedConnection);
         }
     };
     BatchOps::ExportPdfOptions asPdf;
@@ -1241,9 +1266,11 @@ void Shelf::write(const QStringList& paths, const QVariantMap& how, const QStrin
     inBackground(m_exports, [paths, pdf, asPdf, asPackage, stop = m_stopExport] {
         return pdf ? BatchOps::exportPdfBatch(paths, asPdf, nullptr, stop.get())
                    : BatchOps::exportSnbxBatch(paths, asPackage, nullptr, stop.get());
-    }, [this, pdf, output, stop = m_stopExport](const BatchOps::BatchResult& result) {
-        m_stopExport.reset();
-        m_talk->endWork();
+    }, [this, pdf, output, work, stop = m_stopExport](const BatchOps::BatchResult& result) {
+        if (m_stopExport == stop) {
+            m_stopExport.reset();
+        }
+        m_talk->endWork(work);
         QStringList files, problems;
         for (const BatchOps::FileResult& one : result.results) {
             if (one.status == BatchOps::FileStatus::Success) {

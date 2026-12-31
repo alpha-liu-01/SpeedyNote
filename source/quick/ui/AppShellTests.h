@@ -325,15 +325,19 @@ private:
         check(undone && talk.told().isEmpty() && !told->isVisible(), "what it tells can be taken back");
 
         bool stopped = false;
-        talk.beginWork(QStringLiteral("Working"), [&] { stopped = true; });
-        talk.setWork(0.4);
+        const int work = talk.beginWork(QStringLiteral("Working"), [&] { stopped = true; });
+        const int other = talk.beginWork(QStringLiteral("Something else"), {});
+        talk.setWork(work, 0.4);
+        talk.openWork(work, [&] { stopped = true; });
+        Q::pump(400);
+        talk.endWork(other);
+        Q::pump(400);
+        check(sheet(stage) == QLatin1String("work") && !talk.work().isEmpty(), "other work ends without taking the sheet along");
         Q::pump(200);
         const auto shown = [&] { return talk.work().value(QStringLiteral("part")).toDouble(); };
         check(qFuzzyCompare(shown(), 0.4), "long work says how far it is");
-        talk.openWork([&] { stopped = true; });
-        Q::pump(400);
         check(sheet(stage) == QLatin1String("work"), "in a sheet, if nothing else may be done");
-        talk.endWork();
+        talk.endWork(work);
         Q::pump(400);
         check(!talk.isOpen() && talk.work().isEmpty() && !stopped, "which goes with it");
         stage.notebook()->clearModified();
@@ -412,6 +416,24 @@ private:
         const qsizetype had = Q::strokes(*stage.notebook());
         stage.write({500, 700}, {700, 720});
         check(Q::strokes(*stage.notebook()) == had, "a pen on it doesn't write below");
+
+        // The sizes come a moment after the page, and the line may break then
+        for (const QSize& window : {QSize(1200, 800), QSize(600, 960), QSize(700, 900), QSize(230, 800)}) {
+            size(stage, window);
+            stage.click("part about");
+            Q::pump(200);
+            stage.click("part books");
+            Q::pump(600);
+            list->setProperty("contentY", list->property("contentHeight").toReal() - list->height() + list->property("originY").toReal());
+            Q::pump(300);
+            QQuickItem* row = find(stage, "option storage");
+            QQuickItem* legend = find(stage, "legend");
+            const qreal below = row && legend ? row->height() - legend->mapToItem(row, QPointF(0, legend->childrenRect().bottom())).y() : -1;
+            check(below > 8 && below < 30, "what takes room is told in full");
+            const auto line = [&] { return row->parentItem()->parentItem(); };
+            check(row && qAbs(line()->height() - row->height()) < 1, "and its line in the list is as high");
+        }
+        size(stage, {1200, 800});
 
         size(stage, {400, 800});
         stage.app.setPart(QString());
@@ -635,6 +657,8 @@ private:
         Q::pump(500);
         check(!closed && sheet(stage) == QLatin1String("question") && title(stage).contains(QLatin1String("Locked")), "one can't be saved: it asks");
         check(stage.app.tab() == 1 && stage.app.tabs().size() == 2, "shows which, and has closed none");
+        stage.app.quit();  // the X once more
+        check(!stage.app.m_quitting, "the question comes first");
         clickIn(stage, top(stage), "button1");
         Q::pump(300);
         check(!closed && stage.app.tabs().size() == 2 && !stage.app.talk().isOpen(), "kept open, all stay");

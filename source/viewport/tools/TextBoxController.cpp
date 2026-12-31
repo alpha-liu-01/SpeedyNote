@@ -178,7 +178,7 @@ void TextBoxController::startInlineTextEdit(TextBoxObject* textBox,
             return;
         commitInlineTextEdit();
     }
-    if (!m_objects.selectedObjects().contains(textBox)) {
+    if (m_objects.selectedObjects() != QList<InsertedObject*>{textBox}) {  // what is emptied goes, and only that
         m_objects.deselectAllObjects();
         m_objects.selectObject(textBox, false);
     }
@@ -340,6 +340,8 @@ void TextBoxController::endInlineTextEdit(bool commit,
         }
     }
 
+    if (m_inlineEditSession.kept)
+        markKept();  // the file may have what was typed and taken back again
     m_inlineEditSession.clear();
     m_words->close();
     if (removeEmptied)
@@ -486,8 +488,10 @@ void TextBoxController::takeWords(TextBoxObject* textBox)
     textBox->position = after.position;
 }
 
-void TextBoxController::keepInlineTextEdit()
+void TextBoxController::keepInlineTextEdit(bool settled)
 {
+    if (settled && m_inlineEditSession.active)
+        m_words->settle();
     m_keepSoon.stop();
     if (m_borrower.keep)
         m_borrower.keep();
@@ -501,8 +505,16 @@ void TextBoxController::keepInlineTextEdit()
         textBox->setText(typedWords().toPlain());
     if (textBox->text == before && textBox->styled == looked)
         return;
+    m_inlineEditSession.kept = true;
+    markKept();
+}
+
+/// What is in memory has to go to the file.
+void TextBoxController::markKept()
+{
     if (document()->isEdgeless()) {
-        document()->markTileDirty(m_inlineEditSession.tileCoord);
+        if (document()->isTileLoaded(m_inlineEditSession.tileCoord))
+            document()->markTileDirty(m_inlineEditSession.tileCoord);
     } else {
         document()->markPageDirty(m_inlineEditSession.pageIndex);
         m_objects.markThumbnailDirty(m_inlineEditSession.pageIndex);
@@ -540,7 +552,7 @@ bool TextBoxController::useTextAt(TextBoxObject* textBox, const QPointF& docPoin
 /// A notebook may come from somebody else: only what a browser, a mail program or a phone opens.
 void TextBoxController::openLink(const QString& link)
 {
-    const QUrl url(link);
+    const QUrl url(link.startsWith(QLatin1String("www."), Qt::CaseInsensitive) ? QStringLiteral("https://") + link : link);
     const QString scheme = url.scheme().toLower();
     if (scheme == QLatin1String("speedynote")) {
         const QUrlQuery query(url);
@@ -561,6 +573,8 @@ void TextBoxController::openLink(const QString& link)
             return;
         }
     }
+    m_host.warnUser(QCoreApplication::translate("DocumentViewport", "This link isn't opened, as it leads neither to the web nor to a place in the notebook: %1")
+                        .arg(link.left(80)));
 }
 
 void TextBoxController::changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value)

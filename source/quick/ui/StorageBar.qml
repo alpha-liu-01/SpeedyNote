@@ -15,6 +15,7 @@ Column {
         Row { spacing: 2; Repeater { model: bar.parts; Rectangle { required property var modelData; visible: modelData[1] > 0; width: visible ? Math.max(4, modelData[1] / bar.sum * (bar.width - 6)) : 0; height: 14; radius: 4; color: modelData[2] } } }
     }
     Flow {
+        objectName: "legend"
         width: parent.width; spacing: 14
         Repeater {
             model: bar.parts

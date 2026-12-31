@@ -70,6 +70,7 @@ public:
             } else if (qEnvironmentVariableIsSet("SN_TEST_PICTURES")) {
                 pictures();
             } else {
+                started();
                 writing();
                 keys();
                 looks();
@@ -341,6 +342,40 @@ private:
         check(stage.app.findChild<LibraryModel*>()->text() == QLatin1String("zz"), "searching for a notebook");
         press("navigation.launcher");
         check(stage.app.page() == QLatin1String("notebook"), "and back");
+    }
+
+    /// Most of the notebook's page is made a little after the start, while the launcher is there. It must be complete then.
+    static void started()
+    {
+        printf(" started in the launcher\n");
+        Stage stage;
+        stage.app.showLauncher();
+        Q::pump(1200);
+        check(Q::Stage::find(stage.app.root(), QLatin1String("textBar")) != nullptr, "the bar for text is made without being asked for");
+        check(Q::Stage::find(stage.app.root(), QLatin1String("selection")) != nullptr, "and the menu at a selection");
+        stage.app.newNotebook(false);
+        Q::pump(600);
+        stage.app.run(QStringLiteral("tool.highlighter"));
+        if (QQuickItem* tray = Q::Stage::find(stage.app.root(), QLatin1String("tray"))) {
+            tray->setProperty("more", true);
+        }
+        Q::pump(400);
+        int rows = 0;
+        const std::function<void(QQuickItem*)> look = [&](QQuickItem* item) {
+            if (!item->isVisible()) {
+                return;
+            }
+            if (item->property("stacked").isValid() && item->property("wanted").isValid()) {
+                ++rows;
+                const QVariantList choices = item->property("choices").value<QJSValue>().toVariant().toList();
+                check(item->width() > 40.0 * choices.size(), "a row of choices has room for its words");
+            }
+            for (QQuickItem* child : item->childItems()) {
+                look(child);
+            }
+        };
+        look(stage.app.root());
+        check(rows > 0, "there is one in the tray");
     }
 
     static void looks()

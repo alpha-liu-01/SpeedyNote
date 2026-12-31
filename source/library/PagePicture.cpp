@@ -160,7 +160,7 @@ bool PagePicture::drawPdf(QPainter& painter) const
 
 void PagePicture::waitForFiles() { const QWriteLocker done(&s_reading); }
 
-std::unique_ptr<Page> PagePicture::read(const ContainerRequest& request, const std::atomic_bool& stop)
+std::unique_ptr<Page> PagePicture::read(const ContainerRequest& request, const std::atomic_bool& stop, const Make& make)
 {
     const QReadLocker reading(&s_reading);
     if (stop) {
@@ -169,6 +169,9 @@ std::unique_ptr<Page> PagePicture::read(const ContainerRequest& request, const s
     ContainerFile file = ContainerFile::read(request);
     if (file.status != ContainerFile::Status::Ok) {
         return nullptr;
+    }
+    if (make) {
+        return make(std::move(file), request.bundlePath);
     }
     std::unique_ptr<Page> page = Page::fromJson(file.json, std::move(file.layers));
     if (page) {

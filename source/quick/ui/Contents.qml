@@ -34,17 +34,21 @@ Item {
             onPicked: v => Headings.chosen = v === "headings"
         }
         IconButton { id: choose; objectName: "choose"; visible: !Pages.picking && !contents.headings; anchors { right: parent.right; rightMargin: -8; verticalCenter: parent.verticalCenter } icon: "select"; says: qsTr("Choose pages"); onClicked: Pages.startPicking() }
-        Row {
-            visible: Pages.picking
-            x: -8; anchors.verticalCenter: parent.verticalCenter
-            IconButton { objectName: "stopPicking"; icon: "close"; says: qsTr("Choose none"); onClicked: Pages.stopPicking() }
-            Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("%n page(s)", "", Pages.picked); weight: Theme.marked }
-        }
-        Row {
-            visible: Pages.picking
-            anchors { right: parent.right; rightMargin: -8; verticalCenter: parent.verticalCenter }
-            IconButton { objectName: "pickAll"; label: qsTr("All"); onClicked: Pages.pickAll() }
-            IconButton { objectName: "pickRange"; label: "3-7"; says: qsTr("Type which pages"); onClicked: Pages.pickRange() }
+        Loader {                        // made when it is needed, as the bar below: the overview opens sooner
+            active: Pages.picking
+            x: -8; width: parent.width + 16; height: parent.height
+            sourceComponent: Item {
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    IconButton { objectName: "stopPicking"; icon: "close"; says: qsTr("Choose none"); onClicked: Pages.stopPicking() }
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("%n page(s)", "", Pages.picked); weight: Theme.marked }
+                }
+                Row {
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    IconButton { objectName: "pickAll"; label: qsTr("All"); onClicked: Pages.pickAll() }
+                    IconButton { objectName: "pickRange"; label: "3-7"; says: qsTr("Type which pages"); onClicked: Pages.pickRange() }
+                }
+            }
         }
     }
 
@@ -149,13 +153,15 @@ Item {
     }
 
     // ===== What is done with the chosen ones =====
-    Item {
+    Loader {
         id: bar
         objectName: "pickBar"
-        visible: Pages.picking && !contents.finding
+        active: Pages.picking
+        visible: active && !contents.finding
         y: parent.height - height; width: parent.width; height: Theme.target + 12
-        Rectangle { width: parent.width; height: 1; color: Theme.outline }
-        Row {
+        sourceComponent: Item {
+          Rectangle { width: parent.width; height: 1; color: Theme.outline }
+          Row {
             anchors.centerIn: parent
             readonly property bool any: Pages.picked > 0
             readonly property bool change: any && Pages.canChange
@@ -165,6 +171,7 @@ Item {
             IconButton { objectName: "bookmark"; icon: "bookmark"; says: qsTr("Bookmark"); available: parent.change; onClicked: Pages.toggleBookmark() }
             IconButton { objectName: "give"; icon: "share"; says: qsTr("Export"); available: parent.any; onClicked: Pages.give() }
             IconButton { objectName: "delete"; icon: "delete"; says: qsTr("Delete"); tint: Theme.danger; available: parent.change; onClicked: Pages.remove() }
+          }
         }
     }
     // A page between two others. Beside its menu: closes it, whatever is there.
@@ -177,11 +184,13 @@ Item {
     Menu {
         id: add
         objectName: "between menu"
+        made: false                     // the overview opens sooner
         property bool asked: false      // here, not in the other one of sidebar and overview
         property int after: 0
         open: asked && App.panel === "between"
-        onOpenChanged: if (!open) asked = false
+        Connections { target: App; function onPanelChanged() { if (App.panel !== "between") add.asked = false } }
         function ask(where, at) {
+            make()
             after = where
             const place = at.mapToItem(contents, 0, 0)
             x = Math.max(8, Math.min(contents.width - width - 8, place.x + 22 - width / 2)); y = Math.max(8, Math.min(contents.height - height - 8, place.y + 44))

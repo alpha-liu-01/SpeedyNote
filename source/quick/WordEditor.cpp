@@ -10,6 +10,7 @@
 #include "../core/ShortcutManager.h"
 #include "../platform/PlatformServices.h"
 #include "../text/Formula.h"
+#include "../text/QuietDocument.h"
 #include "../viewport/InputSystem.h"
 #include "../viewport/tools/ObjectSelectController.h"
 
@@ -442,6 +443,7 @@ void WordEditor::open(const StyledText& text, const TextBase& base, const Place&
     m_redo.clear();
     m_run = How::Look;
     m_keptBefore = -1;
+    m_typedFrom = m_typedTo = -1;
     m_formula = 0;
     m_place = place;
     m_open = true;
@@ -694,6 +696,7 @@ void WordEditor::edit(const std::function<void()>& change, How how)
 void WordEditor::tellChanged()
 {
     m_keptBefore = -1;
+    m_typedFrom = m_typedTo = -1;
     m_run = How::Look;
     putOnLines();
     onChanged();
@@ -992,13 +995,19 @@ void WordEditor::linkAddress(int end)
     if (!m.hasMatch() || m_plain) {
         return;
     }
+    // "(see https://a.b/c)" ends before the bracket, "https://a.b/c_(d)" after it
+    QString found = m.captured(1);
+    const QString line = block.text();
+    for (qsizetype next = m.capturedEnd(1); next < end - block.position() && line[next] == QLatin1Char(')')
+         && found.count(QLatin1Char('(')) > found.count(QLatin1Char(')')); ++next) {
+        found += QLatin1Char(')');
+    }
     QTextCursor c(m_input->doc());
     c.setPosition(block.position() + int(m.capturedStart(1)));
-    c.setPosition(block.position() + int(m.capturedEnd(1)), QTextCursor::KeepAnchor);
+    c.setPosition(c.position() + int(found.size()), QTextCursor::KeepAnchor);
     TextPiece look = StyledText::look(c.charFormat());
     if (look.link.isEmpty()) {
-        look.link = m.captured(1).startsWith(QLatin1String("www.")) ? QStringLiteral("https://") + m.captured(1)
-                                                                    : m.captured(1);
+        look.link = found.startsWith(QLatin1String("www.")) ? QStringLiteral("https://") + found : found;
         keep(step());
         c.beginEditBlock();
         c.setCharFormat(StyledText::charFormat(look, StyledText::heading(block), m_base));
@@ -1395,7 +1404,7 @@ bool WordEditor::nextPlace(bool back)
     if (!open.number) {
         return false;
     }
-    const qsizetype now = m_input->cursorPosition() - open.from;
+    const qsizetype now = qMax(0, m_input->cursorPosition() - open.from);  // it may still stand before it
     const qsizetype found = back ? (now >= 2 ? open.text.lastIndexOf(QLatin1String("{}"), now - 2) : -1)
                                  : open.text.indexOf(QLatin1String("{}"), now);
     if (found < 0) {
@@ -1413,7 +1422,7 @@ int WordEditor::placeAhead() const
         return -1;
     }
     const QLatin1String gap("{}");
-    const qsizetype now = m_input->cursorPosition() - open.from;
+    const qsizetype now = qMax(0, m_input->cursorPosition() - open.from);  // it may still stand before it
     if (const qsizetype ahead = open.text.indexOf(gap, now); ahead >= 0) {
         return open.from + int(ahead) + 1;
     }
@@ -2020,7 +2029,7 @@ StyledText WordEditor::fromMime(const QMimeData* data, bool plain)
         }
     }
     if (!plain && data->hasHtml()) {
-        QTextDocument document;
+        QuietDocument document;
         document.setHtml(data->html());
         if (const StyledText text = StyledText::ofForeign(document, true); !text.isEmpty()) {
             return text;

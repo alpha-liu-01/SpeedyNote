@@ -30,11 +30,17 @@ Item {
     function change(v) { Options.set(option.key, v) }
     function act() { if (option.kind === "switch") change(!value); else asked(option, control) }
 
-    Rectangle { visible: me.tapped; anchors { fill: parent; margins: 3 } radius: Theme.itemRadius; color: Theme.text; opacity: tap.pressed ? 0.08 : hover.hovered ? 0.04 : 0 }
+    Loader {                            // tapped as a whole
+        active: me.tapped
+        anchors { fill: parent; margins: 3 }
+        sourceComponent: Rectangle {
+            radius: Theme.itemRadius; color: Qt.alpha(Theme.text, tap.pressed ? 0.08 : hover.hovered ? 0.04 : 0)
+            HoverHandler { id: hover; margin: 3 }
+            TapHandler { id: tap; margin: 3; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: me.act() }
+            Reach { role: me.option.kind === "switch" ? Accessible.CheckBox : Accessible.Button; says: me.option.name || ""; on: me.value === true; corner: Theme.itemRadius; onPressed: me.act() }
+        }
+    }
     Rectangle { visible: !me.first; x: 16; width: parent.width - 32; height: 1; color: Theme.outline; opacity: 0.6 }
-    HoverHandler { id: hover; enabled: me.tapped }
-    TapHandler { id: tap; enabled: me.tapped; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: me.act() }
-    Reach { visible: me.tapped; role: me.option.kind === "switch" ? Accessible.CheckBox : Accessible.Button; says: me.option.name || ""; on: me.value === true; corner: Theme.itemRadius; anchors.margins: 3; onPressed: me.act() }
     Column {
         id: words
         visible: me.option.name !== undefined

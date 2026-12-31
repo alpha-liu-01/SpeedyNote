@@ -20,6 +20,7 @@
 #include "../../core/Document.h"
 #include "../../core/DocumentManager.h"
 #include "../../core/DocumentViewport.h"
+#include "../../library/PlaceNames.h"
 
 #include <QFileInfo>
 
@@ -35,7 +36,7 @@ int AppWindow::indexOfPath(const QString& path) const
     int found = -1;
     for (size_t i = 0; i < m_open.size(); ++i) {
         const Open& open = m_open[i];
-        if (QFileInfo(open.notebook ? m_documents->documentPath(open.notebook) : open.path) == QFileInfo(path)) {
+        if (PlaceNames::isSamePath(open.notebook ? m_documents->documentPath(open.notebook) : open.path, path)) {
             if (open.notebook) {
                 return indexOf(open.notebook);  // of two tabs, the other may be only a name so far
             }
@@ -97,7 +98,7 @@ void AppWindow::closeTabs(const QStringList& paths, std::function<void()> then)
     then();
 }
 
-void AppWindow::parkTabs(const QStringList& paths, std::function<void()> then)
+void AppWindow::parkTabs(const QStringList& paths, std::function<void()> then, std::function<void()> instead)
 {
     for (const QString& path : paths) {
         const int index = indexOfPath(path);
@@ -107,7 +108,13 @@ void AppWindow::parkTabs(const QStringList& paths, std::function<void()> then)
         Document* notebook = m_open[size_t(index)].notebook;
         commitWords(notebook);
         keepPosition(notebook);
-        saveFirst(notebook, [this, notebook, path, paths, then](bool) {
+        if (m_asksToClose) {
+            instead();
+            return;
+        }
+        m_instead = instead;
+        saveFirst(notebook, [this, notebook, path, paths, then, instead](bool) {
+            m_instead = nullptr;
             const QString name = notebook->displayName();
             for (Open* open : viewsOf(notebook)) {
                 if ((open->shown || open == current()) && m_atNotebook) {
@@ -117,7 +124,7 @@ void AppWindow::parkTabs(const QStringList& paths, std::function<void()> then)
                 open->path = path;
                 release(*open);
             }
-            parkTabs(paths, then);
+            parkTabs(paths, then, instead);
         });
         return;
     }
@@ -149,8 +156,8 @@ void AppWindow::hasMoved(const QString& path, const QString& to, const QHash<QSt
     Document* notebook = m_open[size_t(index)].notebook;
     if (path == to) {
         notebook->pdfsMoved({});  // opens them again
-    } else {
-        m_documents->moved(notebook, to, pdfs);
+    } else if (!m_documents->moved(notebook, to, pdfs)) {
+        return;
     }
     for (const Open* open : viewsOf(notebook)) {
         open->canvas->viewport().update();

@@ -53,6 +53,8 @@ struct HighlightRegion {
      * One dot plus a two-dot gap.
      */
     static constexpr qreal DOT_SPACING_FACTOR = 3.0;
+    /// A line has a few hundred. In a file that somebody has tampered with it could be any number.
+    static constexpr qreal MOST_DOTS = 20000;
 
     /**
      * @brief Thickness of an Underline bar / diameter of a DottedUnderline dot.

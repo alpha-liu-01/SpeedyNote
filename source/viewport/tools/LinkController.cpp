@@ -226,7 +226,6 @@ void LinkController::setSelectedLinkColor(const QColor& color)
     markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
-    m_host.notifyLinkObjectAppearance(link->id, link->description, color);
     m_services.requestRepaint();
 }
 
@@ -282,7 +281,6 @@ void LinkController::setSelectedLinkDescription(const QString& description)
     markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
-    m_host.notifyLinkObjectAppearance(link->id, description, link->iconColor);
     m_services.requestRepaint();
 }
 
@@ -371,7 +369,7 @@ void LinkController::activateLinkSlot(int slotIndex)
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "activateLinkSlot: Opening URL" << slot.url;
 #endif
-            QDesktopServices::openUrl(QUrl(slot.url));
+            m_host.openLink(slot.url);
             break;
             
         case LinkSlot::Type::Markdown:
@@ -1063,7 +1061,7 @@ void LinkController::activatePdfLink(const PdfLink& link, int fromPageIndex)
                 #ifdef SPEEDYNOTE_DEBUG
                 qDebug() << "PDF link: opening URL" << link.uri;
                 #endif
-                QDesktopServices::openUrl(QUrl(link.uri));
+                m_host.openLink(link.uri);
             }
             break;
         default:

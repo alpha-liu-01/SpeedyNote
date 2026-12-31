@@ -137,6 +137,8 @@ public:
 
     // ----- Selection -----
     bool hasSelection() const { return m_lassoSelection.isValid(); }
+    /// Its strokes are where they were. Undo may have taken them away.
+    bool isSelectionThere() const;
     const LassoSelection& selection() const { return m_lassoSelection; }
     /// A path is being drawn or a handle dragged.
     bool gestureInFlight() const { return m_isDrawingLasso || m_isTransformingSelection; }
@@ -256,6 +258,8 @@ private:
 
     // ----- P5: canvas without the selection, for transform frames -----
     QPixmap m_selectionBackgroundSnapshot;
+    QPointF m_snapshotPan;       ///< Where the page was when it was made
+    qreal m_snapshotZoom = 0.0;
     qreal m_backgroundSnapshotDpr = 1.0;
     bool m_skipSelectionRendering = false;   ///< Set while the snapshot is grabbed
 

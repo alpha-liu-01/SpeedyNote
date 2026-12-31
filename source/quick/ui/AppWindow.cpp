@@ -41,6 +41,7 @@
 #include "../../core/DocumentViewport.h"
 #include "../../core/NotebookLibrary.h"
 #include "../../library/NotesFolders.h"
+#include "../../library/PlaceNames.h"
 #include "../../objects/ImageObject.h"
 #include "../../objects/LinkObject.h"
 #include "../../objects/OcrTextObject.h"
@@ -60,6 +61,7 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QIcon>
+#include <QMessageBox>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlIncubationController>
@@ -409,6 +411,24 @@ bool AppWindow::start()
     place();
 
     QQuickWindow* content = m_window->content();
+    connect(content, &QQuickWindow::sceneGraphError, this, [this](QQuickWindow::SceneGraphError, const QString& why) {
+        if (std::exchange(m_cannotDraw, true)) {
+            return;
+        }
+        qWarning() << "Qt Quick can't draw:" << why;
+        // Nothing of the UI can be seen, so this is a window of the system's kind
+        auto* box = new QMessageBox(QMessageBox::Critical, QStringLiteral("SpeedyNote"),
+                                    tr("SpeedyNote can't draw its window."), QMessageBox::Close);
+        box->setInformativeText(tr("The graphics driver may be missing or too old, or graphics may be turned off in a "
+                                   "remote or virtual computer. Your notebooks are safe."));
+        box->setDetailedText(why);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        connect(box, &QDialog::finished, this, [this] {
+            saveNow();
+            QCoreApplication::exit(1);
+        });
+        box->open();
+    });
     content->setColor(m_theme->page());
     m_window->setItem(m_root, [this](const QSizeF& size) { return m_form->below(size); });
     m_form->onBelow = [this] { m_window->fit(); };
@@ -451,16 +471,24 @@ bool AppWindow::start()
                         "The GPU can be tried again in Settings, About."));
     }
     PlatformServices* system = &PlatformServices::instance();
-    connect(system, &PlatformServices::fileComing, this, [this] { m_talk->beginWork(tr("Getting the file")); });
+    connect(system, &PlatformServices::fileComing, this, [this] { m_filesComing.append(m_talk->beginWork(tr("Getting the file"))); });
     connect(system, &PlatformServices::fileGiven, this, [this](const QString& path) {
-        m_talk->endWork();
+        endFileComing();
         if (path.isEmpty()) {
             m_talk->tell(tr("The file can't be opened"), tr("The other app didn't give it to SpeedyNote."));
         } else {
             openFile(path, true);
         }
     });
+    connect(system, &PlatformServices::filePicked, this, &AppWindow::endFileComing);
     return true;
+}
+
+void AppWindow::endFileComing()
+{
+    if (!m_filesComing.isEmpty()) {
+        m_talk->endWork(m_filesComing.takeFirst());
+    }
 }
 
 void AppWindow::raise()
@@ -521,7 +549,7 @@ void AppWindow::showLauncher()
         return;
     }
     if (DocumentViewport* now = view()) {
-        now->commitInlineTextEdit();
+        now->settleEdits();
     }
     keepPositions();
     m_atNotebook = false;
@@ -740,7 +768,7 @@ std::vector<AppWindow::Open*> AppWindow::viewsOf(const Document* notebook)
 void AppWindow::commitWords(const Document* notebook)
 {
     for (const Open* open : viewsOf(notebook)) {
-        open->canvas->viewport().commitInlineTextEdit();
+        open->canvas->viewport().settleEdits();
     }
 }
 
@@ -908,8 +936,11 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
 
 void AppWindow::show(int index)
 {
+    if (index >= 0 && !m_open[size_t(index)].canvas && sayIfMoving(m_open[size_t(index)].path)) {
+        return;
+    }
     if (DocumentViewport* before = view(); before && index != m_current) {
-        before->commitInlineTextEdit();
+        before->settleEdits();
     }
     if (index != m_current) {
         setPanel(QString());  // a menu of the canvas belongs to the one before
@@ -956,6 +987,13 @@ void AppWindow::show(int index)
     }
 }
 
+/// Where it is, or the PDF if it has no file yet
+QString AppWindow::pathOf(const Open& open) const
+{
+    const QString path = open.notebook ? m_documents->documentPath(open.notebook) : open.path;
+    return path.isEmpty() && open.notebook ? open.notebook->pdfPath() : path;
+}
+
 /// A tab of the last time, which nobody has looked at so far. False if it can't be opened;
 /// then it is no tab any more.
 bool AppWindow::load(int index)
@@ -963,8 +1001,7 @@ bool AppWindow::load(int index)
     const QString path = m_open[size_t(index)].path;
     // The other pane may have it
     for (const Open& open : m_open) {
-        if (open.notebook && QFileInfo(m_documents->documentPath(open.notebook).isEmpty() ? open.notebook->pdfPath()
-                                                                                         : m_documents->documentPath(open.notebook)) == QFileInfo(path)) {
+        if (open.notebook && PlaceNames::isSamePath(pathOf(open), path)) {
             equip(m_open[size_t(index)], open.notebook, false);
             return true;
         }
@@ -1012,8 +1049,21 @@ void AppWindow::setTab(int index)
 
 void AppWindow::openNotebook(const QString& path) { openNotebook(path, false); }
 
+/// What is written meanwhile would stay behind
+bool AppWindow::sayIfMoving(const QString& path)
+{
+    if (!m_shelf->isMoving(path)) {
+        return false;
+    }
+    m_talk->say(tr("\"%1\" is being moved. It can be opened when that is done.").arg(PlaceNames::shown(QString(), path)));
+    return true;
+}
+
 void AppWindow::openNotebook(const QString& path, bool again)
 {
+    if (indexOfPath(path) < 0 && sayIfMoving(path)) {
+        return;
+    }
     const QFileInfo file(path);
     if (!file.exists()) {
         m_talk->ask(tr("Not found"), tr("There is no notebook here any more:\n%1").arg(QDir::toNativeSeparators(path)),
@@ -1036,6 +1086,13 @@ void AppWindow::openNotebook(const QString& path, bool again)
             }
             return;
         }
+        // Nothing is written on it yet, but it is open
+        for (int i = 0; !again && i < int(m_open.size()); ++i) {
+            if (PlaceNames::isSamePath(pathOf(m_open[size_t(i)]), path)) {
+                show(i);
+                return;
+            }
+        }
         m_newPlace = m_library->newPlace();
     } else {
         const QString id = Document::peekBundleId(path);
@@ -1050,8 +1107,8 @@ void AppWindow::openNotebook(const QString& path, bool again)
             const Open& open = m_open[i];
             // Copies made with a file manager have the same id
             if (open.notebook ? !id.isEmpty() && open.notebook->id == id
-                                    && QFileInfo(m_documents->documentPath(open.notebook)) == file
-                              : QFileInfo(open.path) == file) {
+                                    && PlaceNames::isSamePath(m_documents->documentPath(open.notebook), path)
+                              : PlaceNames::isSamePath(open.path, path)) {
                 show(int(i));
                 return;
             }
@@ -1288,7 +1345,7 @@ void AppWindow::closeTab(int index)
     const Open& open = m_open[size_t(index)];
     if (!open.notebook || viewsOf(open.notebook).size() > 1) {
         if (open.notebook) {
-            open.canvas->viewport().commitInlineTextEdit();  // the notebook stays open in the other tab
+            open.canvas->viewport().settleEdits();  // the notebook stays open in the other tab
             setPanel(QString());
         }
         const bool inUse = index == m_current;
@@ -1303,7 +1360,7 @@ void AppWindow::closeTab(int index)
         }
         return;
     }
-    open.canvas->viewport().commitInlineTextEdit();
+    open.canvas->viewport().settleEdits();
     keepPosition(open.notebook);
     saveFirst(open.notebook, [this, notebook = open.notebook](bool lost) {
         if (lost) {

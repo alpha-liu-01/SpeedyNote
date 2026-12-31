@@ -6,6 +6,8 @@
 
 #ifdef Q_OS_ANDROID
 
+#include "../platform/PlatformServices.h"
+
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
@@ -21,12 +23,16 @@ namespace {
 
 /// Who asked last. Qt's thread only. Somebody who asked before has turned away from the picker.
 PdfPickerAndroid::Picked s_done;
+bool s_copying = false;
 
 /// From Android's thread. Nothing was chosen if @p path is empty.
 void answer(const QString& path)
 {
     QMetaObject::invokeMethod(qApp, [path] {
         const PdfPickerAndroid::Picked done = std::exchange(s_done, nullptr);
+        if (std::exchange(s_copying, false)) {
+            emit PlatformServices::instance().filePicked();
+        }
         if (done && !path.isEmpty()) {
             done(path);
         }
@@ -36,6 +42,16 @@ void answer(const QString& path)
 } // namespace
 
 // From PdfFileHelper.java, which has copied the file while it was allowed to read it
+/// It may come from a server
+extern "C" JNIEXPORT void JNICALL
+Java_org_speedynote_app_PdfFileHelper_onCopying(JNIEnv*, jclass)
+{
+    QMetaObject::invokeMethod(qApp, [] {
+        s_copying = true;
+        emit PlatformServices::instance().fileComing();
+    }, Qt::QueuedConnection);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_org_speedynote_app_PdfFileHelper_onPdfFilePicked(JNIEnv*, jclass, jstring path)
 {

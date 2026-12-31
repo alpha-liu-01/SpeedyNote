@@ -180,6 +180,7 @@ private:
 
     QSet<QString> m_hidden;
     QStringList m_hiddenFolders;
+    bool isGoing(const QString& folder) const;
     QSet<QString> m_picked;
     CoverMaker m_maker;
     QHash<QString, int> m_covers;     ///< How often the picture of a notebook has changed
