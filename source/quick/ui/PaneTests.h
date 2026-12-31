@@ -65,7 +65,7 @@ public:
             part("dragTabs", [&] { dragTabs(folder); });
             part("mobileTabs", [&] { mobileTabs(folder); });
             part("longRow", [&] { longRow(folder); });
-            part("restoreLayout", [&] { restoreLayout(folder); });
+            part("hiddenTabs", [&] { hiddenTabs(folder); });
             part("twice", [&] { twice(folder); });
             part("layersApart", [&] { layersApart(folder); });
             part("layersOnPages", [&] { layersOnPages(folder); });
@@ -561,57 +561,40 @@ private:
         check(app.isSplit() && app.isStacked(), "the bottom edge stays reachable below a full menu");
     }
 
-    static void restoreLayout(const QTemporaryDir& folder)
+    static void hiddenTabs(const QTemporaryDir& folder)
     {
-        Settings::set(Option::restoreTabs, true);
-        Settings::remove(Option::restoreLayout);
-        Settings::remove(Option::openingTabs);
-        Settings::remove(Option::lastOpenTabs);
+        Settings::remove(Option::tabsHidden);
         {
             Stage stage({1200, 800});
             books(stage, folder, {QStringLiteral("Journal"), QStringLiteral("Notes"), QStringLiteral("Ideas")});
             AppWindow& app = stage.app;
-            app.moveTab(0, 0);
             app.dropAt(1, QStringLiteral("bottom"));
-            app.setShare(0.41);
-            app.setTabsHidden(true);
-            check(!Settings::has(Option::lastTabsHidden), "remembering visibility is opt-in");
-            Settings::setValue(QStringLiteral("ui/restoreLayout"), true);
-            if (app.canFillScreen()) app.run(QStringLiteral("view.fullscreen"));
             Q::pump(300);
-            app.saveNow();
-            check(Settings::get(Option::lastTabsHidden) && app.between() == 0, "both rows are hidden and this is saved");
-            check(!app.canFillScreen() || Settings::get(Option::lastFullScreen), "full screen is saved too");
+            const qreal row = app.between();
+            check(row > 0 && !find(stage, "tabsHidden")->isVisible(), "two rows of tabs");
+            stage.click("moreButton");
+            Q::pump(300);
+            app.setPanel(QString());
+            app.run(QStringLiteral("view.hide_tabs"));
+            Q::pump(300);
+            shot(stage, "tabs-hidden");
+            check(app.tabsHidden() && app.between() == 0, "both are gone");
+            const auto button = [&](const char* name) { return stage.in("tabsHidden", name); };
+            check(button("moreButton") && button("showTabs"), "the menu and a way back stay");
+            stage.click("tabsHidden", "moreButton");
+            Q::pump(300);
+            const QQuickItem* menu = find(stage, "more");
+            const QQuickItem* left = find(stage, "tabsHidden");
+            check(app.panel() == QLatin1String("more") && menu->y() >= left->y() + left->height(), "the menu opens below its button");
+            app.setPanel(QString());
         }
         {
             Stage stage({1200, 800});
-            AppWindow& app = stage.app;
-            QElapsedTimer time;
-            time.start();
-            app.restoreTabs();
-            printf("  restore layout, synchronous part: %.1f ms\n", time.nsecsElapsed() / 1e6);
-            Q::pump(600);
-            check(app.tabsHidden() && (!app.canFillScreen() || app.fillsScreen()), "full screen and the hidden tab bars are back");
-            check(app.isSplit() && app.isStacked() && qAbs(app.share() - 0.41) < 0.01 && app.side() == 1
-                      && names(stage, 0) == QStringList({QStringLiteral("Notes"), QStringLiteral("Journal")})
-                      && nameAt(stage, 1) == QLatin1String("Ideas"), "the order, active side, split and share are back");
-            check(stage.click("showTabs") && !app.tabsHidden() && app.between() > 0, "a visible button brings both rows back");
-            app.setTabsHidden(true);
-            Settings::set(Option::restoreLayout, false);
-            app.saveNow();
-            check(!Settings::has(Option::lastTabsHidden) && !Settings::has(Option::lastFullScreen), "turning it off forgets both preferences");
+            books(stage, folder, {QStringLiteral("Journal")});
+            check(stage.app.tabsHidden(), "still hidden after the next start");
+            check(stage.click("showTabs") && !stage.app.tabsHidden() && !Settings::get(Option::tabsHidden), "and back");
         }
-        {
-            Stage stage({1200, 800});
-            stage.app.restoreTabs();
-            Q::pump(300);
-            check(!stage.app.tabsHidden() && (!stage.app.canFillScreen() || !stage.app.fillsScreen()) && stage.app.isSplit(),
-                  "the original tab restore option still works independently");
-        }
-        Settings::remove(Option::lastOpenTabs);
-        Settings::remove(Option::lastPanes);
-        Settings::remove(Option::openingTabs);
-        Settings::set(Option::restoreTabs, false);
+        Settings::remove(Option::tabsHidden);
     }
 
     /// Dark dots on that side

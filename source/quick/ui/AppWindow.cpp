@@ -284,8 +284,7 @@ AppWindow::AppWindow(QObject* parent)
     connect(m_words, &QuickWords::lookChanged, this, &AppWindow::changed);  // steps to undo are its own
     connect(m_words, &QuickWords::onChanged, this, &AppWindow::updateSelection);
     m_sidebar = Settings::get(Option::sidebarOpen);
-    Settings::instance().onChange(Option::restoreTabs, this, [this] { keepLayout(); });
-    Settings::instance().onChange(Option::restoreLayout, this, [this] { keepLayout(); });
+    m_tabsHidden = Settings::get(Option::tabsHidden);
 
     m_newPlace = NotesFolders::main();
     m_documents->setNewPlace([this] { return m_newPlace; });
@@ -466,9 +465,18 @@ bool AppWindow::start()
     connect(this, &AppWindow::coverChanged, this, &AppWindow::colorTitleBar);
     connect(this, &AppWindow::tabsHiddenChanged, this, &AppWindow::colorTitleBar);
     m_window->show();
+#ifdef Q_OS_ANDROID
+    if (Settings::get(Option::fillsScreen)) {
+        frame->setWindowStates(frame->windowStates() | Qt::WindowFullScreen);  // (show() has set its own)
+    }
+#endif
     connect(frame, &QWindow::windowStateChanged, this, [this] {
         emit fullScreenChanged();
-        keepLayout();
+#ifdef Q_OS_ANDROID
+        if (!m_quitting && !(m_window->frame()->windowStates() & Qt::WindowMinimized)) {
+            Settings::set(Option::fillsScreen, fillsScreen());
+        }
+#endif
     });
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
@@ -516,8 +524,9 @@ QQuickItem* AppWindow::root() const { return m_root; }
 /// As what is below it, so that both are one
 void AppWindow::colorTitleBar()
 {
-    const bool tabs = m_atNotebook && m_cover.isEmpty() && !m_tabsHidden;
-    const QColor color = !tabs ? m_theme->page() : m_form->layout() == QLatin1String("tray") ? m_theme->bar() : m_theme->around();
+    const bool notebook = m_atNotebook && m_cover.isEmpty();
+    const bool tabs = m_form->layout() == QLatin1String("tray") && !m_tabsHidden;
+    const QColor color = !notebook ? m_theme->page() : tabs ? m_theme->bar() : m_theme->around();
     PlatformServices::instance().colorTitleBar(m_window->frame(), color, m_theme->text());
 }
 
@@ -671,9 +680,9 @@ void AppWindow::setTabsHidden(bool hidden)
 {
     if (m_tabsHidden != hidden) {
         m_tabsHidden = hidden;
+        Settings::set(Option::tabsHidden, hidden);
         emit tabsHiddenChanged();
         place();  // the lower pane can have a tab row too
-        keepLayout();
     }
 }
 
@@ -927,6 +936,13 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     });
     connect(canvas, &CanvasItem::shownMoved, this, &AppWindow::updateSelection);
     connect(&view, &DocumentViewport::fingerScribbles, this, &AppWindow::fingerScribbles, Qt::QueuedConnection);
+    connect(&view, &DocumentViewport::zoomRefused, this, [this, view = QPointer<DocumentViewport>(&view)] {
+        m_talk->offer(tr("The zoom is locked."), tr("Unlock"), [view] {
+            if (view) {
+                view->setZoomLocked(false);
+            }
+        });
+    }, Qt::QueuedConnection);
     connect(&view, &DocumentViewport::layersShownChanged, this, [this] { m_sessionSoon.start(); });
     connect(canvas, &CanvasItem::textRequested, this, [this, canvas](const QString& title, const QString& label) {
         m_talk->askForText(title, label, QString(), [canvas = QPointer<CanvasItem>(canvas)](int button, const QString& text) {
@@ -1152,23 +1168,6 @@ void AppWindow::openFile(const QString& given, bool temporary)
 
 // ----- What was open the last time -----
 
-void AppWindow::keepLayout()
-{
-    if (m_quitting) {
-        return;
-    }
-    const Settings::Together together;
-    if (!Settings::get(Option::restoreTabs) || !Settings::get(Option::restoreLayout)) {
-        Settings::remove(Option::lastTabsHidden);
-        Settings::remove(Option::lastFullScreen);
-        return;
-    }
-    Settings::set(Option::lastTabsHidden, m_tabsHidden);
-    if (canFillScreen() && !(m_window->frame()->windowStates() & Qt::WindowMinimized)) {
-        Settings::set(Option::lastFullScreen, fillsScreen());
-    }
-}
-
 void AppWindow::keepSession()
 {
     if (m_quitting) {
@@ -1230,16 +1229,6 @@ void AppWindow::restoreTabs()
     const int active = Settings::get(Option::lastActiveTab);
     const bool atNotebook = Settings::get(Option::lastWasOpen);
     const bool crashed = Settings::get(Option::openingTabs);
-    if (!crashed && Settings::get(Option::restoreLayout)) {
-        // Applying either setting can emit a signal which saves both. Read the pair first.
-        const bool hidden = Settings::get(Option::lastTabsHidden);
-        const bool full = Settings::get(Option::lastFullScreen);
-        setTabsHidden(hidden);
-        if (canFillScreen() && full) {
-            QWindow* frame = m_window->frame();
-            frame->setWindowStates(frame->windowStates() | Qt::WindowFullScreen);
-        }
-    }
     QHash<QString, QString> names;
     for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
         names.insert(book.bundlePath, book.displayName());

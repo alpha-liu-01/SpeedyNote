@@ -409,6 +409,8 @@ public:
     /// Independent for each pane. Zoom lock keeps the current scale, including on resize.
     bool zoomLocked() const { return m_zoomLocked; }
     void setZoomLocked(bool locked);
+    /// For what the user asks for: if the zoom is locked, true, and zoomRefused() is sent.
+    bool refusesZoom();
     bool centerLocked() const { return m_camera.centerLocked(); }
     void setCenterLocked(bool locked);
 
@@ -2045,6 +2047,8 @@ signals:
      * @param zoom New zoom level.
      */
     void zoomChanged(qreal zoom);
+    /// The user wanted another one, but it is locked.
+    void zoomRefused();
     /// A canvas is shown from far away now, or no longer. See isMap().
     /// See look()
     void lookChanged();
@@ -2535,6 +2539,7 @@ private:
         int besideGroup = -1;
         QPointF besidePan;                           ///< Where it belongs
         bool besideIsOld = false;                    ///< More of its PDF has come since
+        qreal refused = 1.0;                         ///< How far a pinch would have zoomed, 0: said already
         
         bool isActive() const { return view.active(); }
         bool moves() const { return momentum.active() || glide.active(); }
@@ -2548,6 +2553,7 @@ private:
             besideFrame = QPixmap();
             besideGroup = -1;
             besideIsOld = false;
+            refused = 1.0;
         }
     };
     ViewportGestureState m_gesture;

@@ -240,7 +240,6 @@ inline const Declared<QString> hand(QStringLiteral("ui/hand"), QStringLiteral("r
 inline const Declared<QString> layout(QStringLiteral("ui/layout"), QStringLiteral("tray"));  // tray, pens
 inline const Declared<QString> trayTools(QStringLiteral("ui/trayTools"));  // see QuickTools::tray(); empty: the usual ones
 inline const Declared<bool> restoreTabs(QStringLiteral("ui/restoreTabs"), true);  // else it starts with the launcher
-inline const Declared<bool> restoreLayout(QStringLiteral("ui/restoreLayout"), false);  // also keep window and tab bar visibility
 inline const Declared<bool> useCustomAccentColor(QStringLiteral("useCustomAccentColor"), false);
 inline const Declared<QString> customAccentColor(QStringLiteral("customAccentColor"), QStringLiteral("#316882"));
 inline const Declared<bool> useSystemLanguage(QStringLiteral("useSystemLanguage"), true);
@@ -266,11 +265,11 @@ inline const Setting<int> lastActiveTab{QStringLiteral("session/activeTabIndex")
 /// If there were two panes: how many of these tabs are in the first one, which one the other pane
 /// shows, "beside" or "stacked", the part of the first one, and where the second view of a notebook was
 inline const Setting<QStringList> lastPanes{QStringLiteral("session/panes")};
-inline const Setting<bool> lastFullScreen{QStringLiteral("session/fullScreen")};
-inline const Setting<bool> lastTabsHidden{QStringLiteral("session/tabsHidden")};
 inline const Setting<bool> lastWasOpen{QStringLiteral("session/notebookShown"), true};  // or the launcher
 inline const Setting<bool> openingTabs{QStringLiteral("session/opening"), false};  // still set: it crashed doing that
 inline const Setting<bool> sidebarOpen{QStringLiteral("ui/sidebarOpen"), false};
+inline const Setting<bool> tabsHidden{QStringLiteral("ui/tabsHidden"), false};
+inline const Setting<bool> fillsScreen{QStringLiteral("ui/fillsScreen"), false};  // Android: without the system's bars
 inline const Setting<bool> welcomed{QStringLiteral("ui/welcomed"), false};
 inline const Setting<QStringList> recentDocuments{QStringLiteral("RecentDocuments")};
 inline const Setting<QString> lastSaveFolder{QStringLiteral("FileDialogs/lastSaveDirectory")};

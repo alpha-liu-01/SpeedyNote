@@ -71,8 +71,7 @@ QtObject {
             { name: qsTr("Saving"), rows: [
                 { kind: "switch", key: "autosave/on", name: qsTr("Save automatically"), note: qsTr("Otherwise only when you do it, and closing a notebook asks.") } ] },
             { name: qsTr("Start"), rows: [
-                { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" },
-                { kind: "switch", key: "ui/restoreLayout", needs: "ui/restoreTabs", name: qsTr("Restore the last layout"), note: qsTr("Remember full screen and hidden tab bars along with open tabs and split panes."), words: "startup session restore layout fullscreen tabs" } ] },
+                { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" } ] },
             { name: qsTr("Storage"), rows: [
                 { kind: "storage", words: "space history cache size" },
                 { kind: "do", key: "clear", name: qsTr("Earlier versions"), note: qsTr("Kept on this device for a month."), label: qsTr("Clear"), words: "history" } ] } ].filter(g => g.rows.length > 0) },

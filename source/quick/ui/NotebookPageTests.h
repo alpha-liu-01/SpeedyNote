@@ -3770,6 +3770,11 @@ private:
         Q::pump(400);
         view.zoomIn();
         check(qFuzzyCompare(view.zoomLevel(), zoom) && centered(), "Ctrl-wheel and zoom in respect the locks");
+        check(!stage.app.talk().told().isEmpty() && stage.app.talk().canUndo(), "and one is told why");
+        stage.app.talk().undo();
+        check(!view.zoomLocked(), "with a button that unlocks it");
+        stage.app.run(QStringLiteral("view.lock_zoom"));
+        check(view.zoomLocked() && qFuzzyCompare(view.zoomLevel(), zoom), "locked by name");
         stage.app.window().frame()->resize(1100, 800);
         Q::pump(500);
         check(view.width() > view.height() && qFuzzyCompare(view.zoomLevel(), zoom) && centered(), "turning to landscape keeps both locks");

@@ -669,6 +669,14 @@ void DocumentViewport::setZoomLocked(bool locked)
     m_zoomLocked = locked;
 }
 
+bool DocumentViewport::refusesZoom()
+{
+    if (m_zoomLocked) {
+        emit zoomRefused();
+    }
+    return m_zoomLocked;
+}
+
 void DocumentViewport::setCenterLocked(bool locked)
 {
     if (centerLocked() == locked || !m_document || m_document->isEdgeless()) {
@@ -1605,7 +1613,9 @@ void DocumentViewport::showAt(qreal zoom, const QPointF& center)
 void DocumentViewport::showAll()
 {
     if (!m_document || !m_document->isEdgeless()) {
-        zoomToFit();
+        if (!refusesZoom()) {
+            zoomToFit();
+        }
         return;
     }
     const std::pair<qreal, QPointF> now = {m_camera.zoom(), visibleRect().center()};
@@ -1702,7 +1712,7 @@ void DocumentViewport::zoomToWidth()
 
 void DocumentViewport::zoomIn()
 {
-    if (zoomLocked()) {
+    if (refusesZoom()) {
         return;
     }
     // Zoom step factor (1.25x = 25% increase per step)
@@ -1717,7 +1727,7 @@ void DocumentViewport::zoomIn()
 
 void DocumentViewport::zoomOut()
 {
-    if (zoomLocked()) {
+    if (refusesZoom()) {
         return;
     }
     // Zoom step factor (1/1.25 = 20% decrease per step)
@@ -1732,7 +1742,7 @@ void DocumentViewport::zoomOut()
 
 void DocumentViewport::zoomToActualSize()
 {
-    if (zoomLocked()) {
+    if (refusesZoom()) {
         return;
     }
     setZoomLevel(1.0);
@@ -3075,6 +3085,15 @@ void DocumentViewport::updateZoomGesture(qreal scaleFactor, QPointF centerPoint)
     // The centroid still moves the page with two fingers when scaling is off.
     m_camera.updateZoomGesture(m_gesture.view, zoomLocked() ? 1.0 : scaleFactor, centerPoint,
                                m_surface ? minZoom() : qMin(minZoom(), MIN_ZOOM));
+    
+    // Two fingers that move the page never keep quite the same distance. More than that is meant.
+    if (m_zoomLocked && m_gesture.refused > 0.0) {
+        m_gesture.refused *= scaleFactor;
+        if (m_gesture.refused > 1.25 || m_gesture.refused < 0.8) {
+            m_gesture.refused = 0.0;
+            emit zoomRefused();
+        }
+    }
     
     // Restart timeout timer (each event resets the timeout)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);

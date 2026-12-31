@@ -431,7 +431,6 @@ private:
     void finish(Document* notebook);
     void showNext();
     void keepSession();
-    void keepLayout();
 
     // ----- Panes -----
     QuickCards* cardsInUse() const;

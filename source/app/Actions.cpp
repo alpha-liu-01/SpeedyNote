@@ -551,7 +551,11 @@ void Actions::addAll()
     add("zoom.out", [](View& view) { view.zoomOut(); });
     add("zoom.fit", [](View& view) { view.showAll(); });  // of a canvas everything; the next time back again
     add("zoom.100", [](View& view) { view.zoomToActualSize(); });
-    add("zoom.fit_width", [](View& view) { view.zoomToWidth(); });
+    add("zoom.fit_width", [](View& view) {
+        if (!view.refusesZoom()) {
+            view.zoomToWidth();
+        }
+    });
 
     // ----- Going places -----
     const auto addPage = [this](const char* id, bool last) {
