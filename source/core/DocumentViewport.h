@@ -15,6 +15,7 @@
 // ============================================================================
 
 #include "Document.h"
+#include "../strokes/Shape.h"
 #include "UndoAction.h"
 #include "Page.h"
 #include "ToolType.h"
@@ -33,6 +34,7 @@
 #include "../viewport/CanvasHost.h"
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
+#include "../viewport/CanvasMap.h"
 #include "../viewport/ContentLoader.h"
 #include "DocumentSession.h"
 #include "../viewport/ContentResidency.h"
@@ -45,6 +47,8 @@
 #include "../viewport/ViewportServices.h"
 #include <memory>
 #include <functional>
+#include <optional>
+#include <utility>
 #include <QStack>
 #include <QMap>
 #include <QSet>
@@ -76,13 +80,11 @@ class ToolChoice;
 // Forward declarations
 class QContextMenuEvent;
 class QPaintDevice;
+class QVariantAnimation;
 class QResizeEvent;
 class QMouseEvent;
 class QTabletEvent;
 class QWheelEvent;
-class QDragEnterEvent;
-class QDragMoveEvent;
-class QDragLeaveEvent;
 class QDropEvent;
 class LinkObject;
 class CanvasWordEditor;
@@ -113,6 +115,7 @@ class DocumentViewport : public QObject, private ViewportServices, private UndoS
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
     friend class EdgelessBorderTests;
+    friend class NotebookPageTests;
     friend class DocumentSessionTests;
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
@@ -135,7 +138,8 @@ public:
         Left, Right,
         BottomLeft, Bottom, BottomRight,
         Rotate,   ///< Rotation handle above top center
-        Inside    ///< Inside bounding box (for move)
+        Inside,   ///< Inside bounding box (for move)
+        Corner    ///< One of a shape's, see LassoController
     };
     
     /**
@@ -311,6 +315,20 @@ public:
      */
     void setPdfDarkModeEnabled(bool enabled);
     bool isPdfDarkModeEnabled() const { return m_pdfDarkModeEnabled; }
+    /// Light paper is shown dark while the dark mode is active, and the ink on whatever is
+    /// darkened so that it can be read (DarkPaper.h). Off: stored and shown is the same.
+    void setPaperDarkModeEnabled(bool enabled);
+    /// What is darkened now
+    DarkMode darkMode() const
+    {
+        return {m_isDarkMode && m_paperDarkModeEnabled, m_isDarkMode && m_pdfDarkModeEnabled};
+    }
+    /// Of the page in use, or the canvas. The pens in the tray look as they do on it.
+    PaperLook look() const override;
+    PaperLook lookOf(int pageIndex, Document::TileCoord tile) const override;
+    PaperLook lookOfPage(const Page* page) const override;
+    /// Of the page it is on
+    PaperLook lookOfObject(const InsertedObject* object) const;
     void setSkipImageMasking(bool skip);
     bool skipImageMasking() const { return m_skipImageMasking; }
 
@@ -543,6 +561,15 @@ public:
      * @brief Check if straight line mode is enabled.
      */
     bool straightLineMode() const;
+    
+    /// Pen and marker pull open such a shape instead of writing. A straight line is one of them.
+    /// None: they write.
+    void setShapeKind(Shape::Kind kind);
+    Shape::Kind shapeKind() const;
+    /// The one shape that is selected, or None, and how wide its line is.
+    Shape::Kind selectedShape() const;
+    qreal selectedShapeWidth() const;
+    void setSelectedShapeWidth(qreal width);
     
     // ===== Auto-Highlight Mode (Phase D) =====
 
@@ -1035,6 +1062,15 @@ public:
     /// It was held there: what is under it is selected, and follows it from now on.
     /// @return false if there is nothing to take.
     bool fingerHold(const QPointF& pos);
+    /// One finger does what the pen would do, and two move the page. Not while typing, nor beside the pages.
+    void setFingerDraws(bool on);
+    bool fingerDraws() const;
+    /// The finger that lands next is for something that lies there, and not for the tool.
+    void keepFingerFromTool() { m_input.keepFingerFromTool(); }
+    /// A finger uses the tool now.
+    bool isFingerDrawing() const { return m_input.isFingerDrawing(); }
+    /// fingerScribbles() is sent if a finger that moves the page seems to want to write.
+    void watchForScribbles(bool on) { m_input.watchForScribbles(on); }
     /// A finger is moving or changing something, and not the page.
     bool isFingerGrabbing() const { return m_input.isFingerGrabbing(); }
     /// The selected text can be written in.
@@ -1273,6 +1309,18 @@ public:
     /// The lasso also takes objects where there are no strokes, a tap too, and the text
     /// tool selects a box before it adds one. For the new UI.
     void setSelectsAnything(bool on);
+
+    // ----- A canvas from far away (beta1 8.2) -----
+    /// It is only looked at: a drag moves it with any tool, and a tap goes there.
+    bool isMap() const;
+    /// Everything that is on it, as large as it fits. The next time: back to where one was.
+    void showAll();
+    void leaveMapAt(const QPointF& pos);
+    /// The middle of what is nearest. Nothing: some of it is in view, or there is nothing.
+    std::optional<QPointF> wayToContent() const;
+    void goToContent();
+    /// Around everything on a canvas
+    QRectF contentBounds() const;
     /// Around all selected objects, on the canvas. Empty: none are.
     /// Of a text that would be written on this page
     qreal newTextSize() const;
@@ -1407,6 +1455,8 @@ public:
      */
     QColor paperColorForPage(const Page* page) const;
     QColor pdfPaperColor() const;
+    /// lookChanged() if it has, once the frame is done.
+    void noteLook();
 
     /**
      * @brief Find the page/tile holding @p objectId in the current document.
@@ -1985,12 +2035,18 @@ signals:
      * @param zoom New zoom level.
      */
     void zoomChanged(qreal zoom);
+    /// A canvas is shown from far away now, or no longer. See isMap().
+    /// See look()
+    void lookChanged();
+    void mapChanged(bool map);
     
     /**
      * @brief Emitted when the pan offset changes.
      * @param offset New pan offset.
      */
     void panChanged(QPointF offset);
+    /// See watchForScribbles().
+    void fingerScribbles();
     void layersShownChanged();
     /// By leaveHiddenLayers()
     void layerInUseChanged();
@@ -2061,11 +2117,8 @@ signals:
      */
     void toolChanged(ToolType tool);
     
-    /**
-     * @brief Emitted when straight line mode is toggled.
-     * @param enabled True if straight line mode is now enabled.
-     */
-    void straightLineModeChanged(bool enabled);
+    /// See setShapeKind().
+    void shapeKindChanged();
     
     /**
      * @brief Emitted when undo availability changes for current page.
@@ -2088,20 +2141,6 @@ signals:
      * @param focusPageIndex Page index to scroll to after the change.
      */
     void pageStructureChangedByUndo(int focusPageIndex);
-
-    /**
-     * @brief Emitted when a cross-document page-transfer drag is dropped onto
-     *        this viewport (Plan D2).
-     *
-     * The window resolves @p srcToken to the live source Document (by
-     * Document::sessionId()), then copies @p srcUuids into this viewport's
-     * document at @p destIndex via importPagesWithUndo, and refreshes.
-     *
-     * @param srcToken  Source document's sessionId() from the drag payload.
-     * @param srcUuids  Source page UUIDs to copy.
-     * @param destIndex 0-based insertion index in this document.
-     */
-    void pageTransferDropped(const QString& srcToken, const QStringList& srcUuids, int destIndex);
 
     /**
      * @brief Emitted when the add-page button below the last page is pressed.
@@ -2263,10 +2302,8 @@ private:
     void focusLost();
     void tellTileCacheSize();
     bool contextMenu(QContextMenuEvent* event);
-    // Plan D2: cross-document page-transfer drop target.
-    void dragEnter(QDragEnterEvent* event);
-    void dragMove(QDragMoveEvent* event);
-    void dragLeave();
+    // Pictures from another app
+    void dragged(QDropEvent* event);
     void drop(QDropEvent* event);
     
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
@@ -2289,6 +2326,8 @@ private:
     // ===== Theme / Dark Mode =====
     bool m_isDarkMode = true;  ///< Cached dark mode state (default: dark)
     bool m_pdfDarkModeEnabled = true;  ///< Invert PDF lightness when dark mode is active
+    bool m_paperDarkModeEnabled = false;
+    PaperLook m_look;                  ///< look() when the last frame was made
     bool m_skipImageMasking = false;   ///< Bypass image-region detection (invert everything)
     QColor m_aroundColor;
     QColor m_backgroundColor = QColor(64, 64, 64);  ///< Cached background color
@@ -2420,11 +2459,6 @@ private:
     QTimer* m_scrollSettleTimer = nullptr;  ///< Fires SCROLL_SETTLE_MS after the last scroll event
     bool m_scrollActive = false;            ///< True while actively scrolling (see isScrolling())
     static constexpr int SCROLL_SETTLE_MS = 120;  ///< Idle delay (ms) before deferred housekeeping runs
-    
-    // ===== Plan D2: page-transfer drop state =====
-    bool m_dropIndicatorActive = false;   ///< True while a valid transfer drag hovers
-    int m_dropInsertIndex = -1;           ///< Current 0-based insertion index [0, pageCount]
-    QLineF m_dropIndicatorLine;           ///< Indicator line in VIEWPORT coordinates
     
     // ===== Input State (Task 1.3.8) =====
     int m_activeDrawingPage = -1;       ///< Page currently receiving strokes (-1 = none)
@@ -2622,14 +2656,6 @@ private:
      */
     void onScrollSettled();
     
-    /**
-     * @brief Compute the page-transfer insertion index for a drop position (Plan D2).
-     * @param viewportPos Position in viewport (widget) coordinates.
-     * @param outLineViewport Set to the indicator line in viewport coordinates.
-     * @return 0-based insertion index in [0, pageCount].
-     */
-    int dropInsertIndexAt(const QPointF& viewportPos, QLineF& outLineViewport) const;
-    
     /// PageLayout::Across::WhatFits: one page or two, for the size and zoom of now.
     void checkPagesAcross();
     /// Makes the zoom follow the size of the view, or the page that was turned to.
@@ -2768,6 +2794,7 @@ private:
      */
     bool toolClaimsOffPagePress(const PointerEvent& pe) const;
     bool toolTakesFinger() const;
+    bool m_fingerDraws = false;
     /// The controller for which a finger there moves what is selected, or none.
     ToolController* fingerGrabber(const QPointF& pos) const;
     /// The sequence ends without a release (ToolController::abandon).
@@ -2793,7 +2820,7 @@ private:
      * "tap the empty space to drop the selection" gesture the tools relied on.
      * @param modifiers Keyboard modifiers of the arming press.
      */
-    void handleOffPagePanTap(Qt::KeyboardModifiers modifiers);
+    void handleOffPagePanTap(Qt::KeyboardModifiers modifiers, const QPointF& pos);
     
     // ===== PDF Link Support (Phase D.1) =====
     
@@ -2933,6 +2960,12 @@ private:
     QString m_whyCpu;                           ///< If it should have been the GPU
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.
     std::unique_ptr<ContentLoader> m_loader;
+    std::unique_ptr<CanvasMap> m_map;            ///< From the first time it is shown
+    bool m_wasMap = false;
+    qreal m_zoomBeforeMap = 1.0;
+    std::pair<qreal, QPointF> m_beforeAll{};     ///< Zoom and middle before showAll(); 0: none
+    QVariantAnimation* m_flight = nullptr;
+    std::pair<qreal, QPointF> m_flightFrom, m_flightTo;
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
     QRectF m_lastView;                          ///< The same, also within a gesture
     QPair<int, int> m_lastPages{0, -1};         ///< First and last page of that
@@ -3012,6 +3045,18 @@ private:
      * 5 on the GPU canvas (36).
      */
     qreal minZoom() const;
+    qreal nearZoom() const;
+    void noteMap();
+    /// False: not all of it has a picture that is up to date.
+    bool buildMap(CanvasScene& scene, const QRectF& view, qreal zoom);
+    /// Tiles that have no picture yet are drawn themselves, if they are in memory. Just past
+    /// nearZoom() they are: without them the ink would be gone for a moment.
+    void addTilesToMap(CanvasScene& scene);
+    /// Zooming out, the map will be needed soon.
+    void prepareMap(CanvasScene& scene);
+    qreal m_builtZoom = 0.0;  ///< Of the last frame
+    void flyTo(qreal zoom, const QPointF& center);
+    void showAt(qreal zoom, const QPointF& center);
     /// Zoom in around the centre if the view shows more than minZoom() allows.
     void enforceMinZoom();
     /// Pages or tiles have been loaded: let go of distant ones if there are too many,

@@ -163,6 +163,9 @@ public:
     QRectF pictureBounds() const override;
     qreal pictureRotation() const override { return 0.0; }
     std::unique_ptr<InsertedObject> pictureCopy() const override;
+    /// Of the highlight. The sign has a colour that can be seen on any paper.
+    bool hasInk() const override { return !region.isEmpty(); }
+    void turnInk(bool shown = false) override;
     /// Highlights and web addresses become PDF annotations; the badge is for the app.
     std::unique_ptr<InsertedObject> exportCopy(bool) const override { return nullptr; }
     

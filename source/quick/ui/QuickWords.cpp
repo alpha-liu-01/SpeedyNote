@@ -10,6 +10,7 @@
 #include "../WordEditor.h"
 #include "../../app/AppState.h"
 #include "../../app/Settings.h"
+#include "../../app/ToolState.h"
 #include "../../core/Document.h"
 #include "../../core/DocumentViewport.h"
 #include "../../core/Page.h"
@@ -86,6 +87,7 @@ QuickWords::QuickWords(AppState* app, FormFactor* form, Talk* talk, QObject* par
     connect(m_form, &FormFactor::keyboardChanged, this, [this] { lookForLine(); });
     app->follow(&DocumentViewport::objectSelectionChanged, this, [this] { emit lookChanged(); });
     app->follow(&DocumentViewport::textBoxLayoutCommitted, this, [this] { emit lookChanged(); });
+    app->follow(&DocumentViewport::lookChanged, this, [this] { emit lookChanged(); });
 }
 
 DocumentViewport* QuickWords::view() const { return m_app->view(); }
@@ -344,6 +346,12 @@ const TextBoxObject* QuickWords::selectedBox() const
         ? static_cast<const TextBoxObject*>(view()->selectedObjects().first()) : nullptr;
 }
 
+/// The colour for new text is kept like those of the pens.
+QColor QuickWords::seen(const QColor& color) const
+{
+    return view() && color.isValid() ? ToolState::instance().seen(Kit::Pen, color, view()->look().dark) : color;
+}
+
 QVariantMap QuickWords::lookOf(const QString& of) const
 {
     if (of == QLatin1String("typing")) {
@@ -363,8 +371,11 @@ QVariantMap QuickWords::lookOf(const QString& of) const
         if (!box) {
             return {};
         }
-        QVariantMap map = mapOf({}, {}, box->textBase());
-        map.insert(QStringLiteral("background"), nameOf(box->backgroundColor));
+        const PaperLook look = view()->lookOfObject(box);
+        TextBase base = box->textBase();
+        base.color = look.stored(base.color);  // the same the other way round
+        QVariantMap map = mapOf({}, {}, base);
+        map.insert(QStringLiteral("background"), nameOf(look.turned ? DarkPaper::turned(box->backgroundColor) : box->backgroundColor));
         map.insert(QStringLiteral("opacity"), box->backgroundColor.alphaF());
         map.insert(QStringLiteral("border"), box->showBorder);
         return map;
@@ -372,7 +383,7 @@ QVariantMap QuickWords::lookOf(const QString& of) const
     TextBase base;
     base.font = Settings::get(Option::textFont);
     base.size = view() ? view()->newTextSize() : Settings::get(Option::textSize);
-    base.color = QColor(Settings::get(Option::textColor));
+    base.color = seen(QColor(Settings::get(Option::textColor)));
     QVariantMap map = mapOf({}, {}, base);
     map.insert(QStringLiteral("lines"), Settings::get(Option::textOnLines));
     return map;
@@ -422,7 +433,9 @@ void QuickWords::change(const QString& of, const QString& what, const QVariant& 
         } else if (is("size")) {
             view()->changeSelectedTextBox(TextBoxFormatChange::FontSize, value);
         } else if (is("color")) {
-            const QColor ink = QColor(text).isValid() ? QColor(text) : QColor(0x23, 0x26, 0x29);
+            const PaperLook look = view()->lookOfObject(box);
+            const QColor ink = QColor(text).isValid() ? look.stored(QColor(text))
+                : look.dark && !look.turned ? QColor(0xe8, 0xea, 0xed) : QColor(0x23, 0x26, 0x29);
             view()->changeSelectedTextBox(TextBoxFormatChange::FontColor, ink);
         } else if (is("align")) {
             view()->changeSelectedTextBox(TextBoxFormatChange::Alignment,
@@ -431,8 +444,9 @@ void QuickWords::change(const QString& of, const QString& what, const QVariant& 
             QColor color(text);
             if (!color.isValid()) {
                 color = QColor(255, 255, 255, 0);
-            } else if (box->backgroundColor.alpha() > 0) {
-                color.setAlpha(box->backgroundColor.alpha());
+            } else {
+                color = view()->lookOfObject(box).stored(color);
+                color.setAlpha(box->backgroundColor.alpha() > 0 ? box->backgroundColor.alpha() : 255);
             }
             view()->changeSelectedTextBox(TextBoxFormatChange::BackgroundColor, color);
         } else if (is("opacity")) {
@@ -451,7 +465,8 @@ void QuickWords::change(const QString& of, const QString& what, const QVariant& 
         Settings::set(Option::textOnLines, value.toBool());
         Settings::remove(Option::textSize);  // the one that fits
     } else if (is("color")) {
-        Settings::set(Option::textColor, text);
+        const QColor color(text);
+        Settings::set(Option::textColor, color.isValid() ? seen(color).name() : text);
     }
     emit lookChanged();
 }

@@ -53,6 +53,8 @@ public:
     virtual void showTextSelectionContextMenu(const QPoint& globalPos) = 0;
     /// Background a new text box gets on @p page (paper colour, dark mode).
     virtual QColor textBackdropForPage(const Page* page) const = 0;
+    /// How that page or tile is shown. Null: a new one.
+    virtual PaperLook lookOfPage(const Page* page) const = 0;
 
     // ----- Text boxes (TextBoxController, Task 6.2) -----
     virtual bool inlineEditActive() const = 0;

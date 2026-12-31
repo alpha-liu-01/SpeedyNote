@@ -1637,7 +1637,7 @@ void addPanBoxes(Page* page, int number, bool styled)
 /// other stroke in a layer of half opacity. "template": the same as "ink" on
 /// isometric dot paper. "objects": a large image, a long text box, highlights and
 /// a little ink on each page. "blank", "boxes", "formulas": nothing, or 200 text
-/// boxes on each page. "cards": 50 annotations, pinned beside the page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
+/// boxes on each page. "shapes", "words": a thousand of these on each. "cards": 50 annotations, pinned beside the page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
@@ -1681,6 +1681,11 @@ QString buildPanNotebook(const QString& root, const QString& kind)
                 if (kind != QLatin1String("blank")) {
                     addPanBoxes(page, i, kind == QLatin1String("formulas"));
                 }
+                doc->markPageDirty(i);
+                continue;
+            }
+            if (kind == QLatin1String("shapes") || kind == QLatin1String("words")) {
+                SyntheticInk::thousand(page, rng, doc->pageSizeAt(i), kind == QLatin1String("shapes"));
                 doc->markPageDirty(i);
                 continue;
             }
@@ -2321,7 +2326,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             || spec == QLatin1String("template") || spec == QLatin1String("objects")
             || spec == QLatin1String("edgeless") || spec == QLatin1String("overview")
             || spec == QLatin1String("blank") || spec == QLatin1String("boxes") || spec == QLatin1String("formulas")
-            || spec == QLatin1String("cards");
+            || spec == QLatin1String("cards") || spec == QLatin1String("shapes") || spec == QLatin1String("words");
         // As far out as the canvas goes; a bundle built before has the name, too
         const bool overview = name.contains(QLatin1String("overview"));
         if (synthetic) {
@@ -2704,6 +2709,25 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             if (wanted.contains(QLatin1String("lag"))) {
                 prepare();
                 measureLag(*stage, name, zoom, lags, out);
+            }
+            // Zooming out past where a canvas becomes a map, and moving there while the pictures
+            // are being made
+            if (wanted.contains(QLatin1String("out")) && doc->isEdgeless()) {
+                const double edge = qMax(vp.width(), vp.height()) / (5.0 * Document::EDGELESS_TILE_SIZE);
+                centreOn(vp, anchor);
+                vp.benchmarkZoomAt(edge * 1.1, centre);
+                waitReady(vp);
+                pump(400);
+                constexpr double kOutSeconds = 1.0;
+                double scale = 1.0;
+                record(runGesture(
+                    vp, ctx, name, QStringLiteral("out"), edge, kPinchSeconds,
+                    [&](double t) {
+                        const double s = std::pow(0.7 / 1.1, qMin(t, kOutSeconds) / kOutSeconds);
+                        vp.updateZoomGesture(s / scale, centre + QPointF(0.0, 60.0 * qMax(0.0, t - kOutSeconds)));
+                        scale = s;
+                    },
+                    [&] { vp.beginZoomGesture(centre); }, [&] { vp.endZoomGesture(); }));
             }
             if (!wanted.contains(QLatin1String("pan"))) {
                 continue;

@@ -44,7 +44,9 @@ Column {
         }
     }
     Label { text: qsTr("Text"); size: Theme.small; color: Theme.dim }
-    Colors { what: "color"; none: qsTr("Automatic"); colors: ["#232629", "#da4453", "#f67400", "#27ae60", "#1d99f3", "#8e44ad", "#7f8c8d", "#ffffff"] }
+    Colors { what: "color"; none: qsTr("Automatic"); colors: [Tools.dark ? "#e8eaed" : "#232629", "#da4453", "#f67400", "#27ae60", "#1d99f3", "#8e44ad", "#7f8c8d", "#ffffff"] }
     Label { visible: both.behind; topPadding: 6; text: qsTr("Behind it"); size: Theme.small; color: Theme.dim }
-    Colors { visible: both.behind; what: "background"; none: qsTr("None"); colors: ["#fff59d", "#ffd8a8", "#f8bbd0", "#e1bee7", "#bbdefb", "#c8e6c9", "#e0e0e0", "#ffffff"] }
+    Colors { visible: both.behind; what: "background"; none: qsTr("None"); colors: Tools.dark
+        ? ["#625800", "#573000", "#44071c", "#3b1841", "#042744", "#19371a", "#4a4a4a", "#000000"]    // the same, for light text
+        : ["#fff59d", "#ffd8a8", "#f8bbd0", "#e1bee7", "#bbdefb", "#c8e6c9", "#e0e0e0", "#ffffff"] }
 }

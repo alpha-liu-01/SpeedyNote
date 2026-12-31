@@ -84,6 +84,7 @@ struct OverlayItem {
     qreal lineWidth = 0.0;  ///< Lines: in the item's space, whatever strokesTransform does
     bool growing = false;   ///< Lines: the last one is still being drawn
     const InsertedObject* object = nullptr;  ///< Not owned; alive for the frame
+    bool turned = false;    ///< Strokes, Object: in the colours of a light page shown dark
 };
 
 using OverlayList = QVector<OverlayItem>;

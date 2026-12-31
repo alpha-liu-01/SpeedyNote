@@ -13,6 +13,7 @@
 #include "Ocr.h"
 #include "Search.h"
 #include "SettingsTests.h"
+#include "../core/DarkPaper.h"
 #include "../core/DocumentManager.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
@@ -255,9 +256,20 @@ private:
         ocr.setTextShown(true);
         check(recognized(page)->visible && doc->ocrTextVisible() && doc->modified, "shown");
         const QColor light = recognized(page)->backgroundColor;
-        ocr.setDark(true);
-        check(recognized(page)->backgroundColor != light, "dark");
-        ocr.setDark(false);
+        doc->setDarkMode({true, false});
+        ocr.lookChanged();
+        const PaperLook look = PaperLook::of(*page, {true, false});
+        check(look.turned && recognized(page)->backgroundColor == light
+                  && static_cast<const TextBoxObject&>(recognized(page)->shown(look.turned)).backgroundColor != light,
+              "shown dark, stored light");
+        recognized(page)->shown(false);
+        page->backgroundColor = QColor(0x20, 0x20, 0x20);
+        doc->setDarkMode({});
+        ocr.lookChanged();
+        check(recognized(page)->backgroundColor != light, "also on dark paper in the light");
+        page->backgroundColor = Qt::white;
+        ocr.lookChanged();
+        check(recognized(page)->backgroundColor == light, "and light again");
         page->backgroundType = Page::BackgroundType::Lines;
         page->lineSpacing = 40;
         ocr.setSnapped(!ocr.isSnapped());

@@ -18,16 +18,26 @@
 #include "../../core/Document.h"
 #include "../../core/Page.h"
 #include "../../layers/VectorLayer.h"
+#include "../../platform/PlatformServices.h"
 
 #include <QLineF>
 #include <QRegion>
 #include <QTransform>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #ifdef SPEEDYNOTE_DEBUG
 #include <QDebug>
 #endif
+
+PenController::PenController(ViewportServices& services)
+    : ToolController(services)
+{
+    m_restTimer.setInterval(REST_LOOK_MS);
+    QObject::connect(&m_restTimer, &QTimer::timeout, &m_restTimer, [this] { lookIfItRests(); });
+}
 
 // ============================================================================
 // Pointer
@@ -35,8 +45,9 @@
 
 void PenController::press(const PointerEvent& pe)
 {
-    // Task 2.9: Straight line mode - record start point instead of normal stroke
-    if (m_straightLineMode) {
+    m_regular = pe.modifiers & Qt::ShiftModifier;
+    // A shape is pulled open: only the start counts. (A polygon is drawn.)
+    if (m_shapeKind != Shape::Kind::None && m_shapeKind != Shape::Kind::Polygon) {
         // Use document coords for edgeless, page coords for paged mode
         if (document()->isEdgeless()) {
             m_straightLineStart = camera().viewportToDocument(pe.viewportPos);
@@ -47,6 +58,7 @@ void PenController::press(const PointerEvent& pe)
         } else {
             return;  // No valid page hit in paged mode
         }
+        m_strokeLook = m_services.lookOf(m_straightLinePageIndex, document()->tileCoordForPoint(m_straightLineStart));
         m_straightLinePreviewEnd = m_straightLineStart;
         m_isDrawingStraightLine = true;
         m_services.input().setPointerActive(true);  // Keep pointer active for move/release
@@ -58,6 +70,7 @@ void PenController::press(const PointerEvent& pe)
 
 void PenController::move(const PointerEvent& pe)
 {
+    m_regular = pe.modifiers & Qt::ShiftModifier;
     // Task 2.9: Straight line mode - update preview end point
     if (m_isDrawingStraightLine) {
         // Use document coords for edgeless, page coords for paged mode
@@ -81,8 +94,15 @@ void PenController::move(const PointerEvent& pe)
     }
 
     const ToolType tool = m_services.currentTool();
-    if (m_isDrawing && (tool == ToolType::Pen || tool == ToolType::Marker)) {
+    if (m_isDrawing && m_snapped.isValid()) {
+        changeSnapped(pe);
+    } else if (m_isDrawing && (tool == ToolType::Pen || tool == ToolType::Marker)) {
         continueStroke(pe);
+        if (m_restTimer.isActive() && (pe.viewportPos - m_restsAt).manhattanLength() > REST_PX) {
+            m_restsAt = pe.viewportPos;
+            m_resting.start();
+            m_lookedAtRest = false;
+        }
     }
 }
 
@@ -103,7 +123,9 @@ void PenController::release(const PointerEvent& pe)
             endPoint = docPos - pageOrigin;
         }
 
-        createStraightLineStroke(m_straightLineStart, endPoint);
+        if (const Shape shape = pulledTo(endPoint); (m_straightLineStart - endPoint).manhattanLength() >= 1.0) {
+            addShape(shape, m_straightLinePageIndex);
+        }
 
         m_isDrawingStraightLine = false;
         m_straightLinePageIndex = -1;
@@ -128,15 +150,22 @@ void PenController::release(const PointerEvent& pe)
 void PenController::contributeOverlays(OverlayList& out, OverlaySlot slot)
 {
     // Straight line preview (Task 2.9)
-    if (slot == OverlaySlot::BelowSelection && m_isDrawingStraightLine) {
+    if (slot != OverlaySlot::BelowSelection) {
+        return;
+    }
+    if (m_isDrawingStraightLine && (m_shapeKind == Shape::Kind::Line || m_shapeKind == Shape::Kind::None) && !m_regular) {
         addStraightLinePreview(out);
+    } else if (m_isDrawingStraightLine) {
+        showShape(out, pulledTo(m_straightLinePreviewEnd), m_straightLinePageIndex, nullptr);
+    } else if (m_isDrawing && m_snapped.isValid()) {
+        showShape(out, m_snapped, m_services.activeDrawingPage(), &m_currentStroke);
     }
 }
 
 bool PenController::contributeLiveStroke(LiveStroke& out)
 {
     // In-progress stroke, from the incremental cache (Task 2.3)
-    if (m_isDrawing && !m_currentStroke.points.isEmpty() && m_services.activeDrawingPage() >= 0) {
+    if (m_isDrawing && !m_snapped.isValid() && !m_currentStroke.points.isEmpty() && m_services.activeDrawingPage() >= 0) {
         addLiveStroke(out);
         return out.active();
     }
@@ -146,7 +175,7 @@ bool PenController::contributeLiveStroke(LiveStroke& out)
 void PenController::updateCursor()
 {
     const bool marker = m_services.currentTool() == ToolType::Marker;
-    m_services.setToolCursor(m_cursor.get(marker ? m_markerColor : m_penColor,
+    m_services.setToolCursor(m_cursor.get(seenOn(m_services.look()),
                                           (marker ? m_markerThickness : m_penThickness) * camera().zoom(),
                                           m_services.viewportDpr()));
 }
@@ -155,9 +184,15 @@ void PenController::updateCursor()
 // Settings
 // ============================================================================
 
-void PenController::setPenColor(const QColor& color)
+void PenController::setPenColors(const QColor& onLight, const QColor& onDark)
 {
-    m_penColor = color;
+    m_penColor = onLight;
+    m_penColorOnDark = onDark;
+}
+
+QColor PenController::seenOn(PaperLook look) const
+{
+    return m_services.currentTool() == ToolType::Marker ? markerColor(look) : penColor(look);
 }
 
 void PenController::setPenThickness(qreal thickness)
@@ -172,15 +207,221 @@ void PenController::setPenMinStrokeWidth(qreal minWidth)
     m_penMinStrokeWidth = qBound(0.0, minWidth, 100.0);
 }
 
-void PenController::setMarkerColor(const QColor& color)
+void PenController::setMarkerColors(const QColor& onLight, const QColor& onDark)
 {
-    m_markerColor = color;
+    m_markerColor = onLight;
+    m_markerColorOnDark = onDark;
 }
 
 void PenController::setMarkerThickness(qreal thickness)
 {
     // Marker is typically wider than the pen
     m_markerThickness = qBound(1.0, thickness, 100.0);
+}
+
+void PenController::abandon()
+{
+    m_isDrawingStraightLine = false;
+    m_straightLinePageIndex = -1;
+    m_isDrawing = false;
+    m_snapped = {};
+    m_restTimer.stop();
+    m_currentStroke = VectorStroke();
+    m_liveStroke.restartStroke();
+    m_services.requestRepaint();
+}
+
+qreal PenController::pressureOfFinger(QPointF pos, qint64 timestamp)
+{
+    if (m_currentStroke.points.isEmpty()) {
+        m_fingerSpeed = 0.0;
+    } else {
+        // Several events may come at once, so each counts as much as the time it stands for
+        const qreal ms = qMax<qint64>(1, timestamp - m_fingerWhen);
+        const qreal speed = QLineF(m_fingerAt, pos).length() / ms;
+        m_fingerSpeed += (speed - m_fingerSpeed) * (1.0 - std::exp(-ms / FINGER_SMOOTH_MS));
+    }
+    m_fingerAt = pos;
+    m_fingerWhen = timestamp;
+    return FINGER_SLOW - (FINGER_SLOW - FINGER_QUICK) * qMin(1.0, m_fingerSpeed / FINGER_QUICK_AT);
+}
+
+// ============================================================================
+// Shapes
+// ============================================================================
+
+QPointF PenController::onPage(const PointerEvent& pe, int pageIndex) const
+{
+    const QPointF at = camera().viewportToDocument(pe.viewportPos);
+    return document()->isEdgeless() ? at : at - camera().pagePosition(pageIndex);
+}
+
+Shape PenController::pulledTo(const QPointF& end) const
+{
+    const Shape::Kind kind = m_shapeKind == Shape::Kind::None ? Shape::Kind::Line : m_shapeKind;
+    return Shape::pulled(kind, m_straightLineStart, end, m_regular);
+}
+
+void PenController::lookIfItRests()
+{
+    if (!m_isDrawing || m_snapped.isValid()) {
+        m_restTimer.stop();
+        return;
+    }
+    if (m_lookedAtRest || m_resting.elapsed() < REST_MS) {
+        return;
+    }
+    m_lookedAtRest = true;  // once, until it goes on
+    m_snapped = Shape::recognized(m_currentStroke.points, 1.0 / camera().zoom());
+    if (!m_snapped.isValid()) {
+        return;
+    }
+    m_restTimer.stop();
+    m_snappedFirst = m_snapped;
+    m_snappedAt = m_currentStroke.points.last().pos;
+    m_changesSnapped = false;
+    PlatformServices::instance().tick();
+    m_services.requestRepaint();
+}
+
+/// The pen hasn't lifted yet: the end of a line follows it, and everything else grows and shrinks.
+void PenController::changeSnapped(const PointerEvent& pe)
+{
+    const QPointF at = onPage(pe, m_services.activeDrawingPage());
+    const QPointF by = at - m_snappedAt;
+    m_changesSnapped = m_changesSnapped || QLineF({}, by).length() * camera().zoom() > SNAPPED_PX;
+    if (!m_changesSnapped) {
+        return;
+    }
+    if (m_snapped.kind == Shape::Kind::Line || m_snapped.kind == Shape::Kind::Arrow) {
+        m_snapped = m_snappedFirst.withCorner(1, m_snappedFirst.corners[1] + by, m_regular);
+    } else {
+        QPointF centre;
+        for (const QPointF& corner : m_snappedFirst.corners) {
+            centre += corner / m_snappedFirst.corners.size();
+        }
+        const qreal before = QLineF(centre, m_snappedAt).length();
+        const qreal grows = before > 0.0 ? qMax(0.05, QLineF(centre, at).length() / before) : 1.0;
+        QTransform larger;
+        larger.translate(centre.x(), centre.y());
+        larger.scale(grows, grows);
+        larger.translate(-centre.x(), -centre.y());
+        m_snapped = m_snappedFirst.mapped(larger);
+    }
+    m_services.requestRepaint();
+}
+
+VectorStroke PenController::strokeOf(const Shape& shape, const VectorStroke* from) const
+{
+    VectorStroke stroke;
+    stroke.id = NewId::make();
+    qreal pressure = 1.0;
+    if (from) {
+        stroke.color = from->color;
+        stroke.baseThickness = from->baseThickness;
+        // As wide as it was drawn, on average
+        qreal sum = 0.0;
+        for (const StrokePoint& point : from->points) {
+            sum += point.pressure;
+        }
+        pressure = from->points.isEmpty() ? 1.0 : sum / from->points.size();
+    } else {
+        stroke.color = m_strokeLook.stored(seenOn(m_strokeLook));
+        stroke.baseThickness = m_services.currentTool() == ToolType::Marker ? m_markerThickness : m_penThickness;
+    }
+    shape.applyTo(stroke, pressure);
+    if (document()->isEdgeless() && !stroke.points.isEmpty()) {
+        // With points along it, so that each piece stays near its tile
+        const QPointF first = shape.corners.first();
+        if (std::any_of(stroke.points.cbegin(), stroke.points.cend(), [&](const StrokePoint& point) {
+                return document()->tileCoordForPoint(point.pos) != document()->tileCoordForPoint(first);
+            })) {
+            shape.applyTo(stroke, pressure, shape.kind == Shape::Kind::Line ? 10.0 : 40.0);
+        }
+    }
+    return stroke;
+}
+
+void PenController::addShape(const Shape& shape, int pageIndex, const VectorStroke* from, bool inkFirst)
+{
+    if (!document() || !shape.isValid()) {
+        return;
+    }
+    const VectorStroke stroke = strokeOf(shape, from);
+    from = inkFirst ? from : nullptr;
+    UndoAction change;
+    change.type = UndoAction::TransformSelection;
+    if (document()->isEdgeless()) {
+        if (!from) {
+            addEdgelessStroke(stroke);
+            return;
+        }
+        change.layerIndex = m_services.edgelessActiveLayer();
+        const auto inkPieces = StrokeTiles::addToEdgelessTiles(document(), *from, change.layerIndex);
+        UndoAction ink;
+        ink.type = UndoAction::AddStroke;
+        ink.layerIndex = change.layerIndex;
+        QVector<StrokeTiles::StrokePiece> pieces;
+        for (const auto& [tile, piece] : inkPieces) {
+            UndoAction::StrokeSegment segment;
+            segment.tileCoord = tile;
+            segment.stroke = piece;
+            segment.layerIndex = change.layerIndex;
+            ink.segments.append(segment);
+            pieces.append({tile, piece});
+        }
+        change.removedSegments = ink.segments;
+        const auto removed = StrokeTiles::removePieces(document(), change.layerIndex, pieces);
+        const auto added = StrokeTiles::addToEdgelessTiles(document(), stroke, change.layerIndex);
+        for (const auto& [tile, piece] : added) {
+            UndoAction::StrokeSegment segment;
+            segment.tileCoord = tile;
+            segment.stroke = piece;
+            segment.layerIndex = change.layerIndex;
+            change.addedSegments.append(segment);
+        }
+        StrokeTiles::freeEmptyTiles(document(), removed);
+        m_services.markOcrDirtyTiles(change);
+        m_services.undoSink().push(ink);
+        m_services.undoSink().push(change);
+    } else {
+        Page* page = document()->page(pageIndex);
+        VectorLayer* layer = page ? page->activeLayer() : nullptr;
+        if (!layer) {
+            return;
+        }
+        layer->addStroke(stroke);
+        document()->markPageDirty(pageIndex, true);
+        const int index = page->activeLayerIndex;
+        m_services.undoSink().pushPageStroke(pageIndex, UndoAction::AddStroke, from ? *from : stroke, index);
+        if (from) {
+            change.layerIndex = index;
+            UndoAction::StrokeSegment segment;
+            segment.pageIndex = pageIndex;
+            segment.layerIndex = index;
+            segment.stroke = *from;
+            change.removedSegments.append(segment);
+            segment.stroke = stroke;
+            change.addedSegments.append(segment);
+            m_services.undoSink().push(change);
+        }
+    }
+    m_services.notify(ViewportEvent::StrokesChanged);
+    m_services.notify(ViewportEvent::DocumentModified);
+}
+
+void PenController::showShape(OverlayList& out, const Shape& shape, int pageIndex, const VectorStroke* from)
+{
+    if (shape.kind != m_shownShape.kind || shape.corners != m_shownShape.corners) {
+        m_shownShape = shape;
+        m_shown = strokeOf(shape, from);  // with another id: renderers keep what they made of it
+    }
+    OverlayItem item;
+    item.kind = OverlayItem::Kind::Strokes;
+    item.strokes = {m_shown};
+    item.turned = m_strokeLook.turned;
+    item.transform = camera().toViewport(document()->isEdgeless() ? QPointF() : camera().pagePosition(pageIndex));
+    out << item;
 }
 
 void PenController::cancelStraightLine()
@@ -202,20 +443,26 @@ void PenController::startStroke(const PointerEvent& pe)
     }
     
     // Determine stroke properties based on current tool (Task 2.8: Marker support)
-    QColor strokeColor;
     qreal strokeThickness;
     bool useFixedPressure = false;  // Marker uses fixed thickness (ignores pressure)
     
     if (m_services.currentTool() == ToolType::Marker) {
-        strokeColor = m_markerColor;        // Includes alpha for opacity
         strokeThickness = m_markerThickness;
         useFixedPressure = true;            // Fixed thickness, no pressure variation
     } else {
-        strokeColor = m_penColor;
         strokeThickness = m_penThickness;
         useFixedPressure = false;           // Pen uses pressure for thickness
     }
     
+    m_snapped = {};
+    m_shownShape = {};
+    if (m_holdMakesShapes && m_shapeKind == Shape::Kind::None) {
+        m_restsAt = pe.viewportPos;
+        m_resting.start();
+        m_lookedAtRest = false;
+        m_restTimer.start();
+    }
+
     // A mouse has no pressure that could rise
     const bool softens = m_softStart && !useFixedPressure && pe.source == PointerEvent::Stylus;
     
@@ -228,9 +475,12 @@ void PenController::startStroke(const PointerEvent& pe)
         m_services.setActiveDrawingPage(0);
         
         // Initialize new stroke
+        const QPointF docPt = camera().viewportToDocument(pe.viewportPos);
+        m_edgelessDrawingTile = document()->tileCoordForPoint(docPt);
+        m_strokeLook = m_services.lookOf(-1, m_edgelessDrawingTile);
         m_currentStroke = VectorStroke();
         m_currentStroke.id = NewId::make();
-        m_currentStroke.color = strokeColor;
+        m_currentStroke.color = m_strokeLook.stored(seenOn(m_strokeLook));
         m_currentStroke.baseThickness = strokeThickness;
         
         // Reset incremental rendering cache
@@ -238,15 +488,10 @@ void PenController::startStroke(const PointerEvent& pe)
         
         m_softens = softens;
         
-        // Get document coordinates for the first point
-        QPointF docPt = camera().viewportToDocument(pe.viewportPos);
-        
-        // Store the tile coordinate where stroke starts
-        m_edgelessDrawingTile = document()->tileCoordForPoint(docPt);
-        
         // Add first point (stored in DOCUMENT coordinates for edgeless)
         // Marker uses fixed pressure (1.0) for consistent thickness.
-        takePoint(docPt, useFixedPressure ? 1.0 : pe.pressure, pe.timestamp);
+        takePoint(docPt, useFixedPressure ? 1.0 : pe.source == PointerEvent::Touch ? pressureOfFinger(pe.viewportPos, pe.timestamp) : pe.pressure,
+                  pe.timestamp);
         return;
     }
     
@@ -257,9 +502,10 @@ void PenController::startStroke(const PointerEvent& pe)
     m_services.setActiveDrawingPage(pe.pageHit.pageIndex);
     
     // Initialize new stroke
+    m_strokeLook = m_services.lookOf(pe.pageHit.pageIndex, {});
     m_currentStroke = VectorStroke();
     m_currentStroke.id = NewId::make();
-    m_currentStroke.color = strokeColor;
+    m_currentStroke.color = m_strokeLook.stored(seenOn(m_strokeLook));
     m_currentStroke.baseThickness = strokeThickness;
     
     // Reset incremental rendering cache (Task 2.3)
@@ -268,7 +514,8 @@ void PenController::startStroke(const PointerEvent& pe)
     
     // Add first point (in page-local coordinates)
     // Marker uses fixed pressure (1.0) for consistent thickness
-    qreal effectivePressure = useFixedPressure ? 1.0 : pe.pressure;
+    qreal effectivePressure = useFixedPressure ? 1.0
+        : pe.source == PointerEvent::Touch ? pressureOfFinger(pe.viewportPos, pe.timestamp) : pe.pressure;
     addPointToStroke(pe.pageHit.pagePoint, effectivePressure, pe.timestamp);
 }
 
@@ -278,7 +525,8 @@ void PenController::continueStroke(const PointerEvent& pe)
     
     // Task 2.8: Marker uses fixed pressure (1.0) for consistent thickness.
     bool useFixedPressure = (m_services.currentTool() == ToolType::Marker);
-    qreal effectivePressure = useFixedPressure ? 1.0 : pe.pressure;
+    qreal effectivePressure = useFixedPressure ? 1.0
+        : pe.source == PointerEvent::Touch ? pressureOfFinger(pe.viewportPos, pe.timestamp) : pe.pressure;
 
     // For edgeless mode, use document coordinates directly
     if (document()->isEdgeless()) {
@@ -337,8 +585,23 @@ void PenController::finishStroke()
         return;
     }
     
+    m_restTimer.stop();
     // Finalize stroke
     m_currentStroke.updateBoundingBox();
+
+    const bool asked = m_shapeKind == Shape::Kind::Polygon;
+    if (asked) {
+        m_snapped = Shape::recognized(m_currentStroke.points, 1.0 / camera().zoom(), m_shapeKind);
+    }
+    if (m_snapped.isValid()) {
+        const VectorStroke ink = std::exchange(m_currentStroke, VectorStroke());
+        const Shape shape = std::exchange(m_snapped, Shape());
+        m_isDrawing = false;
+        m_liveStroke.restartStroke();
+        addShape(shape, m_services.activeDrawingPage(), &ink, !asked);
+        m_services.requestRepaint();
+        return;
+    }
     
     // Branch for edgeless mode
     if (document() && document()->isEdgeless()) {
@@ -423,79 +686,10 @@ void PenController::addEdgelessStroke(const VectorStroke& stroke)
 
 void PenController::createStraightLineStroke(const QPointF& start, const QPointF& end)
 {
-    if (!document()) return;
-    
     // Don't create zero-length lines
-    if ((start - end).manhattanLength() < 1.0) {
-        return;
+    if ((start - end).manhattanLength() >= 1.0) {
+        addShape({Shape::Kind::Line, {start, end}}, m_straightLinePageIndex);
     }
-    
-    // Determine color and thickness based on current tool
-    QColor strokeColor;
-    qreal strokeThickness;
-    if (m_services.currentTool() == ToolType::Marker) {
-        strokeColor = m_markerColor;
-        strokeThickness = m_markerThickness;
-    } else {
-        strokeColor = m_penColor;
-        strokeThickness = m_penThickness;
-    }
-    
-    // Create stroke with just two points (start and end)
-    VectorStroke stroke;
-    stroke.id = NewId::make();
-    stroke.color = strokeColor;
-    stroke.baseThickness = strokeThickness;
-    
-    // Both points have pressure 1.0 (no pressure variation for straight lines)
-    StrokePoint startPt;
-    startPt.pos = start;
-    startPt.pressure = 1.0;
-    stroke.points.append(startPt);
-    
-    StrokePoint endPt;
-    endPt.pos = end;
-    endPt.pressure = 1.0;
-    stroke.points.append(endPt);
-    
-    stroke.updateBoundingBox();
-    
-    if (document()->isEdgeless()) {
-        if (document()->tileCoordForPoint(start) != document()->tileCoordForPoint(end)) {
-            // With points along it, so that each piece stays near its tile
-            const QLineF line(start, end);
-            const int numPoints = qMax(2, static_cast<int>(line.length() / 10.0));
-            stroke.points.clear();
-            for (int i = 0; i <= numPoints; ++i) {
-                StrokePoint point;
-                point.pos = line.pointAt(static_cast<qreal>(i) / numPoints);
-                point.pressure = 1.0;
-                stroke.points.append(point);
-            }
-        }
-        addEdgelessStroke(stroke);
-    } else {
-        // ========== PAGED MODE: Add directly to page ==========
-        if (m_straightLinePageIndex < 0 || m_straightLinePageIndex >= document()->pageCount()) {
-            return;
-        }
-        
-        Page* page = document()->page(m_straightLinePageIndex);
-        if (!page) return;
-        
-        VectorLayer* layer = page->activeLayer();
-        if (!layer) return;
-        
-        layer->addStroke(stroke);
-        
-        // Mark page dirty for lazy save (BUG FIX: was missing)
-        document()->markPageDirty(m_straightLinePageIndex, true);
-        
-        // Push to undo stack (same pattern as finishStroke)
-        m_services.undoSink().pushPageStroke(m_straightLinePageIndex, UndoAction::AddStroke, stroke, page->activeLayerIndex);
-    }
-    
-    m_services.notify(ViewportEvent::DocumentModified);
 }
 
 bool PenController::takePoint(const QPointF& pos, qreal pressure, qint64 timestamp)
@@ -613,6 +807,7 @@ void PenController::addLiveStroke(LiveStroke& out)
 
     if (m_services.overlaysAsGeometry()) {
         out.stroke = &m_currentStroke;
+        out.turned = m_strokeLook.turned;
         if (isEdgeless) {
             const qreal tile = Document::EDGELESS_TILE_SIZE;
             const QPointF& start = m_currentStroke.points[0].pos;
@@ -666,10 +861,12 @@ void PenController::addLiveStroke(LiveStroke& out)
         toCache.translate(snapOrigin.x(), snapOrigin.y());
     }
 
-    m_liveStroke.update(m_currentStroke, toCache, m_services.viewportRect());
+    VectorStroke shown = m_currentStroke;  // shares the points
+    shown.color = m_strokeLook.ink(shown.color);
+    m_liveStroke.update(shown, toCache, m_services.viewportRect());
 
     out.cache = &m_liveStroke.pixmap();
-    const int strokeAlpha = m_currentStroke.color.alpha();
+    const int strokeAlpha = shown.color.alpha();
     out.opacity = (strokeAlpha < 255) ? strokeAlpha / 255.0 : 1.0;
 
     // End cap at the current position (always moving, so never cached)
@@ -678,7 +875,7 @@ void PenController::addLiveStroke(LiveStroke& out)
     out.endCapCentre = m_currentStroke.points[n - 1].pos;
     out.endCapRadius =
         qMax(m_currentStroke.baseThickness * m_currentStroke.points[n - 1].pressure, 1.0) / 2.0;
-    out.endCapColor = m_currentStroke.color;
+    out.endCapColor = shown.color;
 }
 
 void PenController::addStraightLinePreview(OverlayList& out) const
@@ -696,7 +893,7 @@ void PenController::addStraightLinePreview(OverlayList& out) const
     }
 
     // Current tool's color and thickness
-    const QColor previewColor = (m_services.currentTool() == ToolType::Marker) ? m_markerColor : m_penColor;
+    const QColor previewColor = m_strokeLook.ink(m_strokeLook.stored(seenOn(m_strokeLook)));
     const qreal previewThickness =
         (m_services.currentTool() == ToolType::Marker) ? m_markerThickness : m_penThickness;
 

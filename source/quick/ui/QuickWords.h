@@ -103,6 +103,7 @@ private:
     void glideTo(qreal zoom, const QPointF& pan);
     DocumentViewport* view() const;
     const TextBoxObject* selectedBox() const;
+    QColor seen(const QColor& color) const;
 
     AppState* m_app;
     FormFactor* m_form;

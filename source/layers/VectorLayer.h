@@ -8,6 +8,7 @@
 // No widget functionality - rendering is done by the Viewport.
 // ============================================================================
 
+#include "../core/DarkPaper.h"
 #include "../core/NewId.h"
 #include "../strokes/StrokeOutline.h"
 #include "../strokes/VectorStroke.h"
@@ -300,12 +301,14 @@ public:
      * @param painter The QPainter to render to.
      * @param stroke The stroke to render.
      * 
+     * @param turned As on light paper that is shown dark (PaperLook::turned).
+     *
      * One fill for the whole outline, so translucent ink is even where the
      * stroke crosses itself.
      */
-    static void renderStroke(QPainter& painter, const VectorStroke& stroke) {
+    static void renderStroke(QPainter& painter, const VectorStroke& stroke, bool turned = false) {
         painter.setPen(Qt::NoPen);
-        painter.setBrush(stroke.color);
+        painter.setBrush(turned ? DarkPaper::ink(stroke.color) : stroke.color);
         painter.drawPath(StrokeOutline::path(stroke));
     }
     
@@ -465,6 +468,17 @@ public:
             case RenderTier::Direct: break;  // it has none
         }
         return false;
+    }
+
+    /// Whether the page's PaperLook::turned holds for the caches and all that draws from them,
+    /// but not for render().
+    void showTurned(bool turned) {
+        if (m_turned != turned) {
+            m_turned = turned;
+            m_strokeCacheDirty = true;
+            m_pendingStrokeStart = -1;
+            invalidateFocusCache();
+        }
     }
 
     /**
@@ -716,7 +730,7 @@ public:
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const VectorStroke& stroke : m_strokes) {
             if (!excludeIds.contains(stroke.id)) {
-                renderStroke(painter, stroke);
+                renderStroke(painter, stroke, m_turned);
             }
         }
         painter.restore();
@@ -739,7 +753,7 @@ public:
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const auto& s : m_strokes) {
             if (s.boundingBox.intersects(clipRect)) {
-                renderStroke(painter, s);
+                renderStroke(painter, s, m_turned);
             }
         }
     }
@@ -761,7 +775,7 @@ public:
         for (const auto& s : m_strokes) {
             if (excludeIds.contains(s.id)) continue;
             if (s.boundingBox.intersects(clipRect)) {
-                renderStroke(painter, s);
+                renderStroke(painter, s, m_turned);
             }
         }
     }
@@ -851,6 +865,7 @@ public:
 
 private:
     QVector<VectorStroke> m_strokes;  ///< All strokes in this layer
+    bool m_turned = false;            ///< See showTurned()
 
     static quint64 nextRevision() {
         static std::atomic<quint64> last{0};  // layers also load on worker threads
@@ -990,7 +1005,7 @@ private:
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.setClipRect(rect);
         for (const auto& s : m_strokes) {
-            if (s.boundingBox.intersects(rect)) renderStroke(p, s);
+            if (s.boundingBox.intersects(rect)) renderStroke(p, s, m_turned);
         }
     }
 
@@ -1009,7 +1024,7 @@ private:
         applyCachePainterScale(cachePainter, m_cacheZoom * m_cacheDpr / m_cacheDivisor);
         
         for (int i = m_pendingStrokeStart; i < m_strokes.size(); ++i) {
-            renderStroke(cachePainter, m_strokes[i]);
+            renderStroke(cachePainter, m_strokes[i], m_turned);
         }
         
         m_pendingStrokeStart = -1;
@@ -1108,7 +1123,7 @@ private:
         p.setClipRect(focusRect);
         for (const auto& stroke : m_strokes) {
             if (stroke.boundingBox.intersects(focusRect)) {
-                renderStroke(p, stroke);
+                renderStroke(p, stroke, m_turned);
             }
         }
     }
@@ -1123,7 +1138,7 @@ private:
         p.setClipRect(m_focusRect);
         for (int i = m_focusPendingStrokeStart; i < m_strokes.size(); ++i) {
             if (m_strokes[i].boundingBox.intersects(m_focusRect)) {
-                renderStroke(p, m_strokes[i]);
+                renderStroke(p, m_strokes[i], m_turned);
             }
         }
         m_focusPendingStrokeStart = -1;
@@ -1162,7 +1177,7 @@ private:
         applyCachePainterScale(cachePainter, rawScale);
         
         for (const auto& stroke : m_strokes) {
-            renderStroke(cachePainter, stroke);
+            renderStroke(cachePainter, stroke, m_turned);
         }
         
         m_strokeCacheDirty = false;

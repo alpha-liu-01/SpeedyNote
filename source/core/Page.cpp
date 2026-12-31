@@ -642,7 +642,8 @@ void Page::renderObjects(QPainter& painter, qreal zoom) const
 void Page::renderObjectsWithAffinity(QPainter& painter, qreal zoom, int affinity, 
                                       bool layerVisible,
                                       const QSet<QString>* excludeIds,
-                                      const QString& suppressTextObjectId) const
+                                      const QString& suppressTextObjectId,
+                                      bool turned) const
 {
     // Phase O3.5.8: If the tied layer is hidden, skip rendering objects
     // Objects with affinity = K are tied to Layer K+1. When that layer is hidden,
@@ -678,10 +679,10 @@ void Page::renderObjectsWithAffinity(QPainter& painter, qreal zoom, int affinity
             if (!suppressTextObjectId.isEmpty()
                 && obj->id == suppressTextObjectId
                 && obj->type() == QLatin1String("textbox")) {
-                static_cast<TextBoxObject*>(obj)
-                    ->renderWithTextSuppressed(painter, zoom);
+                static_cast<const TextBoxObject&>(obj->shown(turned))
+                    .renderWithTextSuppressed(painter, zoom);
             } else {
-                obj->render(painter, zoom);
+                obj->shown(turned).render(painter, zoom);
             }
         }
     }
@@ -693,7 +694,7 @@ namespace {
 
 constexpr const char* kPageFields[] = {
     "uuid", "pageIndex", "width", "height", "backgroundType", "pdfPageNumber", "pdfSourceId",
-    "backgroundColor", "gridColor", "gridSpacing", "lineSpacing", "isBookmarked", "bookmarkLabel",
+    "backgroundColor", "gridColor", "gridSpacing", "lineSpacing", "inkForDark", "isBookmarked", "bookmarkLabel",
     "activeLayerIndex", "layers", "objects",
     "deleted", "changed", Revision::kNumber, Revision::kBy, Revision::kAt, Revision::kKnown,
     "coord_x", "coord_y", "empty"  // of tiles, see PageSnapshot
@@ -725,6 +726,34 @@ QJsonObject Page::toJson() const
     return obj;
 }
 
+bool Page::hasInk() const
+{
+    return !objects.empty() || std::any_of(vectorLayers.cbegin(), vectorLayers.cend(), [](const auto& layer) { return !layer->isEmpty(); });
+}
+
+/// Whoever wrote on a darkened PDF before took light ink. Most of it says which it was.
+bool Page::chosenForDark() const
+{
+    int light = 0, all = 0;
+    const auto count = [&](const QColor& color) {
+        light += color.lightness() >= 160;
+        ++all;
+    };
+    for (const auto& layer : vectorLayers) {
+        for (const VectorStroke& stroke : layer->strokes()) {
+            if (stroke.color.alpha() == 255) {  // markers look the same on both
+                count(stroke.color);
+            }
+        }
+    }
+    for (const auto& object : objects) {
+        if (object->type() == QLatin1String("textbox")) {
+            count(static_cast<const TextBoxObject&>(*object).fontColor);
+        }
+    }
+    return 2 * light > all;
+}
+
 QJsonObject Page::propertiesToJson() const
 {
     QJsonObject obj = unknown;
@@ -746,6 +775,9 @@ QJsonObject Page::propertiesToJson() const
     obj["gridColor"] = gridColor.name(QColor::HexRgb);  // Use 6-char hex (#RRGGBB) for clarity
     obj["gridSpacing"] = gridSpacing;
     obj["lineSpacing"] = lineSpacing;
+    if (backgroundType == BackgroundType::PDF && (inkForDark || hasInk())) {
+        obj["inkForDark"] = inkForDark;  // from now on it is known, see chosenForDark()
+    }
     // Note: customBackground pixmap is not serialized - path should be stored separately
     
     // Bookmarks (Task 1.2.6)
@@ -1231,6 +1263,9 @@ std::unique_ptr<Page> Page::fromJson(const QJsonObject& obj,
         }
     }
     
+    if (page->backgroundType == BackgroundType::PDF) {
+        page->inkForDark = obj.contains("inkForDark") ? obj["inkForDark"].toBool() : page->chosenForDark();
+    }
     page->unknown = unknownOf(obj);
     page->revision = Revision::read(obj);
     page->deleted = obj["deleted"].toArray();
@@ -1348,6 +1383,18 @@ QVector<OcrTextBlock> Page::ocrBlocksForSearch() const
             result.append(block);
     }
     return result;
+}
+
+QRectF Page::contentBounds() const
+{
+    QRectF bounds;
+    for (const auto& layer : vectorLayers) {
+        bounds |= layer->boundingBox();
+    }
+    for (const auto& object : objects) {
+        bounds |= object->boundingRect();
+    }
+    return bounds;
 }
 
 bool Page::hasContent() const

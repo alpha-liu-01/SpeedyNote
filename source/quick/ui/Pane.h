@@ -10,6 +10,7 @@
 
 #include <QObject>
 #include <QRectF>
+#include <QTimer>
 #include <QString>
 
 class AppState;
@@ -32,8 +33,12 @@ class Pane final : public QObject
     /// The tools, the sidebar and keys are for this one
     Q_PROPERTY(bool used READ isUsed NOTIFY usedChanged)
     Q_PROPERTY(bool paged READ isPaged NOTIFY changed)
+    Q_PROPERTY(bool shows READ shows NOTIFY changed)  ///< A notebook
     Q_PROPERTY(int pageNumber READ pageNumber NOTIFY changed)  ///< From 1
     Q_PROPERTY(int pageCount READ pageCount NOTIFY changed)
+    Q_PROPERTY(int zoom READ zoom NOTIFY zoomChanged)          ///< Percent
+    /// Nothing of a canvas is in sight: which way it is, in degrees from the right on. -1: no
+    Q_PROPERTY(int way READ way NOTIFY wayChanged)
     Q_PROPERTY(QObject* cards READ cardsObject CONSTANT)
     Q_PROPERTY(QObject* scroll READ scrollObject CONSTANT)
 
@@ -46,8 +51,14 @@ public:
     bool isUsed() const { return m_used; }
     void setUsed(bool used);
     bool isPaged() const;
+    bool shows() const;
     int pageNumber() const;
     int pageCount() const;
+    int zoom() const { return m_zoom; }
+    int way() const { return m_way; }
+    /// All of a canvas, or back from there
+    Q_INVOKABLE void showAll();
+    Q_INVOKABLE void goToContent();
 
     /// What it shows, or null
     CanvasItem* canvas() const { return m_canvas; }
@@ -62,8 +73,12 @@ signals:
     void areaChanged();
     void usedChanged();
     void changed();
+    void zoomChanged();
+    void wayChanged();
 
 private:
+    void lookAround();
+
     const int m_side;
     QRectF m_area;
     bool m_used = false;
@@ -71,4 +86,8 @@ private:
     AppState* m_app;  ///< Its view, whichever pane is in use
     QuickCards* m_cards;
     ScrollModel* m_scroll;
+    int m_zoom = 100;
+    int m_way = -1;
+    QTimer m_settled;  ///< The view rests
+    QList<QMetaObject::Connection> m_followed;
 };

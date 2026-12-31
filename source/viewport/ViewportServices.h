@@ -80,6 +80,13 @@ public:
     /// For timers: lives as long as the controllers do.
     virtual QObject* context() = 0;
 
+    // ----- Colours -----
+    /// How a page (or the tile at a place, on a canvas) is shown, and so how its ink is stored.
+    /// Never loads it.
+    virtual PaperLook lookOf(int pageIndex, Document::TileCoord tile) const = 0;
+    /// Of the page in use, or the canvas
+    virtual PaperLook look() const = 0;
+
     // ----- Changes -----
     virtual UndoSink& undoSink() = 0;
     virtual void notify(ViewportEvent event, int pageIndex = -1) = 0;

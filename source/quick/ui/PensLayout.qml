@@ -95,7 +95,7 @@ Item {
         readonly property real low: root.room.y + Math.min(on.y + on.height, root.room.height - Form.insetBottom)
         x: root.room.x + (toLeft ? Math.max(on.x, Form.insetLeft) + 14 : Math.min(on.x + on.width, root.room.width - Form.insetRight) - width - 14)
         y: low - height - 14
-        visible: pane.paged && on.width > 0 && !root.low && (on.y + on.height < root.room.height - 1 || rail.y + rail.height < y - 8 || (root.atLeft ? x > rail.width : x + width < rail.x))
+        visible: (pane.paged || pane.shows) && on.width > 0 && !root.low && (on.y + on.height < root.room.height - 1 || rail.y + rail.height < y - 8 || (root.atLeft ? x > rail.width : x + width < rail.x))
     }
     Sign { pane: App.panes[0] }
     Loader { active: App.panes[1].area.width > 0; sourceComponent: Sign { objectName: "pageSign2"; pane: App.panes[1] } }

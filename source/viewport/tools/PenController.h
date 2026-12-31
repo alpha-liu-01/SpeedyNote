@@ -4,24 +4,31 @@
 // PenController - the Pen and Marker tools (R1 Phase 4, Task 4.2)
 // ============================================================================
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md).
-// Freehand strokes (paged, and edgeless split at tile boundaries), straight
-// line mode, the live stroke while drawing (incremental cache) and the tools'
-// settings. The Marker is the Pen with its own colour and width and a fixed
-// pressure.
+// Freehand strokes (paged, and edgeless split at tile boundaries), shapes, the
+// live stroke while drawing (incremental cache) and the tools' settings. The
+// Marker is the Pen with its own colour and width and a fixed pressure.
+//
+// Shapes (see strokes/Shape.h) are pulled open if one is chosen, or drawn by hand:
+// a pen that rests at the end makes what it has drawn clean, and until it lifts, it
+// goes on changing that. Nothing is looked for before it rests, so writing doesn't pay
+// for it.
 // ============================================================================
 
 #include "DotCursor.h"
 #include "ToolController.h"
 #include "../OverlayCaches.h"  // LiveStrokeCache
+#include "../../strokes/Shape.h"
 
 #include <QColor>
+#include <QElapsedTimer>
+#include <QTimer>
 
 class Document;
 class ViewportCamera;
 
 class PenController final : public ToolController {
 public:
-    using ToolController::ToolController;
+    explicit PenController(ViewportServices& services);
 
     void press(const PointerEvent& pe) override;
     void move(const PointerEvent& pe) override;
@@ -33,6 +40,9 @@ public:
     /// A dot, as large as the line at full pressure
     void updateCursor() override;
 
+    /// Nothing is left of what was being drawn.
+    void abandon() override;
+
     // ----- State -----
     bool isDrawing() const { return m_isDrawing; }
     bool isDrawingStraightLine() const { return m_isDrawingStraightLine; }
@@ -42,15 +52,19 @@ public:
     void releaseCaches() { m_liveStroke.release(); }
 
     // ----- Settings -----
-    QColor penColor() const { return m_penColor; }
+    /// As it looks on such a page
+    QColor penColor(PaperLook look) const { return look.dark ? m_penColorOnDark : m_penColor; }
     qreal penThickness() const { return m_penThickness; }
     qreal penMinStrokeWidth() const { return m_penMinStrokeWidth; }
-    QColor markerColor() const { return m_markerColor; }
+    QColor markerColor(PaperLook look) const { return look.dark ? m_markerColorOnDark : m_markerColor; }
     qreal markerThickness() const { return m_markerThickness; }
-    void setPenColor(const QColor& color);
+    void setPenColor(const QColor& color) { setPenColors(color, color); }
+    /// As it is to look on a page that looks light, and on a dark one
+    void setPenColors(const QColor& onLight, const QColor& onDark);
     void setPenThickness(qreal thickness);      ///< Clamped to 0.5-100
     void setPenMinStrokeWidth(qreal minWidth);  ///< Clamped to 0-100
-    void setMarkerColor(const QColor& color);
+    void setMarkerColor(const QColor& color) { setMarkerColors(color, color); }
+    void setMarkerColors(const QColor& onLight, const QColor& onDark);
     void setMarkerThickness(qreal thickness);   ///< Clamped to 1-100
 
     /**
@@ -63,8 +77,13 @@ public:
     bool softStart() const { return m_softStart; }
     void setSoftStart(bool on) { m_softStart = on; }
 
-    bool straightLineMode() const { return m_straightLineMode; }
-    void setStraightLineMode(bool enabled) { m_straightLineMode = enabled; }
+    /// What is pulled open instead of writing. None: it writes.
+    Shape::Kind shapeKind() const { return m_shapeKind; }
+    void setShapeKind(Shape::Kind kind) { m_shapeKind = kind; }
+    /// Something drawn by hand becomes a shape if the pen rests at its end.
+    void setHoldMakesShapes(bool on) { m_holdMakesShapes = on; }
+
+    bool straightLineMode() const { return m_shapeKind == Shape::Kind::Line; }
     /// Abandon a straight line being drawn (its preview disappears).
     void cancelStraightLine();
 
@@ -95,6 +114,35 @@ private:
     qreal mostPressureAt(qsizetype index) const;
     void addPointToStroke(const QPointF& pagePos, qreal pressure, qint64 timestamp = 0);
     void createStraightLineStroke(const QPointF& start, const QPointF& end);
+    /// With the colour and width of the tool, or of the ink it is made @p from. Undo
+    /// brings that back first (@p inkFirst).
+    void addShape(const Shape& shape, int pageIndex, const VectorStroke* from = nullptr, bool inkFirst = true);
+    VectorStroke strokeOf(const Shape& shape, const VectorStroke* from) const;
+    /// A straight line from start to @p end, or another shape
+    Shape pulledTo(const QPointF& end) const;
+    QPointF onPage(const PointerEvent& pe, int pageIndex) const;
+
+    // ----- Shapes by hand -----
+    void lookIfItRests();
+    void changeSnapped(const PointerEvent& pe);
+    void showShape(OverlayList& out, const Shape& shape, int pageIndex, const VectorStroke* from);
+    static constexpr int REST_MS = 450;
+    static constexpr int REST_LOOK_MS = 90;
+    static constexpr qreal REST_PX = 4.0;       ///< A hand is never quite still
+    static constexpr qreal SNAPPED_PX = 8.0;    ///< So far, and it changes the shape
+    Shape::Kind m_shapeKind = Shape::Kind::None;
+    bool m_holdMakesShapes = false;
+    bool m_regular = false;            ///< Shift is held
+    QTimer m_restTimer;                ///< Only while drawing
+    QElapsedTimer m_resting;
+    QPointF m_restsAt;                 ///< In the view
+    bool m_lookedAtRest = false;
+    Shape m_snapped;                   ///< What the stroke has become, or not valid
+    Shape m_snappedFirst;
+    QPointF m_snappedAt;               ///< Where the pen was then, on the page
+    bool m_changesSnapped = false;
+    VectorStroke m_shown;              ///< The shape in sight, as a stroke
+    Shape m_shownShape;
     void resetLiveStrokeCache();
     void addLiveStroke(LiveStroke& out);
     void addStraightLinePreview(OverlayList& out) const;
@@ -109,6 +157,17 @@ private:
     static constexpr int SOFT_START_POINTS = 6;
     static constexpr qreal SOFT_START_PRESSURE = 0.3;
 
+    /// A finger has no pressure, so its lines get a little thinner the quicker it is.
+    /// @p pos: in the view.
+    qreal pressureOfFinger(QPointF pos, qint64 timestamp);
+    static constexpr qreal FINGER_SLOW = 0.7;    ///< As the pressure of a pen
+    static constexpr qreal FINGER_QUICK = 0.4;
+    static constexpr qreal FINGER_QUICK_AT = 2.0;  ///< Pixels per ms
+    static constexpr qreal FINGER_SMOOTH_MS = 60.0;
+    QPointF m_fingerAt;
+    qint64 m_fingerWhen = 0;
+    qreal m_fingerSpeed = 0.0;
+
     // ----- Stroke in progress -----
     VectorStroke m_currentStroke;
     bool m_isDrawing = false;
@@ -116,23 +175,28 @@ private:
     LiveStrokeCache m_liveStroke;                     ///< The stroke at viewport size
     Document::TileCoord m_edgelessDrawingTile = {0, 0};  ///< Edgeless: tile the stroke started in
 
-    // ----- Straight line (Task 2.9) -----
-    bool m_straightLineMode = false;
+    // ----- A shape that is pulled open (at first only lines) -----
     bool m_isDrawingStraightLine = false;
     QPointF m_straightLineStart;       ///< Document coords (edgeless) or page coords (paged)
     QPointF m_straightLinePreviewEnd;  ///< Current preview end point
     int m_straightLinePageIndex = -1;  ///< Paged: the line's page
 
+    /// Of pen or marker, whichever is in hand: how it looks there
+    QColor seenOn(PaperLook look) const;
+    PaperLook m_strokeLook;            ///< Of the page or tile the stroke began on
+
     DotCursor m_cursor;
 
     // ----- Settings (CUSTOMIZABLE: user preferences) -----
     QColor m_penColor = Qt::black;
+    QColor m_penColorOnDark = Qt::black;
     qreal m_penThickness = 5.0;        ///< Document units (range 1-50 in the UI)
     /// Per-preset minimum stroke width (pt) for the active Pen preset: the
     /// floor of pressure sensitivity. Equal to m_penThickness = uniform stroke.
     qreal m_penMinStrokeWidth = 0.3;
     bool m_softStart = false;
     QColor m_markerColor = QColor(0xE6, 0xFF, 0x6E, 128);  ///< #E6FF6E at 50% opacity
+    QColor m_markerColorOnDark = QColor(0xE6, 0xFF, 0x6E, 128);
     qreal m_markerThickness = 8.0;     ///< Wider than the pen, no pressure
 
     friend class DocumentViewportTests;

@@ -88,7 +88,8 @@ public:
     void settingsChanged(Document* notebook);
     /// Those of the app are different.
     void appSettingsChanged() { showNotebook(); }
-    void setDark(bool dark);
+    /// What the view darkens is another now (Document::setDarkMode).
+    void lookChanged();
 
     /// What came of it, for the user
     struct Report {
@@ -139,7 +140,6 @@ private:
     bool m_findsLanguage = true;
     QStringList m_languages;
     QStringList m_downloaded;
-    bool m_dark = false;
 
     /// Reading a whole notebook
     struct Run {

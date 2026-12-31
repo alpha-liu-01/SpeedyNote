@@ -57,8 +57,7 @@ PagePicture PagePicture::of(const Document& document, int index, QSize pixels, L
     int pdfPage = -1;
     if (document.isPageLoaded(index)) {
         const Page& page = *document.page(index);
-        picture.m_paper = page.backgroundColor;
-        picture.m_style = PageBackground::Style::of(page);
+        picture.lookAt(page);
         if (page.backgroundType == Page::BackgroundType::PDF) {
             source = page.pdfSourceId;
             pdfPage = page.pdfPageNumber;
@@ -69,8 +68,9 @@ PagePicture PagePicture::of(const Document& document, int index, QSize pixels, L
         }
         picture.takeObjects(page);
     } else {
-        picture.m_paper = document.defaultBackgroundColor;
-        picture.m_style = PageBackground::Style::ofNewPages(document);
+        picture.m_shown = PaperLook::ofPaper(document.defaultBackgroundColor, look.dark);
+        picture.m_paper = picture.m_shown.turned ? DarkPaper::paper(document.defaultBackgroundColor) : document.defaultBackgroundColor;
+        picture.m_style = PageBackground::Style::ofNewPages(document, picture.m_shown);
         if (!document.pdfBindingWithoutLoading(index, source, pdfPage)) {
             pdfPage = -1;
         }
@@ -82,6 +82,13 @@ PagePicture PagePicture::of(const Document& document, int index, QSize pixels, L
         picture.m_pdf = document.pdfPathForSource(source);
     }
     return picture;
+}
+
+void PagePicture::lookAt(const Page& page)
+{
+    m_shown = PaperLook::of(page, m_look.dark);
+    m_paper = m_shown.turned ? DarkPaper::paper(page.backgroundColor) : page.backgroundColor;
+    m_style = PageBackground::Style::of(page, m_shown);
 }
 
 /// They have pixmaps and documents of their own, which no other thread may use.
@@ -99,7 +106,7 @@ void PagePicture::takeObjects(const Page& page)
         QImage image = emptyImage(m_pixels);
         QPainter painter(&image);
         prepare(painter, scaleFor(m_pixels, m_page));
-        drawObjects(painter, page, layer);
+        drawObjects(painter, page, layer, m_shown.turned);
         return image;
     };
     m_below = take(-1);
@@ -108,10 +115,10 @@ void PagePicture::takeObjects(const Page& page)
     }
 }
 
-void PagePicture::drawObjects(QPainter& painter, const Page& page, int layer)
+void PagePicture::drawObjects(QPainter& painter, const Page& page, int layer, bool turned, bool asks)
 {
     // Those of layer 0 belong to the one above it, and are hidden with that
-    if (const VectorLayer* owner = page.layer(layer + 1); owner && !owner->visible) {
+    if (const VectorLayer* owner = page.layer(layer + 1); asks && owner && !owner->visible) {
         return;
     }
     const auto there = page.objectsByAffinity.find(layer);
@@ -122,7 +129,7 @@ void PagePicture::drawObjects(QPainter& painter, const Page& page, int layer)
     std::sort(objects.begin(), objects.end(), [](const auto* a, const auto* b) { return a->zOrder < b->zOrder; });
     for (const InsertedObject* object : objects) {
         if (isSeen(*object)) {
-            object->render(painter, 1.0);
+            object->shown(turned).render(painter, 1.0);
         }
     }
 }
@@ -139,7 +146,7 @@ bool PagePicture::drawPdf(QPainter& painter) const
     }
     const qreal dpi = scaleFor(m_pixels, m_page) * 96.0;
     QImage image = pdf->renderPageToImage(m_pdfPage, dpi);
-    if (!image.isNull() && m_look.invertPdf) {
+    if (!image.isNull() && m_look.dark.pdf) {
         DarkModeUtils::invertImageLightness(image, m_look.invertImages ? QVector<QRect>() : pdf->imageRegions(m_pdfPage, dpi));
     }
     pdf->trimStore();
@@ -153,23 +160,32 @@ bool PagePicture::drawPdf(QPainter& painter) const
 
 void PagePicture::waitForFiles() { const QWriteLocker done(&s_reading); }
 
-QImage PagePicture::draw(const std::atomic_bool& stop) const
+std::unique_ptr<Page> PagePicture::read(const ContainerRequest& request, const std::atomic_bool& stop)
+{
+    const QReadLocker reading(&s_reading);
+    if (stop) {
+        return nullptr;
+    }
+    ContainerFile file = ContainerFile::read(request);
+    if (file.status != ContainerFile::Status::Ok) {
+        return nullptr;
+    }
+    std::unique_ptr<Page> page = Page::fromJson(file.json, std::move(file.layers));
+    if (page) {
+        page->loadImages(request.bundlePath, file.images);
+    }
+    return page;
+}
+
+QImage PagePicture::draw(const std::atomic_bool& stop)
 {
     std::unique_ptr<Page> page;
     if (m_read) {
-        const QReadLocker reading(&s_reading);
-        if (stop) {
-            return QImage();
-        }
-        ContainerFile file = ContainerFile::read(m_file);
-        if (file.status != ContainerFile::Status::Ok) {
-            return QImage();
-        }
-        page = Page::fromJson(file.json, std::move(file.layers));
+        page = read(m_file, stop);
         if (!page) {
             return QImage();
         }
-        page->loadImages(m_file.bundlePath, file.images);
+        lookAt(*page);
     }
     QImage image = emptyImage(m_pixels);
     QPainter painter(&image);
@@ -177,8 +193,7 @@ QImage PagePicture::draw(const std::atomic_bool& stop) const
     const QRectF paper(QPointF(), m_page);
     painter.setClipRect(paper);
     if (!drawPdf(painter)) {
-        PageBackground::paintPaper(painter, paper, page ? page->backgroundColor : m_paper,
-                                   page ? PageBackground::Style::of(*page) : m_style, 1.0);
+        PageBackground::paintPaper(painter, paper, m_paper, m_style, 1.0);
     }
 
     const auto lay = [&painter](const QImage& objects) {
@@ -189,21 +204,21 @@ QImage PagePicture::draw(const std::atomic_bool& stop) const
             painter.restore();
         }
     };
-    const auto write = [&painter](bool visible, qreal opacity, const QVector<VectorStroke>& strokes) {
+    const auto write = [&painter, turned = m_shown.turned](bool visible, qreal opacity, const QVector<VectorStroke>& strokes) {
         if (visible) {
             painter.setOpacity(opacity);
             for (const VectorStroke& stroke : strokes) {
-                VectorLayer::renderStroke(painter, stroke);
+                VectorLayer::renderStroke(painter, stroke, turned);
             }
             painter.setOpacity(1.0);
         }
     };
     if (page) {
-        drawObjects(painter, *page, -1);
+        drawObjects(painter, *page, -1, m_shown.turned);
         for (int i = 0; i < page->layerCount(); ++i) {
             const VectorLayer* layer = page->layer(i);
             write(layer->visible, layer->opacity, layer->strokes());
-            drawObjects(painter, *page, i);
+            drawObjects(painter, *page, i, m_shown.turned);
         }
     } else {
         lay(m_below);

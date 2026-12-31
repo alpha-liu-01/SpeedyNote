@@ -602,16 +602,20 @@ bool QuickInput::touch(QTouchEvent* event)
         if (begins) {
             canvas->isAside() ? emit canvas->touchedAside() : press(*canvas);
         }
+        if (begins && canvas->taps.wants && !frame.points.isEmpty() && canvas->taps.wants(frame.points.constFirst().pos)) {
+            canvas->viewport().keepFingerFromTool();
+        }
         canvas->viewport().touch(frame);
         // Bars and menus go out of the way, as for the pen
-        const bool grabs = canvas->viewport().isFingerGrabbing();
+        const bool moves = canvas->viewport().isFingerGrabbing();
+        const bool grabs = moves || canvas->viewport().isFingerDrawing();
         if (grabs && canvas->isAside()) {
             press(*canvas);
         }
         if (grabs != (m_grabs == canvas)) {
             m_grabs = grabs ? canvas : nullptr;
             if (!m_pen && !m_mouse) {
-                canvas->setWriting(grabs, true);
+                canvas->setWriting(grabs, moves);
             }
         }
     }

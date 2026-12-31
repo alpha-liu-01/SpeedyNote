@@ -510,9 +510,14 @@ private:
         Q::pump(300);
         stage.click("tray", "pen1");
         check(all->pen() == 1, "finished pens are first under the pen");
-        stage.click("tray", "straight");
+        stage.click("tray", "shapes");
+        Q::pump(300);
+        shot(stage, "shapes");
+        stage.click("tray", "line");
         check(all->isStraight(), "and straight lines");
-        stage.click("tray", "straight");
+        stage.click("tray", "rectangle");
+        check(all->shape() == QLatin1String("rectangle"), "or other shapes");
+        stage.click("tray", "shapes");
         stage.notebook()->clearModified();
     }
 

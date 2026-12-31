@@ -50,17 +50,18 @@ Item {
         id: menu
         objectName: "selection"
         property bool recolor: false
+        property bool rewidth: false
         readonly property bool below: root.at.y + root.at.height + 34 + height < root.height - 60
         visible: root.at.width > 0 && !App.writing
-        onVisibleChanged: { recolor = false; more.open = false }
+        onVisibleChanged: { recolor = false; rewidth = false; more.open = false }
         deep: true
         radius: Theme.trayRadius
-        width: (recolor ? colors.width : actions.width) + 12; height: Theme.target + 6
+        width: (recolor ? colors.width : rewidth ? widths.width : actions.width) + 12; height: Theme.target + 6
         x: Math.max(12 + root.leftLimit, Math.min(root.width - root.rightLimit - width - 12, root.at.x + root.at.width / 2 - width / 2))
         y: Math.max(root.topLimit, below ? root.at.y + root.at.height + 30 : root.at.y - height - 44)
         Row {
             id: actions
-            x: 6; y: 3; visible: !menu.recolor
+            x: 6; y: 3; visible: !menu.recolor && !menu.rewidth
             IconButton { objectName: "edit"; visible: root.changes && root.type === "textbox"; icon: "rename"; label: root.width < 600 ? "" : qsTr("Edit"); says: qsTr("Edit"); onClicked: App.run("object.edit_text") }
             IconButton { objectName: "highlight"; visible: !App.readOnly && root.kind === "text"; icon: "highlighter"; label: root.width < 600 ? "" : qsTr("Highlight"); says: qsTr("Highlight"); onClicked: App.run("annotation.highlight") }
             IconButton { objectName: "note"; visible: !App.readOnly && (root.kind === "text" || (root.link && App.selected.things === 0)); icon: "note"; label: root.width < 600 ? "" : qsTr("Note"); says: qsTr("Note"); onClicked: App.run("annotation.note") }
@@ -80,15 +81,32 @@ Item {
                 Reach { objectName: "recolor"; says: qsTr("Colour"); onPressed: menu.recolor = true }
                 TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.recolor = true }
             }
+            Item {
+                visible: root.changes && App.selected.shape !== undefined
+                width: Theme.target; height: width
+                Column { anchors.centerIn: parent; spacing: 4; Repeater { model: [1.5, 3, 5]; Rectangle { required property real modelData; width: 22; height: modelData; radius: height / 2; color: Theme.text } } }
+                Reach { objectName: "rewidth"; says: qsTr("Width"); onPressed: menu.rewidth = true }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: menu.rewidth = true }
+            }
             IconButton { objectName: "others"; visible: root.others.length > 0; icon: "more"; says: qsTr("More"); on: more.open; onClicked: more.open = !more.open }
             IconButton { icon: "close"; says: qsTr("Close"); onClicked: App.clearSelection() }
+        }
+        Row {
+            id: widths
+            objectName: "widthsOfShape"
+            x: 6; y: 3; visible: menu.rewidth
+            readonly property var all: Tools.widthsFor("pen")
+            IconButton { icon: "back"; says: qsTr("Back"); onClicked: menu.rewidth = false }
+            Widths { anchors.verticalCenter: parent.verticalCenter; columns: 9; size: Math.min(44, Math.floor((root.width - 90) / Math.max(1, widths.all.length))); widths: parent.all
+                chosen: parent.all.findIndex(w => Math.abs(w - App.selected.width) < 0.05)
+                onPicked: i => App.setShapeWidth(parent.all[i]) }
         }
         Row {
             id: colors
             x: 6; y: 3; visible: menu.recolor
             IconButton { icon: "back"; says: qsTr("Back"); onClicked: menu.recolor = false }
             Swatches { anchors.verticalCenter: parent.verticalCenter; columns: 8; size: Math.min(44, Math.floor((root.width - 90) / 8)); spacing: 0
-                colors: ["#232629", "#da4453", "#f67400", "#fdbc4b", "#27ae60", "#1d99f3", "#8e44ad", "#7f8c8d"]
+                colors: [Tools.dark ? "#e8eaed" : "#232629", "#da4453", "#f67400", "#fdbc4b", "#27ae60", "#1d99f3", "#8e44ad", "#7f8c8d"]
                 onPicked: (i, c) => { App.recolorSelection(c); menu.recolor = false } }
         }
     }

@@ -134,14 +134,21 @@ bool Settings::setValue(const QString& key, const QVariant& value)
 
 // ===== Together =====
 
-Settings::Paper Settings::paper(bool dark)
+Settings::Paper Settings::paper()
 {
-    const QString color = dark ? QStringLiteral("#2b2b2b") : QStringLiteral("#ffffff");
-    const QString grid = dark ? QStringLiteral("#404040") : QStringLiteral("#c8c8c8");
+    QString color = get(Option::paperColor, QStringLiteral("#ffffff"));
+    QString grid = get(Option::paperGridColor, QStringLiteral("#c8c8c8"));
+    // What older versions proposed while they were dark, and stored with any other setting.
+    // Nobody chose it.
+    if (color.compare(QLatin1String("#2b2b2b"), Qt::CaseInsensitive) == 0
+        && grid.compare(QLatin1String("#404040"), Qt::CaseInsensitive) == 0) {
+        color = QStringLiteral("#ffffff");
+        grid = QStringLiteral("#c8c8c8");
+    }
     return {QSizeF(get(Option::pageWidth), get(Option::pageHeight)),
             get(Option::paperType),
-            QColor(get(Option::paperColor, color)),
-            QColor(get(Option::paperGridColor, grid)),
+            QColor(color),
+            QColor(grid),
             get(Option::paperGridSpacing),
             get(Option::paperLineSpacing)};
 }

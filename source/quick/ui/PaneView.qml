@@ -26,5 +26,18 @@ Item {
         }
         under: view.atBottom && Form.layout === "phone" && !App.readOnly ? 60 : 0
     }
+    // Lost on a canvas: which way the notes are
+    Loader {
+        active: view.pane.way >= 0
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 20 + (view.atBottom ? Form.insetBottom : 0) + (Form.layout === "phone" && view.atBottom ? 64 : 0) }
+        sourceComponent: Surface {
+            objectName: "wayBack"
+            width: says.x + says.width + 20; height: Theme.target + 2; radius: Theme.trayRadius
+            Icon { x: 14; anchors.verticalCenter: parent.verticalCenter; name: "next"; color: Theme.accentText; rotation: view.pane.way }
+            Label { id: says; x: 20 + Theme.icon; anchors.verticalCenter: parent.verticalCenter; text: qsTr("To the notes"); weight: Theme.marked }
+            Reach { says: qsTr("To the notes"); corner: parent.radius; onPressed: view.pane.goToContent() }
+            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: view.pane.goToContent() }
+        }
+    }
     Rectangle { objectName: "inUse"; visible: App.split && view.pane.used; width: parent.width; height: 2; color: Theme.accent }
 }

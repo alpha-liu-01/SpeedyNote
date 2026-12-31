@@ -510,7 +510,7 @@ void Actions::addAll()
     add("zoom.in", [](View& view) { view.zoomIn(); });
     add("zoom.in_alt", [](View& view) { view.zoomIn(); });
     add("zoom.out", [](View& view) { view.zoomOut(); });
-    add("zoom.fit", [](View& view) { view.zoomToFit(); });
+    add("zoom.fit", [](View& view) { view.showAll(); });  // of a canvas everything; the next time back again
     add("zoom.100", [](View& view) { view.zoomToActualSize(); });
     add("zoom.fit_width", [](View& view) { view.zoomToWidth(); });
 

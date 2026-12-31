@@ -34,6 +34,9 @@ public:
     void move(const PointerEvent& pe) override;
     void release(const PointerEvent& pe) override;
 
+    /// What it has erased so far stays erased, and can be undone.
+    void abandon() override { deactivate(ToolType::Eraser, ToolType::Eraser); }
+
     void contributeOverlays(OverlayList& out, OverlaySlot slot) override;
 
     // ----- Settings -----

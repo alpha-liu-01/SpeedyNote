@@ -1070,6 +1070,7 @@ private:
                           QStringLiteral("%1 has %2").arg(it.key(), QLatin1String(key)));
                     is.remove(QLatin1String(key));
                 }
+                is.remove(QStringLiteral("inkForDark"));  // new, of pages of a PDF
                 // New: every object lists its files
                 QJsonArray objects = is.value(QStringLiteral("objects")).toArray();
                 for (int i = 0; i < objects.size(); ++i) {

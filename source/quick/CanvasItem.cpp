@@ -480,7 +480,13 @@ void CanvasItem::keyReleaseEvent(QKeyEvent* event) { event->setAccepted(m_viewpo
 void CanvasItem::dragEnterEvent(QDragEnterEvent* event) { m_viewport->hostEvent(event); }
 void CanvasItem::dragMoveEvent(QDragMoveEvent* event) { m_viewport->hostEvent(event); }
 void CanvasItem::dragLeaveEvent(QDragLeaveEvent* event) { m_viewport->hostEvent(event); }
-void CanvasItem::dropEvent(QDropEvent* event) { m_viewport->hostEvent(event); }
+void CanvasItem::dropEvent(QDropEvent* event)
+{
+    if (isAside()) {
+        emit touchedAside();  // or what is selected then would be on the other side
+    }
+    m_viewport->hostEvent(event);
+}
 
 // ============================================================================
 // Without the GPU: the canvas is a picture

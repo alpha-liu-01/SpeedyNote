@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "ToolState.h"
+#include "../core/DarkPaper.h"
 #include "../theme/ThemeManager.h"
 
 #include "Settings.h"
@@ -69,7 +70,10 @@ const Setting<double> kOldMinWidth{QStringLiteral("tools/minStrokeWidth"), 0.3};
 const Setting<QString> kFavorites{QStringLiteral("tools/favorites")};
 const Setting<int> kPickedFavorite{QStringLiteral("tools/pickedFavorite"), -1};
 
-QList<QColor> defaultColors(Kit kit)
+// Colours are as they look on such a page: "light" or "dark". Older versions had one for both.
+const Setting<QString> kPensFor{QStringLiteral("tools/colorsFor")};
+
+QList<QColor> defaultColors(Kit kit, bool dark)
 {
     if (kit == Kit::Marker) {
         return {QColor(0xFF, 0xAA, 0xAA), QColor(0xFF, 0xFF, 0x00), QColor(0xAA, 0xAA, 0xFF)};
@@ -80,7 +84,6 @@ QList<QColor> defaultColors(Kit kit)
     if (kit != Kit::Pen) {
         return {};
     }
-    const bool dark = ThemeManager::instance().isDark();
     return dark ? QList<QColor>{QColor(0xFF, 0x77, 0x55), QColor(0x66, 0xCC, 0xFF), QColor(0xFF, 0xFF, 0xFF)}
                 : QList<QColor>{QColor(0xFF, 0x00, 0x00), QColor(0x00, 0x00, 0xFF), QColor(0x00, 0x00, 0x00)};
 }
@@ -156,11 +159,12 @@ ToolState::Width ToolState::allowed(Kit kit, const Width& width)
 void ToolState::load()
 {
     migrateEraser();
+    lookWhatPensAreFor();
     const double oldMinWidth = Settings::get(kOldMinWidth);
     for (Kit kit : kAll) {
         const Place& where = place(kit);
         QList<QColor>& colors = m_colors[int(kit)];
-        colors = kit == colorKit(kit) ? defaultColors(kit) : QList<QColor>();
+        colors = kit == colorKit(kit) ? defaultColors(kit, m_pensForDark) : QList<QColor>();
         if (!colors.isEmpty()) {
             const int count = qMax(1, Settings::get(countSetting(where.color)));
             const QColor extra = colors.last();
@@ -248,6 +252,20 @@ void ToolState::migrateEraser()
         Settings::set(kEraserMode, int(EraserMode::Lasso));
     }
     Settings::set(kEraserVersion, 3);
+}
+
+/// Whoever had a dark app until now chose the colours for that.
+void ToolState::lookWhatPensAreFor()
+{
+    if (!Settings::has(kPensFor)) {
+        Settings::set(kPensFor, ThemeManager::instance().isDark() ? QStringLiteral("dark") : QStringLiteral("light"));
+    }
+    m_pensForDark = Settings::get(kPensFor) == QLatin1String("dark");
+}
+
+QColor ToolState::seen(Kit kit, const QColor& color, bool onDark) const
+{
+    return kit == Kit::Pen && onDark != m_pensForDark ? DarkPaper::turned(color) : color;
 }
 
 // ===== Presets =====

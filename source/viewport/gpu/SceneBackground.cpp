@@ -93,7 +93,7 @@ void SceneBackground::appendPaper(const CanvasScene& scene, QVector<SolidRect>& 
             const QPointF topLeft(snap(tile.left()), snap(tile.top()));
             const QPointF bottomRight(snap(tile.right()), snap(tile.bottom()));
             out.append({QRectF(topLeft, bottomRight),
-                        sc.container.content ? sc.container.content->backgroundColor
+                        sc.container.content ? sc.paperColor
                                              : scene.edgeless.defaultBackgroundColor});
         }
     }
@@ -107,12 +107,12 @@ std::shared_ptr<const PageBackground> SceneBackground::templateOf(const CanvasSc
         if (!page || page->backgroundType == Page::BackgroundType::PDF) {
             return nullptr;
         }
-        return PageBackground::of(PageBackground::Style::of(*page), page->size);
+        return PageBackground::of(PageBackground::Style::of(*page, sc.look), page->size);
     }
-    if (!sc.drawBackground) {
+    if (!sc.drawBackground || scene.map.withTiles) {  // the pictures have no lines
         return nullptr;
     }
-    return PageBackground::of(page ? PageBackground::Style::of(*page)
+    return PageBackground::of(page ? PageBackground::Style::of(*page, sc.look)
                                    : scene.edgeless.defaultBackground,
                               QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE));
 }

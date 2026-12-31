@@ -69,6 +69,7 @@ QVariant NotebookOptions::value(const QString& key) const
     }
     if (key == QLatin1String("color")) return in->defaultBackgroundColor.name();
     if (key == QLatin1String("lines")) return in->defaultGridColor.name();
+    if (key == QLatin1String("asOnPaper")) return in->asOnPaper;
     if (key == QLatin1String("pdfDark")) return in->pdfInvertDarkOverride;
     if (key == QLatin1String("pdfPictures")) return in->pdfInvertIncludeImagesOverride;
     if (key == QLatin1String("cells")) return in->ocrCjkGridModeOverride;
@@ -176,6 +177,11 @@ bool NotebookOptions::setHandwriting(const QString& key, const QVariant& value)
         in.ocrCjkGridModeOverride = value.toInt();
         in.markModified();
         m_ocr->settingsChanged(&in);
+        return true;
+    } else if (key == QLatin1String("asOnPaper")) {
+        in.asOnPaper = value.toBool();
+        in.markModified();
+        emit lookChanged();
         return true;
     } else if (key == QLatin1String("pdfDark") || key == QLatin1String("pdfPictures")) {
         (key == QLatin1String("pdfDark") ? in.pdfInvertDarkOverride : in.pdfInvertIncludeImagesOverride) = value.toInt();

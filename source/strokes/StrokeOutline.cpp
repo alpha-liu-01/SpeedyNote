@@ -22,6 +22,9 @@ constexpr qreal kCorner = 0.2;
 constexpr qreal kSteep = 0.35;
 /// Joints of a line that is thinner than this many times the tolerance can't be seen.
 constexpr qreal kThin = 4.0;
+/// The edges run straight from one kept point to the next. So a point has to stay
+/// where the line starts to turn (18 degrees), or it gets thinner all the way to a corner.
+constexpr qreal kTurnCosine = 0.95;
 
 QPointF leftOf(const QPointF& direction)
 {
@@ -191,9 +194,12 @@ void StrokeOutline::centreline(const VectorStroke& stroke, qreal tolerance, QVec
     // is bounded, so this is O(points).
     constexpr int kMaxSkip = 16;
     int kept = first;
+    const auto turns = [&](int next) {
+        return QPointF::dotProduct(ways[std::max(0, kept - 1)], ways[std::min(next, count - 2)]) < kTurnCosine;
+    };
     for (int i = first; i < count; ++i) {
         if (i == first || i == count - 1 || all[i].joint != Joint::None || i + 1 - kept > kMaxSkip
-            || !isStraight(all, kept, i + 1, tolerance)) {
+            || turns(i) || !isStraight(all, kept, i + 1, tolerance)) {
             keep(all[i], i);
             kept = i;
         }

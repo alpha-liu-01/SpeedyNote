@@ -69,6 +69,9 @@ public:
     QColor gridColor = QColor(200, 200, 200); ///< Grid/line color
     int gridSpacing = 32;               ///< Grid spacing in pixels
     int lineSpacing = 32;               ///< Line spacing for ruled paper
+    /// Of a PDF: its ink is from before PaperLook, and was chosen to be seen on the darkened
+    /// page. It is shown as it is.
+    bool inkForDark = false;
     
     // ===== Bookmarks (Task 1.2.6) =====
     bool isBookmarked = false;          ///< True if this page has a bookmark
@@ -398,7 +401,8 @@ public:
                                     bool layerVisible = true,
                                     const QSet<QString>* excludeIds = nullptr,
                                     const QString& suppressTextObjectId =
-                                        QString()) const;
+                                        QString(),
+                                    bool turned = false) const;
     
     // ===== OCR Invalidation =====
     
@@ -559,6 +563,8 @@ public:
      * @brief Check if page has any content (strokes or objects).
      */
     bool hasContent() const;
+    /// Around everything on it, also on hidden layers. It can stick out of the page.
+    QRectF contentBounds() const;
     
     /// The fields of a page's or tile's JSON that this version doesn't know.
     static QJsonObject unknownOf(const QJsonObject& obj);
@@ -588,5 +594,7 @@ public:
     QRectF contentBoundingRect() const;
 
 private:
+    bool hasInk() const;
+    bool chosenForDark() const;
     FileContent m_fileContent;
 };

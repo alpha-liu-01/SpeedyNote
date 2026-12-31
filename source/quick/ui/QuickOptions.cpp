@@ -110,7 +110,7 @@ QVariant QuickOptions::value(const QString& key) const
     if (QString inside; isOfNotebook(key, inside)) {
         return m_notebook->value(inside);
     }
-    const Settings::Paper paper = Settings::paper(ThemeManager::instance().isDark());
+    const Settings::Paper paper = Settings::paper();
     if (key == kPaperSize) {
         return QStringLiteral("%1x%2").arg(qRound(paper.size.width())).arg(qRound(paper.size.height()));
     }

@@ -54,6 +54,7 @@
 
 QList<QJsonObject> ObjectSelectController::s_objectClipboard;
 QList<QPointF> ObjectSelectController::s_objectClipboardCenters;
+bool ObjectSelectController::s_objectClipboardTurned = false;
 QMap<QString, ObjectSelectController::ClipboardImageAsset>
     ObjectSelectController::s_objectClipboardAssets;
 QMap<QString, ObjectSelectController::ClipboardFile>
@@ -2166,52 +2167,77 @@ void ObjectSelectController::pasteForObjectSelect()
 #endif
 }
 
+namespace {
+
+/// Of files that can be read, by what they contain
+QStringList picturesIn(const QMimeData* data)
+{
+    QStringList files;
+    if (data && data->hasUrls()) {
+        for (const QUrl& url : data->urls()) {
+            if (url.isLocalFile() && QImageReader(url.toLocalFile()).canRead()) {
+                files += url.toLocalFile();
+            }
+        }
+    }
+    return files;
+}
+
+} // namespace
+
+/// While something is dragged above: files by their names alone, it is asked with each move
+bool ObjectSelectController::hasPictures(const QMimeData* data)
+{
+    if (!data || data->hasImage()) {
+        return data != nullptr;
+    }
+    const QList<QUrl> urls = data->hasUrls() ? data->urls() : QList<QUrl>();
+    static const QList<QByteArray> kinds = QImageReader::supportedImageFormats();
+    return std::any_of(urls.cbegin(), urls.cend(), [](const QUrl& url) {
+        return url.isLocalFile() && kinds.contains(QFileInfo(url.path()).suffix().toLower().toLatin1());
+    });
+}
+
 bool ObjectSelectController::pasteSystemImage()
 {
     const QClipboard* clipboard = QGuiApplication::clipboard();
-    const QMimeData* mimeData = clipboard ? clipboard->mimeData() : nullptr;
-    if (!mimeData) {
+    return clipboard && insertPictures(clipboard->mimeData(), QRectF(m_services.viewportRect()).center());
+}
+
+bool ObjectSelectController::insertPictures(const QMimeData* data, const QPointF& viewportPos)
+{
+    if (!document() || !data) {
         return false;
     }
-    // Prefer local files because Explorer often advertises both a URL and a
-    // decoded image; the URL preserves the original bytes and format.
-    if (mimeData->hasUrls()) {
-        QList<QUrl> urls = mimeData->urls();
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): Clipboard has URLs:" << urls;
-#endif
-        
-        for (const QUrl& url : urls) {
-            if (url.isLocalFile()) {
-                QString filePath = url.toLocalFile();
-#ifdef SPEEDYNOTE_DEBUG
-                qDebug() << "pasteForObjectSelect (Image mode): Checking file:" << filePath;
-#endif
-                
-                QImageReader reader(filePath);
-                if (reader.canRead()) {
-#ifdef SPEEDYNOTE_DEBUG
-                    qDebug() << "pasteForObjectSelect (Image mode): Loading image from file:" << filePath;
-#endif
-                    insertImageFromFile(filePath);
-                    return true;  // Only insert first image
-                }
-            }
+    constexpr int kMost = 20;     // each has to be read now
+    constexpr qreal kStep = 24.0;  // pixels, so that none hides another one
+    m_insertAt = viewportPos;
+    QList<InsertedObject*> added;
+    const auto take = [&](ImageObject* picture) {
+        if (picture) {
+            added += picture;
+            *m_insertAt += QPointF(kStep, kStep);
         }
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): No valid image files in URLs";
-#endif
+    };
+    // Files first: a file manager often gives both, and the file is what was made
+    const QStringList files = picturesIn(data);
+    for (const QString& file : files.mid(0, kMost)) {
+        take(insertImageFromFile(file));
     }
-
-    // Fall back to raw image data for screenshots and application clipboards.
-    if (mimeData->hasImage()) {
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "pasteForObjectSelect (Image mode): Clipboard has raw image";
-#endif
-        insertImageFromClipboard();
-        return true;
+    if (files.isEmpty() && data->hasImage()) {
+        take(insertPreparedImage(qvariant_cast<QImage>(data->imageData())));
     }
-    return false;
+    m_insertAt.reset();
+    if (added.size() > 1) {
+        for (InsertedObject* object : std::as_const(added)) {
+            selectObject(object, true);
+        }
+        m_services.requestRepaint();
+    }
+    if (files.size() > kMost) {
+        m_host.warnUser(QCoreApplication::translate("DocumentViewport", "Only the first %1 pictures were added.").arg(kMost));
+    }
+    return !added.isEmpty();
 }
 
 QRectF ObjectSelectController::selectionBounds() const
@@ -2231,7 +2257,7 @@ bool ObjectSelectController::prepareFreshImageForInsertion(ImageObject& imageObj
 
     const QSizeF insertionBounds = document()->isEdgeless()
         ? QSizeF(Document::EDGELESS_TILE_SIZE, Document::EDGELESS_TILE_SIZE)
-        : document()->pageSizeAt(m_services.currentPage());
+        : document()->pageSizeAt(insertPage());
     if (!insertionBounds.isValid() || insertionBounds.isEmpty()
         || !qIsFinite(insertionBounds.width()) || !qIsFinite(insertionBounds.height())) {
         return false;
@@ -2242,34 +2268,10 @@ bool ObjectSelectController::prepareFreshImageForInsertion(ImageObject& imageObj
         imageObject.pixmap().devicePixelRatio(),
         m_services.viewportDpr(),
         insertionBounds);
-    const QPointF center = camera().viewportCenterInDocument();
+    const QPointF center = m_insertAt ? camera().viewportToDocument(*m_insertAt) : camera().viewportCenterInDocument();
     imageObject.position = center - QPointF(imageObject.size.width() / 2.0,
                                              imageObject.size.height() / 2.0);
     return true;
-}
-
-void ObjectSelectController::insertImageFromClipboard()
-{
-    if (!document()) {
-        return;
-    }
-
-    QElapsedTimer timer;
-    timer.start();
-    QClipboard* clipboard = QGuiApplication::clipboard();
-    if (!clipboard) {
-        return;
-    }
-
-    QImage image = clipboard->image();
-    if (image.isNull()) {
-        return;
-    }
-#ifdef SPEEDYNOTE_DEBUG
-    qDebug() << "[ImageInsert] clipboard transfer:" << timer.elapsed() << "ms"
-             << image.size();
-#endif
-    insertPreparedImage(image);
 }
 
 void ObjectSelectController::cannotRead(const QString& file)
@@ -2277,10 +2279,17 @@ void ObjectSelectController::cannotRead(const QString& file)
     m_host.warnUser(QCoreApplication::translate("DocumentViewport", "This picture can't be read: %1").arg(QFileInfo(file).fileName()));
 }
 
-void ObjectSelectController::insertImageFromFile(const QString& filePath)
+/// The page under the place where it is let go, or the one that is read
+int ObjectSelectController::insertPage() const
+{
+    return m_insertAt && !document()->isEdgeless() ? camera().nearestPageToPoint(camera().viewportToDocument(*m_insertAt))
+                                                   : m_services.currentPage();
+}
+
+ImageObject* ObjectSelectController::insertImageFromFile(const QString& filePath)
 {
     if (!document()) {
-        return;
+        return nullptr;
     }
 
     QElapsedTimer timer;
@@ -2297,27 +2306,26 @@ void ObjectSelectController::insertImageFromFile(const QString& filePath)
             qWarning() << "insertImageFromFile: Failed to decode" << filePath
                        << reader.errorString();
             cannotRead(filePath);
-            return;
+            return nullptr;
         }
 #ifdef SPEEDYNOTE_DEBUG
         qDebug() << "[ImageInsert] streamed large source:" << sourceSize
                  << "bytes, decode:" << timer.elapsed() << "ms";
 #endif
-        insertPreparedImage(image);
-        return;
+        return insertPreparedImage(image);
     }
 
     QFile source(filePath);
     if (!source.open(QIODevice::ReadOnly)) {
         qWarning() << "insertImageFromFile: Failed to open" << filePath;
         cannotRead(filePath);
-        return;
+        return nullptr;
     }
     const QByteArray encodedData = source.readAll();
     if (encodedData.size() != sourceSize) {
         qWarning() << "insertImageFromFile: Incomplete read from" << filePath;
         cannotRead(filePath);
-        return;
+        return nullptr;
     }
     source.close();
     const qint64 readMs = timer.elapsed();
@@ -2332,22 +2340,22 @@ void ObjectSelectController::insertImageFromFile(const QString& filePath)
         qWarning() << "insertImageFromFile: Failed to decode" << filePath
                    << reader.errorString();
         cannotRead(filePath);
-        return;
+        return nullptr;
     }
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "[ImageInsert] file read:" << readMs << "ms, decode:"
              << (timer.elapsed() - readMs) << "ms, bytes:" << encodedData.size()
              << "format:" << format << "pixels:" << image.size();
 #endif
-    insertPreparedImage(image, encodedData, format);
+    return insertPreparedImage(image, encodedData, format);
 }
 
-void ObjectSelectController::insertPreparedImage(const QImage& image,
-                                           const QByteArray& encodedData,
-                                           const QByteArray& encodedFormat)
+ImageObject* ObjectSelectController::insertPreparedImage(const QImage& image,
+                                                          const QByteArray& encodedData,
+                                                          const QByteArray& encodedFormat)
 {
     if (!document() || image.isNull()) {
-        return;
+        return nullptr;
     }
 
     QElapsedTimer timer;
@@ -2358,13 +2366,14 @@ void ObjectSelectController::insertPreparedImage(const QImage& image,
 
     if (!prepareFreshImageForInsertion(*imgObj)) {
         qWarning() << "insertPreparedImage: Invalid image insertion bounds";
-        return;
+        return nullptr;
     }
 
+    const int page = insertPage();
     const int activeLayer = document()->isEdgeless()
         ? m_services.edgelessActiveLayer()
-        : (document()->page(m_services.currentPage())
-           ? document()->page(m_services.currentPage())->activeLayerIndex : 0);
+        : (document()->page(page)
+           ? document()->page(page)->activeLayerIndex : 0);
     const int defaultAffinity = activeLayer - 1;
     imgObj->setLayerAffinity(defaultAffinity);
 
@@ -2374,7 +2383,7 @@ void ObjectSelectController::insertPreparedImage(const QImage& image,
         const auto coord = document()->tileCoordForPoint(imgObj->position);
         Page* targetTile = document()->getOrCreateTile(coord.first, coord.second);
         if (!targetTile) {
-            return;
+            return nullptr;
         }
         imgObj->zOrder = getNextZOrderForAffinity(targetTile, defaultAffinity);
         imgObj->position -= QPointF(coord.first * Document::EDGELESS_TILE_SIZE,
@@ -2383,22 +2392,22 @@ void ObjectSelectController::insertPreparedImage(const QImage& image,
         document()->markTileDirty(coord);
         insertedTileCoord = coord;
     } else {
-        Page* targetPage = document()->page(m_services.currentPage());
+        Page* targetPage = document()->page(page);
         if (!targetPage) {
-            return;
+            return nullptr;
         }
         imgObj->zOrder = getNextZOrderForAffinity(targetPage, defaultAffinity);
         imgObj->position = clampObjectPositionToPage(
-            m_services.currentPage(),
-            imgObj->position - camera().pagePosition(m_services.currentPage()),
+            page,
+            imgObj->position - camera().pagePosition(page),
             imgObj->size);
         targetPage->addObject(std::move(imgObj));
-        document()->markPageDirty(m_services.currentPage());
+        document()->markPageDirty(page);
     }
 
     const qint64 modelMs = timer.elapsed();
 
-    m_host.pushObjectInsertUndo(rawPtr, m_services.currentPage(), insertedTileCoord);
+    m_host.pushObjectInsertUndo(rawPtr, page, insertedTileCoord);
     const qint64 undoMs = timer.elapsed();
     deselectAllObjects();
     selectObject(rawPtr, false);
@@ -2420,6 +2429,7 @@ void ObjectSelectController::insertPreparedImage(const QImage& image,
              << "ms, enqueue:" << (timer.elapsed() - enqueueStart)
              << "ms, visible work total:" << undoMs << "ms";
 #endif
+    return rawPtr;
 }
 
 void ObjectSelectController::insertImageFromDialog()
@@ -2711,6 +2721,7 @@ void ObjectSelectController::copySelectedObjects()
     }
     
     s_objectClipboard = std::move(copied);
+    s_objectClipboardTurned = lookOf(m_selectedObjects.first()).turned;
     s_objectClipboardCenters = std::move(centers);
     s_objectClipboardAssets = std::move(copiedAssets);
     s_objectClipboardFiles = std::move(copiedFiles);
@@ -2826,6 +2837,11 @@ void ObjectSelectController::pasteObjects(bool inMiddle)
                 QCoreApplication::translate("DocumentViewport", "Can't paste: its files are missing."),
                 QRectF(QPointF(m_services.viewportRect().center()), QSizeF(1.0, 1.0)));
             continue;
+        }
+        
+        // It looks as it did where it was copied
+        if (m_services.look().turned != s_objectClipboardTurned) {
+            obj->turnInk();
         }
         
         // Assign new UUID (critical for uniqueness)
@@ -3835,7 +3851,13 @@ void ObjectSelectController::cacheSelectedObjectsForDrag()
     // The object alone, unrotated, at the current zoom (BF-Rotation: the
     // drag overlay applies the rotation)
     m_dragObjectRenderedCache =
-        OverlayCaches::renderObjectAtIdentity(obj, camera().zoom(), m_services.viewportDpr());
+        OverlayCaches::renderObjectAtIdentity(&obj->shown(lookOf(obj).turned), camera().zoom(), m_services.viewportDpr());
+}
+
+PaperLook ObjectSelectController::lookOf(const InsertedObject* object) const
+{
+    const ObjectLocator::Location at = m_services.objectLocator().locate(object, m_services.currentPage());
+    return at ? m_services.lookOf(at.pageIndex, at.tile) : m_services.look();
 }
 
 QRectF ObjectSelectController::objectBoundsInViewport(InsertedObject* obj) const
@@ -4243,6 +4265,7 @@ void ObjectSelectController::addSelectedObjectsOverlays(OverlayList& out)
             OverlayItem item;
             item.kind = OverlayItem::Kind::Object;
             item.object = obj;
+            item.turned = lookOf(obj).turned;
             item.antialias = true;
             item.smoothPixmaps = true;
             item.transform.translate(viewportOrigin.x(), viewportOrigin.y());

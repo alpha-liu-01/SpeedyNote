@@ -418,11 +418,12 @@ void GpuCanvasRenderer::keepSelectedInk(bool selected)
 /// be gone for a frame. It is kept under @p key.
 const GpuCanvasRenderer::LayerInk*
 GpuCanvasRenderer::overlayInk(quint64 key, const QVector<VectorStroke>& strokes,
-                              qreal tolerance)
+                              qreal tolerance, bool darkened)
 {
     LayerInk* ink = m_ink.find(key);
-    if (!ink) {
+    if (!ink || ink->darkened != darkened) {
         LayerInk made;
+        made.darkened = darkened;
         made.tolerance = tolerance;
         ink = &m_ink.insert(key, std::move(made), 0);
     }
@@ -440,7 +441,7 @@ GpuCanvasRenderer::overlayInk(quint64 key, const QVector<VectorStroke>& strokes,
         job->frame = m_frame;
         if (job->result->done) {
             job->future.waitForFinished();
-            if (same(job->strokes, strokes)) {
+            if (same(job->strokes, strokes) && job->darkened == darkened) {
                 const LayerInk finer = uploadInk(*job);
                 ink = &m_ink.insert(key, finer, finer.bytes);
             }
@@ -450,9 +451,10 @@ GpuCanvasRenderer::overlayInk(quint64 key, const QVector<VectorStroke>& strokes,
         if (!m_zoomSettled) {
             m_needsFrame = true;
         } else if (m_wake) {
-            startJob(key, 0, 0, strokes, tolerance);
+            startJob(key, 0, 0, strokes, tolerance, darkened);
         } else {
             LayerInk finer;
+            finer.darkened = darkened;
             updateInk(finer, strokes, tolerance);
             const qint64 bytes = finer.bytes;
             ink = &m_ink.insert(key, std::move(finer), bytes);
@@ -513,7 +515,7 @@ void GpuCanvasRenderer::addSelectedStrokes(const OverlayItem& item, const QTrans
         return;  // scaled down to nothing
     }
 
-    const LayerInk* ink = overlayInk(kSelectionKey, strokes, inkTolerance(along));
+    const LayerInk* ink = overlayInk(kSelectionKey, strokes, inkTolerance(along), item.turned);
 
     const QVector2D perPixel(m_projection(0, 0), m_projection(1, 1));
     Placement p{};
@@ -571,7 +573,7 @@ void GpuCanvasRenderer::addLines(const OverlayItem& item, const QTransform& toPi
     if (!finished.isEmpty()) {
         const QRect clip(QPoint(0, 0), viewPixels());
         const int first = int(m_inkDraws.size());
-        for (const InkRun& run : overlayInk(kLinesKey, finished, tolerance)->runs) {
+        for (const InkRun& run : overlayInk(kLinesKey, finished, tolerance, false)->runs) {
             const QRectF seen = view.mapRect(run.bounds).adjusted(-width, -width, width, width);
             if (run.count > 0 && seen.intersects(QRectF(clip))) {
                 m_inkDraws.append({run.vertices.get(), run.first, run.count, placement,

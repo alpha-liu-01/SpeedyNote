@@ -36,7 +36,7 @@ Column {
         onPicked: i => { if (i === chosen) Talk.open("width", { pen: sheet.index }); else Tools.changePen(sheet.index, "width", widths[i]) }
         onHeld: i => { Tools.changePen(sheet.index, "width", widths[i]); Talk.open("width", { pen: sheet.index }) }
     }
-    Switch { objectName: "straight"; width: parent.width; label: qsTr("Straight lines"); on: Tools.straight; onTurned: v => Tools.straight = v }
+    Shapes { anchors.horizontalCenter: parent.horizontalCenter; columns: 6; size: sheet.size }
     Flow {
         width: parent.width; spacing: 4
         IconButton { objectName: "addPen"; icon: "add"; label: qsTr("New pen"); available: Tools.pens.length < 12; onClicked: Tools.addPen() }

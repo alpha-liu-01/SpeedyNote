@@ -620,7 +620,7 @@ private:
         PointerEvent away = f.event(PointerEvent::Press, QPointF(-300, -300));
         check(!f.view->toolClaimsOffPagePress(away), "empty space does not");
 
-        f.view->handleOffPagePanTap(Qt::NoModifier);
+        f.view->handleOffPagePanTap(Qt::NoModifier, {});
         check(!lasso.hasSelection() && f.layer()->strokeCount() == 1, "a tap drops the selection");
 
         // Escape abandons a path being drawn; the late release still ends the sequence

@@ -45,6 +45,7 @@
 #include "../../objects/LinkObject.h"
 #include "../../objects/OcrTextObject.h"
 #include "../../platform/PlatformServices.h"
+#include "../../viewport/PenNearby.h"
 #include "../../viewport/CanvasChoice.h"
 #include "../../app/DebugText.h"
 
@@ -235,7 +236,6 @@ AppWindow::AppWindow(QObject* parent)
     const auto look = [this, onEach] { onEach([this](CanvasItem& canvas) { applyLook(canvas); }); };
     connect(m_theme, &QuickTheme::changed, this, [this, look] {
         look();
-        m_ocr->setDark(m_theme->dark());
         m_window->content()->setColor(m_theme->page());
     });
     for (const auto& setting : {Option::pdfDarkMode, Option::skipImageMasking}) {
@@ -261,6 +261,10 @@ AppWindow::AppWindow(QObject* parent)
             canvas.viewport().setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
         });
     });
+    Settings::instance().onChange(Option::fingerDraws, this, [onEach] {
+        onEach([](CanvasItem& canvas) { canvas.viewport().setFingerDraws(Settings::get(Option::fingerDraws)); });
+    });
+    connect(&PenNearby::instance(), &PenNearby::arrived, this, &AppWindow::penArrived);
     connect(m_talk, &Talk::sheetChanged, this, [this] {
         updateKeys();
         if (!m_talk->isOpen()) {
@@ -350,7 +354,6 @@ AppWindow::AppWindow(QObject* parent)
     });
     // The system ends, and with it the app. Nobody can be asked any more.
     connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this] { saveNow(); }, Qt::DirectConnection);
-    m_ocr->setDark(m_theme->dark());
     followOcr();
     m_app->follow(&DocumentViewport::userWarning, this, [this](const QString& text) { m_talk->say(text); });
     connect(m_app, &AppState::viewChanged, this, [this] {
@@ -763,19 +766,57 @@ void AppWindow::applyLook(CanvasItem& canvas)
     DocumentViewport& view = canvas.viewport();
     view.setDarkMode(m_theme->dark());
     view.setAroundColor(m_theme->around());
-    view.setPdfDarkModeEnabled(Notebooks::invertsPdf(view.document()));
+    const DarkMode mode = Notebooks::darkMode(view.document(), true);
+    view.setPaperDarkModeEnabled(mode.paper);
+    view.setPdfDarkModeEnabled(mode.pdf);
     view.setSkipImageMasking(Notebooks::invertsImages(view.document()));
+    if (Document* const notebook = view.document()) {
+        notebook->setDarkMode(Notebooks::darkMode(notebook, m_theme->dark()));
+    }
     view.update();
     if (current() && current()->canvas == &canvas) {
+        m_ocr->lookChanged();
         lookAtPictures();
     }
+}
+
+/// A device without a pen, where nobody has decided yet what a finger does
+bool AppWindow::mayOfferFinger() const
+{
+    return !Settings::get(Option::penSeen) && !Settings::has(Option::fingerDraws) && !Settings::get(Option::fingerOffered);
+}
+
+void AppWindow::fingerScribbles()
+{
+    const QString tool = m_tools->tool();
+    if (!mayOfferFinger() || (tool != QLatin1String("pen") && tool != QLatin1String("marker"))
+        || TouchGestureMode(Settings::get(Option::touchGestureMode)) == TouchGestureMode::Disabled) {
+        return;
+    }
+    Settings::set(Option::fingerOffered, true);
+    m_talk->offer(tr("Do you want to write with a finger? Two fingers move the page then."), tr("Write"),
+                  [] { Settings::set(Option::fingerDraws, true); });
+}
+
+void AppWindow::penArrived()
+{
+    Settings::set(Option::penSeen, true);
+    if (!Settings::get(Option::fingerDraws) || m_fingerStays) {
+        return;
+    }
+    Settings::set(Option::fingerDraws, false);
+    // Whoever wants both says so once, until the app is closed
+    m_talk->offer(tr("A pen is here: one finger moves the page again."), tr("Keep writing with it"), [this] {
+        m_fingerStays = true;
+        Settings::set(Option::fingerDraws, true);
+    });
 }
 
 /// Small pictures of pages look like the pages.
 void AppWindow::lookAtPictures()
 {
     const Document* notebook = current()->notebook;
-    const PagePicture::Look look{Notebooks::invertsPdf(notebook) && m_theme->dark(), Notebooks::invertsImages(notebook)};
+    const PagePicture::Look look{Notebooks::darkMode(notebook, m_theme->dark()), Notebooks::invertsImages(notebook)};
     if (m_pages->pictures().setLook(look)) {
         m_pages->redraw();
     }
@@ -801,6 +842,8 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
     view.setCoveredAtTop(m_covered);
     view.setSelectsAnything(true);
     view.setTouchGestureMode(TouchGestureMode(Settings::get(Option::touchGestureMode)));
+    view.setFingerDraws(Settings::get(Option::fingerDraws));
+    view.watchForScribbles(mayOfferFinger());
     view.setDocument(notebook);
     m_words->add(canvas);
     m_panes[open.side]->cards().add(canvas);
@@ -835,6 +878,7 @@ void AppWindow::equip(Open& open, Document* notebook, bool isNew)
         emit menuRequested(entries, canvas->mapToScene(at));
     });
     connect(canvas, &CanvasItem::shownMoved, this, &AppWindow::updateSelection);
+    connect(&view, &DocumentViewport::fingerScribbles, this, &AppWindow::fingerScribbles, Qt::QueuedConnection);
     connect(&view, &DocumentViewport::layersShownChanged, this, [this] { m_sessionSoon.start(); });
     connect(canvas, &CanvasItem::textRequested, this, [this, canvas](const QString& title, const QString& label) {
         m_talk->askForText(title, label, QString(), [canvas = QPointer<CanvasItem>(canvas)](int button, const QString& text) {
@@ -1134,7 +1178,7 @@ void AppWindow::newNotebook(bool edgeless)
     m_newPlace = m_library->newPlace();
     Document* notebook = edgeless ? m_documents->createEdgelessDocument() : m_documents->createDocument();
     if (notebook) {
-        Notebooks::usePaper(*notebook, m_theme->dark());
+        Notebooks::usePaper(*notebook);
         add(notebook, true);
     }
 }
@@ -1316,6 +1360,10 @@ void AppWindow::updateSelection()
         if (in->hasLassoSelection()) {
             now = in->lassoSelectionBounds();
             what.insert(QStringLiteral("kind"), QStringLiteral("strokes"));
+            if (in->selectedShape() != Shape::Kind::None) {
+                what.insert(QStringLiteral("shape"), Shape::nameOf(in->selectedShape()));
+                what.insert(QStringLiteral("width"), in->selectedShapeWidth());
+            }
         } else if (in->hasSelectedObjects() && !m_words->isOn()) {
             now = in->selectedObjectsBounds();
             what.insert(QStringLiteral("kind"), QStringLiteral("objects"));
@@ -1347,6 +1395,14 @@ void AppWindow::updateSelection()
 }
 
 void AppWindow::run(const QString& action) { Actions::instance().run(action); }
+
+void AppWindow::setShapeWidth(qreal width)
+{
+    if (view()) {
+        view()->setSelectedShapeWidth(width);
+        updateSelection();
+    }
+}
 
 void AppWindow::recolorSelection(const QColor& color)
 {

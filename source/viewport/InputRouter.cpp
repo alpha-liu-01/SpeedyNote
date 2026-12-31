@@ -24,6 +24,7 @@
 #include <QWheelEvent>
 #include <QtMath>
 
+#include <algorithm>
 #include <utility>
 
 /// The pen is turned around. Which way it is said depends on the driver and the system.
@@ -131,7 +132,7 @@ InputRouter::Shown InputRouter::shown() const
     } else if (gesture.type == ViewGesture::Zoom) {
         // Where it would be if the fingers left now
         ViewportCamera camera = m_host.m_camera;
-        camera.applyGesture(gesture, DocumentViewport::MIN_ZOOM);
+        camera.applyGesture(gesture, qMin(m_host.minZoom(), DocumentViewport::MIN_ZOOM));
         shown.pan = camera.pan();
         shown.zoom = camera.zoom();
     }
@@ -653,6 +654,9 @@ void InputRouter::endPointer()
 
 bool InputRouter::shouldArmOffPagePan(const PointerEvent& pe) const
 {
+    if (m_host.isMap()) {
+        return pe.source != PointerEvent::Touch && pe.button != Qt::RightButton && !m_host.toolGestureInFlight();
+    }
     if (!DocumentViewport::s_panOutsidePagesEnabled) return false;
     if (!m_host.m_document || m_host.m_document->isEdgeless()) return false;
 
@@ -714,7 +718,7 @@ bool InputRouter::finishOffPagePan(const PointerEvent& pe)
     if (m_offPagePanDragging) {
         m_host.m_panTool->endDrag();
     } else {
-        m_host.handleOffPagePanTap(m_offPagePanModifiers);
+        m_host.handleOffPagePanTap(m_offPagePanModifiers, m_offPagePanStart);
     }
     m_offPagePanArmed = false;
     m_offPagePanDragging = false;
@@ -1241,6 +1245,81 @@ bool InputRouter::touch(const TouchFrame& frame)
     const bool palm = penNear || penWrites();
     if (!fingerToTool(now, frame.kind == TouchFrame::Begin, palm)) {
         m_touchGestures.fingers(now, palm);
+        if (m_scribbles.watching && !palm) {
+            lookForScribbles(now, frame.kind == TouchFrame::Begin);
+        }
+    }
+    return true;
+}
+
+void InputRouter::lookForScribbles(const FingersDown& now, bool lands)
+{
+    constexpr qreal kSmall = 160.0;     // pixels, a large letter
+    constexpr qreal kLongEnough = 60.0;
+    constexpr qreal kToAndFro = 1.8;    // times the diagonal: a letter, but not a page that is moved
+    constexpr qint64 kQuick = 1500, kSoonAgain = 6000;
+    Scribbles& s = m_scribbles;
+    if (now.count > 1) {
+        s.since = -1;  // not this time
+    } else if (now.count == 1 && !now.fingers.isEmpty()) {
+        const QPointF at = now.fingers[0].pos;
+        if (lands) {
+            s.box = QRectF(at, QSizeF());
+            s.way = 0.0;
+            s.since = InputSystem::nowMs();
+        } else {
+            s.way += QLineF(s.last, at).length();
+            s.box.setCoords(qMin(s.box.left(), at.x()), qMin(s.box.top(), at.y()),
+                            qMax(s.box.right(), at.x()), qMax(s.box.bottom(), at.y()));
+        }
+        s.last = at;
+    } else if (now.count == 0 && !now.cancelled && s.since >= 0) {
+        const qint64 ms = InputSystem::nowMs();
+        const qreal across = QLineF(s.box.topLeft(), s.box.bottomRight()).length();
+        if (ms - s.since < kQuick && s.way > kLongEnough && across < kSmall && s.way > kToAndFro * across) {
+            s.seen = ms - s.seenAt < kSoonAgain ? s.seen + 1 : 1;
+            s.seenAt = ms;
+            if (s.seen >= 2) {
+                s.watching = false;
+                emit m_host.fingerScribbles();
+            }
+        }
+        s.since = -1;
+    }
+}
+
+bool InputRouter::fingerWrites(const FingersDown& now, bool palm)
+{
+    const auto it = std::find_if(now.fingers.cbegin(), now.fingers.cend(),
+                                 [this](const FingersDown::Finger& f) { return f.id == m_fingerId; });
+    const bool soon = InputSystem::nowMs() - m_fingerSince < SECOND_FINGER_MS;
+    if (palm || (now.count == 0 && now.cancelled) || (now.count > 1 && (m_fingerWaits || soon))) {
+        takeFingerFromTool();  // two move the page
+        return false;
+    }
+    if (now.count > 2 && it == now.fingers.cend()) {
+        return true;  // the places of so many aren't always known
+    }
+    const bool lifted = it == now.fingers.cend();
+    if (m_fingerWaits) {
+        if (!lifted && QLineF(m_fingerPos, it->pos).length() <= WRITE_SLOP_PX) {
+            return true;
+        }
+        m_fingerWaits = false;
+        m_fingerDraws = m_fingerWrites = true;
+        m_host.dismissEditorsForCanvasPress();
+        toTool(fromFinger(PointerEvent::Press));
+        if (!m_fingerDraws) {
+            return true;  // that has ended it
+        }
+    }
+    if (lifted) {
+        m_fingerDraws = m_fingerWrites = false;
+        m_fingerIsDone = now.count > 0;
+        toTool(fromFinger(PointerEvent::Release));
+    } else {
+        m_fingerPos = it->pos;
+        toTool(fromFinger(PointerEvent::Move));
     }
     return true;
 }
@@ -1248,8 +1327,19 @@ bool InputRouter::touch(const TouchFrame& frame)
 bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
 {
     const bool one = now.count == 1 && !now.fingers.isEmpty() && !palm;
+    const bool kept = std::exchange(m_fingerKept, false);
     if (lands) {
-        m_fingerMayGrab = false;  // the lifting before was never reported
+        m_fingerMayGrab = m_fingerIsDone = false;  // the lifting before was never reported
+        if (m_fingerWaits || m_fingerWrites) {
+            takeFingerFromTool();
+        }
+    }
+    if (m_fingerIsDone) {
+        m_fingerIsDone = now.count > 0;
+        return true;
+    }
+    if (m_fingerWaits || m_fingerWrites) {
+        return fingerWrites(now, palm);
     }
     if (m_fingerMayGrab) {
         if (one && QLineF(m_fingerPos, now.fingers[0].pos).length() <= GRAB_SLOP_PX) {
@@ -1285,7 +1375,20 @@ bool InputRouter::fingerToTool(const FingersDown& now, bool lands, bool palm)
     if (!lands || !one || m_pointerActive) {
         return false;
     }
-    if (!m_host.toolTakesFinger()) {
+    const bool writes = m_host.fingerDraws();
+    if (writes && !m_host.fingerGrabber(now.fingers[0].pos)) {
+        m_fingerPos = now.fingers[0].pos;
+        // Beside the pages there is nothing to write on
+        if (kept || (!m_host.document()->isEdgeless() && !m_host.viewportToPage(m_fingerPos).valid())) {
+            return false;
+        }
+        m_fingerWaits = true;
+        m_fingerId = now.fingers[0].id;
+        m_fingerSince = InputSystem::nowMs();
+        m_host.stopCoasting();
+        return true;
+    }
+    if (writes || !m_host.toolTakesFinger()) {
         m_fingerPos = now.fingers[0].pos;
         m_fingerMayGrab = m_host.fingerGrabber(m_fingerPos) != nullptr;
         if (m_fingerMayGrab) {
@@ -1315,7 +1418,7 @@ bool InputRouter::grabWithFinger(QPointF pos)
 
 void InputRouter::takeFingerFromTool()
 {
-    m_fingerMayGrab = false;
+    m_fingerMayGrab = m_fingerWaits = m_fingerWrites = m_fingerIsDone = false;
     if (m_fingerDraws) {
         m_fingerDraws = m_fingerGrabs = false;
         m_host.abandonToolSequence();

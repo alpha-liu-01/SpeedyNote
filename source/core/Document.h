@@ -272,6 +272,8 @@ public:
     // Tri-state: -1 = inherit global setting, 0 = off, 1 = on.
     int pdfInvertDarkOverride = -1;          ///< Invert PDF lightness in dark mode
     int pdfInvertIncludeImagesOverride = -1; ///< Invert entire page including images
+    /// Nothing in it is shown darkened, whatever the settings say (see DarkPaper.h)
+    bool asOnPaper = false;
 
     // ===== State =====
     bool modified = false;              ///< True if document has unsaved changes
@@ -506,6 +508,12 @@ public:
      * TileReach::kMargin are left out: everyone looks at those anyway.
      */
     QVector<TileCoord> tilesReachingInto(const QRectF& docRect) const;
+    /// How far the objects of that tile reach into others
+    TileReach::Span tileReach(TileCoord coord) const;
+    /// Another number whenever a tile came or went for good, not when one is loaded or let go.
+    quint64 tileSetVersion() const { return m_tileSetVersion; }
+    /// All tiles together, with what sticks out of them. Empty: there are none.
+    QRectF tilesRect() const;
     
     /// Tiles are drawn row by row, which matters for objects that overlap.
     static bool inDrawingOrder(TileCoord a, TileCoord b)
@@ -747,8 +755,14 @@ public:
 
     void setOcrTextVisible(bool visible) { m_ocrTextVisible = visible; }
     bool ocrTextVisible() const { return m_ocrTextVisible; }
-    void setOcrDarkMode(bool dark) { m_ocrDarkMode = dark; }
-    bool ocrDarkMode() const { return m_ocrDarkMode; }
+    /// What its views darken, for text that is made for a page
+    void setDarkMode(DarkMode mode) { m_darkMode = mode; }
+    /// Ink that can be read on this page is light as it is stored.
+    bool isInkForDark(const Page& page) const
+    {
+        const PaperLook look = PaperLook::of(page, m_darkMode);
+        return look.dark && !look.turned;
+    }
     void setOcrShowConfidence(bool show) { m_ocrShowConfidence = show; }
     bool ocrShowConfidence() const { return m_ocrShowConfidence; }
 
@@ -2260,6 +2274,9 @@ private:
     // ===== Tile Persistence (Phase E5) =====
     QString m_bundlePath;                           ///< Path to .snb bundle directory
     quint64 m_bundleWrites = 0;                     ///< Changes with every write to it, see adopt()
+    mutable quint64 m_tileSetVersion = 1;
+    mutable quint64 m_tilesRectVersion = 0;
+    mutable QRectF m_tilesRect;
     mutable std::set<TileCoord> m_tileIndex;        ///< All tile coords that exist on disk (mutable for lazy-load failure cleanup)
     mutable std::set<TileCoord> m_dirtyTiles;       ///< Tiles modified since last save
     std::set<TileCoord> m_deletedTiles;             ///< Tiles to delete from disk on next save
@@ -2268,7 +2285,7 @@ private:
     QVector<PendingImageWrite> m_pendingImageWrites;
 
     bool m_ocrTextVisible = false;  ///< Persisted as "ocr_show_text"
-    bool m_ocrDarkMode = false;
+    DarkMode m_darkMode;
     bool m_ocrShowConfidence = false;
 
     DocumentListener* m_listener = nullptr;

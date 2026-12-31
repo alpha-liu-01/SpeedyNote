@@ -4,6 +4,7 @@
 
 #include "InkMesh.h"
 
+#include "../../core/DarkPaper.h"
 #include "../../layers/VectorLayer.h"
 
 #include <algorithm>
@@ -86,7 +87,7 @@ void InkMesh::appendRibbon(const InkPoint* ribbon, int count, const QColor& colo
     }
 }
 
-void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, qreal tolerance)
+void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, qreal tolerance, bool turned)
 {
     QVector<InkPoint> ribbon;
     const qsizetype firstRun = runs.size();
@@ -113,7 +114,8 @@ void InkMesh::append(const QVector<VectorStroke>& strokes, int begin, int end, q
         ++run.strokes;
         StrokeOutline::centreline(stroke, tolerance, ribbon);
         if (!ribbon.isEmpty()) {
-            appendRibbon(ribbon.constData(), int(ribbon.size()), stroke.color, true, true, vertices);
+            appendRibbon(ribbon.constData(), int(ribbon.size()), turned ? DarkPaper::ink(stroke.color) : stroke.color,
+                         true, true, vertices);
             run.count = quint32(vertices.size()) - run.first;
             run.bounds |= InkRibbon::bounds(stroke);
         }

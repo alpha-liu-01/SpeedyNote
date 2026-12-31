@@ -177,6 +177,7 @@ public:
     void release(const PointerEvent& pe) override;
     /// Escape drops the text selection (priority 5).
     bool escapeSelection() override;
+    void abandon() override;
     /// A selected annotation copies its note; otherwise the selected text.
     void copy() override;
     /// Deletes a selected annotation (PDF text is not ours to delete).
@@ -217,7 +218,9 @@ public:
      * @brief Set the highlighter color (used for text highlight strokes).
      * @param color The new highlighter color (alpha controls opacity).
      */
-    void setHighlighterColor(const QColor& color);
+    void setHighlighterColor(const QColor& color) { setHighlighterColors(color, color); }
+    /// As it is to look on a page that looks light, and on a dark one
+    void setHighlighterColors(const QColor& onLight, const QColor& onDark);
 
     /**
      * @brief Set the style a committed highlight is given.
@@ -579,6 +582,7 @@ private:
 
     // Highlighter tool settings
     QColor m_highlighterColor = QColor(255, 255, 0, 128);  ///< Yellow, 50% alpha
+    QColor m_highlighterColorOnDark = QColor(255, 255, 0, 128);
 
     HighlightStyle m_autoHighlightStyle = HighlightStyle::Cover;  ///< What a committed highlight looks like
 

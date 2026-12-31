@@ -147,6 +147,10 @@ void QPainterCanvasRenderer::drawContainers(const CanvasScene& scene)
         return;
     }
 
+    if (scene.mode == CanvasScene::Mode::Map) {
+        drawMap(scene);
+        return;
+    }
     if (scene.mode == CanvasScene::Mode::Edgeless) {
         drawEdgeless(scene);
         return;
@@ -187,7 +191,7 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
         }
     } else {
         // Lines keep their width on screen at every zoom
-        PageBackground::of(PageBackground::Style::of(*page), pageSize)
+        PageBackground::of(PageBackground::Style::of(*page, sc.look), pageSize)
             ->paint(m_painter, QPointF(0, 0), 1.0 / zoom,
                     documentView(scene).translated(-sc.container.originDoc));
     }
@@ -203,7 +207,7 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
 
     page->renderObjectsWithAffinity(
         m_painter, 1.0, -1, layer0Visible, objectExcludePtr,
-        sc.suppressedTextObjectId);
+        sc.suppressedTextObjectId, sc.look.turned);
 
     // 4. Vector layers through the zoom-aware stroke caches, interleaved with
     //    the objects tied to each layer. The cache is built at
@@ -224,7 +228,7 @@ void QPainterCanvasRenderer::drawPage(const CanvasScene& scene, const SceneConta
         bool nextLayerVisible = nextLayer ? scene.shows(*nextLayer) : true;  // If no next layer, show objects
         page->renderObjectsWithAffinity(
             m_painter, 1.0, layerIdx, nextLayerVisible,
-            objectExcludePtr, sc.suppressedTextObjectId);
+            objectExcludePtr, sc.suppressedTextObjectId, sc.look.turned);
     }
 
     // 5. Container overlays: text selection, search matches
@@ -303,6 +307,26 @@ void QPainterCanvasRenderer::drawPdfPlan(const SceneContainer& sc)
 // Edgeless tiles (Phase E2)
 // ============================================================================
 
+void QPainterCanvasRenderer::drawMap(const CanvasScene& scene)
+{
+    m_painter.fillRect(scene.viewportRect, scene.map.paper);
+    m_painter.save();
+    m_painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    for (const MapScene::Piece& piece : scene.map.pieces) {
+        // On whole pixels, or there would be seams
+        const QRectF at((piece.area.topLeft() - scene.pan) * scene.zoom, piece.area.size() * scene.zoom);
+        m_painter.drawPixmap(QRect(at.topLeft().toPoint(), at.bottomRight().toPoint() - QPoint(1, 1)), piece.picture);
+    }
+    m_painter.restore();
+    m_painter.save();
+    m_painter.scale(scene.zoom, scene.zoom);
+    m_painter.translate(-scene.pan);
+    for (const OverlayItem& item : scene.documentOverlays) {
+        drawItem(m_painter, item);
+    }
+    m_painter.restore();
+}
+
 void QPainterCanvasRenderer::drawEdgeless(const CanvasScene& scene)
 {
     const qreal zoom = scene.zoom;
@@ -312,6 +336,10 @@ void QPainterCanvasRenderer::drawEdgeless(const CanvasScene& scene)
     m_painter.save();
     m_painter.translate(-scene.pan.x() * zoom, -scene.pan.y() * zoom);
     m_painter.scale(zoom, zoom);
+
+    if (scene.map.withTiles) {
+        m_painter.fillRect(documentView(scene), scene.map.paper);
+    }
 
     // PASS 1: backgrounds of the visible tiles only (margin tiles are there
     // for strokes and objects that reach in). Empty tile coordinates use the
@@ -323,10 +351,17 @@ void QPainterCanvasRenderer::drawEdgeless(const CanvasScene& scene)
         const QRectF tileRect(sc.container.originDoc, QSizeF(tileSize, tileSize));
         const Page* tile = sc.container.content;
         PageBackground::paintPaper(
-            m_painter, tileRect, tile ? tile->backgroundColor : info.defaultBackgroundColor,
-            tile ? PageBackground::Style::of(*tile) : info.defaultBackground,
+            m_painter, tileRect, tile ? sc.paperColor : info.defaultBackgroundColor,
+            scene.map.withTiles ? PageBackground::Style()  // the pictures have no lines
+                : tile ? PageBackground::Style::of(*tile, sc.look) : info.defaultBackground,
             1.0 / zoom,  // Constant pen width in screen pixels
             documentView(scene).translated(-sc.container.originDoc));
+    }
+    for (const MapScene::Piece& piece : scene.map.pieces) {
+        const QSizeF size = piece.picture.size();
+        m_painter.drawPixmap(piece.area, piece.picture,
+                             QRectF(piece.part.x() * size.width(), piece.part.y() * size.height(),
+                                    piece.part.width() * size.width(), piece.part.height() * size.height()));
     }
 
     // PASS 2: objects with the default affinity (-1), below every layer.
@@ -380,6 +415,7 @@ void QPainterCanvasRenderer::drawStrokes(const CanvasScene& scene, const SceneCo
     const QSizeF size = sc.container.content->size;
     const qreal zoom = scene.zoom;
     const qreal dpr = scene.devicePixelRatio;
+    layer->showTurned(sc.look.turned);
 
     // A layer has one cache. If two views with different zooms took turns with it, each
     // stroke would paint all of it twice. So the view that hasn't got it paints small parts
@@ -465,9 +501,9 @@ void QPainterCanvasRenderer::drawEdgelessObjects(const CanvasScene& scene, int a
             if (!sc.suppressedTextObjectId.isEmpty()
                 && sc.suppressedTextObjectId == obj->id
                 && obj->type() == QLatin1String("textbox")) {
-                static_cast<TextBoxObject*>(obj)->renderWithTextSuppressed(m_painter, 1.0);
+                static_cast<const TextBoxObject&>(obj->shown(sc.look.turned)).renderWithTextSuppressed(m_painter, 1.0);
             } else {
-                obj->render(m_painter, 1.0);
+                obj->shown(sc.look.turned).render(m_painter, 1.0);
             }
             m_painter.restore();
         }
@@ -483,7 +519,7 @@ void QPainterCanvasRenderer::drawLiveStroke(const LiveStroke& stroke)
     if (stroke.stroke) {  // only in comparisons with the GPU: slow for long ones
         m_painter.save();
         m_painter.setTransform(stroke.toViewport, true);
-        VectorLayer::renderStroke(m_painter, *stroke.stroke);
+        VectorLayer::renderStroke(m_painter, *stroke.stroke, stroke.turned);
         m_painter.restore();
         return;
     }
@@ -582,7 +618,7 @@ void QPainterCanvasRenderer::drawItem(QPainter& p, const OverlayItem& it)
                 }
                 stroke.updateBoundingBox();
             }
-            VectorLayer::renderStroke(p, stroke);
+            VectorLayer::renderStroke(p, stroke, it.turned);
         }
         break;
     case OverlayItem::Kind::Lines: {
@@ -606,7 +642,7 @@ void QPainterCanvasRenderer::drawItem(QPainter& p, const OverlayItem& it)
     }
     case OverlayItem::Kind::Object:
         if (it.object) {
-            it.object->render(p, 1.0);
+            it.object->shown(it.turned).render(p, 1.0);
         }
         break;
     }

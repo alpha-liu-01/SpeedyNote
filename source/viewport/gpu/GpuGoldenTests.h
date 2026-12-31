@@ -1036,7 +1036,8 @@ private:
         s.view = makeView(s.doc.get());
         s.view->m_showTileBoundaries = false;
         const qreal zoom = s.view->width() / (5 * side);
-        s.view->m_camera.setZoom(zoom);  // the reference view has the CPU canvas's limit
+        s.view->m_residency.setUsesStrokeCaches(false);  // with the CPU canvas's limit it would be a map
+        s.view->m_camera.setZoom(zoom);
         s.view->m_camera.setPan(QPointF(0.4, 0.3) * side);
         return s;
     }
@@ -1363,6 +1364,12 @@ private:
                     continue;
                 }
                 ++asked;
+                if (zoom > 2.0) {  // or it is out of view: it turns around its middle
+                    const QPointF corner = selection.transformOrigin + t.offset
+                        - QPointF(s.view->width(), s.view->height()) / 2.0 / zoom;
+                    s.view->setPanOffset(QPointF(whole(corner.x()), whole(corner.y())));
+                    gpuFrame(canvas, strokes, *s.view);  // what else is there isn't counted
+                }
                 selection.rotation = t.rotation;
                 selection.scaleX = t.scaleX;
                 selection.scaleY = t.scaleY;
@@ -1379,7 +1386,7 @@ private:
                                                                   QLatin1String(t.name))));
                 // Taken from tiles, a stroke that crosses their edges is several
                 const int most = int(selection.selectedStrokes.size()) * (t.meshed > 0 ? 1 : 0);
-                if (r.ok() && made <= most && again == 0) {
+                if (r.ok() && made <= most && again == 0 && !GpuFrameRecord::isBlank(reference)) {
                     ++right;
                 } else {
                     wrong += QStringLiteral(" [%1: %2, %3 meshed, then %4]")

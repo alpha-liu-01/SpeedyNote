@@ -167,6 +167,7 @@ private:
         size_t exclusion = 0;
         qreal tolerance = 0.0;                 ///< Document units (InkRibbon)
         QVector<VectorStroke> strokes;         ///< What it shows; shares the page's points
+        bool darkened = false;                 ///< In the colours of PaperLook::turned
         QVector<InkRun> runs;
         int edits = 0;                         ///< Since all of it was meshed
         qint64 bytes = 0;
@@ -183,6 +184,7 @@ private:
         size_t exclusion = 0;
         qreal tolerance = 0.0;
         QVector<VectorStroke> strokes;
+        bool darkened = false;
         quint64 frame = 0;                     ///< Last one that wanted it
     };
     struct InkDraw {
@@ -339,6 +341,7 @@ private:
     void addStep(Step::Kind kind, int first, int count);
     void addSolidStep();
     bool preparePdfImage(const QPixmap& pixmap, bool inPieces);
+    void addMap(const CanvasScene& scene);
     const CanvasScene& preparePdf(const CanvasScene& scene);
     void preparePdfAhead(const CanvasScene& scene);
     void addPlacements(const CanvasScene& scene);
@@ -348,7 +351,7 @@ private:
     QRect addInk(const CanvasScene& scene, int container, int layerIndex, QVector<InkDraw>& out);
     ApartLayer* apartLayer(int index);
     void addObjects(const CanvasScene& scene, int affinity, int begin, int end);
-    void addObject(const InsertedObject& object, const QPointF& origin, qreal scale,
+    void addObject(const InsertedObject& stored, bool darkened, const QPointF& origin, qreal scale,
                    bool suppressText, bool lifted);
     void addLiftedObject(const OverlayItem& item, const QTransform& toPixels);
     void addLink(const LinkObject& link, const QPointF& origin, qreal scale);
@@ -385,7 +388,7 @@ private:
     void addOverlays(const OverlayList& items, int begin, int end, const QTransform& toPixels);
     bool addShapes(const OverlayItem& item, const QTransform& t);
     void addLabel(const OverlayItem& item, const QTransform& t);
-    const LayerInk* overlayInk(quint64 key, const QVector<VectorStroke>& strokes, qreal tolerance);
+    const LayerInk* overlayInk(quint64 key, const QVector<VectorStroke>& strokes, qreal tolerance, bool darkened);
     void addSelectedStrokes(const OverlayItem& item, const QTransform& toPixels);
     void addLines(const OverlayItem& item, const QTransform& toPixels);
     void addGrowingInk(LiveInk& ink, std::unique_ptr<QRhiBuffer>& tailBuffer,
@@ -394,7 +397,7 @@ private:
 
     qreal inkTolerance(qreal pixelsPerUnit) const;
     Placement placementAt(const QPointF& originPx, qreal pixelsPerUnit) const;
-    LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView);
+    LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView, bool darkened);
     void prepareInk(const CanvasScene& scene);
     LayerInk* storeInk(const VectorLayer& layer, LayerInk ink);
     LayerInk uploadInk(const InkJob& job);
@@ -406,9 +409,9 @@ private:
         return quint32(vertices * (m_floatInk ? sizeof(FloatInkVertex) : sizeof(InkVertex)));
     }
     void writeInk(QRhiBuffer* buffer, qsizetype at, const InkVertex* vertices, qsizetype count);
-    void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
+    void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance, bool darkened);
     void startJob(quint64 key, quint64 revision, size_t exclusion, QVector<VectorStroke> strokes,
-                  qreal tolerance);
+                  qreal tolerance, bool darkened);
     void stopJobs();
 
     /// Bind, set and draw what endFrame() has uploaded: the layers of their own
@@ -450,6 +453,7 @@ private:
     // ----- Motion -----
     QPointF m_pan;                   ///< The last frame's
     bool m_edgeless = false;
+    bool m_afterTiles = false;       ///< The first frame of a map, after one of its tiles
     /// Until the end of the frame, for preparePicturesAhead().
     const CanvasScene* m_picturesAheadOf = nullptr;
     QElapsedTimer m_lastMove;        ///< When a frame last showed another view than the one before

@@ -58,7 +58,8 @@ struct InkMesh {
     QVector<Run> runs;
 
     /// Meshes strokes [@p begin, @p end) of @p strokes into new runs.
-    void append(const QVector<VectorStroke>& strokes, int begin, int end, qreal tolerance);
+    /// @p turned: in the colours of a light page that is shown dark (PaperLook).
+    void append(const QVector<VectorStroke>& strokes, int begin, int end, qreal tolerance, bool turned = false);
 
     /// A ribbon that is no stroke, at the end of the last run or in a new one.
     /// @p translucent: the run blends as one, wherever its ribbons cross.

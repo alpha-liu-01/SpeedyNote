@@ -308,6 +308,14 @@ void HighlighterController::release(const PointerEvent& pe)
     m_services.requestRepaint();
 }
 
+void HighlighterController::abandon()
+{
+    if (m_adjustSession.active) {
+        cancelHighlightAdjust();
+    }
+    escapeSelection();
+}
+
 bool HighlighterController::escapeSelection()
 {
     // Priority 5: Cancel text selection. It is cleared when switching away
@@ -628,9 +636,10 @@ void HighlighterController::snapSelectionToWords()
 // Settings
 // ============================================================================
 
-void HighlighterController::setHighlighterColor(const QColor& color)
+void HighlighterController::setHighlighterColors(const QColor& onLight, const QColor& onDark)
 {
-    m_highlighterColor = color;
+    m_highlighterColor = onLight;
+    m_highlighterColorOnDark = onDark;
 }
 
 void HighlighterController::setAutoHighlightStyle(HighlightStyle style)
@@ -1694,11 +1703,13 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     // the annotation counts as "nothing worth opening" until the user acts.
     linkObj->description = m_textSelection.selectedText;
 
-    linkObj->iconColor = badgeTintForHighlight(m_highlighterColor);
+    const PaperLook look = pageIndex >= 0 ? m_services.lookOf(pageIndex, {}) : m_services.look();
+    const QColor color = look.stored(look.dark ? m_highlighterColorOnDark : m_highlighterColor);
+    linkObj->iconColor = badgeTintForHighlight(color);
 
     linkObj->region.style =
         static_cast<HighlightRegion::Style>(m_autoHighlightStyle);
-    linkObj->region.color = m_highlighterColor;
+    linkObj->region.color = color;
     linkObj->region.sourceRange = buildHighlightSourceRange(pageIndex);
 
     if (edgeless) {

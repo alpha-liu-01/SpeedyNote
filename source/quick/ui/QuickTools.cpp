@@ -7,6 +7,8 @@
 #include "../../app/Actions.h"
 #include "../../app/AppState.h"
 #include "../../app/Settings.h"
+#include "../../core/DocumentViewport.h"
+#include "../../theme/ThemeManager.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -48,7 +50,7 @@ QuickTools::QuickTools(AppState* app, QObject* parent)
     connect(app, &AppState::changed, this, &QuickTools::changed);
     connect(app, &AppState::viewChanged, this, &QuickTools::follow);
     connect(&ToolState::instance(), &ToolState::changed, this, &QuickTools::changed);
-    app->follow(&View::straightLineModeChanged, this, [this] { emit changed(); });
+    app->follow(&View::shapeKindChanged, this, [this] { emit changed(); });
     // The pens at the edge are made anew when the list is another one, so not each time
     // something else about the tools changes
     const auto look = [this] {
@@ -60,6 +62,17 @@ QuickTools::QuickTools(AppState* app, QObject* parent)
     ToolState::instance().makeFavorites();
     m_pens = pens();
     connect(&ToolState::instance(), &ToolState::changed, this, look);
+    // Another page, or light and dark: pens look like the ink on it
+    const auto otherPage = [this, look] {
+        if (m_dark != onDark()) {
+            m_dark = onDark();
+            look();
+            emit changed();
+        }
+    };
+    app->follow(&View::lookChanged, this, otherPage);
+    connect(app, &AppState::viewChanged, this, otherPage);
+    m_dark = onDark();
     app->follow(&View::objectSelectionChanged, this, [this] { followSelection(); });
     app->follow(&View::lassoSelectionChanged, this, [this] { followSelection(); });
     app->follow(&View::toolChanged, this, [this] {
@@ -186,6 +199,14 @@ std::optional<Kit> QuickTools::kit() const
     return ToolState::kitFor(m_app->tool(), ToolState::instance().eraserMode());
 }
 
+bool QuickTools::onDark() const { return m_app->view() ? m_app->view()->look().dark : ThemeManager::instance().isDark(); }
+
+QColor QuickTools::onPaper(const QColor& color) const
+{
+    const PaperLook look = m_app->view() ? m_app->view()->look() : PaperLook();
+    return look.turned && kit() == Kit::Pen ? look.stored(color) : QColor();
+}
+
 QString QuickTools::tool() const
 {
     const ToolType now = m_back && m_backIn == m_app->view() ? *m_back : m_app->tool();
@@ -236,7 +257,7 @@ QColor QuickTools::colorOf(const QString& tool) const
         if (now && tool == QLatin1String(named.name)) {
             const auto kit = ToolState::kitFor(named.tool, EraserMode::Normal);
             if (kit && hasColors(*kit)) {
-                QColor color = now->color(*kit);
+                QColor color = now->seen(*kit, onDark());
                 color.setAlpha(255);
                 return color;
             }
@@ -268,7 +289,7 @@ QVariantList QuickTools::colors() const
     QVariantList list;
     if (const auto now = kit(); now && hasColors(*now)) {
         for (const QColor& color : ToolState::instance().colors(*now)) {
-            list += color;
+            list += seen(*now, color);
         }
     }
     return list;
@@ -286,14 +307,14 @@ void QuickTools::pickColor(int index)
 void QuickTools::setColor(int index, const QColor& color)
 {
     if (kit()) {
-        ToolState::instance().setColor(*kit(), index, color);
+        ToolState::instance().setColor(*kit(), index, seen(*kit(), color));
     }
 }
 
 void QuickTools::addColor(const QColor& color)
 {
     if (kit()) {
-        ToolState::instance().addColor(*kit(), color);
+        ToolState::instance().addColor(*kit(), seen(*kit(), color));
         pickColor(int(ToolState::instance().colors(*kit()).size()) - 1);
     }
 }
@@ -363,12 +384,12 @@ void QuickTools::setEraserMode(int mode)
     ToolState::instance().setEraserMode(EraserMode(qBound(0, mode, int(EraserMode::LassoPartial))));
 }
 
-bool QuickTools::isStraight() const { return m_app->view() && m_app->view()->straightLineMode(); }
+QString QuickTools::shape() const { return m_app->view() ? Shape::nameOf(m_app->view()->shapeKind()) : QString(); }
 
-void QuickTools::setStraight(bool on)
+void QuickTools::setShape(const QString& name)
 {
     if (m_app->view()) {
-        m_app->view()->setStraightLineMode(on);
+        m_app->view()->setShapeKind(Shape::kindOf(name));
     }
 }
 
@@ -394,7 +415,7 @@ QVariantList QuickTools::pens() const
     QVariantList list;
     for (const FavoriteTool& pen : ToolState::instance().favorites()) {
         list += QVariantMap{{QStringLiteral("tool"), nameOf(pen.kit)},
-                            {QStringLiteral("color"), pen.color},
+                            {QStringLiteral("color"), seen(pen.kit, pen.color)},
                             {QStringLiteral("width"), pen.width}};
     }
     return list;
@@ -435,7 +456,7 @@ void QuickTools::carry(View* from, View* to)
     if (to->currentTool() != tool) {
         to->setCurrentTool(tool);
     }
-    to->setStraightLineMode(from->straightLineMode());
+    to->setShapeKind(from->shapeKind());
 }
 
 void QuickTools::changePen(int index, const QString& what, const QVariant& value)
@@ -446,7 +467,7 @@ void QuickTools::changePen(int index, const QString& what, const QVariant& value
     }
     FavoriteTool pen = all[index];
     if (what == QLatin1String("color")) {
-        pen.color = value.value<QColor>();
+        pen.color = seen(pen.kit, value.value<QColor>());
     } else if (what == QLatin1String("width")) {
         // Where no pressure ends stays the same part of it
         const qreal width = value.toReal();
@@ -454,6 +475,7 @@ void QuickTools::changePen(int index, const QString& what, const QVariant& value
         pen.width = width;
     } else if (const Kit kit = value.toString() == QLatin1String("marker") ? Kit::Marker : Kit::Pen; kit != pen.kit) {
         const ToolState::Width usual = ToolState::instance().widths(kit).first();
+        pen.color = seen(kit, seen(pen.kit, pen.color));  // it looks the same
         pen.kit = kit;
         pen.width = usual.width;
         pen.minWidth = usual.min;

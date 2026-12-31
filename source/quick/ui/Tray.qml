@@ -5,6 +5,7 @@ import SpeedyNote 1.0
 Surface {
     id: tray
     objectName: "tray"
+    property bool shapes: false         // which one can be chosen
     property real topLimit: 0
     property real leftLimit: 0          // a sidebar
     property real rightLimit: 0
@@ -170,8 +171,12 @@ Surface {
                         TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: if (chip.on) chip.change(); else Tools.pickPen(chip.index); onLongPressed: { App.tick(); chip.change() } }
                     }
                 }
-                IconButton { objectName: "straight"; size: options.dot; icon: "line"; says: qsTr("Straight lines"); on: Tools.straight; onClicked: Tools.straight = !Tools.straight }
+                IconButton {            // stays open as long as one of them is in the hand
+                    objectName: "shapes"; size: options.dot; icon: Tools.shape || "shapes"; says: qsTr("Shapes"); on: Tools.shape !== ""
+                    onClicked: { if (Tools.shape !== "") { Tools.shape = ""; tray.shapes = false } else tray.shapes = !tray.shapes }
+                }
             }
+            Shapes { objectName: "shapeRow"; visible: tray.draws && (tray.shapes || Tools.shape !== ""); size: options.dot; columns: tray.upright ? Math.ceil(6 / options.down) : 6 }
             Grid {
                 columns: 99; spacing: 10
                 verticalItemAlignment: Grid.AlignVCenter

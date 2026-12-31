@@ -895,11 +895,12 @@ void QuickCards::recolor(const QColor& color)
     if (!session() || where.isNull() || m_app->isReadOnly()) {
         return;
     }
-    Annotations::change(*session(), view()->asSessionView(), where, [&color](LinkObject& l) {
+    const QColor stored = view()->look().stored(color);
+    Annotations::change(*session(), view()->asSessionView(), where, [&color, &stored](LinkObject& l) {
         if (l.region.isEmpty()) {
             l.iconColor = color;
         } else {
-            l.region.color = color;
+            l.region.color = stored;
             l.region.color.setAlpha(HighlightRegion::DEFAULT_OPACITY);
             l.iconColor = HighlightRegion::signColor(l.region.color);
         }

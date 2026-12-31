@@ -144,6 +144,15 @@ private:
             {"object_drag", [] { return objectDragScene(false); }},
             {"object_drag_multi", [] { return objectDragScene(true); }},
             {"stroke_shapes", [] { return strokeShapesScene(); }},
+            // beta1 8.3: light paper, shown dark
+            {"darkened_paged", dark([] { return pagedScene(false, PageLayout::column(), 1.0); })},
+            {"darkened_pdf", dark([=] { return pdfScene(shapesPdf, true); })},
+            {"darkened_edgeless", dark([] { return edgelessScene(); })},
+            {"darkened_lasso", dark([] { return lassoScene(); })},
+            {"darkened_live_stroke", dark([] { return liveStrokeScene(); })},
+            {"darkened_live_marker", dark([] { return liveMarkerScene(); })},
+            {"darkened_transform", dark([] { return selectionTransformScene(); })},
+            {"darkened_object_drag", dark([] { return objectDragScene(true); })},
             // F3: the other ways to arrange the pages
             {"layout_cover", [] { return layoutScene({Flow::Down, Across::Two, true}, false, 0.4, 0); }},
             {"layout_two_from_right", [] { return layoutScene({Flow::Down, Across::Two, false}, true, 0.4, 0); }},
@@ -266,6 +275,30 @@ private:
         page->addObject(std::move(box));
     }
 
+    /// Of the scenes in dark(): everything that can be darkened is
+    static inline bool s_darkPaper = false;
+
+    static void lookFor(DocumentViewport& view, bool dark)
+    {
+        view.setDarkMode(dark || s_darkPaper);
+        view.setPaperDarkModeEnabled(s_darkPaper);
+        if (s_darkPaper) {
+            view.setPdfDarkModeEnabled(true);
+            view.setAroundColor(kDarkAround);
+        }
+    }
+
+    /// The same scene as it looks in the dark (DarkPaper.h).
+    static std::function<QImage()> dark(std::function<QImage()> scene)
+    {
+        return [scene = std::move(scene)] {
+            s_darkPaper = true;
+            const QImage image = scene();
+            s_darkPaper = false;
+            return image;
+        };
+    }
+
     struct Fixture {
         std::unique_ptr<Document> doc;
         TestCanvas::Owned view;
@@ -283,8 +316,8 @@ private:
         }
         f.view = TestCanvas::createOwned();
         TestCanvas::of(f.view)->resize(800, 600);
-        f.view->setDarkMode(false);
-        f.view->setPdfDarkModeEnabled(false);
+        lookFor(*f.view, false);
+        f.view->setPdfDarkModeEnabled(s_darkPaper);
         f.view->setDocument(f.doc.get());
         TestCanvas::of(f.view)->grab();  // applies the initial fit-to-width zoom
         QCoreApplication::processEvents();
@@ -316,7 +349,7 @@ private:
     {
         Fixture f = pagedFixture(layout == PageLayout::twoColumns() ? 6 : 2);
         f.view->setPageLayout(layout);
-        f.view->setDarkMode(dark);
+        lookFor(*f.view, dark);
         if (dark) f.view->setAroundColor(kDarkAround);
         frame(*f.view, zoom, QPointF(-20, -20));
         return shot(*f.view);
@@ -350,7 +383,7 @@ private:
     static QImage addPageScene(const PageLayout& layout, bool rightToLeft, bool dark)
     {
         Fixture f = arrangedFixture(layout, rightToLeft, 0.45, 5);
-        f.view->setDarkMode(dark);
+        lookFor(*f.view, dark);
         if (dark) f.view->setAroundColor(kDarkAround);
         const QPointF button = f.view->viewportToDocument(f.view->addPageButtonRect().center());
         frame(*f.view, 0.45, button - QPointF(f.view->width() * 0.7, f.view->height() * 0.8) / 0.45);
@@ -481,7 +514,7 @@ private:
         TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
         TestCanvas::of(view).resize(800, 600);
-        view.setDarkMode(dark);
+        lookFor(view, dark);
         if (dark) view.setAroundColor(kDarkAround);
         view.setPdfDarkModeEnabled(dark);
         view.setDocument(doc.get());
@@ -515,7 +548,7 @@ private:
         TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
         TestCanvas::of(view).resize(800, 600);
-        view.setDarkMode(false);
+        lookFor(view, false);
         view.setDocument(doc.get());
         TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
@@ -591,7 +624,7 @@ private:
         TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
         TestCanvas::of(view).resize(800, 600);
-        view.setDarkMode(false);
+        lookFor(view, false);
         view.setPdfDarkModeEnabled(false);
         view.setDocument(doc.get());
         TestCanvas::of(view).grab();
@@ -681,13 +714,9 @@ private:
         view.m_pointerInViewport = true;
         view.m_input.setLastPointerPos(QPointF(620, 220));
 
-        view.m_dropIndicatorActive = true;
-        view.m_dropIndicatorLine = QLineF(40, 585, 700, 585);
-
         const QImage image = shot(view);
         view.m_penTool->m_isDrawingStraightLine = false;
         view.m_lassoTool->m_isDrawingLasso = false;
-        view.m_dropIndicatorActive = false;
         return image;
     }
 
@@ -704,7 +733,7 @@ private:
         TestCanvas viewWidget;
         DocumentViewport& view = viewWidget.viewport();
         TestCanvas::of(view).resize(800, 600);
-        view.setDarkMode(false);
+        lookFor(view, false);
         view.setDocument(doc.get());
         TestCanvas::of(view).grab();
         QCoreApplication::processEvents();

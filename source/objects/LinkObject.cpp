@@ -1,5 +1,6 @@
 #include "LinkObject.h"
 #include "../core/BundleAssets.h"
+#include "../core/DarkPaper.h"
 #include "../core/UnknownFields.h"
 #include <QCache>
 #include <QMutex>
@@ -176,6 +177,12 @@ std::unique_ptr<InsertedObject> LinkObject::pictureCopy() const
     copy->region = region;
     copy->linkSlots = linkSlots;
     return copy;
+}
+
+void LinkObject::turnInk(bool shown)
+{
+    // From page to page it is the same marker, only shown thinner
+    region.color = shown || region.color.alpha() == 255 ? DarkPaper::ink(region.color) : region.color;
 }
 
 void LinkObject::renderRegion(QPainter& painter, qreal zoom) const

@@ -13,6 +13,8 @@
 // ============================================================================
 
 #include "StrokeTiles.h"
+#include "../../strokes/Shape.h"
+#include <QTransform>
 #include "ToolController.h"
 #include "../OverlayCaches.h"             // LassoPathCache
 #include "../../core/DocumentViewport.h"  // HandleHit
@@ -44,12 +46,16 @@ public:
         qreal rotation = 0;                      ///< Current rotation angle
         qreal scaleX = 1.0, scaleY = 1.0;        ///< Current scale factors
         QPointF offset;                          ///< Move offset
+        /// If it is a single one. Its corners are the handles then, instead of those of a box.
+        Shape shape;
+        /// Its points, or its width, are others than in the layer.
+        bool reshaped = false;
 
         mutable QSet<QString> m_cachedIds;       ///< Cached stroke IDs for CR-2B-7 exclusion
 
         bool isValid() const { return !selectedStrokes.isEmpty(); }
         bool hasTransform() const {
-            return !qFuzzyIsNull(rotation) ||
+            return reshaped || !qFuzzyIsNull(rotation) ||
                    !qFuzzyCompare(scaleX, 1.0) ||
                    !qFuzzyCompare(scaleY, 1.0) ||
                    !qFuzzyIsNull(offset.x()) ||
@@ -80,6 +86,8 @@ public:
             scaleX = 1.0;
             scaleY = 1.0;
             offset = QPointF();
+            shape = Shape();
+            reshaped = false;
         }
     };
 
@@ -87,6 +95,7 @@ public:
     struct StrokeClipboard {
         QVector<VectorStroke> strokes;        ///< Copied strokes (pre-transformed)
         bool hasContent = false;              ///< Whether clipboard has content
+        bool turned = false;                  ///< PaperLook::turned where they come from
 
         void clear() {
             strokes.clear();
@@ -137,8 +146,12 @@ public:
     void clearSelection();
     /// The selection ends, and what was done to it is written.
     void putDown();
-    /// Apply @p newColor to every selected stroke (alpha kept), one undo entry.
-    void recolorSelection(const QColor& newColor);
+    /// Every selected stroke is seen as @p seen from now on (alpha kept), one undo entry.
+    void recolorSelection(const QColor& seen);
+    /// Its corners can be dragged. A tap on it selects it.
+    const Shape& selectedShape() const { return m_lassoSelection.shape; }
+    qreal selectedShapeWidth() const;
+    void setSelectedShapeWidth(qreal width);
     /// The strokes go to that layer, above what is on it, with what was done to them
     /// since. One undo entry. They aren't selected any more then.
     void moveSelectionToLayer(int layer);
@@ -177,6 +190,19 @@ private:
     HandleHit hitTestSelectionHandles(const QPointF& viewportPos, bool finger = false) const;
     /// The 8 scale handles and the rotation handle, untransformed.
     QVector<QPointF> getHandlePositions() const;
+    /// Such a one has only its corners, as nothing is to be turned that they can't.
+    bool turnsByCorners() const;
+    /// The points of the selected shape follow its corners.
+    void reshape(const Shape& shape);
+    /// What was done to it is in its points from now on, not in the transform.
+    void settleShape();
+    /// The topmost shape whose line is there (page or document coordinates).
+    bool selectShapeAt(const QPointF& pos, qreal slack);
+    mutable int m_corner = -1;         ///< Which one is dragged
+    bool m_regular = false;            ///< With Shift: a square, a circle
+    LassoSelection m_beforeDrag;       ///< For abandon()
+    QTransform m_beforeDragBy;         ///< The transform it had then
+    QVector<VectorStroke> m_reshaped;  ///< What the overlay draws, with an id of its own each time
     void startSelectionTransform(HandleHit handle, const QPointF& viewportPos);
     void updateSelectionTransform(const QPointF& viewportPos);
     void updateScaleFromHandle(HandleHit handle, const QPointF& viewportPos);
@@ -191,6 +217,8 @@ private:
     void invalidateSelectionCache();
     /// Render the selected strokes, untransformed, at the current zoom.
     void rebuildSelectionCache();
+    /// Of the page it is on
+    PaperLook selectionLook() const;
     /// Grab the canvas without the selection, for the transform frames.
     void captureSelectionBackground();
 
@@ -222,6 +250,7 @@ private:
     // ----- P3: the selected strokes, rendered once per zoom -----
     QPixmap m_selectionStrokeCache;      ///< Strokes rendered at identity transform
     bool m_selectionCacheDirty = true;
+    bool m_selectionCacheTurned = false;  ///< PaperLook::turned of the cache
     qreal m_selectionCacheZoom = 0;      ///< Zoom level when cache was created
     QRectF m_selectionCacheBounds;       ///< Document-space bounds of cached strokes
 

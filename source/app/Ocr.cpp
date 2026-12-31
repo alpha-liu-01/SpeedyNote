@@ -10,10 +10,13 @@
 #include "../core/DocumentSession.h"
 #include "../objects/OcrTextObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../strokes/Shape.h"
 
 #include <QCoreApplication>
 #include <QLocale>
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace {
@@ -23,7 +26,9 @@ QVector<VectorStroke> strokesOf(const Page* page)
     QVector<VectorStroke> strokes;
     for (const auto& layer : page->vectorLayers) {
         if (layer && layer->visible) {
-            strokes.append(layer->strokes());
+            // A box around a word is no letter
+            const QVector<VectorStroke>& all = layer->strokes();
+            std::copy_if(all.cbegin(), all.cend(), std::back_inserter(strokes), [](const VectorStroke& stroke) { return !Shape::mayBe(stroke); });
         }
     }
     return strokes;
@@ -300,9 +305,8 @@ void Ocr::setSnapped(bool snapped)
     }
 }
 
-void Ocr::setDark(bool dark)
+void Ocr::lookChanged()
 {
-    m_dark = dark;
     showOnLoadedPages();
 }
 
@@ -312,12 +316,11 @@ void Ocr::showOnLoadedPages()
     if (!doc) {
         return;
     }
-    doc->setOcrDarkMode(m_dark);
     const bool shown = isTextShown();
     const bool marked = isUnsureMarked();
-    const QColor background = TextBoxObject::defaultBackgroundColor(m_dark);
     forLoadedPages(doc, [&](Page* page, const QString&) {
         const OcrSnapParams snap = snapOf(doc, page);
+        const QColor background = TextBoxObject::defaultBackgroundColor(doc->isInkForDark(*page));
         forRecognizedText(page, [&](OcrTextObject* text) {
             text->visible = shown;
             text->showConfidence = marked;
@@ -679,7 +682,7 @@ void Ocr::setBlocks(Document* notebook, Page* page, const QVector<OcrTextBlock>&
             continue;
         }
         const QColor color = OcrTextObject::dominantStrokeColor(page, block.sourceStrokeIds);
-        auto text = OcrTextObject::createFromBlock(block, color, m_dark);
+        auto text = OcrTextObject::createFromBlock(block, color, notebook->isInkForDark(*page));
         text->visible = notebook->ocrTextVisible();
         text->showConfidence = m_scores && notebook->ocrShowConfidence();
         text->layerAffinity = OcrTextObject::resolveLayerAffinity(page, block.sourceStrokeIds);

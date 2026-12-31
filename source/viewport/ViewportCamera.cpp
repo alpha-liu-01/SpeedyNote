@@ -39,7 +39,7 @@ QSizeF ViewportCamera::viewportSize() const
 
 // ===== Zoom and pan =====
 
-bool ViewportCamera::zoomAt(qreal newZoom, QPointF viewportPt)
+bool ViewportCamera::zoomAt(qreal newZoom, QPointF viewportPt, qreal minZoom)
 {
     if (qFuzzyCompare(newZoom, m_zoom)) {
         return false;
@@ -48,7 +48,7 @@ bool ViewportCamera::zoomAt(qreal newZoom, QPointF viewportPt)
     // Document point under the anchor before the zoom.
     QPointF docPt = viewportPt / m_zoom + m_pan;
 
-    m_zoom = qBound(MIN_ZOOM, newZoom, MAX_ZOOM);
+    m_zoom = qBound(minZoom, newZoom, MAX_ZOOM);
 
     // Keep docPt under the anchor:
     // viewportPt = (docPt - pan) * zoom  =>  pan = docPt - viewportPt / zoom

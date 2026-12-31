@@ -35,9 +35,11 @@
 #include "../../objects/LinkObject.h"
 #include "../../objects/OcrTextObject.h"
 #include "../../objects/TextBoxObject.h"
+#include "../../viewport/tools/StrokeTiles.h"
 
 #include <QInputMethod>
 #include <QClipboard>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QMimeData>
 #include <QScopedValueRollback>
@@ -63,7 +65,7 @@ public:
         AppWindow::registerTypes();
         const struct { const char* name; void (*run)(); } tests[] = {
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
-            {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting},
+            {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
             {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
@@ -958,6 +960,328 @@ private:
         Q::pump(1100);
         resize(500);
         check(form.keyboard() == 0 && stage.app.root()->height() == 500, "without a keyboard, too");
+    }
+
+    // Lines, boxes and circles: pulled open, drawn by hand, changed, cut
+    static void shapes() { shapesIn(false); }
+    static void shapesOnCanvas() { shapesIn(true); }
+    static void shapesIn(bool canvas)
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({800, 1200});
+        open(stage, canvas ? makeWide(QStringLiteral("Shapes"), {{40, 40}}) : make(QStringLiteral("Shapes"), 2));
+        QuickTools& tools = part<QuickTools>(stage);
+        DocumentViewport& view = *stage.view();
+        stage.app.setSidebarOpen(false);  // it lies on the page here
+        Q::pump(400);
+        if (canvas) {
+            view.setZoomLevel(1.0);
+            view.setPanOffset({500, 500});  // the border of four tiles is in the middle
+            Q::pump(200);
+        }
+        const auto all = [&] {
+            QVector<VectorStroke> strokes;
+            if (!canvas) {
+                return stage.notebook()->page(0)->activeLayer()->strokes();
+            }
+            StrokeTiles::StrokeFollower follower(stage.notebook(), 0, StrokeTiles::StrokeFollower::Tiles::All);
+            for (const auto& tile : stage.notebook()->tilesInRect(QRectF(0, 0, 2047, 2047))) {
+                Page* page = stage.notebook()->getTile(tile.first, tile.second);
+                const QVector<VectorStroke> pieces = page && page->layer(0) ? page->layer(0)->strokes() : QVector<VectorStroke>();
+                for (const VectorStroke& piece : pieces) {
+                    if (const auto whole = follower.whole(tile, piece.id); !whole.isEmpty()) strokes += whole.joined();
+                }
+            }
+            return strokes;
+        };
+        const auto shape = [&] {
+            for (const VectorStroke& stroke : all()) {
+                if (const Shape found = Shape::of(stroke); found.isValid()) return found;
+            }
+            return Shape();
+        };
+        const auto pen = [&](const QVector<QPointF>& way, int rest = 0) {
+            Q::pen(stage, QEvent::TabletPress, way.first());
+            for (int i = 1; i < way.size(); ++i) {
+                for (int k = 1; k <= 12; ++k) Q::pen(stage, QEvent::TabletMove, way[i - 1] + (way[i] - way[i - 1]) * k / 12);
+            }
+            Q::pump(rest);
+        };
+        const auto lift = [&](QPointF at) { Q::pen(stage, QEvent::TabletRelease, at); Q::pump(100); };
+        const auto seen = [&](const Shape& s, int corner) {
+            const QPointF at = s.corners.value(corner);
+            return view.documentToViewport(canvas ? at : at + view.pagePosition(0)) + Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        };
+        const auto none = all().size();
+        tools.pick(QStringLiteral("pen"));
+
+        // Pulled open
+        tools.setShape(QStringLiteral("rectangle"));
+        pen({{300, 400}, {600, 700}});
+        shot(stage, canvas ? "shapePulledCanvas" : "shapePulled");
+        lift({600, 700});
+        Shape box = shape();
+        check(all().size() == none + 1 && box.kind == Shape::Kind::Rectangle, "a rectangle is pulled open");
+        check(qAbs(QLineF(box.corners.value(0), box.corners.value(1)).length() * view.zoomLevel() - 300) < 1, "as large as that");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(all().size() == none, "one step to undo");
+        stage.app.run(QStringLiteral("edit.redo"));
+        check(shape().kind == Shape::Kind::Rectangle, "and it comes back");
+
+        // It is selected with a tap on its line, and changed at its corners
+        tools.pick(QStringLiteral("lasso"));
+        check(tools.shape().isEmpty(), "with the lasso nothing is pulled open");
+        pen({{450, 400}});
+        lift({450, 400});
+        check(view.selectedShape() == Shape::Kind::Rectangle && stage.app.selected().value(QStringLiteral("shape")) == QLatin1String("rectangle"), "a tap on its line selects it");
+        Q::pump(300);
+        shot(stage, canvas ? "shapeSelectedCanvas" : "shapeSelected");
+        pen({seen(box, 2), seen(box, 2) + QPointF(60, 90)});
+        shot(stage, canvas ? "shapeDraggedCanvas" : "shapeDragged");
+        lift(seen(box, 2) + QPointF(60, 90));
+        // The body is moved as well, and it all belongs together
+        pen({{450, 550}, {470, 580}});
+        lift({470, 580});
+        stage.app.setShapeWidth(6.0);
+        view.putDownSelection();
+        Q::pump(200);
+        const Shape changed = shape();
+        const auto length = [&](const Shape& s, int a, int b) { return QLineF(s.corners.value(a), s.corners.value(b)).length() * view.zoomLevel(); };
+        check(all().size() == none + 1 && changed.kind == Shape::Kind::Rectangle && qAbs(length(changed, 0, 1) - 360) < 1.5 && qAbs(length(changed, 1, 2) - 390) < 1.5, "a corner makes it larger");
+        check(QLineF(seen(changed, 0), seen(box, 0) + QPointF(20, 30)).length() < 1.5, "and it was moved");
+        const auto wide = [&] { for (const VectorStroke& s : all()) if (Shape::of(s).isValid()) return s.baseThickness; return 0.0; };
+        check(qFuzzyCompare(wide(), 6.0), "and got another width");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(length(shape(), 0, 1) < 301.5 && all().size() == none + 1, "all of that is one step");
+
+        // Erased in parts it is ink
+        tools.pick(QStringLiteral("eraser"));
+        tools.setEraserMode(int(EraserMode::Partial));
+        pen({{450, 380}, {450, 420}});
+        lift({450, 420});
+        check(!shape().isValid() && all().size() >= none + 1, "a part erased, the rest is ink");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(shape().kind == Shape::Kind::Rectangle, "undo makes it a shape again");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(all().size() == none, "and then nothing is left");
+
+        // By hand
+        tools.pick(QStringLiteral("pen"));
+        const auto round = [](QPointF at, qreal rx, qreal ry) {
+            QVector<QPointF> way;
+            for (int i = 0; i <= 40; ++i) way.append(at + QPointF(rx * std::cos(i * M_PI / 20.0) + (i % 3 - 1), ry * std::sin(i * M_PI / 20.0)));
+            return way;
+        };
+        const QVector<QPointF> circle = round({500, 550}, 120, 116);
+        pen(circle);
+        lift(circle.last());
+        check(all().size() == none + 1 && !shape().isValid(), "what is written quickly stays as it is");
+        stage.app.run(QStringLiteral("edit.undo"));
+        pen(circle, 750);
+        shot(stage, canvas ? "shapeHeldCanvas" : "shapeHeld");
+        lift(circle.last());
+        const Shape held = shape();
+        check(all().size() == none + 1 && held.kind == Shape::Kind::Ellipse && qAbs(length(held, 0, 2) - length(held, 1, 3)) < 0.5, "held at its end, it is a circle");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(all().size() == none + 1 && !shape().isValid(), "undo brings back what was drawn");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(all().size() == none, "and then takes it away");
+        stage.app.run(QStringLiteral("edit.redo"));
+        stage.app.run(QStringLiteral("edit.redo"));
+        check(shape().kind == Shape::Kind::Ellipse && all().size() == none + 1, "redo, too");
+        stage.app.run(QStringLiteral("edit.undo"));
+        stage.app.run(QStringLiteral("edit.undo"));
+        pen({{300, 500}, {500, 504}}, 750);
+        for (int k = 1; k <= 10; ++k) Q::pen(stage, QEvent::TabletMove, {500.0 + 10 * k, 504.0 + 10 * k});
+        lift({600, 604});
+        check(shape().kind == Shape::Kind::Line && qAbs(length(shape(), 0, 1) - QLineF(300, 502, 600, 602).length()) < 6, "a line goes on following the pen");
+        stage.app.run(QStringLiteral("edit.undo"));
+        stage.app.run(QStringLiteral("edit.undo"));
+        Settings::set(Option::holdMakesShapes, false);
+        pen(circle, 750);
+        lift(circle.last());
+        check(!shape().isValid() && all().size() == none + 1, "it can be turned off");
+        Settings::remove(Option::holdMakesShapes);
+        stage.app.run(QStringLiteral("edit.undo"));
+
+        // Drawn as a polygon, it always is one
+        tools.setShape(QStringLiteral("polygon"));
+        pen({{400, 400}, {600, 420}, {650, 600}, {500, 700}, {350, 580}, {402, 404}});
+        lift({402, 404});
+        check(shape().kind == Shape::Kind::Polygon && shape().corners.size() == 5, "five sides, drawn");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(all().size() == none, "one step, as it was asked for");
+
+        // A finger takes the end of an arrow
+        tools.setShape(QStringLiteral("arrow"));
+        pen({{300, 800}, {600, 500}});
+        lift({600, 500});
+        const Shape arrow = shape();
+        tools.pick(QStringLiteral("lasso"));
+        pen({{450, 650}});
+        lift({450, 650});
+        check(view.selectedShape() == Shape::Kind::Arrow, "an arrow");
+        const QPointF tip = seen(arrow, 1);
+        Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, tip}});
+        for (int i = 1; i <= 10; ++i) Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, tip + QPointF(10 * i, 0)}});
+        Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, tip + QPointF(100, 0)}});
+        Q::pump(200);
+        shot(stage, canvas ? "shapeArrowCanvas" : "shapeArrow");
+        view.putDownSelection();
+        Q::pump(100);
+        check(QLineF(seen(shape(), 1), tip + QPointF(100, 0)).length() < 2 && QLineF(seen(shape(), 0), seen(arrow, 0)).length() < 1, "a finger points it elsewhere");
+        stage.notebook()->clearModified();
+    }
+
+    // One finger writes, if the user wants that, and two move the page
+    static void oneFinger()
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        for (const auto& setting : {Option::fingerDraws, Option::fingerOffered, Option::penSeen}) {
+            Settings::remove(setting);
+        }
+        Stage stage({800, 1200});
+        open(stage, make(QStringLiteral("Finger"), 3));
+        QuickTools& tools = part<QuickTools>(stage);
+        DocumentViewport& view = *stage.view();
+        const auto count = [&] { return Q::strokes(*stage.notebook()); };
+        const auto last = [&]() -> VectorStroke {
+            const auto& all = stage.notebook()->page(0)->activeLayer()->strokes();
+            return all.isEmpty() ? VectorStroke() : all.last();
+        };
+        const auto down = [&](QPointF at) { Q::fingers(stage, QEvent::TouchBegin, {{1, QEventPoint::Pressed, at}}); };
+        const auto to = [&](QPointF at) { Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, at}}); };
+        const auto up = [&](QPointF at) { Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, at}}); Q::pump(60); };
+        const auto line = [&](QPointF from, QPointF by, int ms = 5) {
+            down(from);
+            for (int i = 1; i <= 12; ++i) {
+                Q::pump(ms);
+                to(from + by * i / 12);
+            }
+            up(from + by);
+        };
+        const auto scribble = [&](QPointF at) {
+            down(at);
+            for (int i = 1; i <= 20; ++i) {
+                to(at + QPointF(i * 3, i % 2 ? 40 : 0));
+            }
+            up(at + QPointF(60, 0));
+        };
+        tools.pick(QStringLiteral("pen"));
+        const auto none = count();
+
+        // Offered once
+        line({400, 700}, {0, -200});
+        Q::pump(600);
+        check(stage.app.talk().told().isEmpty() && count() == none, "moving the page is no wish to write");
+        stage.app.goToPage(1);
+        Q::pump(300);
+        scribble({300, 500});
+        scribble({400, 500});
+        check(wait([&] { return stage.app.talk().told().contains(QLatin1String("finger")); }), "a finger that scribbles is asked");
+        shot(stage, "finger");
+        check(stage.click("undoTold") && Settings::get(Option::fingerDraws) && view.fingerDraws(), "and may write");
+        stage.app.goToPage(1);
+        Q::pump(400);
+
+        // Lines and dots
+        const QPointF pan = view.panOffset();
+        line({200, 500}, {200, 0});
+        check(count() == none + 1 && view.panOffset() == pan, "one finger writes");
+        const auto points = last().points;
+        check(points.size() > 3 && qAbs(QLineF(points.first().pos, points.last().pos).length() * view.zoomLevel() - 200) < 2, "from where it landed to where it left");
+        const auto widest = [&] { qreal most = 0; for (const StrokePoint& p : last().points) most = qMax(most, qreal(p.pressure)); return most; };
+        const auto thinnest = [&] { qreal least = 1; for (const StrokePoint& p : last().points) least = qMin(least, qreal(p.pressure)); return least; };
+        line({200, 560}, {60, 0}, 30);
+        const qreal slow = thinnest();
+        line({150, 620}, {500, 0}, 2);
+        check(slow > 0.6 && widest() <= 0.701 && thinnest() < slow - 0.05, "a little thinner where it is quick");
+        const auto had = count();
+        Q::touch(stage, {300, 700});
+        check(count() == had + 1 && last().points.size() == 1, "a tap is a dot");
+        stage.app.run(QStringLiteral("edit.undo"));
+        check(count() == had, "to undo like any other");
+
+        // Two
+        const qreal zoom = view.zoomLevel();
+        const auto two = [&](QPointF by, QPointF apart) {
+            const QPointF one(300, 600), other(450, 600);
+            down(one);
+            to(one + QPointF(0, 10));  // the first is a bit ahead, and has begun a line
+            Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, one}, {2, QEventPoint::Pressed, other}});
+            for (int i = 1; i <= 10; ++i) {
+                Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, one + (by - apart) * i / 10}, {2, QEventPoint::Updated, other + (by + apart) * i / 10}});
+            }
+            Q::fingers(stage, QEvent::TouchEnd, {{1, QEventPoint::Released, one + by - apart}, {2, QEventPoint::Released, other + by + apart}});
+            Q::pump(500);
+        };
+        two({0, -150}, {});
+        check(count() == had && view.panOffset().y() > pan.y() + 50 && qAbs(view.zoomLevel() / zoom - 1.0) < 0.01, "two move the page, and leave no line");
+        two({}, {60, 0});
+        check(count() == had && view.zoomLevel() > zoom * 1.2, "or zoom");
+        stage.app.run(QStringLiteral("zoom.fit_width"));
+        stage.app.goToPage(1);
+        Q::pump(500);
+
+        // A hand that comes down later
+        const QPointF before = view.panOffset();
+        down({200, 700});
+        to({260, 700});
+        Q::pump(300);
+        Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, {280, 700}}, {2, QEventPoint::Pressed, {500, 900}}});
+        Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Updated, {400, 700}}, {2, QEventPoint::Updated, {505, 905}}});
+        Q::fingers(stage, QEvent::TouchUpdate, {{1, QEventPoint::Released, {400, 700}}, {2, QEventPoint::Updated, {505, 905}}});
+        check(count() == had + 1 && !view.isFingerDrawing(), "a hand that comes down later disturbs nothing");
+        Q::fingers(stage, QEvent::TouchUpdate, {{2, QEventPoint::Updated, {505, 700}}});
+        Q::fingers(stage, QEvent::TouchEnd, {{2, QEventPoint::Released, {505, 700}}});
+        Q::pump(300);
+        check(count() == had + 1 && view.panOffset() == before, "nor when it is all that is left");
+        down({200, 760});
+        to({300, 760});
+        Q::fingers(stage, QEvent::TouchCancel, {});
+        Q::pump(60);
+        check(count() == had + 1 && !view.isFingerDrawing(), "what the system takes back was none");
+
+        // Other tools
+        tools.pick(QStringLiteral("eraser"));
+        line({300, 470}, {0, 60});
+        check(count() < had + 1 || last().points.size() != points.size(), "it erases");
+        tools.pick(QStringLiteral("hand"));
+        const auto now = count();
+        line({400, 700}, {0, -150});
+        Q::pump(500);
+        check(count() == now && view.panOffset().y() > before.y() + 50, "the hand moves the page");
+        stage.app.goToPage(1);
+        tools.pick(QStringLiteral("pen"));
+        Q::pump(400);
+
+        // A pen comes
+        Q::pen(stage, QEvent::TabletPress, {300, 820});
+        Q::pen(stage, QEvent::TabletRelease, {300, 820});
+        Q::pump(100);
+        check(!Settings::get(Option::fingerDraws) && Settings::get(Option::penSeen) && !stage.app.talk().told().isEmpty(), "with a pen here the finger moves the page again");
+        const auto withPen = count();
+        line({400, 700}, {0, -150});
+        Q::pump(500);
+        check(count() == withPen, "and writes nothing");
+        check(stage.click("undoTold") && Settings::get(Option::fingerDraws), "unless one wants both");
+        stage.app.goToPage(1);
+        Q::pump(400);
+
+        // The menu
+        stage.app.setPanel(QStringLiteral("more"));
+        Q::pump(300);
+        shot(stage, "fingerMenu");
+        const QVariantList entries = Q::Stage::find(stage.app.root(), QLatin1String("more"))->property("entries").value<QJSValue>().toVariant().toList();
+        const auto entry = std::find_if(entries.cbegin(), entries.cend(), [](const QVariant& e) { return e.toMap().value(QStringLiteral("key")) == QLatin1String("finger"); });
+        check(entry != entries.cend() && stage.click("more", qPrintable(QStringLiteral("entry%1").arg(entry - entries.cbegin()))) && !Settings::get(Option::fingerDraws), "off in the menu");
+        for (const auto& setting : {Option::fingerDraws, Option::fingerOffered, Option::penSeen}) {
+            Settings::remove(setting);
+        }
+        scribble({300, 500});
+        scribble({400, 500});
+        Q::pump(300);
+        check(count() == withPen, "off is off");
     }
 
     // A finger takes along what is selected, and only that
@@ -2838,7 +3162,338 @@ private:
         stage.app.run(QStringLiteral("edit.paste"));
         Q::pump(300);
         check(objects(stage) == 1, "a picture that another app has copied comes before that");
+        // Also out of a text
+        tools->pick(QStringLiteral("text"));
+        Q::click(stage, {560, 300});
+        Q::pump(150);
+        type(stage, QStringLiteral("Look:"));
+        combine(stage, Qt::Key_V);
+        Q::pump(300);
+        check(objects(stage) == 3 && stage.app.selected().value(QStringLiteral("type")) == QLatin1String("image"), "beside the text that is written");
         QGuiApplication::clipboard()->clear();
+    }
+
+    /// Lets go of it there, as another app would. Is it taken?
+    static bool drop(Stage& stage, const QMimeData& data, const QPointF& at)
+    {
+        QDragEnterEvent enter(at.toPoint(), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(stage.content(), &enter);
+        QDragMoveEvent move(at.toPoint(), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(stage.content(), &move);
+        const bool takes = move.isAccepted();
+        QDropEvent let(at, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(stage.content(), &let);
+        Q::pump(300);
+        return takes && let.isAccepted() && let.dropAction() == Qt::CopyAction;
+    }
+
+    static void dropping()
+    {
+        const QTemporaryDir folder;
+        QImage picture(60, 40, QImage::Format_RGB32);
+        QList<QUrl> urls;
+        for (int i = 0; i < 25; ++i) {
+            picture.fill(QColor::fromHsv(i * 14, 200, 200));
+            const QString file = folder.filePath(QStringLiteral("%1.png").arg(i));
+            picture.save(file);
+            urls += QUrl::fromLocalFile(file);
+        }
+        Stage stage;
+        open(stage, make(QStringLiteral("Three"), 3));
+        Shell::tools(stage)->pick(QStringLiteral("pen"));
+        DocumentViewport* view = stage.view();
+        view->setZoomLevel(0.5);
+        view->scrollToPage(1);
+        Q::pump(200);
+        const QPointF canvas = Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        const auto place = [&](int page, const QPointF& at) { return canvas + view->documentToViewport(view->pageRect(page).topLeft() + at); };
+        QMimeData one;
+        one.setUrls({urls.first()});
+        check(drop(stage, one, place(1, {300, 400})), "a picture is taken with the pen in hand");
+        const auto on = [&](int page) -> const auto& { return stage.notebook()->page(page)->objects; };
+        check(on(1).size() == 1 && (on(1).back()->boundingRect().center() - QPointF(300, 400)).manhattanLength() < 2.0, "it is where it was let go");
+        check(stage.app.selected().value(QStringLiteral("type")) == QLatin1String("image"), "and selected");
+        QMimeData raw;
+        raw.setImageData(picture);
+        check(drop(stage, raw, place(2, {300, 60})) && on(2).size() == 1, "one without a file, on the page that is under it");
+        QMimeData other;
+        other.setText(QStringLiteral("words"));
+        check(!drop(stage, other, place(1, {300, 400})), "nothing else is");
+        QMimeData script;
+        script.setUrls({QUrl::fromLocalFile(folder.filePath(QStringLiteral("gone.txt")))});
+        check(!drop(stage, script, place(1, {300, 400})) && on(1).size() == 1, "nor other files");
+        QMimeData many;
+        many.setUrls(urls);
+        check(drop(stage, many, place(1, {100, 100})) && on(1).size() == 21, "not more than 20 at once");
+        const QPointF first = on(1)[1]->position, second = on(1)[2]->position;
+        check((second - first).x() > 10 && (second - first).y() > 10 && view->selectedObjects().size() == 20, "none hides another one, and all are selected");
+        stage.app.run(QStringLiteral("edit.undo"));
+        Q::pump(100);
+        check(on(1).size() == 20, "undone one after the other");
+    }
+
+    // ===== A canvas from far away =====
+
+    /// A line of 100 x 40 in the middle of some tiles
+    static QString makeWide(const QString& name, const QVector<QPoint>& tiles)
+    {
+        const QString path = make(name, 1, true);
+        const std::unique_ptr<Document> doc = Document::loadBundle(path);
+        for (const QPoint& at : tiles) {
+            VectorStroke stroke;
+            stroke.id = NewId::make();
+            stroke.color = Qt::black;
+            stroke.baseThickness = 60;
+            for (int i = 0; i <= 20; ++i) {
+                stroke.points.append({QPointF(312 + i * 20, 412 + i * 10), 1.0});
+            }
+            stroke.updateBoundingBox();
+            Page* tile = doc->getOrCreateTile(at.x(), at.y());
+            tile->activeLayer()->addStroke(stroke);
+            doc->markTileDirty({at.x(), at.y()});
+        }
+        check(doc->saveBundle(path), "a wide canvas");
+        return path;
+    }
+
+    /// Light paper while the app is dark: only shown so, and pens look like their ink.
+    static void darkness()
+    {
+        ThemeManager& theme = ThemeManager::instance();
+        const auto look = [&theme](bool dark) {
+            theme.setLook(dark ? ThemeManager::Look::Dark : ThemeManager::Look::Light);
+            Q::pump(400);
+        };
+        look(false);
+        ToolState::instance().load();
+        Stage stage;
+        open(stage, make(QStringLiteral("Night"), 1));
+        Page& page = *stage.notebook()->page(0);
+        page.backgroundType = Page::BackgroundType::None;
+        QuickTools& tools = *Shell::tools(stage);
+        tools.pick(QStringLiteral("pen"));
+        tools.pickColor(1);
+        tools.setColor(1, QColor(0x00, 0x44, 0xaa));
+        tools.pickWidth(int(tools.widths().size()) - 1);
+        const auto pixel = [&](const QPointF& at) {
+            const QImage all = stage.grab();
+            return all.pixelColor((at * all.devicePixelRatio()).toPoint());
+        };
+        const auto same = [](const QColor& a, const QColor& b) {
+            return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) < 9;
+        };
+        const auto last = [&] { return page.activeLayer()->strokes().last().color; };
+        const QColor blue(0x00, 0x44, 0xaa), onDark = DarkPaper::turned(blue);
+        stage.write({620, 400}, {760, 400});
+        check(last() == blue && same(pixel({700, 400}), blue) && tools.colorOf(QStringLiteral("pen")) == blue, "in the light: the pen, its ink and the file");
+        shot(stage, "night-day");
+        look(true);
+        shot(stage, "night");
+        check(last() == blue && same(pixel({700, 400}), onDark) && tools.colorOf(QStringLiteral("pen")) == onDark, "in the dark ink and pen are another colour, both");
+        check(same(pixel({700, 460}), DarkPaper::paper(Qt::white)) && page.backgroundColor == QColor(Qt::white), "on dark paper, which is white in the file");
+        stage.write({620, 500}, {760, 500});
+        check(last() == blue && same(pixel({700, 500}), onDark), "written now it is the same ink");
+        const QColor yellow(0xee, 0xee, 0x00);
+        tools.setColor(1, yellow);
+        check(tools.colors().value(1).value<QColor>() == yellow && tools.colorOf(QStringLiteral("pen")) == yellow, "the colour that is mixed is the one in the tray");
+        stage.write({620, 600}, {760, 600});
+        check(same(pixel({700, 600}), yellow) && last() == QColor(0xff, 0xff, 0x11) && tools.onPaper(yellow) == last(), "and on the page. On paper it is its partner");
+        stage.app.talk().open(QStringLiteral("color"), {{QStringLiteral("index"), 1}});
+        Q::pump(400);
+        QQuickItem* onPaper = stage.in("sheet", "onPaper");
+        check(onPaper && onPaper->isVisible(), "which is shown where colours are mixed");
+        shot(stage, "night-mix");
+        stage.app.talk().close();
+        Q::pump(300);
+        tools.pick(QStringLiteral("marker"));
+        stage.write({560, 400}, {680, 400});
+        shot(stage, "night-marker");
+
+        // Text, while it is typed and afterwards
+        tools.pick(QStringLiteral("text"));
+        Q::click(stage, {620, 700});
+        Q::pump(150);
+        type(stage, QStringLiteral("MMMM"));
+        const auto brightest = [&](const QRectF& in) {
+            const QImage all = stage.grab();
+            int most = 0;
+            for (qreal x = in.left(); x < in.right(); x += 1) {
+                for (qreal y = in.top(); y < in.bottom(); y += 1) {
+                    most = std::max(most, all.pixelColor((QPointF(x, y) * all.devicePixelRatio()).toPoint()).lightness());
+                }
+            }
+            return most;
+        };
+        const QRectF there(600, 670, 160, 60);
+        check(brightest(there) > 170, "words are light while they are typed");
+        Q::key(stage, Qt::Key_Escape);
+        Q::pump(300);
+        check(brightest(there) > 170 && boxes(stage).size() == 1 && boxes(stage).first()->fontColor.lightness() < 80, "and afterwards, while they are dark in the file");
+        shot(stage, "night-text");
+
+        check(NotebookPageTests::part<QuickOptions>(stage).value(QStringLiteral("book/asOnPaper")) == false, "a notebook is darkened");
+        part<QuickOptions>(stage).set(QStringLiteral("book/asOnPaper"), true);
+        Q::pump(300);
+        tools.pick(QStringLiteral("pen"));
+        check(same(pixel({700, 500}), blue) && same(pixel({700, 460}), Qt::white) && tools.colorOf(QStringLiteral("pen")) == DarkPaper::turned(yellow),
+              "unless it is to be as on paper");
+        shot(stage, "night-paper");
+        look(false);
+        check(!tools.onPaper(yellow).isValid(), "in the light there is nothing to say about paper");
+        look(true);
+        look(false);
+    }
+
+    static void map()
+    {
+        QVector<QPoint> tiles;
+        for (int x = -12; x <= 12; x += 4) {
+            for (int y = -8; y <= 8; y += 4) {
+                tiles += QPoint(x, y);
+            }
+        }
+        Stage stage;
+        open(stage, makeWide(QStringLiteral("Wide"), tiles));
+        DocumentViewport* view = stage.view();
+        Pane* pane = stage.app.findChildren<Pane*>().value(0);
+        const QPointF canvas = Q::Stage::find(stage.app.root(), QLatin1String("canvases"))->mapToScene(QPointF());
+        const auto dark = [&](const QPoint& tile) {
+            const QPointF at = canvas + view->documentToViewport(QPointF(tile * Document::EDGELESS_TILE_SIZE) + QPointF(512, 512));
+            const QImage all = stage.grab();
+            const QPoint px = (at * all.devicePixelRatio()).toPoint();
+            return all.rect().contains(px) ? qRed(all.pixel(px)) : -1;
+        };
+        const auto done = [&] {
+            QElapsedTimer t;
+            t.start();
+            do {
+                Q::pump(50);
+            } while (view->m_map && (view->m_map->m_running > 0 || !view->m_map->m_wanted.isEmpty()) && t.elapsed() < 5000);
+            Q::pump(100);
+        };
+        Shell::tools(stage)->pick(QStringLiteral("pen"));
+        view->setZoomLevel(1.0);
+        view->setPanOffset({100, 100});
+        Q::pump(400);
+        check(!view->isMap() && pane && pane->zoom() == 100, "near");
+        const QRectF bounds = view->contentBounds();
+        check(bounds.contains(QPointF(-12 * 1024 + 400, -8 * 1024 + 500)) && bounds.width() < 24 * 1024 + 700, "around the ink, not the tiles");
+        stage.app.run(QStringLiteral("zoom.fit"));
+        Q::pump(400);
+        done();
+        shot(stage, "map");
+        check(view->isMap() && view->visibleRect().contains(bounds), "everything can be seen, from far away");
+        check(view->document()->tileCount() <= ContentResidency::kMostTiles, "without having it all in memory");
+        bool all = true;
+        for (const QPoint& tile : std::as_const(tiles)) {
+            all = all && (tile.y() == -8 || (dark(tile) >= 0 && dark(tile) < 120));  // the tray is above those
+        }
+        check(all && dark({2, 2}) > 200, "with all that is on it, where it is");
+        printf("       (zoom %.3f, %d pictures of %d tiles)\n", view->zoomLevel(), view->m_map->kept(), view->m_map->tilesDrawn());
+        const auto strokes = [&] { return view->document()->getTile(0, 0)->activeLayer()->strokeCount(); };
+        const auto before = strokes();
+        const QPointF pan = view->panOffset();
+        stage.write({500, 400}, {600, 430});
+        Q::pump(700);
+        check(strokes() == before && !view->canUndo() && (view->panOffset() - pan).manhattanLength() * view->zoomLevel() > 60, "the pen moves it, and writes nothing");
+        view->setPanOffset(pan);
+        Q::pump(300);
+        // The same undone from elsewhere, as with sync or a second view
+        view->document()->getTile(4, 4)->activeLayer()->clear();
+        view->document()->markTileDirty({4, 4});
+        Q::pump(100);
+        done();
+        check(dark({4, 4}) > 200 && dark({0, 0}) < 120, "what changes meanwhile is new on it");
+        // Back where it was
+        stage.app.run(QStringLiteral("zoom.fit"));
+        Q::pump(500);
+        check(!view->isMap() && qAbs(view->zoomLevel() - 1.0) < 0.01 && (view->panOffset() - QPointF(100, 100)).manhattanLength() < 2.0, "the next time back to where one was");
+        stage.app.run(QStringLiteral("zoom.fit"));
+        Q::pump(500);
+        const QPointF there = canvas + view->documentToViewport({8 * 1024 + 512, 4 * 1024 + 512});
+        Q::touch(stage, there);
+        int near = 0, bare = 0;
+        for (QElapsedTimer t = [] { QElapsedTimer e; e.start(); return e; }(); t.elapsed() < 900; Q::pump(3)) {
+            const QPointF at(8 * 1024 + 512, 4 * 1024 + 512);
+            if (!view->visibleRect().contains(at) || view->zoomLevel() < 0.05) {
+                continue;
+            }
+            ++near;
+            const int ink = dark({8, 4});
+            if (ink >= 120 && bare == 0) {
+                shot(stage, "bare");
+            }
+            bare += ink < 120 ? 0 : 1;
+        }
+        printf("       (%d of %d frames without ink after the tap)\n", bare, near);
+        check(near > 5 && bare == 0, "the ink stays when one goes near");
+        check(!view->isMap() && view->visibleRect().contains(QPointF(8 * 1024 + 512, 4 * 1024 + 512)), "a tap goes there");
+        check(view->selectedObjects().isEmpty() && strokes() == before, "and does nothing else");
+        // Lost
+        view->setPanOffset({40 * 1024, 4 * 1024});
+        Q::pump(500);
+        check(pane->way() > 170 && pane->way() < 200, "which way the notes are");
+        shot(stage, "lost");
+        check(stage.click("wayBack"), "a button leads there");
+        Q::pump(700);
+        check(pane->way() < 0 && view->visibleRect().intersects(QRectF(12 * 1024, 4 * 1024, 1024, 1024)), "to the nearest ones");
+        view->setZoomLevel(0.0001);
+        Q::pump(300);
+        check(view->visibleRect().width() < 3 * bounds.width(), "it doesn't go out further than needed");
+        // On the way out the ink is there in every frame, also what was written just now
+        tiles.clear();
+        for (int x = 0; x < 9; ++x) {
+            for (int y = 0; y < 7; ++y) {
+                tiles += QPoint(x, y);
+            }
+        }
+        open(stage, makeWide(QStringLiteral("Out"), tiles));
+        view = stage.view();
+        for (const bool again : {false, true}) {
+            const QPointF middle(4.5 * 1024, 3.5 * 1024);
+            const auto zoom = [&](qreal to) {
+                view->setZoomLevel(to);
+                view->setPanOffset(middle - QPointF(view->width(), view->height()) / 2.0 / to);
+            };
+            zoom(view->nearZoom() * 1.05);
+            Q::pump(900);
+            if (again) {  // where the picture from before has none
+                VectorStroke stroke = view->document()->getTile(4, 3)->activeLayer()->strokes().first();
+                stroke.id = NewId::make();
+                for (StrokePoint& point : stroke.points) {
+                    point.pos.ry() += 300;
+                }
+                stroke.updateBoundingBox();
+                view->document()->getTile(4, 3)->activeLayer()->addStroke(stroke);
+                view->document()->markTileDirty({4, 3});
+                Q::pump(50);
+            }
+            const auto shows = [&](qreal y) {
+                const QPoint px = ((canvas + view->documentToViewport(QPointF(4 * 1024 + 512, 3 * 1024 + 512 + y))) * stage.grab().devicePixelRatio()).toPoint();
+                return qRed(stage.grab().pixel(px)) < 120;
+            };
+            check(!view->isMap() && shows(0), "near, with its ink");
+            int frames = 0, gone = 0;
+            for (qreal to = 0.95; to > 0.75; to -= 0.02) {
+                zoom(view->nearZoom() * to);
+                for (int i = 0; i < 4; ++i) {
+                    ++frames;
+                    gone += shows(0) && (!again || shows(300)) ? 0 : 1;
+                    Q::pump(5);
+                }
+            }
+            printf("       (%d of %d frames without ink)\n", gone, frames);
+            check(view->isMap() && gone == 0, again ? "nor is what is new" : "the ink is never gone on the way out");
+            done();
+            Q::pump(1500);
+            check(view->isMap() && view->m_map->m_wanted.isEmpty() && shows(0) && (!again || shows(300)), "and then there are pictures");
+        }
+        // One that is small
+        open(stage, makeWide(QStringLiteral("Small"), {{0, 0}}));
+        Q::pump(300);
+        stage.app.run(QStringLiteral("zoom.fit"));
+        Q::pump(500);
+        check(!stage.view()->isMap() && stage.view()->visibleRect().contains(stage.view()->contentBounds()), "a small one just fits, and can be written on");
     }
 
     // ===== On a phone =====

@@ -21,10 +21,12 @@ QtObject {
             { name: qsTr("Pen"), rows: [
                 { kind: "few", key: "ui/hand", name: qsTr("I write with"), note: qsTr("Pens and pages stand on the other side."), choices: [["left", qsTr("Left hand")], ["right", qsTr("Right hand")]] },
                 { kind: "switch", key: "pen/softStart", name: qsTr("Soft start"), note: qsTr("Every line begins thin and gets its width within a few pixels."), words: "pressure taper" },
+                { kind: "switch", key: "pen/holdMakesShapes", name: qsTr("Hold still to make a shape"), note: qsTr("Draw a line, a circle, a box or an arrow, and keep the pen where it is for a moment."), words: "rectangle ellipse triangle polygon straight" },
                 { kind: "few", key: "tools/eraserUndoGrouping", name: qsTr("Undo after erasing strokes"), choices: [[0, qsTr("All at once")], [1, qsTr("One by one")]] },
                 { kind: "switch", key: "ui/trayFolds", name: qsTr("The tray gets small while writing"), words: "toolbar" } ] },
             { name: qsTr("Fingers"), rows: [
                 { kind: "few", key: "touchGestureMode", name: qsTr("Fingers can"), choices: [[2, qsTr("Move, zoom")], [1, qsTr("Up, down")], [0, qsTr("Nothing")]], words: "touch gestures pinch" },
+                { kind: "switch", key: "touch/fingerDraws", name: qsTr("Write with one finger"), note: qsTr("Two fingers move the page. When a pen comes near, one finger moves it again."), words: "draw touch" },
                 { kind: "switch", key: "palmRejection/enabled", name: qsTr("Ignore the palm"), note: qsTr("Fingers do nothing while the pen is near."), words: "rejection touch" },
                 { kind: "slider", key: "palmRejection/delayMs", name: qsTr("And for this long afterwards"), from: 0, to: 2000, step: 100, unit: "ms", needs: "palmRejection/enabled", words: "palm delay" } ] },
             { name: qsTr("Mouse"), rows: [

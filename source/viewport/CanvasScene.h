@@ -17,6 +17,7 @@
 #include "CanvasContainer.h"
 #include "CanvasOverlay.h"
 #include "ViewportCamera.h"  // PageHit
+#include "../core/DarkPaper.h"
 #include "../core/Page.h"
 #include "../core/PageBackground.h"
 #include "../layers/VectorLayer.h"
@@ -49,8 +50,11 @@ struct SceneContainer {
     /// its text (the editor widget shows it). Empty if none.
     QString suppressedTextObjectId;
 
+    /// Of the page or tile, also while it is loaded: its ink is shown in other colours
+    PaperLook look;
+
     // ----- Paged only -----
-    QColor paperColor;
+    QColor paperColor;   ///< As it is shown
     /// Set while the page is still being loaded (container.content is null):
     /// its size, to show its paper. Only with a ContentLoader.
     QSizeF pendingSize;
@@ -75,7 +79,7 @@ struct SceneContainer {
 
 /// Viewport-wide edgeless settings the tile passes need.
 struct EdgelessSceneInfo {
-    // Background for tile coordinates with no tile yet
+    // Background for tile coordinates with no tile yet, as it is shown
     QColor defaultBackgroundColor;
     PageBackground::Style defaultBackground;
     /// Visibility of each document layer; objects with affinity K are tied to
@@ -125,11 +129,31 @@ struct LiveStroke {
     qreal endCapRadius = 0.0;
     QColor endCapColor;
 
+    bool turned = false;  ///< `stroke` is shown in other colours (PaperLook)
+
     bool active() const { return cache || stroke; }
 };
 
+/// A canvas from far away, see CanvasMap: later ones cover the ones before.
+struct MapScene {
+    struct Piece {
+        QRectF area;  ///< In the document
+        QPixmap picture;
+        QRectF part{0, 0, 1, 1};  ///< Of the picture
+        /// Others of the same area, from before: until the GPU has this one
+        QVector<Piece> instead;
+        /// It has all that is there, and the GPU has had some frames to get it.
+        bool settled = false;
+    };
+    QColor paper;
+    /// In Mode::Edgeless they are below everything else, for tiles that are being read. Or
+    /// the other way around, if this is on: there are no pictures yet of the tiles.
+    QVector<Piece> pieces;
+    bool withTiles = false;
+};
+
 struct CanvasScene {
-    enum class Mode { Empty, Paged, Edgeless };
+    enum class Mode { Empty, Paged, Edgeless, Map };
 
     // ----- Frame -----
     Mode mode = Mode::Empty;
@@ -146,6 +170,7 @@ struct CanvasScene {
     }
     QPointF pan;
     qreal devicePixelRatio = 1.0;
+    DarkMode darkMode;
     QColor backgroundColor;
     QFont font;                  ///< The widget's font
     QString emptyText;           ///< Mode::Empty placeholder
@@ -164,6 +189,7 @@ struct CanvasScene {
     QSet<QString> excludedObjectIds;
     QSet<const InsertedObject*> excludedObjects;
     EdgelessSceneInfo edgeless;
+    MapScene map;
     /// Containers in view that are still being loaded.
     int pendingContainers = 0;
     /// Not in view, but a pan may show them next: worth preparing. Loaded,
@@ -192,6 +218,8 @@ struct CanvasScene {
         excludedObjectIds.clear();
         excludedObjects.clear();
         edgeless = EdgelessSceneInfo();
+        map.pieces.clear();
+        map.withTiles = false;
         pendingContainers = 0;
         upcoming.clear();
         upcomingPdf.clear();

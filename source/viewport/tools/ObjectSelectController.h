@@ -32,6 +32,7 @@
 #include <optional>
 
 class ImageObject;
+class QMimeData;
 class InsertedObject;
 class OcrTextObject;
 
@@ -215,14 +216,6 @@ public:
     void setObjectActionMode(ObjectActionMode mode);
 
     /**
-     * @brief Insert image from system clipboard as an ImageObject.
-     * 
-     * Phase O2.4.3: Creates ImageObject at viewport center, adds to current page/tile,
-     * saves to assets folder, creates undo entry, and selects the new object.
-     */
-    void insertImageFromClipboard();
-
-    /**
      * @brief Insert image from a file path as an ImageObject.
      * @param filePath Path to the image file.
      * 
@@ -230,7 +223,7 @@ public:
      * Creates ImageObject at viewport center, adds to current page/tile,
      * saves to assets folder, and selects the new object.
      */
-    void insertImageFromFile(const QString& filePath);
+    ImageObject* insertImageFromFile(const QString& filePath);
 
     /**
      * @brief Open file dialog and insert selected image.
@@ -246,6 +239,8 @@ public:
 
     // ----- On the lines of the paper (beta1 4.11) -----
     /// How far lines and columns are apart that text snaps to; 0: anywhere. Of a page, or of a canvas.
+    /// Of the page the object is on
+    PaperLook lookOf(const InsertedObject* object) const;
     struct Paper {
         qreal column = 0.0, line = 0.0;
     };
@@ -255,8 +250,11 @@ public:
     /// For a finger, which doesn't draw a rectangle: a text that begins where it touched,
     /// and is as wide as there is room.
     void createTextAt(const QPointF& viewportPos);
-    /// The picture that another app has copied. False: there is none
+    /// What another app has copied, into the middle of the view. False: there is no picture
     bool pasteSystemImage();
+    /// All pictures in it, around that place of the viewport. They are selected afterwards.
+    bool insertPictures(const QMimeData* data, const QPointF& viewportPos);
+    static bool hasPictures(const QMimeData* data);
     /// Of all that are selected, in the viewport
     QRectF selectionBounds() const;
 
@@ -264,7 +262,7 @@ public:
      * @brief Paste handler for ObjectSelect tool.
      * 
      * Phase O2.4: Tool-aware paste behavior.
-     * Priority 1: System clipboard has image → insertImageFromClipboard()
+     * Priority 1: System clipboard has image → pasteSystemImage()
      * Priority 2: Internal object clipboard → pasteObjects() (O2.6)
      * Does NOT fall back to lasso paste.
      */
@@ -504,9 +502,10 @@ private:
      */
     bool prepareFreshImageForInsertion(ImageObject& imageObject);
 
-    void insertPreparedImage(const QImage& image,
-                             const QByteArray& encodedData = QByteArray(),
-                             const QByteArray& encodedFormat = QByteArray());
+    ImageObject* insertPreparedImage(const QImage& image,
+                                     const QByteArray& encodedData = QByteArray(),
+                                     const QByteArray& encodedFormat = QByteArray());
+    int insertPage() const;
 
     /**
      * @brief Capture background snapshot for object drag/resize optimization.
@@ -843,6 +842,7 @@ private:
     // guard, every leaked stylus press re-enters handlePointerPress_ObjectSelect
     // and opens another file dialog, stacking until the app crashes.
     bool m_objectInsertDialogActive = false;
+    std::optional<QPointF> m_insertAt;  ///< In the viewport, while pictures are added there
 
     /// Pointer moves during a drag or resize are applied at most this often.
     static constexpr qint64 DRAG_UPDATE_INTERVAL_MS = 16;  // ~60fps
@@ -876,6 +876,7 @@ private:
         std::optional<QByteArray> data;  ///< Unless it was too large
     };
     static QMap<QString, ClipboardFile> s_objectClipboardFiles;
+    static bool s_objectClipboardTurned;  ///< PaperLook::turned where they come from
 
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;

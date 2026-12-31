@@ -23,9 +23,9 @@ QString text(const char* source) { return QCoreApplication::translate("MainWindo
 
 } // namespace
 
-void Notebooks::usePaper(Document& notebook, bool dark)
+void Notebooks::usePaper(Document& notebook)
 {
-    const Settings::Paper paper = Settings::paper(dark);
+    const Settings::Paper paper = Settings::paper();
     notebook.defaultBackgroundType = Page::BackgroundType(paper.type);
     notebook.defaultBackgroundColor = paper.color;
     notebook.defaultGridColor = paper.gridColor;
@@ -65,6 +65,12 @@ void Notebooks::keepPosition(Document& notebook, DocumentViewport& view)
 {
     notePosition(notebook, view);
     notebook.saveView();
+}
+
+DarkMode Notebooks::darkMode(const Document* notebook, bool dark)
+{
+    const bool darkens = dark && !(notebook && notebook->asOnPaper);
+    return {darkens, darkens && invertsPdf(notebook)};
 }
 
 bool Notebooks::invertsPdf(const Document* notebook)

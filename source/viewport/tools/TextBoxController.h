@@ -41,6 +41,7 @@ public:
         bool newBox = false;
         // The text is in the word editor until keepInlineTextEdit()
         bool plain = false;     ///< It shows the Markdown itself
+        bool turned = false;  ///< PaperLook of the page when it was opened
         bool touched = false;
 
         void clear() {
@@ -171,6 +172,8 @@ private:
     TextBoxObject* resolveInlineTextBox() const;
 
     void openWords(TextBoxObject* textBox);
+    /// As it is stored
+    StyledText typedWords() const;
     void handleWordsChanged();
     void takeWords(TextBoxObject* textBox);
     CanvasWordEditor::Place wordsPlace(const TextBoxObject* textBox) const;

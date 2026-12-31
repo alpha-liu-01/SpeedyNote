@@ -130,7 +130,7 @@ public:
                 && gridSpacing == other.gridSpacing && lineSpacing == other.lineSpacing;
         }
     };
-    static Paper paper(bool dark);
+    static Paper paper();
     static void setPaper(const Paper& paper);
 
     /// A folder used before, or @p otherwise if there is none or it is gone.
@@ -191,7 +191,7 @@ struct Declared : Setting<T> {
 
 namespace Option {
 
-// ----- Paper for new notebooks. Without a colour, see Settings::paper() -----
+// ----- Paper for new notebooks. Without a colour: light, also while the app is dark (DarkPaper.h) -----
 inline const Declared<double> pageWidth(QStringLiteral("page/width"), 816);
 inline const Declared<double> pageHeight(QStringLiteral("page/height"), 1056);
 inline const Declared<int> paperType(QStringLiteral("background/type"), 3);  // Grid
@@ -216,11 +216,15 @@ inline const Declared<double> wheelScrollSpeed(QStringLiteral("tools/wheelScroll
 inline const Declared<bool> panOutsidePages(QStringLiteral("tools/panOutsidePages"), true);
 inline const Declared<int> eraserUndoGrouping(QStringLiteral("tools/eraserUndoGrouping"), 0);  // 1: per stroke
 inline const Declared<int> touchGestureMode(QStringLiteral("touchGestureMode"), 2);  // TouchGestureMode::Full
+inline const Declared<bool> fingerDraws(QStringLiteral("touch/fingerDraws"), false);      // one finger, instead of moving the page
+inline const Declared<bool> fingerOffered(QStringLiteral("touch/fingerOffered"), false);  // asked once whether it should
+inline const Declared<bool> penSeen(QStringLiteral("touch/penSeen"), false);              // this device has a pen
 inline const Declared<QString> textFont(QStringLiteral("text/font"));  // of new text boxes; empty: the system's
 inline const Declared<double> textSize(QStringLiteral("text/size"), 16.0);  // not set: on lined paper what fits it
 inline const Declared<bool> textOnLines(QStringLiteral("text/onLines"), true);  // of the paper
 inline const Declared<QString> textColor(QStringLiteral("text/color"));  // empty: dark or light, whatever can be read
 inline const Declared<bool> softStart(QStringLiteral("pen/softStart"), false);
+inline const Declared<bool> holdMakesShapes(QStringLiteral("pen/holdMakesShapes"), true);
 inline const Declared<bool> palmRejection(QStringLiteral("palmRejection/enabled"), false);
 inline const Declared<int> palmRejectionDelayMs(QStringLiteral("palmRejection/delayMs"), 500);
 

@@ -11,6 +11,7 @@
 #include "../platform/PlatformServices.h"
 #include "../text/Formula.h"
 #include "../viewport/InputSystem.h"
+#include "../viewport/tools/ObjectSelectController.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
@@ -2055,7 +2056,17 @@ void WordEditor::cut()
 
 void WordEditor::paste(bool plain)
 {
-    insert(fromMime(QGuiApplication::clipboard()->mimeData(), plain || m_plain));
+    const QMimeData* clip = QGuiApplication::clipboard()->mimeData();
+    const StyledText text = fromMime(clip, plain || m_plain);
+    // A copied file comes with its name as text
+    if ((text.isNull() || (clip && clip->hasUrls())) && !isNote() && !m_formula && ObjectSelectController::hasPictures(clip)) {
+        // Not in the text, but beside it
+        CanvasItem* const canvas = m_canvas;
+        onDone();
+        canvas->viewport().pasteSystemImage();
+        return;
+    }
+    insert(text);
 }
 
 void WordEditor::insert(const StyledText& given)

@@ -10,6 +10,8 @@
 #include <QCoreApplication>
 #include <QEvent>
 
+#include <utility>
+
 PenNearby& PenNearby::instance()
 {
     static PenNearby* const nearby = new PenNearby;  // the app deletes it
@@ -36,9 +38,17 @@ bool PenNearby::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::TabletEnterProximity) {
         m_near = true;
+        m_usedMs = InputSystem::nowMs();
+        emit arrived();
     } else if (event->type() == QEvent::TabletLeaveProximity) {
         m_near = false;
         m_leftMs = InputSystem::nowMs();
+    } else if (event->type() == QEvent::TabletPress || event->type() == QEvent::TabletMove) {
+        const qint64 now = InputSystem::nowMs();
+        const qint64 before = std::exchange(m_usedMs, now);
+        if (!m_near && (before < 0 || now - before > kAwayMs)) {
+            emit arrived();
+        }
     }
     return QObject::eventFilter(watched, event);
 }

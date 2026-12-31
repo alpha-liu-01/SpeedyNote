@@ -22,6 +22,7 @@
 #include "../core/ToolType.h"
 
 #include <QPointF>
+#include <QRectF>
 
 class DocumentViewport;
 class QEvent;
@@ -114,6 +115,17 @@ public:
     /// The one finger that is down there takes hold of what is selected (it was held).
     bool grabWithFinger(QPointF pos);
     bool isFingerGrabbing() const { return m_fingerGrabs; }
+    /// It writes, erases or the like (DocumentViewport::setFingerDraws).
+    bool isFingerDrawing() const { return m_fingerDraws && m_fingerWrites; }
+    /// What a finger that lands next does there belongs to somebody else, a sign for example.
+    void keepFingerFromTool() { m_fingerKept = true; }
+    /// The tool gets no more of the finger that is down, and forgets what it did.
+    void endFinger() { takeFingerFromTool(); }
+    void watchForScribbles(bool on)
+    {
+        m_scribbles = {};
+        m_scribbles.watching = on;
+    }
     bool pointerActive() const { return m_pointerActive; }
     PointerEvent::Source activeSource() const { return m_activeSource; }
     QPointF lastPointerPos() const { return m_lastPointerPos; }
@@ -258,6 +270,34 @@ private:
     bool m_fingerMayGrab = false;
     bool m_fingerGrabs = false;
     static constexpr qreal GRAB_SLOP_PX = 10.0;
+    /// A finger that writes. The tool hears of it once it has moved so far, or is lifted: until
+    /// then it could be the first of two.
+    bool m_fingerWrites = false;
+    bool m_fingerWaits = false;
+    bool m_fingerKept = false;
+    bool m_fingerIsDone = false;      ///< It was lifted, but not a hand that lies there, too
+    int m_fingerId = 0;
+    qint64 m_fingerSince = 0;         ///< When it landed (ms, InputSystem's clock)
+    static constexpr qreal WRITE_SLOP_PX = 6.0;
+    /// A second finger that lands later than that is a palm.
+    static constexpr qint64 SECOND_FINGER_MS = 250;
+    /// @return true if the finger is the tool's.
+    bool fingerWrites(const FingersDown& now, bool palm);
+
+    /// Does somebody try to write, while a finger moves the page? Twice within a few seconds
+    /// it goes to and fro in a small place.
+    struct Scribbles {
+        bool watching = false;
+        int seen = 0;
+        QRectF box;
+        QPointF last;
+        qreal way = 0.0;
+        qint64 since = 0;
+        qint64 seenAt = 0;
+    };
+    Scribbles m_scribbles;
+    void lookForScribbles(const FingersDown& now, bool lands);
+
     /// @return true if the finger is the tool's.
     bool fingerToTool(const FingersDown& now, bool lands, bool palm);
     PointerEvent fromFinger(PointerEvent::Type type) const;

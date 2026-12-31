@@ -9,7 +9,7 @@
 // Paper is for new pages; useForAll() gives it to the others. A canvas has no pages that
 // one could tell apart, so there it is for all of it, once nothing has changed for a moment.
 //
-// Keys: size, type, spacing, color, lines (paper); pdfDark, pdfPictures, cells (-1: as in
+// Keys: size, type, spacing, color, lines (paper); asOnPaper, pdfDark, pdfPictures, cells (-1: as in
 // the app, 0, 1); language, automatic, textShown, unsure, snapped (handwriting);
 // flow, across, cover, fit, rightToLeft (arrangement)
 // ============================================================================

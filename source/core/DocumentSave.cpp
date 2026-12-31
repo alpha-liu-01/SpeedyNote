@@ -1226,6 +1226,7 @@ std::shared_ptr<Document::Saving> Document::prepareSave(const QString& path, boo
     m_listChanged = false;
     saving->pagesMoved = std::exchange(m_pagesMoved, false);
     m_tileIndex = std::move(listedTiles);
+    ++m_tileSetVersion;
     saving->dirtyPages = std::exchange(m_dirtyPages, {});
     saving->deletedPages = std::exchange(m_deletedPages, {});
     saving->dirtyTiles = std::exchange(m_dirtyTiles, {});
@@ -1268,6 +1269,7 @@ bool Document::completeSave(const Saving& saving)
         for (const TileCoord& coord : saving.newTiles) {
             m_tileIndex.erase(coord);
         }
+        ++m_tileSetVersion;
         for (const TileCoord& coord : saving.dirtyTiles) {
             if (m_tiles.count(coord) > 0) {
                 m_dirtyTiles.insert(coord);

@@ -84,6 +84,7 @@ change the same file. That is also why nothing in here may depend on when the la
 | `deleted` | What was deleted, see [Changes](#changes) |
 | `marks` | Colours the user gave it, `[1, 3]`: 1 red, 2 orange, 3 yellow (the star of older versions), 4 green, 5 blue, 6 purple, 7 grey. Missing: none. What they stand for is up to each device. |
 | `right_to_left` | `true` if the next page is to the left of the one before, as in Japanese books. Missing otherwise. How the pages are arranged (in a column, in a row, one at a time) belongs to the device and isn't in the notebook. |
+| `as_on_paper` | `true` if it isn't to be shown dark, see [Dark mode](#dark-mode). Missing otherwise. |
 | `ocr_…`, `pdf_invert_…` | Settings of this notebook. Missing means: as set in the app. |
 | `assets` | See rule 4 |
 | `old_layer_order` | Only in notebooks that were upgraded, see [Version 3](#version-3) |
@@ -132,6 +133,7 @@ There are no absolute paths in a notebook: those are different on each device.
 | `backgroundColor`, `gridColor`, `gridSpacing`, `lineSpacing` | |
 | `pdfPageNumber`, `pdfSourceId` | Like `pdf_page` (`-1` for none) and `pdf` in the list |
 | `isBookmarked`, `bookmarkLabel` | |
+| `inkForDark` | Pages of PDFs with ink: `true` if the colours of that were chosen for a page that is shown dark, as versions before beta1 did. See [Dark mode](#dark-mode) |
 | `layers` | The lowest first: `id`, `name`, `visible`, `opacity`, `locked`, `strokes` |
 | `activeLayerIndex` | The layer that was drawn on last |
 | `objects` | See below |
@@ -181,6 +183,27 @@ points that belong to an `id` never change. Only the colour does.
 `[2.25, 7]` is from a quarter of the way between points 2 and 3 to point 7, counted from 0 along the points
 of the original. A part of a part names the original as well. If two devices erase different parts, only this
 tells what both still have. A copy or a stroke that was moved doesn't have these fields.
+
+**Shapes** (from beta1) are strokes with one more field, so whoever doesn't know it shows them right:
+`"shape": {"kind": "rectangle", "at": [0, 10, 20, 30, 40]}`. `at` counts points of the stroke from 0, and `kind` says what they are:
+
+| `kind` | The points in `at` |
+|---|---|
+| `line` | Both ends |
+| `arrow` | Its start, the tip, one barb, the tip, the other barb |
+| `rectangle`, `triangle`, `polygon` | The corners in turn, the last one is the first again |
+| `ellipse` | The first four quarters. Two more points than a full turn. |
+
+It is only a shape as long as the points say so: the last one in `at` is the last of the stroke (not for `ellipse`), and those in between lie on the
+straight line from one to the next. A stroke that was cut keeps the field, or loses it, and is ink either way. One that was moved, turned
+or stretched is still a shape. In an edgeless notebook, every piece has the field, and it is about the joined stroke.
+
+### Dark mode
+
+Colours in the file are those on paper. An app may show light paper dark. Then it turns opaque ink and text around:
+each of red, green and blue becomes itself + 255 − the largest − the smallest of the three. That keeps the hue, and twice it gives the
+same colour again. What one writes on such a page is stored turned around. See-through ink (markers) keeps its colour.
+Where `inkForDark` is `true`, ink stays as it is, light or dark. Exports are as stored.
 
 ### Strokes across tiles
 

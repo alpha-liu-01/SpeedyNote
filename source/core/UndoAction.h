@@ -158,11 +158,13 @@ struct UndoAction {
     // preserving each stroke's existing alpha (so marker / highlighter
     // opacity is kept).
     QColor recolorNewColor;
+    /// For see-through strokes, which have the same colour on every paper (DarkPaper.h)
+    QColor recolorNewMarker;
     /// The colour of a stroke on the wanted side, if it has @p current now and had
     /// @p old before.
     QColor recolored(const QColor& current, const QColor& old, bool back) const {
         if (back) return old;
-        QColor color = recolorNewColor;
+        QColor color = current.alpha() < 255 ? recolorNewMarker : recolorNewColor;
         color.setAlpha(current.alpha());
         return color;
     }

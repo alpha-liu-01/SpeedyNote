@@ -230,6 +230,16 @@ public:
         return pictureCopy();
     }
     
+    /// How it looks where ink is turned around (PaperLook::turned). Itself if there is nothing
+    /// to turn, like in a picture. Otherwise good until it changes.
+    const InsertedObject& shown(bool turned) const;
+    
+    /// Whether it has colours that turnInk() changes.
+    virtual bool hasInk() const { return false; }
+    /// All of its colours to those of the other kind of paper (DarkPaper::turned), for an
+    /// object that comes from a page with another PaperLook. @p shown: only for shown().
+    virtual void turnInk(bool shown = false) { Q_UNUSED(shown); }
+    
     /// Settle a size that follows from the content, as render() would.
     virtual void prepareLayout() const {}
     
@@ -325,6 +335,7 @@ protected:
     /// render() of something with text, which an editor shows in its place.
     virtual void renderWithoutText(QPainter& painter, qreal zoom) const { render(painter, zoom); }
     
+    
     /// For pictureCopy(): the common fields.
     void copyPictureTo(InsertedObject& copy) const;
 
@@ -336,4 +347,6 @@ private:
     const quint64 m_instance = nextInstance();
     QJsonObject m_unknown;
     QStringList m_otherAssets;   ///< Listed in the file, but not in ownAssets()
+    mutable std::unique_ptr<InsertedObject> m_turned;  ///< See shown()
+    mutable size_t m_turnedOf = 0;                     ///< The pictureKey() it was made of
 };

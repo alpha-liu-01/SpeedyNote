@@ -113,7 +113,7 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
                           : scene.excludedObjects.contains(object));
             if (object->visible && !excluded) {
                 const SceneContainer& sc = scene.containers.at(i);
-                addObject(*object, SceneBackground::originPx(scene, sc),
+                addObject(*object, sc.look.turned, SceneBackground::originPx(scene, sc),
                           scene.zoom * scene.devicePixelRatio,
                           !sc.suppressedTextObjectId.isEmpty()
                               && sc.suppressedTextObjectId == object->id
@@ -126,9 +126,10 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
 }
 
 /// @p origin: of its page or tile, in device pixels. @p scale: pixels per page unit.
-void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& origin, qreal scale,
+void GpuCanvasRenderer::addObject(const InsertedObject& stored, bool darkened, const QPointF& origin, qreal scale,
                                   bool suppressText, bool lifted)
 {
+    const InsertedObject& object = stored.shown(darkened);
     const QRectF bounds = object.pictureBounds();
 
     PicturePlace place;
@@ -147,6 +148,9 @@ void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& o
     }
 
     PictureRequest request = requestFor(object, scale, origin);
+    if (!request.image) {
+        request.key = kObjectKey | stored.instance();
+    }
     request.suppressText = suppressText;
     request.lifted = lifted;
     request.content = qHashMulti(request.content, request.suppressText);
@@ -184,7 +188,7 @@ void GpuCanvasRenderer::addLiftedObject(const OverlayItem& item, const QTransfor
     const QPointF exact(t.dx(), t.dy());
     const QPointF ofTile = m_edgeless ? exact + m_pan * t.m11() : QPointF();
     const QPointF view = exact - ofTile;
-    addObject(*item.object,
+    addObject(*item.object, item.turned,
               QPointF(std::floor(view.x() + 0.5), std::floor(view.y() + 0.5)) + ofTile, t.m11(),
               false, true);
     addSolidStep();

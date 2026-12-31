@@ -6,6 +6,7 @@
 
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
+#include "../strokes/Shape.h"
 
 #include <QRandomGenerator>
 
@@ -66,6 +67,23 @@ inline void fill(Page* page, QRandomGenerator& rng, QSizeF area)
     for (int k = 0; k < 3; ++k) {
         page->activeLayer()->addStroke(
             marker(rng, QPointF(70, 120 + rng.bounded(area.height() - 240))));
+    }
+}
+
+/// A thousand on one page: shapes of all kinds, or as many words in the same places.
+inline void thousand(Page* page, QRandomGenerator& rng, QSizeF area, bool shapes)
+{
+    using Kind = Shape::Kind;
+    constexpr Kind kinds[] = {Kind::Line, Kind::Arrow, Kind::Rectangle, Kind::Ellipse, Kind::Triangle};
+    for (int i = 0; i < 1000; ++i) {
+        const QPointF at(20 + (area.width() - 90) * (i % 25) / 24, 20 + (area.height() - 80) * (i / 25) / 39);
+        const qreal width = 40 + rng.bounded(50.0);
+        VectorStroke stroke = word(rng, at, width);
+        if (shapes) {
+            stroke.points.clear();
+            Shape::pulled(kinds[i % 5], at, at + QPointF(width, 20 + rng.bounded(40.0))).applyTo(stroke, 0.8);
+        }
+        page->activeLayer()->addStroke(stroke);
     }
 }
 

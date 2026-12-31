@@ -15,6 +15,7 @@
 
 #include "../objects/InsertedObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../viewport/CanvasMap.h"
 #include "../viewport/OverlayCaches.h"
 #include "../viewport/tools/EraserController.h"
 #include "../viewport/tools/LassoController.h"
@@ -44,6 +45,8 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     scene.pan = m_camera.pan();
     scene.devicePixelRatio = devicePixelRatioF();
     scene.backgroundColor = m_backgroundColor;
+    scene.darkMode = darkMode();
+    noteLook();
     scene.font = m_host.canvasFont();
 
     // ========== Snapshot: viewport gesture (zoom or pan) ==========
@@ -109,13 +112,22 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
     // Selected objects are left out while a drag background is captured (O4.1)
     m_objectTool->contributeSceneExclusions(scene);
 
-    if (m_document->isEdgeless()) {
+    if (isMap()) {
+        scene.mode = CanvasScene::Mode::Map;
+        if (!buildMap(scene, visibleRect(), m_camera.zoom())) {
+            addTilesToMap(scene);
+            // Also if nothing else happens: it counts the frames
+            QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
+        }
+    } else if (m_document->isEdgeless()) {
         scene.mode = CanvasScene::Mode::Edgeless;
         buildEdgelessContainers(scene);
+        prepareMap(scene);
     } else {
         scene.mode = CanvasScene::Mode::Paged;
         buildPagedContainers(scene);
     }
+    m_builtZoom = m_camera.zoom();
 
     // In-progress stroke, from the incremental cache (Task 2.3)
     for (ToolController* controller : overlayControllers()) {
@@ -137,17 +149,6 @@ void DocumentViewport::buildScene(CanvasScene& scene, const QRect& dirtyRect,
             controller->contributeOverlays(scene.viewportOverlays, slot);
         }
     }
-
-    OverlayList& overlays = scene.viewportOverlays;
-
-    // Cross-document page-transfer drop indicator (Plan D2)
-    if (scene.mode == CanvasScene::Mode::Paged
-        && m_dropIndicatorActive && !m_dropIndicatorLine.isNull()) {
-        QPen indicatorPen(QColor(0, 122, 255), 3.0);
-        indicatorPen.setCosmetic(true);
-        indicatorPen.setCapStyle(Qt::RoundCap);
-        overlays << Overlay::line(m_dropIndicatorLine, indicatorPen);
-    }
 }
 
 void DocumentViewport::buildPagedContainers(CanvasScene& scene)
@@ -165,8 +166,9 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
             SceneContainer sc;
             sc.container = c;
             sc.pendingSize = m_document->pageSizeAt(c.pageIndex);
-            sc.paperColor = m_document->isPdfPageAt(c.pageIndex)
-                ? pdfPaperColor() : m_document->defaultBackgroundColor;
+            sc.look = lookOf(c.pageIndex, {});
+            sc.paperColor = m_document->isPdfPageAt(c.pageIndex) ? pdfPaperColor()
+                : sc.look.turned ? DarkPaper::paper(m_document->defaultBackgroundColor) : m_document->defaultBackgroundColor;
             scene.containers.append(std::move(sc));
             if (m_document->pageReadable(c.pageIndex) == Document::Readable::Yes) {
                 ++scene.pendingContainers;
@@ -202,6 +204,7 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
         }
         SceneContainer sc;
         sc.container = c;
+        sc.look = lookOfPage(page);
         sc.paperColor = paperColorForPage(page);
 
         // One tier and focus rect per page: its layers share size and origin
@@ -226,6 +229,109 @@ void DocumentViewport::buildPagedContainers(CanvasScene& scene)
         scene.containers.append(std::move(sc));
     }
     loadAhead(scene, std::move(missing));
+}
+
+bool DocumentViewport::buildMap(CanvasScene& scene, const QRectF& view, qreal zoom)
+{
+    if (!m_map) {
+        m_map = std::make_unique<CanvasMap>([this] { update(); });
+        m_map->setDocument(m_document);
+    }
+    CanvasMap::Look look;
+    look.mode = darkMode();
+    look.paper = lookOfPage(nullptr).turned ? DarkPaper::paper(m_document->defaultBackgroundColor) : m_document->defaultBackgroundColor;
+    for (const LayerDefinition& layer : m_document->edgelessLayers()) {
+        look.layers.append(showsLayer(layer));
+    }
+    const bool whole = m_map->show(scene, view, zoom * devicePixelRatioF(), look);
+    if (!isMap()) {
+        return whole;
+    }
+    addSearchMatchOverlaysEdgeless(scene.documentOverlays);
+    if (m_loader) {
+        m_loader->want(m_document, {});
+    }
+    m_lastView = visibleRect();
+    return whole;
+}
+
+void DocumentViewport::addTilesToMap(CanvasScene& scene)
+{
+    constexpr qreal kFarthest = 4.0;  // times nearZoom(): beyond it, hardly any is loaded
+    constexpr int kMostDrawn = 64;
+    if (m_camera.zoom() * kFarthest < nearZoom()) {
+        return;
+    }
+    QVector<QRectF> pictures;
+    for (const MapScene::Piece& piece : std::as_const(scene.map.pieces)) {
+        if (piece.settled) {
+            pictures.append(piece.area);
+        }
+    }
+    const QRectF view = visibleRect();
+    const qreal size = Document::EDGELESS_TILE_SIZE;
+    QVector<SceneContainer> tiles;
+    QVector<QRectF> unread;
+    for (const Document::TileCoord& tile : m_document->tilesInRect(view)) {
+        const QRectF area(tile.first * size, tile.second * size, size, size);
+        const bool isDrawn = std::any_of(pictures.cbegin(), pictures.cend(), [&](const QRectF& p) { return p.contains(area); });
+        if (!m_document->isTileLoaded(tile)) {
+            if (!isDrawn && m_document->tileExistsOnDisk(tile)) {
+                unread.append(area);
+            }
+            continue;
+        }
+        if (isDrawn && m_document->tileReach(tile).isNull()) {
+            continue;
+        }
+        SceneContainer sc;
+        sc.container = CanvasContainer::ofTile(tile);
+        sc.container.content = m_document->getTile(tile.first, tile.second);
+        sc.drawBackground = !isDrawn;
+        sc.look = lookOfPage(sc.container.content);
+        sc.paperColor = paperColorForPage(sc.container.content);
+        sc.tier = chooseRenderTier(sc.container.content->size, view.translated(-sc.container.originDoc), &sc.focusRect);
+        tiles.append(std::move(sc));
+    }
+    if (tiles.isEmpty() || tiles.size() > kMostDrawn) {
+        return;
+    }
+    std::sort(tiles.begin(), tiles.end(), [](const SceneContainer& a, const SceneContainer& b) {
+        return Document::inDrawingOrder(a.container.tile, b.container.tile);
+    });
+    scene.mode = CanvasScene::Mode::Edgeless;
+    scene.map.withTiles = true;
+    scene.containers = std::move(tiles);
+    for (const MapScene::Piece& piece : std::as_const(scene.map.pieces)) {
+        if (!piece.settled) {
+            scene.upcomingPdf.append(piece.picture);  // so that it is there when it is needed
+        }
+    }
+    // One from before is better than nothing, but not below the tile itself
+    scene.map.pieces.removeIf([&](const MapScene::Piece& piece) {
+        return !piece.settled && std::none_of(unread.cbegin(), unread.cend(), [&](const QRectF& r) { return piece.area.contains(r); });
+    });
+    scene.edgeless.defaultBackgroundColor = scene.map.paper;
+    for (const LayerDefinition& layer : m_document->edgelessLayers()) {
+        scene.edgeless.layerVisible.append(showsLayer(layer));
+    }
+    scene.edgeless.lassoLayer = m_edgelessActiveLayerIndex;
+    scene.edgeless.objectCullRect = view.adjusted(-200, -200, 200, 200);
+}
+
+void DocumentViewport::prepareMap(CanvasScene& scene)
+{
+    constexpr qreal kSoon = 1.6;
+    const qreal edge = nearZoom();
+    if (m_camera.zoom() >= m_builtZoom || m_camera.zoom() > kSoon * edge) {
+        return;
+    }
+    const QSizeF size = QSizeF(width(), height()) / edge;
+    CanvasScene soon;
+    buildMap(soon, QRectF(visibleRect().center() - QPointF(size.width(), size.height()) / 2.0, size), 0.95 * edge);
+    for (const MapScene::Piece& piece : std::as_const(soon.map.pieces)) {
+        scene.upcomingPdf.append(piece.picture);
+    }
 }
 
 void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
@@ -298,7 +404,12 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
         sc.drawBackground = c.tile.first >= minVisibleTx && c.tile.first <= maxVisibleTx
                          && c.tile.second >= minVisibleTy && c.tile.second <= maxVisibleTy;
         scene.pendingContainers += pending && sc.drawBackground ? 1 : 0;
+        if (pending && sc.drawBackground && m_map) {
+            m_map->showTile(scene, c.tile);
+        }
         if (c.content) {
+            sc.look = lookOfPage(c.content);
+            sc.paperColor = paperColorForPage(c.content);
             sc.tier = chooseRenderTier(c.content->size, fullView.translated(-c.originDoc),
                                        &sc.focusRect);
         }
@@ -307,8 +418,9 @@ void DocumentViewport::buildEdgelessContainers(CanvasScene& scene)
     }
 
     EdgelessSceneInfo& info = scene.edgeless;
-    info.defaultBackgroundColor = m_document->defaultBackgroundColor;
-    info.defaultBackground = PageBackground::Style::ofNewPages(*m_document);
+    const PaperLook look = lookOfPage(nullptr);
+    info.defaultBackgroundColor = look.turned ? DarkPaper::paper(m_document->defaultBackgroundColor) : m_document->defaultBackgroundColor;
+    info.defaultBackground = PageBackground::Style::ofNewPages(*m_document, look);
     const auto& layers = m_document->edgelessLayers();
     info.layerVisible.reserve(static_cast<int>(layers.size()));
     for (const LayerDefinition& layer : layers) {

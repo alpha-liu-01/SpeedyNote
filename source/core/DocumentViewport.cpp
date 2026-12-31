@@ -51,6 +51,8 @@
 #include <limits>
 #include <utility>
 #include <cstdlib>    // For std::abort
+#include <QEasingCurve>
+#include <QVariantAnimation>
 #include <climits>    // For INT_MIN (Phase O3.5.5: affinity filtering)
 #include <set>        // For touched-container tracking (Phase M.9)
 #include <QUuid>      // For stroke IDs
@@ -61,11 +63,7 @@
 #include <QFile>
 #include <QPointer>
 #include <QMimeData>      // For clipboard content type check (O2.4)
-#include <QDragEnterEvent> // Plan D2: cross-document page-transfer drops
-#include <QDragMoveEvent>
-#include <QDragLeaveEvent>
 #include <QDropEvent>
-#include "PageTransferMime.h"
 
 
 // ===== Constructor & Destructor =====
@@ -254,6 +252,16 @@ void DocumentViewport::setDocument(Document* doc)
     if (m_loader) {
         m_loader->clear();
     }
+    if (m_map) {
+        m_map->setDocument(nullptr);
+        m_map.reset();
+    }
+    if (m_flight) {
+        m_flight->stop();
+    }
+    m_wasMap = false;
+    m_zoomBeforeMap = 1.0;
+    m_beforeAll = {};
 
     m_textBoxes->commitInlineTextEdit();
     // The adjusted highlight belongs to the outgoing document.
@@ -448,6 +456,7 @@ void DocumentViewport::setDarkMode(bool dark)
     if (m_isDarkMode == dark) {
         return;
     }
+    m_textBoxes->commitInlineTextEdit();  // its colours are those that were seen
     
     m_isDarkMode = dark;
     
@@ -475,6 +484,53 @@ void DocumentViewport::setPdfDarkModeEnabled(bool enabled)
     // New tile style: drop queued requests of the old one; old tiles stand in.
     PdfTileCache::instance().bumpGeneration(pdfRequesterId());
     update();
+}
+
+void DocumentViewport::setPaperDarkModeEnabled(bool enabled)
+{
+    if (m_paperDarkModeEnabled != enabled) {
+        m_textBoxes->commitInlineTextEdit();
+        m_paperDarkModeEnabled = enabled;
+        update();
+    }
+}
+
+PaperLook DocumentViewport::lookOfPage(const Page* page) const
+{
+    return page ? PaperLook::of(*page, darkMode())
+        : PaperLook::ofPaper(m_document ? m_document->defaultBackgroundColor : QColor(Qt::white), darkMode());
+}
+
+PaperLook DocumentViewport::lookOf(int pageIndex, Document::TileCoord tile) const
+{
+    if (!m_document) {
+        return lookOfPage(nullptr);
+    }
+    if (m_document->isEdgeless()) {
+        return lookOfPage(m_document->isTileLoaded(tile) ? m_document->getTile(tile.first, tile.second) : nullptr);
+    }
+    if (m_document->isPageLoaded(pageIndex)) {
+        return lookOfPage(m_document->page(pageIndex));
+    }
+    return m_document->isPdfPageAt(pageIndex) ? PaperLook::ofPdf(darkMode()) : lookOfPage(nullptr);
+}
+
+PaperLook DocumentViewport::lookOfObject(const InsertedObject* object) const { return m_objectTool->lookOf(object); }
+
+PaperLook DocumentViewport::look() const
+{
+    return m_document && !m_document->isEdgeless() ? lookOf(m_currentPageIndex, {}) : lookOfPage(nullptr);
+}
+
+void DocumentViewport::noteLook()
+{
+    if (const PaperLook now = look(); now != m_look) {
+        m_look = now;
+        QMetaObject::invokeMethod(this, [this] {
+            updateToolCursor();
+            emit lookChanged();
+        }, Qt::QueuedConnection);
+    }
 }
 
 void DocumentViewport::setSkipImageMasking(bool skip)
@@ -699,9 +755,9 @@ void DocumentViewport::setCurrentTool(ToolType tool)
     
     // CR-2B-1: Disable straight line mode when switching to Eraser or Lasso
     // (straight lines only work with Pen and Marker)
-    if ((tool == ToolType::Eraser || tool == ToolType::Lasso) && m_penTool->straightLineMode()) {
-        m_penTool->setStraightLineMode(false);
-        emit straightLineModeChanged(false);
+    if ((tool == ToolType::Eraser || tool == ToolType::Lasso) && shapeKind() != Shape::Kind::None) {
+        m_penTool->setShapeKind(Shape::Kind::None);
+        emit shapeKindChanged();
     }
     
     // The previous tool's controller lets go of its state (selections,
@@ -736,12 +792,16 @@ void DocumentViewport::followTools()
     const auto follow = [this] {
         const ToolState& tools = ToolState::instance();
         const ToolState::Width pen = m_toolChoice->width(Kit::Pen);
-        setPenColor(m_toolChoice->color(Kit::Pen));
+        const auto colors = [this](Kit kit) { return std::pair(m_toolChoice->seen(kit, false), m_toolChoice->seen(kit, true)); };
+        const auto [penOnLight, penOnDark] = colors(Kit::Pen);
+        m_penTool->setPenColors(penOnLight, penOnDark);
         setPenThickness(pen.width);
         setPenMinStrokeWidth(pen.min);
-        setMarkerColor(m_toolChoice->color(Kit::Marker));
+        const auto [markerOnLight, markerOnDark] = colors(Kit::Marker);
+        m_penTool->setMarkerColors(markerOnLight, markerOnDark);
         setMarkerThickness(m_toolChoice->width(Kit::Marker).width);
-        setHighlighterColor(m_toolChoice->color(Kit::Highlighter));
+        const auto [highlighterOnLight, highlighterOnDark] = colors(Kit::Highlighter);
+        m_highlighter->setHighlighterColors(highlighterOnLight, highlighterOnDark);
         setAutoHighlightStyle(tools.highlightStyle());
         setHighlightOnRelease(tools.highlightOnRelease());
         setHighlighterMode(tools.highlighterMode());
@@ -756,6 +816,9 @@ void DocumentViewport::followTools()
     follow();
     const auto soften = [this] { m_penTool->setSoftStart(Settings::get(Option::softStart)); };
     Settings::instance().onChange(Option::softStart, this, soften);
+    const auto hold = [this] { m_penTool->setHoldMakesShapes(Settings::get(Option::holdMakesShapes)); };
+    Settings::instance().onChange(Option::holdMakesShapes, this, hold);
+    hold();
     soften();
 }
 
@@ -805,26 +868,39 @@ void DocumentViewport::setMarkerThickness(qreal thickness)
 
 void DocumentViewport::setStraightLineMode(bool enabled)
 {
-    if (m_penTool->straightLineMode() == enabled) {
+    if (straightLineMode() != enabled) {
+        setShapeKind(enabled ? Shape::Kind::Line : Shape::Kind::None);
+    }
+}
+
+Shape::Kind DocumentViewport::shapeKind() const { return m_penTool->shapeKind(); }
+
+void DocumentViewport::setShapeKind(Shape::Kind kind)
+{
+    if (m_penTool->shapeKind() == kind) {
         return;
     }
     
-    // If disabling while drawing, cancel the current straight line
-    if (!enabled && m_penTool->isDrawingStraightLine()) {
+    // If changing while drawing, cancel the current one
+    if (m_penTool->isDrawingStraightLine()) {
         m_penTool->cancelStraightLine();
         update();  // Clear the preview
     }
     
     // CR-2B-2: If enabling while on Eraser, switch to Pen first
-    // (straight lines only work with Pen and Marker). A full tool switch, so
+    // (shapes only work with Pen and Marker). A full tool switch, so
     // the eraser closes its pass and drops a lasso in progress.
-    if (enabled && m_currentTool == ToolType::Eraser) {
+    if (kind != Shape::Kind::None && m_currentTool == ToolType::Eraser) {
         setCurrentTool(ToolType::Pen);
     }
     
-    m_penTool->setStraightLineMode(enabled);
-    emit straightLineModeChanged(enabled);
+    m_penTool->setShapeKind(kind);
+    emit shapeKindChanged();
 }
+
+Shape::Kind DocumentViewport::selectedShape() const { return m_lassoTool->selectedShape().kind; }
+qreal DocumentViewport::selectedShapeWidth() const { return m_lassoTool->selectedShapeWidth(); }
+void DocumentViewport::setSelectedShapeWidth(qreal width) { m_lassoTool->setSelectedShapeWidth(width); }
 
 // ===== Object Mode Setters (Phase D) =====
 
@@ -866,6 +942,7 @@ void DocumentViewport::applyZoom(qreal zoom)
     }
 
     m_camera.setZoom(zoom);
+    noteMap();
 
     // R2: nothing is invalidated -- tiles of the old scale stand in as
     // placeholders until the new scale's tiles arrive. Queued requests for
@@ -1376,25 +1453,172 @@ void DocumentViewport::zoomToFit()
 
 void DocumentViewport::fitEdgeless(bool whole)
 {
-    const Page* page = m_document->page(0);
-    if (!page || page->size.width() <= 0 || page->size.height() <= 0) {
-        setZoomLevel(1.0);
+    const QRectF all = contentBounds();
+    if (all.isEmpty()) {
+        flyTo(1.0, QRectF(QPointF(), QSizeF(width(), height())).center());
         return;
     }
     const qreal margin = whole ? 0.05 : 0.02;  // on each side
-    qreal zoom = width() * (1.0 - 2 * margin) / page->size.width();
+    qreal zoom = width() * (1.0 - 2 * margin) / all.width();
     if (whole) {
-        zoom = qMin(zoom, height() * (1.0 - 2 * margin) / page->size.height());
+        zoom = qMin(zoom, height() * (1.0 - 2 * margin) / all.height());
     }
-    setZoomLevel(qBound(MIN_ZOOM, zoom, MAX_ZOOM));
-    const QSizeF view = visibleRect().size();
-    m_camera.setPanX((page->size.width() - view.width()) / 2);
-    if (whole) {
-        m_camera.setPanY((page->size.height() - view.height()) / 2);
+    // A single word doesn't have to fill the screen
+    zoom = qBound(minZoom(), zoom, whole ? 1.0 : MAX_ZOOM);
+    flyTo(zoom, whole ? all.center() : QPointF(all.center().x(), visibleRect().center().y()));
+}
+
+// ===== A canvas from far away =====
+
+bool DocumentViewport::isMap() const
+{
+    return m_document && m_document->isEdgeless() && m_camera.zoom() < nearZoom() * 0.999;
+}
+
+/// Going out that far, nothing is held any more; coming back needs to know from where.
+void DocumentViewport::noteMap()
+{
+    const bool map = isMap();
+    if (!map && m_document && m_document->isEdgeless()) {
+        m_zoomBeforeMap = m_camera.zoom();
     }
-    clampPanOffset();
+    if (std::exchange(m_wasMap, map) != map) {
+        if (map) {
+            putDownSelection();
+        }
+        refreshCursor();
+        emit mapChanged(map);
+    }
+}
+
+QRectF DocumentViewport::contentBounds() const
+{
+    if (!m_document || !m_document->isEdgeless()) {
+        return QRectF();
+    }
+    // Those at the outside say where it ends. If they are many, their borders do.
+    constexpr int kMostRead = 24;
+    constexpr qreal size = Document::EDGELESS_TILE_SIZE;
+    const QRectF all = m_document->tilesRect();
+    const QVector<Document::TileCoord> tiles = m_document->allKnownTileCoords();
+    int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
+    for (const auto& [x, y] : tiles) {
+        left = qMin(left, x), right = qMax(right, x), top = qMin(top, y), bottom = qMax(bottom, y);
+    }
+    const auto isOutside = [&](const Document::TileCoord& c) {
+        return c.first == left || c.first == right || c.second == top || c.second == bottom;
+    };
+    if (std::count_if(tiles.cbegin(), tiles.cend(), isOutside) > kMostRead) {
+        return all;
+    }
+    QRectF bounds;
+    for (const Document::TileCoord& c : tiles) {
+        const QPointF at(c.first * size, c.second * size);
+        const Page* tile = isOutside(c) ? m_document->getTile(c.first, c.second) : nullptr;
+        bounds |= tile ? tile->contentBounds().translated(at) : QRectF(at, QSizeF(size, size));
+    }
+    return bounds;
+}
+
+/// Goes there in a moment, so that one sees where that is.
+void DocumentViewport::flyTo(qreal zoom, const QPointF& center)
+{
+    if (!m_flight) {
+        m_flight = new QVariantAnimation(this);
+        m_flight->setDuration(260);
+        m_flight->setEasingCurve(QEasingCurve::InOutCubic);
+        connect(m_flight, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+            const qreal part = value.toReal();
+            const qreal zoom = m_flightFrom.first * std::pow(m_flightTo.first / m_flightFrom.first, part);
+            // Zooming in, what one goes to stays where it is on the screen
+            const qreal a = 1.0 / m_flightFrom.first, b = 1.0 / m_flightTo.first;
+            const qreal way = qAbs(a - b) < 1e-9 * a ? part : (a - 1.0 / zoom) / (a - b);
+            showAt(part >= 1.0 ? m_flightTo.first : zoom, m_flightFrom.second + (m_flightTo.second - m_flightFrom.second) * way);
+        });
+        connect(m_flight, &QVariantAnimation::finished, this, &DocumentViewport::onScrollSettled);
+    }
+    stopCoasting();
+    m_fit = PageFit::None;
+    m_flightFrom = {m_camera.zoom(), visibleRect().center()};
+    m_flightTo = {qBound(minZoom(), zoom, MAX_ZOOM), center};
+    m_flight->setStartValue(0.0);
+    m_flight->setEndValue(1.0);
+    m_flight->start();
+}
+
+void DocumentViewport::showAt(qreal zoom, const QPointF& center)
+{
+    m_camera.setZoom(zoom);
+    m_camera.setPan(center - QPointF(width(), height()) / 2.0 / m_camera.zoom());
+    noteMap();
     update();
+    emit zoomChanged(m_camera.zoom());
     emit panChanged(m_camera.pan());
+    emitScrollFractions();
+}
+
+void DocumentViewport::showAll()
+{
+    if (!m_document || !m_document->isEdgeless()) {
+        zoomToFit();
+        return;
+    }
+    const std::pair<qreal, QPointF> now = {m_camera.zoom(), visibleRect().center()};
+    fitEdgeless(true);
+    // Already there: back to where one was
+    const bool there = qAbs(m_flightTo.first / now.first - 1.0) < 0.02
+        && QLineF(m_flightTo.second, now.second).length() * now.first < 20.0;
+    if (there && m_beforeAll.first > 0.0) {
+        flyTo(m_beforeAll.first, m_beforeAll.second);
+        m_beforeAll = {};
+    } else if (!there) {
+        m_beforeAll = now;
+    }
+}
+
+void DocumentViewport::leaveMapAt(const QPointF& pos)
+{
+    const QPointF there = viewportToDocument(pos);
+    flyTo(qMax(m_zoomBeforeMap, qMin(1.0, 2.0 * nearZoom())), there);
+}
+
+std::optional<QPointF> DocumentViewport::wayToContent() const
+{
+    if (!m_document || !m_document->isEdgeless()) {
+        return std::nullopt;
+    }
+    const QRectF view = visibleRect();
+    constexpr qreal size = Document::EDGELESS_TILE_SIZE;
+    std::optional<QPointF> nearest;
+    qreal best = 0.0;
+    for (const Document::TileCoord& c : m_document->allKnownTileCoords()) {
+        QRectF area(c.first * size, c.second * size, size, size);
+        // A tile can be nearly empty. One that is loaded says what it has.
+        const Page* tile = m_document->isTileLoaded(c) ? m_document->getTile(c.first, c.second) : nullptr;
+        if (tile) {
+            const QRectF content = tile->contentBounds();
+            if (content.isEmpty()) {
+                continue;
+            }
+            area = content.translated(area.topLeft());
+        }
+        if (area.intersects(view)) {
+            return std::nullopt;
+        }
+        const qreal way = QLineF(area.center(), view.center()).length();
+        if (!nearest || way < best) {
+            best = way;
+            nearest = area.center();
+        }
+    }
+    return nearest;
+}
+
+void DocumentViewport::goToContent()
+{
+    if (const std::optional<QPointF> there = wayToContent()) {
+        flyTo(qBound(qMin(0.5, 1.5 * nearZoom()), m_camera.zoom(), 1.0), *there);
+    }
 }
 
 void DocumentViewport::zoomToWidth()
@@ -1434,7 +1658,6 @@ void DocumentViewport::zoomIn()
     static constexpr qreal ZOOM_STEP = 1.25;
     
     qreal newZoom = m_camera.zoom() * ZOOM_STEP;
-    newZoom = qBound(MIN_ZOOM, newZoom, MAX_ZOOM);
     setZoomLevel(newZoom);
     
     // Recenter content for paged documents (no-op for edgeless)
@@ -1447,7 +1670,6 @@ void DocumentViewport::zoomOut()
     static constexpr qreal ZOOM_STEP = 1.25;
     
     qreal newZoom = m_camera.zoom() / ZOOM_STEP;
-    newZoom = qBound(MIN_ZOOM, newZoom, MAX_ZOOM);
     setZoomLevel(newZoom);
     
     // Recenter content for paged documents (no-op for edgeless)
@@ -1925,13 +2147,8 @@ bool DocumentViewport::hostEvent(QEvent* event)
         case QEvent::ContextMenu:
             return contextMenu(static_cast<QContextMenuEvent*>(event));
         case QEvent::DragEnter:
-            dragEnter(static_cast<QDragEnterEvent*>(event));
-            return true;
         case QEvent::DragMove:
-            dragMove(static_cast<QDragMoveEvent*>(event));
-            return true;
-        case QEvent::DragLeave:
-            dragLeave();
+            dragged(static_cast<QDropEvent*>(event));
             return true;
         case QEvent::Drop:
             drop(static_cast<QDropEvent*>(event));
@@ -2074,166 +2291,23 @@ void DocumentViewport::update(const QRegion& viewportRegion)
 }
 
 // ============================================================================
-// Plan D2: cross-document page-transfer drop target
+// Pictures that are dragged here from another app
 // ============================================================================
 
-// Decode the payload and reject same-document / edgeless / empty drags.
-static bool acceptablePageTransfer(const QMimeData* mime, const Document* destDoc,
-                                   QString* outToken = nullptr,
-                                   QStringList* outUuids = nullptr)
+void DocumentViewport::dragged(QDropEvent* event)
 {
-    if (!mime || !destDoc || destDoc->isEdgeless()) {
-        return false;
-    }
-    if (!mime->hasFormat(PageTransfer::mimeType())) {
-        return false;
-    }
-    QString token;
-    QStringList uuids;
-    if (!PageTransfer::decode(mime->data(PageTransfer::mimeType()), token, uuids)) {
-        return false;
-    }
-    // Defensive: two viewports should never show the same document, but reject
-    // a same-document drop to avoid accidental self-duplication.
-    if (token == destDoc->sessionId()) {
-        return false;
-    }
-    if (outToken) *outToken = token;
-    if (outUuids) *outUuids = uuids;
-    return true;
-}
-
-void DocumentViewport::dragEnter(QDragEnterEvent* event)
-{
-    if (!isReadOnly() && acceptablePageTransfer(event->mimeData(), m_document)) {
-        m_dropIndicatorActive = true;
-        event->setDropAction(Qt::CopyAction);
-        event->acceptProposedAction();
-        return;
-    }
-    m_dropIndicatorActive = false;
-    event->ignore();
-}
-
-void DocumentViewport::dragMove(QDragMoveEvent* event)
-{
-    if (!acceptablePageTransfer(event->mimeData(), m_document)) {
-        event->ignore();
-        return;
-    }
-    QLineF line;
-    m_dropInsertIndex = dropInsertIndexAt(SN_DRAG_POS(event), line);
-    m_dropIndicatorLine = line;
-    m_dropIndicatorActive = true;
-    event->setDropAction(Qt::CopyAction);
-    event->acceptProposedAction();
-    update();
-}
-
-void DocumentViewport::dragLeave()
-{
-    if (m_dropIndicatorActive) {
-        m_dropIndicatorActive = false;
-        m_dropInsertIndex = -1;
-        m_dropIndicatorLine = QLineF();
-        update();
-    }
+    const bool takes = m_document && !isReadOnly() && ObjectSelectController::hasPictures(event->mimeData());
+    event->setDropAction(Qt::CopyAction);  // or a file manager would think that it has to remove the file
+    event->setAccepted(takes);
 }
 
 void DocumentViewport::drop(QDropEvent* event)
 {
-    QString token;
-    QStringList uuids;
-    const bool ok = !isReadOnly() && acceptablePageTransfer(event->mimeData(), m_document, &token, &uuids);
-
-    // Clear indicator regardless of outcome.
-    const int destIndex = m_dropInsertIndex >= 0
-        ? m_dropInsertIndex
-        : (m_document ? m_document->pageCount() : 0);
-    m_dropIndicatorActive = false;
-    m_dropInsertIndex = -1;
-    m_dropIndicatorLine = QLineF();
-    update();
-
-    if (!ok) {
-        event->ignore();
-        return;
+    dragged(event);
+    if (event->isAccepted()) {
+        putDownSelection();
+        m_objectTool->insertPictures(event->mimeData(), SN_DRAG_POS(event));
     }
-
-    event->setDropAction(Qt::CopyAction);
-    event->acceptProposedAction();
-    emit pageTransferDropped(token, uuids, destIndex);
-}
-
-int DocumentViewport::dropInsertIndexAt(const QPointF& viewportPos, QLineF& outLineViewport) const
-{
-    outLineViewport = QLineF();
-    if (!m_document) {
-        return 0;
-    }
-    const int pageCount = m_document->pageCount();
-    if (pageCount == 0) {
-        return 0;
-    }
-
-    const QPointF docPt = viewportToDocument(viewportPos);
-    const QRectF content = m_camera.contentRect();
-
-    // Helper to build a horizontal indicator line (viewport coords) at a
-    // document-space Y spanning the content width.
-    auto horizontalLine = [&](qreal docY) {
-        const QPointF a = documentToViewport(QPointF(content.left(), docY));
-        const QPointF b = documentToViewport(QPointF(content.right(), docY));
-        return QLineF(a, b);
-    };
-
-    if (m_camera.flowAxis() == Qt::Vertical && m_camera.pagesAcross() == 1) {
-        // Binary search (O(log n)) for the last page whose top Y is at or above
-        // docPt.y(), mirroring pageAtPoint()'s approach for large PDFs. The
-        // insertion point is before that page if the point is in its upper half,
-        // otherwise after it.
-        const int cand = m_camera.lastPageStartingBefore(docPt);
-
-        int index;
-        if (cand < 0) {
-            index = 0;
-        } else if (docPt.y() <= pageRect(cand).center().y()) {
-            index = cand;
-        } else {
-            index = cand + 1;
-        }
-        index = qBound(0, index, pageCount);
-
-        qreal boundaryY;
-        if (index == 0) {
-            boundaryY = pageRect(0).top();
-        } else if (index >= pageCount) {
-            boundaryY = pageRect(pageCount - 1).bottom();
-        } else {
-            boundaryY = (pageRect(index - 1).bottom() + pageRect(index).top()) / 2.0;
-        }
-        outLineViewport = horizontalLine(boundaryY);
-        return index;
-    }
-
-    // Pages beside each other: before or after the nearest one, and a line at its
-    // side, or in the middle between the two. Below all of them is the end.
-    const bool below = m_camera.flowAxis() == Qt::Vertical && docPt.y() > lastRowRect().bottom();
-    const int page = below ? pageCount - 1 : m_camera.nearestPageToPoint(docPt);
-    const QRectF rect = pageRect(page);
-    const bool right = below ? !m_camera.isMirrored() : docPt.x() >= rect.center().x();
-    const bool after = right != m_camera.isMirrored();
-    qreal x = right ? rect.right() : rect.left();
-    const int beside = after ? page + 1 : page - 1;
-    if (beside >= 0 && beside < pageCount
-        && (m_camera.flowAxis() == Qt::Horizontal || m_camera.groupOf(beside) == m_camera.groupOf(page))
-        && (!m_camera.isSingle() || m_camera.groupOf(beside) == m_camera.groupOf(page))) {
-        const QRectF other = pageRect(beside);
-        x = right ? (x + other.left()) / 2.0 : (x + other.right()) / 2.0;
-    }
-    outLineViewport = QLineF(documentToViewport(QPointF(x, rect.top())),
-                             documentToViewport(QPointF(x, rect.bottom())));
-    return after ? page + 1 : page;
 }
 
 /// The PDF tile budget scales with what is seen of pages at once (Q2.2).
@@ -2351,7 +2425,11 @@ void DocumentViewport::fingerTap(const QPointF& pos)
         }
         return;
     }
-    if (toolTakesFinger() || addPageButtonAt(pos)) {
+    if (isMap()) {
+        leaveMapAt(pos);
+        return;
+    }
+    if ((toolTakesFinger() && !(fingerDraws() && fingerGrabber(pos))) || addPageButtonAt(pos)) {
         return;
     }
     const QPointF docPoint = viewportToDocument(pos);
@@ -2391,7 +2469,7 @@ void DocumentViewport::fingerTap(const QPointF& pos)
 
 bool DocumentViewport::fingerHold(const QPointF& pos)
 {
-    if (!m_selectsAnything || !m_document || isReadOnly() || isTyping() || toolTakesFinger()
+    if (!m_selectsAnything || !m_document || isMap() || isReadOnly() || isTyping() || toolTakesFinger()
         || PenNearby::instance().isNear()) {
         return false;
     }
@@ -2428,6 +2506,7 @@ bool DocumentViewport::isTyping() const { return m_textBoxes->inlineEditActive()
 
 LinkObject* DocumentViewport::linkForTap(const QPointF& pos, bool finger) const
 {
+    finger = finger && !fingerDraws();  // then it is a pen
     if (!m_document || (finger && (PenNearby::instance().isNear() || toolTakesFinger() || addPageButtonAt(pos)))
         || (!finger && m_currentTool == ToolType::ObjectSelect)) {
         return nullptr;  // that one selects and moves
@@ -2855,7 +2934,7 @@ void DocumentViewport::zoomAtPoint(qreal newZoom, QPointF viewportPt)
     // The camera keeps the document point under viewportPt fixed and clamps.
     m_fit = PageFit::None;
     const qreal oldZoom = m_camera.zoom();
-    if (!m_camera.zoomAt(newZoom, viewportPt)) {
+    if (!m_camera.zoomAt(newZoom, viewportPt, qMin(minZoom(), MIN_ZOOM))) {
         return;
     }
     
@@ -2934,7 +3013,7 @@ void DocumentViewport::updateZoomGesture(qreal scaleFactor, QPointF centerPoint)
     // The CPU canvas scales a picture and ends at the limit; what is drawn live
     // must not go past it, or it would have to load all that comes into view.
     ViewportCamera::updateZoomGesture(m_gesture.view, scaleFactor, centerPoint,
-                                      m_surface ? minZoom() : MIN_ZOOM);
+                                      m_surface ? minZoom() : qMin(minZoom(), MIN_ZOOM));
     
     // Restart timeout timer (each event resets the timeout)
     m_gestureTimeoutTimer->start(GESTURE_TIMEOUT_MS);
@@ -2975,6 +3054,7 @@ void DocumentViewport::endZoomGesture()
         m_camera.setPan(finished.startPan);
     }
     m_camera.applyGesture(finished, minZoom());
+    noteMap();
     
     // R2: no cache clear (the old path re-rendered every page here, even when
     // the pinch ended at the starting zoom). Old-scale tiles stand in until
@@ -3358,6 +3438,9 @@ void DocumentViewport::takePageBeside(int group, QPointF pan)
 
 void DocumentViewport::stopCoasting()
 {
+    if (m_flight) {
+        m_flight->stop();
+    }
     if (m_gesture.coasting) {
         endPanGesture();
     }
@@ -3657,7 +3740,12 @@ void DocumentViewport::evictDistantTiles()
     // The GPU canvas shows a gesture's view, not yet the camera's, and loads a ring
     // around the tiles it draws.
     const bool live = m_loader && m_gesture.isActive();
-    const QRectF view = live ? m_lastView : visibleRect();
+    QRectF view = live ? m_lastView : visibleRect();
+    if (const qreal most = m_residency.tilesAcross() * Document::EDGELESS_TILE_SIZE; view.width() > most || view.height() > most) {
+        // From far away: what one would come back to
+        const QPointF middle = view.center();
+        view = QRectF(middle - QPointF(most, most) / 4.0, QSizeF(most, most) / 2.0);
+    }
     const qreal reach = !m_loader ? 0.0 : Document::EDGELESS_TILE_SIZE + EDGELESS_STROKE_MARGIN;
     m_residency.evictDistantTiles(m_document, view, m_camera.zoom(), devicePixelRatioF(), reach);
 }
@@ -3743,7 +3831,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     // armed here: the gesture becomes a pan on the first move past the slop, so
     // a tap costs no viewport grab and still reaches handleOffPagePanTap().
     m_pointerOwner = nullptr;
-    if (m_input.armOffPagePan(pe)) {
+    if (m_input.armOffPagePan(pe) || isMap()) {
         return;
     }
     leaveHiddenLayers();
@@ -3751,7 +3839,7 @@ void DocumentViewport::handlePointerPress(const PointerEvent& pe)
     // R1 Phase 4: the sequence belongs to the controller of the tool it
     // starts with (the eraser end selects the eraser), until its release.
     // A finger that takes hold of something selected does so with any tool.
-    ToolController* const grabs = pe.source == PointerEvent::Touch && !toolTakesFinger() ? fingerGrabber(pe.viewportPos) : nullptr;
+    ToolController* const grabs = pe.source == PointerEvent::Touch && (m_input.isFingerGrabbing() || !toolTakesFinger()) ? fingerGrabber(pe.viewportPos) : nullptr;
     m_pointerOwner = grabs ? grabs : controllerFor(m_input.effectiveTool());
     m_pointerOwner->press(pe);
 }
@@ -3986,7 +4074,32 @@ bool DocumentViewport::toolTakesFinger() const
     if (m_selectsAnything && isTyping()) {
         return false;  // while typing, fingers move the page
     }
-    return controllerFor(m_currentTool)->takesFinger();
+    return controllerFor(m_currentTool)->takesFinger() || fingerDraws();
+}
+
+void DocumentViewport::setFingerDraws(bool on)
+{
+    if (m_fingerDraws != on) {
+        m_input.endFinger();
+        m_fingerDraws = on;
+    }
+}
+
+bool DocumentViewport::fingerDraws() const
+{
+    if (!m_fingerDraws || !m_document || isReadOnly() || isMap() || isTyping()) {
+        return false;
+    }
+    switch (m_currentTool) {
+    case ToolType::Pen:
+    case ToolType::Marker:
+    case ToolType::Eraser:
+    case ToolType::Highlighter:
+    case ToolType::Lasso:
+        return true;
+    default:
+        return false;
+    }
 }
 
 ToolController* DocumentViewport::fingerGrabber(const QPointF& pos) const
@@ -4193,22 +4306,9 @@ void DocumentViewport::applyOcrConversion(const UndoAction& action)
 
 QColor DocumentViewport::textBackdropForPage(const Page* page) const
 {
-    // PDF paper is whatever the renderer makes of it, not what the page color
-    // says, so the inversion setting decides for those pages.
-    if (page && page->backgroundType == Page::BackgroundType::PDF)
-        return TextBoxObject::defaultBackgroundColor(
-            m_isDarkMode && m_pdfDarkModeEnabled);
-
-    QColor paper;
-    if (page)
-        paper = page->backgroundColor;
-    else if (m_document)
-        paper = m_document->defaultBackgroundColor;
-
-    const bool darkPaper = paper.isValid() && paper.alpha() > 0
-        ? paper.lightness() < 128
-        : m_isDarkMode;
-    return TextBoxObject::defaultBackgroundColor(darkPaper);
+    // As it is stored: on a light page that is shown dark it is light, too
+    const PaperLook look = lookOfPage(page);
+    return TextBoxObject::defaultBackgroundColor(look.dark && !look.turned);
 }
 
 QColor DocumentViewport::paperColorForPage(const Page* page) const
@@ -4224,7 +4324,7 @@ QColor DocumentViewport::paperColorForPage(const Page* page) const
         return pdfPaperColor();
     }
 
-    return page->backgroundColor;
+    return lookOfPage(page).turned ? DarkPaper::paper(page->backgroundColor) : page->backgroundColor;
 }
 
 QColor DocumentViewport::pdfPaperColor() const
@@ -4527,8 +4627,12 @@ bool DocumentViewport::toolClaimsOffPagePress(const PointerEvent& pe) const
     return controllerFor(m_currentTool)->claimsOffPagePress(pe);
 }
 
-void DocumentViewport::handleOffPagePanTap(Qt::KeyboardModifiers modifiers)
+void DocumentViewport::handleOffPagePanTap(Qt::KeyboardModifiers modifiers, const QPointF& pos)
 {
+    if (isMap()) {
+        leaveMapAt(pos);
+        return;
+    }
     controllerFor(m_currentTool)->offPageTap(modifiers);
 }
 
@@ -4636,6 +4740,12 @@ void DocumentViewport::documentChanged(const DocumentChange& change)
     }
     if (change.kind == DocumentChange::Kind::Settings) {
         readingDirectionChanged();
+    }
+    if (m_map && change.kind == DocumentChange::Kind::Content && m_document->isEdgeless()) {
+        m_map->tileChanged(change.tile);
+        if (isMap()) {
+            update();
+        }
     }
     if (mine) {
         return;
@@ -5119,6 +5229,15 @@ qreal DocumentViewport::minZoom() const
     }
     // In logical pixels (Qt handles DPI automatically). A view n tiles across
     // touches n + 1 of them when it lies between two.
+    // Further out it is drawn from small pictures (CanvasMap), as far as needed to see all.
+    const QRectF all = m_document->tilesRect();
+    const qreal needed = all.isEmpty() ? MIN_ZOOM : 0.9 * qMin(width() / all.width(), height() / all.height());
+    return qMax(qMin(nearZoom(), needed), 1e-4);
+}
+
+/// The smallest at which everything in view can be loaded and written on.
+qreal DocumentViewport::nearZoom() const
+{
     const qreal most = m_residency.tilesAcross() * Document::EDGELESS_TILE_SIZE;
     return qMax(qMax(width(), height()) / most, MIN_ZOOM);
 }
@@ -5177,10 +5296,10 @@ void DocumentViewport::emitScrollFractions()
 
 // ===== Pen settings (R1 Phase 4: owned by PenController) =====
 
-QColor DocumentViewport::penColor() const { return m_penTool->penColor(); }
+QColor DocumentViewport::penColor() const { return m_penTool->penColor(look()); }
 qreal DocumentViewport::penThickness() const { return m_penTool->penThickness(); }
 qreal DocumentViewport::penMinStrokeWidth() const { return m_penTool->penMinStrokeWidth(); }
-QColor DocumentViewport::markerColor() const { return m_penTool->markerColor(); }
+QColor DocumentViewport::markerColor() const { return m_penTool->markerColor(look()); }
 qreal DocumentViewport::markerThickness() const { return m_penTool->markerThickness(); }
 bool DocumentViewport::straightLineMode() const { return m_penTool->straightLineMode(); }
 

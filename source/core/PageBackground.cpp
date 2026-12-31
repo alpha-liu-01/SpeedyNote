@@ -234,15 +234,15 @@ QPainterPath PageBackground::Item::filledPath() const
 // Styles and sharing
 // ============================================================================
 
-PageBackground::Style PageBackground::Style::of(const Page& page)
+PageBackground::Style PageBackground::Style::of(const Page& page, PaperLook look)
 {
-    return {page.backgroundType, page.gridColor, qreal(page.gridSpacing), qreal(page.lineSpacing),
+    return {page.backgroundType, look.turned ? DarkPaper::lines(page.gridColor) : page.gridColor, qreal(page.gridSpacing), qreal(page.lineSpacing),
             page.customBackground};
 }
 
-PageBackground::Style PageBackground::Style::ofNewPages(const Document& doc)
+PageBackground::Style PageBackground::Style::ofNewPages(const Document& doc, PaperLook look)
 {
-    return {doc.defaultBackgroundType, doc.defaultGridColor, qreal(doc.defaultGridSpacing),
+    return {doc.defaultBackgroundType, look.turned ? DarkPaper::lines(doc.defaultGridColor) : doc.defaultGridColor, qreal(doc.defaultGridSpacing),
             qreal(doc.defaultLineSpacing), QPixmap()};
 }
 

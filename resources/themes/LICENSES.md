@@ -4,7 +4,7 @@
 |---|---|---|
 | `adwaita/icons` | [GNOME Adwaita icon theme](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) | LGPL 3 or CC BY-SA 3.0 |
 | `adwaita/icons`: eraser, lasso, hand, text, note, pin, layers, front | [GNOME icon development kit](https://gitlab.gnome.org/Teams/Design/icon-development-kit) | CC0 |
-| `adwaita/icons`: marker, highlighter, laser, line, boxes, formula, text-color, text-style | SpeedyNote | GPL 3 |
+| `adwaita/icons`: marker, highlighter, laser, line, shapes, arrow, rectangle, ellipse, triangle, polygon, boxes, formula, text-color, text-style | SpeedyNote | GPL 3 |
 | `material/icons` | [Material Symbols](https://github.com/google/material-design-icons), Google | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | `winui/icons` | [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons), Microsoft | MIT, below |
 

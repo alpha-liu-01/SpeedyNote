@@ -95,6 +95,8 @@
 #include "viewport/CanvasSceneTests.h"
 #include "viewport/CanvasChoiceTests.h"
 #include "viewport/PageLayoutTests.h"
+#include "core/DarkPaperTests.h"
+#include "strokes/ShapeTests.h"
 #include "viewport/PenToolsTests.h"
 #include "viewport/EdgelessBorderTests.h"
 #include "core/NotebookIndexTests.h"
@@ -368,6 +370,10 @@ static int runTests(const QString& testType)
         success = InputRouterTests::runAllTests();
     } else if (testType == "canvas-scene") {
         success = CanvasSceneTests::runAllTests();
+    } else if (testType == "shapes") {
+        success = ShapeTests::runAllTests();
+    } else if (testType == "dark-paper") {
+        success = DarkPaperTests::runAllTests();
     } else if (testType == "page-layouts") {
         success = PageLayoutTests::runAllTests();
     } else if (testType == "pen-tools") {
@@ -791,6 +797,10 @@ int main(int argc, char* argv[])
             testToRun = "input-router";
         } else if (arg == "--test-canvas-scene") {
             testToRun = "canvas-scene";
+        } else if (arg == "--test-shapes") {
+            testToRun = "shapes";
+        } else if (arg == "--test-dark-paper") {
+            testToRun = "dark-paper";
         } else if (arg == "--test-page-layouts") {
             testToRun = "page-layouts";
         } else if (arg == "--test-pen-tools") {

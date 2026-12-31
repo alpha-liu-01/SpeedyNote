@@ -260,7 +260,7 @@ void LassoPathCache::update(const QPolygonF& path,
 // ============================================================================
 
 QPixmap OverlayCaches::renderSelectionStrokes(const QVector<VectorStroke>& strokes,
-                                              const QRectF& bounds, qreal zoom, qreal dpr)
+                                              const QRectF& bounds, qreal zoom, qreal dpr, bool turned)
 {
     const int cacheW = qCeil(bounds.width() * zoom * dpr);
     const int cacheH = qCeil(bounds.height() * zoom * dpr);
@@ -282,7 +282,9 @@ QPixmap OverlayCaches::renderSelectionStrokes(const QVector<VectorStroke>& strok
     cachePainter.scale(zoom, zoom);
     cachePainter.translate(-bounds.topLeft());
 
-    for (const VectorStroke& stroke : strokes) {
+    for (const VectorStroke& stored : strokes) {
+        VectorStroke stroke = stored;
+        stroke.color = turned ? DarkPaper::ink(stroke.color) : stroke.color;
         const int strokeAlpha = stroke.color.alpha();
 
         if (strokeAlpha < 255) {
@@ -333,7 +335,7 @@ QPixmap OverlayCaches::renderSelectionStrokes(const QVector<VectorStroke>& strok
     return cache;
 }
 
-QPixmap OverlayCaches::renderObjectAtIdentity(InsertedObject* obj, qreal zoom, qreal dpr)
+QPixmap OverlayCaches::renderObjectAtIdentity(const InsertedObject* obj, qreal zoom, qreal dpr)
 {
     // Sized to the object itself, not position + size
     const QSizeF objectSize = obj->size * zoom;
@@ -348,9 +350,6 @@ QPixmap OverlayCaches::renderObjectAtIdentity(InsertedObject* obj, qreal zoom, q
     cache.fill(Qt::transparent);
 
     // Identity rotation: the drag overlay applies the rotation (quadToQuad)
-    const qreal originalRotation = obj->rotation;
-    obj->rotation = 0.0;
-
     // Translate by -position so the object lands at (0, 0): render() draws
     // at (position * zoom) itself.
     QPainter cachePainter(&cache);
@@ -358,9 +357,7 @@ QPixmap OverlayCaches::renderObjectAtIdentity(InsertedObject* obj, qreal zoom, q
     cachePainter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     cachePainter.scale(zoom, zoom);
     cachePainter.translate(-obj->position);
-    obj->render(cachePainter, 1.0);
+    obj->renderUpright(cachePainter);
     cachePainter.end();
-
-    obj->rotation = originalRotation;
     return cache;
 }

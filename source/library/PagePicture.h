@@ -9,6 +9,7 @@
 // ============================================================================
 
 #include "../core/ContainerFile.h"
+#include "../core/DarkPaper.h"
 #include "../core/PageBackground.h"
 
 #include <QColor>
@@ -19,6 +20,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <memory>
 
 class Document;
 class Page;
@@ -27,16 +29,21 @@ class QPainter;
 class PagePicture {
 public:
     struct Look {
-        bool invertPdf = false;     ///< Light and dark swapped, for the dark mode
-        bool invertImages = false;  ///< Those in the PDF as well
-        bool operator!=(const Look& other) const { return invertPdf != other.invertPdf || invertImages != other.invertImages; }
+        DarkMode dark;              ///< What is darkened
+        bool invertImages = false;  ///< Those in a darkened PDF as well
+        bool operator!=(const Look& other) const { return dark != other.dark || invertImages != other.invertImages; }
     };
 
     /// @p pixels: how large it will be. The page is fitted in, so it should have its shape.
     static PagePicture of(const Document& document, int index, QSize pixels, Look look);
 
     /// Null if the page can't be read, or @p stop is set before that was done.
-    QImage draw(const std::atomic_bool& stop) const;
+    QImage draw(const std::atomic_bool& stop);
+    /// From its file, with its pictures. Null: it can't be read, or @p stop is set.
+    static std::unique_ptr<Page> read(const ContainerRequest& file, const std::atomic_bool& stop);
+    /// What lies on that layer; -1: below all of them. @p turned: see PaperLook.
+    /// @p asks: not if the page hides it
+    static void drawObjects(QPainter& painter, const Page& page, int layer, bool turned, bool asks = true);
     /// Returns when no file of a page is being read. Windows can't move a notebook then.
     static void waitForFiles();
 
@@ -47,15 +54,16 @@ private:
         QVector<VectorStroke> strokes;
         QImage objects;  ///< Those that lie on it
     };
+    void lookAt(const Page& page);
     void takeObjects(const Page& page);
-    static void drawObjects(QPainter& painter, const Page& page, int layer);
     bool drawPdf(QPainter& painter) const;
 
     QSize m_pixels;
     QSizeF m_page;
     Look m_look;
 
-    QColor m_paper = Qt::white;
+    QColor m_paper = Qt::white;  ///< As it is shown
+    PaperLook m_shown;
     PageBackground::Style m_style;
     QString m_pdf;       ///< Its file. Empty: none, or it is missing
     int m_pdfPage = -1;  ///< In that file

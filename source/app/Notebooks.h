@@ -14,13 +14,16 @@ class DocumentViewport;
 namespace Notebooks {
 
 /// Gives a notebook just created the paper from the settings.
-void usePaper(Document& notebook, bool dark);
+void usePaper(Document& notebook);
 
 /// Notes in the notebook where the user is in it, without changing it.
 /// @return true if that is somewhere else than before.
 bool notePosition(Document& notebook, DocumentViewport& view);
 /// Also stores it on this device (DeviceStore).
 void keepPosition(Document& notebook, DocumentViewport& view);
+
+/// What is darkened of it. @p dark: the app is.
+DarkMode darkMode(const Document* notebook, bool dark);
 
 // Pages of PDFs in the dark: the notebook's own choice, or the one in the settings
 bool invertsPdf(const Document* notebook);

@@ -48,6 +48,16 @@ Column {
         width: parent.width; value: sheet.light; says: qsTr("Brightness"); onMoved: v => { sheet.light = v; sheet.mix() }
         colors: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#000000" } GradientStop { position: 1; color: Qt.hsva(sheet.hue, sheet.strong, 1, 1) } }
     }
+    // Shown dark, but light on paper: ink has another colour there
+    Row {
+        objectName: "onPaper"
+        readonly property color stored: Tools.onPaper(sheet.now)
+        visible: sheet.key === "" && (Tools.dark, stored.valid) && !Qt.colorEqual(stored, sheet.now)
+        spacing: Theme.gap
+        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 44; height: 28; radius: 6; color: "#ffffff"; border { width: 1; color: Theme.outline }
+            Rectangle { anchors.centerIn: parent; width: 28; height: 12; radius: 6; color: parent.parent.stored } }
+        Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("On paper"); color: Theme.dim }
+    }
     Row {
         anchors.right: parent.right; spacing: Theme.gap
         Button { visible: sheet.index >= 0 && Tools.colors.length > 1; main: false; ink: Theme.danger; label: qsTr("Remove"); onClicked: { const i = sheet.index; Talk.close(); Tools.removeColor(i) } }

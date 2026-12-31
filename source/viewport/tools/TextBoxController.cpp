@@ -15,6 +15,7 @@
 #include "../UndoSink.h"
 #include "../ViewportCamera.h"
 #include "../../app/Settings.h"
+#include "../../app/ToolState.h"
 #include "../../core/Document.h"
 #include "../../core/Page.h"
 #include "../../objects/TextBoxObject.h"
@@ -397,13 +398,26 @@ CanvasWordEditor* TextBoxController::lendWords(Borrower borrower)
     return m_words;
 }
 
+StyledText TextBoxController::typedWords() const
+{
+    const StyledText typed = m_words->content();
+    return m_inlineEditSession.turned ? typed.recolored(DarkPaper::turned, DarkPaper::turned) : typed;
+}
+
 void TextBoxController::openWords(TextBoxObject* textBox)
 {
     StyledText content = textBox->asStyled();
     m_inlineEditSession.plain = content.isNull();
     if (content.isNull())
         content = StyledText::fromPlain(textBox->text);
-    m_words->open(content, textBox->textBase(), wordsPlace(textBox), m_inlineEditSession.plain);
+    // The editor has the colours that are seen. Turned back they are the ones from before.
+    TextBase base = textBox->textBase();
+    m_inlineEditSession.turned = m_objects.lookOf(textBox).turned;
+    if (m_inlineEditSession.turned) {
+        content = content.recolored(DarkPaper::turned, DarkPaper::turned);
+        base.color = DarkPaper::turned(base.color);
+    }
+    m_words->open(content, base, wordsPlace(textBox), m_inlineEditSession.plain);
     handleWordsChanged();  // the signs of Markdown need more room than what they mean
     m_inlineEditSession.touched = false;
     m_keepSoon.stop();
@@ -461,9 +475,9 @@ void TextBoxController::handleWordsChanged()
 void TextBoxController::takeWords(TextBoxObject* textBox)
 {
     if (m_inlineEditSession.plain) {
-        textBox->setText(m_words->content().toPlain());
+        textBox->setText(typedWords().toPlain());
     } else {
-        textBox->setStyled(m_words->content());
+        textBox->setStyled(typedWords());
     }
     const TextBoxState before = textBox->captureState();
     textBox->reflowToWidth(textBox->size.width());
@@ -482,9 +496,9 @@ void TextBoxController::keepInlineTextEdit()
         return;
     const QString before = textBox->text;
     const StyledText looked = textBox->styled;
-    textBox->setStyled(m_inlineEditSession.plain ? StyledText() : m_words->content());
+    textBox->setStyled(m_inlineEditSession.plain ? StyledText() : typedWords());
     if (m_inlineEditSession.plain)
-        textBox->setText(m_words->content().toPlain());
+        textBox->setText(typedWords().toPlain());
     if (textBox->text == before && textBox->styled == looked)
         return;
     if (document()->isEdgeless()) {
@@ -791,8 +805,9 @@ void TextBoxController::createTextBoxAtRect(int pageIndex, const QRectF& rect, c
     textObj->backgroundColor = QColor(255, 255, 255, 0);
     const auto chooseInk = [&](const Page* page) {
         const QColor chosen(Settings::get(Option::textColor));
-        textObj->fontColor = chosen.isValid() ? chosen
-            : m_host.textBackdropForPage(page).lightness() < 128 ? QColor(0xe8, 0xea, 0xed) : QColor(0x23, 0x26, 0x29);
+        const PaperLook look = m_host.lookOfPage(page);
+        textObj->fontColor = chosen.isValid() ? look.stored(ToolState::instance().seen(Kit::Pen, chosen, look.dark))
+            : look.dark && !look.turned ? QColor(0xe8, 0xea, 0xed) : QColor(0x23, 0x26, 0x29);
     };
     textObj->fontFamily = Settings::get(Option::textFont);
     const ObjectSelectController::Paper paper = m_objects.paperFor(pageIndex);

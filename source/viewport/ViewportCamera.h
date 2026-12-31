@@ -125,7 +125,7 @@ public:
      *        @p viewportPt fixed, then clamp the pan.
      * @return false if @p newZoom equals the current zoom (nothing changed).
      */
-    bool zoomAt(qreal newZoom, QPointF viewportPt);
+    bool zoomAt(qreal newZoom, QPointF viewportPt, qreal minZoom = MIN_ZOOM);
 
     /// Clamps the pan so content stays reachable: up to half a viewport of
     /// overscroll on each side. One group at a time: to where it can rest. Paged

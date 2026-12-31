@@ -27,14 +27,17 @@ class QuickTools final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString tool READ tool NOTIFY changed)
+    /// The page in view looks dark. All colours here are as they look on it.
+    Q_PROPERTY(bool dark READ onDark NOTIFY changed)
     /// Presets of the tool. Empty: it has none.
     Q_PROPERTY(QVariantList colors READ colors NOTIFY changed)
     Q_PROPERTY(int color READ color NOTIFY changed)      ///< Which one is picked
     Q_PROPERTY(QVariantList widths READ widths NOTIFY changed)
     Q_PROPERTY(int width READ width NOTIFY changed)
     Q_PROPERTY(int eraserMode READ eraserMode WRITE setEraserMode NOTIFY changed)
-    /// Pen and marker draw straight lines
-    Q_PROPERTY(bool straight READ isStraight WRITE setStraight NOTIFY changed)
+    /// What pen and marker pull open instead of writing: line, arrow, rectangle, ellipse,
+    /// triangle or polygon. Empty: they write.
+    Q_PROPERTY(QString shape READ shape WRITE setShape NOTIFY changed)
     /// What the highlighter leaves on text: 1 colour, 2 line, 3 dots, 0 nothing, it only selects
     Q_PROPERTY(int highlight READ highlight WRITE setHighlight NOTIFY changed)
 
@@ -51,7 +54,11 @@ public:
     explicit QuickTools(AppState* app, QObject* parent = nullptr);
 
     QString tool() const;
+    bool onDark() const;
     Q_INVOKABLE void pick(const QString& tool);
+    /// How @p color is stored if that is another one: where a light page is shown dark.
+    /// Invalid: it is stored as it is seen.
+    Q_INVOKABLE QColor onPaper(const QColor& color) const;
     /// What a tool would draw with, for the line below its icon. Invalid if it has no colour.
     Q_INVOKABLE QColor colorOf(const QString& tool) const;
     /// Limits for its widths: smallest, largest.
@@ -78,8 +85,10 @@ public:
     void paste();
     /// The system's clipboard has a picture.
     bool canPastePicture() const { return m_hasPicture; }
-    bool isStraight() const;
-    void setStraight(bool on);
+    QString shape() const;
+    bool isStraight() const { return shape() == QLatin1String("line"); }
+    void setShape(const QString& name);
+    void setStraight(bool on) { setShape(on ? QStringLiteral("line") : QString()); }
     int highlight() const;
     void setHighlight(int style);
 
@@ -112,6 +121,7 @@ signals:
 
 private:
     std::optional<Kit> kit() const;
+    QColor seen(Kit kit, const QColor& color) const { return ToolState::instance().seen(kit, color, onDark()); }
     ToolChoice* choice() const;
     void follow();
     /// Something is selected that another tool is for. It is taken for as long as that lasts.
@@ -123,6 +133,7 @@ private:
     std::optional<ToolType> m_back;   ///< The one before take()
     QPointer<DocumentViewport> m_backIn;
     bool m_taking = false;
+    bool m_dark = false;              ///< onDark() when it was last told
     enum class Copied { Strokes, Objects, Picture };
     Copied m_copied = Copied::Strokes;
     bool m_hasPicture = false;

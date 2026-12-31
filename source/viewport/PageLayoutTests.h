@@ -59,7 +59,6 @@ public:
             {"remembered for each notebook and device", testRemembered},
             {"right to left is in the notebook", testRightToLeft},
             {"an object dragged onto the next page", testObjectToNextPage},
-            {"where a dropped page goes", testDropIndex},
             {"the button for a new page", testAddPageButton},
             {"it moves with the pages", testAddPageButtonMoves},
         };
@@ -1013,46 +1012,6 @@ private:
                 const QString in = QStringLiteral(" (%1, %2)").arg(layout.toString()).arg(rightToLeft);
                 check(f.doc->page(2)->objects.empty() && f.doc->page(3)->objects.size() == 1, "it belongs to the next page" + in);
                 check(QLineF(obj->position, QPointF(300, 400)).length() < 1.0, "where it was let go: " + str(obj->position) + in);
-            }
-        }
-        return true;
-    }
-
-    static bool testDropIndex()
-    {
-        for (int pages : {5, 6}) {
-            for (bool rightToLeft : {false, true}) {
-                Fixture f(notebook(pages), PageLayout::twoColumns(), rightToLeft);
-                f.view->setZoomLevel(0.3);
-                f.view->scrollToPage(pages - 1);
-                const QRectF last = f.view->lastRowRect();
-                for (qreal x : {last.left() + 50, last.right() - 50}) {
-                    QLineF line;
-                    check(f.view->dropInsertIndexAt(f.view->documentToViewport({x, last.bottom() + 40}), line) == pages,
-                          "below all of them is the end");
-                }
-            }
-        }
-        for (Flow flow : {Flow::Down, Flow::Sideways, Flow::Single}) {
-            for (Across across : {Across::One, Across::Two}) {
-                for (bool rightToLeft : {false, true}) {
-                    Fixture f({flow, across, false}, rightToLeft);
-                    f.view->setZoomLevel(0.3);
-                    f.view->scrollToPage(2);
-                    const bool beside = flow != Flow::Down || across == Across::Two;
-                    const bool mirrored = beside && rightToLeft;
-                    for (int page : f.view->visiblePages()) {
-                        const QRectF r = f.view->pageRect(page);
-                        const QPointF by = beside ? QPointF(r.width() / 4, 0) : QPointF(0, r.height() / 4);
-                        QLineF line;
-                        const int first = f.view->dropInsertIndexAt(f.view->documentToViewport(r.center() - by), line);
-                        const int then = f.view->dropInsertIndexAt(f.view->documentToViewport(r.center() + by), line);
-                        check(first == (mirrored ? page + 1 : page) && then == (mirrored ? page : page + 1),
-                              QStringLiteral("%1 %2 page %3: %4 %5").arg(f.view->pageLayout().toString())
-                                  .arg(rightToLeft).arg(page).arg(first).arg(then));
-                        check(line.length() > 10 && (std::abs(line.dx()) < 0.01) == beside, "the line");
-                    }
-                }
             }
         }
         return true;

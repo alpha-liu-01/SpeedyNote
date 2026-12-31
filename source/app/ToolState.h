@@ -77,8 +77,16 @@ public:
 
     // ===== Presets =====
 
-    /// Without the marker's transparency
+    /// Without the marker's transparency. As they are kept: see seen().
     const QList<QColor>& colors(Kit kit) const;
+    /**
+     * @brief How a colour that is kept looks on a page that looks light, or @p onDark.
+     *
+     * A pen has two colours, one for each: black ink on one is white on the other. One of
+     * them is kept, the other is DarkPaper's partner of it. (Marker and laser have one.) So the pens in the tray look like
+     * their ink, whatever page is in view. The other way round it is the same function.
+     */
+    QColor seen(Kit kit, const QColor& color, bool onDark) const;
     const QList<Width>& widths(Kit kit) const { return m_widths[int(kit)]; }
 
     void setColor(Kit kit, int index, const QColor& color);
@@ -123,12 +131,14 @@ private:
     static Kit colorKit(Kit kit) { return kit == Kit::Highlighter ? Kit::Marker : kit; }
     static Width allowed(Kit kit, const Width& width);
     void migrateEraser();
+    void lookWhatPensAreFor();
     static void storeCount(const QString& name, int count);
     void storeWidth(Kit kit, int index) const;
     void storeColors(Kit kit) const;
     void storeWidths(Kit kit) const;
 
     std::array<QList<QColor>, kKits> m_colors;
+    bool m_pensForDark = false;  ///< Their colours are kept as they look on a dark page
     std::array<QList<Width>, kKits> m_widths;
     QList<FavoriteTool> m_favorites;
     EraserMode m_eraserMode = EraserMode::Normal;
@@ -161,6 +171,8 @@ public:
 
     /// As the tool draws: with transparency for marker and highlighter
     QColor color(Kit kit) const;
+    /// The same as it looks on a page
+    QColor seen(Kit kit, bool onDark) const { return ToolState::instance().seen(kit, color(kit), onDark); }
     ToolState::Width width(Kit kit) const;
 
     /// The same as another view has.

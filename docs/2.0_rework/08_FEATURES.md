@@ -82,9 +82,10 @@ file is mostly that list, written down.
   (CSV, iCalendar).
 - F5a ships with a few built-in templates (calendar, Cornell, to-do) made in this format.
 
-**F6 Shapes.** Line, arrow, rectangle, ellipse, polygon; also drawn by hand and held to
-straighten. A shape is its own object type and stays editable, instead of turning into a
-stroke. Today's straight line becomes one of them. Erasing a part of a shape turns it into strokes.
+**F6 Shapes.** *Done:* line, arrow, rectangle, ellipse, triangle and polygon, pulled open or drawn by hand and held still
+at the end. A shape stays editable: its corners, colour and width. Erasing a part of it turns it into ink, and undo brings it back.
+It is stored as a stroke that knows which of its points are corners ([format](../FORMAT_V4.md#strokes)), not as an object of its own: so
+older versions show it exactly, and layers, eraser, lasso, export and dark mode had nothing new to learn.
 
 **F7 Laser pointer.** A trail that fades and is never saved, with pen, mouse or finger. As
 long as the user goes on everything stays; 1.5 seconds after the last line it fades.
@@ -168,20 +169,24 @@ Windows makes of a pen tap, with full pressure; it is ignored now. *Still to do:
 **E3 Dark mode rules.** *Decided Dec 2026:* dark is only a way of showing a page; the file, exports and prints stay as they are.
 Light paper is shown dark, and ink, text and PDF pages on it get the opposite lightness with the same colour. Dark paper and photos
 stay. **What you pick is what you see:** the palette shows colours as they look on the page, and the file stores the partner for
-light paper. Turning the lightness around twice gives the same colour again, so nothing is lost.
+light paper. Turning the lightness around twice gives the same colour again, so nothing is lost. *Done.* See-through ink (markers) keeps its
+colour. A notebook can say "always as on paper". On pages of PDFs that were written on in the dark before, ink stays as it is.
 
 **E4 Pen settings.** A dot instead of an arrow as the cursor (#361), and a soft start for strokes that begin too thick (a switch, off by default).
 **No pressure curve** (#396, decided Dec 2026): tablet drivers have one, and StylusCtrl on Android.
 
 **E5 Edgeless canvases.** "Show everything", a way back to the content, and zooming out
-without being thrown back (#333, #382).
+without being thrown back (#333, #382). *Done:* far out, a canvas is drawn from small pictures of its parts. On a phone it moves
+only up and down as long as everything fits into the width.
 
 **E6 Images.** Drop or paste an image with any tool active. Three contributors built this
-independently.
+independently. *Done.*
 
 **E7 Finger drawing.** A mode where touch draws, with simulated pressure, for tablets without
 an active pen. One finger draws, two move the page. For that, two fingers that move must not zoom by accident: how far
-the hand moves is compared with how far the fingers spread (done, Dec 2026, tested with recordings from four devices).
+the hand moves is compared with how far the fingers spread (tested with recordings from four devices). *Done:* a line begins
+once the finger has moved 6 pixels, so the first of two fingers leaves nothing behind; a hand that comes down later is ignored; when a pen
+comes near, one finger moves the page again. Offered once, where no pen has ever been seen and a finger seems to write.
 
 ## 4. Extensions (F10)
 

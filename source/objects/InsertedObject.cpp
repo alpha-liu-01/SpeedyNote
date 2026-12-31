@@ -130,6 +130,22 @@ void InsertedObject::renderUpright(QPainter& painter, bool withoutText) const
     turned = was;
 }
 
+const InsertedObject& InsertedObject::shown(bool turned) const
+{
+    if (!turned || !hasInk()) {
+        m_turned.reset();
+        return *this;
+    }
+    prepareLayout();  // the size is this one's, not the copy's
+    if (const size_t key = pictureKey(); !m_turned || m_turnedOf != key) {
+        m_turned = pictureCopy();
+        m_turned->turnInk(true);
+        m_turnedOf = key;
+    }
+    copyPictureTo(*m_turned);
+    return *m_turned;
+}
+
 void InsertedObject::copyPictureTo(InsertedObject& copy) const
 {
     copy.position = position;

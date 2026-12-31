@@ -169,7 +169,7 @@ private:
         check(tools == QList<ToolType>{ToolType::Marker}, "only the view in use");
         auto* listener = new QObject;
         int heard = 0;
-        app.follow(&View::straightLineModeChanged, listener, [&heard](bool) { ++heard; });
+        app.follow(&View::shapeKindChanged, listener, [&heard] { ++heard; });
         first.setStraightLineMode(true);
         app.setView(&second);
         app.setView(&second);
@@ -264,7 +264,7 @@ private:
         const int color = window.view->toolChoice()->colorIndex(Kit::Pen);
         window.type(Qt::Key_C);
         check(window.view->toolChoice()->colorIndex(Kit::Pen) == (color + 1) % 3
-                  && window.view->penColor() == window.view->toolChoice()->color(Kit::Pen), "the next color");
+                  && window.view->penColor() == window.view->toolChoice()->seen(Kit::Pen, window.view->look().dark), "the next color");
         window.type(Qt::Key_PageDown);
         window.type(Qt::Key_PageDown);
         window.type(Qt::Key_PageUp);

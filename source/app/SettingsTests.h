@@ -239,7 +239,7 @@ private:
         check(!Settings::get(Option::pdfDarkMode) && Settings::get(Option::skipImageMasking), "PDF colors");
         check(Settings::get(Option::wheelScrollSpeed) == 65 && !Settings::get(Option::panOutsidePages), "scrolling");
         check(!Settings::get(Option::scrollBarPinned, true), "scroll bars");
-        const Settings::Paper paper = Settings::paper(true);
+        const Settings::Paper paper = Settings::paper();
         check(paper.size == QSizeF(794, 1123) && paper.type == int(Page::BackgroundType::Lines)
                   && paper.color == QColor(0xff, 0xff, 0xf0) && paper.gridColor == QColor(0xc0, 0xc0, 0xff)
                   && paper.gridSpacing == 24 && paper.lineSpacing == 40, "paper, whatever the theme");
@@ -261,8 +261,14 @@ private:
         const SettingsFile file;
         check(Option::paperType.fallback == int(Page::BackgroundType::Grid), "grid paper");
         check(Option::touchGestureMode.fallback == int(TouchGestureMode::Full), "full touch gestures");
-        check(Settings::paper(true).color != Settings::paper(false).color, "paper follows the theme");
-        check(!Settings::has(Option::pageWidth) && Settings::paper(false).size == QSizeF(816, 1056), "letter");
+        check(Settings::paper().color == QColor(Qt::white), "light paper");
+        Settings::set(Option::paperColor, QStringLiteral("#2b2b2b"));
+        check(Settings::paper().color == QColor(0x2b, 0x2b, 0x2b), "dark paper that somebody chose");
+        Settings::set(Option::paperGridColor, QStringLiteral("#404040"));
+        check(Settings::paper().color == QColor(Qt::white), "dark paper that nobody chose");
+        Settings::remove(Option::paperColor);
+        Settings::remove(Option::paperGridColor);
+        check(!Settings::has(Option::pageWidth) && Settings::paper().size == QSizeF(816, 1056), "letter");
         check(Settings::get(Option::scrollBarPinned, true) && !Settings::get(Option::scrollBarPinned, false),
               "a default that depends on the device");
     }
@@ -425,7 +431,7 @@ private:
                   && choice.color(Kit::Pen).alpha() == 255, "see-through marker and highlighter");
         check(choice.width(Kit::WholeEraser).width == 15 && tools().eraserMode() == EraserMode::Normal, "eraser");
         check(tools().highlightOnRelease() && tools().highlightStyle() == HighlightStyle::Cover, "highlighter");
-        check(!file.content().contains("color"), "nothing stored that nobody chose");
+        check(!file.content().replace("colorsFor", "").contains("color"), "nothing stored that nobody chose");
     }
 
     static void oldHighlighter()
@@ -535,15 +541,17 @@ private:
         left.toolChoice()->pickColor(Kit::Pen, 0);
         right.toolChoice()->pickColor(Kit::Pen, 1);
         right.toolChoice()->pickWidth(Kit::Marker, 2);
-        check(left.penColor() == tools().colors(Kit::Pen)[0] && right.penColor() == tools().colors(Kit::Pen)[1],
-              "each writes with its own");
+        // The page is light, whatever the app is
+        const auto seen = [](int pen) { return tools().seen(Kit::Pen, tools().colors(Kit::Pen)[pen], false); };
+        check(left.penColor() == seen(0) && right.penColor() == seen(1) && seen(0) != seen(1), "each writes with its own");
         check(left.markerThickness() == 8 && right.markerThickness() == 32, "marker too");
 
         tools().setColor(Kit::Pen, 0, QColor(9, 9, 9));
-        check(left.penColor() == QColor(9, 9, 9) && right.penColor() == tools().colors(Kit::Pen)[1],
+        const QColor nine = tools().seen(Kit::Pen, QColor(9, 9, 9), false), eight = tools().seen(Kit::Pen, QColor(8, 8, 8), false);
+        check(left.penColor() == nine && right.penColor() == seen(1),
               "a color changed in one is right in both");
         tools().setColor(Kit::Pen, 1, QColor(8, 8, 8));
-        check(left.penColor() == QColor(9, 9, 9) && right.penColor() == QColor(8, 8, 8), "and the other way");
+        check(left.penColor() == nine && right.penColor() == eight, "and the other way");
         tools().setWidth(Kit::Pen, 0, {7, 2});
         check(left.penThickness() == 7 && right.penThickness() == 7 && right.penMinStrokeWidth() == 2, "widths");
         check(left.currentTool() == ToolType::Pen && right.currentTool() == ToolType::Marker, "tools stay");

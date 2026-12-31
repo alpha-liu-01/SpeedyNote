@@ -1,4 +1,5 @@
 #include "TextBoxObject.h"
+#include "../core/DarkPaper.h"
 #include "../core/UnknownFields.h"
 #include "../core/DarkModeUtils.h"
 
@@ -911,6 +912,13 @@ std::unique_ptr<InsertedObject> TextBoxObject::exportCopy(bool darken) const
                                         DarkModeUtils::lightenColorForExport);
     }
     return copy;
+}
+
+void TextBoxObject::turnInk(bool shown)
+{
+    fontColor = DarkPaper::turned(fontColor);
+    backgroundColor = shown ? DarkPaper::ground(backgroundColor) : DarkPaper::turned(backgroundColor);
+    styled = styled.recolored(DarkPaper::turned, shown ? DarkPaper::ink : DarkPaper::turned);
 }
 
 void TextBoxObject::prepareLayout() const

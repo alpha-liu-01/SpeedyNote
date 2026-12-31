@@ -120,6 +120,8 @@ public:
     size_t pictureKey() const override;
     QRectF pictureBounds() const override;
     std::unique_ptr<InsertedObject> pictureCopy() const override;
+    bool hasInk() const override { return true; }
+    void turnInk(bool shown = false) override;
     std::unique_ptr<InsertedObject> exportCopy(bool darken) const override;
     void prepareLayout() const override;
     QJsonObject toJson() const override;

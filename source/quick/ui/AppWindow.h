@@ -280,6 +280,8 @@ public:
     /// By name, as shortcuts do (Actions).
     Q_INVOKABLE void run(const QString& action);
     Q_INVOKABLE void recolorSelection(const QColor& color);
+    /// Of the one shape that is selected
+    Q_INVOKABLE void setShapeWidth(qreal width);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void focusCanvas();
     Q_INVOKABLE void goToPage(int number);
@@ -459,6 +461,11 @@ private:
     void keepPositions();
     void saveNow();
     void updateSelection();
+    // Writing with a finger: offered once where no pen has ever been seen, and over when one comes
+    bool mayOfferFinger() const;
+    void fingerScribbles();
+    void penArrived();
+    bool m_fingerStays = false;
     void updateShown();
     void provideActions();
 

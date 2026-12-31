@@ -1434,7 +1434,8 @@ private:
             do {
                 pump(40);
             } while (t.elapsed() < 5000
-                     && (!view->m_loader->idle() || gpu.pendingLayers() > 0 || gpu.isMeshing()));
+                     && (!view->m_loader->idle() || gpu.pendingLayers() > 0 || gpu.isMeshing()
+                         || (view->isMap() && !(view->m_map && view->m_map->m_wanted.isEmpty()))));
             pump(40);
         };
         // Tiles in view, and those of them whose stroke is on the screen
@@ -1461,20 +1462,46 @@ private:
         settle();
         const QPointF centre = QRectF(view->rect()).center();
         const qreal floor = std::max(view->width(), view->height()) / (5.0 * tile);
-        for (int i = 0; i < 60; ++i) {
-            view->updateZoomGesture(0.93, centre);
-            pump(8);
-        }
-        check(least >= floor * 0.999, "a pinch stops at five tiles across, also while it goes on");
+        int shown = 0, bare = 0, past = 0;
+        const auto pinch = [&](qreal to, int steps) {
+            const qreal each = std::pow(to / view->zoomLevel(), 1.0 / steps);
+            for (int i = 0; i < steps; ++i) {
+                view->updateZoomGesture(each, centre);
+                pump(8);
+                if (least < floor && least > 0.75 * floor) {  // there, all in view is in memory
+                    ++past;
+                    const QSizeF size = QSizeF(view->size()) / least;
+                    const QImage frame = surfaceFrame(*view);
+                    const QRectF seen(view->m_lastView.center() - QPointF(size.width(), size.height()) / 2.0, size);
+                    bool all = true;
+                    for (int y = int(std::ceil(seen.top() / tile)); (y + 1) * tile < seen.bottom(); ++y) {
+                        for (int x = int(std::ceil(seen.left() / tile)); (x + 1) * tile < seen.right(); ++x) {
+                            const QPointF at = (QPointF(x + 0.5, y + 0.5) * tile - seen.topLeft()) * least * view->devicePixelRatioF();
+                            all &= frame.pixelColor(at.toPoint()).lightness() < 110;
+                        }
+                    }
+                    bare += all ? 0 : 1;
+                }
+            }
+        };
+        pinch(floor * 0.7, 60);
+        printf("       %d of %d frames past the edge without some ink\n", bare, past);
+        check(least < 0.75 * floor && past > 2 && bare == 0, "a pinch goes on past five tiles across, and all ink stays");
         const QRectF seen = view->m_lastView;
         view->endZoomGesture();
         settle();
-        check(std::abs(view->zoomLevel() - floor) < 1e-6
-                  && (view->visibleRect().center() - seen.center()).manhattanLength() < 2.0,
+        check((view->visibleRect().center() - seen.center()).manhattanLength() < 2.0,
               "and nothing jumps when it ends");
-        int shown = 0;
+        pinch(0.001, 40);
+        view->endZoomGesture();
+        settle();
         const int first = inView(&shown);
-        check(first <= 36 && shown == first, "no more than 36 tiles are in view, all of them drawn");
+        check(std::abs(view->zoomLevel() - view->minZoom()) < 1e-6 && first > 400 && shown == first,
+              "until all 400 are in view, all of them drawn");
+        check(doc->tileCount() <= ContentResidency::kMostTiles + 3, "without having them in memory");
+        view->setZoomLevel(floor * 1.001);
+        view->setPanOffset(QPointF(8.2, 8.3) * tile);
+        settle();
 
         // One long pan, without the pause in which distant tiles used to be let go
         int most = 0, blank = 0;
@@ -1502,23 +1529,25 @@ private:
         settle();
         check(doc->tileCount() <= 36, "zoomed in again, few tiles stay loaded");
 
-        // A larger window doesn't show more tiles
+        // As far out as there is something
         view->setZoomLevel(0.01);
-        window.resize({1300, 700});
+        window.resize({1300, 800});  // higher: it needs less room, and zooms in a little
+        QElapsedTimer drawing;
+        drawing.start();
         settle();
-        check(std::abs(view->zoomLevel() - view->width() / (5.0 * tile)) < 1e-6
-                  && inView(&shown) <= 36,
-              "a larger window zooms in");
+        const int wide = inView(&shown);
+        printf("       %d of %d drawn, zoom %.4f of %.4f, %d wanted, in %lld ms\n", shown, wide, view->zoomLevel(), view->minZoom(),
+               int(view->m_map->m_wanted.size()), static_cast<long long>(drawing.elapsed()));
+        check(std::abs(view->zoomLevel() - view->minZoom()) < 1e-6 && shown == wide, "also in a larger window");
 
         // The CPU canvas, with a picture per tile, stays at two across
         view->m_surface->onFrame = draw;
         view->m_surface->onFailed(QStringLiteral("a test"));
         pump(300);
-        check(!view->m_surface && std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
+        check(!view->m_surface && view->isMap() && std::abs(view->nearZoom() - view->width() / (2.0 * tile)) < 1e-6,
               "after a GPU failure the CPU's limit holds");
-        view->setZoomLevel(0.01);
-        check(std::abs(view->zoomLevel() - view->width() / (2.0 * tile)) < 1e-6,
-              "which is two tiles across");
+        view->setZoomLevel(view->nearZoom());
+        check(!view->isMap(), "which is two tiles across");
     }
 
     /// A canvas that only notes when it is asked to do something.

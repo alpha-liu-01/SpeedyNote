@@ -142,7 +142,7 @@ void PagePictures::next()
         const qreal corner = qBound(0, part.value(3).toInt(), 500) * pixels.width() / 1000.0;
         ++m_running;
         ++m_drawn;
-        m_threads.start([this, wanted, corner, left = m_left, picture = PagePicture::of(*m_document, index, pixels, m_look)] {
+        m_threads.start([this, wanted, corner, left = m_left, picture = PagePicture::of(*m_document, index, pixels, m_look)]() mutable {
             const QImage image = rounded(picture.draw(*left), corner);
             QMetaObject::invokeMethod(this, [this, wanted, image] {
                 --m_running;

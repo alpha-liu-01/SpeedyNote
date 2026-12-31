@@ -295,9 +295,9 @@ private:
         // As in the app: what the user picks shows at once
         f.view->followTools();
         f.view->setCurrentTool(ToolType::Pen);
-        const QColor picked = f.view->toolChoice()->color(Kit::Pen);
+        const QColor picked = f.view->toolChoice()->seen(Kit::Pen, f.view->look().dark);
         f.view->toolChoice()->nextColor(Kit::Pen);
-        check(middle() == f.view->toolChoice()->color(Kit::Pen) && middle() != picked, "another colour");
+        check(middle() == f.view->toolChoice()->seen(Kit::Pen, f.view->look().dark) && middle() != picked, "another colour");
         return true;
     }
 

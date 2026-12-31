@@ -1009,6 +1009,7 @@ message(STATUS "User interface: ${SN_QUICK}")
 # Core document architecture
 set(CORE_SOURCES
     source/core/Page.cpp
+    source/strokes/Shape.cpp
     source/strokes/StrokeOutline.cpp
     source/core/PageBackground.cpp
     source/core/AutoSave.cpp
@@ -1055,6 +1056,7 @@ set(CORE_SOURCES
     source/viewport/CanvasChoice.cpp
     source/viewport/OverlayCaches.cpp
     source/viewport/ContentResidency.cpp
+    source/viewport/CanvasMap.cpp
     source/viewport/ContentLoader.cpp
     source/viewport/ObjectLocator.cpp
     source/viewport/tools/StrokeTiles.cpp
@@ -1079,6 +1081,7 @@ set(CORE_SOURCES
     source/core/MarkdownNote.cpp
     source/core/ShortcutManager.cpp
     source/core/DarkModeUtils.cpp
+    source/core/DarkPaper.cpp
 )
 
 # What the app keeps and offers, whatever it looks like

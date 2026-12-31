@@ -2942,6 +2942,7 @@ Page* Document::getOrCreateTile(int tx, int ty)
     
     giveStateBack(tileKey(coord), *tile);
     auto [insertIt, inserted] = m_tiles.emplace(coord, std::move(tile));
+    ++m_tileSetVersion;
     ++m_tileLoadVersion;
 
     // Mark new tile as dirty (needs saving)
@@ -3007,6 +3008,7 @@ void Document::removeTileIfEmpty(int tx, int ty)
             m_tiles.erase(it);
             m_dirtyTiles.erase(coord);
             ++m_tileLoadVersion;
+            ++m_tileSetVersion;
             noteTileChanged(coord);
             return;
         }
@@ -3014,6 +3016,7 @@ void Document::removeTileIfEmpty(int tx, int ty)
         keepState(tileKey(coord), *tile);
         m_tiles.erase(it);
         ++m_tileLoadVersion;
+        ++m_tileSetVersion;
         m_reachToUpdate.erase(coord);
         m_reachSeen.insert(coord);
         m_reach.set(coord, {});
@@ -3059,11 +3062,39 @@ void Document::updateReach() const
                     std::max(span.right, listed.right), std::max(span.bottom, listed.bottom)};
         }
         m_reachSeen.insert(coord);
-        if (m_reach.set(coord, span) && m_reachKnown) {
-            m_listChanged = true;
+        if (m_reach.set(coord, span)) {
+            ++m_tileSetVersion;
+            m_listChanged |= m_reachKnown;
         }
     }
     m_reachToUpdate.clear();
+}
+
+TileReach::Span Document::tileReach(TileCoord coord) const
+{
+    updateReach();
+    return m_reach.at(coord);
+}
+
+QRectF Document::tilesRect() const
+{
+    updateReach();
+    if (m_tilesRectVersion != m_tileSetVersion) {
+        m_tilesRectVersion = m_tileSetVersion;
+        int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
+        const auto add = [&](TileCoord c, const TileReach::Span& s) {
+            left = std::min(left, c.first - s.left);
+            top = std::min(top, c.second - s.top);
+            right = std::max(right, c.first + s.right + 1);
+            bottom = std::max(bottom, c.second + s.bottom + 1);
+        };
+        for (const TileCoord& coord : allKnownTileCoords()) {
+            add(coord, tileReach(coord));
+        }
+        const qreal size = EDGELESS_TILE_SIZE;
+        m_tilesRect = right < left ? QRectF() : QRectF(QPointF(left * size, top * size), QPointF(right * size, bottom * size));
+    }
+    return m_tilesRect;
 }
 
 QVector<Document::TileCoord> Document::tilesReachingInto(const QRectF& docRect) const
@@ -3446,6 +3477,8 @@ QJsonObject Document::toJson() const
         obj["pdf_invert_dark"] = (pdfInvertDarkOverride == 1);
     if (pdfInvertIncludeImagesOverride >= 0)
         obj["pdf_invert_include_images"] = (pdfInvertIncludeImagesOverride == 1);
+    if (asOnPaper)
+        obj["as_on_paper"] = true;
     if (rightToLeft)
         obj["right_to_left"] = true;
     NotebookFile::setMarks(obj, marks);
@@ -3535,6 +3568,7 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
         ? (obj["pdf_invert_dark"].toBool() ? 1 : 0) : -1;
     doc->pdfInvertIncludeImagesOverride = obj.contains("pdf_invert_include_images")
         ? (obj["pdf_invert_include_images"].toBool() ? 1 : 0) : -1;
+    doc->asOnPaper = obj["as_on_paper"].toBool(false);
     doc->rightToLeft = obj["right_to_left"].toBool(false);
     doc->marks = NotebookFile::marksOf(obj);
     
@@ -3543,7 +3577,7 @@ std::unique_ptr<Document> Document::fromJson(const QJsonObject& obj)
     static constexpr const char* kFields[] = {
         "format", "draft", "id", "name", "author", "created", "mode", "pdfs", "default_background",
         "ocr_language", "ocr_snap_to_background", "ocr_auto_recognize", "ocr_show_text",
-        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "right_to_left", "marks", "layers",
+        "ocr_cjk_grid_mode", "pdf_invert_dark", "pdf_invert_include_images", "as_on_paper", "right_to_left", "marks", "layers",
         "tile_size",
         "old_layer_order", "reach_margin",
         // Added by mainFile()
@@ -4529,6 +4563,7 @@ void Document::readLists(const QJsonObject& json)
                 continue;
             }
             m_tileIndex.insert(coord);
+            ++m_tileSetVersion;
             if (m_reachKnown) {
                 m_reach.set(coord, TileReach::Span::fromJson(entry.value(QStringLiteral("reach")).toArray()));
             }
@@ -4900,6 +4935,7 @@ void Document::takeInUnlistedFiles()
             // once was dropped from the list, but its file stayed.
             if (m_tileIndex.insert(coord).second) {
                 m_listChanged = true;
+                ++m_tileSetVersion;
                 m_reachKnown = false;  // of this one
                 qInfo() << "Recovered tile" << file << "of" << m_bundlePath;
             }
@@ -5661,7 +5697,7 @@ void Document::materializeOcrTextObjects(Page* page) const
         if (suppressed) continue;
 
         QColor color = OcrTextObject::dominantStrokeColor(page, block.sourceStrokeIds);
-        auto obj = OcrTextObject::createFromBlock(block, color, m_ocrDarkMode);
+        auto obj = OcrTextObject::createFromBlock(block, color, isInkForDark(*page));
         obj->visible = m_ocrTextVisible;
         obj->showConfidence = m_ocrShowConfidence;
         obj->layerAffinity = OcrTextObject::resolveLayerAffinity(page, block.sourceStrokeIds);
