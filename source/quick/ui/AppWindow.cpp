@@ -284,6 +284,8 @@ AppWindow::AppWindow(QObject* parent)
     connect(m_words, &QuickWords::lookChanged, this, &AppWindow::changed);  // steps to undo are its own
     connect(m_words, &QuickWords::onChanged, this, &AppWindow::updateSelection);
     m_sidebar = Settings::get(Option::sidebarOpen);
+    Settings::instance().onChange(Option::restoreTabs, this, [this] { keepLayout(); });
+    Settings::instance().onChange(Option::restoreLayout, this, [this] { keepLayout(); });
 
     m_newPlace = NotesFolders::main();
     m_documents->setNewPlace([this] { return m_newPlace; });
@@ -449,6 +451,13 @@ bool AppWindow::start()
     m_form->follow(content);
     m_shelf->readDeleted();
     PlatformServices::instance().windowShown(frame);
+#ifdef Q_OS_ANDROID
+    const auto applyOrientation = [] {
+        PlatformServices::instance().setScreenOrientation(Settings::get(Option::screenOrientation));
+    };
+    Settings::instance().onChange(Option::screenOrientation, this, applyOrientation);
+    applyOrientation();
+#endif
     if (content != frame) {
         PlatformServices::instance().windowShown(content);
     }
@@ -462,7 +471,12 @@ bool AppWindow::start()
     connect(m_form, &FormFactor::changed, this, &AppWindow::colorTitleBar);
     connect(this, &AppWindow::pageChanged, this, &AppWindow::colorTitleBar);
     connect(this, &AppWindow::coverChanged, this, &AppWindow::colorTitleBar);
+    connect(this, &AppWindow::tabsHiddenChanged, this, &AppWindow::colorTitleBar);
     m_window->show();
+    connect(frame, &QWindow::windowStateChanged, this, [this] {
+        emit fullScreenChanged();
+        keepLayout();
+    });
     Actions::instance().setApp(m_app);
     Actions::instance().setKeyWindow(content);
     updateKeys();
@@ -509,7 +523,7 @@ QQuickItem* AppWindow::root() const { return m_root; }
 /// As what is below it, so that both are one
 void AppWindow::colorTitleBar()
 {
-    const bool tabs = m_atNotebook && m_cover.isEmpty();
+    const bool tabs = m_atNotebook && m_cover.isEmpty() && !m_tabsHidden;
     const QColor color = !tabs ? m_theme->page() : m_form->layout() == QLatin1String("tray") ? m_theme->bar() : m_theme->around();
     PlatformServices::instance().colorTitleBar(m_window->frame(), color, m_theme->text());
 }
@@ -651,7 +665,7 @@ void AppWindow::setTrayFolds(bool on) { Settings::set(Option::trayFolds, on); }
 
 bool AppWindow::canFillScreen()
 {
-#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+#if defined(Q_OS_IOS)
     return false;  // it always does
 #else
     return true;
@@ -659,6 +673,16 @@ bool AppWindow::canFillScreen()
 }
 
 bool AppWindow::fillsScreen() const { return m_window->frame()->windowStates() & Qt::WindowFullScreen; }
+
+void AppWindow::setTabsHidden(bool hidden)
+{
+    if (m_tabsHidden != hidden) {
+        m_tabsHidden = hidden;
+        emit tabsHiddenChanged();
+        place();  // the lower pane can have a tab row too
+        keepLayout();
+    }
+}
 
 void AppWindow::setSidebarOpen(bool open)
 {
@@ -1135,6 +1159,23 @@ void AppWindow::openFile(const QString& given, bool temporary)
 
 // ----- What was open the last time -----
 
+void AppWindow::keepLayout()
+{
+    if (m_quitting) {
+        return;
+    }
+    const Settings::Together together;
+    if (!Settings::get(Option::restoreTabs) || !Settings::get(Option::restoreLayout)) {
+        Settings::remove(Option::lastTabsHidden);
+        Settings::remove(Option::lastFullScreen);
+        return;
+    }
+    Settings::set(Option::lastTabsHidden, m_tabsHidden);
+    if (canFillScreen() && !(m_window->frame()->windowStates() & Qt::WindowMinimized)) {
+        Settings::set(Option::lastFullScreen, fillsScreen());
+    }
+}
+
 void AppWindow::keepSession()
 {
     if (m_quitting) {
@@ -1196,6 +1237,16 @@ void AppWindow::restoreTabs()
     const int active = Settings::get(Option::lastActiveTab);
     const bool atNotebook = Settings::get(Option::lastWasOpen);
     const bool crashed = Settings::get(Option::openingTabs);
+    if (!crashed && Settings::get(Option::restoreLayout)) {
+        // Applying either setting can emit a signal which saves both. Read the pair first.
+        const bool hidden = Settings::get(Option::lastTabsHidden);
+        const bool full = Settings::get(Option::lastFullScreen);
+        setTabsHidden(hidden);
+        if (canFillScreen() && full) {
+            QWindow* frame = m_window->frame();
+            frame->setWindowStates(frame->windowStates() | Qt::WindowFullScreen);
+        }
+    }
     QHash<QString, QString> names;
     for (const NotebookInfo& book : NotebookLibrary::instance()->recentNotebooks()) {
         names.insert(book.bundlePath, book.displayName());

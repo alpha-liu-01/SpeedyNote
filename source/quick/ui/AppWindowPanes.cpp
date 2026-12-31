@@ -135,12 +135,13 @@ void AppWindow::place()
     m_room = room;
     const bool beside = room.width() >= 2 * kLeastWide + kGap;
     // With room for a second row of tabs, whether there is one or not: or it would come and go with the split
+    const bool tabbed = !m_tabsHidden && m_form->layout() == QLatin1String("tray");
     const bool below = room.height() >= 2 * kLeastHigh + kGap + kTabRow;
     const bool two = on(1) > 0;
     const bool stacked = m_stacked ? below || !beside : !beside;
     const bool split = two && (stacked ? below : beside);
     const int used = side();
-    const qreal between = split && stacked && m_form->layout() == QLatin1String("tray") ? kTabRow : 0.0;
+    const qreal between = split && stacked && tabbed ? kTabRow : 0.0;
     // The name that the second one has there
     m_coveredBelow = m_form->layout() != QLatin1String("tray") ? kSign : 0.0;
     QRectF areas[2];
@@ -201,7 +202,7 @@ void AppWindow::fitPages()
             continue;
         }
         DocumentViewport& view = open.canvas->viewport();
-        if (view.pageFit() != PageFit::None || view.flowAxis() != Qt::Vertical) {
+        if (view.zoomLocked() || view.pageFit() != PageFit::None || view.flowAxis() != Qt::Vertical) {
             continue;
         }
         // The first page stays right below what lies over the top
@@ -487,10 +488,13 @@ void AppWindow::openTwice(int index)
         }
         const DocumentViewport& from = first->viewport();
         DocumentViewport& to = second->viewport();
+        to.setZoomLocked(false);
         to.setPageFit(from.pageFit());
         if (from.pageFit() == PageFit::None) {
             to.setZoomLevel(from.zoomLevel());
         }
+        to.setZoomLocked(from.zoomLocked());
+        to.setCenterLocked(from.centerLocked());
         const auto middle = [](const DocumentViewport& view) { return QPointF(view.width(), view.height()) / 2.0 / view.zoomLevel(); };
         QPointF pan = from.panOffset() + middle(from) - middle(to);
         if (!from.document()->isEdgeless()) {
@@ -505,10 +509,11 @@ void AppWindow::openTwice(int index)
 
 void AppWindow::dropAt(int index, const QString& edge)
 {
-    if (index < 0 || index >= int(m_open.size())) {
+    const bool stacked = edge == QLatin1String("top") || edge == QLatin1String("bottom");
+    if (index < 0 || index >= int(m_open.size()) || !fits(stacked)
+        || (!stacked && edge != QLatin1String("left") && edge != QLatin1String("right"))) {
         return;
     }
-    const bool stacked = edge == QLatin1String("top") || edge == QLatin1String("bottom");
     const bool first = edge == QLatin1String("left") || edge == QLatin1String("top");
     m_stacked = stacked;
     if (tabsOf(1).isEmpty()) {
@@ -516,6 +521,9 @@ void AppWindow::dropAt(int index, const QString& edge)
         const bool alone = m_open.size() == 1;
         if (alone) {
             openTwice(index);
+            if (first) {
+                setSide(0);  // the drop preview showed this side as the one in use
+            }
         }
         if (first && !alone) {
             // All others go to the second one

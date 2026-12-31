@@ -80,7 +80,8 @@ class AppWindow final : public QObject
     Q_PROPERTY(QString panel READ panel WRITE setPanel NOTIFY panelChanged)
     /// The window can cover the whole screen, and does
     Q_PROPERTY(bool canFillScreen READ canFillScreen CONSTANT)
-    Q_PROPERTY(bool fillsScreen READ fillsScreen NOTIFY panelChanged)
+    Q_PROPERTY(bool fillsScreen READ fillsScreen NOTIFY fullScreenChanged)
+    Q_PROPERTY(bool tabsHidden READ tabsHidden WRITE setTabsHidden NOTIFY tabsHiddenChanged)
     /// The screen goes dark soon here, if nobody prevents it
     Q_PROPERTY(bool canKeepAwake READ canKeepAwake CONSTANT)
     /// Pages of the notebook, beside it
@@ -182,6 +183,8 @@ public:
     /// Something was held long enough: felt under the finger, where a device can do that
     Q_INVOKABLE void tick();
     bool fillsScreen() const;
+    bool tabsHidden() const { return m_tabsHidden; }
+    void setTabsHidden(bool hidden);
     bool isSidebarOpen() const { return m_sidebar; }
     void setSidebarOpen(bool open);
     /// So many pixels of the canvas are under the tray or the search, from its upper edge
@@ -342,6 +345,8 @@ signals:
     void pageChanged();
     void coverChanged();
     void panelChanged();
+    void fullScreenChanged();
+    void tabsHiddenChanged();
     void sidebarChanged();
     void coveredChanged();
     void trayChanged();
@@ -426,6 +431,7 @@ private:
     void finish(Document* notebook);
     void showNext();
     void keepSession();
+    void keepLayout();
 
     // ----- Panes -----
     QuickCards* cardsInUse() const;
@@ -545,6 +551,7 @@ private:
     QString m_part;
     QString m_panel;
     bool m_sidebar = false;
+    bool m_tabsHidden = false;
     bool m_layersOpen = false;
     qreal m_covered = 0.0;
     bool m_isAwake = false;     ///< The screen stays on

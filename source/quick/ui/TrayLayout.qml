@@ -9,7 +9,12 @@ Item {
     property var carrier
     readonly property bool sideLeft: Form.side === "left"
 
-    Tray { id: tray; topLimit: root.book.bar; leftLimit: root.book.leftLimit; rightLimit: root.book.rightLimit }
+    Tray {
+        id: tray
+        topLimit: root.book.bar
+        leftLimit: root.book.leftLimit
+        rightLimit: root.book.rightLimit + (App.tabsHidden ? reveal.width + 16 + Form.insetRight : 0)
+    }
     component Sign: PageSign {          // each side has its own, near the border if they are side by side
         readonly property rect on: pane.area
         readonly property bool atEdge: root.sideLeft ? on.x <= 0 : on.x + on.width >= root.room.width - 1
@@ -38,6 +43,14 @@ Item {
             sourceComponent: Contents { onWent: if (!Form.roomy) App.sidebar = false }
         }
     }
-    TabRow { width: parent.width; height: root.book.bar; carrier: root.carrier; border: root.room.x + App.panes[1].area.x }
+    TabRow { visible: !App.tabsHidden; width: parent.width; height: 50 + Form.insetTop; carrier: root.carrier; border: root.room.x + App.panes[1].area.x }
+    Surface {
+        id: reveal
+        visible: App.tabsHidden
+        x: parent.width - width - Math.max(root.book.rightLimit, Form.insetRight) - 8
+        y: Form.insetTop + 8
+        width: show.width; height: show.height; radius: Theme.trayRadius
+        IconButton { id: show; objectName: "showTabs"; size: Math.max(44, Theme.target); icon: "down"; says: qsTr("Show tab bar"); onClicked: App.tabsHidden = false }
+    }
     MoreMenu { x: parent.width - width - 10 - Form.insetRight - (root.sideLeft || !App.paged ? 0 : Theme.target); y: root.book.bar + 8; most: parent.height - y - 8 }
 }

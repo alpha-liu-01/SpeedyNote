@@ -102,6 +102,11 @@ public:
         QJniObject::callStaticMethod<void>(kActivity, "keepAwake", "(Z)V", jboolean(on));
     }
 
+    void setScreenOrientation(int mode) override
+    {
+        QJniObject::callStaticMethod<void>(kActivity, "setScreenOrientation", "(I)V", jint(mode));
+    }
+
     void tick() override { QJniObject::callStaticMethod<void>(kActivity, "tick", "()V"); }
 
     void makesRoomForKeyboard() override

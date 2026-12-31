@@ -1401,6 +1401,10 @@ if(ANDROID)
     # Generate AndroidManifest.xml with version from CMake, then point
     # the Android deploy tool at the configured copy.
     set(ANDROID_CONFIGURED_DIR "${CMAKE_CURRENT_BINARY_DIR}/android-configured")
+    # The native orientation call and its Activity entry point must ship together,
+    # even when rebuilding in a previously configured directory.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/android/app-resources/src/org/speedynote/app/SpeedyNoteActivity.java")
     file(COPY "${CMAKE_SOURCE_DIR}/android/app-resources/"
          DESTINATION "${ANDROID_CONFIGURED_DIR}/")
     configure_file(

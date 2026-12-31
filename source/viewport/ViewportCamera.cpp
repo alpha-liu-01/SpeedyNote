@@ -39,6 +39,36 @@ QSizeF ViewportCamera::viewportSize() const
 
 // ===== Zoom and pan =====
 
+void ViewportCamera::setCenterLocked(bool locked)
+{
+    m_centerLocked = locked;
+    if (locked && isPaged()) {
+        clampPan();
+    }
+}
+
+QPointF ViewportCamera::centeredPan(QPointF pan, qreal zoom) const
+{
+    const QSizeF view = viewportSize() / zoom;
+    const QPointF half(view.width() / 2.0, view.height() / 2.0);
+    // Pick the spread by the free axis alone. This also works when the view
+    // starts entirely beside a narrow page, or in the gap between two pages.
+    int at = group();
+    if (!isSingle()) {
+        ensureLayout();
+        at = qMax(0, lastGroupStartingBefore(alongFlow(pan + half) + m_pageGap / 2.0));
+    }
+    const QRectF pages = groupRect(at);
+    if (!pages.isEmpty()) {
+        if (m_layout.flow == PageLayout::Flow::Sideways) {
+            pan.setY(pages.center().y() - half.y());
+        } else {
+            pan.setX(pages.center().x() - half.x());
+        }
+    }
+    return pan;
+}
+
 bool ViewportCamera::zoomAt(qreal newZoom, QPointF viewportPt, qreal minZoom)
 {
     if (qFuzzyCompare(newZoom, m_zoom)) {
@@ -98,6 +128,9 @@ void ViewportCamera::clampPan()
 
     m_pan.setX(qBound(minX, m_pan.x(), maxX));
     m_pan.setY(qBound(minY, m_pan.y(), maxY));
+    if (m_centerLocked) {
+        m_pan = centeredPan(m_pan, m_zoom);
+    }
 }
 
 bool ViewportCamera::recenterAcross()
@@ -105,7 +138,7 @@ bool ViewportCamera::recenterAcross()
     if (!isPaged()) {
         return false;
     }
-    if (isSingle()) {
+    if (m_centerLocked || isSingle()) {
         const QPointF before = m_pan;
         clampPan();
         return m_pan != before;
@@ -358,6 +391,10 @@ QRectF ViewportCamera::restingPans(int group) const
     // on the screen. Sideways it ends at its side, from there on it is turned.
     const auto x = along(content.left(), content.width(), view.width(), 0.0);
     const auto y = along(content.top(), content.height(), view.height(), view.height() / 2.0);
+    if (m_centerLocked) {
+        // The turner can still slide to another group, even at high zoom.
+        return QRectF(content.center().x() - view.width() / 2.0, y.first, 0.0, y.second);
+    }
     return QRectF(x.first, y.first, x.second, y.second);
 }
 
@@ -937,7 +974,7 @@ ViewGesture ViewportCamera::beginGesture(ViewGesture::Type type, QPointF centerP
 }
 
 void ViewportCamera::updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, QPointF centerPoint,
-                                       qreal minZoom)
+                                       qreal minZoom) const
 {
     // Multiplicative for a smooth feel
     gesture.targetZoom *= scaleFactor;
@@ -949,12 +986,21 @@ void ViewportCamera::updateZoomGesture(ViewGesture& gesture, qreal scaleFactor, 
     // fingers right pans the view left.
     QPointF centroidDelta = centerPoint - gesture.initialCentroid;
     gesture.targetPan = gesture.startPan - centroidDelta / gesture.startZoom;
+    if (m_centerLocked && isPaged()) {
+        // Correct the *displayed* pan, including the off-centre zoom anchor.
+        // The snapshot and the live renderer then agree before fingers lift.
+        const QPointF shown = gesturePan(gesture);
+        gesture.targetPan += centeredPan(shown, gesture.targetZoom) - shown;
+    }
 }
 
-void ViewportCamera::updatePanGesture(ViewGesture& gesture, QPointF panDelta)
+void ViewportCamera::updatePanGesture(ViewGesture& gesture, QPointF panDelta) const
 {
     // Unclamped while the gesture runs; applyGesture() clamps.
     gesture.targetPan += panDelta;
+    if (m_centerLocked && isPaged()) {
+        gesture.targetPan = centeredPan(gesture.targetPan, gesture.targetZoom);
+    }
 }
 
 QRectF ViewportCamera::gestureFrameRect(const ViewGesture& gesture, QSizeF frameSize)
@@ -1056,12 +1102,21 @@ ScrollFractions ViewportCamera::scrollHandles() const
     f.horizontal = isSingle() ? 1.0 / groupCount()
                               : qBound(0.0, viewWidthInDocument() / content.width(), 1.0);
     f.vertical = qBound(0.0, viewHeightInDocument() / content.height(), 1.0);
+    if (m_centerLocked && isPaged() && !isSingle()) {
+        // The cross-axis bar has no travel. Keep both bars for page turns.
+        if (flowAxis() == Qt::Vertical) {
+            f.horizontal = 1.0;
+        } else {
+            f.vertical = 1.0;
+        }
+    }
     return f;
 }
 
 bool ViewportCamera::setHorizontalScrollFraction(qreal fraction)
 {
-    if (!m_document || m_document->pageCount() == 0) {
+    if (!m_document || m_document->pageCount() == 0
+        || (m_centerLocked && isPaged() && m_layout.flow == PageLayout::Flow::Down)) {
         return false;
     }
 
@@ -1095,7 +1150,8 @@ bool ViewportCamera::setHorizontalScrollFraction(qreal fraction)
 
 bool ViewportCamera::setVerticalScrollFraction(qreal fraction)
 {
-    if (!m_document || m_document->pageCount() == 0) {
+    if (!m_document || m_document->pageCount() == 0
+        || (m_centerLocked && isPaged() && m_layout.flow == PageLayout::Flow::Sideways)) {
         return false;
     }
 

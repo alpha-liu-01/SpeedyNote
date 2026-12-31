@@ -50,11 +50,13 @@ void Notebooks::usePaper(Document& notebook)
 
 bool Notebooks::notePosition(Document& notebook, DocumentViewport& view)
 {
+    notebook.lockedZoom = view.zoomLocked() ? view.zoomLevel() : 0.0;
     if (notebook.isEdgeless()) {
         return view.syncPositionToDocument();
     }
     notebook.pageLayout = view.pageLayout();
     notebook.pageFit = view.pageFit();
+    notebook.centerLocked = view.centerLocked();
     const int page = view.currentPageIndex();
     const bool moved = notebook.lastAccessedPage != page;
     notebook.lastAccessedPage = page;

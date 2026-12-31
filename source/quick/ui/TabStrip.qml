@@ -14,9 +14,17 @@ ListView {
     orientation: ListView.Horizontal
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    interactive: contentWidth > width
+    interactive: contentWidth > width && (!carrier || carrier.carried < 0)
     model: { App.tab; return App.tabsOf(side) }
-    currentIndex: { const mine = side < 0 ? App.tab : (App.tab, App.shownOn(side)); return model.findIndex(t => t.index === mine) }
+    currentIndex: {
+        // ListView keeps its current delegate alive even while it scrolls far out of view.
+        if (carrier && carrier.carried >= 0) {
+            const held = model.findIndex(t => t.index === carrier.carried)
+            if (held >= 0) return held
+        }
+        const mine = side < 0 ? App.tab : (App.tab, App.shownOn(side))
+        return model.findIndex(t => t.index === mine)
+    }
     highlightMoveDuration: Theme.calm
     Component.onCompleted: if (carrier) carrier.add(tabs)
     Component.onDestruction: if (carrier) carrier.remove(tabs)
@@ -60,11 +68,18 @@ ListView {
         }
         component Carried: DragHandler {
             target: null
-            onActiveChanged: if (tabs.carrier) { if (active) tab.moved = true; if (active) tabs.carrier.take(tab.number, tab.modelData.name, tab.mapToItem(null, centroid.position)); else tabs.carrier.drop() }
-            onCentroidChanged: if (active && tabs.carrier) tabs.carrier.over(tab.mapToItem(null, centroid.position))
+            grabPermissions: PointerHandler.CanTakeOverFromAnything
+            onActiveChanged: if (tabs.carrier) {
+                if (active) {
+                    tab.moved = true
+                    tabs.carrier.take(tab.number, tab.modelData.name, centroid.scenePosition)
+                } else tabs.carrier.drop()
+            }
+            onCanceled: if (tabs.carrier) tabs.carrier.cancel()
+            onCentroidChanged: if (active && tabs.carrier) tabs.carrier.over(centroid.scenePosition)
         }
-        Carried { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; dragThreshold: 8 }
-        Carried { acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus; xAxis.enabled: tab.lifted; dragThreshold: tab.lifted ? 6 : 14 }
+        Carried { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus; dragThreshold: 8 }
+        Carried { acceptedDevices: PointerDevice.TouchScreen; xAxis.enabled: tab.lifted || !tabs.interactive; dragThreshold: tab.lifted ? 6 : 14 }
         IconButton { id: shut; objectName: "close"; icon: "close"; says: qsTr("Close"); visible: tab.on || (tabs.side >= 0 && tab.seen); size: 44; tint: Theme.dim; anchors { right: parent.right; verticalCenter: parent.verticalCenter } onClicked: App.closeTab(tab.number) }
     }
 }

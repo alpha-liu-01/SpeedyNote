@@ -86,6 +86,8 @@ QVariant NotebookOptions::value(const QString& key) const
     if (key == QLatin1String("across")) return int(layout.across);
     if (key == QLatin1String("cover")) return layout.coverAlone;
     if (key == QLatin1String("fit")) return int(view.pageFit());
+    if (key == QLatin1String("zoomLocked")) return view.zoomLocked();
+    if (key == QLatin1String("centerLocked")) return view.centerLocked();
     return {};
 }
 
@@ -112,6 +114,14 @@ bool NotebookOptions::setLayout(const QString& key, const QVariant& value)
     } else if (key == QLatin1String("fit")) {
         view.setPageFit(PageFit(qBound(0, value.toInt(), int(PageFit::Page))));
         tell({"fit"});
+        return true;
+    } else if (key == QLatin1String("zoomLocked")) {
+        view.setZoomLocked(value.toBool());
+        tell({"zoomLocked", "fit"});
+        return true;
+    } else if (key == QLatin1String("centerLocked")) {
+        view.setCenterLocked(value.toBool());
+        tell({"centerLocked"});
         return true;
     } else if (key == QLatin1String("rightToLeft") && !m_app->isReadOnly()) {
         view.setRightToLeft(value.toBool());

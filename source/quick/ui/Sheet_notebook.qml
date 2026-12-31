@@ -15,7 +15,8 @@ Item {
     readonly property bool pdfs: Pdfs.any
     readonly property var groups: {
         const all = []
-        if (readOnly) return [{ name: "", rows: [{ kind: "say", name: qsTr("This notebook can only be read."), note: qsTr("What it looks like can't be changed here.") }] }]
+        if (!paged) all.push({ name: "", rows: [{ kind: "switch", key: "book/zoomLocked", name: qsTr("Lock zoom") }] })
+        if (readOnly) return all.concat([{ name: "", rows: [{ kind: "say", name: qsTr("This notebook can only be read."), note: qsTr("What it looks like can't be changed here.") }] }])
         const paper = [
             { kind: "paper", from: "book/" },
             { kind: "few", key: "book/type", name: qsTr("On it"), choices: [[0, qsTr("Nothing")], [4, qsTr("Lines")], [3, qsTr("Grid")]] },

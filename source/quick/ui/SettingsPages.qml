@@ -44,6 +44,10 @@ QtObject {
                 { kind: "go", key: "tray", name: qsTr("Tools in the tray"), words: "toolbar order hide" },
                 { kind: "switch", key: "text/onLines", name: qsTr("Text stands on the lines of the paper"), note: qsTr("It also moves from one to the next."), words: "snap grid align text box" },
                 { kind: "switch", key: "app/scrollBars", name: qsTr("Scroll bars are always there"), note: qsTr("Otherwise only while the page moves."), words: "scrollbar pin" }  ]
+                .concat(Qt.platform.os === "android" ? [
+                    { kind: "few", key: "ui/screenOrientation", name: qsTr("Screen orientation"),
+                      choices: [[0, qsTr("System")], [1, qsTr("Auto-rotate")], [2, qsTr("Lock current")]],
+                      words: "rotation portrait landscape" } ] : [])
                 .concat(App.canKeepAwake ? [ { kind: "switch", key: "ui/keepAwake", name: qsTr("The screen stays on"), note: qsTr("Until a notebook hasn't been touched for 5 minutes."), words: "awake sleep dark timeout" } ] : []) },
             { name: qsTr("PDFs"), rows: [
                 { kind: "switch", key: "display/pdfDarkMode", name: qsTr("Darken PDF pages in dark mode"), words: "invert" },
@@ -71,7 +75,8 @@ QtObject {
             { name: qsTr("Saving"), rows: [
                 { kind: "switch", key: "autosave/on", name: qsTr("Save automatically"), note: qsTr("Otherwise only when you do it, and closing a notebook asks.") } ] },
             { name: qsTr("Start"), rows: [
-                { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" } ] },
+                { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" },
+                { kind: "switch", key: "ui/restoreLayout", needs: "ui/restoreTabs", name: qsTr("Restore the last layout"), note: qsTr("Remember full screen and hidden tab bars along with open tabs and split panes."), words: "startup session restore layout fullscreen tabs" } ] },
             { name: qsTr("Storage"), rows: [
                 { kind: "storage", words: "space history cache size" },
                 { kind: "do", key: "clear", name: qsTr("Earlier versions"), note: qsTr("Kept on this device for a month."), label: qsTr("Clear"), words: "history" } ] } ].filter(g => g.rows.length > 0) },
