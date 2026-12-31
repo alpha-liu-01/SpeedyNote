@@ -93,8 +93,6 @@ public:
     /// The screen doesn't go dark by itself. Only where it does so soon.
     virtual bool canKeepAwake() const;
     virtual void keepAwake(bool on);
-    /// 0 follows the system, 1 rotates with the device, 2 locks the current orientation.
-    virtual void setScreenOrientation(int) {}
     /// A short tick under the finger: something was held long enough. Follows the system's setting.
     virtual void tick();
 

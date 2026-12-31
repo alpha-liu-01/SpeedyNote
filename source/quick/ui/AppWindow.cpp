@@ -451,13 +451,6 @@ bool AppWindow::start()
     m_form->follow(content);
     m_shelf->readDeleted();
     PlatformServices::instance().windowShown(frame);
-#ifdef Q_OS_ANDROID
-    const auto applyOrientation = [] {
-        PlatformServices::instance().setScreenOrientation(Settings::get(Option::screenOrientation));
-    };
-    Settings::instance().onChange(Option::screenOrientation, this, applyOrientation);
-    applyOrientation();
-#endif
     if (content != frame) {
         PlatformServices::instance().windowShown(content);
     }
