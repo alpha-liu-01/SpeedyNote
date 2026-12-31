@@ -16,12 +16,14 @@
 // unified interface for rendering, hit testing, and serialization.
 // ============================================================================
 
+#include "../core/NewId.h"
+
 #include <QString>
 #include <QPointF>
 #include <QSizeF>
 #include <QRectF>
 #include <QJsonObject>
-#include <QUuid>
+#include <QStringList>
 #include <QPainter>
 #include <memory>
 
@@ -42,6 +44,10 @@ public:
     bool visible = true;      ///< Whether object is rendered
     qreal rotation = 0.0;     ///< Rotation in degrees (for future use)
     
+    /// Moved here from another page or tile: as it is in the file of that one. Until it is
+    /// saved here, for noting what else was changed. See Page::FileContent.
+    QJsonObject cameAs;
+    
     /**
      * @brief Layer affinity - determines rendering order relative to stroke layers.
      * 
@@ -57,11 +63,19 @@ public:
     int layerAffinity = -1;
     
     /**
+     * @brief The layer the object belongs to, if the notebook doesn't have it.
+     *
+     * Files name the layer by its id (see Page::layerOf()). If a sync program
+     * delivers the page before the list of layers, the id has to be kept.
+     */
+    QString missingLayer;
+    
+    /**
      * @brief Default constructor.
      * Creates an object with a unique ID.
      */
     InsertedObject() {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
     
     /**
@@ -96,7 +110,8 @@ public:
      * @return JSON object containing object data.
      * 
      * Base implementation saves common properties.
-     * Subclasses should call base and add their specific data.
+     * Subclasses should call base and add their specific data, and name every
+     * field in knowsField().
      */
     virtual QJsonObject toJson() const;
     
@@ -108,6 +123,17 @@ public:
      * Subclasses should call base and load their specific data.
      */
     virtual void loadFromJson(const QJsonObject& obj);
+    
+    /**
+     * @brief Every file of the notebook this object uses, as in BundleAssets.
+     * 
+     * Whoever cleans up or copies goes by this. Includes what a newer version
+     * listed.
+     */
+    QStringList assets() const;
+    
+    /// Whether the size and the rotation can be changed by dragging handles.
+    virtual bool hasHandles() const { return true; }
     
     /**
      * @brief Check if a point is inside this object (for selection/hit testing).
@@ -191,6 +217,29 @@ public:
     /// (Except a loaded ImageObject: there, take its pixmap().)
     virtual std::unique_ptr<InsertedObject> pictureCopy() const = 0;
     
+    /**
+     * @brief The object as it belongs in an exported PDF, where render() draws it.
+     * @param darken The export makes light ink dark, for printing. Whatever is
+     *        light on dark has to become dark on light with it.
+     * @return nullptr if it has no place there: it only means something in the
+     *         app, or the exporter writes it in a way of its own.
+     */
+    virtual std::unique_ptr<InsertedObject> exportCopy(bool darken) const
+    {
+        Q_UNUSED(darken);
+        return pictureCopy();
+    }
+    
+    /// How it looks where ink is turned around (PaperLook::turned). Itself if there is nothing
+    /// to turn, like in a picture. Otherwise good until it changes.
+    const InsertedObject& shown(bool turned) const;
+    
+    /// Whether it has colours that turnInk() changes.
+    virtual bool hasInk() const { return false; }
+    /// All of its colours to those of the other kind of paper (DarkPaper::turned), for an
+    /// object that comes from a page with another PaperLook. @p shown: only for shown().
+    virtual void turnInk(bool shown = false) { Q_UNUSED(shown); }
+    
     /// Settle a size that follows from the content, as render() would.
     virtual void prepareLayout() const {}
     
@@ -212,7 +261,11 @@ public:
      * Note: Changing affinity requires updating the containing Page's affinity map.
      * Use Page::updateObjectAffinity() to properly re-group the object.
      */
-    void setLayerAffinity(int affinity) { layerAffinity = affinity; }
+    void setLayerAffinity(int affinity)
+    {
+        layerAffinity = affinity;
+        missingLayer.clear();
+    }
     
     /**
      * @brief Get the bounding rectangle of this object.
@@ -221,6 +274,11 @@ public:
     QRectF boundingRect() const {
         return QRectF(position, size);
     }
+    
+    /// The upright rectangle around @p rect after turning it around its centre.
+    static QRectF turned(const QRectF& rect, qreal degrees);
+    /// What the object covers, with its rotation.
+    QRectF coveredRect() const { return turned(boundingRect(), rotation); }
     
     /**
      * @brief Set position and size from a bounding rectangle.
@@ -252,22 +310,43 @@ public:
     /**
      * @brief Create an InsertedObject from JSON (factory method).
      * @param obj JSON object containing object data (must have "type" field).
-     * @return Unique pointer to the created object, or nullptr if type unknown.
+     * @return Unique pointer to the created object, or nullptr if there is no type.
      * 
      * This factory reads the "type" field and creates the appropriate subclass.
-     * New object types should be registered here.
+     * New object types should be registered here. For all others there is
+     * UnknownObject.
      */
     static std::unique_ptr<InsertedObject> fromJson(const QJsonObject& obj);
 
 protected:
+    /// Whether toJson() may write a field of this name. All others are kept as
+    /// they were read. Subclasses add theirs to the base's.
+    virtual bool knowsField(const QString& name) const;
+    
+    /// The files that follow from this object's own fields.
+    virtual QStringList ownAssets() const { return {}; }
+    
+    /// To write @p name again as it was read, though this class knows it.
+    void keepField(const QString& name, const QJsonValue& value) { m_unknown.insert(name, value); }
+    
+    /// What was read and not understood.
+    const QJsonObject& unknownFields() const { return m_unknown; }
+    
     /// render() of something with text, which an editor shows in its place.
     virtual void renderWithoutText(QPainter& painter, qreal zoom) const { render(painter, zoom); }
     
-    /// For pictureCopy(): the common fields, without the rotation.
+    
+    /// For pictureCopy(): the common fields.
     void copyPictureTo(InsertedObject& copy) const;
 
 private:
+    friend class FutureNotebookTests;
     Q_DISABLE_COPY_MOVE(InsertedObject)
+    void keepUnknown(const QJsonObject& obj);
     static quint64 nextInstance();
     const quint64 m_instance = nextInstance();
+    QJsonObject m_unknown;
+    QStringList m_otherAssets;   ///< Listed in the file, but not in ownAssets()
+    mutable std::unique_ptr<InsertedObject> m_turned;  ///< See shown()
+    mutable size_t m_turnedOf = 0;                     ///< The pictureKey() it was made of
 };

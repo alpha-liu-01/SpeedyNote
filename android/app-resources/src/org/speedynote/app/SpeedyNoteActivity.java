@@ -1,11 +1,22 @@
 package org.speedynote.app;
 
+import android.app.UiModeManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -16,13 +27,13 @@ import org.qtproject.qt.android.bindings.QtActivity;
  * 1. Handle Activity results from the PDF file picker (BUG-A003)
  * 2. Handle Activity results from the .snbx package importer (Phase 2)
  * 3. Enable high-rate stylus input via requestUnbufferedDispatch() (BUG-A004)
- * 4. Provide system dark mode detection for theme synchronization (BUG-A007)
+ * 4. Give the window its colour before Qt draws in it
  * 
  * This is necessary because:
  * - PDF picker: We need to process the file picker result while SAF permission is valid
  * - Package importer: Same SAF handling for .snbx files
  * - Stylus input: Android batches touch events at 60Hz by default; we want 240Hz
- * - Dark mode: Qt doesn't automatically detect Android's system theme setting
+ * - Colour: SpeedyNote may be light or dark whatever the system is, and has styles of its own
  */
 public class SpeedyNoteActivity extends QtActivity {
     private static final String TAG = "SpeedyNoteActivity";
@@ -56,8 +67,102 @@ public class SpeedyNoteActivity extends QtActivity {
     
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
+        setTheme(R.style.SpeedyNote);  // no longer the start screen
         super.onCreate(savedInstanceState);
         sInstance = this;
+        applyKeptColor();
+        if (savedInstanceState == null) {
+            keepGivenFile(getIntent());
+        }
+    }
+    
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        keepGivenFile(intent);
+    }
+    
+    // ===== Another density while running: display size in the settings, DeX, a window on another display =====
+    
+    private int mDensity = 0;
+    
+    /**
+     * Qt asks for the density when the display says that it has changed. The activity still has the
+     * old one then, and Qt would find the new one much later, in the middle of something else.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration now) {
+        if (now.densityDpi != mDensity) {
+            mDensity = now.densityDpi;
+            try {
+                final java.lang.reflect.Method update = Class.forName("org.qtproject.qt.android.QtDisplayManager")
+                    .getDeclaredMethod("updateScreenDensity", android.app.Activity.class);
+                update.setAccessible(true);
+                update.invoke(null, this);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                Log.w(TAG, "Qt can't be told about the density: " + e);
+            }
+        }
+        super.onConfigurationChanged(now);
+    }
+    
+    // ===== Files that other apps want to be opened here (PlatformServices::takeFiles) =====
+    
+    private static final java.util.ArrayDeque<Uri> sGiven = new java.util.ArrayDeque<>();
+    
+    private static void keepGivenFile(Intent intent) {
+        // Android repeats the intent when the app is opened again from the list of recent ones
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null
+            && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            synchronized (sGiven) {
+                sGiven.add(intent.getData());
+            }
+        }
+    }
+    
+    /**
+     * What was picked, though SpeedyNote was ended meanwhile (the system does so when it needs the
+     * memory) and nobody knows any more what it was for: then it is opened.
+     */
+    static void keepPicked(Uri uri) {
+        if (uri != null) {
+            synchronized (sGiven) {
+                sGiven.add(uri);
+            }
+        }
+    }
+    
+    public static boolean isGivenFile() {
+        synchronized (sGiven) {
+            return !sGiven.isEmpty();
+        }
+    }
+    
+    /**
+     * Copies the next one, as SpeedyNote may read it only for now: a PDF to where picked ones
+     * are, a notebook to a temporary place. Takes as long as that takes, so not on the UI thread.
+     * @return where it is, or an empty text if that failed
+     */
+    public static String takeGivenFile(String pdfFolder, String temporaryFolder) {
+        final SpeedyNoteActivity activity = sInstance;
+        final Uri uri;
+        synchronized (sGiven) {
+            uri = sGiven.poll();
+        }
+        if (activity == null || uri == null) {
+            return "";
+        }
+        try {
+            final String name = PdfFileHelper.nameOf(activity, uri);
+            final String type = activity.getContentResolver().getType(uri);
+            final boolean pdf = "application/pdf".equals(type) || (name != null && name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf"));
+            final String path = pdf ? PdfFileHelper.copyUriToLocal(activity, uri, pdfFolder)
+                                    : ImportHelper.copyUriToLocal(activity, uri, temporaryFolder);
+            return path == null ? "" : path;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "The file can't be read: " + e.getMessage());
+            return "";
+        }
     }
     
     @Override
@@ -68,23 +173,183 @@ public class SpeedyNoteActivity extends QtActivity {
         super.onDestroy();
     }
     
+    // ===== Colours (PlatformServices::setWindowColor and accent) =====
+    
+    private static final String LOOK = "look";
+    
+    private static boolean isNight(Context context) {
+        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+    }
+    
     /**
-     * Check if the system is in dark mode.
-     * Called from C++ via JNI to sync Qt's palette with Android's system theme.
-     * 
-     * @return true if dark mode is enabled, false otherwise
+     * The colour of the window as it was the last time. Not if the system has changed between
+     * light and dark since: then the colour in the resources is the better guess.
      */
-    public static boolean isDarkMode() {
-        if (sInstance == null) {
-            Log.w(TAG, "isDarkMode: Activity not available, defaulting to light mode");
-            return false;
+    private void applyKeptColor() {
+        final SharedPreferences kept = getSharedPreferences(LOOK, MODE_PRIVATE);
+        if (kept.contains("color") && (!kept.getBoolean("follows", true) || kept.getBoolean("night", false) == isNight(this))) {
+            getWindow().setBackgroundDrawable(new ColorDrawable(kept.getInt("color", 0)));
+        }
+    }
+    
+    /** What is seen of the window where Qt hasn't drawn yet, now and at the next start. */
+    public static void setWindowColor(int color, boolean dark, boolean follows) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            activity.getWindow().setBackgroundDrawable(new ColorDrawable(color));
+            activity.mDark = dark;
+            activity.applyBars();
+            activity.getSharedPreferences(LOOK, MODE_PRIVATE).edit()
+                .putInt("color", color).putBoolean("night", dark).putBoolean("follows", follows).apply();
+            if (Build.VERSION.SDK_INT >= 31) {
+                // Android keeps this, too, and draws its start screen with it. AUTO: as the system.
+                activity.getSystemService(UiModeManager.class).setApplicationNightMode(
+                    follows ? UiModeManager.MODE_NIGHT_AUTO : dark ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO);
+            }
+        });
+    }
+    
+    private Boolean mDark = null;
+    
+    /** Clock and battery, and the buttons of the lower bar, can be read on what is under them. */
+    @SuppressWarnings("deprecation")
+    private void applyBars() {
+        if (mDark == null) {
+            return;
+        }
+        final View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            final WindowInsetsController bars = decor.getWindowInsetsController();
+            final int dark = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) {
+                bars.setSystemBarsAppearance(mDark ? 0 : dark, dark);
+            }
+        } else {
+            final int dark = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(mDark ? decor.getSystemUiVisibility() & ~dark : decor.getSystemUiVisibility() | dark);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+    }
+    
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyBars();  // Qt sets them, too, when it changes what the window covers
+        }
+    }
+    
+    // ===== The screen stays on, and a tick under the finger (PlatformServices::keepAwake, tick) =====
+    
+    public static void keepAwake(boolean on) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                if (on) {
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
+    }
+    
+    /** Android does nothing if the user has turned it off. */
+    public static void tick() {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
+        }
+    }
+    
+    /** The colour that Android 12 makes from the wallpaper, or 0. */
+    public static int getAccentColor() {
+        final SpeedyNoteActivity activity = sInstance;
+        return activity == null || Build.VERSION.SDK_INT < 31 ? 0
+            : activity.getColor(android.R.color.system_accent1_600);
+    }
+    
+    // ===== The keyboard on the screen =====
+    
+    /** With the UI in Qt Quick. The one with widgets needs the "adjustPan" of the manifest. */
+    private static boolean sMakesRoom = false;
+    
+    public static void makesRoomForKeyboard() {
+        final SpeedyNoteActivity activity = sInstance;
+        sMakesRoom = true;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.onWindowAttributesChanged(activity.getWindow().getAttributes()));
+        }
+    }
+    
+    /** Qt sets the mode of the manifest again whenever it opens the keyboard. */
+    @Override
+    public void onWindowAttributesChanged(WindowManager.LayoutParams params) {
+        if (sMakesRoom) {
+            params.softInputMode = (params.softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+        }
+        super.onWindowAttributesChanged(params);
+    }
+    
+    /** Puts the app in the background, as Home does. Called from C++ (AndroidServices). */
+    public static void toBackground() {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+        }
+    }
+    
+    /**
+     * What is shown where a pen hovers or a mouse is: a square picture (ARGB) with the point in its
+     * middle, or null for what the system shows. Called from C++ (AndroidServices).
+     */
+    public static void setPointer(int[] pixels, int size) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            PointerView view = activity.mPointerView;
+            if (view == null) {
+                view = activity.mPointerView = new PointerView(activity);
+            }
+            if (view.getParent() == null) {
+                activity.addContentView(view, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+            view.mIcon = pixels == null ? null : PointerIcon.create(
+                Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888), size / 2f, size / 2f);
+        });
+    }
+    
+    private PointerView mPointerView = null;
+    
+    /**
+     * Lies on everything and shows nothing, but says what the pointer looks like. A view
+     * has to be asked for that: setPointerIcon() is only for the mouse, not for the pen.
+     * It takes no input, so all of that goes to Qt's views below.
+     */
+    private static final class PointerView extends View {
+        PointerIcon mIcon = null;
+        
+        PointerView(Context context) {
+            super(context);
+            setWillNotDraw(true);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         
-        Configuration config = sInstance.getResources().getConfiguration();
-        int nightMode = config.uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        boolean isDark = (nightMode == Configuration.UI_MODE_NIGHT_YES);
-        Log.d(TAG, "isDarkMode: " + isDark + " (uiMode=" + config.uiMode + ")");
-        return isDark;
+        @Override
+        public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            return mIcon != null ? mIcon : super.onResolvePointerIcon(event, pointerIndex);
+        }
     }
     
     /**
@@ -144,11 +409,9 @@ public class SpeedyNoteActivity extends QtActivity {
      */
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        // Detect eraser tool type before Qt processes the event
-        // Only check for stylus events (optimization: skip finger events)
-        int toolType = event.getToolType(0);
-        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
-            sEraserToolActive = (toolType == MotionEvent.TOOL_TYPE_ERASER);
+        noteEraser(event);
+        if (turns(event)) {
+            return true;
         }
         
         // ===== Track native touch count for gesture reliability =====
@@ -189,6 +452,58 @@ public class SpeedyNoteActivity extends QtActivity {
             }
         }
         return super.dispatchTouchEvent(event);
+    }
+    
+    private int mTouchedRotation;
+    private boolean mTurned;
+    private float mLastX, mLastY;
+    
+    /**
+     * The screen turns while the pen or a finger is on it. Android then bends the places it
+     * reports, as the picture turns below them, and a line would run across the page. Qt gets
+     * an end where the last good place was, and nothing more of this touch.
+     * @return true if the event is not for Qt
+     */
+    private boolean turns(MotionEvent event) {
+        final int action = event.getActionMasked();
+        final int rotation = getWindowManager().getDefaultDisplay().getRotation();
+        if (action == MotionEvent.ACTION_DOWN) {
+            mTurned = false;
+            mTouchedRotation = rotation;
+        } else if (mTurned) {
+            return true;
+        } else if (rotation != mTouchedRotation) {
+            mTurned = true;
+            sNativeTouchCount = 0;
+            final MotionEvent end = MotionEvent.obtainNoHistory(event);
+            end.setAction(event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP);
+            end.offsetLocation(mLastX - event.getX(), mLastY - event.getY());
+            super.dispatchTouchEvent(end);
+            end.recycle();
+            return true;
+        }
+        mLastX = event.getX();
+        mLastY = event.getY();
+        return false;
+    }
+    
+    /** The pen hovers: its eraser end shows a cursor before it touches. */
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        noteEraser(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+    
+    /**
+     * Which end of the pen it is, before Qt gets the event. Fingers don't change it, but a
+     * mouse does: to Qt a pen that hovers is one, too.
+     */
+    private static void noteEraser(MotionEvent event) {
+        int toolType = event.getToolType(0);
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+            || toolType == MotionEvent.TOOL_TYPE_MOUSE) {
+            sEraserToolActive = (toolType == MotionEvent.TOOL_TYPE_ERASER);
+        }
     }
     
     @Override

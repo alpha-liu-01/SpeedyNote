@@ -17,6 +17,7 @@
 #include "LinkObject.h"
 #include "OcrTextObject.h"
 #include "TextBoxObject.h"
+#include "UnknownObject.h"
 
 #include <QCoreApplication>
 #include <QImage>
@@ -128,6 +129,15 @@ public:
         add("highlight", highlight(HighlightRegion::Style::Cover, true));
         add("highlight, underlined", highlight(HighlightRegion::Style::Underline, false));
         add("highlight, dotted", highlight(HighlightRegion::Style::DottedUnderline, false));
+
+        for (const bool preview : {false, true}) {
+            auto unknown = std::make_unique<UnknownObject>(QStringLiteral("shape"));
+            unknown->size = QSizeF(180, 90);
+            if (preview) {
+                unknown->setPreview(picture(QSize(270, 135), true));
+            }
+            add(preview ? "unknown, with a picture" : "unknown", std::move(unknown));
+        }
         return out;
     }
 

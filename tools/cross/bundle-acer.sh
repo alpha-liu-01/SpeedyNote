@@ -9,6 +9,7 @@
 #                              RUNPATH $ORIGIN/lib)
 #          <out>/lib/         sysroot libraries + the musl loader
 #          <out>/plugins/     Qt plugins
+#          <out>/qml/         QML modules, if it uses any
 #          <out>/qt.conf      keeps Qt away from the device's own (older) plugins
 #          <out>/run.sh       sets the environment and starts the binary
 #
@@ -25,7 +26,7 @@ QT_PLUGINS=$SYSROOT/usr/lib/qt6/plugins
 EXCLUDE='^(libEGL|libGLESv1_CM|libGLESv2|libGL|libGLX|libOpenGL|libglapi|libgbm|libdrm.*|libgallium.*|libvulkan|libxshmfence)\.so'
 
 rm -rf "$OUT"
-mkdir -p "$OUT/lib" "$OUT/plugins"
+mkdir -p "$OUT/lib" "$OUT/plugins" "$OUT/qml"
 
 name=$(basename "$BIN")
 cp "$BIN" "$OUT/$name"
@@ -41,6 +42,18 @@ done
 # Only the Wayland and offscreen platform plugins.
 find "$OUT/plugins/platforms" -name '*.so' ! -name '*wayland*' ! -name '*offscreen*' -delete
 
+# With the canvas for Qt Quick: the QML modules it imports
+if readelf -d "$BIN" | grep -q libQt6Quick; then
+    for m in QtQml QtQuick; do
+        mkdir -p "$OUT/qml/$m"
+        cp -rL "$SYSROOT/usr/lib/qt6/qml/$m/." "$OUT/qml/$m/"
+    done
+    for d in Controls Dialogs Effects NativeStyle Particles LocalStorage Pdf Scene2D Scene3D \
+             Timeline VectorImage VirtualKeyboard tooling Studio; do
+        rm -rf "$OUT/qml/QtQuick/$d"
+    done
+fi
+
 needed() { readelf -d "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
 
 find_lib() {
@@ -53,7 +66,7 @@ find_lib() {
 
 declare -A seen
 queue=("$OUT/$name")
-while IFS= read -r -d '' p; do queue+=("$p"); done < <(find "$OUT/plugins" -name '*.so' -print0)
+while IFS= read -r -d '' p; do queue+=("$p"); done < <(find "$OUT/plugins" "$OUT/qml" -name '*.so' -print0)
 
 missing=()
 while [ ${#queue[@]} -gt 0 ]; do
@@ -81,6 +94,7 @@ cat > "$OUT/qt.conf" <<'EOF'
 [Paths]
 Prefix=.
 Plugins=plugins
+QmlImports=qml
 EOF
 
 cat > "$OUT/run.sh" <<EOF

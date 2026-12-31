@@ -14,6 +14,12 @@
 #include "CanvasChoice.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
+#ifdef SPEEDYNOTE_QUICK
+#include "../quick/CanvasItem.h"
+#include "../quick/QuickWindow.h"
+
+#include <QQuickWindow>
+#endif
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -158,7 +164,7 @@ private:
     {
         printf(" starts\n");
 #ifndef Q_OS_LINUX
-        const bool separate = qEnvironmentVariableIntValue("SPEEDYNOTE_ISOLATED") != 0;
+        const bool separate = !qEnvironmentVariableIsEmpty("SPEEDYNOTE_ISOLATED");
 #else
         const bool separate = true;  // the folder is enough
 #endif
@@ -220,9 +226,10 @@ private:
         check(kept, "the drawing rate is automatic unless the user chooses one");
     }
 
-    /// One start: a window with a canvas, as MainWindow makes it.
+    /// One start: a window with a canvas, as the app makes it.
     static bool runChild()
     {
+#ifdef SPEEDYNOTE_QUICK
         const QByteArray child = qgetenv(kChild);
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
                            qEnvironmentVariable(kFolder));
@@ -234,13 +241,14 @@ private:
         } else if (child == "again") {
             CanvasChoice::tryGpuAgain();
         }
-        QWidget window;
-        CanvasSurface::prepareWindow(&window);
+        QuickWindow window;
         const std::unique_ptr<Document> doc = Document::createNew(QStringLiteral("CanvasChoice"));
-        DocumentViewport view(&window);
+        auto* canvas = new CanvasItem;
+        canvas->setParent(window.content());
+        window.setItem(canvas);
+        DocumentViewport& view = canvas->viewport();
         view.setDocument(doc.get());
-        window.resize(500, 400);
-        view.setGeometry(window.rect());
+        window.frame()->resize(500, 400);
         window.show();
 
         const auto frames = [&](int count, int ms) {
@@ -274,6 +282,7 @@ private:
         // As when the user closes the last window
         QTimer::singleShot(0, qApp, &QCoreApplication::quit);
         QCoreApplication::exec();
+#endif
         return true;
     }
 };

@@ -1,0 +1,260 @@
+speedynote-input 1
+device Ubuntu 26.04.1 LTS x86_64, Qt 6.10.2, wayland
+gesture pad-flick
+platform other
+view 1707,897 pan -445.5,2231.5 zoom 1
+3.898 mouse move 1043.711,302.75 finger
+= view rest -445.500 2231.500 1.000000
+9.412 mouse move 1009.273,330.859 finger
+16.537 mouse move 981.426,354.914 finger
+23.933 mouse move 959.656,373.891 finger
+30.701 mouse move 943.844,387.785 finger
+37.753 mouse move 933.211,398.012 finger
+44.884 mouse move 925.621,405.602 finger
+51.899 mouse move 920.516,411.387 finger
+59.095 mouse move 916.445,416.137 finger
+66.104 mouse move 913.727,419.191 finger
+73.193 mouse move 911.691,421.23 finger
+80.694 mouse move 910.332,421.91 finger
+87.361 mouse move 909.316,421.91 finger
+94.568 mouse move 908.637,421.23 finger
+3535.699 wheel 909,421 phase=1
+3535.729 wheel 909,421 phase=1
+3535.735 wheel 909,421 angle=0,-151 pixels=0,-13 phase=2
+= view rest -445.500 2244.500 1.000000
+3543.029 wheel 909,421 angle=0,-244 pixels=0,-20 phase=2
+= view rest -445.500 2264.500 1.000000
+3550.486 wheel 909,421 angle=0,-244 pixels=0,-20 phase=2
+= view rest -445.500 2284.500 1.000000
+3557.692 wheel 909,421 angle=0,-224 pixels=0,-19 phase=2
+= view rest -445.500 2303.500 1.000000
+3564.873 wheel 909,421 angle=0,-210 pixels=0,-17 phase=2
+= view rest -445.500 2320.500 1.000000
+3572.217 wheel 909,421 angle=0,-183 pixels=0,-16 phase=2
+= view rest -445.500 2336.500 1.000000
+3579.392 wheel 909,421 angle=0,-165 pixels=0,-13 phase=2
+= view rest -445.500 2349.500 1.000000
+3586.587 wheel 909,421 angle=0,-161 pixels=0,-14 phase=2
+= view rest -445.500 2363.500 1.000000
+3593.822 wheel 909,421 angle=0,-165 pixels=0,-14 phase=2
+= view rest -445.500 2377.500 1.000000
+3601.074 wheel 909,421 angle=0,-177 pixels=0,-14 phase=2
+= view rest -445.500 2391.500 1.000000
+3608.476 wheel 909,421 angle=0,-191 pixels=0,-16 phase=2
+= view rest -445.500 2407.500 1.000000
+3616.524 wheel 909,421 angle=0,-220 pixels=0,-19 phase=2
+= view rest -445.500 2426.500 1.000000
+3622.794 wheel 909,421 angle=0,-267 pixels=0,-22 phase=2
+= view rest -445.500 2448.500 1.000000
+3629.9 wheel 909,421 angle=0,-291 pixels=0,-24 phase=2
+= view rest -445.500 2472.500 1.000000
+3644.085 wheel 909,421 phase=3
+3644.103 wheel 909,421 phase=3
+4250.311 mouse move 911.352,404.598 finger
+4257.987 mouse move 917.816,363.824 finger
+4279.268 wheel 918,364 phase=1
+4279.278 wheel 918,364 phase=1
+4279.283 wheel 918,364 angle=0,-289 pixels=0,-24 phase=2
+= view rest -445.500 2496.500 1.000000
+4286.479 wheel 918,364 angle=0,-297 pixels=0,-25 phase=2
+= view rest -445.500 2521.500 1.000000
+4293.813 wheel 918,364 angle=0,-303 pixels=0,-25 phase=2
+= view rest -445.500 2546.500 1.000000
+4303.402 wheel 918,364 angle=0,-305 pixels=0,-26 phase=2
+= view rest -445.500 2572.500 1.000000
+4308.258 wheel 918,364 angle=0,-305 pixels=0,-25 phase=2
+= view rest -445.500 2597.500 1.000000
+4315.527 wheel 918,364 angle=0,-295 pixels=0,-25 phase=2
+= view rest -445.500 2622.500 1.000000
+4323.927 wheel 918,364 angle=0,-279 pixels=0,-23 phase=2
+= view rest -445.500 2645.500 1.000000
+4330.105 wheel 918,364 angle=0,-263 pixels=0,-22 phase=2
+= view rest -445.500 2667.500 1.000000
+4337.464 wheel 918,364 angle=0,-246 pixels=0,-20 phase=2
+= view rest -445.500 2687.500 1.000000
+4344.752 wheel 918,364 angle=0,-234 pixels=0,-20 phase=2
+= view rest -445.500 2707.500 1.000000
+4352.069 wheel 918,364 angle=0,-224 pixels=0,-19 phase=2
+= view rest -445.500 2726.500 1.000000
+4361.986 wheel 918,364 angle=0,-214 pixels=0,-17 phase=2
+= view rest -445.500 2743.500 1.000000
+4366.502 wheel 918,364 angle=0,-206 pixels=0,-18 phase=2
+= view rest -445.500 2761.500 1.000000
+4373.608 wheel 918,364 angle=0,-189 pixels=0,-15 phase=2
+= view rest -445.500 2776.500 1.000000
+4382.088 wheel 918,364 angle=0,-153 pixels=0,-13 phase=2
+= view rest -445.500 2789.500 1.000000
+4387.254 wheel 918,364 phase=3
+4387.265 wheel 918,364 phase=3
+4831.356 wheel 918,364 phase=1
+4831.385 wheel 918,364 phase=1
+4831.391 wheel 918,364 angle=0,228 pixels=0,19 phase=2
+= view rest -445.500 2770.500 1.000000
+4838.725 wheel 918,364 angle=0,299 pixels=0,25 phase=2
+= view rest -445.500 2745.500 1.000000
+4846.03 wheel 918,364 angle=0,269 pixels=0,22 phase=2
+= view rest -445.500 2723.500 1.000000
+4853.893 wheel 918,364 angle=0,263 pixels=0,22 phase=2
+= view rest -445.500 2701.500 1.000000
+4860.88 wheel 918,364 angle=0,251 pixels=0,21 phase=2
+= view rest -445.500 2680.500 1.000000
+4870.548 wheel 918,364 angle=0,246 pixels=0,21 phase=2
+= view rest -445.500 2659.500 1.000000
+4875.728 wheel 918,364 angle=0,248 pixels=0,20 phase=2
+= view rest -445.500 2639.500 1.000000
+4883.169 wheel 918,364 angle=0,246 pixels=0,21 phase=2
+= view rest -445.500 2618.500 1.000000
+4891.483 wheel 918,364 angle=0,246 pixels=0,20 phase=2
+= view rest -445.500 2598.500 1.000000
+4898.033 wheel 918,364 angle=0,244 pixels=0,21 phase=2
+= view rest -445.500 2577.500 1.000000
+4907.953 wheel 918,364 angle=0,222 pixels=0,18 phase=2
+= view rest -445.500 2559.500 1.000000
+4912.991 wheel 918,364 angle=0,206 pixels=0,17 phase=2
+= view rest -445.500 2542.500 1.000000
+4920.463 wheel 918,364 angle=0,193 pixels=0,17 phase=2
+= view rest -445.500 2525.500 1.000000
+4928.713 wheel 918,364 angle=0,169 pixels=0,14 phase=2
+= view rest -445.500 2511.500 1.000000
+4935.374 wheel 918,364 angle=0,149 pixels=0,12 phase=2
+= view rest -445.500 2499.500 1.000000
+4942.72 wheel 918,364 angle=0,124 pixels=0,10 phase=2
+= view rest -445.500 2489.500 1.000000
+4949.996 wheel 918,364 angle=0,102 pixels=0,9 phase=2
+= view rest -445.500 2480.500 1.000000
+4957.367 wheel 918,364 angle=0,67 pixels=0,5 phase=2
+= view rest -445.500 2475.500 1.000000
+4966.259 wheel 918,364 angle=0,49 pixels=0,5 phase=2
+= view rest -445.500 2470.500 1.000000
+4971.988 wheel 918,364 angle=0,33 pixels=0,2 phase=2
+= view rest -445.500 2468.500 1.000000
+4979.303 wheel 918,364 angle=0,20 pixels=0,2 phase=2
+= view rest -445.500 2466.500 1.000000
+4987.196 wheel 918,364 angle=0,12 pixels=0,1 phase=2
+= view rest -445.500 2465.500 1.000000
+5014.777 wheel 918,364 phase=3
+5014.786 wheel 918,364 phase=3
+5325.878 wheel 918,364 phase=1
+5325.904 wheel 918,364 phase=1
+5325.91 wheel 918,364 angle=0,177 pixels=0,15 phase=2
+= view rest -445.500 2450.500 1.000000
+5333.136 wheel 918,364 angle=0,240 pixels=0,20 phase=2
+= view rest -445.500 2430.500 1.000000
+5341.016 wheel 918,364 angle=0,248 pixels=0,20 phase=2
+= view rest -445.500 2410.500 1.000000
+5347.652 wheel 918,364 angle=0,240 pixels=0,21 phase=2
+= view rest -445.500 2389.500 1.000000
+5355.113 wheel 918,364 angle=0,238 pixels=0,19 phase=2
+= view rest -445.500 2370.500 1.000000
+5363.418 wheel 918,364 angle=0,255 pixels=0,22 phase=2
+= view rest -445.500 2348.500 1.000000
+5370.02 wheel 918,364 angle=0,275 pixels=0,23 phase=2
+= view rest -445.500 2325.500 1.000000
+5378.596 wheel 918,364 angle=0,285 pixels=0,23 phase=2
+= view rest -445.500 2302.500 1.000000
+5385.086 wheel 918,364 angle=0,293 pixels=0,25 phase=2
+= view rest -445.500 2277.500 1.000000
+5392.591 wheel 918,364 angle=0,279 pixels=0,23 phase=2
+= view rest -445.500 2254.500 1.000000
+5402.149 wheel 918,364 angle=0,259 pixels=0,22 phase=2
+= view rest -445.500 2232.500 1.000000
+5407.628 wheel 918,364 angle=0,232 pixels=0,19 phase=2
+= view rest -445.500 2213.500 1.000000
+5417.912 wheel 918,364 angle=0,193 pixels=0,16 phase=2
+= view rest -445.500 2197.500 1.000000
+5422.396 wheel 918,364 angle=0,155 pixels=0,13 phase=2
+= view rest -445.500 2184.500 1.000000
+5429.652 wheel 918,364 angle=0,116 pixels=0,10 phase=2
+= view rest -445.500 2174.500 1.000000
+5437.017 wheel 918,364 angle=0,77 pixels=0,6 phase=2
+= view rest -445.500 2168.500 1.000000
+5444.448 wheel 918,364 angle=0,49 pixels=0,4 phase=2
+= view rest -445.500 2164.500 1.000000
+5452.598 wheel 918,364 angle=0,35 pixels=0,3 phase=2
+= view rest -445.500 2161.500 1.000000
+5459.045 wheel 918,364 angle=0,31 pixels=0,3 phase=2
+= view rest -445.500 2158.500 1.000000
+5466.349 wheel 918,364 angle=0,37 pixels=0,3 phase=2
+= view rest -445.500 2155.500 1.000000
+5473.594 wheel 918,364 angle=0,47 pixels=0,3 phase=2
+= view rest -445.500 2152.500 1.000000
+5480.794 wheel 918,364 angle=0,63 pixels=0,6 phase=2
+= view rest -445.500 2146.500 1.000000
+5489.776 wheel 918,364 angle=0,73 pixels=0,6 phase=2
+= view rest -445.500 2140.500 1.000000
+5495.121 wheel 918,364 angle=0,65 pixels=0,5 phase=2
+= view rest -445.500 2135.500 1.000000
+5502.958 wheel 918,364 angle=0,51 pixels=0,5 phase=2
+= view rest -445.500 2130.500 1.000000
+5535.508 wheel 918,364 phase=3
+5535.518 wheel 918,364 phase=3
+9267.284 mouse move 918.797,351.555 finger
+9274.503 mouse move 920.941,334.77 finger
+9296.064 wheel 921,335 phase=1
+9296.107 wheel 921,335 phase=1
+9296.112 wheel 921,335 angle=0,-257 pixels=0,-21 phase=2
+= view rest -445.500 2151.500 1.000000
+9303.455 wheel 921,335 angle=0,-263 pixels=0,-22 phase=2
+= view rest -445.500 2173.500 1.000000
+9310.863 wheel 921,335 angle=0,-287 pixels=0,-24 phase=2
+= view rest -445.500 2197.500 1.000000
+9321.569 wheel 921,335 angle=0,-324 pixels=0,-27 phase=2
+= view rest -445.500 2224.500 1.000000
+9325.599 wheel 921,335 angle=0,-350 pixels=0,-29 phase=2
+= view rest -445.500 2253.500 1.000000
+9333.06 wheel 921,335 angle=0,-362 pixels=0,-31 phase=2
+= view rest -445.500 2284.500 1.000000
+9340.493 wheel 921,335 angle=0,-362 pixels=0,-30 phase=2
+= view rest -445.500 2314.500 1.000000
+9347.999 wheel 921,335 angle=0,-358 pixels=0,-30 phase=2
+= view rest -445.500 2344.500 1.000000
+9355.347 wheel 921,335 angle=0,-346 pixels=0,-29 phase=2
+= view rest -445.500 2373.500 1.000000
+9362.837 wheel 921,335 angle=0,-324 pixels=0,-26 phase=2
+= view rest -445.500 2399.500 1.000000
+9370.159 wheel 921,335 angle=0,-310 pixels=0,-26 phase=2
+= view rest -445.500 2425.500 1.000000
+9377.383 wheel 921,335 angle=0,-308 pixels=0,-26 phase=2
+= view rest -445.500 2451.500 1.000000
+9384.409 wheel 921,335 angle=0,-305 pixels=0,-25 phase=2
+= view rest -445.500 2476.500 1.000000
+9390.504 wheel 921,335 phase=3
+9390.511 wheel 921,335 phase=3
+12743.747 mouse move 920.941,331.578 finger
+12750.991 mouse move 921.613,324.84 finger
+12758.518 mouse move 924.039,311.668 finger
+12766.377 mouse move 933.445,259.012 finger
+12787.766 wheel 933,259 phase=1
+12787.778 wheel 933,259 phase=1
+12787.784 wheel 933,259 angle=0,-324 pixels=0,-27 phase=2
+= view rest -445.500 2503.500 1.000000
+12795.183 wheel 933,259 angle=0,-342 pixels=0,-28 phase=2
+= view rest -445.500 2531.500 1.000000
+12802.443 wheel 933,259 angle=0,-358 pixels=0,-30 phase=2
+= view rest -445.500 2561.500 1.000000
+12809.983 wheel 933,259 angle=0,-381 pixels=0,-32 phase=2
+= view rest -445.500 2593.500 1.000000
+12816.892 wheel 933,259 angle=0,-387 pixels=0,-32 phase=2
+= view rest -445.500 2625.500 1.000000
+12824.344 wheel 933,259 angle=0,-367 pixels=0,-31 phase=2
+= view rest -445.500 2656.500 1.000000
+12831.738 wheel 933,259 angle=0,-312 pixels=0,-26 phase=2
+= view rest -445.500 2682.500 1.000000
+12839.049 wheel 933,259 angle=0,-257 pixels=0,-21 phase=2
+= view rest -445.500 2703.500 1.000000
+12847.244 wheel 933,259 angle=0,-212 pixels=0,-18 phase=2
+= view rest -445.500 2721.500 1.000000
+12853.236 wheel 933,259 angle=0,-169 pixels=0,-14 phase=2
+= view rest -445.500 2735.500 1.000000
+12858.72 wheel 933,259 angle=0,-126 pixels=0,-10 phase=2
+= view rest -445.500 2745.500 1.000000
+12866.801 wheel 933,259 phase=3
+12866.818 wheel 933,259 phase=3
+13379.427 mouse move 946.043,242.379 finger
+13385.89 mouse move 974.41,208.762 finger
+13393.289 mouse move 1036.266,144.809 finger
+13400.121 mouse move 1095.793,90.324 finger
+13407.51 mouse move 1150.813,43.699 finger
+13414.235 mouse move 1204.207,2.766 finger
+14409.313 notice end
+= view rest -445.500 2745.500 1.000000

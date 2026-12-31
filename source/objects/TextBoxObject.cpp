@@ -1,8 +1,13 @@
 #include "TextBoxObject.h"
+#include "../core/DarkPaper.h"
+#include "../core/UnknownFields.h"
+#include "../core/DarkModeUtils.h"
+#include "../text/QuietDocument.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QFontInfo>
 #include <QFontMetricsF>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCharFormat>
@@ -10,6 +15,7 @@
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QTextLayout>
+#include <QTextList>
 #include <QTextOption>
 #include <QPen>
 #include <QTransform>
@@ -82,6 +88,52 @@ bool blankLineCarriesStructure(const QString& line)
         }
     }
     return false;
+}
+
+/// A tag of HTML, or a comment. Not an address in <>, nor what StyledText has escaped.
+const QRegularExpression& htmlTag()
+{
+    static const QRegularExpression tag(QStringLiteral(R"((?<!\\)(?:\\\\)*<(?:([/]?)([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)|[!?]))"),
+                                        QRegularExpression::MultilineOption);
+    return tag;
+}
+
+/// Qt leaves out everything after a tag that isn't closed: "vector<int> v", "one<br>two".
+bool isHtmlWhole(const QString& markdown)
+{
+    QStringList open;
+    for (auto it = htmlTag().globalMatch(markdown); it.hasNext();) {
+        const QRegularExpressionMatch tag = it.next();
+        const QString name = tag.captured(2).toLower();
+        if (name.isEmpty()) {
+            return false;
+        }
+        if (tag.capturedLength(1) == 0) {
+            open.append(name);
+        } else if (open.isEmpty() || open.takeLast() != name) {
+            return false;
+        }
+    }
+    return open.isEmpty();
+}
+
+/// Nothing of it is left out, if it can be helped.
+void readMarkdown(QTextDocument& document, const QString& markdown)
+{
+    QTextDocument::MarkdownFeatures how = QTextDocument::MarkdownDialectGitHub;
+    if (!isHtmlWhole(markdown)) {
+        how |= QTextDocument::MarkdownNoHTML;
+    }
+    document.setMarkdown(markdown, how);
+}
+
+/// It would lose something as a StyledText: HTML, a picture (without a description, Qt leaves it
+/// out), addresses that are named once for several links, or what looks like the head of a file.
+bool hasMoreThanWords(const QString& markdown)
+{
+    static const QRegularExpression named(QStringLiteral("^ {0,3}\\[[^\\]]+\\]:"), QRegularExpression::MultilineOption);
+    return markdown.contains(QLatin1String("![")) || markdown.startsWith(QLatin1String("---\n"))
+        || markdown.contains(htmlTag()) || markdown.contains(named);
 }
 
 QString markdownWithPreservedSoftBreaks(const QString& source)
@@ -259,7 +311,7 @@ void applyHeadingSizes(QTextDocument& document, const QFont& baseFont,
             QFont font = format.font();
             if (!hasExplicitFontFamily(format)
                 && !baseFont.family().isEmpty()) {
-                font.setFamily(baseFont.family());
+                font.setFamilies(baseFont.families());  // all: Chinese has a font of its own
             }
             font.setPixelSize(pixelSize);
             font.setBold(true);
@@ -347,10 +399,12 @@ bool sameLayoutInput(const TextBoxLayoutInput& a, const TextBoxLayoutInput& b)
 
     return sameSize
         && a.text == b.text
+        && a.styled == b.styled
         && a.fontFamily == b.fontFamily
         && qFuzzyCompare(1.0 + a.fontSize, 1.0 + b.fontSize)
         && a.fontColor == b.fontColor
         && a.alignment == b.alignment
+        && a.lineStep == b.lineStep
         && qFuzzyCompare(1.0 + a.legacyZoom, 1.0 + b.legacyZoom);
 }
 
@@ -363,6 +417,19 @@ TextBoxObject::~TextBoxObject() = default;
 QColor TextBoxObject::defaultBackgroundColor(bool darkMode)
 {
     return darkMode ? QColor(40, 40, 40, 180) : QColor(255, 255, 255, 180);
+}
+
+void TextBoxLayoutResult::draw(QPainter& painter, const QRectF& clip) const
+{
+    if (!textColor.isValid()) {
+        document->drawContents(&painter, clip);
+        return;
+    }
+    QAbstractTextDocumentLayout::PaintContext context;
+    context.clip = clip;
+    context.palette.setColor(QPalette::Text, textColor);
+    painter.setClipRect(clip);
+    document->documentLayout()->draw(&painter, context);
 }
 
 QVector<QRectF> TextBoxLayoutResult::findTextRects(
@@ -393,6 +460,20 @@ QVector<QRectF> TextBoxLayoutResult::findTextRects(
                 rect.width() * renderScale,
                 rect.height() * renderScale);
             rects.append(rect);
+        }
+    }
+    // A formula is found by its LaTeX
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment f = it.fragment();
+            if (!StyledText::isFormula(f.charFormat()) || !StyledText::formulaOf(f.charFormat()).text.contains(query, cs))
+                continue;
+            for (int i = f.position(); i < f.position() + f.length(); ++i) {
+                const QRectF rect = documentRangeRect(*document, i, i + 1);
+                if (!rect.isNull())
+                    rects.append(QRectF(contentRect.topLeft() + rect.topLeft() * renderScale, rect.size() * renderScale));
+            }
         }
     }
     return rects;
@@ -445,12 +526,14 @@ TextBoxLayoutInput TextBoxObject::layoutInput(qreal legacyZoom) const
 {
     TextBoxLayoutInput input;
     input.text = text;
+    input.styled = styled;
     input.fontFamily = fontFamily;
     input.fontSize = fontSize;
     input.fontColor = fontColor;
     input.alignment = alignment;
     input.objectSize = size;
     input.textLayoutVersion = textLayoutVersion;
+    input.lineStep = lineStep;
     input.userTextBox = type() == QLatin1String("textbox");
     input.legacyZoom = validPositive(legacyZoom) ? legacyZoom : 1.0;
     return input;
@@ -509,17 +592,30 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
     }
     result->plainFont = baseFont;
 
-    result->document = std::make_unique<QTextDocument>();
+    result->document = std::make_unique<QuietDocument>();
     result->document->setDocumentMargin(0.0);
 
     if (result->versioned) {
-        result->document->setDefaultFont(baseFont);
-        result->document->setMarkdown(
-            markdownWithPreservedSoftBreaks(input.text));
-        applyHeadingSizes(*result->document, baseFont, basePixelSize);
-        applyAlignment(*result->document, input.alignment);
-        applyFontColor(*result->document, input.fontColor);
+        const TextBase base{input.fontFamily, basePixelSize, input.fontColor, input.alignment, input.lineStep};
+        if (!input.styled.isNull()) {
+            result->document->setTextWidth(contentWidth);  // for formulas that are wider
+            input.styled.fill(*result->document, base);
+            result->textColor = input.fontColor;
+        } else {
+            result->document->setDefaultFont(baseFont);
+            readMarkdown(*result->document, markdownWithPreservedSoftBreaks(input.text));
+            applyHeadingSizes(*result->document, baseFont, basePixelSize);
+            applyAlignment(*result->document, input.alignment);
+            applyFontColor(*result->document, input.fontColor);
+        }
         result->document->setTextWidth(contentWidth);
+
+        if (base.lines > 0.0) {
+            const StyledText::OnLines on = StyledText::putOnLines(*result->document, base);
+            result->contentRect = QRectF(CONTENT_PADDING, on.top, contentWidth, on.height - on.top);
+            result->normalizedHeight = on.height;
+            return result;
+        }
 
         const qreal lineHeight = QFontMetricsF(baseFont).height();
         const qreal measuredHeight =
@@ -533,7 +629,7 @@ std::unique_ptr<TextBoxLayoutResult> TextBoxObject::buildLayout(
 
     // Keep the legacy document setup order and scaling semantics intact.
     if (useMarkdown) {
-        result->document->setMarkdown(input.text);
+        readMarkdown(*result->document, input.text);
         applyFontColor(*result->document, input.fontColor);
         result->document->setTextWidth(contentWidth);
         applyAlignment(*result->document, input.alignment);
@@ -595,10 +691,67 @@ void TextBoxObject::invalidateLayoutCache() const
     m_hasCachedLayoutInput = false;
 }
 
+void TextBoxObject::setText(const QString& markdown)
+{
+    if (text != markdown || !styled.isNull()) {
+        styled = text == markdown ? styled : StyledText();
+        text = markdown;
+    }
+}
+
+void TextBoxObject::setStyled(const StyledText& content)
+{
+    if (!content.isNull() && styled != content) {
+        styled = content;
+        text = content.isEmpty() ? QString() : content.toMarkdown();
+    }
+}
+
+TextBase TextBoxObject::textBase() const
+{
+    return {fontFamily, validPositive(fontSize) ? fontSize : DEFAULT_BASE_FONT_SIZE,
+            fontColor, alignment, lineStep};
+}
+
+StyledText TextBoxObject::asStyled() const
+{
+    if (!styled.isNull()) {
+        return styled;
+    }
+    if (text.isEmpty()) {
+        return StyledText({TextParagraph()});
+    }
+    if (type() != QLatin1String("textbox") || (usesLegacyLayout() && !isMarkdown())) {
+        return StyledText::fromPlain(text);
+    }
+    const QString markdown = markdownWithPreservedSoftBreaks(text);
+    if (hasMoreThanWords(markdown)) {
+        return {};
+    }
+    QuietDocument document;
+    readMarkdown(document, markdown);
+    return StyledText::ofForeign(document, false);
+}
+
+bool TextBoxObject::isNothing(const InsertedObject& object)
+{
+    if (object.type() != QLatin1String("textbox")) {
+        return false;
+    }
+    const auto& box = static_cast<const TextBoxObject&>(object);
+    return box.text.trimmed().isEmpty() && !box.showBorder && box.backgroundColor.alpha() == 0;
+}
+
+QString TextBoxObject::plainText() const
+{
+    return styled.isNull() ? text : styled.toPlain();
+}
+
 TextBoxState TextBoxObject::captureState() const
 {
     TextBoxState state;
     state.text = text;
+    state.styled = styled;
     state.fontFamily = fontFamily;
     state.fontSize = fontSize;
     state.fontColor = fontColor;
@@ -606,6 +759,7 @@ TextBoxState TextBoxObject::captureState() const
     state.alignment = alignment;
     state.showBorder = showBorder;
     state.textLayoutVersion = textLayoutVersion;
+    state.lineStep = lineStep;
     state.position = position;
     state.size = size;
     state.rotation = rotation;
@@ -615,6 +769,7 @@ TextBoxState TextBoxObject::captureState() const
 void TextBoxObject::applyState(const TextBoxState& state)
 {
     text = state.text;
+    styled = state.styled;
     fontFamily = state.fontFamily;
     fontSize = state.fontSize;
     fontColor = state.fontColor;
@@ -622,6 +777,7 @@ void TextBoxObject::applyState(const TextBoxState& state)
     alignment = state.alignment;
     showBorder = state.showBorder;
     textLayoutVersion = state.textLayoutVersion;
+    lineStep = state.lineStep;
     position = state.position;
     size = state.size;
     rotation = state.rotation;
@@ -711,21 +867,48 @@ bool TextBoxObject::upgradeToCurrentLayout(TextBoxState* before,
     return true;
 }
 
+QPointF TextBoxObject::unrotated(const QPointF& localPoint) const
+{
+    if (qFuzzyIsNull(rotation)) {
+        return localPoint;
+    }
+    const QPointF center(size.width() / 2.0, size.height() / 2.0);
+    QTransform inverse;
+    inverse.translate(center.x(), center.y());
+    inverse.rotate(-rotation);
+    inverse.translate(-center.x(), -center.y());
+    return inverse.map(localPoint);
+}
+
+int TextBoxObject::boxToTickAt(const QPointF& localPoint) const
+{
+    const TextBoxLayoutResult* layout = usesCurrentLayout() ? ensureLayout() : nullptr;
+    if (!layout || styled.isNull()) {
+        return -1;
+    }
+    // A finger isn't as exact as a mouse
+    const QPointF at = unrotated(localPoint) - layout->contentRect.topLeft();
+    const QTextDocument& document = *layout->document;
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        const QRectF lines = document.documentLayout()->blockBoundingRect(block);
+        if (at.y() < lines.top() || at.y() >= lines.bottom()) {
+            continue;
+        }
+        const bool leftward = block.blockFormat().layoutDirection() == Qt::RightToLeft;
+        const qreal depth = block.textList() ? block.textList()->format().indent() * document.indentWidth() : 0.0;
+        const qreal in = leftward ? layout->contentRect.width() - at.x() : at.x();
+        return block.blockFormat().marker() != QTextBlockFormat::MarkerType::NoMarker
+                && in > depth - document.indentWidth() && in < depth
+            ? block.blockNumber() : -1;
+    }
+    return -1;
+}
+
 QString TextBoxObject::anchorAtLocalPoint(const QPointF& localPoint,
                                           qreal legacyZoom) const
 {
-    QPointF unrotatedPoint = localPoint;
-    if (!qFuzzyIsNull(rotation)) {
-        const QPointF center(size.width() / 2.0, size.height() / 2.0);
-        QTransform inverse;
-        inverse.translate(center.x(), center.y());
-        inverse.rotate(-rotation);
-        inverse.translate(-center.x(), -center.y());
-        unrotatedPoint = inverse.map(localPoint);
-    }
-
     const TextBoxLayoutResult* layout = ensureLayout(legacyZoom);
-    return layout ? layout->anchorAtObjectPoint(unrotatedPoint) : QString();
+    return layout ? layout->anchorAtObjectPoint(unrotated(localPoint)) : QString();
 }
 
 // ---------------------------------------------------------------------------
@@ -736,7 +919,7 @@ size_t TextBoxObject::pictureKey() const
 {
     return qHashMulti(0, text, fontFamily, fontSize, quint64(fontColor.rgba64()),
                       quint64(backgroundColor.rgba64()), int(alignment), showBorder,
-                      textLayoutVersion, size.width(), size.height());
+                      textLayoutVersion, size.width(), size.height(), styled.hash(), lineStep);
 }
 
 QRectF TextBoxObject::pictureBounds() const
@@ -748,6 +931,7 @@ void TextBoxObject::copyTextTo(TextBoxObject& copy) const
 {
     copyPictureTo(copy);
     copy.text = text;
+    copy.styled = styled;
     copy.fontFamily = fontFamily;
     copy.fontSize = fontSize;
     copy.fontColor = fontColor;
@@ -755,6 +939,7 @@ void TextBoxObject::copyTextTo(TextBoxObject& copy) const
     copy.alignment = alignment;
     copy.showBorder = showBorder;
     copy.textLayoutVersion = textLayoutVersion;
+    copy.lineStep = lineStep;
 }
 
 std::unique_ptr<InsertedObject> TextBoxObject::pictureCopy() const
@@ -762,6 +947,26 @@ std::unique_ptr<InsertedObject> TextBoxObject::pictureCopy() const
     auto copy = std::make_unique<TextBoxObject>();
     copyTextTo(*copy);
     return copy;
+}
+
+std::unique_ptr<InsertedObject> TextBoxObject::exportCopy(bool darken) const
+{
+    auto copy = std::make_unique<TextBoxObject>();
+    copyTextTo(*copy);
+    if (darken) {
+        copy->fontColor = DarkModeUtils::darkenColorForExport(fontColor);
+        copy->backgroundColor = DarkModeUtils::lightenColorForExport(backgroundColor);
+        copy->styled = styled.recolored(DarkModeUtils::darkenColorForExport,
+                                        DarkModeUtils::lightenColorForExport);
+    }
+    return copy;
+}
+
+void TextBoxObject::turnInk(bool shown)
+{
+    fontColor = DarkPaper::turned(fontColor);
+    backgroundColor = shown ? DarkPaper::ground(backgroundColor) : DarkPaper::turned(backgroundColor);
+    styled = styled.recolored(DarkPaper::turned, shown ? DarkPaper::ink : DarkPaper::turned);
 }
 
 void TextBoxObject::prepareLayout() const
@@ -851,10 +1056,12 @@ void TextBoxObject::renderInternal(QPainter& painter, qreal zoom,
 
             painter.translate(textOrigin);
             painter.scale(zoom, zoom);
-            const QRectF clip(0.0, 0.0, layout->contentRect.width(),
-                              availableHeight);
+            // On lines, something of a letter may be above the first or below the last one
+            const QRectF clip = isOnLines()
+                ? QRectF(0.0, -layout->contentRect.top(), layout->contentRect.width(), size.height())
+                : QRectF(0.0, 0.0, layout->contentRect.width(), availableHeight);
             painter.setClipRect(clip);
-            layout->document->drawContents(&painter, clip);
+            layout->draw(painter, clip);
         }
         painter.restore();
         return;
@@ -934,10 +1141,14 @@ QJsonObject TextBoxObject::toJson() const
 {
     QJsonObject obj = InsertedObject::toJson();
     obj["text"] = text;
+    if (!styled.isNull())
+        obj["styled"] = styled.toJson(text);
     if (!fontFamily.isEmpty())
         obj["fontFamily"] = fontFamily;
     if (textLayoutVersion > 0)
         obj["textLayoutVersion"] = textLayoutVersion;
+    if (lineStep > 0.0)
+        obj["lineStep"] = lineStep;
     if (validPositive(fontSize))
         obj["fontSize"] = fontSize;
     else if (usesCurrentLayout())
@@ -958,10 +1169,20 @@ QJsonObject TextBoxObject::toJson() const
     return obj;
 }
 
+bool TextBoxObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "text", "styled", "fontFamily", "textLayoutVersion", "lineStep", "fontSize", "fontColor", "backgroundColor",
+        "alignment", "showBorder"};
+    return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
+}
+
 void TextBoxObject::loadFromJson(const QJsonObject& obj)
 {
     InsertedObject::loadFromJson(obj);
     text = obj["text"].toString();
+    // Null if a program that doesn't know it has changed the text
+    styled = StyledText::fromJson(obj["styled"].toObject(), text);
     fontFamily = obj["fontFamily"].toString();
     fontSize = obj["fontSize"].toDouble(0.0);
     textLayoutVersion = obj["textLayoutVersion"].toInt(0);
@@ -969,6 +1190,8 @@ void TextBoxObject::loadFromJson(const QJsonObject& obj)
         && !validPositive(fontSize)) {
         fontSize = DEFAULT_BASE_FONT_SIZE;
     }
+    const double lines = obj["lineStep"].toDouble();
+    lineStep = lines >= 4.0 && lines <= 1000.0 ? lines : 0.0;
     if (obj.contains("fontColor"))
         fontColor = QColor(obj["fontColor"].toString());
     if (obj.contains("backgroundColor"))

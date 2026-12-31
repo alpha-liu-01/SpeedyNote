@@ -10,6 +10,8 @@
 // Serialized to .ocr.json sidecar files alongside page/tile JSON.
 // ============================================================================
 
+#include "../core/NewId.h"
+
 #include <QMetaType>
 #include <QSet>
 #include <QString>
@@ -17,7 +19,6 @@
 #include <QRectF>
 #include <QJsonObject>
 #include <QJsonArray>
-#include <QUuid>
 
 /**
  * @brief Shared helper: is @p ch a CJK/Japanese-style character?
@@ -67,7 +68,7 @@ struct OcrTextBlock {
 
     static OcrTextBlock create() {
         OcrTextBlock block;
-        block.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        block.id = NewId::make();
         return block;
     }
 
@@ -127,7 +128,7 @@ struct OcrTextBlock {
         OcrTextBlock block;
         block.id = obj["id"].toString();
         if (block.id.isEmpty())
-            block.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            block.id = NewId::make();
         block.text = obj["text"].toString();
         QJsonArray rect = obj["rect"].toArray();
         if (rect.size() == 4) {

@@ -45,7 +45,7 @@ these remove both the DPI cap and the RAM explosion.
 ```
                   ┌──────────────────────────── DocumentViewport (thin host QWidget) ─┐
  input ──────────►│ InputRouter ─► ToolControllers (Pen, Eraser, Lasso, Object, Text…)│
-                  │ GestureController (existing TouchGestureHandler, vsync-paced)     │
+                  │ FingerTracker ─► TouchGestures (vsync-paced)                      │
                   │ ViewportCamera (pan, zoom, page layout, visible set)              │
                   └───────────────────────────────┬───────────────────────────────────┘
                                                   │ builds
@@ -198,6 +198,9 @@ It can ship before any GPU work.
   The CPU backend keeps the snapshot approach.
 - **Input.** Keep `requestUnbufferedDispatch` on Android, which was the BUG-A004 fix.
   Coalesce input per frame for rendering, but feed every sample to the stroke model.
+- **Since beta1** the app has only the Qt Quick host: `CanvasPacer` paces the whole window (`QuickFrames`),
+  and the canvas is drawn in the same pass, below all items. The next two points tell how it was with widgets;
+  that code is deleted.
 - **`FramePacer` (built in R3).** Qt paints as soon as something changes and then waits in
   the buffer swap, so every frame shows input a refresh old. On Wayland the pacer paints
   when the compositor asks for a frame instead. It also renders the canvas separately from

@@ -1,7 +1,7 @@
 # Workstream P: Platform Priorities and Platform-Specific Polish
 
 > Part of the [2.0 rework docs](README.md). This replaces the short backlog that used
-> to be in [04_UI_AND_PLATFORM.md §6](04_UI_AND_PLATFORM.md#6-platform-polish-backlog).
+> to be in [04_UI_AND_PLATFORM.md](04_UI_AND_PLATFORM.md).
 > Shared UI work (design system, adaptive layout) stays in workstream U. This document
 > covers **what each platform needs beyond that, and in what order**.
 
@@ -72,7 +72,7 @@ PlatformServices
   ├─ insets()              → system bars / notch / home indicator (safe area)
   ├─ handleBack()          → back gesture / key routing
   ├─ accentColor()         → Material You / Windows / macOS accent
-  ├─ stylusButtons()       → barrel button, eraser end, double-tap, squeeze
+  ├─ penSignals()          → eraser end, hover, Pencil double-tap
   ├─ haptic(kind)          → tool-switch / snap feedback
   ├─ keepAwake(bool)       → while a document is open
   ├─ share(...) / pickFile(...) / pickFolder(...)
@@ -82,6 +82,15 @@ PlatformServices
 Each method has a no-op or default implementation, so a platform without the feature
 just doesn't do it.
 
+**P1: one touch path** (done in alpha3: `FingerTracker` and `TouchGestures`). `TouchGestureHandler` corrected what Android and iOS report with
+workarounds of its own, next to the `InputRouter` that R1 introduced for exactly that.
+- Platform corrections move to the edge (`PlatformServices`), so that the canvas sees clean
+  touches: which finger, where, when.
+- Gestures (pan, pinch, three-finger tap, palm rejection) become one state machine in the
+  router, tested with recorded touches from real devices.
+- Record first: every workaround is there because some device misbehaved. A recording of
+  that is the only proof that it can go.
+
 ## 3. Tier 1: Android (≈ 52%), the biggest investment
 
 The GPU canvas ([R](03_RENDERING.md)) and the Compact and Medium layouts
@@ -90,16 +99,16 @@ largest Android wins, and they are planned elsewhere. On top of those:
 
 | ID | Item | Why | Size |
 |---|---|---|---|
-| A1 | **Edge-to-edge and insets.** The app targets SDK 35 (`CMakeLists.txt:1228`), so **Android 15 forces edge-to-edge**, and nothing in `source/` reads safe-area insets. Verify on an Android 15 device whether the toolbar and tab bar sit under the status or navigation bar. Then lay the chrome out inside `QWindow::safeAreaMargins()` (Qt 6.9+), let the canvas extend under the bars, and set status and navigation bar icon colours to match the theme. | Correctness on every new device | S–M |
-| A2 | **Back-gesture routing.** Nothing handles `Qt::Key_Back`, so the back gesture falls through to Qt's default behaviour. Route it as a stack: close popup or menu → close sheet or sidebar → cancel selection or lasso → leave the notebook to the Launcher → move the app to the background (never quit with unsaved state). Later, opt in to **predictive back** (`android:enableOnBackInvokedCallback`, Android 13+; it becomes the default for apps targeting Android 16). | The most frequent navigation action on Android | S |
-| A3 | **Stylus hardware.** Read `BUTTON_STYLUS_PRIMARY` and `SECONDARY` (S Pen and USI barrel buttons) in `SpeedyNoteActivity.dispatchTouchEvent`, the way the eraser workaround already does, and map them to a configurable action (hold for eraser, hold for lasso, or toggle the last tool). Add **hover** (`ACTION_HOVER_*`) for a brush-size cursor preview on S Pen and USI devices. | Stylus users expect it; Samsung tablets are a large share of Android stylus devices | M |
+| A1 | ✅ **Edge-to-edge and insets.** The app targets SDK 35 (`CMakeLists.txt:1228`), so **Android 15 forces edge-to-edge**, and nothing in `source/` reads safe-area insets. Verify on an Android 15 device whether the toolbar and tab bar sit under the status or navigation bar. Then lay the chrome out inside `QWindow::safeAreaMargins()` (Qt 6.9+), let the canvas extend under the bars, and set status and navigation bar icon colours to match the theme. **Done in beta1:** the page goes under the bars and the camera, buttons stay out. | Correctness on every new device | S–M |
+| A2 | ✅ **Back-gesture routing.** Nothing handles `Qt::Key_Back`, so the back gesture falls through to Qt's default behaviour. Route it as a stack: close popup or menu → close sheet or sidebar → cancel selection or lasso → leave the notebook to the Launcher → move the app to the background (never quit with unsaved state). Later, opt in to **predictive back** (`android:enableOnBackInvokedCallback`, Android 13+; it becomes the default for apps targeting Android 16). **Done in beta1:** also sheets, panels, choosing pages and text. The preview of the gesture stays open: Qt has nothing for it. | The most frequent navigation action on Android | S |
+| A3 | ✅ **Pen hover.** Use `ACTION_HOVER_*` for the pen's cursor and for previews (S Pen, USI). **No actions for barrel buttons** (decided Dec 2026): they differ on every platform, and drivers or tools such as StylusCtrl map them, for example to keys. SpeedyNote gets richer keyboard shortcuts instead (press, hold, switch). **Done in beta1:** size of the tool at the dot, the tray opens for the pen. | Hovering is hardly used today | S |
 | A4 | **App icon and launch.** Add an adaptive icon (`mipmap-anydpi-v26`, foreground and background layers) plus a **monochrome themed icon** (Android 13+). Today there are only PNG mipmaps, which launchers put on a white plate. Add a proper splash (Android 12 SplashScreen theme attributes) so there is no blank Qt window during startup. | The first impression, for almost no effort | S |
-| A5 | **Material You accent.** On Android 12+, read `system_accent1_*` through JNI and feed it to ThemeManager as the default accent. The user override still wins. | The app picks up the system colour, as native apps do | S |
-| A6 | **System theme integration.** Replace the hand-built Fusion dark palette in `Main.cpp:431` with token-driven theming (U2). Base the activity theme on `Theme.DeviceDefault.DayNight` so the system window background matches before Qt draws. | Removes the white or black flash and mismatched bars | S |
+| A5 | ✅ **Material You accent.** On Android 12+, read `system_accent1_*` through JNI and feed it to ThemeManager as the default accent. The user override still wins. **Done in beta1:** as it is, also while running. | The app picks up the system colour, as native apps do | S |
+| A6 | **System theme integration.** Replace the hand-built Fusion dark palette in `Main.cpp:431` with token-driven theming (U2). Base the activity theme on `Theme.DeviceDefault.DayNight` so the system window background matches before Qt draws. | Removes the white or black flash and mismatched bars. **Done in alpha3** (`ThemeManager`, `PlatformServices::setWindowColor`); before Android 12 the start picture follows the system, not the choice in the app | S |
 | A7 | **Pen latency.** Use `androidx.input` `MotionEventPredictor` for predicted points on the live stroke only (they are never committed). | Feels faster without changing real latency | M |
-| A8 | **Haptics and keep-awake.** Light haptics on tool switch and on snap or long-press menus. `FLAG_KEEP_SCREEN_ON` while a document is open and the pen has been used recently (as a setting). | Small native touches | S |
+| A8 | ✅ **Haptics and keep-awake.** Light haptics on tool switch and on snap or long-press menus. `FLAG_KEEP_SCREEN_ON` while a document is open and the pen has been used recently (as a setting). **Done in beta1:** for a long press, and shapes when they come; the screen stays on until 5 minutes after the last touch, a setting. | Small native touches | S |
 | A9 | **Files and storage.** Add a library-location folder picker (`ACTION_OPEN_DOCUMENT_TREE` with persisted URI permissions), a `.snbx` share target and "Open with", and correct MIME handling instead of `application/octet-stream` plus `pathPattern`. | Android users live in SAF and cloud folders; this is a prerequisite for folder sync ([S3a](06_SYNC.md)) | M |
-| A10 | **Large screens, DeX and freeform windows.** Test split-screen, freeform resize, Samsung DeX, keyboard and mouse. The `configChanges` list already avoids activity restarts; make sure `FormFactor` reacts live. | Tablets and Chromebook-like use | S–M |
+| A10 | ✅ **Large screens, DeX and freeform windows.** Test split-screen, freeform resize, Samsung DeX, keyboard and mouse. The `configChanges` list already avoids activity restarts; make sure `FormFactor` reacts live. **Done in beta1:** free windows, split screen, another density while running (DeX, "display size"). | Tablets and Chromebook-like use | S–M |
 | A11 | **Android without Google Play Services.** Ship the built-in ONNX OCR engine ([O5](05_OCR.md)) for Huawei, Chinese-market devices and F-Droid users, where ML Kit OCR is currently simply disabled. | Covers a likely sizeable part of the arm32 and budget audience | M |
 
 **Distribution** (not code, but it multiplies the effect of all of the above): an
@@ -116,9 +125,9 @@ Android-only features.
 
 | ID | Item | Why | Size |
 |---|---|---|---|
-| W1 | **Native window chrome.** Dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) that follows the theme live, and optionally a Mica backdrop on Windows 11. Stop switching between `windowsvista` (light) and Fusion (dark) (`Main.cpp:622`); one token-driven style (U3) is used in both modes. | The most visible "looks old" signal on Windows | S–M |
-| W2 | **Pen and 2-in-1 hardware.** Verify the barrel button, the eraser end and pen hover on Wacom AES, MPP and EMR through Qt tablet events. Show the touch keyboard when a text box or markdown note gets focus in tablet posture. | The design-target audience | S–M |
-| W3 | **System accent and high contrast.** Use the Windows accent as the default. Respect high-contrast mode, or at least don't break it. | Native expectation, and accessibility | S |
+| W1 | ✅ **Native window chrome.** Dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) that follows the theme live, and optionally a Mica backdrop on Windows 11. Stop switching between `windowsvista` (light) and Fusion (dark) (`Main.cpp:622`); one token-driven style (U3) is used in both modes. **Done in beta1:** title bar in the colours of the app, live. No Mica. | The most visible "looks old" signal on Windows | S–M |
+| W2 | ✅ **Pen and 2-in-1 hardware.** Verify the eraser end and pen hover on Wacom AES, MPP and EMR through Qt tablet events. Show the touch keyboard when a text box or markdown note gets focus in tablet posture. **Done in beta1:** `WindowsKeyboard`. | The design-target audience | S–M |
+| W3 | ✅ **System accent and high contrast.** Use the Windows accent as the default. Respect high-contrast mode, or at least don't break it. **Done in beta1:** contrast themes with their own colours. | Native expectation, and accessibility | S |
 | W4 | **Shell integration.** File associations for `.snbx` and `.pdf` ("Open with SpeedyNote"), and recent notebooks in the taskbar jump list. | Convenience | S |
 | W5 | **Windows on ARM.** Keep the arm64 installer. Check that the GPU canvas uses D3D11 or D3D12 on Snapdragon, with no emulation. | 7% of Windows downloads and growing | S |
 
@@ -126,13 +135,26 @@ Android-only features.
 
 | ID | Item | Why | Size |
 |---|---|---|---|
-| I1 | **Safe areas.** Replace the "maximize every dialog" `MobileDialogFilter` hack with proper insets (shared with A1) and sheets (U5). | Correctness | S |
-| I2 | **Apple Pencil interactions.** `UIPencilInteraction` double-tap and squeeze to switch to the eraser or last tool (user-configurable, following the system preference), and Pencil **hover** on M2+ iPads for a cursor preview. | Every iPad note app has these; their absence feels broken | M |
+| I1 | ✅ **Safe areas.** Replace the "maximize every dialog" `MobileDialogFilter` hack with proper insets (shared with A1) and sheets (U5). | Correctness | S |
+| I2 | ✅ **Apple Pencil interactions.** `UIPencilInteraction` double-tap and squeeze to switch to the eraser or last tool (user-configurable, following the system preference), and Pencil **hover** on M2+ iPads for a cursor preview. | Every iPad note app has these; their absence feels broken | M |
 | I3 | **Files app.** Browse and open notebooks in place from Files and iCloud Drive through the document picker with security-scoped bookmarks. This is a prerequisite for iCloud folder sync. | | M |
 | I4 | Stage Manager and multi-window resizing, and the keyboard shortcut overlay. | Nice to have | S |
 
-Revisit the tier if an App Store release ever becomes possible. That would change the
-iOS audience entirely.
+**App Store.** An App Store release would change the iOS audience entirely, but the obstacle
+is licences, not code:
+- SpeedyNote is GPL v3, and Apple's terms for the App Store are widely seen as incompatible
+  with it. VLC disappeared from the store in 2011 after one of its own developers complained
+  about exactly that. The copyright holders can grant an
+  exception, but that means **every contributor**, not only the maintainer.
+- **MuPDF is AGPL v3.** Its owner, Artifex, sells commercial licences, with prices for the
+  library on request. The alternative is another PDF library on iOS. The `PdfProvider`
+  interface allows that for showing PDFs, but the export is written directly on MuPDF.
+- **So ask first:** Artifex for terms, contributors for an exception. Write no code before
+  both have answered. This is not legal advice.
+
+**Jailbreak extras.** The CLI could be in the jailbreak `.deb`: `speedynote sync` as a
+scheduled job is something no App Store app can do. The audience is small (45 downloads of
+1.6.3), so it is only worth it if the CLI builds there without much effort. After S3b.
 
 ## 6. Tier 3: macOS (≈ 2%), maintain
 
@@ -148,7 +170,6 @@ iOS audience entirely.
   - XDG portals for file dialogs (correct inside Flatpak).
   - Correct Wayland `tablet-v2` behaviour (pressure, eraser, hover).
   - Follow the KDE and GNOME colour scheme through `QStyleHints::colorScheme`.
-  - Optionally use Breeze icons when running under Plasma.
 
   Most Linux needs are covered by the shared work.
 - **HarmonyOS**:
@@ -162,12 +183,12 @@ iOS audience entirely.
 
 | When | Platform items |
 |---|---|
-| **1.x now** (small, independent) | **A2** back routing, **A4** adaptive icon and splash, and the **A1** check plus a minimal insets fix |
-| 2.0 Phase 1 (Untangle) | `PlatformServices` interface; move the existing helpers behind it |
-| 2.0 Phase 2 (GPU canvas) | **A7** prediction, alongside the GPU live-stroke work |
-| 2.0 Phase 3 (New look) | **A1** (full), **A3**, **A5**, **A6**, **A8**, **A10**, **W1**, **W2**, **W3**, **I1**, **I2** |
-| 2.0 Phase 4 | **A9**, **I3** (both are needed for folder sync), **A11** with O5, **W4** |
-| 2.x | **W5** checks, **I4**, **M1–M3**, Linux and HarmonyOS items, predictive back |
+| alpha1 (done) | Part of **A2**: Back closes the open menu or dialog. **W5**: the GPU canvas runs on Windows on ARM. |
+| alpha2 | The **A1** check on a recent Android device |
+| alpha3 | `PlatformServices` with the existing helpers behind it, **P1** (one touch path), **A2** as far as it goes without U7, **A4**, **A6** with U2 |
+| beta1 | **A1** (full), the rest of **A2**, **A3**, **A5**, **A8**, **A10**, **W1**, **W2**, **W3**. With the Apple style: **I1**, **I2** |
+| beta2 | **A9**, **I3** (both are needed for folder sync; A9 is also issue #394), **W4** |
+| 2.x | **A7** (pen prediction), **A11** with O5, **I4**, **M1–M3**, Linux and HarmonyOS items, predictive back |
 
 **Design rule that follows from the numbers:** U0 mockups and the R0 benchmarks use
 an **Android tablet as the primary reference device**, with a Windows 2-in-1 second.
@@ -177,14 +198,10 @@ phones too, but they are not the design target.
 ## 9. The Plasma look and mobile Linux (maintainer's wish, at low cost)
 
 The community isn't asking for a Plasma look, but most of it comes free with 2.0:
-- **The default design language is already Breeze-inspired** ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer)):
-  neutral surfaces, one accent, restraint. Every platform gets it, so it is not a
-  Linux-only skin that has to be maintained separately.
+- **A Plasma look would be a style** ([D6](02_ROADMAP.md#8-decisions-needed-from-the-maintainer), [04 §3](04_UI_AND_PLATFORM.md#styles)):
+  one file and icons, no code. The default on Linux is Adwaita; the Breeze icons were tried in the mockups and not chosen.
 - **On Plasma desktop** (cheap Linux-tier items):
   - Follow the KDE colour scheme and accent through `QStyleHints` and the platform theme.
-  - Optionally use the system **Breeze QStyle** for standard widgets instead of the
-    bundled style.
-  - Use Breeze icons where the chosen icon set has no custom glyph.
 - **On Plasma Mobile and postmarketOS:** the `FormFactor` Compact and Medium layouts
   and Touch density (U5) are exactly what mobile Linux needs. The **same code paths
   serve Android tablets and Linux tablets and phones**, so mobile Linux gets the
@@ -192,6 +209,10 @@ The community isn't asking for a Plasma look, but most of it comes free with 2.0
   release", not as a separate workstream.
 
 ## 10. Should the Android UI diverge (QML, Kotlin or Flutter)?
+
+> **Update (Dec 2026):** the question is now asked for *all* platforms at once: Widgets or Qt
+> Quick for the one new UI ([04 §4](04_UI_AND_PLATFORM.md#4-widgets-or-qt-quick)). "Widgets,
+> no divergence in 2.0" below is no longer settled. What remains: one UI, no Kotlin, no Flutter.
 
 ### What "feels like an Android app" is actually made of
 

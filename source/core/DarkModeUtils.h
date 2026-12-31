@@ -51,6 +51,9 @@ QColor invertColorLightness(const QColor& color);
  */
 QColor darkenColorForExport(const QColor& color);
 
+/// The same the other way round, for what lies behind text: dark becomes light.
+QColor lightenColorForExport(const QColor& color);
+
 /**
  * @brief Neutral gray accent for a PDF source group (OUT1 multi-source outline).
  * @param slot     Zero-based source display slot (see Document::paletteSlotForSource).

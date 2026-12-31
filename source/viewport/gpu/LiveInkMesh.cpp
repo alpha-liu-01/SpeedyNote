@@ -4,8 +4,6 @@
 
 #include "LiveInkMesh.h"
 
-#include "../../layers/VectorLayer.h"
-
 #include <algorithm>
 
 void LiveInkMesh::update(const VectorStroke& stroke, const QPointF& base, qreal tolerance)
@@ -29,7 +27,7 @@ void LiveInkMesh::update(const VectorStroke& stroke, const QPointF& base, qreal 
 
     // The part from the tail on. Its first curve point has a neighbour on the
     // curve before it, which takes two more points to be right.
-    constexpr int kSteps = VectorLayer::CURVE_SUBDIVISIONS;
+    constexpr int kSteps = StrokeOutline::kSteps;
     const int skipped = std::max(0, m_from / kSteps - 2);
     VectorStroke part = stroke;
     part.points = stroke.points.mid(skipped);
@@ -38,7 +36,7 @@ void LiveInkMesh::update(const VectorStroke& stroke, const QPointF& base, qreal 
     }
     QVector<InkPoint> ribbon;
     QVector<int> places;  // of its points on the curve
-    InkRibbon::build(part, m_tolerance, ribbon, m_from - skipped * kSteps, &places);
+    StrokeOutline::centreline(part, m_tolerance, ribbon, m_from - skipped * kSteps, &places);
 
     // Final is what neither a point to come nor a new pressure at the last one
     // can change: the curve up to three points before the end. Whether a point
@@ -53,8 +51,11 @@ void LiveInkMesh::update(const VectorStroke& stroke, const QPointF& base, qreal 
                               m_from == 0, finish, out);
     };
     if (kept > 0) {
-        // The pair at which the tail began is there already
-        append(m_from == 0 ? 0 : 1, kept + 1, false, m_settled);
+        const qsizetype before = m_settled.size();
+        append(0, kept + 1, false, m_settled);
+        if (m_from != 0) {
+            m_settled.remove(before, 2);  // the pair at which the tail began is there already
+        }
         m_from = skipped * kSteps + places.at(kept);
     }
     append(std::max(kept, 0), int(ribbon.size()), true, m_tail);

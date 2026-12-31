@@ -53,24 +53,6 @@ static void presentShareSheet(UIActivityViewController *avc)
 
 namespace IOSShareHelper {
 
-void shareFile(const QString& filePath, const QString& mimeType, const QString& title)
-{
-    Q_UNUSED(mimeType);
-    Q_UNUSED(title);
-
-    if (!QFile::exists(filePath)) {
-        qWarning() << "IOSShareHelper::shareFile: File does not exist:" << filePath;
-        return;
-    }
-
-    NSURL *fileURL = [NSURL fileURLWithPath:filePath.toNSString()];
-    UIActivityViewController *avc = [[UIActivityViewController alloc]
-        initWithActivityItems:@[fileURL]
-        applicationActivities:nil];
-
-    presentShareSheet(avc);
-}
-
 void shareMultipleFiles(const QStringList& filePaths, const QString& mimeType, const QString& title)
 {
     Q_UNUSED(mimeType);
@@ -106,7 +88,6 @@ bool isAvailable()
 
 namespace IOSShareHelper {
 
-void shareFile(const QString& /*filePath*/, const QString& /*mimeType*/, const QString& /*title*/) {}
 void shareMultipleFiles(const QStringList& /*filePaths*/, const QString& /*mimeType*/, const QString& /*title*/) {}
 bool isAvailable() { return false; }
 

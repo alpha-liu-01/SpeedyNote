@@ -380,7 +380,7 @@ if ($needsRuntimeDeployment) {
     if ($qt5) {
         & "$qtBinPath\windeployqt.exe" "speedynote.exe"
     } else {
-        & "$qtBinPath\windeployqt6.exe" "speedynote.exe"
+        & "$qtBinPath\windeployqt6.exe" --qmldir "..\source\quick" "speedynote.exe"
     }
     if ($LASTEXITCODE -ne 0) {
         $deployExitCode = $LASTEXITCODE
@@ -640,6 +640,7 @@ if ($dirty) {
     $cleanupItems = @(
         ".qt",                    # Qt internal cache
         "speedynote_autogen",     # CMake Qt autogen (MOC/UIC/RCC)
+        "qmlcache",               # QML files made into C++
         "CMakeFiles",             # CMake internal files
         "CMakeCache.txt",         # CMake cache
         "cmake_install.cmake",    # CMake install script

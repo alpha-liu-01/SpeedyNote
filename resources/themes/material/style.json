@@ -1,0 +1,18 @@
+{
+    "format": 1,
+    "name": "Material 3",
+    "font": ["Roboto Flex", "Roboto"],
+    "fontSize": 15, "strong": 500, "iconSize": 24,
+    "corners": { "surface": 16, "tray": 30, "sheet": 28, "button": 24, "field": 22, "item": 12, "chip": 18, "tile": 18, "track": 40, "tab": 18 },
+    "looks": { "knob": "growing", "tabs": "pill", "choice": "buttons", "choiceBar": false, "outlines": false, "fieldOutline": false, "trackOutline": true },
+    "colors": {
+        "light": { "around": "#dfe1e9", "surface": "#f3f3fa", "bar": "#ededf4", "side": "#f3f3fa", "page": "#f9f9ff", "sunken": "#e2e2e9", "text": "#191c20", "dim": "#44474e", "outline": "#c4c6d0",
+                   "accent": "#415f91", "accentText": "#2a4777", "accentInk": "#ffffff", "chosen": "#d6e3ff", "chosenInk": "#284777", "tabInk": "#284777", "ring": "#191c20", "danger": "#ba1a1a" },
+        "dark": { "around": "#0c0e13", "surface": "#282a2f", "bar": "#1d2024", "side": "#1d2024", "page": "#111318", "sunken": "#33353a", "text": "#e2e2e9", "dim": "#c4c6d0", "outline": "#44474e",
+                  "accent": "#aac7ff", "accentText": "#d6e3ff", "accentInk": "#0a305f", "chosen": "#284777", "chosenInk": "#d6e3ff", "tabInk": "#d6e3ff", "ring": "#e2e2e9", "danger": "#ffb4ab" }
+    },
+    "shadows": {
+        "light": { "low": [[1, 2, 0, 30], [2, 6, 2, 15]], "high": [[2, 3, 0, 30], [6, 10, 4, 15]] },
+        "dark": { "low": [[1, 2, 0, 40], [2, 6, 2, 25]], "high": [[2, 3, 0, 40], [6, 10, 4, 25]] }
+    }
+}

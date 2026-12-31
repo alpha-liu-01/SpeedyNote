@@ -11,6 +11,7 @@
 // state the Pen, Pan and Eraser controllers now own.
 // ============================================================================
 
+#include "TestCanvas.h"
 #include "CpuCanvas.h"
 #include "tools/EraserController.h"
 #include "tools/LassoController.h"
@@ -20,6 +21,7 @@
 #include "tools/HighlighterController.h"
 #include "tools/PanController.h"
 #include "tools/PenController.h"
+#include "CanvasMap.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "../core/Page.h"
@@ -27,9 +29,11 @@
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
 #include "../objects/TextBoxObject.h"
+#include "../objects/UnknownObject.h"
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 
 #include <functional>
@@ -53,21 +57,26 @@ public:
             {"lasso: copy, paste in another view, cut", testLassoClipboard},
             {"lasso: recolour, and undo/redo keep the selection in step", testLassoRecolor},
             {"lasso: off-page claim and tap, escape mid-path", testLassoOffPageAndEscape},
+            {"lasso: strokes to another layer and back", testLassoToLayer},
+            {"lasso: what was pasted is selected", testLassoPasteAndSelect},
+            {"lasso: takes objects where there are no strokes", testLassoTakesObjects},
+            {"objects: pasted in the middle, arranged as they were", testObjectsPastedInMiddle},
+            {"text boxes: selected before another one is added", testTextBoxSelectedFirst},
             {"objects: drag drawn as the snapshot frame, undoable", testObjectDrag},
             {"objects: the shared selection draws under other tools", testObjectSelectionShared},
             {"objects: tool switch drops the selection, except into Adjust", testObjectDeactivate},
             {"objects: copy, paste and delete through the commands", testObjectCommands},
             {"objects: mode signals carry the new mode", testObjectModeSignals},
+            {"objects: one only a newer version knows, with its files", testUnknownObject},
             {"objects: page refreshes wait for the selection to drop", testObjectDeferredPages},
             {"objects: a removed object leaves selection and hover", testObjectRelease},
             {"objects: removing pages again drops the selection", testObjectPageRedo},
             {"lasso: strokes in tiles that were unloaded since", testLassoUnloadedTiles},
-            {"text boxes: a fresh controller has the viewport's dark mode", testTextBoxDarkMode},
+            {"lasso: undo keeps the order of the strokes", testLassoUndoOrder},
             {"text boxes: the box being edited is left out of its page", testTextBoxSuppressed},
             {"text boxes: editor signals stop when the controller goes", testTextBoxDisconnect},
             {"text boxes: deleting the edited box ends the edit, no commit", testTextBoxGoingAway},
             {"links: a fresh controller has the viewport's dark mode", testLinkDarkMode},
-            {"links: link bar signals stop when the controller goes", testLinkDisconnect},
             {"links: pairing two slots announces the slot change", testLinkPairing},
             {"links: deleting the origin drops a half-made link", testLinkGoingAway},
             {"links: warnings reach userWarning", testLinkWarning},
@@ -78,6 +87,14 @@ public:
             {"tool policy: right button, hover and menu go to the tool", testToolRouting},
             {"tool policy: straight line from the Eraser is a full tool switch", testStraightLineFromEraser},
             {"tool policy: leaving the Highlighter commits Adjust", testLeaveHighlighterCommitsAdjust},
+            {"lasso: undo while something moved is still in the hand", testLassoUndoWhileMoved},
+            {"lasso: what was moved gets into the notebook when asked to", testLassoSettled},
+            {"lasso: not everything of a canvas seen from far away", testSelectAllFarAway},
+            {"a shape that is being pulled goes with its tool", testShapeAndToolSwitch},
+            {"pages change while the pen is down", testPagesChangeWhileWriting},
+            {"text boxes: an emptied one goes, and no other", testEmptiedTextBox},
+            {"links: only those that can do no harm are opened", testLinksThatDoHarm},
+            {"far away: paper and layers of tiles that aren't in memory", testFarAwayFromFiles},
         };
         int passed = 0;
         int failed = 0;
@@ -108,7 +125,7 @@ private:
 
     struct Fixture {
         std::unique_ptr<Document> doc;
-        std::unique_ptr<DocumentViewport> view;
+        TestCanvas::Owned view;
 
         explicit Fixture(int pages = 2)
         {
@@ -116,10 +133,10 @@ private:
             while (doc->pageCount() < pages) {
                 doc->addPage();
             }
-            view = std::make_unique<DocumentViewport>();
-            view->resize(800, 600);
+            view = TestCanvas::createOwned();
+            TestCanvas::of(view)->resize(800, 600);
             view->setDocument(doc.get());
-            view->grab();
+            TestCanvas::of(view)->grab();
             view->setZoomLevel(1.0);
             view->setPanOffset(QPointF(-20, -20));
         }
@@ -213,7 +230,7 @@ private:
         Fixture f;
         f.layer()->addStroke(line(QPointF(300, 50), QPointF(300, 400)));
         const int before = f.layer()->strokeCount();
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
         f.view->setCurrentTool(ToolType::Pen);
         // The tip presses; the driver reports the eraser from the first move on
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(200, 200)));
@@ -226,7 +243,7 @@ private:
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(400, 200), true));
         check(!f.view->m_input.pointerActive() && !f.view->m_input.hardwareEraserActive(),
               "the release ended the sequence and the latch");
-        check(f.view->m_undoStack.size() >= undoBefore + 1, "the erase is undoable");
+        check(f.view->undoStack().size() >= undoBefore + 1, "the erase is undoable");
         return true;
     }
 
@@ -316,7 +333,7 @@ private:
             f.view->handlePointerEvent(f.event(PointerEvent::Move, corners[c]));
         }
         f.view->handlePointerEvent(f.event(PointerEvent::Release, corners[4]));
-        f.view->grab();  // builds the selection cache
+        TestCanvas::of(f.view)->grab();  // builds the selection cache
 
         // The pen's eraser end hovers in lasso-eraser mode, drawing its path,
         // over the Lasso tool's selection
@@ -399,16 +416,16 @@ private:
     static bool testPanController()
     {
         Fixture f(4);
-        f.view->show();  // view gestures only start on a visible viewport
+        TestCanvas::of(f.view)->show();  // view gestures only start on a visible viewport
         f.view->setCurrentTool(ToolType::Pan);
-        check(f.view->cursor().shape() == Qt::OpenHandCursor, "open hand when idle");
+        check(TestCanvas::of(f.view)->cursor().shape() == Qt::OpenHandCursor, "open hand when idle");
         const QPointF start = f.view->panOffset();
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(300, 300)));
-        check(f.view->m_panTool->isDragging() && f.view->cursor().shape() == Qt::ClosedHandCursor,
+        check(f.view->m_panTool->isDragging() && TestCanvas::of(f.view)->cursor().shape() == Qt::ClosedHandCursor,
               "closed hand while dragging");
         f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(300, 240)));
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(300, 240)));
-        check(!f.view->m_panTool->isDragging() && f.view->cursor().shape() == Qt::OpenHandCursor,
+        check(!f.view->m_panTool->isDragging() && TestCanvas::of(f.view)->cursor().shape() == Qt::OpenHandCursor,
               "the release ends the drag");
         check(qAbs(f.view->panOffset().y() - (start.y() + 60)) < 0.5,
               QStringLiteral("dragging up 60 px pans down 60: %1 -> %2")
@@ -518,18 +535,169 @@ private:
         check(f.layer()->strokes().first().points.first().pos == QPointF(100, 100),
               "the layer is untouched until the selection is released");
 
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
         f.view->setCurrentTool(ToolType::Pen);
         check(!lasso.hasSelection() && selectionSignals == (QVector<bool>{true, false}),
               "leaving the tool releases the selection");
         check(f.layer()->strokeCount() == 1
                   && f.layer()->strokes().first().points.first().pos == QPointF(150, 180),
               "leaving the tool writes the move");
-        check(f.view->m_undoStack.size() == undoBefore + 1, "as one undo entry");
+        check(f.view->undoStack().size() == undoBefore + 1, "as one undo entry");
         f.view->undo();
         check(f.layer()->strokeCount() == 1
                   && f.layer()->strokes().first().points.first().pos == QPointF(100, 100),
               "undo puts the stroke back");
+        return true;
+    }
+
+    static bool testLassoUndoWhileMoved()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        f.stroke(QPointF(100, 100), QPointF(300, 120));
+        check(f.layer()->strokeCount() == 1 && f.view->canUndo(), "written");
+        const QPointF was = f.layer()->strokes().first().points.first().pos;
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        f.stroke(QPointF(200, 110), QPointF(250, 190));
+        LassoController& lasso = *f.view->m_lassoTool;
+        check(lasso.hasSelection() && lasso.selection().hasTransform(), "moved, and still in the hand");
+        f.view->undo();
+        check(f.layer()->strokeCount() == 1 && (f.layer()->strokes().first().points.first().pos - was).manhattanLength() < 0.01, "undo takes back the move");
+        f.view->undo();
+        check(f.layer()->strokeCount() == 0 && !lasso.hasSelection(), "and then the stroke, with its frame");
+        f.view->setCurrentTool(ToolType::Pen);
+        check(f.layer()->strokeCount() == 0, "which doesn't come back by itself");
+        f.view->redo();
+        f.view->redo();
+        check(f.layer()->strokeCount() == 1, "only with Redo");
+        return true;
+    }
+
+    static bool testLassoSettled()
+    {
+        Fixture f;
+        f.layer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        f.stroke(QPointF(200, 110), QPointF(250, 190));
+        f.view->settleEdits();
+        check(f.layer()->strokeCount() == 1 && f.layer()->strokes().first().points.first().pos == QPointF(150, 180), "as before the app is ended");
+        return true;
+    }
+
+    static bool testSelectAllFarAway()
+    {
+        const auto doc = Document::createNew(QStringLiteral("Far"), Document::Mode::Edgeless);
+        for (const int x : {0, 9}) {
+            doc->getOrCreateTile(x, 0)->activeLayer()->addStroke(line(QPointF(100, 100), QPointF(300, 120)));
+        }
+        TestCanvas widget;
+        DocumentViewport& view = widget.viewport();
+        widget.resize(800, 600);
+        view.setDocument(doc.get());
+        view.setCurrentTool(ToolType::Lasso);
+        view.setZoomLevel(0.05);
+        check(view.isMap(), "far away");
+        view.handleSelectAllAction();
+        check(!view.m_lassoTool->hasSelection(), "nothing is selected");
+        return true;
+    }
+
+    static bool testShapeAndToolSwitch()
+    {
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        f.view->setStraightLineMode(true);
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 300)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(250, 320)));
+        f.view->setCurrentTool(ToolType::Lasso);
+        check(!f.view->m_penTool->isDrawingStraightLine(), "no longer pulled");
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(400, 300)));
+        check(f.layer()->strokeCount() == 0 && !f.view->m_input.pointerActive(), "and nothing is drawn");
+        return true;
+    }
+
+    static bool testPagesChangeWhileWriting()
+    {
+        for (const bool shape : {false, true}) {
+            Fixture f(3);
+            f.view->setCurrentTool(ToolType::Pen);
+            f.view->setStraightLineMode(shape);
+            const QString page = f.doc->pageUuidAt(0);
+            f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 100)));
+            f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(150, 110)));
+            f.view->session()->insertPage(0);
+            const int now = f.doc->pageIndexByUuid(page);
+            check(now == 1, "another page before it");
+            for (int x = 200; x <= 300; x += 20) {
+                f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(x, 120), false, now));
+            }
+            f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(300, 120), false, now));
+            check(f.layer(0)->strokeCount() == 0 && f.layer(now)->strokeCount() == 1, "the ink stays on its page");
+            f.view->undo();
+            check(f.layer(now)->strokeCount() == 0, "also for Undo");
+        }
+        Fixture f(3);
+        f.view->setCurrentTool(ToolType::Pen);
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(100, 100)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(150, 110)));
+        f.view->session()->deletePages({0});
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(200, 110)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(200, 110)));
+        check(f.doc->pageCount() == 2 && f.layer(0)->strokeCount() == 0 && !f.view->m_input.pointerActive(), "with the page, the stroke goes, too");
+        return true;
+    }
+
+    /// Coloured paper, a hidden layer and layers in another order than in the files
+    static bool testFarAwayFromFiles()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Far.snb"));
+        {
+            const auto doc = Document::createNew(QStringLiteral("Far"), Document::Mode::Edgeless);
+            doc->defaultBackgroundColor = QColor(255, 240, 180);
+            doc->addEdgelessLayer(QStringLiteral("Red"));
+            for (int x = 0; x < 12; ++x) {
+                Page* tile = doc->getOrCreateTile(x, 0);
+                VectorStroke black = line(QPointF(200, 512), QPointF(800, 512)), red = black;
+                black.baseThickness = red.baseThickness = 400;
+                red.color = Qt::red;
+                tile->layer(0)->addStroke(black);
+                tile->layer(1)->addStroke(red);
+                doc->markTileDirty({x, 0});
+            }
+            check(doc->saveBundle(path), "saved");
+        }
+        const auto look = [&](Document& doc, const QPointF& at) {
+            TestCanvas widget;
+            DocumentViewport& view = widget.viewport();
+            widget.resize(800, 600);
+            view.setDocument(&doc);
+            view.setZoomLevel(0.05);
+            view.setPanOffset(QPointF(-1000, -5000));
+            QImage image;
+            for (QElapsedTimer t = [] { QElapsedTimer e; e.start(); return e; }(); t.elapsed() < 3000;) {
+                image = widget.grab().toImage();
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                if (view.m_map && view.m_map->m_running == 0 && view.m_map->m_wanted.isEmpty()) {
+                    break;
+                }
+            }
+            image = widget.grab().toImage();
+            check(view.isMap() && doc.tileCount() < 12, "from the files");
+            return image.pixelColor((view.documentToViewport(at) * image.devicePixelRatio()).toPoint());
+        };
+        const QPointF ink(10 * 1024 + 500, 512), paper(10 * 1024 + 500, 100);
+        auto doc = Document::loadBundle(path);
+        check(look(*doc, ink).red() > 200 && look(*doc, ink).green() < 60, "the upper layer covers the other");
+        const QColor sheet = look(*doc, paper);
+        check(sheet.blue() < 220 && sheet.red() > 240, QStringLiteral("the paper has its colour (%1)").arg(sheet.name()));
+        doc->moveEdgelessLayer(1, 0);
+        check(look(*doc, ink).red() < 60, "after the layers have changed places");
+        doc->moveEdgelessLayer(0, 1);
+        doc->setEdgelessLayerVisible(1, false);
+        check(look(*doc, ink).red() < 60, "one is hidden");
         return true;
     }
 
@@ -576,7 +744,7 @@ private:
         f.view->setCurrentTool(ToolType::Lasso);
         lassoAround(f, QRectF(80, 80, 240, 60));
         LassoController& lasso = *f.view->m_lassoTool;
-        f.view->grab();
+        TestCanvas::of(f.view)->grab();
         // The GPU canvas draws the strokes themselves
         check(lasso.m_selectionCacheDirty == f.view->overlaysAsGeometry(),
               "the selection cache is built, if this canvas uses it");
@@ -588,7 +756,7 @@ private:
               "recolour changes the layer and the selection");
         check(lasso.hasSelection() && lasso.m_selectionCacheDirty, "the selection stays, repainted");
 
-        f.view->grab();
+        TestCanvas::of(f.view)->grab();
         f.view->undo();
         check(f.layer()->strokes().first().color == Qt::black
                   && lasso.selection().selectedStrokes.first().color == Qt::black,
@@ -613,7 +781,7 @@ private:
         PointerEvent away = f.event(PointerEvent::Press, QPointF(-300, -300));
         check(!f.view->toolClaimsOffPagePress(away), "empty space does not");
 
-        f.view->handleOffPagePanTap(Qt::NoModifier);
+        f.view->handleOffPagePanTap(Qt::NoModifier, {});
         check(!lasso.hasSelection() && f.layer()->strokeCount() == 1, "a tap drops the selection");
 
         // Escape abandons a path being drawn; the late release still ends the sequence
@@ -624,6 +792,88 @@ private:
         f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(200, 90)));
         check(!f.view->m_input.pointerActive() && !lasso.hasSelection(),
               "the release ends the sequence and selects nothing");
+        return true;
+    }
+
+    static bool testLassoToLayer()
+    {
+        for (const bool edgeless : {false, true}) {
+            Fixture f;
+            if (edgeless) {
+                f.view->setDocument(nullptr);
+                f.doc = Document::createNew(QStringLiteral("Canvas"), Document::Mode::Edgeless);
+                f.doc->getOrCreateTile(0, 0);
+                f.view->setDocument(f.doc.get());
+                f.view->setZoomLevel(1.0);
+                f.view->setPanOffset(QPointF(-20, -20));
+                f.doc->addEdgelessLayer(QStringLiteral("Upper"));
+            } else {
+                f.doc->page(0)->addLayer(QStringLiteral("Upper"));
+                f.doc->page(0)->activeLayerIndex = 0;
+            }
+            f.view->setEdgelessActiveLayerIndex(0);
+            const auto on = [&](int layer) {
+                const Page* page = edgeless ? f.doc->getTile(0, 0) : f.doc->page(0);
+                return page && layer < page->layerCount() ? page->layer(layer)->strokeCount() : 0;
+            };
+            (edgeless ? f.doc->getTile(0, 0) : f.doc->page(0))->layer(0)->addStroke(line({100, 100}, {300, 120}));
+            f.view->setCurrentTool(ToolType::Lasso);
+            f.view->m_lassoTool->selectAll();
+            check(f.view->hasLassoSelection(), "selected");
+            f.view->moveSelectionToLayer(1);
+            check(on(0) == 0 && on(1) == 1 && !f.view->hasLassoSelection(),
+                  QStringLiteral("it is on the upper one: %1, %2").arg(on(0)).arg(on(1)));
+            f.view->undo();
+            check(on(0) == 1 && on(1) == 0, "undone in one step");
+            f.view->redo();
+            check(on(0) == 0 && on(1) == 1, "and again");
+        }
+        return true;
+    }
+
+    static bool testLassoPasteAndSelect()
+    {
+        LassoController::s_clipboard.clear();
+        Fixture f;
+        f.layer()->addStroke(line({100, 100}, {300, 120}));
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 240, 60));
+        f.view->copyLassoSelection();
+        f.view->pasteStrokes();
+        const auto& selected = f.view->m_lassoTool->selection();
+        check(f.layer()->strokeCount() == 2 && selected.selectedStrokes.size() == 1
+              && selected.selectedStrokes.first().id == f.layer()->strokes().last().id, "the pasted one is selected");
+        f.view->handleDeleteAction();
+        check(f.layer()->strokeCount() == 1 && f.layer()->strokes().first().boundingBox.contains(QPointF(200, 110)),
+              "so it can be deleted, and the first one stays");
+        LassoController::s_clipboard.clear();
+        return true;
+    }
+
+    static bool testLassoTakesObjects()
+    {
+        Fixture f;
+        InsertedObject* first = addImage(f, {100, 100});
+        InsertedObject* second = addImage(f, {220, 100});
+        f.doc->page(0)->addLayer(QStringLiteral("Upper"));
+        f.doc->page(0)->activeLayerIndex = 0;
+        InsertedObject* upper = addImage(f, {340, 100});
+        upper->layerAffinity = 0;
+        f.view->setCurrentTool(ToolType::Lasso);
+        lassoAround(f, QRectF(80, 80, 400, 120));
+        check(f.view->selectedObjects().isEmpty(), "not in the old UI");
+        f.view->setSelectsAnything(true);
+        lassoAround(f, QRectF(80, 80, 400, 120));
+        check(f.view->selectedObjects().size() == 2 && f.view->selectedObjects().contains(first)
+              && f.view->selectedObjects().contains(second), "both on this layer");
+        f.view->putDownSelection();
+        check(f.view->selectedObjects().isEmpty(), "put down");
+        f.stroke({140, 130}, {140, 130}, 0);
+        check(f.view->selectedObjects() == QList<InsertedObject*>{first}, "a tap takes one");
+        f.layer()->addStroke(line({110, 180}, {200, 185}));
+        f.view->putDownSelection();
+        lassoAround(f, QRectF(80, 80, 400, 120));
+        check(f.view->hasLassoSelection() && f.view->selectedObjects().isEmpty(), "strokes come first");
         return true;
     }
 
@@ -652,7 +902,7 @@ private:
         InsertedObject* obj = addImage(f, QPointF(200, 150));
         f.view->setCurrentTool(ToolType::ObjectSelect);
         ObjectSelectController& objects = *f.view->m_objectTool;
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
 
         f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(240, 180)));
         check(objects.selectedObjects() == QList<InsertedObject*>{obj} && objects.m_isDraggingObjects,
@@ -673,7 +923,7 @@ private:
               "the release ends the drag and the sequence");
         check(QLineF(obj->position, QPointF(250, 180)).length() < 0.5,
               QStringLiteral("moved by (50, 30): (%1, %2)").arg(obj->position.x()).arg(obj->position.y()));
-        check(f.view->m_undoStack.size() == undoBefore + 1, "one undo entry");
+        check(f.view->undoStack().size() == undoBefore + 1, "one undo entry");
         f.view->undo();
         check(QLineF(obj->position, QPointF(200, 150)).length() < 0.5, "undo moves it back");
         return true;
@@ -737,6 +987,143 @@ private:
         check(f.view->handleEscapeKey() && !f.view->hasObjectsInClipboard(),
               "escape with nothing selected clears the object clipboard");
         ObjectSelectController::s_objectClipboard.clear();
+        return true;
+    }
+
+    static bool testObjectsPastedInMiddle()
+    {
+        ObjectSelectController::s_objectClipboard.clear();
+        Fixture f;
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(addImage(f, {40, 40}));
+        f.view->selectObject(addImage(f, {160, 100}), true);
+        f.view->handleCopyAction();
+        const auto pasted = [&] {
+            QRectF all;
+            for (const InsertedObject* object : f.view->selectedObjects()) all |= object->boundingRect();
+            return all;
+        };
+        f.view->pasteObjects();
+        const QPointF middle = f.view->viewportToDocument({400, 300}) - f.view->pagePosition(0);
+        const QList<InsertedObject*> two = f.view->selectedObjects();
+        if (!check(two.size() == 2 && f.doc->page(0)->objectCount() == 4, "both, and they are selected")) return false;
+        check((pasted().center() - middle).manhattanLength() < 2, "in the middle of the view");
+        const QPointF apart = two[1]->position - two[0]->position;
+        check(qAbs(qAbs(apart.x()) - 120) < 0.5 && qAbs(qAbs(apart.y()) - 60) < 0.5, "as far from each other as they were");
+        f.view->pasteObjects();
+        check((pasted().center() - middle - QPointF(20, 20)).manhattanLength() < 2, "the next ones not right on top of them");
+        ObjectSelectController::s_objectClipboard.clear();
+        return true;
+    }
+
+    static bool testTextBoxSelectedFirst()
+    {
+        Fixture f;
+        auto text = std::make_unique<TextBoxObject>();
+        text->text = QStringLiteral("Mine");
+        text->position = QPointF(100, 100);
+        text->size = QSizeF(200, 80);
+        InsertedObject* box = text.get();
+        f.doc->page(0)->addObject(std::move(text));
+        f.view->setSelectsAnything(true);
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->setObjectInsertMode(DocumentViewport::ObjectInsertMode::Text);
+        f.view->setObjectActionMode(DocumentViewport::ObjectActionMode::Create);
+        f.stroke({150, 130}, {150, 130}, 0);
+        check(f.doc->page(0)->objectCount() == 1 && f.view->selectedObjects().contains(box), "the one that is there");
+        f.stroke({150, 300}, {350, 380});
+        check(f.doc->page(0)->objectCount() == 2, "another one beside it");
+        return true;
+    }
+
+    static bool testUnknownObject()
+    {
+        QTemporaryDir dir;
+        const auto fileIn = [&](const char* bundle, const char* file) {
+            return dir.filePath(QStringLiteral("%1/assets/%2").arg(QLatin1String(bundle), QLatin1String(file)));
+        };
+        const auto write = [](const QString& path, const QByteArray& data) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            check(file.open(QIODevice::WriteOnly) && file.write(data) == data.size(), "a file is written");
+        };
+        const auto read = [](const QString& path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        Fixture f;
+        check(f.doc->saveBundle(dir.filePath("a.snb")), "saved");
+        write(fileIn("a.snb", "sounds/s.ogg"), "sound");
+        write(fileIn("a.snb", "files/empty"), QByteArray());
+        const QJsonObject json{
+            {"type", "sound"}, {"id", "u"}, {"x", 200}, {"y", 150}, {"width", 100}, {"height", 60},
+            {"zOrder", 0}, {"locked", false}, {"visible", true}, {"rotation", 0}, {"layerAffinity", -1},
+            {"assets", QJsonArray{"assets/sounds/s.ogg", "assets/files/empty"}},
+            {"marks", QJsonArray{1, QJsonObject{{"t", 2.5}}}}};
+        f.doc->page(0)->addObject(InsertedObject::fromJson(json));
+        InsertedObject* obj = f.doc->page(0)->objectById(QStringLiteral("u"));
+        check(obj && obj->toJson() == json, "it is written as it was read");
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        ObjectSelectController& objects = *f.view->m_objectTool;
+
+        f.view->handlePointerEvent(f.event(PointerEvent::Press, QPointF(240, 180)));
+        objects.m_dragUpdateTimer.invalidate();
+        f.view->handlePointerEvent(f.event(PointerEvent::Move, QPointF(290, 210)));
+        f.view->handlePointerEvent(f.event(PointerEvent::Release, QPointF(290, 210)));
+        check(objects.selectedObjects() == QList<InsertedObject*>{obj}
+                  && QLineF(obj->position, QPointF(250, 180)).length() < 0.5, "it can be dragged");
+        for (const QPointF& corner : {QPointF(250, 180), QPointF(350, 240), QPointF(300, 180)}) {
+            check(objects.objectHandleAtPoint(f.view->pageToViewport(0, corner))
+                      == ObjectSelectController::HandleHit::None, "but not resized");
+        }
+        f.view->undo();
+        check(obj->toJson() == json, "undo moves it back");
+
+        f.view->selectObject(obj);
+        f.view->handleCopyAction();
+        objects.pasteObjects();
+        check(f.doc->page(0)->objectCount() == 2, "it can be copied");
+        f.view->undo();
+        f.view->selectObject(f.doc->page(0)->objectById(QStringLiteral("u")));
+        f.view->handleDeleteAction();
+        check(f.doc->page(0)->objectCount() == 0, "and deleted");
+        f.view->undo();
+        obj = f.doc->page(0)->objectById(QStringLiteral("u"));
+        check(obj && obj->toJson() == json, "undo brings all of it back");
+
+        // Elsewhere, when the first notebook is gone
+        check(QDir(dir.filePath("a.snb/assets")).removeRecursively(), "gone");
+        const auto arrived = [&](const Fixture& g) {
+            const auto& there = g.doc->page(0)->objects;
+            return there.size() == 1 && there.front()->toJson().value("marks") == json.value("marks")
+                && there.front()->size == QSizeF(100, 60);
+        };
+        {
+            Fixture saved(1);
+            check(saved.doc->saveBundle(dir.filePath("b.snb")), "saved");
+            saved.view->m_objectTool->pasteObjects();
+            check(arrived(saved) && read(fileIn("b.snb", "sounds/s.ogg")) == "sound",
+                  "pasted into another notebook, with its file");
+        }
+        {
+            Fixture unsaved(1);
+            unsaved.doc->page(0)->size = QSizeF(90, 90);  // smaller than the object
+            unsaved.view->m_objectTool->pasteObjects();
+            check(arrived(unsaved), "into one without a folder, in its size");
+            check(unsaved.doc->saveBundle(dir.filePath("c.snb"))
+                      && read(fileIn("c.snb", "sounds/s.ogg")) == "sound", "the file comes when it is saved");
+        }
+        {
+            Fixture incomplete(1);
+            check(incomplete.doc->saveBundle(dir.filePath("d.snb")), "saved");
+            for (auto& file : ObjectSelectController::s_objectClipboardFiles) {
+                file.data.reset();  // as if it had been too large
+            }
+            incomplete.view->m_objectTool->pasteObjects();
+            check(incomplete.doc->page(0)->objectCount() == 0, "not without its files");
+        }
+        ObjectSelectController::s_objectClipboard.clear();
+        ObjectSelectController::s_objectClipboardFiles.clear();
         return true;
     }
 
@@ -804,7 +1191,7 @@ private:
         check(f.doc->pageCount() == 2 && !objects.hasSelectedObjects()
                   && objects.hoveredObject() == nullptr,
               "deleting it again leaves no pointer to its objects");
-        f.view->grab();
+        TestCanvas::of(f.view)->grab();
         return true;
     }
 
@@ -832,8 +1219,9 @@ private:
                 doc->markTileDirty({x, 0});
             }
             check(doc->saveBundle(dir.filePath(QStringLiteral("%1.snb").arg(what))), "saved");
-            DocumentViewport view;
-            view.resize(800, 600);
+            TestCanvas viewWidget;
+            DocumentViewport& view = viewWidget.viewport();
+            TestCanvas::of(view).resize(800, 600);
             view.setDocument(doc.get());
             LassoController& lasso = *view.m_lassoTool;
             const QRectF around(50, 50, 4000, 200);
@@ -862,6 +1250,46 @@ private:
         return true;
     }
 
+    static bool testLassoUndoOrder()
+    {
+        enum { Delete, Move, Erase };
+        for (const int what : {Delete, Move, Erase}) {
+            Fixture f;
+            const QStringList ids{QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")};
+            for (const QString& id : ids) {
+                VectorStroke stroke = line(QPointF(100, 100), QPointF(300, 120));
+                stroke.id = id;
+                f.layer()->addStroke(stroke);
+            }
+            const QPolygonF around({QPointF(50, 50), QPointF(400, 50), QPointF(400, 200), QPointF(50, 200)});
+            if (what == Erase) {
+                EraserController& eraser = *f.view->m_eraserTool;
+                eraser.setMode(DocumentViewport::EraserMode::Lasso);
+                eraser.m_lassoPageIndex = 0;
+                eraser.m_lassoPath = around;
+                eraser.finalizeLasso();
+            } else {
+                LassoController& lasso = *f.view->m_lassoTool;
+                lasso.m_lassoSelection.sourcePageIndex = 0;
+                lasso.m_lassoPath = around;
+                lasso.finalizeLassoSelection();
+                if (what == Delete) {
+                    lasso.deleteSelection();
+                } else {
+                    lasso.m_lassoSelection.offset = QPointF(40, 40);
+                    lasso.applySelectionTransform();
+                }
+            }
+            f.view->undo();
+            QStringList after;
+            for (const VectorStroke& stroke : f.layer()->strokes()) {
+                after << stroke.id;
+            }
+            check(after == ids, QStringLiteral("%1: %2").arg(what).arg(after.join(QLatin1Char(' '))));
+        }
+        return true;
+    }
+
     // ----- Text boxes -----
 
     static TextBoxObject* addTextBox(Fixture& f, QPointF pos, int page = 0)
@@ -877,21 +1305,11 @@ private:
         return raw;
     }
 
-    static bool testTextBoxDarkMode()
-    {
-        Fixture f;
-        check(f.view->m_textBoxes->m_isDarkMode == f.view->m_isDarkMode,
-              "the controller starts with the viewport's theme");
-        f.view->setDarkMode(!f.view->m_isDarkMode);
-        check(f.view->m_textBoxes->m_isDarkMode == f.view->m_isDarkMode, "and follows it");
-        return true;
-    }
-
     static bool testTextBoxSuppressed()
     {
         Fixture f(2);
         TextBoxObject* box = addTextBox(f, QPointF(100, 100));
-        f.view->show();
+        TestCanvas::of(f.view)->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
         TextBoxController& boxes = *f.view->m_textBoxes;
@@ -918,18 +1336,18 @@ private:
     {
         Fixture f;
         TextBoxObject* box = addTextBox(f, QPointF(100, 100));
-        f.view->show();
+        TestCanvas::of(f.view)->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
-        const QList<QMetaObject::Connection> connections = f.view->m_textBoxes->m_widgetConnections;
-        check(!connections.isEmpty(), "the editor is connected");
+        TestWords& words = TestCanvas::of(f.view)->words();
+        words.type(QStringLiteral("heard"));
+        f.view->keepInlineTextEdit();
+        check(box->text == QLatin1String("heard"), "the editor is connected");
         f.view->m_textBoxes->m_inlineEditSession.clear();  // nothing to commit on teardown
         f.view->m_textBoxes.reset();
-        bool allCut = true;
-        for (const QMetaObject::Connection& c : connections) {
-            if (QObject::disconnect(c)) allCut = false;  // true means it was still live
-        }
-        check(allCut, "every editor connection was cut with the controller");
+        words.type(QStringLiteral("not any more"));
+        words.done();
+        check(box->text == QLatin1String("heard"), "but not after the controller has gone");
         f.view->m_textBoxes = std::make_unique<TextBoxController>(
             f.view->services(), f.view->objectHost(), *f.view->m_objectTool);
         return true;
@@ -939,18 +1357,57 @@ private:
     {
         Fixture f;
         TextBoxObject* box = addTextBox(f, QPointF(100, 100));
-        f.view->show();
+        TestCanvas::of(f.view)->show();
         f.view->setCurrentTool(ToolType::ObjectSelect);
         f.view->startInlineTextEdit(box, false);
-        const int undoBefore = f.view->m_undoStack.size();
+        const int undoBefore = f.view->undoStack().size();
         box->text = QStringLiteral("changed, never committed");
         f.view->m_textBoxes->objectGoingAway(box->id);
         check(!f.view->m_textBoxes->inlineEditActive(), "the edit ended");
-        check(f.view->m_undoStack.size() == undoBefore, "and pushed no undo entry");
+        check(f.view->undoStack().size() == undoBefore, "and pushed no undo entry");
+        return true;
+    }
+
+    static bool testEmptiedTextBox()
+    {
+        Fixture f;
+        TextBoxObject* one = addTextBox(f, QPointF(100, 100));
+        TextBoxObject* two = addTextBox(f, QPointF(100, 300));
+        const QString kept = two->id;
+        TestCanvas::of(f.view)->show();
+        f.view->setCurrentTool(ToolType::ObjectSelect);
+        f.view->selectObject(one);
+        f.view->selectObject(two, true);
+        check(f.view->selectedObjects().size() == 2, "both are selected");
+        f.view->startInlineTextEdit(one, false);
+        TestCanvas::of(f.view)->words().type(QString());
+        f.view->commitInlineTextEdit();
+        check(f.doc->page(0)->objectCount() == 1 && f.doc->page(0)->objects.front()->id == kept, "the other one stays");
+        f.view->undo();
+        check(f.doc->page(0)->objectCount() == 2, "and undo brings back the first");
         return true;
     }
 
     // ----- Links -----
+
+    static bool testLinksThatDoHarm()
+    {
+        Fixture f;
+        QStringList warnings;
+        QObject::connect(f.view.get(), &DocumentViewport::userWarning, [&](const QString& message) { warnings.append(message); });
+        LinkObject* link = addLink(f, QPointF(100, 100));
+        int asked = 0;
+        for (const char* bad : {"file:///etc/passwd", "ms-settings:about", "C:\\a.exe", "javascript:x"}) {
+            link->linkSlots[0].type = LinkSlot::Type::Url;
+            link->linkSlots[0].url = QString::fromLatin1(bad);
+            f.view->m_objectTool->deselectAllObjects();
+            f.view->selectObject(link);
+            f.view->activateLinkSlot(0);
+            ++asked;
+            check(warnings.size() == asked, QStringLiteral("not opened: ") + QLatin1String(bad));
+        }
+        return true;
+    }
 
     static LinkObject* addLink(Fixture& f, QPointF pos, int page = 0)
     {
@@ -970,27 +1427,6 @@ private:
               "the controller starts with the viewport's theme");
         f.view->setDarkMode(!f.view->m_isDarkMode);
         check(f.view->m_links->m_isDarkMode == f.view->m_isDarkMode, "and follows it");
-        return true;
-    }
-
-    static bool testLinkDisconnect()
-    {
-        Fixture f;
-        LinkObject* link = addLink(f, QPointF(100, 100));
-        f.view->show();
-        f.view->setCurrentTool(ToolType::ObjectSelect);
-        f.view->selectObject(link);  // shows the link bar
-        const QList<QMetaObject::Connection> connections = f.view->m_links->m_widgetConnections;
-        check(!connections.isEmpty() && f.view->m_links->m_linkObjectBar,
-              "the link bar exists and is connected");
-        f.view->m_links.reset();
-        bool allCut = true;
-        for (const QMetaObject::Connection& c : connections) {
-            if (QObject::disconnect(c)) allCut = false;
-        }
-        check(allCut, "every link bar connection was cut with the controller");
-        f.view->m_links = std::make_unique<LinkController>(
-            f.view->services(), f.view->objectHost(), *f.view->m_objectTool);
         return true;
     }
 
@@ -1166,9 +1602,9 @@ private:
         // Hover reaches the tool: the Highlighter in PDF mode refuses a page
         // with no PDF behind it
         f.view->setCurrentTool(ToolType::Highlighter);
-        f.view->setCursor(Qt::ArrowCursor);
+        TestCanvas::of(f.view)->setCursor(Qt::ArrowCursor);
         f.view->onMouseHover(f.view->pageToViewport(0, QPointF(200, 200)));
-        check(f.view->cursor().shape() == Qt::ForbiddenCursor,
+        check(TestCanvas::of(f.view)->cursor().shape() == Qt::ForbiddenCursor,
               "hovering a plain page under the Highlighter shows it cannot select");
         return true;
     }

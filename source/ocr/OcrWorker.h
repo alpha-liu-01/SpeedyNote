@@ -84,6 +84,9 @@ signals:
     void statusMessage(const QString& message);
 
 private:
+    /// If the engine failed: says so instead of giving a result, so that text read
+    /// earlier stays
+    bool reportFailure(const QString& pageId);
     QVector<OcrTextBlock> buildBlocks(const QVector<OcrEngine::Result>& results);
     /// Emit the current downloaded-languages set (no-op without an engine).
     void emitDownloadedLanguages();

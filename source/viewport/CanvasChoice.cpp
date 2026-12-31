@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "CanvasChoice.h"
+#include "../app/Settings.h"
 
 #ifdef SPEEDYNOTE_GPU_CANVAS
 #include "gpu/GpuDevice.h"
@@ -11,24 +12,12 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QGuiApplication>
-#include <QSettings>
 
 #include <optional>
 
 namespace {
 
-const QString kSetting = QStringLiteral("display/canvasRenderer");  // auto, gpu, cpu
-const QString kRate = QStringLiteral("display/canvasFrameRate");    // auto, once, twice
-const QString kStarting = QStringLiteral("canvas/gpuStarting");
-const QString kCrashed = QStringLiteral("canvas/gpuCrashed");
-const QString kNotice = QStringLiteral("canvas/gpuCrashNotice");
-
 bool s_ignoreSettings = false;
-
-QSettings settings()
-{
-    return QSettings(QStringLiteral("SpeedyNote"), QStringLiteral("App"));
-}
 
 CanvasChoice::Rate rateNamed(const QString& name)
 {
@@ -43,9 +32,8 @@ CanvasChoice choose()
         return {};
     }
     if (GpuStartGuard::takeMark()) {
-        QSettings s = settings();
-        s.setValue(kCrashed, true);
-        s.setValue(kNotice, true);
+        Settings::set(Option::gpuCrashed, true);
+        Settings::set(Option::gpuCrashNotice, true);
     }
     bool asked = false;
     const CanvasChoice choice = CanvasChoice::decide(
@@ -98,15 +86,14 @@ bool CanvasChoice::gpuByDefault()
 #if defined(Q_OS_ANDROID) || defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
     return true;
 #else
-    // Not on X11, where the canvas is drawn another way (GpuCanvasSurface) that no
-    // real GPU has run yet
+    // Not on X11, where no real GPU has run it yet
     return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
 #endif
 }
 
 CanvasChoice::Setting CanvasChoice::setting()
 {
-    const QString value = settings().value(kSetting).toString();
+    const QString value = Settings::get(Option::canvasRenderer);
     return value == QLatin1String("gpu") ? Setting::Gpu
          : value == QLatin1String("cpu") ? Setting::Cpu
                                          : Setting::Auto;
@@ -114,9 +101,9 @@ CanvasChoice::Setting CanvasChoice::setting()
 
 void CanvasChoice::setSetting(Setting setting)
 {
-    settings().setValue(kSetting, setting == Setting::Gpu   ? QStringLiteral("gpu")
-                                  : setting == Setting::Cpu ? QStringLiteral("cpu")
-                                                            : QStringLiteral("auto"));
+    Settings::set(Option::canvasRenderer, setting == Setting::Gpu   ? QStringLiteral("gpu")
+                                          : setting == Setting::Cpu ? QStringLiteral("cpu")
+                                                                    : QStringLiteral("auto"));
     tryGpuAgain();
 }
 
@@ -146,26 +133,25 @@ bool CanvasChoice::canPaintTwice()
 
 CanvasChoice::Rate CanvasChoice::rateSetting()
 {
-    return rateNamed(settings().value(kRate).toString());
+    return rateNamed(Settings::get(Option::canvasFrameRate));
 }
 
 void CanvasChoice::setRateSetting(Rate rate)
 {
-    settings().setValue(kRate, rate == Rate::Once    ? QStringLiteral("once")
-                               : rate == Rate::Twice ? QStringLiteral("twice")
-                                                     : QStringLiteral("auto"));
+    Settings::set(Option::canvasFrameRate, rate == Rate::Once    ? QStringLiteral("once")
+                                           : rate == Rate::Twice ? QStringLiteral("twice")
+                                                                 : QStringLiteral("auto"));
 }
 
 bool CanvasChoice::gpuCrashed()
 {
-    return settings().value(kCrashed, false).toBool();
+    return Settings::get(Option::gpuCrashed);
 }
 
 void CanvasChoice::tryGpuAgain()
 {
-    QSettings s = settings();
-    s.remove(kCrashed);
-    s.remove(kNotice);
+    Settings::remove(Option::gpuCrashed);
+    Settings::remove(Option::gpuCrashNotice);
 }
 
 bool CanvasChoice::takeCrashNotice()
@@ -173,11 +159,8 @@ bool CanvasChoice::takeCrashNotice()
     if (s_ignoreSettings) {
         return false;
     }
-    QSettings s = settings();
-    const bool notice = s.value(kNotice, false).toBool();
-    if (notice) {
-        s.remove(kNotice);
-    }
+    const bool notice = Settings::get(Option::gpuCrashNotice);
+    Settings::remove(Option::gpuCrashNotice);
     return notice;
 }
 
@@ -284,9 +267,8 @@ void GpuStartGuard::frame()
 void GpuStartGuard::mark()
 {
     m_marked = true;
-    QSettings s = settings();
-    s.setValue(kStarting, true);
-    s.sync();  // on disk before the driver gets its chance
+    Settings::set(Option::gpuStarting, true);
+    Settings::sync();  // on disk before the driver gets its chance
     m_timer.start();
 }
 
@@ -295,16 +277,13 @@ void GpuStartGuard::clear()
     m_timer.stop();
     if (m_marked) {
         m_marked = false;
-        settings().remove(kStarting);
+        Settings::remove(Option::gpuStarting);
     }
 }
 
 bool GpuStartGuard::takeMark()
 {
-    QSettings s = settings();
-    const bool marked = s.value(kStarting, false).toBool();
-    if (marked) {
-        s.remove(kStarting);
-    }
+    const bool marked = Settings::get(Option::gpuStarting);
+    Settings::remove(Option::gpuStarting);
     return marked;
 }

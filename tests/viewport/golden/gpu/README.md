@@ -13,3 +13,5 @@ what that lets pass: any change of the GPU canvas, down to a single pixel.
   first at the last commit that passed, then compare your change.
 - **To see what changed:** a frame that differs is written to `SPEEDYNOTE_GPU_GOLDEN_OUT`.
   Run the recorded commit with `SPEEDYNOTE_GPU_GOLDEN_KEEP=1` for the frame it was.
+- **"frames are not compared with earlier ones"** in the log of `gpu-golden` means that the image has
+  another driver than the records. The suite passes all the same: look for it now and then.

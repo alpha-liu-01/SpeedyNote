@@ -5,27 +5,42 @@
 // ============================================================================
 
 #include "DocumentManager.h"
+#include "../app/Settings.h"
+#include "AutoSave.h"
+#include "BundleSave.h"
+#include "DeviceStore.h"
+#include "NewId.h"
+#include "StorageCare.h"
+#include "NotebookFile.h"
+#include "NotebookHistory.h"
+#include "NotebookLock.h"
 #include "Document.h"
+#include "DocumentSession.h"
 #include "NotebookLibrary.h"
+#include "../library/NotesFolders.h"
+#include "../library/PlaceNames.h"
 #include "../sharing/NotebookImporter.h"
+
+#include <utility>
 
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QStandardPaths>
-#include <QUuid>
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QDebug>
+#include <QtConcurrent>
 
-// Settings key for recent documents persistence
-const QString DocumentManager::SETTINGS_RECENT_KEY = QStringLiteral("RecentDocuments");
+#include <algorithm>
 
-// Temp bundle prefixes for unsaved documents
-const QString DocumentManager::TEMP_EDGELESS_PREFIX = QStringLiteral("speedynote_edgeless_");
-const QString DocumentManager::TEMP_PAGED_PREFIX = QStringLiteral("speedynote_paged_");
+namespace {
+constexpr int kWaitForSyncMs = 10 * 1000;
+constexpr int kWaitToSaveMs = 2000;
+}
 
 // ============================================================================
 // Constructor / Destructor
@@ -34,49 +49,69 @@ const QString DocumentManager::TEMP_PAGED_PREFIX = QStringLiteral("speedynote_pa
 DocumentManager::DocumentManager(QObject* parent)
     : QObject(parent)
 {
+    m_autoSave = new AutoSave(this);
+    m_copying.setMaxThreadCount(1);
     loadRecentFromSettings();
 }
 
 DocumentManager::~DocumentManager()
 {
-    // Clean up temp bundles and delete all owned documents
-    for (Document* doc : m_documents) {
-        const bool cleanupPersistedAssets = !hasUnsavedChanges(doc);
-        // Clean up temp bundle if exists (handles discarded edgeless docs)
-        cleanupTempBundle(doc);
-        
-        // In-memory state is authoritative only after a successful save.
-        // Cleaning from discarded edits can delete assets still referenced by
-        // the last persisted page JSON.
-        if (cleanupPersistedAssets) {
-            doc->cleanupOrphanedAssets();
-        }
-        
-        delete doc;
+    while (!m_documents.isEmpty()) {
+        remove(m_documents.last());
     }
-    m_documents.clear();
-    m_tempBundlePaths.clear();
+    finishCopying();
+    IndexWork::finish();
 }
 
 // ============================================================================
 // Document Lifecycle
 // ============================================================================
 
+Document* DocumentManager::add(std::unique_ptr<Document> document, const QString& path)
+{
+    Document* const doc = document.get();
+    const std::shared_ptr<DocumentSession> session = DocumentSession::open(std::move(document));
+    connect(session.get(), &DocumentSession::changed, this, [this, doc] {
+        holdsLock(doc);
+        m_autoSave->changed(doc);
+        emit documentModified(doc);
+    });
+    session->setSaver([this, doc] { return m_autoSave->saveSoon(doc); });
+    m_documents.append(doc);
+    m_sessions.insert(doc, session);
+    setPath(doc, path);
+    return doc;
+}
+
+void DocumentManager::setPath(Document* doc, const QString& path)
+{
+    m_documentPaths[doc] = path;
+    // Nobody else writes to it as long as it is open here
+    path.isEmpty() ? void(m_locks.remove(doc)) : void(m_locks[doc] = NotebookLock::take(path));
+}
+
+bool DocumentManager::holdsLock(Document* doc, int waitMs)
+{
+    const auto lock = m_locks.find(doc);
+    if (lock != m_locks.end() && !*lock) {
+        *lock = NotebookLock::take(documentPath(doc), waitMs);
+        return *lock != nullptr;
+    }
+    return true;
+}
+
 Document* DocumentManager::createDocument(const QString& name)
 {
     // Create a new document with default settings
-    auto docPtr = Document::createNew(name.isEmpty() ? tr("Untitled") : name);
+    auto docPtr = Document::createNew(name.isEmpty() ? freeName(tr("Untitled")) : name);
     
     if (!docPtr) {
         qWarning() << "DocumentManager::createDocument: Failed to create document";
         return nullptr;
     }
     
-    Document* doc = docPtr.release();  // Transfer ownership to DocumentManager
-    
-    m_documents.append(doc);
-    m_documentPaths[doc] = QString();  // New document has no path yet
-    m_modifiedFlags[doc] = false;      // New document is not modified
+    Document* doc = add(std::move(docPtr));  // it has no path yet
+    m_fresh.insert(doc);
     
     emit documentCreated(doc);
     return doc;
@@ -86,7 +121,7 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
 {
     // Create a new edgeless (infinite canvas) document
     auto docPtr = Document::createNew(
-        name.isEmpty() ? tr("Untitled Canvas") : name,
+        name.isEmpty() ? freeName(tr("Untitled Canvas")) : name,
         Document::Mode::Edgeless
     );
     
@@ -95,34 +130,17 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
         return nullptr;
     }
     
-    Document* doc = docPtr.release();  // Transfer ownership to DocumentManager
+    Document* doc = add(std::move(docPtr));  // it has no path yet
+    m_fresh.insert(doc);
     
-    m_documents.append(doc);
-    m_documentPaths[doc] = QString();  // New document has no path yet
-    m_modifiedFlags[doc] = false;      // New document is not modified
-    
-    // ========== TEMP BUNDLE CREATION (A3: Create immediately) ==========
-    // Create a temp .snb bundle directory immediately to enable tile eviction.
-    // This prevents unbounded memory growth for unsaved edgeless canvases.
-    QString tempPath = createTempBundlePath(doc);
-    if (!tempPath.isEmpty()) {
-        m_tempBundlePaths[doc] = tempPath;
-        
-        // CRITICAL: Call saveBundle() to:
-        // 1. Write document.json manifest
-        // 2. Set m_lazyLoadEnabled = true (enables evictDistantTiles())
-        // Without this, eviction won't work and memory will grow unbounded.
-        if (doc->saveBundle(tempPath)) {
-#ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "DocumentManager: Initialized temp bundle at" << tempPath;
-#endif
-        } else {
-            qWarning() << "DocumentManager: Failed to initialize temp bundle, tile eviction disabled";
+    // Without a folder, tiles can't leave memory. Autosave gives it one soon enough.
+    if (!AutoSave::isOn()) {
+        m_onlyTemporary.insert(doc);
+        doc->setTemporary(true);
+        if (!doc->saveBundle(placeFor(doc))) {
+            qWarning() << "DocumentManager: No folder for a new canvas, all of it stays in memory";
         }
-    } else {
-        qWarning() << "DocumentManager: Failed to create temp bundle dir, tile eviction disabled";
     }
-    // ====================================================================
     
 #ifdef SPEEDYNOTE_DEBUG
     qDebug() << "DocumentManager: Created edgeless document" << doc->name;
@@ -132,7 +150,7 @@ Document* DocumentManager::createEdgelessDocument(const QString& name)
     return doc;
 }
 
-Document* DocumentManager::loadDocument(const QString& path)
+Document* DocumentManager::loadDocument(const QString& path, QString* error)
 {
     if (path.isEmpty()) {
         qWarning() << "DocumentManager::loadDocument: Empty path";
@@ -155,10 +173,8 @@ Document* DocumentManager::loadDocument(const QString& path)
             return nullptr;
         }
         
-        Document* doc = docPtr.release();
-        m_documents.append(doc);
-        m_documentPaths[doc] = QString();  // PDF-based doc has no .snx path yet
-        m_modifiedFlags[doc] = false;
+        Document* doc = add(std::move(docPtr));  // it has no path yet
+        m_fresh.insert(doc);
         
         addToRecent(path);
         emit documentLoaded(doc);
@@ -183,6 +199,7 @@ Document* DocumentManager::loadDocument(const QString& path)
         auto importResult = NotebookImporter::importPackage(path, destDir);
         if (!importResult.success) {
             qWarning() << "DocumentManager::loadDocument: Failed to import .snbx:" << importResult.errorMessage;
+            if (error) *error = importResult.errorMessage;
             return nullptr;
         }
         
@@ -209,35 +226,45 @@ Document* DocumentManager::loadDocument(const QString& path)
         
         // Recursively load the extracted .snb bundle
         // The dual-path system in Document::loadBundle() will resolve the PDF
-        return loadDocument(importResult.extractedSnbPath);
+        return loadDocument(importResult.extractedSnbPath, error);
     }
     
     // Handle .snb bundle directories - edgeless documents with O(1) tile loading
     if (suffix == "snb" || fileInfo.isDir()) {
-        // Check if it's a valid bundle (has document.json)
-        QString manifestPath = path + "/document.json";
-        if (!QFile::exists(manifestPath)) {
+        // `speedynote sync` may be merging it right now, which doesn't take long. If it
+        // does, the notebook opens anyway: what is changed below it is noticed.
+        const NotebookLock::Held lock = NotebookLock::take(path, kWaitForSyncMs);
+        // Its first save may have been interrupted when only the list was missing
+        BundleSave::finish(path);
+        // After a crash, unsaved changes are kept, not what they replaced
+        QDir(path + QLatin1Char('/') + QLatin1String(Document::kUnsavedFolder)).removeRecursively();
+        if (!NotebookFile::exists(path)) {
             if (suffix == "snb") {
                 qWarning() << "DocumentManager::loadDocument: Invalid bundle (no manifest):" << path;
                 return nullptr;
             }
             // Not a bundle directory, fall through to other handlers
         } else {
-            auto docPtr = Document::loadBundle(path);
+            auto docPtr = Document::loadBundle(path, error);
             if (!docPtr) {
                 qWarning() << "DocumentManager::loadDocument: Failed to load bundle:" << path;
                 return nullptr;
             }
             
-            Document* doc = docPtr.release();
-            m_documents.append(doc);
-            m_documentPaths[doc] = path;
-            m_modifiedFlags[doc] = false;
+            Document* doc = add(std::move(docPtr), path);
             
-            addToRecent(path);
+            // It may have been renamed in a file manager, and have marks that only the list
+            // knows. Both go into the notebook when it is saved for another reason.
+            doc->name = PlaceNames::shown(doc->name, path);
+            if (const NotebookInfo* known = NotebookLibrary::instance()->find(path); known && known->marksHere) {
+                doc->marks = known->marks;
+            }
             
-            // Phase P.2.8: Add to NotebookLibrary for launcher
-            NotebookLibrary::instance()->addToRecent(path);
+            // Copies for 1.x are not among the user's notebooks
+            if (doc->readOnly() != Document::ReadOnly::OldCopy) {
+                addToRecent(path);
+                NotebookLibrary::instance()->addToRecent(path);
+            }
             
             emit documentLoaded(doc);
             return doc;
@@ -264,6 +291,16 @@ bool DocumentManager::saveDocument(Document* doc)
     return doSave(doc, path);
 }
 
+bool DocumentManager::saveInPlace(Document* doc)
+{
+    if (doc && m_newPlace && isOnlyTemporary(doc)) {
+        // It had a folder only for its tiles
+        const QString folder = newFolder();
+        return doSave(doc, folder.isEmpty() ? placeFor(doc) : PlaceNames::freePath(folder, doc->name));
+    }
+    return doc && doSave(doc, placeFor(doc));
+}
+
 bool DocumentManager::saveDocumentAs(Document* doc, const QString& path)
 {
     if (!doc) {
@@ -277,7 +314,7 @@ bool DocumentManager::saveDocumentAs(Document* doc, const QString& path)
     }
     
     if (doSave(doc, path)) {
-        m_documentPaths[doc] = path;
+        setPath(doc, path);
         return true;
     }
     
@@ -302,34 +339,54 @@ void DocumentManager::closeDocument(Document* doc)
 #endif
     
     // Emit signal before deletion so receivers can clean up
-    // Phase P.2.8: MainWindow should connect to this signal to save thumbnail
+    // Phase P.2.8: the window should connect to this signal to save thumbnail
     // via NotebookLibrary::instance()->saveThumbnail(path, thumbnail)
     emit documentClosed(doc);
     
-    const bool cleanupPersistedAssets = !hasUnsavedChanges(doc);
+    remove(doc);
+}
 
-    // ========== TEMP BUNDLE CLEANUP ==========
-    // If document was using a temp bundle and user didn't save,
-    // clean up the temp directory to prevent storage space leak.
-    // Note: If user saved to a permanent location, cleanupTempBundle()
-    // was already called in doSave(), so this is a no-op.
-    cleanupTempBundle(doc);
-    // ==========================================
-    
-    // Remove from collections
-    m_documents.removeAt(index);
-    m_documentPaths.remove(doc);
-    m_modifiedFlags.remove(doc);
-    // Note: m_tempBundlePaths already cleaned by cleanupTempBundle()
+void DocumentManager::remove(Document* doc)
+{
+    m_autoSave->forget(doc);
+    doc->finishSaving();
+    const QString path = documentPath(doc);
+    const QString id = doc->id;
+    // One that never was saved, or in which nothing is, needs no place
+    const bool leavesNothing = (isInUnnamedFolder(path) || (m_fresh.contains(doc) && !path.isEmpty()))
+        && ((m_discarded.contains(doc) && isOnlyTemporary(doc)) || doc->isBlank() || !NotebookFile::exists(path));
     
     // Model-based cleanup is safe only when it matches persisted JSON. If the
     // user discarded edits, leave the existing bundle untouched.
-    if (cleanupPersistedAssets) {
-        doc->cleanupOrphanedAssets();
+    if (leavesNothing) {
+        doc->setTemporary(true);  // nothing is to be kept about it
+    } else {
+        doc->saveView();
+        if (!hasUnsavedChanges(doc)) {
+            doc->cleanUpInBackground();
+            if (m_inLibrary.contains(doc)) {
+                NotebookLibrary::instance()->addToRecent(path);  // when it was changed
+            }
+        }
     }
     
-    // Delete the document
-    delete doc;
+    m_documents.removeOne(doc);
+    m_documentPaths.remove(doc);
+    m_inLibrary.remove(doc);
+    m_discarded.remove(doc);
+    m_onlyTemporary.remove(doc);
+    m_fresh.remove(doc);
+    m_sessions.take(doc)->close();
+    m_locks.remove(doc);
+    if (leavesNothing) {
+        removeFolder(id, path);
+    }
+}
+
+void DocumentManager::discardChanges(Document* doc)
+{
+    doc->discardUnsaved();
+    m_discarded.insert(doc);
 }
 
 // ============================================================================
@@ -363,7 +420,7 @@ bool DocumentManager::hasUnsavedChanges(Document* doc) const
     if (!doc) {
         return false;
     }
-    return m_modifiedFlags.value(doc, false) || doc->modified;
+    return doc->modified;
 }
 
 QString DocumentManager::documentPath(Document* doc) const
@@ -382,38 +439,13 @@ void DocumentManager::setDocumentPath(Document* doc, const QString& path)
     
     QString oldPath = m_documentPaths.value(doc);
     if (oldPath != path) {
-        m_documentPaths[doc] = path;
+        setPath(doc, path);
         
         // Also update the document's internal bundle path if it's a .snb bundle
         if (path.endsWith(".snb", Qt::CaseInsensitive) || QFileInfo(path).isDir()) {
             doc->setBundlePath(path);
         }
     }
-}
-
-void DocumentManager::markModified(Document* doc)
-{
-    if (!doc || !m_documents.contains(doc)) {
-        return;
-    }
-    
-    bool wasModified = m_modifiedFlags.value(doc, false);
-    m_modifiedFlags[doc] = true;
-    doc->markModified();
-    
-    if (!wasModified) {
-        emit documentModified(doc);
-    }
-}
-
-void DocumentManager::clearModified(Document* doc)
-{
-    if (!doc || !m_documents.contains(doc)) {
-        return;
-    }
-    
-    m_modifiedFlags[doc] = false;
-    doc->clearModified();
 }
 
 // ============================================================================
@@ -471,8 +503,7 @@ void DocumentManager::removeFromRecent(const QString& path)
 
 void DocumentManager::loadRecentFromSettings()
 {
-    QSettings settings;
-    m_recentPaths = settings.value(SETTINGS_RECENT_KEY).toStringList();
+    m_recentPaths = Settings::get(Option::recentDocuments);
     
     // Validate paths - remove non-existent files
     QStringList validPaths;
@@ -490,8 +521,7 @@ void DocumentManager::loadRecentFromSettings()
 
 void DocumentManager::saveRecentToSettings()
 {
-    QSettings settings;
-    settings.setValue(SETTINGS_RECENT_KEY, m_recentPaths);
+    Settings::set(Option::recentDocuments, m_recentPaths);
 }
 
 bool DocumentManager::doSave(Document* doc, const QString& path)
@@ -513,242 +543,482 @@ bool DocumentManager::doSave(Document* doc, const QString& path)
         bundlePath += ".snb";
     }
     
+    // Saved elsewhere while the original stays: that makes two notebooks. (One that
+    // gets its name moves there, and so does nothing else.)
+    doc->finishSaving();
+    const QString oldId = doc->id;
+    const QString oldPath = doc->bundlePath();
+    const bool getsName = isInUnnamedFolder(oldPath);
+    const bool samePlace = QDir::cleanPath(oldPath) == QDir::cleanPath(bundlePath);
+    m_saveCancelled = false;
+    if (samePlace && doc->isOldFormat()) {
+        if (!hasUnsavedChanges(doc)) {
+            return true;  // that is no reason to upgrade it
+        }
+        if (!prepareUpgrade(doc)) {
+            m_saveCancelled = true;
+            return false;
+        }
+    }
+    const bool upgrading = samePlace && doc->isOldFormat();
+    if (samePlace) {
+        holdsLock(doc, kWaitToSaveMs);  // without it, saving is still better than not
+    }
+    const bool wasTemporary = isOnlyTemporary(doc);
+    doc->setTemporary(false);
+    if (getsName && !samePlace) {
+        IndexWork::stop(oldPath);
+        // Its history moves along. That knows what changes at one place, not that the
+        // new one starts with something else.
+        if (!wasTemporary && hasUnsavedChanges(doc) && !doc->saveBundle(oldPath)) {
+            NotebookHistory(oldId, oldPath).clear();
+        }
+        DeviceStore::moved(oldId, oldPath, bundlePath);
+    } else if (!oldPath.isEmpty() && QFileInfo::exists(oldPath)
+        && !samePlace) {
+        doc->id = NewId::make();
+    }
+    
     if (!doc->saveBundle(bundlePath)) {
         qWarning() << "DocumentManager::doSave: Failed to save bundle:" << bundlePath;
+        doc->id = oldId;
+        if (getsName && !samePlace) {
+            DeviceStore::moved(oldId, bundlePath, oldPath);
+        }
+        doc->setTemporary(wasTemporary);
         return false;
     }
     
-    // ========== TEMP BUNDLE CLEANUP ==========
-    // If this was a temp bundle and now saving to a different location,
-    // clean up the temp directory. Note: saveBundle() already updated
-    // m_bundlePath to the new location, so no need to call setBundlePath().
-    QString tempPath = m_tempBundlePaths.value(doc);
-    if (!tempPath.isEmpty() && tempPath != bundlePath) {
-        cleanupTempBundle(doc);
-#ifdef SPEEDYNOTE_DEBUG
-        qDebug() << "DocumentManager: Moved from temp bundle to" << bundlePath;
-#endif
-    }
-    // ==========================================
-    
     // Update state
-    clearModified(doc);
+    m_onlyTemporary.remove(doc);
+    setPath(doc, bundlePath);
+    m_autoSave->saved(doc);
     addToRecent(bundlePath);
     
     // Phase P.2.8: Update NotebookLibrary for launcher
+    if (getsName && !samePlace) {
+        NotebookLibrary::instance()->updateBundlePath(oldPath, bundlePath);
+        removeUnnamed(QString(), oldPath);
+    }
     NotebookLibrary::instance()->addToRecent(bundlePath);
+    m_inLibrary.insert(doc);
+    if (m_newPlace && isFresh(doc)) {
+        copyPdfOf(doc);
+    }
     
     emit documentSaved(doc);
+    if (upgrading) {
+        emit notebookUpgraded(doc);
+    }
     return true;
 }
 
-// ============================================================================
-// Temp Bundle Management (Edgeless/Paged Auto-save)
-// ============================================================================
-
-QString DocumentManager::createTempBundlePath(Document* doc)
+bool DocumentManager::prepareUpgrade(Document* doc)
 {
-    if (!doc) {
-        return QString();
+    if (!doc->needsOldCopy() || !m_upgradeHandler) {
+        return true;  // or saveBundle() makes the copy
     }
-    
-    // Create temp directory path for unsaved documents:
-    // QStandardPaths::TempLocation + prefix + uuid
-    QString tempBase = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    QString uuid = doc->id.left(8);  // Use first 8 chars of doc ID for uniqueness
-    QString prefix = doc->isEdgeless() ? TEMP_EDGELESS_PREFIX : TEMP_PAGED_PREFIX;
-    QString tempPath = tempBase + "/" + prefix + uuid + ".snb";
-    
-    // Create the directory
-    QDir dir;
-    if (!dir.mkpath(tempPath)) {
-        qWarning() << "DocumentManager: Failed to create temp bundle directory:" << tempPath;
-        return QString();
-    }
-    
-    // Create subdirectories based on document type
-    bool subdirOk = false;
-    if (doc->isEdgeless()) {
-        // Edgeless needs tiles subdirectory
-        subdirOk = dir.mkpath(tempPath + "/tiles");
-        if (!subdirOk) {
-            qWarning() << "DocumentManager: Failed to create tiles subdirectory:" << tempPath + "/tiles";
-        }
-    } else {
-        // Paged needs pages subdirectory
-        subdirOk = dir.mkpath(tempPath + "/pages");
-        if (!subdirOk) {
-            qWarning() << "DocumentManager: Failed to create pages subdirectory:" << tempPath + "/pages";
-        }
-    }
-    
-    // If subdirectory creation failed, clean up the parent directory to avoid disk space leak
-    if (!subdirOk) {
-        QDir(tempPath).removeRecursively();
-        return QString();
-    }
-    
-    return tempPath;
+    const bool before = std::exchange(m_askingAboutUpgrade, true);
+    m_heldByHandler = false;
+    const bool goOn = m_upgradeHandler(doc);
+    m_askingAboutUpgrade = m_heldByHandler || before;
+    return goOn;
 }
 
-QString DocumentManager::createAutoSavePath(Document* doc)
+bool DocumentManager::finalizeSources(Document* doc)
 {
-    if (!doc) {
-        return QString();
+    if (!doc || doc->bundlePath().isEmpty() || doc->isReadOnly()
+        || (doc->isOldFormat() && !hasUnsavedChanges(doc)) || !doc->needsMaterialization()) {
+        return true;
     }
-    
-    // Create path in app's permanent storage (survives system cleanup)
-    // This is used for Android auto-save where we want documents to persist
-    QString notebooksDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/notebooks";
-    QDir().mkpath(notebooksDir);
-    
-    // Use document name if available, otherwise generate from UUID
-    QString baseName = doc->name;
-    if (baseName.isEmpty()) {
-        baseName = doc->isEdgeless() ? tr("Untitled Canvas") : tr("Untitled");
-    }
-    
-    // Sanitize filename: remove/replace characters invalid for filenames
-    // Invalid chars on various platforms: / \ : * ? " < > |
-    baseName.replace(QRegularExpression(R"([/\\:*?"<>|])"), "_");
-    baseName = baseName.trimmed();
-    if (baseName.isEmpty()) {
-        baseName = doc->isEdgeless() ? tr("Untitled Canvas") : tr("Untitled");
-    }
-    
-    // Ensure unique filename
-    QString filePath = notebooksDir + "/" + baseName + ".snb";
-    if (QDir(filePath).exists()) {
-        // File exists - append UUID suffix to make unique
-        QString uuid = doc->id.left(8);
-        filePath = notebooksDir + "/" + baseName + "_" + uuid + ".snb";
-        
-        // If UUID-suffixed path also exists (from a previous crashed session),
-        // keep appending more UUID characters until we find a unique name
-        int uuidLen = 8;
-        while (QDir(filePath).exists() && uuidLen < doc->id.length()) {
-            uuidLen += 4;
-            uuid = doc->id.left(qMin(uuidLen, doc->id.length()));
-            filePath = notebooksDir + "/" + baseName + "_" + uuid + ".snb";
-        }
-        
-        // Final fallback: append timestamp if UUID is exhausted
-        if (QDir(filePath).exists()) {
-            QString timestamp = QString::number(QDateTime::currentMSecsSinceEpoch());
-            filePath = notebooksDir + "/" + baseName + "_" + timestamp + ".snb";
-        }
-    }
-    
-    return filePath;
-}
-
-bool DocumentManager::isUsingTempBundle(Document* doc) const
-{
-    if (!doc) {
+    if (!prepareUpgrade(doc)) {
         return false;
     }
-    return m_tempBundlePaths.contains(doc) && !m_tempBundlePaths.value(doc).isEmpty();
+    return doc->saveBundle(doc->bundlePath(), /*finalize=*/true);
 }
 
-QString DocumentManager::tempBundlePath(Document* doc) const
+// ============================================================================
+// Notebooks without a name
+// ============================================================================
+
+QString DocumentManager::unnamedFolder()
 {
-    if (!doc) {
-        return QString();
-    }
-    return m_tempBundlePaths.value(doc);
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/unnamed notebooks");
 }
 
-void DocumentManager::cleanupTempBundle(Document* doc)
+bool DocumentManager::isInUnnamedFolder(const QString& bundlePath)
 {
-    if (!doc) {
-        return;
-    }
-    
-    QString tempPath = m_tempBundlePaths.value(doc);
-    if (tempPath.isEmpty()) {
-        return;
-    }
+    return !bundlePath.isEmpty()
+        && QDir::cleanPath(QFileInfo(bundlePath).absolutePath()) == QDir::cleanPath(unnamedFolder());
+}
 
-    // Image workers may still be atomically publishing into this temporary
-    // bundle. Join them before recursively deleting the directory.
-    doc->flushPendingImageWrites();
-    
-    // Remove from tracking
-    m_tempBundlePaths.remove(doc);
-    
-    // Delete the temp directory recursively
-    QDir tempDir(tempPath);
-    if (tempDir.exists()) {
-        if (tempDir.removeRecursively()) {
-#ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "DocumentManager: Cleaned up temp bundle:" << tempPath;
-#endif
-        } else {
-            qWarning() << "DocumentManager: Failed to clean up temp bundle:" << tempPath;
+bool DocumentManager::isUnnamed(Document* doc) const
+{
+    const QString path = documentPath(doc);
+    return doc && (path.isEmpty() || isInUnnamedFolder(path));
+}
+
+QString DocumentManager::freeName(const QString& name) const
+{
+    const QString folder = m_newPlace ? newFolder() : QString();
+    const auto isUsed = [&](const QString& candidate) {
+        if (!folder.isEmpty() && !PlaceNames::existing(folder, PlaceNames::toFile(candidate) + QStringLiteral(".snb")).isEmpty()) {
+            return true;
+        }
+        return QFileInfo::exists(unnamedFolder() + QLatin1Char('/') + candidate + QStringLiteral(".snb"))
+            || std::any_of(m_documents.cbegin(), m_documents.cend(),
+                           [&](const Document* doc) { return doc->name == candidate; });
+    };
+    QString candidate = name;
+    for (int i = 2; isUsed(candidate); ++i) {
+        candidate = QStringLiteral("%1 %2").arg(name).arg(i);
+    }
+    return candidate;
+}
+
+QString DocumentManager::placeFor(Document* doc)
+{
+    if (const QString path = documentPath(doc); !path.isEmpty()) {
+        return path;
+    }
+    if (const QString folder = m_newPlace && !isOnlyTemporary(doc) ? newFolder() : QString(); !folder.isEmpty()) {
+        const QString name = !PlaceNames::toFile(doc->name).isEmpty() ? doc->name
+            : doc->isEdgeless() ? tr("Untitled Canvas") : tr("Untitled");
+        const QString path = PlaceNames::freePath(folder, name, QStringLiteral(".snb"), m_documentPaths.values());
+        doc->name = PlaceNames::shown(name, path);
+        setPath(doc, path);
+        return path;
+    }
+    QString name = doc->name;
+    // Not allowed in file names on one platform or another
+    static const QRegularExpression notAllowed(QStringLiteral(R"([/\\:*?"<>|\x00-\x1f])"));
+    name = name.replace(notAllowed, QStringLiteral("_")).trimmed().left(100);
+    while (name.startsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char('.'))) {
+        name = name.startsWith(QLatin1Char('.')) ? name.mid(1) : name.chopped(1);
+    }
+    if (name.isEmpty()) {
+        name = doc->isEdgeless() ? tr("Untitled Canvas") : tr("Untitled");
+    }
+    QString path = unnamedFolder() + QLatin1Char('/') + name + QStringLiteral(".snb");
+    const QList<QString> taken = m_documentPaths.values();
+    for (int i = 2; QFileInfo::exists(path) || taken.contains(path); ++i) {
+        path = unnamedFolder() + QStringLiteral("/%1 %2.snb").arg(name).arg(i);
+    }
+    setPath(doc, path);
+    return path;
+}
+
+QString DocumentManager::unnamedNotebookOf(const QString& pdfPath)
+{
+    const QFileInfo pdf(pdfPath);
+    QString found;
+    QDateTime foundTime;
+    const QList<NotebookInfo> notebooks = NotebookLibrary::instance()->recentNotebooks();
+    for (const NotebookInfo& notebook : notebooks) {
+        if (notebook.pdfFileName != pdf.fileName() || !isInUnnamedFolder(notebook.bundlePath)
+            || !NotebookFile::exists(notebook.bundlePath)
+            || (!found.isEmpty() && notebook.lastModified < foundTime)) {
+            continue;
+        }
+        const QJsonObject paths = DeviceStore::view(notebook.documentId, notebook.bundlePath)
+                                      .value(QStringLiteral("pdf_paths")).toObject();
+        if (std::any_of(paths.begin(), paths.end(), [&](const QJsonValue& path) {
+                return QFileInfo(path.toString()) == pdf;
+            })) {
+            found = notebook.bundlePath;
+            foundTime = notebook.lastModified;
+        }
+    }
+    return found;
+}
+
+// ============================================================================
+// New notebooks in a folder of the user's
+// ============================================================================
+
+QString DocumentManager::newFolder() const
+{
+    const QString folder = m_newPlace ? m_newPlace() : QString();
+    // A folder that has gone (a USB stick) isn't made again under the same name
+    return !folder.isEmpty() && (folder == NotesFolders::usual() ? QDir().mkpath(folder) : QFileInfo(folder).isDir())
+            && QFileInfo(folder).isWritable()
+        ? folder : QString();
+}
+
+void DocumentManager::setName(Document* doc, const QString& name)
+{
+    m_fresh.remove(doc);
+    if (doc->name != name) {
+        doc->name = name;
+        if (!doc->isOldFormat() || hasUnsavedChanges(doc)) {
+            doc->markModified();
         }
     }
 }
 
-int DocumentManager::autoSaveModifiedDocuments()
+QString DocumentManager::notebookOf(const QString& pdfPath)
+{
+    const QString pdf = QDir::cleanPath(QFileInfo(pdfPath).absoluteFilePath());
+    const QString hash = Document::computePdfHash(pdf);
+    const NotebookInfo* found = nullptr;
+    const QList<NotebookInfo>& notebooks = NotebookLibrary::instance()->all();
+    for (const NotebookInfo& notebook : notebooks) {
+        if (notebook.isPdfBased && !notebook.away
+            && (notebook.pdfs.contains(pdf) || (!hash.isEmpty() && notebook.pdfHash == hash))
+            && (!found || notebook.when() > found->when()) && NotebookFile::exists(notebook.bundlePath)) {
+            found = &notebook;
+        }
+    }
+    return found ? found->bundlePath : QString();
+}
+
+bool DocumentManager::aboutToMove(Document* doc)
+{
+    doc->finishSaving();
+    if (hasUnsavedChanges(doc) && !doc->isReadOnly() && !saveInPlace(doc)) {
+        return false;
+    }
+    doc->closePdfs();
+    return true;
+}
+
+bool DocumentManager::moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs)
+{
+    // It would be saved over that one
+    if (const QString there = Document::peekBundleId(to); !there.isEmpty() && there != doc->id) {
+        qWarning() << "DocumentManager: another notebook is at" << to;
+        return false;
+    }
+    m_recentPaths.removeAll(documentPath(doc));
+    addToRecent(to);
+    setPath(doc, to);
+    doc->setBundlePath(to);
+    doc->pdfsMoved(pdfs);
+    emit documentSaved(doc);  // it is somewhere else, for everybody who cares
+    return true;
+}
+
+/// A PDF in Downloads is gone as soon as somebody tidies up there, and sync only takes what is
+/// in the folder. So a new notebook gets its own copy (#381).
+void DocumentManager::copyPdfOf(Document* doc)
+{
+    const QString pdf = QDir::cleanPath(doc->pdfPath());
+    const QString bundle = documentPath(doc);
+    if (doc->pdfPath().isEmpty() || !QFileInfo(pdf).isFile() || !NotesFolders::rootOf(pdf).isEmpty()
+        || NotesFolders::rootOf(bundle).isEmpty() || m_beingCopied.contains(bundle)) {
+        return;
+    }
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    return;  // the picker has made one already
+#else
+    const auto isIn = [&pdf](const QString& folder) { return !folder.isEmpty() && NotesFolders::isInside(pdf, folder); };
+    const bool passing = isIn(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation))
+        || isIn(QDir::tempPath()) || isIn(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+        || isIn(QStringLiteral("/tmp")) || isIn(QStringLiteral("/run/user"));  // what a sandbox is lent
+    if (!passing && !Settings::get(Option::copyPdfs)) {
+        return;
+    }
+    m_beingCopied.append(bundle);
+    m_copying.start([this, id = doc->id, bundle, pdf] {
+        const QFileInfo file(pdf);
+        const QString folder = QFileInfo(bundle).path();
+        const QString suffix = QLatin1Char('.') + file.suffix();
+        const QString part = folder + QStringLiteral("/.") + PlaceNames::toFile(file.completeBaseName()) + suffix + QStringLiteral(".part");
+        QString copy;
+        if (BundleSave::copyFile(pdf, part)) {
+            copy = PlaceNames::freePath(folder, file.completeBaseName(), suffix);
+            if (!QFile::rename(part, copy)) {
+                QFile::remove(part);
+                copy.clear();
+            }
+        }
+        QMetaObject::invokeMethod(this, [=, this] { pdfCopied(id, bundle, pdf, copy); }, Qt::QueuedConnection);
+    });
+#endif
+}
+
+void DocumentManager::pdfCopied(const QString& notebookId, const QString& bundlePath, const QString& from, const QString& to)
+{
+    m_beingCopied.removeAll(bundlePath);
+    if (to.isEmpty()) {
+        qWarning() << "DocumentManager: no copy of" << from << "next to" << bundlePath;
+        return;
+    }
+    const auto open = std::find_if(m_documents.cbegin(), m_documents.cend(), [&](const Document* doc) { return doc->id == notebookId; });
+    if (open != m_documents.cend()) {
+        (*open)->closePdfs();
+        (*open)->pdfsMoved({{from, to}});
+        (*open)->noteCopiedPdf(to);
+        return;
+    }
+    // It was closed meanwhile, or even moved
+    const NotebookLibrary& library = *NotebookLibrary::instance();
+    const auto known = std::find_if(library.all().cbegin(), library.all().cend(), [&](const NotebookInfo& book) { return book.documentId == notebookId; });
+    const QString place = known != library.all().cend() ? known->bundlePath : bundlePath;
+    if (!NotebookFile::exists(place)) {
+        QFile::remove(to);  // nothing was written on it
+        return;
+    }
+    QJsonObject view = DeviceStore::view(notebookId, place);
+    QJsonObject paths = view.value(QStringLiteral("pdf_paths")).toObject();
+    QHash<QString, QString> places;
+    QJsonArray copied = view.value(QStringLiteral("copied_pdfs")).toArray();
+    for (auto it = paths.begin(); it != paths.end(); ++it) {
+        if (QDir::cleanPath(it.value().toString()) == from) {
+            it.value() = to;
+            places.insert(it.key(), to);
+            copied.append(it.key());
+        }
+    }
+    view[QStringLiteral("pdf_paths")] = paths;
+    view[QStringLiteral("copied_pdfs")] = copied;
+    DeviceStore::saveView(notebookId, place, view);
+    Document::setPdfPlaces(place, places);
+}
+
+QStringList DocumentManager::copiedPdfs(const QString& notebookId, const QString& bundlePath)
+{
+    const QJsonObject view = DeviceStore::view(notebookId, bundlePath);
+    const QJsonObject paths = view.value(QStringLiteral("pdf_paths")).toObject();
+    QStringList pdfs;
+    for (const auto& id : view.value(QStringLiteral("copied_pdfs")).toArray()) {
+        const QString pdf = QDir::cleanPath(paths.value(id.toString()).toString());
+        if (QFileInfo(pdf).isFile() && QFileInfo(pdf).path() == QFileInfo(bundlePath).path()) {
+            pdfs += pdf;
+        }
+    }
+    return pdfs;
+}
+
+void DocumentManager::finishCopying()
+{
+    if (!m_beingCopied.isEmpty()) {
+        m_copying.waitForDone();
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+    }
+}
+
+void DocumentManager::removeUnnamed(const QString& notebookId, const QString& bundlePath)
+{
+    if (isInUnnamedFolder(bundlePath)) {
+        removeFolder(notebookId, bundlePath);
+    }
+}
+
+void DocumentManager::removeFolder(const QString& notebookId, const QString& bundlePath)
+{
+    IndexWork::stop(bundlePath);
+    if (!notebookId.isEmpty()) {
+        NotebookLibrary* library = NotebookLibrary::instance();
+        library->invalidateThumbnail(bundlePath);
+        library->removeFromRecent(bundlePath);
+        DeviceStore::remove(notebookId, bundlePath);
+    }
+    if (QFileInfo::exists(bundlePath) && !QDir(bundlePath).removeRecursively()) {
+        qWarning() << "DocumentManager: Cannot delete" << bundlePath;
+    }
+}
+
+void DocumentManager::recoverLeftovers()
+{
+    const QStringList leftovers = StorageCare::leftovers(
+        QStandardPaths::writableLocation(QStandardPaths::TempLocation), QDateTime::currentDateTime().addDays(-1));
+    for (const QString& path : leftovers) {
+        BundleSave::finish(path);
+        if (!QDir().mkpath(unnamedFolder())
+            || !BundleSave::moveFolder(path, unnamedFolder() + QLatin1Char('/') + QFileInfo(path).fileName())) {
+            qWarning() << "DocumentManager: Cannot recover" << path;
+        }
+    }
+}
+
+void DocumentManager::findUnnamed()
+{
+    NotebookLibrary* library = NotebookLibrary::instance();
+    QSet<QString> known;
+    const QList<NotebookInfo> notebooks = library->recentNotebooks();
+    for (const NotebookInfo& notebook : notebooks) {
+        known.insert(QDir::cleanPath(notebook.bundlePath));
+    }
+    const QFileInfoList folders = QDir(unnamedFolder()).entryInfoList({QStringLiteral("*.snb")}, QDir::Dirs);
+    for (const QFileInfo& folder : folders) {
+        const QString path = folder.absoluteFilePath();
+        BundleSave::finish(path);
+        if (!NotebookFile::exists(path)) {
+            removeUnnamed(QString(), path);  // the first save didn't get far enough to count
+        } else if (!known.contains(QDir::cleanPath(path))) {
+            library->addToRecent(path);
+        }
+    }
+}
+
+// ============================================================================
+// Saving without being asked
+// ============================================================================
+
+bool DocumentManager::showsUnsaved(Document* doc) const
+{
+    return (hasUnsavedChanges(doc) || doc->isSaving())  // that may fail again
+        && (!AutoSave::isOn() || m_autoSave->problem(doc) != Document::SaveProblem::None);
+}
+
+void DocumentManager::noteAutoSaved(Document* doc, bool upgraded)
+{
+    m_onlyTemporary.remove(doc);
+    // The launcher is told once. Later saves only change the time, which it gets when
+    // the notebook is closed.
+    if (!m_inLibrary.contains(doc)) {
+        m_inLibrary.insert(doc);
+        NotebookLibrary::instance()->addToRecent(documentPath(doc));
+        if (m_newPlace && isFresh(doc)) {
+            copyPdfOf(doc);
+        }
+    }
+    emit documentAutoSaved(doc);
+    if (upgraded) {
+        emit notebookUpgraded(doc);
+    }
+}
+
+void DocumentManager::saveAllSoon()
+{
+    for (Document* doc : std::as_const(m_documents)) {
+        m_autoSave->saveNow(doc);
+    }
+}
+
+int DocumentManager::saveAll()
 {
     int savedCount = 0;
-    
-    for (Document* doc : m_documents) {
-        if (!doc) continue;
-        
-        // Check if document has unsaved changes
-        // IMPORTANT: Use hasUnsavedChanges() which checks both m_modifiedFlags
-        // AND doc->modified. User edits often set doc->modified directly
-        // (e.g., when writing strokes), not through DocumentManager::markModified()
-        if (!hasUnsavedChanges(doc)) {
-            continue;  // No changes to save
+    for (Document* doc : std::as_const(m_documents)) {
+        doc->finishSaving();
+        if (!hasUnsavedChanges(doc) || doc->isReadOnly()) {
+            continue;
         }
-        
-        QString existingPath = m_documentPaths.value(doc);
-        bool isUsingTemp = isUsingTempBundle(doc);
-        bool hasPermPath = !existingPath.isEmpty() && !isUsingTemp;
-        
-        QString savePath;
-        bool isNewDocument = false;
-        
-        if (hasPermPath) {
-            // Document has a permanent save path - save in-place
-            savePath = existingPath;
-        } else {
-            // New document - create auto-save path in app storage
-            savePath = createAutoSavePath(doc);
-            isNewDocument = true;
-            
-            if (savePath.isEmpty()) {
-                qWarning() << "DocumentManager: Failed to create auto-save path for" << doc->name;
-                continue;
+        // The app may be closed at any moment from now on, and a copy for 1.x takes
+        // time. If there is no space for one, this is all: the user is asked the
+        // next time they save.
+        const bool upgrading = doc->isOldFormat();
+        if (upgrading) {
+            doc->saveWithoutUpgrade();
+            if (m_askingAboutUpgrade) {
+                continue;  // the copy is being made right now
             }
         }
-        
-        // Perform the save
-        if (doc->saveBundle(savePath)) {
-            // Update document path if this was a new save location
-            if (isNewDocument) {
-                m_documentPaths[doc] = savePath;
-                
-                // Clean up temp bundle if it existed (edgeless docs)
-                cleanupTempBundle(doc);
-            }
-            
-            // Clear modified flag
-            clearModified(doc);
-            
-            // Add to NotebookLibrary so it appears in Launcher
-            NotebookLibrary::instance()->addToRecent(savePath);
-            
-            savedCount++;
-            
-#ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "DocumentManager: Auto-saved" << doc->name << "to" << savePath;
-#endif
-        } else {
-            qWarning() << "DocumentManager: Failed to auto-save" << doc->name << "to" << savePath;
+        if (m_newPlace && isOnlyTemporary(doc)) {
+            savedCount += saveInPlace(doc) ? 1 : 0;
+            continue;
         }
+        doc->setTemporary(false);
+        if (!doc->saveBundle(placeFor(doc))) {
+            doc->setTemporary(isOnlyTemporary(doc));
+            qWarning() << "DocumentManager: Failed to save" << documentPath(doc);
+            continue;
+        }
+        m_autoSave->saved(doc);
+        m_inLibrary.remove(doc);
+        noteAutoSaved(doc, upgrading);
+        ++savedCount;
     }
     
     // Flush NotebookLibrary to disk immediately

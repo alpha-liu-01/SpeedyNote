@@ -42,6 +42,14 @@ public:
     virtual void move(const PointerEvent& pe) = 0;
     virtual void release(const PointerEvent& pe) = 0;
 
+    /// One finger uses the tool instead of moving the page.
+    virtual bool takesFinger() const { return false; }
+    /// One finger at @p viewportPos moves or changes what is selected, instead of the page.
+    virtual bool fingerGrabs(QPointF viewportPos) const { Q_UNUSED(viewportPos); return false; }
+    /// The sequence is over without a release: a second finger has landed, or the pen,
+    /// or the system took the finger away.
+    virtual void abandon() {}
+
     // ----- Commands (false / no-op = not handled) -----
     /// Escape, first round: abandon a gesture in progress. Runs before the
     /// viewport's position-link pairing is cancelled.
@@ -52,6 +60,9 @@ public:
     virtual void cut() {}
     virtual void paste() {}
     virtual void deleteSelection() {}
+    /// Selects everything on the page the view is on; on a canvas, what can be seen.
+    /// False if there is nothing, or this tool selects nothing.
+    virtual bool selectAll() { return false; }
     /// True if this tool has something to grab at an off-page press, so the
     /// press must not start an off-page pan.
     virtual bool claimsOffPagePress(const PointerEvent& pe) const { Q_UNUSED(pe); return false; }

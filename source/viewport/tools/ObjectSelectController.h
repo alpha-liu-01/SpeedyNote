@@ -32,6 +32,7 @@
 #include <optional>
 
 class ImageObject;
+class QMimeData;
 class InsertedObject;
 class OcrTextObject;
 
@@ -63,6 +64,8 @@ public:
     void cut() override;
     void paste() override;
     void deleteSelection() override;
+    /// Those that belong to the active layer.
+    bool selectAll() override;
     bool claimsOffPagePress(const PointerEvent& pe) const override;
     void offPageTap(Qt::KeyboardModifiers modifiers) override;
     /// The selection's boxes, handles and hover, whatever tool is current.
@@ -71,6 +74,9 @@ public:
     /// The right button acts on the object under it (alternate action mode).
     bool takesAlternateButton(Qt::MouseButton button) const override;
     bool tracksAlternateDrag(Qt::MouseButtons buttons) const override;
+    bool fingerGrabs(QPointF viewportPos) const override;
+    /// What was dragged goes back to where it was.
+    void abandon() override;
     bool ownsMouseGesture() const override { return m_objectGestureButton != Qt::NoButton; }
     /// Whether a drag would be refused depends on the object under the
     /// pointer, so the cursor is refreshed on every move.
@@ -91,6 +97,9 @@ public:
     bool dropSelectionSilently();
     /// A drag, resize or text box creation is in progress.
     bool gestureInFlight() const { return m_isCreatingTextBox || m_isDraggingObjects || m_isResizingObject; }
+    /// Edgeless: while objects are dragged or resized, they may reach into other
+    /// tiles than before. Called for every frame.
+    void noteChangingObjects() const;
     /// Object the pending right-press landed on, or empty.
     const QString& contextMenuObjectId() const { return m_contextMenuObjectId; }
     void clearContextMenuObjectId() { m_contextMenuObjectId.clear(); }
@@ -207,14 +216,6 @@ public:
     void setObjectActionMode(ObjectActionMode mode);
 
     /**
-     * @brief Insert image from system clipboard as an ImageObject.
-     * 
-     * Phase O2.4.3: Creates ImageObject at viewport center, adds to current page/tile,
-     * saves to assets folder, creates undo entry, and selects the new object.
-     */
-    void insertImageFromClipboard();
-
-    /**
      * @brief Insert image from a file path as an ImageObject.
      * @param filePath Path to the image file.
      * 
@@ -222,7 +223,7 @@ public:
      * Creates ImageObject at viewport center, adds to current page/tile,
      * saves to assets folder, and selects the new object.
      */
-    void insertImageFromFile(const QString& filePath);
+    ImageObject* insertImageFromFile(const QString& filePath);
 
     /**
      * @brief Open file dialog and insert selected image.
@@ -232,11 +233,36 @@ public:
      */
     void insertImageFromDialog();
 
+    /// Selecting comes before adding: a press on a text box selects it instead of
+    /// putting another one on it. For the new UI, which has no "add" and "select" modes.
+    void setSelectsFirst(bool on) { m_selectsFirst = on; }
+
+    // ----- On the lines of the paper (beta1 4.11) -----
+    /// How far lines and columns are apart that text snaps to; 0: anywhere. Of a page, or of a canvas.
+    /// Of the page the object is on
+    PaperLook lookOf(const InsertedObject* object) const;
+    struct Paper {
+        qreal column = 0.0, line = 0.0;
+    };
+    /// Nothing on paper without lines, if it is turned off, or in the old UI.
+    Paper paperFor(int pageIndex) const;
+    static qreal newTextSize(const Paper& paper);
+    /// For a finger, which doesn't draw a rectangle: a text that begins where it touched,
+    /// and is as wide as there is room.
+    void createTextAt(const QPointF& viewportPos);
+    /// What another app has copied, into the middle of the view. False: there is no picture
+    bool pasteSystemImage();
+    /// All pictures in it, around that place of the viewport. They are selected afterwards.
+    bool insertPictures(const QMimeData* data, const QPointF& viewportPos);
+    static bool hasPictures(const QMimeData* data);
+    /// Of all that are selected, in the viewport
+    QRectF selectionBounds() const;
+
     /**
      * @brief Paste handler for ObjectSelect tool.
      * 
      * Phase O2.4: Tool-aware paste behavior.
-     * Priority 1: System clipboard has image → insertImageFromClipboard()
+     * Priority 1: System clipboard has image → pasteSystemImage()
      * Priority 2: Internal object clipboard → pasteObjects() (O2.6)
      * Does NOT fall back to lasso paste.
      */
@@ -268,8 +294,10 @@ public:
      * Phase O2.6.3: Deserializes objects from s_objectClipboard,
      * assigns new UUIDs, offsets positions, adds to current page/tile,
      * and selects the pasted objects.
+     * @param inMiddle In the middle of the view and on the layer in use, arranged as
+     *                 they were. Otherwise all of them are put where the mouse is.
      */
-    void pasteObjects();
+    void pasteObjects(bool inMiddle = false);
 
     /**
      * @brief Bring selected objects to front (highest zOrder in their affinity group).
@@ -314,6 +342,9 @@ public:
      * Minimum affinity is -1 (background, below all strokes).
      */
     void decreaseSelectedAffinity();
+
+    /// Puts the selected objects on that layer, at the top of it. One step each.
+    void moveSelectedToLayer(int layer);
 
     /**
      * @brief Toggle aspect ratio lock on the selected ImageObject.
@@ -376,7 +407,9 @@ public:
      * Only works when exactly one object is selected.
      * Reuses HandleHit enum from lasso transform.
      */
-    HandleHit objectHandleAtPoint(const QPointF& viewportPos) const;
+    HandleHit objectHandleAtPoint(const QPointF& viewportPos, bool finger = false) const;
+    /// What is selected, can be moved, and is at or right beside this place
+    InsertedObject* selectedUnderFinger(QPointF viewportPos) const;
 
     /**
      * @brief Clamp a page-local position so the object stays inside the page.
@@ -419,12 +452,6 @@ public:
      * Used when inserting/pasting objects to ensure they appear on top of existing objects.
      */
     int getNextZOrderForAffinity(Page* page, int affinity) const;
-
-    /**
-     * @brief Get the maximum valid affinity value.
-     * @return layerCount - 1 for the current document mode.
-     */
-    int getMaxAffinity() const;
 
     void showObjectGeometryFeedback(const QString& message,
                                     const QRectF& anchorViewportRect);
@@ -475,9 +502,10 @@ private:
      */
     bool prepareFreshImageForInsertion(ImageObject& imageObject);
 
-    void insertPreparedImage(const QImage& image,
-                             const QByteArray& encodedData = QByteArray(),
-                             const QByteArray& encodedFormat = QByteArray());
+    ImageObject* insertPreparedImage(const QImage& image,
+                                     const QByteArray& encodedData = QByteArray(),
+                                     const QByteArray& encodedFormat = QByteArray());
+    int insertPage() const;
 
     /**
      * @brief Capture background snapshot for object drag/resize optimization.
@@ -514,6 +542,20 @@ private:
                                        int pageIndex) const;
 
     QRectF proposedTextBoxCreationRectInViewport() const;
+    /// Text on a screen smaller than kPhone is written with the page so close that its letters
+    /// are at least that high (QuickWords), and a new one is no wider than what is seen then.
+    static constexpr qreal kPhone = 600.0, kReadable = 15.0;
+    /// Of a text that begins at @p start, for a tap.
+    QRectF roomForText(const QPointF& start, int pageIndex) const;
+
+    /// The nearest place on @p paper for the corner of something as large as @p size. @p page: its
+    /// size, or empty on a canvas, where the paper begins anew with each tile.
+    static QPointF onPaper(const QPointF& corner, const QSizeF& size, const Paper& paper, const QSizeF& page);
+    static bool standsOnLines(const InsertedObject* object);
+    /// Where the page of an object that is being moved begins, or its tile, in document coordinates
+    QPointF originOf(const InsertedObject* object, int pageIndex) const;
+    /// What is to be added to a drag, so that the first text on lines gets onto some
+    QPointF dragOntoLines(const QPointF& delta, int targetPage) const;
 
     void pushObjectDeleteUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0});
@@ -552,6 +594,10 @@ private:
      * Selection is cleared when switching pages/tiles or when objects are deleted.
      */
     QList<InsertedObject*> m_selectedObjects;
+    bool m_selectsFirst = false;
+    /// The press was on a text that was selected before: without a movement, it is edited.
+    bool m_pressedSelectedText = false;
+    void cannotRead(const QString& file);
 
     /**
      * @brief Object currently under the cursor (for hover highlight).
@@ -796,6 +842,7 @@ private:
     // guard, every leaked stylus press re-enters handlePointerPress_ObjectSelect
     // and opens another file dialog, stacking until the app crashes.
     bool m_objectInsertDialogActive = false;
+    std::optional<QPointF> m_insertAt;  ///< In the viewport, while pictures are added there
 
     /// Pointer moves during a drag or resize are applied at most this often.
     static constexpr qint64 DRAG_UPDATE_INTERVAL_MS = 16;  // ~60fps
@@ -807,6 +854,7 @@ private:
      * Static so cross-viewport and cross-tab paste works.
      */
     static QList<QJsonObject> s_objectClipboard;
+    static QList<QPointF> s_objectClipboardCenters;  ///< Of each, in its document
 
     struct ClipboardImageAsset {
         QPixmap pixmap;
@@ -822,10 +870,20 @@ private:
      */
     static QMap<QString, ClipboardImageAsset> s_objectClipboardAssets;
 
+    /// All other files the copied objects use, by their name in the notebook.
+    struct ClipboardFile {
+        QString path;                    ///< Where it was
+        std::optional<QByteArray> data;  ///< Unless it was too large
+    };
+    static QMap<QString, ClipboardFile> s_objectClipboardFiles;
+    static bool s_objectClipboardTurned;  ///< PaperLook::turned where they come from
+
     friend class DocumentViewportTests;
     friend class ViewportGoldenTests;
     friend class GpuGoldenTests;
     friend class GpuHostTests;
     friend class ToolControllerTests;
+    friend class DocumentSessionTests;
+    friend class EdgelessBorderTests;
     friend class ObjectLocatorTests;
 };

@@ -1,31 +1,21 @@
 #pragma once
 
 // ============================================================================
-// DocumentViewport - The main canvas widget for displaying documents
+// DocumentViewport - The canvas for displaying and editing documents
 // ============================================================================
 // Part of the new SpeedyNote document architecture (Phase 1.3)
 //
-// DocumentViewport is a QWidget that:
+// It lives in a CanvasHost, a widget or a Qt Quick item, and:
 // - Displays pages from a Document with pan/zoom
 // - Routes input to the correct page
 // - Manages caching for smooth scrolling
-// - Communicates with MainWindow via signals
+// - Communicates with the window via signals
 //
 // Replaces: InkCanvas (view/input portions)
 // ============================================================================
 
-// TouchGestureMode enum - shared with MainWindow.h and InkCanvas.h
-// Guard prevents redefinition when multiple headers are included
-#ifndef TOUCHGESTUREMODE_DEFINED
-#define TOUCHGESTUREMODE_DEFINED
-enum class TouchGestureMode {
-    Disabled,     // Touch gestures completely off
-    YAxisOnly,    // Only Y-axis panning allowed (X-axis and zoom locked)
-    Full          // Full touch gestures (panning and zoom)
-};
-#endif
-
 #include "Document.h"
+#include "../strokes/Shape.h"
 #include "UndoAction.h"
 #include "Page.h"
 #include "ToolType.h"
@@ -37,12 +27,16 @@ enum class TouchGestureMode {
 #include "../pdf/PdfProvider.h"
 #include "../pdf/PdfTileCache.h"
 #include "../pdf/PdfSearchEngine.h"
-#include "../viewport/ViewportCamera.h"  // LayoutMode, PageHit
+#include "../viewport/PageTurner.h"
+#include "../viewport/ViewportCamera.h"  // PageLayout, PageHit
 #include "../viewport/InputRouter.h"     // PointerEvent, input state
 #include "../viewport/CanvasRenderer.h"  // CanvasScene, overlays
+#include "../viewport/CanvasHost.h"
 #include "../viewport/CanvasSurface.h"
 #include "../viewport/OverlayCaches.h"   // live stroke and lasso path caches
+#include "../viewport/CanvasMap.h"
 #include "../viewport/ContentLoader.h"
+#include "DocumentSession.h"
 #include "../viewport/ContentResidency.h"
 #include "../viewport/ObjectLocator.h"
 #include "../viewport/tools/SelectionHandles.h"
@@ -53,50 +47,51 @@ enum class TouchGestureMode {
 #include "../viewport/ViewportServices.h"
 #include <memory>
 #include <functional>
+#include <optional>
+#include <utility>
 #include <QStack>
 #include <QMap>
 #include <QSet>
 
 class QContextMenuEvent;
-class QMenu;
-class ActionBarButton;
 class ImageObject;
 class OcrTextObject;
 class PanController;
 class PenController;
 class EraserController;
+class LaserController;
 class LassoController;
 class ObjectSelectController;
 class TextBoxController;
 class LinkController;
 class HighlighterController;
+class ToolChoice;
 
 
-#include <QWidget>
+#include <QObject>
 #include <QPointF>
 #include <QSizeF>
 #include <QRectF>
 #include <QLineF>
 #include <QVector>
 #include <QColor>
-#include <QElapsedTimer>
+#include <QCursor>
 #include <QTimer>
 // Forward declarations
-class QPaintEvent;
+class QContextMenuEvent;
+class QPaintDevice;
+class QVariantAnimation;
 class QResizeEvent;
 class QMouseEvent;
 class QTabletEvent;
 class QWheelEvent;
-class QDragEnterEvent;
-class QDragMoveEvent;
-class QDragLeaveEvent;
 class QDropEvent;
-class TouchGestureHandler;
 class LinkObject;
+class CanvasWordEditor;
 struct LinkSlot;
 
 /**
- * @brief The main canvas widget for displaying and interacting with documents.
+ * @brief The canvas for displaying and interacting with documents.
  * 
  * DocumentViewport handles:
  * - Rendering pages with backgrounds, PDF content, strokes, and objects
@@ -106,8 +101,8 @@ struct LinkSlot;
  * 
  * One DocumentViewport instance per tab (each tab has its own view state).
  */
-class DocumentViewport : public QWidget, private ViewportServices, private UndoSink,
-                         private ObjectHost {
+class DocumentViewport : public QObject, private ViewportServices, private UndoSink,
+                         private ObjectHost, private SessionView {
     Q_OBJECT
     
     // Allow test class to access private members
@@ -115,11 +110,21 @@ class DocumentViewport : public QWidget, private ViewportServices, private UndoS
     friend class ViewportGoldenTests;  // R1 golden frames (test-only)
     friend class InputRouter;          // R1 Phase 2: event routing (see the hooks below)
     friend class InputRouterTests;     // R1 Phase 2 router tests (test-only)
+    friend class InputStage;           // Recorder and player of input
+    friend class RandomEdits;          // alpha3 1.4 (test-only)
     friend class CanvasSceneTests;     // R1 Phase 3 scene tests (test-only)
     friend class ToolControllerTests;  // R1 Phase 4 controller tests (test-only)
+    friend class EdgelessBorderTests;
+    friend class NotebookPageTests;
+    friend class DocumentSessionTests;
     friend class ObjectLocatorTests;   // R1 Task 6.0 locator tests (test-only)
     friend class GpuGoldenTests;       // R3.4 GPU golden frames (test-only)
     friend class GpuHostTests;         // R3.4 GPU surface host (test-only)
+    friend class QuickHostTests;       // alpha3 4.5 (test-only)
+    friend class AppWindowTests;       // alpha3 7.5 (test-only)
+    friend class AppShellTests;
+    friend class PageLayoutTests;      // alpha3 5 (test-only)
+    friend class PenToolsTests;         // alpha3 6 (test-only)
     friend class GpuInkBench;          // R3.5 --bench-ink
     
 public:
@@ -133,7 +138,8 @@ public:
         Left, Right,
         BottomLeft, Bottom, BottomRight,
         Rotate,   ///< Rotation handle above top center
-        Inside    ///< Inside bounding box (for move)
+        Inside,   ///< Inside bounding box (for move)
+        Corner    ///< One of a shape's, see LassoController
     };
     
     /**
@@ -161,21 +167,7 @@ public:
     };
     Q_ENUM(ObjectActionMode)
 
-    /**
-     * @brief Eraser mode for the Eraser tool.
-     *
-     * Normal: point-based stroke eraser (original behavior).
-     * Partial: disc eraser that cuts strokes instead of deleting them.
-     * Lasso: draw a freeform region, delete all strokes inside on release.
-     * LassoPartial: the same region, but strokes are cut at its edge.
-     */
-    enum class EraserMode {
-        Normal,       ///< Whole-stroke eraser: touching a stroke deletes all of it
-        Partial,      ///< Split eraser: removes only the stretch the disc covered
-        Lasso,        ///< Draw a region, delete all strokes touching it on release
-        LassoPartial  ///< Draw a region, cut strokes at its edge and keep the rest
-    };
-    Q_ENUM(EraserMode)
+    using EraserMode = ::EraserMode;
 
     /**
      * @brief Whether this eraser mode is driven by a disc (and thus has a size).
@@ -213,23 +205,47 @@ public:
     
     /**
      * @brief Construct a new DocumentViewport.
-     * @param parent Parent widget (typically the tab container).
+     * @param host Where it is shown. Owns it: to delete a viewport, delete its host.
+     * @param parent The host as an object, for findChild().
      */
-    explicit DocumentViewport(QWidget* parent = nullptr);
+    DocumentViewport(CanvasHost& host, QObject* parent);
     
     /**
      * @brief Destructor.
      */
     ~DocumentViewport() override;
 
+    // ===== The host =====
+
+    CanvasHost& host() const { return m_host; }
+
+    /**
+     * @brief Something happened to the host: input, focus, size, shown or hidden.
+     * @return false if the host may do with it what it does without a canvas. For
+     *         mouse and pen, whether the event was accepted counts instead.
+     */
+    bool hostEvent(QEvent* event);
+    /// The same for fingers, for a host that shares them out itself.
+    bool touch(const TouchFrame& frame) { return m_input.touch(frame); }
+
+    /// Draw this part of the canvas. For a host whose surface Qt paints.
+    void paint(QPaintDevice* device, const QRect& dirtyRect);
+
+    QSize size() const;
+    int width() const { return size().width(); }
+    int height() const { return size().height(); }
+    QRect rect() const { return QRect(QPoint(0, 0), size()); }
+    qreal devicePixelRatioF() const;
+    bool isVisible() const;
+    bool hasFocus() const;
+    void setFocus();
+
     // ===== Repaints =====
 
     /**
      * @brief Schedule a repaint, whichever renderer draws the canvas.
      *
-     * These hide QWidget::update(): with a GPU surface the canvas is the
-     * surface's to draw, so the request goes there (always a full frame), and
-     * repainting this widget would show nothing.
+     * A GPU surface always draws the full frame.
      */
     void update();
     void update(const QRect& viewportRect);
@@ -252,7 +268,7 @@ public:
     /**
      * @brief Drop this viewport's queued PDF tile requests and abort its
      *        in-flight renders (R2). Results go to the app-wide PdfTileCache,
-     *        never to the viewport, so nothing has to be waited for. MainWindow
+     *        never to the viewport, so nothing has to be waited for. The window
      *        calls it before a document goes away.
      */
     void cancelPdfTileRequests();
@@ -263,51 +279,11 @@ public:
      */
     Document* document() const override { return m_document; }
     
-    // ===== Missing PDF Banner (Phase R.3) =====
-    //
-    // The viewport owns the warning state, not the widget. The banner itself is
-    // one per pane, owned by SplitViewManager and parented to the pane's stack,
-    // so it never enters the canvas snapshot or the canvas input path. It reads
-    // the bound viewport's pdfWarning() and follows pdfWarningChanged().
+    /// Whether the document can only be looked at. The only tool is the hand then.
+    bool isReadOnly() const;
+    /// After saving at another place, it may be possible to change it.
+    void readOnlyChanged();
 
-    /**
-     * @brief What a pane's banner should be showing for this document.
-     */
-    struct PdfWarning {
-        bool visible = false;   ///< Whether the banner should be up at all.
-        int sourceCount = 0;
-        int affectedPages = 0;
-        QString singleSourceName;
-    };
-
-    void showPdfSourceWarning(int sourceCount, int affectedPages,
-                              const QString& singleSourceName,
-                              const QString& warningSignature);
-    
-    /**
-     * @brief Clear the warning, and the memory of it having been dismissed.
-     */
-    void hidePdfSourceWarning();
-
-    PdfWarning pdfWarning() const;
-
-    /**
-     * @brief Record that the user dismissed the warning currently in effect.
-     *
-     * Suppresses it until the underlying source health changes, which shows up
-     * as a different signature.
-     */
-    void dismissPdfSourceWarning();
-
-    /**
-     * @brief Height of the strip the missing-PDF banner occupies at the top of
-     *        the viewport, or 0 when it is not showing.
-     *
-     * Lets overlays anchored to the top of the viewport (the search bar) keep
-     * clear of the banner so its buttons stay reachable.
-     */
-    int topBannerReserve() const;
-    
     // ===== Theme / Dark Mode =====
     
     /**
@@ -324,6 +300,11 @@ public:
      * @return True if dark mode is active.
      */
     bool isDarkMode() const { return m_isDarkMode; }
+    /// What is around the pages. An invalid colour: the usual one for light or dark.
+    void setAroundColor(const QColor& color);
+
+    /// How the button for a new page looks (addPageButtonRect()).
+    enum class ButtonLook { Rests, Hovered, Pressed };
 
     /**
      * @brief Enable/disable PDF dark mode (lightness inversion on PDF backgrounds).
@@ -334,11 +315,27 @@ public:
      */
     void setPdfDarkModeEnabled(bool enabled);
     bool isPdfDarkModeEnabled() const { return m_pdfDarkModeEnabled; }
+    /// Light paper is shown dark while the dark mode is active, and the ink on whatever is
+    /// darkened so that it can be read (DarkPaper.h). Off: stored and shown is the same.
+    void setPaperDarkModeEnabled(bool enabled);
+    /// What is darkened now
+    DarkMode darkMode() const
+    {
+        return {m_isDarkMode && m_paperDarkModeEnabled, m_isDarkMode && m_pdfDarkModeEnabled};
+    }
+    /// Of the page in use, or the canvas. The pens in the tray look as they do on it.
+    PaperLook look() const override;
+    PaperLook lookOf(int pageIndex, Document::TileCoord tile) const override;
+    PaperLook lookOfPage(const Page* page) const override;
+    /// Of the page it is on
+    PaperLook lookOfObject(const InsertedObject* object) const;
     void setSkipImageMasking(bool skip);
     bool skipImageMasking() const { return m_skipImageMasking; }
 
     // ===== Mouse Wheel Scroll Speed =====
 
+    /// The scroll speed and other settings that are the same in all views, now and after changes
+    static void followSettings();
     static void setWheelScrollSpeed(qreal speed) { s_wheelScrollSpeed = qBound(5.0, speed, 200.0); }
     static qreal wheelScrollSpeed() { return s_wheelScrollSpeed; }
 
@@ -367,6 +364,21 @@ public:
      * @return Pan offset in document coordinates.
      */
     QPointF panOffset() const { return m_camera.pan(); }
+
+    /// What is on the screen. While a gesture runs, that is not the camera's view:
+    /// zoomLevel() and panOffset(), and their signals, only follow when it ends.
+    struct ShownView {
+        qreal zoom = 1.0;
+        QPointF pan;
+        bool operator==(const ShownView& o) const { return zoom == o.zoom && pan == o.pan; }
+        /// Where @p point of the document is, in viewport coordinates.
+        QPointF map(const QPointF& point) const { return (point - pan) * zoom; }
+    };
+    ShownView shownView() const;
+    /// For what lies on the canvas and has to move along: a page that moves by itself
+    /// takes this frame's step now, not when it is painted. shownView() is then what
+    /// the frame will show.
+    void beginFrame();
     
     /**
      * @brief Get the index of the "current" page (most visible or centered).
@@ -376,17 +388,29 @@ public:
     
     // ===== Layout =====
     
-    /**
-     * @brief Get the current layout mode.
-     */
-    LayoutMode layoutMode() const { return m_camera.layoutMode(); }
-    
-    /**
-     * @brief Set the layout mode.
-     * @param mode New layout mode.
-     */
-    void setLayoutMode(LayoutMode mode);
-    
+    /// How the pages are arranged.
+    PageLayout pageLayout() const { return m_camera.pageLayout(); }
+    /// Keeps the current page in view.
+    void setPageLayout(const PageLayout& layout);
+    /// The user wants this layout: new notebooks get it, too. If the zoom follows
+    /// the view, it does so in the way that suits the layout.
+    void choosePageLayout(const PageLayout& layout);
+    /// Read from right to left. Saved in the notebook, for all of its views.
+    void setRightToLeft(bool on);
+    /// Across the flow: centres what is narrower than the view.
+    void recenterAcross();
+    void recenterIfNarrow();
+    /// The pages follow each other downwards or sideways.
+    Qt::Orientation flowAxis() const { return m_camera.flowAxis(); }
+
+    /// The zoom that follows the size of the view.
+    PageFit pageFit() const { return m_fit; }
+    void setPageFit(PageFit fit);
+
+    /// @p by groups of pages on, or back if negative. Slides if only one group is
+    /// shown at a time. @return false if there is none.
+    bool turnPage(int by);
+
     /**
      * @brief Get the gap between pages in pixels.
      */
@@ -397,25 +421,6 @@ public:
      * @param gap Gap in pixels.
      */
     void setPageGap(int gap);
-    
-    /**
-     * @brief Check if auto-layout mode is enabled.
-     * @return true if auto 1/2 column switching is enabled.
-     * 
-     * When enabled, layout automatically switches between SingleColumn and
-     * TwoColumn based on whether viewport width >= 2 * page_width + gap.
-     * Default is disabled (1-column only mode).
-     */
-    bool autoLayoutEnabled() const { return m_camera.autoLayoutEnabled(); }
-    
-    /**
-     * @brief Enable or disable auto-layout mode.
-     * @param enabled true to enable auto 1/2 column switching.
-     * 
-     * When disabled, reverts to SingleColumn layout.
-     * Shortcut: Ctrl+2 toggles this setting.
-     */
-    void setAutoLayoutEnabled(bool enabled);
     
     // ===== Tool Management (Task 2.1) =====
     
@@ -430,6 +435,18 @@ public:
      */
     ToolType currentTool() const override { return m_currentTool; }
     
+    /**
+     * @brief Follow the user's pens from now on: the colors, widths and modes
+     * of ToolState, as this view's toolChoice() picks them.
+     *
+     * Without this a view has the tools' plain defaults, or what the setters
+     * below are given.
+     */
+    void followTools();
+
+    /// What this view has in hand, or null if it doesn't follow the user's pens.
+    ToolChoice* toolChoice() const { return m_toolChoice; }
+
     /**
      * @brief Set the pen color for drawing.
      * @param color The color to use.
@@ -492,8 +509,8 @@ public:
     /**
      * @brief Allowed eraser radius range, in document units.
      *
-     * EraserSubToolbar clamps its presets to these so the UI cannot offer a
-     * size setEraserSize() would silently alter.
+     * The same as ToolState's, so the UI cannot offer a size that
+     * setEraserSize() would silently alter.
      */
     static constexpr qreal ERASER_MIN_SIZE_DOC_UNITS = 2.0;
     static constexpr qreal ERASER_MAX_SIZE_DOC_UNITS = 100.0;
@@ -545,28 +562,18 @@ public:
      */
     bool straightLineMode() const;
     
+    /// Pen and marker pull open such a shape instead of writing. A straight line is one of them.
+    /// None: they write.
+    void setShapeKind(Shape::Kind kind);
+    Shape::Kind shapeKind() const;
+    /// The one shape that is selected, or None, and how wide its line is.
+    Shape::Kind selectedShape() const;
+    qreal selectedShapeWidth() const;
+    void setSelectedShapeWidth(qreal width);
+    
     // ===== Auto-Highlight Mode (Phase D) =====
 
-    /**
-     * @brief Style of auto-generated highlight stroke.
-     *
-     * - None:            auto-highlight is off; selection remains until copy/cancel.
-     * - Cover:           thick horizontal line covering the text (original behavior).
-     * - Underline:       thin solid line along the bottom of each highlight rect.
-     * - DottedUnderline: sequence of round dots along the bottom of each highlight
-     *                    rect (materialized as tiny solid `VectorStroke` dots
-     *                    grouped into a single `UndoAction` per line).
-     *
-     * Persisted values: None=0, Cover=1, Underline=2, DottedUnderline=3. The 0/1
-     * mapping preserves backward-compat with the pre-existing `autoHighlight`
-     * boolean QSetting (false=>None, true=>Cover).
-     */
-    enum class HighlightStyle {
-        None = 0,
-        Cover = 1,
-        Underline = 2,
-        DottedUnderline = 3,
-    };
+    using HighlightStyle = ::HighlightStyle;
 
     /**
      * @brief Set the style a committed highlight is given.
@@ -599,15 +606,7 @@ public:
 
     // ===== Highlighter Selection Source (PDF vs OCR) =====
 
-    /**
-     * @brief What layer the Highlighter tool extracts text from.
-     *
-     * - Pdf: selects embedded PDF text (requires a PDF background).
-     * - Ocr: selects per-character text from OCR blocks attached to the page
-     *        (works for any page that has OCR results, regardless of whether
-     *        the "show recognized text" overlay is visible).
-     */
-    enum class HighlighterMode { Pdf = 0, Ocr = 1 };
+    using HighlighterMode = ::HighlighterMode;
 
     /**
      * @brief Get the current highlighter selection source.
@@ -625,7 +624,7 @@ public:
     /**
      * @brief Invalidate cached OCR text blocks for (optionally) one page.
      *
-     * Called by external code (e.g. MainWindow after an OCR rescan rewrites
+     * Called by external code (e.g. The window after an OCR rescan rewrites
      * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
      * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
      */
@@ -657,37 +656,18 @@ public:
     bool canUndo() const;
     bool canRedo() const;
     
-    /**
-     * @brief Remove undo/redo entries that reference pages >= pageIndex.
-     * 
-     * Used when inserting/deleting pages to prevent stale undo history
-     * from being applied to wrong pages.
-     * 
-     * @param pageIndex First page index to clear (inclusive)
-     */
-    void clearUndoStacksFrom(int pageIndex);
+    /// What this view shares with others of the same document. Null without one.
+    DocumentSession* session() const { return m_session.get(); }
+    /// Itself, as those know it who say in which view something was changed
+    const SessionView* asSessionView() const { return this; }
 
-    /**
-     * @brief Delete one or more pages as a single undoable action (Plan A2).
-     *
-     * Snapshots each page (Page::toJson), removes them from the document, drops
-     * now-stale stroke/object undo history for shifted pages, and pushes one
-     * grouped PageDelete undo action so a single Ctrl+Z restores the whole set.
-     *
-     * The document's last-page guard is respected: the call fails (returns
-     * false, deleting nothing) if it would leave the document with zero pages.
-     *
-     * @param indices Notebook page indices to delete (order-independent).
-     * @return True if at least one page was deleted.
-     */
+    /// DocumentSession::deletePages()
     bool deletePagesWithUndo(const QList<int>& indices);
 
     /**
      * @brief Import (deep-copy) pages from another document as one undoable action (Plan B).
      *
-     * Delegates the deep copy to Document::importPagesFrom, then pushes one
-     * grouped PageInsert undo action so a single Ctrl+Z removes the whole imported
-     * batch and Ctrl+Y re-inserts it. Emits pageStructureChangedByUndo so the UI
+     * DocumentSession::importPages(). Emits pageStructureChangedByUndo so the UI
      * refreshes and navigates to the insertion point.
      *
      * @param srcDoc The source document to copy pages from.
@@ -702,13 +682,6 @@ public:
     void pushObjectInsertUndo(InsertedObject* obj, int pageIndex = -1,
                               Document::TileCoord tileCoord = {0, 0}) override;
     void pushOcrLockUndo(const QVector<QString>& objectIds, bool newState);
-
-    std::set<Document::TileCoord> takeOcrDirtyTiles();
-
-    /// Paged-mode counterpart to takeOcrDirtyTiles(): returns and clears the set
-    /// of page indices edited since the last call, so the OCR debounce can scan
-    /// every touched page (not just the current one).
-    std::set<int> takeOcrDirtyPages();
 
     // ===== Affinity Helpers (Phase O3.5.3) =====
     
@@ -729,15 +702,6 @@ public:
      */
     InsertedObject* objectById(const QString& objectId) const;
 
-    /**
-     * @brief Drop every viewport-side reference to an object about to be freed.
-     *
-     * Code outside the viewport (the OCR rescan, for instance) destroys objects
-     * directly on the Page. Selection and hover hold raw pointers into them, so
-     * that owner must call this first for each id it is about to remove.
-     * Safe to call for ids this viewport never referenced.
-     */
-    void forgetObject(const QString& objectId);
 
     // ===== Layer Management (Phase 5) =====
     
@@ -755,6 +719,28 @@ public:
      * @return The current active layer index.
      */
     int edgelessActiveLayerIndex() const { return m_edgelessActiveLayerIndex; }
+
+    /// Layers that this view shows or hides unlike the notebook says: for a notebook in two
+    /// views, one with the answers and one without. Nothing of it is saved in the notebook.
+    /// By layerKey(): a canvas has one list of layers, pages have layers of the same name.
+    void setLayersShown(const QHash<QString, bool>& shown);
+    const QHash<QString, bool>& layersShown() const { return m_layersShown; }
+    /// Of a VectorLayer or a LayerDefinition
+    template <typename Layer> const QString& layerKey(const Layer& layer) const
+    {
+        return m_document && m_document->isEdgeless() ? layer.id : layer.name;
+    }
+    template <typename Layer> bool showsLayer(const Layer& layer) const
+    {
+        return m_layersShown.isEmpty() ? layer.visible : m_layersShown.value(layerKey(layer), layer.visible);
+    }
+    /// Where the layer in use is hidden by this view, on the canvas or a page that is seen, the
+    /// nearest one that it shows is used instead. One can't write where nothing would be seen.
+    void leaveHiddenLayers();
+    /// Pages know only one layer in use: back to those before, for the other view
+    void returnToLayers();
+    /// Whether the layer that it is tied to is shown
+    bool showsObject(const Page& on, const InsertedObject& object) const;
     
     // ===== Performance Instrumentation =====
     
@@ -895,17 +881,17 @@ public:
     /**
      * @brief Get the scrollable extent of the document.
      *
-     * The bounding box of all pages plus @ref addPageBandHeight, so scrolling
-     * to the bottom reveals the add-page button instead of leaving it in
+     * The bounding box of all pages (one at a time: of those shown) plus
+     * @ref addPageBandHeight, so scrolling to the end reveals the add-page button instead of leaving it in
      * overscroll. Not the same as the pure page bounding box that
      * @ref pageTrackFraction measures against.
      */
     QSizeF totalContentSize() const;
 
     /**
-     * @brief Height reserved below the last page for the add-page button.
-     * @return Document-space height, or 0 when there is no button to reserve
-     *         for (no document, edgeless, or no pages).
+     * @brief Room reserved after the last page for the add-page button.
+     * @return Document-space length, or 0 when there is nothing to reserve (no
+     *         document, edgeless, no pages, or one page at a time).
      *
      * Zoom-dependent: the band is the button's fixed on-screen footprint
      * converted to document units, so the button always fits inside it.
@@ -913,19 +899,16 @@ public:
     qreal addPageBandHeight() const;
 
     /**
-     * @brief Normalized track position (0.0-1.0) of a page's top edge.
+     * @brief Where a page starts on the scroll bar along the flow (flowAxis()).
      *
-     * SB2: maps a notebook page index to the same 0.0-1.0 space the vertical
-     * scroll-bar handle's top uses, so a marker/accent painted at this fraction
-     * lands exactly where the handle sits when that page reaches the top.
-     * Derived from the cumulative per-page Y offsets and total content height
-     * (content coordinates, so zoom-independent), using page-size metadata only
-     * -- no page content is loaded.
+     * SB2: the space the scroll-bar handle uses, so a marker painted there lands
+     * where the handle is when the page gets to the top. From page sizes only: no
+     * page is loaded, and the zoom doesn't matter.
      *
-     * @param pageIndex 0-based page index. Values <= 0 return 0.0; values >=
-     *        pageCount return 1.0 (bottom of the last page).
-     * @return Track fraction in [0.0, 1.0], or -1.0 when there is no layout
-     *         (edgeless mode or zero content height).
+     * @param pageIndex pageCount and more: the end of the last page.
+     * @return [0.0, 1.0] from the top or left, or -1.0 when there is no layout
+     *         (edgeless mode or no content). From right to left a page ends left of
+     *         where it starts.
      */
     qreal pageTrackFraction(int pageIndex) const;
     
@@ -1014,8 +997,6 @@ public:
     bool hasSelectedObjects() const;
 
     bool inlineTextEditorHasFocus() const;
-    bool textBoxFormatBarHasFocus() const;
-    bool linkObjectBarHasFocus() const;
     void commitInlineTextEdit() override;
     // ===== Highlight Adjust mode (stage 3) =====
 
@@ -1037,20 +1018,14 @@ public:
     void commitHighlightAdjust() override;
 
     /**
-     * @brief Re-read the selected LinkObject's state into the floating bar.
-     *
-     * For callers that mutate a LinkObject from outside the viewport (the
-     * markdown notes sidebar clearing a slot, for instance).
-     */
-    void refreshLinkObjectBar();
-
-    /**
      * @brief Check if a lasso selection exists.
      * @return True if there is an active lasso selection.
      * 
      * Action Bar: Used to sync state on tab switch.
      */
     bool hasLassoSelection() const;
+    /// Around the selected strokes, on the canvas. Empty: there are none.
+    QRectF lassoSelectionBounds() const;
     
     /**
      * @brief Check if text is currently selected (PDF text).
@@ -1072,6 +1047,73 @@ public:
      * all matches on the page in yellow, with the current match in orange.
      */
     void setSearchMatches(const QVector<PdfSearchMatch>& matches, int currentIndex, int pageIndex);
+
+    /// Where the matches on all other pages come from: those that can be seen are marked,
+    /// too. Null: nowhere. Whoever sets it calls update() when there are others.
+    void setMatchesOfPage(std::function<QVector<PdfSearchMatch>(int page)> matches);
+
+    /// So much of the canvas is under a tray or the like. What one goes to is shown below it.
+    void setCoveredAtTop(qreal pixels) { m_coveredAtTop = pixels; }
+    qreal coveredAtTop() const { return m_coveredAtTop; }
+
+    /// A finger touched the canvas for a moment, and the tool in the hand isn't one for
+    /// fingers: a text is selected, edited or begun, or typing ends. New UI only.
+    void fingerTap(const QPointF& pos);
+    /// It was held there: what is under it is selected, and follows it from now on.
+    /// @return false if there is nothing to take.
+    bool fingerHold(const QPointF& pos);
+    /// One finger does what the pen would do, and two move the page. Not while typing, nor beside the pages.
+    void setFingerDraws(bool on);
+    bool fingerDraws() const;
+    /// The finger that lands next is for something that lies there, and not for the tool.
+    void keepFingerFromTool() { m_input.keepFingerFromTool(); }
+    /// A finger uses the tool now.
+    bool isFingerDrawing() const { return m_input.isFingerDrawing(); }
+    /// fingerScribbles() is sent if a finger that moves the page seems to want to write.
+    void watchForScribbles(bool on) { m_input.watchForScribbles(on); }
+    /// A finger is moving or changing something, and not the page.
+    bool isFingerGrabbing() const { return m_input.isFingerGrabbing(); }
+    /// The selected text can be written in.
+    void editSelectedText();
+    /// Text is being written, in a box or in a note.
+    bool isTyping() const;
+
+    // ----- Annotations of the new UI (beta1 Phase 5) -----
+    /// What a tap there opens. A finger may touch all of what is marked, and a bit beside the
+    /// sign; pen and mouse only the sign.
+    LinkObject* linkForTap(const QPointF& pos, bool finger) const;
+    void selectOnly(InsertedObject* object);
+    /// See LinkController::insertLink().
+    LinkObject* insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint, const QVector<UndoAction::ChangedNote>& notes);
+    /// The selected annotation, or null. How its highlight looks: `style` as in HighlightRegion
+    LinkObject* selectedLink() const;
+    void setHighlightColor(const QColor& color);
+    void setHighlightStyle(int style);
+    /// Marks what is selected of the text of a PDF or of handwriting, in any case. Null: nothing is.
+    LinkObject* highlightSelection();
+    /// To write something else than a text box with it. @p end: it is about to be closed.
+    CanvasWordEditor* lendWords(std::function<void()> changed, std::function<void()> keep, std::function<void()> end);
+    /// A web address, or a place in this notebook
+    void openLink(const QString& link) override;
+    /// See ViewportCamera::setBeside().
+    void setBeside(qreal left, qreal right);
+    bool isBesideLeft(int page) const { return m_camera.isBesideLeft(page); }
+    /// Not where the next page is
+    bool hasRoomBeside() const { return m_camera.pageLayout().flow != PageLayout::Flow::Sideways; }
+    /// There is something beside them, now and in this layout.
+    bool hasBeside() const { return m_camera.hasBeside(); }
+    bool isTwoAcross() const { return m_camera.pagesAcross() > 1; }
+    /// To the middle of what is selected, for a link in a text of this notebook
+    QString linkToSelection() const;
+    /// What was typed so far goes to the page, and typing goes on.
+    /// What is still in the hand gets into the notebook: words, and what was moved with the lasso.
+    void settleEdits() { finishEditing(); }
+    /// Puts down what was moved with the lasso.
+    void keepMoved();
+    /// @p settled: with the word that the keyboard is still putting together
+    void keepInlineTextEdit(bool settled = false);
+    /// One change of the whole text box that is selected, as one step to undo.
+    void changeSelectedTextBox(TextBoxFormatChange change, const QVariant& value);
     
     /**
      * @brief Clear all search match highlights.
@@ -1090,13 +1132,13 @@ public:
      * @return True if Escape was handled (something was cancelled), 
      *         false if nothing to cancel.
      * 
-     * Called by MainWindow when Escape is pressed. If this returns false,
-     * MainWindow should toggle to the launcher.
+     * Called by the window when Escape is pressed. If this returns false,
+     * the window should toggle to the launcher.
      */
     bool handleEscapeKey();
     
     // ========== Context-Dependent Shortcut Handlers ==========
-    // These are called by MainWindow's QShortcut system and handle
+    // These are called by Actions and handle
     // the action based on the current tool and selection state.
     
     /**
@@ -1136,6 +1178,12 @@ public:
      */
     void handlePasteAction();
     
+    /// Selects everything on the page, or what can be seen of a canvas: pictures and text
+    /// with their tool, otherwise strokes, with the lasso.
+    void handleSelectAllAction();
+    /// Drops what is selected, and leaves it as it is now. Escape puts back what was moved.
+    void handleDeselectAction();
+
     /**
      * @brief Handle Delete action based on current context.
      * 
@@ -1257,6 +1305,39 @@ public:
      * Minimum affinity is -1 (background, below all strokes).
      */
     void decreaseSelectedAffinity();
+
+    /// The selected strokes or objects go to that layer (0 is the lowest).
+    void moveSelectionToLayer(int layer);
+    /// Whatever is selected isn't any more. Nothing is lost.
+    void putDownSelection();
+
+    /// The lasso also takes objects where there are no strokes, a tap too, and the text
+    /// tool selects a box before it adds one. For the new UI.
+    void setSelectsAnything(bool on);
+
+    // ----- A canvas from far away (beta1 8.2) -----
+    /// It is only looked at: a drag moves it with any tool, and a tap goes there.
+    bool isMap() const;
+    /// Everything that is on it, as large as it fits. The next time: back to where one was.
+    void showAll();
+    void leaveMapAt(const QPointF& pos);
+    /// The middle of what is nearest. Nothing: some of it is in view, or there is nothing.
+    std::optional<QPointF> wayToContent() const;
+    void goToContent();
+    /// Around everything on a canvas
+    QRectF contentBounds() const;
+    /// Around all selected objects, on the canvas. Empty: none are.
+    /// Of a text that would be written on this page
+    qreal newTextSize() const;
+    QRectF selectedObjectsBounds() const;
+    /// Around the selected text of a page, as far as it is known
+    QRectF textSelectionBounds() const;
+    /// Asks for a file. The picture comes into the middle of the view, and is selected.
+    void insertPicture();
+    /// What was copied, whatever tool is in hand. It is selected afterwards.
+    void pasteStrokes();
+    void pasteObjects();
+    bool pasteSystemImage();
     
     /**
      * @brief Toggle aspect ratio lock on the selected ImageObject.
@@ -1379,6 +1460,8 @@ public:
      */
     QColor paperColorForPage(const Page* page) const;
     QColor pdfPaperColor() const;
+    /// lookChanged() if it has, once the frame is done.
+    void noteLook();
 
     /**
      * @brief Find the page/tile holding @p objectId in the current document.
@@ -1389,16 +1472,13 @@ public:
     Page* locateObjectContainer(const QString& objectId, int& pageIndex,
                                 Document::TileCoord& tileCoord) const override;
     void applyOcrConversion(const UndoAction& action) override;
-    void revertOcrConversion(const UndoAction& action);
-    void persistOcrSidecar(Page* container, int pageIndex,
-                           Document::TileCoord tileCoord);
 
     void startInlineTextEdit(TextBoxObject* textBox, bool newBox) override;
     /**
      * @brief The menu for the object under a right-click.
      *
      * Raised under ObjectSelect for any object, and under the Highlighter for
-     * an annotation. See @ref populateObjectContextMenu for what it holds.
+     * an annotation. See @ref objectContextMenu for what it holds.
      */
     void showObjectContextMenu(const QPoint& globalPos) override;
 
@@ -1413,7 +1493,7 @@ public:
      * Split out from @ref showObjectContextMenu because exec() is modal and so
      * cannot be driven from a test; this is the seam the tests use.
      */
-    void populateObjectContextMenu(QMenu& menu);
+    CanvasMenu objectContextMenu();
 
     /**
      * @brief The one-entry Copy menu for a right-clicked text selection.
@@ -1422,7 +1502,7 @@ public:
      * PDF or OCR text.
      */
     void showTextSelectionContextMenu(const QPoint& globalPos) override;
-    void populateTextSelectionContextMenu(QMenu& menu);
+    CanvasMenu textSelectionContextMenu();
 
     void endInlineTextEdit(bool commit, bool targetBeingDeleted = false) override;
 
@@ -1435,23 +1515,6 @@ public:
      */
     void discardHighlightAdjust() override;
 
-    /**
-     * @brief Whether a viewport point belongs to one of the child widgets the
-     *        viewport floats over its canvas.
-     *
-     * Answered by childAt(), so every child is covered without being named:
-     * the inline text editor, the two object bars and the add-page button.
-     * Pointer events are delivered to the deepest child and propagate back up
-     * when that child does not handle them. Consuming those here would make the
-     * canvas react to overlay interactions and, for a stylus, would suppress
-     * the mouse events those widgets rely on.
-     *
-     * Overlays that are not viewport children, such as the pane's missing-PDF
-     * banner, never reach the canvas at all and need no test here.
-     */
-    bool pointerOverViewportWidget(const QPointF& viewportPos) const;
-    void updateTextBoxFormatBarGeometry() override;
-
     // ===== Add-page affordance =====
 
     /**
@@ -1461,22 +1524,16 @@ public:
      * its left partner when that page is the right half of a full row.
      */
     QRectF lastRowRect() const;
-    void ensureAddPageButton();
-    /// Show the button iff there is a paged document to append to, and place it.
-    void syncAddPageButton();
-    void updateAddPageButtonGeometry();
-
     /**
-     * @brief Position a floating control bar next to an anchor rect.
-     * @param bar The bar to move (a child widget of this viewport).
-     * @param anchorRect The anchor, in viewport coordinates.
+     * @brief Where the button for a new page is, in viewport coordinates.
      *
-     * Tries above, below, right and left in that order, takes the first
-     * placement that fits, and otherwise picks the least-overflowing candidate
-     * and clamps it inside the viewport. Shared by the text box format bar and
-     * the LinkObject bar.
+     * The canvas draws it together with the pages, so it is where they are in every
+     * frame of a gesture. Below the last row, or beside it if the pages follow each
+     * other sideways. One page at a time only with the last one.
+     * @return Empty if there is none: no pages, edgeless, read only.
      */
-    void placeFloatingBar(QWidget* bar, const QRectF& anchorRect) override;
+    QRectF addPageButtonRect() const;
+    void contributeAddPageButton(OverlayList& overlays) const;
 
     LinkObject* selectedLinkForBar() const override;
 
@@ -1489,9 +1546,6 @@ public:
     /// different answer.
     void copyAnnotationText() override;
 
-    void updateLinkObjectBarGeometry() override;
-    void closeLinkObjectBarPopups(bool acceptPreview) override;
-
     /// The selected annotation when it carries an editable highlight.
     LinkObject* selectedHighlightForAppearance() const override;
 
@@ -1502,8 +1556,6 @@ public:
                                       const HighlightRegion& oldRegion,
                                       const QColor& oldIconColor) override;
 
-    void finishTextBoxFormatInteraction(bool accept) override;
-    void closeTextBoxFormatPopups(bool acceptPreview) override;
     bool textBoxGeometryProposalAllowed(const TextBoxState& oldState,
                                         const TextBoxState& proposedState,
                                         int pageIndex) const override;
@@ -1513,9 +1565,9 @@ public:
      */
     QVector<int> visiblePages() const;
 
-    /// Page whose vertical centre is nearest @p documentY (ties: lower index).
-    /// O(log N): binary search on the layout cache. -1 when there is no page.
-    int pageWithNearestCenterY(qreal documentY) const;
+    /// Scroll-bar positions and handles, each in [0, 1].
+    ScrollFractions scrollFractions() const { return m_camera.scrollFractions(); }
+    ScrollFractions scrollHandles() const { return m_camera.scrollHandles(); }
     
     /**
      * @brief Get the visible rectangle in document coordinates.
@@ -1756,12 +1808,13 @@ public slots:
     void scrollBy(QPointF delta, bool steppedScroll = false);
     
     /**
-     * @brief Zoom to fit the entire document in the viewport.
+     * @brief Zoom to fit the current page in the viewport. It stays that way when
+     *        the viewport gets another size, until the user zooms.
      */
     void zoomToFit();
     
     /**
-     * @brief Zoom to fit the page width in the viewport.
+     * @brief Zoom to fit the page width in the viewport. Stays, like zoomToFit().
      */
     void zoomToWidth();
     
@@ -1882,6 +1935,27 @@ public slots:
      */
     void coastPanGesture(QPointF velocity);
 
+    /// The pan that has just begun is a finger's: one page at a time, it may turn
+    /// pages.
+    void letPanTurnPages() { m_turner.letTurn(); }
+    /// A canvas on a phone is used like a notepad: what is around here lies between the left
+    /// and the right edge of the view, so a finger needs to go only up and down (Q9.6).
+    bool fitsAcross() const;
+    /// The pages fit across the view, but not what lies beside them.
+    bool fitsBesideCards() const;
+    /// What is left of @p delta if fingers may only scroll along the pages.
+    QPointF alongPages(QPointF delta) const;
+    /// A wheel or touchpad where the pages don't follow each other downwards.
+    /// @return true if it is done; else @p event.delta is what to scroll by.
+    bool wheelTurns(PageTurner::Wheel& event);
+
+    // ----- The button for a new page (InputRouter) -----
+    /// @p around: pixels beside it that count too, for fingers.
+    bool addPageButtonAt(QPointF viewportPos, qreal around = 0.0) const;
+    void setAddPageLook(ButtonLook look);
+    /// It was clicked.
+    void requestNewPage();
+
     /// If the page is coasting, let it rest where it is now.
     void stopCoasting();
 
@@ -1966,12 +2040,23 @@ signals:
      * @param zoom New zoom level.
      */
     void zoomChanged(qreal zoom);
+    /// A canvas is shown from far away now, or no longer. See isMap().
+    /// See look()
+    void lookChanged();
+    void mapChanged(bool map);
     
     /**
      * @brief Emitted when the pan offset changes.
      * @param offset New pan offset.
      */
     void panChanged(QPointF offset);
+    /// See watchForScribbles().
+    void fingerScribbles();
+    /// A finger is about to use the tool here. Not sent for one that moves the page.
+    void fingerBegins();
+    void layersShownChanged();
+    /// By leaveHiddenLayers()
+    void layerInUseChanged();
     
     /**
      * @brief Emitted when the current page changes.
@@ -2009,6 +2094,9 @@ signals:
      */
     void linkObjectListMayHaveChanged();
 
+    /// What is on pages that aren't loaded is known now (Document::takeIndex).
+    void documentIndexed();
+
     /**
      * @brief Emitted when the slot contents of the selected LinkObject change.
      *
@@ -2019,28 +2107,13 @@ signals:
     void linkSlotsChanged();
 
     /**
-     * @brief Emitted when one LinkObject's description or icon color changes.
-     *
-     * Narrower still: nothing about the set of LinkObjects or their slots has
-     * changed, only how this one presents itself. Lets the notes sidebar patch
-     * the single row in place instead of rebuilding the tree, which would
-     * collapse expanded subtrees and drop focus.
-     */
-    void linkObjectAppearanceChanged(const QString& linkObjectId,
-                                     const QString& description,
-                                     const QColor& color);
-
-    /**
      * @brief Emitted when the current tool changes.
      * @param tool New tool type.
      */
     void toolChanged(ToolType tool);
     
-    /**
-     * @brief Emitted when straight line mode is toggled.
-     * @param enabled True if straight line mode is now enabled.
-     */
-    void straightLineModeChanged(bool enabled);
+    /// See setShapeKind().
+    void shapeKindChanged();
     
     /**
      * @brief Emitted when undo availability changes for current page.
@@ -2057,7 +2130,7 @@ signals:
     /**
      * @brief Emitted when undo/redo of a PageDelete changed the page structure (Plan A2).
      *
-     * MainWindow reacts by refreshing the page panel, navigating to
+     * The window reacts by refreshing the page panel, navigating to
      * @p focusPageIndex, and marking the tab modified.
      *
      * @param focusPageIndex Page index to scroll to after the change.
@@ -2065,23 +2138,9 @@ signals:
     void pageStructureChangedByUndo(int focusPageIndex);
 
     /**
-     * @brief Emitted when a cross-document page-transfer drag is dropped onto
-     *        this viewport (Plan D2).
-     *
-     * MainWindow resolves @p srcToken to the live source Document (by
-     * Document::sessionId()), then copies @p srcUuids into this viewport's
-     * document at @p destIndex via importPagesWithUndo, and refreshes.
-     *
-     * @param srcToken  Source document's sessionId() from the drag payload.
-     * @param srcUuids  Source page UUIDs to copy.
-     * @param destIndex 0-based insertion index in this document.
-     */
-    void pageTransferDropped(const QString& srcToken, const QStringList& srcUuids, int destIndex);
-
-    /**
      * @brief Emitted when the add-page button below the last page is pressed.
      *
-     * The viewport only asks. MainWindow performs the append, because that also
+     * The viewport only asks. The window performs the append, because that also
      * has to mark the owning tab modified and refresh the page panel, and
      * because in split view the sender may not be the active viewport.
      */
@@ -2163,6 +2222,9 @@ signals:
      * @param fraction Scroll position as fraction (0.0 to 1.0).
      */
     void verticalScrollChanged(qreal fraction);
+
+    /// pageLayout() or the reading direction.
+    void pageLayoutChanged();
     
     /**
      * @brief Emitted when text selection is finalized.
@@ -2175,7 +2237,7 @@ signals:
     /**
      * @brief Emitted when the auto-highlight style changes.
      *
-     * Routed by MainWindow to the Highlighter subtoolbar so the dropdown
+     * So the dropdown
      * reflects the active viewport's current style on tab switches.
      * @param style New auto-highlight style.
      */
@@ -2184,7 +2246,7 @@ signals:
     /**
      * @brief Emitted when the select-vs-highlight mode changes.
      *
-     * Routed by MainWindow to the Highlighter subtoolbar so the toggle reflects
+     * So the toggle reflects
      * the active viewport, the same way the style dropdown does.
      */
     void highlightOnReleaseChanged(bool enabled);
@@ -2192,7 +2254,7 @@ signals:
     /**
      * @brief Emitted when the highlighter selection source (PDF vs OCR) changes.
      *
-     * MainWindow routes this back to HighlighterSubToolbar so the per-viewport
+     * The window routes this back to HighlighterSubToolbar so the per-viewport
      * mode toggle stays in sync on tab switches.
      */
     void highlighterModeChanged(HighlighterMode mode);
@@ -2203,7 +2265,7 @@ signals:
      * @param linkObjectId The parent LinkObject ID (for navigation).
      * 
      * Phase M.2: Emitted after creating or opening a markdown note.
-     * MainWindow connects this to open the markdown notes sidebar.
+     * The window connects this to open the markdown notes sidebar.
      */
     void requestOpenMarkdownNote(const QString& noteId, const QString& linkObjectId);
 
@@ -2220,53 +2282,24 @@ signals:
     void strokesChanged();
 
     /**
-     * @brief pdfWarning() changed, so the pane's banner needs re-rendering.
-     */
-    void pdfWarningChanged();
-
-    /**
-     * @brief The missing-PDF banner appeared or went away, so topBannerReserve()
-     *        has changed and top-anchored overlays need repositioning.
-     */
-    void topBannerReserveChanged();
-
-    /**
      * @brief A recognized OCR block was double-clicked to be made editable.
      *
-     * The viewport does not own dialogs, so MainWindow confirms the exchange
+     * The viewport does not own dialogs, so the window confirms the exchange
      * before calling convertOcrTextToTextBox().
      */
     void convertOcrTextRequested(InsertedObject* obj);
     
-protected:
-    // ===== Qt Event Overrides =====
-    
-    void paintEvent(QPaintEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
-    void mousePressEvent(QMouseEvent* event) override;
-    void mouseMoveEvent(QMouseEvent* event) override;
-    void mouseReleaseEvent(QMouseEvent* event) override;
-    void contextMenuEvent(QContextMenuEvent* event) override;
-    void wheelEvent(QWheelEvent* event) override;
-    void keyPressEvent(QKeyEvent* event) override;
-    void keyReleaseEvent(QKeyEvent* event) override;
-    void focusOutEvent(QFocusEvent* event) override;
-    void hideEvent(QHideEvent* event) override;     ///< Clear gesture state when hidden
-    void showEvent(QShowEvent* event) override;     ///< Start touch cooldown after becoming visible
-    void tabletEvent(QTabletEvent* event) override;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    void enterEvent(QEnterEvent* event) override;   ///< Track pointer entering viewport
-#else
-    void enterEvent(QEvent* event) override;        ///< Track pointer entering viewport
-#endif
-    void leaveEvent(QEvent* event) override;        ///< Track pointer leaving viewport
-    bool event(QEvent* event) override;  ///< Forwards touch events to handler
-
-    // Plan D2: cross-document page-transfer drop target.
-    void dragEnterEvent(QDragEnterEvent* event) override;
-    void dragMoveEvent(QDragMoveEvent* event) override;
-    void dragLeaveEvent(QDragLeaveEvent* event) override;
-    void dropEvent(QDropEvent* event) override;
+private:
+    // ===== What the host says (see hostEvent()) =====
+    void shown();
+    void hidden();
+    void resized(const QSize& oldSize);
+    void focusLost();
+    void tellTileCacheSize();
+    bool contextMenu(QContextMenuEvent* event);
+    // Pictures from another app
+    void dragged(QDropEvent* event);
+    void drop(QDropEvent* event);
     
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
 private slots:
@@ -2280,27 +2313,25 @@ private slots:
 #endif
     
 private:
+    CanvasHost& m_host;
+
     // ===== Document Reference =====
     Document* m_document = nullptr;
-    
-    // ===== Missing PDF Banner (Phase R.3) =====
-    // State only; the widget belongs to the pane. See the public section.
-    int m_pdfWarningSourceCount = 0;
-    int m_pdfWarningAffectedPages = 0;
-    QString m_pdfWarningSingleName;
-    QString m_pdfWarningSignature;
-    QString m_dismissedPdfWarningSignature;
     
     // ===== Theme / Dark Mode =====
     bool m_isDarkMode = true;  ///< Cached dark mode state (default: dark)
     bool m_pdfDarkModeEnabled = true;  ///< Invert PDF lightness when dark mode is active
+    bool m_paperDarkModeEnabled = false;
+    PaperLook m_look;                  ///< look() when the last frame was made
     bool m_skipImageMasking = false;   ///< Bypass image-region detection (invert everything)
+    QColor m_aroundColor;
     QColor m_backgroundColor = QColor(64, 64, 64);  ///< Cached background color
     
     // ===== View State =====
     /// R1: zoom, pan, page layout and coordinate transforms.
     ViewportCamera m_camera;
     int m_currentPageIndex = 0;
+    QStringList m_pagesKnown;  ///< The document's list when it was last told to change. Shared with it.
     bool m_needsPositionRestore = false;  ///< BUG FIX: Edgeless position needs restore in showEvent
 
     // ===== Focus-cache pan/zoom debounce =====
@@ -2322,15 +2353,10 @@ private:
     /// so a near-miss at the page edge does not yank the view.
     static constexpr qreal OFF_PAGE_EDGE_TOLERANCE_PX = 6.0;
     
-    // ===== Touch Gesture Handler =====
-    // Touch gesture logic is encapsulated in TouchGestureHandler (see
-    // TouchGestureHandler.h). InputRouter filters touch before it gets here.
-    TouchGestureHandler* m_touchHandler = nullptr;  ///< Handles touch pan/zoom/tap
-    
     // =========================================================================
     // CUSTOMIZABLE VALUES
     // =========================================================================
-    // These values should eventually come from user settings (ControlPanelDialog).
+    // These values should eventually come from the settings.
     // TODO: Load from QSettings or a Settings class in Phase 4.
     // =========================================================================
     
@@ -2346,7 +2372,8 @@ private:
     static inline bool s_panOutsidePagesEnabled = true;  ///< Empty space around pages acts as the Pan tool
     
     // ----- Tool Defaults -----
-    // These are initial values; MainWindow will set them from user preferences.
+    // These are initial values; the window will set them from user preferences.
+    ToolChoice* m_toolChoice = nullptr;  ///< Child object; see followTools()
     ToolType m_currentTool = ToolType::Pen;
     // Pen and Marker settings: PenController (R1 Phase 4)
     // Eraser settings and state: EraserController (R1 Phase 4)
@@ -2363,6 +2390,7 @@ private:
     // ===== PDF Search Highlighting =====
     QVector<PdfSearchMatch> m_searchMatches;       ///< All matches on current page
     int m_currentSearchMatchIndex = -1;            ///< Which match is "current" (orange)
+    std::function<QVector<PdfSearchMatch>(int)> m_matchesOfPage;
     int m_searchMatchPageIndex = -1;               ///< Page where matches are displayed
     QColor m_searchHighlightCurrent = QColor(255, 165, 0, 128);  ///< Orange, 50% alpha
     QColor m_searchHighlightOther = QColor(255, 255, 0, 128);    ///< Yellow, 50% alpha
@@ -2370,9 +2398,11 @@ private:
     // ===== Object Selection (Phase O2) =====
     
     // ===== Add-page affordance =====
-    /// Anchored below the last page in paged mode so appending a page does not
-    /// require the page panel or a keyboard. Created lazily, one per viewport.
-    ActionBarButton* m_addPageButton = nullptr;
+    // At the last page in paged mode, so appending a page does not require the
+    // page panel or a keyboard.
+    ButtonLook m_addPageLook = ButtonLook::Rests;
+    bool m_addPageCursor = false;  ///< The mouse is on it, and has the hand for it
+    static constexpr int ADD_PAGE_BUTTON_SIZE = 36;
     /// Clearance above and below the button, in viewport pixels. Also sizes the
     /// band reserved for it, so the two cannot drift apart.
     static constexpr int ADD_PAGE_BUTTON_GAP = 12;
@@ -2396,7 +2426,6 @@ private:
     
     // ----- Performance/Memory Settings -----
     /// CUSTOMIZABLE: Max undo actions - higher = more RAM (range: 10-200)
-    static const int MAX_UNDO_ACTIONS = 100;
     
     // =========================================================================
     // END CUSTOMIZABLE VALUES
@@ -2426,17 +2455,13 @@ private:
     bool m_scrollActive = false;            ///< True while actively scrolling (see isScrolling())
     static constexpr int SCROLL_SETTLE_MS = 120;  ///< Idle delay (ms) before deferred housekeeping runs
     
-    // ===== Plan D2: page-transfer drop state =====
-    bool m_dropIndicatorActive = false;   ///< True while a valid transfer drag hovers
-    int m_dropInsertIndex = -1;           ///< Current 0-based insertion index [0, pageCount]
-    QLineF m_dropIndicatorLine;           ///< Indicator line in VIEWPORT coordinates
-    
     // ===== Input State (Task 1.3.8) =====
     int m_activeDrawingPage = -1;       ///< Page currently receiving strokes (-1 = none)
     /// Event normalisation and routing, and the pointer-sequence state
     /// (active, source, last position, hardware eraser). R1 Phase 2.
     InputRouter m_input{*this};
     bool m_pointerInViewport = false;   ///< True when pointer is hovering inside viewport (for eraser cursor)
+    bool m_eraserIsMouse = false;         ///< The eraser end hovers as a mouse (Android)
     QTimer* m_tabletHoverTimer = nullptr; ///< Timer to detect when tablet stylus leaves (no events = left)
 
     
@@ -2444,14 +2469,25 @@ private:
     static constexpr int EDGELESS_STROKE_MARGIN = StrokeTiles::kEdgelessStrokeMargin;
     
 
-    // ===== Undo/Redo State (unified) =====
-    QStack<UndoAction> m_undoStack;   ///< Global undo stack (both paged and edgeless)
-    QStack<UndoAction> m_redoStack;   ///< Global redo stack (both paged and edgeless)
-    static constexpr int MAX_UNDO = 100;  ///< Max undo actions
+    // ===== The document's session =====
+    std::shared_ptr<DocumentSession> m_session;
+    // SessionView
+    void documentChanged(const DocumentChange& change) override;
+    void historyChanged() override;
+    void stayOnPage(int index, QPointF pan, qreal startBefore);
+    void recognizedTextChanged(int pageIndex) override;
+    void indexRead() override;
+    void finishEditing() override;
+    void objectGoingAway(const QString& objectId) override;
+    void containerGoingAway(Page* container) override;
+    bool needsPage(int index) const override;
+    bool needsTile(Document::TileCoord coord) const override;
 
-    std::set<Document::TileCoord> m_ocrDirtyTiles;
-    // Paged-mode dirty page indices awaiting OCR (edgeless uses m_ocrDirtyTiles).
-    std::set<int> m_ocrDirtyPages;
+    /// Goes where something was undone or redone, and tells the others about it.
+    void showStep(const std::optional<DocumentSession::Step>& step, bool back);
+    /// For the tests
+    QStack<UndoAction>& undoStack() const { return m_session->m_undoStack; }
+    QStack<UndoAction>& redoStack() const { return m_session->m_redoStack; }
     
     // ===== Edgeless Position History (Phase 4) =====
     QList<QPointF> m_edgelessPositionHistory;         ///< Previous viewport positions (oldest first)
@@ -2488,27 +2524,42 @@ private:
         QPixmap cachedFrame;                         ///< Viewport snapshot for fast transform
         qreal frameDevicePixelRatio = 1.0;           ///< Device pixel ratio when frame was captured
         PanMomentum momentum;                        ///< Moves the pan after a flick
-        bool coasting = false;                       ///< It does, or has just come to rest
+        PanGlide glide;                              ///< Slides a page into place
+        bool coasting = false;                       ///< One of them moves, or has just come to rest
+        QPixmap besideFrame;                         ///< One page at a time: that of the group beside
+        int besideGroup = -1;
+        QPointF besidePan;                           ///< Where it belongs
+        bool besideIsOld = false;                    ///< More of its PDF has come since
         
         bool isActive() const { return view.active(); }
+        bool moves() const { return momentum.active() || glide.active(); }
         
         void reset() {
             view = ViewGesture();
             cachedFrame = QPixmap();
             momentum.stop();
+            glide.stop();
             coasting = false;
+            besideFrame = QPixmap();
+            besideGroup = -1;
+            besideIsOld = false;
         }
     };
     ViewportGestureState m_gesture;
+    PageTurner m_turner{m_camera};
+    PageFit m_fit = PageFit::None;
+    QSize m_lastSize;                         ///< When it was resized last
+    bool m_rightToLeft = false;               ///< As the view shows it: the document's may be new
     QTimer* m_gestureTimeoutTimer = nullptr;  ///< Fallback gesture end detection
     static constexpr int GESTURE_TIMEOUT_MS = 3000;  ///< Timeout for gesture end fallback (3s)
 
     // ----- Coasting after a flick -----
-    QElapsedTimer m_coastClock;            ///< Since the page was let go
+    qint64 m_coastStart = 0;               ///< When the page was let go (ns, InputSystem's clock)
     qreal m_coastMs = 0.0;                 ///< Up to when the pan has been moved
     qreal m_coastFrameMs = 0.0;            ///< CPU canvas: when the next frame is due
     QTimer* m_coastTimer = nullptr;        ///< CPU canvas: Qt doesn't pace its frames
     /// Move the pan to where the page is now. Before a frame is drawn, not within.
+    bool m_coasted = false;                ///< Already did for this frame, see beginFrame()
     void coast();
     /// After a frame: ask for the next one, or end the gesture.
     void coastOn();
@@ -2524,6 +2575,7 @@ private:
     /**
      * @brief Clamp pan offset to valid bounds.
      */
+    void applyAroundColor();
     void clampPanOffset();
     
     /**
@@ -2599,31 +2651,33 @@ private:
      */
     void onScrollSettled();
     
-    /**
-     * @brief Compute the page-transfer insertion index for a drop position (Plan D2).
-     * @param viewportPos Position in viewport (widget) coordinates.
-     * @param outLineViewport Set to the indicator line in viewport coordinates.
-     * @return 0-based insertion index in [0, pageCount].
-     */
-    int dropInsertIndexAt(const QPointF& viewportPos, QLineF& outLineViewport) const;
-    
-    /**
-     * @brief Check and apply auto-layout if enabled.
-     * 
-     * Called on resize and after zoom settles. Switches between SingleColumn
-     * and TwoColumn based on viewport width vs 2 * page_width + gap.
-     */
-    void checkAutoLayout();
-    
-    /**
-     * @brief Recenter content horizontally in viewport.
-     * 
-     * Called when layout mode changes to ensure content remains centered.
-     * Sets pan X to a negative value so content appears centered when
-     * narrower than the viewport.
-     */
-    void recenterHorizontally();
-    
+    /// PageLayout::Across::WhatFits: one page or two, for the size and zoom of now.
+    void checkPagesAcross();
+    /// Makes the zoom follow the size of the view, or the page that was turned to.
+    /// @p top: topOnPage() from before.
+    /// @return false if it doesn't follow, or not now
+    bool refit(qreal top);
+    /// Where on the current page the view begins.
+    qreal topOnPage() const { return m_camera.pan().y() - pagePosition(m_currentPageIndex).y(); }
+    void applyZoom(qreal zoom);
+    /// Brings the camera to where the current page was (its middle at @p at of the
+    /// view), after the pages have been arranged in another way.
+    void putPageBack(int pageIndex, QPointF at);
+    /// One page at a time: from where the view is to @p pan on @p group.
+    void slideTo(int group, QPointF pan);
+    bool startPan();
+    void startCoasting();
+    /// The pan gesture ends by itself, from one pan to the other.
+    void glide(QPointF from, QPointF to);
+    void readingDirectionChanged();
+    void fitEdgeless(bool whole);
+    /// The CPU canvas moves pictures: takes one of the page beside, if it shows.
+    void grabPageBeside();
+    void grabPageBeside(int group, QPointF pan);
+    void takePageBeside(int group, QPointF pan);
+    /// One page at a time: those a turn may show next.
+    void prepareNeighbours();
+
     // ===== Stroke Cache Helpers (Task 1.3.7) =====
     // ContentResidency does the work (R1 3.6); these supply the facade's
     // hooks (inline-edit pin, dropping object references before an eviction).
@@ -2665,19 +2719,19 @@ private:
     // R1 Phases 4-6 move these into the tool controllers.
 
     /**
-     * @brief Claim a right-press on the inline editor's box for its text menu.
+     * @brief Claim a right-press on the box that is written in.
      *
      * Also forgets the previous context-menu target. Has to run before the
-     * outside-click commit, which would dismiss the editor the menu belongs to.
+     * outside-click commit.
      * @return true if claimed; the press goes no further.
      */
     bool claimPressForInlineEditor(Qt::MouseButton button, QPointF viewportPos);
 
     /**
-     * @brief A press reached the canvas: commit the inline edit, or close the
-     * text box and link object popups.
+     * @brief A press reached the canvas: what was written stays.
      */
-    void dismissEditorsForCanvasPress();
+    /// @return true if the press is done with that.
+    bool dismissEditorsForCanvasPress();
 
     /// True if the current tool uses @p button besides the left button
     /// (ObjectSelect: right for the alternate action mode).
@@ -2689,9 +2743,6 @@ private:
     /// True if a further mouse press must be swallowed by the current tool's
     /// gesture in flight.
     bool toolOwnsMouseGesture() const;
-    /// After an alternate-button release: keep a just-opened inline editor
-    /// from answering the platform context menu raised by the same release.
-    void afterAlternateButtonRelease();
     /// True while any tool gesture (stroke, lasso, transform, object drag...)
     /// is in flight, so a press cannot start an off-page pan.
     bool toolGestureInFlight() const;
@@ -2737,6 +2788,20 @@ private:
      * transform handles, object resize/rotate handles, and rotated objects.
      */
     bool toolClaimsOffPagePress(const PointerEvent& pe) const;
+    bool toolTakesFinger() const;
+    bool m_fingerDraws = false;
+    /// The controller for which a finger there moves what is selected, or none.
+    ToolController* fingerGrabber(const QPointF& pos) const;
+    /// The sequence ends without a release (ToolController::abandon).
+    void abandonToolSequence();
+    /// The tool's cursor looks different now. Not where another one is shown.
+    void updateToolCursor();
+    void showCursor(const QCursor& cursor);
+    /// A mouse or a pen is over the canvas.
+    void setEraserHovers(bool hovers);
+    void setHovered(bool hovers);
+    QCursor m_cursor;          ///< The one shown now
+    bool m_hovered = false;
 
     /**
      * @brief True if the point is outside every page plus the edge tolerance.
@@ -2750,7 +2815,7 @@ private:
      * "tap the empty space to drop the selection" gesture the tools relied on.
      * @param modifiers Keyboard modifiers of the arming press.
      */
-    void handleOffPagePanTap(Qt::KeyboardModifiers modifiers);
+    void handleOffPagePanTap(Qt::KeyboardModifiers modifiers, const QPointF& pos);
     
     // ===== PDF Link Support (Phase D.1) =====
     
@@ -2761,25 +2826,6 @@ private:
     
     
 
-    // ===== Undo/Redo Helpers (unified) =====
-    
-    /**
-     * @brief Push a complete undo action to the global stack.
-     */
-    void pushUndoAction(const UndoAction& action);
-    
-    /**
-     * @brief Convenience: push a single-stroke undo on a given page (paged mode).
-     * @param layerIndex Layer the stroke was added to/removed from, so undo/redo
-     *                   restores it onto the correct layer (defaults to active layer).
-     */
-    void pushPageStrokeUndo(int pageIndex, UndoAction::Type type, const VectorStroke& stroke, int layerIndex);
-    
-    /**
-     * @brief Trim undo stack to MAX_UNDO_ACTIONS if exceeded.
-     */
-    void trimUndoStack();
-    
     // ===== Edgeless Tile Splitting Helpers =====
     
     // ===== Rendering Helpers (Task 1.3.3) =====
@@ -2796,6 +2842,7 @@ private:
     std::unique_ptr<PanController> m_panTool;
     std::unique_ptr<PenController> m_penTool;
     std::unique_ptr<EraserController> m_eraserTool;
+    std::unique_ptr<LaserController> m_laserTool;
     std::unique_ptr<LassoController> m_lassoTool;
     std::unique_ptr<ObjectSelectController> m_objectTool;
     std::unique_ptr<TextBoxController> m_textBoxes;  ///< Not a tool: text box editing (R1 Task 6.2)
@@ -2824,6 +2871,12 @@ private:
     void notify(ViewportEvent event, int pageIndex = -1) override;
     void markOcrDirtyPage(int pageIndex) override;
     void markOcrDirtyTile(Document::TileCoord tile) override;
+    void removeObject(Page* container, const QString& objectId) override;
+    /// The document was changed in this view.
+    void selectObjectsIn(const QPolygonF& path);
+    bool m_selectsAnything = false;
+    qreal m_coveredAtTop = 0.0;
+    void noteModified();
     void requestRepaint() override;
     void requestRepaint(const QRect& viewportRect) override;
     void requestRepaint(const QRegion& viewportRegion) override;
@@ -2834,7 +2887,8 @@ private:
     int currentPage() const override;
     void selectTool(ToolType tool) override;
     const ObjectLocator& objectLocator() const override;
-    QWidget* hostWidget() override;
+    CanvasHost& canvasHost() override;
+    QObject* context() override;
     void abortPointerSequence() override;
     bool pointerInViewport() const override;
     void finishPointerSequence() override;
@@ -2842,15 +2896,12 @@ private:
     // ObjectHost (the facade's own methods are marked override where declared)
     bool inlineEditActive() const override;
     QString inlineEditObjectId() const override;
-    QColor newTextBoxColor() const override;
     void requestOcrConversion(InsertedObject* obj) override;
     bool positionPairingActive() const override;
     QString positionPairingOriginId() const override;
     bool enteringAdjustMode() const override;
     void warnUser(const QString& message) override;
     void openMarkdownNote(const QString& noteId, const QString& linkObjectId) override;
-    void notifyLinkObjectAppearance(const QString& linkObjectId, const QString& description,
-                                    const QColor& color) override;
     QString highlightAdjustObjectId() const override;
     void notifyTextSelected(const QString& text) override;
     bool inlineEditorClaimsContextMenu() const override;
@@ -2885,6 +2936,9 @@ private:
     /// Debug tile grid and origin marker, document coordinates.
     void addTileBoundaryOverlays(OverlayList& out, const QRectF& viewRect) const;
 
+    /// Says over a page or tile that its file cannot be read.
+    void addUnreadableNotice(OverlayList& out, const CanvasContainer& c) const;
+
     /// Build the scene and draw it into @p target.
     void renderFrame(CanvasRenderer& renderer, const RenderTarget& target, const QRect& dirtyRect);
     /// Create the GPU surface if CanvasChoice or SPEEDYNOTE_RENDERER asks for it.
@@ -2899,6 +2953,12 @@ private:
     QString m_whyCpu;                           ///< If it should have been the GPU
     /// Loads content for GPU frames, which never wait for it. Null on the CPU.
     std::unique_ptr<ContentLoader> m_loader;
+    std::unique_ptr<CanvasMap> m_map;            ///< From the first time it is shown
+    bool m_wasMap = false;
+    qreal m_zoomBeforeMap = 1.0;
+    std::pair<qreal, QPointF> m_beforeAll{};     ///< Zoom and middle before showAll(); 0: none
+    QVariantAnimation* m_flight = nullptr;
+    std::pair<qreal, QPointF> m_flightFrom, m_flightTo;
     QPointF m_lastViewCentre;                   ///< Of the last frame, document coordinates
     QRectF m_lastView;                          ///< The same, also within a gesture
     QPair<int, int> m_lastPages{0, -1};         ///< First and last page of that
@@ -2946,6 +3006,8 @@ private:
      * In edgeless mode, all tiles share this viewport-level active layer.
      * When a new tile is created, strokes go to this layer.
      */
+    QHash<QString, bool> m_layersShown;
+    QHash<QString, QString> m_layersLeft;  ///< By leaveHiddenLayers(): page and layer, by id
     int m_edgelessActiveLayerIndex = 0;
     
     
@@ -2976,6 +3038,18 @@ private:
      * 5 on the GPU canvas (36).
      */
     qreal minZoom() const;
+    qreal nearZoom() const;
+    void noteMap();
+    /// False: not all of it has a picture that is up to date.
+    bool buildMap(CanvasScene& scene, const QRectF& view, qreal zoom);
+    /// Tiles that have no picture yet are drawn themselves, if they are in memory. Just past
+    /// nearZoom() they are: without them the ink would be gone for a moment.
+    void addTilesToMap(CanvasScene& scene);
+    /// Zooming out, the map will be needed soon.
+    void prepareMap(CanvasScene& scene);
+    qreal m_builtZoom = 0.0;  ///< Of the last frame
+    void flyTo(qreal zoom, const QPointF& center);
+    void showAt(qreal zoom, const QPointF& center);
     /// Zoom in around the centre if the view shows more than minZoom() allows.
     void enforceMinZoom();
     /// Pages or tiles have been loaded: let go of distant ones if there are too many,
@@ -2983,5 +3057,4 @@ private:
     void boundLoadedContent();
     /// Lets go of the pages far from these.
     void keepPagesAround(int first, int last);
-    void forgetObjects();
 };

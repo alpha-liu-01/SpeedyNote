@@ -1,4 +1,6 @@
 #include "OcrTextObject.h"
+#include "../core/UnknownFields.h"
+#include "../core/DarkModeUtils.h"
 #include "../core/Page.h"
 #include "../layers/VectorLayer.h"
 
@@ -451,6 +453,22 @@ std::unique_ptr<InsertedObject> OcrTextObject::pictureCopy() const
     return copy;
 }
 
+std::unique_ptr<InsertedObject> OcrTextObject::exportCopy(bool darken) const
+{
+    if (!ocrLocked) {
+        return nullptr;
+    }
+    // Locked text is drawn as a text box, plus the lock, which is for the app.
+    // (A text box of this kind keeps the old way of fitting its text.)
+    auto copy = std::make_unique<OcrTextObject>();
+    copyTextTo(*copy);
+    if (darken) {
+        copy->fontColor = DarkModeUtils::darkenColorForExport(fontColor);
+        copy->backgroundColor = DarkModeUtils::lightenColorForExport(backgroundColor);
+    }
+    return copy;
+}
+
 QJsonObject OcrTextObject::toJson() const
 {
     QJsonObject obj = TextBoxObject::toJson();
@@ -494,6 +512,13 @@ QJsonObject OcrTextObject::toJson() const
         obj["words"] = words;
     }
     return obj;
+}
+
+bool OcrTextObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "sourceStrokeIds", "confidence", "engineId", "ocrDirty", "ocrLocked", "words"};
+    return UnknownFields::contains(kFields, name) || TextBoxObject::knowsField(name);
 }
 
 void OcrTextObject::loadFromJson(const QJsonObject& obj)

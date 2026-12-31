@@ -34,6 +34,7 @@ public class PdfFileHelper {
     private static String sPendingDestDir;
     private static native void onPdfFilePicked(String localPath);
     private static native void onPdfPickCancelled();
+    private static native void onCopying();
     
     /**
      * Opens the system file picker to select a PDF.
@@ -65,6 +66,16 @@ public class PdfFileHelper {
         if (requestCode != REQUEST_CODE_PICK_PDF) {
             return false; // Not our request
         }
+        if (sActivity == null) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                SpeedyNoteActivity.keepPicked(data.getData());
+            }
+            return true;
+        }
+        final Context context = sActivity;
+        final String destDir = sPendingDestDir;
+        sActivity = null;
+        sPendingDestDir = null;
         
         if (resultCode != Activity.RESULT_OK || data == null) {
             Log.d(TAG, "File pick cancelled");
@@ -72,7 +83,7 @@ public class PdfFileHelper {
             return true;
         }
         
-        Uri uri = data.getData();
+        final Uri uri = data.getData();
         if (uri == null) {
             Log.e(TAG, "No URI in result");
             onPdfPickCancelled();
@@ -81,21 +92,17 @@ public class PdfFileHelper {
         
         Log.d(TAG, "Got URI: " + uri.toString());
         
-        // Copy file to local storage while permission is still valid
-        String localPath = copyUriToLocal(sActivity, uri, sPendingDestDir);
-        
-        if (localPath != null) {
-            Log.d(TAG, "Successfully copied to: " + localPath);
-            onPdfFilePicked(localPath);
-        } else {
-            Log.e(TAG, "Failed to copy file");
-            onPdfPickCancelled();
-        }
-        
-        // Clear static references to avoid memory leaks
-        sActivity = null;
-        sPendingDestDir = null;
-        
+        // Now, while it may be read. Not here: it may come from a server.
+        onCopying();
+        new Thread(() -> {
+            final String localPath = copyUriToLocal(context, uri, destDir);
+            if (localPath != null) {
+                onPdfFilePicked(localPath);
+            } else {
+                Log.e(TAG, "Failed to copy file");
+                onPdfPickCancelled();
+            }
+        }, "copy").start();
         return true;
     }
     
@@ -106,7 +113,7 @@ public class PdfFileHelper {
      * Implements deduplication: if a file with the same name and size already exists,
      * returns the existing file path instead of copying again.
      */
-    private static String copyUriToLocal(Context context, Uri uri, String destDir) {
+    static String copyUriToLocal(Context context, Uri uri, String destDir) {
         if (context == null || uri == null || destDir == null) {
             return null;
         }
@@ -203,7 +210,7 @@ public class PdfFileHelper {
      * Returns -1 if size cannot be determined.
      */
     private static long getFileSize(Context context, Uri uri) {
-        if (uri == null || !uri.getScheme().equals("content")) {
+        if (uri == null || !"content".equals(uri.getScheme())) {
             return -1;
         }
         
@@ -224,37 +231,49 @@ public class PdfFileHelper {
     }
     
     /**
-     * Gets the display name of a content:// URI.
+     * Gets the display name of a content:// URI, ending with .pdf.
      */
     private static String getFileName(Context context, Uri uri) {
+        final String result = nameOf(context, uri);
+        return result == null || result.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf") ? result : result + ".pdf";
+    }
+    
+    /**
+     * What the other app calls the file, or null. It may say anything, so only the part after
+     * the last slash counts: the copy must not end up in another folder.
+     */
+    static String nameOf(Context context, Uri uri) {
         String result = null;
-        
-        if (uri.getScheme().equals("content")) {
-            Cursor cursor = context.getContentResolver().query(uri, null, null, null, null);
-            try {
+        if ("content".equals(uri.getScheme())) {
+            try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
                 if (cursor != null && cursor.moveToFirst()) {
                     int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                     if (index >= 0) {
                         result = cursor.getString(index);
                     }
                 }
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Error getting filename: " + e.getMessage());
             }
         }
-        
         if (result == null) {
             result = uri.getLastPathSegment();
         }
-        
-        // Ensure it ends with .pdf
-        if (result != null && !result.toLowerCase().endsWith(".pdf")) {
-            result = result + ".pdf";
+        if (result != null) {
+            result = new File(result).getName();
         }
-        
-        return result;
+        return result == null || result.isEmpty() || result.equals(".") || result.equals("..") ? null : shortened(result);
+    }
+    
+    /** The file system takes 255 bytes, which are 85 Chinese characters, and there may come a number. */
+    private static String shortened(String name) {
+        final java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        final int dot = name.lastIndexOf('.');
+        final String suffix = dot > 0 && name.length() - dot <= 6 ? name.substring(dot) : "";
+        String base = name.substring(0, name.length() - suffix.length());
+        while (base.getBytes(utf8).length > 200) {
+            base = base.substring(0, base.offsetByCodePoints(base.length(), -1));
+        }
+        return base + suffix;
     }
 }
-

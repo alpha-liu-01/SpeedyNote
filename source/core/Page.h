@@ -18,6 +18,7 @@
 #include "../objects/InsertedObject.h"
 #include "../objects/ImageObject.h"
 #include "../ocr/OcrTextBlock.h"
+#include "Revision.h"
 
 #include <QSizeF>
 #include <QColor>
@@ -68,6 +69,9 @@ public:
     QColor gridColor = QColor(200, 200, 200); ///< Grid/line color
     int gridSpacing = 32;               ///< Grid spacing in pixels
     int lineSpacing = 32;               ///< Line spacing for ruled paper
+    /// Of a PDF: its ink is from before PaperLook, and was chosen to be seen on the darkened
+    /// page. It is shown as it is.
+    bool inkForDark = false;
     
     // ===== Bookmarks (Task 1.2.6) =====
     bool isBookmarked = false;          ///< True if this page has a bookmark
@@ -78,6 +82,20 @@ public:
     // but std::unique_ptr is move-only
     std::vector<std::unique_ptr<VectorLayer>> vectorLayers;  ///< Layers (index 0 = bottom)
     int activeLayerIndex = 0;                                 ///< Currently active layer
+    
+    QJsonObject unknown;                ///< What a newer version stored with the page
+    
+    /// Layers in a tile's file that the notebook doesn't list. They are not shown,
+    /// but stay in the file: the list may only be late (sync).
+    std::vector<std::unique_ptr<VectorLayer>> unlistedLayers;
+    
+    // ===== Changes =====
+    Revision revision;                  ///< As in the page's file
+    /// Strokes, objects and layers that were deleted (see ChangeList). Tells a device
+    /// that still has them that they are not new.
+    QJsonArray deleted;
+    /// What was changed after it was made, by the names changedSince() has for it.
+    QJsonArray changed;
     
     // ===== Inserted Objects =====
     std::vector<std::unique_ptr<InsertedObject>> objects;    ///< All inserted objects
@@ -204,6 +222,8 @@ public:
      * @return True if merge succeeded.
      */
     bool mergeLayers(int targetIndex, const QVector<int>& sourceIndices);
+    /// All objects of one layer, before it is merged into another one
+    void moveObjectsToLayer(int from, int to);
     
     /**
      * @brief Phase 5.5: Duplicate a layer with all its strokes.
@@ -381,7 +401,8 @@ public:
                                     bool layerVisible = true,
                                     const QSet<QString>* excludeIds = nullptr,
                                     const QString& suppressTextObjectId =
-                                        QString()) const;
+                                        QString(),
+                                    bool turned = false) const;
     
     // ===== OCR Invalidation =====
     
@@ -416,6 +437,86 @@ public:
      * @return JSON object containing all page data.
      */
     QJsonObject toJson() const;
+    /// The same without layers, objects and what is known about changes.
+    QJsonObject propertiesToJson() const;
+    
+    /**
+     * @brief The objects as they are in the page's file.
+     * @param withNumbers Also the number of the layer, for SpeedyNote 1.x.
+     *
+     * Without OCR texts that aren't locked, which are made from the OCR results.
+     */
+    QJsonArray objectsToJson(bool withNumbers = false) const;
+    /// OCR texts that aren't locked: made from the OCR results, and not saved
+    static bool isDerived(const InsertedObject& object);
+    
+    /**
+     * @brief The id of the layer an object belongs to; empty if it is above all.
+     *
+     * It is drawn just below the strokes of that layer, and moves with it. That
+     * layer's index is layerAffinity + 1.
+     */
+    QString layerOf(const InsertedObject& object) const;
+    /// Ties the object to the layer with that id. False if there is no such layer:
+    /// then it is above all, but the id is kept.
+    bool tieToLayer(InsertedObject& object, const QString& layerId) const;
+    
+    /// What is in a page's file, as far as it takes to see what a save changes.
+    struct FileContent {
+        QStringList ids;       ///< Layers, strokes, objects
+        QList<QRgb> colors;    ///< Of the strokes, 0 for the rest. Their points never change.
+        QJsonObject fields;    ///< The page as in the file, with its layers but no strokes
+        QHash<QString, QString> partOf;  ///< Pieces of strokes: which one, see StrokePart
+        /// Objects that came from another page or tile: as they were there
+        QHash<QString, QJsonObject> cameAs;
+        // What was deleted since it was read, for undo
+        QHash<QString, QRgb> goneStrokes;
+        QHash<QString, QJsonObject> goneObjects;
+
+        void addStroke(const VectorStroke& stroke);
+        /// Empty if there is none
+        QJsonObject object(const QString& id) const;
+
+        /// @p json is the file.
+        static FileContent of(const QJsonObject& json);
+        /**
+         * What is different, of what was there @p before and still is:
+         *
+         *     "<id>"              the colour of a stroke, the content of an object
+         *     "<id>/place"        where an object is, in which layer, whether it is shown
+         *     "<id>/size"
+         *     "<layer id>/name"   and so on
+         *     "layers"            their order
+         *     "size", "background", "bookmark"    of the page
+         */
+        QStringList changedSince(const FileContent& before) const;
+    };
+    /// To which of these a field of an object belongs: "/place", "/size" or "".
+    static QLatin1String objectPart(const QString& field);
+    /// The same for a field of the page: empty if it isn't noted.
+    static QLatin1String pagePart(const QString& field);
+
+    /// What the page's file says about changes. `deleted` needs the ids that were in
+    /// the file before.
+    struct FileState {
+        Revision revision;
+        QJsonArray deleted;
+        QJsonArray changed;
+        FileContent content;
+        /// The file is written again, now with these ids: one more revision, and what
+        /// is gone or different since the last time is noted.
+        void next(const FileContent& now);
+
+    private:
+        QStringList broughtChanges(const FileContent& now) const;
+    };
+    FileState fileState() const { return {revision, deleted, changed, m_fileContent}; }
+    /// To be called when the page's file was written.
+    void setFileState(const FileState& state);
+    /// To be called when the page or tile was read from its file.
+    void noteFileContent(bool isTile = false);
+    /// The ids of the objects that are saved.
+    QStringList objectIds() const;
     
     /**
      * @brief Deserialize page from JSON.
@@ -462,6 +563,22 @@ public:
      * @brief Check if page has any content (strokes or objects).
      */
     bool hasContent() const;
+    /// Around everything on it, also on hidden layers. It can stick out of the page.
+    QRectF contentBounds() const;
+    
+    /// The fields of a page's or tile's JSON that this version doesn't know.
+    static QJsonObject unknownOf(const QJsonObject& obj);
+    
+    /// Whether the page or a layer has anything from a newer version. (Objects
+    /// and strokes count as content.)
+    bool hasUnknown() const;
+    
+    /// A page as made from the PDF alone. Its file would say nothing more, so
+    /// there is none.
+    bool isPlainPdfPage() const;
+    
+    /// Every file of the notebook this page uses, as in BundleAssets.
+    QStringList assets() const;
     
     /**
      * @brief Clear all content (strokes and objects).
@@ -475,4 +592,9 @@ public:
      * Useful for edgeless canvas mode.
      */
     QRectF contentBoundingRect() const;
+
+private:
+    bool hasInk() const;
+    bool chosenForDark() const;
+    FileContent m_fileContent;
 };

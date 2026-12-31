@@ -99,12 +99,12 @@
 | ----------- | ------------------------ | ---------------- |
 | **Windows** | Windows 10 1809, 64-bit ¹ | Windows 11       |
 | **macOS**   | macOS 12                 | macOS 15+        |
-| **Linux**   | Ubuntu 22.04 / Fedora 38 | Any with Qt 6.9+ ² |
+| **Linux**   | Any with Flatpak ²       | Any with Flatpak |
 | **Android** | Android 9 (API 28)       | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
 
 ¹ For Windows 7 and 32-bit Windows, use [SpeedyNote 1.6.3](https://github.com/alpha-liu-01/SpeedyNote/releases/tag/v1.6.3).  
-² With an older Qt, the CPU draws the canvas instead of the GPU.
+² To build it from source, the distribution needs Qt 6.9 or newer.
 
 **Hardware:** Any x86_64 or ARM64 CPU. Tested on Intel Core i5 470UM (2010), Celeron N4000, Snapdragon 7c Gen 2, Rockchip RK3399, Apple M4
 
@@ -140,7 +140,7 @@ Download the latest release from **[GitHub Releases](https://github.com/alpha-li
 | All      | CMake 3.16+, C++17 compiler                                                  |
 | Windows  | MSYS2 with clang64/clangarm64 toolchain                                      |
 | macOS    | Xcode Command Line Tools, Homebrew                                           |
-| Linux    | Qt 6.4+ dev packages, MuPDF (handwriting OCR optional, see Linux guide)       |
+| Linux    | Qt 6.9+ dev packages with the private headers, MuPDF (handwriting OCR optional, see [Linux guide](./docs/build_docs/SpeedyNote_Linux_Build_en.md)) |
 | Android  | Docker (see [Android Build Guide](./docs/build_docs/ANDROID_BUILD_GUIDE.md)) |
 | iPadOS   | macOS, Xcode 15+, Qt 6.9.3 for iOS (see [iPadOS Build Guide](./docs/build_docs/IOS_BUILD_GUIDE.md)) |
 
@@ -209,11 +209,15 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/
 | `export-pdf`  | Export notebooks to PDF format     |
 | `export-snbx` | Export notebooks to .snbx packages |
 | `import`      | Import .snbx packages as notebooks |
+| `history`     | List or restore earlier versions of a notebook |
+| `sync`        | Merge what sync programs left, and sync with a WebDAV server |
+
+Without a folder, the commands work with your notes folder, as it is set in the launcher (`Documents/SpeedyNote` if you never changed it). A notebook in it can be named as it is there, for example `Physics/Optics`.
 
 ### Export to PDF
 
 ```bash
-speedynote export-pdf [OPTIONS] <input>... -o <output>
+speedynote export-pdf [OPTIONS] [input]... -o <output>
 ```
 
 | Option               | Description                               |
@@ -221,6 +225,8 @@ speedynote export-pdf [OPTIONS] <input>... -o <output>
 | `-o, --output`       | Output file (single) or directory (batch) |
 | `--dpi <N>`          | Export resolution (default: 150)          |
 | `--pages <RANGE>`    | Page range, e.g., "1-10,15,20-25"         |
+| `--canvas <LAYOUT>`  | Edgeless canvas: `page`, `sheets` or `auto` (default) |
+| `--sheet-size <SIZE>` | Size of these sheets: `A4` to `A0`, or `auto` (default) |
 | `--no-metadata`      | Don't preserve PDF metadata               |
 | `--no-outline`       | Don't preserve PDF bookmarks              |
 | `--annotations-only` | Export strokes only (blank background)    |
@@ -234,7 +240,10 @@ speedynote export-pdf [OPTIONS] <input>... -o <output>
 # Single notebook to PDF
 speedynote export-pdf ~/Notes/Lecture.snb -o ~/Desktop/lecture.pdf
 
-# All notebooks at 300 DPI
+# All notebooks in the notes folder
+speedynote export-pdf -o ~/PDFs/
+
+# All notebooks in another folder at 300 DPI
 speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dpi 300
 
 # Export only annotations (no background)
@@ -242,12 +251,18 @@ speedynote export-pdf ~/Notes/*.snb -o ~/PDFs/ --annotations-only
 
 # Preview what would be exported
 speedynote export-pdf ~/Notes/ -o ~/PDFs/ --dry-run
+
+# An edgeless canvas on A3 sheets
+speedynote export-pdf ~/Notes/Map.snb -o ~/map.pdf --canvas sheets --sheet-size A3
 ```
+
+An edgeless canvas becomes one page at full size. If it is larger than 200 x 200 inches, which not
+every viewer can open, it becomes an overview and sheets of paper (A1, B1, …) that link to each other.
 
 ### Export to SNBX
 
 ```bash
-speedynote export-snbx [OPTIONS] <input>... -o <output>
+speedynote export-snbx [OPTIONS] [input]... -o <output>
 ```
 
 | Option         | Description                               |
@@ -261,7 +276,10 @@ speedynote export-snbx [OPTIONS] <input>... -o <output>
 **Examples:**
 
 ```bash
-# Backup with embedded PDFs
+# Backup of the whole notes folder
+speedynote export-snbx -o ~/Backup/
+
+# Backup of another folder, with embedded PDFs
 speedynote export-snbx ~/Notes/ -o ~/Backup/
 
 # Backup without PDFs (smaller)
@@ -274,12 +292,12 @@ speedynote export-snbx ~/Notes/Project.snb -o ~/Desktop/project.snbx
 ### Import SNBX Packages
 
 ```bash
-speedynote import [OPTIONS] <input>... -d <dest>
+speedynote import [OPTIONS] <input>... [-d <dest>]
 ```
 
 | Option             | Description                                     |
 | ------------------ | ----------------------------------------------- |
-| `-d, --dest`       | Destination directory for notebooks             |
+| `-d, --dest`       | Destination directory (default: the notes folder) |
 | `--add-to-library` | Add imported notebooks to the launcher timeline |
 | `--overwrite`      | Overwrite existing notebooks                    |
 | `--recursive`      | Search directories recursively                  |
@@ -288,8 +306,8 @@ speedynote import [OPTIONS] <input>... -d <dest>
 **Examples:**
 
 ```bash
-# Import packages
-speedynote import ~/Downloads/*.snbx -d ~/Notes/
+# Import packages into the notes folder
+speedynote import ~/Downloads/*.snbx
 
 # Import and add to library (shows in launcher)
 speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library
@@ -298,11 +316,65 @@ speedynote import ~/Downloads/*.snbx -d ~/Notes/ --add-to-library
 speedynote import ~/Backup/ -d ~/Notes/ --recursive --add-to-library
 ```
 
-> **Note:** On Android, imported notebooks are automatically added to the library. On desktop, use `--add-to-library` to make them appear in the launcher timeline.
+> **Note:** On Android, imported notebooks are automatically added to the library. On desktop, use `--add-to-library` to make them appear in the launcher timeline if they don't go into the notes folder.
+
+### History
+
+SpeedyNote keeps earlier versions of your notebooks on the device you write on. They are in the app under **History...**, and here:
+
+```bash
+# List the versions of a notebook, or of its third page
+speedynote history Physics
+speedynote history ~/Notes/Physics.snb --page 3
+
+# Go back to one of them (close SpeedyNote first)
+speedynote history ~/Notes/Physics.snb --page 3 --restore 2026-12-24T18:30:05
+```
+
+| Option             | Description                                                |
+| ------------------ | ---------------------------------------------------------- |
+| `--page <page>`    | Only this page: its number, or its id if it was deleted    |
+| `--restore <time>` | Go back to the version of this time, as in the list        |
+| `--json`           | Output results as JSON                                     |
+
+### Sync
+
+If you write in the same notebook on two devices, sync programs like Syncthing, Nextcloud, Dropbox or OneDrive keep both versions of a page as "conflict files". This merges them, so that the page has what you wrote on both:
+
+```bash
+speedynote sync            # the notes folder
+speedynote sync ~/Notes    # another one
+```
+
+SpeedyNote can also sync by itself, with any WebDAV server (Nextcloud, ownCloud, Synology and many others):
+
+```bash
+speedynote sync ~/Notes --server https://cloud.example.org/remote.php/dav/files/ann/Notes/ \
+    --user ann --password-file ~/.config/speedynote-password
+```
+
+A sync program can also split a notebook in two, for example if you rename it on one device while you write in it on the other. `sync` puts it back together, ten minutes after the last change. If a notebook is there twice and nothing is missing in either, it only says so, as that may be a copy you made: `--join` makes one of them.
+
+Run it on each device as often as you like, for example every few minutes. A notebook that is open in SpeedyNote is left for the next time.
+
+| Option                   | Description                                                      |
+| ------------------------ | ---------------------------------------------------------------- |
+| `--server <url>`         | A folder on a WebDAV server                                      |
+| `--user <name>`          | Your name on the server                                          |
+| `--password-file <file>` | A file with the password, that only you can read (`chmod 600`). Or set `SPEEDYNOTE_SYNC_PASSWORD`. |
+| `--bring-back`           | Get back notebooks that were deleted on one side                 |
+| `--add-to-library`       | Show notebooks that are new on this device in the launcher       |
+| `--join`                 | Bring together a notebook that is there more than once           |
+| `--allow-http`           | Also send the password without encryption                        |
+| `--dry-run`              | Only say what would be done                                      |
+| `--verbose`              | Name all notebooks, also those without changes                   |
+| `--json`                 | Output results as JSON                                           |
+
+Both versions of whatever is merged go into the history of the notebook. Notebooks that were deleted on one side are never deleted on the other: `sync` only tells you.
 
 ### Common Options
 
-These options work with all commands:
+These options work with the export and import commands:
 
 | Option          | Description                            |
 | --------------- | -------------------------------------- |
@@ -388,7 +460,6 @@ See [LICENSE](./LICENSE) for details.
 | ----------------- | ------- | -------------------- |
 | Qt 6              | LGPL v3 | UI framework         |
 | MuPDF             | AGPL v3 | PDF rendering/export |
-| QMarkdownTextEdit | MIT     | Markdown editor      |
 | miniz             | MIT     | ZIP compression      |
 
 ---

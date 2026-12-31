@@ -60,7 +60,7 @@ static void SN_swizzledSendEvent(id self, SEL _cmd, UIEvent *event)
 }
 
 // ============================================================================
-// C++ interface — mirrors the Android JNI functions in TouchGestureHandler.cpp
+// C++ interface — mirrors the Android JNI functions behind InputSystem
 // ============================================================================
 
 namespace IOSTouchTracker {

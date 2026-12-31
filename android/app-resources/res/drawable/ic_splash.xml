@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The page icon while SpeedyNote starts. Android shows 192 dp of these 288. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+    <group android:scaleX="0.3362" android:scaleY="0.3362" android:translateX="57.9" android:translateY="54.6">
+        <path android:fillColor="#FFFFFF" android:pathData="M92,56 H356 L436,136 V460 a16,16 0 0 1 -16,16 H92 a16,16 0 0 1 -16,-16 V72 a16,16 0 0 1 16,-16 z"/>
+        <path android:fillColor="#D0D4D6" android:pathData="M356,56 V136 H436 z"/>
+        <path android:fillColor="#E3E6E8" android:pathData="M124,146 h264 a8,8 0 0 1 8,8 v4 a8,8 0 0 1 -8,8 h-264 a8,8 0 0 1 -8,-8 v-4 a8,8 0 0 1 8,-8 z M124,195 h264 a8,8 0 0 1 8,8 v4 a8,8 0 0 1 -8,8 h-264 a8,8 0 0 1 -8,-8 v-4 a8,8 0 0 1 8,-8 z M124,244 h184 a8,8 0 0 1 8,8 v4 a8,8 0 0 1 -8,8 h-184 a8,8 0 0 1 -8,-8 v-4 a8,8 0 0 1 8,-8 z M124,293 h264 a8,8 0 0 1 8,8 v4 a8,8 0 0 1 -8,8 h-264 a8,8 0 0 1 -8,-8 v-4 a8,8 0 0 1 8,-8 z M124,342 h244 a8,8 0 0 1 8,8 v4 a8,8 0 0 1 -8,8 h-244 a8,8 0 0 1 -8,-8 v-4 a8,8 0 0 1 8,-8 z M124,391 h164 a8,8 0 0 1 8,8 v4 a8,8 0 0 1 -8,8 h-164 a8,8 0 0 1 -8,-8 v-4 a8,8 0 0 1 8,-8 z"/>
+        <path android:strokeColor="#00BCD4" android:strokeWidth="24" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M358.1,170.5 c-93.3,0 -155.4,39.9 -93.3,79.9 c62.2,39.9 62.2,79.9 -62.2,119.8"/>
+        <group android:translateX="201.9" android:translateY="369.7" android:rotation="-45">
+            <path android:fillColor="#454666" android:pathData="M-9,-180 h18 a6,6 0 0 1 6,6 v134 h-30 v-134 a6,6 0 0 1 6,-6 z"/>
+            <path android:fillColor="#373854" android:pathData="M-15,-40 h30 L0,-4.8 z"/>
+            <path android:fillColor="#00BCD4" android:pathData="M-5,0 a5,5 0 1 0 10,0 a5,5 0 1 0 -10,0 z"/>
+        </group>
+    </group>
+</vector>

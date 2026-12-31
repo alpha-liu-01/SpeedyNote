@@ -14,6 +14,8 @@
 // ============================================================================
 
 #include <QString>
+
+#include <functional>
 #include <QObject>
 
 class Document;
@@ -43,6 +45,8 @@ public:
     struct ExportOptions {
         bool includePdf = false;        ///< Whether to embed the PDF in the package
         QString destPath;               ///< Full path including .snbx extension
+        /// Told now and then how much is done, from 0 to 1. False: stop, and leave no file.
+        std::function<bool(qreal part)> progress;
     };
     
     /**
@@ -62,8 +66,8 @@ public:
      * - NotebookName.snb/ folder with all notebook contents
      * - embedded/ folder with PDF (if includePdf is true and PDF exists)
      * 
-     * The embedded PDF's path is stored as a relative path in document.json:
-     * `pdf_relative_path = "../embedded/filename.pdf"`
+     * The embedded PDF's path is stored in the main file of the notebook,
+     * as "../embedded/filename.pdf".
      * 
      * @param doc The document to export (must be saved first)
      * @param options Export options including destination path

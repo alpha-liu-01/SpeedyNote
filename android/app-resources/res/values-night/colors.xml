@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- As the windows of SpeedyNote (source/platform/AppPalette.h) -->
+<resources>
+    <color name="start_background">#2D2D2D</color>
+</resources>

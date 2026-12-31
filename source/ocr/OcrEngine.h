@@ -16,6 +16,7 @@
 #include <QRectF>
 #include <functional>
 #include <memory>
+#include <utility>
 
 class VectorStroke;
 
@@ -77,6 +78,12 @@ public:
 
     virtual QVector<Result> analyze() = 0;
 
+    /// What went wrong since the last call, or empty. A page without text is no
+    /// failure; with one, what analyze() gave is incomplete and must not replace
+    /// what was read earlier.
+    QString takeFailure() { return std::exchange(m_failure, {}); }
+    bool hasFailed() const { return !m_failure.isEmpty(); }
+
     static std::unique_ptr<OcrEngine> createBest();
 
 protected:
@@ -86,6 +93,9 @@ protected:
             m_statusCallback(message);
     }
 
+    void setFailure(const QString& message) { m_failure = message; }
+
 private:
     StatusCallback m_statusCallback;
+    QString m_failure;
 };

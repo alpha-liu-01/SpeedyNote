@@ -6,19 +6,20 @@
 #include <QUrl>
 #include <QPainter>
 #include <QPixmap>
+#include <QJsonArray>
+#include <QVector>
 #include <memory>
 
 /**
- * @brief A single link slot in a LinkObject.
- * 
- * Each LinkObject has 3 slots that can each hold a different type of link.
+ * @brief One thing attached to a LinkObject: a note, a link or a place.
  */
 struct LinkSlot {
     enum class Type {
         Empty,      ///< Slot is unused
         Position,   ///< Links to a page position (pageUuid + coordinates) or edgeless position
         Url,        ///< Links to an external URL
-        Markdown    ///< Links to a markdown note (by ID)
+        Markdown,   ///< Links to a markdown note (by ID)
+        Unknown     ///< Something only a newer version knows; all of it is in `unknown`
     };
     
     Type type = Type::Empty;
@@ -63,6 +64,9 @@ struct LinkSlot {
     // Markdown link data
     QString markdownNoteId;
     
+    /// What a newer version stored with it
+    QJsonObject unknown;
+    
     // Serialization
     QJsonObject toJson() const;
     static LinkSlot fromJson(const QJsonObject& obj);
@@ -72,7 +76,7 @@ struct LinkSlot {
 };
 
 /**
- * @brief An annotation: 3 configurable link slots plus an optional highlight.
+ * @brief An annotation: a list of things attached to it, plus an optional highlight.
  *
  * "Annotation" is the user-facing word for this class. A LinkObject whose
  * @ref region is empty is a standalone link icon; one whose region is non-empty
@@ -85,10 +89,14 @@ struct LinkSlot {
  * - Manually via ObjectSelect tool (description empty or user-entered, region
  *   empty)
  *
- * Each slot can independently link to:
+ * What is attached, as many as one likes:
  * - A position in the document (page + coordinates)
  * - An external URL
  * - A markdown note
+ *
+ * Until beta1 there were three slots, some of them empty. Files still have at least
+ * three, and what is attached keeps its number, as the other end of a link between two
+ * annotations names it.
  *
  * Geometry contract:
  * - Empty region: `position` is the icon's top-left and `size` is 24x24, which
@@ -98,7 +106,7 @@ struct LinkSlot {
  */
 class LinkObject : public InsertedObject {
 public:
-    static constexpr int SLOT_COUNT = 3;
+    static constexpr int SLOT_COUNT = 3;      ///< There are always that many, for the old UI
     static constexpr qreal ICON_SIZE = 24.0;  ///< Icon size at 100% zoom
     static constexpr qreal ICON_GAP = 4.0;    ///< Padding between badge and region
     
@@ -132,8 +140,13 @@ public:
         return link && !link->region.isEmpty();
     }
     
-    // The 3 link slots (named linkSlots to avoid Qt 'slots' keyword conflict)
-    LinkSlot linkSlots[SLOT_COUNT];
+    /// What is attached, and empty ones between. Never fewer than SLOT_COUNT.
+    QVector<LinkSlot> linkSlots = QVector<LinkSlot>(SLOT_COUNT);
+
+    /// Its card stays open beside the page (beta1 5.2b).
+    bool pinned = false;
+    /// On a canvas without edges: where that card is, from `position`. Null: next to it.
+    QPointF pinnedAt;
     
     // Constructor
     LinkObject();
@@ -143,16 +156,27 @@ public:
     QString type() const override { return QStringLiteral("link"); }
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
+    /// Annotations have the size of the text they mark, or of the icon.
+    bool hasHandles() const override { return false; }
     bool containsPoint(const QPointF& pt) const override;
     size_t pictureKey() const override;
     QRectF pictureBounds() const override;
     qreal pictureRotation() const override { return 0.0; }
     std::unique_ptr<InsertedObject> pictureCopy() const override;
+    /// Of the highlight. The sign has a colour that can be seen on any paper.
+    bool hasInk() const override { return !region.isEmpty(); }
+    void turnInk(bool shown = false) override;
+    /// Highlights and web addresses become PDF annotations; the badge is for the app.
+    std::unique_ptr<InsertedObject> exportCopy(bool) const override { return nullptr; }
     
     // LinkObject-specific methods
     int filledSlotCount() const;
     bool hasEmptySlot() const;
     int firstEmptySlotIndex() const;
+    /// To the end of the list. @return its number
+    int attach(const LinkSlot& thing);
+    /// The others keep their numbers.
+    void detach(int index);
     
     // ===== Highlight region =====
     
@@ -196,6 +220,10 @@ public:
     
     /// The badge, @p size pixels wide. The last one is kept.
     QPixmap icon(qreal size) const { return tintedIcon(iconColor, size); }
+    
+protected:
+    bool knowsField(const QString& name) const override;
+    QStringList ownAssets() const override;
     
 private:
     /// Paint the highlight rects for the current style.

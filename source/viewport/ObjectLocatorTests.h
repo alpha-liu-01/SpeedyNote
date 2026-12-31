@@ -10,6 +10,7 @@
 // object it already found - in particular not once per frame for a selection.
 // ============================================================================
 
+#include "TestCanvas.h"
 #include "ObjectLocator.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
@@ -159,15 +160,16 @@ private:
         }
         InsertedObject* obj = addImage(doc->page(0), QPointF(200, 150));
 
-        DocumentViewport view;
-        view.resize(800, 600);
+        TestCanvas viewWidget;
+        DocumentViewport& view = viewWidget.viewport();
+        TestCanvas::of(view).resize(800, 600);
         view.setDocument(doc.get());
         view.setCurrentTool(ToolType::ObjectSelect);
         view.selectObject(obj, false);
-        view.grab();
+        TestCanvas::of(view).grab();
         const int walks = view.m_objectLocator.walkCount();
         for (int i = 0; i < 5; ++i) {
-            view.grab();
+            TestCanvas::of(view).grab();
         }
         check(view.m_objectLocator.walkCount() == walks,
               QStringLiteral("5 frames walked %1 times")

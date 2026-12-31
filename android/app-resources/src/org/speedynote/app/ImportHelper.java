@@ -4,9 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
-import android.database.Cursor;
 import android.net.Uri;
-import android.provider.OpenableColumns;
 import android.util.Log;
 
 import java.io.File;
@@ -36,9 +34,9 @@ public class ImportHelper {
     private static String sPendingDestDir;
     
     // Native callbacks to C++
-    private static native void onPackageFilePicked(String localPath);
-    private static native void onPackageFilesPicked(String[] localPaths);  // Multi-file
+    private static native void onPackageFilesPicked(String[] localPaths);
     private static native void onPackagePickCancelled();
+    private static native void onCopying();
     
     /**
      * Opens the system file picker to select one or more .snbx packages.
@@ -81,103 +79,69 @@ public class ImportHelper {
             return false; // Not our request
         }
         
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            Log.d(TAG, "Package pick cancelled");
-            onPackagePickCancelled();
-            clearStaticReferences();
-            return true;
-        }
-        
-        // Collect all URIs (multi-select or single-select)
-        ArrayList<Uri> uris = new ArrayList<>();
-        
-        // Check for multi-file selection first
-        ClipData clipData = data.getClipData();
-        if (clipData != null) {
-            // Multiple files selected
-            for (int i = 0; i < clipData.getItemCount(); i++) {
-                Uri uri = clipData.getItemAt(i).getUri();
-                if (uri != null) {
-                    uris.add(uri);
-                }
-            }
-            Log.d(TAG, "Multi-select: " + uris.size() + " files");
-        } else {
-            // Single file selected
-            Uri uri = data.getData();
-            if (uri != null) {
-                uris.add(uri);
-                Log.d(TAG, "Single-select: 1 file");
-            }
-        }
-        
-        if (uris.isEmpty()) {
-            Log.e(TAG, "No URIs in result");
-            onPackagePickCancelled();
-            clearStaticReferences();
-            return true;
-        }
-        
-        // Copy all files to local storage
-        ArrayList<String> localPaths = new ArrayList<>();
-        
-        for (Uri uri : uris) {
-            Log.d(TAG, "Processing URI: " + uri.toString());
-            
-            // Validate that the file looks like a .snbx package
-            String filename = getFileName(sActivity, uri);
-            if (filename == null || !filename.toLowerCase().endsWith(".snbx")) {
-                Log.w(TAG, "Selected file is not a .snbx package: " + filename + ", skipping");
-                continue;  // Skip non-.snbx files
-            }
-            
-            // Copy file to local storage while permission is still valid
-            String localPath = copyUriToLocal(sActivity, uri, sPendingDestDir);
-            
-            if (localPath != null) {
-                Log.d(TAG, "Successfully copied to: " + localPath);
-                localPaths.add(localPath);
-            } else {
-                Log.e(TAG, "Failed to copy package file: " + filename);
-            }
-        }
-        
-        // Call appropriate callback based on result count
-        if (localPaths.isEmpty()) {
-            Log.e(TAG, "No .snbx files were successfully copied");
-            onPackagePickCancelled();
-        } else if (localPaths.size() == 1) {
-            // Single file - use original callback for compatibility
-            onPackageFilePicked(localPaths.get(0));
-        } else {
-            // Multiple files - use new batch callback
-            String[] pathArray = localPaths.toArray(new String[0]);
-            onPackageFilesPicked(pathArray);
-        }
-        
-        clearStaticReferences();
-        return true;
-    }
-    
-    /**
-     * Clear static references to avoid memory leaks.
-     */
-    private static void clearStaticReferences() {
+        final Context context = sActivity;
+        final String destDir = sPendingDestDir;
         sActivity = null;
         sPendingDestDir = null;
+        
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            final ClipData several = data.getClipData();
+            for (int i = 0; several != null && i < several.getItemCount(); i++) {
+                if (several.getItemAt(i).getUri() != null) {
+                    uris.add(several.getItemAt(i).getUri());
+                }
+            }
+            if (several == null && data.getData() != null) {
+                uris.add(data.getData());
+            }
+        }
+        if (context == null) {
+            for (Uri uri : uris) {
+                SpeedyNoteActivity.keepPicked(uri);
+            }
+            return true;
+        }
+        if (uris.isEmpty()) {
+            onPackagePickCancelled();
+            return true;
+        }
+        
+        // Now, while they may be read. Not here: they may come from a server.
+        onCopying();
+        new Thread(() -> {
+            final ArrayList<String> paths = new ArrayList<>();
+            for (Uri uri : uris) {
+                final String name = PdfFileHelper.nameOf(context, uri);
+                if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".snbx")) {
+                    Log.w(TAG, "Not a notebook: " + name);
+                    continue;
+                }
+                final String path = copyUriToLocal(context, uri, destDir);
+                if (path != null) {
+                    paths.add(path);
+                }
+            }
+            if (paths.isEmpty()) {
+                onPackagePickCancelled();
+            } else {
+                onPackageFilesPicked(paths.toArray(new String[0]));
+            }
+        }, "copy").start();
+        return true;
     }
     
     /**
      * Copies a content:// URI to local storage.
      * This MUST be called while the SAF permission is still valid.
      */
-    private static String copyUriToLocal(Context context, Uri uri, String destDir) {
+    static String copyUriToLocal(Context context, Uri uri, String destDir) {
         if (context == null || uri == null || destDir == null) {
             return null;
         }
         
         // Get the original filename
-        String filename = getFileName(context, uri);
+        String filename = PdfFileHelper.nameOf(context, uri);
         if (filename == null || filename.isEmpty()) {
             filename = "imported_" + System.currentTimeMillis() + ".snbx";
         }
@@ -258,37 +222,4 @@ public class ImportHelper {
             }
         }
     }
-    
-    /**
-     * Gets the display name of a content:// URI.
-     */
-    private static String getFileName(Context context, Uri uri) {
-        String result = null;
-        
-        if ("content".equals(uri.getScheme())) {
-            Cursor cursor = null;
-            try {
-                cursor = context.getContentResolver().query(uri, null, null, null, null);
-                if (cursor != null && cursor.moveToFirst()) {
-                    int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (index >= 0) {
-                        result = cursor.getString(index);
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error getting filename: " + e.getMessage());
-            } finally {
-                if (cursor != null) {
-                    cursor.close();
-                }
-            }
-        }
-        
-        if (result == null) {
-            result = uri.getLastPathSegment();
-        }
-        
-        return result;
-    }
 }
-

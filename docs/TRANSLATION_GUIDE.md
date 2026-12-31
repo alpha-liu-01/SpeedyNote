@@ -273,25 +273,15 @@ This embeds the translation into the application binary so it works without any 
 
 ---
 
-## Step 7 — Add the language to the in-app selector
+## Step 7 — Check its name in the settings
 
-Open `source/ControlPanelDialog.cpp` and find the `createLanguageTab()` function (around line 1742). Add your language to the `languageCombo` alongside the existing entries:
-
-```cpp
-languageCombo->addItem(tr("English"),                    "en");
-languageCombo->addItem(tr("Español (Spanish)"),          "es");
-languageCombo->addItem(tr("Français (French)"),          "fr");
-languageCombo->addItem(tr("中文 (Chinese Simplified)"),  "zh");
-languageCombo->addItem(tr("Deutsch (German)"),           "de"); // your new entry
-```
-
-Use the native name of the language in parentheses after the English name — this helps users identify their language even if the UI is in a language they cannot read.
+There is no list to add it to: the app finds every `app_<lang>.qm` that is embedded. The name comes from Qt, such as "Español (Spanish)". If that isn't right, for a regional variant for example, add the name to `overrideDisplayName()` in `source/app/Languages.cpp`.
 
 ---
 
 ## Step 8 — Verify the translation loads correctly
 
-Build the project normally (see the relevant build guide in `docs/build_docs/`) and launch SpeedyNote. Go to **Settings → Language**, disable "Use System Language", select your language from the dropdown, and restart the app. All translated strings should appear in your language.
+Build the project normally (see the relevant build guide in `docs/build_docs/`) and launch SpeedyNote. Open the **Settings**, search for "language", choose yours under **Language of the app**, and restart the app. All translated strings should appear in your language.
 
 If a string still shows in English it means it either has no translation yet (acceptable) or the `.qm` file was not rebuilt after your last edit — re-run `lrelease` and rebuild.
 
@@ -306,7 +296,7 @@ Commit all of the following files:
 | `resources/translations/app_<lang>.ts` | Translation source (required for future editing) |
 | `resources/translations/app_<lang>.qm` | Compiled binary (required for the app to embed) |
 | `resources.qrc` | New `<file>` entry for the `.qm` |
-| `source/ControlPanelDialog.cpp` | New entry in the language selector combo |
+| `source/app/Languages.cpp` | Only if you changed the name of the language |
 
 Open a pull request against the `main` branch. In the PR description, mention:
 

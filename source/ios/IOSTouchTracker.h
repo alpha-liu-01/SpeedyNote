@@ -9,11 +9,11 @@
  * passive UIGestureRecognizer on the key window's root view that tracks
  * the true finger count and positions at the UIKit level.
  *
- * TouchGestureHandler queries these values as ground truth when Qt's
+ * FingerTracker queries these values as ground truth when Qt's
  * reported touch count seems wrong — the same strategy used on Android
  * via JNI (see SpeedyNoteActivity.java).
  *
- * @see source/core/TouchGestureHandler.cpp
+ * @see source/viewport/FingerTracker.cpp
  * @see android/app-resources/src/org/speedynote/app/SpeedyNoteActivity.java
  */
 
@@ -28,7 +28,7 @@ namespace IOSTouchTracker {
 /**
  * @brief Install the native touch tracker on the key window.
  *
- * Call once after the first QWidget::show() so that Qt's UIWindow exists.
+ * Call once after the window was shown first, so that Qt's UIWindow exists.
  * Safe to call multiple times (subsequent calls are no-ops).
  */
 void install();

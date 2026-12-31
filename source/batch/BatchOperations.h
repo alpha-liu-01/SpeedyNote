@@ -17,6 +17,9 @@
  * @see docs/private/BATCH_OPERATIONS.md for design documentation
  */
 
+#include "../pdf/MuPdfExporter.h"
+
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QList>
@@ -34,7 +37,7 @@ namespace BatchOps {
  */
 enum class FileStatus {
     Success,        ///< Operation completed successfully
-    Skipped,        ///< Skipped (output exists, edgeless for PDF, etc.)
+    Skipped,        ///< Skipped (output exists, cancelled, etc.)
     Error           ///< Operation failed
 };
 
@@ -45,7 +48,7 @@ struct FileResult {
     QString inputPath;              ///< Path to input file/bundle
     QString outputPath;             ///< Path to output file (empty if skipped/error)
     FileStatus status = FileStatus::Error;
-    QString message;                ///< Error message or skip reason
+    QString message;                ///< Error message, skip reason, or what a success left out
     qint64 outputSize = 0;          ///< Output file size in bytes (0 if not created)
     int pagesProcessed = 0;         ///< Number of pages exported (PDF only)
 };
@@ -119,6 +122,11 @@ struct ExportSnbxOptions {
     bool includePdf = true;         ///< Embed source PDF in package
     bool overwrite = false;         ///< Overwrite existing output files
     bool dryRun = false;            ///< Preview only, don't create files
+    /// They may be open in the app: nothing is written into them. (What a package needs
+    /// besides is put into a copy, which takes longer.)
+    bool leaveNotebooks = false;
+    /// How much of all is done, from 0 to 1. From the thread that exports.
+    std::function<void(double part)> onPart;
 };
 
 /**
@@ -128,6 +136,8 @@ struct ExportPdfOptions {
     QString outputPath;             ///< Output file (single) or directory (batch)
     int dpi = 150;                  ///< Export resolution (DPI)
     QString pageRange;              ///< Page range (e.g., "1-10,15") or empty for all
+    PdfExportOptions::CanvasLayout canvasLayout = PdfExportOptions::CanvasLayout::Automatic;
+    int sheetSize = -1;             ///< Of an edgeless canvas, as in PdfExportOptions
     bool preserveMetadata = true;   ///< Preserve PDF metadata from source
     bool preserveOutline = true;    ///< Preserve PDF outline/bookmarks from source
     bool annotationsOnly = false;   ///< Export strokes only on blank background
@@ -136,6 +146,8 @@ struct ExportPdfOptions {
     bool skipImageMasking = false;   ///< Bypass image-region detection (invert everything)
     bool overwrite = false;         ///< Overwrite existing output files
     bool dryRun = false;            ///< Preview only, don't create files
+    /// As in ExportSnbxOptions
+    std::function<void(double part)> onPart;
 };
 
 /**
@@ -180,7 +192,7 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
  * Iterates through bundle paths, loads each document, and exports to PDF format.
  * 
  * Important notes:
- * - Edgeless notebooks are skipped with FileStatus::Skipped
+ * - An edgeless canvas becomes one page or an overview and sheets, see canvasLayout
  * - Page range applies to all documents (pages out of range are clamped)
  * - annotationsOnly mode exports strokes on blank background
  * 
@@ -229,11 +241,15 @@ BatchResult importSnbxBatch(const QStringList& snbxPaths,
  * @param inputPath Input bundle path (directory)
  * @param outputDir Output directory
  * @param extension Output file extension (including dot, e.g., ".pdf")
+ * @param autoRename Another name if there is such a file already
+ * @param written In lower case, those of this run: never the same again, also without autoRename
  * @return Full output file path
  */
 QString generateOutputPath(const QString& inputPath,
                            const QString& outputDir,
-                           const QString& extension);
+                           const QString& extension,
+                           bool autoRename = true,
+                           const QSet<QString>& written = {});
 
 /**
  * @brief Determine if output path represents a single file or directory.

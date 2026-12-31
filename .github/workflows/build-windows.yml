@@ -36,6 +36,7 @@ jobs:
             mingw-w64-clang-x86_64-qt6-tools
             mingw-w64-clang-x86_64-qt6-svg
             mingw-w64-clang-x86_64-qt6-shadertools
+            mingw-w64-clang-x86_64-qt6-declarative
             mingw-w64-clang-x86_64-qt6-translations
             mingw-w64-clang-x86_64-mupdf
             mingw-w64-clang-x86_64-ntldd
@@ -103,6 +104,7 @@ jobs:
             "-DCMAKE_BUILD_TYPE=Release",
             "-DENABLE_DEBUG_OUTPUT=OFF",
             "-DSPEEDYNOTE_GPU_CANVAS=ON",
+            "-DSPEEDYNOTE_QUICK=ON",
             "-DQT_PATH=$toolchainPath"
           )
           
@@ -117,7 +119,7 @@ jobs:
           Write-Host "::endgroup::"
           
           Write-Host "::group::Deploy Qt runtime" -ForegroundColor Cyan
-          & windeployqt6 speedynote.exe
+          & windeployqt6 --qmldir ..\source\quick speedynote.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "::endgroup::"
           
@@ -210,6 +212,7 @@ jobs:
           $cleanupItems = @(
             ".qt",                    # Qt internal cache
             "speedynote_autogen",        # CMake Qt autogen (MOC/UIC/RCC)
+            "qmlcache",                  # QML files made into C++
             "CMakeFiles",             # CMake internal files
             "CMakeCache.txt",         # CMake cache
             "cmake_install.cmake",    # CMake install script
@@ -273,6 +276,14 @@ jobs:
           Get-ChildItem -Path "Output" -Filter "*.exe" | Format-List Name,Length,LastWriteTime
         shell: pwsh
 
+      # For trying it beside an installed SpeedyNote: unpack it and start speedynote.exe
+      - name: Upload folder without installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: speedynote-windows-x86_64
+          path: build
+
       - name: Upload Installer
         uses: actions/upload-artifact@v4
         with:
@@ -313,6 +324,7 @@ jobs:
             mingw-w64-clang-aarch64-qt6-tools
             mingw-w64-clang-aarch64-qt6-svg
             mingw-w64-clang-aarch64-qt6-shadertools
+            mingw-w64-clang-aarch64-qt6-declarative
             mingw-w64-clang-aarch64-qt6-translations
             mingw-w64-clang-aarch64-mupdf
             mingw-w64-clang-aarch64-ntldd
@@ -397,6 +409,7 @@ jobs:
             "-DCMAKE_SYSTEM_PROCESSOR=arm64",
             "-DENABLE_DEBUG_OUTPUT=OFF",
             "-DSPEEDYNOTE_GPU_CANVAS=ON",
+            "-DSPEEDYNOTE_QUICK=ON",
             "-DQT_PATH=$toolchainPathFwd"
           )
 
@@ -411,7 +424,7 @@ jobs:
           Write-Host "::endgroup::"
 
           Write-Host "::group::Deploy Qt runtime" -ForegroundColor Cyan
-          & windeployqt6 speedynote.exe
+          & windeployqt6 --qmldir ..\source\quick speedynote.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "::endgroup::"
 
@@ -497,7 +510,7 @@ jobs:
 
           Write-Host "::group::Clean up build artifacts" -ForegroundColor Cyan
           $cleanupItems = @(
-            ".qt", "speedynote_autogen", "CMakeFiles", "CMakeCache.txt",
+            ".qt", "speedynote_autogen", "qmlcache", "CMakeFiles", "CMakeCache.txt",
             "cmake_install.cmake", "Makefile", "compile_commands.json",
             "qrc_*.cpp", "*.o", "*.obj"
           )
@@ -552,6 +565,14 @@ jobs:
           Get-ChildItem -Path "Output" -Filter "*.exe" | Format-List Name,Length,LastWriteTime
         shell: pwsh
 
+      # For trying it beside an installed SpeedyNote: unpack it and start speedynote.exe
+      - name: Upload folder without installer
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: speedynote-windows-arm64
+          path: build
+
       - name: Upload Installer
         uses: actions/upload-artifact@v4
         with:
@@ -597,6 +618,7 @@ jobs:
             mingw-w64-clang-aarch64-qt6-tools
             mingw-w64-clang-aarch64-qt6-svg
             mingw-w64-clang-aarch64-qt6-shadertools
+            mingw-w64-clang-aarch64-qt6-declarative
             mingw-w64-clang-aarch64-qt6-translations
             mingw-w64-clang-aarch64-mupdf
             mingw-w64-clang-aarch64-ntldd
@@ -630,6 +652,7 @@ jobs:
               "-DCMAKE_BUILD_TYPE=Release",
               "-DCMAKE_SYSTEM_PROCESSOR=arm64",
               "-DSPEEDYNOTE_GPU_CANVAS=ON",
+              "-DSPEEDYNOTE_QUICK=ON",
               "-DQT_PATH=$toolchainPathFwd"
             ) + $builds[$name]
             & cmake @cmakeArgs
@@ -642,7 +665,7 @@ jobs:
 
           Write-Host "::group::Collect libraries"
           Push-Location "kit\bin"
-          & windeployqt6 speedynote-bench.exe
+          & windeployqt6 --qmldir ..\..\source\quick speedynote-bench.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($exe in Get-ChildItem "speedynote-*.exe") {
             foreach ($line in (& ntldd -R $exe.Name)) {

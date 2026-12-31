@@ -56,6 +56,16 @@ int handleExportSnbx(const QCommandLineParser& parser);
  */
 int handleImport(const QCommandLineParser& parser);
 
+/// Lists or restores earlier versions of a notebook (NotebookHistory).
+int handleHistory(const QCommandLineParser& parser);
+
+/// Merges what sync programs left, and syncs with a server (LocalMerge, ServerSync).
+int handleSync(const QCommandLineParser& parser);
+
+/// Only looks: the app itself registers its process as the one
+/// that is running.
+bool isAppRunning();
+
 /**
  * @brief Determine the output mode from parser options.
  * 

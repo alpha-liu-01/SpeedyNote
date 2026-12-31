@@ -12,11 +12,15 @@
 // File format example:
 //   ---
 //   title: "Note title here"
+//   revision: {"rev":2,"modified_by":"...",...}
 //   ---
 //   
 //   Markdown content here...
 // ============================================================================
 
+#include "Revision.h"
+
+#include <QByteArray>
 #include <QString>
 
 /**
@@ -54,6 +58,8 @@ public:
     QString id;       ///< UUID (matches filename without .md extension)
     QString title;    ///< Note title (stored in YAML front matter)
     QString content;  ///< Markdown content (after front matter)
+    Revision revision;  ///< Who changed the file last. Document::saveNote() sees to it.
+    QString more;     ///< Lines of the front matter that other programs wrote, like tags
     
     // ===== File I/O =====
     
@@ -80,6 +86,10 @@ public:
      * title defaulting to "Untitled".
      */
     static MarkdownNote loadFromFile(const QString& filePath);
+
+    /// What is in the file. The same on every system.
+    QByteArray toData() const;
+    static MarkdownNote fromData(const QString& id, const QByteArray& data);
 
     /**
      * @brief Load just the title + a short snippet, without reading the full body.

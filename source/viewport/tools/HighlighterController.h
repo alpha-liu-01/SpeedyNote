@@ -177,6 +177,7 @@ public:
     void release(const PointerEvent& pe) override;
     /// Escape drops the text selection (priority 5).
     bool escapeSelection() override;
+    void abandon() override;
     /// A selected annotation copies its note; otherwise the selected text.
     void copy() override;
     /// Deletes a selected annotation (PDF text is not ours to delete).
@@ -193,6 +194,8 @@ public:
     bool contextMenu(const QPoint& viewportPos, const QPoint& globalPos) override;
 
     // ----- State the viewport reads -----
+    /// On the canvas. Empty: nothing is selected
+    QRectF selectionBounds() const;
     bool hasTextSelection() const { return m_textSelection.isValid(); }
     /// A selection with text in it (a bare tap leaves a valid empty one).
     bool hasCopyableTextSelection() const
@@ -215,7 +218,9 @@ public:
      * @brief Set the highlighter color (used for text highlight strokes).
      * @param color The new highlighter color (alpha controls opacity).
      */
-    void setHighlighterColor(const QColor& color);
+    void setHighlighterColor(const QColor& color) { setHighlighterColors(color, color); }
+    /// As it is to look on a page that looks light, and on a dark one
+    void setHighlighterColors(const QColor& onLight, const QColor& onDark);
 
     /**
      * @brief Set the style a committed highlight is given.
@@ -299,7 +304,7 @@ public:
     /**
      * @brief Invalidate cached OCR text blocks for (optionally) one page.
      *
-     * Called by external code (e.g. MainWindow after an OCR rescan rewrites
+     * Called by external code (e.g. the window after an OCR rescan rewrites
      * Page::ocrTextBlocks) to make sure the next highlighter drag sees the
      * fresh data. @p pageIndex < 0 means "invalidate unconditionally".
      */
@@ -321,10 +326,12 @@ public:
      *
      * Clears the text selection either way.
      *
+     * @param always Also if the tool is only for selecting; with a marker then.
+     *
      * @return The created annotation, or nullptr when nothing was committed
      *         (no valid selection, style None, or edgeless PDF selection).
      */
-    LinkObject* commitHighlightAnnotation();
+    LinkObject* commitHighlightAnnotation(bool always = false);
 
     /// The selected annotation when it carries an editable highlight.
     LinkObject* selectedHighlightForAppearance() const;
@@ -472,7 +479,7 @@ private:
      * @return The created annotation, or nullptr on failure.
      *
      * The annotation's `position`/`size` become the region's bounding box, so
-     * Document::maxObjectExtent() covers a highlight that spans several
+     * Document::tilesReachingInto() covers a highlight that spans several
      * edgeless tiles, and the icon becomes a badge beside the mark. The
      * description is auto-derived from the selected text and therefore leaves
      * `descriptionUserEdited` false.
@@ -575,6 +582,7 @@ private:
 
     // Highlighter tool settings
     QColor m_highlighterColor = QColor(255, 255, 0, 128);  ///< Yellow, 50% alpha
+    QColor m_highlighterColorOnDark = QColor(255, 255, 0, 128);
 
     HighlightStyle m_autoHighlightStyle = HighlightStyle::Cover;  ///< What a committed highlight looks like
 

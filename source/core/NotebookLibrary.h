@@ -1,13 +1,17 @@
 #ifndef NOTEBOOKLIBRARY_H
 #define NOTEBOOKLIBRARY_H
 
+#include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QList>
 #include <QDateTime>
 #include <QPixmap>
 #include <QTimer>
+
+#include <functional>
 
 /**
  * @brief Metadata for a notebook stored in the library.
@@ -20,8 +24,8 @@
  */
 struct NotebookInfo {
     QString bundlePath;       ///< Full path to the .snb bundle directory
-    QString name;             ///< Display name (from document.json or derived from path)
-    QString documentId;       ///< Unique ID from document.json
+    QString name;             ///< Display name (from the notebook or derived from path)
+    QString documentId;       ///< Unique ID from the notebook
     QDateTime lastModified;   ///< When the notebook was last saved
     QDateTime lastAccessed;   ///< When the notebook was last opened
     bool isStarred = false;   ///< Whether the notebook is starred/favorited
@@ -29,6 +33,16 @@ struct NotebookInfo {
     bool isPdfBased = false;  ///< True if this is a PDF annotation notebook
     bool isEdgeless = false;  ///< True if this is an edgeless (infinite canvas) notebook
     QString pdfFileName;      ///< Original PDF filename (for search), if PDF-based
+    QList<int> marks;         ///< Colours, see NotebookFile::marksOf(). The third is isStarred.
+    bool marksHere = false;   ///< They aren't in the notebook but only here: it is in the old format, or only had a star
+    int pages = 0;            ///< 0 for a canvas, or if nobody has counted
+    QStringList pdfs;         ///< The PDFs it uses, where they were when it was read
+    QString pdfHash;          ///< Of the one it was made for, see Document::computePdfHash()
+    QString stamp;            ///< Of the main file when it was read. Empty: it has to be read
+    bool away = false;        ///< Its drive isn't connected
+    
+    /// When it was opened here, or changed anywhere if it never was
+    QDateTime when() const { return lastAccessed.isValid() ? lastAccessed : lastModified; }
     
     /**
      * @brief Check if this notebook info is valid.
@@ -84,6 +98,37 @@ public:
      */
     static NotebookLibrary* instance();
     
+    // === For the new UI ===
+    
+    /// Notebooks aren't looked for while the list is loaded, as NotesFolders does that in the
+    /// background. Before instance().
+    static inline bool looksLater = false;
+    
+    /// Also those whose drive isn't connected, in no order.
+    const QList<NotebookInfo>& all() const { return m_notebooks; }
+    const NotebookInfo* find(const QString& bundlePath) const { return findNotebook(bundlePath); }
+    
+    /// Reads what the list needs to know, from the notebook at bundlePath. What is only known
+    /// here stays. Any thread. False if it can't be read.
+    static bool describe(NotebookInfo& book);
+    /// Changes when the main file does. Any thread.
+    static QString stampOf(const QString& bundlePath);
+    
+    /// What NotesFolders has found.
+    void take(const QList<NotebookInfo>& books, const QStringList& gone, const QSet<QString>& away,
+              const QHash<QString, QString>& moved);
+    /// The user has done this with several: one signal for all. @p moved: from, to
+    void changeSeveral(const QHash<QString, QString>& moved, const QStringList& removed, const QList<NotebookInfo>& added = {});
+    void setMarks(const QStringList& bundlePaths, const std::function<void(NotebookInfo&)>& change);
+    
+    /// By the notebook's id. Empty if there is none.
+    QString thumbnailOf(const QString& documentId) const;
+    /// Where it is, or would be.
+    QString thumbnailFile(const QString& documentId) const { return m_thumbnailCachePath + "/" + documentId + ".png"; }
+    /// After several were made without saveThumbnail().
+    void trimThumbnails() { cleanupThumbnailCache(); }
+    void removeThumbnail(const QString& documentId);
+    
     // === Recent Management ===
     
     /**
@@ -96,7 +141,7 @@ public:
      * @param bundlePath Full path to the .snb bundle.
      * 
      * If the notebook exists, updates lastAccessed. Otherwise, reads
-     * metadata from document.json and adds to the library.
+     * metadata from the notebook and adds to the library.
      */
     void addToRecent(const QString& bundlePath);
 
@@ -320,6 +365,10 @@ private:
      * @brief Mark the library as changed and schedule save.
      */
     void markDirty();
+    
+    /// What the file has to have in it
+    static QByteArray toData(const QList<NotebookInfo>& notebooks, const QStringList& starredFolders, const QStringList& recentFolders);
+    static bool write(const QString& path, const QByteArray& data);
     
     QString m_libraryFilePath;        ///< Path to the library JSON file
     QString m_thumbnailCachePath;     ///< Path to the thumbnail cache directory

@@ -1,8 +1,13 @@
 #include "LinkObject.h"
+#include "../core/BundleAssets.h"
+#include "../core/DarkPaper.h"
+#include "../core/UnknownFields.h"
 #include <QCache>
+#include <QMutex>
 #include <QPainter>
 #include <QJsonArray>
 
+#include <algorithm>
 #include <array>
 
 // Note: Static icon cache moved to function-local statics in ensureIconLoaded()
@@ -14,9 +19,11 @@
 
 QJsonObject LinkSlot::toJson() const
 {
-    QJsonObject obj;
+    QJsonObject obj = unknown;
     
     switch (type) {
+        case Type::Unknown:
+            break;
         case Type::Empty:
             obj["type"] = "empty";
             break;
@@ -85,9 +92,17 @@ LinkSlot LinkSlot::fromJson(const QJsonObject& obj)
     } else if (typeStr == "markdown") {
         slot.type = Type::Markdown;
         slot.markdownNoteId = obj["noteId"].toString();
-    } else {
+    } else if (typeStr.isEmpty() || typeStr == "empty") {
         slot.type = Type::Empty;
+    } else {
+        slot.type = Type::Unknown;
+        slot.unknown = obj;
+        return slot;
     }
+    static constexpr const char* kFields[] = {
+        "type", "x", "y", "edgeless", "tileX", "tileY", "pageUuid", "targetObjectId",
+        "targetSlotIndex", "url", "noteId"};
+    slot.unknown = UnknownFields::of(obj, kFields);
     
     return slot;
 }
@@ -160,8 +175,14 @@ std::unique_ptr<InsertedObject> LinkObject::pictureCopy() const
     copy->descriptionUserEdited = descriptionUserEdited;
     copy->iconColor = iconColor;
     copy->region = region;
-    std::copy(std::begin(linkSlots), std::end(linkSlots), std::begin(copy->linkSlots));
+    copy->linkSlots = linkSlots;
     return copy;
+}
+
+void LinkObject::turnInk(bool shown)
+{
+    // From page to page it is the same marker, only shown thinner
+    region.color = shown || region.color.alpha() == 255 ? DarkPaper::ink(region.color) : region.color;
 }
 
 void LinkObject::renderRegion(QPainter& painter, qreal zoom) const
@@ -203,7 +224,7 @@ void LinkObject::renderRegion(QPainter& painter, qreal zoom) const
                 const qreal y = r.bottom() - t * qreal(0.5);
                 const qreal firstX = r.left() + t * qreal(0.5);
                 const qreal lastX = r.right() - t * qreal(0.5);
-                if (lastX < firstX) break;
+                if (lastX < firstX || (lastX - firstX) / step > HighlightRegion::MOST_DOTS) break;
                 
                 const bool wasAntialiased =
                     painter.renderHints().testFlag(QPainter::Antialiasing);
@@ -247,7 +268,10 @@ QPixmap LinkObject::tintedIcon(const QColor& color, qreal size) const
         return m_cachedTintedIcon;
     }
     
-    // Links on a page mostly have the same few colours
+    // Links on a page mostly have the same few colours. The threads that draw small pictures
+    // of pages and covers come here at the same time as the canvas.
+    static QMutex lock;
+    const QMutexLocker locked(&lock);
     static QCache<QPair<quint64, qreal>, QPixmap> shared(16);
     const QPair<quint64, qreal> key(quint64(color.rgba64()), size);
     if (!shared.contains(key)) {
@@ -358,18 +382,44 @@ QJsonObject LinkObject::toJson() const
     }
     
     QJsonArray slotsArray;
-    for (int i = 0; i < SLOT_COUNT; i++) {
-        slotsArray.append(linkSlots[i].toJson());
+    for (const LinkSlot& slot : linkSlots) {
+        slotsArray.append(slot.toJson());
     }
     obj["slots"] = slotsArray;
+    if (pinned) {
+        obj["pinned"] = true;
+    }
+    if (!pinnedAt.isNull()) {
+        obj["pinnedAt"] = QJsonObject{{"x", pinnedAt.x()}, {"y", pinnedAt.y()}};
+    }
     
     // Omitted when empty so a standalone link icon serializes exactly as it did
     // before regions existed.
-    if (!region.isEmpty()) {
+    if (!region.isEmpty() || !region.unknown.isEmpty()) {
         obj["region"] = region.toJson();
     }
     
     return obj;
+}
+
+QStringList LinkObject::ownAssets() const
+{
+    QStringList files;
+    for (const LinkSlot& slot : linkSlots) {
+        const QString file = slot.type == LinkSlot::Type::Markdown
+            ? BundleAssets::note(slot.markdownNoteId) : QString();
+        if (!file.isEmpty()) {
+            files.append(file);
+        }
+    }
+    return files;
+}
+
+bool LinkObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "description", "iconColor", "descriptionUserEdited", "slots", "region", "pinned", "pinnedAt"};
+    return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
 }
 
 void LinkObject::loadFromJson(const QJsonObject& obj)
@@ -384,9 +434,13 @@ void LinkObject::loadFromJson(const QJsonObject& obj)
     descriptionUserEdited = obj["descriptionUserEdited"].toBool(false);
     
     QJsonArray slotsArray = obj["slots"].toArray();
-    for (int i = 0; i < SLOT_COUNT && i < slotsArray.size(); i++) {
+    linkSlots = QVector<LinkSlot>(qMax<qsizetype>(SLOT_COUNT, slotsArray.size()));
+    for (qsizetype i = 0; i < slotsArray.size(); i++) {
         linkSlots[i] = LinkSlot::fromJson(slotsArray[i].toObject());
     }
+    pinned = obj["pinned"].toBool();
+    const QJsonObject at = obj["pinnedAt"].toObject();
+    pinnedAt = QPointF(at["x"].toDouble(), at["y"].toDouble());
     
     if (obj.contains("region")) {
         region = HighlightRegion::fromJson(obj["region"].toObject());
@@ -397,11 +451,7 @@ void LinkObject::loadFromJson(const QJsonObject& obj)
 
 int LinkObject::filledSlotCount() const
 {
-    int count = 0;
-    for (int i = 0; i < SLOT_COUNT; i++) {
-        if (!linkSlots[i].isEmpty()) count++;
-    }
-    return count;
+    return int(std::count_if(linkSlots.cbegin(), linkSlots.cend(), [](const LinkSlot& slot) { return !slot.isEmpty(); }));
 }
 
 bool LinkObject::hasEmptySlot() const
@@ -415,5 +465,31 @@ int LinkObject::firstEmptySlotIndex() const
         if (linkSlots[i].isEmpty()) return i;
     }
     return -1;
+}
+
+int LinkObject::attach(const LinkSlot& thing)
+{
+    // After the last one: a list grows at its end
+    int at = int(linkSlots.size());
+    while (at > 0 && linkSlots.at(at - 1).isEmpty()) {
+        --at;
+    }
+    if (at == linkSlots.size()) {
+        linkSlots.append(thing);
+    } else {
+        linkSlots[at] = thing;
+    }
+    return at;
+}
+
+void LinkObject::detach(int index)
+{
+    if (index < 0 || index >= linkSlots.size()) {
+        return;
+    }
+    linkSlots[index].clear();
+    while (linkSlots.size() > SLOT_COUNT && linkSlots.constLast().isEmpty()) {
+        linkSlots.removeLast();
+    }
 }
 

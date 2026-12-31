@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Up to Android 11. The id of this device must stay here: two devices with the same one would
+     take each other's changes to a notebook for their own. -->
+<full-backup-content>
+    <exclude domain="file" path="devicestore/device.json"/>
+</full-backup-content>

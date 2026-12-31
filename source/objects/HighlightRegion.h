@@ -25,6 +25,8 @@
 #include <QString>
 #include <QVector>
 
+#include "../core/UnknownFields.h"
+
 /**
  * @brief Highlight geometry attached to a LinkObject.
  *
@@ -51,6 +53,8 @@ struct HighlightRegion {
      * One dot plus a two-dot gap.
      */
     static constexpr qreal DOT_SPACING_FACTOR = 3.0;
+    /// A line has a few hundred. In a file that somebody has tampered with it could be any number.
+    static constexpr qreal MOST_DOTS = 20000;
 
     /**
      * @brief Thickness of an Underline bar / diameter of a DottedUnderline dot.
@@ -80,6 +84,12 @@ struct HighlightRegion {
         Underline = 2,        ///< Thin solid line on the baseline
         DottedUnderline = 3,  ///< Row of dots on the baseline
     };
+
+    /// Of the sign beside a highlight: the same, but dark enough for white paper.
+    static QColor signColor(const QColor& highlight)
+    {
+        return QColor(int(highlight.red() * 0.5), int(highlight.green() * 0.5), int(highlight.blue() * 0.5));
+    }
 
     /**
      * @brief Which text cache the character indices below refer to.
@@ -122,6 +132,7 @@ struct HighlightRegion {
          * drag-redefine.
          */
         bool stale = false;
+        QJsonObject unknown;   ///< What a newer version stored with it
 
         bool isValid() const {
             return startBoxIndex >= 0 && endBoxIndex >= 0;
@@ -131,7 +142,7 @@ struct HighlightRegion {
         bool isUsable() const { return isValid() && !stale; }
 
         QJsonObject toJson() const {
-            QJsonObject obj;
+            QJsonObject obj = unknown;
             if (!pageUuid.isEmpty()) {
                 obj["pageUuid"] = pageUuid;
             }
@@ -157,6 +168,9 @@ struct HighlightRegion {
             range.endBoxIndex = obj["endBox"].toInt(-1);
             range.endCharIndex = obj["endChar"].toInt(-1);
             range.stale = obj["stale"].toBool(false);
+            static constexpr const char* kFields[] = {
+                "pageUuid", "source", "startBox", "startChar", "endBox", "endChar", "stale"};
+            range.unknown = UnknownFields::of(obj, kFields);
             return range;
         }
     };
@@ -170,12 +184,13 @@ struct HighlightRegion {
      * Relative to the owning object's `position`, like every other
      * InsertedObject's geometry. Moving the annotation is then a single
      * `position` change with no per-rect fixups, and the object's `size` is the
-     * union of these rects so the edgeless tile margin
-     * (Document::maxObjectExtent) covers a highlight that spans several tiles.
+     * union of these rects so
+     * Document::tilesReachingInto() covers a highlight that spans several tiles.
      */
     QVector<QRectF> rects;
 
     SourceRange sourceRange;
+    QJsonObject unknown;   ///< What a newer version stored with it
 
     /// True when this annotation carries no highlight (standalone link icon).
     bool isEmpty() const { return rects.isEmpty(); }
@@ -208,7 +223,7 @@ struct HighlightRegion {
     }
 
     QJsonObject toJson() const {
-        QJsonObject obj;
+        QJsonObject obj = unknown;
         obj["style"] = static_cast<int>(style);
         obj["color"] = color.isValid() ? color.name(QColor::HexArgb) : QString();
 
@@ -223,7 +238,7 @@ struct HighlightRegion {
         }
         obj["rects"] = rectArray;
 
-        if (sourceRange.isValid()) {
+        if (sourceRange.isValid() || !sourceRange.unknown.isEmpty()) {
             obj["sourceRange"] = sourceRange.toJson();
         }
         return obj;
@@ -253,6 +268,8 @@ struct HighlightRegion {
         if (obj.contains("sourceRange")) {
             region.sourceRange = SourceRange::fromJson(obj["sourceRange"].toObject());
         }
+        static constexpr const char* kFields[] = {"style", "color", "rects", "sourceRange"};
+        region.unknown = UnknownFields::of(obj, kFields);
         return region;
     }
 };

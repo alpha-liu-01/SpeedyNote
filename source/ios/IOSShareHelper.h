@@ -18,20 +18,6 @@
 namespace IOSShareHelper {
 
 /**
- * @brief Share a single file using the iOS share sheet.
- *
- * Presents UIActivityViewController allowing the user to share
- * the file via AirDrop, Files, Mail, or any other share extension.
- *
- * @param filePath Absolute path to the file to share
- * @param mimeType MIME type (e.g., "application/pdf", "application/octet-stream")
- * @param title Title for the share operation
- *
- * @note No-op on non-iOS platforms.
- */
-void shareFile(const QString& filePath, const QString& mimeType, const QString& title);
-
-/**
  * @brief Share multiple files using the iOS share sheet.
  *
  * Presents UIActivityViewController with multiple file URLs.

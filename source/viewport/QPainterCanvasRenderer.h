@@ -31,9 +31,11 @@ public:
 private:
     void drawPage(const CanvasScene& scene, const SceneContainer& sc);
     void drawPdfPlan(const SceneContainer& sc);
+    void drawMap(const CanvasScene& scene);
     void drawEdgeless(const CanvasScene& scene);
     void drawEdgelessObjects(const CanvasScene& scene, int affinity);
     void drawTileLayer(const CanvasScene& scene, const SceneContainer& sc, int layerIdx);
+    void drawStrokes(const CanvasScene& scene, const SceneContainer& sc, VectorLayer* layer, bool isLassoSource);
     void fillBackgroundAround(const QRectF& coveredLogical);
 
     QPainter m_painter;

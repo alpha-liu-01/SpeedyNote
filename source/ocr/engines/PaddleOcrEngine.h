@@ -24,7 +24,8 @@
 
 #include "RasterOcrEngine.h"
 
-#include <QSet>
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 
@@ -91,9 +92,8 @@ private:
     std::unique_ptr<Impl> m_impl;                        ///< shared Ort::Env
     std::map<QString, std::unique_ptr<Model>> m_models;  ///< key = model file name
                                                          ///< (std::map: move-only values OK)
-    QSet<QString> m_downloadFailed;                      ///< model files whose download
-                                                         ///< failed this session (skip retry
-                                                         ///< until the language changes)
+    QHash<QString, QDeadlineTimer> m_downloadFailed;     ///< model files whose download failed,
+                                                         ///< and until when not to try again
 };
 
 #endif // SPEEDYNOTE_HAS_PADDLE_OCR

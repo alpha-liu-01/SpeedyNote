@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Qt shows until the first window is there. The same as Android's own start
+     screen before it, so that one passes into the other. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/start_background"/>
+    <item android:drawable="@drawable/ic_splash" android:gravity="center" android:width="288dp" android:height="288dp"/>
+</layer-list>

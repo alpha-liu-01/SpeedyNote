@@ -261,6 +261,11 @@ libraries to match.
 
 ## Known Platform Limitations
 
+> **Since 2.0.0-beta1** the app has a single window, drawn by Qt Quick, and no dialogs or menus of
+> its own besides the system's file pickers. Windows that switch, `HarmonyWindowSwitch` and
+> `flattenSubmenu()` are gone. The sections about windows, dialogs and menus are kept for what they
+> say about the platform. The new UI has not been built for HarmonyOS yet.
+
 Everything below was observed in handheld full-screen mode; read
 [The workarounds target one window mode](#the-workarounds-target-one-window-mode) before
 assuming any of it applies on a 2-in-1 or in PC mode.

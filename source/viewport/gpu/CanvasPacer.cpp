@@ -8,7 +8,6 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QHash>
-#include <QWidget>
 
 namespace {
 
@@ -27,20 +26,6 @@ bool compositorAsks()
 }
 
 } // namespace
-
-std::shared_ptr<CanvasPacer> CanvasPacer::of(const QWidget* window)
-{
-    static QHash<const QWidget*, std::weak_ptr<CanvasPacer>> pacers;
-    pacers.removeIf([](const auto& entry) { return entry.value().expired(); });
-    std::shared_ptr<CanvasPacer> pacer = pacers.value(window).lock();
-    if (!pacer) {
-        pacer = std::make_shared<CanvasPacer>(allowed("SPEEDYNOTE_FRAME_PACING"),
-                                              allowed("SPEEDYNOTE_LATE_START"),
-                                              CanvasChoice::rate(), compositorAsks());
-        pacers.insert(window, pacer);
-    }
-    return pacer;
-}
 
 CanvasPacer::CanvasPacer(bool paced, bool late, CanvasChoice::Rate rate, bool asks)
     : m_paced(paced)
@@ -95,6 +80,7 @@ void CanvasPacer::paint()
 {
     const bool timed = m_paced && (!m_asks || paintsTwice());
     double refreshMs = 0.0;
+    bool behind = false;
     const QVector<Canvas*> canvases = m_canvases;
     for (Canvas* canvas : canvases) {
         // One can go while another paints
@@ -118,6 +104,7 @@ void CanvasPacer::paint()
         if (timed) {
             canvas->m_inFlight = false;
             refreshMs = canvas->refreshMs();
+            behind |= canvas->isBehind();
         } else if (!m_watchdog.isActive()) {
             m_watchdog.start();
         }
@@ -139,6 +126,9 @@ void CanvasPacer::paint()
         const double periodMs = m_rate == Rate::Twice ? refreshMs / 2.0
                               : m_rate == Rate::Once  ? refreshMs
                                                       : FrameCap::periodMs(refreshMs);
+        if (behind) {
+            m_frameCap.leaveOut(m_clock.nsecsElapsed() / 1.0e6, periodMs);
+        }
         m_wait.start(m_frameCap.waitMs(m_clock.nsecsElapsed() / 1.0e6, periodMs));
     }
 }

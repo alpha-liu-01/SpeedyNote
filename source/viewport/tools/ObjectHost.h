@@ -24,7 +24,6 @@
 class InsertedObject;
 struct HighlightRegion;
 class LinkObject;
-class QWidget;
 class Page;
 class TextBoxObject;
 struct TextBoxState;
@@ -54,13 +53,10 @@ public:
     virtual void showTextSelectionContextMenu(const QPoint& globalPos) = 0;
     /// Background a new text box gets on @p page (paper colour, dark mode).
     virtual QColor textBackdropForPage(const Page* page) const = 0;
-    /// Position a floating bar (format bar, link bar) next to @p anchorRect.
-    virtual void placeFloatingBar(QWidget* bar, const QRectF& anchorRect) = 0;
+    /// How that page or tile is shown. Null: a new one.
+    virtual PaperLook lookOfPage(const Page* page) const = 0;
 
     // ----- Text boxes (TextBoxController, Task 6.2) -----
-    virtual void closeTextBoxFormatPopups(bool acceptPreview) = 0;
-    virtual void finishTextBoxFormatInteraction(bool accept) = 0;
-    virtual void updateTextBoxFormatBarGeometry() = 0;
     virtual bool inlineEditActive() const = 0;
     /// Object being edited inline (meaningful while inlineEditActive()).
     virtual QString inlineEditObjectId() const = 0;
@@ -73,17 +69,12 @@ public:
                                                 const TextBoxState& proposedState,
                                                 int pageIndex) const = 0;
     virtual void applyOcrConversion(const UndoAction& action) = 0;
-    /// Font colour of a new text box (the pen colour).
-    virtual QColor newTextBoxColor() const = 0;
-    /// A right-press landed on the box being edited: its context menu is the
-    /// inline editor's, not an object gesture.
+    /// A right-press landed on the box being edited: no object gesture.
     virtual bool inlineEditorClaimsContextMenu() const = 0;
     /// A double-click asks to convert an OCR object into a text box.
     virtual void requestOcrConversion(InsertedObject* obj) = 0;
 
     // ----- Links (LinkController, Task 6.3) -----
-    virtual void closeLinkObjectBarPopups(bool acceptPreview) = 0;
-    virtual void updateLinkObjectBarGeometry() = 0;
     virtual void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos,
                                             const QPointF& viewportPos) = 0;
     virtual bool positionPairingActive() const = 0;
@@ -96,12 +87,10 @@ public:
     virtual void copyAnnotationText() = 0;
     /// Tell the user something did not work (userWarning()).
     virtual void warnUser(const QString& message) = 0;
-    /// Ask the app to open a link slot's markdown note (requestOpenMarkdownNote()).
+    /// Opens a link that came with a notebook or a PDF, if it is of a kind that can do no harm.
+    virtual void openLink(const QString& link) = 0;
+    /// The Markdown note of a link slot is wanted (requestOpenMarkdownNote()).
     virtual void openMarkdownNote(const QString& noteId, const QString& linkObjectId) = 0;
-    /// A link's description or colour changed (linkObjectAppearanceChanged()).
-    virtual void notifyLinkObjectAppearance(const QString& linkObjectId,
-                                            const QString& description,
-                                            const QColor& color) = 0;
 
     // ----- Highlighter (HighlighterController, Task 6.4) -----
     virtual void commitHighlightAdjust() = 0;

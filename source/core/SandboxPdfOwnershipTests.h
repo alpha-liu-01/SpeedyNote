@@ -18,6 +18,15 @@
 
 namespace SandboxPdfOwnershipTests {
 
+/// The PDFs a notebook of 1.x uses.
+inline QStringList used(const QJsonObject& v3)
+{
+    NotebookFile::Contents contents;
+    contents.json = NotebookFile::fromV3(v3, contents.view);
+    return NotebookFile::pdfPaths(QString(), contents);
+}
+
+
 inline bool check(bool condition, const QString& message)
 {
     if (!condition) {
@@ -36,7 +45,7 @@ inline QJsonObject manifestWith(const QString& legacyPath, const QStringList& so
         QJsonArray sources;
         for (const QString& path : sourcePaths) {
             QJsonObject source;
-            source["id"] = QStringLiteral("src-") + QFileInfo(path).completeBaseName();
+            source["id"] = QStringLiteral("src-%1").arg(sources.size());
             source["path"] = path;
             sources.append(source);
         }
@@ -74,37 +83,37 @@ inline bool testOwnership()
     const QString outside = tmp.filePath(QStringLiteral("Documents/lecture.pdf"));
 
     // A copy we made is ours; the user's own file, wherever it sits, is not.
-    success &= check(SandboxPdfOwnership::ownedPdfPaths(
-                         manifestWith(inside, {}), appData) == QStringList{inside},
+    success &= check(SandboxPdfOwnership::ownedPdfPaths(used(
+                         manifestWith(inside, {})), appData) == QStringList{inside},
                      "legacy pdf_path inside app storage is owned");
-    success &= check(SandboxPdfOwnership::ownedPdfPaths(
-                         manifestWith(outside, {}), appData).isEmpty(),
+    success &= check(SandboxPdfOwnership::ownedPdfPaths(used(
+                         manifestWith(outside, {})), appData).isEmpty(),
                      "legacy pdf_path outside app storage is left alone");
 
     // The regression that motivated this: only the primary source is mirrored to
     // pdf_path, so a notebook with pages added from other PDFs leaked all but one.
     const QString second = appData + QStringLiteral("/pdfs/appendix.pdf");
-    const QStringList mixed = SandboxPdfOwnership::ownedPdfPaths(
-        manifestWith(inside, {inside, second, outside}), appData);
+    const QStringList mixed = SandboxPdfOwnership::ownedPdfPaths(used(
+        manifestWith(inside, {inside, second, outside})), appData);
     success &= check(mixed == QStringList({inside, second}),
                      QStringLiteral("all sources inside app storage are owned, got %1")
                          .arg(mixed.join(QStringLiteral(", "))));
 
     // A path named twice must not be reported twice, or the second removal would
     // race with a file that is already gone.
-    success &= check(SandboxPdfOwnership::ownedPdfPaths(
-                         manifestWith(inside, {inside}), appData).size() == 1,
+    success &= check(SandboxPdfOwnership::ownedPdfPaths(used(
+                         manifestWith(inside, {inside})), appData).size() == 1,
                      "a path listed in both places is reported once");
 
     // A directory whose name merely starts the same way is not inside app storage.
     const QString lookalike = appData + QStringLiteral("-backup/pdfs/lecture.pdf");
-    success &= check(SandboxPdfOwnership::ownedPdfPaths(
-                         manifestWith(lookalike, {}), appData).isEmpty(),
+    success &= check(SandboxPdfOwnership::ownedPdfPaths(used(
+                         manifestWith(lookalike, {})), appData).isEmpty(),
                      "a sibling directory with a shared name prefix is not app storage");
 
     // Nothing to compare against means nothing may be deleted.
-    success &= check(SandboxPdfOwnership::ownedPdfPaths(
-                         manifestWith(inside, {}), QString()).isEmpty(),
+    success &= check(SandboxPdfOwnership::ownedPdfPaths(used(
+                         manifestWith(inside, {})), QString()).isEmpty(),
                      "an unknown app storage location owns nothing");
 
     // A manifest we cannot read is not evidence that a file is unused.
@@ -186,8 +195,8 @@ inline bool testOverwriteOnImport()
     const QString sharedEmbedded = destDir + QStringLiteral("/embedded/Seminar_reader.pdf");
 
     // What the overwritten notebook was using, noted before its bundle went away.
-    const QStringList noted = SandboxPdfOwnership::ownedPdfPaths(
-        manifestWith(oldEmbedded, {oldEmbedded, sharedEmbedded}), appData);
+    const QStringList noted = SandboxPdfOwnership::ownedPdfPaths(used(
+        manifestWith(oldEmbedded, {oldEmbedded, sharedEmbedded})), appData);
     success &= check(noted.size() == 2, "both PDFs of the overwritten notebook are noted");
 
     // The replacement brought a differently named PDF, and a neighbour still wants

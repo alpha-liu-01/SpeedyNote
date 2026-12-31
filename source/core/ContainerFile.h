@@ -8,6 +8,7 @@
 // Document::adopt() makes the page of it, on the GUI thread.
 // ============================================================================
 
+#include "NotebookIndex.h"
 #include "../layers/VectorLayer.h"
 
 #include <QHash>
@@ -39,14 +40,19 @@ struct ContainerFile {
     enum class Status {
         Ok,
         Missing,   ///< No file
-        Broken,    ///< See error
+        Broken,    ///< Damaged, or cannot be opened. See error
     };
     Status status = Status::Missing;
     QString error;
+    NotebookIndex::Stamp stamp;                       ///< From before it was read
     QJsonObject json;                                 ///< Without "layers"
     std::vector<std::unique_ptr<VectorLayer>> layers;
     QHash<QString, QImage> images;                    ///< Decoded, by file path
     QJsonObject ocr;                                  ///< The sidecar; empty if none
 
     static ContainerFile read(const ContainerRequest& request);
+
+    /// What is in a file besides "layers", in a fraction of the time. @p ok is false
+    /// if it is damaged.
+    static QJsonObject withoutStrokes(const QByteArray& data, bool& ok);
 };

@@ -157,7 +157,12 @@ QImage OffscreenCanvas::renderFrame(QSize pixels, qreal dpr,
                                     const std::function<void(const RenderTarget&)>& draw,
                                     QRect readBack)
 {
-    if (!d->resize(pixels)) {
+    // As in Qt Quick: a part of something larger, in a pass that the host opens
+    static const bool inPart = qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_TEST_PART") != 0;
+    const QPoint corner = inPart ? QPoint(57, 24) : QPoint();
+    const QSize all = inPart ? pixels + QSize(90, 61) : pixels;
+    const QColor around(255, 0, 255);
+    if (!d->resize(all)) {
         printf("  could not create the offscreen target\n");
         return QImage();
     }
@@ -172,13 +177,24 @@ QImage OffscreenCanvas::renderFrame(QSize pixels, qreal dpr,
         return QImage();
     }
     target.cb = cb;
+    std::function<void()> inPass;
+    if (inPart) {
+        target.part = QRect(corner, pixels);
+        target.inPass = &inPass;
+        target.clearedTo = around.rgb();
+    }
     draw(target);
+    if (inPass) {
+        cb->beginPass(d->target.get(), around, {1.0f, 0});
+        inPass();
+        cb->endPass();
+    }
 
     QRhiReadbackResult readback;
     QRhiResourceUpdateBatch* updates = d->rhi->nextResourceUpdateBatch();
     QRhiReadbackDescription what(d->texture.get());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
-    what.setRect(readBack);
+    what.setRect(inPart ? QRect(QPoint(), all) : readBack);
 #else
     Q_UNUSED(readBack);  // the whole picture then, which only takes longer
 #endif
@@ -193,6 +209,19 @@ QImage OffscreenCanvas::renderFrame(QSize pixels, qreal dpr,
                          QImage::Format_RGBA8888_Premultiplied);
     // OpenGL framebuffers start at the bottom.
     QImage image = d->rhi->isYUpInFramebuffer() ? wrapped.flipped(Qt::Vertical) : wrapped.copy();
+    if (inPart) {
+        const QRect part(corner, pixels);
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (!part.contains(x, y) && image.pixelColor(x, y) != around) {
+                    printf("  something was drawn beside the canvas, at %d, %d\n", x, y);
+                    return QImage();
+                }
+                x += part.contains(x, y) ? part.width() - 1 : 0;
+            }
+        }
+        image = image.copy(part);
+    }
     image.setDevicePixelRatio(dpr);
     return image;
 }

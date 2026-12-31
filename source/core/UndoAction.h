@@ -1,8 +1,7 @@
 #pragma once
 
-// UndoAction: one undoable step, shared by the viewport, its tool controllers
-// (through UndoSink) and the undo/redo code. Moved out of DocumentViewport.h
-// in R1 Phase 4 unchanged.
+// UndoAction: one undoable step, made by the tool controllers, kept and applied by
+// the DocumentSession.
 
 #include "Document.h"
 #include "../objects/HighlightRegion.h"
@@ -14,6 +13,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QPointF>
+#include <QSet>
 #include <QSizeF>
 #include <QString>
 #include <QVector>
@@ -51,6 +51,7 @@ struct UndoAction {
         ObjectResize,
         ObjectTextEdit,
         ObjectRegionChange,     ///< A LinkObject's highlight region was re-ranged by Adjust
+        LinkChange,             ///< What is attached to one or more LinkObjects, or text of a note
         OcrLockChange,
         OcrConvertToTextBox,    ///< One OCR block replaced by an editable text box
 
@@ -58,7 +59,8 @@ struct UndoAction {
         PageDelete,             ///< One or more whole pages removed; undo restores them
 
         // ===== Page-structure types (Plan B) =====
-        PageInsert              ///< One or more whole pages inserted (import); undo removes them
+        PageInsert,             ///< One or more whole pages inserted; undo removes them
+        PageMove                ///< Pages got another place in the order
     };
 
     /**
@@ -78,10 +80,17 @@ struct UndoAction {
         case OcrConvertToTextBox:
         case PageDelete:
         case PageInsert:
+        case PageMove:
             return true;
         default:
             return false;
         }
+    }
+
+    /// Whether the text that is recognized may be another one after it.
+    static bool affectsInk(Type type) {
+        return type == AddStroke || type == RemoveStroke || type == RemoveMultiple
+            || type == TransformSelection || type == ErasePartial;
     }
 
     Type type = AddStroke;
@@ -98,6 +107,7 @@ struct UndoAction {
     struct DeletedPageSnapshot {
         int index = -1;         ///< Notebook page index the page occupied
         QJsonObject pageJson;   ///< Page::toJson() snapshot
+        QString previousUuid;   ///< Page before it, empty if it was the first
     };
 
     // Page-structure payload (grouped: a batch delete/import pushes one action).
@@ -106,6 +116,15 @@ struct UndoAction {
     QVector<DeletedPageSnapshot> deletedPages;
     int focusPageIndex = 0;     ///< Page to focus after undo/redo of a PageDelete
 
+    /// PageMove: which page it came after, before and now. Empty: it was the first.
+    /// In the order they have on that side, so that one can follow the other.
+    struct MovedPage {
+        QString uuid;
+        QString after;
+    };
+    QVector<MovedPage> movedFrom;
+    QVector<MovedPage> movedTo;
+
     /**
      * @brief A stroke segment residing in a single container (page or tile).
      *
@@ -113,12 +132,14 @@ struct UndoAction {
      */
     struct StrokeSegment {
         int pageIndex = -1;
+        QString pageUuid;  ///< Which page that is, see DocumentSession::push()
         Document::TileCoord tileCoord = {0, 0};
         VectorStroke stroke;
         /// Layer this stroke lives in. -1 means "use the action's layerIndex".
         /// Needed once one action can span several containers (an eraser drag
         /// across pages), each with its own active layer.
         int layerIndex = -1;
+        QString layerId;  ///< Which layer that is, see DocumentSession::push()
         /// Draw-order slot in the layer, or -1 to append on top. ErasePartial
         /// records it so undo/redo put fragments back where they were instead
         /// of lifting them above everything drawn later.
@@ -137,6 +158,27 @@ struct UndoAction {
     // preserving each stroke's existing alpha (so marker / highlighter
     // opacity is kept).
     QColor recolorNewColor;
+    /// For see-through strokes, which have the same colour on every paper (DarkPaper.h)
+    QColor recolorNewMarker;
+    /// The colour of a stroke on the wanted side, if it has @p current now and had
+    /// @p old before.
+    QColor recolored(const QColor& current, const QColor& old, bool back) const {
+        if (back) return old;
+        QColor color = current.alpha() < 255 ? recolorNewMarker : recolorNewColor;
+        color.setAlpha(current.alpha());
+        return color;
+    }
+
+    /// Pages of a paged document that it changes.
+    QSet<int> pages() const {
+        QSet<int> result;
+        for (const auto* list : {&segments, &removedSegments, &addedSegments})
+            for (const StrokeSegment& segment : *list) result.insert(segment.pageIndex);
+        for (const ChangedLink& link : links) result.insert(link.pageIndex);
+        result << objectPageIndex << objectOldPageIndex << objectNewPageIndex;
+        result.remove(-1);
+        return result;
+    }
 
     // ===== Object fields =====
     int objectPageIndex = -1;                      ///< Container page (paged mode)
@@ -150,6 +192,9 @@ struct UndoAction {
     QPointF objectNewPosition;
     int objectOldPageIndex = -1;                   ///< Cross-page move: source page
     int objectNewPageIndex = -1;                   ///< Cross-page move: destination page
+    QString objectPageUuid;                        ///< Which pages these are, see DocumentSession::push()
+    QString objectOldPageUuid;
+    QString objectNewPageUuid;
     Document::TileCoord objectOldTile = {0, 0};    ///< Cross-tile move: source tile
     Document::TileCoord objectNewTile = {0, 0};    ///< Cross-tile move: destination tile
     int objectOldAffinity = -1;
@@ -176,6 +221,25 @@ struct UndoAction {
     /// Adjust session, which only moves geometry.
     QColor objectOldIconColor;
     QColor objectNewIconColor;
+
+    /// LinkChange: all of a LinkObject, before and after. Several if both ends of a link are.
+    struct ChangedLink {
+        int pageIndex = -1;
+        QString pageUuid;  ///< Which page that is, see DocumentSession::push()
+        Document::TileCoord tileCoord = {0, 0};
+        QString id;
+        QJsonObject before;
+        QJsonObject after;
+    };
+    QVector<ChangedLink> links;
+    /// Files of notes that come or go with it, or are changed: LinkChange, ObjectDelete.
+    /// Null: there is none on that side.
+    struct ChangedNote {
+        QString id;
+        QByteArray before;
+        QByteArray after;
+    };
+    QVector<ChangedNote> notes;
 
     // OcrLockChange fields
     QVector<QString> ocrLockObjectIds;

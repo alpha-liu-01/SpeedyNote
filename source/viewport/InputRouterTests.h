@@ -11,7 +11,10 @@
 // synthesised mouse, touch filtering, native pinch, the eraser latch).
 // ============================================================================
 
+#include "TestCanvas.h"
 #include "InputRouter.h"
+#include "InputSystem.h"
+#include "../app/Settings.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
 #include "tools/PenController.h"
@@ -45,9 +48,11 @@ public:
             {"middle button pans regardless of tool", testMiddleButtonPan},
             {"synthesised mouse never reaches the tool", testSynthesizedMouseRejected},
             {"mouse is ignored while the stylus is down", testStylusOwnsSequence},
+            {"the click Windows makes of a pen tap is no dot", testClickOfPenTap},
             {"hardware eraser latch and effective tool", testEraserLatch},
             {"stylus hover tracks the eraser cursor only", testTabletHover},
             {"the cursor is hidden while the pen is down", testPenCursor},
+            {"no gestures while the pen is near, if the user wants that", testPenNearby},
             {"touch: touchpad, cooldown, child latch", testTouchFiltering},
             {"native pinch: delta and ratio forms", testNativePinch},
             {"a flicked page coasts to a stop", testFlick},
@@ -89,7 +94,7 @@ private:
     /// A shown 800x600 viewport on a five-page paged document at zoom 1, pan 0.
     struct Fixture {
         std::unique_ptr<Document> doc;
-        std::unique_ptr<DocumentViewport> view;
+        TestCanvas::Owned view;
 
         Fixture()
         {
@@ -97,10 +102,10 @@ private:
             while (doc->pageCount() < 5) {
                 doc->addPage();
             }
-            view = std::make_unique<DocumentViewport>();
-            view->resize(800, 600);
+            view = TestCanvas::createOwned();
+            TestCanvas::of(view)->resize(800, 600);
             view->setDocument(doc.get());
-            view->show();
+            TestCanvas::of(view)->show();
             view->setZoomLevel(1.0);
             view->setPanOffset(QPointF(0, 0));
         }
@@ -123,9 +128,9 @@ private:
                       QPoint pixelDelta = QPoint())
     {
         const QPointF pos(400, 300);
-        QWheelEvent ev(pos, view.mapToGlobal(pos.toPoint()), pixelDelta, angleDelta,
+        QWheelEvent ev(pos, TestCanvas::of(view).mapToGlobal(pos.toPoint()), pixelDelta, angleDelta,
                        Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
-        QApplication::sendEvent(&view, &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
 
     static bool key(DocumentViewport& view, QEvent::Type type, int keyCode,
@@ -139,9 +144,9 @@ private:
     static void mouse(DocumentViewport& view, QEvent::Type type, QPointF pos,
                       Qt::MouseButton button, Qt::MouseButtons buttons)
     {
-        QMouseEvent ev(type, pos, view.mapToGlobal(pos.toPoint()), button, buttons,
+        QMouseEvent ev(type, pos, TestCanvas::of(view).mapToGlobal(pos.toPoint()), button, buttons,
                        Qt::NoModifier);
-        QApplication::sendEvent(&view, &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
 
     // ----- Wheel -----
@@ -166,7 +171,8 @@ private:
                   .arg(p2.y()).arg(f.view->panOffset().y()));
 
         // No document: the router leaves the event for the parent.
-        DocumentViewport empty;
+        TestCanvas emptyWidget;
+        DocumentViewport& empty = emptyWidget.viewport();
         const QPointF pos(10, 10);
         QWheelEvent ev(pos, pos, QPoint(), QPoint(0, -120), Qt::NoButton,
                        Qt::NoModifier, Qt::NoScrollPhase, false);
@@ -241,7 +247,7 @@ private:
         wheel(*f.view, QPoint(0, -120));
         check(f.view->isPanGestureActive(), "backtick pan started again");
         QFocusEvent focusOut(QEvent::FocusOut);
-        f.view->focusOutEvent(&focusOut);
+        f.view->hostEvent(&focusOut);
         check(!f.view->isGestureActive(), "focus loss ends the pan");
         check(!f.router().m_backtickHeld, "focus loss forgets the held backtick");
         return true;
@@ -275,7 +281,7 @@ private:
         Fixture f;
         f.view->setCurrentTool(ToolType::Pen);
         const QPointF pos = f.pageCentre();
-        const QPointF global = f.view->mapToGlobal(pos.toPoint());
+        const QPointF global = TestCanvas::of(f.view)->mapToGlobal(pos.toPoint());
         for (Qt::MouseEventSource source : {Qt::MouseEventSynthesizedBySystem,
                                             Qt::MouseEventSynthesizedByQt}) {
             QMouseEvent press(QEvent::MouseButtonPress, pos, pos, global, Qt::LeftButton,
@@ -333,6 +339,39 @@ private:
         return true;
     }
 
+    static bool testClickOfPenTap()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        f.view->setCurrentTool(ToolType::Pen);
+        const QPointF at = f.pageCentre();
+        const auto strokes = [&]() { return f.doc->page(0)->activeLayer()->strokeCount(); };
+        const auto click = [&](const QPointF& pos) {
+            mouse(*f.view, QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton);
+            mouse(*f.view, QEvent::MouseMove, pos + QPointF(1, 0), Qt::NoButton, Qt::LeftButton);
+            mouse(*f.view, QEvent::MouseButtonRelease, pos, Qt::LeftButton, Qt::NoButton);
+        };
+        const auto write = [&]() {
+            tablet(*f.view, QEvent::TabletPress, at);
+            tablet(*f.view, QEvent::TabletMove, at + QPointF(30, 5));
+            tablet(*f.view, QEvent::TabletRelease, at + QPointF(30, 5));
+        };
+        write();
+        check(strokes() == 1, "a short stroke");
+        click(at + QPointF(1, 1));
+        check(strokes() == 1 && !f.router().pointerActive(), "a click where it began: no dot");
+        click(at + QPointF(30, 6));
+        check(strokes() == 1, "a click where it ended: no dot");
+        click(at + QPointF(0, 60));
+        check(strokes() == 2, "a click elsewhere draws");
+        write();
+        QTest::qWait(800);
+        click(at);
+        check(strokes() == 4, QStringLiteral("a click later draws (%1)").arg(strokes()));
+#endif
+        return true;
+    }
+
     // ----- Eraser -----
 
     static bool testEraserLatch()
@@ -384,9 +423,9 @@ private:
         Fixture f;
         const QPointingDevice* pen = QPointingDevice::primaryPointingDevice();
         auto hover = [&](QPointF pos) {
-            QTabletEvent ev(QEvent::TabletMove, pen, pos, f.view->mapToGlobal(pos.toPoint()),
+            QTabletEvent ev(QEvent::TabletMove, pen, pos, TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()),
                             0.0, 0, 0, 0.0, 0.0, 0, Qt::NoModifier, Qt::NoButton, Qt::NoButton);
-            QApplication::sendEvent(f.view.get(), &ev);
+            QApplication::sendEvent(TestCanvas::of(f.view.get()), &ev);
         };
 
         f.view->setCurrentTool(ToolType::Pen);
@@ -402,6 +441,62 @@ private:
               QStringLiteral("eraser hover tracks the cursor: %1")
                   .arg(str(f.router().lastPointerPos())));
         check(!f.router().pointerActive(), "hover starts no sequence");
+
+        // Android says itself that the pen is turned around.
+        f.view->setCurrentTool(ToolType::Pen);
+        InputSystem::Answers answers;
+        answers.penIsEraser = true;
+        InputSystem::answerWith(&answers);
+        hover(QPointF(230, 240));
+        InputSystem::answerWith(nullptr);
+        check(f.router().lastPointerPos() == QPointF(230, 240), "the eraser end shows its cursor with the pen tool");
+#endif
+        return true;
+    }
+
+    static bool testPenNearby()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        Fixture f;
+        f.view->setTouchGestureMode(TouchGestureMode::Full);
+        InputSystem::Answers answers;
+        answers.nowNs = InputSystem::nowNs() + 1000000000;  // whatever the window waits for is over
+        InputSystem::answerWith(&answers);
+        const auto pen = [](QEvent::Type type) {
+            QEvent event(type);
+            QApplication::sendEvent(qApp, &event);
+        };
+        // A finger drags the page up by 100 px. How far does it go?
+        const auto drag = [&] {
+            const qreal before = f.view->panOffset().y();
+            for (int i = 0; i <= 11; ++i) {
+                TouchFrame frame;
+                frame.kind = i == 0 ? TouchFrame::Begin : i == 11 ? TouchFrame::End : TouchFrame::Update;
+                answers.nowNs += i == 11 ? 1000000000 : 100000000;  // it waits, or the page coasts on
+                frame.stamp = answers.nowNs / 1000000;
+                frame.points.append({1, i == 0    ? TouchFrame::Pressed
+                                        : i == 11 ? TouchFrame::Released
+                                                  : TouchFrame::Updated,
+                                     QPointF(400, 400 - 10 * qMin(i, 10)), 1.0});
+                f.router().touch(frame);
+            }
+            return f.view->panOffset().y() - before;
+        };
+
+        const bool was = Settings::get(Option::palmRejection);
+        Settings::set(Option::palmRejection, false);
+        pen(QEvent::TabletEnterProximity);
+        const qreal free = drag();
+        check(near(free, 100, 1e-3), QStringLiteral("without the setting the pen changes nothing: %1").arg(free));
+        Settings::set(Option::palmRejection, true);
+        check(near(drag(), 0), "with it the page stays");
+        pen(QEvent::TabletLeaveProximity);
+        answers.nowNs += qint64(Settings::get(Option::palmRejectionDelayMs) / 2) * 1000000;
+        check(near(drag(), 0), "also shortly after the pen has gone");
+        answers.nowNs += qint64(Settings::get(Option::palmRejectionDelayMs)) * 1000000;
+        check(near(drag(), 100, 1e-3), "and then it moves again");
+        Settings::set(Option::palmRejection, was);
+        InputSystem::answerWith(nullptr);
 #endif
         return true;
     }
@@ -415,9 +510,9 @@ private:
         };
         auto hover = [](DocumentViewport& view, QPointF pos) {
             QTabletEvent ev(QEvent::TabletMove, QPointingDevice::primaryPointingDevice(), pos,
-                            view.mapToGlobal(pos.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
+                            TestCanvas::of(view).mapToGlobal(pos.toPoint()), 0.0, 0, 0, 0.0, 0.0, 0,
                             Qt::NoModifier, Qt::NoButton, Qt::NoButton);
-            QApplication::sendEvent(&view, &ev);
+            QApplication::sendEvent(TestCanvas::of(&view), &ev);
         };
         check(!QGuiApplication::overrideCursor(), "no override to begin with");
         {
@@ -425,12 +520,6 @@ private:
             f.view->setCurrentTool(ToolType::Pen);
             const QPointF at = f.pageCentre();
 
-            f.router().m_hidesPenCursor = false;
-            tablet(*f.view, QEvent::TabletPress, at);
-            check(!hidden(), "elsewhere than on Wayland the cursor is left alone");
-            tablet(*f.view, QEvent::TabletRelease, at);
-
-            f.router().m_hidesPenCursor = true;
             hover(*f.view, at);
             check(!hidden(), "a hovering pen keeps its cursor");
             tablet(*f.view, QEvent::TabletPress, at);
@@ -478,7 +567,7 @@ private:
             QEventPoint::State state = type == QEvent::TouchBegin ? QEventPoint::Pressed
                                      : type == QEvent::TouchEnd   ? QEventPoint::Released
                                                                   : QEventPoint::Updated;
-            QEventPoint point(1, state, pos, f.view->mapToGlobal(pos.toPoint()));
+            QEventPoint point(1, state, pos, TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()));
             QTouchEvent ev(type, dev, Qt::NoModifier, {point});
             return r.gestureEvent(&ev);
         };
@@ -496,7 +585,7 @@ private:
         // A sequence that begins on a child stays with the child to its end.
         // Delivered through the window-system path (QTest): QEventPoint's
         // local position is only filled in there, not by sendEvent().
-        QWidget child(f.view.get());
+        QWidget child(TestCanvas::of(f.view));
         child.setGeometry(20, 20, 60, 40);
         child.show();
         // Registered with the window system; the caller deletes it (Qt docs).
@@ -505,11 +594,11 @@ private:
         auto deliver = [&](QEvent::Type type, QPointF pos) {
             const QPoint p = pos.toPoint();
             if (type == QEvent::TouchBegin) {
-                QTest::touchEvent(f.view.get(), finger).press(0, p, f.view.get());
+                QTest::touchEvent(TestCanvas::of(f.view), finger).press(0, p, TestCanvas::of(f.view));
             } else if (type == QEvent::TouchEnd) {
-                QTest::touchEvent(f.view.get(), finger).release(0, p, f.view.get());
+                QTest::touchEvent(TestCanvas::of(f.view), finger).release(0, p, TestCanvas::of(f.view));
             } else {
-                QTest::touchEvent(f.view.get(), finger).move(0, p, f.view.get());
+                QTest::touchEvent(TestCanvas::of(f.view), finger).move(0, p, TestCanvas::of(f.view));
             }
         };
         deliver(QEvent::TouchBegin, QPointF(40, 40));
@@ -534,7 +623,7 @@ private:
         // Hidden mid-sequence: the end never arrives.
         deliver(QEvent::TouchBegin, QPointF(40, 40));
         check(r.m_touchSequenceOnChild, "latched again");
-        f.view->hide();
+        TestCanvas::of(f.view)->hide();
         check(!r.m_touchSequenceOnChild, "hiding the viewport clears the latch");
 #endif
         return true;
@@ -547,7 +636,7 @@ private:
         const QPointingDevice* dev = QPointingDevice::primaryPointingDevice();
         auto gesture = [&](Qt::NativeGestureType type, qreal value) {
             const QPointF pos(400, 300);
-            QNativeGestureEvent ev(type, dev, 2, pos, pos, f.view->mapToGlobal(pos.toPoint()),
+            QNativeGestureEvent ev(type, dev, 2, pos, pos, TestCanvas::of(f.view)->mapToGlobal(pos.toPoint()),
                                    value, QPointF());
             return f.router().gestureEvent(&ev);
         };
@@ -583,15 +672,15 @@ private:
         {
             view.setTouchGestureMode(TouchGestureMode::Full);
             // A new document is fitted to the view once the window has its size
-            QTest::qWaitForWindowExposed(&view);
+            QTest::qWaitForWindowExposed(TestCanvas::of(&view));
             QTest::qWait(150);
             f.router().m_touchCooldownActive = false;
             view.setZoomLevel(1.0);
             view.setPanOffset(QPointF());
         }
-        void down(QPoint p) { QTest::touchEvent(&view, device.get()).press(0, p, &view); at = p; }
-        void move(QPoint p) { QTest::touchEvent(&view, device.get()).move(0, p, &view); at = p; }
-        void up() { QTest::touchEvent(&view, device.get()).release(0, at, &view); }
+        void down(QPoint p) { QTest::touchEvent(TestCanvas::of(&view), device.get()).press(0, p, TestCanvas::of(&view)); at = p; }
+        void move(QPoint p) { QTest::touchEvent(TestCanvas::of(&view), device.get()).move(0, p, TestCanvas::of(&view)); at = p; }
+        void up() { QTest::touchEvent(TestCanvas::of(&view), device.get()).release(0, at, TestCanvas::of(&view)); }
         /// Up by 160 pixels in some 80 ms.
         void flick()
         {
@@ -608,10 +697,10 @@ private:
     {
         const bool down = type != QEvent::TabletRelease;
         QTabletEvent ev(type, QPointingDevice::primaryPointingDevice(), pos,
-                        view.mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0, 0.0, 0,
+                        TestCanvas::of(view).mapToGlobal(pos.toPoint()), down ? 0.7 : 0.0, 0, 0, 0.0, 0.0, 0,
                         Qt::NoModifier, type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton,
                         down ? Qt::LeftButton : Qt::NoButton);
-        QApplication::sendEvent(&view, &ev);
+        QApplication::sendEvent(TestCanvas::of(&view), &ev);
     }
     static QPointF shownPan(const DocumentViewport& view)
     {
@@ -660,7 +749,7 @@ private:
               QStringLiteral("for %1 ms").arg(t.elapsed()));
         check(moves > 10, QStringLiteral("in %1 steps").arg(moves));
         // Qt doesn't hold a widget back that asks for a repaint in each one
-        const qreal refreshes = t.elapsed() * f.view->screen()->refreshRate() / 1000.0;
+        const qreal refreshes = t.elapsed() * TestCanvas::of(f.view)->screen()->refreshRate() / 1000.0;
         check(paints.count < 1.1 * refreshes + 4,
               QStringLiteral("%1 paints in %2 refreshes").arg(paints.count).arg(refreshes));
         const QPointF rest = f.view->panOffset();

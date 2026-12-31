@@ -79,6 +79,28 @@
 
 
   <releases type="embedded">
+    <release version="2.0.0~alpha2" date="2026-12-26" type="development">
+      <description>
+        <p>The second test version of SpeedyNote 2.0. It is about keeping your notes safe. Notebooks changed with it can't be opened by SpeedyNote 1.x or 2.0.0-alpha1 afterwards. The first change keeps a copy that they can open.</p>
+        <p>New Features:</p>
+        <ul>
+          <li>Notes are saved automatically while you write, and new notebooks are kept even without a name.</li>
+          <li>Earlier versions of pages and notebooks can be brought back under History.</li>
+          <li>Edgeless notebooks can be exported as PDF, as one page or as an overview with sheets.</li>
+          <li>On an edgeless canvas, long lines are one line for the eraser and the lasso.</li>
+        </ul>
+        <p>Bug Fixes and Improvements:</p>
+        <ul>
+          <li>A crash while saving no longer damages the notebook.</li>
+          <li>Text boxes and all other objects are part of the exported PDF.</li>
+          <li>Exported PDFs no longer look empty in other programs on systems in German, French and other languages.</li>
+          <li>Large notebooks close and save faster.</li>
+          <li>Strokes have round ends and clean corners, and translucent ink is even.</li>
+          <li>Changes to the layers of a page, and to the background of all pages, are always saved.</li>
+          <li>Undo works after pages were moved, inserted or deleted.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.0.0~alpha1" date="2026-12-24" type="development">
       <description>
         <p>The first test version of SpeedyNote 2.0. Please back up your notebooks before trying it. Notebooks saved with it still open in 1.6.3.</p>

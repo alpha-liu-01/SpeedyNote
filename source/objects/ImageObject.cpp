@@ -5,6 +5,8 @@
 // ============================================================================
 
 #include "ImageObject.h"
+#include "../core/BundleAssets.h"
+#include "../core/UnknownFields.h"
 #include <QFileInfo>
 #include <QDir>
 #include <QCryptographicHash>
@@ -221,6 +223,11 @@ QJsonObject ImageObject::toJsonImpl(bool includeRecoveryData) const
     // Start with base class serialization
     QJsonObject obj = InsertedObject::toJson();
     
+    if (!cachedPixmap.isNull()) {
+        obj.remove(QStringLiteral("embeddedImageData"));  // of a picture it no longer has
+        obj.remove(QStringLiteral("embeddedImageFormat"));
+    }
+    
     // Add image-specific properties
     obj["imagePath"] = imagePath;
     obj["imageHash"] = imageHash;
@@ -252,6 +259,20 @@ QJsonObject ImageObject::toJsonImpl(bool includeRecoveryData) const
     return obj;
 }
 
+QStringList ImageObject::ownAssets() const
+{
+    const QString file = BundleAssets::image(imagePath);
+    return file.isEmpty() ? QStringList() : QStringList{file};
+}
+
+bool ImageObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "imagePath", "imageHash", "maintainAspectRatio", "originalAspectRatio",
+        "embeddedImageData", "embeddedImageFormat"};
+    return UnknownFields::contains(kFields, name) || InsertedObject::knowsField(name);
+}
+
 void ImageObject::loadFromJson(const QJsonObject& obj)
 {
     // Load base class properties
@@ -279,6 +300,10 @@ void ImageObject::loadFromJson(const QJsonObject& obj)
             if (size.isEmpty() && !cachedPixmap.isNull()) {
                 size = cachedPixmap.size();
             }
+        } else {
+            // Maybe a format that only a newer version can read
+            keepField(QStringLiteral("embeddedImageData"), obj["embeddedImageData"]);
+            keepField(QStringLiteral("embeddedImageFormat"), obj["embeddedImageFormat"]);
         }
     }
     // Note: If no embedded data, caller should call loadImage() with the appropriate base path

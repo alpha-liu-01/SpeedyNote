@@ -4,12 +4,15 @@
 
 #include "ViewportBenchmark.h"
 
+#include "BenchStage.h"
 #include "ScreenWatch.h"
 #include "SyntheticInk.h"
 
+#include "../viewport/TestCanvas.h"
+#include "../app/Settings.h"
+#include "../core/Annotations.h"
 #include "../core/Document.h"
 #include "../core/DocumentViewport.h"
-#include "../ui/widgets/ViewportScrollBar.h"
 #include "../viewport/CanvasSurface.h"
 #include "../core/Page.h"
 #include "../core/PageBackground.h"
@@ -39,11 +42,13 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QPointingDevice>
 #include <QtGui/qtestsupport_gui.h>
 #include <QRandomGenerator>
 #include <QScreen>
 #include <QSysInfo>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
@@ -128,8 +133,8 @@ void pump(int ms)
 /// the reply arrives.
 void showSized(DocumentViewport& vp)
 {
-    vp.resize(vp.screen()->size());
-    vp.showFullScreen();
+    TestCanvas::of(vp).resize(TestCanvas::of(vp).screen()->size());
+    TestCanvas::of(vp).showFullScreen();
 }
 
 struct Phase {
@@ -173,8 +178,10 @@ public:
 
     ~Recorder() override
     {
-        m_viewport->setPerfFrameSink({});
-        m_viewport->stopBenchmark();
+        if (m_viewport) {  // it may be deleted first
+            m_viewport->setPerfFrameSink({});
+            m_viewport->stopBenchmark();
+        }
     }
 
     qint64 now() const { return m_clock.nsecsElapsed(); }
@@ -247,7 +254,7 @@ private:
         }
     }
 
-    DocumentViewport* m_viewport;
+    QPointer<DocumentViewport> m_viewport;
     QElapsedTimer m_clock;
     QTimer m_heartbeat;
     qint64 m_lastBeatNs = 0;
@@ -304,9 +311,9 @@ double waitReady(DocumentViewport& vp, int timeoutMs = kReadyTimeoutMs)
 void sendWheel(DocumentViewport& vp, int dy, Qt::ScrollPhase phase)
 {
     const QPointF pos = QRectF(vp.rect()).center();
-    QWheelEvent ev(pos, vp.mapToGlobal(pos), QPoint(0, dy), QPoint(0, dy), Qt::NoButton,
+    QWheelEvent ev(pos, TestCanvas::of(vp).mapToGlobal(pos), QPoint(0, dy), QPoint(0, dy), Qt::NoButton,
                    Qt::NoModifier, phase, false);
-    QCoreApplication::sendEvent(&vp, &ev);
+    QCoreApplication::sendEvent(TestCanvas::of(&vp), &ev);
 }
 
 /// The PDF text boxes of a notebook page (empty for image-only pages).
@@ -437,8 +444,9 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
 
     // Declared first so it outlives the viewport.
     std::unique_ptr<Document> doc;
-    DocumentViewport vp;
-    vp.setWindowTitle(QStringLiteral("SpeedyNote benchmark"));
+    TestCanvas vpWidget;
+    DocumentViewport& vp = vpWidget.viewport();
+    TestCanvas::of(vp).setWindowTitle(QStringLiteral("SpeedyNote benchmark"));
     Recorder rec(&vp);
 
     // ----- Open -----
@@ -452,7 +460,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
     showSized(vp);
     QElapsedTimer exposeTimer;
     exposeTimer.start();
-    while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
+    while (!(TestCanvas::of(vp).windowHandle() && TestCanvas::of(vp).windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
         pump(5);
     }
     rec.end(waitSettled(vp, rec));
@@ -475,7 +483,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
         rec.inputEnded();
         rec.end(waitSettled(vp, rec));
         pump(300);
-        vp.grab().save(dir.filePath(tag + QStringLiteral("_settled.png")));
+        TestCanvas::of(vp).grab().save(dir.filePath(tag + QStringLiteral("_settled.png")));
         pump(300);
 
         // Touchpad scroll.
@@ -524,14 +532,14 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
             sendWheel(vp, -4 * kScrollPx, Qt::ScrollUpdate);
             pump(kStepMs);
         }
-        vp.grab().save(dir.filePath(tag + QStringLiteral("_midscroll.png")));
+        TestCanvas::of(vp).grab().save(dir.filePath(tag + QStringLiteral("_midscroll.png")));
         sendWheel(vp, 0, Qt::ScrollEnd);
         waitReady(vp);
         pump(300);
     }
 
     // ----- Report -----
-    QScreen* screen = vp.screen();
+    QScreen* screen = TestCanvas::of(vp).screen();
     QJsonObject env;
     env["label"] = label;
     env["pdf"] = pdfInfo.fileName();
@@ -609,7 +617,7 @@ int run(const QString& pdfPath, const QString& outDir, const QString& label)
     }
     out << md << Qt::endl;
 
-    vp.hide();
+    TestCanvas::of(vp).hide();
     return 0;
 }
 
@@ -631,13 +639,14 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
         out << "bench: failed to open " << pdfPath << Qt::endl;
         return 3;
     }
-    DocumentViewport vp;
-    vp.setWindowTitle(QStringLiteral("SpeedyNote soak"));
+    TestCanvas vpWidget;
+    DocumentViewport& vp = vpWidget.viewport();
+    TestCanvas::of(vp).setWindowTitle(QStringLiteral("SpeedyNote soak"));
     vp.setDocument(doc.get());
     showSized(vp);
     QElapsedTimer exposeTimer;
     exposeTimer.start();
-    while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
+    while (!(TestCanvas::of(vp).windowHandle() && TestCanvas::of(vp).windowHandle()->isExposed()) && exposeTimer.elapsed() < 10000) {
         pump(5);
     }
     waitReady(vp);
@@ -888,7 +897,7 @@ int runSoak(const QString& pdfPath, const QString& outDir, const QString& label,
         summary.write(md.toUtf8());
     }
     out << md << Qt::endl;
-    vp.hide();
+    TestCanvas::of(vp).hide();
     return 0;
 }
 
@@ -949,14 +958,21 @@ VectorStroke scalingStroke(QPointF from, QPointF to)
     return stroke;
 }
 
-enum class Kind { Paged, Pdf, Edgeless };
+enum class Kind { Paged, Pdf, Imported, Edgeless, EdgelessWide };
+
+bool isEdgeless(Kind k)
+{
+    return k == Kind::Edgeless || k == Kind::EdgelessWide;
+}
 
 const char* kindName(Kind k)
 {
     switch (k) {
     case Kind::Paged: return "paged";
     case Kind::Pdf: return "pdf";
+    case Kind::Imported: return "imported";
     case Kind::Edgeless: return "edgeless";
+    case Kind::EdgelessWide: return "edgeless-wide";
     }
     return "?";
 }
@@ -995,6 +1011,20 @@ QString buildScalingNotebook(const QString& root, Kind kind, int n)
             doc->page(i)->activeLayer()->addStroke(scalingStroke(QPointF(80, 120), QPointF(600, 150)));
             doc->markPageDirty(i);
         }
+    } else if (kind == Kind::Imported) {
+        // All pages but the first are those of a PDF notebook, copied into this one
+        const QString pdf = QDir(root).filePath(QStringLiteral("vector-%1.pdf").arg(n));
+        if (!QFileInfo::exists(pdf) && !writeVectorPdf(pdf, n)) {
+            return QString();
+        }
+        const std::unique_ptr<Document> source = Document::createForPdf(QStringLiteral("Source"), pdf);
+        doc = Document::createNew(QStringLiteral("Scaling"));
+        QStringList pages;
+        for (int i = 0; i < source->pageCount(); ++i) {
+            pages.append(source->pageUuidAt(i));
+        }
+        doc->importPagesFrom(source.get(), pages, 1);
+        return doc->saveBundle(bundle, /*finalize=*/true) ? bundle : QString();
     } else {
         doc = Document::createNew(QStringLiteral("Scaling"), Document::Mode::Edgeless);
         // One row of tiles: every tile's neighbourhood looks the same at every
@@ -1003,6 +1033,17 @@ QString buildScalingNotebook(const QString& root, Kind kind, int n)
         for (int i = 0; i < n; ++i) {
             Page* tile = doc->getOrCreateTile(i, 0);
             tile->activeLayer()->addStroke(scalingStroke(QPointF(100, 300), QPointF(900, 360)));
+        }
+        if (kind == Kind::EdgelessWide) {
+            // Seen in every step, and must not make other tiles be looked at
+            auto wide = std::make_unique<ImageObject>();
+            QPixmap picture(200, 2);
+            picture.fill(QColor(200, 220, 240));
+            wide->setPixmap(picture);
+            wide->position = QPointF(500, 500);
+            wide->size = QSizeF(20000, 200);
+            doc->getTile(0, 0)->addObject(std::move(wide));
+            doc->markTileDirty({0, 0});
         }
     }
     if (!doc->saveBundle(bundle)) {
@@ -1040,9 +1081,13 @@ const OpSpec kOps[] = {
     {"open_document", "S1"},      // manifest parse: O(N) small allowed (Q0.2)
     {"first_frame", "R1"},
     {"pdf_final", "info"},        // + PDF engine open on the tile worker (O(N) page map)
-    {"link_markers", "N1"},       // what the scroll bar builds on open
+    {"index_ready", "info"},      // in the background: until it is known what is on which page
+    {"link_markers", "N1"},       // what the scroll bar asks for then
+    {"source_bands", "N1"},       // and where the pages of which PDF are
     {"scroll_paint_p95", "R1"},
     {"navigate_far", "R1"},
+    {"turn_paint_p95", "R1"},     // paged: five pages on, one after the other
+    {"change_layout", "R1"},      // and then another way to arrange the pages
     {"draw_stroke", "R1"},
     {"zoom_to_floor", "R1"},      // edgeless: as far out as it goes, until all is loaded
     {"floor_paint_p95", "R1"},    // and a pan there
@@ -1050,8 +1095,10 @@ const OpSpec kOps[] = {
     {"insert_page", "N1"},
     {"move_page", "N1"},
     {"delete_page", "N1"},
+    {"outline_targets", "N1"},    // where 500 entries of an outline lead, after a page was added
     {"save_after_structure", "S1"},
-    {"close_checks", "N1"},       // needsMaterialization + cleanupOrphanedAssets
+    {"close_checks", "N1"},       // needsMaterialization + cleanUpInBackground
+    {"close_background", "info"}, // the rest of it
     {"gpu_memory_kb", "R1"},      // the most after any of the steps; 0 on the CPU
 };
 
@@ -1070,11 +1117,23 @@ int runScaling(const QString& outDir, const QString& label)
     for (const QString& part : env.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
         sizes.append(part.trimmed().toInt());
     }
+    // Empty: all. Several processes with one each are done sooner.
+    const QStringList only =
+        qEnvironmentVariable("SPEEDYNOTE_SCALING_KINDS").split(QLatin1Char(','), Qt::SkipEmptyParts);
+    QVector<Kind> kinds;
+    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Imported, Kind::Edgeless, Kind::EdgelessWide}) {
+        if (only.isEmpty() || only.contains(QLatin1String(kindName(kind)))) {
+            kinds.append(kind);
+        }
+    }
+    // Such as "sideways" or "single two cover right" (PageLayout, and right to left)
+    const QString arranged = qEnvironmentVariable("SPEEDYNOTE_SCALING_LAYOUT", QStringLiteral("down"));
+    const PageLayout layout = PageLayout::fromString(arranged);
     constexpr int kReps = 3;
 
     // results[kind][op][n] = median ms
     QJsonObject results;
-    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {
+    for (Kind kind : std::as_const(kinds)) {
         QJsonObject perKind;
         for (int n : sizes) {
             QElapsedTimer build;
@@ -1097,11 +1156,13 @@ int runScaling(const QString& outDir, const QString& label)
                     out << "scaling: could not open " << bundle << Qt::endl;
                     return 3;
                 }
-                const bool edgeless = kind == Kind::Edgeless;
+                const bool edgeless = isEdgeless(kind);
+                doc->pageLayout = layout;
+                doc->rightToLeft = arranged.contains(QLatin1String("right"));
 
-                auto vp = std::make_unique<DocumentViewport>();
+                auto vp = TestCanvas::createOwned();
                 Recorder rec(vp.get());
-                vp->resize(1200, 800);
+                TestCanvas::of(vp)->resize(1200, 800);
                 // From binding the document: the first painted frame (viewport
                 // work), then until the visible PDF is final. The latter includes
                 // the PDF engine opening the file on its worker, which for MuPDF
@@ -1109,7 +1170,7 @@ int runScaling(const QString& outDir, const QString& label)
                 rec.begin(QStringLiteral("first_frame"), 0.0);
                 t.restart();
                 vp->setDocument(doc.get());
-                vp->show();
+                TestCanvas::of(vp)->show();
                 while (rec.framesSinceSettleStart() == 0 && t.elapsed() < 10000) {
                     pump(1);
                 }
@@ -1117,16 +1178,24 @@ int runScaling(const QString& outDir, const QString& label)
                 while (!vp->benchmarkPdfVisibleReady() && t.elapsed() < 10000) {
                     pump(1);
                 }
-                if (kind == Kind::Pdf) {
+                if (kind == Kind::Pdf || kind == Kind::Imported) {
                     samples["pdf_final"].append(t.nsecsElapsed() / 1e6);
                 }
                 rec.end(-1);
 
+                while (!doc->isIndexReady() && t.elapsed() < 10000) {
+                    pump(1);
+                }
+                samples["index_ready"].append(t.nsecsElapsed() / 1e6);
                 if (!edgeless) {
                     t.restart();
                     const QVector<Document::PageLinkMarker> markers = doc->pageLinkMarkers();
                     Q_UNUSED(markers)
                     samples["link_markers"].append(t.nsecsElapsed() / 1e6);
+                    t.restart();
+                    const QVector<Document::SourceRun> runs = doc->sourceRuns();
+                    Q_UNUSED(runs)
+                    samples["source_bands"].append(t.nsecsElapsed() / 1e6);
                 }
 
                 // Scroll / pan in the middle of the document.
@@ -1164,10 +1233,34 @@ int runScaling(const QString& outDir, const QString& label)
                 } else {
                     vp->setPanOffset(QPointF(6 * 1024.0, 0.0));  // tile (6,0): same jump at every N
                 }
-                vp->repaint();
+                TestCanvas::of(vp)->repaint();
                 waitReady(*vp);
                 samples["navigate_far"].append(t.nsecsElapsed() / 1e6);
                 noteGpuBytes();
+                if (!edgeless) {
+                    vp->scrollToPage(doc->pageCount() / 2);
+                    waitReady(*vp);
+                    pump(300);
+                    rec.begin(QStringLiteral("turn"), 1.0);
+                    for (int i = 0; i < 5; ++i) {
+                        vp->turnPage(i < 3 ? 1 : -1);
+                        pump(320);  // longer than a page slides
+                    }
+                    rec.inputEnded();
+                    rec.end(waitSettled(*vp, rec));
+                    samples["turn_paint_p95"].append(
+                        phaseJson(rec.phases().last())["paint_p95_ms"].toDouble());
+                    t.restart();
+                    PageLayout other = layout;
+                    other.across = layout.across == PageLayout::Across::One ? PageLayout::Across::Two
+                                                                            : PageLayout::Across::One;
+                    vp->setPageLayout(other);
+                    TestCanvas::of(vp)->repaint();
+                    samples["change_layout"].append(t.nsecsElapsed() / 1e6);
+                    vp->setPageLayout(layout);
+                    vp->scrollToPage(doc->pageCount() - 1);
+                    waitReady(*vp);
+                }
 
                 // Draw one stroke where the viewport is.
                 vp->setCurrentTool(ToolType::Pen);
@@ -1179,7 +1272,7 @@ int runScaling(const QString& outDir, const QString& label)
                     vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Move, a + (b - a) * (i / 20.0)));
                 }
                 vp->benchmarkPointer(scalingPointer(*vp, PointerEvent::Release, b));
-                vp->repaint();
+                TestCanvas::of(vp)->repaint();
                 samples["draw_stroke"].append(t.nsecsElapsed() / 1e6);
 
                 if (edgeless) {
@@ -1187,7 +1280,7 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     vp->setZoomLevel(0.01);
                     vp->setPanOffset(QPointF(2.2 * 1024.0, -1024.0));
-                    vp->repaint();
+                    TestCanvas::of(vp)->repaint();
                     while (vp->benchmarkPending() > 0 && t.elapsed() < 10000) {
                         pump(1);
                     }
@@ -1212,11 +1305,22 @@ int runScaling(const QString& outDir, const QString& label)
 
                 if (!edgeless) {
                     const int mid = doc->pageCount() / 2;
+                    doc->notebookPageIndexForPdfPage(0);  // as the outline panel did on opening
                     t.restart();
                     doc->insertPage(mid);
                     vp->notifyDocumentStructureChanged(mid);
-                    vp->repaint();
+                    TestCanvas::of(vp)->repaint();
                     samples["insert_page"].append(t.nsecsElapsed() / 1e6);
+                    if (kind != Kind::Paged) {
+                        QString source;
+                        int page = -1;
+                        doc->pdfBindingWithoutLoading(1, source, page);
+                        t.restart();
+                        for (int i = 0; i < 500; ++i) {
+                            doc->notebookPageIndexForSourcePage(source, i * n / 500);
+                        }
+                        samples["outline_targets"].append(t.nsecsElapsed() / 1e6);
+                    }
                     t.restart();
                     doc->saveBundle(bundle);
                     samples["save_after_structure"].append(t.nsecsElapsed() / 1e6);
@@ -1224,7 +1328,7 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     doc->movePage(mid, mid + 1);
                     vp->notifyDocumentStructureChanged(mid);
-                    vp->repaint();
+                    TestCanvas::of(vp)->repaint();
                     samples["move_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();
                     doc->saveBundle(bundle);
@@ -1233,23 +1337,25 @@ int runScaling(const QString& outDir, const QString& label)
                     t.restart();
                     doc->removePage(mid + 1);
                     vp->notifyDocumentStructureChanged(mid + 1);
-                    vp->repaint();
+                    TestCanvas::of(vp)->repaint();
                     samples["delete_page"].append(t.nsecsElapsed() / 1e6);
                     t.restart();
                     doc->saveBundle(bundle);
                     samples["save_after_structure"].append(t.nsecsElapsed() / 1e6);
                 }
 
-                // What closing a tab runs (MainWindow / DocumentManager).
+                // What closing a tab runs (the window / DocumentManager).
                 t.restart();
                 const bool materialize = doc->needsMaterialization();
                 Q_UNUSED(materialize)
-                doc->cleanupOrphanedAssets();
+                doc->cleanUpInBackground();
                 samples["close_checks"].append(t.nsecsElapsed() / 1e6);
+                IndexWork::finish();
+                samples["close_background"].append(t.nsecsElapsed() / 1e6);
                 noteGpuBytes();
                 samples["gpu_memory_kb"].append(gpuBytes / 1024.0);
 
-                vp->hide();
+                TestCanvas::of(vp)->hide();
                 vp.reset();
                 doc.reset();
                 pump(20);
@@ -1269,12 +1375,12 @@ int runScaling(const QString& outDir, const QString& label)
     const int nMax = sizes.isEmpty() ? 0 : *std::max_element(sizes.begin(), sizes.end());
     QString md;
     QTextStream s(&md);
-    s << "## " << label << ": page-count scaling (R1 Task 0.2)\n\n"
+    s << "## " << label << ": page-count scaling (R1 Task 0.2), " << arranged << "\n\n"
       << "Median of " << kReps << " runs, ms (memory: KB). Rule (Q0.2): an operation at N=" << nMax
       << " stays within 10% of N=" << nMin << " plus 2 ms or KB; open_document may grow (small"
       << " O(N) read allowed). Owner: R1 viewport, N1 document layer, S1 format.\n";
     QJsonObject verdicts;
-    for (Kind kind : {Kind::Paged, Kind::Pdf, Kind::Edgeless}) {
+    for (Kind kind : std::as_const(kinds)) {
         const QJsonObject perKind = results[QString::fromLatin1(kindName(kind))].toObject();
         s << "\n### " << kindName(kind) << "\n\n| Operation | Owner |";
         for (int n : sizes) s << " N=" << n << " |";
@@ -1305,6 +1411,7 @@ int runScaling(const QString& outDir, const QString& label)
     }
     QJsonObject root;
     root["label"] = label;
+    root["layout"] = arranged;
     root["sizes"] = QJsonArray::fromVariantList([&] { QVariantList l; for (int n : sizes) l << n; return l; }());
     root["results"] = results;
     root["verdicts"] = verdicts;
@@ -1497,10 +1604,40 @@ void addPanObjects(Page* page, int number)
     }
 }
 
+/// 200 text boxes: old ones with Markdown, or @p styled ones, each with a formula
+void addPanBoxes(Page* page, int number, bool styled)
+{
+    static const char* const formulas[] = {"x_n^2", "\\frac{1}{n}", "\\sqrt{a+b}", "\\sum_{k=1}^n k", "\\int_0^1 f", "\\alpha\\le\\beta"};
+    for (int i = 0; i < 200; ++i) {
+        auto box = std::make_unique<TextBoxObject>();
+        box->fontSize = 9;
+        box->textLayoutVersion = TextBoxObject::CURRENT_TEXT_LAYOUT_VERSION;
+        if (styled) {
+            TextPiece words, bold, formula;
+            words.text = QStringLiteral("No. %1 ").arg(number * 200 + i);
+            bold.text = QStringLiteral("words ");
+            bold.bold = true;
+            bold.color = QColor::fromHsv((i * 37) % 360, 200, 150);
+            formula.text = QLatin1String(formulas[(i + number) % 6]);
+            formula.formula = TextPiece::Formula::Line;
+            TextParagraph first, second;
+            first.pieces = {words, bold};
+            second.pieces = {formula};
+            box->setStyled(StyledText({first, second}));
+        } else {
+            box->text = QStringLiteral("No. %1 **words**\n- a line").arg(number * 200 + i);
+        }
+        box->reflowToWidth(74);
+        box->position = QPointF(20 + 78 * (i % 10), 20 + 51 * (i / 10));
+        page->addObject(std::move(box));
+    }
+}
+
 /// "ink": 24 lined pages of dense handwriting. "layers": the same, with every
 /// other stroke in a layer of half opacity. "template": the same as "ink" on
 /// isometric dot paper. "objects": a large image, a long text box, highlights and
-/// a little ink on each page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
+/// a little ink on each page. "blank", "boxes", "formulas": nothing, or 200 text
+/// boxes on each page. "shapes", "words": a thousand of these on each. "cards": 50 annotations, pinned beside the page. "edgeless": 3 x 6 dense tiles. "overview": 8 x 26.
 QString buildPanNotebook(const QString& root, const QString& kind)
 {
     const QString bundle = QDir(root).filePath(QStringLiteral("pan-%1.snb").arg(kind));
@@ -1519,6 +1656,36 @@ QString buildPanNotebook(const QString& root, const QString& kind)
                 ? Page::BackgroundType::Custom : Page::BackgroundType::Lines;
             if (kind == QLatin1String("objects")) {
                 addPanObjects(page, i);
+                doc->markPageDirty(i);
+                continue;
+            }
+            if (kind == QLatin1String("cards")) {
+                for (int n = 0; n < 50; ++n) {
+                    MarkdownNote note = Annotations::newNote({});
+                    note.content = QStringLiteral("A **few** words and $x^{%1}$").arg(n);
+                    doc->saveNote(note);
+                    LinkSlot slot;
+                    slot.type = LinkSlot::Type::Markdown;
+                    slot.markdownNoteId = note.id;
+                    auto link = std::make_unique<LinkObject>();
+                    link->position = QPointF(40 + 70 * (n % 10), 40 + 20 * n);
+                    link->description = QStringLiteral("Number %1").arg(n);
+                    link->pinned = true;
+                    link->attach(slot);
+                    page->addObject(std::move(link));
+                }
+                doc->markPageDirty(i);
+                continue;
+            }
+            if (kind == QLatin1String("blank") || kind == QLatin1String("boxes") || kind == QLatin1String("formulas")) {
+                if (kind != QLatin1String("blank")) {
+                    addPanBoxes(page, i, kind == QLatin1String("formulas"));
+                }
+                doc->markPageDirty(i);
+                continue;
+            }
+            if (kind == QLatin1String("shapes") || kind == QLatin1String("words")) {
+                SyntheticInk::thousand(page, rng, doc->pageSizeAt(i), kind == QLatin1String("shapes"));
                 doc->markPageDirty(i);
                 continue;
             }
@@ -1562,8 +1729,8 @@ struct PanFrame {
 /// Notes when the window's updates begin and what else they repaint.
 class UpdateWatch final : public QObject {
 public:
-    UpdateWatch(QWidget* window, QWidget* surface, QObject* ownWindow)
-        : m_window(window), m_surface(surface), m_ownWindow(ownWindow)
+    explicit UpdateWatch(QObject* window)
+        : m_window(window)
     {
         qApp->installEventFilter(this);
     }
@@ -1573,23 +1740,17 @@ public:
 protected:
     bool eventFilter(QObject* o, QEvent* e) override
     {
-        // A GPU canvas paints just before the window's update (FramePacer), or
-        // in one of its own window's (CanvasPacer).
-        if (m_ownWindow ? e->type() == QEvent::UpdateRequest && o == m_ownWindow
-            : m_surface ? e->type() == QEvent::Paint && o == m_surface
-                      : e->type() == QEvent::UpdateRequest && o == m_window) {
+        if (e->type() == QEvent::UpdateRequest && o == m_window) {
             updateNs = monoNs();
             rasterPaints = 0;
-        } else if (e->type() == QEvent::Paint && o != m_surface && o->isWidgetType()) {
+        } else if (e->type() == QEvent::Paint && o->isWidgetType()) {
             ++rasterPaints;
         }
         return false;
     }
 
 private:
-    QWidget* m_window;
-    QWidget* m_surface;
-    QObject* m_ownWindow;
+    QObject* m_window;
 };
 
 struct PanPhase {
@@ -1614,6 +1775,11 @@ struct PanContext {
     bool idle = false;  // this input has nothing to show: the pen is up
     int inputHz = 120;
     qint64 compositorPid = -1;
+    DocumentViewport* beside = nullptr;  // the other pane, if there are two
+    bool glides = false;                 // and a finger moves it all the time
+    double besideAt = 0.0;               // seconds of that so far
+    int besidePending = 0;               // frames in which it wasn't complete
+    qint64 gpuBytes = 0;                 // most that both had
 };
 
 /**
@@ -1639,6 +1805,10 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
     const qint64 guiStart = cpuNs(true);
     phase.beginNs = monoNs();
     begin();
+    ctx.besideAt = 0.0;
+    if (ctx.beside && ctx.glides) {
+        ctx.beside->beginPanGesture();
+    }
 
     QEventLoop loop;
     QTimer timer;
@@ -1649,6 +1819,12 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
         const qint64 now = monoNs();
         const double t = std::min(seconds, (now - start) / 1.0e9);
         step(t);
+        if (ctx.beside && ctx.glides) {
+            // 1,000 px/s, two seconds down and two up
+            const double by = std::exchange(ctx.besideAt, t);
+            const bool down = std::fmod(t, 4.0) < 2.0;
+            ctx.beside->updatePanGesture(QPointF(0.0, (down ? -1000.0 : 1000.0) * (t - by) / ctx.beside->zoomLevel()));
+        }
         ++phase.inputEvents;
         if (ctx.inputSinceNs < 0 && !ctx.idle) {
             ctx.inputSinceNs = now;
@@ -1661,6 +1837,9 @@ PanPhase runGesture(DocumentViewport& vp, PanContext& ctx, const QString& notebo
     loop.exec();
     timer.stop();
     end();
+    if (ctx.beside && ctx.glides) {
+        ctx.beside->endPanGesture();
+    }
     phase.inputEndNs = monoNs();
     if (appStart >= 0) {
         phase.appCpuMs = (cpuNs(false) - appStart) / 1.0e6;
@@ -1902,9 +2081,10 @@ QJsonObject panPhaseJson(const PanPhase& p, double fallbackRefreshMs, bool haveP
 }
 
 /// How long a jump of a page that moves under a finger takes to reach the screen.
-void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArray& lags,
+void measureLag(BenchStage& stage, const QString& name, double zoom, QJsonArray& lags,
                 QTextStream& out)
 {
+    DocumentViewport& vp = stage.viewport();
     constexpr double kSeconds = 12.0, kJumpPx = 260.0, kFingerPx = 12.0;
     // A red block in the middle, by the pen
     const QPointF centre = QRectF(vp.rect()).center();
@@ -1929,8 +2109,8 @@ void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArr
     waitReady(vp);
     pump(600);
 
-    const QPointF at = vp.windowHandle()->mapToGlobal(centre) - vp.screen()->geometry().topLeft();
-    auto watch = ScreenWatch::start(vp.screen()->geometry().topLeft()
+    const QPointF at = stage.window()->mapToGlobal(centre) - stage.window()->screen()->geometry().topLeft();
+    auto watch = ScreenWatch::start(stage.window()->screen()->geometry().topLeft()
                                     + (at * vp.devicePixelRatioF()).toPoint());
     if (!watch) {
         out << "lag: the screen can't be watched here" << Qt::endl;
@@ -2021,6 +2201,97 @@ void measureLag(DocumentViewport& vp, const QString& name, double zoom, QJsonArr
         << seen.size() << " pictures of the screen" << Qt::endl;
 }
 
+/// Three kinds of UI in Qt Quick, see BenchUi.qml.
+void measureUi(DocumentViewport& vp, BenchStage& stage, PanContext& ctx, const QString& notebook,
+               const QStringList& wanted, const std::function<void(const PanPhase&)>& record)
+{
+    constexpr double kSeconds = 5.0;
+    if (wanted.contains(QLatin1String("launcher"))) {
+        stage.showLauncher(true);
+        pump(1500);
+        ctx.idle = true;  // what an input shows isn't known here
+        int flicks = 0;
+        record(runGesture(vp, ctx, notebook, QStringLiteral("launcher"), 1.0, kSeconds, [&](double t) {
+            if (t >= flicks) {
+                stage.flickLauncher(flicks < 3 ? -4500.0 : 4500.0);
+                ++flicks;
+            }
+        }, [] {}, [] {}));
+        ctx.idle = false;
+        stage.showLauncher(false);
+        pump(500);
+    }
+    if (wanted.contains(QLatin1String("settings"))) {
+        stage.showSettings(true);
+        pump(1500);
+        ctx.idle = true;
+        int flicks = 0;
+        record(runGesture(vp, ctx, notebook, QStringLiteral("settings"), 1.0, kSeconds, [&](double t) {
+            if (t >= flicks) {
+                stage.flickSettings(flicks % 2 ? 3000.0 : -3000.0);
+                ++flicks;
+            }
+        }, [] {}, [] {}));
+        ctx.idle = false;
+        stage.showSettings(false);
+        pump(500);
+    }
+    if (wanted.contains(QLatin1String("sidebar"))) {
+        ctx.idle = true;
+        int toggles = 0;
+        record(runGesture(vp, ctx, notebook, QStringLiteral("sidebar"), 1.0, kSeconds, [&](double t) {
+            if (t >= toggles * 0.2) {  // before it is there: it moves all the time
+                stage.openSidebar(toggles % 2 == 0);
+                ++toggles;
+            }
+        }, [] {}, [] {}));
+        ctx.idle = false;
+        stage.openSidebar(false);
+        pump(500);
+    }
+    if (wanted.contains(QLatin1String("sheet"))) {
+        double panned = 0.0;
+        stage.pullSheet(0.7);
+        pump(800);
+        record(runGesture(vp, ctx, notebook, QStringLiteral("sheet"), 1.0, kSeconds, [&](double t) {
+            stage.pullSheet(0.5 - 0.45 * std::cos(t * 3.0));
+            const double y = 500.0 * std::sin(t * 1.5);
+            vp.updatePanGesture(QPointF(0.0, y - panned));
+            panned = y;
+        }, [&] { vp.beginPanGesture(); }, [&] { vp.endPanGesture(); }));
+        stage.pullSheet(0.0);
+        pump(400);
+    }
+    if (wanted.contains(QLatin1String("tray"))) {
+        const ToolType tool = vp.currentTool();
+        vp.setCurrentTool(ToolType::Pen);
+        for (const bool moving : {false, true}) {
+            QPointF last;
+            bool down = false;
+            int toggles = 0;
+            const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
+                vp.benchmarkPointer(scalingPointer(vp, type, at));
+                last = at;
+            };
+            record(runGesture(vp, ctx, notebook, moving ? QStringLiteral("tray") : QStringLiteral("no tray"),
+                              1.0, kSeconds, [&](double t) {
+                const double width = vp.width() * 0.6, line = t * 160.0 / width;
+                const QPointF at(vp.width() * 0.2 + width * (line - std::floor(line)) + 10 * std::sin(t * 25),
+                                 vp.height() * 0.4 + 60 * std::floor(line) + 18 * std::cos(t * 25));
+                pen(down ? PointerEvent::Move : PointerEvent::Press, at);
+                down = true;
+                if (moving && t >= toggles * 0.4) {
+                    stage.openTray(toggles % 2 == 0);
+                    ++toggles;
+                }
+            }, [] {}, [&] { pen(PointerEvent::Release, last); }));
+        }
+        stage.openTray(false);
+        vp.setCurrentTool(tool);
+        pump(500);
+    }
+}
+
 } // namespace
 
 int runPan(const QString& specs, const QString& outDir, const QString& label)
@@ -2053,7 +2324,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         PageBackground::testTemplate = spec == QLatin1String("template") ? dotPaper : nullptr;
         const bool synthetic = spec == QLatin1String("ink") || spec == QLatin1String("layers")
             || spec == QLatin1String("template") || spec == QLatin1String("objects")
-            || spec == QLatin1String("edgeless") || spec == QLatin1String("overview");
+            || spec == QLatin1String("edgeless") || spec == QLatin1String("overview")
+            || spec == QLatin1String("blank") || spec == QLatin1String("boxes") || spec == QLatin1String("formulas")
+            || spec == QLatin1String("cards") || spec == QLatin1String("shapes") || spec == QLatin1String("words");
         // As far out as the canvas goes; a bundle built before has the name, too
         const bool overview = name.contains(QLatin1String("overview"));
         if (synthetic) {
@@ -2075,47 +2348,71 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             return 3;
         }
 
-        DocumentViewport vp;
-        vp.setWindowTitle(QStringLiteral("SpeedyNote pan benchmark"));
+        const std::unique_ptr<BenchStage> stage =
+            BenchStage::create(QStringLiteral("SpeedyNote pan benchmark"));
+        if (!stage) {
+            return 4;
+        }
+        DocumentViewport& vp = stage->viewport();
         vp.setDocument(doc.get());
-        // An ordinary widget over the canvas that repaints with every frame, as
-        // when MainWindow's scroll bar is dragged.
-        std::unique_ptr<ViewportScrollBar> bar;
-        QTimer barTimer;
-        if (qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SCROLLBAR") != 0) {
-            bar = std::make_unique<ViewportScrollBar>(Qt::Vertical,
-                                                      ViewportScrollBar::DockEdge::Right, &vp);
-            const QSize size = vp.screen()->size();
-            bar->setGeometry(size.width() - 28, 0, 24, size.height());
-            QObject::connect(&barTimer, &QTimer::timeout, bar.get(), [&bar, &ctx] {
-                if (ctx.phase && ctx.phase->inputEndNs == 0) {  // then the canvas can come to rest
-                    bar->setFraction(std::fmod(bar->fraction() + 0.002, 1.0));
-                }
-            });
-            barTimer.start(8);
-        }
-        showSized(vp);
-        QElapsedTimer expose;
-        expose.start();
-        while (!(vp.windowHandle() && vp.windowHandle()->isExposed()) && expose.elapsed() < 10000) {
-            pump(5);
-        }
+        stage->show();
         waitReady(vp);
         pump(500);
+        // SPEEDYNOTE_BENCH_BESIDE: a second pane, with the notebook once more ("still"), which a
+        // finger moves all the time ("glide"), or both are views of one ("same", also "glide,same").
+        // "half": only the room for it
+        const QStringList second = qEnvironmentVariable("SPEEDYNOTE_BENCH_BESIDE").split(QLatin1Char(','), Qt::SkipEmptyParts);
+        std::unique_ptr<Document> besideDoc;
+        ctx.beside = nullptr;
+        ctx.glides = second.contains(QLatin1String("glide"));
+        ctx.besidePending = 0;
+        ctx.gpuBytes = 0;
+        if (!second.isEmpty()) {
+            DocumentViewport* const beside = stage->split();
+            if (!beside) {
+                return 4;
+            }
+            if (!second.contains(QLatin1String("half"))) {
+                ctx.beside = beside;
+                if (!second.contains(QLatin1String("same"))) {
+                    besideDoc = spec.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive)
+                        ? Document::createForPdf(name, QFileInfo(spec).absoluteFilePath())
+                        : Document::loadBundle(synthetic ? QDir(work).filePath(QStringLiteral("pan-%1.snb").arg(spec)) : spec);
+                }
+                beside->setDocument(besideDoc ? besideDoc.get() : doc.get());
+                waitReady(*beside);
+            }
+            pump(500);
+        }
 
-        QWidget* const surface = vp.findChild<QWidget*>(QStringLiteral("canvasSurface"));
-        auto* const canvas = dynamic_cast<CanvasSurface*>(surface);
-        QWindow* const shows = canvas ? canvas->frameWindow() : vp.windowHandle();
-        const bool own = shows != vp.windowHandle();
+        QWindow* const shows = stage->window();
+        const bool own = !stage->widget();
+        const double refreshMs = 1000.0 / std::max(1.0, stage->window()->screen()->refreshRate());
         ctx.presentation = WaylandPresentation::create(shows);
         havePresentation = ctx.presentation != nullptr;
-        UpdateWatch watch(&vp, surface, own ? shows : nullptr);
-        vp.setPerfFrameSink([&ctx, &watch, &vp, own](const ViewportPerfMonitor::FrameRecord& r) {
-            if (!ctx.phase) {
+        UpdateWatch watch(stage->widget() ? static_cast<QObject*>(stage->widget()) : shows);
+        bool uiFrames = false;  // count the window's frames, not the canvas's
+        stage->onFrame([&ctx, &uiFrames] {
+            if (!ctx.phase || !uiFrames) {
+                return;
+            }
+            const qint64 tag = ctx.phase->paints.size();
+            ctx.phase->paints.append({monoNs(), 0.0, ctx.inputSinceNs});
+            ctx.inputSinceNs = -1;
+            if (ctx.presentation) {
+                ctx.presentation->request(tag);
+            }
+        });
+        vp.setPerfFrameSink([&ctx, &watch, &vp, &uiFrames, own](const ViewportPerfMonitor::FrameRecord& r) {
+            if (!ctx.phase || uiFrames) {
                 return;
             }
             const qint64 tag = ctx.phase->paints.size();
             const int pending = vp.benchmarkPending();
+            if (ctx.beside) {
+                ctx.besidePending += ctx.beside->benchmarkPending() > 0;
+            }
+            ctx.gpuBytes = std::max(ctx.gpuBytes, vp.benchmarkGpuBytes() + (ctx.beside ? ctx.beside->benchmarkGpuBytes() : 0));
             ctx.phase->paints.append({monoNs(), r.durationNs / 1.0e6, ctx.inputSinceNs,
                                       watch.updateNs, -1, watch.rasterPaints, pending,
                                       vp.benchmarkShownPan().y()});
@@ -2153,7 +2450,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         const auto record = [&](const PanPhase& phase) {
             lastPhase = phase;
             frameRows += frameCsv(phase);
-            phases.append(panPhaseJson(phase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
+            phases.append(panPhaseJson(phase, refreshMs,
                                        havePresentation));
         };
         const QPointF centre = QRectF(vp.rect()).center();
@@ -2173,6 +2470,11 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             }
         }
         vp.setZoomLevel(1.0);
+        if (stage->hasUi()) {
+            uiFrames = true;
+            measureUi(vp, *stage, ctx, name, wanted, record);
+            uiFrames = false;
+        }
         for (const double zoom : zooms) {
             auto prepare = [&] {
                 centreOn(vp, anchor);
@@ -2181,13 +2483,25 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 pump(400);
             };
 
-            // Words, and one long stroke, by a pen that moves some 400 px/s
-            for (const bool words : {true, false}) {
-                if (!wanted.contains(words ? QLatin1String("write") : QLatin1String("stroke"))) {
+            // Words, and one long stroke, by a pen that moves some 400 px/s. The same
+            // words with the laser pointer, as many of them glowing as there can be.
+            for (const char* what : {"write", "stroke", "laser"}) {
+                if (!wanted.contains(QLatin1String(what))) {
                     continue;
                 }
+                const bool words = std::strcmp(what, "stroke") != 0;
+                const bool laser = !std::strcmp(what, "laser");
                 prepare();
-                vp.setCurrentTool(ToolType::Pen);
+                if (qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SOFT_START")) {
+                    // The setting reaches views that follow the tools; the pen stays as it was
+                    const qreal width = vp.penThickness();
+                    const QColor color = vp.penColor();
+                    Settings::set(Option::softStart, true);
+                    vp.followTools();
+                    vp.setPenThickness(width);
+                    vp.setPenColor(color);
+                }
+                vp.setCurrentTool(laser ? ToolType::Laser : ToolType::Pen);
                 bool down = false;
                 QPointF last;
                 const auto pen = [&](PointerEvent::Type type, const QPointF& at) {
@@ -2202,8 +2516,14 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                     vp.benchmarkPointer(pe);
                     last = at;
                 };
+                for (int i = 0; laser && i < 3000; ++i) {
+                    const QPointF at(vp.width() * (0.5 + 0.4 * std::sin(i * 0.031)),
+                                     vp.height() * (0.5 + 0.4 * std::cos(i * 0.047)));
+                    pen(i % 50 == 0 ? PointerEvent::Press : i % 50 == 49 ? PointerEvent::Release
+                                                                        : PointerEvent::Move, at);
+                }
                 record(runGesture(
-                    vp, ctx, name, words ? QStringLiteral("write") : QStringLiteral("stroke"), zoom,
+                    vp, ctx, name, QLatin1String(what), zoom,
                     kWriteSeconds,
                     [&](double t) {
                         const double width = vp.width() * 0.6, line = t * 160.0 / width;
@@ -2345,8 +2665,8 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 double lastY = 0.0;
                 const auto finger = [&](QEventPoint::State state, double y) {
                     const QPointF at(centre.x(), y);
-                    qt_handleTouchEventv2(vp.windowHandle(), screen,
-                                          {QEventPoint(1, state, at, vp.mapToGlobal(at))},
+                    qt_handleTouchEventv2(stage->window(), screen,
+                                          {QEventPoint(1, state, at, stage->window()->mapToGlobal(at))},
                                           Qt::NoModifier);
                     lastY = y;
                 };
@@ -2370,7 +2690,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
                 ctx.idle = false;
                 lastPhase.lifts = lifts;
                 phases.removeLast();
-                phases.append(panPhaseJson(lastPhase, 1000.0 / std::max(1.0, vp.screen()->refreshRate()),
+                phases.append(panPhaseJson(lastPhase, refreshMs,
                                            havePresentation));
                 const QJsonObject o = phases.last().toObject();
                 out << "fling: " << name << " " << qRound(zoom * 100) << "%: coasted "
@@ -2388,7 +2708,26 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             // waiting to be shown.
             if (wanted.contains(QLatin1String("lag"))) {
                 prepare();
-                measureLag(vp, name, zoom, lags, out);
+                measureLag(*stage, name, zoom, lags, out);
+            }
+            // Zooming out past where a canvas becomes a map, and moving there while the pictures
+            // are being made
+            if (wanted.contains(QLatin1String("out")) && doc->isEdgeless()) {
+                const double edge = qMax(vp.width(), vp.height()) / (5.0 * Document::EDGELESS_TILE_SIZE);
+                centreOn(vp, anchor);
+                vp.benchmarkZoomAt(edge * 1.1, centre);
+                waitReady(vp);
+                pump(400);
+                constexpr double kOutSeconds = 1.0;
+                double scale = 1.0;
+                record(runGesture(
+                    vp, ctx, name, QStringLiteral("out"), edge, kPinchSeconds,
+                    [&](double t) {
+                        const double s = std::pow(0.7 / 1.1, qMin(t, kOutSeconds) / kOutSeconds);
+                        vp.updateZoomGesture(s / scale, centre + QPointF(0.0, 60.0 * qMax(0.0, t - kOutSeconds)));
+                        scale = s;
+                    },
+                    [&] { vp.beginZoomGesture(centre); }, [&] { vp.endZoomGesture(); }));
             }
             if (!wanted.contains(QLatin1String("pan"))) {
                 continue;
@@ -2419,7 +2758,7 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
         }
 
         if (env.isEmpty()) {
-            QScreen* screen = vp.screen();
+            QScreen* screen = stage->window()->screen();
             const qreal dpr = vp.devicePixelRatioF();
             env["screen_px"] = screen ? QStringLiteral("%1x%2").arg(qRound(screen->size().width() * dpr))
                                             .arg(qRound(screen->size().height() * dpr)) : QString();
@@ -2428,9 +2767,18 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
             env["canvas"] = vp.canvasRendererName();  // the CPU if the GPU failed
         }
         vp.setPerfFrameSink({});
+        out << "pan: " << name << ": at most " << fmt(ctx.gpuBytes / 1048576.0) << " MB on the GPU, peak of the process "
+            << fmt(procStatusKb("VmHWM:") / 1024.0) << " MB, now " << fmt(procStatusKb("VmRSS:") / 1024.0) << " MB";
+        if (ctx.beside) {
+            out << "; the other pane was incomplete in " << ctx.besidePending << " frames";
+            ctx.beside->setDocument(nullptr);
+            ctx.beside = nullptr;
+        }
+        out << Qt::endl;
         vp.stopBenchmark();
+        stage->onFrame({});
         ctx.presentation.reset();
-        vp.hide();
+        stage->hide();
         pump(200);
     }
 
@@ -2493,6 +2841,66 @@ int runPan(const QString& specs, const QString& outDir, const QString& label)
     out << md << Qt::endl;
     QDir(work).removeRecursively();
     return 0;
+}
+
+int runLive()
+{
+    QTemporaryDir work;
+    const QString bundle = buildPanNotebook(work.path(), QStringLiteral("ink"));
+    const qint64 builtNs = monoNs();
+    // For screenshots that are to show how far the canvas is behind a finger
+    const int blockAt = qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_BLOCK");
+    const std::unique_ptr<Document> doc = blockAt > 0
+        ? Document::createNew(QStringLiteral("block"), Document::Mode::Edgeless)
+        : Document::loadBundle(bundle);
+    const std::unique_ptr<BenchStage> stage = BenchStage::create(QStringLiteral("SpeedyNote canvas"));
+    if (!doc || !stage) {
+        return 3;
+    }
+    DocumentViewport& vp = stage->viewport();
+    qint64 firstNs = -1;
+    vp.setPerfFrameSink([&firstNs](const ViewportPerfMonitor::FrameRecord&) {
+        if (firstNs < 0) {
+            firstNs = monoNs();
+        }
+    });
+    vp.startBenchmark();
+    vp.setDocument(doc.get());
+    vp.setTouchGestureMode(TouchGestureMode::Full);
+    vp.setCurrentTool(ToolType::Pen);
+    stage->show();
+    if (blockAt > 0) {
+        pump(800);
+        const QColor colour = vp.penColor();
+        const qreal thickness = vp.penThickness(), dpr = vp.devicePixelRatioF();
+        vp.setPenColor(QColor(255, 0, 0));
+        vp.setPenThickness(12.0 / dpr);
+        for (int row = 0; row < 5; ++row) {
+            const double y = blockAt + row * 8;
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Press, QPointF(60, y) / dpr));
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Move, QPointF(105, y) / dpr));
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Move, QPointF(150, y) / dpr));
+            vp.benchmarkPointer(scalingPointer(vp, PointerEvent::Release, QPointF(150, y) / dpr));
+        }
+        vp.setPenColor(colour);
+        vp.setPenThickness(thickness);
+    } else {
+        vp.scrollToPage(1);
+    }
+    waitReady(vp);
+    pump(1500);
+    vp.setPerfFrameSink({});
+    vp.stopBenchmark();
+    QTextStream(stdout) << "live: " << vp.canvasRendererName() << "; first frame "
+                        << qRound((firstNs - builtNs) / 1.0e6) << " ms after opening began; "
+                        << fmt(procStatusKb("VmRSS:") / 1024.0) << " MB, of it its own "
+                        << fmt(procStatusKb("RssAnon:") / 1024.0) << Qt::endl;
+
+    // Not a loop of its own: only in this one Qt says that the last window was closed
+    if (const int seconds = qEnvironmentVariableIntValue("SPEEDYNOTE_BENCH_SECONDS")) {
+        QTimer::singleShot(seconds * 1000, qGuiApp, &QCoreApplication::quit);
+    }
+    return QCoreApplication::exec();
 }
 
 } // namespace ViewportBenchmark

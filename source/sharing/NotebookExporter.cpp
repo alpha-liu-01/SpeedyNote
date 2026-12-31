@@ -1,5 +1,7 @@
 #include "NotebookExporter.h"
+#include "../core/BundleSave.h"
 #include "../core/Document.h"
+#include "../core/NotebookFile.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -16,6 +18,18 @@
 // ============================================================================
 // NotebookExporter Implementation
 // ============================================================================
+
+/// The file of the main PDF, also if it was found only next to the notebook.
+/// Nothing if there is none, or if what is left of it is in the notebook itself.
+static QString mainPdf(Document* doc)
+{
+    if (doc->pdfPath().isEmpty() || QFileInfo::exists(doc->pdfPath())) {
+        return doc->pdfPath();
+    }
+    const QString found = doc->pdfPathForSource(QString());
+    return QDir::cleanPath(found).startsWith(QDir::cleanPath(QFileInfo(doc->bundlePath()).absoluteFilePath()) + QLatin1Char('/'))
+        ? QString() : found;
+}
 
 NotebookExporter::ExportResult NotebookExporter::exportPackage(
     Document* doc, 
@@ -56,6 +70,31 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
              << "to" << options.destPath
              << "(includePdf:" << options.includePdf << ")";
     #endif
+    // Half of a save would be in the package
+    if (!BundleSave::finish(bundlePath)) {
+        result.errorMessage = QObject::tr("The last save of this notebook could not be completed. "
+                                          "Another program may be using its files.");
+        return result;
+    }
+    
+    // Pages of other PDFs belong in the package. Where they can't be put into the
+    // notebook itself (it is only read, not upgraded or changed), a copy takes them.
+    // (The copy for 1.x stays one that 1.x can open.)
+    if (doc->needsMaterialization() && doc->readOnly() != Document::ReadOnly::NewerVersion
+        && doc->readOnly() != Document::ReadOnly::OldCopy) {
+        QTemporaryDir folder;
+        const QString copyPath = folder.filePath(QFileInfo(bundlePath).fileName());
+        std::unique_ptr<Document> copy = Document::loadBundle(bundlePath);
+        if (copy) {
+            copy->setTemporary(true);
+        }
+        if (!folder.isValid() || !copy || !copy->saveBundle(copyPath, /*finalize=*/true)) {
+            result.errorMessage = QObject::tr("PDF sources could not be finalized");
+            return result;
+        }
+        return exportPackage(copy.get(), options);
+    }
+    
     // Create parent directory for destination if needed
     QFileInfo destInfo(options.destPath);
     QDir destDir = destInfo.absoluteDir();
@@ -97,61 +136,62 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
     QDirIterator it(bundlePath, QDir::Files | QDir::NoDotAndDotDot, 
                     QDirIterator::Subdirectories);
     
-    QString pdfFileName;
-    QString embeddedPdfPath;
+    const QString mainFileName = NotebookFile::currentName(bundlePath);
+    const QString pdfPath = options.includePdf ? mainPdf(doc) : QString();
     
+    qint64 all = pdfPath.isEmpty() ? 0 : QFileInfo(pdfPath).size(), done = 0;
+    if (options.progress) {
+        for (QDirIterator file(bundlePath, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories); file.hasNext();) {
+            file.next();
+            all += file.fileInfo().size();
+        }
+    }
+    const auto goesOn = [&] {
+        if (!options.progress || options.progress(qreal(done) / qreal(qMax(all, qint64(1))))) {
+            return true;
+        }
+        result.errorMessage = QObject::tr("Cancelled");
+        cleanupOnError();
+        return false;
+    };
+
     while (it.hasNext()) {
         QString filePath = it.next();
+        if (!goesOn()) {
+            return result;
+        }
+        done += it.fileInfo().size();
         QString relativePath = bundleDir.relativeFilePath(filePath);
+        if (relativePath.startsWith(QLatin1String(BundleSave::kFolder) + QLatin1Char('/'))
+            || relativePath.startsWith(QLatin1String(Document::kUnsavedFolder) + QLatin1Char('/'))) {
+            continue;  // not part of the notebook
+        }
         QString zipEntryPath = notebookName + "/" + relativePath;
         QByteArray zipEntryPathUtf8 = zipEntryPath.toUtf8();
         
-        // Special handling for document.json if we're embedding PDF
-        if (options.includePdf && relativePath == "document.json" && !doc->pdfPath().isEmpty()) {
-            // Read the original document.json
+        // The main file has to lead to the embedded PDF
+        if (relativePath == mainFileName && !pdfPath.isEmpty()) {
             QFile jsonFile(filePath);
-            if (!jsonFile.open(QIODevice::ReadOnly)) {
-                result.errorMessage = QObject::tr("Failed to read document.json");
-                cleanupOnError();
-                return result;
-            }
-            
-            QJsonDocument jsonDoc = QJsonDocument::fromJson(jsonFile.readAll());
-            jsonFile.close();
-            
+            const QJsonDocument jsonDoc = jsonFile.open(QIODevice::ReadOnly)
+                ? QJsonDocument::fromJson(jsonFile.readAll()) : QJsonDocument();
             if (!jsonDoc.isObject()) {
-                result.errorMessage = QObject::tr("Invalid document.json format");
+                result.errorMessage = QObject::tr("The notebook's main file cannot be read: %1").arg(filePath);
                 cleanupOnError();
                 return result;
             }
             
-            // Modify the JSON to add embedded PDF relative path
             QJsonObject root = jsonDoc.object();
-            
-            // Get the PDF filename
-            QFileInfo pdfInfo(doc->pdfPath());
-            pdfFileName = pdfInfo.fileName();
-            embeddedPdfPath = "../embedded/" + pdfFileName;
-            
-            // Add the embedded PDF relative path
-            root["pdf_relative_path"] = embeddedPdfPath;
-            
-            // Write modified JSON to ZIP
-            QJsonDocument modifiedDoc(root);
-            QByteArray modifiedJson = modifiedDoc.toJson(QJsonDocument::Indented);
+            NotebookFile::setMainPdf(root, mainFileName == QLatin1String(NotebookFile::kOldName),
+                                     "../embedded/" + QFileInfo(pdfPath).fileName(), QString());
+            const QByteArray modifiedJson = NotebookFile::toData(root);
             
             if (!mz_zip_writer_add_mem(&zipArchive, zipEntryPathUtf8.constData(),
                                         modifiedJson.constData(), modifiedJson.size(),
                                         MZ_BEST_COMPRESSION)) {
-                result.errorMessage = QObject::tr("Failed to add document.json to archive");
+                result.errorMessage = QObject::tr("Failed to add the notebook's main file to the archive");
                 cleanupOnError();
                 return result;
             }
-            
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "NotebookExporter: Modified document.json with embedded PDF path:" 
-                     << embeddedPdfPath;
-            #endif
         } else {
             // Regular file - add directly
             QFile file(filePath);
@@ -174,9 +214,10 @@ NotebookExporter::ExportResult NotebookExporter::exportPackage(
     
     // ===== Step 2: Add embedded PDF if requested =====
     
-    if (options.includePdf && !doc->pdfPath().isEmpty()) {
-        QString pdfPath = doc->pdfPath();
-        
+    if (!goesOn()) {
+        return result;
+    }
+    if (!pdfPath.isEmpty()) {
         if (QFile::exists(pdfPath)) {
             QFile pdfFile(pdfPath);
             if (pdfFile.open(QIODevice::ReadOnly)) {
@@ -243,7 +284,7 @@ qint64 NotebookExporter::estimatePdfSize(Document* doc)
         return 0;
     }
     
-    QString pdfPath = doc->pdfPath();
+    QString pdfPath = mainPdf(doc);
     if (pdfPath.isEmpty()) {
         return 0;
     }

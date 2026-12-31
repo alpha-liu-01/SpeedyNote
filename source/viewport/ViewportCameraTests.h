@@ -40,7 +40,14 @@ public:
             {"trailing band", testTrailingBand},
             {"current page for view", testCurrentPageForView},
             {"recenter horizontally", testRecenterHorizontally},
-            {"auto-layout target", testAutoLayoutTarget},
+            {"beside the pages", testBeside},
+            {"a row", testRow},
+            {"the cover alone", testCover},
+            {"from right to left", testRightToLeft},
+            {"one page at a time", testSingle},
+            {"pages of each group", testGroups},
+            {"fitting", testFitZoom},
+            {"two if they fit", testWhatFits},
             {"page gap and mode invalidate", testGapAndModeInvalidate},
             {"incremental layout equals full rebuild", testIncrementalLayoutMatchesFull},
             {"gesture frame matches the applied view", testGestureFrameMatchesResult},
@@ -115,6 +122,47 @@ private:
 
     // ----- tests -----
 
+    /// Space for cards: there only if somebody wants it, and never for more than the pages need
+    static bool testBeside()
+    {
+        auto doc = pagedDoc({{600, 800}, {600, 800}});
+        ViewportCamera cam, plain;
+        bind(cam, doc.get());
+        bind(plain, doc.get());
+        const auto put = [&cam](qreal zoom, QPointF pan) {
+            cam.setZoom(zoom);
+            cam.setPan(pan);
+            cam.recenterAcross();
+            cam.clampPan();
+        };
+        put(1.0, {0, 0});
+        check(near(cam.pan().x(), -100), QStringLiteral("in the middle, %1").arg(cam.pan().x()));
+        check(cam.setBeside(0, 300) && !cam.setBeside(0, 300) && cam.hasBeside(), "space at the right");
+        put(1.0, {0, 0});
+        check(near(cam.pan().x(), 0), QStringLiteral("the page moves aside, all of it can be seen: %1").arg(cam.pan().x()));
+        put(0.5, {0, 0});
+        check(near(cam.pan().x(), -500), QStringLiteral("there is room for both, and the page stays: %1").arg(cam.pan().x()));
+        put(2.0, {5000, 0});
+        check(cam.pan().x() + 400 >= 600 && cam.pan().x() + 400 <= 900 + 400, QStringLiteral("one can go there: %1").arg(cam.pan().x()));
+        const qreal furthest = cam.pan().x();
+        check(cam.scrollFractions().horizontal > 0.9, "that is the end of the scroll bar");
+        check(cam.pageAtPoint({700, 100}) < 0, "no page is there");
+        put(2.0, {furthest, 0});
+        check(near(cam.pan().x(), furthest), "and it stays there");
+        check(cam.setBeside(0, 0), "gone");
+        for (const qreal zoom : {0.5, 1.0, 2.0}) {
+            for (const qreal x : {-900.0, 0.0, 120.0, 4000.0}) {
+                put(zoom, {x, 0});
+                plain.setZoom(zoom);
+                plain.setPan({x, 0});
+                plain.recenterAcross();
+                plain.clampPan();
+                check(near(cam.pan(), plain.pan()), "without it everything is as before");
+            }
+        }
+        return true;
+    }
+
     static bool testTransformRoundTrips()
     {
         auto doc = pagedDoc({{600, 800}, {800, 400}, {500, 500}});
@@ -172,7 +220,7 @@ private:
         auto doc = pagedDoc({{600, 800}, {400, 1000}, {500, 300}, {700, 200}, {300, 300}});
         ViewportCamera cam;
         bind(cam, doc.get());
-        cam.setLayoutMode(LayoutMode::TwoColumn);
+        cam.setPageLayout(PageLayout::twoColumns());
         check(cam.pagePosition(0) == QPointF(0, 0), "p0");
         check(cam.pagePosition(1) == QPointF(620, 0), "p1 right of p0 + gap");
         check(cam.pagePosition(2) == QPointF(0, 1020), "p2 below the taller page of row 0");
@@ -200,11 +248,11 @@ private:
         check(cam.nearestPageToPoint({10, 805}) == 0, "gap: nearer page 0");
         check(cam.nearestPageToPoint({10, 816}) == 1, "gap: nearer page 1");
         check(cam.nearestPageToPoint({10, 5000}) == 2, "far below: last page");
-        check(cam.pageWithNearestCenterY(1000) == 1, "nearest centre");
-        check(cam.lastPageWithTopAtOrAbove(-5) == -1, "nothing above");
-        check(cam.lastPageWithTopAtOrAbove(820) == 1, "top at y");
+        check(cam.pageWithNearestCenter({0, 1000}) == 1, "nearest centre");
+        check(cam.lastPageStartingBefore({0, -5}) == -1, "nothing above");
+        check(cam.lastPageStartingBefore({0, 820}) == 1, "top at y");
 
-        cam.setLayoutMode(LayoutMode::TwoColumn);
+        cam.setPageLayout(PageLayout::twoColumns());
         // Row 0: page 0 (0..600 x 0..800), page 1 (620..1420 x 0..400).
         check(cam.pageAtPoint({610, 100}) == -1, "gap between columns");
         check(cam.pageAtPoint({620, 100}) == 1, "left edge of the right page");
@@ -215,21 +263,48 @@ private:
         return true;
     }
 
+    struct Arranged {
+        PageLayout layout;
+        bool rightToLeft;
+        QString name() const { return layout.toString() + (rightToLeft ? QStringLiteral(", from the right") : QString()); }
+    };
+    static QVector<Arranged> allLayouts()
+    {
+        using Flow = PageLayout::Flow;
+        using Across = PageLayout::Across;
+        QVector<Arranged> all;
+        for (Flow flow : {Flow::Down, Flow::Sideways, Flow::Single}) {
+            for (Across across : {Across::One, Across::Two}) {
+                for (bool cover : {false, true}) {
+                    for (bool rightToLeft : {false, true}) {
+                        all.append({{flow, across, cover}, rightToLeft});
+                    }
+                }
+            }
+        }
+        return all;
+    }
+
     /// Visible pages, page hits and nearest centres against full scans over
-    /// a long document with random page sizes, in both layouts.
+    /// a long document with random page sizes, in all layouts.
     static bool testQueriesMatchBruteForce()
     {
         auto doc = pagedDoc(randomSizes(301, 7));
         const int n = doc->pageCount();
-        for (LayoutMode mode : {LayoutMode::SingleColumn, LayoutMode::TwoColumn}) {
+        for (const Arranged& arranged : allLayouts()) {
+            doc->rightToLeft = arranged.rightToLeft;
             ViewportCamera cam;
             bind(cam, doc.get(), QSizeF(1024, 700));
-            cam.setLayoutMode(mode);
-            const QSizeF content = cam.contentSize();
+            cam.setPageLayout(arranged.layout);
+            const bool down = cam.flowAxis() == Qt::Vertical;
+            const QString in = QStringLiteral(" (%1)").arg(arranged.name());
+            // One at a time: all pages exist while one is turned
+            cam.setTurning(true);
+            const QRectF content = cam.isSingle() ? cam.pageRect(0) | cam.pageRect(n - 1) : cam.contentRect();
             QRandomGenerator rng(11);
             for (int iter = 0; iter < 400; ++iter) {
                 const qreal zoom = 0.1 + rng.generateDouble() * 3.0;
-                const QPointF pan(rng.generateDouble() * content.width() - 300,
+                const QPointF pan(content.left() + rng.generateDouble() * content.width() - 300,
                                   rng.generateDouble() * content.height() - 300);
                 cam.setZoom(zoom);
                 cam.setPan(pan);
@@ -241,9 +316,9 @@ private:
                     }
                 }
                 check(cam.visiblePages() == expected,
-                      QStringLiteral("visible pages at pan %1 zoom %2").arg(str(pan)).arg(zoom));
+                      QStringLiteral("visible pages at pan %1 zoom %2").arg(str(pan)).arg(zoom) + in);
 
-                const QPointF pt(rng.generateDouble() * content.width(),
+                const QPointF pt(content.left() + rng.generateDouble() * content.width(),
                                  rng.generateDouble() * content.height());
                 int hit = -1;
                 for (int i = 0; i < n && hit < 0; ++i) {
@@ -251,19 +326,20 @@ private:
                         hit = i;
                     }
                 }
-                check(cam.pageAtPoint(pt) == hit, QStringLiteral("pageAtPoint %1").arg(str(pt)));
+                check(cam.pageAtPoint(pt) == hit, QStringLiteral("pageAtPoint %1").arg(str(pt)) + in);
 
                 int nearest = -1;
                 qreal best = std::numeric_limits<qreal>::max();
                 for (int i = 0; i < n; ++i) {
-                    const qreal d = std::abs(pt.y() - cam.pageRect(i).center().y());
+                    const qreal d = down ? std::abs(pt.y() - cam.pageRect(i).center().y())
+                                         : std::abs(pt.x() - cam.pageRect(i).center().x());
                     if (d < best) {
                         best = d;
                         nearest = i;
                     }
                 }
-                check(cam.pageWithNearestCenterY(pt.y()) == nearest,
-                      QStringLiteral("nearest centre y=%1").arg(pt.y()));
+                check(cam.pageWithNearestCenter(pt) == nearest,
+                      QStringLiteral("nearest centre %1").arg(str(pt)) + in);
             }
         }
         return true;
@@ -347,12 +423,12 @@ private:
         check(cam.pan() == QPointF(-5000, 12345), "edgeless is unbounded");
         check(cam.pagePosition(0) == QPointF(0, 0), "no layout");
         check(cam.pageTrackFraction(0) == -1.0, "no scroll-track layout");
-        check(cam.pageWithNearestCenterY(10) == -1 && cam.nearestPageToPoint({1, 1}) == -1,
+        check(cam.pageWithNearestCenter({0, 10}) == -1 && cam.nearestPageToPoint({1, 1}) == -1,
               "no page search");
         check(cam.trailingBand() == 0.0, "no add-page band");
         check(near(cam.documentToViewport(cam.viewportToDocument({33, 44})), QPointF(33, 44)),
               "transforms round trip");
-        check(!cam.recenterHorizontally(), "no recentring");
+        check(!cam.recenterAcross(), "no recentring");
         return true;
     }
 
@@ -394,27 +470,176 @@ private:
         auto doc = pagedDoc({{600, 800}});
         ViewportCamera cam;
         bind(cam, doc.get());
-        check(cam.recenterHorizontally(), "narrow content: centred");
+        check(cam.recenterAcross(), "narrow content: centred");
         check(cam.pan().x() == -100, "centring offset (800 - 600) / 2");
         cam.setZoom(2.0);  // view 400 wide: content wider
         cam.setPanX(500);
-        check(cam.recenterHorizontally() && cam.pan().x() == 200, "clamped to content - view");
-        check(!cam.recenterHorizontally(), "already in range");
+        check(cam.recenterAcross() && cam.pan().x() == 200, "clamped to content - view");
+        check(!cam.recenterAcross(), "already in range");
         return true;
     }
 
-    static bool testAutoLayoutTarget()
+    static bool testRow()
+    {
+        auto doc = pagedDoc({{600, 800}, {800, 400}, {500, 500}});
+        ViewportCamera cam;
+        bind(cam, doc.get());
+        cam.setPageLayout({PageLayout::Flow::Sideways, PageLayout::Across::Two, true});
+        check(cam.pagesAcross() == 1, "a row has no pairs");
+        check(cam.pageRect(1) == QRectF(620, 0, 800, 400) && cam.pagePosition(2) == QPointF(1440, 0), "in one row");
+        check(cam.contentRect() == QRectF(0, 0, 1940, 800), "content");
+        check(cam.flowAxis() == Qt::Horizontal, "axis");
+        check(near(cam.pageTrackFraction(1), 620.0 / 1940.0), "track");
+        cam.setTrailingBandPixels(100);
+        cam.setZoom(2.0);
+        check(cam.contentSize() == QSizeF(1990, 800), "the button is beside the last page");
+        return true;
+    }
+
+    static bool testCover()
+    {
+        auto doc = pagedDoc({{600, 800}, {500, 700}, {400, 900}, {600, 800}});
+        ViewportCamera cam;
+        bind(cam, doc.get());
+        cam.setPageLayout({PageLayout::Flow::Down, PageLayout::Across::Two, true});
+        check(cam.pagePosition(0) == QPointF(520, 0), "the cover is on the right");
+        check(cam.pagePosition(1) == QPointF(0, 820) && cam.pagePosition(2) == QPointF(520, 820), "then pairs");
+        check(cam.pagePosition(3) == QPointF(0, 1740), "the last one");
+        check(cam.contentSize() == QSizeF(1120, 2540), "content");
+        doc->rightToLeft = true;
+        check(cam.pageRect(0).right() == -520 && cam.pageRect(2).right() == -520, "on the left, from the right");
+        doc->rightToLeft = false;
+        cam.setPageLayout({PageLayout::Flow::Single, PageLayout::Across::Two, true});
+        check(cam.groupRect(0) == QRectF(0, 0, 600, 800), "one at a time: just the cover");
+        return true;
+    }
+
+    static bool testRightToLeft()
+    {
+        auto doc = pagedDoc({{600, 800}, {800, 400}, {500, 500}});
+        doc->rightToLeft = true;
+        ViewportCamera cam;
+        bind(cam, doc.get());
+        check(cam.pagePosition(1) == QPointF(0, 820) && !cam.isMirrored(), "one column is as before");
+        cam.setPageLayout({PageLayout::Flow::Sideways, PageLayout::Across::One, false});
+        check(cam.pageRect(0) == QRectF(-600, 0, 600, 800) && cam.pageRect(1) == QRectF(-1420, 0, 800, 400),
+              "to the left");
+        check(cam.contentRect() == QRectF(-1940, 0, 1940, 800), "content");
+        check(cam.pageTrackFraction(0) == 1.0 && cam.pageTrackFraction(3) == 0.0, "the track from its right end");
+        const QRectF before = cam.pageRect(2);
+        doc->addPage();
+        cam.invalidateLayoutFrom(3);
+        check(cam.pageRect(2) == before, "a page at the end moves no other");
+        for (qreal f : {0.0, 0.3, 1.0}) {
+            cam.setHorizontalScrollFraction(f);
+            check(near(cam.scrollFractions().horizontal, f, 1e-6), QStringLiteral("scroll bar at %1").arg(f));
+        }
+        cam.setHorizontalScrollFraction(1.0);
+        check(cam.visiblePages().contains(0), "its right end is the first page");
+        cam.setPageLayout(PageLayout::twoColumns());
+        check(cam.pageRect(1).right() < cam.pageRect(0).left(), "the first of a pair is on the right");
+        return true;
+    }
+
+    static bool testSingle()
+    {
+        auto doc = pagedDoc({{600, 800}, {600, 800}, {2000, 300}, {600, 800}});
+        for (bool rightToLeft : {false, true}) {
+            doc->rightToLeft = rightToLeft;
+            ViewportCamera cam;
+            bind(cam, doc.get());  // 800 x 600
+            cam.setPageLayout({PageLayout::Flow::Single, PageLayout::Across::One, false});
+            for (qreal zoom : {0.3, 0.5, 1.0, 3.0}) {
+                cam.setZoom(zoom);
+                for (int page = 0; page < 4; ++page) {
+                    cam.setGroup(page);
+                    cam.setPan(cam.pageRect(page).topLeft());
+                    cam.clampPan();
+                    const QString in = QStringLiteral(" page %1 at %2, %3").arg(page).arg(zoom).arg(rightToLeft);
+                    check(cam.visiblePages() == QVector<int>{page} && cam.currentPageForView() == page, "only" + in);
+                    check(cam.contentRect() == cam.pageRect(page), "content" + in);
+                    const QRectF view = cam.visibleRect();
+                    if (cam.pageRect(page).width() <= view.width()) {
+                        check(near(view.center().x(), cam.pageRect(page).center().x(), 1e-6), "in the middle" + in);
+                    }
+                    check(cam.pageAtPoint(cam.pageRect(qMin(3, page + 1)).center()) == (page == 3 ? 3 : -1),
+                          "others are not there" + in);
+                    // Where the view rests, the next page of that size is out of sight
+                    cam.setTurning(true);
+                    if (page == 0) {
+                        check(cam.visiblePages() == QVector<int>{0}, "just out of sight" + in);
+                    }
+                    cam.setTurning(false);
+                    // Another zoom: the same point of the page stays under it
+                    const QPointF at = view.center() - cam.pageRect(page).topLeft();
+                    cam.zoomAt(zoom * 1.5, {400, 300});
+                    const QPointF then = cam.visibleRect().center() - cam.pageRect(page).topLeft();
+                    check(cam.group() == page && (cam.pageRect(page).width() <= view.width() || near(at.x(), then.x(), 1e-6)),
+                          "zoomed in place" + in);
+                    cam.setZoom(zoom);
+                    cam.clampPan();
+                }
+            }
+            cam.setHorizontalScrollFraction(rightToLeft ? 0.0 : 1.0);
+            check(cam.group() == 3, "the scroll bar goes through the pages");
+            check(cam.scrollHandles().horizontal == 0.25, "a quarter each");
+        }
+        return true;
+    }
+
+    static bool testGroups()
+    {
+        for (int count : {1, 2, 3, 6, 7}) {
+            auto doc = pagedDoc(randomSizes(count, 5));
+            for (const Arranged& arranged : allLayouts()) {
+                doc->rightToLeft = arranged.rightToLeft;
+                ViewportCamera cam;
+                bind(cam, doc.get());
+                cam.setPageLayout(arranged.layout);
+                int page = 0;
+                for (int group = 0; group < cam.groupCount(); ++group) {
+                    check(cam.firstPageOf(group) == page && cam.lastPageOf(group) >= page, "no page left out");
+                    for (; page <= cam.lastPageOf(group); ++page) {
+                        check(cam.groupOf(page) == group, "and back");
+                    }
+                    check(cam.lastPageOf(group) - cam.firstPageOf(group) < cam.pagesAcross(), "no more than fit");
+                }
+                check(page == count, QStringLiteral("%1 pages (%2)").arg(count).arg(arranged.name()));
+            }
+        }
+        return true;
+    }
+
+    static bool testFitZoom()
+    {
+        auto doc = pagedDoc({{600, 800}, {600, 800}, {600, 800}});
+        ViewportCamera cam;
+        bind(cam, doc.get());
+        check(near(cam.fitZoom(PageFit::Width, 0), 800 * 0.96 / 600), "width");
+        check(near(cam.fitZoom(PageFit::Page, 0), 600 * 0.9 / 800), "page");
+        check(cam.fitZoom(PageFit::None, 0) == 0.0, "none");
+        cam.setPageLayout({PageLayout::Flow::Single, PageLayout::Across::Two, true});
+        check(near(cam.fitZoom(PageFit::Width, 1), 800 * 0.96 / 1220), "both of them");
+        check(near(cam.fitZoom(PageFit::Width, 0), cam.fitZoom(PageFit::Width, 1)), "the cover is as large");
+        check(near(cam.fitZoom(PageFit::Width, 1, 1), 800 * 0.96 / 600), "as if alone");
+        return true;
+    }
+
+    static bool testWhatFits()
     {
         auto doc = pagedDoc({{400, 600}, {400, 600}});
         ViewportCamera cam;
         bind(cam, doc.get());
-        check(cam.autoLayoutTarget() == LayoutMode::SingleColumn, "off: current mode");
-        cam.setAutoLayoutEnabled(true);
-        check(cam.autoLayoutTarget() == LayoutMode::SingleColumn, "800 px < 2 * 400 + 20");
+        cam.setPageLayout({PageLayout::Flow::Down, PageLayout::Across::WhatFits, false});
+        check(cam.pagesAcross() == 1, "until the host says so");
+        check(!cam.twoFitAcross(1.0), "800 px < 2 * 400 + 20");
         cam.setViewportSize({820, 600});
-        check(cam.autoLayoutTarget() == LayoutMode::TwoColumn, "820 px fits two columns");
-        cam.setZoom(1.5);
-        check(cam.autoLayoutTarget() == LayoutMode::SingleColumn, "zoomed in: one column");
+        check(cam.twoFitAcross(1.0), "820 px fits two columns");
+        check(!cam.twoFitAcross(1.5), "zoomed in: one column");
+        check(cam.setTwoAcross(true) && cam.pagesAcross() == 2 && cam.pagePosition(1).x() == 420, "two");
+        check(!cam.setTwoAcross(true), "already two");
+        cam.setPageLayout(PageLayout::column());
+        check(cam.pagesAcross() == 1, "one page whatever fits");
         return true;
     }
 
@@ -428,7 +653,7 @@ private:
         check(!cam.setPageGap(50), "same gap: no change");
         cam.setPageGap(-5);
         check(cam.pageGap() == 0 && cam.pagePosition(1).y() == 800, "negative gap is 0");
-        check(cam.setLayoutMode(LayoutMode::TwoColumn) && cam.pagePosition(1) == QPointF(600, 0),
+        check(cam.setPageLayout(PageLayout::twoColumns()) && cam.pagePosition(1) == QPointF(600, 0),
               "mode relayouts");
         return true;
     }
@@ -499,23 +724,25 @@ private:
     /// the layout a full rebuild produces (bitwise: same arithmetic order).
     static bool testIncrementalLayoutMatchesFull()
     {
-        for (LayoutMode mode : {LayoutMode::SingleColumn, LayoutMode::TwoColumn}) {
+        for (const Arranged& arranged : allLayouts()) {
+            const PageLayout mode = arranged.layout;
             auto doc = pagedDoc(randomSizes(120, 21));
+            doc->rightToLeft = arranged.rightToLeft;
             ViewportCamera inc;
             bind(inc, doc.get());
-            inc.setLayoutMode(mode);
+            inc.setPageLayout(mode);
             inc.contentSize();  // build
 
             auto compare = [&](const QString& step) {
                 ViewportCamera full;
                 bind(full, doc.get());
-                full.setLayoutMode(mode);
+                full.setPageLayout(mode);
                 bool same = inc.contentSize() == full.contentSize();
                 for (int i = 0; i < doc->pageCount() && same; ++i) {
                     same = inc.pagePosition(i) == full.pagePosition(i);
                 }
                 check(same, QStringLiteral("%1 (%2)").arg(step)
-                                .arg(mode == LayoutMode::SingleColumn ? "1-col" : "2-col"));
+                                .arg(arranged.name()));
             };
 
             QRandomGenerator rng(99);

@@ -31,7 +31,8 @@ namespace BatchOps {
 QString generateOutputPath(const QString& inputPath,
                            const QString& outputDir,
                            const QString& extension,
-                           bool autoRename = true)
+                           bool autoRename,
+                           const QSet<QString>& written)
 {
     // Extract bundle name from input path
     QFileInfo inputInfo(inputPath);
@@ -57,8 +58,11 @@ QString generateOutputPath(const QString& inputPath,
     // Generate base path
     QString basePath = outDir + bundleName + ext;
     
-    // If not auto-renaming or file doesn't exist, return the base path
-    if (!autoRename || !QFile::exists(basePath)) {
+    // One from another folder with the same name isn't replaced in any case
+    const auto isTaken = [&](const QString& path) {
+        return written.contains(path.toLower()) || (autoRename && QFile::exists(path));
+    };
+    if (!isTaken(basePath)) {
         return basePath;
     }
     
@@ -68,7 +72,7 @@ QString generateOutputPath(const QString& inputPath,
     do {
         uniquePath = outDir + bundleName + QString(" (%1)").arg(counter) + ext;
         counter++;
-    } while (QFile::exists(uniquePath));
+    } while (isTaken(uniquePath));
     
     return uniquePath;
 }
@@ -174,6 +178,7 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
     };
     
     // Process each bundle
+    QSet<QString> written;
     for (int i = 0; i < total && !stopped; ++i) {
         const QString& bundlePath = bundlePaths.at(i);
         FileResult fr;
@@ -200,7 +205,8 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         if (singleFileMode) {
             outputPath = options.outputPath;
         } else {
-            outputPath = generateOutputPath(bundlePath, outputDir, ".snbx", !options.overwrite);
+            outputPath = generateOutputPath(bundlePath, outputDir, ".snbx", !options.overwrite, written);
+            written.insert(outputPath.toLower());
         }
         fr.outputPath = outputPath;
         
@@ -223,18 +229,20 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         }
         
         // Load document from bundle
-        std::unique_ptr<Document> doc = Document::loadBundle(bundlePath);
+        QString loadError;
+        std::unique_ptr<Document> doc = Document::loadBundle(bundlePath, &loadError);
         if (!doc) {
             fr.status = FileStatus::Error;
-            fr.message = QObject::tr("Failed to load document");
+            fr.message = loadError;
             result.errorCount++;
             emitResult(i, fr);
             continue;
         }
         
         // Plan B2: materialize imported PDF sources into bundled mini-PDFs before the
-        // recursive zip so the exported .snbx is self-contained.
-        if (doc->needsMaterialization()
+        // recursive zip so the exported .snbx is self-contained. Exporting is no
+        // reason to upgrade a notebook of 1.x: there, the exporter uses a copy.
+        if (!options.leaveNotebooks && doc->needsMaterialization() && !doc->isOldFormat() && !doc->isReadOnly()
             && !doc->saveBundle(bundlePath, /*finalize=*/true)) {
             fr.status = FileStatus::Error;
             fr.message = QObject::tr("PDF sources could not be finalized");
@@ -247,6 +255,12 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
         NotebookExporter::ExportOptions exportOpts;
         exportOpts.destPath = outputPath;
         exportOpts.includePdf = options.includePdf;
+        exportOpts.progress = [&](qreal part) {
+            if (options.onPart) {
+                options.onPart((i + part) / total);
+            }
+            return !(cancelled && cancelled->load());
+        };
         
         // Call NotebookExporter
         NotebookExporter::ExportResult exportResult = 
@@ -258,6 +272,10 @@ BatchResult exportSnbxBatch(const QStringList& bundlePaths,
             fr.outputSize = exportResult.fileSize;
             result.successCount++;
             result.totalOutputSize += exportResult.fileSize;
+        } else if (cancelled && cancelled->load()) {
+            fr.status = FileStatus::Skipped;
+            fr.message = QObject::tr("Cancelled");
+            result.skippedCount++;
         } else {
             fr.status = FileStatus::Error;
             fr.message = exportResult.errorMessage;
@@ -357,6 +375,7 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
     };
     
     // Process each bundle
+    QSet<QString> written;
     for (int i = 0; i < total && !stopped; ++i) {
         const QString& bundlePath = bundlePaths.at(i);
         FileResult fr;
@@ -383,7 +402,8 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         if (singleFileMode) {
             outputPath = options.outputPath;
         } else {
-            outputPath = generateOutputPath(bundlePath, outputDir, ".pdf", !options.overwrite);
+            outputPath = generateOutputPath(bundlePath, outputDir, ".pdf", !options.overwrite, written);
+            written.insert(outputPath.toLower());
         }
         fr.outputPath = outputPath;
         
@@ -397,20 +417,12 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         }
         
         // Load document from bundle
-        std::unique_ptr<Document> doc = Document::loadBundle(bundlePath);
+        QString loadError;
+        std::unique_ptr<Document> doc = Document::loadBundle(bundlePath, &loadError);
         if (!doc) {
             fr.status = FileStatus::Error;
-            fr.message = QObject::tr("Failed to load document");
+            fr.message = loadError;
             result.errorCount++;
-            emitResult(i, fr);
-            continue;
-        }
-        
-        // Check if edgeless - PDF export not supported for edgeless notebooks
-        if (doc->isEdgeless()) {
-            fr.status = FileStatus::Skipped;
-            fr.message = QObject::tr("Edgeless notebooks cannot be exported to PDF");
-            result.skippedCount++;
             emitResult(i, fr);
             continue;
         }
@@ -440,12 +452,24 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
         pdfOpts.outputPath = outputPath;
         pdfOpts.dpi = options.dpi;
         pdfOpts.pageRange = options.pageRange;
+        pdfOpts.canvasLayout = options.canvasLayout;
+        pdfOpts.sheetSize = options.sheetSize;
         pdfOpts.preserveMetadata = options.preserveMetadata;
         pdfOpts.preserveOutline = options.preserveOutline;
         pdfOpts.annotationsOnly = options.annotationsOnly;
         pdfOpts.darkModeBackground = options.darkModeBackground;
         pdfOpts.darkenStrokes = options.darkenStrokes;
         pdfOpts.skipImageMasking = options.skipImageMasking;
+        
+        // One notebook can take long as well
+        QObject::connect(&exporter, &MuPdfExporter::progressUpdated, &exporter, [&](int page, int pages) {
+            if (cancelled && cancelled->load()) {
+                exporter.cancel();
+            }
+            if (options.onPart) {
+                options.onPart((i + double(page - 1) / qMax(1, pages)) / total);
+            }
+        }, Qt::DirectConnection);
         
         // Perform export
         PdfExportResult exportResult = exporter.exportPdf(pdfOpts);
@@ -454,8 +478,13 @@ BatchResult exportPdfBatch(const QStringList& bundlePaths,
             fr.status = FileStatus::Success;
             fr.outputSize = exportResult.fileSizeBytes;
             fr.pagesProcessed = exportResult.pagesExported;
+            fr.message = exportResult.note();
             result.successCount++;
             result.totalOutputSize += exportResult.fileSizeBytes;
+        } else if (cancelled && cancelled->load()) {
+            fr.status = FileStatus::Skipped;
+            fr.message = QObject::tr("Cancelled");
+            result.skippedCount++;
         } else {
             fr.status = FileStatus::Error;
             fr.message = exportResult.errorMessage;
@@ -664,6 +693,7 @@ BatchResult importSnbxBatch(const QStringList& snbxPaths,
             // cache is keyed by, so the old thumbnail would never be looked at again.
             NotebookLibrary::instance()->invalidateThumbnail(expectedOutputPath);
 
+            IndexWork::stop(expectedOutputPath);
             QDir existingDir(expectedOutputPath);
             if (!existingDir.removeRecursively()) {
                 fr.status = FileStatus::Error;

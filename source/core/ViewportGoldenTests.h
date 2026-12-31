@@ -19,6 +19,7 @@
 // temp dir path printed in the log.
 // ============================================================================
 
+#include "../viewport/TestCanvas.h"
 #include "DocumentViewport.h"
 #include "../viewport/tools/LassoController.h"
 #include "../viewport/tools/ObjectSelectController.h"
@@ -108,6 +109,9 @@ public:
     }
 
 private:
+    // The frames were recorded with this
+    static inline const QColor kDarkAround{0x4d, 0x4d, 0x4d};
+
     struct Scene {
         const char* name;
         std::function<QImage()> render;
@@ -116,9 +120,9 @@ private:
     static QVector<Scene> allScenes(const QString& shapesPdf, const QString& textPdf)
     {
         return {
-            {"paged_light", [] { return pagedScene(false, LayoutMode::SingleColumn, 1.0); }},
-            {"paged_dark", [] { return pagedScene(true, LayoutMode::SingleColumn, 1.0); }},
-            {"two_column_zoomed_out", [] { return pagedScene(false, LayoutMode::TwoColumn, 0.4); }},
+            {"paged_light", [] { return pagedScene(false, PageLayout::column(), 1.0); }},
+            {"paged_dark", [] { return pagedScene(true, PageLayout::column(), 1.0); }},
+            {"two_column_zoomed_out", [] { return pagedScene(false, PageLayout::twoColumns(), 0.4); }},
             {"pdf_light", [=] { return pdfScene(shapesPdf, false); }},
             {"pdf_dark", [=] { return pdfScene(shapesPdf, true); }},
             {"edgeless", [] { return edgelessScene(); }},
@@ -139,6 +143,30 @@ private:
             {"selection_transform", [] { return selectionTransformScene(); }},
             {"object_drag", [] { return objectDragScene(false); }},
             {"object_drag_multi", [] { return objectDragScene(true); }},
+            {"stroke_shapes", [] { return strokeShapesScene(); }},
+            // beta1 8.3: light paper, shown dark
+            {"darkened_paged", dark([] { return pagedScene(false, PageLayout::column(), 1.0); })},
+            {"darkened_pdf", dark([=] { return pdfScene(shapesPdf, true); })},
+            {"darkened_edgeless", dark([] { return edgelessScene(); })},
+            {"darkened_lasso", dark([] { return lassoScene(); })},
+            {"darkened_live_stroke", dark([] { return liveStrokeScene(); })},
+            {"darkened_live_marker", dark([] { return liveMarkerScene(); })},
+            {"darkened_transform", dark([] { return selectionTransformScene(); })},
+            {"darkened_object_drag", dark([] { return objectDragScene(true); })},
+            // F3: the other ways to arrange the pages
+            {"layout_cover", [] { return layoutScene({Flow::Down, Across::Two, true}, false, 0.4, 0); }},
+            {"layout_two_from_right", [] { return layoutScene({Flow::Down, Across::Two, false}, true, 0.4, 0); }},
+            {"layout_row", [] { return layoutScene({Flow::Sideways, Across::One, false}, false, 0.45, 2); }},
+            {"layout_row_from_right", [] { return layoutScene({Flow::Sideways, Across::One, false}, true, 0.45, 2); }},
+            {"layout_single", [] { return layoutScene({Flow::Single, Across::One, false}, false, 0.5, 1); }},
+            {"layout_single_two", [] { return layoutScene({Flow::Single, Across::Two, true}, true, 0.45, 2); }},
+            {"layout_turning", [] { return turningScene(false); }},
+            {"layout_turning_from_right", [] { return turningScene(true); }},
+            // The button for a new page
+            {"add_page_down", [] { return addPageScene({Flow::Down, Across::Two, false}, false, false); }},
+            {"add_page_row_from_right", [] { return addPageScene({Flow::Sideways, Across::One, false}, true, true); }},
+            {"add_page_single", [] { return addPageScene({Flow::Single, Across::One, false}, false, true); }},
+            {"laser", [] { return laserScene(); }},
         };
     }
 
@@ -247,9 +275,33 @@ private:
         page->addObject(std::move(box));
     }
 
+    /// Of the scenes in dark(): everything that can be darkened is
+    static inline bool s_darkPaper = false;
+
+    static void lookFor(DocumentViewport& view, bool dark)
+    {
+        view.setDarkMode(dark || s_darkPaper);
+        view.setPaperDarkModeEnabled(s_darkPaper);
+        if (s_darkPaper) {
+            view.setPdfDarkModeEnabled(true);
+            view.setAroundColor(kDarkAround);
+        }
+    }
+
+    /// The same scene as it looks in the dark (DarkPaper.h).
+    static std::function<QImage()> dark(std::function<QImage()> scene)
+    {
+        return [scene = std::move(scene)] {
+            s_darkPaper = true;
+            const QImage image = scene();
+            s_darkPaper = false;
+            return image;
+        };
+    }
+
     struct Fixture {
         std::unique_ptr<Document> doc;
-        std::unique_ptr<DocumentViewport> view;
+        TestCanvas::Owned view;
     };
 
     static Fixture pagedFixture(int pages)
@@ -262,12 +314,12 @@ private:
         for (int i = 0; i < pages; ++i) {
             decoratePage(f.doc->page(i), i);
         }
-        f.view = std::make_unique<DocumentViewport>();
-        f.view->resize(800, 600);
-        f.view->setDarkMode(false);
-        f.view->setPdfDarkModeEnabled(false);
+        f.view = TestCanvas::createOwned();
+        TestCanvas::of(f.view)->resize(800, 600);
+        lookFor(*f.view, false);
+        f.view->setPdfDarkModeEnabled(s_darkPaper);
         f.view->setDocument(f.doc.get());
-        f.view->grab();  // applies the initial fit-to-width zoom
+        TestCanvas::of(f.view)->grab();  // applies the initial fit-to-width zoom
         QCoreApplication::processEvents();
         return f;
     }
@@ -290,15 +342,133 @@ private:
 
     static QImage shot(DocumentViewport& view)
     {
-        return s_shot ? s_shot(view) : view.grab().toImage();
+        return s_shot ? s_shot(view) : TestCanvas::of(view).grab().toImage();
     }
 
-    static QImage pagedScene(bool dark, LayoutMode layout, qreal zoom)
+    static QImage pagedScene(bool dark, PageLayout layout, qreal zoom)
     {
-        Fixture f = pagedFixture(layout == LayoutMode::TwoColumn ? 6 : 2);
-        f.view->setLayoutMode(layout);
-        f.view->setDarkMode(dark);
+        Fixture f = pagedFixture(layout == PageLayout::twoColumns() ? 6 : 2);
+        f.view->setPageLayout(layout);
+        lookFor(*f.view, dark);
+        if (dark) f.view->setAroundColor(kDarkAround);
         frame(*f.view, zoom, QPointF(-20, -20));
+        return shot(*f.view);
+    }
+
+    using Flow = PageLayout::Flow;
+    using Across = PageLayout::Across;
+
+    static Fixture arrangedFixture(const PageLayout& layout, bool rightToLeft, qreal zoom, int page)
+    {
+        Fixture f = pagedFixture(6);
+        // Of different sizes, as in a notebook with a PDF
+        f.doc->setPageSize(1, QSizeF(1000, 700));
+        f.doc->setPageSize(4, QSizeF(600, 900));
+        f.view->notifyDocumentStructureChanged();
+        f.view->setRightToLeft(rightToLeft);
+        f.view->setPageLayout(layout);
+        f.view->setZoomLevel(zoom);
+        f.view->scrollToPage(page);
+        frame(*f.view, zoom, f.view->panOffset());
+        return f;
+    }
+
+    static QImage layoutScene(const PageLayout& layout, bool rightToLeft, qreal zoom, int page)
+    {
+        Fixture f = arrangedFixture(layout, rightToLeft, zoom, page);
+        return shot(*f.view);
+    }
+
+    /// A finger has the page and takes the next one along.
+    static QImage addPageScene(const PageLayout& layout, bool rightToLeft, bool dark)
+    {
+        Fixture f = arrangedFixture(layout, rightToLeft, 0.45, 5);
+        lookFor(*f.view, dark);
+        if (dark) f.view->setAroundColor(kDarkAround);
+        const QPointF button = f.view->viewportToDocument(f.view->addPageButtonRect().center());
+        frame(*f.view, 0.45, button - QPointF(f.view->width() * 0.7, f.view->height() * 0.8) / 0.45);
+        return shot(*f.view);
+    }
+    /// Something circled, something underlined, and the pen still down
+    static QImage laserScene()
+    {
+        Fixture f = arrangedFixture({Flow::Down, Across::One, false}, false, 0.6, 1);
+        DocumentViewport& view = *f.view;
+        view.setCurrentTool(ToolType::Laser);
+        const auto draw = [&view](PointerEvent::Type type, QPointF at) {
+            PointerEvent pe;
+            pe.type = type;
+            pe.source = PointerEvent::Stylus;
+            pe.viewportPos = at;
+            pe.pageHit = view.viewportToPage(at);
+            view.handlePointerEvent(pe);
+        };
+        // Few points, as from a finger that moves fast
+        for (int i = 0; i <= 14; ++i) {
+            const qreal angle = i * 2.0 * M_PI / 13;
+            draw(i == 0 ? PointerEvent::Press : PointerEvent::Move,
+                 QPointF(230 + 110 * std::cos(angle), 150 + 70 * std::sin(angle)));
+        }
+        draw(PointerEvent::Release, QPointF(230, 150));
+        draw(PointerEvent::Press, QPointF(420, 120));
+        draw(PointerEvent::Release, QPointF(420, 120));
+        draw(PointerEvent::Press, QPointF(120, 300));
+        for (int i = 1; i <= 12; ++i) {
+            draw(PointerEvent::Move, QPointF(120 + 30 * i, 300 + (i % 3) * 4));
+        }
+        return shot(view);
+    }
+    static QImage turningScene(bool rightToLeft)
+    {
+        Fixture f = arrangedFixture({Flow::Single, Across::One, false}, rightToLeft, 0.5, 1);
+        DocumentViewport& view = *f.view;
+        TestCanvas::of(view).show();
+        view.scrollToPage(2);
+        frame(view, 0.5, view.panOffset());
+        view.beginPanGesture();
+        view.letPanTurnPages();
+        view.updatePanGesture(QPointF(rightToLeft ? -700 : 700, 0));
+        const QImage image = view.m_gesture.isActive() ? shot(view) : QImage();
+        view.endPanGesture();
+        return image;
+    }
+
+    /// Where the shape of a stroke is more than its two edges (StrokeOutline): sharp
+    /// turns, a pen that lands or lifts abruptly, turns tighter than the pen is
+    /// wide. Opaque and translucent.
+    static QImage strokeShapesScene()
+    {
+        struct P { qreal x, y, pressure; };
+        QVector<QVector<P>> shapes{
+            {{0, 0, 1}, {70, 0, 1}, {2, 3, 1}},
+            {{0, 0, 1}, {15, 60, 1}, {30, 0, 1}, {45, 60, 1}, {60, 0, 1}, {75, 60, 1}},
+            {{0, 0, 1}, {1, 0, 0.9}, {3, 0, 0.4}, {10, 0, 0.3}, {40, 2, 0.3}, {70, 0, 0.3}},
+            {{0, 0, 0.65}, {50, 2, 0.65}, {57, 3, 0.55}, {54, 2.6, 0.3}, {51, 2, 0.15}},
+            {{0, 0, 0.8}, {60, 0, 0.8}, {62, 0, 0.4}, {63, 0, 0.1}},
+            {{0, 0, 0.7}},
+            {}, {}};
+        for (int i = 0; i <= 40; ++i) {
+            const qreal a = i * M_PI / 10;
+            shapes[6].append({i + 7 * std::sin(a), -7 * std::cos(a), 0.8});
+            // Shaky, and always the same
+            shapes[7].append({i * 1.8 + 0.6 * std::sin(i * 12.9), 8 * std::sin(i * 0.2) + 0.6 * std::cos(i * 78.2), 1});
+        }
+        Fixture f = pagedFixture(1);
+        Page* page = f.doc->page(0);
+        for (int i = 0; i < 16; ++i) {
+            VectorStroke stroke;
+            stroke.color = i < 8 ? QColor(20, 30, 90) : QColor(180, 30, 60, 110);
+            stroke.baseThickness = 18.0;
+            for (const P& p : std::as_const(shapes[i % 8])) {
+                StrokePoint point;
+                point.pos = QPointF(60 + (i % 4) * 125 + p.x, 60 + (i / 4) * 100 + p.y);
+                point.pressure = p.pressure;
+                stroke.points.append(point);
+            }
+            stroke.updateBoundingBox();
+            page->activeLayer()->addStroke(stroke);
+        }
+        frame(*f.view, 1.4, QPointF(20, 20));
         return shot(*f.view);
     }
 
@@ -307,7 +477,7 @@ private:
         QElapsedTimer t;
         t.start();
         while (t.elapsed() < 15000) {
-            view.grab();
+            TestCanvas::of(view).grab();
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
             bool complete = true;
             for (int pageIndex : view.visiblePages()) {
@@ -341,12 +511,14 @@ private:
         }
         decoratePage(doc->page(0), 0);
         doc->page(0)->backgroundType = Page::BackgroundType::PDF;  // keep the PDF background
-        DocumentViewport view;
-        view.resize(800, 600);
-        view.setDarkMode(dark);
+        TestCanvas viewWidget;
+        DocumentViewport& view = viewWidget.viewport();
+        TestCanvas::of(view).resize(800, 600);
+        lookFor(view, dark);
+        if (dark) view.setAroundColor(kDarkAround);
         view.setPdfDarkModeEnabled(dark);
         view.setDocument(doc.get());
-        view.grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.5, QPointF(40, 60));
         if (!waitPdfComplete(view)) {
@@ -373,11 +545,12 @@ private:
         image->position = QPointF(tile - 260, 380);
         image->size = QSizeF(160, 120);
         a->addObject(std::move(image));
-        DocumentViewport view;
-        view.resize(800, 600);
-        view.setDarkMode(false);
+        TestCanvas viewWidget;
+        DocumentViewport& view = viewWidget.viewport();
+        TestCanvas::of(view).resize(800, 600);
+        lookFor(view, false);
         view.setDocument(doc.get());
-        view.grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.0, QPointF(tile - 400, 100));
         return shot(view);
@@ -448,12 +621,13 @@ private:
         if (!doc) {
             return QImage();
         }
-        DocumentViewport view;
-        view.resize(800, 600);
-        view.setDarkMode(false);
+        TestCanvas viewWidget;
+        DocumentViewport& view = viewWidget.viewport();
+        TestCanvas::of(view).resize(800, 600);
+        lookFor(view, false);
         view.setPdfDarkModeEnabled(false);
         view.setDocument(doc.get());
-        view.grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.0, QPointF(0, 0));
         if (!waitPdfComplete(view)) {
@@ -540,13 +714,9 @@ private:
         view.m_pointerInViewport = true;
         view.m_input.setLastPointerPos(QPointF(620, 220));
 
-        view.m_dropIndicatorActive = true;
-        view.m_dropIndicatorLine = QLineF(40, 585, 700, 585);
-
         const QImage image = shot(view);
         view.m_penTool->m_isDrawingStraightLine = false;
         view.m_lassoTool->m_isDrawingLasso = false;
-        view.m_dropIndicatorActive = false;
         return image;
     }
 
@@ -560,11 +730,12 @@ private:
         const qreal tile = Document::EDGELESS_TILE_SIZE;
         a->activeLayer()->addStroke(makeStroke(Qt::black, 4.0, QPointF(tile - 300, 200),
                                                QPointF(tile - 10, 260), 20));
-        DocumentViewport view;
-        view.resize(800, 600);
-        view.setDarkMode(false);
+        TestCanvas viewWidget;
+        DocumentViewport& view = viewWidget.viewport();
+        TestCanvas::of(view).resize(800, 600);
+        lookFor(view, false);
         view.setDocument(doc.get());
-        view.grab();
+        TestCanvas::of(view).grab();
         QCoreApplication::processEvents();
         frame(view, 1.0, QPointF(tile - 400, 100));
         view.setCurrentTool(ToolType::Highlighter);
@@ -693,7 +864,7 @@ private:
     {
         Fixture f = pagedFixture(1);
         DocumentViewport& view = *f.view;
-        view.show();  // gestures only start on a visible viewport
+        TestCanvas::of(view).show();  // gestures only start on a visible viewport
         frame(view, 1.0, QPointF(-20, -20));
         const QPointF centre(400, 300);
         QImage image;

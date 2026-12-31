@@ -20,6 +20,7 @@ RUN apk add --no-cache \
         bash binutils build-base ccache clang23 cmake curl file git lld23 patchelf pkgconf \
         samurai tar xz \
         qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtshadertools-dev qt6-qttools-dev \
+        qt6-qtdeclarative-dev qt6-qtdeclarative-private-dev \
         qt6-qtwayland-dev
 
 # ---- aarch64 sysroot ---------------------------------------------------------
@@ -32,7 +33,7 @@ RUN mkdir -p /sysroot/etc/apk/keys \
         --update-cache \
         musl-dev gcc libstdc++-dev linux-headers \
         qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtbase-wayland qt6-qtsvg-dev qt6-qtwayland \
-        qt6-qtshadertools-dev \
+        qt6-qtshadertools-dev qt6-qtdeclarative-dev qt6-qtdeclarative-private-dev \
         mupdf-dev mujs-dev wayland-dev wayland-protocols
 
 COPY aarch64-alpine.cmake /opt/cross/aarch64-alpine.cmake

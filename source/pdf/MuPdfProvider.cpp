@@ -200,6 +200,9 @@ QVector<PdfOutlineItem> MuPdfProvider::outline() const
 {
     QMutexLocker locker(&m_mutex);
     if (!isValid()) return {};
+    if (m_outline) {
+        return *m_outline;  // asked for with every page that is added or deleted
+    }
     
     fz_outline* ol = nullptr;
     fz_try(m_ctx) {
@@ -215,6 +218,7 @@ QVector<PdfOutlineItem> MuPdfProvider::outline() const
         fz_drop_outline(m_ctx, ol);
     }
     
+    m_outline = result;
     return result;
 }
 

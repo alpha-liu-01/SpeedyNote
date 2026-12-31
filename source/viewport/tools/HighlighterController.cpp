@@ -11,6 +11,8 @@
 
 #include "HighlighterController.h"
 
+#include "../CanvasHost.h"
+
 #include "LinkController.h"
 #include "ObjectSelectController.h"
 #include "../InputRouter.h"
@@ -27,7 +29,6 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QUuid>
-#include <QWidget>
 
 #include <algorithm>
 #include <cmath>
@@ -39,12 +40,7 @@ namespace {
 // the post-hoc recolour derive it here so the two cannot drift apart.
 QColor badgeTintForHighlight(const QColor& regionColor)
 {
-    QColor tint = regionColor;
-    tint.setRed(tint.red() * 0.5);
-    tint.setGreen(tint.green() * 0.5);
-    tint.setBlue(tint.blue() * 0.5);
-    tint.setAlpha(255);
-    return tint;
+    return HighlightRegion::signColor(regionColor);
 }
 
 }  // namespace
@@ -312,6 +308,14 @@ void HighlighterController::release(const PointerEvent& pe)
     m_services.requestRepaint();
 }
 
+void HighlighterController::abandon()
+{
+    if (m_adjustSession.active) {
+        cancelHighlightAdjust();
+    }
+    escapeSelection();
+}
+
 bool HighlighterController::escapeSelection()
 {
     // Priority 5: Cancel text selection. It is cleared when switching away
@@ -326,6 +330,22 @@ bool HighlighterController::escapeSelection()
         return true;
     }
     return false;
+}
+
+QRectF HighlighterController::selectionBounds() const
+{
+    if (!hasTextSelection() || !document()) {
+        return {};
+    }
+    const bool ofOcr = m_textSelection.source == TextSelection::Source::Ocr;
+    QRectF bounds;
+    for (const QRectF& rect : m_textSelection.highlightRects) {
+        bounds = bounds.united(ofOcr ? rect : QRectF(rect.topLeft() * PDF_TO_PAGE_SCALE, rect.size() * PDF_TO_PAGE_SCALE));
+    }
+    if (!document()->isEdgeless()) {
+        bounds.translate(camera().pagePosition(m_textSelection.pageIndex));
+    }
+    return QRectF(camera().documentToViewport(bounds.topLeft()), camera().documentToViewport(bounds.bottomRight()));
 }
 
 void HighlighterController::copy()
@@ -371,7 +391,7 @@ void HighlighterController::updateCursor()
 {
     // Phase D.1: Use link-aware cursor update (hand on links, I-beam otherwise)
     // Get CURRENT mouse position (not cached) since view may have changed
-    updateLinkCursor(m_services.hostWidget()->mapFromGlobal(QCursor::pos()));
+    updateLinkCursor(m_services.canvasHost().canvasFromGlobal(QCursor::pos()));
 }
 
 void HighlighterController::hover(QPointF viewportPos)
@@ -616,9 +636,10 @@ void HighlighterController::snapSelectionToWords()
 // Settings
 // ============================================================================
 
-void HighlighterController::setHighlighterColor(const QColor& color)
+void HighlighterController::setHighlighterColors(const QColor& onLight, const QColor& onDark)
 {
-    m_highlighterColor = color;
+    m_highlighterColor = onLight;
+    m_highlighterColorOnDark = onDark;
 }
 
 void HighlighterController::setAutoHighlightStyle(HighlightStyle style)
@@ -1682,19 +1703,19 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     // the annotation counts as "nothing worth opening" until the user acts.
     linkObj->description = m_textSelection.selectedText;
 
-    linkObj->iconColor = badgeTintForHighlight(m_highlighterColor);
+    const PaperLook look = pageIndex >= 0 ? m_services.lookOf(pageIndex, {}) : m_services.look();
+    const QColor color = look.stored(look.dark ? m_highlighterColorOnDark : m_highlighterColor);
+    linkObj->iconColor = badgeTintForHighlight(color);
 
     linkObj->region.style =
         static_cast<HighlightRegion::Style>(m_autoHighlightStyle);
-    linkObj->region.color = m_highlighterColor;
+    linkObj->region.color = color;
     linkObj->region.sourceRange = buildHighlightSourceRange(pageIndex);
 
     if (edgeless) {
         // Positions are stored tile-local, so rebase the document-space rects
         // onto the tile that owns the region's top-left corner. The region may
-        // extend past that tile; objects render unclipped and both the render
-        // and hit-test paths widen their tile query by maxObjectExtent(), which
-        // the updateMaxObjectExtent() call below keeps current.
+        // extend past that tile: see Document::tilesReachingInto().
         QRectF bounds;
         for (const QRectF& r : regionRects) {
             bounds = bounds.isNull() ? r : bounds.united(r);
@@ -1723,7 +1744,6 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
         LinkObject* rawPtr = linkObj.get();
         targetTile->addObject(std::move(linkObj));
         document()->markTileDirty(coord);
-        document()->updateMaxObjectExtent(rawPtr);
 
         m_host.pushObjectInsertUndo(rawPtr, pageIndex, coord);
 
@@ -1762,14 +1782,12 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     LinkObject* rawPtr = linkObj.get();
     page->addObject(std::move(linkObj));
     document()->markPageDirty(pageIndex);
-    document()->updateMaxObjectExtent(rawPtr);
 
     m_host.pushObjectInsertUndo(rawPtr, pageIndex, {});
 
-    // SB2: keep the outline cache current and notify listeners (scroll bar +
-    // notes sidebar). A brand-new highlight has no filled slot and no
-    // user-written description, so the marker filter drops it until it does.
-    document()->refreshLinkOutlineFor(pageIndex);
+    // SB2: for the scroll bar and the notes sidebar. A brand-new highlight has no
+    // filled slot and no user-written description, so the marker filter drops it
+    // until it does.
     m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);
 
     // Surface the annotation's controls straight away, without making the user
@@ -1784,8 +1802,14 @@ LinkObject* HighlighterController::createLinkObjectForHighlight(
     return rawPtr;
 }
 
-LinkObject* HighlighterController::commitHighlightAnnotation()
+LinkObject* HighlighterController::commitHighlightAnnotation(bool always)
 {
+    if (always && m_autoHighlightStyle == HighlightStyle::None) {
+        m_autoHighlightStyle = HighlightStyle::Cover;
+        LinkObject* const made = commitHighlightAnnotation(true);
+        m_autoHighlightStyle = HighlightStyle::None;
+        return made;
+    }
     // Validate selection
     if (!m_textSelection.isValid() || m_textSelection.highlightRects.isEmpty()) {
         return nullptr;
@@ -1798,7 +1822,7 @@ LinkObject* HighlighterController::commitHighlightAnnotation()
     // Nothing to do in select-only mode, or if the style somehow reads None
     // (defensive; the release handler guards both, but we stay safe for future
     // call sites).
-    if (!m_highlightOnRelease || m_autoHighlightStyle == HighlightStyle::None) {
+    if ((!m_highlightOnRelease && !always) || m_autoHighlightStyle == HighlightStyle::None) {
         m_textSelection.clear();
         return nullptr;
     }
@@ -1866,7 +1890,7 @@ void HighlighterController::finishRegionAppearanceChange(LinkObject* link,
     // a bug.
     link->iconColor = badgeTintForHighlight(link->region.color);
 
-    m_links.markLinkContainerDirtyAndRefreshOutline(link);
+    m_links.markLinkContainerDirty(link);
 
     // Inside an Adjust session every gesture writes straight into the object
     // and one entry is pushed at the end, so an appearance change made
@@ -1878,7 +1902,7 @@ void HighlighterController::finishRegionAppearanceChange(LinkObject* link,
         Document::TileCoord tileCoord{};
         resolveRegionContainer(link, &pageIndex, nullptr, &tileCoord);
         // Geometry is untouched, so the object cannot have changed tile and
-        // neither maxObjectExtent nor the tile margin can need recomputing.
+        // what it reaches into is the same.
         pushObjectRegionChangeUndo(link, oldRegion, link->position, link->size,
                                    oldIconColor, pageIndex, tileCoord, tileCoord);
         if (!document()->isEdgeless() && pageIndex >= 0) {
@@ -1888,9 +1912,6 @@ void HighlighterController::finishRegionAppearanceChange(LinkObject* link,
     }
 
     m_services.notify(ViewportEvent::DocumentModified);
-    // Appearance only: the set of annotations is unchanged, so rebuilding the
-    // notes sidebar would collapse its expanded subtrees for nothing.
-    m_host.notifyLinkObjectAppearance(link->id, link->description, link->iconColor);
     m_services.requestRepaint();
 }
 
@@ -2143,7 +2164,6 @@ bool HighlighterController::beginHighlightAdjust()
         m_textSelection.clear();
     }
 
-    m_links.syncLinkObjectBar();
     m_services.refreshCursor();
     m_services.requestRepaint();
     return true;
@@ -2180,14 +2200,12 @@ bool HighlighterController::applyAdjustedRangeToRegion()
     link->region.sourceRange = buildHighlightSourceRange(
         document()->isEdgeless() ? 0 : m_adjustSession.pageIndex);
 
-    document()->updateMaxObjectExtent(link);
     if (document()->isEdgeless()) {
         document()->markTileDirty(m_adjustSession.tileCoord);
     } else if (m_adjustSession.pageIndex >= 0) {
         document()->markPageDirty(m_adjustSession.pageIndex);
     }
 
-    m_links.updateLinkObjectBarGeometry();
     return true;
 }
 
@@ -2227,7 +2245,7 @@ void HighlighterController::commitHighlightAdjust()
                                        session.startIconColor,
                                        session.pageIndex, session.tileCoord,
                                        newTile);
-            m_links.markLinkContainerDirtyAndRefreshOutline(link);
+            m_links.markLinkContainerDirty(link);
             m_services.notify(ViewportEvent::DocumentModified);
             if (!document()->isEdgeless() && session.pageIndex >= 0) {
                 m_objects.markThumbnailDirty(session.pageIndex);
@@ -2241,7 +2259,6 @@ void HighlighterController::commitHighlightAdjust()
         m_services.notify(ViewportEvent::TextSelectionChanged);
     }
 
-    m_links.syncLinkObjectBar();
     m_services.refreshCursor();
     m_services.requestRepaint();
 }
@@ -2281,7 +2298,6 @@ void HighlighterController::cancelHighlightAdjust()
         link->size = session.startSize;
         if (session.startIconColor.isValid())
             link->iconColor = session.startIconColor;
-        document()->updateMaxObjectExtent(link);
         if (document()->isEdgeless()) {
             document()->markTileDirty(session.tileCoord);
         } else if (session.pageIndex >= 0) {
@@ -2289,14 +2305,7 @@ void HighlighterController::cancelHighlightAdjust()
         }
 
         if (tintReverted) {
-            // A recolour mid-session already pushed the new tint into the
-            // outline cache and the notes sidebar; both have to come back with
-            // it. Only the appearance signal fires: the set of annotations is
-            // unchanged, so rebuilding the sidebar would collapse its subtrees
-            // for nothing.
-            m_links.markLinkContainerDirtyAndRefreshOutline(link);
-            m_host.notifyLinkObjectAppearance(link->id, link->description,
-                                             link->iconColor);
+            m_links.markLinkContainerDirty(link);  // an unloaded page is shown with the colour that it had
         }
     }
 
@@ -2305,7 +2314,6 @@ void HighlighterController::cancelHighlightAdjust()
         m_services.notify(ViewportEvent::TextSelectionChanged);
     }
 
-    m_links.syncLinkObjectBar();
     m_services.refreshCursor();
     m_services.requestRepaint();
 }

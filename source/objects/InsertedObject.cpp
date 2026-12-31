@@ -5,16 +5,24 @@
 // ============================================================================
 
 #include "InsertedObject.h"
+#include "../core/NewId.h"
 #include "ImageObject.h"
 #include "LinkObject.h"
 #include "TextBoxObject.h"
 #include "OcrTextObject.h"
+#include "UnknownObject.h"
+
+#include "../core/BundleAssets.h"
+#include "../core/UnknownFields.h"
+
+#include <QTransform>
+#include <QJsonArray>
 
 #include <atomic>
 
 QJsonObject InsertedObject::toJson() const
 {
-    QJsonObject obj;
+    QJsonObject obj = m_unknown;
     
     // Type identifier (subclasses provide this)
     obj["type"] = type();
@@ -31,7 +39,45 @@ QJsonObject InsertedObject::toJson() const
     obj["rotation"] = rotation;
     obj["layerAffinity"] = layerAffinity;
     
+    if (const QStringList files = assets(); !files.isEmpty()) {
+        obj["assets"] = QJsonArray::fromStringList(files);
+    }
+    
     return obj;
+}
+
+bool InsertedObject::knowsField(const QString& name) const
+{
+    static constexpr const char* kFields[] = {
+        "type", "id", "x", "y", "width", "height", "zOrder", "locked", "visible", "rotation",
+        "layerAffinity", "layer", "assets"};
+    return UnknownFields::contains(kFields, name);
+}
+
+QStringList InsertedObject::assets() const
+{
+    QStringList files = ownAssets();
+    for (const QString& file : m_otherAssets) {
+        if (!files.contains(file)) {
+            files.append(file);
+        }
+    }
+    return files;
+}
+
+void InsertedObject::keepUnknown(const QJsonObject& obj)
+{
+    // What loadFromJson() kept, stays
+    const QJsonObject unknown =
+        UnknownFields::without(obj, [this](const QString& name) { return knowsField(name); });
+    for (auto it = unknown.constBegin(); it != unknown.constEnd(); ++it) {
+        m_unknown.insert(it.key(), it.value());
+    }
+    m_otherAssets = BundleAssets::listed(obj);
+    const QStringList own = ownAssets();
+    for (const QString& file : own) {
+        m_otherAssets.removeAll(file);
+    }
 }
 
 void InsertedObject::loadFromJson(const QJsonObject& obj)
@@ -48,8 +94,21 @@ void InsertedObject::loadFromJson(const QJsonObject& obj)
     
     // Generate ID if missing (for backwards compatibility)
     if (id.isEmpty()) {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
+}
+
+QRectF InsertedObject::turned(const QRectF& rect, qreal degrees)
+{
+    if (degrees == 0.0) {
+        return rect;
+    }
+    const QPointF centre = rect.center();
+    QTransform transform;
+    transform.translate(centre.x(), centre.y());
+    transform.rotate(degrees);
+    transform.translate(-centre.x(), -centre.y());
+    return transform.mapRect(rect);
 }
 
 bool InsertedObject::containsPoint(const QPointF& pt) const
@@ -71,11 +130,28 @@ void InsertedObject::renderUpright(QPainter& painter, bool withoutText) const
     turned = was;
 }
 
+const InsertedObject& InsertedObject::shown(bool turned) const
+{
+    if (!turned || !hasInk()) {
+        m_turned.reset();
+        return *this;
+    }
+    prepareLayout();  // the size is this one's, not the copy's
+    if (const size_t key = pictureKey(); !m_turned || m_turnedOf != key) {
+        m_turned = pictureCopy();
+        m_turned->turnInk(true);
+        m_turnedOf = key;
+    }
+    copyPictureTo(*m_turned);
+    return *m_turned;
+}
+
 void InsertedObject::copyPictureTo(InsertedObject& copy) const
 {
     copy.position = position;
     copy.size = size;
     copy.visible = visible;
+    copy.rotation = rotation;
 }
 
 quint64 InsertedObject::nextInstance()
@@ -106,15 +182,15 @@ std::unique_ptr<InsertedObject> InsertedObject::fromJson(const QJsonObject& obj)
         result = std::make_unique<OcrTextObject>();
     }
     else {
-        // Unknown type - return nullptr
-        // Caller should handle this gracefully (skip unknown objects)
-        return nullptr;
+        if (objectType.isEmpty()) {
+            return nullptr;  // not an object
+        }
+        result = std::make_unique<UnknownObject>(objectType);
     }
     
     // Load common and type-specific data
-    if (result) {
-        result->loadFromJson(obj);
-    }
+    result->loadFromJson(obj);
+    result->keepUnknown(obj);
     
     return result;
 }

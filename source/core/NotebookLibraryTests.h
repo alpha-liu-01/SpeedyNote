@@ -195,7 +195,7 @@ inline bool testBundlePathMigration()
                      "Folder-assigned notebook document ID changed");
     success &= check(folderAfter.lastAccessed == folderBefore.lastAccessed,
                      "Folder-assigned notebook access timestamp changed");
-    success &= check(folderAfter.displayName() == "Folder Starred Renamed",
+    success &= check(folderAfter.displayName() == "FolderStarredRenamed",
                      "Folder-assigned notebook name was not refreshed");
     success &= check(folderAfter.lastModified
                          == QFileInfo(folderNewPath + "/document.json").lastModified(),
@@ -208,7 +208,7 @@ inline bool testBundlePathMigration()
                      "Unfiled notebook document ID changed");
     success &= check(unfiledAfter.lastAccessed == unfiledBefore.lastAccessed,
                      "Unfiled notebook access timestamp changed");
-    success &= check(unfiledAfter.displayName() == "Unfiled Renamed",
+    success &= check(unfiledAfter.displayName() == "UnfiledRenamed",
                      "Unfiled notebook name was not refreshed");
 
     success &= check(!plainAfter.isStarred, "Non-starred notebook became starred");

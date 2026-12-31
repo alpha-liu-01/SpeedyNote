@@ -283,7 +283,7 @@ void OcrWorker::initEngine()
     if (m_engine) {
         // Forward engine status (e.g. Linux on-demand model download) to the UI.
         // The callback runs on this worker thread; emitting the signal hops to
-        // the GUI thread via the queued connection MainWindow installs.
+        // the GUI thread via the queued connection the window installs.
         m_engine->setStatusCallback([this](const QString& message) {
             emit statusMessage(message);
         });
@@ -346,6 +346,17 @@ QVector<OcrTextBlock> OcrWorker::buildBlocks(const QVector<OcrEngine::Result>& r
     return blocks;
 }
 
+bool OcrWorker::reportFailure(const QString& pageId)
+{
+    const QString failure = m_engine->takeFailure();
+    if (failure.isEmpty())
+        return false;
+    m_lastPageId.clear();
+    m_knownStrokeIds.clear();
+    emit error(pageId, failure);
+    return true;
+}
+
 void OcrWorker::processPage(const QString& pageId,
                             const QVector<VectorStroke>& strokes,
                             const QSet<QString>& suppressedStrokeIds,
@@ -358,6 +369,7 @@ void OcrWorker::processPage(const QString& pageId,
 
     m_busy = true;
     m_cancelled = false;
+    m_engine->takeFailure();  // of a run that was cancelled
 
     QVector<VectorStroke> filtered;
     filtered.reserve(strokes.size());
@@ -372,7 +384,7 @@ void OcrWorker::processPage(const QString& pageId,
         QVector<StrokeLineGroup> groups;
         if (snap.cjkGridMode && snap.backgroundIsGrid) {
             // Grid-cell snapping ONLY for CJK (snap.cjkGridMode is already gated
-            // on a CJK language in MainWindow::buildOcrSnapParams).
+            // on a CJK language where the snap parameters are made).
             groups = groupStrokesByGridCells(filtered, snap.gridSpacing);
         } else {
             // Everything else (Latin on grid OR lines): line snapping by line
@@ -384,14 +396,14 @@ void OcrWorker::processPage(const QString& pageId,
         QVector<OcrEngine::Result> allResults;
 
         for (const auto& group : groups) {
-            if (m_cancelled) break;
+            if (m_cancelled || m_engine->hasFailed()) break;
 
             OcrEngine::Result merged;
             if (recognizeSnapGroup(m_engine.get(), group, filtered, snap, merged))
                 allResults.append(std::move(merged));
         }
 
-        if (m_cancelled) { m_busy = false; return; }
+        if (m_cancelled || reportFailure(pageId)) { m_busy = false; return; }
 
         m_lastPageId = pageId;
         m_knownStrokeIds.clear();
@@ -409,7 +421,7 @@ void OcrWorker::processPage(const QString& pageId,
 
         QVector<OcrEngine::Result> results = m_engine->analyze();
 
-        if (m_cancelled) { m_busy = false; return; }
+        if (m_cancelled || reportFailure(pageId)) { m_busy = false; return; }
 
         for (auto& r : results)
             ensureWordSegment(r);
@@ -449,6 +461,7 @@ void OcrWorker::processPageIncremental(const QString& pageId,
 
     m_busy = true;
     m_cancelled = false;
+    m_engine->takeFailure();  // of a run that was cancelled
 
     QSet<QString> currentIds;
     QHash<QString, const VectorStroke*> currentMap;
@@ -492,7 +505,7 @@ void OcrWorker::processPageIncremental(const QString& pageId,
 
     QVector<OcrEngine::Result> results = m_engine->analyze();
 
-    if (m_cancelled) {
+    if (m_cancelled || reportFailure(pageId)) {
         m_lastPageId.clear();
         m_knownStrokeIds.clear();
         m_busy = false;
@@ -530,6 +543,7 @@ void OcrWorker::processBatch(const QVector<QString>& pageIds,
 
     m_busy = true;
     m_cancelled = false;
+    m_engine->takeFailure();  // of a run that was cancelled
 
     for (int i = 0; i < total; ++i) {
         if (m_cancelled)
@@ -564,7 +578,7 @@ void OcrWorker::processBatch(const QVector<QString>& pageIds,
             }
 
             for (const auto& group : groups) {
-                if (m_cancelled) break;
+                if (m_cancelled || m_engine->hasFailed()) break;
 
                 OcrEngine::Result merged;
                 if (recognizeSnapGroup(m_engine.get(), group, filtered, snap, merged))
@@ -584,6 +598,8 @@ void OcrWorker::processBatch(const QVector<QString>& pageIds,
 
         if (m_cancelled)
             break;
+        if (reportFailure(pageIds[i]))
+            continue;
 
         QVector<OcrTextBlock> blocks = buildBlocks(results);
 

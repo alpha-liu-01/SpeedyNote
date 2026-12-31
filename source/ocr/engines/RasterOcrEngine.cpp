@@ -242,6 +242,8 @@ QVector<OcrEngine::Result> RasterOcrEngine::analyze()
                 continue;
 
             const ImageRecognition rec = recognizeImage(strip.image, m_languageTag);
+            if (hasFailed())
+                return {};  // the other lines would fail as well
             if (rec.text.isEmpty())
                 continue;
 

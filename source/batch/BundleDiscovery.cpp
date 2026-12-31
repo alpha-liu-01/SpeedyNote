@@ -1,5 +1,9 @@
 #include "BundleDiscovery.h"
 
+#include "../core/NotebookFile.h"
+#include "../core/NotebookUpgrade.h"
+#include "../library/PlaceNames.h"
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -30,9 +34,7 @@ bool isValidBundle(const QString& path)
         return false;
     }
     
-    // A valid SpeedyNote bundle contains document.json
-    QFileInfo manifestInfo(path + "/document.json");
-    return manifestInfo.exists() && manifestInfo.isFile();
+    return NotebookFile::exists(path);
 }
 
 // ============================================================================
@@ -58,9 +60,15 @@ QStringList discoverBundles(const QString& directory, const DiscoveryOptions& op
         
         while (it.hasNext()) {
             QString subdir = it.next();
+            if (PlaceNames::isHiddenIn(absPath, subdir)) {
+                continue;
+            }
+            if (NotebookUpgrade::isOldCopy(subdir) && !NotebookUpgrade::isOldCopy(absPath + "/x")) {
+                continue;  // the notebook itself is here too
+            }
             
             if (options.detectAll) {
-                // Deep scan: check every directory for document.json
+                // Deep scan: check every directory for a main file
                 if (isValidBundle(subdir)) {
                     results.append(subdir);
                 }
@@ -79,9 +87,12 @@ QStringList discoverBundles(const QString& directory, const DiscoveryOptions& op
         
         for (const QString& subdir : subdirs) {
             QString fullPath = absPath + "/" + subdir;
+            if (PlaceNames::isHidden(subdir)) {
+                continue;
+            }
             
             if (options.detectAll) {
-                // Deep scan: check every directory for document.json
+                // Deep scan: check every directory for a main file
                 if (isValidBundle(fullPath)) {
                     results.append(fullPath);
                 }
@@ -124,7 +135,10 @@ QStringList discoverPackages(const QString& directory, bool recursive)
                         QDir::Files, QDirIterator::Subdirectories);
         
         while (it.hasNext()) {
-            results.append(it.next());
+            const QString path = it.next();
+            if (!PlaceNames::isHiddenIn(absPath, path)) {
+                results.append(path);
+            }
         }
     } else {
         // Non-recursive: only check immediate directory
@@ -133,7 +147,9 @@ QStringList discoverPackages(const QString& directory, bool recursive)
         
         QStringList files = dir.entryList(filters, QDir::Files);
         for (const QString& file : files) {
-            results.append(absPath + "/" + file);
+            if (!PlaceNames::isHidden(file)) {
+                results.append(absPath + "/" + file);
+            }
         }
     }
     

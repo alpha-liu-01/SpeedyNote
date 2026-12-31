@@ -36,7 +36,6 @@
 // ============================================================================
 
 #include "../CanvasRenderer.h"
-#include "../CanvasWidgets.h"
 #include "FrameCache.h"
 #include "InkMesh.h"
 #include "LiveInkMesh.h"
@@ -62,7 +61,8 @@ class LinkObject;
 
 class GpuCanvasRenderer final : public CanvasRenderer {
 public:
-    ~GpuCanvasRenderer() override { stopJobs(); }
+    GpuCanvasRenderer();
+    ~GpuCanvasRenderer() override;
 
     /// Allow work in the background. @p wake is called when some is done and a
     /// frame would show it, from another thread, until this is destroyed or
@@ -74,6 +74,8 @@ public:
     void drawLiveStroke(const LiveStroke& stroke) override;
     void drawOverlays(const OverlayList& overlays) override;
     void endFrame() override;
+    /// What is around the pages.
+    QColor clearColor() const { return m_clearColor; }
 
     bool supportsSnapshots() const override { return false; }
     bool wantsOverlayPixmaps() const override { return false; }
@@ -84,9 +86,6 @@ public:
     /// The GPU does not take the shaders: nothing would show.
     bool failed() const { return m_failed; }
     void setFailed() { m_failed = true; }  // for tests
-
-    /// Drawn on top of everything, in every frame from now on.
-    void setWidgets(const QVector<CanvasWidgetLayer>& widgets) { m_widgets = widgets; }
 
     /// The last frame left something to improve: draw another.
     bool needsFrame() const { return m_needsFrame; }
@@ -122,6 +121,7 @@ public:
     qint64 patternBytes() const { return m_patterns.bytes(); }
     qint64 pdfBytes() const { return m_pdf.bytes(); }
     qint64 pictureBytes() const { return m_pictures.bytes(); }
+    qint64 textureBytes() const { return m_textures.bytes(); }
     qint64 imageBytes() const
     {
         return m_textures.bytes() + m_pdf.bytes() + m_pictures.bytes()
@@ -167,6 +167,7 @@ private:
         size_t exclusion = 0;
         qreal tolerance = 0.0;                 ///< Document units (InkRibbon)
         QVector<VectorStroke> strokes;         ///< What it shows; shares the page's points
+        bool darkened = false;                 ///< In the colours of PaperLook::turned
         QVector<InkRun> runs;
         int edits = 0;                         ///< Since all of it was meshed
         qint64 bytes = 0;
@@ -183,6 +184,7 @@ private:
         size_t exclusion = 0;
         qreal tolerance = 0.0;
         QVector<VectorStroke> strokes;
+        bool darkened = false;
         quint64 frame = 0;                     ///< Last one that wanted it
     };
     struct InkDraw {
@@ -339,6 +341,7 @@ private:
     void addStep(Step::Kind kind, int first, int count);
     void addSolidStep();
     bool preparePdfImage(const QPixmap& pixmap, bool inPieces);
+    void addMap(const CanvasScene& scene);
     const CanvasScene& preparePdf(const CanvasScene& scene);
     void preparePdfAhead(const CanvasScene& scene);
     void addPlacements(const CanvasScene& scene);
@@ -348,7 +351,7 @@ private:
     QRect addInk(const CanvasScene& scene, int container, int layerIndex, QVector<InkDraw>& out);
     ApartLayer* apartLayer(int index);
     void addObjects(const CanvasScene& scene, int affinity, int begin, int end);
-    void addObject(const InsertedObject& object, const QPointF& origin, qreal scale,
+    void addObject(const InsertedObject& stored, bool darkened, const QPointF& origin, qreal scale,
                    bool suppressText, bool lifted);
     void addLiftedObject(const OverlayItem& item, const QTransform& toPixels);
     void addLink(const LinkObject& link, const QPointF& origin, qreal scale);
@@ -374,6 +377,7 @@ private:
     /// The key of selected strokes in m_ink and m_jobs, where the others are
     /// VectorLayer::instance().
     static constexpr quint64 kSelectionKey = ~quint64(0);
+    static constexpr quint64 kLinesKey = kSelectionKey - 1;
     void keepSelectedInk(bool selected);
     void addShape(const Shape& shape);
     static Shape shapeOf(const QPointF& centre, const QPointF& along, qreal halfLength,
@@ -384,13 +388,16 @@ private:
     void addOverlays(const OverlayList& items, int begin, int end, const QTransform& toPixels);
     bool addShapes(const OverlayItem& item, const QTransform& t);
     void addLabel(const OverlayItem& item, const QTransform& t);
-    void addWidgets();
-    const LayerInk* selectedInk(const QVector<VectorStroke>& strokes, qreal tolerance);
+    const LayerInk* overlayInk(quint64 key, const QVector<VectorStroke>& strokes, qreal tolerance, bool darkened);
     void addSelectedStrokes(const OverlayItem& item, const QTransform& toPixels);
+    void addLines(const OverlayItem& item, const QTransform& toPixels);
+    void addGrowingInk(LiveInk& ink, std::unique_ptr<QRhiBuffer>& tailBuffer,
+                       const VectorStroke& stroke, const QPointF& base, qreal tolerance,
+                       int placement);
 
     qreal inkTolerance(qreal pixelsPerUnit) const;
     Placement placementAt(const QPointF& originPx, qreal pixelsPerUnit) const;
-    LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView);
+    LayerInk* inkOf(const VectorLayer& layer, const QSet<QString>* excluded, bool inView, bool darkened);
     void prepareInk(const CanvasScene& scene);
     LayerInk* storeInk(const VectorLayer& layer, LayerInk ink);
     LayerInk uploadInk(const InkJob& job);
@@ -402,13 +409,25 @@ private:
         return quint32(vertices * (m_floatInk ? sizeof(FloatInkVertex) : sizeof(InkVertex)));
     }
     void writeInk(QRhiBuffer* buffer, qsizetype at, const InkVertex* vertices, qsizetype count);
-    void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance);
+    void startJob(const VectorLayer& layer, const QSet<QString>* excluded, qreal tolerance, bool darkened);
     void startJob(quint64 key, quint64 revision, size_t exclusion, QVector<VectorStroke> strokes,
-                  qreal tolerance);
+                  qreal tolerance, bool darkened);
     void stopJobs();
+
+    /// Bind, set and draw what endFrame() has uploaded: the layers of their own
+    /// (@p apart) and the frame.
+    void record(QRhiResourceUpdateBatch* batch, bool apart, bool frame);
+    void afterFrame();
+    /// The canvas, in device pixels: all of the target, or its part of it.
+    QSize viewPixels() const
+    {
+        return m_target.part.isEmpty() ? m_target.rt->pixelSize() : m_target.part.size();
+    }
 
     // ----- This frame -----
     RenderTarget m_target;
+    bool m_ready = false;            ///< There are pipelines
+    int m_fullRect = 0;              ///< An instance that covers everything
     QMatrix4x4 m_projection;         ///< Device pixels to clip space
     QColor m_clearColor;
     QRhiResourceUpdateBatch* m_updates = nullptr;
@@ -427,7 +446,6 @@ private:
     QVector<SolidRect> m_rects, m_paper;
     QVector<SceneImage> m_sceneImages;
     QVector<QPointF> m_linePoints;
-    QVector<CanvasWidgetLayer> m_widgets;
     QVector<Instance> m_expanded;    ///< m_instances, as they are uploaded
     size_t m_exclusion = 0;          ///< Of the strokes the scene leaves out: a key for them
     CanvasScene m_shown;             ///< The scene less the PDF images still to upload
@@ -435,6 +453,7 @@ private:
     // ----- Motion -----
     QPointF m_pan;                   ///< The last frame's
     bool m_edgeless = false;
+    bool m_afterTiles = false;       ///< The first frame of a map, after one of its tiles
     /// Until the end of the frame, for preparePicturesAhead().
     const CanvasScene* m_picturesAheadOf = nullptr;
     QElapsedTimer m_lastMove;        ///< When a frame last showed another view than the one before
@@ -470,6 +489,9 @@ private:
     qint64 m_inkVertices = 0;
 
     // ----- Content caches -----
+    /// The limits are for all canvases of the app together: what this one may have of @p limit
+    /// now. With two panes, each can count on half of it, and has more while the other needs less.
+    qint64 roomIn(qint64 limit, qint64 (GpuCanvasRenderer::*held)() const) const;
     /// Two or three screens of content; what is on screen is never evicted.
     qint64 m_inkBudget = 64ll << 20;
     FrameCache<quint64, LayerInk> m_ink;     ///< By VectorLayer::instance()
@@ -481,6 +503,8 @@ private:
     FrameCache<size_t, QPixmap> m_labels;    ///< Text over the canvas, in m_textures too
     SelectedPoints m_selectedPoints;
     LiveInk m_live;
+    LiveInk m_growingLine;                   ///< The same, of an overlay's lines
+    quint64 m_linesFrame = 0;                ///< Last one that had any
     quint64 m_pdfRemovals = 0;               ///< PdfTileCache::removals() m_pdf is up to date with
     QPixmap m_emptyImage;                    ///< The Mode::Empty message
     QRectF m_emptyTarget;
@@ -503,7 +527,7 @@ private:
     bool m_floatInk = false;         ///< Ink is uploaded as FloatInkVertex
     bool m_forceFloatInk = false;
     std::unique_ptr<QRhiBuffer> m_corners, m_cornerIndices, m_instanceBuffer, m_uniforms, m_placementBuffer,
-        m_liveTail;
+        m_liveTail, m_lineTail;
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_solidBindings, m_inkBindings;
     std::unique_ptr<QRhiShaderResourceBindings> m_imageLayout;  ///< Never drawn with

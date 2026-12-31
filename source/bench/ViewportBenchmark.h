@@ -51,7 +51,8 @@ int runScaling(const QString& outDir, const QString& label);
 ///
 /// A spec is "ink" (24 synthetic pages of dense handwriting), "layers" (the same,
 /// half of it in a layer of half opacity), "template" (on isometric dot paper),
-/// "objects" (images, text boxes, highlights), "edgeless" (3 x 6 dense tiles),
+/// "objects" (images, text boxes, highlights), "blank", "boxes" and "formulas" (nothing,
+/// or 200 text boxes a page), "cards" (50 pinned a page), "edgeless" (3 x 6 dense tiles),
 /// "overview" (8 x 26 of them, only at the lowest zoom), a .pdf, or a .snb bundle. Per notebook, at 100% and 300%: a 4 s pan at 1000 logical
 /// px/s and a 4 s pinch out to 1.8x and back. SPEEDYNOTE_BENCH_ZOOMS=1,1,1,3 goes
 /// through these zooms instead. SPEEDYNOTE_BENCH_PHASES=write,stroke
@@ -63,6 +64,9 @@ int runScaling(const QString& outDir, const QString& label);
 /// be at that moment.
 /// "lag" (Windows only, where the rest can't tell when a frame is shown) watches the
 /// screen itself: how long a jump of a moving page takes to get there.
+/// SPEEDYNOTE_CANVAS_QUICK=1 shows the canvas in Qt Quick instead of a widget. There
+/// "launcher", "sheet" and "tray" move some UI as well (BenchUi.qml, or with "app"
+/// instead of 1 the new UI itself, which has "sidebar" and "settings" as well).
 /// Input comes like a finger's: a timer at SPEEDYNOTE_BENCH_INPUT_HZ (default
 /// 120), each event moving by the elapsed time. Shown frames come from Wayland
 /// wp_presentation feedback (whether and when the compositor displayed each
@@ -70,6 +74,11 @@ int runScaling(const QString& outDir, const QString& label);
 /// latency (of the oldest input that a shown frame is the first to show), and CPU ms per shown frame for the app, its GUI thread and the
 /// compositor. Writes pan.json and summary.md.
 int runPan(const QString& specs, const QString& outDir, const QString& label);
+
+/// --bench-live: a notebook to write in and to move by hand, until the window is closed
+/// or for SPEEDYNOTE_BENCH_SECONDS. Says how long the first frame took, and the memory.
+/// SPEEDYNOTE_BENCH_BLOCK=<y>: only a red block at the left, that far down (device px).
+int runLive();
 
 #ifdef SPEEDYNOTE_GPU_CANVAS
 /// R3.5: what ink costs each renderer, without a compositor or vsync.
@@ -84,5 +93,9 @@ int runPan(const QString& specs, const QString& outDir, const QString& label);
 /// drawn. SPEEDYNOTE_BENCH_INK=overview: only the edgeless canvas.
 int runInk(const QString& outDir, const QString& label);
 #endif
+
+/// --bench-autosave: whether writing on a dense page gets slower while the notebook
+/// is saved. About a minute.
+int runAutoSave(const QString& outDir);
 
 } // namespace ViewportBenchmark

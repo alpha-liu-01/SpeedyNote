@@ -13,6 +13,8 @@
  * - export-pdf: Export notebooks to PDF format
  * - export-snbx: Export notebooks to SNBX package format
  * - import: Import SNBX packages as notebooks
+ * - history: List or restore earlier versions of a notebook
+ * - sync: Merge conflict files, and sync with a WebDAV server
  * 
  * @see docs/private/BATCH_OPERATIONS.md for design documentation
  */
@@ -38,7 +40,9 @@ enum class Command {
     Version,        ///< Show version information
     ExportPdf,      ///< Export notebooks to PDF
     ExportSnbx,     ///< Export notebooks to SNBX packages
-    Import          ///< Import SNBX packages
+    Import,         ///< Import SNBX packages
+    History,        ///< List or restore earlier versions of a notebook
+    Sync            ///< Merge conflict files, and sync with a WebDAV server
 };
 
 /**

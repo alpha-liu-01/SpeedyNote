@@ -28,7 +28,7 @@ About **139k lines** of first-party C++ in `source/`, excluding vendored code
 | Canvas tests | `core/DocumentViewportTests.h` | 7.2k | A useful safety net for any refactor. |
 | Data model | `core/Document`, `Page`, `layers/VectorLayer`, `strokes/`, `objects/` | ~15k | Clean and mostly free of rendering code. |
 | App shell | `MainWindow.cpp/.h` | ~10.9k | Mediates between all UI pieces and the active viewport. |
-| Settings | `ControlPanelDialog.cpp` | 2.3k | 13 tabs; writes directly into MainWindow. |
+| Settings | `ControlPanelDialog.cpp` | 2.3k | 8 tabs, and about 770 lines of commented-out older ones; writes directly into MainWindow. |
 | UI components | `ui/` (launcher, toolbars, subtoolbars, action bars, sidebars, dialogs, widgets) | ~42.7k | 43 custom-painted widgets. |
 | PDF | `pdf/` (MuPDF provider, exporter, search) | ~6k | MuPDF 1.24 for both rendering and export. |
 | OCR | `ocr/` + 4 engine back-ends | ~5k | Windows Ink, ML Kit, Apple Vision, PaddleOCR/ONNX. |
@@ -102,7 +102,7 @@ hardware it was designed for and does not scale beyond it. The existing
 or PRESENT-BOUND verdict per frame path. Phase 0 of the roadmap uses them to confirm
 this on real devices.
 
-**Already GPU-friendly:** `buildStrokePolygon` produces pure geometry, the PDF
+**Already GPU-friendly:** `StrokeOutline` (once `buildStrokePolygon`) produces pure geometry, the PDF
 provider already returns `QImage`s from worker threads, and the data model has
 almost no rendering dependencies. The only exceptions are `Page::customBackground`
 and `ImageObject`'s cached pixmap.
@@ -152,7 +152,8 @@ lossy preprocessing and no language model. Details and the plan are in
 
 ## 7. Storage, CLI and sync (the root of complaint #4)
 
-- **`.snb` is a directory bundle.** It holds a `document.json` manifest (format v3)
+- **`.snb` is a directory bundle.** (This is 1.x. Since alpha2: [FORMAT_V4.md](../FORMAT_V4.md).)
+  It holds a `document.json` manifest (format v3)
   and one compact JSON file per page or tile in `pages/<uuid>.json` and
   `tiles/x,y.json`. It also holds OCR sidecars and assets. Saves are incremental,
   and each file is written atomically with `QSaveFile`, except on HarmonyOS.

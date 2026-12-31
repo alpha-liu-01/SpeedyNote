@@ -674,9 +674,9 @@ qint64 PdfTileCache::requestBase(quintptr requester, const PdfPageRef& page, qui
     return bytes;
 }
 
-void PdfTileCache::setViewportSize(quintptr requester, const QSize& devicePixels)
+void PdfTileCache::setViewportSize(quintptr requester, const QSize& devicePixels, bool shown)
 {
-    m_viewports.insert(requester, devicePixels);
+    m_viewports.insert(requester, {devicePixels, shown});
     updateBudgets();
 }
 
@@ -761,11 +761,14 @@ PdfTileCache::PageSize PdfTileCache::pageSizePt(const QString& pdfPath, int pdfP
 
 void PdfTileCache::updateBudgets()
 {
-    qint64 largest = 0;
-    for (const QSize& size : std::as_const(m_viewports)) {
-        largest = std::max(largest, qint64(size.width()) * size.height() * 4);
+    // Two panes are as much as one view of both
+    qint64 largest = 0, seen = 0;
+    for (const Viewport& view : std::as_const(m_viewports)) {
+        const qint64 bytes = qint64(view.size.width()) * view.size.height() * 4;
+        largest = std::max(largest, bytes);
+        seen += view.shown ? bytes : 0;
     }
-    qint64 detail = std::clamp(3 * largest, kMinDetailBudget, kMaxDetailBudget);
+    qint64 detail = std::clamp(3 * std::max(largest, seen), kMinDetailBudget, kMaxDetailBudget);
     qint64 base = kBaseBudget;
     if (lowMemoryPlatform()) {
         detail /= 2;

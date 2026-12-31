@@ -66,13 +66,6 @@ public:
     /// the time.
     static constexpr int kMostPagesAround = 12;
 
-    struct PageHooks {
-        /// A page that must stay loaded (the inline editor's).
-        std::function<bool(int pageIndex)> isPinned;
-        /// About to evict this page: drop every reference to its objects.
-        std::function<void(Page* page)> willEvict;
-    };
-
     /**
      * @brief Paged documents: let go of what is outside the keep window, then
      *        build the caches of the visible pages +-1 inside it (with
@@ -82,29 +75,26 @@ public:
      * free the pages' stroke caches.
      */
     void updatePaged(Document* doc, int firstVisible, int lastVisible,
-                     qreal zoom, qreal dpr, const PageHooks& hooks);
+                     qreal zoom, qreal dpr);
 
     /// A page the scene is about to draw. Only resident documents need this:
     /// drawing builds caches outside updatePaged().
     void noteDisplayed(const QString& pageUuid) { m_mayHoldCaches.insert(pageUuid); }
 
-    struct TileHooks {
-        /// A tile that must stay loaded (the inline editor's).
-        std::function<bool(Document::TileCoord coord)> isPinned;
-        /// About to evict this tile: drop every reference to its objects.
-        /// @return true if the object selection changed.
-        std::function<bool(Page* tile)> willEvict;
-    };
-
     /**
      * @brief Edgeless lazy documents: evict the loaded tiles outside the view
-     *        plus the keep margin.
+     *        plus the keep margin, except those with objects that reach into the view.
      * @param reach How far from the view the frames use tiles, in document units.
      *        Those stay in any case, or they would be loaded again at once.
-     * @return true if any willEvict hook reported a selection change.
      */
-    bool evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom, qreal dpr,
-                           const TileHooks& hooks, qreal reach = 0.0);
+    void evictDistantTiles(Document* doc, const QRectF& viewRect, qreal zoom, qreal dpr,
+                           qreal reach = 0.0);
+
+    /// Whether it is among those the last update kept. The document doesn't unload
+    /// what any view keeps (DocumentSession).
+    bool hasWindow() const { return m_hasWindow; }  ///< There was an update
+    bool keepsPage(int index) const { return index >= m_firstKept && index <= m_lastKept; }
+    bool keepsTile(Document::TileCoord coord) const;
 
     /**
      * @brief Free focus caches no tile or page would pick at this zoom.
@@ -117,7 +107,7 @@ public:
                                    qreal zoom, qreal dpr);
 
     /// Forget tracked pages (a different document is shown).
-    void clear() { m_mayHoldCaches.clear(); }
+    void clear();
 
 private:
     int keepMarginInUse(qreal effectiveScale) const
@@ -128,6 +118,12 @@ private:
     bool m_usesStrokeCaches = true;
     /// Resident documents: uuids of pages that may hold a stroke cache.
     QSet<QString> m_mayHoldCaches;
+
+    bool m_hasWindow = false;
+    int m_firstKept = 0;
+    int m_lastKept = -1;
+    QRectF m_keptRect;
+    QSet<Document::TileCoord> m_keptAround;  ///< With objects that reach into the view
 
     friend class CanvasSceneTests;
 };

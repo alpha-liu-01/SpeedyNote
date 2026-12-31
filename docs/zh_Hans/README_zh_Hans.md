@@ -99,7 +99,7 @@
 | ----------- | ------------------------ | ---------------- |
 | **Windows** | Windows 10 1809，64 位 ¹ | Windows 11       |
 | **macOS**   | macOS 12                | macOS 15+        |
-| **Linux**   | Ubuntu 22.04 / Fedora 38 | 任何支持 Qt 6.9+ 的系统 ² |
+| **Linux**   | 任何支持 Flatpak 的系统 ² | 任何支持 Flatpak 的系统 |
 | **Android** | Android 9 (API 28)       | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
 
@@ -139,7 +139,7 @@
 | 全部      | CMake 3.16+、C++17 编译器                                           |
 | Windows | MSYS2 及 clang64/clangarm64 工具链                                  |
 | macOS   | Xcode 命令行工具、Homebrew                                            |
-| Linux   | Qt 6.4+ 开发包、MuPDF                                        |
+| Linux   | Qt 6.9+ 开发包（含私有头文件）、MuPDF                        |
 | Android | Docker（详见 [Android 构建指南](../build_docs/ANDROID_BUILD_GUIDE.md)） |
 | iPadOS  | macOS、Xcode 15+、Qt 6.9.3 for iOS（详见 [iPadOS 构建指南](../build_docs/IOS_BUILD_GUIDE.md)） |
 
@@ -223,7 +223,6 @@ SpeedyNote 采用 **GNU General Public License v3.0** 许可证。
 | ----------------- | ------- | ------------ |
 | Qt 6              | LGPL v3 | UI 框架        |
 | MuPDF             | AGPL v3 | PDF 渲染、导出    |
-| QMarkdownTextEdit | MIT     | Markdown 编辑器 |
 | miniz             | MIT     | ZIP 压缩       |
 
 ---

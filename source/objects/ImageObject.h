@@ -226,6 +226,10 @@ public:
      */
     bool saveToAssets(const QString& bundlePath);
     
+protected:
+    bool knowsField(const QString& name) const override;
+    QStringList ownAssets() const override;
+
 private:
     QJsonObject toJsonImpl(bool includeRecoveryData) const;
     void clearDisplayCache() const;

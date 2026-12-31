@@ -130,7 +130,7 @@ namespace OverlayCaches {
  * relative opacity between strokes is kept.
  */
 QPixmap renderSelectionStrokes(const QVector<VectorStroke>& strokes, const QRectF& bounds,
-                               qreal zoom, qreal dpr);
+                               qreal zoom, qreal dpr, bool turned = false);
 
 /**
  * @brief One object, unrotated, at the current zoom, for the drag fast path.
@@ -139,6 +139,6 @@ QPixmap renderSelectionStrokes(const QVector<VectorStroke>& strokes, const QRect
  * Drawn at identity rotation like the selection cache; the drag overlay maps
  * it onto the rotated outline.
  */
-QPixmap renderObjectAtIdentity(InsertedObject* obj, qreal zoom, qreal dpr);
+QPixmap renderObjectAtIdentity(const InsertedObject* obj, qreal zoom, qreal dpr);
 
 }  // namespace OverlayCaches

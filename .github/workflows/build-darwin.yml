@@ -104,7 +104,7 @@ jobs:
           fi
           echo "OK: Qt6Svg present"
 
-          # Without it CMake leaves the GPU canvas out, with only a status line.
+          # Without it there is no canvas, and CMake stops much later than this.
           if [ ! -d "${QT_ROOT_DIR}/lib/cmake/Qt6ShaderTools" ] || [ ! -x "${QT_ROOT_DIR}/bin/qsb" ]; then
             echo "ERROR: Qt ShaderTools not found in the Qt install."
             exit 1

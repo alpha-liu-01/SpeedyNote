@@ -22,16 +22,16 @@
    using SN_TouchPoint = QEventPoint;
 #  define SN_TOUCH_POINTS(event)   (event)->points()
 #  define SN_TP_POS(pt)            (pt).position()
-#  define SN_TP_POS_PTR(pt)       (pt)->position()
 #  define SN_TP_PRESSED            QEventPoint::Pressed
 #  define SN_TP_RELEASED           QEventPoint::Released
+#  define SN_TP_STATIONARY         QEventPoint::Stationary
 #else
    using SN_TouchPoint = QTouchEvent::TouchPoint;
 #  define SN_TOUCH_POINTS(event)   (event)->touchPoints()
 #  define SN_TP_POS(pt)            (pt).pos()
-#  define SN_TP_POS_PTR(pt)       (pt)->pos()
 #  define SN_TP_PRESSED            Qt::TouchPointPressed
 #  define SN_TP_RELEASED           Qt::TouchPointReleased
+#  define SN_TP_STATIONARY         Qt::TouchPointStationary
 #endif
 
 // ============================================================================

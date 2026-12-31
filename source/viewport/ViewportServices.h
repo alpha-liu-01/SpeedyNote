@@ -6,7 +6,7 @@
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md).
 // DocumentViewport implements this (privately); controllers get nothing else
 // from it. The camera is read-only here (Q3.2): view changes go through the
-// gesture calls. Child widgets stay owned by the viewport (Q2.3).
+// gesture calls. What lies on top of the canvas is the host's (CanvasHost).
 // ============================================================================
 
 #include "../core/Document.h"  // Document::TileCoord
@@ -17,11 +17,12 @@
 #include <QPointF>
 #include <QRect>
 
+class CanvasHost;
 class InputRouter;
 class ObjectLocator;
 class QCursor;
+class QObject;
 class QRegion;
-class QWidget;
 class UndoSink;
 class ViewportCamera;
 
@@ -31,6 +32,7 @@ enum class ViewportEvent {
     StrokesChanged,    ///< strokesChanged()
     PageModified,      ///< pageModified(pageIndex)
     LassoSelectionChanged,   ///< lassoSelectionChanged(the lasso has a selection)
+    LassoFoundNoStrokes,     ///< There may be objects where its path was (LassoController::lastPath())
     StrokeClipboardChanged,  ///< strokeClipboardChanged(the stroke clipboard has content)
     ObjectSelectionChanged,       ///< objectSelectionChanged()
     ObjectInsertModeChanged,      ///< objectInsertModeChanged(the current mode)
@@ -72,9 +74,18 @@ public:
     virtual int edgelessActiveLayer() const = 0;
     /// Which loaded page or tile holds an object (never loads one).
     virtual const ObjectLocator& objectLocator() const = 0;
-    /// The viewport widget: parent for dialogs, context for timers, the font
-    /// and global-to-local mapping. Not for painting or child widgets.
-    virtual QWidget* hostWidget() = 0;
+    /// Where the canvas is shown: positions on the screen, the font, and what is
+    /// shown on top of it. Not for painting, cursor and focus.
+    virtual CanvasHost& canvasHost() = 0;
+    /// For timers: lives as long as the controllers do.
+    virtual QObject* context() = 0;
+
+    // ----- Colours -----
+    /// How a page (or the tile at a place, on a canvas) is shown, and so how its ink is stored.
+    /// Never loads it.
+    virtual PaperLook lookOf(int pageIndex, Document::TileCoord tile) const = 0;
+    /// Of the page in use, or the canvas
+    virtual PaperLook look() const = 0;
 
     // ----- Changes -----
     virtual UndoSink& undoSink() = 0;
@@ -82,6 +93,9 @@ public:
     /// Content changed under the OCR engine: re-run it for this page or tile.
     virtual void markOcrDirtyPage(int pageIndex) = 0;
     virtual void markOcrDirtyTile(Document::TileCoord tile) = 0;
+    /// Remove an object from a page or tile and free it, after other views of the
+    /// document let go of it. The caller sees to its own view, and marks the change.
+    virtual void removeObject(Page* container, const QString& objectId) = 0;
     /// Every edgeless tile an undo action touches (no-op for paged documents).
     void markOcrDirtyTiles(const UndoAction& action)
     {

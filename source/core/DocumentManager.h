@@ -12,18 +12,25 @@
 // - Tracking which Documents have unsaved changes
 // - Managing recent documents list
 //
-// DocumentManager OWNS all Document instances. When a document is closed,
-// DocumentManager deletes it. DocumentViewport only holds a pointer.
+// DocumentManager holds the DocumentSession of every open document. When a document
+// is closed, it is deleted; views only refer to it.
 // ============================================================================
 
+#include <QHash>
 #include <QObject>
 #include <QVector>
 #include <QMap>
+#include <QSet>
 #include <QStringList>
-#include <QSettings>
+#include <QThreadPool>
+
+#include <functional>
 #include <memory>
 
+class AutoSave;
 class Document;
+class DocumentSession;
+class NotebookLock;
 
 /**
  * @brief Centralized manager for Document lifecycle.
@@ -61,57 +68,111 @@ public:
      * 
      * The document is owned by DocumentManager.
      * Creates an edgeless document with no tiles (tiles created on-demand).
-     * Immediately creates a temp .snb bundle directory to enable tile eviction.
      * Emits documentCreated() signal.
      */
     Document* createEdgelessDocument(const QString& name = QString());
 
-    /**
-     * @brief Check if a document is using a temporary bundle path.
-     * @param doc Document to check.
-     * @return True if the document has a temp bundle path (not user-saved).
-     */
-    bool isUsingTempBundle(Document* doc) const;
+    // =========================================================================
+    // Notebooks without a name
+    // =========================================================================
 
     /**
-     * @brief Get the temp bundle path for a document.
-     * @param doc Document to check.
-     * @return Temp bundle path, or empty string if not using temp bundle.
+     * @brief Whether the user hasn't given it a name and a place yet.
+     *
+     * Such a notebook gets a folder in unnamedFolder() with its first save, and is in
+     * the launcher like any other. Saving it by hand asks for the name and moves it.
      */
-    QString tempBundlePath(Document* doc) const;
+    bool isUnnamed(Document* doc) const;
+    /// It has a folder only because the tiles of a canvas need one, without autosave.
+    /// It goes away with the document unless that is saved.
+    bool isOnlyTemporary(Document* doc) const { return m_onlyTemporary.contains(doc); }
+    /// In the app's data. On tablets, the user can't get at it other than with the app.
+    static QString unnamedFolder();
+    static bool isInUnnamedFolder(const QString& bundlePath);
+    /// After a crash, there may be some that the launcher doesn't know. To be called
+    /// when the app starts. Also removes what is left of ones that never were saved.
+    static void findUnnamed();
+    /// Up to 2.0.0-alpha1, unnamed notebooks were in the temporary folder of the system,
+    /// where nobody finds them after a crash. Moves them to unnamedFolder(). Before
+    /// findUnnamed().
+    static void recoverLeftovers();
+    /// The last one that was started by opening this PDF. Empty if there is none.
+    static QString unnamedNotebookOf(const QString& pdfPath);
+    /// Where the notebook is saved. A new one gets a folder now.
+    QString placeFor(Document* doc);
+
+    // =========================================================================
+    // New notebooks in a folder of the user's (the new UI)
+    // =========================================================================
 
     /**
-     * @brief Clean up temp bundle directory for a document.
-     * @param doc Document whose temp bundle should be cleaned up.
-     * 
-     * Call this after successfully saving to a user-specified location.
+     * @brief New notebooks go to the folder that @p folder names, with their first change.
+     *
+     * Then none are unnamed: "Untitled 2" is a name like any other. If that folder can't be
+     * written to, unnamedFolder() takes them. One with nothing in it leaves no folder.
      */
-    void cleanupTempBundle(Document* doc);
+    void setNewPlace(std::function<QString()> folder) { m_newPlace = std::move(folder); }
+    /// Made since the app was started, and the user hasn't given it a name.
+    bool isFresh(const Document* doc) const { return m_fresh.contains(doc); }
+    /// The user has given it a name. If it has no folder yet, that gets it, too.
+    void setName(Document* doc, const QString& name);
+    /// The notebook that was made for this PDF, or for a copy of it. The one opened last;
+    /// empty if there is none.
+    static QString notebookOf(const QString& pdfPath);
+    /**
+     * @brief The folder of an open notebook was moved, with these PDFs (from, to).
+     *
+     * Call aboutToMove() before that: it is saved then, or that returns false, and none of
+     * its files is open. moved() is false, and changes nothing, if another notebook is there.
+     */
+    bool aboutToMove(Document* doc);
+    bool moved(Document* doc, const QString& to, const QHash<QString, QString>& pdfs);
+    /// Next to the notebook, and put there by the app, not by the user. Any thread.
+    static QStringList copiedPdfs(const QString& notebookId, const QString& bundlePath);
+    /// The PDFs of new notebooks are copied next to them in the background. Waits for it.
+    void finishCopying();
+
+    // =========================================================================
+    // Saving without being asked
+    // =========================================================================
+
+    AutoSave* autoSave() const { return m_autoSave; }
+    /// Whether the user should know that there is something unsaved: not if it is
+    /// saved in a moment anyway.
+    bool showsUnsaved(Document* doc) const;
 
     /**
-     * @brief Auto-save all modified documents (for Android background save).
+     * @brief Saves all modified documents and waits for it.
      * @return Number of documents saved.
-     * 
-     * For documents with existing paths: saves in-place.
-     * For new documents: saves to app storage with auto-generated name.
-     * All saved documents are added to NotebookLibrary.
-     * 
-     * This is designed for Android where the app may be killed without
-     * closeEvent() when swiped from recents. Call this when the app
-     * goes to background (ApplicationSuspended/ApplicationInactive).
+     *
+     * For when the app may be ended without another word: on Android and iOS as soon
+     * as it goes to the background. Asks nothing.
      */
-    int autoSaveModifiedDocuments();
+    int saveAll();
+    /// The same in the background, for when the user turns to something else.
+    void saveAllSoon();
+
+    /// Like saveDocument(), but a new notebook gets a folder rather than an error.
+    bool saveInPlace(Document* doc);
+    /// It is about to be closed, and goes back to how it was when it was saved last.
+    void discardChanges(Document* doc);
+    /// Whether nobody else writes to it now. If `speedynote sync` had it when it was
+    /// opened, this is where it is taken as soon as that is done.
+    bool holdsLock(Document* doc, int waitMs = 0);
+    /// What is in memory isn't what is saved.
+    bool isDiscarded(Document* doc) const { return m_discarded.contains(doc); }
 
     /**
      * @brief Load a document from a file.
      * @param path Path to the file (.snb bundle or .pdf).
+     * @param error Gets a text for the user, if there is more to say than that it failed.
      * @return Pointer to the loaded document, or nullptr on failure.
      * 
      * The document is owned by DocumentManager.
      * Emits documentLoaded() signal on success.
      * Adds the path to recent documents on success.
      */
-    Document* loadDocument(const QString& path);
+    Document* loadDocument(const QString& path, QString* error = nullptr);
 
     /**
      * @brief Save a document to its current path.
@@ -122,6 +183,29 @@ public:
      * Emits documentSaved() signal on success.
      */
     bool saveDocument(Document* doc);
+
+    /**
+     * @brief Makes the copy for 1.x before a notebook is upgraded, with the user looking on.
+     *
+     * Calls Document::makeOldCopy() and asks what to do if that fails. Returns false
+     * if the notebook is not to be saved now. Without a handler, saving makes the
+     * copy itself, and fails without one.
+     */
+    void setUpgradeHandler(std::function<bool(Document*)> handler) { m_upgradeHandler = std::move(handler); }
+    /// Nothing is saved by itself while the handler, which may have returned already, is at it.
+    void holdSaving(bool on) { m_askingAboutUpgrade = m_heldByHandler = on; }
+    /// Whether the last save was called off by the user, who needs no error message.
+    bool wasSaveCancelled() const { return m_saveCancelled; }
+
+    /**
+     * @brief Puts the pages of other PDFs into the notebook (Document::saveBundle with
+     * finalize), when closing or exporting it.
+     * @return False if that was necessary, but failed.
+     *
+     * Leaves notebooks alone that can't be changed, or are only being read and
+     * would be upgraded by it. NotebookExporter takes care of those itself.
+     */
+    bool finalizeSources(Document* doc);
 
     /**
      * @brief Save a document to a new path.
@@ -195,22 +279,6 @@ public:
      */
     void setDocumentPath(Document* doc, const QString& path);
 
-    /**
-     * @brief Mark a document as modified.
-     * @param doc Document to mark.
-     * 
-     * Called internally when document changes. Also emits documentModified().
-     */
-    void markModified(Document* doc);
-
-    /**
-     * @brief Clear the modified flag for a document.
-     * @param doc Document to mark as clean.
-     * 
-     * Called after successful save.
-     */
-    void clearModified(Document* doc);
-
     // =========================================================================
     // Recent Documents
     // =========================================================================
@@ -266,6 +334,13 @@ signals:
     void documentSaved(Document* doc);
 
     /**
+     * @brief Emitted when a save changed a notebook of 1.x to the new format.
+     *
+     * Document::oldCopy() says where the copy for 1.x is.
+     */
+    void notebookUpgraded(Document* doc);
+
+    /**
      * @brief Emitted just before a document is closed.
      * @param doc The document being closed.
      * 
@@ -273,10 +348,10 @@ signals:
      */
     void documentClosed(Document* doc);
 
-    /**
-     * @brief Emitted when a document is modified.
-     * @param doc The modified document.
-     */
+    /// A new notebook got a folder, or was saved without being asked.
+    void documentAutoSaved(Document* doc);
+
+    /// With every change, whoever made it.
     void documentModified(Document* doc);
 
     /**
@@ -285,35 +360,53 @@ signals:
     void recentDocumentsChanged();
 
 private:
-    // Owned documents
+    // Open documents, which their sessions own
     QVector<Document*> m_documents;
+    QMap<Document*, std::shared_ptr<DocumentSession>> m_sessions;
+    Document* add(std::unique_ptr<Document> document, const QString& path = QString());
 
     // Document metadata (keyed by Document pointer)
     QMap<Document*, QString> m_documentPaths;     // Document → file path
-    QMap<Document*, bool> m_modifiedFlags;        // Document → has unsaved changes
-    QMap<Document*, QString> m_tempBundlePaths;   // Document → temp bundle path (for unsaved edgeless)
+    QMap<Document*, std::shared_ptr<NotebookLock>> m_locks;
+    void setPath(Document* doc, const QString& path);
+    QSet<Document*> m_discarded;                  // See discardChanges()
+    QSet<Document*> m_onlyTemporary;              // See isOnlyTemporary()
+    QSet<Document*> m_inLibrary;                  // Saved since they were opened, and the launcher knows
 
     // Recent documents
     QStringList m_recentPaths;
     static const int MAX_RECENT = 10;
 
-    // Settings key for recent documents
-    static const QString SETTINGS_RECENT_KEY;
-    
-    // Temp bundle prefixes for unsaved documents
-    static const QString TEMP_EDGELESS_PREFIX;
-    static const QString TEMP_PAGED_PREFIX;
-
     // Load/save recent documents from/to QSettings
     void loadRecentFromSettings();
     void saveRecentToSettings();
 
+    std::function<QString()> m_newPlace;
+    QSet<const Document*> m_fresh;
+    QStringList m_beingCopied;                    // The notebooks whose PDFs are
+    QThreadPool m_copying;
+    QString newFolder() const;                    // Empty: there is none, or it can't be written to
+    void copyPdfOf(Document* doc);
+    void pdfCopied(const QString& notebookId, const QString& bundlePath, const QString& from, const QString& to);
+
+    std::function<bool(Document*)> m_upgradeHandler;
+    bool m_saveCancelled = false;
+    bool m_askingAboutUpgrade = false;
+    bool m_heldByHandler = false;
+    bool prepareUpgrade(Document* doc);
+
     // Internal: actually perform the save
     bool doSave(Document* doc, const QString& path);
     
-    // Create a unique temp bundle path for a document (edgeless or paged)
-    QString createTempBundlePath(Document* doc);
-    
-    // Create a permanent auto-save path in app storage (for Android)
-    QString createAutoSavePath(Document* doc);
+    friend class AutoSave;
+    AutoSave* m_autoSave;
+    void noteAutoSaved(Document* doc, bool upgraded);
+    /// Takes it out of all lists and deletes it.
+    void remove(Document* doc);
+    bool isAskingAboutUpgrade() const { return m_askingAboutUpgrade; }
+    /// Not used by another open or unnamed notebook.
+    QString freeName(const QString& name) const;
+    /// Deletes the folder of an unnamed notebook, and what is known about it.
+    static void removeUnnamed(const QString& notebookId, const QString& bundlePath);
+    static void removeFolder(const QString& notebookId, const QString& bundlePath);
 };

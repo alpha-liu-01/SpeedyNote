@@ -10,6 +10,7 @@
 
 #include "LinkController.h"
 
+#include "../../core/NewId.h"
 #include "ObjectGeometry.h"
 #include "ObjectSelectController.h"
 #include "../InputRouter.h"
@@ -20,19 +21,14 @@
 #include "../../core/MarkdownNote.h"
 #include "../../core/Page.h"
 #include "../../objects/LinkObject.h"
-#include "../../ui/MenuPopup.h"
-#include "../../ui/ThemeColors.h"
-#include "../../ui/panels/LinkObjectBar.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QGuiApplication>
-#include <QInputDialog>
-#include <QMenu>
+#include <QPointer>
 #include <QUrl>
-#include <QUuid>
-#include <QWidget>
 
 LinkController::LinkController(ViewportServices& services, ObjectHost& host,
                                ObjectSelectController& objects)
@@ -42,21 +38,10 @@ LinkController::LinkController(ViewportServices& services, ObjectHost& host,
 {
 }
 
-LinkController::~LinkController()
-{
-    // The link bar is the viewport's child and outlives this controller;
-    // nothing it emits may reach it any more.
-    for (const QMetaObject::Connection& connection : std::as_const(m_widgetConnections)) {
-        QObject::disconnect(connection);
-    }
-}
+LinkController::~LinkController() = default;
 
 void LinkController::objectGoingAway(const QString& objectId)
 {
-    // The object is being destroyed, so a pending description edit has nowhere
-    // to land.
-    closeLinkObjectBarPopups(false);
-
     // A half-made position link whose origin is being deleted has no other end
     // left to write, so drop it rather than let it strand.
     if (m_positionPairing.active
@@ -68,9 +53,6 @@ void LinkController::objectGoingAway(const QString& objectId)
 void LinkController::setDarkMode(bool dark)
 {
     m_isDarkMode = dark;
-    if (m_linkObjectBar)
-        m_linkObjectBar->setDarkMode(dark);
-    updateLinkObjectBarGeometry();
 }
 
 void LinkController::releaseCaches()
@@ -158,7 +140,7 @@ void LinkController::createLinkObjectAtPosition(int pageIndex, const QPointF& pa
     m_services.notify(ViewportEvent::DocumentModified);
     // SB2: a brand-new LinkObject adds a scroll-bar marker. Refresh the outline
     // cache for the owning container and notify listeners (scroll bar + notes).
-    markLinkContainerDirtyAndRefreshOutline(rawPtr);
+    markLinkContainerDirty(rawPtr);
     m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);
     m_services.requestRepaint();
     
@@ -179,6 +161,49 @@ void LinkController::createLinkObjectAtPosition(int pageIndex, const QPointF& pa
 #endif
 }
 
+LinkObject* LinkController::insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint,
+                                       const QVector<UndoAction::ChangedNote>& notes)
+{
+    Document* const notebook = document();
+    if (!notebook || notebook->isReadOnly()) {
+        return nullptr;
+    }
+    LinkObject* const raw = link.get();
+    const QPointF corner = docPoint - QPointF(raw->size.width(), raw->size.height()) / 2.0;
+    UndoAction action;
+    action.type = UndoAction::ObjectInsert;
+    Page* page = nullptr;
+    if (notebook->isEdgeless()) {
+        const Document::TileCoord tile = notebook->tileCoordForPoint(corner);
+        page = notebook->getOrCreateTile(tile.first, tile.second);
+        raw->position = corner - QPointF(tile.first, tile.second) * Document::EDGELESS_TILE_SIZE;
+        raw->setLayerAffinity(m_services.edgelessActiveLayer() - 1);
+        action.objectTileCoord = tile;
+    } else {
+        const int index = camera().pageAtPoint(docPoint);
+        page = index >= 0 ? notebook->page(index) : nullptr;
+        if (page) {
+            raw->position = m_objects.clampObjectPositionToPage(index, corner - camera().pagePosition(index), raw->size);
+            raw->setLayerAffinity(page->activeLayerIndex - 1);
+        }
+        action.objectPageIndex = index;
+    }
+    if (!page) {
+        return nullptr;
+    }
+    raw->zOrder = m_objects.getNextZOrderForAffinity(page, raw->getLayerAffinity());
+    action.objectData = raw->toJson();
+    action.objectId = raw->id;
+    action.notes = notes;
+    page->addObject(std::move(link));
+    markLinkContainerDirty(action.objectPageIndex, action.objectTileCoord);
+    m_services.undoSink().push(action);
+    m_services.notify(ViewportEvent::DocumentModified);
+    m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);
+    m_services.requestRepaint();
+    return raw;
+}
+
 LinkObject* LinkController::selectedLinkForBar() const
 {
     if (!document() || m_objects.selectedObjects().size() != 1)
@@ -187,140 +212,6 @@ LinkObject* LinkController::selectedLinkForBar() const
     if (!selected || selected->type() != QLatin1String("link"))
         return nullptr;
     return static_cast<LinkObject*>(selected);
-}
-
-bool LinkController::linkObjectBarHasFocus() const
-{
-    return m_linkObjectBar && m_linkObjectBar->controlHasFocus();
-}
-
-void LinkController::ensureLinkObjectBar()
-{
-    if (m_linkObjectBar)
-        return;
-
-    m_linkObjectBar = new LinkObjectBar(m_services.hostWidget());
-    m_linkObjectBar->setDarkMode(m_isDarkMode);
-    m_linkObjectBar->hide();
-
-    connectWidget(m_linkObjectBar, &LinkObjectBar::slotActivated,
-            [this](int slotIndex) { activateLinkSlot(slotIndex); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::slotCleared,
-            [this](int slotIndex) { clearLinkSlot(slotIndex); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::pairingCancelRequested,
-            [this]() { cancelPositionLinkPairing(); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::linkObjectColorChanged,
-            [this](const QColor& color) { setSelectedLinkColor(color); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::regionColorChanged,
-            [this](const QColor& color) { setSelectedLinkRegionColor(color); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::regionStyleChanged,
-            [this](int style) { setSelectedLinkRegionStyle(style); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::linkObjectDescriptionChanged,
-            [this](const QString& description) { setSelectedLinkDescription(description); });
-    connectWidget(m_linkObjectBar, &LinkObjectBar::adjustToggled,
-            [this](bool adjusting) {
-        if (adjusting) {
-            if (!m_host.beginHighlightAdjust()) {
-                // Nothing to adjust; put the toggle back rather than leaving it
-                // stuck on with no session behind it.
-                syncLinkObjectBar();
-            }
-        } else {
-            m_host.commitHighlightAdjust();
-        }
-    });
-}
-
-void LinkController::syncLinkObjectBar()
-{
-    LinkObject* link = selectedLinkForBar();
-    if (!link) {
-        // Discard rather than commit: the selection has already moved on by the
-        // time this runs, so confirming here would write the text onto whatever
-        // object is selected now. The selection-mutating call sites commit
-        // first, while the correct object is still selected.
-        closeLinkObjectBarPopups(false);
-        if (m_linkObjectBar)
-            m_linkObjectBar->hide();
-        return;
-    }
-
-    ensureLinkObjectBar();
-
-    LinkSlotState states[LinkObject::SLOT_COUNT];
-    for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-        switch (link->linkSlots[i].type) {
-            case LinkSlot::Type::Empty:    states[i] = LinkSlotState::Empty; break;
-            case LinkSlot::Type::Position: states[i] = LinkSlotState::Position; break;
-            case LinkSlot::Type::Url:      states[i] = LinkSlotState::Url; break;
-            case LinkSlot::Type::Markdown: states[i] = LinkSlotState::Markdown; break;
-        }
-    }
-
-    // An armed slot is still Empty on disk, so the pending look is applied here
-    // rather than being derivable from the slot's type.
-    int armedSlot = -1;
-    if (isPairingOrigin(link, &armedSlot)
-        && armedSlot >= 0 && armedSlot < LinkObject::SLOT_COUNT
-        && states[armedSlot] == LinkSlotState::Empty) {
-        states[armedSlot] = LinkSlotState::PendingOrigin;
-    }
-
-    // Which slots would take a second slot with them if cleared. Read straight
-    // off the slot rather than resolving the partner, so selecting an
-    // annotation never loads another page just to build its bar; the clear
-    // itself does the real verification.
-    bool paired[LinkObject::SLOT_COUNT];
-    for (int i = 0; i < LinkObject::SLOT_COUNT; ++i) {
-        const LinkSlot& s = link->linkSlots[i];
-        paired[i] = s.type == LinkSlot::Type::Position
-                    && !s.targetObjectId.isEmpty()
-                    && s.targetSlotIndex >= 0;
-    }
-    m_linkObjectBar->setSlotPaired(paired);
-
-    // hasRegion drives which colour the single swatch edits and whether the
-    // style dropdown shows; regionAdjustable additionally requires the object
-    // to be unlocked, since Adjust moves the region's bounding box.
-    const bool hasRegion = !link->region.isEmpty();
-    m_linkObjectBar->setValues(states, link->iconColor, link->description,
-                               hasRegion && !link->locked,
-                               m_host.highlightAdjustObjectId() == link->id,
-                               hasRegion,
-                               link->region.color,
-                               static_cast<int>(link->region.style));
-    m_linkObjectBar->show();
-    updateLinkObjectBarGeometry();
-    m_linkObjectBar->raise();
-}
-
-void LinkController::refreshLinkObjectBar()
-{
-    syncLinkObjectBar();
-}
-
-void LinkController::updateLinkObjectBarGeometry()
-{
-    if (!m_linkObjectBar || m_linkObjectBar->isHidden())
-        return;
-    LinkObject* link = selectedLinkForBar();
-    if (!link) {
-        m_linkObjectBar->hide();
-        return;
-    }
-
-    const QRectF unrotated = m_objects.objectBoundsInViewport(link);
-    if (unrotated.isEmpty())
-        return;
-    m_host.placeFloatingBar(m_linkObjectBar,
-                     ObjectGeometry::rotatedViewportBounds(unrotated, unrotated.center(),
-                                           link->rotation));
-}
-
-void LinkController::closeLinkObjectBarPopups(bool acceptPreview)
-{
-    if (m_linkObjectBar)
-        m_linkObjectBar->closePopups(acceptPreview);
 }
 
 void LinkController::setSelectedLinkColor(const QColor& color)
@@ -332,10 +223,9 @@ void LinkController::setSelectedLinkColor(const QColor& color)
     link->iconColor = color;
     // Keeps the marker cache in sync so the scroll-bar tick colour survives
     // this page being evicted later.
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
-    m_host.notifyLinkObjectAppearance(link->id, link->description, color);
     m_services.requestRepaint();
 }
 
@@ -388,10 +278,9 @@ void LinkController::setSelectedLinkDescription(const QString& description)
     // also where the auto-derived / hand-written distinction is recorded.
     // Clearing the text back to empty gives up the claim again.
     link->descriptionUserEdited = !description.isEmpty();
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
-    m_host.notifyLinkObjectAppearance(link->id, description, link->iconColor);
     m_services.requestRepaint();
 }
 
@@ -405,7 +294,7 @@ void LinkController::copyAnnotationText()
     QGuiApplication::clipboard()->setText(link->description);
 }
 
-void LinkController::markLinkContainerDirtyAndRefreshOutline(LinkObject* link)
+void LinkController::markLinkContainerDirty(LinkObject* link)
 {
     if (!link || !document()) return;
 
@@ -428,10 +317,8 @@ void LinkController::markLinkContainerDirty(int pageIndex,
 
     if (document()->isEdgeless()) {
         document()->markTileDirty(tileCoord);
-        document()->refreshLinkOutlineFor(tileCoord);
     } else if (pageIndex >= 0) {
         document()->markPageDirty(pageIndex);
-        document()->refreshLinkOutlineFor(pageIndex);
     }
 }
 
@@ -482,7 +369,7 @@ void LinkController::activateLinkSlot(int slotIndex)
 #ifdef SPEEDYNOTE_DEBUG
             qDebug() << "activateLinkSlot: Opening URL" << slot.url;
 #endif
-            QDesktopServices::openUrl(QUrl(slot.url));
+            m_host.openLink(slot.url);
             break;
             
         case LinkSlot::Type::Markdown:
@@ -492,18 +379,11 @@ void LinkController::activateLinkSlot(int slotIndex)
             QString notePath = document()->notesPath() + "/" + noteId + ".md";
             
             if (!QFile::exists(notePath)) {
-                qWarning() << "activateLinkSlot: Markdown note file not found, clearing broken reference:" << notePath;
-                link->linkSlots[slotIndex].clear();
-
-                // Mark page/tile dirty and refresh the outline cache so the
-                // right sidebar drops the now-broken slot reference.
-                markLinkContainerDirtyAndRefreshOutline(link);
-
-                m_services.notify(ViewportEvent::DocumentModified);
-                m_services.notify(ViewportEvent::LinkObjectListMayHaveChanged);   // M.7.3: refresh the right sidebar
-                m_services.notify(ViewportEvent::LinkSlotsChanged);
-                m_services.requestRepaint();
-                // TODO: Notify user that note was missing
+                // The link stays: a sync program may bring the note later. Clearing the
+                // slot is up to the user.
+                qWarning() << "activateLinkSlot: Markdown note file not found:" << notePath;
+                m_host.warnUser(QCoreApplication::translate("DocumentViewport",
+                    "The file of this note is missing. If the notebook is synchronized, it may not have arrived yet."));
                 return;
             }
             
@@ -546,73 +426,73 @@ void LinkController::addLinkToSlot(int slotIndex)
         return;
     }
     
-    // Simple context menu (TEMPORARY UI)
-    QMenu menu(m_services.hostWidget());
-    ThemeColors::styleMenu(&menu, m_isDarkMode);
+    // The answer can come after a while, and something else be selected by then
+    const auto still = [this, id = link->id]() -> LinkObject* {
+        LinkObject* selected = selectedLinkForBar();
+        return selected && selected->id == id ? selected : nullptr;
+    };
+    const auto say = [](const char* text) {
+        return QCoreApplication::translate("DocumentViewport", text);
+    };
+    CanvasMenu menu;
 
     // The position entry depends on whether a link is already half-made, and on
     // whether this is the annotation it was started from. Only one of start /
     // finish is ever offered, so there is no way to link an object to itself.
-    const bool pairing = m_positionPairing.active;
-    const bool isOrigin = isPairingOrigin(link);
-
-    QAction* startAction = nullptr;
-    QAction* finishAction = nullptr;
-    QAction* cancelPairAction = nullptr;
-
-    if (!pairing) {
-        startAction = menu.addAction(QCoreApplication::translate("DocumentViewport", "Start position link"));
+    if (!m_positionPairing.active) {
+        menu.add(say(QT_TRANSLATE_NOOP("DocumentViewport", "Start position link")),
+                 [this, still, slotIndex] {
+            if (LinkObject* link = still()) {
+                beginPositionLinkPairing(link, slotIndex);
+            }
+        });
     } else {
-        if (!isOrigin) {
+        if (!isPairingOrigin(link)) {
             const QString from = m_positionPairing.originDescription.trimmed();
-            finishAction = menu.addAction(
-                from.isEmpty()
-                    ? QCoreApplication::translate("DocumentViewport", "Finish position link here")
-                    : QCoreApplication::translate("DocumentViewport", "Finish position link from \"%1\"")
-                          .arg(from.left(40)));
+            menu.add(from.isEmpty()
+                         ? say(QT_TRANSLATE_NOOP("DocumentViewport", "Finish position link here"))
+                         : say(QT_TRANSLATE_NOOP("DocumentViewport", "Finish position link from \"%1\""))
+                               .arg(from.left(40)),
+                     [this, still, slotIndex] {
+                if (LinkObject* link = still()) {
+                    completePositionLinkPairing(link, slotIndex);
+                }
+            });
         }
-        cancelPairAction = menu.addAction(QCoreApplication::translate("DocumentViewport", "Cancel position link"));
+        menu.add(say(QT_TRANSLATE_NOOP("DocumentViewport", "Cancel position link")),
+                 [this] { cancelPositionLinkPairing(); });
     }
 
-    QAction* urlAction = menu.addAction(QCoreApplication::translate("DocumentViewport", "Add URL Link"));
-    QAction* mdAction = menu.addAction(QCoreApplication::translate("DocumentViewport", "Add Markdown Note"));
-    
-    QAction* selected = execMenuAt(menu, QCursor::pos());
-    
-    if (selected && selected == startAction) {
-        beginPositionLinkPairing(link, slotIndex);
-    } else if (selected && selected == finishAction) {
-        completePositionLinkPairing(link, slotIndex);
-    } else if (selected && selected == cancelPairAction) {
-        cancelPositionLinkPairing();
-    } else if (selected == urlAction) {
-        QString url = QInputDialog::getText(m_services.hostWidget(), QCoreApplication::translate("DocumentViewport", "Add URL"), QCoreApplication::translate("DocumentViewport", "Enter URL:"));
-        if (!url.isEmpty()) {
+    menu.add(say(QT_TRANSLATE_NOOP("DocumentViewport", "Add URL Link")), [this, still, say, slotIndex] {
+        const QPointer<QObject> alive = m_services.context();
+        m_services.canvasHost().askForText(
+            say(QT_TRANSLATE_NOOP("DocumentViewport", "Add URL")),
+            say(QT_TRANSLATE_NOOP("DocumentViewport", "Enter URL:")),
+            [this, alive, still, slotIndex](const QString& url) {
+            LinkObject* link = alive && !url.isEmpty() ? still() : nullptr;
+            if (!link) {
+                return;
+            }
             link->linkSlots[slotIndex].type = LinkSlot::Type::Url;
             link->linkSlots[slotIndex].url = url;
-            
-            // Marks the container dirty and refreshes the outline cache, so
-            // filling the first slot on a highlight makes its scroll-bar
-            // marker appear rather than waiting for a reload.
-            markLinkContainerDirtyAndRefreshOutline(link);
-            
+            markLinkContainerDirty(link);
             m_services.notify(ViewportEvent::DocumentModified);
             m_services.notify(ViewportEvent::LinkSlotsChanged);
             m_services.requestRepaint();
-            
-            #ifdef SPEEDYNOTE_DEBUG
-            qDebug() << "addLinkToSlot: Added URL link to slot" << slotIndex << ":" << url;
-            #endif
+        });
+    });
+    menu.add(say(QT_TRANSLATE_NOOP("DocumentViewport", "Add Markdown Note")), [this, still, slotIndex] {
+        if (still()) {
+            createMarkdownNoteForSlot(slotIndex);
         }
-    } else if (selected == mdAction) {
-        // Phase M.2: Create markdown note for this slot
-        createMarkdownNoteForSlot(slotIndex);
-    }
+    });
+
+    m_services.canvasHost().showMenu(menu, QCursor::pos(), m_isDarkMode);
 }
 
 void LinkController::clearLinkSlot(int slotIndex)
 {
-    // Phase D: Clear a LinkObject slot content (called from LinkObjectBar)
+    // Phase D: Clear a LinkObject slot content (called from the card)
     
     if (m_objects.selectedObjects().size() != 1) {
         #ifdef SPEEDYNOTE_DEBUG
@@ -676,10 +556,7 @@ void LinkController::clearLinkSlot(int slotIndex)
     qDebug() << "clearLinkSlot: Cleared slot" << slotIndex
              << "(was type" << static_cast<int>(oldType) << ")";
     #endif
-    // Mark page/tile dirty and refresh the outline cache so the right
-    // sidebar drops the cleared slot instead of rendering it as
-    // "(missing note)" on its next lazy populate.
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     if (partner) {
         partner->linkSlots[partnerSlotIndex].clear();
@@ -745,7 +622,7 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
     }
     
     // Generate note ID
-    QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QString noteId = NewId::make();
     
     // Create note with default title from LinkObject description
     MarkdownNote note;
@@ -756,9 +633,8 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
     note.content = "";
     
     // Save note file
-    QString filePath = notesDir + "/" + noteId + ".md";
-    if (!note.saveToFile(filePath)) {
-        qWarning() << "createMarkdownNoteForSlot: Failed to create note file:" << filePath;
+    if (!document()->saveNote(note)) {
+        qWarning() << "createMarkdownNoteForSlot: Failed to create note file:" << noteId;
         m_host.warnUser(QCoreApplication::translate("DocumentViewport", "Failed to create note file. Check disk space and permissions."));
         return;
     }
@@ -771,11 +647,7 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
     qDebug() << "createMarkdownNoteForSlot: Created note" << noteId 
              << "for slot" << slotIndex << "title:" << note.title;
     #endif
-    // Phase M.9: this link just gained a markdown slot, so its container's
-    // outline contribution changed — mark the container dirty and refresh
-    // the outline cache entry for that container before refreshNotesOutline
-    // runs.
-    markLinkContainerDirtyAndRefreshOutline(link);
+    markLinkContainerDirty(link);
 
     m_services.notify(ViewportEvent::DocumentModified);
     // Emitted before requestOpenMarkdownNote so the slot buttons are already
@@ -793,7 +665,7 @@ void LinkController::createMarkdownNoteForSlot(int slotIndex)
 void LinkController::followPositionLink(LinkObject* source, int slotIndex)
 {
     if (!source || !document()) return;
-    if (slotIndex < 0 || slotIndex >= LinkObject::SLOT_COUNT) return;
+    if (slotIndex < 0 || slotIndex >= source->linkSlots.size()) return;
 
     // Copied out before navigating: bringing the destination into view can
     // evict the source's page, which would leave `source` dangling. The
@@ -845,8 +717,7 @@ void LinkController::followPositionLink(LinkObject* source, int slotIndex)
 
     if (QLineF(centre, slot.targetPosition).length() > POSITION_LINK_DRIFT_SLOP) {
         // Re-aim, then repair the slot so the drift is not re-measured on every
-        // future jump. Writing during activation follows the markdown branch
-        // above, which likewise clears a broken reference as it is followed.
+        // future jump.
         if (slot.isEdgelessTarget) {
             m_services.navigateToEdgelessPosition(targetTile.first, targetTile.second, centre);
         } else {
@@ -906,9 +777,6 @@ void LinkController::beginPositionLinkPairing(LinkObject* origin, int slotIndex)
     m_positionPairing.originDescription = origin->description;
     m_positionPairing.active = true;
 
-    // Repaints the armed slot in its accent colour, which is the only standing
-    // sign that a link is half-made.
-    syncLinkObjectBar();
     m_services.requestRepaint();
 }
 
@@ -917,7 +785,6 @@ void LinkController::cancelPositionLinkPairing()
     if (!m_positionPairing.active) return;
 
     m_positionPairing.clear();
-    syncLinkObjectBar();
     m_services.requestRepaint();
 }
 
@@ -984,13 +851,12 @@ LinkObject* LinkController::resolvePositionLinkPartner(
     int* partnerPageIndex, Document::TileCoord* partnerTile)
 {
     if (!source || !document()) return nullptr;
-    if (slotIndex < 0 || slotIndex >= LinkObject::SLOT_COUNT) return nullptr;
+    if (slotIndex < 0 || slotIndex >= source->linkSlots.size()) return nullptr;
 
-    const LinkSlot& slot = source->linkSlots[slotIndex];
+    const LinkSlot& slot = source->linkSlots.at(slotIndex);
     if (slot.type != LinkSlot::Type::Position) return nullptr;
     if (slot.targetObjectId.isEmpty()) return nullptr;
-    if (slot.targetSlotIndex < 0 || slot.targetSlotIndex >= LinkObject::SLOT_COUNT)
-        return nullptr;
+    if (slot.targetSlotIndex < 0) return nullptr;
 
     // The slot records where its target lives, so the partner is reachable even
     // when its page is not currently loaded.
@@ -1014,7 +880,7 @@ LinkObject* LinkController::resolvePositionLinkPartner(
     // The agreement has to hold in the other direction too. Without this a slot
     // the user re-pointed by hand, or a stale half left by an earlier teardown,
     // would be cleared as though it were still part of this pair.
-    const LinkSlot& back = partner->linkSlots[slot.targetSlotIndex];
+    const LinkSlot back = partner->linkSlots.value(slot.targetSlotIndex);
     if (back.type != LinkSlot::Type::Position
         || back.targetObjectId != source->id
         || back.targetSlotIndex != slotIndex) {
@@ -1195,7 +1061,7 @@ void LinkController::activatePdfLink(const PdfLink& link, int fromPageIndex)
                 #ifdef SPEEDYNOTE_DEBUG
                 qDebug() << "PDF link: opening URL" << link.uri;
                 #endif
-                QDesktopServices::openUrl(QUrl(link.uri));
+                m_host.openLink(link.uri);
             }
             break;
         default:

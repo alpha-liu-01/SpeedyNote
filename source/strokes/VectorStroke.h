@@ -7,7 +7,11 @@
 // Extracted from VectorCanvas.h for modularity
 // ============================================================================
 
+#include "../core/NewId.h"
+#include "StrokeJoints.h"
+#include "StrokePart.h"
 #include "StrokePoint.h"
+#include "../core/UnknownFields.h"
 
 #include <QMetaType>
 #include <QString>
@@ -19,7 +23,6 @@
 #include <QLineF>
 #include <QPair>
 #include <QPolygonF>
-#include <QUuid>
 
 #include <cmath>
 
@@ -40,6 +43,13 @@ struct VectorStroke {
     /// eraser's broad phase is O(1) per stroke instead of walking every point.
     /// Negative until computed; maxHalfWidth() then falls back to a scan.
     qreal cachedMaxHalfWidth = -1.0;
+    /// What a newer version stored with the stroke. Pieces and copies have it
+    /// too. Usually empty, which takes a pointer.
+    QJsonObject unknown;
+    /// Edgeless canvas: which other pieces belong to the same stroke.
+    StrokeJoints joints;
+    /// Set if it is what erasing left of another stroke.
+    StrokePart part;
     
     /**
      * @brief Default constructor.
@@ -415,8 +425,13 @@ struct VectorStroke {
         fragments.reserve(runs.size());
         for (const QVector<Piece>& run : runs) {
             VectorStroke fragment = *this;
-            fragment.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            fragment.id = NewId::make();
+            fragment.unknown.remove(QStringLiteral("shape"));  // it is ink now, see Shape
             fragment.points.clear();
+            // What is left of the points across a joint still leads to the piece
+            // behind it, which was cut in the same place.
+            fragment.joints = joints.kept(run.first().segment == 0,
+                                          run.last().segment == points.size() - 2);
             
             bool haveLast = false;
             for (const Piece& piece : run) {
@@ -429,6 +444,12 @@ struct VectorStroke {
                 }
                 fragment.points.append(interpolatePoint(p, q, piece.t1));
                 haveLast = true;
+            }
+            const double from = originalPlace(run.first().segment, run.first().t0);
+            const double to = originalPlace(run.last().segment, run.last().t1);
+            // Only if all points but the ends are those of the original
+            if (std::ceil(to) - std::floor(from) + 1 == fragment.points.size()) {
+                fragment.part = StrokePart(fragment.id, part.isOf(id) ? part.of() : id, from, to);
             }
             
             // A sliver renders as a round-capped blob as wide as the stroke,
@@ -497,10 +518,20 @@ struct VectorStroke {
      * @return JSON object containing id, color, thickness, and points array.
      */
     QJsonObject toJson() const {
-        QJsonObject obj;
+        QJsonObject obj = unknown;
         obj["id"] = id;
         obj["color"] = color.name(QColor::HexArgb);
         obj["thickness"] = baseThickness;
+        if (const QString joint = joints.start(); !joint.isEmpty()) {
+            obj["joint_start"] = joint;
+        }
+        if (const QString joint = joints.end(); !joint.isEmpty()) {
+            obj["joint_end"] = joint;
+        }
+        if (part.isOf(id)) {
+            obj["part_of"] = part.of();
+            obj["part"] = QJsonArray{part.from(), part.to()};
+        }
         QJsonArray pointsArray;
         for (const auto& pt : points) {
             pointsArray.append(pt.toJson());
@@ -519,16 +550,35 @@ struct VectorStroke {
     static VectorStroke fromJson(const QJsonObject& obj,
                                  QVector<QVector<StrokePoint>>* lists = nullptr) {
         VectorStroke stroke;
-        stroke.id = obj["id"].toString();
-        stroke.color = QColor(obj["color"].toString());
-        stroke.baseThickness = obj["thickness"].toDouble(5.0);
+        // Latin-1 keys, as in StrokePoint
+        const QJsonValue id = obj[QLatin1String("id")];
+        const QJsonValue color = obj[QLatin1String("color")];
+        const QJsonValue thickness = obj[QLatin1String("thickness")];
+        const QJsonValue points = obj[QLatin1String("points")];
+        stroke.id = id.toString();
+        stroke.color = QColor(color.toString());
+        stroke.baseThickness = thickness.toDouble(5.0);
+        
+        // Counting is enough to see that there is nothing else, for nearly every stroke
+        if (obj.size() != !id.isUndefined() + !color.isUndefined()
+                              + !thickness.isUndefined() + !points.isUndefined()) {
+            static constexpr const char* kFields[] = {"id", "color", "thickness", "points",
+                                                      "joint_start", "joint_end", "part_of", "part"};
+            stroke.unknown = UnknownFields::of(obj, kFields);
+            stroke.joints = StrokeJoints(obj[QLatin1String("joint_start")].toString(),
+                                         obj[QLatin1String("joint_end")].toString());
+            const QJsonArray part = obj[QLatin1String("part")].toArray();
+            if (part.size() == 2 && !stroke.id.isEmpty()) {
+                stroke.part = StrokePart(stroke.id, obj[QLatin1String("part_of")].toString(),
+                                         part.at(0).toDouble(), part.at(1).toDouble());
+            }
+        }
         
         // Generate UUID if missing (for backwards compatibility)
         if (stroke.id.isEmpty()) {
-            stroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            stroke.id = NewId::make();
         }
         
-        const QJsonValue points = obj["points"];
         if (const int list = points.toInt(-1); lists && list >= 0 && list < lists->size()) {
             stroke.points = std::move((*lists)[list]);
         } else {
@@ -546,10 +596,26 @@ private:
     /// Cuts leaving less path than this (document units) are discarded.
     static constexpr qreal MIN_FRAGMENT_LENGTH = 0.5;
 
+    /// Where that is in the stroke that this one is a part of, see StrokePart.
+    double originalPlace(int segment, qreal t) const {
+        if (!part.isOf(id)) {
+            return segment + t;
+        }
+        const auto place = [this](qsizetype i) {
+            return i <= 0 ? part.from() : i >= points.size() - 1 ? part.to() : std::floor(part.from()) + double(i);
+        };
+        const double from = place(segment);
+        const double to = place(segment + 1);
+        return t >= 1.0 ? to : from + (to - from) * t;
+    }
+
     /**
      * @brief Linear interpolation of position and pressure along a segment.
      */
     static StrokePoint interpolatePoint(const StrokePoint& p, const StrokePoint& q, qreal t) {
+        if (t <= 0.0 || t >= 1.0) {
+            return t <= 0.0 ? p : q;  // not nearly: the same on every device
+        }
         StrokePoint out;
         out.pos = p.pos + (q.pos - p.pos) * t;
         out.pressure = p.pressure + (q.pressure - p.pressure) * t;

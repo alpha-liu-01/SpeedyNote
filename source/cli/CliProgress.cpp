@@ -80,7 +80,7 @@ void ConsoleProgress::reportFile(int index, int total, const BatchOps::FileResul
 void ConsoleProgress::reportFileSimple(const BatchOps::FileResult& result)
 {
     // Format: [1/10] MyNote.snb... OK
-    // Format: [2/10] Canvas.snb... SKIPPED (edgeless)
+    // Format: [2/10] Other.snb... SKIPPED (reason)
     // Format: [3/10] Broken.snb... ERROR: message
     
     QString statusStr;
@@ -89,6 +89,9 @@ void ConsoleProgress::reportFileSimple(const BatchOps::FileResult& result)
             statusStr = QCoreApplication::translate("CLI", "OK");
             if (result.pagesProcessed > 0) {
                 statusStr += QStringLiteral(" (%1 pages)").arg(result.pagesProcessed);
+            }
+            if (!result.message.isEmpty()) {
+                statusStr += QStringLiteral(" - %1").arg(result.message);
             }
             break;
         case BatchOps::FileStatus::Skipped:
@@ -138,6 +141,9 @@ void ConsoleProgress::reportFileVerbose(const BatchOps::FileResult& result)
                 m_out << ")";
             } else if (result.outputSize > 0) {
                 m_out << " (" << formatSize(result.outputSize) << ")";
+            }
+            if (!result.message.isEmpty()) {
+                m_out << " - " << result.message;
             }
             break;
         case BatchOps::FileStatus::Skipped:

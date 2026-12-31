@@ -182,8 +182,7 @@ if [ "$BUILD_ARM32" = true ] && [ ! -f "${MUPDF_ARMV7_LIB}/libmupdf.a" ]; then
     exit 1
 fi
 
-# The GPU canvas needs Qt's shader compiler. An older image does not have it, and
-# the app would then be built without that canvas and not say so.
+# The GPU canvas needs Qt's shader compiler. An older image does not have it.
 if [ ! -x "${QT_HOST}/bin/qsb" ]; then
     echo "ERROR: Qt ShaderTools not found (${QT_HOST}/bin/qsb)."
     echo "Rebuild the Docker image: ./android/docker-build.sh"

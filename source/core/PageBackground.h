@@ -136,8 +136,8 @@ public:
         qreal lineSpacing = 0.0;
         QPixmap image;             ///< BackgroundType::Custom
 
-        static Style of(const Page& page);
-        static Style ofNewPages(const Document& doc);
+        static Style of(const Page& page, PaperLook look = {});
+        static Style ofNewPages(const Document& doc, PaperLook look = {});
         bool operator==(const Style& other) const;
     };
 

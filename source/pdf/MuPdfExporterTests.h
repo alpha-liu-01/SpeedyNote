@@ -14,6 +14,8 @@
 
 #include "MuPdfExporter.h"
 #include "../core/PageBackgroundTests.h"
+#include "ObjectExportTests.h"
+#include "CanvasExportTests.h"
 #include <QDebug>
 
 #ifdef SPEEDYNOTE_MUPDF_EXPORT
@@ -246,6 +248,15 @@ inline bool testParsePageRange()
         }
     }
     
+    // In order, whatever the order they are written in, and as far as there are pages
+    if (MuPdfExporter::parsePageRange("5, 2-3, 2", 6) != QVector<int>{1, 2, 4}
+        || MuPdfExporter::parsePageRange("0-2000000000", 3) != QVector<int>{0, 1, 2}
+        || MuPdfExporter::parsePageRange("1-999999999999999999999", 3) != QVector<int>{0, 1, 2}
+        || !MuPdfExporter::parsePageRange("999999999999999999999", 3).isEmpty()) {
+        qDebug() << "FAIL: order, or numbers without end";
+        success = false;
+    }
+
     // Test 13: Invalid input causes error "1, abc, 3"
     {
         QVector<int> result = MuPdfExporter::parsePageRange("1, abc, 3", 5);
@@ -338,13 +349,14 @@ inline bool testHighlightRectsToPdfSpace()
     bool success = true;
     
     auto nearly = [](qreal a, qreal b) { return std::fabs(a - b) < 0.001; };
+    const auto toPdf = [](qreal height) { return QTransform(0.75, 0, 0, -0.75, 0, height * 0.75); };
     
     // Test 1: a mid-page rect, scale and flip together
     {
         // Page-space (100, 200) 300x20 on a 1000-unit-tall page. Scale is 0.75,
         // and the PDF-space lower edge comes from the page-space bottom (220).
         const QVector<QRectF> in{QRectF(100, 200, 300, 20)};
-        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, 1000.0);
+        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, toPdf(1000.0));
         
         if (out.size() != 1) {
             qDebug() << "FAIL: expected 1 rect, got" << out.size();
@@ -361,7 +373,7 @@ inline bool testHighlightRectsToPdfSpace()
     // Test 2: a rect flush with the top of the page stays flush with the top
     {
         const QVector<QRectF> in{QRectF(0, 0, 96, 96)};
-        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, 1000.0);
+        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, toPdf(1000.0));
         
         const qreal expectedTop = 1000.0 * 0.75;  // page top in PDF space
         if (out.size() != 1 || !nearly(out[0].y() + out[0].height(), expectedTop)) {
@@ -377,7 +389,7 @@ inline bool testHighlightRectsToPdfSpace()
     {
         const QVector<QRectF> in{QRectF(0, 0, 10, 10), QRectF(5, 5, 0, 0),
                                  QRectF(20, 20, 10, 10)};
-        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, 500.0);
+        const QVector<QRectF> out = MuPdfExporter::highlightRectsToPdfSpace(in, toPdf(500.0));
         
         if (out.size() != in.size()) {
             qDebug() << "FAIL: mapping should be 1:1, got" << out.size()
@@ -390,7 +402,7 @@ inline bool testHighlightRectsToPdfSpace()
     
     // Test 4: empty input
     {
-        if (!MuPdfExporter::highlightRectsToPdfSpace({}, 100.0).isEmpty()) {
+        if (!MuPdfExporter::highlightRectsToPdfSpace({}, toPdf(100.0)).isEmpty()) {
             qDebug() << "FAIL: empty input should give empty output";
             success = false;
         } else {
@@ -522,6 +534,12 @@ inline bool testHighlightAnnotationExport()
                 opacityMatched = false;
             }
             
+            // Readers that use the appearance don't look at the opacity above
+            pdf_obj* states = pdf_dict_getp(ctx, pdf_annot_obj(ctx, annot), "AP/N/Resources/ExtGState");
+            if (std::fabs(pdf_dict_get_real(ctx, pdf_dict_get_val(ctx, states, 0), PDF_NAME(ca)) - (128.0f / 255.0f)) > 0.01f) {
+                qDebug() << "FAIL: the appearance has no transparency of its own";
+                success = false;
+            }
             if (!pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(AP))) {
                 allHaveAppearance = false;
             }
@@ -600,7 +618,8 @@ inline bool testHighlightAnnotationExport()
             const unsigned char* p =
                 pix->samples + static_cast<qsizetype>(py) * pix->stride
                              + static_cast<qsizetype>(px) * pix->n;
-            return p[0] > 200 && p[1] > 200 && p[2] < 200;
+            // Neither solid nor with the transparency applied twice
+            return p[0] > 200 && p[1] > 200 && p[2] > 110 && p[2] < 145;
         };
         
         fz_try(ctx) {
@@ -675,11 +694,6 @@ inline bool testHighlightAnnotationExport()
 }
 
 #endif // SPEEDYNOTE_MUPDF_EXPORT
-
-/**
- * @brief Run all MuPdfExporter tests.
- * @return true if all tests pass, false otherwise.
- */
 
 /// A 3-page source PDF with a nested outline: "Chapter A" (page 1) with child
 /// "Section A.1" (page 2), then "Chapter B" (page 3).
@@ -967,6 +981,10 @@ inline bool testTemplateExport()
     return ok;
 }
 
+/**
+ * @brief Run all MuPdfExporter tests.
+ * @return true if all tests pass, false otherwise.
+ */
 inline bool runAllTests()
 {
     qDebug() << "";
@@ -982,6 +1000,8 @@ inline bool runAllTests()
     allPassed &= testHighlightAnnotationExport();
     allPassed &= testPdfBackedExportPaths();
     allPassed &= testTemplateExport();
+    allPassed &= ObjectExportTests::runAllTests();
+    allPassed &= CanvasExportTests::runAllTests();
     #endif
     
     qDebug() << "";

@@ -1,20 +1,21 @@
 #pragma once
 
 // ============================================================================
-// LinkController - link objects, their slots, the link bar, PDF links
+// LinkController - link objects, their slots, PDF links
 // ============================================================================
 // Part of the R1 viewport split (docs/private/R1_VIEWPORT_SPLIT_SUBPLAN.md,
 // Task 6.3). Link objects are objects (ObjectSelectController selects and
 // moves them); this controller adds what is particular to them: creating one,
-// the floating link bar (colour, description, three slots), what a slot does
+// what the cards change (colour, description, three slots), what a slot does
 // (URL, markdown note, position link) and the two-step pairing that makes a
 // position link, plus the PDF's own links (hit-testing and following them).
-// The link bar is a child widget of the viewport (it owns it); this controller
-// drives it. Camera moves go through ViewportServices.
+// Camera moves go through ViewportServices.
 // ============================================================================
 
 #include "ObjectHost.h"
+#include "../CanvasHost.h"
 #include "../ViewportServices.h"
+#include "../../core/UndoAction.h"
 #include "../../pdf/PdfProvider.h"  // PdfLink
 
 #include <QList>
@@ -22,9 +23,10 @@
 #include <QObject>
 #include <QVector>
 
+#include <memory>
+
 struct HighlightRegion;
 class LinkObject;
-class LinkObjectBar;
 struct LinkSlot;
 class ObjectSelectController;
 class ViewportCamera;
@@ -85,22 +87,6 @@ public:
 
     LinkObject* selectedLinkForBar() const;
 
-    bool linkObjectBarHasFocus() const;
-
-    void syncLinkObjectBar();
-
-    /**
-     * @brief Re-read the selected LinkObject's state into the floating bar.
-     *
-     * For callers that mutate a LinkObject from outside the viewport (the
-     * markdown notes sidebar clearing a slot, for instance).
-     */
-    void refreshLinkObjectBar();
-
-    void updateLinkObjectBarGeometry();
-
-    void closeLinkObjectBarPopups(bool acceptPreview);
-
     /**
      * @brief Apply a new icon color to the selected LinkObject.
      *
@@ -157,6 +143,15 @@ public:
     void createLinkObjectAtPosition(int pageIndex, const QPointF& pagePos, const QPointF& viewportPos);
 
     /**
+     * @brief Puts @p link there, on the page or canvas, as one step to undo.
+     *
+     * @p docPoint is where its sign has its middle. With @p notes, whose files are there
+     * already. It isn't selected. @return null if there is no page.
+     */
+    LinkObject* insertLink(std::unique_ptr<LinkObject> link, const QPointF& docPoint,
+                           const QVector<UndoAction::ChangedNote>& notes);
+
+    /**
      * @brief Activate a link slot on the selected LinkObject.
      * @param slotIndex The slot index (0-2) to activate.
      * 
@@ -183,7 +178,7 @@ public:
      * @brief Clear the content of a LinkObject slot.
      * @param slotIndex The slot index (0-2) to clear.
      * 
-     * Phase D: Called from LinkObjectBar after long-press delete
+     * Phase D: Called from the card after long-press delete
      * confirmation. Clears the slot content (Position/URL/Markdown) without
      * deleting the entire LinkObject.
      */
@@ -263,24 +258,16 @@ public:
     void activatePdfLink(const PdfLink& link, int fromPageIndex);
 
     /**
-     * @brief Mark the page/tile that contains @p link as dirty AND refresh
-     *        its persistent link-outline cache entry.
-     *
-     * Centralises the dirty-mark + outline-cache-refresh sequence used by
-     * every code path that mutates a LinkObject's markdown slot
-     * (createMarkdownNoteForSlot, clearLinkSlot, activateLinkSlot's broken-
-     * reference auto-clear). Keeping these three steps in one place prevents
-     * the "(missing note)" sidebar drift that occurred when one code path
-     * forgot to refresh the outline cache.
+     * @brief Mark the page/tile that contains @p link as dirty.
      *
      * No-op if @p link, m_document, or the containing page cannot be
      * resolved. Does NOT emit any signals — callers decide whether to emit
      * documentModified() / linkObjectListMayHaveChanged().
      */
-    void markLinkContainerDirtyAndRefreshOutline(LinkObject* link);
+    void markLinkContainerDirty(LinkObject* link);
 
     /**
-     * @brief The same dirty-mark and outline refresh, for a known container.
+     * @brief The same for a known container.
      *
      * The overload above locates the container with findPageContainingObject(),
      * which in paged mode answers "the current page" without checking. Position
@@ -296,15 +283,6 @@ public:
 private:
     Document* document() const { return m_services.document(); }
     const ViewportCamera& camera() const { return m_services.camera(); }
-    /// Connect a link bar signal; disconnected when this controller goes away,
-    /// since the bar outlives it (the viewport deletes it).
-    template <typename Widget, typename Signal, typename Slot>
-    void connectWidget(Widget* widget, Signal signal, Slot slot)
-    {
-        m_widgetConnections << QObject::connect(widget, signal, widget, std::move(slot));
-    }
-
-    void ensureLinkObjectBar();
 
     /**
      * @brief Reload the armed origin, lazily loading its container.
@@ -322,7 +300,7 @@ private:
      * which survives the target being dragged, the coordinate that navigation
      * actually runs off, and the far slot index that makes the pairing
      * releasable from either end. The coordinate is the object's centre rather
-     * than its top-left, matching MainWindow::navigateToLinkObject, so a
+     * than its top-left, so a
      * highlight lands centred on its mark rather than on the corner of its
      * bounding box.
      *
@@ -355,7 +333,6 @@ private:
     ViewportServices& m_services;
     ObjectHost& m_host;
     ObjectSelectController& m_objects;
-    QList<QMetaObject::Connection> m_widgetConnections;
     bool m_isDarkMode = false;  ///< Set by the viewport (setDarkMode)
 
     /// Document units of drift before a position slot's coordinate is rewritten.
@@ -367,10 +344,6 @@ private:
     int m_linkCachePageIndex = -1;
 
     PositionLinkPairing m_positionPairing;
-
-    /// Floating controls for the selected LinkObject (color, description, 3
-    /// slots). Created lazily, one per viewport, and anchored to the object.
-    LinkObjectBar* m_linkObjectBar = nullptr;
 
     friend class DocumentViewportTests;
     friend class ToolControllerTests;

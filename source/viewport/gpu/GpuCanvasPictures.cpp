@@ -98,7 +98,7 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
         if (paged) {
             // Layer 0 is always there; objects above the last layer show
             const VectorLayer* layer = page->layer(affinity + 1);
-            if (layer ? !layer->visible : affinity < 0) {
+            if (layer ? !scene.shows(*layer) : affinity < 0) {
                 continue;
             }
         }
@@ -113,7 +113,7 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
                           : scene.excludedObjects.contains(object));
             if (object->visible && !excluded) {
                 const SceneContainer& sc = scene.containers.at(i);
-                addObject(*object, SceneBackground::originPx(scene, sc),
+                addObject(*object, sc.look.turned, SceneBackground::originPx(scene, sc),
                           scene.zoom * scene.devicePixelRatio,
                           !sc.suppressedTextObjectId.isEmpty()
                               && sc.suppressedTextObjectId == object->id
@@ -126,9 +126,10 @@ void GpuCanvasRenderer::addObjects(const CanvasScene& scene, int affinity, int b
 }
 
 /// @p origin: of its page or tile, in device pixels. @p scale: pixels per page unit.
-void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& origin, qreal scale,
+void GpuCanvasRenderer::addObject(const InsertedObject& stored, bool darkened, const QPointF& origin, qreal scale,
                                   bool suppressText, bool lifted)
 {
+    const InsertedObject& object = stored.shown(darkened);
     const QRectF bounds = object.pictureBounds();
 
     PicturePlace place;
@@ -137,7 +138,7 @@ void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& o
     const QRectF upright(origin + bounds.topLeft() * scale, bounds.size() * scale);
     const QTransform turn = place.rotation != 0.0
         ? turnAround(place.centre, place.rotation) : QTransform();
-    const QRectF view(QPointF(0, 0), m_target.rt->pixelSize());
+    const QRectF view(QPointF(0, 0), viewPixels());
     if (bounds.isEmpty() || !turn.mapRect(upright).intersects(view)) {
         return;
     }
@@ -147,6 +148,9 @@ void GpuCanvasRenderer::addObject(const InsertedObject& object, const QPointF& o
     }
 
     PictureRequest request = requestFor(object, scale, origin);
+    if (!request.image) {
+        request.key = kObjectKey | stored.instance();
+    }
     request.suppressText = suppressText;
     request.lifted = lifted;
     request.content = qHashMulti(request.content, request.suppressText);
@@ -184,7 +188,7 @@ void GpuCanvasRenderer::addLiftedObject(const OverlayItem& item, const QTransfor
     const QPointF exact(t.dx(), t.dy());
     const QPointF ofTile = m_edgeless ? exact + m_pan * t.m11() : QPointF();
     const QPointF view = exact - ofTile;
-    addObject(*item.object,
+    addObject(*item.object, item.turned,
               QPointF(std::floor(view.x() + 0.5), std::floor(view.y() + 0.5)) + ofTile, t.m11(),
               false, true);
     addSolidStep();
@@ -194,7 +198,7 @@ void GpuCanvasRenderer::addLiftedObject(const OverlayItem& item, const QTransfor
 /// per page unit on the screen.
 void GpuCanvasRenderer::showPicture(PictureRequest& request, PicturePlace place, qreal scale)
 {
-    const QRectF view(QPointF(0, 0), m_target.rt->pixelSize());
+    const QRectF view(QPointF(0, 0), viewPixels());
     const QTransform turn = place.rotation != 0.0
         ? turnAround(place.centre, place.rotation) : QTransform();
     const auto toUnits = [&](const QRectF& px) {
@@ -262,7 +266,7 @@ void GpuCanvasRenderer::addLink(const LinkObject& link, const QPointF& origin, q
             bool newRun = true;
             for (const QRectF& r : region.rects) {
                 const qreal size = HighlightRegion::underlineThickness(r);
-                if (r.width() < 0.1 || r.height() < 0.1) {
+                if (r.width() < 0.1 || r.height() < 0.1 || r.width() / (size * HighlightRegion::DOT_SPACING_FACTOR) > HighlightRegion::MOST_DOTS) {
                     continue;
                 }
                 for (qreal x = r.left() + size / 2; x <= r.right() - size / 2;
@@ -284,7 +288,7 @@ void GpuCanvasRenderer::addLink(const LinkObject& link, const QPointF& origin, q
             for (const InkMesh::Run& run : std::as_const(dots->made.mesh.runs)) {
                 m_inkDraws.append({dots->vertices.get(), run.first, run.count,
                                    int(m_placements.size()), false,
-                                   QRect(QPoint(0, 0), m_target.rt->pixelSize())});
+                                   QRect(QPoint(0, 0), viewPixels())});
             }
             m_placements.append(placementAt(at, scale));
             addStep(Step::Kind::Ink, first, int(m_inkDraws.size()) - first);
@@ -880,7 +884,8 @@ void GpuCanvasRenderer::preparePicturesAhead(const CanvasScene& scene)
         return;
     }
     const qreal scale = scene.zoom * scene.devicePixelRatio;
-    const qint64 budget = m_pictureBudget * 3 / 4;
+    const qint64 room = roomIn(m_pictureBudget, &GpuCanvasRenderer::pictureBytes);
+    const qint64 budget = room * 3 / 4;
     m_uploadRoom = std::min(m_uploadRoom, kAheadPerFrame);
     /// False once the budget is full
     const auto prepare = [&](const Page& page) {
@@ -905,7 +910,7 @@ void GpuCanvasRenderer::preparePicturesAhead(const CanvasScene& scene)
                     continue;
                 }
                 const PictureLevel& whole = request.levels.whole;
-                m_pictures.trim(m_pictureBudget - bytesOf(whole.pixels()), [](Picture&) {});
+                m_pictures.trim(room - bytesOf(whole.pixels()), [](Picture&) {});
             }
             preparePicture(request);
         }

@@ -94,6 +94,7 @@ android {
     packagingOptions {
         jniLibs {
             useLegacyPackaging = legacyPackaging.toBoolean()
+            excludes += '**/libplugins_qmltooling_*'  // only for debugging QML from a computer
         }
     }
 

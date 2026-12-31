@@ -12,6 +12,8 @@
 // was recorded on, and on others nothing is compared. See the README there.
 // ============================================================================
 
+#include <algorithm>
+
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QDir>
@@ -43,18 +45,43 @@ public:
                      .arg(dir, device.section(QStringLiteral(" / "), 0, 0).toLower());
         QString recordedOn;
         m_known = read(&recordedOn);
-        m_comparing = !m_recording && recordedOn == m_device;
+        // At another place in a larger target edges are rounded in another way
+        const bool inPart = qEnvironmentVariableIntValue("SPEEDYNOTE_GPU_TEST_PART") != 0;
+        m_comparing = !m_recording && !inPart && recordedOn == m_device;
         if (!m_recording && !m_comparing) {
             printf("  frames are not compared with earlier ones: %s\n",
-                   recordedOn.isEmpty() ? "none recorded for this API"
+                   inPart ? "they are parts of a larger one"
+                   : recordedOn.isEmpty() ? "none recorded for this API"
                                         : qPrintable("recorded on " + recordedOn));
         }
+    }
+
+    /// One colour everywhere: comparing that says nothing.
+    static bool isBlank(const QImage& frame)
+    {
+        const QImage image = frame.convertToFormat(QImage::Format_RGB32);
+        const QRgb first = image.pixel(0, 0);
+        for (int y = 0; y < image.height(); ++y) {
+            const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            if (std::any_of(line, line + image.width(), [first](QRgb c) { return c != first; })) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// False if @p frame is not what it was. Only at whole device pixel ratios,
     /// as the goldens of the CPU renderer.
     bool check(const char* scene, const QImage& frame)
     {
+        const QByteArray what(scene);
+        const bool mayBe = what.startsWith("empty") || what.startsWith("pdf_nothing_yet") || what.startsWith("pdf_missing");
+        if (!mayBe && isBlank(frame)) {
+            printf("  FAIL %s: nothing is on it\n", scene);
+            ++m_changed;
+            m_blank = true;
+            return false;
+        }
         const qreal dpr = frame.devicePixelRatio();
         if (dpr != qRound(dpr) || (!m_recording && !m_comparing)) {
             return true;
@@ -82,6 +109,10 @@ public:
     /// and share the file.
     bool finish()
     {
+        if (m_blank) {
+            printf("  FAIL there are scenes with nothing on them\n");
+            return false;
+        }
         if (m_comparing) {
             printf("  %s %d of %d frames are what they were\n", m_changed ? "FAIL" : "PASS",
                    m_compared - m_changed, m_compared);
@@ -145,7 +176,7 @@ private:
     }
 
     QString m_device, m_file;
-    bool m_recording = false, m_comparing = false;
+    bool m_recording = false, m_comparing = false, m_blank = false;
     QMap<QByteArray, QByteArray> m_known, m_new;  ///< Digests by frame
     int m_compared = 0, m_changed = 0;
 };

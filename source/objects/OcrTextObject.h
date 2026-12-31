@@ -33,6 +33,8 @@ public:
         return wordSegments.isEmpty() || ocrLocked ? rotation : 0.0;
     }
     std::unique_ptr<InsertedObject> pictureCopy() const override;
+    /// Only locked text, which was placed on purpose; the rest is a view of the ink.
+    std::unique_ptr<InsertedObject> exportCopy(bool darken) const override;
     QJsonObject toJson() const override;
     void loadFromJson(const QJsonObject& obj) override;
 
@@ -69,6 +71,9 @@ public:
      */
     static int resolveLayerAffinity(const Page* page,
                                     const QVector<QString>& strokeIds);
+
+protected:
+    bool knowsField(const QString& name) const override;
 
 private:
     void drawLockBadge(QPainter& painter, const QRectF& rect) const;

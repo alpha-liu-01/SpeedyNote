@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="SpeedyNote" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/start_background</item>
+    </style>
+    <!-- Only while it starts: Android draws this before SpeedyNote runs. -->
+    <style name="SpeedyNote.Start">
+        <item name="android:windowBackground">@drawable/splash</item>
+    </style>
+</resources>

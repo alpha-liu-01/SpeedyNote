@@ -318,7 +318,7 @@ setup_environment() {
     echo -e "${CYAN}Using Qt prefix: ${qt_prefix}${NC}"
 }
 
-# CMake would leave the GPU canvas out with only a status line.
+# The canvas needs it. Better to know now than after CMake has begun.
 check_gpu_canvas_tools() {
     local qt_prefix=$(get_qt_prefix)
 
@@ -795,7 +795,7 @@ bundle_qt_frameworks() {
     if [[ -f "$macdeployqt" ]]; then
         echo -e "${CYAN}  → Running macdeployqt...${NC}"
         # Filter out misleading "ERROR:" messages from macdeployqt (they're actually debug info about rpaths)
-        "$macdeployqt" "$app_path" -verbose=0 2>&1 | grep -v -E "^ERROR:|using QList" || true
+        "$macdeployqt" "$app_path" -qmldir=source/quick -verbose=0 2>&1 | grep -v -E "^ERROR:|using QList" || true
         echo -e "${GREEN}  ✓ Qt frameworks bundled${NC}"
     else
         echo -e "${YELLOW}  ⚠ macdeployqt not found, skipping Qt framework bundling${NC}"

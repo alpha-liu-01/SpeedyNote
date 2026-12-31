@@ -18,7 +18,9 @@
 #include "MuPdfProvider.h"
 #include "MuPdfLocks.h"
 #include "../core/Document.h"
+#include "../core/MarkdownNote.h"
 #include "../core/Page.h"
+#include "../objects/LinkObject.h"
 #include "../objects/TextBoxObject.h"
 
 #include <QCoreApplication>
@@ -28,6 +30,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QUuid>
 
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
@@ -143,21 +146,27 @@ struct ScanResult {
     bool completed = false;
     int total = -1;
     QSet<int> pages;
+    QList<int> order;
+    QVector<PdfSearchMatch> all;
 };
 
 /// Run a whole-document scan and wait for scanComplete.
-inline ScanResult scan(PdfSearchEngine& engine, const QString& text)
+inline ScanResult scan(PdfSearchEngine& engine, const QString& text, int from = 0, bool wholeWord = false)
 {
     ScanResult result;
     // The engine as context: the signals come from its scan thread, and this
     // queues the lambdas onto this (the engine's) thread, where result is read.
     QMetaObject::Connection c1 = QObject::connect(
         &engine, &PdfSearchEngine::pageScanned, &engine,
-        [&result](int page, const QVector<PdfSearchMatch>&) { result.pages.insert(page); });
+        [&result](int page, const QVector<PdfSearchMatch>& matches) {
+            result.pages.insert(page);
+            result.order.append(page);
+            result.all += matches;
+        });
     QMetaObject::Connection c2 = QObject::connect(
         &engine, &PdfSearchEngine::scanComplete, &engine,
         [&result](int total) { result.total = total; result.completed = true; });
-    engine.scanAllPages(text, false, false);
+    engine.scanAllPages(text, false, wholeWord, from);
     QElapsedTimer timer;
     timer.start();
     while (!result.completed && timer.elapsed() < 15000) {
@@ -173,6 +182,99 @@ inline bool check(bool condition, const char* what)
 {
     qDebug().noquote() << (condition ? "  PASS" : "  FAIL") << what;
     return condition;
+}
+
+/// An annotation with a note
+inline bool addNote(Document* doc, Page* page, const QString& name, const QString& title, const QString& text)
+{
+    MarkdownNote note;
+    note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    note.title = title;
+    note.content = text;
+    auto link = std::make_unique<LinkObject>();
+    link->description = name;
+    link->position = QPointF(50, 60);
+    link->linkSlots[0].type = LinkSlot::Type::Markdown;
+    link->linkSlots[0].markdownNoteId = note.id;
+    page->addObject(std::move(link));
+    return doc->saveNote(note);
+}
+
+inline bool runNoteTests()
+{
+    bool ok = true;
+    QTemporaryDir dir;
+    const QString bundle = dir.filePath(QStringLiteral("notes.snb"));
+    auto doc = Document::createNew(QStringLiteral("Notes"));
+    while (doc->pageCount() < 5) {
+        doc->addPage();
+    }
+    if (!check(doc->saveBundle(bundle), "notes: a notebook")) {
+        return false;
+    }
+    ok &= addNote(doc.get(), doc->page(1), QStringLiteral("Tensor"), QStringLiteral("Tensor"), QStringLiteral("needle, and another needle"));
+    ok &= addNote(doc.get(), doc->page(3), QStringLiteral("The needle"), QStringLiteral("Title"), QStringLiteral("nothing"));
+    ok &= addNote(doc.get(), doc->page(4), QStringLiteral("Name"), QStringLiteral("Needles"), QStringLiteral("nothing"));
+    addTextBox(doc->page(0), QStringLiteral("Here is a long sentence before it, so that it begins later, and then a needle in a text box"));
+    for (const int page : {0, 1, 3, 4}) {
+        doc->markPageDirty(page);
+    }
+    ok = check(ok, "notes: written");
+    for (const bool fromDisk : {false, true}) {
+        if (fromDisk) {
+            ok &= check(doc->saveBundle(bundle), "notes: saved");
+            doc = Document::loadBundle(bundle);
+        }
+        PdfSearchEngine engine;
+        engine.setDocument(doc.get());
+        ScanResult r = scan(engine, QStringLiteral("needle"));
+        ok &= check(r.completed && r.total == 4 && r.pages == QSet<int>({0, 1, 3, 4}),
+                    fromDisk ? "notes: in the text, a name and a title, from disk" : "notes: in the text, a name and a title");
+        int inNotes = 0;
+        for (const PdfSearchMatch& match : std::as_const(r.all)) {
+            inNotes += match.source == PdfSearchMatch::Note && match.boundingRect.topLeft() == QPointF(50, 60) && !match.onTile();
+            ok &= check(match.around.contains(QLatin1String("needle"), Qt::CaseInsensitive), "the text around it");
+        }
+        ok &= check(inNotes == 3, "notes: where their annotations are, each once");
+        ok &= check(r.all.size() == 4 && r.all[0].around.startsWith(QChar(0x2026)) && r.all[0].around.size() < 130, "only some of a long text");
+        r = scan(engine, QStringLiteral("needle"), 3);
+        ok &= check(r.order == QList<int>({3, 4, 0, 1}), "beginning where the user is, then from the first page on");
+        r = scan(engine, QStringLiteral("needle"), 99);
+        ok &= check(r.total == 4, "beginning behind the last page");
+        r = scan(engine, QStringLiteral("needle"), 0, true);
+        ok &= check(r.total == 3 && !r.pages.contains(4), "whole words only");
+
+        // The matches of one scan never come as those of the next
+        for (int i = 0; i < 20; ++i) {
+            engine.scanAllPages(QStringLiteral("needle"), false, false);
+            QThread::msleep(i % 5);
+            r = scan(engine, QStringLiteral("nothing"));
+            if (r.total != 2 || r.pages != QSet<int>({3, 4})) {
+                ok = check(false, "a scan that was replaced says nothing any more");
+                break;
+            }
+        }
+        engine.cancelAndWait();
+        engine.setDocument(nullptr);
+    }
+
+    // A canvas: tiles that are not in memory, without recognized text
+    const QString canvas = dir.filePath(QStringLiteral("canvas.snb"));
+    doc = Document::createNew(QStringLiteral("Canvas"), Document::Mode::Edgeless);
+    for (const int x : {0, 7}) {
+        addTextBox(doc->getOrCreateTile(x, 0), QStringLiteral("needle on a tile"));
+        doc->markTileDirty({x, 0});
+    }
+    ok &= check(doc->saveBundle(canvas), "canvas: saved");
+    doc = Document::loadBundle(canvas);
+    PdfSearchEngine engine;
+    engine.setDocument(doc.get());
+    const ScanResult r = scan(engine, QStringLiteral("needle"));
+    ok &= check(r.total == 2 && r.all.size() == 2 && r.all[0].onTile() && r.all[0].tileX + r.all[1].tileX == 7,
+                "canvas: text boxes on tiles that are not in memory");
+    engine.cancelAndWait();
+    engine.setDocument(nullptr);
+    return ok;
 }
 
 inline bool runAllTests()
@@ -300,6 +402,8 @@ inline bool runAllTests()
         ok &= check(r.completed && r.total == 1, "edgeless: the text box on a loaded tile is found");
         engine.setDocument(nullptr);
     }
+
+    ok &= runNoteTests();
 
     qDebug() << "";
     qDebug() << (ok ? "✅ PdfSearchEngine tests passed" : "❌ PdfSearchEngine tests failed");

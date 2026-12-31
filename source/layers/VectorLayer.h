@@ -8,13 +8,15 @@
 // No widget functionality - rendering is done by the Viewport.
 // ============================================================================
 
+#include "../core/DarkPaper.h"
+#include "../core/NewId.h"
+#include "../strokes/StrokeOutline.h"
 #include "../strokes/VectorStroke.h"
 
 #include <QString>
 #include <QVector>
 #include <QJsonObject>
 #include <QJsonArray>
-#include <QUuid>
 #include <QPainter>
 #include <QPolygonF>
 #include <QPixmap>
@@ -40,13 +42,14 @@ public:
     bool visible = true;            ///< Whether layer is rendered
     qreal opacity = 1.0;            ///< Layer opacity (0.0 to 1.0)
     bool locked = false;            ///< If true, layer cannot be edited
+    QJsonObject unknown;            ///< What a newer version stored with it
     
     /**
      * @brief Default constructor.
      * Creates a layer with a unique ID.
      */
     VectorLayer() {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
     
     /**
@@ -54,7 +57,7 @@ public:
      * @param layerName The display name for this layer.
      */
     explicit VectorLayer(const QString& layerName) : name(layerName) {
-        id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        id = NewId::make();
     }
     
     // ===== Stroke Management =====
@@ -270,143 +273,6 @@ public:
     
     // ===== Rendering =====
     
-    /// Number of interpolated points to insert between each pair of stored points.
-    /// Higher values produce smoother curves at high zoom, at the cost of more
-    /// polygon vertices (which are cached, so the per-frame cost is zero).
-    /// 4 subdivisions keeps segments under ~4 screen pixels at 10x zoom.
-    static constexpr int CURVE_SUBDIVISIONS = 4;
-
-    /**
-     * @brief Result of building a stroke polygon.
-     * 
-     * Contains the filled polygon representing the stroke outline, plus
-     * information about round end caps if needed. This is used by both
-     * QPainter rendering and PDF export.
-     */
-    struct StrokePolygonResult {
-        QPolygonF polygon;              ///< The filled polygon outline
-        bool isSinglePoint = false;     ///< True if stroke is just a dot
-        bool hasRoundCaps = false;      ///< True if round end caps should be drawn
-        QPointF startCapCenter;         ///< Center of start cap ellipse
-        qreal startCapRadius = 0;       ///< Radius of start cap
-        QPointF endCapCenter;           ///< Center of end cap ellipse
-        qreal endCapRadius = 0;         ///< Radius of end cap
-    };
-    
-    /**
-     * @brief Build the filled polygon for a stroke (reusable for rendering and export).
-     * @param stroke The stroke to convert.
-     * @return StrokePolygonResult containing polygon and cap information.
-     * 
-     * This extracts the polygon generation logic so it can be used by:
-     * - QPainter rendering (VectorLayer::renderStroke)
-     * - PDF export (MuPdfExporter - converts to MuPDF paths)
-     * 
-     * The stored stroke points are first smoothed with Catmull-Rom interpolation
-     * (see catmullRomSubdivide) to produce a dense, smooth point sequence. This
-     * eliminates the visible polyline edges that would otherwise appear at high zoom.
-     * 
-     * The polygon represents the variable-width stroke outline:
-     * - Left edge goes forward along the stroke
-     * - Right edge goes backward
-     * - This creates a closed shape that can be filled
-     * - Round caps are drawn separately as ellipses
-     */
-    static StrokePolygonResult buildStrokePolygon(const VectorStroke& stroke) {
-        StrokePolygonResult result;
-        
-        if (stroke.points.size() < 2) {
-            // Single point - just a dot
-            if (stroke.points.size() == 1) {
-                result.isSinglePoint = true;
-                result.startCapCenter = stroke.points[0].pos;
-                // Minimum stroke width is now enforced at capture time in
-                // DocumentViewport (per pen preset), so the stored per-point
-                // pressure already embeds the floor.  No qMax() needed here.
-                qreal width = stroke.baseThickness * stroke.points[0].pressure;
-                result.startCapRadius = width / 2.0;
-            }
-            return result;
-        }
-        
-        // Smooth the stroke points with Catmull-Rom interpolation.
-        // This inserts intermediate points along a smooth curve between each
-        // pair of stored points, eliminating the visible polyline edges that
-        // appear when zoomed in. For 2-point strokes (straight lines),
-        // catmullRomSubdivide returns them unchanged.
-        const QVector<StrokePoint>& pts = catmullRomSubdivide(stroke.points);
-        const int n = static_cast<int>(pts.size());
-        
-        // Pre-calculate half-widths for each point
-        QVector<qreal> halfWidths(n);
-        for (int i = 0; i < n; ++i) {
-            // See comment above: minimum-width floor is applied in
-            // DocumentViewport at capture time, not here.
-            qreal width = stroke.baseThickness * pts[i].pressure;
-            halfWidths[i] = width / 2.0;
-        }
-        
-        // Build the stroke outline polygon
-        // Left edge goes forward, right edge goes backward
-        QVector<QPointF> leftEdge(n);
-        QVector<QPointF> rightEdge(n);
-        
-        for (int i = 0; i < n; ++i) {
-            const QPointF& pos = pts[i].pos;
-            qreal hw = halfWidths[i];
-            
-            // Calculate perpendicular direction
-            QPointF tangent;
-            if (i == 0) {
-                // First point: use direction to next point
-                tangent = pts[1].pos - pos;
-            } else if (i == n - 1) {
-                // Last point: use direction from previous point
-                tangent = pos - pts[n - 2].pos;
-            } else {
-                // Middle points: average of incoming and outgoing directions
-                tangent = pts[i + 1].pos - pts[i - 1].pos;
-            }
-            
-            // Normalize tangent
-            qreal len = qSqrt(tangent.x() * tangent.x() + tangent.y() * tangent.y());
-            if (len < 0.0001) {
-                // Degenerate case: use arbitrary perpendicular
-                tangent = QPointF(1.0, 0.0);
-                len = 1.0;
-            }
-            tangent /= len;
-            
-            // Perpendicular vector (rotate 90 degrees)
-            QPointF perp(-tangent.y(), tangent.x());
-            
-            // Calculate left and right edge points
-            leftEdge[i] = pos + perp * hw;
-            rightEdge[i] = pos - perp * hw;
-        }
-        
-        // Build polygon: left edge forward, then right edge backward
-        result.polygon.reserve(n * 2);
-        
-        for (int i = 0; i < n; ++i) {
-            result.polygon << leftEdge[i];
-        }
-        for (int i = n - 1; i >= 0; --i) {
-            result.polygon << rightEdge[i];
-        }
-        
-        // Set up round cap information
-        // Use first/last smoothed points (which equal the original stroke endpoints,
-        // since Catmull-Rom passes through its control points)
-        result.hasRoundCaps = true;
-        result.startCapCenter = pts.first().pos;
-        result.startCapRadius = halfWidths[0];
-        result.endCapCenter = pts.last().pos;
-        result.endCapRadius = halfWidths[n - 1];
-        
-        return result;
-    }
-    
     /**
      * @brief Render all strokes in this layer.
      * @param painter The QPainter to render to (should have antialiasing enabled).
@@ -421,7 +287,7 @@ public:
 
         // renderStroke mutates pen/brush on the outer painter and never
         // restores them. Wrap the loop so callers (Page::render, thumbnail
-        // and export paths in MainWindow) see a clean painter state on return,
+        // and export paths in the window) see a clean painter state on return,
         // matching the contract of renderExcluding.
         painter.save();
         for (const auto& stroke : m_strokes) {
@@ -435,104 +301,15 @@ public:
      * @param painter The QPainter to render to.
      * @param stroke The stroke to render.
      * 
-     * This uses the optimized filled-polygon rendering for variable-width strokes.
-     * Can be used by VectorCanvas, VectorLayer, or any other component.
-     * 
-     * For semi-transparent strokes with round caps, renders to a temp buffer at
-     * full opacity then blits with the stroke's alpha to avoid alpha compounding
-     * where the caps overlap the stroke body.
+     * @param turned As on light paper that is shown dark (PaperLook::turned).
+     *
+     * One fill for the whole outline, so translucent ink is even where the
+     * stroke crosses itself.
      */
-    static void renderStroke(QPainter& painter, const VectorStroke& stroke) {
-        StrokePolygonResult poly = buildStrokePolygon(stroke);
-        
-        if (poly.isSinglePoint) {
-            // Single point - draw a dot (no alpha compounding issue)
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(stroke.color);
-            painter.drawEllipse(poly.startCapCenter, poly.startCapRadius, poly.startCapRadius);
-            return;
-        }
-        
-        if (poly.polygon.isEmpty()) {
-            return;
-        }
-        
-        // Check if we need special handling for semi-transparent strokes with round caps
-        // The issue: polygon body + cap ellipses overlap, causing alpha compounding
-        // The fix: render everything to temp buffer at full opacity, then blit with alpha
-        int strokeAlpha = stroke.color.alpha();
-        bool needsAlphaCompositing = (strokeAlpha < 255) && poly.hasRoundCaps;
-        
-        if (needsAlphaCompositing) {
-            // Calculate bounding rect for the temp buffer
-            QRectF bounds = stroke.boundingBox;
-            if (bounds.isEmpty() || !bounds.isValid()) {
-                bounds = poly.polygon.boundingRect();
-            }
-            qreal maxRadius = qMax(poly.startCapRadius, poly.endCapRadius);
-            bounds.adjust(-maxRadius - 2, -maxRadius - 2, maxRadius + 2, maxRadius + 2);
-            
-            // Map bounds through the painter's transform to get actual output size.
-            // Without this, the buffer uses input-space dimensions (e.g., full page
-            // coords) even when the painter scales down to thumbnail size, wasting
-            // up to 9x memory per semi-transparent stroke.
-            QTransform xform = painter.transform();
-            QRectF mappedBounds = xform.mapRect(bounds);
-            
-            qreal dpr = painter.device() ? painter.device()->devicePixelRatioF() : 1.0;
-            int bufW = static_cast<int>(mappedBounds.width() * dpr) + 2;
-            int bufH = static_cast<int>(mappedBounds.height() * dpr) + 2;
-            
-            if (bufW <= 0 || bufH <= 0 || bufW > 10000 || bufH > 10000) {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(stroke.color);
-                painter.drawPolygon(poly.polygon, Qt::WindingFill);
-                painter.drawEllipse(poly.startCapCenter, poly.startCapRadius, poly.startCapRadius);
-                painter.drawEllipse(poly.endCapCenter, poly.endCapRadius, poly.endCapRadius);
-                return;
-            }
-            
-            QPixmap tempBuffer(bufW, bufH);
-            tempBuffer.setDevicePixelRatio(dpr);
-            tempBuffer.fill(Qt::transparent);
-            
-            // Transform chain: input coords → device logical coords (xform)
-            //                  → buffer coords (translate by -mappedBounds.topLeft)
-            QPainter tempPainter(&tempBuffer);
-            tempPainter.setRenderHint(QPainter::Antialiasing, true);
-            tempPainter.translate(-mappedBounds.topLeft());
-            tempPainter.setTransform(xform, true);
-            
-            QColor opaqueColor = stroke.color;
-            opaqueColor.setAlpha(255);
-            tempPainter.setPen(Qt::NoPen);
-            tempPainter.setBrush(opaqueColor);
-            
-            tempPainter.drawPolygon(poly.polygon, Qt::WindingFill);
-            tempPainter.drawEllipse(poly.startCapCenter, poly.startCapRadius, poly.startCapRadius);
-            tempPainter.drawEllipse(poly.endCapCenter, poly.endCapRadius, poly.endCapRadius);
-            tempPainter.end();
-            
-            // Blit in device logical coordinates (bypass the input→output transform)
-            painter.save();
-            painter.resetTransform();
-            painter.setOpacity(strokeAlpha / 255.0);
-            painter.drawPixmap(mappedBounds.topLeft(), tempBuffer);
-            painter.restore();
-        } else {
-            // Standard rendering for opaque strokes (no alpha compounding issue)
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(stroke.color);
-            
-            // Draw filled polygon with WindingFill to handle self-intersections
-            painter.drawPolygon(poly.polygon, Qt::WindingFill);
-            
-            // Draw round end caps
-            if (poly.hasRoundCaps) {
-                painter.drawEllipse(poly.startCapCenter, poly.startCapRadius, poly.startCapRadius);
-                painter.drawEllipse(poly.endCapCenter, poly.endCapRadius, poly.endCapRadius);
-            }
-        }
+    static void renderStroke(QPainter& painter, const VectorStroke& stroke, bool turned = false) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(turned ? DarkPaper::ink(stroke.color) : stroke.color);
+        painter.drawPath(StrokeOutline::path(stroke));
     }
     
     // ===== Serialization =====
@@ -542,20 +319,28 @@ public:
      * @return JSON object containing layer data.
      */
     QJsonObject toJson() const {
-        QJsonObject obj;
+        QJsonObject obj = propertiesToJson();
+        obj["strokes"] = strokesToJson(m_strokes);
+        return obj;
+    }
+    
+    /// All but the strokes.
+    QJsonObject propertiesToJson() const {
+        QJsonObject obj = unknown;
         obj["id"] = id;
         obj["name"] = name;
         obj["visible"] = visible;
         obj["opacity"] = opacity;
         obj["locked"] = locked;
-        
-        QJsonArray strokesArray;
-        for (const auto& stroke : m_strokes) {
-            strokesArray.append(stroke.toJson());
-        }
-        obj["strokes"] = strokesArray;
-        
         return obj;
+    }
+    
+    static QJsonArray strokesToJson(const QVector<VectorStroke>& strokes) {
+        QJsonArray array;
+        for (const auto& stroke : strokes) {
+            array.append(stroke.toJson());
+        }
+        return array;
     }
     
     /**
@@ -572,10 +357,13 @@ public:
         layer.visible = obj["visible"].toBool(true);
         layer.opacity = obj["opacity"].toDouble(1.0);
         layer.locked = obj["locked"].toBool(false);
+        static constexpr const char* kFields[] = {"id", "name", "visible", "opacity", "locked",
+                                                  "strokes"};
+        layer.unknown = UnknownFields::of(obj, kFields);
         
         // Generate UUID if missing (for backwards compatibility)
         if (layer.id.isEmpty()) {
-            layer.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            layer.id = NewId::make();
         }
         
         QJsonArray strokesArray = obj["strokes"].toArray();
@@ -668,6 +456,31 @@ public:
         return !m_strokeCacheDirty && !m_strokeCache.isNull() && qFuzzyCompare(m_cacheZoom, zoom);
     }
     
+    /// Whether the cache of @p tier can be drawn without painting all of it again.
+    bool hasCacheFor(RenderTier tier, qreal zoom, qreal dpr, const QRectF& focusRect) const
+    {
+        switch (tier) {
+            case RenderTier::Capped:
+                return isCacheValidForZoom(zoom) && qFuzzyCompare(m_cacheDpr, dpr);
+            case RenderTier::Focus:
+                return !m_focusCacheDirty && !m_focusCache.isNull() && m_focusRect == focusRect
+                    && qFuzzyCompare(m_focusZoom, zoom) && qFuzzyCompare(m_focusDpr, dpr);
+            case RenderTier::Direct: break;  // it has none
+        }
+        return false;
+    }
+
+    /// Whether the page's PaperLook::turned holds for the caches and all that draws from them,
+    /// but not for render().
+    void showTurned(bool turned) {
+        if (m_turned != turned) {
+            m_turned = turned;
+            m_strokeCacheDirty = true;
+            m_pendingStrokeStart = -1;
+            invalidateFocusCache();
+        }
+    }
+
     /**
      * @brief Invalidate stroke cache (call when strokes change destructively).
      * Note: This only marks the cache dirty, it does NOT free memory.
@@ -832,6 +645,9 @@ public:
         clearAndRepaintPatch(p, patchRect);
     }
     
+    // The functions below are for the canvas, which knows whether the layer is shown: a view may
+    // show a layer that the notebook hides, and the other way round (DocumentViewport::showsLayer).
+
     /**
      * @brief Render using zoom-aware stroke cache.
      * @param painter The QPainter to render to.
@@ -846,7 +662,7 @@ public:
      * New strokes are rendered incrementally to the existing cache (no full rebuild).
      */
     void renderWithZoomCache(QPainter& painter, const QSizeF& size, qreal zoom, qreal dpr) {
-        if (!visible || m_strokes.isEmpty()) {
+        if (m_strokes.isEmpty()) {
             return;
         }
         
@@ -900,7 +716,7 @@ public:
      * to allow per-stroke exclusion.
      */
     void renderExcluding(QPainter& painter, const QSet<QString>& excludeIds) {
-        if (!visible || m_strokes.isEmpty() || excludeIds.isEmpty()) {
+        if (m_strokes.isEmpty() || excludeIds.isEmpty()) {
             // No exclusions needed, but caller expects direct render (no cache)
             render(painter);
             return;
@@ -914,7 +730,7 @@ public:
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const VectorStroke& stroke : m_strokes) {
             if (!excludeIds.contains(stroke.id)) {
-                renderStroke(painter, stroke);
+                renderStroke(painter, stroke, m_turned);
             }
         }
         painter.restore();
@@ -933,11 +749,11 @@ public:
      * on the Direct tier.
      */
     void renderDirectClipped(QPainter& painter, const QRectF& clipRect) const {
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const auto& s : m_strokes) {
             if (s.boundingBox.intersects(clipRect)) {
-                renderStroke(painter, s);
+                renderStroke(painter, s, m_turned);
             }
         }
     }
@@ -954,12 +770,12 @@ public:
     void renderDirectExcludingClipped(QPainter& painter,
                                       const QSet<QString>& excludeIds,
                                       const QRectF& clipRect) const {
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (const auto& s : m_strokes) {
             if (excludeIds.contains(s.id)) continue;
             if (s.boundingBox.intersects(clipRect)) {
-                renderStroke(painter, s);
+                renderStroke(painter, s, m_turned);
             }
         }
     }
@@ -981,7 +797,7 @@ public:
                       qreal zoom, qreal dpr,
                       RenderTier tier,
                       const QRectF& focusRect = QRectF()) {
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         // Symmetric to DocumentViewport releasing the capped cache before
         // calling us with tier != Capped: when the dispatcher picks Capped,
         // any leftover focus pixmap (from when this tile was on-screen at
@@ -1033,7 +849,7 @@ public:
         Q_UNUSED(size);
         Q_UNUSED(zoom);
         Q_UNUSED(dpr);
-        if (!visible || m_strokes.isEmpty()) return;
+        if (m_strokes.isEmpty()) return;
         if (tier == RenderTier::Capped) {
             // Same symmetry as `renderTiered`: free the focus pixmap when
             // we're back on the capped path.
@@ -1049,6 +865,7 @@ public:
 
 private:
     QVector<VectorStroke> m_strokes;  ///< All strokes in this layer
+    bool m_turned = false;            ///< See showTurned()
 
     static quint64 nextRevision() {
         static std::atomic<quint64> last{0};  // layers also load on worker threads
@@ -1056,68 +873,6 @@ private:
     }
     quint64 m_revision = nextRevision();  ///< See revision()
     quint64 m_instance = nextRevision();  ///< See instance()
-    
-    // ===== Curve Smoothing =====
-    
-    /**
-     * @brief Subdivide stroke points using uniform Catmull-Rom interpolation.
-     * @param points The original (decimated) stroke points.
-     * @return A denser point sequence following a smooth curve through the originals.
-     * 
-     * Interpolates both position and pressure. Endpoint tangents are computed
-     * by duplicating the first/last control point (zero-acceleration boundary).
-     * Interpolated pressure is clamped to [0.1, 1.0] to prevent overshoot.
-     */
-    static QVector<StrokePoint> catmullRomSubdivide(const QVector<StrokePoint>& points) {
-        const int n = static_cast<int>(points.size());
-        if (n < 3) return points;  // Straight lines don't benefit from smoothing
-        
-        QVector<StrokePoint> result;
-        result.reserve((n - 1) * CURVE_SUBDIVISIONS + 1);
-        
-        for (int i = 0; i < n - 1; ++i) {
-            // Four control points: P0, P1, P2, P3
-            // Clamp at boundaries (duplicate endpoint)
-            const StrokePoint& p0 = points[qMax(0, i - 1)];
-            const StrokePoint& p1 = points[i];
-            const StrokePoint& p2 = points[i + 1];
-            const StrokePoint& p3 = points[qMin(n - 1, i + 2)];
-            
-            // Include start point of the first segment
-            if (i == 0) {
-                result.append(p1);
-            }
-            
-            // Interpolate CURVE_SUBDIVISIONS points between p1 and p2
-            for (int s = 1; s <= CURVE_SUBDIVISIONS; ++s) {
-                qreal t = static_cast<qreal>(s) / CURVE_SUBDIVISIONS;
-                qreal t2 = t * t;
-                qreal t3 = t2 * t;
-                
-                // Uniform Catmull-Rom: q(t) = 0.5 * [ (2·P1) + (-P0+P2)·t
-                //   + (2·P0 - 5·P1 + 4·P2 - P3)·t² + (-P0 + 3·P1 - 3·P2 + P3)·t³ ]
-                qreal x = 0.5 * (2.0 * p1.pos.x()
-                    + (-p0.pos.x() + p2.pos.x()) * t
-                    + (2.0 * p0.pos.x() - 5.0 * p1.pos.x() + 4.0 * p2.pos.x() - p3.pos.x()) * t2
-                    + (-p0.pos.x() + 3.0 * p1.pos.x() - 3.0 * p2.pos.x() + p3.pos.x()) * t3);
-                qreal y = 0.5 * (2.0 * p1.pos.y()
-                    + (-p0.pos.y() + p2.pos.y()) * t
-                    + (2.0 * p0.pos.y() - 5.0 * p1.pos.y() + 4.0 * p2.pos.y() - p3.pos.y()) * t2
-                    + (-p0.pos.y() + 3.0 * p1.pos.y() - 3.0 * p2.pos.y() + p3.pos.y()) * t3);
-                qreal pr = 0.5 * (2.0 * p1.pressure
-                    + (-p0.pressure + p2.pressure) * t
-                    + (2.0 * p0.pressure - 5.0 * p1.pressure + 4.0 * p2.pressure - p3.pressure) * t2
-                    + (-p0.pressure + 3.0 * p1.pressure - 3.0 * p2.pressure + p3.pressure) * t3);
-                
-                StrokePoint pt;
-                pt.pos = QPointF(x, y);
-                pt.pressure = qBound(0.1, pr, 1.0);
-                result.append(pt);
-            }
-        }
-        
-        return result;
-    }
     
     // Stroke cache for performance (Task 1.3.7 + Zoom-Aware + Incremental)
     mutable QPixmap m_strokeCache;          ///< Cached rendered strokes at current zoom
@@ -1250,7 +1005,7 @@ private:
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.setClipRect(rect);
         for (const auto& s : m_strokes) {
-            if (s.boundingBox.intersects(rect)) renderStroke(p, s);
+            if (s.boundingBox.intersects(rect)) renderStroke(p, s, m_turned);
         }
     }
 
@@ -1269,7 +1024,7 @@ private:
         applyCachePainterScale(cachePainter, m_cacheZoom * m_cacheDpr / m_cacheDivisor);
         
         for (int i = m_pendingStrokeStart; i < m_strokes.size(); ++i) {
-            renderStroke(cachePainter, m_strokes[i]);
+            renderStroke(cachePainter, m_strokes[i], m_turned);
         }
         
         m_pendingStrokeStart = -1;
@@ -1368,7 +1123,7 @@ private:
         p.setClipRect(focusRect);
         for (const auto& stroke : m_strokes) {
             if (stroke.boundingBox.intersects(focusRect)) {
-                renderStroke(p, stroke);
+                renderStroke(p, stroke, m_turned);
             }
         }
     }
@@ -1383,7 +1138,7 @@ private:
         p.setClipRect(m_focusRect);
         for (int i = m_focusPendingStrokeStart; i < m_strokes.size(); ++i) {
             if (m_strokes[i].boundingBox.intersects(m_focusRect)) {
-                renderStroke(p, m_strokes[i]);
+                renderStroke(p, m_strokes[i], m_turned);
             }
         }
         m_focusPendingStrokeStart = -1;
@@ -1422,7 +1177,7 @@ private:
         applyCachePainterScale(cachePainter, rawScale);
         
         for (const auto& stroke : m_strokes) {
-            renderStroke(cachePainter, stroke);
+            renderStroke(cachePainter, stroke, m_turned);
         }
         
         m_strokeCacheDirty = false;
