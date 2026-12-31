@@ -23,10 +23,10 @@ Item {
             { kind: "colors", key: "book/color", name: qsTr("Paper"), choices: ["#ffffff", "#fdf8ea", "#eef4ea", "#2b2d31"] },
             { kind: "colors", key: "book/lines", name: qsTr("Lines"), choices: ["#c8c8c8", "#c8d3e0", "#d9d2c3", "#e3b7b7"] }]
         if (paged) {
-            paper.splice(1, 0, { kind: "one", key: "book/size", name: qsTr("Page size"), choices: Options.paperSizes() })
-            paper.push({ kind: "do", key: "paperForAll", name: qsTr("Lines and colours for all pages"), note: qsTr("Pages of a PDF stay as they are."), label: qsTr("Change them") })
+            paper.splice(1, 0, { kind: "one", key: "book/size", name: qsTr("Page size"), note: qsTr("New pages only."), choices: Options.paperSizes() })
+            paper.push({ kind: "do", key: "paperForAll", name: qsTr("Lines and colours for all pages"), note: qsTr("Changes apply automatically except on PDF and image backgrounds."), label: qsTr("Apply now") })
         }
-        all.push({ name: paged ? qsTr("New pages") : qsTr("Paper"), rows: paper })
+        all.push({ name: qsTr("Paper"), rows: paper })
         all.push({ name: qsTr("Dark mode"), rows: [{ kind: "switch", key: "book/asOnPaper", name: qsTr("Always as on paper"), note: qsTr("Light paper stays light. Otherwise it is only shown dark: the file and what is printed stay as they are.") }] })
         all.push({ name: "", rows: [{ kind: "go", key: "handwriting", name: qsTr("Handwriting"), note: qsTr("Reading it, language, text over the ink") }] })
         if (pdfs) all.push({ name: qsTr("PDF pages"), rows: [

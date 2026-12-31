@@ -6,8 +6,8 @@
 // Read and changed like those of the app, with "book/" before the key, so that the same
 // rows show both. What belongs to one view only (how the pages are arranged) is here, too.
 //
-// Paper is for new pages; useForAll() gives it to the others. A canvas has no pages that
-// one could tell apart, so there it is for all of it, once nothing has changed for a moment.
+// Page size is for new pages. Lines and colours are applied to the whole notebook,
+// once for a series of edits so that dragging a slider doesn't rewrite every page.
 //
 // Keys: size, type, spacing, color, lines (paper); asOnPaper, pdfDark, pdfPictures, cells (-1: as in
 // the app, 0, 1); language, automatic, textShown, unsure, snapped (handwriting);
@@ -49,6 +49,10 @@ public:
 
     /// The paper for all pages, a few at a time. @p done: also if it was stopped
     void useForAll(std::function<void(qreal part)> progress, std::function<void()> done);
+    /// On leaving the sheet, start any outstanding change without waiting for the timer.
+    void applyPendingPaper();
+    /// Before a final save (of @p in or all notebooks), finish any outstanding batches.
+    void finishPaper(Document* in = nullptr);
     void stop();
     bool isWorking() const { return m_work != nullptr; }
 
@@ -58,7 +62,7 @@ signals:
     /// The PDF pages look different now.
     void lookChanged();
     /// All pages do.
-    void paperChanged();
+    void paperChanged(Document* notebook);
 
 private:
     struct Work {
@@ -78,6 +82,7 @@ private:
     AppState* m_app;
     Ocr* m_ocr;
     std::unique_ptr<Work> m_work;
-    QTimer m_canvasRests;
-    QPointer<DocumentSession> m_canvasRestsIn;
+    QTimer m_paperRests;
+    QPointer<DocumentSession> m_pendingPaper;
+    QTimer m_nextBatch;
 };

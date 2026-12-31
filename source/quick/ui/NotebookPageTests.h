@@ -66,7 +66,8 @@ public:
         const struct { const char* name; void (*run)(); } tests[] = {
             {"pages", pages}, {"between", between}, {"dragging", dragging}, {"copying", copying}, {"fromPdf", fromPdf}, {"headings", headings},
             {"search", search}, {"layers", layers}, {"selection", selection}, {"pasting", pasting}, {"dropping", dropping}, {"map", map}, {"darkness", darkness}, {"oneFinger", oneFinger}, {"shapes", shapes}, {"shapesOnCanvas", shapesOnCanvas},
-            {"phone", phone}, {"settings", bookSettings}, {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
+            {"phone", phone}, {"settings", bookSettings}, {"paperSave", paperSave}, {"colourPicker", colourPicker},
+            {"layout", layout}, {"handwriting", handwriting}, {"pdfs", pdfs},
             {"history", history}, {"exporting", exporting}, {"scrolling", scrolling}, {"notices", notices}, {"debug", debug},
             {"typing", typing}, {"textLooks", textLooks}, {"textFormulas", textFormulas}, {"textSteps", textSteps}, {"textLanguages", textLanguages}, {"textFingers", textFingers}, {"textLower", textLower}, {"grabbing", grabbing}, {"textLines", textLines}, {"textLinesPdf", textLinesPdf}, {"textPhone", textPhone}, {"textLinks", textLinks}, {"textElsewhere", textElsewhere},
             {"notes", notes}, {"notesOnWords", notesOnWords}, {"noteLinks", noteLinks}, {"pinned", pinned}, {"pinnedOnCanvas", pinnedOnCanvas}, {"notesPhone", notesPhone},
@@ -3661,19 +3662,34 @@ private:
         QuickOptions& options = part<QuickOptions>(stage);
         QQuickItem* type = stage.in("sheet", "option book/type");
         check(sheet(stage) == QLatin1String("notebook") && type, "the settings of the notebook");
-        const int sizeBefore = Settings::get(Option::paperType);
+        const int typeBefore = Settings::get(Option::paperType);
+        const QSizeF sizeBefore = stage.notebook()->page(0)->size;
+        int changes = 0;
+        QObject guard;
+        QObject::connect(&part<NotebookOptions>(stage), &NotebookOptions::paperChanged, &guard, [&](Document*) { ++changes; });
         check(stage.click(Q::Stage::find(type, QLatin1String("choice1"))) && stage.notebook()->defaultBackgroundType == Page::BackgroundType::Lines, "lines on new pages");
-        check(Settings::get(Option::paperType) == sizeBefore && stage.notebook()->page(0)->backgroundType != Page::BackgroundType::Lines, "not on others, and not in other notebooks");
+        const int beforeEdits = changes;
+        options.set(QStringLiteral("book/spacing"), 40);
+        options.set(QStringLiteral("book/color"), QStringLiteral("#fdf8ea"));
+        options.set(QStringLiteral("book/lines"), QStringLiteral("#c8d3e0"));
+        check(Settings::get(Option::paperType) == typeBefore, "the app defaults stay as they were");
         options.set(QStringLiteral("book/size"), QStringLiteral("559x794"));
         check(stage.notebook()->defaultPageSize == QSizeF(559, 794) && options.value(QStringLiteral("book/size")) == QLatin1String("559x794"), "their size");
-        stage.app.usePaperForAll();
-        check(wait([&] { return stage.app.talk().work().isEmpty(); }), "for all pages");
+        check(wait([&] { return changes > beforeEdits; }) && changes == beforeEdits + 1, "one automatic pass for successive edits");
         int lined = 0;
         for (int i = 0; i < 6; ++i) {
-            lined += stage.notebook()->page(i)->backgroundType == Page::BackgroundType::Lines;
+            const Page* p = stage.notebook()->page(i);
+            lined += p->backgroundType == Page::BackgroundType::Lines && p->lineSpacing == 40
+                && p->backgroundColor == QColor(QStringLiteral("#fdf8ea")) && p->gridColor == QColor(QStringLiteral("#c8d3e0"))
+                && p->size == sizeBefore && p->activeLayer()->strokeCount() == i + 1;
         }
-        check(lined == 6 && sheet(stage) == QLatin1String("notebook"), "which all have them now");
+        check(lined == 6 && sheet(stage) == QLatin1String("notebook"), "existing pages keep their size and writing");
+        options.set(QStringLiteral("book/spacing"), 48);
         stage.app.back();
+        check(stage.notebook()->page(0)->lineSpacing == 48, "closing the sheet flushes the last edit");
+        stage.view()->session()->appendPage();
+        const Page* added = stage.notebook()->page(6);
+        check(added && added->lineSpacing == 48 && added->size == QSizeF(559, 794), "new pages take both defaults");
         stage.app.newNotebook(true);
         Q::pump(500);
         stage.write({500, 400}, {700, 430});
@@ -3682,6 +3698,83 @@ private:
         stage.app.run(QStringLiteral("document.settings"));
         Q::pump(400);
         check(!stage.in("sheet", "option book/size") && stage.in("sheet", "option book/type"), "and has no pages to talk about");
+    }
+
+    static void paperSave()
+    {
+        Stage stage;
+        const QString path = make(QStringLiteral("Long"), 126);
+        open(stage, path);
+        QuickOptions& options = part<QuickOptions>(stage);
+        NotebookOptions& book = part<NotebookOptions>(stage);
+        QElapsedTimer time;
+        time.start();
+        options.set(QStringLiteral("book/type"), int(Page::BackgroundType::Lines));
+        book.applyPendingPaper();
+        printf("  first paper batch: %.1f ms\n", time.nsecsElapsed() / 1e6);
+        check(book.isWorking(), "a long notebook needs more than one batch");
+        options.set(QStringLiteral("book/type"), int(Page::BackgroundType::Grid));
+        options.set(QStringLiteral("book/color"), QStringLiteral("#eef4ea"));
+        book.applyPendingPaper();
+        check(book.isWorking(), "the new choice supersedes an unfinished change");
+        stage.notebook()->movePage(125, 0);
+        stage.app.newNotebook(false);
+        Document* other = stage.notebook();
+        const auto before = other->defaultBackgroundType;
+        time.restart();
+        stage.app.saveNow();
+        printf("  finish paper and save both tabs: %.1f ms\n", time.nsecsElapsed() / 1e6);
+        check(!book.isWorking() && other->defaultBackgroundType == before, "switching tabs cannot redirect pending paper");
+        const auto saved = Document::loadBundle(path);
+        check(saved && saved->pageCount() == 126, "the original notebook was saved");
+        if (!saved) return;
+        int right = 0;
+        for (int i = 0; i < saved->pageCount(); ++i) {
+            const Page* page = saved->page(i);
+            const int original = i == 0 ? 125 : i - 1;
+            right += page && page->backgroundType == Page::BackgroundType::Grid
+                && page->backgroundColor == QColor(QStringLiteral("#eef4ea")) && page->activeLayer()->strokeCount() == original % 12 + 1;
+        }
+        check(right == 126, "the last choice survives a reorder and immediate save, including unloaded pages");
+    }
+
+    static void colourPicker()
+    {
+        Settings::set(Option::controlSize, QStringLiteral("touch"));
+        Stage stage({360, 760});
+        open(stage, make(QStringLiteral("Colour"), 1));
+        const auto count = Q::strokes(*stage.notebook());
+        stage.app.run(QStringLiteral("document.settings"));
+        Q::pump(400);
+        stage.app.talk().open(QStringLiteral("color"), {{QStringLiteral("key"), QStringLiteral("book/color")}});
+        Q::pump(400);
+        auto* dot = stage.in("colourPicker", "color10");
+        auto* other = stage.in("colourPicker", "color14");
+        auto* brightness = stage.in("colourPicker", "colourBrightness");
+        auto* done = stage.in("sheets", "colourDone");
+        check(dot && other && brightness && done, "a colour picker over notebook settings");
+        if (!dot || !other || !brightness || !done) return;
+        const auto centre = [](QQuickItem* item) { return item->mapToScene(item->boundingRect().center()); };
+        check(dot->width() >= 44 && dot->height() >= 44, "touch targets on a narrow screen");
+        Q::touch(stage, centre(dot));
+        check(stage.notebook()->defaultBackgroundColor == QColor(QStringLiteral("#f67400")), "a finger picks orange");
+        QElapsedTimer time;
+        time.start();
+        Q::pen(stage, QEvent::TabletPress, centre(other));
+        Q::pen(stage, QEvent::TabletRelease, centre(other));
+        printf("  colour pen press and release: %.1f ms\n", time.nsecsElapsed() / 1e6);
+        Q::pump(80);
+        check(stage.notebook()->defaultBackgroundColor == QColor(QStringLiteral("#7ddb8f")), "the pen picks green");
+        Q::touch(stage, centre(brightness));
+        check(qAbs(stage.notebook()->defaultBackgroundColor.valueF() - 0.5) < 0.02, "tap on a colour slider");
+        const QPointF from = centre(brightness);
+        stage.write(from, from + QPointF(brightness->width() * 0.3, 0));
+        check(stage.notebook()->defaultBackgroundColor.valueF() > 0.75, "the pen moves the slider without a mouse");
+        stage.app.window().frame()->resize(760, 360);
+        Q::pump(500);
+        check(centre(done).y() < stage.content()->height() - 16, "Done is in reach even sideways");
+        Q::touch(stage, centre(done));
+        check(sheet(stage) == QLatin1String("notebook") && Q::strokes(*stage.notebook()) == count, "only the top sheet received input");
     }
 
     static void layout()

@@ -411,7 +411,7 @@ void DocumentSession::setPaperOfAllPages(const Paper& paper,
     }
 }
 
-bool DocumentSession::changePaper(PaperChange& change)
+bool DocumentSession::changePaper(PaperChange& change, int pageBatch)
 {
     if (!m_document || m_document->isReadOnly()) {
         return false;
@@ -434,9 +434,15 @@ bool DocumentSession::changePaper(PaperChange& change)
         }
     }
 
-    // A page of a PDF shows only that, so it keeps what it has
+    // Paper settings must never replace imported content or dirty an unchanged page.
     const auto apply = [&paper](Page* page) {
-        if (!page || page->backgroundType == Page::BackgroundType::PDF) {
+        if (!page || page->backgroundType == Page::BackgroundType::PDF
+            || page->backgroundType == Page::BackgroundType::Custom) {
+            return false;
+        }
+        if (page->backgroundType == paper.type && page->backgroundColor == paper.color
+            && page->gridColor == paper.gridColor && page->gridSpacing == paper.gridSpacing
+            && page->lineSpacing == paper.lineSpacing) {
             return false;
         }
         page->backgroundType = paper.type;
@@ -472,11 +478,12 @@ bool DocumentSession::changePaper(PaperChange& change)
     }
     QVector<int> loaded;
     change.total = m_document->pageCount();
-    while (change.next < change.total && loaded.size() < kTogether) {
+    const int limit = qMax(1, pageBatch);
+    while (change.next < change.total && loaded.size() < limit) {
         const int i = change.next++;
         const bool wasLoaded = m_document->isPageLoaded(i);
-        if (!wasLoaded && !m_document->pageNeedsFile(i)) {
-            continue;  // a PDF page with nothing on it
+        if (!wasLoaded && (m_document->isPdfPageAt(i) || !m_document->pageNeedsFile(i))) {
+            continue;  // even an annotated PDF page needn't be read for this
         }
         if (apply(m_document->page(i))) {
             m_document->markPageDirty(i);

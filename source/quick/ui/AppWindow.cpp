@@ -244,9 +244,11 @@ AppWindow::AppWindow(QObject* parent)
         Settings::instance().onChange(setting, this, look);
     }
     connect(m_notebookOptions, &NotebookOptions::lookChanged, this, look);
-    connect(m_notebookOptions, &NotebookOptions::paperChanged, this, [this] {
-        if (view()) {
-            view()->update();
+    connect(m_notebookOptions, &NotebookOptions::paperChanged, this, [this](Document* notebook) {
+        for (const Open* open : viewsOf(notebook)) {
+            open->canvas->viewport().update();
+        }
+        if (notebook == m_app->notebook()) {
             m_pages->redraw();
         }
     });
@@ -270,6 +272,7 @@ AppWindow::AppWindow(QObject* parent)
     connect(m_talk, &Talk::sheetChanged, this, [this] {
         updateKeys();
         if (!m_talk->isOpen()) {
+            m_notebookOptions->applyPendingPaper();
             focusCanvas();
         }
     });
@@ -1576,6 +1579,7 @@ void AppWindow::provideActions()
         if (current()) {
             view()->keepInlineTextEdit();
             if (Document* notebook = current()->notebook; !path().isEmpty() || !notebook->isBlank()) {
+                m_notebookOptions->finishPaper(notebook);
                 m_documents->saveInPlace(notebook);
             }
         }

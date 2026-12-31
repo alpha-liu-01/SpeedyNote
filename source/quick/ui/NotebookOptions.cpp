@@ -42,9 +42,11 @@ NotebookOptions::NotebookOptions(AppState* app, Ocr* ocr, QObject* parent)
 {
     app->follow(&DocumentViewport::pageLayoutChanged, this, [this] { tell({"flow", "across", "cover", "rightToLeft"}); });
     connect(ocr, &Ocr::changed, this, [this] { tell({"language", "automatic", "textShown", "unsure", "snapped"}); });
-    m_canvasRests.setSingleShot(true);
-    m_canvasRests.setInterval(kRestMs);
-    connect(&m_canvasRests, &QTimer::timeout, this, [this] { useFor(m_canvasRestsIn, nullptr, nullptr); });
+    m_paperRests.setSingleShot(true);
+    m_paperRests.setInterval(kRestMs);
+    connect(&m_paperRests, &QTimer::timeout, this, &NotebookOptions::applyPendingPaper);
+    m_nextBatch.setSingleShot(true);
+    connect(&m_nextBatch, &QTimer::timeout, this, &NotebookOptions::next);
 }
 
 Document* NotebookOptions::notebook() const { return m_app->notebook(); }
@@ -152,10 +154,14 @@ bool NotebookOptions::setPaper(const QString& key, const QVariant& value)
         return false;
     }
     in.markModified();
-    if (in.isEdgeless()) {
-        m_canvasRestsIn = m_app->view()->session();  // another one may be in use by then
-        m_canvasRests.start();
+    DocumentSession* session = m_app->view()->session();
+    if ((m_pendingPaper && m_pendingPaper != session) || (m_work && m_work->session != session)) {
+        finishPaper();  // don't lose the last change in another tab
+    } else if (m_work) {
+        stop();  // a newer choice supersedes the unfinished pass over this notebook
     }
+    m_pendingPaper = session;
+    m_paperRests.start();
     return true;
 }
 
@@ -251,12 +257,37 @@ QString NotebookOptions::languageHint() const { return m_ocr->anyLanguageHint();
 
 void NotebookOptions::useForAll(std::function<void(qreal)> progress, std::function<void()> done)
 {
-    useFor(m_app->view() ? m_app->view()->session() : nullptr, std::move(progress), std::move(done));
+    DocumentSession* session = m_app->view() ? m_app->view()->session() : nullptr;
+    if ((m_pendingPaper && m_pendingPaper != session) || (m_work && m_work->session != session)) {
+        finishPaper();
+    }
+    useFor(session, std::move(progress), std::move(done));
+}
+
+void NotebookOptions::applyPendingPaper()
+{
+    if (m_pendingPaper) {
+        useFor(m_pendingPaper, nullptr, nullptr);
+    }
+}
+
+void NotebookOptions::finishPaper(Document* in)
+{
+    if (m_pendingPaper && (!in || m_pendingPaper->document() == in)) {
+        applyPendingPaper();
+    }
+    if (m_work && (!in || !m_work->session || m_work->session->document() == in)) {
+        // The app may be suspended before the event loop can run another batch.
+        while (m_work->session && m_work->session->changePaper(m_work->change)) {
+        }
+        stop();
+    }
 }
 
 void NotebookOptions::useFor(DocumentSession* session, std::function<void(qreal)> progress, std::function<void()> done)
 {
-    m_canvasRests.stop();
+    m_paperRests.stop();
+    m_pendingPaper = nullptr;
     if (!session || !session->document() || session->document()->isReadOnly()) {
         if (done) {
             done();
@@ -271,6 +302,15 @@ void NotebookOptions::useFor(DocumentSession* session, std::function<void(qreal)
     m_work->session = session;
     m_work->progress = std::move(progress);
     m_work->done = std::move(done);
+    if (!in.isEdgeless()) {
+        // Automatic changes don't lock the editor. If pages move between
+        // batches, revisit the affected range, skipping unchanged pages.
+        connect(session, &DocumentSession::changed, &m_nextBatch, [this](const DocumentChange& change) {
+            if (m_work && change.kind == DocumentChange::Kind::PageList) {
+                m_work->change.next = qBound(0, change.firstPage, m_work->change.next);
+            }
+        });
+    }
     next();
 }
 
@@ -280,12 +320,13 @@ void NotebookOptions::next()
         return;
     }
     Work& work = *m_work;
-    // The notebook may have been closed meanwhile
-    if (work.session && work.session->changePaper(work.change)) {
+    // Evicting changed pages writes them to disk. Yield often while the editor is interactive.
+    constexpr int kInteractivePages = 4;
+    if (work.session && work.session->changePaper(work.change, kInteractivePages)) {
         if (work.progress) {
             work.progress(qreal(work.change.next) / qreal(qMax(1, work.change.total)));
         }
-        QTimer::singleShot(0, this, &NotebookOptions::next);
+        m_nextBatch.start(0);
         return;
     }
     stop();
@@ -293,8 +334,14 @@ void NotebookOptions::next()
 
 void NotebookOptions::stop()
 {
+    m_nextBatch.stop();
     if (const std::unique_ptr<Work> work = std::move(m_work)) {
-        emit paperChanged();
+        if (work->session) {
+            disconnect(work->session, &DocumentSession::changed, &m_nextBatch, nullptr);
+        }
+        if (work->session && work->session->document()) {
+            emit paperChanged(work->session->document());
+        }
         if (work->done) {
             work->done();
         }

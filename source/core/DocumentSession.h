@@ -188,7 +188,7 @@ public:
     /// @return Where the first one is, -1 if there is none.
     int importPages(Document* source, const QStringList& pageUuids, int destIndex);
 
-    /// The paper of the whole document, except for pages of a PDF: also of those that
+    /// The paper of the whole document, except PDF and custom backgrounds: also of those that
     /// aren't loaded, which are loaded one after the other for it.
     struct Paper {
         Page::BackgroundType type = Page::BackgroundType::None;
@@ -208,8 +208,9 @@ public:
         int total = -1;
         QVector<Document::TileCoord> tiles;  ///< Of a canvas
     };
+    /// Limit newly loaded pages per turn. Saving before close can use larger batches.
     /// @return False once all are done.
-    bool changePaper(PaperChange& change);
+    bool changePaper(PaperChange& change, int pageBatch = 50);
 
     // ===== Waiting for text recognition =====
 

@@ -9,6 +9,7 @@ Item {
     property real step: 0               // 0: anything between
     property string says
     property Gradient colors: null      // of the track; without: what is chosen is filled
+    property bool mouseInput: true      // colour sliders handle touch and pen directly
     signal moved(real v)
     readonly property real part: Math.max(0, Math.min(1, (value - from) / (to - from)))
     height: Math.max(36, Theme.target - 4)
@@ -16,6 +17,7 @@ Item {
         const inside = Math.max(from, Math.min(slider.to, step > 0 ? Math.round(to / step) * step : to))
         if (inside !== value) moved(inside)
     }
+    function seek(x) { move(from + Math.max(0, Math.min(1, (x - 10) / Math.max(1, width - 20))) * (to - from)) }
     Reach { role: Accessible.Slider; says: slider.says; corner: Theme.itemRadius }
     Keys.onLeftPressed: move(value - (step > 0 ? step : (to - from) / 40))
     Keys.onRightPressed: move(value + (step > 0 ? step : (to - from) / 40))
@@ -35,9 +37,9 @@ Item {
     }
     MouseArea {
         anchors.fill: parent
+        enabled: slider.mouseInput
         preventStealing: true
-        function go(x) { slider.move(slider.from + Math.max(0, Math.min(1, (x - 10) / (width - 20))) * (slider.to - slider.from)) }
-        onPressed: e => go(e.x)
-        onPositionChanged: e => go(e.x)
+        onPressed: e => slider.seek(e.x)
+        onPositionChanged: e => slider.seek(e.x)
     }
 }

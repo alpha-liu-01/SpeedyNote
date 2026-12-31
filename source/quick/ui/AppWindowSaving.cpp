@@ -9,6 +9,7 @@
 #include "AppWindow.h"
 
 #include "FindModel.h"
+#include "NotebookOptions.h"
 #include "Shelf.h"
 #include "Talk.h"
 #include "../CanvasItem.h"
@@ -63,6 +64,7 @@ void AppWindow::keepPositions()
 /// The app may be ended without another word, so nothing is asked.
 void AppWindow::saveNow()
 {
+    m_notebookOptions->finishPaper();
     for (const Open& open : m_open) {
         if (open.canvas) {
             open.canvas->viewport().keepInlineTextEdit(true);  // who comes back goes on typing
@@ -84,6 +86,7 @@ void AppWindow::saveNow()
 /// Saves it if need be, and asks only if that doesn't work or the user wants to be asked.
 void AppWindow::saveFirst(Document* notebook, Closed then)
 {
+    m_notebookOptions->finishPaper(notebook);
     notebook->finishSaving();
     const bool unsaved = m_documents->hasUnsavedChanges(notebook);
     if (notebook->isReadOnly() || (m_documents->isUnnamed(notebook) && notebook->isBlank())) {
@@ -293,6 +296,7 @@ void AppWindow::saveAs(Document* notebook, const QString& path, std::function<vo
     if (path.isEmpty() || indexOf(notebook) < 0) {
         return;
     }
+    m_notebookOptions->finishPaper(notebook);
     commitWords(notebook);
     Notebooks::notePosition(*notebook, m_open[size_t(indexOf(notebook))].canvas->viewport());
     const QString nameBefore = notebook->name;

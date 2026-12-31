@@ -62,6 +62,7 @@ public:
             {"every change is reported, with its place and origin", testReports},
             {"text recognition is told pages, not numbers", testOcrDirty},
             {"the paper of all pages: saved, and unloaded again", testPaperPages},
+            {"paper skips PDF, image and unchanged pages", testPaperExceptions},
             {"the paper of a canvas: tiles that aren't loaded too", testPaperTiles},
             {"the paper in parts, while pages come and go", testPaperInParts},
             {"the manager tells of changes, whoever makes them", testManager},
@@ -1059,6 +1060,34 @@ private:
         }
         check(right == kPages, QStringLiteral("%1 pages have it after opening it again").arg(right));
         check(doc->defaultBackgroundType == Page::BackgroundType::Grid, "and new ones will");
+        return true;
+    }
+
+    static bool testPaperExceptions()
+    {
+        Two t(3);
+        Page* pdf = t.doc->page(0);
+        pdf->backgroundType = Page::BackgroundType::PDF;
+        pdf->pdfPageNumber = 7;
+        Page* image = t.doc->page(1);
+        image->backgroundType = Page::BackgroundType::Custom;
+        image->customBackground = QPixmap(8, 8);
+        image->customBackground.fill(Qt::red);
+        const qint64 key = image->customBackground.cacheKey();
+        const QSizeF size = t.doc->page(2)->size;
+        QList<int> changed;
+        QObject::connect(&t.session(), &DocumentSession::changed, [&](const DocumentChange& change) {
+            if (change.kind == DocumentChange::Kind::Content) changed << change.page;
+        });
+        const DocumentSession::Paper paper{Page::BackgroundType::Lines, Qt::yellow, Qt::blue, 40, 36};
+        t.session().setPaperOfAllPages(paper);
+        check(changed == QList<int>{2}, "only the ordinary page was changed");
+        check(pdf->backgroundType == Page::BackgroundType::PDF && pdf->pdfPageNumber == 7, "the PDF is still there");
+        check(image->backgroundType == Page::BackgroundType::Custom && image->customBackground.cacheKey() == key, "the image is still there");
+        check(t.doc->page(2)->size == size && t.doc->page(2)->lineSpacing == 36, "the page hasn't been resized");
+        changed.clear();
+        t.session().setPaperOfAllPages(paper);
+        check(changed.isEmpty(), "no extra page writes for the same paper");
         return true;
     }
 

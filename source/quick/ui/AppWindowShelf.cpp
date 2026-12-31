@@ -9,6 +9,7 @@
 #include "AppWindow.h"
 
 #include "FindModel.h"
+#include "NotebookOptions.h"
 #include "PagesModel.h"
 #include "QuickCards.h"
 #include "Shelf.h"
@@ -60,6 +61,7 @@ void AppWindow::saveTabs(const QStringList& paths, std::function<void()> then)
         if (!notebook || notebook->isReadOnly()) {
             continue;
         }
+        m_notebookOptions->finishPaper(notebook);
         commitWords(notebook);
         notebook->finishSaving();
         if (m_documents->hasUnsavedChanges(notebook) && !m_documents->saveInPlace(notebook)) {
