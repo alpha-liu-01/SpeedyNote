@@ -5,6 +5,7 @@ import SpeedyNote 1.0
 Item {
     id: root
     required property Item room         // of the panes
+    required property Item carrier
     readonly property bool atLeft: Form.side === "left"
     readonly property int upper: Form.insetTop + 8
     readonly property int below: upper + Theme.target + 10
@@ -57,6 +58,6 @@ Item {
             }
         }
     }
-    TabsMenu { homeX: 8 + Form.insetLeft; homeY: root.below }
+    TabsMenu { carrier: root.carrier; homeX: 8 + Form.insetLeft; homeY: root.below }
     MoreMenu { x: root.width - width - 8 - Form.insetRight; y: root.below; most: root.height - y - 8 }
 }

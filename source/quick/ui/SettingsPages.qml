@@ -70,7 +70,8 @@ QtObject {
                 { kind: "one", key: "app/handwriting", name: qsTr("Language of the handwriting"), note: Options.handwritingHint() || qsTr("A notebook can have another one."), words: "ocr recognition language" },
                 { kind: "switch", key: "ocrCjkGridMode", name: qsTr("One character in each square"), note: qsTr("For Chinese, Japanese and Korean on paper with a grid, if the text snaps to it."), words: "ocr cjk grid cells" } ] },
             { name: qsTr("Start"), rows: [
-                { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" } ] },
+                { kind: "few", key: "ui/restoreTabs", name: qsTr("SpeedyNote begins with"), choices: [[true, qsTr("What was open")], [false, qsTr("All notebooks")]], words: "launcher restore tabs session" },
+                { kind: "switch", key: "ui/restoreLayout", needs: "ui/restoreTabs", name: qsTr("Restore the last layout"), note: qsTr("Remember full screen and hidden tab bars along with open tabs and split panes."), words: "startup session restore layout fullscreen tabs" } ] },
             { name: qsTr("Storage"), rows: [
                 { kind: "storage", words: "space history cache size" },
                 { kind: "do", key: "clear", name: qsTr("Earlier versions"), note: qsTr("Kept on this device for a month."), label: qsTr("Clear"), words: "history" } ] } ].filter(g => g.rows.length > 0) },

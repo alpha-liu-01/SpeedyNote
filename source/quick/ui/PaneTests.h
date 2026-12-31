@@ -62,6 +62,9 @@ public:
             part("input", [&] { input(folder); });
             part("border", [&] { border(folder); });
             part("dragTabs", [&] { dragTabs(folder); });
+            part("mobileTabs", [&] { mobileTabs(folder); });
+            part("longRow", [&] { longRow(folder); });
+            part("restoreLayout", [&] { restoreLayout(folder); });
             part("twice", [&] { twice(folder); });
             part("layersApart", [&] { layersApart(folder); });
             part("layersOnPages", [&] { layersOnPages(folder); });
@@ -352,7 +355,7 @@ private:
         check(qAbs(area(stage, 0).width() - was - 150) < 4, "the border goes where the mouse is");
         check(viewAt(stage, 0)->width() == int(area(stage, 0).width()) && viewAt(stage, 1)->width() == int(area(stage, 1).width()), "and the pages with it");
         QQuickItem* grip = find(stage, "borderGrip");
-        check(grip->width() >= 44 && grip->height() >= 44, "large enough for a finger");
+        check(grip->width() >= 56 && grip->height() >= 136, "a finger can grab beside the visible line");
         swipe(stage, middle(grip) + QPointF(18, 0), middle(grip) + QPointF(-132, 0));
         check(qAbs(area(stage, 0).width() - was) < 8, "which takes it beside the line, too");
         swipe(stage, middle(grip), QPointF(1190, 400));
@@ -384,8 +387,11 @@ private:
         Q::pump(300);
         line = find(stage, "border");
         const qreal high = area(stage, 0).height();
-        drag(stage, middle(line), middle(line) + QPointF(0, -80));
+        drag(stage, middle(line), middle(line) + QPointF(0, -80), [&] {
+            check(find(stage, "splitRatio") != nullptr, "the split ratio is shown while dragging");
+        });
         check(qAbs(area(stage, 0).height() - high + 80) < 4, "up and down as well");
+        check(!find(stage, "splitRatio"), "the ratio doesn't cover the page afterwards");
         Q::click(stage, middle(line));
         Q::click(stage, middle(line));
         Q::pump(200);
@@ -459,6 +465,123 @@ private:
         }
         drag(stage, tab(0), QPointF(all.right() - 60, all.center().y()));
         check(app.tabs().size() == 2 && app.isSplit() && app.documents().documentCount() == 1, "the only one is opened a second time");
+    }
+
+    static void mobileTabs(const QTemporaryDir& folder)
+    {
+        Stage stage({400, 800});
+        books(stage, folder, {QStringLiteral("Ink"), QStringLiteral("Paper"), QStringLiteral("Pencil")});
+        AppWindow& app = stage.app;
+        const auto firstGrip = [&]() -> QQuickItem* {
+            stage.click("name");
+            Q::pump(300);
+            return stage.in("tabs", "tabGrip0");
+        };
+        QQuickItem* handle = firstGrip();
+        QQuickItem* last = stage.in("tabs", "entry2");
+        check(handle && last, "the phone menu has tab grips");
+        if (!handle || !last) return;
+        swipe(stage, middle(handle), middle(last) + QPointF(0, 10));
+        check(app.tabs() == QStringList({QStringLiteral("Paper"), QStringLiteral("Pencil"), QStringLiteral("Ink")})
+                  && app.name() == QLatin1String("Pencil") && app.panel().isEmpty(), "a grip reorders without switching notebooks");
+        handle = firstGrip();
+        check(handle != nullptr, "a grip is available again");
+        if (!handle) return;
+        swipe(stage, middle(handle), QPointF(340, 650));
+        check(app.isSplit() && app.isStacked() && nameAt(stage, 1) == QLatin1String("Paper"), "dragging out of the menu opens a second pane");
+        if (!app.isSplit()) return;
+        QQuickItem* grip = find(stage, "borderGrip");
+        check(grip && grip->width() >= 136 && grip->height() >= 56, "the horizontal handle has a wide hit area");
+        if (!grip) return;
+        const QPointF start = middle(grip) + QPointF(55, 22);
+        swipe(stage, start, start + QPointF(0, -75));
+        check(app.share() < 0.45, "a touch near the edge of the handle moves the divider");
+        app.mergePanes();
+        Q::pump(200);
+        app.dropAt(0, QStringLiteral("left"));
+        check(!app.isSplit(), "an edge no longer available after rotation is ignored");
+    }
+
+    static void longRow(const QTemporaryDir& folder)
+    {
+        Stage stage({1000, 800});
+        QStringList order;
+        for (int i = 0; i < 20; ++i) {
+            order.append(QStringLiteral("A long notebook name for the narrow menu %1").arg(i));
+        }
+        books(stage, folder, order);
+        AppWindow& app = stage.app;
+        app.setTab(0);
+        Q::pump(500);
+        const QQuickItem* row = find(stage, "tabs");
+        const QQuickItem* second = find(stage, "tab1");
+        check(row && second, "a strip with more tabs than fit");
+        if (!row || !second) return;
+        const QPointF end = row->mapToScene(QPointF(row->width() - 3, row->height() / 2));
+        drag(stage, middle(second), end, [&] { Q::pump(3500); });
+        order.move(1, order.size() - 1);
+        check(app.tabs() == order && app.tab() == 0, "dragging past the visible tabs keeps the grabbed tab alive");
+        Shell::size(stage, {400, 800});
+        stage.click("name");
+        Q::pump(300);
+        QQuickItem* handle = stage.in("tabs", "tabGrip0");
+        check(handle != nullptr, "the long menu can be dragged");
+        if (!handle) return;
+        swipe(stage, middle(handle), QPointF(200, 749));
+        check(app.isSplit() && app.isStacked(), "the bottom edge stays reachable below a full menu");
+    }
+
+    static void restoreLayout(const QTemporaryDir& folder)
+    {
+        Settings::set(Option::restoreTabs, true);
+        Settings::remove(Option::restoreLayout);
+        Settings::remove(Option::openingTabs);
+        Settings::remove(Option::lastOpenTabs);
+        {
+            Stage stage({1200, 800});
+            books(stage, folder, {QStringLiteral("Journal"), QStringLiteral("Notes"), QStringLiteral("Ideas")});
+            AppWindow& app = stage.app;
+            app.moveTab(0, 0);
+            app.dropAt(1, QStringLiteral("bottom"));
+            app.setShare(0.41);
+            app.setTabsHidden(true);
+            check(!Settings::has(Option::lastTabsHidden), "remembering visibility is opt-in");
+            Settings::setValue(QStringLiteral("ui/restoreLayout"), true);
+            if (app.canFillScreen()) app.run(QStringLiteral("view.fullscreen"));
+            Q::pump(300);
+            app.saveNow();
+            check(Settings::get(Option::lastTabsHidden) && app.between() == 0, "both rows are hidden and this is saved");
+            check(!app.canFillScreen() || Settings::get(Option::lastFullScreen), "full screen is saved too");
+        }
+        {
+            Stage stage({1200, 800});
+            AppWindow& app = stage.app;
+            QElapsedTimer time;
+            time.start();
+            app.restoreTabs();
+            printf("  restore layout, synchronous part: %.1f ms\n", time.nsecsElapsed() / 1e6);
+            Q::pump(600);
+            check(app.tabsHidden() && (!app.canFillScreen() || app.fillsScreen()), "full screen and the hidden tab bars are back");
+            check(app.isSplit() && app.isStacked() && qAbs(app.share() - 0.41) < 0.01 && app.side() == 1
+                      && names(stage, 0) == QStringList({QStringLiteral("Notes"), QStringLiteral("Journal")})
+                      && nameAt(stage, 1) == QLatin1String("Ideas"), "the order, active side, split and share are back");
+            check(stage.click("showTabs") && !app.tabsHidden() && app.between() > 0, "a visible button brings both rows back");
+            app.setTabsHidden(true);
+            Settings::set(Option::restoreLayout, false);
+            app.saveNow();
+            check(!Settings::has(Option::lastTabsHidden) && !Settings::has(Option::lastFullScreen), "turning it off forgets both preferences");
+        }
+        {
+            Stage stage({1200, 800});
+            stage.app.restoreTabs();
+            Q::pump(300);
+            check(!stage.app.tabsHidden() && (!stage.app.canFillScreen() || !stage.app.fillsScreen()) && stage.app.isSplit(),
+                  "the original tab restore option still works independently");
+        }
+        Settings::remove(Option::lastOpenTabs);
+        Settings::remove(Option::lastPanes);
+        Settings::remove(Option::openingTabs);
+        Settings::set(Option::restoreTabs, false);
     }
 
     /// Dark dots on that side

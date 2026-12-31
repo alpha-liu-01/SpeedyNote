@@ -8,7 +8,7 @@ Item {
     property bool wanted: true          // or it will be soon
     property int stage: 3               // since the start: what isn't seen at once comes a little later
     readonly property bool tabbed: Form.layout === "tray"
-    readonly property int bar: 50 + Form.insetTop
+    readonly property int bar: (App.tabsHidden && tabbed ? 0 : 50) + Form.insetTop
     readonly property int sideWidth: 320 + (Form.side === "left" ? Form.insetLeft : Form.insetRight)
     property real shown: tabbed && App.sidebar && App.paged ? 1 : 0         // how far the sidebar is out
     readonly property real beside: Form.roomy ? shown * sideWidth : 0       // else it lies over the page
@@ -76,8 +76,8 @@ Item {
         enabled: page.used
         sourceComponent: page.tabbed ? tray : Form.layout === "pens" ? pens : phone
         Component { id: tray; TrayLayout { book: page; carrier: drag; room: canvases } }
-        Component { id: pens; PensLayout { room: canvases } }
-        Component { id: phone; PhoneLayout { room: canvases } }
+        Component { id: pens; PensLayout { room: canvases; carrier: drag } }
+        Component { id: phone; PhoneLayout { room: canvases; carrier: drag } }
     }
     // Search and layers, where the sidebar doesn't have them. The layout has made room for neither, so they lie on it.
     Loader {
